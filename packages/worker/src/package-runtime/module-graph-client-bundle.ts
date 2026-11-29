@@ -31,6 +31,7 @@ import {
 import { createPackageAppJsxBundleOptions } from './package-app-tsconfig.ts'
 import { createUnsupportedImportsPlugin } from './package-bundle-unsupported-imports.ts'
 import { createWasmUrlPlugin } from './package-wasm-bundle-plugin.ts'
+import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import {
 	loadPackageWasmExternalFiles,
 	readPackageWasmExternals,
@@ -263,36 +264,37 @@ async function assertBrowserBundleHasNoUnresolvedImports(input: {
 }
 
 /**
- * `kody.wasm` externals with target `client` or `both` join the snapshot as
- * files, so `?url` imports of them read like repo files. Publish checks
- * stored their bytes first.
+ * Reads a `kody.wasm` external with target `client` or `both` when a `?url`
+ * import reaches it. Publish checks stored its bytes first.
  */
-async function withClientWasmExternalFiles(input: {
+function createClientWasmExternalReader(input: {
 	env: Env | undefined
-	sourceFiles: Record<string, string>
 	rootPackage: ReturnType<typeof readRootPackage>
 	bundleLabel: string
 }) {
 	const externals = input.rootPackage
 		? readPackageWasmExternals(input.rootPackage.manifest).filter(
-				(external) =>
-					external.target !== 'server' && !(external.path in input.sourceFiles),
+				(external) => external.target !== 'server',
 			)
 		: []
-	if (externals.length === 0) return input.sourceFiles
-	if (!input.env) {
-		throw new Error(
-			`${input.bundleLabel} needs the stored kody.wasm externals, which this build cannot read.`,
+	return async (path: string) => {
+		const external = externals.find(
+			(candidate) => normalizePackageWorkspacePath(candidate.path) === path,
 		)
-	}
-	return {
-		...input.sourceFiles,
-		...(await loadPackageWasmExternalFiles({
+		if (!external) return undefined
+		if (!input.env) {
+			throw new Error(
+				`${input.bundleLabel} needs the stored kody.wasm external "${external.path}", which this build cannot read.`,
+			)
+		}
+		const files = await loadPackageWasmExternalFiles({
 			env: input.env,
-			externals,
+			externals: [external],
 			scope: {},
 			side: 'client',
-		})),
+		})
+		const content = files[external.path]
+		return content == null ? undefined : snapshotStringToBytes(content, path)
 	}
 }
 
@@ -340,12 +342,6 @@ export async function buildKodyAppClientBundle(input: {
 		? getPackageAppClientExternals(rootPackage.manifest)
 		: []
 	// Keep the experimental bundler out of the Worker's top-level deploy graph.
-	const wasmFiles = await withClientWasmExternalFiles({
-		env: input.env,
-		sourceFiles: input.sourceFiles,
-		rootPackage,
-		bundleLabel,
-	})
 	const { createWorker } = await importWorkerBundler()
 	const wasmModules = new Map<string, BundledWasmModule>()
 	const bundle = await createWorker({
@@ -356,7 +352,15 @@ export async function buildKodyAppClientBundle(input: {
 		...createPackageAppJsxBundleOptions(input.sourceFiles),
 		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
 			...(externals.length > 0 ? [createClientExternalsPlugin(externals)] : []),
-			createWasmUrlPlugin({ files: wasmFiles, collected: wasmModules }),
+			createWasmUrlPlugin({
+				files: input.sourceFiles,
+				collected: wasmModules,
+				readExternal: createClientWasmExternalReader({
+					env: input.env,
+					rootPackage,
+					bundleLabel,
+				}),
+			}),
 			createUnsupportedImportsPlugin({ files, side: 'client' }),
 			createNodeModulesResolutionPlugin(files),
 		],
