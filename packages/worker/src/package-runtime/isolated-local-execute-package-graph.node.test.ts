@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
 	listArtifacts: vi.fn(),
 }))
 
+vi.mock('#worker/package-app-public-url.ts', () => ({
+	resolvePackageAppRunLocations: async () => ({}),
+}))
 vi.mock('./local-execute-package-graph.ts', async () => {
 	const actual = await vi.importActual<typeof LocalExecutePackageGraphModule>(
 		'./local-execute-package-graph.ts',

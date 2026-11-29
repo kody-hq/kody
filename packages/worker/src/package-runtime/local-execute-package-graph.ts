@@ -1,5 +1,6 @@
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
+import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
 import { loadLocalExecuteRuntimeSupport } from '#worker/local-execute-runtime-support-load.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
@@ -482,6 +483,8 @@ export async function signLocalExecutePackageGraph(input: {
 	 * which package a call comes from without trusting sandbox code.
 	 */
 	subject: { org: string; actor: string | null }
+	/** App locations for the graph's packages (`resolvePackageAppRunLocations`). */
+	packageApps?: Record<string, PackageAppRunLocation>
 }): Promise<LocalExecutePackageGraph> {
 	const { graph } = input
 	const { createLocalExecuteRuntimeShimSource } =
@@ -514,6 +517,7 @@ export async function signLocalExecutePackageGraph(input: {
 			name: graph.primaryRuntimePath,
 			esModule: createLocalExecuteRuntimeShimSource(graph.primaryRuntimePath, {
 				packageBindings: Object.fromEntries(packageBindings),
+				packageApps: input.packageApps,
 			}),
 		})
 		modules.sort((left, right) => left.name.localeCompare(right.name))

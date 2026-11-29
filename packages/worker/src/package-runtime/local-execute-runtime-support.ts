@@ -11,6 +11,7 @@
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
 import { maxGatewayFetchJsonHopBodyBytes } from '#worker/open-api/api-body-limits.ts'
 import { createCredentialClientRuntimeSource } from '#worker/mcp/execute-modules/credential-client-source.ts'
+import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
 import {
 	createRelativeImportSpecifier,
 	normalizeWorkspaceModulePath,
@@ -52,6 +53,24 @@ function createPackageBindingsLiteral(bindings: Record<string, string>) {
 	return `{\n\t__proto__: null,\n${entries.join('\n')}${entries.length ? '\n' : ''}}`
 }
 
+/** Null-prototype literal for the shim's package app locations. */
+function createPackageAppsLiteral(apps: Record<string, PackageAppRunLocation>) {
+	const entries = Object.entries(apps)
+		.filter(
+			([packageId, app]) =>
+				packageId && packageId !== '__proto__' && app != null,
+		)
+		.sort(([left], [right]) => left.localeCompare(right))
+		.map(
+			([packageId, app]) =>
+				`\t${JSON.stringify(packageId)}: Object.freeze(${JSON.stringify({
+					hostedUrl: app.hostedUrl,
+					appBasePath: app.appBasePath,
+				})}),`,
+		)
+	return `{\n\t__proto__: null,\n${entries.join('\n')}${entries.length ? '\n' : ''}}`
+}
+
 /**
  * Local workerd supplies `kody:runtime` (CapabilityProxy bridge). Stamped
  * package modules still import `.__kody_virtual__/runtime.js` / package-runtime
@@ -74,11 +93,17 @@ export function createLocalExecuteRuntimeShimSource(
 		 * accepts only these in place of a package id.
 		 */
 		packageBindings?: Record<string, string>
+		/**
+		 * Package id to its app location, so each package's modules read their
+		 * own `packageContext.hostedUrl` / `appBasePath` like a hosted run.
+		 */
+		packageApps?: Record<string, PackageAppRunLocation>
 	} = {},
 ) {
 	const packageBindingsLiteral = createPackageBindingsLiteral(
 		options.packageBindings ?? {},
 	)
+	const packageAppsLiteral = createPackageAppsLiteral(options.packageApps ?? {})
 	const hostRuntimeSpecifier = createRelativeImportSpecifier(
 		normalizeWorkspaceModulePath(modulePath),
 		localExecuteHostRuntimeModuleName,
@@ -134,6 +159,7 @@ export function hasVisitorCredential(request, key) {
 // globalThis. The table is a null-prototype literal and lookups use plain
 // property reads, so patched intrinsics cannot observe it.
 const __kodyPackageBindings = ${packageBindingsLiteral};
+const __kodyPackageApps = ${packageAppsLiteral};
 function __kodyPackageBinding(packageId) {
 	if (typeof packageId !== "string") return null;
 	const binding = __kodyPackageBindings[packageId];
@@ -1296,10 +1322,12 @@ if (!globalThis[__kodyLocalExecuteFetchPatchedSymbol]) {
 	globalThis[__kodyLocalExecuteFetchPatchedSymbol] = true;
 }
 
-// Same contract as the hosted creator: a package's modules read its own id,
-// with the run's context only when the run belongs to this package.
+// Same contract as the hosted creator: a package's modules read their own id
+// and app location, with the run's context only when the run belongs to this
+// package.
 export function __kodyCreatePackageBoundPackageContext(packageId) {
-	const own = Object.freeze({ packageId });
+	const app = __kodyPackageApps[packageId];
+	const own = Object.freeze(app ? { packageId, ...app } : { packageId });
 	const current = () =>
 		packageContext != null && packageContext.packageId === packageId
 			? packageContext

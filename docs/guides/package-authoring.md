@@ -248,9 +248,10 @@ const audioUrl = new URL(
 ```
 
 `hostedUrl` is the full public mount URL and `appBasePath` its origin-relative
-path (empty on a custom hostname). Kody derives both from the current username
-and package name, including after a rename or fork; never hard-code either
-segment.
+path (empty on the app's own host and on a custom hostname, so check
+`hostedUrl`, not `appBasePath`, to tell whether the code runs as an app). Kody
+derives both from the current username and package name, including after a
+rename or fork; never hard-code either segment.
 
 ## `kody.description` (short public tagline)
 
