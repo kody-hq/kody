@@ -14,7 +14,7 @@ export const localExecutePackageWasmPathPrefix =
  * The grant rides in its own header: execution contexts replace
  * `Authorization` with their request signature.
  */
-export const packageWasmGrantHeader = 'X-Kody-Package-Wasm-Grant'
+const packageWasmGrantHeader = 'X-Kody-Package-Wasm-Grant'
 
 const sha256Pattern = /^[0-9a-f]{64}$/
 
