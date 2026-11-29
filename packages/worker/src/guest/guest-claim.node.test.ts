@@ -8,7 +8,7 @@ import {
 	readClaimedGuestOrgForSlug,
 	readGuestAccountByPerson,
 } from './guest-accounts.ts'
-import { guestClaimDonePath } from './guest-claim.ts'
+import { convertGuestInPlace, guestClaimDonePath } from './guest-claim.ts'
 import { recordSystemEmailSends } from '#worker/email/system-email-sends.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -29,11 +29,15 @@ const sendGatedTransactionalEmail = vi.hoisted(() =>
 )
 const runtime = vi.hoisted(() => ({ nonProduction: true }))
 const maybeGrantSignupWelcomeCredits = vi.hoisted(() => vi.fn(async () => {}))
+const scheduleFounderWelcomeEmail = vi.hoisted(() => vi.fn())
 vi.mock('#worker/email/transactional-send-policy.ts', () => ({
 	sendGatedTransactionalEmail,
 }))
 vi.mock('#worker/billing/signup-welcome-credits.ts', () => ({
 	maybeGrantSignupWelcomeCredits,
+}))
+vi.mock('#app/founder-welcome-email.ts', () => ({
+	scheduleFounderWelcomeEmail,
 }))
 vi.mock('#app/deployment-env.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof DeploymentEnv>()),
@@ -128,6 +132,75 @@ test('agent-led claim emails a code, then converts the guest in place keeping th
 			personId: 'someone-else',
 		}),
 	).toBeNull()
+})
+
+test('racing in-place claims only convert the guest and schedule one welcome email', async () => {
+	const { sqlite, db, env, guest, created } = await setup()
+	const originalBatch = db.batch.bind(db)
+	let batchCalls = 0
+	let firstBatchEntered!: () => void
+	let bothBatchesEntered!: () => void
+	let releaseBatches!: () => void
+	const firstBatch = new Promise<void>((resolve) => {
+		firstBatchEntered = resolve
+	})
+	const bothBatches = new Promise<void>((resolve) => {
+		bothBatchesEntered = resolve
+	})
+	const batchGate = new Promise<void>((resolve) => {
+		releaseBatches = resolve
+	})
+	db.batch = async (statements) => {
+		batchCalls++
+		if (batchCalls === 1) firstBatchEntered()
+		if (batchCalls === 2) bothBatchesEntered()
+		await batchGate
+		return await originalBatch(statements)
+	}
+	scheduleFounderWelcomeEmail.mockClear()
+	maybeGrantSignupWelcomeCredits.mockClear()
+
+	const firstClaim = convertGuestInPlace({
+		env,
+		guest,
+		email: 'first@example.test',
+		username: 'first-claimer',
+		now: start,
+	})
+	await firstBatch
+	const secondClaim = convertGuestInPlace({
+		env,
+		guest,
+		email: 'second@example.test',
+		username: 'second-claimer',
+		now: start,
+	})
+	await bothBatches
+	releaseBatches()
+
+	const results = await Promise.allSettled([firstClaim, secondClaim])
+	expect(results[0]?.status).toBe('fulfilled')
+	const losingResult = results[1]
+	expect(losingResult?.status).toBe('rejected')
+	if (losingResult?.status !== 'rejected') {
+		throw new Error('the second guest claim did not reject')
+	}
+	expect(losingResult.reason).toMatchObject({
+		code: 'already_claimed',
+		message: 'This guest account was already claimed.',
+	})
+	expect(
+		sqlite
+			.prepare('SELECT username FROM users WHERE stable_user_id = ?')
+			.get(created.personId),
+	).toEqual({ username: 'first-claimer' })
+	expect(
+		sqlite
+			.prepare('SELECT slug FROM orgs WHERE id = ?')
+			.get(created.personalOrgId),
+	).toEqual({ slug: 'first-claimer' })
+	expect(scheduleFounderWelcomeEmail).toHaveBeenCalledTimes(1)
+	expect(maybeGrantSignupWelcomeCredits).toHaveBeenCalledTimes(1)
 })
 
 test('claim codes stop working after too many wrong tries or once expired', async () => {
