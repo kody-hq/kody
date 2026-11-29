@@ -2,59 +2,62 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { createServerFn } from '@tanstack/react-start'
+import { createServerFn, createServerOnlyFn } from '@tanstack/react-start'
 import { PermissionDeniedError } from '#universal/permission-denied.ts'
 import { notFound } from '@tanstack/react-router'
 import { z } from 'zod'
 
-const orgContext = Effect.fn('org-management.orgContext')(function* (
-	slug: string,
-	section: string,
-) {
-	const [
-		{ loadPersonalCollection },
-		{ loadOrgBindingForSlug },
-		{ deriveRequestContext },
-	] = yield* Effect.all(
-		[
-			loadServerModule(
-				'./collection-context.ts',
-				() => import('./collection-context.ts'),
-			),
-			loadServerModule(
-				'#worker/orgs/repo.ts',
-				() => import('#worker/orgs/repo.ts'),
-			),
-			loadServerModule(
-				'#worker/request-context/request-context.ts',
-				() => import('#worker/request-context/request-context.ts'),
-			),
-		],
-		{ concurrency: 'unbounded' },
-	)
-	const {
-		bindings,
-		request,
-		user: authenticated,
-	} = yield* loadPersonalCollection(
-		`/@${encodeURIComponent(slug)}/-/${section}`,
-	)
-	const binding = yield* loadOrgBindingForSlug(
-		bindings.APP_DB,
-		authenticated.mcpUser.userId,
-		slug,
-	)
-	if (!binding) return yield* Effect.fail(notFound())
-	const user = {
-		...authenticated,
-		request: deriveRequestContext({
-			user: authenticated.mcpUser,
-			source: { kind: 'session' },
-			orgBinding: binding,
-		}),
-	}
-	return { env: bindings, request, user, binding, orgSlug: slug }
-})
+// TanStack strips these helpers before Vite follows their lazy server imports.
+const orgContext = createServerOnlyFn(
+	Effect.fn('org-management.orgContext')(function* (
+		slug: string,
+		section: string,
+	) {
+		const [
+			{ loadPersonalCollection },
+			{ loadOrgBindingForSlug },
+			{ deriveRequestContext },
+		] = yield* Effect.all(
+			[
+				loadServerModule(
+					'./collection-context.ts',
+					() => import('./collection-context.ts'),
+				),
+				loadServerModule(
+					'#worker/orgs/repo.ts',
+					() => import('#worker/orgs/repo.ts'),
+				),
+				loadServerModule(
+					'#worker/request-context/request-context.ts',
+					() => import('#worker/request-context/request-context.ts'),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		const {
+			bindings,
+			request,
+			user: authenticated,
+		} = yield* loadPersonalCollection(
+			`/@${encodeURIComponent(slug)}/-/${section}`,
+		)
+		const binding = yield* loadOrgBindingForSlug(
+			bindings.APP_DB,
+			authenticated.mcpUser.userId,
+			slug,
+		)
+		if (!binding) return yield* Effect.fail(notFound())
+		const user = {
+			...authenticated,
+			request: deriveRequestContext({
+				user: authenticated.mcpUser,
+				source: { kind: 'session' },
+				orgBinding: binding,
+			}),
+		}
+		return { env: bindings, request, user, binding, orgSlug: slug }
+	}),
+)
 const slugInput = z.object({ slug: z.string().regex(/^[a-zA-Z0-9_-]+$/) })
 
 export const loadOrgMembers = createServerFn({ method: 'GET' })
@@ -561,57 +564,61 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 		),
 	)
 
-export const loadOrgRepositoriesEffect = Effect.fn(
-	'org-management.loadOrgRepositories',
-)(function* (data: { slug: string; query: string; limit?: number }) {
-	const input = yield* orgContext(data.slug, 'repositories')
-	const [
-		{ orgSectionDenial },
-		{ personalOrgIdForPerson },
-		{ loadOrgRepositoriesData },
-		{ loadProfileData },
-	] = yield* Effect.all(
-		[
-			loadServerModule(
-				'../../src/app/org-request-binding.ts',
-				() => import('../../src/app/org-request-binding.ts'),
-			),
-			loadServerModule(
-				'../../src/orgs/personal-org-id.ts',
-				() => import('../../src/orgs/personal-org-id.ts'),
-			),
-			loadServerModule(
-				'../../src/app/org-repositories-data.ts',
-				() => import('../../src/app/org-repositories-data.ts'),
-			),
-			loadServerModule(
-				'../../src/app/profile-data.ts',
-				() => import('../../src/app/profile-data.ts'),
-			),
-		],
-		{ concurrency: 'unbounded' },
-	)
-	const binding = input.binding
-	if (orgSectionDenial(binding, 'repositories'))
-		return yield* Effect.fail(notFound())
-	const payload =
-		binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
-			? yield* loadProfileData(
-					input.env,
-					input.request,
-					input.user.username,
-					undefined,
-					{ query: data.query, limit: data.limit },
-				)
-			: yield* loadOrgRepositoriesData({
-					...input,
-					binding,
-					query: data.query,
-					limit: data.limit,
-				})
-	if (!payload) return yield* Effect.fail(notFound())
-	return payload
-})
+export const loadOrgRepositoriesEffect = createServerOnlyFn(
+	Effect.fn('org-management.loadOrgRepositories')(function* (data: {
+		slug: string
+		query: string
+		limit?: number
+	}) {
+		const input = yield* orgContext(data.slug, 'repositories')
+		const [
+			{ orgSectionDenial },
+			{ personalOrgIdForPerson },
+			{ loadOrgRepositoriesData },
+			{ loadProfileData },
+		] = yield* Effect.all(
+			[
+				loadServerModule(
+					'../../src/app/org-request-binding.ts',
+					() => import('../../src/app/org-request-binding.ts'),
+				),
+				loadServerModule(
+					'../../src/orgs/personal-org-id.ts',
+					() => import('../../src/orgs/personal-org-id.ts'),
+				),
+				loadServerModule(
+					'../../src/app/org-repositories-data.ts',
+					() => import('../../src/app/org-repositories-data.ts'),
+				),
+				loadServerModule(
+					'../../src/app/profile-data.ts',
+					() => import('../../src/app/profile-data.ts'),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		const binding = input.binding
+		if (orgSectionDenial(binding, 'repositories'))
+			return yield* Effect.fail(notFound())
+		const payload =
+			binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
+				? yield* loadProfileData(
+						input.env,
+						input.request,
+						input.user.username,
+						undefined,
+						{ query: data.query, limit: data.limit },
+					)
+				: yield* loadOrgRepositoriesData({
+						...input,
+						binding,
+						query: data.query,
+						limit: data.limit,
+					})
+		if (!payload) return yield* Effect.fail(notFound())
+		return payload
+	}),
+)
 
 export const loadOrgRepositories = createServerFn({ method: 'GET' })
 	.validator(

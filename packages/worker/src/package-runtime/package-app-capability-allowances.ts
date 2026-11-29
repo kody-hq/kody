@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import { capabilityAllowanceExample } from '#universal/package-app-capability-allowance.ts'
 /**
  * Per-app-version capability allowances (ADR 0089 amendment 2026-10-31).
  *
@@ -83,10 +84,6 @@ export function undeclaredAllowedCapabilities(input: {
 	return [...new Set(input.allowance)]
 		.filter((name) => !input.declared.has(name))
 		.sort((left, right) => left.localeCompare(right))
-}
-
-export function capabilityAllowanceExample(names: ReadonlyArray<string>) {
-	return `"kody": { "app": { "capabilities": [${names.map((name) => JSON.stringify(name)).join(', ')}] } }`
 }
 
 /**

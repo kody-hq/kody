@@ -4,7 +4,7 @@ import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { test, expect, vi, beforeEach } from 'vitest'
-import { desktopAuthHash } from '#app/desktop-auth-request.ts'
+import { desktopAuthHash } from '#app/desktop-auth-crypto.server.ts'
 const state = vi.hoisted(() => ({ env: {} as Env, audit: vi.fn() }))
 vi.mock('./request-env.ts', () => ({ getStartRequestEnv: () => state.env }))
 vi.mock('./mutation-context.ts', () => ({

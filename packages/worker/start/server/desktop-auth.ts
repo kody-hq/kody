@@ -11,13 +11,13 @@ import {
 	getRequestIp,
 	logAuditEvent,
 } from '#worker/audit-log.ts'
-import { createServerFn } from '@tanstack/react-start'
+import { createServerFn, createServerOnlyFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
+import { parseDesktopAuthRequest } from '#app/desktop-auth-request.ts'
 import {
-	parseDesktopAuthRequest,
 	desktopAuthHash,
 	desktopAuthSecret,
-} from '#app/desktop-auth-request.ts'
+} from '#app/desktop-auth-crypto.server.ts'
 import { getRequest } from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
 import { withWebsiteRead, withWebsiteMutation } from './mutation-context.ts'
@@ -134,8 +134,12 @@ export const approveDesktopLogin = createServerFn({ method: 'POST' })
 			}),
 		),
 	)
-export const desktopSessionHttp = Effect.fn('desktop-auth.desktopSessionHttp')(
-	function* ({ request }: { request: Request }) {
+export const desktopSessionHttp = createServerOnlyFn(
+	Effect.fn('desktop-auth.desktopSessionHttp')(function* ({
+		request,
+	}: {
+		request: Request
+	}) {
 		const env = getStartRequestEnv()
 		const headers = { 'Cache-Control': 'private, no-store' }
 		const reject = () =>
@@ -229,5 +233,5 @@ export const desktopSessionHttp = Effect.fn('desktop-auth.desktopSessionHttp')(
 			status: 204,
 			headers: { ...headers, 'Set-Cookie': cookie },
 		})
-	},
+	}),
 )

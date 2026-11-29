@@ -1,9 +1,7 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { test, expect } from 'vitest'
-import {
-	parseDesktopAuthRequest,
-	desktopAuthHash,
-} from './desktop-auth-request.ts'
+import { desktopAuthHash } from './desktop-auth-crypto.server.ts'
+import { parseDesktopAuthRequest } from './desktop-auth-request.ts'
 const valid = {
 	callback: 'http://127.0.0.1:54321/kody/desktop/callback',
 	challenge: 'a'.repeat(43),

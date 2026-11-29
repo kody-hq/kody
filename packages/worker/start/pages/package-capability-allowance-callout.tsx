@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { capabilityAllowanceExample } from '#worker/package-runtime/package-app-capability-allowances.ts'
+import { capabilityAllowanceExample } from '#universal/package-app-capability-allowance.ts'
 import { getAccentCalloutCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 

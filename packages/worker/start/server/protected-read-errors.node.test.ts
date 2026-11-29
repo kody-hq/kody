@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
 	usage: vi.fn(),
 }))
 vi.mock('@tanstack/react-start', () => ({
+	createServerOnlyFn: <T>(fn: T) => fn,
 	createServerFn: () => {
 		const builder = {
 			validator: (_schema: unknown) => builder,
