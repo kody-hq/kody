@@ -1,4 +1,8 @@
 import type { JobRecord } from '@kody-internal/shared/jobs/types.ts'
+import {
+	formatWasmExport,
+	formatWasmImport,
+} from '@kody-internal/shared/wasm-binary.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	resolvePackageForProvenance,
@@ -296,12 +300,8 @@ function wasmModuleEvidence(
 			sha256,
 			byteSize: record.byteSize,
 			storage,
-			imports: (record.imports ?? []).map(
-				(entry) => `${entry.module}.${entry.name} (${entry.kind})`,
-			),
-			exports: (record.exports ?? []).map(
-				(entry) => `${entry.name} (${entry.kind})`,
-			),
+			imports: (record.imports ?? []).map(formatWasmImport),
+			exports: (record.exports ?? []).map(formatWasmExport),
 		})
 	}
 	return evidence

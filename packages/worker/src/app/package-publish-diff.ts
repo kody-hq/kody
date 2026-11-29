@@ -1,11 +1,27 @@
 import { createTwoFilesPatch } from 'diff'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import {
+	formatWasmExport,
+	formatWasmImport,
+	hasWasmBinaryHeader,
+	readWasmBinaryInfo,
+} from '@kody-internal/shared/wasm-binary.ts'
+import type { AccountPackagePublishDiffBinary } from '#universal/loader-data.ts'
+import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 
 export type PublishCommitDiffFileStatus = 'added' | 'removed' | 'modified'
+
+export type PublishCommitDiffBinary = AccountPackagePublishDiffBinary
 
 export type PublishCommitDiffFile = {
 	path: string
 	status: PublishCommitDiffFileStatus
 	patch: string | null
+	/** Present when either side is binary: old and new hash, null if absent. */
+	binary?: {
+		before: PublishCommitDiffBinary | null
+		after: PublishCommitDiffBinary | null
+	}
 }
 
 export type PublishCommitDiff = {
@@ -19,6 +35,27 @@ const publishCommitDiffMaxFileChars = 80_000
 function isPreviewableFileContent(content: string) {
 	if (content.includes('\0')) return false
 	return content.length <= publishCommitDiffMaxFileChars
+}
+
+async function describeBinary(
+	path: string,
+	content: string | undefined,
+): Promise<PublishCommitDiffBinary | null> {
+	if (content === undefined) return null
+	const bytes = snapshotStringToBytes(content, path)
+	let wasm: PublishCommitDiffBinary['wasm'] = null
+	if (hasWasmBinaryHeader(bytes)) {
+		try {
+			const info = readWasmBinaryInfo(bytes)
+			wasm = {
+				imports: info.imports.map(formatWasmImport),
+				exports: info.exports.map(formatWasmExport),
+			}
+		} catch {
+			wasm = null
+		}
+	}
+	return { sha256: await sha256Hex(bytes), byteSize: bytes.byteLength, wasm }
 }
 
 function comparePaths(left: string, right: string) {
@@ -50,10 +87,10 @@ function buildFilePatch(input: {
 	)
 }
 
-export function buildPublishCommitDiff(
+export async function buildPublishCommitDiff(
 	publishedFiles: Record<string, string>,
 	pendingFiles: Record<string, string>,
-): PublishCommitDiff {
+): Promise<PublishCommitDiff> {
 	const paths = new Set([
 		...Object.keys(publishedFiles),
 		...Object.keys(pendingFiles),
@@ -99,8 +136,20 @@ export function buildPublishCommitDiff(
 			}),
 		})
 	}
+	const files = changed.slice(0, publishCommitDiffMaxFiles)
+	await Promise.all(
+		files.map(async (file) => {
+			const before = ownFileContent(publishedFiles, file.path)
+			const after = ownFileContent(pendingFiles, file.path)
+			if (!before?.includes('\0') && !after?.includes('\0')) return
+			file.binary = {
+				before: await describeBinary(file.path, before),
+				after: await describeBinary(file.path, after),
+			}
+		}),
+	)
 	return {
-		files: changed.slice(0, publishCommitDiffMaxFiles),
+		files,
 		omittedCount: Math.max(0, changed.length - publishCommitDiffMaxFiles),
 	}
 }
