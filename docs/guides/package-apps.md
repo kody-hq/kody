@@ -409,11 +409,10 @@ returns only `runs_as: { username, source }`, with no user id.
   plus what those imported packages declared when the app was bundled. Bundles
   published before dependencies recorded declarations still use only the app's
   list, so list those imported names in `kody.app.capabilities` until you
-  republish. Publish and `kody dev check` already walk the static import closure
-  and warn on gaps; they still ask apps to list imported needs in
-  `kody.app.capabilities`. They do not fail the check until the rollout switch
-  flips
-  ([ADR 0089](../contributing/decisions/0089-packages-declare-capabilities.md)).
+  republish. Publish and `kody dev check` warn about declaration gaps without
+  blocking on them. The check asks apps to list imported needs in
+  `kody.app.capabilities` when it scans the static import closure
+  ([declaration check](../../packages/worker/src/repo/capability-declaration-check.ts)).
 
 ```json
 {
