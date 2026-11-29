@@ -284,6 +284,23 @@ like a Button.
 - `getBadgeCss(tone)` gives the same box to an element that must stay a link or
   button (for example the fork "outdated" control). Keep its focus ring.
 
+## PackageSecurityAuditReport
+
+`start/components/package-security-audit-report.tsx`
+
+```tsx
+<PackageSecurityAuditReport audit={audit} detail />
+<PublicPackageSecurityAuditSection audit={audit} />
+```
+
+The graded package security audit: metadata, then one row per rubric criterion
+with its severity and grade. A row with evidence, a fix, or a note opens as a
+native `details`. `detail` adds owner-only metadata (package version, reviewer,
+start and end times) for the approval page. `PublicPackageSecurityAuditSection`
+wraps it with a heading and verdict badge for an internet-visible package page;
+it never shows the summary, recorder, or prompt. An audit from before the rubric
+renders a note instead of grades.
+
 ## Alert
 
 `start/components/alert.tsx`

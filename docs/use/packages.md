@@ -1149,13 +1149,15 @@ The
 require `package:publish`, an empty capability set, and no capability
 declarations in the package or any dependency (no `kody.credentials` slots or
 `secretMounts`, `secretProvider`, `subscriptions`, `emits`, `jobs`, or
-`webhooks`), plus a recorded security audit with verdict `pass` for the current
-published version. `packageUpdate` (and the settings toggle) then turn serving
-on right away; `packageUpdate` returns `self_published: true`. If the audit is
-missing, the request waits (`self_publish_blocker: 'not_audited'`); recording a
-passing audit with `packageSecurityAuditRecord` re-evaluates it and
-self-publishes then, and so does calling `packageUpdate` again. The org activity
-log records it as `package.went_public.self_publish`. The
+`webhooks`), plus a recorded security audit whose computed verdict is `pass` for
+the current published version. `packageUpdate` (and the settings toggle) then
+turn serving on right away; `packageUpdate` returns `self_published: true`. If
+the audit is missing, the request waits (`self_publish_blocker: 'not_audited'`);
+a `fix_first` or `do_not_approve` audit waits with
+`self_publish_blocker: 'audit_not_passed'`. Recording a passing audit with
+`packageSecurityAuditRecord` re-evaluates it and self-publishes then, and so
+does calling `packageUpdate` again. The org activity log records it as
+`package.went_public.self_publish`. The
 [self-publish credential guard](../../packages/worker/src/credentials/self-published-package-guard.node.test.ts)
 blocks credential resolution while the package stays public this way. To give it
 credentials, declare them, publish, turn internet-visible off, and approve
@@ -1163,7 +1165,7 @@ turning it on again. When something blocks self-publish, `packageUpdate` returns
 the `approval_url` and a `self_publish_blocker` that says why (`unpublished`,
 `stale_dependencies` (a dependency republished since this package was published;
 publish it again), `declares_credentials`, `declares_capabilities`,
-`not_audited`, `audit_concerns`, or `not_permitted` when the caller cannot
+`not_audited`, `audit_not_passed`, or `not_permitted` when the caller cannot
 publish the package).
 
 ### Held publishes
@@ -1287,39 +1289,100 @@ and
 The approval page has a **Security audit** field. It reads **No security audit
 performed** until an audit is recorded for the package's current published
 commit and capability fingerprint. Click it to copy a prompt for your agent. The
-prompt names the package, commit, and fingerprint. It asks the agent to review
-that version's code for declared vs used credentials, leaked credentials,
-unintended public exposure, risky network hosts, package storage use, and
-opportunities to expand beyond the declared capabilities. An agent that moves a
-package toward internet-visible gets the same request as the `security_audit`
-next step (see
+prompt names the package, commit, fingerprint, and approval link, then teaches a
+graded rubric. An agent that moves a package toward internet-visible gets the
+same prompt as the `security_audit` next step (see
 [Approval when a package goes internet-visible](#approval-when-a-package-goes-internet-visible)).
+
+### Rubric
+
+The agent grades every criterion `pass`, `fail`, `not_applicable`, or
+`not_checked`. A `fail` needs `evidence` (`file:line` or similar) and one
+concrete `fix` step. Severity is fixed by the
+[rubric](../../packages/worker/universal/package-security-audit-rubric.ts):
+
+| id                     | Check                                                                                         | Severity |
+| ---------------------- | --------------------------------------------------------------------------------------------- | -------- |
+| `credentials`          | Declare every credential, secret, and integration used; declare nothing unused.               | critical |
+| `secrets`              | Keep secret values out of source, fixtures, logs, errors, prompts, and responses.             | critical |
+| `exposure`             | Keep private data and credentials off public app routes, exports, and responses.              | critical |
+| `capability-expansion` | Only call declared capabilities; no dynamic names, eval, runtime imports, or widened paths.   | critical |
+| `hosts`                | Only send credentials, or fetch, to hosts the package needs.                                  | high     |
+| `untrusted-input`      | Treat user and webhook input as data; no prompt injection paths or SSRF to unlisted hosts.    | high     |
+| `inbound-auth`         | Authenticate private app routes, verify webhook signatures, no CSRF or open CORS on them.     | high     |
+| `destructive`          | Require `confirm` or offer `dryRun` on exports that write, send, delete, or spend.            | high     |
+| `supply-chain`         | Review npm and `kody:` dependencies for typo-similar names, surprises, and install scripts.   | high     |
+| `data-handling`        | Store only what is needed; do not keep or leak sensitive data through logs, errors, or wakes. | medium   |
+| `resource-abuse`       | Bound loops, fan-out, and spend.                                                              | medium   |
+| `reviewability`        | Review readable source; minified or obfuscated code is `not_checked`.                         | high     |
+| `prior-diff`           | Review the diff from the previously audited commit; `not_applicable` when there is none.      | medium   |
+
+The server computes the overall verdict; the agent never sends one:
+
+- Any critical `fail`: **Do not approve** (`do_not_approve`).
+- Any high `fail`, or a critical or high criterion left `not_checked`: **Fix
+  first** (`fix_first`).
+- Otherwise: **Pass** (`pass`). Medium fails stay visible and do not block it.
+
+### Recording an audit
 
 The agent records the result with **`packageSecurityAuditRecord`**
 (`POST /v1/packages/{package_id}/security-audits`, `package:write` plus
 `package:read`). It passes `package_id`, `published_commit`, `fingerprint`, a
-`verdict` (`pass` or `concerns`), a plain-language `summary`, and an optional
-`auditor` name:
+plain-language `summary`, a grade for every criterion, and optional `metadata`:
 
 ```ts
 await kody.packageSecurityAuditRecord({
 	package_id: '…',
 	published_commit: '…',
 	fingerprint: '…',
-	verdict: 'pass',
 	summary: 'What was checked and found.',
+	criteria: [
+		{ id: 'credentials', grade: 'pass', evidence: 'src/index.ts:12' },
+		// …one entry for every criterion id
+	],
+	metadata: {
+		model: 'unknown',
+		harness_name: 'unknown',
+		source_coverage: 'full_source',
+	},
 })
 ```
 
+Optional `metadata` is self-reported: `model`, `harness_name`,
+`harness_version`, `started_at`, and `source_coverage` (`full_source`,
+`partial`, `minified`, or `unknown`). Anything left out is stored as `unknown`.
+With `source_coverage: 'minified'`, `reviewability` cannot be `pass`. The server
+fills the rest: rubric version, the verified commit and fingerprint, the package
+version when a community listing has one, the recorded time, who recorded it,
+and the reviewer (`agent` for an MCP or OAuth client, `user` for a signed-in web
+session, otherwise `unknown` with the request source).
+
 The capability rejects a commit or fingerprint that no longer matches the
-current version, and redacts token-shaped strings from the summary. Its response
-includes `approval_url` and a `next_step` to send the owner that link. Each
-record stores who recorded it and when, and is audit-logged. The field then
-reads **Audited {date} by {auditor}** and links to the summary. A new publish or
-a changed capability set reads as not audited again. The field covers only the
+current version, rejects a record missing any criterion, and redacts
+token-shaped strings from every text field. Its response includes the grades,
+computed verdict, rubric version, metadata, `approval_url`, and a `next_step` to
+send the owner that link. Each record is audit-logged. A new publish or a
+changed capability set reads as not audited again. The field covers only the
 published version, not a paused publish waiting on the same page. Capability
 items on an approval bundle page show the same state and link to the package's
-approval page for the prompt or summary.
+approval page.
+
+### Reading an audit
+
+The field shows the verdict badge and **Audited {date} by {auditor}**. Click it
+for the summary, the metadata, and the grade table; open a row for its evidence
+and fix step. An audit recorded before the rubric keeps its verdict (an old
+`concerns` reads as **Fix first**) and says it has no per-criterion grades, with
+a prompt to re-audit for the full rubric. It still counts as the audit for that
+version.
+
+When a package is internet-visible, its package page also shows the verdict, the
+grade table, and the model, harness, audited commit, and date. That holds for
+the community listing and for a signed-in visitor who cannot open an unlisted
+package (the "You don't have access" page next to **Open the app**). It never
+shows the owner prompt, summary, or recorder. Packages that are not
+internet-visible show no audit publicly.
 
 The audit is informational. It never approves capabilities or makes a package
 internet-visible; Approve stays the owner's own click, except for self-publish

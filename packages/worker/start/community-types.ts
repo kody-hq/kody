@@ -1,3 +1,4 @@
+import type { PackageSecurityAuditView } from '#universal/package-security-audit-rubric.ts'
 import type { PackageRepoActions } from '#universal/package-repo-actions.ts'
 import type { HighlightedCode } from '#universal/highlighted-code.ts'
 import type {
@@ -33,6 +34,8 @@ export type CommunityDetailApiPayload = {
 	kodyId: string
 	isPrivate: boolean
 	invocationUrlOrigin: string
+	/** Graded security audit, only for an internet-visible package. */
+	securityAudit?: PackageSecurityAuditView | null
 }
 
 export type CommunityInstallApiPayload = {

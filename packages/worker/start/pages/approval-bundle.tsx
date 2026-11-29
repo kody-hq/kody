@@ -7,6 +7,7 @@ import {
 } from './account-management-components.tsx'
 import { auditedLabel } from './package-security-audit-field.tsx'
 import { packageSecurityAuditAnchor } from '#universal/package-security-audit-prompt.ts'
+import { packageSecurityAuditVerdictLabels } from '#universal/package-security-audit-rubric.ts'
 import { useState, useRef, type ReactNode } from 'react'
 import type { CSSObject } from '@emotion/react'
 import {
@@ -480,7 +481,11 @@ export function ApprovalBundleRoute({
 							) : (
 								<>
 									{auditedLabel(item.securityAudit)} ·{' '}
-									{item.securityAudit.verdict === 'pass' ? 'Pass' : 'Concerns'}
+									{
+										packageSecurityAuditVerdictLabels[
+											item.securityAudit.verdict
+										]
+									}
 								</>
 							)}
 						</SiteLink>

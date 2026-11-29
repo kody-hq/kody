@@ -39,6 +39,7 @@ import {
 	deleteApprovalBundlesForMember,
 } from './repo.ts'
 import { createApprovalBundle, loadApprovalBundleView } from './service.ts'
+import { legacyPackageSecurityAudit } from '#worker/package-capabilities/security-audit.test-support.ts'
 
 const mocks = vi.hoisted(() => ({ loadPackageManifestBySourceId: vi.fn() }))
 
@@ -1008,22 +1009,22 @@ test('a capabilities item shows the security audit for the current version only'
 	expect(before.securityAudit).toEqual({ status: 'not_audited' })
 	expect(before.fingerprint).toEqual(expect.any(String))
 
-	await insertPackageSecurityAudit(t.db, {
-		id: 'audit-1',
-		packageId: t.savedPackage.id,
-		ownerUserId: t.acmeId,
-		publishedCommit: 'commit-1',
-		fingerprint: before.fingerprint!,
-		verdict: 'concerns',
-		summary: 'Slack webhook host is broader than needed.',
-		auditorLabel: 'Audit Agent',
-		recordedByUserId: t.people.bea.personId,
-		recordedAt: '2026-10-14T15:30:00.000Z',
-	})
+	await insertPackageSecurityAudit(
+		t.db,
+		legacyPackageSecurityAudit({
+			packageId: t.savedPackage.id,
+			ownerUserId: t.acmeId,
+			publishedCommit: 'commit-1',
+			fingerprint: before.fingerprint!,
+			verdict: 'fix_first',
+			summary: 'Slack webhook host is broader than needed.',
+			recordedByUserId: t.people.bea.personId,
+		}),
+	)
 	const after = await loadApprovalItemView(t.viewerFor('bea'), ref)
 	expect(after.securityAudit).toEqual({
 		status: 'audited',
-		verdict: 'concerns',
+		verdict: 'fix_first',
 		auditor: 'Audit Agent',
 		recordedAt: '2026-10-14T15:30:00.000Z',
 	})

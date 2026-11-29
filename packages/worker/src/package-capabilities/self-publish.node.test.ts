@@ -385,7 +385,7 @@ test('self-publish needs a passing security audit for the current commit and fin
 	)
 
 	mockModule.loadCurrentPackageSecurityAudit.mockResolvedValueOnce({
-		verdict: 'concerns',
+		verdict: 'do_not_approve',
 		summary: 'Look closer.',
 		auditor: 'Audit agent',
 		recordedBy: null,
@@ -394,7 +394,8 @@ test('self-publish needs a passing security audit for the current commit and fin
 	await expect(evaluate()).resolves.toEqual(
 		expect.objectContaining({
 			eligible: false,
-			blocker: 'audit_concerns',
+			blocker: 'audit_not_passed',
+			reasons: [{ kind: 'audit_not_passed', verdict: 'do_not_approve' }],
 		}),
 	)
 

@@ -7,7 +7,10 @@ import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import type { AccountPackageSecurityAudit } from '#universal/loader-data.ts'
 import { packageSecurityAuditAnchor } from '#universal/package-security-audit-prompt.ts'
-import { Badge } from '../components/badge.tsx'
+import {
+	PackageSecurityAuditReport,
+	PackageSecurityAuditVerdictBadge,
+} from '../components/package-security-audit-report.tsx'
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
@@ -78,12 +81,7 @@ export function PackageSecurityAuditField({
 				</button>
 			) : (
 				<p css={auditedRowCss}>
-					<Badge
-						data-testid="package-security-audit-verdict"
-						tone={audit.verdict === 'pass' ? 'accent' : 'warning'}
-					>
-						{audit.verdict === 'pass' ? 'Pass' : 'Concerns'}
-					</Badge>
+					<PackageSecurityAuditVerdictBadge verdict={audit.verdict} />
 					<a
 						ref={openFromHash}
 						href={`#${packageSecurityAuditAnchor}`}
@@ -116,7 +114,7 @@ export function PackageSecurityAuditField({
 					aria-label={
 						audit.status === 'not_audited'
 							? 'Ask your agent for a security audit'
-							: 'Security audit summary'
+							: 'Security audit'
 					}
 					data-testid="package-security-audit-dialog"
 					size="lg"
@@ -162,15 +160,16 @@ export function PackageSecurityAuditField({
 						) : (
 							<>
 								<h3 id={dialogTitleId} css={dialogTitleCss}>
-									Security audit summary
+									Security audit
 								</h3>
-								<p css={dialogTextCss}>
-									{auditedLabel(audit)}
-									{audit.recordedBy ? ` · recorded by ${audit.recordedBy}` : ''}
-									{' · '}
-									{audit.verdict === 'pass'
-										? 'No concerns found'
-										: 'Concerns found'}
+								<p css={auditedRowCss}>
+									<PackageSecurityAuditVerdictBadge verdict={audit.verdict} />
+									<span css={dialogTextCss}>
+										{auditedLabel(audit)}
+										{audit.recordedBy
+											? ` · recorded by ${audit.recordedBy}`
+											: ''}
+									</span>
 								</p>
 								<p
 									data-testid="package-security-audit-summary"
@@ -178,6 +177,22 @@ export function PackageSecurityAuditField({
 								>
 									{audit.summary}
 								</p>
+								<PackageSecurityAuditReport audit={audit} detail />
+								{audit.reauditPrompt ? (
+									<details data-testid="package-security-audit-reaudit">
+										<summary css={linkButtonCss}>
+											Re-audit for the full rubric
+										</summary>
+										<pre css={promptCss}>{audit.reauditPrompt}</pre>
+										<CopyTextButton
+											value={audit.reauditPrompt}
+											idleLabel="Copy prompt"
+											ariaLabel="Copy security audit prompt"
+											variant="pill"
+											size="sm"
+										/>
+									</details>
+								) : null}
 								<div css={dialogActionsCss}>
 									<Button
 										type="button"

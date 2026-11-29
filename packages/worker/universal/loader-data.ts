@@ -4,6 +4,7 @@ import type {
 	SessionInsightsView,
 } from './session-analytics.ts'
 import type { PackageAppCpuSummary } from './package-app-cpu-samples.ts'
+import type { OwnerPackageSecurityAuditView } from './package-security-audit-rubric.ts'
 import type {
 	BlogCategorySlug,
 	BlogSeriesSlug,
@@ -2735,6 +2736,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 			field?: string
 			needCount?: number
 			executorNeedCount?: number
+			verdict?: string
 			needs?: Array<{ key: string; description: string }>
 			credentialId?: string
 			name?: string
@@ -2764,16 +2766,14 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 export type AccountPackageSecurityAudit =
 	| { status: 'unpublished' }
 	| { status: 'not_audited'; prompt: string }
-	| {
+	| ({
 			status: 'audited'
-			verdict: 'pass' | 'concerns'
-			summary: string
-			/** Agent or person named by the recorder, else the recorder. */
-			auditor: string
-			/** `@username` that recorded it, when different from `auditor`. */
-			recordedBy: string | null
-			recordedAt: string
-	  }
+			/**
+			 * Copyable prompt inviting a re-audit, only for an audit that
+			 * predates the rubric (`criteria` null).
+			 */
+			reauditPrompt: string | null
+	  } & OwnerPackageSecurityAuditView)
 
 export type AccountPackagesSort = 'updated' | 'created' | 'name'
 

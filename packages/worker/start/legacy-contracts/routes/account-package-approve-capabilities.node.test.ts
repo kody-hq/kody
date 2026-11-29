@@ -4,6 +4,15 @@ import { expect, test } from 'vitest'
 import { AccountPackageApproveCapabilitiesRoute } from '../../pages/account-package-approve-capabilities.tsx'
 import type { AccountPackageApproveCapabilitiesLoaderData } from '#universal/loader-data.ts'
 import { buildPackageSecurityAuditPrompt } from '#universal/package-security-audit-prompt.ts'
+import {
+	gradePackageSecurityAuditCriteria,
+	packageSecurityAuditCriterionIds,
+	type PackageSecurityAuditView,
+} from '#universal/package-security-audit-rubric.ts'
+import {
+	PackageSecurityAuditReport,
+	PublicPackageSecurityAuditSection,
+} from '../../components/package-security-audit-report.tsx'
 
 const approveHref = '/@kody/mau-chart/approve-capabilities'
 const packageId = 'ae81fd4e-7c1b-4b8e-9d0a-6f2b1c3d4e5f'
@@ -493,16 +502,86 @@ test('a credential shared with app visitors says so in plain language', async ()
 	expect(idMentions(html)).toBe(idMentions(singleEntry))
 })
 
+const gradedAudit: PackageSecurityAuditView = {
+	verdict: 'fix_first',
+	publishedCommit,
+	rubricVersion: 'kody-package-audit-2026-11',
+	criteria: gradePackageSecurityAuditCriteria(
+		packageSecurityAuditCriterionIds.map((id) =>
+			id === 'hosts'
+				? {
+						id,
+						grade: 'fail',
+						evidence: 'src/index.ts:12',
+						fix: 'Allowlist api.usefathom.com.',
+					}
+				: { id, grade: id === 'prior-diff' ? 'not_applicable' : 'pass' },
+		),
+	),
+	metadata: {
+		publishedCommit,
+		packageVersion: 'unknown',
+		model: 'claude-opus-4',
+		harnessName: 'unknown',
+		harnessVersion: 'unknown',
+		sourceCoverage: 'full_source',
+		reviewerActor: 'agent',
+		requestSource: 'mcp',
+		startedAt: 'unknown',
+		recordedAt: '2026-10-14T15:30:00.000Z',
+	},
+}
+
+test('the audit report shows the verdict, metadata, and every grade, with evidence behind the row', async () => {
+	const html = await renderToString(
+		jsx(PackageSecurityAuditReport, { audit: gradedAudit, detail: true }),
+	)
+	const text = html.replace(/<[^>]*>/g, ' ')
+	expect(
+		html.match(/data-testid="package-security-audit-criterion"/g),
+	).toHaveLength(13)
+	expect(html).toContain('data-criterion="hosts" data-grade="fail"')
+	expect(html).toMatch(/<details><summary[^>]*>.*Network hosts/)
+	expect(text).toContain('src/index.ts:12')
+	expect(text).toContain('Allowlist api.usefathom.com.')
+	expect(text).toContain('claude-opus-4')
+	expect(text).toContain('Full source')
+	expect(text).toContain('Agent')
+	expect(text).toContain(publishedCommit.slice(0, 12))
+
+	const legacy = await renderToString(
+		jsx(PackageSecurityAuditReport, {
+			audit: { ...gradedAudit, rubricVersion: null, criteria: null },
+		}),
+	)
+	expect(legacy).toContain('This audit predates the graded rubric')
+	expect(legacy).not.toContain('data-testid="package-security-audit-criterion"')
+})
+
+test('the public audit section shows grades and metadata without the owner prompt or recorder', async () => {
+	const html = await renderToString(
+		jsx(PublicPackageSecurityAuditSection, { audit: gradedAudit }),
+	)
+	expect(html).toContain('>Fix first<')
+	expect(
+		html.match(/data-testid="package-security-audit-criterion"/g),
+	).toHaveLength(13)
+	expect(html).not.toContain('package-security-audit-prompt')
+	expect(html).not.toContain('Reviewer')
+	expect(html).not.toContain('Started')
+})
+
 test('security audit shows who audited when, with a link to the summary', async () => {
 	const html = await render(
 		loaderData({
 			securityAudit: {
 				status: 'audited',
-				verdict: 'concerns',
+				...gradedAudit,
 				summary: 'FATHOM_API_KEY is only sent to api.usefathom.com.',
 				auditor: 'Audit Agent',
 				recordedBy: '@kody',
 				recordedAt: '2026-10-14T15:30:00.000Z',
+				reauditPrompt: null,
 			},
 		}),
 	)
@@ -516,7 +595,7 @@ test('security audit shows who audited when, with a link to the summary', async 
 		/<time dateTime="2026-10-14T15:30:00.000Z">2026-10-14<\/time>/,
 	)
 	expect(field).toContain('href="#security-audit"')
-	expect(field).toContain('>Concerns<')
+	expect(field).toContain('>Fix first<')
 	expect(field).not.toContain('role="dialog"')
 	expect(field).not.toContain('No security audit performed')
 	expect(field).not.toContain(publishedCommit)

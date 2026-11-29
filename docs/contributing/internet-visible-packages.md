@@ -163,7 +163,7 @@ the settings toggle turns internet-visible on, and when
 `packageSecurityAuditRecord` records a `pass` while a `went_public` request is
 pending. Anything that fails a check stays pending for the owner, and the
 response's `self_publish_blocker` names the first failed check (`not_audited`
-and `audit_concerns` for the audit).
+and `audit_not_passed` for the audit).
 
 `selfPublishPackage` then records the capability pin (refusing if the package
 was published again since the audited commit), enqueues or reuses the one

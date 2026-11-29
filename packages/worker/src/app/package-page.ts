@@ -37,6 +37,8 @@ import type {
 	CommunityDetailLoaderData,
 } from '#universal/loader-data.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
+import { loadPublicPackageSecurityAudit } from '#worker/package-capabilities/security-audit-state.ts'
+import type { PackageSecurityAuditView } from '#universal/package-security-audit-rubric.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 
 export type PackagePageAccess =
@@ -60,6 +62,8 @@ export type PackagePageAccess =
 			 * package page is closed, but the app itself is not.
 			 */
 			packageAppHref?: string | null
+			/** Public graded audit, only when the package is internet-visible. */
+			securityAudit?: PackageSecurityAuditView
 	  }
 	| {
 			kind: 'page'
@@ -659,6 +663,10 @@ async function resolvePackagePageForViewer(
 					})
 				: null
 			const packageAppHref = links?.packageAppHref ?? null
+			const securityAudit = await loadPublicPackageSecurityAudit(
+				input.env.APP_DB,
+				target.savedPackage,
+			)
 			return {
 				kind: 'no_access',
 				username: target.username,
@@ -666,6 +674,7 @@ async function resolvePackagePageForViewer(
 				packageName: target.savedPackage.name,
 				viewerUsername: viewer.username ?? 'unknown',
 				...(packageAppHref ? { packageAppHref } : {}),
+				...(securityAudit ? { securityAudit } : {}),
 			}
 		}
 		return { kind: 'not_found' }

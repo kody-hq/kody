@@ -29,6 +29,10 @@ import {
 	MenuSeparator,
 	MenuTrigger,
 } from '../components/menu.tsx'
+import {
+	PackageSecurityAuditReport,
+	PublicPackageSecurityAuditSection,
+} from '../components/package-security-audit-report.tsx'
 import { Table } from '../components/table.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { TextLink } from '../components/text-link.tsx'
@@ -40,10 +44,48 @@ import { Tooltip } from '../components/tooltip.tsx'
 import { AccountSectionTabs } from './account-section-tabs.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
+	gradePackageSecurityAuditCriteria,
+	packageSecurityAuditCriterionIds,
+	packageSecurityAuditRubricVersion,
+	type PackageSecurityAuditView,
+} from '#universal/package-security-audit-rubric.ts'
+import {
 	visuallyHiddenCss,
 	type ButtonSize,
 	type ButtonVariant,
 } from '#universal/styles/style-primitives.ts'
+
+const galleryAudit: PackageSecurityAuditView = {
+	verdict: 'fix_first',
+	publishedCommit: '34f338c19f91c698c3a28edd2992e0ab87dcb4e0',
+	rubricVersion: packageSecurityAuditRubricVersion,
+	criteria: gradePackageSecurityAuditCriteria(
+		packageSecurityAuditCriterionIds.map((id) =>
+			id === 'hosts'
+				? {
+						id,
+						grade: 'fail',
+						evidence: 'src/sync.ts:42',
+						fix: 'Allowlist api.usefathom.com before fetching.',
+					}
+				: id === 'resource-abuse'
+					? { id, grade: 'not_checked', note: 'No job config in this version.' }
+					: { id, grade: id === 'prior-diff' ? 'not_applicable' : 'pass' },
+		),
+	),
+	metadata: {
+		publishedCommit: '34f338c19f91c698c3a28edd2992e0ab87dcb4e0',
+		packageVersion: '1.4.0',
+		model: 'claude-opus-4',
+		harnessName: 'Cursor',
+		harnessVersion: '2.1.0',
+		sourceCoverage: 'full_source',
+		reviewerActor: 'agent',
+		requestSource: 'mcp',
+		startedAt: '2026-11-29T20:00:00.000Z',
+		recordedAt: '2026-11-29T20:12:00.000Z',
+	},
+}
 
 const variants: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger']
 const sizes: ButtonSize[] = ['xs', 'sm', 'md', 'lg']
@@ -326,6 +368,31 @@ const uiGallerySections: ReadonlyArray<{
 					</Badge>
 				))}
 			</GalleryRow>
+		),
+	},
+	{
+		id: 'security-audit',
+		title: 'Security audit report',
+		render: () => (
+			<>
+				<GalleryRow label="approval page">
+					<div css={{ width: '100%' }}>
+						<PackageSecurityAuditReport audit={galleryAudit} detail />
+					</div>
+				</GalleryRow>
+				<GalleryRow label="public package page">
+					<div css={{ width: '100%' }}>
+						<PublicPackageSecurityAuditSection audit={galleryAudit} />
+					</div>
+				</GalleryRow>
+				<GalleryRow label="before the rubric">
+					<div css={{ width: '100%' }}>
+						<PackageSecurityAuditReport
+							audit={{ ...galleryAudit, rubricVersion: null, criteria: null }}
+						/>
+					</div>
+				</GalleryRow>
+			</>
 		),
 	},
 	{

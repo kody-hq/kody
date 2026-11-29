@@ -27,6 +27,10 @@ vi.mock('#worker/package-capabilities/self-publish.ts', () => ({
 		mockModule.applyMatchingPinInternetVisible(...args),
 }))
 
+vi.mock('#worker/package-capabilities/security-audits-repo.ts', () => ({
+	getPreviousAuditedCommit: async () => null,
+}))
+
 vi.mock('#worker/package-capabilities/security-audit-state.ts', () => ({
 	loadCurrentPackageSecurityAudit: (...args: Array<unknown>) =>
 		mockModule.loadCurrentPackageSecurityAudit(...args),
