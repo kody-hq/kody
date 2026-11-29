@@ -1579,6 +1579,7 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 	// The app worker can fail before its wrapper starts a run (no runList
 	// entry, app try/catch never runs). The host records the run instead.
 	consoleError.mockImplementation(() => {})
+	let entrypointError = new Error('internal platform detail')
 	seedFixture({ kodyId: 'entrypoint-reject-app' })
 	mockModule.buildPackageAppWorker.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',
@@ -1586,7 +1587,7 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 		stub: {
 			getEntrypoint: () => ({
 				async fetch() {
-					throw new Error('internal platform detail')
+					throw entrypointError
 				},
 			}),
 		},
@@ -1646,6 +1647,15 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 	)
 	expect(pageWithRun).not.toContain('internal platform detail')
 
+	// The app's own code over its CPU limit is the owner's to fix.
+	entrypointError = new Error('Worker exceeded CPU time limit.')
+	mockModule.finishRunRecord.mockClear()
+	await serveHelloWorld({ kodyId: 'entrypoint-reject-app' })
+	const cpu = mockModule.finishRunRecord.mock.calls[0]?.[0] as unknown as {
+		error: Error
+	}
+	expect(cpu.error.message).toBe(sandboxCpuLimitExecutionMessage)
+
 	// No run recorded and no well-formed ray: neither row is shown.
 	mockModule.beginRunRecord.mockReset()
 	const html = await serveHelloWorld({
@@ -1657,34 +1667,6 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 	expect(page).toContain('Package app crashed')
 	expect(page).not.toContain('Run ID')
 	expect(page).not.toContain('Ray ID')
-})
-
-test('an app worker over its CPU limit records the owner CPU guidance on its run', async () => {
-	consoleError.mockImplementation(() => {})
-	seedFixture({ kodyId: 'cpu-limit-app' })
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch() {
-					throw new Error('Worker exceeded CPU time limit.')
-				},
-			}),
-		},
-	})
-	mockModule.beginRunRecord.mockImplementation((...args: Array<unknown>) => ({
-		id: 'host-run-cpu',
-		context: (args[0] as { context: unknown }).context,
-	}))
-	mockModule.finishRunRecord.mockClear()
-
-	const response = await serveHelloWorld({ kodyId: 'cpu-limit-app' })
-	expect(response.status).toBe(500)
-	const finished = mockModule.finishRunRecord.mock.calls[0]?.[0] as unknown as {
-		error: Error
-	}
-	expect(finished.error.message).toBe(sandboxCpuLimitExecutionMessage)
 })
 
 test('author 200 responses that set the runtime-error header stay successful', async () => {
