@@ -1,3 +1,5 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
 import { dispatchCommunityActivityRecordedSubscriptionEvent } from './activity-package-subscriptions.ts'
 import type { CommunityActivityDispatchQueueMessage } from './activity-dispatch-queue-producer.ts'
 import { CommunityActivityDispatchCancelledError } from './errors.ts'
@@ -31,36 +33,39 @@ function parseCommunityActivityDispatchQueueMessage(
 	}
 }
 
-export async function handleCommunityActivityDispatchQueue(
-	batch: MessageBatch<unknown>,
-	env: Env,
-	_ctx: ExecutionContext,
-) {
+export const handleCommunityActivityDispatchQueue = Effect.fn(
+	'community.activity-dispatch-queue.handleCommunityActivityDispatchQueue',
+)(function* (batch: MessageBatch<unknown>, env: Env, _ctx: ExecutionContext) {
 	for (const queueMessage of batch.messages) {
 		const parsed = parseCommunityActivityDispatchQueueMessage(queueMessage.body)
 		if (!parsed) {
 			queueMessage.ack()
 			continue
 		}
-		try {
-			await dispatchCommunityActivityRecordedSubscriptionEvent({
+		yield* Effect.gen(function* () {
+			yield* dispatchCommunityActivityRecordedSubscriptionEvent({
 				env,
 				...parsed,
 			})
 			queueMessage.ack()
-		} catch (error) {
-			if (error instanceof CommunityActivityDispatchCancelledError) {
-				queueMessage.ack()
-				continue
-			}
-			console.error('community-activity-dispatch-queue-processing-failed', {
-				queueMessageId: queueMessage.id,
-				...parsed,
-				error,
-			})
-			queueMessage.retry({
-				delaySeconds: communityActivityDispatchRetryDelaySeconds,
-			})
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+					if (error instanceof CommunityActivityDispatchCancelledError) {
+						queueMessage.ack()
+						return
+					}
+					console.error('community-activity-dispatch-queue-processing-failed', {
+						queueMessageId: queueMessage.id,
+						...parsed,
+						error,
+					})
+					queueMessage.retry({
+						delaySeconds: communityActivityDispatchRetryDelaySeconds,
+					})
+				}),
+			),
+		)
 	}
-}
+})

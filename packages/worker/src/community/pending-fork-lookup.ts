@@ -1,9 +1,5 @@
-/**
- * soft-delete-read-filter: opt-out
- * The pending-fork lookup intentionally matches saved_packages rows whether or
- * not they are soft-deleted: any row means the fork was published before, so
- * it is not pending.
- */
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { communityForkSelectColumns, mapCommunityForkRow } from './repo.ts'
 import type { CommunityForkRecord } from './types.ts'
 
@@ -34,18 +30,23 @@ export function buildPendingCommunityForkLookupMessage(input: {
  * the fork's source session instead. Any saved package row, even a
  * soft-deleted one, means the fork was published before and is not pending.
  */
-export async function findPendingCommunityForkForLookup(
+export const findPendingCommunityForkForLookup = Effect.fn(
+	'community.pending-fork-lookup.findPendingCommunityForkForLookup',
+)(function* (
 	db: D1Database,
 	input: {
 		forkerUserId: string
 		packageIdOrKodyId: string
 	},
-): Promise<CommunityForkRecord | null> {
+) {
 	const ref = input.packageIdOrKodyId.trim()
 	if (!ref) return null
-	const row = await db
-		.prepare(
-			`SELECT ${communityForkSelectColumns}
+	const row = yield* d1(
+		'community.pending-fork-lookup.findPendingCommunityForkForLookup.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityForkSelectColumns}
 			FROM community_forks
 			WHERE forker_user_id = ?
 				AND (forked_package_id = ? OR target_kody_id = ?)
@@ -56,8 +57,9 @@ export async function findPendingCommunityForkForLookup(
 				)
 			ORDER BY created_at DESC
 			LIMIT 1`,
-		)
-		.bind(input.forkerUserId, ref, ref)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.forkerUserId, ref, ref)
+				.first<Record<string, unknown>>(),
+	)
 	return row ? mapCommunityForkRow(row) : null
-}
+})

@@ -1,3 +1,4 @@
+import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
 const maxPackageManifestVersionLength = 64
 
 export function normalizePackageManifestVersion(
@@ -24,12 +25,7 @@ export function readPackageManifestVersion(
 	content: string | null | undefined,
 ): string | null {
 	if (content == null || content.trim() === '') return null
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(content)
-	} catch {
-		return null
-	}
+	const parsed = parseJsonWithFallback<unknown>(content, null)
 	if (parsed == null || typeof parsed !== 'object' || Array.isArray(parsed)) {
 		return null
 	}

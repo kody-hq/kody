@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -88,14 +89,16 @@ function setup(packageOwners: Array<string>) {
 			.prepare(`SELECT id, attempts FROM marketing_consent_outbox`)
 			.all() as Array<{ id: string; attempts: number }>
 	const record = async () => {
-		await recordMarketingConsentChange({
-			env,
-			stableUserId: signupId,
-			optedIn: true,
-			source: 'newsletter_page',
-			occurredAt: now.toISOString(),
-			now,
-		})
+		await runEdge(
+			recordMarketingConsentChange({
+				env,
+				stableUserId: signupId,
+				optedIn: true,
+				source: 'newsletter_page',
+				occurredAt: now.toISOString(),
+				now,
+			}),
+		)
 		return outbox()[0]!.id
 	}
 	return { env, outbox, record }
@@ -123,7 +126,7 @@ test('a package owned by the allowlisted kody org receives the consent change', 
 	const { env, outbox, record } = setup([kodyOrgId])
 	const outboxId = await record()
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId })),
 	).resolves.toEqual({ delivered: 1 })
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledTimes(1)
 	expect(mocks.invokePackageSubscription.mock.calls[0]![0]).toMatchObject({
@@ -146,7 +149,7 @@ test('a package owned by an org that is not allowlisted does not receive it, and
 	const { env, outbox, record } = setup([otherOrgId])
 	const outboxId = await record()
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId })),
 	).resolves.toEqual({ delivered: 0 })
 	expect(mocks.listSavedPackagesByUserId).not.toHaveBeenCalledWith(
 		expect.anything(),
@@ -160,7 +163,7 @@ test('the row stays queued, uncounted, when nobody subscribes', async () => {
 	const { env, outbox, record } = setup([])
 	const outboxId = await record()
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId })),
 	).resolves.toEqual({ delivered: 0 })
 	expect(mocks.invokePackageSubscription).not.toHaveBeenCalled()
 	expect(outbox()).toEqual([{ id: outboxId, attempts: 0 }])
@@ -174,11 +177,11 @@ test('the row stays queued while the subscription is not turned on, then deliver
 		body: { ok: true, skipped: { reason: 'no_enablement_on' } },
 	})
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId })),
 	).resolves.toEqual({ delivered: 0 })
 	expect(outbox()).toEqual([{ id: outboxId, attempts: 0 }])
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId })),
 	).resolves.toEqual({ delivered: 1 })
 	expect(outbox()).toEqual([])
 })

@@ -1,4 +1,3 @@
-/** Max platform feedback submissions per account in a rolling 24-hour window. */
 export const platformFeedbackSubmissionRateLimit = 20
 
 /** Rolling window length for `platformFeedbackSubmissionRateLimit`. */

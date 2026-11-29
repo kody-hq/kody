@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { getOgPalette, type OgTheme } from '#worker/og/palette.ts'
 import {
 	createOgFrame,
@@ -97,9 +98,11 @@ function createGuideOgMarkup(input: GuideOgImageInput): SatoriElement {
 	})
 }
 
-export async function renderGuideOgImage(
-	input: GuideOgImageInput & { assets?: OgAssetsFetcher },
-): Promise<Uint8Array<ArrayBuffer>> {
-	await ensureRenderPipelineReady({ assets: input.assets })
-	return renderOgImage(createGuideOgMarkup(input), { assets: input.assets })
-}
+export const renderGuideOgImage = Effect.fn(
+	'guides.og-image.renderGuideOgImage',
+)(function* (input: GuideOgImageInput & { assets?: OgAssetsFetcher }) {
+	yield* ensureRenderPipelineReady({ assets: input.assets })
+	return yield* renderOgImage(createGuideOgMarkup(input), {
+		assets: input.assets,
+	})
+})

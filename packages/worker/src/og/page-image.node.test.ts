@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { publicOgPages } from '#universal/og-pages.ts'
 import { getOgPalette } from '#worker/og/palette.ts'
@@ -18,7 +19,7 @@ function expectPngBytes(png: Uint8Array) {
 
 const render = (
 	options: Partial<Parameters<typeof renderPageOgImage>[0]> = {},
-) => renderPageOgImage({ page: publicOgPages.home, ...options })
+) => runEdge(renderPageOgImage({ page: publicOgPages.home, ...options }))
 const samePng = (a: Uint8Array, b: Uint8Array) =>
 	Buffer.from(a).equals(Buffer.from(b))
 

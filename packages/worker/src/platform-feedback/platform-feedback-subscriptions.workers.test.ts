@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { buildPublishedSourceManifestSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -76,10 +78,12 @@ async function seedUser(prefix: string) {
 }
 
 function dispatch(feedbackId: string) {
-	return dispatchPlatformFeedbackSubmittedSubscriptionEvent({
-		env: { ...env, APP_BASE_URL: platformBaseUrl },
-		feedbackId,
-	})
+	return runEdge(
+		dispatchPlatformFeedbackSubmittedSubscriptionEvent({
+			env: { ...env, APP_BASE_URL: platformBaseUrl },
+			feedbackId,
+		}),
+	)
 }
 
 async function seedSubscribedPackage(input: {
@@ -237,6 +241,13 @@ test(
 	async () => {
 		silenceIncidentalRuntimeWarnings()
 		await ensurePackageSubscriptionTestSchema(env.APP_DB)
+		await applyD1Migrations(
+			env.APP_DB,
+			(env as Env & { TEST_MIGRATIONS: D1Migration[] }).TEST_MIGRATIONS.filter(
+				(migration) =>
+					migration.name === '0200-automation-execution-settings.sql',
+			),
+		)
 		await ensurePlatformFeedbackTestSchema(env.APP_DB)
 		await ensureRbacTestSchema(env.APP_DB)
 

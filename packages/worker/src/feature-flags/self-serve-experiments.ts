@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	getFeatureFlagEvaluationsForUser,
 	setFeatureFlagUserOverride,
@@ -5,16 +7,13 @@ import {
 import {
 	selfServeExperiments,
 	type SelfServeExperimentId,
-	type SelfServeExperimentState,
 } from '#universal/feature-flags/experiments.ts'
 import type { FeatureFlagKey } from '#universal/feature-flags/registry.ts'
 
-export async function listSelfServeExperimentsForUser(
-	db: D1Database,
-	userId: number,
-	orgId: string | null = null,
-): Promise<Array<SelfServeExperimentState>> {
-	const evaluations = await getFeatureFlagEvaluationsForUser(
+export const listSelfServeExperimentsForUser = Effect.fn(
+	'feature-flags.self-serve-experiments.listSelfServeExperimentsForUser',
+)(function* (db: D1Database, userId: number, orgId: string | null = null) {
+	const evaluations = yield* getFeatureFlagEvaluationsForUser(
 		db,
 		userId,
 		orgId ? { orgId } : null,
@@ -32,22 +31,25 @@ export async function listSelfServeExperimentsForUser(
 			orgSection: 'orgSection' in experiment ? experiment.orgSection : null,
 		}
 	})
-}
+})
 
 /**
  * Turning an experiment off writes an explicit `false` override, so a later
  * audience or rollout change does not turn it back on for this person.
  */
-export async function setSelfServeExperimentForUser(
+export const setSelfServeExperimentForUser = Effect.fn(
+	'feature-flags.self-serve-experiments.setSelfServeExperimentForUser',
+)(function* (
 	db: D1Database,
 	input: { userId: number; id: SelfServeExperimentId; enabled: boolean },
 ) {
 	const experiment = selfServeExperiments.find((entry) => entry.id === input.id)
-	if (!experiment) throw new Error(`Unknown experiment: ${input.id}`)
+	if (!experiment)
+		return yield* Effect.fail(new Error(`Unknown experiment: ${input.id}`))
 	const linked: ReadonlyArray<FeatureFlagKey> =
 		'linkedFlagKeys' in experiment ? experiment.linkedFlagKeys : []
 	for (const key of [experiment.flagKey, ...linked]) {
-		await setFeatureFlagUserOverride(db, {
+		yield* setFeatureFlagUserOverride(db, {
 			key,
 			userId: input.userId,
 			enabled: input.enabled,
@@ -55,15 +57,21 @@ export async function setSelfServeExperimentForUser(
 		})
 	}
 	return experiment
-}
+})
 
 /** Numeric user id for a request actor (stable person id), or null. */
-export async function readUserIdForPerson(db: D1Database, personId: string) {
-	const row = await db
-		.prepare(
-			`SELECT id FROM users WHERE stable_user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(personId)
-		.first<{ id: number }>()
+export const readUserIdForPerson = Effect.fn(
+	'feature-flags.self-serve-experiments.readUserIdForPerson',
+)(function* (db: D1Database, personId: string) {
+	const row = yield* d1(
+		'feature-flags.self-serve-experiments.readUserIdForPerson.first',
+		() =>
+			db
+				.prepare(
+					`SELECT id FROM users WHERE stable_user_id = ? AND deleted_at IS NULL`,
+				)
+				.bind(personId)
+				.first<{ id: number }>(),
+	)
 	return row?.id ?? null
-}
+})

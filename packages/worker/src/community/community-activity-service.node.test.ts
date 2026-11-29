@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -121,31 +122,35 @@ test('admin community activity reads forks and latest ratings newest-first with 
 		['fork-2', 'listing-1', 2],
 		['fork-3', 'listing-2', 3],
 	] as const) {
-		await insertCommunityFork(db, {
-			id,
-			listing_id: listingId,
-			forker_user_id: 'user-forker',
-			origin_commit: 'commit-1',
-			forked_package_id: `package-${id}`,
-			forked_source_id: `source-${id}`,
-			target_kody_id: `target-${id}`,
-			listing_name: listings[listingId].name,
-			listing_kody_id: listings[listingId].kodyId,
-			created_at: `2026-07-20T00:0${minute}:00.000Z`,
-		})
+		await runEdge(
+			insertCommunityFork(db, {
+				id,
+				listing_id: listingId,
+				forker_user_id: 'user-forker',
+				origin_commit: 'commit-1',
+				forked_package_id: `package-${id}`,
+				forked_source_id: `source-${id}`,
+				target_kody_id: `target-${id}`,
+				listing_name: listings[listingId].name,
+				listing_kody_id: listings[listingId].kodyId,
+				created_at: `2026-07-20T00:0${minute}:00.000Z`,
+			}),
+		)
 	}
 
 	const rate = (id: string, stars: number, effort: number, minute: number) =>
-		upsertCommunityRating(db, {
-			id,
-			listing_id: 'listing-1',
-			user_id: ownerIdFromStored('user-rater'),
-			stars,
-			adaptation_effort: effort,
-			note: 'not exposed',
-			created_at: `2026-07-20T00:0${minute}:00.000Z`,
-			updated_at: `2026-07-20T00:0${minute}:00.000Z`,
-		})
+		runEdge(
+			upsertCommunityRating(db, {
+				id,
+				listing_id: 'listing-1',
+				user_id: ownerIdFromStored('user-rater'),
+				stars,
+				adaptation_effort: effort,
+				note: 'not exposed',
+				created_at: `2026-07-20T00:0${minute}:00.000Z`,
+				updated_at: `2026-07-20T00:0${minute}:00.000Z`,
+			}),
+		)
 	expect((await rate('rating-original', 4, 3, 4)).id).toBe('rating-original')
 	expect(await rate('rating-replacement', 5, 1, 5)).toMatchObject({
 		id: 'rating-original',
@@ -165,38 +170,48 @@ test('admin community activity reads forks and latest ratings newest-first with 
 		stars: 5,
 		adaptationEffort: 1,
 	}
-	const firstPage = await listCommunityActivityForAdmin({ db, pageSize: 2 })
+	const firstPage = await runEdge(
+		listCommunityActivityForAdmin({ db, pageSize: 2 }),
+	)
 	expect(firstPage).toMatchObject({ total: 4, page: 1, pageSize: 2 })
 	expect(firstPage.items).toEqual([ratingActivity, fork3Activity])
 
-	const clamped = await listCommunityActivityForAdmin({
-		db,
-		page: 99,
-		pageSize: 2,
-	})
+	const clamped = await runEdge(
+		listCommunityActivityForAdmin({
+			db,
+			page: 99,
+			pageSize: 2,
+		}),
+	)
 	expect(clamped.page).toBe(2)
 	expect(clamped.items.map((item) => item.id)).toEqual(['fork-2', 'fork-1'])
 
-	const filtered = await listCommunityActivityForAdmin({
-		db,
-		kind: 'rating',
-		listingId: 'listing-1',
-	})
+	const filtered = await runEdge(
+		listCommunityActivityForAdmin({
+			db,
+			kind: 'rating',
+			listingId: 'listing-1',
+		}),
+	)
 	expect(filtered.total).toBe(1)
 	expect(filtered.items).toEqual([ratingActivity])
 	expect(
-		await getCommunityActivityForAdmin({
-			db,
-			kind: 'rating',
-			activityId: 'rating-original',
-		}),
+		await runEdge(
+			getCommunityActivityForAdmin({
+				db,
+				kind: 'rating',
+				activityId: 'rating-original',
+			}),
+		),
 	).toEqual(ratingActivity)
 
 	sqlite.prepare(`DELETE FROM community_listings WHERE id = 'listing-2'`).run()
-	const deletedListingActivity = await listCommunityActivityForAdmin({
-		db,
-		kind: 'fork',
-		listingId: 'listing-2',
-	})
+	const deletedListingActivity = await runEdge(
+		listCommunityActivityForAdmin({
+			db,
+			kind: 'fork',
+			listingId: 'listing-2',
+		}),
+	)
 	expect(deletedListingActivity.items).toEqual([fork3Activity])
 })

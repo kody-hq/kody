@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import type { CommunityForkRecord } from './types.ts'
@@ -88,14 +89,16 @@ beforeEach(() => {
 })
 
 test('follow alias emits the historical community.fork.upstream_updated payload', async () => {
-	const result = await deliverCommunityForkUpstreamUpdatedAlias({
-		env: {
-			APP_DB: {} as D1Database,
-			BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
-			APP_BASE_URL: 'https://heykody.dev',
-		} as Env,
-		alias,
-	})
+	const result = await runEdge(
+		deliverCommunityForkUpstreamUpdatedAlias({
+			env: {
+				APP_DB: {} as D1Database,
+				BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
+				APP_BASE_URL: 'https://heykody.dev',
+			} as Env,
+			alias,
+		}),
+	)
 	expect(result).toBe('delivered')
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledTimes(1)
 	const call = mocks.invokePackageSubscription.mock.calls[0]?.[0] as {
@@ -136,13 +139,15 @@ test('a 429 credit denial is recorded as zero_credits and does not throw', async
 		body: { error: { code: 'entitlement_limit_exceeded' } },
 	})
 	await expect(
-		deliverCommunityForkUpstreamUpdatedAlias({
-			env: {
-				APP_DB: {} as D1Database,
-				BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
-				APP_BASE_URL: 'https://heykody.dev',
-			} as Env,
-			alias,
-		}),
+		runEdge(
+			deliverCommunityForkUpstreamUpdatedAlias({
+				env: {
+					APP_DB: {} as D1Database,
+					BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
+					APP_BASE_URL: 'https://heykody.dev',
+				} as Env,
+				alias,
+			}),
+		),
 	).resolves.toBe('zero_credits')
 })

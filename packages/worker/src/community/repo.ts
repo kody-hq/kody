@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { communityListingState } from './community-listing-state.ts'
 import { communityReportState } from './community-report-state.ts'
@@ -14,7 +17,6 @@ import {
 	emptyCommunityCategoryCounts,
 	parseCommunityListingCategory,
 	readStoredCommunityListingCategory,
-	type CommunityCategoryCounts,
 	type CommunityListingCategory,
 } from '#universal/community-categories.ts'
 import { liveGrantForPersonSql } from '#worker/orgs/repo.ts'
@@ -320,10 +322,10 @@ function extractCommunityListingSearchTokens(query: string): Array<string> {
 	)
 }
 
-export async function insertCommunityListing(
+export const insertCommunityListing = Effect.fn(
+	'community.repo.insertCommunityListing',
+)(function* (
 	db: D1Database,
-	// New listings are never featured; featured_at starts NULL and is only
-	// set through setCommunityListingFeaturedAt.
 	row: Omit<
 		CommunityListingRow,
 		| 'created_at'
@@ -337,41 +339,45 @@ export async function insertCommunityListing(
 		published_at?: string
 		package_version?: string | null
 	},
-): Promise<void> {
-	const now = new Date().toISOString()
-	await db
-		.prepare(
-			`INSERT INTO community_listings (
+) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('community.repo.insertCommunityListing.run', () =>
+		db
+			.prepare(
+				`INSERT INTO community_listings (
 				id, owner_user_id, package_id, source_id, kody_id, name, description,
 				tags_json, category, search_text, readme_content, license, package_version,
 				pinned_commit, status,
 				created_at, updated_at, published_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			row.id,
-			row.owner_user_id,
-			row.package_id,
-			row.source_id,
-			row.kody_id,
-			row.name,
-			row.description,
-			row.tags_json,
-			row.category,
-			row.search_text ?? null,
-			row.readme_content ?? null,
-			row.license,
-			row.package_version ?? null,
-			row.pinned_commit,
-			row.status,
-			row.created_at ?? now,
-			row.updated_at ?? now,
-			row.published_at ?? now,
-		)
-		.run()
-}
+			)
+			.bind(
+				row.id,
+				row.owner_user_id,
+				row.package_id,
+				row.source_id,
+				row.kody_id,
+				row.name,
+				row.description,
+				row.tags_json,
+				row.category,
+				row.search_text ?? null,
+				row.readme_content ?? null,
+				row.license,
+				row.package_version ?? null,
+				row.pinned_commit,
+				row.status,
+				row.created_at ?? now,
+				row.updated_at ?? now,
+				row.published_at ?? now,
+			)
+			.run(),
+	)
+})
 
-export async function updateCommunityListing(
+export const updateCommunityListing = Effect.fn(
+	'community.repo.updateCommunityListing',
+)(function* (
 	db: D1Database,
 	input: {
 		listingId: string
@@ -391,7 +397,7 @@ export async function updateCommunityListing(
 		publishedAt?: string
 		requireStatus?: CommunityListingStatus
 	},
-): Promise<boolean> {
+) {
 	const assignments: Array<string> = []
 	const values: Array<unknown> = []
 
@@ -425,58 +431,69 @@ export async function updateCommunityListing(
 	if (input.publishedAt !== undefined) {
 		addAssignment('published_at', input.publishedAt)
 	}
-	addAssignment('updated_at', new Date().toISOString())
+	addAssignment(
+		'updated_at',
+		new Date(yield* Clock.currentTimeMillis).toISOString(),
+	)
 
 	const statusClause = input.requireStatus != null ? ' AND status = ?' : ''
 	const statusBindings =
 		input.requireStatus != null ? [input.requireStatus] : []
 
-	const result = await db
-		.prepare(
-			`UPDATE community_listings
+	const result = yield* d1('community.repo.updateCommunityListing.run', () =>
+		db
+			.prepare(
+				`UPDATE community_listings
 			SET ${assignments.join(', ')}
 			WHERE id = ? AND owner_user_id = ?${statusClause}${andLiveDeletedAtSql()}`,
-		)
-		.bind(...values, input.listingId, input.ownerUserId, ...statusBindings)
-		.run()
+			)
+			.bind(...values, input.listingId, input.ownerUserId, ...statusBindings)
+			.run(),
+	)
 
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function getCommunityListingById(
+export const getCommunityListingById = Effect.fn(
+	'community.repo.getCommunityListingById',
+)(function* (
 	db: D1Database,
 	input: {
 		listingId: string
 		includeDelisted: boolean
 	},
-): Promise<CommunityListingRecord | null> {
+) {
 	const statusClause = input.includeDelisted
 		? ''
 		: `AND community_listings.status IN ${activeListingSql}`
-	const row = await db
-		.prepare(
-			`SELECT ${communityListingSelectColumns}
+	const row = yield* d1('community.repo.getCommunityListingById.first', () =>
+		db
+			.prepare(
+				`SELECT ${communityListingSelectColumns}
 			FROM community_listings
 			${communityListingSourceJoin}
 			WHERE community_listings.id = ? ${statusClause}${andLiveDeletedAtSql('community_listings')}`,
-		)
-		.bind(input.listingId)
-		.first<Record<string, unknown>>()
+			)
+			.bind(input.listingId)
+			.first<Record<string, unknown>>(),
+	)
 	return row ? mapCommunityListingRow(row) : null
-}
+})
 
 /**
  * Same visibility and owner-source join as `getCommunityListingById`, for a
  * set of ids. Unknown ids are omitted. Results follow `listingIds` order
  * (first occurrence wins if an id is repeated).
  */
-export async function getCommunityListingsByIds(
+export const getCommunityListingsByIds = Effect.fn(
+	'community.repo.getCommunityListingsByIds',
+)(function* (
 	db: D1Database,
 	input: {
 		listingIds: Array<string>
 		includeDelisted: boolean
 	},
-): Promise<Array<CommunityListingRecord>> {
+) {
 	if (input.listingIds.length === 0) return []
 	const uniqueIds = [...new Set(input.listingIds)]
 	const statusClause = input.includeDelisted
@@ -485,15 +502,17 @@ export async function getCommunityListingsByIds(
 	const byId = new Map<string, CommunityListingRecord>()
 	for (const idChunk of chunkArray(uniqueIds, maxSqlBindingsPerChunk)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT ${communityListingSelectColumns}
+		const rows = yield* d1('community.repo.getCommunityListingsByIds.all', () =>
+			db
+				.prepare(
+					`SELECT ${communityListingSelectColumns}
 				FROM community_listings
 				${communityListingSourceJoin}
 				WHERE community_listings.id IN (${placeholders}) ${statusClause}${andLiveDeletedAtSql('community_listings')}`,
-			)
-			.bind(...idChunk)
-			.all<Record<string, unknown>>()
+				)
+				.bind(...idChunk)
+				.all<Record<string, unknown>>(),
+		)
 		for (const row of rows.results ?? []) {
 			const listing = mapCommunityListingRow(row)
 			byId.set(listing.id, listing)
@@ -508,18 +527,17 @@ export async function getCommunityListingsByIds(
 		if (listing) ordered.push(listing)
 	}
 	return ordered
-}
+})
 
-export async function getActiveCommunityListingWithPublisherUsername(
-	db: D1Database,
-	input: { listingId: string },
-): Promise<{
-	listing: CommunityListingRecord
-	publisherUsername: string | null
-} | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${communityListingSelectColumns},
+export const getActiveCommunityListingWithPublisherUsername = Effect.fn(
+	'community.repo.getActiveCommunityListingWithPublisherUsername',
+)(function* (db: D1Database, input: { listingId: string }) {
+	const row = yield* d1(
+		'community.repo.getActiveCommunityListingWithPublisherUsername.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityListingSelectColumns},
 				users.username AS publisher_username
 			FROM community_listings
 			${communityListingSourceJoin}
@@ -527,9 +545,10 @@ export async function getActiveCommunityListingWithPublisherUsername(
 			WHERE community_listings.id = ?
 				AND community_listings.status IN ${activeListingSql}${andLiveDeletedAtSql('community_listings')}
 				AND users.deleted_at IS NULL`,
-		)
-		.bind(input.listingId)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.listingId)
+				.first<Record<string, unknown>>(),
+	)
 	if (!row) return null
 	return {
 		listing: mapCommunityListingRow(row),
@@ -537,46 +556,50 @@ export async function getActiveCommunityListingWithPublisherUsername(
 			row['publisher_username'] == null
 				? null
 				: String(row['publisher_username']).trim() || null,
-	}
-}
+	} satisfies {
+		listing: CommunityListingRecord
+		publisherUsername: string | null
+	} | null
+})
 
-export async function getCommunityListingByOwnerAndPackage(
+export const getCommunityListingByOwnerAndPackage = Effect.fn(
+	'community.repo.getCommunityListingByOwnerAndPackage',
+)(function* (
 	db: D1Database,
 	input: {
 		ownerUserId: string
 		packageId: string
 	},
-): Promise<CommunityListingRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${communityListingSelectColumns}
+) {
+	const row = yield* d1(
+		'community.repo.getCommunityListingByOwnerAndPackage.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityListingSelectColumns}
 			FROM community_listings
 			${communityListingSourceJoin}
 			WHERE community_listings.owner_user_id = ? AND community_listings.package_id = ?${andLiveDeletedAtSql('community_listings')}`,
-		)
-		.bind(input.ownerUserId, input.packageId)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.ownerUserId, input.packageId)
+				.first<Record<string, unknown>>(),
+	)
 	return row ? mapCommunityListingRow(row) : null
-}
+})
 
 /**
  * Active catalog rows whose pin lags the package runtime `published_commit`.
  * Used by the one-shot listing-behind backfill after auto-follow landed.
  */
-export async function listActiveCommunityListingsBehindPublished(
-	db: D1Database,
-	input: { limit: number },
-): Promise<
-	Array<{
-		listing: CommunityListingRecord
-		publishedCommit: string
-		/** Person recorded as the last publisher, so backfill re-checks their ban. */
-		publisherPersonId: string | null
-	}>
-> {
-	const rows = await db
-		.prepare(
-			`SELECT ${communityListingSelectColumns},
+export const listActiveCommunityListingsBehindPublished = Effect.fn(
+	'community.repo.listActiveCommunityListingsBehindPublished',
+)(function* (db: D1Database, input: { limit: number }) {
+	const rows = yield* d1(
+		'community.repo.listActiveCommunityListingsBehindPublished.all',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityListingSelectColumns},
 				entity_sources.published_commit AS source_published_commit,
 				package_app_authority.published_by_person_id AS publisher_person_id
 			FROM community_listings
@@ -592,9 +615,10 @@ export async function listActiveCommunityListingsBehindPublished(
 				${andLiveDeletedAtSql('community_listings')}
 			ORDER BY community_listings.updated_at ASC
 			LIMIT ?`,
-		)
-		.bind(input.limit)
-		.all<Record<string, unknown>>()
+				)
+				.bind(input.limit)
+				.all<Record<string, unknown>>(),
+	)
 	return (rows.results ?? []).flatMap((row) => {
 		const publishedCommit = String(row['source_published_commit'] ?? '').trim()
 		if (!publishedCommit) return []
@@ -607,67 +631,81 @@ export async function listActiveCommunityListingsBehindPublished(
 			},
 		]
 	})
-}
+})
 
 /**
  * Lookup behind the canonical `/@owner/kody-id` URL. Only active listings are
  * addressable that way: a delisted listing releases the pair (and the partial
  * unique index that guards it), so a republish can take the URL over.
  */
-export async function getCommunityListingByOwnerAndKodyId(
+export const getCommunityListingByOwnerAndKodyId = Effect.fn(
+	'community.repo.getCommunityListingByOwnerAndKodyId',
+)(function* (
 	db: D1Database,
 	input: {
 		ownerUserId: string
 		kodyId: string
 	},
-): Promise<CommunityListingRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${communityListingSelectColumns}
+) {
+	const row = yield* d1(
+		'community.repo.getCommunityListingByOwnerAndKodyId.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityListingSelectColumns}
 			FROM community_listings
 			${communityListingSourceJoin}
 			WHERE community_listings.owner_user_id = ?
 				AND community_listings.kody_id = ?
 				AND community_listings.status IN ${activeListingSql}${andLiveDeletedAtSql('community_listings')}`,
-		)
-		.bind(input.ownerUserId, input.kodyId)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.ownerUserId, input.kodyId)
+				.first<Record<string, unknown>>(),
+	)
 	return row ? mapCommunityListingRow(row) : null
-}
+})
 
-export async function listCommunityListings(
+export const listCommunityListings = Effect.fn(
+	'community.repo.listCommunityListings',
+)(function* (
 	db: D1Database,
 	input: {
 		includeDelisted: boolean
 		limit: number
 		offset: number
 	},
-): Promise<Array<CommunityListingRecord>> {
-	const rows = await db
-		.prepare(
-			`SELECT ${communityListingSelectColumns}
+) {
+	const rows = yield* d1('community.repo.listCommunityListings.all', () =>
+		db
+			.prepare(
+				`SELECT ${communityListingSelectColumns}
 			FROM community_listings
 			${communityListingSourceJoin}
 			${listingStatusFilter(input.includeDelisted)}${andLiveDeletedAtSql('community_listings')}
 			ORDER BY community_listings.published_at DESC
 			LIMIT ? OFFSET ?`,
-		)
-		.bind(input.limit, input.offset)
-		.all<Record<string, unknown>>()
+			)
+			.bind(input.limit, input.offset)
+			.all<Record<string, unknown>>(),
+	)
 	return (rows.results ?? []).map(mapCommunityListingRow)
-}
+})
 
-export async function countActiveCommunityListingsByCategory(
-	db: D1Database,
-): Promise<CommunityCategoryCounts> {
-	const rows = await db
-		.prepare(
-			`SELECT category, COUNT(*) AS listing_count
+export const countActiveCommunityListingsByCategory = Effect.fn(
+	'community.repo.countActiveCommunityListingsByCategory',
+)(function* (db: D1Database) {
+	const rows = yield* d1(
+		'community.repo.countActiveCommunityListingsByCategory.all',
+		() =>
+			db
+				.prepare(
+					`SELECT category, COUNT(*) AS listing_count
 			FROM community_listings
 			WHERE status = 'active'${andLiveDeletedAtSql()}
 			GROUP BY category`,
-		)
-		.all<{ category: string; listing_count: number }>()
+				)
+				.all<{ category: string; listing_count: number }>(),
+	)
 	const counts = emptyCommunityCategoryCounts()
 	for (const row of rows.results ?? []) {
 		const category = parseCommunityListingCategory(row.category)
@@ -675,7 +713,7 @@ export async function countActiveCommunityListingsByCategory(
 		counts[category] = Number(row.listing_count)
 	}
 	return counts
-}
+})
 
 /**
  * Bounded candidate query for community search/browse. Applies SQL-level text
@@ -685,7 +723,9 @@ export async function countActiveCommunityListingsByCategory(
  * Stored `category` is applied in SQL so a filtered browse is not capped by
  * the global newest-N window.
  */
-export async function listCommunityListingCandidates(
+export const listCommunityListingCandidates = Effect.fn(
+	'community.repo.listCommunityListingCandidates',
+)(function* (
 	db: D1Database,
 	input: {
 		includeDelisted: boolean
@@ -694,7 +734,7 @@ export async function listCommunityListingCandidates(
 		query?: string | null
 		category?: CommunityListingCategory | null
 	},
-): Promise<Array<CommunityListingRecord>> {
+) {
 	const conditions: Array<string> = [
 		'community_listings.deleted_at IS NULL',
 		'(entity_sources.id IS NULL OR entity_sources.deleted_at IS NULL)',
@@ -721,40 +761,49 @@ export async function listCommunityListingCandidates(
 	}
 	const whereClause =
 		conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
-	const rows = await db
-		.prepare(
-			`SELECT ${communityListingSelectColumns}
+	const rows = yield* d1(
+		'community.repo.listCommunityListingCandidates.all',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityListingSelectColumns}
 			FROM community_listings
 			${communityListingSourceJoin}
 			${whereClause}${andLiveDeletedAtSql('community_listings')}
 			ORDER BY community_listings.published_at DESC, community_listings.id DESC
 			LIMIT ? OFFSET ?`,
-		)
-		.bind(...bindings, input.limit, input.offset ?? 0)
-		.all<Record<string, unknown>>()
+				)
+				.bind(...bindings, input.limit, input.offset ?? 0)
+				.all<Record<string, unknown>>(),
+	)
 	return (rows.results ?? []).map(mapCommunityListingRow)
-}
+})
 
 /**
  * Unfiltered `/community` overview candidates: one windowed read of the
  * newest `limitPerCategory` active listings per category. Optional
  * `categories` keeps the window on populated shelves only.
  */
-export async function listCommunityIndexOverviewCandidates(
+export const listCommunityIndexOverviewCandidates = Effect.fn(
+	'community.repo.listCommunityIndexOverviewCandidates',
+)(function* (
 	db: D1Database,
 	input: {
 		limitPerCategory: number
 		categories?: ReadonlyArray<CommunityListingCategory>
 	},
-): Promise<Array<CommunityListingRecord>> {
+) {
 	const categories = input.categories ?? []
 	const categoryFilter =
 		categories.length > 0
 			? `AND community_listings.category IN (${categories.map(() => '?').join(', ')})`
 			: ''
-	const rows = await db
-		.prepare(
-			`WITH ranked AS (
+	const rows = yield* d1(
+		'community.repo.listCommunityIndexOverviewCandidates.all',
+		() =>
+			db
+				.prepare(
+					`WITH ranked AS (
 				SELECT
 					id,
 					ROW_NUMBER() OVER (
@@ -773,100 +822,129 @@ export async function listCommunityIndexOverviewCandidates(
 				ON ranked.id = community_listings.id
 			WHERE ranked.category_rank <= ?
 			ORDER BY community_listings.published_at DESC`,
-		)
-		.bind(...categories, input.limitPerCategory)
-		.all<Record<string, unknown>>()
+				)
+				.bind(...categories, input.limitPerCategory)
+				.all<Record<string, unknown>>(),
+	)
 	return (rows.results ?? []).map(mapCommunityListingRow)
-}
+})
 
-export async function deleteCommunityListing(
+export const deleteCommunityListing = Effect.fn(
+	'community.repo.deleteCommunityListing',
+)(function* (
 	db: D1Database,
 	input: {
 		listingId: string
 		ownerUserId?: string
 	},
-): Promise<boolean> {
+) {
 	const ownerClause = input.ownerUserId != null ? 'AND owner_user_id = ?' : ''
 	const bindings =
 		input.ownerUserId != null
 			? [input.listingId, input.ownerUserId]
 			: [input.listingId]
-	const result = await db
-		.prepare(
-			`DELETE FROM community_listings WHERE id = ? ${ownerClause}${andLiveDeletedAtSql()}`,
-		)
-		.bind(...bindings)
-		.run()
+	const result = yield* d1('community.repo.deleteCommunityListing.run', () =>
+		db
+			.prepare(
+				`DELETE FROM community_listings WHERE id = ? ${ownerClause}${andLiveDeletedAtSql()}`,
+			)
+			.bind(...bindings)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function setCommunityListingFeaturedAt(
+export const setCommunityListingFeaturedAt = Effect.fn(
+	'community.repo.setCommunityListingFeaturedAt',
+)(function* (
 	db: D1Database,
 	input: {
 		listingId: string
 		featured: boolean
 	},
-): Promise<boolean> {
-	const now = new Date().toISOString()
+) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	// Re-featuring keeps the original timestamp (COALESCE) so idempotent
 	// retries never reshuffle the featured_at-ordered onboarding list.
-	const result = await db
-		.prepare(
-			`UPDATE community_listings
+	const result = yield* d1(
+		'community.repo.setCommunityListingFeaturedAt.run',
+		() =>
+			db
+				.prepare(
+					`UPDATE community_listings
 			SET featured_at = CASE WHEN ? THEN COALESCE(featured_at, ?) ELSE NULL END,
 				updated_at = ?
 			WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.featured ? 1 : 0, now, now, input.listingId)
-		.run()
+				)
+				.bind(input.featured ? 1 : 0, now, now, input.listingId)
+				.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 /**
  * Listings that should be offered as onboarding starter packages: featured
  * by an admin. Ordered by when they were featured so the curated order
  * stays stable as new packages are added.
  */
-export async function listFeaturedCommunityListings(
+export const listFeaturedCommunityListings = Effect.fn(
+	'community.repo.listFeaturedCommunityListings',
+)(function* (
 	db: D1Database,
 	input: {
 		limit: number
 	},
-): Promise<Array<CommunityListingRecord>> {
-	const rows = await db
-		.prepare(
-			`SELECT ${communityListingSelectColumns}
+) {
+	const rows = yield* d1(
+		'community.repo.listFeaturedCommunityListings.all',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityListingSelectColumns}
 			FROM community_listings
 			${communityListingSourceJoin}
 			WHERE community_listings.status IN ${activeListingSql}
 				AND community_listings.featured_at IS NOT NULL${andLiveDeletedAtSql('community_listings')}
 			ORDER BY community_listings.featured_at ASC
 			LIMIT ?`,
-		)
-		.bind(input.limit)
-		.all<Record<string, unknown>>()
+				)
+				.bind(input.limit)
+				.all<Record<string, unknown>>(),
+	)
 	return (rows.results ?? []).map(mapCommunityListingRow)
-}
+})
 
-export async function setCommunityListingStatus(
+export const setCommunityListingStatus = Effect.fn(
+	'community.repo.setCommunityListingStatus',
+)(function* (
 	db: D1Database,
 	input: {
 		listingId: string
 		status: CommunityListingStatus
 	},
-): Promise<boolean> {
-	const result = await db
-		.prepare(
-			`UPDATE community_listings
+) {
+	const clock = yield* Clock.Clock
+
+	const result = yield* d1('community.repo.setCommunityListingStatus.run', () =>
+		db
+			.prepare(
+				`UPDATE community_listings
 			SET status = ?, updated_at = ?
 			WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.status, new Date().toISOString(), input.listingId)
-		.run()
+			)
+			.bind(
+				input.status,
+				new Date(clock.currentTimeMillisUnsafe()).toISOString(),
+				input.listingId,
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function insertCommunityFork(
+export const insertCommunityFork = Effect.fn(
+	'community.repo.insertCommunityFork',
+)(function* (
 	db: D1Database,
 	row: Omit<
 		CommunityForkRow,
@@ -886,17 +964,19 @@ export async function insertCommunityFork(
 		 */
 		claim_id?: string | null
 	},
-): Promise<void> {
-	const createdAt = row.created_at ?? new Date().toISOString()
+) {
+	const createdAt =
+		row.created_at ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	const claimId = row.claim_id?.trim() || null
 	if (claimId) {
 		// Lease check uses a fresh clock sample, not createdAt: an older
 		// created_at (or delay before this statement) must not treat an
 		// expired claim as still live.
-		const leaseNow = new Date().toISOString()
-		const result = await db
-			.prepare(
-				`INSERT INTO community_forks (
+		const leaseNow = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const result = yield* d1('community.repo.insertCommunityFork.run', () =>
+			db
+				.prepare(
+					`INSERT INTO community_forks (
 					id, listing_id, forker_user_id, origin_commit, forked_package_id,
 					forked_source_id, target_kody_id, listing_name, listing_kody_id,
 					created_at, actor, upstream_owner_id, upstream_package_id
@@ -909,6 +989,41 @@ export async function insertCommunityFork(
 						AND claim_id = ?
 						AND expires_at > ?
 				)`,
+				)
+				.bind(
+					row.id,
+					row.listing_id,
+					row.forker_user_id,
+					row.origin_commit,
+					row.forked_package_id,
+					row.forked_source_id,
+					row.target_kody_id,
+					row.listing_name,
+					row.listing_kody_id,
+					createdAt,
+					row.actor ?? null,
+					row.upstream_owner_id ?? null,
+					row.upstream_package_id ?? null,
+					row.forker_user_id,
+					row.claim_key ?? row.listing_id,
+					claimId,
+					leaseNow,
+				)
+				.run(),
+		)
+		if ((result.meta.changes ?? 0) === 0) {
+			return yield* Effect.fail(new CommunityForkClaimLostError())
+		}
+		return undefined
+	}
+	yield* d1('community.repo.insertCommunityFork.run', () =>
+		db
+			.prepare(
+				`INSERT INTO community_forks (
+				id, listing_id, forker_user_id, origin_commit, forked_package_id,
+				forked_source_id, target_kody_id, listing_name, listing_kody_id,
+				created_at, actor, upstream_owner_id, upstream_package_id
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.bind(
 				row.id,
@@ -924,70 +1039,44 @@ export async function insertCommunityFork(
 				row.actor ?? null,
 				row.upstream_owner_id ?? null,
 				row.upstream_package_id ?? null,
-				row.forker_user_id,
-				row.claim_key ?? row.listing_id,
-				claimId,
-				leaseNow,
 			)
-			.run()
-		if ((result.meta.changes ?? 0) === 0) {
-			throw new CommunityForkClaimLostError()
-		}
-		return
-	}
-	await db
-		.prepare(
-			`INSERT INTO community_forks (
-				id, listing_id, forker_user_id, origin_commit, forked_package_id,
-				forked_source_id, target_kody_id, listing_name, listing_kody_id,
-				created_at, actor, upstream_owner_id, upstream_package_id
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			row.id,
-			row.listing_id,
-			row.forker_user_id,
-			row.origin_commit,
-			row.forked_package_id,
-			row.forked_source_id,
-			row.target_kody_id,
-			row.listing_name,
-			row.listing_kody_id,
-			createdAt,
-			row.actor ?? null,
-			row.upstream_owner_id ?? null,
-			row.upstream_package_id ?? null,
-		)
-		.run()
-}
+			.run(),
+	)
+})
 
-export async function deleteCommunityForksForPackage(
+export const deleteCommunityForksForPackage = Effect.fn(
+	'community.repo.deleteCommunityForksForPackage',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
 		packageId: string
 		sourceId?: string
 	},
-): Promise<number> {
+) {
 	const result = input.sourceId
-		? await db
-				.prepare(
-					`DELETE FROM community_forks
+		? yield* d1('community.repo.deleteCommunityForksForPackage.run', () =>
+				db
+					.prepare(
+						`DELETE FROM community_forks
 					WHERE forker_user_id = ?
 						AND (forked_package_id = ? OR forked_source_id = ?)`,
-				)
-				.bind(input.userId, input.packageId, input.sourceId)
-				.run()
-		: await db
-				.prepare(
-					`DELETE FROM community_forks
+					)
+					.bind(input.userId, input.packageId, input.sourceId)
+					.run(),
+			)
+		: yield* d1('community.repo.deleteCommunityForksForPackage.run', () =>
+				db
+					.prepare(
+						`DELETE FROM community_forks
 					WHERE forker_user_id = ?
 						AND forked_package_id = ?`,
-				)
-				.bind(input.userId, input.packageId)
-				.run()
+					)
+					.bind(input.userId, input.packageId)
+					.run(),
+			)
 	return result.meta.changes ?? 0
-}
+})
 
 export type OrphanedCommunityForkRow = {
 	id: string
@@ -1006,12 +1095,14 @@ export type OrphanedCommunityForkRow = {
  * community forks stay inert (no `saved_packages` row) and keep an
  * `entity_sources` row, so a missing package alone is not an orphan.
  */
-export async function listOrphanedCommunityForks(
+export const listOrphanedCommunityForks = Effect.fn(
+	'community.repo.listOrphanedCommunityForks',
+)(function* (
 	db: D1Database,
 	input: {
 		forkIds?: Array<string>
 	} = {},
-): Promise<Array<OrphanedCommunityForkRow>> {
+) {
 	const uniqueForkIds = [...new Set(input.forkIds ?? [])]
 	if (input.forkIds !== undefined && uniqueForkIds.length === 0) return []
 	const orphans: Array<OrphanedCommunityForkRow> = []
@@ -1024,9 +1115,12 @@ export async function listOrphanedCommunityForks(
 			idChunk.length > 0
 				? `AND community_forks.id IN (${idChunk.map(() => '?').join(', ')})`
 				: ''
-		const rows = await db
-			.prepare(
-				`SELECT community_forks.id AS id,
+		const rows = yield* d1(
+			'community.repo.listOrphanedCommunityForks.all',
+			() =>
+				db
+					.prepare(
+						`SELECT community_forks.id AS id,
 					community_forks.listing_id AS listing_id,
 					community_forks.listing_name AS listing_name,
 					community_forks.listing_kody_id AS listing_kody_id,
@@ -1049,45 +1143,54 @@ export async function listOrphanedCommunityForks(
 				)
 				${idFilter}
 				ORDER BY community_forks.created_at ASC`,
-			)
-			.bind(...idChunk)
-			.all<OrphanedCommunityForkRow>()
+					)
+					.bind(...idChunk)
+					.all<OrphanedCommunityForkRow>(),
+		)
 		orphans.push(...(rows.results ?? []))
 	}
 	return orphans
-}
+})
 
-export async function deleteCommunityForksByIds(
-	db: D1Database,
-	forkIds: Array<string>,
-): Promise<number> {
+export const deleteCommunityForksByIds = Effect.fn(
+	'community.repo.deleteCommunityForksByIds',
+)(function* (db: D1Database, forkIds: Array<string>) {
 	const uniqueForkIds = [...new Set(forkIds)]
 	if (uniqueForkIds.length === 0) return 0
 	let deleted = 0
 	for (const idChunk of chunkArray(uniqueForkIds, maxSqlBindingsPerChunk)) {
-		const result = await db
-			.prepare(
-				`DELETE FROM community_forks
+		const result = yield* d1(
+			'community.repo.deleteCommunityForksByIds.run',
+			() =>
+				db
+					.prepare(
+						`DELETE FROM community_forks
 				WHERE id IN (${idChunk.map(() => '?').join(', ')})`,
-			)
-			.bind(...idChunk)
-			.run()
+					)
+					.bind(...idChunk)
+					.run(),
+		)
 		deleted += result.meta.changes ?? 0
 	}
 	return deleted
-}
+})
 
-export async function repointOrphanedCommunityForksToListing(
+export const repointOrphanedCommunityForksToListing = Effect.fn(
+	'community.repo.repointOrphanedCommunityForksToListing',
+)(function* (
 	db: D1Database,
 	input: {
 		listingId: string
 		listingName: string
 		listingKodyId: string
 	},
-): Promise<number> {
-	const result = await db
-		.prepare(
-			`UPDATE community_forks
+) {
+	const result = yield* d1(
+		'community.repo.repointOrphanedCommunityForksToListing.run',
+		() =>
+			db
+				.prepare(
+					`UPDATE community_forks
 			SET listing_id = ?
 			WHERE listing_id != ?
 				AND listing_name = ?
@@ -1098,77 +1201,98 @@ export async function repointOrphanedCommunityForksToListing(
 					WHERE community_listings.id = community_forks.listing_id
 						${andLiveDeletedAtSql('community_listings')}
 				)`,
-		)
-		.bind(
-			input.listingId,
-			input.listingId,
-			input.listingName,
-			input.listingKodyId,
-		)
-		.run()
+				)
+				.bind(
+					input.listingId,
+					input.listingId,
+					input.listingName,
+					input.listingKodyId,
+				)
+				.run(),
+	)
 	return result.meta.changes ?? 0
-}
+})
 
-export async function getCommunityForkByListingAndUser(
+export const getCommunityForkByListingAndUser = Effect.fn(
+	'community.repo.getCommunityForkByListingAndUser',
+)(function* (
 	db: D1Database,
 	input: {
 		listingId: string
 		userId: string
 	},
-): Promise<CommunityForkRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${communityForkSelectColumns}
+) {
+	const row = yield* d1(
+		'community.repo.getCommunityForkByListingAndUser.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityForkSelectColumns}
 			FROM community_forks
 			WHERE listing_id = ? AND forker_user_id = ?`,
-		)
-		.bind(input.listingId, input.userId)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.listingId, input.userId)
+				.first<Record<string, unknown>>(),
+	)
 	return row ? mapCommunityForkRow(row) : null
-}
+})
 
-export async function getCommunityForkByForkedPackageId(
+export const getCommunityForkByForkedPackageId = Effect.fn(
+	'community.repo.getCommunityForkByForkedPackageId',
+)(function* (
 	db: D1Database,
 	input: {
 		forkerUserId: string
 		forkedPackageId: string
 	},
-): Promise<CommunityForkRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${communityForkSelectColumns}
+) {
+	const row = yield* d1(
+		'community.repo.getCommunityForkByForkedPackageId.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityForkSelectColumns}
 			FROM community_forks
 			WHERE forked_package_id = ? AND forker_user_id = ?`,
-		)
-		.bind(input.forkedPackageId, input.forkerUserId)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.forkedPackageId, input.forkerUserId)
+				.first<Record<string, unknown>>(),
+	)
 	return row ? mapCommunityForkRow(row) : null
-}
+})
 
-export async function updateCommunityForkOriginCommit(
+export const updateCommunityForkOriginCommit = Effect.fn(
+	'community.repo.updateCommunityForkOriginCommit',
+)(function* (
 	db: D1Database,
 	input: {
 		forkerUserId: string
 		forkedPackageId: string
 		originCommit: string
 	},
-): Promise<CommunityForkRecord | null> {
-	const result = await db
-		.prepare(
-			`UPDATE community_forks
+) {
+	const result = yield* d1(
+		'community.repo.updateCommunityForkOriginCommit.run',
+		() =>
+			db
+				.prepare(
+					`UPDATE community_forks
 			SET origin_commit = ?
 			WHERE forked_package_id = ? AND forker_user_id = ?`,
-		)
-		.bind(input.originCommit, input.forkedPackageId, input.forkerUserId)
-		.run()
+				)
+				.bind(input.originCommit, input.forkedPackageId, input.forkerUserId)
+				.run(),
+	)
 	if ((result.meta.changes ?? 0) === 0) return null
-	return getCommunityForkByForkedPackageId(db, {
+	return yield* getCommunityForkByForkedPackageId(db, {
 		forkerUserId: input.forkerUserId,
 		forkedPackageId: input.forkedPackageId,
 	})
-}
+})
 
-export async function markCommunityForkAdopted(
+export const markCommunityForkAdopted = Effect.fn(
+	'community.repo.markCommunityForkAdopted',
+)(function* (
 	db: D1Database,
 	input: {
 		forkerUserId: string
@@ -1176,94 +1300,113 @@ export async function markCommunityForkAdopted(
 		adoptionNote: string
 		adoptedAt: string
 	},
-): Promise<CommunityForkRecord | null> {
-	const result = await db
-		.prepare(
-			`UPDATE community_forks
+) {
+	const result = yield* d1('community.repo.markCommunityForkAdopted.run', () =>
+		db
+			.prepare(
+				`UPDATE community_forks
 			SET adopted_at = ?, adoption_note = ?
 			WHERE forked_package_id = ? AND forker_user_id = ?
 				AND adopted_at IS NULL`,
-		)
-		.bind(
-			input.adoptedAt,
-			input.adoptionNote,
-			input.forkedPackageId,
-			input.forkerUserId,
-		)
-		.run()
+			)
+			.bind(
+				input.adoptedAt,
+				input.adoptionNote,
+				input.forkedPackageId,
+				input.forkerUserId,
+			)
+			.run(),
+	)
 	if ((result.meta.changes ?? 0) === 0) return null
-	return getCommunityForkByForkedPackageId(db, {
+	return yield* getCommunityForkByForkedPackageId(db, {
 		forkerUserId: input.forkerUserId,
 		forkedPackageId: input.forkedPackageId,
 	})
-}
+})
 
-export async function listCommunityForksByListingAndUser(
+export const listCommunityForksByListingAndUser = Effect.fn(
+	'community.repo.listCommunityForksByListingAndUser',
+)(function* (
 	db: D1Database,
 	input: {
 		listingId: string
 		userId: string
 	},
-): Promise<Array<CommunityForkRecord>> {
-	const result = await db
-		.prepare(
-			`SELECT ${communityForkSelectColumns}
+) {
+	const result = yield* d1(
+		'community.repo.listCommunityForksByListingAndUser.all',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityForkSelectColumns}
 			FROM community_forks
 			WHERE listing_id = ? AND forker_user_id = ?
 			ORDER BY created_at ASC`,
-		)
-		.bind(input.listingId, input.userId)
-		.all<Record<string, unknown>>()
+				)
+				.bind(input.listingId, input.userId)
+				.all<Record<string, unknown>>(),
+	)
 	return (result.results ?? []).map((row) => mapCommunityForkRow(row))
-}
+})
 
 /** This org's forks of one private package, oldest first. */
-export async function listCommunityForksByUpstreamPackageAndUser(
+export const listCommunityForksByUpstreamPackageAndUser = Effect.fn(
+	'community.repo.listCommunityForksByUpstreamPackageAndUser',
+)(function* (
 	db: D1Database,
 	input: {
 		upstreamPackageId: string
 		userId: string
 	},
-): Promise<Array<CommunityForkRecord>> {
-	const result = await db
-		.prepare(
-			`SELECT ${communityForkSelectColumns}
+) {
+	const result = yield* d1(
+		'community.repo.listCommunityForksByUpstreamPackageAndUser.all',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityForkSelectColumns}
 			FROM community_forks
 			WHERE upstream_package_id = ? AND forker_user_id = ?
 			ORDER BY created_at ASC`,
-		)
-		.bind(input.upstreamPackageId, input.userId)
-		.all<Record<string, unknown>>()
+				)
+				.bind(input.upstreamPackageId, input.userId)
+				.all<Record<string, unknown>>(),
+	)
 	return (result.results ?? []).map((row) => mapCommunityForkRow(row))
-}
+})
 
-export async function listCommunityForksByListingId(
-	db: D1Database,
-	input: { listingId: string },
-): Promise<Array<CommunityForkRecord>> {
-	const result = await db
-		.prepare(
-			`SELECT ${communityForkSelectColumns}
+export const listCommunityForksByListingId = Effect.fn(
+	'community.repo.listCommunityForksByListingId',
+)(function* (db: D1Database, input: { listingId: string }) {
+	const result = yield* d1(
+		'community.repo.listCommunityForksByListingId.all',
+		() =>
+			db
+				.prepare(
+					`SELECT ${communityForkSelectColumns}
 			FROM community_forks
 			WHERE listing_id = ?
 			ORDER BY created_at ASC`,
-		)
-		.bind(input.listingId)
-		.all<Record<string, unknown>>()
+				)
+				.bind(input.listingId)
+				.all<Record<string, unknown>>(),
+	)
 	return (result.results ?? []).map((row) => mapCommunityForkRow(row))
-}
+})
 
 /**
  * Viewer forks for a set of listings. `ORDER BY created_at` applies inside
  * each D1 chunk only; callers that need a global order must sort themselves.
  */
-export async function listCommunityForksByListingIdsAndUser(
+export const listCommunityForksByListingIdsAndUser = Effect.fn(
+	'community.repo.listCommunityForksByListingIdsAndUser',
+)(function* (
 	db: D1Database,
 	input: {
 		listingIds: Array<string>
 		userId: string
 	},
-): Promise<Array<ListingCommunityForkRecord>> {
+) {
 	if (input.listingIds.length === 0) return []
 	const uniqueListingIds = [...new Set(input.listingIds)]
 	const forks: Array<ListingCommunityForkRecord> = []
@@ -1272,21 +1415,25 @@ export async function listCommunityForksByListingIdsAndUser(
 		maxSqlBindingsPerChunk - 1,
 	)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT ${communityForkSelectColumns}
+		const rows = yield* d1(
+			'community.repo.listCommunityForksByListingIdsAndUser.all',
+			() =>
+				db
+					.prepare(
+						`SELECT ${communityForkSelectColumns}
 				FROM community_forks
 				WHERE forker_user_id = ? AND listing_id IN (${placeholders})
 				ORDER BY created_at ASC`,
-			)
-			.bind(input.userId, ...idChunk)
-			.all<Record<string, unknown>>()
+					)
+					.bind(input.userId, ...idChunk)
+					.all<Record<string, unknown>>(),
+		)
 		for (const row of rows.results ?? []) {
 			forks.push(mapCommunityForkRow(row) as ListingCommunityForkRecord)
 		}
 	}
 	return forks
-}
+})
 
 /**
  * A fork is listable once its saved package is live in an active org. Inert
@@ -1306,33 +1453,36 @@ const publicCommunityForkSql = 'sp.is_private = 0 AND sp.hidden = 0'
  * public number never reveals them; viewers who can read a private fork get
  * it added on top (`loadViewerPrivateCommunityForks`).
  */
-export async function countCommunityForksByListingIds(
-	db: D1Database,
-	listingIds: Array<string>,
-): Promise<Record<string, number>> {
-	if (listingIds.length === 0) return {}
+export const countCommunityForksByListingIds = Effect.fn(
+	'community.repo.countCommunityForksByListingIds',
+)(function* (db: D1Database, listingIds: Array<string>) {
+	if (listingIds.length === 0) return {} satisfies Record<string, number>
 	const counts: Record<string, number> = Object.fromEntries(
 		listingIds.map((listingId) => [listingId, 0]),
 	)
 	for (const idChunk of chunkArray(listingIds, maxSqlBindingsPerChunk)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT f.listing_id AS listing_id, COUNT(*) AS fork_count
+		const rows = yield* d1(
+			'community.repo.countCommunityForksByListingIds.all',
+			() =>
+				db
+					.prepare(
+						`SELECT f.listing_id AS listing_id, COUNT(*) AS fork_count
 				FROM community_forks AS f
 				${communityForkPackageJoinSql}
 				WHERE f.listing_id IN (${placeholders})
 					AND ${publicCommunityForkSql}
 				GROUP BY f.listing_id`,
-			)
-			.bind(...idChunk)
-			.all<Record<string, unknown>>()
+					)
+					.bind(...idChunk)
+					.all<Record<string, unknown>>(),
+		)
 		for (const row of rows.results ?? []) {
 			counts[String(row['listing_id'])] = Number(row['fork_count'] ?? 0)
 		}
 	}
 	return counts
-}
+})
 
 export type CommunityForkListRow = {
 	forkId: string
@@ -1383,34 +1533,37 @@ function mapCommunityForkListRow(
 }
 
 /** Newest public forks of a listing (same predicate as the public count). */
-export async function listPublicCommunityForks(
-	db: D1Database,
-	input: { listingId: string; limit: number },
-): Promise<Array<CommunityForkListRow>> {
-	const rows = await db
-		.prepare(
-			`${communityForkListSelectSql}
+export const listPublicCommunityForks = Effect.fn(
+	'community.repo.listPublicCommunityForks',
+)(function* (db: D1Database, input: { listingId: string; limit: number }) {
+	const rows = yield* d1('community.repo.listPublicCommunityForks.all', () =>
+		db
+			.prepare(
+				`${communityForkListSelectSql}
 			WHERE f.listing_id = ? AND ${publicCommunityForkSql}
 			ORDER BY f.created_at DESC, f.id ASC
 			LIMIT ?`,
-		)
-		.bind(input.listingId, input.limit)
-		.all<Record<string, unknown>>()
+			)
+			.bind(input.listingId, input.limit)
+			.all<Record<string, unknown>>(),
+	)
 	return (rows.results ?? []).map(mapCommunityForkListRow)
-}
+})
 
 /**
  * Private or hidden forks in orgs the person belongs to or holds a grant in.
  * Only a candidate set: callers must still check `package:read` per fork.
  */
-export async function listPrivateCommunityForkCandidatesForPerson(
-	db: D1Database,
-	input: { listingId: string; personId: string },
-): Promise<Array<CommunityForkListRow>> {
+export const listPrivateCommunityForkCandidatesForPerson = Effect.fn(
+	'community.repo.listPrivateCommunityForkCandidatesForPerson',
+)(function* (db: D1Database, input: { listingId: string; personId: string }) {
 	const liveGrant = liveGrantForPersonSql('sp.user_id', input.personId)
-	const rows = await db
-		.prepare(
-			`${communityForkListSelectSql}
+	const rows = yield* d1(
+		'community.repo.listPrivateCommunityForkCandidatesForPerson.all',
+		() =>
+			db
+				.prepare(
+					`${communityForkListSelectSql}
 			WHERE f.listing_id = ?
 				AND NOT (${publicCommunityForkSql})
 				AND (
@@ -1423,13 +1576,16 @@ export async function listPrivateCommunityForkCandidatesForPerson(
 					OR EXISTS (${liveGrant.sql})
 				)
 			ORDER BY f.created_at DESC, f.id ASC`,
-		)
-		.bind(input.listingId, input.personId, ...liveGrant.binds)
-		.all<Record<string, unknown>>()
+				)
+				.bind(input.listingId, input.personId, ...liveGrant.binds)
+				.all<Record<string, unknown>>(),
+	)
 	return (rows.results ?? []).map(mapCommunityForkListRow)
-}
+})
 
-export async function listCommunityActivityRowsForAdmin(
+export const listCommunityActivityRowsForAdmin = Effect.fn(
+	'community.repo.listCommunityActivityRowsForAdmin',
+)(function* (
 	db: D1Database,
 	input: {
 		page: number
@@ -1437,24 +1593,30 @@ export async function listCommunityActivityRowsForAdmin(
 		kind?: CommunityActivityKind
 		listingId?: string
 	},
-): Promise<{
-	total: number
-	items: Array<CommunityActivityRecord>
-}> {
+) {
 	const filters = buildCommunityActivityFilters(input)
-	const count = await db
-		.prepare(
-			`SELECT COUNT(*) AS total
+	const count = yield* d1(
+		'community.repo.listCommunityActivityRowsForAdmin.first',
+		() =>
+			db
+				.prepare(
+					`SELECT COUNT(*) AS total
 			FROM (${communityActivityUnion}) AS activity
 			${filters.where}`,
-		)
-		.bind(...filters.bindings)
-		.first<{ total: number }>()
-	const items = await listCommunityActivityPageRowsForAdmin(db, input)
-	return { total: Number(count?.total ?? 0), items }
-}
+				)
+				.bind(...filters.bindings)
+				.first<{ total: number }>(),
+	)
+	const items = yield* listCommunityActivityPageRowsForAdmin(db, input)
+	return { total: Number(count?.total ?? 0), items } satisfies {
+		total: number
+		items: Array<CommunityActivityRecord>
+	}
+})
 
-export async function listCommunityActivityPageRowsForAdmin(
+export const listCommunityActivityPageRowsForAdmin = Effect.fn(
+	'community.repo.listCommunityActivityPageRowsForAdmin',
+)(function* (
 	db: D1Database,
 	input: {
 		page: number
@@ -1462,51 +1624,66 @@ export async function listCommunityActivityPageRowsForAdmin(
 		kind?: CommunityActivityKind
 		listingId?: string
 	},
-): Promise<Array<CommunityActivityRecord>> {
+) {
 	const filters = buildCommunityActivityFilters(input)
-	const result = await db
-		.prepare(
-			`SELECT activity.*
+	const result = yield* d1(
+		'community.repo.listCommunityActivityPageRowsForAdmin.all',
+		() =>
+			db
+				.prepare(
+					`SELECT activity.*
 			FROM (${communityActivityUnion}) AS activity
 			${filters.where}
 			ORDER BY activity.occurred_at DESC, activity.id DESC
 			LIMIT ? OFFSET ?`,
-		)
-		.bind(
-			...filters.bindings,
-			input.pageSize,
-			(input.page - 1) * input.pageSize,
-		)
-		.all<Record<string, unknown>>()
+				)
+				.bind(
+					...filters.bindings,
+					input.pageSize,
+					(input.page - 1) * input.pageSize,
+				)
+				.all<Record<string, unknown>>(),
+	)
 	return (result.results ?? []).map(mapCommunityActivityRow)
-}
+})
 
-export async function getCommunityActivityByIdForAdmin(
+export const getCommunityActivityByIdForAdmin = Effect.fn(
+	'community.repo.getCommunityActivityByIdForAdmin',
+)(function* (
 	db: D1Database,
 	input: { kind: CommunityActivityKind; activityId: string },
-): Promise<CommunityActivityRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT activity.*
+) {
+	const row = yield* d1(
+		'community.repo.getCommunityActivityByIdForAdmin.first',
+		() =>
+			db
+				.prepare(
+					`SELECT activity.*
 			FROM (${communityActivityUnion}) AS activity
 			WHERE activity.kind = ? AND activity.id = ?`,
-		)
-		.bind(input.kind, input.activityId)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.kind, input.activityId)
+				.first<Record<string, unknown>>(),
+	)
 	return row ? mapCommunityActivityRow(row) : null
-}
+})
 
-export async function upsertCommunityRating(
+export const upsertCommunityRating = Effect.fn(
+	'community.repo.upsertCommunityRating',
+)(function* (
 	db: D1Database,
 	row: Omit<CommunityRatingRow, 'created_at' | 'updated_at'> & {
 		created_at?: string
 		updated_at?: string
 	},
-): Promise<CommunityRatingRecord> {
-	const now = new Date().toISOString()
-	const persisted = await db
-		.prepare(
-			`INSERT INTO community_ratings (
+) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const persisted = yield* d1(
+		'community.repo.upsertCommunityRating.first',
+		() =>
+			db
+				.prepare(
+					`INSERT INTO community_ratings (
 				id, listing_id, user_id, stars, adaptation_effort, note, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(listing_id, user_id) DO UPDATE SET
@@ -1516,49 +1693,56 @@ export async function upsertCommunityRating(
 				updated_at = excluded.updated_at
 			RETURNING id, listing_id, user_id, stars, adaptation_effort, note,
 				created_at, updated_at`,
-		)
-		.bind(
-			row.id,
-			row.listing_id,
-			row.user_id,
-			row.stars,
-			row.adaptation_effort,
-			row.note ?? null,
-			row.created_at ?? now,
-			row.updated_at ?? now,
-		)
-		.first<Record<string, unknown>>()
+				)
+				.bind(
+					row.id,
+					row.listing_id,
+					row.user_id,
+					row.stars,
+					row.adaptation_effort,
+					row.note ?? null,
+					row.created_at ?? now,
+					row.updated_at ?? now,
+				)
+				.first<Record<string, unknown>>(),
+	)
 	if (!persisted) {
-		throw new Error('Community rating upsert did not return a row.')
+		return yield* Effect.fail(
+			new Error('Community rating upsert did not return a row.'),
+		)
 	}
 	return mapCommunityRatingRow(persisted)
-}
+})
 
-export async function deleteCommunityRatingsByListingId(
-	db: D1Database,
-	listingId: string,
-): Promise<void> {
-	await db
-		.prepare(`DELETE FROM community_ratings WHERE listing_id = ?`)
-		.bind(listingId)
-		.run()
-}
+export const deleteCommunityRatingsByListingId = Effect.fn(
+	'community.repo.deleteCommunityRatingsByListingId',
+)(function* (db: D1Database, listingId: string) {
+	yield* d1('community.repo.deleteCommunityRatingsByListingId.run', () =>
+		db
+			.prepare(`DELETE FROM community_ratings WHERE listing_id = ?`)
+			.bind(listingId)
+			.run(),
+	)
+})
 
-export async function getCommunityRatingAggregatesByListingId(
-	db: D1Database,
-	listingId: string,
-): Promise<CommunityRatingAggregate> {
-	const row = await db
-		.prepare(
-			`SELECT
+export const getCommunityRatingAggregatesByListingId = Effect.fn(
+	'community.repo.getCommunityRatingAggregatesByListingId',
+)(function* (db: D1Database, listingId: string) {
+	const row = yield* d1(
+		'community.repo.getCommunityRatingAggregatesByListingId.first',
+		() =>
+			db
+				.prepare(
+					`SELECT
 				COUNT(*) AS rating_count,
 				AVG(stars) AS average_stars,
 				AVG(adaptation_effort) AS average_adaptation_effort
 			FROM community_ratings
 			WHERE listing_id = ?`,
-		)
-		.bind(listingId)
-		.first<Record<string, unknown>>()
+				)
+				.bind(listingId)
+				.first<Record<string, unknown>>(),
+	)
 	const ratingCount = Number(row?.['rating_count'] ?? 0)
 	return {
 		listingId,
@@ -1569,14 +1753,14 @@ export async function getCommunityRatingAggregatesByListingId(
 			ratingCount === 0
 				? null
 				: Number(row?.['average_adaptation_effort'] ?? 0),
-	}
-}
+	} satisfies CommunityRatingAggregate
+})
 
-export async function getCommunityRatingAggregatesByListingIds(
-	db: D1Database,
-	listingIds: Array<string>,
-): Promise<Record<string, CommunityRatingAggregate>> {
-	if (listingIds.length === 0) return {}
+export const getCommunityRatingAggregatesByListingIds = Effect.fn(
+	'community.repo.getCommunityRatingAggregatesByListingIds',
+)(function* (db: D1Database, listingIds: Array<string>) {
+	if (listingIds.length === 0)
+		return {} satisfies Record<string, CommunityRatingAggregate>
 	const aggregates: Record<string, CommunityRatingAggregate> =
 		Object.fromEntries(
 			listingIds.map((listingId) => [
@@ -1591,9 +1775,12 @@ export async function getCommunityRatingAggregatesByListingIds(
 		)
 	for (const idChunk of chunkArray(listingIds, maxSqlBindingsPerChunk)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT
+		const rows = yield* d1(
+			'community.repo.getCommunityRatingAggregatesByListingIds.all',
+			() =>
+				db
+					.prepare(
+						`SELECT
 					listing_id,
 					COUNT(*) AS rating_count,
 					AVG(stars) AS average_stars,
@@ -1601,9 +1788,10 @@ export async function getCommunityRatingAggregatesByListingIds(
 				FROM community_ratings
 				WHERE listing_id IN (${placeholders})
 				GROUP BY listing_id`,
-			)
-			.bind(...idChunk)
-			.all<Record<string, unknown>>()
+					)
+					.bind(...idChunk)
+					.all<Record<string, unknown>>(),
+		)
 		for (const row of rows.results ?? []) {
 			const listingId = String(row['listing_id'])
 			const ratingCount = Number(row['rating_count'] ?? 0)
@@ -1620,81 +1808,92 @@ export async function getCommunityRatingAggregatesByListingIds(
 		}
 	}
 	return aggregates
-}
+})
 
-export async function insertCommunityReport(
+export const insertCommunityReport = Effect.fn(
+	'community.repo.insertCommunityReport',
+)(function* (
 	db: D1Database,
 	row: Omit<CommunityReportRow, 'created_at' | 'updated_at'> & {
 		created_at?: string
 		updated_at?: string
 	},
-): Promise<void> {
-	const now = new Date().toISOString()
-	await db
-		.prepare(
-			`INSERT INTO community_reports (
+) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('community.repo.insertCommunityReport.run', () =>
+		db
+			.prepare(
+				`INSERT INTO community_reports (
 				id, listing_id, listing_name, listing_owner_user_id, reporter_user_id,
 				reason, status, resolved_by_user_id, resolved_at, resolution_note,
 				created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			row.id,
-			row.listing_id,
-			row.listing_name,
-			row.listing_owner_user_id,
-			row.reporter_user_id,
-			row.reason,
-			row.status,
-			row.resolved_by_user_id ?? null,
-			row.resolved_at ?? null,
-			row.resolution_note ?? null,
-			row.created_at ?? now,
-			row.updated_at ?? now,
-		)
-		.run()
-}
+			)
+			.bind(
+				row.id,
+				row.listing_id,
+				row.listing_name,
+				row.listing_owner_user_id,
+				row.reporter_user_id,
+				row.reason,
+				row.status,
+				row.resolved_by_user_id ?? null,
+				row.resolved_at ?? null,
+				row.resolution_note ?? null,
+				row.created_at ?? now,
+				row.updated_at ?? now,
+			)
+			.run(),
+	)
+})
 
-export async function listCommunityReports(
+export const listCommunityReports = Effect.fn(
+	'community.repo.listCommunityReports',
+)(function* (
 	db: D1Database,
 	input: {
 		status?: CommunityReportStatus
 	},
-): Promise<Array<CommunityReportRecord>> {
+) {
 	const statusClause = input.status != null ? 'WHERE status = ?' : ''
 	const bindings = input.status != null ? [input.status] : []
-	const rows = await db
-		.prepare(
-			`SELECT id, listing_id, listing_name, listing_owner_user_id, reporter_user_id,
+	const rows = yield* d1('community.repo.listCommunityReports.all', () =>
+		db
+			.prepare(
+				`SELECT id, listing_id, listing_name, listing_owner_user_id, reporter_user_id,
 				reason, status, resolved_by_user_id, resolved_at, resolution_note,
 				created_at, updated_at
 			FROM community_reports
 			${statusClause}
 			ORDER BY created_at DESC`,
-		)
-		.bind(...bindings)
-		.all<Record<string, unknown>>()
+			)
+			.bind(...bindings)
+			.all<Record<string, unknown>>(),
+	)
 	return (rows.results ?? []).map(mapCommunityReportRow)
-}
+})
 
-export async function getCommunityReportById(
-	db: D1Database,
-	reportId: string,
-): Promise<CommunityReportRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT id, listing_id, listing_name, listing_owner_user_id, reporter_user_id,
+export const getCommunityReportById = Effect.fn(
+	'community.repo.getCommunityReportById',
+)(function* (db: D1Database, reportId: string) {
+	const row = yield* d1('community.repo.getCommunityReportById.first', () =>
+		db
+			.prepare(
+				`SELECT id, listing_id, listing_name, listing_owner_user_id, reporter_user_id,
 				reason, status, resolved_by_user_id, resolved_at, resolution_note,
 				created_at, updated_at
 			FROM community_reports
 			WHERE id = ?`,
-		)
-		.bind(reportId)
-		.first<Record<string, unknown>>()
+			)
+			.bind(reportId)
+			.first<Record<string, unknown>>(),
+	)
 	return row ? mapCommunityReportRow(row) : null
-}
+})
 
-export async function resolveCommunityReportRow(
+export const resolveCommunityReportRow = Effect.fn(
+	'community.repo.resolveCommunityReportRow',
+)(function* (
 	db: D1Database,
 	input: {
 		reportId: string
@@ -1702,71 +1901,82 @@ export async function resolveCommunityReportRow(
 		resolvedByUserId: string
 		resolutionNote?: string | null
 	},
-): Promise<boolean> {
-	const now = new Date().toISOString()
-	const result = await db
-		.prepare(
-			`UPDATE community_reports
+) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1('community.repo.resolveCommunityReportRow.run', () =>
+		db
+			.prepare(
+				`UPDATE community_reports
 			SET status = ?, resolved_by_user_id = ?, resolved_at = ?, resolution_note = ?,
 				updated_at = ?
 			WHERE id = ? AND status IN ${resolveReportGuard}`,
-		)
-		.bind(
-			input.status,
-			input.resolvedByUserId,
-			now,
-			input.resolutionNote ?? null,
-			now,
-			input.reportId,
-		)
-		.run()
+			)
+			.bind(
+				input.status,
+				input.resolvedByUserId,
+				now,
+				input.resolutionNote ?? null,
+				now,
+				input.reportId,
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function insertCommunityBan(
+export const insertCommunityBan = Effect.fn(
+	'community.repo.insertCommunityBan',
+)(function* (
 	db: D1Database,
 	row: Omit<CommunityBanRow, 'created_at'> & { created_at?: string },
-): Promise<void> {
-	await db
-		.prepare(
-			`INSERT INTO community_bans (user_id, banned_by_user_id, reason, created_at)
+) {
+	const clock = yield* Clock.Clock
+
+	yield* d1('community.repo.insertCommunityBan.run', () =>
+		db
+			.prepare(
+				`INSERT INTO community_bans (user_id, banned_by_user_id, reason, created_at)
 			VALUES (?, ?, ?, ?)
 			ON CONFLICT(user_id) DO UPDATE SET
 				banned_by_user_id = excluded.banned_by_user_id,
 				reason = excluded.reason,
 				created_at = excluded.created_at`,
-		)
-		.bind(
-			row.user_id,
-			row.banned_by_user_id,
-			row.reason,
-			row.created_at ?? new Date().toISOString(),
-		)
-		.run()
-}
+			)
+			.bind(
+				row.user_id,
+				row.banned_by_user_id,
+				row.reason,
+				row.created_at ??
+					new Date(clock.currentTimeMillisUnsafe()).toISOString(),
+			)
+			.run(),
+	)
+})
 
-export async function deleteCommunityBan(
-	db: D1Database,
-	userId: string,
-): Promise<boolean> {
-	const result = await db
-		.prepare(`DELETE FROM community_bans WHERE user_id = ?`)
-		.bind(userId)
-		.run()
+export const deleteCommunityBan = Effect.fn(
+	'community.repo.deleteCommunityBan',
+)(function* (db: D1Database, userId: string) {
+	const result = yield* d1('community.repo.deleteCommunityBan.run', () =>
+		db
+			.prepare(`DELETE FROM community_bans WHERE user_id = ?`)
+			.bind(userId)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function getCommunityBan(
-	db: D1Database,
-	userId: string,
-): Promise<CommunityBanRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT user_id, banned_by_user_id, reason, created_at
+export const getCommunityBan = Effect.fn('community.repo.getCommunityBan')(
+	function* (db: D1Database, userId: string) {
+		const row = yield* d1('community.repo.getCommunityBan.first', () =>
+			db
+				.prepare(
+					`SELECT user_id, banned_by_user_id, reason, created_at
 			FROM community_bans
 			WHERE user_id = ?`,
+				)
+				.bind(userId)
+				.first<Record<string, unknown>>(),
 		)
-		.bind(userId)
-		.first<Record<string, unknown>>()
-	return row ? mapCommunityBanRow(row) : null
-}
+		return row ? mapCommunityBanRow(row) : null
+	},
+)

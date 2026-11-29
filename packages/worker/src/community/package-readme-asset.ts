@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import { packageReadmeImageMaxBytes } from '#universal/package-readme-images.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -81,62 +88,87 @@ export function sniffPackageReadmeImageContentType(
 	}
 }
 
-async function readPackageReadmeAssetSnapshotBytes(input: {
+const readPackageReadmeAssetSnapshotBytes = Effect.fn(
+	'community.package-readme-asset.readPackageReadmeAssetSnapshotBytes',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	commit: string
 	relativePath: string
 }) {
 	if (!input.env.BUNDLE_ARTIFACTS_KV) return null
-	try {
-		const published = await readPublishedSourceSnapshot({
-			env: input.env,
-			sourceId: input.sourceId,
-			publishedCommit: input.commit,
-		})
+	const attempt91 = yield* Effect.gen(function* () {
+		const published = yield* legacy('readPublishedSourceSnapshot', () =>
+			readPublishedSourceSnapshot({
+				env: input.env,
+				sourceId: input.sourceId,
+				publishedCommit: input.commit,
+			}),
+		)
 		const publishedFile = published?.files[input.relativePath]
 		if (publishedFile != null) {
-			return snapshotStringToBytes(publishedFile, input.relativePath)
+			return { value: snapshotStringToBytes(publishedFile, input.relativePath) }
 		}
-	} catch {
-		return null
-	}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return { value: null }
+			}),
+		),
+	)
+	if (attempt91) return attempt91.value
 	return null
-}
+})
 
 /**
  * Published or pinned image bytes. Prefer the git blob so rasters stay
  * byte-accurate; fall back to the published source snapshot the way
  * `/raw/` does when that blob is missing.
  */
-export async function loadPackageReadmeAssetBytes(input: {
+export const loadPackageReadmeAssetBytes = Effect.fn(
+	'community.package-readme-asset.loadPackageReadmeAssetBytes',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	commit: string
 	relativePath: string
 }) {
 	if (!input.commit) return null
-	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	const source = yield* legacy('getEntitySourceById', () =>
+		getEntitySourceById(input.env.APP_DB, input.sourceId),
+	)
 	if (source?.repo_id) {
-		try {
-			const bytes = await readArtifactFileAtCommit({
-				env: input.env,
-				repoId: source.repo_id,
-				commit: input.commit,
-				filePath: input.relativePath,
-			})
-			if (bytes) return bytes
-		} catch (error) {
-			console.error(
-				'package-readme-asset-load-failed',
-				input.sourceId,
-				input.relativePath,
-				error,
+		const attempt121 = yield* Effect.gen(function* () {
+			const bytes = yield* legacy('readArtifactFileAtCommit', () =>
+				readArtifactFileAtCommit({
+					env: input.env,
+					repoId: source.repo_id,
+					commit: input.commit,
+					filePath: input.relativePath,
+				}),
 			)
-		}
+			if (bytes) return { value: bytes }
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const failure = Cause.squash(cause)
+					const error =
+						failure instanceof OutboundCallError
+							? outboundCause(failure)
+							: failure
+					console.error(
+						'package-readme-asset-load-failed',
+						input.sourceId,
+						input.relativePath,
+						error,
+					)
+				}),
+			),
+		)
+		if (attempt121) return attempt121.value
 	}
-	return await readPackageReadmeAssetSnapshotBytes(input)
-}
+	return yield* readPackageReadmeAssetSnapshotBytes(input)
+})
 
 export function buildPackageReadmeAssetHeaders(input: {
 	contentType: PackageReadmeImageContentType

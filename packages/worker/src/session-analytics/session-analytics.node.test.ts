@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -194,16 +195,18 @@ test('nothing is stored and no model runs until the org turns analytics on', asy
 	seedOrg(sqlite, 'org-declined', 'declined')
 	const modelCalls: Array<string> = []
 	for (const orgId of ['org-unset', 'org-declined']) {
-		await recordSessionCall({
-			env: { APP_DB: db } as Env,
-			callerContext: callerFor(orgId),
-			tool: 'execute',
-			links: [{ kind: 'conversation', key: 'conv-1' }],
-			memoryContext: { task: 'Connect the billing service' },
-			stuckKind: 'validation',
-			ai: reuseAi('connect service', modelCalls),
-			now,
-		})
+		await runEdge(
+			recordSessionCall({
+				env: { APP_DB: db } as Env,
+				callerContext: callerFor(orgId),
+				tool: 'execute',
+				links: [{ kind: 'conversation', key: 'conv-1' }],
+				memoryContext: { task: 'Connect the billing service' },
+				stuckKind: 'validation',
+				ai: reuseAi('connect service', modelCalls),
+				now,
+			}),
+		)
 	}
 	expect(modelCalls).toEqual([])
 	for (const table of analyticsTables) {
@@ -217,39 +220,44 @@ test('an opted-in session keeps counts and a category, and never the task text',
 	const env = { APP_DB: db } as Env
 	const secretTask = 'Reconcile invoices for Acme Rocketry with Dana'
 	const links = [{ kind: 'conversation' as const, key: 'conv-1' }]
-	await recordSessionCall({
-		env,
-		callerContext: callerFor('org-on'),
-		tool: 'search',
-		links,
-		memoryContext: { task: secretTask, entities: ['Acme Rocketry'] },
-		stuckKind: null,
-		ai: reuseAi('connect service'),
-		now,
-	})
-	await recordSessionCall({
-		env,
-		callerContext: callerFor('org-on'),
-		tool: 'execute',
-		links,
-		stuckKind: null,
-		ai: reuseAi('connect service'),
-		now: new Date(now.getTime() + 60_000),
-	})
+	await runEdge(
+		recordSessionCall({
+			env,
+			callerContext: callerFor('org-on'),
+			tool: 'search',
+			links,
+			memoryContext: { task: secretTask, entities: ['Acme Rocketry'] },
+			stuckKind: null,
+			ai: reuseAi('connect service'),
+			now,
+		}),
+	)
+	await runEdge(
+		recordSessionCall({
+			env,
+			callerContext: callerFor('org-on'),
+			tool: 'execute',
+			links,
+			stuckKind: null,
+			ai: reuseAi('connect service'),
+			now: new Date(now.getTime() + 60_000),
+		}),
+	)
 	expect(tableCount(sqlite, 'session_analytics_open_sessions')).toBe(1)
 
-	const swept = await sweepSessionAnalytics(
-		db,
-		new Date(now.getTime() + 2 * 60 * 60 * 1000),
+	const swept = await runEdge(
+		sweepSessionAnalytics(db, new Date(now.getTime() + 2 * 60 * 60 * 1000)),
 	)
 	expect(swept).toEqual({ closed: 1 })
 	expect(tableCount(sqlite, 'session_analytics_open_sessions')).toBe(0)
 	expect(tableCount(sqlite, 'session_analytics_links')).toBe(0)
 
-	const view = await loadSessionInsights(db, {
-		owner: { orgId: 'org-on', userId: 'person-1' },
-		now: new Date(now.getTime() + 2 * 60 * 60 * 1000),
-	})
+	const view = await runEdge(
+		loadSessionInsights(db, {
+			owner: { orgId: 'org-on', userId: 'person-1' },
+			now: new Date(now.getTime() + 2 * 60 * 60 * 1000),
+		}),
+	)
 	expect(view.entries).toEqual([
 		expect.objectContaining({
 			categoryName: 'connect service',
@@ -271,14 +279,16 @@ test('calls with no shared id are never joined into one session by time', async 
 	const { sqlite, db } = createTestDb()
 	seedOrg(sqlite, 'org-on', 'enabled')
 	for (const key of ['conv-1', 'conv-2']) {
-		await recordSessionCall({
-			env: { APP_DB: db } as Env,
-			callerContext: callerFor('org-on'),
-			tool: 'execute',
-			links: [{ kind: 'conversation', key }],
-			stuckKind: null,
-			now,
-		})
+		await runEdge(
+			recordSessionCall({
+				env: { APP_DB: db } as Env,
+				callerContext: callerFor('org-on'),
+				tool: 'execute',
+				links: [{ kind: 'conversation', key }],
+				stuckKind: null,
+				now,
+			}),
+		)
 	}
 	expect(tableCount(sqlite, 'session_analytics_open_sessions')).toBe(2)
 })
@@ -292,19 +302,23 @@ test('turning analytics off deletes every row stored for the org', async () => {
 		{ org: 'org-other', sessions: 2 },
 	])
 	insertPackageCounts(sqlite, [{ org: 'org-on', sessions: 4 }])
-	await recordSessionCall({
-		env: { APP_DB: db } as Env,
-		callerContext: callerFor('org-on'),
-		tool: 'execute',
-		links: [{ kind: 'conversation', key: 'conv-1' }],
-		stuckKind: null,
-		now,
-	})
-	const result = await updateOrgSessionAnalytics(db, {
-		orgId: 'org-on',
-		enabled: false,
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(
+		recordSessionCall({
+			env: { APP_DB: db } as Env,
+			callerContext: callerFor('org-on'),
+			tool: 'execute',
+			links: [{ kind: 'conversation', key: 'conv-1' }],
+			stuckKind: null,
+			now,
+		}),
+	)
+	const result = await runEdge(
+		updateOrgSessionAnalytics(db, {
+			orgId: 'org-on',
+			enabled: false,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	expect(result).toEqual({ ok: true, state: 'declined', changed: true })
 	for (const table of [
 		'session_analytics_open_sessions',
@@ -344,16 +358,18 @@ test('a rejected category name is regenerated, and the judge sees only the name'
 	const { sqlite, db } = createTestDb()
 	const seen: Array<{ model: string; body: unknown }> = []
 	const task = 'Task: Reconcile invoices for Acme Rocketry'
-	const labeled = await labelSessionCategory({
-		db,
-		ai: proposingAi(
-			['fix acme-corp invoice', 'acme invoices', 'reconcile invoices'],
-			(name) => (name === 'acme invoices' ? 0.9 : -0.9),
-			seen,
-		),
-		task,
-		now,
-	})
+	const labeled = await runEdge(
+		labelSessionCategory({
+			db,
+			ai: proposingAi(
+				['fix acme-corp invoice', 'acme invoices', 'reconcile invoices'],
+				(name) => (name === 'acme invoices' ? 0.9 : -0.9),
+				seen,
+			),
+			task,
+			now,
+		}),
+	)
 	expect(labeled.stats).toMatchObject({
 		labeled: 1,
 		proposedPasses: 1,
@@ -379,16 +395,18 @@ test('a rejected category name is regenerated, and the judge sees only the name'
 test('three rejected names leave the session uncategorized and count a failure', async () => {
 	const { sqlite, db } = createTestDb()
 	const seen: Array<{ model: string; body: unknown }> = []
-	const labeled = await labelSessionCategory({
-		db,
-		ai: proposingAi(
-			['acme invoices', 'acme work', 'acme things', 'fine name'],
-			() => 0.9,
-			seen,
-		),
-		task: 'Task: anything',
-		now,
-	})
+	const labeled = await runEdge(
+		labelSessionCategory({
+			db,
+			ai: proposingAi(
+				['acme invoices', 'acme work', 'acme things', 'fine name'],
+				() => 0.9,
+				seen,
+			),
+			task: 'Task: anything',
+			now,
+		}),
+	)
 	expect(labeled.categoryId).toBeNull()
 	expect(labeled.stats).toMatchObject({
 		proposals: 3,
@@ -405,14 +423,16 @@ test('three rejected names leave the session uncategorized and count a failure',
 
 test('a model failure ends as uncategorized instead of failing the call', async () => {
 	const { db } = createTestDb()
-	const labeled = await labelSessionCategory({
-		db,
-		ai: async () => {
-			throw new Error('model unavailable')
-		},
-		task: 'Task: anything',
-		now,
-	})
+	const labeled = await runEdge(
+		labelSessionCategory({
+			db,
+			ai: async () => {
+				throw new Error('model unavailable')
+			},
+			task: 'Task: anything',
+			now,
+		}),
+	)
 	expect(labeled.categoryId).toBeNull()
 	expect(labeled.stats.modelFailed).toBe(1)
 })
@@ -434,24 +454,28 @@ test('insights can be deleted per entry or all at once, scoped to their owner', 
 		{ org: 'org-other', user: 'person-1', sessions: 7 },
 	])
 	const mine = { orgId: 'org-on', userId: 'person-1' }
-	await deleteSessionInsights(db, {
-		owner: mine,
-		entry: {
-			categoryId: '',
-			outcome: 'stuck',
-			stuckKind: 'validation',
-			stuckTool: 'execute',
-		},
-	})
-	expect((await loadSessionInsights(db, { owner: mine, now })).entries).toEqual(
-		[expect.objectContaining({ outcome: 'succeeded', sessions: 3 })],
+	await runEdge(
+		deleteSessionInsights(db, {
+			owner: mine,
+			entry: {
+				categoryId: '',
+				outcome: 'stuck',
+				stuckKind: 'validation',
+				stuckTool: 'execute',
+			},
+		}),
 	)
+	expect(
+		(await runEdge(loadSessionInsights(db, { owner: mine, now }))).entries,
+	).toEqual([expect.objectContaining({ outcome: 'succeeded', sessions: 3 })])
 
-	await deleteSessionInsights(db, { owner: mine })
-	expect((await loadSessionInsights(db, { owner: mine, now })).entries).toEqual(
-		[],
+	await runEdge(deleteSessionInsights(db, { owner: mine }))
+	expect(
+		(await runEdge(loadSessionInsights(db, { owner: mine, now }))).entries,
+	).toEqual([])
+	const org = await runEdge(
+		loadSessionInsights(db, { owner: { orgId: 'org-on' }, now }),
 	)
-	const org = await loadSessionInsights(db, { owner: { orgId: 'org-on' }, now })
 	expect(org.entries.map((entry) => entry.sessions)).toEqual([5])
 	const other = sqlite
 		.prepare(
@@ -483,13 +507,15 @@ test('a repeated failure in an opted-in session gets one added line, and only th
 		structuredContent: { error: 'Invalid input: expected string' },
 	})
 	async function fail(orgId: string, tool: string, conversationId: string) {
-		return observeSessionToolCall({
-			env: { APP_DB: db } as Env,
-			callerContext: callerFor(orgId),
-			tool,
-			conversationId,
-			run: async () => failure(),
-		})
+		return runEdge(
+			observeSessionToolCall({
+				env: { APP_DB: db } as Env,
+				callerContext: callerFor(orgId),
+				tool,
+				conversationId,
+				run: async () => failure(),
+			}),
+		)
 	}
 	expect((await fail('org-on', 'execute', 'conv-1')).content).toHaveLength(1)
 	const second = await fail('org-on', 'execute', 'conv-1')
@@ -563,7 +589,7 @@ test('publisher totals stay hidden until 10 sessions from 5 organizations', asyn
 		{ org: 'org-4', sessions: 30 },
 	])
 	const input = { packageId: 'pkg-1', now }
-	expect(await loadPackageSessionInsights(db, input)).toEqual({
+	expect(await runEdge(loadPackageSessionInsights(db, input))).toEqual({
 		available: false,
 		minSessions: 10,
 		minOrgs: 5,
@@ -582,7 +608,7 @@ test('publisher totals stay hidden until 10 sessions from 5 organizations', asyn
 			sessions: 2,
 		})),
 	])
-	const shown = await loadPackageSessionInsights(db, input)
+	const shown = await runEdge(loadPackageSessionInsights(db, input))
 	expect(shown).toEqual({
 		available: true,
 		windowDays: 30,
@@ -605,19 +631,23 @@ test('stuck patterns across organizations need the same minimum', async () => {
 		{ org: 'org-1', ...stuck, sessions: 50 },
 		{ org: 'org-2', ...stuck, sessions: 50 },
 	])
-	expect(await loadStuckPatterns(db, { since: '2026-11-01' })).toEqual([])
+	expect(await runEdge(loadStuckPatterns(db, { since: '2026-11-01' }))).toEqual(
+		[],
+	)
 	insertCounts(
 		sqlite,
 		['org-3', 'org-4', 'org-5'].map((org) => ({ org, ...stuck, sessions: 1 })),
 	)
-	expect(await loadStuckPatterns(db, { since: '2026-11-01' })).toEqual([
-		expect.objectContaining({
-			stuckKind: 'validation',
-			stuckTool: 'execute',
-			sessions: 103,
-			orgs: 5,
-		}),
-	])
+	expect(await runEdge(loadStuckPatterns(db, { since: '2026-11-01' }))).toEqual(
+		[
+			expect.objectContaining({
+				stuckKind: 'validation',
+				stuckTool: 'execute',
+				sessions: 103,
+				orgs: 5,
+			}),
+		],
+	)
 })
 
 test('the sweep deletes counts past retention and sessions of orgs that are off', async () => {
@@ -631,20 +661,22 @@ test('the sweep deletes counts past retention and sessions of orgs that are off'
 		{ org: 'org-on', day: dayAgo(sessionCountsRetentionDays + 1), sessions: 1 },
 		{ org: 'org-on', day: dayAgo(sessionCountsRetentionDays - 1), sessions: 2 },
 	])
-	await recordSessionCall({
-		env: { APP_DB: db } as Env,
-		callerContext: callerFor('org-on'),
-		tool: 'execute',
-		links: [{ kind: 'conversation', key: 'conv-1' }],
-		stuckKind: null,
-		now,
-	})
+	await runEdge(
+		recordSessionCall({
+			env: { APP_DB: db } as Env,
+			callerContext: callerFor('org-on'),
+			tool: 'execute',
+			links: [{ kind: 'conversation', key: 'conv-1' }],
+			stuckKind: null,
+			now,
+		}),
+	)
 	sqlite
 		.prepare(
 			`UPDATE orgs SET session_analytics = 'declined' WHERE id = 'org-on'`,
 		)
 		.run()
-	await sweepSessionAnalytics(db, now)
+	await runEdge(sweepSessionAnalytics(db, now))
 	expect(tableCount(sqlite, 'session_analytics_open_sessions')).toBe(0)
 	expect(tableCount(sqlite, 'session_analytics_links')).toBe(0)
 	expect(
@@ -666,7 +698,7 @@ test('the weekly pass merges category names that differ only by order or endings
 	insert.run('cat-1', 'manage files', '2026-11-01T00:00:00.000Z')
 	insert.run('cat-2', 'managing file', '2026-11-02T00:00:00.000Z')
 	insert.run('cat-3', 'send email', '2026-11-03T00:00:00.000Z')
-	expect(await mergeNearDuplicateCategories(db)).toEqual([
+	expect(await runEdge(mergeNearDuplicateCategories(db))).toEqual([
 		{
 			from: { id: 'cat-2', name: 'managing file' },
 			into: { id: 'cat-1', name: 'manage files' },
@@ -699,8 +731,10 @@ test('a session that closes after the org opted out leaves no counts', async () 
 		{ tool: 'execute', stuckKind: null, publicPackageIds: ['pkg-1'] },
 		now,
 	)
-	await saveOpenSession(db, session, [{ kind: 'conversation', key: 'conv-1' }])
-	await closeSession(db, session)
+	await runEdge(
+		saveOpenSession(db, session, [{ kind: 'conversation', key: 'conv-1' }]),
+	)
+	await runEdge(closeSession(db, session))
 	for (const table of analyticsTables) {
 		expect(tableCount(sqlite, table), table).toBe(0)
 	}
@@ -713,15 +747,17 @@ test('deleting one entry keeps publisher counts of other categories', async () =
 		{ org: 'org-on', category: 'cat-a', sessions: 2 },
 		{ org: 'org-on', category: 'cat-b', sessions: 3 },
 	])
-	await deleteSessionInsights(db, {
-		owner: { orgId: 'org-on', userId: 'person-1' },
-		entry: {
-			categoryId: 'cat-a',
-			outcome: 'succeeded',
-			stuckKind: null,
-			stuckTool: null,
-		},
-	})
+	await runEdge(
+		deleteSessionInsights(db, {
+			owner: { orgId: 'org-on', userId: 'person-1' },
+			entry: {
+				categoryId: 'cat-a',
+				outcome: 'succeeded',
+				stuckKind: null,
+				stuckTool: null,
+			},
+		}),
+	)
 	expect(
 		sqlite
 			.prepare(
@@ -769,7 +805,7 @@ test('retiring a category removes its name and the counts of names merged into i
 	]
 	insertCounts(sqlite, rows)
 	insertPackageCounts(sqlite, rows)
-	await retireSessionCategory(db, 'cat-1')
+	await runEdge(retireSessionCategory(db, 'cat-1'))
 	for (const table of [
 		'session_analytics_counts',
 		'session_analytics_package_counts',

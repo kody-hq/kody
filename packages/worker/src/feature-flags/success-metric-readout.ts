@@ -1,33 +1,12 @@
-/**
- * Feature-flag success-metric readout.
- *
- * Answers "is this flag moving its declared metric?" by joining recorded
- * flag exposures (see `exposure.ts`) with the usage-metering event stream
- * over the current UTC month to date, split by exposure cohort:
- *
- * - Users with any `override`-sourced exposure are excluded from the on/off
- *   comparison (hand-picked users are selection-biased). Their usage is
- *   aggregated into the separate `override` cohort so dogfood volume stays
- *   visible.
- * - Users with any `org`-sourced exposure (and no user override) got the
- *   value from a per-org row: a hand-picked team, so they are also excluded
- *   from on/off and aggregated into the `orgOverride` cohort.
- * - Users who saw both fair (non-override) values inside the window are
- *   counted as `mixedUsers` and excluded from on/off (month-level usage
- *   cannot be split at the switch without contaminating the later cohort).
- * - Everyone else lands in the `on` or `off` cohort from their only fair
- *   value, and their usage events for the declared `eventType` are
- *   aggregated per cohort.
- *
- * Like usage rollups, the data source depends on the environment: with the
- * Analytics Engine bindings and Cloudflare REST credentials
- * (production/preview) both sides come from Analytics Engine SQL queries;
- * otherwise (local dev, tests) the D1 fallback tables
- * (`feature_flag_exposure_rollups`, `usage_rollups`) are used. Readout
- * failures degrade to `{ status: 'unavailable' }` — the admin surfaces must
- * render even when the analytics backend is down.
- */
-
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	OutboundCallError,
+	d1,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
 import {
 	queryAnalyticsEngineSql,
 	resolveUsageEventsDataset,
@@ -245,14 +224,16 @@ type AnalyticsUsageRow = {
 	total_duration_ms: number | string
 }
 
-async function loadReadoutFromAnalyticsEngine(input: {
+const loadReadoutFromAnalyticsEngine = Effect.fn(
+	'feature-flags.success-metric-readout.loadReadoutFromAnalyticsEngine',
+)(function* (input: {
 	env: FeatureFlagReadoutEnv
 	accountId: string
 	apiToken: string
 	flagKey: string
 	successMetric: FeatureFlagSuccessMetric
 	now: Date
-}): Promise<AdminFeatureFlagMetricReadout> {
+}) {
 	const window = utcMonthWindow(input.now)
 	const baseUrl =
 		input.env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com'
@@ -288,20 +269,27 @@ WHERE ${timeFilter}
 GROUP BY blob1
 FORMAT JSON
 `.trim()
-	const [exposureRows, usageRows] = await Promise.all([
-		queryAnalyticsEngineSql<AnalyticsExposureRow>({
-			accountId: input.accountId,
-			apiToken: input.apiToken,
-			baseUrl,
-			query: exposuresQuery,
-		}),
-		queryAnalyticsEngineSql<AnalyticsUsageRow>({
-			accountId: input.accountId,
-			apiToken: input.apiToken,
-			baseUrl,
-			query: usageQuery,
-		}),
-	])
+	const [exposureRows, usageRows] = yield* Effect.all(
+		[
+			legacy('queryAnalyticsEngineSql', () =>
+				queryAnalyticsEngineSql<AnalyticsExposureRow>({
+					accountId: input.accountId,
+					apiToken: input.apiToken,
+					baseUrl,
+					query: exposuresQuery,
+				}),
+			),
+			legacy('queryAnalyticsEngineSql', () =>
+				queryAnalyticsEngineSql<AnalyticsUsageRow>({
+					accountId: input.accountId,
+					apiToken: input.apiToken,
+					baseUrl,
+					query: usageQuery,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const exposuresByUser = new Map<string, UserExposureState>()
 	for (const row of exposureRows) {
 		if (!row.user_id) continue
@@ -337,7 +325,7 @@ FORMAT JSON
 		windowStart: window.windowStart,
 		windowEnd: window.windowEnd,
 	})
-}
+})
 
 type D1ExposureRow = {
 	user_id: string
@@ -354,27 +342,33 @@ type D1UsageRow = {
 	total_duration_ms: number
 }
 
-async function loadReadoutFromD1(input: {
+const loadReadoutFromD1 = Effect.fn(
+	'feature-flags.success-metric-readout.loadReadoutFromD1',
+)(function* (input: {
 	db: D1Database
 	flagKey: string
 	successMetric: FeatureFlagSuccessMetric
 	now: Date
-}): Promise<AdminFeatureFlagMetricReadout> {
+}) {
 	const window = utcMonthWindow(input.now)
 	// The upper bound mirrors the Analytics Engine path: rows stamped after
 	// the window end (clock skew, backdated writes) must not join the cohorts.
 	const windowEndDay = window.windowEnd.slice(0, 'YYYY-MM-DD'.length)
-	const exposureResult = await input.db
-		.prepare(
-			`SELECT user_id, enabled, source,
+	const exposureResult = yield* d1(
+		'feature-flags.success-metric-readout.loadReadoutFromD1.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT user_id, enabled, source,
 				MAX(day) AS last_day,
 				MAX(updated_at) AS last_updated
 			 FROM feature_flag_exposure_rollups
 			 WHERE flag_key = ? AND day >= ? AND day <= ?
 			 GROUP BY user_id, enabled, source`,
-		)
-		.bind(input.flagKey, window.monthStartDay, windowEndDay)
-		.all<D1ExposureRow>()
+				)
+				.bind(input.flagKey, window.monthStartDay, windowEndDay)
+				.all<D1ExposureRow>(),
+	)
 	const exposuresByUser = new Map<string, UserExposureState>()
 	for (const row of exposureResult.results ?? []) {
 		const state = exposuresByUser.get(row.user_id) ?? {
@@ -395,14 +389,18 @@ async function loadReadoutFromD1(input: {
 		}
 		exposuresByUser.set(row.user_id, state)
 	}
-	const usageResult = await input.db
-		.prepare(
-			`SELECT user_id, event_count, error_count, total_duration_ms
+	const usageResult = yield* d1(
+		'feature-flags.success-metric-readout.loadReadoutFromD1.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT user_id, event_count, error_count, total_duration_ms
 			 FROM usage_rollups
 			 WHERE metric = ? AND month = ?`,
-		)
-		.bind(input.successMetric.eventType, window.month)
-		.all<D1UsageRow>()
+				)
+				.bind(input.successMetric.eventType, window.month)
+				.all<D1UsageRow>(),
+	)
 	const usageByUser = new Map<string, UserUsageAggregate>()
 	for (const row of usageResult.results ?? []) {
 		usageByUser.set(row.user_id, {
@@ -417,14 +415,17 @@ async function loadReadoutFromD1(input: {
 		windowStart: window.windowStart,
 		windowEnd: window.windowEnd,
 	})
-}
+})
 
-export async function loadFeatureFlagSuccessMetricReadout(
+export const loadFeatureFlagSuccessMetricReadout = Effect.fn(
+	'feature-flags.success-metric-readout.loadFeatureFlagSuccessMetricReadout',
+)(function* (
 	env: FeatureFlagReadoutEnv,
 	input: { flagKey: string; successMetric: FeatureFlagSuccessMetric },
-	now: Date = new Date(),
-): Promise<AdminFeatureFlagMetricReadout> {
-	try {
+	now?: Date,
+) {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+	return yield* Effect.gen(function* () {
 		const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim()
 		const apiToken = env.CLOUDFLARE_API_TOKEN?.trim()
 		// Local Wrangler dev emulates the Analytics Engine binding and the CLI
@@ -439,9 +440,9 @@ export async function loadFeatureFlagSuccessMetricReadout(
 					status: 'unavailable',
 					reason:
 						'Analytics Engine SQL credentials (CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN) are not configured, so recorded exposures cannot be read.',
-				}
+				} satisfies AdminFeatureFlagMetricReadout
 			}
-			return await loadReadoutFromAnalyticsEngine({
+			return yield* loadReadoutFromAnalyticsEngine({
 				env,
 				accountId,
 				apiToken,
@@ -450,21 +451,30 @@ export async function loadFeatureFlagSuccessMetricReadout(
 				now,
 			})
 		}
-		return await loadReadoutFromD1({
+		return yield* loadReadoutFromD1({
 			db: env.APP_DB,
 			flagKey: input.flagKey,
 			successMetric: input.successMetric,
 			now,
 		})
-	} catch (error) {
-		console.warn('flag-metric-readout-failed', input.flagKey, error)
-		const detail = error instanceof Error ? error.message : String(error)
-		return {
-			status: 'unavailable',
-			reason: `Metric readout query failed; exposure or usage data could not be loaded: ${detail.slice(0, 600)}`,
-		}
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn('flag-metric-readout-failed', input.flagKey, error)
+				const detail = error instanceof Error ? error.message : String(error)
+				return {
+					status: 'unavailable',
+					reason: `Metric readout query failed; exposure or usage data could not be loaded: ${detail.slice(0, 600)}`,
+				} satisfies AdminFeatureFlagMetricReadout
+			}),
+		),
+	)
+})
 
 /**
  * Attach a metric readout to every non-stale flag that declares a success
@@ -472,30 +482,38 @@ export async function loadFeatureFlagSuccessMetricReadout(
  * left untouched (the admin surfaces render the strong recommendation notice
  * for those instead).
  */
-export async function attachFeatureFlagMetricReadouts(
+export const attachFeatureFlagMetricReadouts = Effect.fn(
+	'feature-flags.success-metric-readout.attachFeatureFlagMetricReadouts',
+)(function* (
 	env: FeatureFlagReadoutEnv,
 	flags: Array<AdminFeatureFlag>,
-	now: Date = new Date(),
-): Promise<Array<AdminFeatureFlag>> {
-	await Promise.all(
-		flags.map(async (flag) => {
-			if (flag.stale || !flag.successMetric) return
-			const [metricReadout, clientSupportReadout] = await Promise.all([
-				loadFeatureFlagSuccessMetricReadout(
-					env,
-					{ flagKey: flag.key, successMetric: flag.successMetric },
-					now,
-				),
-				isFeatureFlagKey(flag.key) &&
-				getFeatureFlagExposureRecording(flag.key) === 'mcp-events-clients'
-					? loadMcpEventsClientSupportReadout(env, now)
-					: undefined,
-			])
+	now?: Date,
+) {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+	yield* Effect.forEach(
+		flags,
+		Effect.fnUntraced(function* (flag: AdminFeatureFlag) {
+			if (flag.stale || !flag.successMetric) return undefined
+			const [metricReadout, clientSupportReadout] = yield* Effect.all(
+				[
+					loadFeatureFlagSuccessMetricReadout(
+						env,
+						{ flagKey: flag.key, successMetric: flag.successMetric },
+						now,
+					),
+					isFeatureFlagKey(flag.key) &&
+					getFeatureFlagExposureRecording(flag.key) === 'mcp-events-clients'
+						? loadMcpEventsClientSupportReadout(env, now)
+						: Effect.succeed(undefined),
+				],
+				{ concurrency: 'unbounded' },
+			)
 			flag.metricReadout = metricReadout
 			if (clientSupportReadout) {
 				flag.clientSupportReadout = clientSupportReadout
 			}
 		}),
+		{ concurrency: 'unbounded' },
 	)
 	return flags
-}
+})

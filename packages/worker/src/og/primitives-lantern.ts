@@ -1,11 +1,3 @@
-/**
- * Homepage OG still of the primitives lantern.
- * The lantern PNG is the homepage lantern at the orbs' rest pose.
- * Leader paths use the same orb geometry and cubic as the live section
- * (`landing-lantern.ts`); Satori cannot measure the DOM, so word anchors
- * are a fixed stack beside the glass.
- */
-
 import { getKodyPrimitivesLanternDataUri } from '#worker/og/og-image-assets.ts'
 import { getOgPalette, type OgTheme } from '#worker/og/palette.ts'
 import { OG_HEIGHT, OG_WIDTH, type SatoriElement } from '#worker/og/render.ts'

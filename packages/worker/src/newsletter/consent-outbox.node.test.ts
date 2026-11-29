@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -77,14 +78,16 @@ beforeEach(() => {
 
 test('a consent change is stored and enqueued, then delivered to admin subscribers and cleared', async () => {
 	const { env, sent, outbox } = setup()
-	await recordMarketingConsentChange({
-		env,
-		stableUserId: signupId,
-		optedIn: true,
-		source: 'newsletter_page',
-		occurredAt: now.toISOString(),
-		now,
-	})
+	await runEdge(
+		recordMarketingConsentChange({
+			env,
+			stableUserId: signupId,
+			optedIn: true,
+			source: 'newsletter_page',
+			occurredAt: now.toISOString(),
+			now,
+		}),
+	)
 	const [row] = outbox()
 	expect(row).toMatchObject({
 		stable_user_id: signupId,
@@ -105,7 +108,7 @@ test('a consent change is stored and enqueued, then delivered to admin subscribe
 		},
 	)
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId: row!.id }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId: row!.id })),
 	).resolves.toEqual({ delivered: 1 })
 	expect(dispatched!.topic).toBe(marketingConsentChangedTopic)
 	expect(dispatched!.getParams()).toEqual({
@@ -128,7 +131,7 @@ test('a consent change is stored and enqueued, then delivered to admin subscribe
 	expect(outbox()).toEqual([])
 	// A redelivered queue message finds nothing left to send.
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId: row!.id }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId: row!.id })),
 	).resolves.toEqual({ delivered: 0 })
 	expect(mocks.dispatchAdminPackageSubscriptionEvent).toHaveBeenCalledTimes(1)
 })
@@ -137,14 +140,16 @@ test('a failed queue send never throws and the next change enqueues the stranded
 	const failing = setup({ failSend: true })
 	consoleError.mockImplementation(() => {})
 	await expect(
-		recordMarketingConsentChange({
-			env: failing.env,
-			stableUserId: signupId,
-			optedIn: true,
-			source: 'newsletter_page',
-			occurredAt: now.toISOString(),
-			now,
-		}),
+		runEdge(
+			recordMarketingConsentChange({
+				env: failing.env,
+				stableUserId: signupId,
+				optedIn: true,
+				source: 'newsletter_page',
+				occurredAt: now.toISOString(),
+				now,
+			}),
+		),
 	).resolves.toBeUndefined()
 	expect(consoleError).toHaveBeenCalledTimes(1)
 	const [stranded] = failing.outbox()
@@ -154,14 +159,16 @@ test('a failed queue send never throws and the next change enqueues the stranded
 	failing.queue.send.mockImplementation(async (body: unknown) => {
 		sent.push(body)
 	})
-	await recordMarketingConsentChange({
-		env: failing.env,
-		stableUserId: accountId,
-		optedIn: false,
-		source: 'admin',
-		occurredAt: now.toISOString(),
-		now: new Date(now.getTime() + 5 * 60 * 1000),
-	})
+	await runEdge(
+		recordMarketingConsentChange({
+			env: failing.env,
+			stableUserId: accountId,
+			optedIn: false,
+			source: 'admin',
+			occurredAt: now.toISOString(),
+			now: new Date(now.getTime() + 5 * 60 * 1000),
+		}),
+	)
 	const rows = failing.outbox()
 	expect(rows).toHaveLength(2)
 	expect(sent).toEqual([
@@ -172,14 +179,16 @@ test('a failed queue send never throws and the next change enqueues the stranded
 
 test('a failed delivery keeps the row and throws so the queue retries with a fresh key', async () => {
 	const { env, outbox } = setup()
-	await recordMarketingConsentChange({
-		env,
-		stableUserId: accountId,
-		optedIn: false,
-		source: 'admin',
-		occurredAt: now.toISOString(),
-		now,
-	})
+	await runEdge(
+		recordMarketingConsentChange({
+			env,
+			stableUserId: accountId,
+			optedIn: false,
+			source: 'admin',
+			occurredAt: now.toISOString(),
+			now,
+		}),
+	)
 	const [row] = outbox()
 	const keys: Array<string> = []
 	mocks.dispatchAdminPackageSubscriptionEvent.mockImplementation(
@@ -189,13 +198,13 @@ test('a failed delivery keeps the row and throws so the queue retries with a fre
 		},
 	)
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId: row!.id }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId: row!.id })),
 	).rejects.toThrow('was not handled by 1 of 1 subscribers')
 	mocks.dispatchAdminPackageSubscriptionEvent.mockRejectedValueOnce(
 		new Error('discovery failed'),
 	)
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId: row!.id }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId: row!.id })),
 	).rejects.toThrow('discovery failed')
 	expect(outbox()).toMatchObject([{ id: row!.id, attempts: 2 }])
 	mocks.dispatchAdminPackageSubscriptionEvent.mockImplementation(
@@ -204,7 +213,7 @@ test('a failed delivery keeps the row and throws so the queue retries with a fre
 			return [{ status: 200, body: {} }]
 		},
 	)
-	await deliverMarketingConsentOutboxRow({ env, outboxId: row!.id })
+	await runEdge(deliverMarketingConsentOutboxRow({ env, outboxId: row!.id }))
 	expect(keys).toEqual([
 		`marketing-consent:${row!.id}:1:pkg-1`,
 		`marketing-consent:${row!.id}:3:pkg-1`,
@@ -214,7 +223,9 @@ test('a failed delivery keeps the row and throws so the queue retries with a fre
 
 test('a verified account is announced with its sign-up choice, or with none', async () => {
 	const { env, sqlite, outbox } = setup()
-	await recordMarketingVerifiedAccount({ env, stableUserId: accountId, now })
+	await runEdge(
+		recordMarketingVerifiedAccount({ env, stableUserId: accountId, now }),
+	)
 	expect(outbox()).toMatchObject([
 		{ stable_user_id: accountId, opted_in: 1, source: 'signup' },
 	])
@@ -224,47 +235,57 @@ test('a verified account is announced with its sign-up choice, or with none', as
 			`UPDATE users SET marketing_email_opt_in = 0, marketing_email_opt_in_updated_at = NULL, marketing_email_opt_in_source = NULL`,
 		)
 		.run()
-	await recordMarketingVerifiedAccount({ env, stableUserId: accountId, now })
+	await runEdge(
+		recordMarketingVerifiedAccount({ env, stableUserId: accountId, now }),
+	)
 	expect(outbox()).toMatchObject([
 		{ stable_user_id: accountId, opted_in: null, source: null },
 	])
 	// An unverified account is not a recipient yet.
 	sqlite.prepare(`DELETE FROM marketing_consent_outbox`).run()
 	sqlite.prepare(`UPDATE users SET email_verified_at = NULL`).run()
-	await recordMarketingVerifiedAccount({ env, stableUserId: accountId, now })
+	await runEdge(
+		recordMarketingVerifiedAccount({ env, stableUserId: accountId, now }),
+	)
 	expect(outbox()).toEqual([])
 })
 
 test('a row whose recipient is gone is dropped without dispatching', async () => {
 	const { env, sqlite, outbox } = setup()
-	await recordMarketingConsentChange({
-		env,
-		stableUserId: signupId,
-		optedIn: true,
-		source: 'newsletter_page',
-		occurredAt: now.toISOString(),
-		now,
-	})
+	await runEdge(
+		recordMarketingConsentChange({
+			env,
+			stableUserId: signupId,
+			optedIn: true,
+			source: 'newsletter_page',
+			occurredAt: now.toISOString(),
+			now,
+		}),
+	)
 	sqlite.prepare(`DELETE FROM newsletter_signups`).run()
-	await deliverMarketingConsentOutboxRow({ env, outboxId: outbox()[0]!.id })
+	await runEdge(
+		deliverMarketingConsentOutboxRow({ env, outboxId: outbox()[0]!.id }),
+	)
 	expect(mocks.dispatchAdminPackageSubscriptionEvent).not.toHaveBeenCalled()
 	expect(outbox()).toEqual([])
 })
 
 test('a change is kept, uncounted, while no admin package subscribes', async () => {
 	const { env, outbox } = setup()
-	await recordMarketingConsentChange({
-		env,
-		stableUserId: signupId,
-		optedIn: true,
-		source: 'newsletter_page',
-		occurredAt: now.toISOString(),
-		now,
-	})
+	await runEdge(
+		recordMarketingConsentChange({
+			env,
+			stableUserId: signupId,
+			optedIn: true,
+			source: 'newsletter_page',
+			occurredAt: now.toISOString(),
+			now,
+		}),
+	)
 	const [row] = outbox()
 	mocks.dispatchAdminPackageSubscriptionEvent.mockResolvedValue([])
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId: row!.id }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId: row!.id })),
 	).resolves.toEqual({ delivered: 0 })
 	expect(outbox()).toMatchObject([{ id: row!.id, attempts: 0 }])
 })
@@ -277,15 +298,19 @@ test('an account with no choice of its own is announced with the public sign-up 
 		)
 		.run()
 	// The account's own no-choice event is newer than the sign-up it carries.
-	await recordMarketingConsentChange({
-		env,
-		stableUserId: accountId,
-		optedIn: null,
-		source: null,
-		occurredAt: '2026-11-16T09:00:00.000Z',
-		now,
-	})
-	await recordMarketingVerifiedAccount({ env, stableUserId: accountId, now })
+	await runEdge(
+		recordMarketingConsentChange({
+			env,
+			stableUserId: accountId,
+			optedIn: null,
+			source: null,
+			occurredAt: '2026-11-16T09:00:00.000Z',
+			now,
+		}),
+	)
+	await runEdge(
+		recordMarketingVerifiedAccount({ env, stableUserId: accountId, now }),
+	)
 	const carried = outbox().find((row) => row.opted_in === 1)
 	expect(carried).toMatchObject({
 		stable_user_id: accountId,
@@ -302,7 +327,7 @@ test('an account with no choice of its own is announced with the public sign-up 
 		{ status: 200, body: {} },
 	])
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId: carried!.id }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId: carried!.id })),
 	).resolves.toEqual({ delivered: 1 })
 })
 
@@ -312,14 +337,16 @@ test('without a queue binding a change is delivered inline', async () => {
 	mocks.dispatchAdminPackageSubscriptionEvent.mockResolvedValue([
 		{ status: 200, body: {} },
 	])
-	await recordMarketingConsentChange({
-		env,
-		stableUserId: signupId,
-		optedIn: true,
-		source: 'newsletter_page',
-		occurredAt: now.toISOString(),
-		now,
-	})
+	await runEdge(
+		recordMarketingConsentChange({
+			env,
+			stableUserId: signupId,
+			optedIn: true,
+			source: 'newsletter_page',
+			occurredAt: now.toISOString(),
+			now,
+		}),
+	)
 	expect(mocks.dispatchAdminPackageSubscriptionEvent).toHaveBeenCalledTimes(1)
 	expect(outbox()).toEqual([])
 })
@@ -329,34 +356,38 @@ test('an older change that arrives late is dropped while a newer one for the sam
 	mocks.dispatchAdminPackageSubscriptionEvent.mockResolvedValue([
 		{ status: 200, body: {} },
 	])
-	await recordMarketingConsentChange({
-		env,
-		stableUserId: signupId,
-		optedIn: true,
-		source: 'newsletter_page',
-		occurredAt: '2026-11-15T12:00:00.000Z',
-		now,
-	})
-	await recordMarketingConsentChange({
-		env,
-		stableUserId: signupId,
-		optedIn: false,
-		source: 'admin',
-		occurredAt: '2026-11-15T12:05:00.000Z',
-		now,
-	})
+	await runEdge(
+		recordMarketingConsentChange({
+			env,
+			stableUserId: signupId,
+			optedIn: true,
+			source: 'newsletter_page',
+			occurredAt: '2026-11-15T12:00:00.000Z',
+			now,
+		}),
+	)
+	await runEdge(
+		recordMarketingConsentChange({
+			env,
+			stableUserId: signupId,
+			optedIn: false,
+			source: 'admin',
+			occurredAt: '2026-11-15T12:05:00.000Z',
+			now,
+		}),
+	)
 	const optIn = outbox().find((row) => row.opted_in === 1)
 	const optOut = outbox().find((row) => row.opted_in === 0)
 
 	// The opt-in's retry lands first: it is superseded, so nothing is sent.
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId: optIn!.id }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId: optIn!.id })),
 	).resolves.toEqual({ delivered: 0 })
 	expect(mocks.dispatchAdminPackageSubscriptionEvent).not.toHaveBeenCalled()
 	expect(outbox().map((row) => row.id)).toEqual([optOut!.id])
 
 	await expect(
-		deliverMarketingConsentOutboxRow({ env, outboxId: optOut!.id }),
+		runEdge(deliverMarketingConsentOutboxRow({ env, outboxId: optOut!.id })),
 	).resolves.toEqual({ delivered: 1 })
 	const dispatch = mocks.dispatchAdminPackageSubscriptionEvent.mock
 		.calls[0]![0] as Dispatch

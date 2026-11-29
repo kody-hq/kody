@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	getOgPalette,
 	type OgPalette,
@@ -189,9 +190,9 @@ function createOgMarkup(input: ProfileOgImageInput): SatoriElement {
 	})
 }
 
-export async function renderProfileOgImage(
-	input: ProfileOgImageInput & { assets?: OgAssetsFetcher },
-): Promise<Uint8Array<ArrayBuffer>> {
-	await ensureRenderPipelineReady({ assets: input.assets })
-	return renderOgImage(createOgMarkup(input), { assets: input.assets })
-}
+export const renderProfileOgImage = Effect.fn(
+	'community.profile-og-image.renderProfileOgImage',
+)(function* (input: ProfileOgImageInput & { assets?: OgAssetsFetcher }) {
+	yield* ensureRenderPipelineReady({ assets: input.assets })
+	return yield* renderOgImage(createOgMarkup(input), { assets: input.assets })
+})

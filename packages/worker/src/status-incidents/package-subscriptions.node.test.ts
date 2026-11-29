@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AdminPackageSubscriptions from '#worker/package-invocations/admin-package-subscriptions.ts'
@@ -82,14 +83,18 @@ test('status incident dispatch fans metadata-only events through admin package f
 		BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
 		APP_BASE_URL: 'https://heykody.dev',
 	}
-	await dispatchStatusIncidentSubscriptionEvent({
-		env,
-		event: opened,
-	})
-	await dispatchStatusIncidentSubscriptionEvent({
-		env,
-		event: resolved,
-	})
+	await runEdge(
+		dispatchStatusIncidentSubscriptionEvent({
+			env,
+			event: opened,
+		}),
+	)
+	await runEdge(
+		dispatchStatusIncidentSubscriptionEvent({
+			env,
+			event: resolved,
+		}),
+	)
 
 	expect(dispatched[0]).toMatchObject({
 		params: opened,

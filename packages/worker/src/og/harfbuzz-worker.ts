@@ -1,3 +1,7 @@
+// effect-edge: HarfBuzz SDK module exports its initialized instance as a Promise
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import createHarfBuzz from 'harfbuzzjs/hb.js'
 import hbjs from 'harfbuzzjs/hbjs.js'
 import hbWasm from 'harfbuzzjs/hb.wasm'
@@ -29,15 +33,24 @@ function toWasmFunction(func: Function, signature: string): Function {
 	return instance.exports[signature] as Function
 }
 
-export default createHarfBuzz({
-	instantiateWasm(imports, receive) {
-		const instance = new WebAssembly.Instance(hbWasm, imports)
-		receive(instance, hbWasm)
-		return instance.exports
-	},
-}).then((module) => {
-	const addFunction = module.addFunction
-	module.addFunction = (func, signature) =>
-		addFunction(toWasmFunction(func, signature), signature)
-	return hbjs(module)
-})
+export default runEdge(
+	outbound(
+		'og.harfbuzz-worker.initialize',
+		() =>
+			createHarfBuzz({
+				instantiateWasm(imports, receive) {
+					const instance = new WebAssembly.Instance(hbWasm, imports)
+					receive(instance, hbWasm)
+					return instance.exports
+				},
+			}),
+		{ timeout: '30 seconds' },
+	).pipe(
+		Effect.map((module) => {
+			const addFunction = module.addFunction
+			module.addFunction = (func, signature) =>
+				addFunction(toWasmFunction(func, signature), signature)
+			return hbjs(module)
+		}),
+	),
+)

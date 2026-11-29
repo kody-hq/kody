@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { getOgPalette, type OgTheme } from '#worker/og/palette.ts'
 import {
 	createOgFrame,
@@ -120,11 +121,11 @@ function createBlogPostOgMarkup(input: BlogPostOgImageInput): SatoriElement {
 	})
 }
 
-export async function renderBlogPostOgImage(
-	input: BlogPostOgImageInput & { assets?: OgAssetsFetcher },
-): Promise<Uint8Array<ArrayBuffer>> {
-	await ensureRenderPipelineReady({ assets: input.assets })
-	return renderOgImage(createBlogPostOgMarkup(input), {
+export const renderBlogPostOgImage = Effect.fn(
+	'blog.og-image.renderBlogPostOgImage',
+)(function* (input: BlogPostOgImageInput & { assets?: OgAssetsFetcher }) {
+	yield* ensureRenderPipelineReady({ assets: input.assets })
+	return yield* renderOgImage(createBlogPostOgMarkup(input), {
 		assets: input.assets,
 	})
-}
+})

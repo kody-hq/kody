@@ -1,8 +1,5 @@
-/**
- * Satori's bundled Latin fonts have no color-emoji glyphs, so 🐨 and friends
- * render as .notdef boxes unless we supply images. Same approach as
- * epic-camp-tickets: `loadAdditionalAsset` + Twemoji SVG → data URI.
- */
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 
 const TWEMOJI_SVG_BASE =
@@ -42,40 +39,47 @@ function svgToDataUri(svg: string): string {
 	return `data:image/svg+xml;base64,${bytesToBase64(new TextEncoder().encode(svg))}`
 }
 
-async function fetchTwemojiSvg(code: string): Promise<string | null> {
-	const response = await fetch(twemojiSvgUrl(code), {
-		signal: AbortSignal.timeout(TWEMOJI_FETCH_TIMEOUT_MS),
-	})
+const fetchTwemojiSvg = Effect.fn('og.og-emoji.fetchTwemojiSvg')(function* (
+	code: string,
+) {
+	const response = yield* outbound(
+		'og.og-emoji.fetchTwemojiSvg.fetch',
+		(signal) => fetch(twemojiSvgUrl(code), { signal }),
+		{ timeout: TWEMOJI_FETCH_TIMEOUT_MS },
+	)
 	if (!response.ok) return null
-	const svg = await response.text()
+	const svg = yield* outbound(
+		'og.og-emoji.fetchTwemojiSvg.text',
+		() => response.text(),
+		{ timeout: '30 seconds' },
+	)
 	return svg.includes('<svg') ? svg : null
-}
+})
 
-export async function loadTwemojiDataUri(emoji: string): Promise<string> {
-	const cached = dataUriByEmoji.get(emoji)
-	if (cached !== undefined) return cached
+export const loadTwemojiDataUri = Effect.fn('og.og-emoji.loadTwemojiDataUri')(
+	function* (emoji: string) {
+		const cached = dataUriByEmoji.get(emoji)
+		if (cached !== undefined) return cached
 
-	for (const code of emojiToTwemojiCodes(emoji)) {
-		try {
-			const svg = await fetchTwemojiSvg(code)
+		for (const code of emojiToTwemojiCodes(emoji)) {
+			const svg = yield* fetchTwemojiSvg(code).pipe(
+				Effect.catchCause(() => Effect.succeed(null)),
+			)
 			if (!svg) continue
 			const dataUri = svgToDataUri(svg)
 			dataUriByEmoji.set(emoji, dataUri)
 			return dataUri
-		} catch {
-			continue
 		}
-	}
-	return ''
-}
+		return ''
+	},
+)
 
 /** Satori `loadAdditionalAsset` callback used by every OG render. */
-export async function loadAdditionalOgAsset(
-	languageCode: string,
-	segment: string,
-): Promise<string> {
+export const loadAdditionalOgAsset = Effect.fn(
+	'og.og-emoji.loadAdditionalOgAsset',
+)(function* (languageCode: string, segment: string) {
 	if (languageCode === 'emoji') {
-		return loadTwemojiDataUri(segment)
+		return yield* loadTwemojiDataUri(segment)
 	}
 	return ''
-}
+})

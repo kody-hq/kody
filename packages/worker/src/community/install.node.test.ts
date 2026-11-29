@@ -1,6 +1,17 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
+function effectMock<Args extends ReadonlyArray<unknown>, A>(
+	fn: (...args: Args) => A,
+) {
+	return (...args: Args) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(fn(...args)),
+			catch: (error) => error,
+		})
+}
 const mockModule = vi.hoisted(() => ({
 	prepareCommunityFork: vi.fn(),
 	preparePrivatePackageFork: vi.fn(),
@@ -14,26 +25,28 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('./service.ts', () => ({
-	prepareCommunityFork: mockModule.prepareCommunityFork,
-	persistPreparedCommunityFork: mockModule.persistPreparedCommunityFork,
+	prepareCommunityFork: effectMock(mockModule.prepareCommunityFork),
+	persistPreparedCommunityFork: effectMock(
+		mockModule.persistPreparedCommunityFork,
+	),
 	// Claim + existing-fork lookup are covered in community-service and
 	// fork-claims tests; here every install is a first fork.
 	runIdempotentCommunityFork: (
 		_input: unknown,
 		handlers: {
-			create: (hold: { claimId: string }) => Promise<unknown>
-			existing: (fork: unknown) => Promise<unknown>
+			create: (hold: { claimId: string }) => Effect.Effect<unknown, unknown>
+			existing: (fork: unknown) => Effect.Effect<unknown, unknown>
 		},
 	) =>
 		mockModule.existingFork
 			? handlers.existing(mockModule.existingFork)
 			: handlers.create({ claimId: 'test-claim' }),
-	preparePrivatePackageFork: mockModule.preparePrivatePackageFork,
+	preparePrivatePackageFork: effectMock(mockModule.preparePrivatePackageFork),
 	runIdempotentPrivatePackageFork: (
 		_input: unknown,
 		handlers: {
-			create: (hold: { claimId: string }) => Promise<unknown>
-			existing: (fork: unknown) => Promise<unknown>
+			create: (hold: { claimId: string }) => Effect.Effect<unknown, unknown>
+			existing: (fork: unknown) => Effect.Effect<unknown, unknown>
 		},
 	) =>
 		mockModule.existingFork
@@ -131,16 +144,18 @@ function forkResult(
 function install(
 	overrides: { waitUntil?: () => void; creatorUserId?: string } = {},
 ) {
-	return installCommunityListing({
-		env,
-		baseUrl: 'https://kody.test',
-		userId: ownerIdFromStored('user-b'),
-		userEmail: 'userb@example.com',
-		expectedPackageScope: 'userb',
-		listingId: 'listing-1',
-		expectedPinnedCommit: 'commit-1',
-		...overrides,
-	})
+	return runEdge(
+		installCommunityListing({
+			env,
+			baseUrl: 'https://kody.test',
+			userId: ownerIdFromStored('user-b'),
+			userEmail: 'userb@example.com',
+			expectedPackageScope: 'userb',
+			listingId: 'listing-1',
+			expectedPinnedCommit: 'commit-1',
+			...overrides,
+		}),
+	)
 }
 
 function mockCleanInstall() {
@@ -435,20 +450,22 @@ test('private package fork uses the reader-checked prepare and publishes clean f
 		claimKey: 'package:source-package',
 	})
 	mockModule.prepareCommunityFork.mockClear()
-	const result = await installPrivatePackageFork({
-		env,
-		baseUrl: 'https://kody.test',
-		userId: ownerIdFromStored('user-b'),
-		userEmail: 'userb@example.com',
-		expectedPackageScope: 'userb',
-		sourcePackage: {
-			ownerId: ownerIdFromStored('owner-org'),
-			packageId: 'source-package',
-		},
-		reader: { userId: 'user-b', username: 'userb' } as Parameters<
-			typeof installPrivatePackageFork
-		>[0]['reader'],
-	})
+	const result = await runEdge(
+		installPrivatePackageFork({
+			env,
+			baseUrl: 'https://kody.test',
+			userId: ownerIdFromStored('user-b'),
+			userEmail: 'userb@example.com',
+			expectedPackageScope: 'userb',
+			sourcePackage: {
+				ownerId: ownerIdFromStored('owner-org'),
+				packageId: 'source-package',
+			},
+			reader: { userId: 'user-b', username: 'userb' } as Parameters<
+				typeof installPrivatePackageFork
+			>[0]['reader'],
+		}),
+	)
 	expect(result).toMatchObject({ status: 'installed', packageId: 'package-1' })
 	expect(mockModule.prepareCommunityFork).not.toHaveBeenCalled()
 	expect(mockModule.preparePrivatePackageFork).toHaveBeenCalledWith(

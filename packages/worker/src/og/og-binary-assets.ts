@@ -1,10 +1,8 @@
-/**
- * Loads immutable OG fonts and art from the ASSETS binding at render time.
- * These bytes used to ship as base64 string constants in the worker bundle;
- * fetching them on demand keeps cold-start isolates smaller when no OG image
- * is rendered.
- */
-
+// effect-edge: Promise cache loader callback
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import {
 	landingOrbitAgents,
@@ -94,69 +92,82 @@ function svgToDataUri(svg: string): string {
 	return `data:image/svg+xml;base64,${btoa(binary)}`
 }
 
-async function fetchAssetBytes(
-	assets: OgAssetsFetcher,
-	url: string,
-): Promise<Uint8Array> {
-	const response = await assets.fetch(new Request(url))
-	if (!response.ok) {
-		throw new Error(`OG asset fetch failed: ${url} (${response.status})`)
-	}
-	return new Uint8Array(await response.arrayBuffer())
-}
+const fetchAssetBytes = Effect.fn('og.og-binary-assets.fetchAssetBytes')(
+	function* (assets: OgAssetsFetcher, url: string) {
+		const response = yield* outbound(
+			'og.og-binary-assets.fetchAssetBytes.fetch',
+			() => assets.fetch(new Request(url)),
+			{ timeout: '30 seconds' },
+		)
+		if (!response.ok) {
+			return yield* Effect.fail(
+				new Error(`OG asset fetch failed: ${url} (${response.status})`),
+			)
+		}
+		return new Uint8Array(
+			yield* outbound(
+				'og.og-binary-assets.fetchAssetBytes.arrayBuffer',
+				() => response.arrayBuffer(),
+				{ timeout: '30 seconds' },
+			),
+		)
+	},
+)
 
-async function loadOgBinaryAssets(
-	assets: OgAssetsFetcher,
-): Promise<OgBinaryAssetCache> {
-	const iconFetches = AGENT_ICON_IDS.map((icon) =>
-		fetchAssetBytes(assets, agentIconSvgUrl(icon)).then((bytes) => ({
-			icon,
-			svg: bytesToUtf8(bytes),
-		})),
-	)
+const loadOgBinaryAssets = Effect.fn('og.og-binary-assets.loadOgBinaryAssets')(
+	function* (assets: OgAssetsFetcher) {
+		const iconFetches = AGENT_ICON_IDS.map((icon) =>
+			fetchAssetBytes(assets, agentIconSvgUrl(icon)).pipe(
+				Effect.map((bytes) => ({ icon, svg: bytesToUtf8(bytes) })),
+			),
+		)
 
-	const [
-		bricolageGrotesqueLatin700,
-		wixMadeforTextLatin400,
-		kodyPatternDark,
-		kodyPatternLight,
-		kodyBase,
-		kodyPrimitivesLantern,
-		kodyDiscord,
-		kodyMarkSolid,
-		kodyMarkOutlined,
-		...iconResults
-	] = await Promise.all([
-		fetchAssetBytes(assets, OG_ASSET_URLS.bricolageGrotesqueLatin700),
-		fetchAssetBytes(assets, OG_ASSET_URLS.wixMadeforTextLatin400),
-		fetchAssetBytes(assets, OG_ASSET_URLS.kodyPatternDark),
-		fetchAssetBytes(assets, OG_ASSET_URLS.kodyPatternLight),
-		fetchAssetBytes(assets, OG_ASSET_URLS.kodyBase),
-		fetchAssetBytes(assets, OG_ASSET_URLS.kodyPrimitivesLantern),
-		fetchAssetBytes(assets, OG_ASSET_URLS.kodyDiscord),
-		fetchAssetBytes(assets, OG_ASSET_URLS.kodyMarkSolid),
-		fetchAssetBytes(assets, OG_ASSET_URLS.kodyMarkOutlined),
-		...iconFetches,
-	])
+		const [
+			bricolageGrotesqueLatin700,
+			wixMadeforTextLatin400,
+			kodyPatternDark,
+			kodyPatternLight,
+			kodyBase,
+			kodyPrimitivesLantern,
+			kodyDiscord,
+			kodyMarkSolid,
+			kodyMarkOutlined,
+			...iconResults
+		] = yield* Effect.all(
+			[
+				fetchAssetBytes(assets, OG_ASSET_URLS.bricolageGrotesqueLatin700),
+				fetchAssetBytes(assets, OG_ASSET_URLS.wixMadeforTextLatin400),
+				fetchAssetBytes(assets, OG_ASSET_URLS.kodyPatternDark),
+				fetchAssetBytes(assets, OG_ASSET_URLS.kodyPatternLight),
+				fetchAssetBytes(assets, OG_ASSET_URLS.kodyBase),
+				fetchAssetBytes(assets, OG_ASSET_URLS.kodyPrimitivesLantern),
+				fetchAssetBytes(assets, OG_ASSET_URLS.kodyDiscord),
+				fetchAssetBytes(assets, OG_ASSET_URLS.kodyMarkSolid),
+				fetchAssetBytes(assets, OG_ASSET_URLS.kodyMarkOutlined),
+				...iconFetches,
+			],
+			{ concurrency: 'unbounded' },
+		)
 
-	const agentIconSvgs = {} as AgentIconSvgById
-	for (const result of iconResults) {
-		agentIconSvgs[result.icon] = result.svg
-	}
+		const agentIconSvgs = {} as AgentIconSvgById
+		for (const result of iconResults) {
+			agentIconSvgs[result.icon] = result.svg
+		}
 
-	return {
-		bricolageGrotesqueLatin700: toArrayBuffer(bricolageGrotesqueLatin700),
-		wixMadeforTextLatin400: toArrayBuffer(wixMadeforTextLatin400),
-		kodyPatternDarkDataUri: bytesToPngDataUri(kodyPatternDark),
-		kodyPatternLightDataUri: bytesToPngDataUri(kodyPatternLight),
-		kodyBaseDataUri: bytesToPngDataUri(kodyBase),
-		kodyPrimitivesLanternDataUri: bytesToPngDataUri(kodyPrimitivesLantern),
-		kodyDiscordDataUri: bytesToPngDataUri(kodyDiscord),
-		kodyMarkSolidSvg: bytesToUtf8(kodyMarkSolid),
-		kodyMarkOutlinedSvg: bytesToUtf8(kodyMarkOutlined),
-		agentIconSvgs,
-	}
-}
+		return {
+			bricolageGrotesqueLatin700: toArrayBuffer(bricolageGrotesqueLatin700),
+			wixMadeforTextLatin400: toArrayBuffer(wixMadeforTextLatin400),
+			kodyPatternDarkDataUri: bytesToPngDataUri(kodyPatternDark),
+			kodyPatternLightDataUri: bytesToPngDataUri(kodyPatternLight),
+			kodyBaseDataUri: bytesToPngDataUri(kodyBase),
+			kodyPrimitivesLanternDataUri: bytesToPngDataUri(kodyPrimitivesLantern),
+			kodyDiscordDataUri: bytesToPngDataUri(kodyDiscord),
+			kodyMarkSolidSvg: bytesToUtf8(kodyMarkSolid),
+			kodyMarkOutlinedSvg: bytesToUtf8(kodyMarkOutlined),
+			agentIconSvgs,
+		} satisfies OgBinaryAssetCache
+	},
+)
 
 function requireCache(): OgBinaryAssetCache {
 	if (!cache) {
@@ -172,19 +183,23 @@ export function resetOgBinaryAssetsCache() {
 }
 
 /** Fetch and cache OG fonts and art. Requires the ASSETS binding. */
-export async function ensureOgBinaryAssetsReady(input: {
-	assets: OgAssetsFetcher | undefined
-}): Promise<void> {
-	if (cache) return
+export const ensureOgBinaryAssetsReady = Effect.fn(
+	'og.og-binary-assets.ensureOgBinaryAssetsReady',
+)(function* (input: { assets: OgAssetsFetcher | undefined }) {
+	if (cache) return undefined
 	if (!input.assets) {
-		throw new Error('OG binary assets require an ASSETS binding')
+		return yield* Effect.fail(
+			new Error('OG binary assets require an ASSETS binding'),
+		)
 	}
 	const assets = input.assets
-	cache ??= await assetLoads.getOrCreate({
-		cacheKey: 'og',
-		create: () => loadOgBinaryAssets(assets),
-	})
-}
+	cache ??= yield* legacy('getOrCreate', () =>
+		assetLoads.getOrCreate({
+			cacheKey: 'og',
+			create: () => runEdge(loadOgBinaryAssets(assets)),
+		}),
+	)
+})
 
 export function getBricolageGrotesqueLatin700FontData(): ArrayBuffer {
 	return requireCache().bricolageGrotesqueLatin700

@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 
 /**
  * Feature-flag reads shared by one execution's fetch gateway calls (KODY-CS).
@@ -20,7 +22,7 @@ type SettledReads = Map<string, { value: unknown }>
 
 type CallReads = {
 	settled: SettledReads
-	inFlight: Map<string, Promise<unknown>>
+	inFlight: Map<string, Effect.Effect<unknown, unknown, unknown>>
 }
 
 const readsByExecution = new Map<
@@ -35,7 +37,7 @@ export function runInFeatureFlagExecution<Result>(
 	run: () => Result,
 ): Result {
 	if (!executionId) return run()
-	const nowMs = Date.now()
+	const nowMs = Clock.Clock.defaultValue().currentTimeMillisUnsafe()
 	const existing = readsByExecution.get(executionId)
 	const settled: SettledReads =
 		existing && existing.expiresAtMs > nowMs ? existing.settled : new Map()
@@ -59,26 +61,28 @@ export function runInFeatureFlagExecution<Result>(
  * {@link runInFeatureFlagExecution} scope; loads every time outside one.
  * Failures are not kept, so the next call retries.
  */
-export function memoizeForFeatureFlagExecution<Value>(
+export const memoizeForFeatureFlagExecution = Effect.fn(
+	'feature-flags.execution-scope.memoizeForFeatureFlagExecution',
+)(function* <Value, Failure, Services>(
 	key: string,
-	load: () => Promise<Value>,
-): Promise<Value> {
+	load: () => Effect.Effect<Value, Failure, Services>,
+) {
 	const reads = callReadsStorage.getStore()
-	if (!reads) return load()
+	if (!reads) return yield* load()
 	const settled = reads.settled.get(key)
-	if (settled) return Promise.resolve(settled.value as Value)
-	const pending = reads.inFlight.get(key) as Promise<Value> | undefined
-	if (pending) return pending
-	const value = load()
-	reads.inFlight.set(key, value)
-	value.then(
-		(result) => {
-			reads.settled.set(key, { value: result })
-			reads.inFlight.delete(key)
-		},
-		() => {
-			reads.inFlight.delete(key)
-		},
+	if (settled) return settled.value as Value
+	const pending = reads.inFlight.get(key) as
+		| Effect.Effect<Value, Failure, Services>
+		| undefined
+	if (pending) return yield* pending
+	const read = yield* Effect.cached(
+		Effect.suspend(load).pipe(
+			Effect.tap((value) =>
+				Effect.sync(() => reads.settled.set(key, { value })),
+			),
+			Effect.ensuring(Effect.sync(() => reads.inFlight.delete(key))),
+		),
 	)
-	return value
-}
+	reads.inFlight.set(key, read)
+	return yield* read
+})

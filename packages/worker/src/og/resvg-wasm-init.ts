@@ -1,3 +1,7 @@
+// effect-edge: Promise memo initializer
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { initWasm } from '@resvg/resvg-wasm'
 import { ogResvgWasm } from '#worker/og/og-resvg-wasm.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
@@ -10,6 +14,13 @@ import { isolateMemo } from '#worker/isolate-memo.ts'
  * (not `og-image-assets`) so yoga WASM and OG binary assets stay behind the
  * dynamic OG imports.
  */
-export const ensureResvgWasmReady: () => Promise<void> = isolateMemo(() =>
-	initWasm(ogResvgWasm).then(() => undefined),
+const memoizedResvgWasm = isolateMemo(() =>
+	runEdge(
+		outbound('og.resvg-wasm-init.initWasm', () => initWasm(ogResvgWasm), {
+			timeout: '30 seconds',
+		}),
+	),
 )
+export function ensureResvgWasmReady() {
+	return legacy('isolateMemo.resvgWasm', memoizedResvgWasm)
+}

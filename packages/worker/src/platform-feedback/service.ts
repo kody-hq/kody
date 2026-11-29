@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
 import {
 	PlatformFeedbackActiveQueueLimitError,
 	PlatformFeedbackConcurrentUpdateError,
@@ -45,7 +47,6 @@ import {
 	type PlatformFeedbackRow,
 	type PlatformFeedbackStatus,
 	type PlatformFeedbackSubmitterListItem,
-	type PlatformFeedbackSubmitterRecord,
 	platformFeedbackOutcomeStatuses,
 } from './types.ts'
 
@@ -139,18 +140,17 @@ function getSubmissionRateLimitRetryAfterSeconds(
 	)
 }
 
-export async function getPlatformFeedbackSubmissionQuota(input: {
-	db: D1Database
-	submitterUserId: string
-	now?: string
-}): Promise<PlatformFeedbackSubmissionQuota> {
-	const now = input.now ?? new Date().toISOString()
-	const counts = await getPlatformFeedbackSubmissionLimitCounts(input.db, {
+export const getPlatformFeedbackSubmissionQuota = Effect.fn(
+	'platform-feedback.service.getPlatformFeedbackSubmissionQuota',
+)(function* (input: { db: D1Database; submitterUserId: string; now?: string }) {
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const counts = yield* getPlatformFeedbackSubmissionLimitCounts(input.db, {
 		submitterUserId: input.submitterUserId,
 		rollingWindowStart: getRollingWindowStart(now),
 	})
 	return buildPlatformFeedbackSubmissionQuota(counts, now)
-}
+})
 
 function toPlatformFeedbackRecord({
 	revision: _revision,
@@ -263,7 +263,9 @@ function planTransition(input: {
 	}
 }
 
-export async function submitPlatformFeedback(input: {
+export const submitPlatformFeedback = Effect.fn(
+	'platform-feedback.service.submitPlatformFeedback',
+)(function* (input: {
 	db: D1Database
 	submitterUserId: string
 	submitterUsername: string
@@ -271,7 +273,7 @@ export async function submitPlatformFeedback(input: {
 	category: PlatformFeedbackCategory
 	summary: string
 	details: string
-}): Promise<PlatformFeedbackRecord> {
+}) {
 	const submitterUserId = normalizeRequiredText(input.submitterUserId, {
 		field: 'submitterUserId',
 		maxLength: 1_000,
@@ -284,7 +286,7 @@ export async function submitPlatformFeedback(input: {
 		field: 'details',
 		maxLength: maxDetailsLength,
 	})
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const feedbackId = crypto.randomUUID()
 	const row: PlatformFeedbackRow = {
 		id: feedbackId,
@@ -305,7 +307,7 @@ export async function submitPlatformFeedback(input: {
 	}
 	const rollingWindowStart = getRollingWindowStart(now)
 	for (let attempt = 0; attempt < submissionInsertAttempts; attempt += 1) {
-		const didInsert = await insertPlatformFeedback(input.db, row, {
+		const didInsert = yield* insertPlatformFeedback(input.db, row, {
 			activeQueueLimit: platformFeedbackActiveQueueLimit,
 			rollingWindowStart,
 			submissionRateLimit: platformFeedbackSubmissionRateLimit,
@@ -313,7 +315,7 @@ export async function submitPlatformFeedback(input: {
 		if (didInsert) {
 			break
 		}
-		const limitCounts = await getPlatformFeedbackSubmissionLimitCounts(
+		const limitCounts = yield* getPlatformFeedbackSubmissionLimitCounts(
 			input.db,
 			{
 				submitterUserId,
@@ -321,21 +323,25 @@ export async function submitPlatformFeedback(input: {
 			},
 		)
 		if (limitCounts.rollingCount >= platformFeedbackSubmissionRateLimit) {
-			throw new PlatformFeedbackSubmissionRateLimitError(
-				platformFeedbackSubmissionRateLimit,
-				getSubmissionRateLimitRetryAfterSeconds(
-					limitCounts.oldestCreatedAt,
-					now,
+			return yield* Effect.fail(
+				new PlatformFeedbackSubmissionRateLimitError(
+					platformFeedbackSubmissionRateLimit,
+					getSubmissionRateLimitRetryAfterSeconds(
+						limitCounts.oldestCreatedAt,
+						now,
+					),
 				),
 			)
 		}
 		if (limitCounts.activeCount >= platformFeedbackActiveQueueLimit) {
-			throw new PlatformFeedbackActiveQueueLimitError(
-				platformFeedbackActiveQueueLimit,
+			return yield* Effect.fail(
+				new PlatformFeedbackActiveQueueLimitError(
+					platformFeedbackActiveQueueLimit,
+				),
 			)
 		}
 		if (attempt === submissionInsertAttempts - 1) {
-			throw new PlatformFeedbackSubmissionConflictError()
+			return yield* Effect.fail(new PlatformFeedbackSubmissionConflictError())
 		}
 	}
 	return {
@@ -356,10 +362,12 @@ export async function submitPlatformFeedback(input: {
 		reopenHistory: [],
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
-	}
-}
+	} satisfies PlatformFeedbackRecord
+})
 
-export async function listPlatformFeedbackForAdmin(input: {
+export const listPlatformFeedbackForAdmin = Effect.fn(
+	'platform-feedback.service.listPlatformFeedbackForAdmin',
+)(function* (input: {
 	db: D1Database
 	page?: number
 	pageSize?: number
@@ -374,54 +382,51 @@ export async function listPlatformFeedbackForAdmin(input: {
 		status: input.status,
 		category: input.category,
 	}
-	const result = await listPlatformFeedbackRowsForAdmin(input.db, query)
+	const result = yield* listPlatformFeedbackRowsForAdmin(input.db, query)
 	const lastPage = Math.ceil(result.total / pageSize)
 	if (result.total > 0 && page > lastPage) {
 		page = lastPage
-		result.items = await listPlatformFeedbackPageRowsForAdmin(input.db, {
+		result.items = yield* listPlatformFeedbackPageRowsForAdmin(input.db, {
 			...query,
 			page,
 		})
 	}
 	return { ...result, page, pageSize }
-}
+})
 
-export async function getPlatformFeedbackForAdmin(input: {
-	db: D1Database
-	feedbackId: string
-}) {
-	const feedback = await getPlatformFeedbackByIdForAdmin(
+export const getPlatformFeedbackForAdmin = Effect.fn(
+	'platform-feedback.service.getPlatformFeedbackForAdmin',
+)(function* (input: { db: D1Database; feedbackId: string }) {
+	const feedback = yield* getPlatformFeedbackByIdForAdmin(
 		input.db,
 		input.feedbackId,
 	)
 	return feedback ? toPlatformFeedbackRecord(feedback) : null
-}
+})
 
-export async function getPlatformFeedbackForSubmitter(input: {
+export const getPlatformFeedbackForSubmitter = Effect.fn(
+	'platform-feedback.service.getPlatformFeedbackForSubmitter',
+)(function* (input: {
 	db: D1Database
 	feedbackId: string
 	submitterUserId: string
-}): Promise<PlatformFeedbackSubmitterRecord | null> {
-	return getPlatformFeedbackByIdForSubmitter(input.db, {
+}) {
+	return yield* getPlatformFeedbackByIdForSubmitter(input.db, {
 		feedbackId: input.feedbackId,
 		submitterUserId: input.submitterUserId,
 	})
-}
+})
 
-export async function listPlatformFeedbackForSubmitter(input: {
+export const listPlatformFeedbackForSubmitter = Effect.fn(
+	'platform-feedback.service.listPlatformFeedbackForSubmitter',
+)(function* (input: {
 	db: D1Database
 	submitterUserId: string
 	page?: number
 	pageSize?: number
 	status?: PlatformFeedbackStatus
 	now?: string
-}): Promise<{
-	total: number
-	page: number
-	pageSize: number
-	items: Array<PlatformFeedbackSubmitterListItem>
-	submissionQuota: PlatformFeedbackSubmissionQuota
-}> {
+}) {
 	let page = normalizePage(input.page)
 	const pageSize = normalizePageSize(input.pageSize)
 	const query = {
@@ -430,26 +435,37 @@ export async function listPlatformFeedbackForSubmitter(input: {
 		pageSize,
 		status: input.status,
 	}
-	const [result, submissionQuota] = await Promise.all([
-		listPlatformFeedbackRowsForSubmitter(input.db, query),
-		getPlatformFeedbackSubmissionQuota({
-			db: input.db,
-			submitterUserId: input.submitterUserId,
-			now: input.now,
-		}),
-	])
+	const [result, submissionQuota] = yield* Effect.all(
+		[
+			listPlatformFeedbackRowsForSubmitter(input.db, query),
+			getPlatformFeedbackSubmissionQuota({
+				db: input.db,
+				submitterUserId: input.submitterUserId,
+				now: input.now,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const lastPage = Math.ceil(result.total / pageSize)
 	if (result.total > 0 && page > lastPage) {
 		page = lastPage
-		result.items = await listPlatformFeedbackPageRowsForSubmitter(input.db, {
+		result.items = yield* listPlatformFeedbackPageRowsForSubmitter(input.db, {
 			...query,
 			page,
 		})
 	}
-	return { ...result, page, pageSize, submissionQuota }
-}
+	return { ...result, page, pageSize, submissionQuota } satisfies {
+		total: number
+		page: number
+		pageSize: number
+		items: Array<PlatformFeedbackSubmitterListItem>
+		submissionQuota: PlatformFeedbackSubmissionQuota
+	}
+})
 
-export async function updatePlatformFeedbackForAdmin(input: {
+export const updatePlatformFeedbackForAdmin = Effect.fn(
+	'platform-feedback.service.updatePlatformFeedbackForAdmin',
+)(function* (input: {
 	db: D1Database
 	feedbackId: string
 	reviewerUserId: string
@@ -474,19 +490,21 @@ export async function updatePlatformFeedbackForAdmin(input: {
 	 * no-op throws like `resolutionNote`.
 	 */
 	resolutionPrUrls?: Array<string>
-}): Promise<PlatformFeedbackAdminUpdate> {
+}) {
 	const reviewerUserId = normalizeRequiredText(input.reviewerUserId, {
 		field: 'reviewerUserId',
 		maxLength: 1_000,
 	})
 	const adminNote = normalizeAdminNote(input.adminNote)
 	for (let attempt = 0; attempt < 2; attempt += 1) {
-		const existing = await getPlatformFeedbackByIdForAdmin(
+		const existing = yield* getPlatformFeedbackByIdForAdmin(
 			input.db,
 			input.feedbackId,
 		)
 		if (!existing) {
-			throw new PlatformFeedbackNotFoundError(input.feedbackId)
+			return yield* Effect.fail(
+				new PlatformFeedbackNotFoundError(input.feedbackId),
+			)
 		}
 		const nextStatus = planTransition({
 			feedbackId: input.feedbackId,
@@ -534,10 +552,10 @@ export async function updatePlatformFeedbackForAdmin(input: {
 				feedback: toPlatformFeedbackRecord(existing),
 				previousStatus: existing.status,
 				didChangeStatus: false,
-			}
+			} satisfies PlatformFeedbackAdminUpdate
 		}
-		const reviewedAt = new Date().toISOString()
-		const updated = await updatePlatformFeedbackStatusForAdmin(input.db, {
+		const reviewedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const updated = yield* updatePlatformFeedbackStatusForAdmin(input.db, {
 			feedbackId: input.feedbackId,
 			expectedStatus: existing.status,
 			expectedRevision: existing.revision,
@@ -553,21 +571,25 @@ export async function updatePlatformFeedbackForAdmin(input: {
 					}),
 		})
 		if (!updated) continue
-		const feedback = await getPlatformFeedbackByIdForAdmin(
+		const feedback = yield* getPlatformFeedbackByIdForAdmin(
 			input.db,
 			input.feedbackId,
 		)
 		if (!feedback) {
-			throw new PlatformFeedbackNotFoundError(input.feedbackId)
+			return yield* Effect.fail(
+				new PlatformFeedbackNotFoundError(input.feedbackId),
+			)
 		}
 		return {
 			feedback: toPlatformFeedbackRecord(feedback),
 			previousStatus: existing.status,
 			didChangeStatus: nextStatus !== null,
-		}
+		} satisfies PlatformFeedbackAdminUpdate
 	}
-	throw new PlatformFeedbackConcurrentUpdateError(input.feedbackId)
-}
+	return yield* Effect.fail(
+		new PlatformFeedbackConcurrentUpdateError(input.feedbackId),
+	)
+})
 
 /**
  * Validate a reopen (resolved/dismissed to triaged) before any write: it
@@ -675,7 +697,9 @@ function assertNoNewOutcomeFieldsOnTerminalNoop(input: {
  * `resolution_history`. Re-sending the stored note and PR URLs is a no-op
  * (`didChange: false`) so retries do not duplicate history.
  */
-export async function recordPlatformFeedbackFollowUpForAdmin(input: {
+export const recordPlatformFeedbackFollowUpForAdmin = Effect.fn(
+	'platform-feedback.service.recordPlatformFeedbackFollowUpForAdmin',
+)(function* (input: {
 	db: D1Database
 	feedbackId: string
 	reviewerUserId: string
@@ -683,15 +707,7 @@ export async function recordPlatformFeedbackFollowUpForAdmin(input: {
 	resolutionNote: string | undefined
 	/** Omit to keep the stored PR URLs; pass [] to clear them. */
 	resolutionPrUrls?: Array<string>
-}): Promise<{
-	feedback: PlatformFeedbackRecord
-	didChange: boolean
-	/**
-	 * The outcome this call wrote (or found already stored), independent of
-	 * any later concurrent write; `version` is its email claim version.
-	 */
-	followUp: { note: string; prUrls: Array<string>; version: string }
-}> {
+}) {
 	const reviewerUserId = normalizeRequiredText(input.reviewerUserId, {
 		field: 'reviewerUserId',
 		maxLength: 1_000,
@@ -701,8 +717,10 @@ export async function recordPlatformFeedbackFollowUpForAdmin(input: {
 		input.resolutionNote,
 	)
 	if (!resolutionNote) {
-		throw new PlatformFeedbackFollowUpError(
-			'A follow-up needs a non-empty user_message to store and email.',
+		return yield* Effect.fail(
+			new PlatformFeedbackFollowUpError(
+				'A follow-up needs a non-empty user_message to store and email.',
+			),
 		)
 	}
 	const resolutionPrUrls =
@@ -711,16 +729,20 @@ export async function recordPlatformFeedbackFollowUpForAdmin(input: {
 			: (normalizePlatformFeedbackResolutionPrUrls(input.resolutionPrUrls) ??
 				[])
 	for (let attempt = 0; attempt < 2; attempt += 1) {
-		const existing = await getPlatformFeedbackByIdForAdmin(
+		const existing = yield* getPlatformFeedbackByIdForAdmin(
 			input.db,
 			input.feedbackId,
 		)
 		if (!existing) {
-			throw new PlatformFeedbackNotFoundError(input.feedbackId)
+			return yield* Effect.fail(
+				new PlatformFeedbackNotFoundError(input.feedbackId),
+			)
 		}
 		if (!isOutcomeStatus(existing.status)) {
-			throw new PlatformFeedbackFollowUpError(
-				`Cannot send a follow-up on platform feedback "${input.feedbackId}" with status "${existing.status}". Resolve or dismiss it first (that update stores and emails user_message).`,
+			return yield* Effect.fail(
+				new PlatformFeedbackFollowUpError(
+					`Cannot send a follow-up on platform feedback "${input.feedbackId}" with status "${existing.status}". Resolve or dismiss it first (that update stores and emails user_message).`,
+				),
 			)
 		}
 		const nextPrUrls = resolutionPrUrls ?? existing.resolutionPrUrls
@@ -744,7 +766,7 @@ export async function recordPlatformFeedbackFollowUpForAdmin(input: {
 		const followUp = {
 			note: resolutionNote,
 			prUrls: nextPrUrls,
-			version: await platformFeedbackFollowUpVersion({
+			version: yield* platformFeedbackFollowUpVersion({
 				note: resolutionNote,
 				prUrls: nextPrUrls,
 				history: writtenHistory,
@@ -755,10 +777,18 @@ export async function recordPlatformFeedbackFollowUpForAdmin(input: {
 				feedback: toPlatformFeedbackRecord(existing),
 				didChange: false,
 				followUp,
+			} satisfies {
+				feedback: PlatformFeedbackRecord
+				didChange: boolean
+				/**
+				 * The outcome this call wrote (or found already stored), independent of
+				 * any later concurrent write; `version` is its email claim version.
+				 */
+				followUp: { note: string; prUrls: Array<string>; version: string }
 			}
 		}
-		const reviewedAt = new Date().toISOString()
-		const updated = await updatePlatformFeedbackStatusForAdmin(input.db, {
+		const reviewedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const updated = yield* updatePlatformFeedbackStatusForAdmin(input.db, {
 			feedbackId: input.feedbackId,
 			expectedStatus: existing.status,
 			expectedRevision: existing.revision,
@@ -775,18 +805,30 @@ export async function recordPlatformFeedbackFollowUpForAdmin(input: {
 				: undefined,
 		})
 		if (!updated) continue
-		const feedback = await getPlatformFeedbackByIdForAdmin(
+		const feedback = yield* getPlatformFeedbackByIdForAdmin(
 			input.db,
 			input.feedbackId,
 		)
 		if (!feedback) {
-			throw new PlatformFeedbackNotFoundError(input.feedbackId)
+			return yield* Effect.fail(
+				new PlatformFeedbackNotFoundError(input.feedbackId),
+			)
 		}
 		return {
 			feedback: toPlatformFeedbackRecord(feedback),
 			didChange: outcomeChanged,
 			followUp,
+		} satisfies {
+			feedback: PlatformFeedbackRecord
+			didChange: boolean
+			/**
+			 * The outcome this call wrote (or found already stored), independent of
+			 * any later concurrent write; `version` is its email claim version.
+			 */
+			followUp: { note: string; prUrls: Array<string>; version: string }
 		}
 	}
-	throw new PlatformFeedbackConcurrentUpdateError(input.feedbackId)
-}
+	return yield* Effect.fail(
+		new PlatformFeedbackConcurrentUpdateError(input.feedbackId),
+	)
+})

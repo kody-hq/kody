@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	outboundCause,
+	queueSend,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 
@@ -75,62 +83,88 @@ export function parseSessionCategoryMergedQueueMessage(
  * idempotency key is the merged category and the package, the same on every
  * attempt, so a subscriber that already handled the merge is not run again.
  */
-export async function deliverSessionCategoryMerged(input: {
+export const deliverSessionCategoryMerged = Effect.fn(
+	'session-analytics.category-merged-delivery.deliverSessionCategoryMerged',
+)(function* (input: {
 	env: DeliveryEnv
 	event: SessionCategoryMergedEvent
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	return await dispatchAdminPackageSubscriptionEvent({
-		env: input.env,
-		baseUrl: getAppBaseUrl({ env: input.env }),
-		topic: sessionCategoryMergedTopic,
-		getParams: () => input.event as Record<string, unknown>,
-		source: 'session-analytics',
-		buildIdempotencyKey: (savedPackage) =>
-			`${sessionCategoryMergedTopic}:${input.event.from.id}:${savedPackage.id}`,
-		actorTokenId: sessionCategoryMergedActorTokenId,
-		retryDiscoveryFailures: true,
-		retryInvocationInfrastructureFailures: true,
-		waitUntil: input.waitUntil,
-	})
-}
+	return yield* legacy('dispatchAdminPackageSubscriptionEvent', () =>
+		dispatchAdminPackageSubscriptionEvent({
+			env: input.env,
+			baseUrl: getAppBaseUrl({ env: input.env }),
+			topic: sessionCategoryMergedTopic,
+			getParams: () => input.event as Record<string, unknown>,
+			source: 'session-analytics',
+			buildIdempotencyKey: (savedPackage) =>
+				`${sessionCategoryMergedTopic}:${input.event.from.id}:${savedPackage.id}`,
+			actorTokenId: sessionCategoryMergedActorTokenId,
+			retryDiscoveryFailures: true,
+			retryInvocationInfrastructureFailures: true,
+			waitUntil: input.waitUntil,
+		}),
+	)
+})
 
 /**
  * Hand a merge to the package-events Queue, whose consumer retries a failed
  * delivery. Without the Queue binding (local dev, previews), or when the send
  * fails, deliver once inline. Never throws: the merge is already stored.
  */
-export async function enqueueSessionCategoryMerged(input: {
-	env: DeliveryEnv
-	event: SessionCategoryMergedEvent
-}) {
+export const enqueueSessionCategoryMerged = Effect.fn(
+	'session-analytics.category-merged-delivery.enqueueSessionCategoryMerged',
+)(function* (input: { env: DeliveryEnv; event: SessionCategoryMergedEvent }) {
 	const queue = input.env.PACKAGE_EVENTS_DISPATCH_QUEUE
 	if (queue) {
-		try {
-			await queue.send({
-				kind: sessionCategoryMergedQueueMessageKind,
-				event: input.event,
-			} satisfies SessionCategoryMergedQueueMessage)
-			return
-		} catch (error) {
-			// Subscribers lose the retries and the dead letter: the merge gets
-			// one inline attempt below instead.
-			console.warn('session-category-merged-enqueue-failed', {
-				categoryId: input.event.from.id,
-				retried: false,
-				error: String(error),
-			})
-		}
+		const attempt109 = yield* Effect.gen(function* () {
+			yield* queueSend(
+				'session-analytics.category-merged-delivery.enqueueSessionCategoryMerged.send',
+				() =>
+					queue.send({
+						kind: sessionCategoryMergedQueueMessageKind,
+						event: input.event,
+					} satisfies SessionCategoryMergedQueueMessage),
+			)
+			return { value: undefined }
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const failure = Cause.squash(cause)
+					const error =
+						failure instanceof OutboundCallError
+							? outboundCause(failure)
+							: failure
+					// Subscribers lose the retries and the dead letter: the merge gets
+					// one inline attempt below instead.
+					console.warn('session-category-merged-enqueue-failed', {
+						categoryId: input.event.from.id,
+						retried: false,
+						error: String(error),
+					})
+				}),
+			),
+		)
+		if (attempt109) return attempt109.value
 	}
-	try {
-		await deliverSessionCategoryMerged(input)
-	} catch (error) {
-		// Subscribers never hear about this merge: nothing retries it.
-		console.warn('session-analytics-event-dispatch-failed', {
-			topic: sessionCategoryMergedTopic,
-			categoryId: input.event.from.id,
-			retried: false,
-			error: String(error),
-		})
-	}
-}
+	yield* Effect.gen(function* () {
+		yield* deliverSessionCategoryMerged(input)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				// Subscribers never hear about this merge: nothing retries it.
+				console.warn('session-analytics-event-dispatch-failed', {
+					topic: sessionCategoryMergedTopic,
+					categoryId: input.event.from.id,
+					retried: false,
+					error: String(error),
+				})
+			}),
+		),
+	)
+})

@@ -1,13 +1,3 @@
-/**
- * D1 triggers that drop `community_forks` when the forked saved package or
- * its entity source is deleted. Inert community forks keep an
- * `entity_sources` row and no `saved_packages` row, so
- * `FOREIGN KEY (forked_package_id) REFERENCES saved_packages(id) ON DELETE
- * CASCADE` cannot be declared.
- *
- * Keep these statements identical to
- * `packages/worker/migrations/0061-community-forks-package-delete-cascade.sql`.
- */
 export const communityForksDeleteOnSavedPackageSql = `CREATE TRIGGER IF NOT EXISTS community_forks_delete_on_saved_package_delete
 AFTER DELETE ON saved_packages
 BEGIN

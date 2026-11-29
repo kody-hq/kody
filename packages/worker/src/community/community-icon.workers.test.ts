@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -73,11 +74,13 @@ test('community icon resolves a cachified descriptor to R2 bytes', async () => {
 		}),
 	)
 
-	const result = await getCommunityIconObject({
-		env,
-		listing,
-		iconCommit: listing.iconCommit,
-	})
+	const result = await runEdge(
+		getCommunityIconObject({
+			env,
+			listing,
+			iconCommit: listing.iconCommit,
+		}),
+	)
 
 	expect(result.descriptor.r2Key).toBe(r2Key)
 	expect(result.descriptor.contentType).toBe('image/webp')
@@ -85,7 +88,7 @@ test('community icon resolves a cachified descriptor to R2 bytes', async () => {
 })
 
 test('community icon ingest fits an oversized PNG to 256px WebP via Images', async () => {
-	await ensureResvgWasmReady()
+	await runEdge(ensureResvgWasmReady())
 	const svg =
 		'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="512"><rect width="1024" height="512" fill="#2563eb"/></svg>'
 	const resvg = new Resvg(svg, { fitTo: { mode: 'width', value: 1024 } })
@@ -99,11 +102,13 @@ test('community icon ingest fits an oversized PNG to 256px WebP via Images', asy
 	}
 	expect(png.byteLength).toBeGreaterThan(256)
 
-	const processed = await processCommunityIcon({
-		path: 'community-icon.png',
-		sourceBytes: png,
-		images: env.IMAGES,
-	})
+	const processed = await runEdge(
+		processCommunityIcon({
+			path: 'community-icon.png',
+			sourceBytes: png,
+			images: env.IMAGES,
+		}),
+	)
 	expect(processed.contentType).toBe('image/webp')
 	expect(processed.bytes.byteLength).toBeGreaterThan(0)
 	expect(processed.bytes.byteLength).toBeLessThan(png.byteLength)

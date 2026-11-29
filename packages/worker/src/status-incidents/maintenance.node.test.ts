@@ -1,13 +1,25 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { buildStatusIncidentOpenedEvent } from './subscription-event.ts'
 
+function effectMock<Args extends ReadonlyArray<unknown>, A>(
+	fn: (...args: Args) => A,
+) {
+	return (...args: Args) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(fn(...args)),
+			catch: (error) => error,
+		})
+}
 const mocks = vi.hoisted(() => ({
 	dispatchStatusIncidentSubscriptionEvent: vi.fn(),
 }))
 
 vi.mock('./package-subscriptions.ts', () => ({
-	dispatchStatusIncidentSubscriptionEvent:
+	dispatchStatusIncidentSubscriptionEvent: effectMock(
 		mocks.dispatchStatusIncidentSubscriptionEvent,
+	),
 }))
 
 const { handleStatusIncidentEventRequest, statusIncidentEventPath } =
@@ -63,7 +75,7 @@ test('status incident maintenance route authenticates, validates, and fans out i
 	]
 	const responses = await Promise.all(
 		rejected.map(([request, requestEnv]) =>
-			handleStatusIncidentEventRequest(request, requestEnv, ctx),
+			runEdge(handleStatusIncidentEventRequest(request, requestEnv, ctx)),
 		),
 	)
 	expect(responses.map((response) => response.status)).toEqual(
@@ -77,10 +89,12 @@ test('status incident maintenance route authenticates, validates, and fans out i
 	expect(mocks.dispatchStatusIncidentSubscriptionEvent).not.toHaveBeenCalled()
 
 	mocks.dispatchStatusIncidentSubscriptionEvent.mockResolvedValue([])
-	const accepted = await handleStatusIncidentEventRequest(
-		createRequest({ secret: 'shared-secret', body: opened }),
-		env,
-		ctx,
+	const accepted = await runEdge(
+		handleStatusIncidentEventRequest(
+			createRequest({ secret: 'shared-secret', body: opened }),
+			env,
+			ctx,
+		),
 	)
 	expect(accepted.status).toBe(200)
 	await expect(accepted.json()).resolves.toEqual({

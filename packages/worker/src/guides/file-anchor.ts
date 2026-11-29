@@ -1,3 +1,4 @@
+import * as Option from 'effect/Option'
 import {
 	findDocumentHeading,
 	parseDocumentHeadings,
@@ -158,9 +159,10 @@ function readMarkdownHeading(input: {
 function decodeFileFragment(raw: string) {
 	const trimmed = raw.trim()
 	if (!trimmed) return ''
-	try {
-		return decodeURIComponent(trimmed).trim()
-	} catch {
-		return trimmed
-	}
+	return Option.getOrElse(
+		Option.liftThrowable((value: string) => decodeURIComponent(value).trim())(
+			trimmed,
+		),
+		() => trimmed,
+	)
 }

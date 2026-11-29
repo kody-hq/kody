@@ -1,9 +1,3 @@
-/**
- * Line anchors on file and guide text. `#L165` is one line plus surrounding
- * context. `#L165-L180` is that inclusive range. Uppercase `L` keeps these
- * distinct from lowercase heading slugs such as `l165`.
- */
-
 const lineAnchorPattern = /^L(\d+)(?:-L(\d+))?$/
 
 /** Lines of context on each side of a single-line anchor (`#L165`). */

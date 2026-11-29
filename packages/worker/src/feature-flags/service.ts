@@ -1,3 +1,8 @@
+// effect-edge: request memo loader callback
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { fnv1a32 } from '@kody-internal/shared/fnv1a.ts'
 import {
 	defaultFeatureFlagAudience,
@@ -182,25 +187,27 @@ export function evaluateFlagState(input: {
 }
 
 /** Evaluate a link with no user identity or personal experiment opt-in. */
-export async function isFeatureEnabledForAnonymousOrg(
-	db: D1Database,
-	key: FeatureFlagKey,
-	orgId: string,
-) {
-	const row = await db
-		.prepare(
-			`SELECT f.enabled, f.rollout_percent, f.audience, o.enabled AS org_enabled
+export const isFeatureEnabledForAnonymousOrg = Effect.fn(
+	'feature-flags.service.isFeatureEnabledForAnonymousOrg',
+)(function* (db: D1Database, key: FeatureFlagKey, orgId: string) {
+	const row = yield* d1(
+		'feature-flags.service.isFeatureEnabledForAnonymousOrg.first',
+		() =>
+			db
+				.prepare(
+					`SELECT f.enabled, f.rollout_percent, f.audience, o.enabled AS org_enabled
 		 FROM (SELECT ? AS key) k
 		 LEFT JOIN feature_flags f ON f.key = k.key
 		 LEFT JOIN feature_flag_org_overrides o ON o.flag_key = k.key AND o.org_id = ?`,
-		)
-		.bind(key, orgId)
-		.first<{
-			enabled: number | null
-			rollout_percent: number | null
-			audience: string | null
-			org_enabled: number | null
-		}>()
+				)
+				.bind(key, orgId)
+				.first<{
+					enabled: number | null
+					rollout_percent: number | null
+					audience: string | null
+					org_enabled: number | null
+				}>(),
+	)
 	const definition = getFeatureFlagDefinition(key)
 	return evaluateFlagState({
 		key,
@@ -221,7 +228,7 @@ export async function isFeatureEnabledForAnonymousOrg(
 		defaultAudience: getFeatureFlagDefaultAudience(key),
 		experimentsOptIn: false,
 	}).enabled
-}
+})
 
 function assertValidRolloutPercent(rolloutPercent: number | null) {
 	if (rolloutPercent === null) return
@@ -265,19 +272,22 @@ function normalizeFeatureFlagAudience(
 	return audience
 }
 
-export async function readExperimentsOptInForUser(
-	db: D1Database,
-	userId: number | null,
-): Promise<boolean> {
+export const readExperimentsOptInForUser = Effect.fn(
+	'feature-flags.service.readExperimentsOptInForUser',
+)(function* (db: D1Database, userId: number | null) {
 	if (userId === null) return false
-	const row = await db
-		.prepare(
-			`SELECT experiments_opt_in FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(userId)
-		.first<{ experiments_opt_in: number }>()
+	const row = yield* d1(
+		'feature-flags.service.readExperimentsOptInForUser.first',
+		() =>
+			db
+				.prepare(
+					`SELECT experiments_opt_in FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(userId)
+				.first<{ experiments_opt_in: number }>(),
+	)
 	return row?.experiments_opt_in === 1
-}
+})
 
 /**
  * Org context for flag evaluation: the org that owns the request or run (the
@@ -321,27 +331,34 @@ function orgOverrideStatement(
  * resolved by precedence. A GET request evaluates each flag once however many
  * layers ask (page handler, capability gates).
  */
-export async function evaluateFeatureFlag(
+export const evaluateFeatureFlag = Effect.fn(
+	'feature-flags.service.evaluateFeatureFlag',
+)(function* (
 	db: D1Database,
 	key: FeatureFlagKey,
 	userId: number | null,
 	orgContext: FeatureFlagOrgContext = null,
-): Promise<FeatureFlagEvaluation> {
+) {
 	const memoKey = `evaluate:${key}:${userId ?? ''}:${orgContext?.orgId ?? ''}`
-	return await memoizeForFeatureFlagExecution(memoKey, () =>
-		memoizeReadPerRequest({
-			key: `feature-flag:${memoKey}`,
-			load: () => readFeatureFlagEvaluation(db, key, userId, orgContext),
-		}),
+	return yield* memoizeForFeatureFlagExecution(memoKey, () =>
+		legacy('memoizeReadPerRequest', () =>
+			memoizeReadPerRequest({
+				key: `feature-flag:${memoKey}`,
+				load: () =>
+					runEdge(readFeatureFlagEvaluation(db, key, userId, orgContext)),
+			}),
+		),
 	)
-}
+})
 
-async function readFeatureFlagEvaluation(
+const readFeatureFlagEvaluation = Effect.fn(
+	'feature-flags.service.readFeatureFlagEvaluation',
+)(function* (
 	db: D1Database,
 	key: FeatureFlagKey,
 	userId: number | null,
 	orgContext: FeatureFlagOrgContext,
-): Promise<FeatureFlagEvaluation> {
+) {
 	const globalStatement = db
 		.prepare(
 			`SELECT enabled, rollout_percent, audience
@@ -352,31 +369,37 @@ async function readFeatureFlagEvaluation(
 	// Without a user only the global row applies.
 	const [globalResult, overrideResult, optInResult, orgResult] =
 		userId === null
-			? [await globalStatement.all()]
-			: await db.batch([
-					globalStatement,
-					db
-						.prepare(
-							`SELECT enabled
+			? [
+					yield* d1('feature-flags.service.readFeatureFlagEvaluation.all', () =>
+						globalStatement.all(),
+					),
+				]
+			: yield* d1('feature-flags.service.readFeatureFlagEvaluation.batch', () =>
+					db.batch([
+						globalStatement,
+						db
+							.prepare(
+								`SELECT enabled
 							 FROM feature_flag_user_overrides
 							 WHERE flag_key = ? AND user_id = ?`,
-						)
-						.bind(key, userId),
-					db
-						.prepare(
-							`SELECT experiments_opt_in FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
-						)
-						.bind(userId),
-					...(orgContext
-						? [
-								orgOverrideStatement(db, {
-									userId,
-									orgId: orgContext.orgId,
-									key,
-								}),
-							]
-						: []),
-				])
+							)
+							.bind(key, userId),
+						db
+							.prepare(
+								`SELECT experiments_opt_in FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
+							)
+							.bind(userId),
+						...(orgContext
+							? [
+									orgOverrideStatement(db, {
+										userId,
+										orgId: orgContext.orgId,
+										key,
+									}),
+								]
+							: []),
+					]),
+				)
 	const global = d1ResultRows<{
 		enabled: number
 		rollout_percent: number | null
@@ -407,38 +430,46 @@ async function readFeatureFlagEvaluation(
 		defaultAudience: getFeatureFlagDefaultAudience(key),
 		experimentsOptIn: optIn?.experiments_opt_in === 1,
 	})
-}
+})
 
-export async function isFeatureEnabled(
+export const isFeatureEnabled = Effect.fn(
+	'feature-flags.service.isFeatureEnabled',
+)(function* (
 	db: D1Database,
 	key: FeatureFlagKey,
 	userId: number | null,
 	orgContext: FeatureFlagOrgContext = null,
-): Promise<boolean> {
-	return (await evaluateFeatureFlag(db, key, userId, orgContext)).enabled
-}
+) {
+	return (yield* evaluateFeatureFlag(db, key, userId, orgContext)).enabled
+})
 
 /**
  * Global on/off only. A percentage rollout is still globally on: in-bucket
  * users and per-user overrides are decided by {@link isFeatureEnabled}.
  */
-export async function isFeatureGloballyEnabled(
-	db: D1Database,
-	key: FeatureFlagKey,
-): Promise<boolean> {
-	return await memoizeForFeatureFlagExecution(`global:${key}`, async () => {
-		const global = await db
-			.prepare(
-				`SELECT enabled
+export const isFeatureGloballyEnabled = Effect.fn(
+	'feature-flags.service.isFeatureGloballyEnabled',
+)(function* (db: D1Database, key: FeatureFlagKey) {
+	return yield* memoizeForFeatureFlagExecution(
+		`global:${key}`,
+		Effect.fnUntraced(function* () {
+			const global = yield* d1(
+				'feature-flags.service.isFeatureGloballyEnabled.first',
+				() =>
+					db
+						.prepare(
+							`SELECT enabled
 				 FROM feature_flags
 				 WHERE key = ?`,
+						)
+						.bind(key)
+						.first<{ enabled: number }>(),
 			)
-			.bind(key)
-			.first<{ enabled: number }>()
-		if (!global) return getFeatureFlagDefinition(key).defaultEnabled
-		return global.enabled === 1
-	})
-}
+			if (!global) return getFeatureFlagDefinition(key).defaultEnabled
+			return global.enabled === 1
+		}),
+	)
+})
 
 type GlobalEvaluationRow = {
 	key: string
@@ -451,11 +482,13 @@ function d1ResultRows<T>(result: D1Result<T> | undefined): Array<T> {
 	return result?.results ?? []
 }
 
-export async function getFeatureFlagEvaluationsForUser(
+export const getFeatureFlagEvaluationsForUser = Effect.fn(
+	'feature-flags.service.getFeatureFlagEvaluationsForUser',
+)(function* (
 	db: D1Database,
 	userId: number | null,
 	orgContext: FeatureFlagOrgContext = null,
-): Promise<Record<FeatureFlagKey, FeatureFlagEvaluation>> {
+) {
 	const globalStatement = db.prepare(
 		`SELECT key, enabled, rollout_percent, audience
 			 FROM feature_flags`,
@@ -465,28 +498,34 @@ export async function getFeatureFlagEvaluationsForUser(
 	let orgRows: Array<OverrideEnabledRow> = []
 	let experimentsOptIn = false
 	if (userId === null) {
-		const globalResult = await globalStatement.all<GlobalEvaluationRow>()
+		const globalResult = yield* d1(
+			'feature-flags.service.getFeatureFlagEvaluationsForUser.all',
+			() => globalStatement.all<GlobalEvaluationRow>(),
+		)
 		globalRows = globalResult.results ?? []
 	} else {
-		const [globalResult, overrideResult, optInResult, orgResult] =
-			await db.batch([
-				globalStatement,
-				db
-					.prepare(
-						`SELECT flag_key, enabled
+		const [globalResult, overrideResult, optInResult, orgResult] = yield* d1(
+			'feature-flags.service.getFeatureFlagEvaluationsForUser.batch',
+			() =>
+				db.batch([
+					globalStatement,
+					db
+						.prepare(
+							`SELECT flag_key, enabled
 				 FROM feature_flag_user_overrides
 				 WHERE user_id = ?`,
-					)
-					.bind(userId),
-				db
-					.prepare(
-						`SELECT experiments_opt_in FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
-					)
-					.bind(userId),
-				...(orgContext
-					? [orgOverrideStatement(db, { userId, orgId: orgContext.orgId })]
-					: []),
-			])
+						)
+						.bind(userId),
+					db
+						.prepare(
+							`SELECT experiments_opt_in FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
+						)
+						.bind(userId),
+					...(orgContext
+						? [orgOverrideStatement(db, { userId, orgId: orgContext.orgId })]
+						: []),
+				]),
+		)
 		orgRows = d1ResultRows<OverrideEnabledRow>(
 			orgResult as D1Result<OverrideEnabledRow> | undefined,
 		)
@@ -537,14 +576,16 @@ export async function getFeatureFlagEvaluationsForUser(
 		})
 	}
 	return evaluations
-}
+})
 
-export async function getFeatureFlagsForUser(
+export const getFeatureFlagsForUser = Effect.fn(
+	'feature-flags.service.getFeatureFlagsForUser',
+)(function* (
 	db: D1Database,
 	userId: number | null,
 	orgContext: FeatureFlagOrgContext = null,
-): Promise<Record<FeatureFlagKey, boolean>> {
-	const evaluations = await getFeatureFlagEvaluationsForUser(
+) {
+	const evaluations = yield* getFeatureFlagEvaluationsForUser(
 		db,
 		userId,
 		orgContext,
@@ -554,9 +595,11 @@ export async function getFeatureFlagsForUser(
 		flags[key] = evaluations[key].enabled
 	}
 	return flags
-}
+})
 
-export async function setFeatureFlagGlobalState(
+export const setFeatureFlagGlobalState = Effect.fn(
+	'feature-flags.service.setFeatureFlagGlobalState',
+)(function* (
 	db: D1Database,
 	input: {
 		key: FeatureFlagKey
@@ -566,16 +609,17 @@ export async function setFeatureFlagGlobalState(
 		note?: unknown
 		updatedBy: number
 	},
-): Promise<void> {
+) {
 	assertValidRolloutPercent(input.rolloutPercent)
 	// null note/audience = "leave unchanged" on update (defaults on first insert);
 	// callers omit the field to preserve an existing operator value.
 	const note = normalizeFeatureFlagNote(input.note)
 	const audience = normalizeFeatureFlagAudience(input.audience)
 	const insertAudience = audience ?? getFeatureFlagDefaultAudience(input.key)
-	await db
-		.prepare(
-			`INSERT INTO feature_flags (key, enabled, rollout_percent, note, audience, updated_by, updated_at)
+	yield* d1('feature-flags.service.setFeatureFlagGlobalState.run', () =>
+		db
+			.prepare(
+				`INSERT INTO feature_flags (key, enabled, rollout_percent, note, audience, updated_by, updated_at)
 			 VALUES (?, ?, ?, COALESCE(?, ''), ?, ?, CURRENT_TIMESTAMP)
 			 ON CONFLICT(key) DO UPDATE SET
 				enabled = excluded.enabled,
@@ -584,19 +628,20 @@ export async function setFeatureFlagGlobalState(
 				audience = COALESCE(?, feature_flags.audience),
 				updated_by = excluded.updated_by,
 				updated_at = CURRENT_TIMESTAMP`,
-		)
-		.bind(
-			input.key,
-			input.enabled ? 1 : 0,
-			input.rolloutPercent,
-			note,
-			insertAudience,
-			input.updatedBy,
-			note,
-			audience,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.key,
+				input.enabled ? 1 : 0,
+				input.rolloutPercent,
+				note,
+				insertAudience,
+				input.updatedBy,
+				note,
+				audience,
+			)
+			.run(),
+	)
+})
 
 const featureFlagUserOverrideUpsertSql = `INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled, updated_by, updated_at)
 			 VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
@@ -605,7 +650,9 @@ const featureFlagUserOverrideUpsertSql = `INSERT INTO feature_flag_user_override
 				updated_by = excluded.updated_by,
 				updated_at = CURRENT_TIMESTAMP`
 
-export async function setFeatureFlagUserOverride(
+export const setFeatureFlagUserOverride = Effect.fn(
+	'feature-flags.service.setFeatureFlagUserOverride',
+)(function* (
 	db: D1Database,
 	input: {
 		key: FeatureFlagKey
@@ -613,18 +660,22 @@ export async function setFeatureFlagUserOverride(
 		enabled: boolean
 		updatedBy: number
 	},
-): Promise<void> {
-	await db
-		.prepare(featureFlagUserOverrideUpsertSql)
-		.bind(input.key, input.userId, input.enabled ? 1 : 0, input.updatedBy)
-		.run()
-}
+) {
+	yield* d1('feature-flags.service.setFeatureFlagUserOverride.run', () =>
+		db
+			.prepare(featureFlagUserOverrideUpsertSql)
+			.bind(input.key, input.userId, input.enabled ? 1 : 0, input.updatedBy)
+			.run(),
+	)
+})
 
 /**
  * Apply several per-user overrides in one D1 batch so related opt-ins commit
  * together or not at all.
  */
-export async function setFeatureFlagUserOverrides(
+export const setFeatureFlagUserOverrides = Effect.fn(
+	'feature-flags.service.setFeatureFlagUserOverrides',
+)(function* (
 	db: D1Database,
 	overrides: ReadonlyArray<{
 		key: FeatureFlagKey
@@ -632,43 +683,50 @@ export async function setFeatureFlagUserOverrides(
 		enabled: boolean
 		updatedBy: number
 	}>,
-): Promise<void> {
-	if (overrides.length === 0) return
+) {
+	if (overrides.length === 0) return undefined
 	if (overrides.length === 1) {
 		const [only] = overrides
-		if (!only) return
-		await setFeatureFlagUserOverride(db, only)
-		return
+		if (!only) return undefined
+		yield* setFeatureFlagUserOverride(db, only)
+		return undefined
 	}
-	await db.batch(
-		overrides.map((override) =>
-			db
-				.prepare(featureFlagUserOverrideUpsertSql)
-				.bind(
-					override.key,
-					override.userId,
-					override.enabled ? 1 : 0,
-					override.updatedBy,
-				),
+	yield* d1('feature-flags.service.setFeatureFlagUserOverrides.batch', () =>
+		db.batch(
+			overrides.map((override) =>
+				db
+					.prepare(featureFlagUserOverrideUpsertSql)
+					.bind(
+						override.key,
+						override.userId,
+						override.enabled ? 1 : 0,
+						override.updatedBy,
+					),
+			),
 		),
 	)
-}
+})
 
-export async function clearFeatureFlagUserOverride(
-	db: D1Database,
-	input: { key: FeatureFlagKey; userId: number },
-): Promise<boolean> {
-	const result = await db
-		.prepare(
-			`DELETE FROM feature_flag_user_overrides
+export const clearFeatureFlagUserOverride = Effect.fn(
+	'feature-flags.service.clearFeatureFlagUserOverride',
+)(function* (db: D1Database, input: { key: FeatureFlagKey; userId: number }) {
+	const result = yield* d1(
+		'feature-flags.service.clearFeatureFlagUserOverride.run',
+		() =>
+			db
+				.prepare(
+					`DELETE FROM feature_flag_user_overrides
 			 WHERE flag_key = ? AND user_id = ?`,
-		)
-		.bind(input.key, input.userId)
-		.run()
+				)
+				.bind(input.key, input.userId)
+				.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function setFeatureFlagOrgOverride(
+export const setFeatureFlagOrgOverride = Effect.fn(
+	'feature-flags.service.setFeatureFlagOrgOverride',
+)(function* (
 	db: D1Database,
 	input: {
 		key: FeatureFlagKey
@@ -677,12 +735,13 @@ export async function setFeatureFlagOrgOverride(
 		note?: unknown
 		updatedByStableUserId: string | null
 	},
-): Promise<void> {
+) {
 	// null note = "leave unchanged" on update, like the global row.
 	const note = normalizeFeatureFlagNote(input.note)
-	await db
-		.prepare(
-			`INSERT INTO feature_flag_org_overrides
+	yield* d1('feature-flags.service.setFeatureFlagOrgOverride.run', () =>
+		db
+			.prepare(
+				`INSERT INTO feature_flag_org_overrides
 				(flag_key, org_id, enabled, note, updated_by, updated_at)
 			 VALUES (?, ?, ?, COALESCE(?, ''), ?, CURRENT_TIMESTAMP)
 			 ON CONFLICT(flag_key, org_id) DO UPDATE SET
@@ -690,31 +749,35 @@ export async function setFeatureFlagOrgOverride(
 				note = COALESCE(?, feature_flag_org_overrides.note),
 				updated_by = excluded.updated_by,
 				updated_at = CURRENT_TIMESTAMP`,
-		)
-		.bind(
-			input.key,
-			input.orgId,
-			input.enabled ? 1 : 0,
-			note,
-			input.updatedByStableUserId,
-			note,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.key,
+				input.orgId,
+				input.enabled ? 1 : 0,
+				note,
+				input.updatedByStableUserId,
+				note,
+			)
+			.run(),
+	)
+})
 
-export async function clearFeatureFlagOrgOverride(
-	db: D1Database,
-	input: { key: FeatureFlagKey; orgId: string },
-): Promise<boolean> {
-	const result = await db
-		.prepare(
-			`DELETE FROM feature_flag_org_overrides
+export const clearFeatureFlagOrgOverride = Effect.fn(
+	'feature-flags.service.clearFeatureFlagOrgOverride',
+)(function* (db: D1Database, input: { key: FeatureFlagKey; orgId: string }) {
+	const result = yield* d1(
+		'feature-flags.service.clearFeatureFlagOrgOverride.run',
+		() =>
+			db
+				.prepare(
+					`DELETE FROM feature_flag_org_overrides
 			 WHERE flag_key = ? AND org_id = ?`,
-		)
-		.bind(input.key, input.orgId)
-		.run()
+				)
+				.bind(input.key, input.orgId)
+				.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 type OrgOverrideFlagRow = {
 	flag_key: string
@@ -728,31 +791,39 @@ type OrgOverrideFlagRow = {
 	updated_at: string
 }
 
-export async function listFeatureFlagsForAdmin(
-	db: D1Database,
-): Promise<Array<AdminFeatureFlag>> {
-	const globalResult = await db
-		.prepare(
-			`SELECT f.key, f.enabled, f.rollout_percent, f.audience, f.note,
+export const listFeatureFlagsForAdmin = Effect.fn(
+	'feature-flags.service.listFeatureFlagsForAdmin',
+)(function* (db: D1Database) {
+	const globalResult = yield* d1(
+		'feature-flags.service.listFeatureFlagsForAdmin.all',
+		() =>
+			db
+				.prepare(
+					`SELECT f.key, f.enabled, f.rollout_percent, f.audience, f.note,
 				u.stable_user_id AS updated_by_stable_user_id, f.updated_at
 			 FROM feature_flags f
 			 LEFT JOIN users u ON u.id = f.updated_by AND u.deleted_at IS NULL`,
-		)
-		.all<GlobalFlagRow>()
+				)
+				.all<GlobalFlagRow>(),
+	)
 	const globalByKey = new Map(
 		(globalResult.results ?? []).map((row) => [row.key, row]),
 	)
 
-	const overrideResult = await db
-		.prepare(
-			`SELECT o.flag_key, o.user_id, o.enabled, o.updated_at, u.username,
+	const overrideResult = yield* d1(
+		'feature-flags.service.listFeatureFlagsForAdmin.all',
+		() =>
+			db
+				.prepare(
+					`SELECT o.flag_key, o.user_id, o.enabled, o.updated_at, u.username,
 				u.stable_user_id
 			 FROM feature_flag_user_overrides o
 			 JOIN users u ON u.id = o.user_id
 			 WHERE u.deleted_at IS NULL
 			 ORDER BY o.flag_key ASC, u.username ASC`,
-		)
-		.all<OverrideFlagRow>()
+				)
+				.all<OverrideFlagRow>(),
+	)
 	const overridesByKey = new Map<
 		string,
 		Array<AdminFeatureFlag['overrides'][number]>
@@ -768,9 +839,12 @@ export async function listFeatureFlagsForAdmin(
 		overridesByKey.set(row.flag_key, list)
 	}
 
-	const orgOverrideResult = await db
-		.prepare(
-			`SELECT f.flag_key, f.org_id, o.slug, o.display_name,
+	const orgOverrideResult = yield* d1(
+		'feature-flags.service.listFeatureFlagsForAdmin.all',
+		() =>
+			db
+				.prepare(
+					`SELECT f.flag_key, f.org_id, o.slug, o.display_name,
 				EXISTS (
 					SELECT 1 FROM users pu WHERE pu.personal_org_id = o.id
 				) AS personal,
@@ -778,8 +852,9 @@ export async function listFeatureFlagsForAdmin(
 			 FROM feature_flag_org_overrides f
 			 JOIN orgs o ON o.id = f.org_id${andLiveDeletedAtSql('o')}
 			 ORDER BY f.flag_key ASC, o.slug ASC`,
-		)
-		.all<OrgOverrideFlagRow>()
+				)
+				.all<OrgOverrideFlagRow>(),
+	)
 	const orgOverridesByKey = new Map<
 		string,
 		Array<AdminFeatureFlag['orgOverrides'][number]>
@@ -799,9 +874,13 @@ export async function listFeatureFlagsForAdmin(
 		orgOverridesByKey.set(row.flag_key, list)
 	}
 
-	const repoOverrideKeyResult = await db
-		.prepare(`SELECT DISTINCT flag_key FROM feature_flag_repo_overrides`)
-		.all<{ flag_key: string }>()
+	const repoOverrideKeyResult = yield* d1(
+		'feature-flags.service.listFeatureFlagsForAdmin.all',
+		() =>
+			db
+				.prepare(`SELECT DISTINCT flag_key FROM feature_flag_repo_overrides`)
+				.all<{ flag_key: string }>(),
+	)
 
 	const flags: Array<AdminFeatureFlag> = []
 	const seenKeys = new Set<string>()
@@ -871,7 +950,7 @@ export async function listFeatureFlagsForAdmin(
 	}
 
 	return flags
-}
+})
 
 export type StaleFeatureFlagRowCounts = {
 	global: number
@@ -897,60 +976,66 @@ export function totalStaleFeatureFlagRows(counts: StaleFeatureFlagRowCounts) {
 	)
 }
 
-export async function countStaleFeatureFlagRows(
-	db: D1Database,
-	key: string,
-): Promise<StaleFeatureFlagRowCounts> {
+export const countStaleFeatureFlagRows = Effect.fn(
+	'feature-flags.service.countStaleFeatureFlagRows',
+)(function* (db: D1Database, key: string) {
 	assertStaleFeatureFlagKey(key)
-	const row = await db
-		.prepare(
-			`SELECT
+	const row = yield* d1(
+		'feature-flags.service.countStaleFeatureFlagRows.first',
+		() =>
+			db
+				.prepare(
+					`SELECT
 				(SELECT COUNT(*) FROM feature_flags WHERE key = ?1) AS global,
 				(SELECT COUNT(*) FROM feature_flag_user_overrides WHERE flag_key = ?1) AS user_overrides,
 				(SELECT COUNT(*) FROM feature_flag_org_overrides WHERE flag_key = ?1) AS org_overrides,
 				(SELECT COUNT(*) FROM feature_flag_repo_overrides WHERE flag_key = ?1) AS repo_overrides`,
-		)
-		.bind(key)
-		.first<{
-			global: number
-			user_overrides: number
-			org_overrides: number
-			repo_overrides: number
-		}>()
+				)
+				.bind(key)
+				.first<{
+					global: number
+					user_overrides: number
+					org_overrides: number
+					repo_overrides: number
+				}>(),
+	)
 	return {
 		global: row?.global ?? 0,
 		userOverrides: row?.user_overrides ?? 0,
 		orgOverrides: row?.org_overrides ?? 0,
 		repoOverrides: row?.repo_overrides ?? 0,
-	}
-}
+	} satisfies StaleFeatureFlagRowCounts
+})
 
-export async function deleteStaleFeatureFlag(
-	db: D1Database,
-	key: string,
-): Promise<StaleFeatureFlagRowCounts> {
+export const deleteStaleFeatureFlag = Effect.fn(
+	'feature-flags.service.deleteStaleFeatureFlag',
+)(function* (db: D1Database, key: string) {
 	assertStaleFeatureFlagKey(key)
 
-	const [userOverrides, repoOverrides, orgOverrides, global] = await db.batch([
-		db
-			.prepare(`DELETE FROM feature_flag_user_overrides WHERE flag_key = ?`)
-			.bind(key),
-		db
-			.prepare(`DELETE FROM feature_flag_repo_overrides WHERE flag_key = ?`)
-			.bind(key),
-		db
-			.prepare(`DELETE FROM feature_flag_org_overrides WHERE flag_key = ?`)
-			.bind(key),
-		db.prepare(`DELETE FROM feature_flags WHERE key = ?`).bind(key),
-	])
+	const [userOverrides, repoOverrides, orgOverrides, global] = yield* d1(
+		'feature-flags.service.deleteStaleFeatureFlag.batch',
+		() =>
+			db.batch([
+				db
+					.prepare(`DELETE FROM feature_flag_user_overrides WHERE flag_key = ?`)
+					.bind(key),
+				db
+					.prepare(`DELETE FROM feature_flag_repo_overrides WHERE flag_key = ?`)
+					.bind(key),
+				db
+					.prepare(`DELETE FROM feature_flag_org_overrides WHERE flag_key = ?`)
+					.bind(key),
+				db.prepare(`DELETE FROM feature_flags WHERE key = ?`).bind(key),
+			]),
+	)
 	const changes = (result: D1Result | undefined) => result?.meta.changes ?? 0
 	return {
 		global: changes(global),
 		userOverrides: changes(userOverrides),
 		orgOverrides: changes(orgOverrides),
 		repoOverrides: changes(repoOverrides),
-	}
-}
+	} satisfies StaleFeatureFlagRowCounts
+})
 
 export function isMissingFeatureFlagsTable(error: unknown) {
 	const message = error instanceof Error ? error.message : ''

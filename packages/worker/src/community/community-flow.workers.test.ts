@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	type PersonId,
@@ -62,7 +63,7 @@ async function insertTestUser(input: {
 	email: string
 	username: string
 }): Promise<TestUser> {
-	await ensureCommunityFlowSchema(env.APP_DB)
+	await runEdge(ensureCommunityFlowSchema(env.APP_DB))
 	const userId = testStableUserIdFromEmail(input.email)
 	await runSql(
 		`INSERT INTO users
@@ -284,13 +285,15 @@ test('public package flow works end-to-end through capability handlers', async (
 	const publish = () =>
 		communityPublishCapability.handler({ package_id: packageId }, ownerCtx)
 	const setFeatured = (featured: boolean) =>
-		setCommunityListingFeatured({ env: testEnv, listingId, featured })
+		runEdge(setCommunityListingFeatured({ env: testEnv, listingId, featured }))
 	const isFeaturedListed = async () =>
 		(
-			await listFeaturedCommunityListingsWithAggregates({
-				env: testEnv,
-				limit: 10,
-			})
+			await runEdge(
+				listFeaturedCommunityListingsWithAggregates({
+					env: testEnv,
+					limit: 10,
+				}),
+			)
 		).some((row) => row.id === listingId)
 
 	const publishResult = await publish()
@@ -426,11 +429,13 @@ test('public package flow works end-to-end through capability handlers', async (
 			activityId: expect.any(String),
 		},
 	])
-	const activity = await listCommunityActivityForAdmin({
-		db: testEnv.APP_DB,
-		listingId,
-		pageSize: 10,
-	})
+	const activity = await runEdge(
+		listCommunityActivityForAdmin({
+			db: testEnv.APP_DB,
+			listingId,
+			pageSize: 10,
+		}),
+	)
 	expect(activity).toMatchObject({ total: 2, page: 1, pageSize: 10 })
 	expect(activity.items).toEqual(
 		expect.arrayContaining([
@@ -502,13 +507,15 @@ test('public package flow works end-to-end through capability handlers', async (
 		reporterCtx,
 	)
 	expect(reportResult.status).toBe('open')
-	await resolveCommunityReport({
-		env: testEnv,
-		adminUserId: admin.userId,
-		reportId: reportResult.report_id,
-		action: 'delist',
-		resolutionNote: 'Confirmed policy violation',
-	})
+	await runEdge(
+		resolveCommunityReport({
+			env: testEnv,
+			adminUserId: admin.userId,
+			reportId: reportResult.report_id,
+			action: 'delist',
+			resolutionNote: 'Confirmed policy violation',
+		}),
+	)
 	await expect(getListing()).rejects.toThrow('Catalog entry not found.')
 	await expect(publish()).rejects.toThrow(
 		'was delisted by an admin and cannot be re-published',
@@ -517,12 +524,14 @@ test('public package flow works end-to-end through capability handlers', async (
 		'Delisted catalog entries cannot be featured.',
 	)
 
-	await banCommunityUser({
-		env: testEnv,
-		adminUserId: admin.userId,
-		userId: personalOrgId(reporter.userId),
-		reason: 'Repeated abusive reports',
-	})
+	await runEdge(
+		banCommunityUser({
+			env: testEnv,
+			adminUserId: admin.userId,
+			userId: personalOrgId(reporter.userId),
+			reason: 'Repeated abusive reports',
+		}),
+	)
 	await expect(
 		communityReportCapability.handler(
 			{ listing_id: listingId, reason: 'Trying again after ban' },
@@ -562,15 +571,17 @@ test('one-click install publishes clean listings and keeps unresolvable forks in
 		)
 	}
 	const install = (listingId: string, expectedPinnedCommit: string) =>
-		installCommunityListing({
-			env: testEnv,
-			baseUrl,
-			userId: personalOrgId(installer.userId),
-			userEmail: installer.email,
-			expectedPackageScope: installer.username,
-			listingId,
-			expectedPinnedCommit,
-		})
+		runEdge(
+			installCommunityListing({
+				env: testEnv,
+				baseUrl,
+				userId: personalOrgId(installer.userId),
+				userEmail: installer.email,
+				expectedPackageScope: installer.username,
+				listingId,
+				expectedPinnedCommit,
+			}),
+		)
 
 	// A listing with no cross-scope imports installs end-to-end: the fork
 	// passes publish checks and immediately becomes a live saved package.

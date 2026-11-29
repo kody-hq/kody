@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,12 +15,14 @@ test('guide OG renderer composes title, description, and JPEG artwork', async ()
 			'../../public/images/kody-factory-map-og.jpg',
 		),
 	)
-	const png = await renderGuideOgImage({
-		title: 'The Kody factory map',
-		description:
-			"Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, and memories.",
-		imageDataUri: `data:image/jpeg;base64,${bytesToBase64(artwork)}`,
-	})
+	const png = await runEdge(
+		renderGuideOgImage({
+			title: 'The Kody factory map',
+			description:
+				"Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, and memories.",
+			imageDataUri: `data:image/jpeg;base64,${bytesToBase64(artwork)}`,
+		}),
+	)
 
 	expect(png.byteLength).toBeGreaterThan(10_000)
 	for (const [index, byte] of PNG_MAGIC.entries()) {

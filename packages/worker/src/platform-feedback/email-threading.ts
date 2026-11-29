@@ -1,14 +1,3 @@
-/**
- * Client threading for platform-feedback mail.
- *
- * Cloudflare Email Sending generates Message-ID (callers cannot set it) and
- * returns it on send. Follow-ups set In-Reply-To / References to that id and
- * use a stable Re: subject so Gmail-style clients keep the conversation on one
- * thread. When no acknowledgement Message-ID is stored (acks sent before this
- * column existed, or a provider response without an id), follow-ups keep their
- * standalone subject and omit threading headers.
- */
-
 export const platformFeedbackAcknowledgementSubject =
 	'We got your Kody feedback'
 

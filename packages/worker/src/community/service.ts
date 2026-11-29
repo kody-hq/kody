@@ -1,3 +1,13 @@
+// effect-edge: Account leases and repository callbacks require Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
 import { isAppStarterPackage } from '#worker/app-starters/repo.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -136,7 +146,10 @@ import {
 	scanLeftoverOriginReferences,
 } from './fork-scan.ts'
 import { rethrowCommunityForkFailure } from './fork-resource-limit.ts'
-import { withCommunityForkClaim } from './fork-claims.ts'
+import {
+	withCommunityForkClaim,
+	type CommunityForkClaimHold,
+} from './fork-claims.ts'
 import { deleteCommunitySnapshot } from './snapshot.ts'
 import { deleteCommunityIconAssets } from './community-icon.ts'
 import type {
@@ -146,7 +159,6 @@ import type {
 	CommunityListingSearchResult,
 	CommunityListingWithAggregates,
 	CommunityActivityKind,
-	CommunityRatingRecord,
 	CommunityReportRecord,
 	CommunityReportResolutionAction,
 	CrossScopeReference,
@@ -197,53 +209,86 @@ function normalizeCommunityActivityPageSize(value: number | undefined) {
 	return Math.min(communityActivityMaxPageSize, Math.max(1, Math.trunc(value)))
 }
 
-async function enqueueRecordedCommunityActivity(input: {
+const enqueueRecordedCommunityActivity = Effect.fn(
+	'community.service.enqueueRecordedCommunityActivity',
+)(function* (input: {
 	env: Env
 	kind: CommunityActivityKind
 	activityId: string
 }) {
-	try {
-		await enqueueCommunityActivityDispatch({
+	yield* Effect.gen(function* () {
+		yield* enqueueCommunityActivityDispatch({
 			queue: input.env.COMMUNITY_ACTIVITY_DISPATCH_QUEUE,
 			kind: input.kind,
 			activityId: input.activityId,
 		})
-	} catch (error) {
-		console.error('community-activity-dispatch-enqueue-failed', error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.error('community-activity-dispatch-enqueue-failed', error)
+			}),
+		),
+	)
+})
 
-async function enqueuePublishedCommunityListing(input: {
-	env: Env
-	listingId: string
-}) {
-	try {
-		await enqueueCommunityListingPublishedDispatch({
+const enqueuePublishedCommunityListing = Effect.fn(
+	'community.service.enqueuePublishedCommunityListing',
+)(function* (input: { env: Env; listingId: string }) {
+	yield* Effect.gen(function* () {
+		yield* enqueueCommunityListingPublishedDispatch({
 			queue: input.env.COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE,
 			listingId: input.listingId,
 		})
-	} catch (error) {
-		console.error('community-listing-published-dispatch-enqueue-failed', error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.error(
+					'community-listing-published-dispatch-enqueue-failed',
+					error,
+				)
+			}),
+		),
+	)
+})
 
-async function deleteCommunityIconAssetsBestEffort(input: {
+const deleteCommunityIconAssetsBestEffort = Effect.fn(
+	'community.service.deleteCommunityIconAssetsBestEffort',
+)(function* (input: {
 	env: Env
 	listingId: string
 	keepCommits?: ReadonlyArray<string>
 	reason: 'republish' | 'unpublish' | 'hard-delete'
 }) {
-	try {
-		await deleteCommunityIconAssets(input)
-	} catch (error) {
-		console.error(
-			'community-icon-delete-failed',
-			input.reason,
-			input.listingId,
-			error,
-		)
-	}
-}
+	yield* Effect.gen(function* () {
+		yield* deleteCommunityIconAssets(input)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.error(
+					'community-icon-delete-failed',
+					input.reason,
+					input.listingId,
+					error,
+				)
+			}),
+		),
+	)
+})
 
 export function scoreCommunityListingSearch(input: {
 	query: string
@@ -352,20 +397,24 @@ function buildRepeatForkErrorMessage(input: {
 	return `You already forked this listing as package name "${input.targetKodyId}". Resume the existing fork with source_id "${input.forkedSourceId}" (package_id "${input.forkedPackageId}") via repoOpenSession, or pass a different package name leaf to fork again.`
 }
 
-async function cleanupFailedCommunityFork(input: {
+const cleanupFailedCommunityFork = Effect.fn(
+	'community.service.cleanupFailedCommunityFork',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	sourceId: string
 	packageId: string
 }) {
-	const destDeleted = await deleteUserScopedArtifactRepo({
-		env: input.env,
-		userId: input.userId,
-		repoName: buildEntityRepoId({
-			entityKind: 'package',
-			entityId: input.packageId,
+	const destDeleted = yield* legacy('deleteUserScopedArtifactRepo', () =>
+		deleteUserScopedArtifactRepo({
+			env: input.env,
+			userId: input.userId,
+			repoName: buildEntityRepoId({
+				entityKind: 'package',
+				entityId: input.packageId,
+			}),
 		}),
-	})
+	)
 	if (!destDeleted) {
 		console.warn(
 			JSON.stringify({
@@ -376,99 +425,135 @@ async function cleanupFailedCommunityFork(input: {
 			}),
 		)
 	}
-	await cleanupArtifactReposForPackage({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.sourceId,
-	}).catch((error) => {
-		console.warn(
-			JSON.stringify({
-				message: 'community fork artifact repo cleanup failed',
-				userId: input.userId,
-				packageId: input.packageId,
-				sourceId: input.sourceId,
-				error: getErrorMessage(error),
-			}),
-		)
-	})
-	await deleteEntitySource(input.env, {
-		id: input.sourceId,
-		userId: input.userId,
-	}).catch((error) => {
-		console.warn(
-			JSON.stringify({
-				message: 'community fork entity source cleanup failed',
-				userId: input.userId,
-				packageId: input.packageId,
-				sourceId: input.sourceId,
-				error: getErrorMessage(error),
-			}),
-		)
-	})
-	await deleteCommunityForksForPackage(input.env.APP_DB, {
+	yield* legacy('cleanupArtifactReposForPackage', () =>
+		cleanupArtifactReposForPackage({
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+		}),
+	).pipe(
+		Effect.catchCause((cause) => {
+			const error = Cause.squash(cause)
+			return Effect.sync(() =>
+				((error) => {
+					console.warn(
+						JSON.stringify({
+							message: 'community fork artifact repo cleanup failed',
+							userId: input.userId,
+							packageId: input.packageId,
+							sourceId: input.sourceId,
+							error: getErrorMessage(error),
+						}),
+					)
+				})(error instanceof OutboundCallError ? outboundCause(error) : error),
+			)
+		}),
+	)
+	yield* legacy('deleteEntitySource', () =>
+		deleteEntitySource(input.env, {
+			id: input.sourceId,
+			userId: input.userId,
+		}),
+	).pipe(
+		Effect.catchCause((cause) => {
+			const error = Cause.squash(cause)
+			return Effect.sync(() =>
+				((error) => {
+					console.warn(
+						JSON.stringify({
+							message: 'community fork entity source cleanup failed',
+							userId: input.userId,
+							packageId: input.packageId,
+							sourceId: input.sourceId,
+							error: getErrorMessage(error),
+						}),
+					)
+				})(error instanceof OutboundCallError ? outboundCause(error) : error),
+			)
+		}),
+	)
+	yield* deleteCommunityForksForPackage(input.env.APP_DB, {
 		userId: input.userId,
 		packageId: input.packageId,
 		sourceId: input.sourceId,
-	}).catch((error) => {
-		console.warn(
-			JSON.stringify({
-				message: 'community fork row cleanup failed',
-				userId: input.userId,
-				packageId: input.packageId,
-				sourceId: input.sourceId,
-				error: getErrorMessage(error),
-			}),
-		)
-	})
-	await deletePackageSlugRedirects({
+	}).pipe(
+		Effect.catchCause((cause) => {
+			const error = Cause.squash(cause)
+			return Effect.sync(() =>
+				((error) => {
+					console.warn(
+						JSON.stringify({
+							message: 'community fork row cleanup failed',
+							userId: input.userId,
+							packageId: input.packageId,
+							sourceId: input.sourceId,
+							error: getErrorMessage(error),
+						}),
+					)
+				})(error instanceof OutboundCallError ? outboundCause(error) : error),
+			)
+		}),
+	)
+	yield* deletePackageSlugRedirects({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		packageId: input.packageId,
-	}).catch((error) => {
-		console.warn(
-			JSON.stringify({
-				message: 'community fork slug redirect cleanup failed',
-				userId: input.userId,
-				packageId: input.packageId,
-				sourceId: input.sourceId,
-				error: getErrorMessage(error),
-			}),
-		)
-	})
+	}).pipe(
+		Effect.catchCause((cause) => {
+			const error = Cause.squash(cause)
+			return Effect.sync(() =>
+				((error) => {
+					console.warn(
+						JSON.stringify({
+							message: 'community fork slug redirect cleanup failed',
+							userId: input.userId,
+							packageId: input.packageId,
+							sourceId: input.sourceId,
+							error: getErrorMessage(error),
+						}),
+					)
+				})(error instanceof OutboundCallError ? outboundCause(error) : error),
+			)
+		}),
+	)
 	invalidateCommunityPublicCache()
-}
+})
 
 function buildListingSearchDocument(listing: CommunityListingRecord) {
 	return buildCommunityListingSearchDocument(listing)
 }
 
-async function attachListingAggregates(
-	db: D1Database,
-	listing: CommunityListingRecord,
-): Promise<CommunityListingWithAggregates> {
-	const [ratingAggregate, forkCounts] = await Promise.all([
-		getCommunityRatingAggregatesByListingId(db, listing.id),
-		countCommunityForksByListingIds(db, [listing.id]),
-	])
+const attachListingAggregates = Effect.fn(
+	'community.service.attachListingAggregates',
+)(function* (db: D1Database, listing: CommunityListingRecord) {
+	const [ratingAggregate, forkCounts] = yield* Effect.all(
+		[
+			getCommunityRatingAggregatesByListingId(db, listing.id),
+			countCommunityForksByListingIds(db, [listing.id]),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		...listing,
 		averageStars: ratingAggregate.averageStars,
 		ratingCount: ratingAggregate.ratingCount,
 		averageAdaptationEffort: ratingAggregate.averageAdaptationEffort,
 		forkCount: forkCounts[listing.id] ?? 0,
-	}
-}
+	} satisfies CommunityListingWithAggregates
+})
 
-export async function attachListingAggregatesBatch(
-	db: D1Database,
-	listings: Array<CommunityListingRecord>,
-): Promise<Array<CommunityListingWithAggregates>> {
+export const attachListingAggregatesBatch = Effect.fn(
+	'community.service.attachListingAggregatesBatch',
+)(function* (db: D1Database, listings: Array<CommunityListingRecord>) {
 	if (listings.length === 0) return []
 	const listingIds = listings.map((listing) => listing.id)
-	const [ratingAggregates, forkCounts] = await Promise.all([
-		getCommunityRatingAggregatesByListingIds(db, listingIds),
-		countCommunityForksByListingIds(db, listingIds),
-	])
+	const [ratingAggregates, forkCounts] = yield* Effect.all(
+		[
+			getCommunityRatingAggregatesByListingIds(db, listingIds),
+			countCommunityForksByListingIds(db, listingIds),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return listings.map((listing) => {
 		const ratingAggregate = ratingAggregates[listing.id] ?? {
 			listingId: listing.id,
@@ -484,7 +569,7 @@ export async function attachListingAggregatesBatch(
 			forkCount: forkCounts[listing.id] ?? 0,
 		}
 	})
-}
+})
 
 /**
  * `(owner, kody.id)` is the canonical package URL, and a partial unique index
@@ -494,67 +579,87 @@ export async function attachListingAggregatesBatch(
  * The package that still exists takes the URL, and the stranded listing is
  * delisted -- the same rule migration 0009 applied to historical collisions.
  */
-async function releaseContestedCommunityPackageUrl(input: {
+const releaseContestedCommunityPackageUrl = Effect.fn(
+	'community.service.releaseContestedCommunityPackageUrl',
+)(function* (input: {
 	env: Env
 	ownerUserId: string
 	packageId: string
 	kodyId: string
-}): Promise<string | null> {
-	const competing = await getCommunityListingByOwnerAndKodyId(
+}) {
+	const competing = yield* getCommunityListingByOwnerAndKodyId(
 		input.env.APP_DB,
 		{ ownerUserId: input.ownerUserId, kodyId: input.kodyId },
 	)
 	if (!competing || competing.packageId === input.packageId) return null
 
-	const competingPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.ownerUserId,
-		packageId: competing.packageId,
-	})
+	const competingPackage = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.ownerUserId,
+			packageId: competing.packageId,
+		}),
+	)
 	if (competingPackage) {
 		// `saved_packages` is unique on `(user_id, kody_id)`, so two live packages
 		// cannot claim one id. A live competitor means that listing's `kody_id`
 		// has drifted from its package, and re-publishing it is the fix.
-		throw new CommunityActionError(
-			`Community URL "${input.kodyId}" is already used by package "${competingPackage.name}". Re-publish that package to move it to its current id.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Community URL "${input.kodyId}" is already used by package "${competingPackage.name}". Re-publish that package to move it to its current id.`,
+			),
 		)
 	}
 
-	await updateCommunityListing(input.env.APP_DB, {
+	yield* updateCommunityListing(input.env.APP_DB, {
 		listingId: competing.id,
 		ownerUserId: input.ownerUserId,
 		status: 'delisted',
 	})
 	invalidateCommunityPublicCache()
 	return competing.id
-}
+})
 
 /**
  * Give a released listing its page back when the publish that displaced it
  * fails. Nothing else can: publishing refuses to touch a delisted listing, and
  * the released one is stranded precisely because its package is gone.
  */
-async function restoreReleasedCommunityPackageUrl(input: {
+const restoreReleasedCommunityPackageUrl = Effect.fn(
+	'community.service.restoreReleasedCommunityPackageUrl',
+)(function* (input: {
 	env: Env
 	ownerUserId: string
 	listingId: string | null
 }) {
-	if (!input.listingId) return
-	try {
-		await updateCommunityListing(input.env.APP_DB, {
-			listingId: input.listingId,
+	if (!input.listingId) return undefined
+	const listingId = input.listingId
+	yield* Effect.gen(function* () {
+		yield* updateCommunityListing(input.env.APP_DB, {
+			listingId,
 			ownerUserId: input.ownerUserId,
 			status: 'active',
 		})
 		invalidateCommunityPublicCache()
-	} catch (restoreError) {
-		console.error(
-			'Failed to restore released community listing after publish failure:',
-			restoreError,
-		)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const restoreError =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.error(
+					'Failed to restore released community listing after publish failure:',
+					restoreError,
+				)
+			}),
+		),
+	)
+})
 
-export async function publishCommunityListing(input: {
+export const publishCommunityListing = Effect.fn(
+	'community.service.publishCommunityListing',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
@@ -564,26 +669,30 @@ export async function publishCommunityListing(input: {
 	 */
 	actorUserId?: string
 	packageId: string
-}): Promise<CommunityListingRecord> {
-	await assertNotCommunityBanned(input.env.APP_DB, input.userId)
+}) {
+	yield* assertNotCommunityBanned(input.env.APP_DB, input.userId)
 	if (input.actorUserId && input.actorUserId !== input.userId) {
-		await assertNotCommunityBanned(input.env.APP_DB, input.actorUserId)
+		yield* assertNotCommunityBanned(input.env.APP_DB, input.actorUserId)
 	}
 
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.userId,
-		packageId: input.packageId,
-	})
+	const savedPackage = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.userId,
+			packageId: input.packageId,
+		}),
+	)
 	if (!savedPackage) {
 		// Missing / wrong-owner package_id is caller-clearable.
 		// CommunityActionError keeps these on mcp-event lines and out of Sentry
 		// (KODY-CLOUDFLARE-5B).
-		throw new CommunityActionError(
-			`Saved package "${input.packageId}" was not found in this org. Confirm package_id with search({ domain: "packages" }) and that this connection is bound to the org that owns it.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Saved package "${input.packageId}" was not found in this org. Confirm package_id with search({ domain: "packages" }) and that this connection is bound to the org that owns it.`,
+			),
 		)
 	}
 
-	const existingListing = await getCommunityListingByOwnerAndPackage(
+	const existingListing = yield* getCommunityListingByOwnerAndPackage(
 		input.env.APP_DB,
 		{
 			ownerUserId: input.userId,
@@ -591,34 +700,44 @@ export async function publishCommunityListing(input: {
 		},
 	)
 	if (existingListing?.status === 'delisted') {
-		throw new CommunityActionError(
-			`Catalog entry for package "${input.packageId}" was delisted by an admin and cannot be re-published.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Catalog entry for package "${input.packageId}" was delisted by an admin and cannot be re-published.`,
+			),
 		)
 	}
 
-	const loadedSource = await loadPackageSourceBySourceId({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		sourceId: savedPackage.sourceId,
-	})
+	const loadedSource = yield* legacy('loadPackageSourceBySourceId', () =>
+		loadPackageSourceBySourceId({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			sourceId: savedPackage.sourceId,
+		}),
+	)
 	const publishedCommit = loadedSource.source.published_commit
 	if (!publishedCommit) {
-		throw new CommunityActionError(
-			`Saved package "${input.packageId}" does not have a published commit.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Saved package "${input.packageId}" does not have a published commit.`,
+			),
 		)
 	}
 
 	const packageJsonContent = loadedSource.files['package.json']
 	if (!packageJsonContent) {
-		throw new CommunityActionError(
-			'Saved packages require a root package.json file.',
+		return yield* Effect.fail(
+			new CommunityActionError(
+				'Saved packages require a root package.json file.',
+			),
 		)
 	}
 	const description = loadedSource.manifest.kody.description
 	if (description.length > KODY_DESCRIPTION_MAX_LENGTH) {
-		throw new CommunityActionError(
-			'kody.description must be at most 200 characters (short public tagline).',
+		return yield* Effect.fail(
+			new CommunityActionError(
+				'kody.description must be at most 200 characters (short public tagline).',
+			),
 		)
 	}
 	const license = existingListing?.license ?? ''
@@ -629,14 +748,14 @@ export async function publishCommunityListing(input: {
 	})
 
 	const listingId = existingListing?.id ?? crypto.randomUUID()
-	const releasedListingId = await releaseContestedCommunityPackageUrl({
+	const releasedListingId = yield* releaseContestedCommunityPackageUrl({
 		env: input.env,
 		ownerUserId: input.userId,
 		packageId: input.packageId,
 		kodyId: savedPackage.kodyId,
 	})
 
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const tagsJson = JSON.stringify(savedPackage.tags)
 	const category = resolveCommunityListingCategory({
 		category: loadedSource.manifest.kody.category,
@@ -644,9 +763,9 @@ export async function publishCommunityListing(input: {
 	})
 	// A released listing is delisted before this one exists, so every failure
 	// from here on has to hand its page back.
-	try {
+	yield* Effect.gen(function* () {
 		if (existingListing) {
-			const updated = await updateCommunityListing(input.env.APP_DB, {
+			const updated = yield* updateCommunityListing(input.env.APP_DB, {
 				listingId,
 				ownerUserId: input.userId,
 				sourceId: savedPackage.sourceId,
@@ -664,12 +783,14 @@ export async function publishCommunityListing(input: {
 				requireStatus: 'active',
 			})
 			if (!updated) {
-				throw new CommunityActionError(
-					`Catalog entry for package "${input.packageId}" was delisted by an admin and cannot be re-published.`,
+				return yield* Effect.fail(
+					new CommunityActionError(
+						`Catalog entry for package "${input.packageId}" was delisted by an admin and cannot be re-published.`,
+					),
 				)
 			}
 		} else {
-			await insertCommunityListing(input.env.APP_DB, {
+			yield* insertCommunityListing(input.env.APP_DB, {
 				id: listingId,
 				owner_user_id: input.userId,
 				package_id: input.packageId,
@@ -693,59 +814,81 @@ export async function publishCommunityListing(input: {
 		// provenance. The surviving row does not retain owner/package ids, so the
 		// narrowest historical lineage key available is an orphaned listing id plus
 		// the exact scoped package name and kody.id captured at fork time.
-		await repointOrphanedCommunityForksToListing(input.env.APP_DB, {
+		yield* repointOrphanedCommunityForksToListing(input.env.APP_DB, {
 			listingId,
 			listingName: savedPackage.name,
 			listingKodyId: savedPackage.kodyId,
 		})
-	} catch (publishError) {
-		await restoreReleasedCommunityPackageUrl({
-			env: input.env,
-			ownerUserId: input.userId,
-			listingId: releasedListingId,
-		})
-		throw publishError
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const failure = Cause.squash(cause)
+				const publishError =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				yield* restoreReleasedCommunityPackageUrl({
+					env: input.env,
+					ownerUserId: input.userId,
+					listingId: releasedListingId,
+				})
+				return yield* Effect.fail(publishError)
+			}),
+		),
+	)
 	if (existingListing) {
 		// Drop all cached icon revisions (including a reused commit id) so the
 		// republished listing regenerates its icon lazily from fresh state.
-		await deleteCommunityIconAssetsBestEffort({
+		yield* deleteCommunityIconAssetsBestEffort({
 			env: input.env,
 			listingId,
 			reason: 'republish',
 		})
 	}
 
-	const listing = await getCommunityListingById(input.env.APP_DB, {
+	const listing = yield* getCommunityListingById(input.env.APP_DB, {
 		listingId,
 		includeDelisted: true,
 	})
 	if (!listing) {
-		throw new Error(`Catalog entry "${listingId}" could not be loaded.`)
+		return yield* Effect.fail(
+			new Error(`Catalog entry "${listingId}" could not be loaded.`),
+		)
 	}
-	await updateSavedPackage(input.env.APP_DB, {
-		userId: input.userId,
-		packageId: input.packageId,
-		isPrivate: false,
-		audit: optionalOrgAuditWriter(input.env, {
-			userId: input.actorUserId ?? input.userId,
+	yield* legacy('updateSavedPackage', () =>
+		updateSavedPackage(input.env.APP_DB, {
+			userId: input.userId,
+			packageId: input.packageId,
+			isPrivate: false,
+			audit: optionalOrgAuditWriter(input.env, {
+				userId: input.actorUserId ?? input.userId,
+			}),
 		}),
-	})
-	try {
-		await insertCommunityActivityEvent(input.env.APP_DB, {
+	)
+	yield* Effect.gen(function* () {
+		yield* insertCommunityActivityEvent(input.env.APP_DB, {
 			id: crypto.randomUUID(),
 			actorUserId: input.actorUserId ?? input.userId,
 			eventType: existingListing ? 'listing_updated' : 'listing_published',
 			listingId,
 		})
-	} catch (activityError) {
-		console.error(
-			'Failed to record community activity event after publish:',
-			activityError,
-		)
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const activityError =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.error(
+					'Failed to record community activity event after publish:',
+					activityError,
+				)
+			}),
+		),
+	)
 	if (!existingListing) {
-		await enqueuePublishedCommunityListing({
+		yield* enqueuePublishedCommunityListing({
 			env: input.env,
 			listingId,
 		})
@@ -756,26 +899,39 @@ export async function publishCommunityListing(input: {
 		}
 		const current = { pinnedCommit: publishedCommit, packageVersion }
 		if (hasCommunityListingReleaseChanged({ previous, current })) {
-			try {
-				await notifyFollowsOfPublishedPackage({
-					env: input.env,
-					ownerId: input.userId,
-					packageId: input.packageId,
-					previousCommit: previous.pinnedCommit,
-					publishedCommit: current.pinnedCommit,
-					publishedAt: now,
-					listing: { listingId, previous, current },
-				})
-			} catch (error) {
-				console.error('follow-published-notify-failed', listingId, error)
-			}
+			yield* Effect.gen(function* () {
+				yield* legacy('notifyFollowsOfPublishedPackage', () =>
+					notifyFollowsOfPublishedPackage({
+						env: input.env,
+						ownerId: input.userId,
+						packageId: input.packageId,
+						previousCommit: previous.pinnedCommit,
+						publishedCommit: current.pinnedCommit,
+						publishedAt: now,
+						listing: { listingId, previous, current },
+					}),
+				)
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(() => {
+						const failure = Cause.squash(cause)
+						const error =
+							failure instanceof OutboundCallError
+								? outboundCause(failure)
+								: failure
+						console.error('follow-published-notify-failed', listingId, error)
+					}),
+				),
+			)
 		}
 	}
 	invalidateCommunityPublicCache()
 	return listing
-}
+})
 
-export async function unpublishCommunityListing(input: {
+export const unpublishCommunityListing = Effect.fn(
+	'community.service.unpublishCommunityListing',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	/**
@@ -784,11 +940,11 @@ export async function unpublishCommunityListing(input: {
 	 */
 	actorUserId?: string
 	listingId: string
-}): Promise<void> {
+}) {
 	if (input.actorUserId && input.actorUserId !== input.userId) {
-		await assertNotCommunityBanned(input.env.APP_DB, input.actorUserId)
+		yield* assertNotCommunityBanned(input.env.APP_DB, input.actorUserId)
 	}
-	const listing = await getCommunityListingById(input.env.APP_DB, {
+	const listing = yield* getCommunityListingById(input.env.APP_DB, {
 		listingId: input.listingId,
 		includeDelisted: true,
 	})
@@ -796,174 +952,198 @@ export async function unpublishCommunityListing(input: {
 		// Missing / not-owned ids are caller-clearable (stale listing_id, typo,
 		// or another owner's listing). CommunityActionError keeps them on
 		// mcp-event lines and out of Sentry (KODY-CLOUDFLARE-4N).
-		throw new CommunityActionError(
-			`Catalog entry "${input.listingId}" was not found.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Catalog entry "${input.listingId}" was not found.`,
+			),
 		)
 	}
 	if (listing.status === 'delisted') {
-		throw new CommunityActionError(
-			'This listing was delisted by an administrator and cannot be unpublished.',
+		return yield* Effect.fail(
+			new CommunityActionError(
+				'This listing was delisted by an administrator and cannot be unpublished.',
+			),
 		)
 	}
 
 	// Delete the legacy snapshot while the row still exists: it is the only
 	// handle a retry or account export has on this key.
 	// Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
-	await deleteCommunitySnapshot(input.env.BUNDLE_ARTIFACTS_KV, input.listingId)
-	const deleted = await deleteCommunityListing(input.env.APP_DB, {
+	yield* deleteCommunitySnapshot(input.env.BUNDLE_ARTIFACTS_KV, input.listingId)
+	const deleted = yield* deleteCommunityListing(input.env.APP_DB, {
 		listingId: input.listingId,
 		ownerUserId: input.userId,
 	})
 	if (!deleted) {
-		throw new CommunityActionError(
-			`Catalog entry "${input.listingId}" was not found.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Catalog entry "${input.listingId}" was not found.`,
+			),
 		)
 	}
 
-	await deleteCommunityIconAssetsBestEffort({
+	yield* deleteCommunityIconAssetsBestEffort({
 		env: input.env,
 		listingId: listing.id,
 		reason: 'unpublish',
 	})
-	await deleteCommunityRatingsByListingId(input.env.APP_DB, input.listingId)
-	await deleteCommunityActivityEventsByListingId(
+	yield* deleteCommunityRatingsByListingId(input.env.APP_DB, input.listingId)
+	yield* deleteCommunityActivityEventsByListingId(
 		input.env.APP_DB,
 		input.listingId,
 	)
-	await updateSavedPackage(input.env.APP_DB, {
-		userId: input.userId,
-		packageId: listing.packageId,
-		isPrivate: true,
-		audit: optionalOrgAuditWriter(input.env, {
-			userId: input.actorUserId ?? input.userId,
+	yield* legacy('updateSavedPackage', () =>
+		updateSavedPackage(input.env.APP_DB, {
+			userId: input.userId,
+			packageId: listing.packageId,
+			isPrivate: true,
+			audit: optionalOrgAuditWriter(input.env, {
+				userId: input.actorUserId ?? input.userId,
+			}),
 		}),
-	})
+	)
 	invalidateCommunityPublicCache()
-}
+})
 
 /**
  * Admin curation: mark a listing as an onboarding starter package, or remove
  * the mark. Featured is editorial only — it is not a trust or safety badge.
  */
-export async function setCommunityListingFeatured(input: {
-	env: Env
-	listingId: string
-	featured: boolean
-}): Promise<CommunityListingRecord> {
-	const listing = await getCommunityListingById(input.env.APP_DB, {
+export const setCommunityListingFeatured = Effect.fn(
+	'community.service.setCommunityListingFeatured',
+)(function* (input: { env: Env; listingId: string; featured: boolean }) {
+	const listing = yield* getCommunityListingById(input.env.APP_DB, {
 		listingId: input.listingId,
 		includeDelisted: true,
 	})
 	if (!listing) {
-		throw new CommunityActionError(
-			`Catalog entry "${input.listingId}" was not found.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Catalog entry "${input.listingId}" was not found.`,
+			),
 		)
 	}
 	if (input.featured && listing.status !== 'active') {
-		throw new CommunityActionError(
-			'Delisted catalog entries cannot be featured.',
+		return yield* Effect.fail(
+			new CommunityActionError('Delisted catalog entries cannot be featured.'),
 		)
 	}
-	await setCommunityListingFeaturedAt(input.env.APP_DB, {
+	yield* setCommunityListingFeaturedAt(input.env.APP_DB, {
 		listingId: input.listingId,
 		featured: input.featured,
 	})
 	invalidateCommunityPublicCache()
-	const updated = await getCommunityListingById(input.env.APP_DB, {
+	const updated = yield* getCommunityListingById(input.env.APP_DB, {
 		listingId: input.listingId,
 		includeDelisted: true,
 	})
 	if (!updated) {
-		throw new Error(`Catalog entry "${input.listingId}" could not be loaded.`)
+		return yield* Effect.fail(
+			new Error(`Catalog entry "${input.listingId}" could not be loaded.`),
+		)
 	}
 	return updated
-}
+})
 
 /**
  * Onboarding starter packages: admin-featured listings with rating/fork
  * aggregates attached for public display.
  */
-export async function listFeaturedCommunityListingsWithAggregates(input: {
-	env: Env
-	limit: number
-}): Promise<Array<CommunityListingWithAggregates>> {
-	const listings = await listFeaturedCommunityListingsFromDb(input.env.APP_DB, {
-		limit: input.limit,
-	})
-	return await attachListingAggregatesBatch(input.env.APP_DB, listings)
-}
+export const listFeaturedCommunityListingsWithAggregates = Effect.fn(
+	'community.service.listFeaturedCommunityListingsWithAggregates',
+)(function* (input: { env: Env; limit: number }) {
+	const listings = yield* listFeaturedCommunityListingsFromDb(
+		input.env.APP_DB,
+		{
+			limit: input.limit,
+		},
+	)
+	return yield* attachListingAggregatesBatch(input.env.APP_DB, listings)
+})
 
-export async function getCommunityListingWithAggregates(input: {
-	env: Env
-	listingId: string
-	includeDelisted: boolean
-}): Promise<CommunityListingWithAggregates | null> {
-	const listing = await getCommunityListingById(input.env.APP_DB, {
+export const getCommunityListingWithAggregates = Effect.fn(
+	'community.service.getCommunityListingWithAggregates',
+)(function* (input: { env: Env; listingId: string; includeDelisted: boolean }) {
+	const listing = yield* getCommunityListingById(input.env.APP_DB, {
 		listingId: input.listingId,
 		includeDelisted: input.includeDelisted,
 	})
 	if (!listing) return null
-	return await attachListingAggregates(
+	return yield* attachListingAggregates(
 		input.env.APP_DB,
-		await withSnapshotPackageVersion(input.env, listing),
+		yield* withSnapshotPackageVersion(input.env, listing),
 	)
-}
+})
 
-async function withSnapshotPackageVersion(
-	env: Env,
-	listing: CommunityListingRecord,
-): Promise<CommunityListingRecord> {
+const withSnapshotPackageVersion = Effect.fn(
+	'community.service.withSnapshotPackageVersion',
+)(function* (env: Env, listing: CommunityListingRecord) {
 	if (listing.version || !env.BUNDLE_ARTIFACTS_KV) return listing
-	try {
-		const snapshot = await readPublishedSourceSnapshot({
-			env,
-			sourceId: listing.sourceId,
-			publishedCommit: listing.pinnedCommit,
-		})
+	return yield* Effect.gen(function* () {
+		const snapshot = yield* legacy('readPublishedSourceSnapshot', () =>
+			readPublishedSourceSnapshot({
+				env,
+				sourceId: listing.sourceId,
+				publishedCommit: listing.pinnedCommit,
+			}),
+		)
 		const version = resolveListingPackageVersion({
 			stored: listing.version,
 			packageJson: snapshot?.files['package.json'],
 		})
 		return version ? { ...listing, version } : listing
-	} catch (error) {
-		console.error(
-			'Failed to read pinned source snapshot for listing package version:',
-			error,
-		)
-		return listing
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.error(
+					'Failed to read pinned source snapshot for listing package version:',
+					error,
+				)
+				return listing
+			}),
+		),
+	)
+})
 
 /**
  * Public listing cards for a fixed id set (onboarding chooser). One listing
  * `IN (...)` plus the two aggregate batch queries, then ordered by `ids`.
  */
-export async function getCommunityListingsByIds(
+export const getCommunityListingsByIds = Effect.fn(
+	'community.service.getCommunityListingsByIds',
+)(function* (
 	db: D1Database,
 	ids: Array<string>,
 	options: { includeDelisted: boolean },
-): Promise<Array<CommunityListingWithAggregates>> {
-	const listings = await getCommunityListingsByIdsFromDb(db, {
+) {
+	const listings = yield* getCommunityListingsByIdsFromDb(db, {
 		listingIds: ids,
 		includeDelisted: options.includeDelisted,
 	})
-	return await attachListingAggregatesBatch(db, listings)
-}
+	return yield* attachListingAggregatesBatch(db, listings)
+})
 
-export async function listCommunityListingsWithAggregates(input: {
+export const listCommunityListingsWithAggregates = Effect.fn(
+	'community.service.listCommunityListingsWithAggregates',
+)(function* (input: {
 	env: Env
 	includeDelisted: boolean
 	limit: number
 	offset: number
 	sort?: CommunityListingSort
 	category?: CommunityListingCategory | null
-}): Promise<Array<CommunityListingWithAggregates>> {
-	const listings = await listCommunityListingCandidates(input.env.APP_DB, {
+}) {
+	const listings = yield* listCommunityListingCandidates(input.env.APP_DB, {
 		includeDelisted: input.includeDelisted,
 		limit: COMMUNITY_SEARCH_CANDIDATE_LIMIT,
 		category: input.category ?? null,
 	})
-	const withAggregates = await attachListingAggregatesBatch(
+	const withAggregates = yield* attachListingAggregatesBatch(
 		input.env.APP_DB,
 		listings,
 	)
@@ -975,13 +1155,13 @@ export async function listCommunityListingsWithAggregates(input: {
 	return filtered
 		.sort((left, right) => compareCommunityListingsForSort(left, right, sort))
 		.slice(input.offset, input.offset + input.limit)
-}
+})
 
-export async function getCommunityCategoryCounts(input: {
-	env: Env
-}): Promise<CommunityCategoryCounts> {
-	return countActiveCommunityListingsByCategory(input.env.APP_DB)
-}
+export const getCommunityCategoryCounts = Effect.fn(
+	'community.service.getCommunityCategoryCounts',
+)(function* (input: { env: Env }) {
+	return yield* countActiveCommunityListingsByCategory(input.env.APP_DB)
+})
 
 export type CommunityIndexOverviewGroup = {
 	category: CommunityListingCategory
@@ -994,16 +1174,11 @@ export type CommunityIndexOverviewGroup = {
  * SQL totals so "See all" and chips stay honest past the global candidate
  * window. Empty categories are omitted so a zero catalog stays quiet.
  */
-export async function listCommunityIndexOverview(input: {
-	env: Env
-	sort?: CommunityListingSort
-}): Promise<{
-	listings: Array<CommunityListingWithAggregates>
-	groups: Array<CommunityIndexOverviewGroup>
-	categoryCounts: CommunityCategoryCounts
-}> {
+export const listCommunityIndexOverview = Effect.fn(
+	'community.service.listCommunityIndexOverview',
+)(function* (input: { env: Env; sort?: CommunityListingSort }) {
 	const sort = resolveCommunityListingSort(input.sort)
-	const categoryCounts = await getCommunityCategoryCounts({ env: input.env })
+	const categoryCounts = yield* getCommunityCategoryCounts({ env: input.env })
 	const populated = communityListingCategories.filter(
 		(category) => categoryCounts[category] > 0,
 	)
@@ -1012,13 +1187,17 @@ export async function listCommunityIndexOverview(input: {
 			listings: [],
 			groups: [],
 			categoryCounts,
+		} satisfies {
+			listings: Array<CommunityListingWithAggregates>
+			groups: Array<CommunityIndexOverviewGroup>
+			categoryCounts: CommunityCategoryCounts
 		}
 	}
-	const rows = await listCommunityIndexOverviewCandidates(input.env.APP_DB, {
+	const rows = yield* listCommunityIndexOverviewCandidates(input.env.APP_DB, {
 		limitPerCategory: communityIndexOverviewCandidateLimitPerCategory,
 		categories: populated,
 	})
-	const withAggregates = await attachListingAggregatesBatch(
+	const withAggregates = yield* attachListingAggregatesBatch(
 		input.env.APP_DB,
 		rows,
 	)
@@ -1046,17 +1225,23 @@ export async function listCommunityIndexOverview(input: {
 		listings: groups.flatMap((group) => group.listings),
 		groups,
 		categoryCounts,
+	} satisfies {
+		listings: Array<CommunityListingWithAggregates>
+		groups: Array<CommunityIndexOverviewGroup>
+		categoryCounts: CommunityCategoryCounts
 	}
-}
+})
 
-export async function searchCommunityListings(input: {
+export const searchCommunityListings = Effect.fn(
+	'community.service.searchCommunityListings',
+)(function* (input: {
 	env: Env
 	query: string
 	limit: number
 	sort?: CommunityListingSort
 	category?: CommunityListingCategory | null
 	resultFilter?: (listing: CommunityListingWithAggregates) => boolean
-}): Promise<Array<CommunityListingSearchResult>> {
+}) {
 	const trimmedQuery = input.query.trim()
 	const sort = resolveCommunityListingSort(input.sort)
 	const readCandidates = (page: number) =>
@@ -1067,9 +1252,9 @@ export async function searchCommunityListings(input: {
 			query: trimmedQuery || null,
 			category: input.category ?? null,
 		})
-	const listings = await readCandidates(0)
+	const listings = yield* readCandidates(0)
 	if (!trimmedQuery) {
-		const withAggregates = await attachListingAggregatesBatch(
+		const withAggregates = yield* attachListingAggregatesBatch(
 			input.env.APP_DB,
 			listings,
 		)
@@ -1106,13 +1291,13 @@ export async function searchCommunityListings(input: {
 		(input.resultFilter != null || scoredMatches.length < input.limit);
 		page += 1
 	) {
-		lastPage = await readCandidates(page)
+		lastPage = yield* readCandidates(page)
 		scoredMatches.push(...scoreListings(lastPage))
 	}
 	const relevanceById = new Map(
 		scoredMatches.map((entry) => [entry.listing.id, entry.relevance]),
 	)
-	const withAggregates = await attachListingAggregatesBatch(
+	const withAggregates = yield* attachListingAggregatesBatch(
 		input.env.APP_DB,
 		scoredMatches.map((entry) => entry.listing),
 	)
@@ -1147,7 +1332,7 @@ export async function searchCommunityListings(input: {
 		})
 		.map((entry) => entry.listing)
 	return finalizeCommunitySearchResults(relevanceOrdered, input)
-}
+})
 
 function filterCommunityListingsByCategory<
 	T extends { category: CommunityListingCategory },
@@ -1174,7 +1359,9 @@ function finalizeCommunitySearchResults(
 	return filtered.slice(0, input.limit)
 }
 
-export async function listCommunityActivityForAdmin(input: {
+export const listCommunityActivityForAdmin = Effect.fn(
+	'community.service.listCommunityActivityForAdmin',
+)(function* (input: {
 	db: D1Database
 	page?: number
 	pageSize?: number
@@ -1189,11 +1376,11 @@ export async function listCommunityActivityForAdmin(input: {
 		kind: input.kind,
 		listingId: input.listingId,
 	}
-	const result = await listCommunityActivityRowsForAdmin(input.db, query)
+	const result = yield* listCommunityActivityRowsForAdmin(input.db, query)
 	const lastPage = Math.ceil(result.total / pageSize)
 	if (result.total > 0 && page > lastPage) {
 		page = lastPage
-		result.items = await listCommunityActivityPageRowsForAdmin(input.db, {
+		result.items = yield* listCommunityActivityPageRowsForAdmin(input.db, {
 			...query,
 			page,
 		})
@@ -1203,23 +1390,23 @@ export async function listCommunityActivityForAdmin(input: {
 		page,
 		pageSize,
 	}
-}
+})
 
-export async function getCommunityActivityForAdmin(input: {
+export const getCommunityActivityForAdmin = Effect.fn(
+	'community.service.getCommunityActivityForAdmin',
+)(function* (input: {
 	db: D1Database
 	kind: CommunityActivityKind
 	activityId: string
 }) {
-	const activity = await getCommunityActivityByIdForAdmin(input.db, input)
+	const activity = yield* getCommunityActivityByIdForAdmin(input.db, input)
 	return activity
-}
+})
 
-export async function getCommunityListingPublishedForAdmin(input: {
-	db: D1Database
-	baseUrl: string
-	listingId: string
-}): Promise<CommunityListingPublishedProjection | null> {
-	const loaded = await getActiveCommunityListingWithPublisherUsername(
+export const getCommunityListingPublishedForAdmin = Effect.fn(
+	'community.service.getCommunityListingPublishedForAdmin',
+)(function* (input: { db: D1Database; baseUrl: string; listingId: string }) {
+	const loaded = yield* getActiveCommunityListingWithPublisherUsername(
 		input.db,
 		{ listingId: input.listingId },
 	)
@@ -1243,8 +1430,8 @@ export async function getCommunityListingPublishedForAdmin(input: {
 			username: publisherUsername,
 			kodyId,
 		})}`,
-	}
-}
+	} satisfies CommunityListingPublishedProjection | null
+})
 
 export type PrepareCommunityForkInput = {
 	env: Env
@@ -1327,32 +1514,43 @@ function logCommunityPhaseTiming(input: {
  * Artifacts. One-click install overlaps the subsequent git bootstrap with
  * publish checks against these in-memory files.
  */
-export async function prepareCommunityFork(
-	input: PrepareCommunityForkInput,
-): Promise<PreparedCommunityFork> {
+export const prepareCommunityFork = Effect.fn(
+	'community.service.prepareCommunityFork',
+)(function* (input: PrepareCommunityForkInput) {
 	// Ban checks and the listing row are independent reads; overlapping them
 	// shaves fork preflight latency before the Artifacts bootstrap (the
 	// dominant cost) begins.
-	const [, , listing] = await Promise.all([
-		assertNotCommunityBanned(input.env.APP_DB, input.userId),
-		// Bans bind to the acting person, not just the owning org.
-		input.creatorUserId && input.creatorUserId !== input.userId
-			? assertNotCommunityBanned(input.env.APP_DB, input.creatorUserId)
-			: undefined,
-		getCommunityListingById(input.env.APP_DB, {
-			listingId: input.listingId,
-			includeDelisted: false,
-		}),
-	])
+	const [, , listing] = yield* Effect.all(
+		[
+			assertNotCommunityBanned(input.env.APP_DB, input.userId),
+			input.creatorUserId && input.creatorUserId !== input.userId
+				? assertNotCommunityBanned(input.env.APP_DB, input.creatorUserId)
+				: Effect.void,
+			getCommunityListingById(input.env.APP_DB, {
+				listingId: input.listingId,
+				includeDelisted: false,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!listing) {
-		throw new CommunityActionError(
-			`Catalog entry "${input.listingId}" was not found.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Catalog entry "${input.listingId}" was not found.`,
+			),
 		)
 	}
-	const [source, isStarter] = await Promise.all([
-		getEntitySourceById(input.env.APP_DB, listing.sourceId),
-		isAppStarterPackage(input.env.APP_DB, listing.packageId),
-	])
+	const [source, isStarter] = yield* Effect.all(
+		[
+			legacy('getEntitySourceById', () =>
+				getEntitySourceById(input.env.APP_DB, listing.sourceId),
+			),
+			legacy('isAppStarterPackage', () =>
+				isAppStarterPackage(input.env.APP_DB, listing.packageId),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	let preferredCommit = listing.pinnedCommit
 	let starterHeadIsPublished = false
 	if (source && isStarter) {
@@ -1360,24 +1558,36 @@ export async function prepareCommunityFork(
 		// Permanent: the listing pin also passed publish checks, so it stands in
 		// for a source that has no published commit.
 		preferredCommit = source.published_commit || listing.pinnedCommit
-		const head = await resolveArtifactSourceHead(
-			input.env,
-			source.repo_id,
-		).catch((error: unknown) => {
-			// Without the tip, the fork copies the published text snapshot.
-			console.warn('community-fork-starter-head-failed', error)
-			return null
-		})
+		const head = yield* legacy('resolveArtifactSourceHead', () =>
+			resolveArtifactSourceHead(input.env, source.repo_id),
+		).pipe(
+			Effect.catchCause((cause) => {
+				const error = Cause.squash(cause)
+				return Effect.sync(() =>
+					((error: unknown) => {
+						// Without the tip, the fork copies the published text snapshot.
+						console.warn('community-fork-starter-head-failed', error)
+						return null
+					})(error instanceof OutboundCallError ? outboundCause(error) : error),
+				)
+			}),
+		)
 		starterHeadIsPublished = head?.commit === preferredCommit
 	} else if (source) {
-		try {
-			const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+		yield* Effect.gen(function* () {
+			const head = yield* legacy('resolveArtifactSourceHead', () =>
+				resolveArtifactSourceHead(input.env, source.repo_id),
+			)
 			if (head.commit) preferredCommit = head.commit
-		} catch {
-			preferredCommit = source.published_commit || listing.pinnedCommit
-		}
+		}).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					preferredCommit = source.published_commit || listing.pinnedCommit
+				}),
+			),
+		)
 	}
-	const resolved = await resolveForkOriginSourceFiles({
+	const resolved = yield* resolveForkOriginSourceFiles({
 		env: input.env,
 		sourceId: listing.sourceId,
 		repoId: source?.repo_id ?? null,
@@ -1387,8 +1597,10 @@ export async function prepareCommunityFork(
 			: [listing.pinnedCommit, source?.published_commit],
 	})
 	if (!resolved) {
-		throw new CommunityActionError(
-			missingCommunityForkSnapshotMessage(input.listingId),
+		return yield* Effect.fail(
+			new CommunityActionError(
+				missingCommunityForkSnapshotMessage(input.listingId),
+			),
 		)
 	}
 	const originCommit = resolved.commit
@@ -1396,12 +1608,14 @@ export async function prepareCommunityFork(
 		input.expectedPinnedCommit &&
 		originCommit !== input.expectedPinnedCommit
 	) {
-		throw new CommunityActionError(
-			'This listing changed after you confirmed the install. Review the updated listing and try again.',
+		return yield* Effect.fail(
+			new CommunityActionError(
+				'This listing changed after you confirmed the install. Review the updated listing and try again.',
+			),
 		)
 	}
 
-	return await prepareForkFromOriginFiles({
+	return yield* prepareForkFromOriginFiles({
 		input,
 		files: resolved.files,
 		originCommit,
@@ -1424,7 +1638,7 @@ export async function prepareCommunityFork(
 				userId: input.userId,
 			}),
 	})
-}
+})
 
 type ForkLineage = Pick<
 	PreparedCommunityFork,
@@ -1438,7 +1652,9 @@ type ForkSubject = 'listing' | 'package'
  * manifest and self-references, and scan cross-scope imports. Listing and
  * private package forks differ only in where `files` came from.
  */
-async function prepareForkFromOriginFiles(args: {
+const prepareForkFromOriginFiles = Effect.fn(
+	'community.service.prepareForkFromOriginFiles',
+)(function* (args: {
 	input: Omit<PrepareCommunityForkInput, 'listingId' | 'expectedPinnedCommit'>
 	files: Record<string, string>
 	originCommit: string
@@ -1447,15 +1663,17 @@ async function prepareForkFromOriginFiles(args: {
 	originRepoId: string | null
 	lineage: ForkLineage
 	subject: ForkSubject
-	listExistingForks: () => Promise<Array<CommunityForkRecord>>
-}): Promise<PreparedCommunityFork> {
+	listExistingForks: () => Effect.Effect<Array<CommunityForkRecord>, unknown>
+}) {
 	const { input, files, originCommit, subject } = args
 	const packageJsonContent = files['package.json']
 	if (!packageJsonContent) {
-		throw new CommunityActionError(
-			subject === 'listing'
-				? 'Catalog entry snapshot is missing package.json.'
-				: 'This package has no package.json on its default branch.',
+		return yield* Effect.fail(
+			new CommunityActionError(
+				subject === 'listing'
+					? 'Catalog entry snapshot is missing package.json.'
+					: 'This package has no package.json on its default branch.',
+			),
 		)
 	}
 
@@ -1463,18 +1681,25 @@ async function prepareForkFromOriginFiles(args: {
 	const preferredKodyId = explicitKodyId || args.originKodyId
 	const packageScope = input.expectedPackageScope.replace(/^@/, '')
 	const scopedName = (leaf: string) => `@${packageScope}/${leaf}`
-	const [existingByKody, existingByName, existingForks] = await Promise.all([
-		resolveSavedPackageRef(input.env.APP_DB, {
-			userId: input.userId,
-			ref: preferredKodyId,
-			match: 'slug',
-		}),
-		getSavedPackageByName(input.env.APP_DB, {
-			userId: input.userId,
-			name: scopedName(preferredKodyId),
-		}),
-		args.listExistingForks(),
-	])
+	const [existingByKody, existingByName, existingForks] = yield* Effect.all(
+		[
+			legacy('resolveSavedPackageRef', () =>
+				resolveSavedPackageRef(input.env.APP_DB, {
+					userId: input.userId,
+					ref: preferredKodyId,
+					match: 'slug',
+				}),
+			),
+			legacy('getSavedPackageByName', () =>
+				getSavedPackageByName(input.env.APP_DB, {
+					userId: input.userId,
+					name: scopedName(preferredKodyId),
+				}),
+			),
+			args.listExistingForks(),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const collidingFork = existingForks.find(
 		(fork) => fork.targetKodyId === preferredKodyId,
 	)
@@ -1494,82 +1719,100 @@ async function prepareForkFromOriginFiles(args: {
 					? existingForks[existingForks.length - 1]
 					: null
 			if (existingAlternateFork) {
-				throw new CommunityActionError(
-					buildRepeatForkErrorMessage({
-						targetKodyId: existingAlternateFork.targetKodyId,
-						forkedSourceId: existingAlternateFork.forkedSourceId,
-						forkedPackageId: existingAlternateFork.forkedPackageId,
-					}),
+				return yield* Effect.fail(
+					new CommunityActionError(
+						buildRepeatForkErrorMessage({
+							targetKodyId: existingAlternateFork.targetKodyId,
+							forkedSourceId: existingAlternateFork.forkedSourceId,
+							forkedPackageId: existingAlternateFork.forkedPackageId,
+						}),
+					),
 				)
 			}
-			const alternate = await resolveCommunityForkAlternateLeaf({
+			const alternate = yield* resolveCommunityForkAlternateLeaf({
 				preferredLeaf: preferredKodyId,
 				reservedLeaves: new Set(existingForks.map((fork) => fork.targetKodyId)),
-				isLeafTaken: async (leaf) => {
-					const [byKody, byName] = await Promise.all([
-						resolveSavedPackageRef(input.env.APP_DB, {
-							userId: input.userId,
-							ref: leaf,
-							match: 'slug',
-						}),
-						getSavedPackageByName(input.env.APP_DB, {
-							userId: input.userId,
-							name: scopedName(leaf),
-						}),
-					])
+				isLeafTaken: Effect.fnUntraced(function* (leaf: string) {
+					const [byKody, byName] = yield* Effect.all(
+						[
+							legacy('resolveSavedPackageRef', () =>
+								resolveSavedPackageRef(input.env.APP_DB, {
+									userId: input.userId,
+									ref: leaf,
+									match: 'slug',
+								}),
+							),
+							legacy('getSavedPackageByName', () =>
+								getSavedPackageByName(input.env.APP_DB, {
+									userId: input.userId,
+									name: scopedName(leaf),
+								}),
+							),
+						],
+						{ concurrency: 'unbounded' },
+					)
 					return Boolean(byKody || byName)
-				},
+				}),
 			})
 			if (!alternate) {
-				throw new CommunityActionError(
-					`You already have a saved package named "${preferredKodyId}". Pass a different package name leaf to fork this ${subject}.`,
+				return yield* Effect.fail(
+					new CommunityActionError(
+						`You already have a saved package named "${preferredKodyId}". Pass a different package name leaf to fork this ${subject}.`,
+					),
 				)
 			}
 			targetKodyId = alternate
 		} else {
-			throw new CommunityActionError(
-				`You already have a saved package named "${preferredKodyId}". Pass a different package name leaf to fork this ${subject}.`,
+			return yield* Effect.fail(
+				new CommunityActionError(
+					`You already have a saved package named "${preferredKodyId}". Pass a different package name leaf to fork this ${subject}.`,
+				),
 			)
 		}
 	} else if (collidingFork) {
-		throw new CommunityActionError(
-			buildRepeatForkErrorMessage({
-				targetKodyId: preferredKodyId,
-				forkedSourceId: collidingFork.forkedSourceId,
-				forkedPackageId: collidingFork.forkedPackageId,
-			}),
+		return yield* Effect.fail(
+			new CommunityActionError(
+				buildRepeatForkErrorMessage({
+					targetKodyId: preferredKodyId,
+					forkedSourceId: collidingFork.forkedSourceId,
+					forkedPackageId: collidingFork.forkedPackageId,
+				}),
+			),
 		)
 	}
 
-	let rewrittenManifest: ReturnType<typeof rewritePackageManifestForFork>
-	try {
-		rewrittenManifest = rewritePackageManifestForFork({
-			manifestContent: packageJsonContent,
-			expectedPackageScope: input.expectedPackageScope,
-			targetKodyId,
-		})
-		// Validate the rewritten snapshot before Artifacts bootstrap. Stale
-		// listing pins (e.g. pre-map kody.dependencies) are owner-fixable via
-		// communityPublish — keep them on mcp-event, not Sentry.
-		parseAuthoredPackageJson({
-			content: rewrittenManifest.content,
-			manifestPath: 'package.json',
-			expectedPackageScope: input.expectedPackageScope,
-		})
-	} catch (error) {
-		throw new CommunityActionError(getErrorMessage(error))
-	}
+	const rewrittenManifest = yield* Effect.try({
+		try: () => {
+			const manifest = rewritePackageManifestForFork({
+				manifestContent: packageJsonContent,
+				expectedPackageScope: input.expectedPackageScope,
+				targetKodyId,
+			})
+			// Validate the rewritten snapshot before Artifacts bootstrap. Stale
+			// listing pins (e.g. pre-map kody.dependencies) are owner-fixable via
+			// communityPublish — keep them on mcp-event, not Sentry.
+			parseAuthoredPackageJson({
+				content: manifest.content,
+				manifestPath: 'package.json',
+				expectedPackageScope: input.expectedPackageScope,
+			})
+			return manifest
+		},
+		catch: (error) => new CommunityActionError(getErrorMessage(error)),
+	})
 
 	const collidingForkAtTarget = existingForks.find(
 		(fork) => fork.targetKodyId === targetKodyId,
 	)
 	if (collidingForkAtTarget) {
-		throw new CommunityActionError(
-			buildRepeatForkErrorMessage({
-				targetKodyId,
-				forkedSourceId: collidingForkAtTarget.forkedSourceId,
-				forkedPackageId: collidingForkAtTarget.forkedPackageId,
-			}),
+		return yield* Effect.fail(
+			new CommunityActionError(
+				buildRepeatForkErrorMessage({
+					targetKodyId,
+					forkedSourceId: collidingForkAtTarget.forkedSourceId,
+					forkedPackageId: collidingForkAtTarget.forkedPackageId,
+				}),
+			),
 		)
 	}
 
@@ -1620,8 +1863,8 @@ async function prepareForkFromOriginFiles(args: {
 		}),
 		crossScopeReferences,
 		leftoverOriginReferences,
-	}
-}
+	} satisfies PreparedCommunityFork
+})
 
 /**
  * Create the Artifacts repo, copy the origin tree at the storage layer when
@@ -1629,15 +1872,17 @@ async function prepareForkFromOriginFiles(args: {
  * `community_forks` row. Callers that already hold a prepared fork
  * (one-click install) can overlap this with `runRepoChecks`.
  */
-export async function persistPreparedCommunityFork(
+export const persistPreparedCommunityFork = Effect.fn(
+	'community.service.persistPreparedCommunityFork',
+)(function* (
 	prepared: PreparedCommunityFork,
 	options?: {
 		serverTiming?: Array<ServerTimingEntry>
 		/** Live fork-claim id; fences the community_forks insert on takeover. */
 		claimId?: string | null
 	},
-): Promise<ForkCommunityListingResult> {
-	const persistStartedAt = Date.now()
+) {
+	const persistStartedAt = yield* Clock.currentTimeMillis
 	const serverTiming = options?.serverTiming
 	const claimId = options?.claimId?.trim() || null
 	const destRepoId = buildEntityRepoId({
@@ -1647,196 +1892,256 @@ export async function persistPreparedCommunityFork(
 	let copiedAtStorageLayer = false
 	const originRepoId = prepared.originRepoId
 	if (originRepoId) {
-		try {
-			await pushServerTiming(serverTiming, 'artifacts-fork', () =>
-				forkArtifactRepo({
-					env: prepared.env,
-					sourceRepoId: originRepoId,
-					targetRepoId: destRepoId,
-				}),
+		yield* Effect.gen(function* () {
+			yield* legacy('pushServerTiming', () =>
+				pushServerTiming(serverTiming, 'artifacts-fork', () =>
+					forkArtifactRepo({
+						env: prepared.env,
+						sourceRepoId: originRepoId,
+						targetRepoId: destRepoId,
+					}),
+				),
 			)
 			copiedAtStorageLayer = true
-		} catch (error) {
-			if (!shouldFallbackFromArtifactFork(error)) {
-				rethrowCommunityForkFailure(error)
-			}
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const failure = Cause.squash(cause)
+					const error =
+						failure instanceof OutboundCallError
+							? outboundCause(failure)
+							: failure
+					if (!shouldFallbackFromArtifactFork(error)) {
+						rethrowCommunityForkFailure(error)
+					}
+				}),
+			),
+		)
 	}
 	let ensuredSource: EnsuredEntitySource
-	try {
-		ensuredSource = await ensureEntitySource({
-			db: prepared.env.APP_DB,
-			env: prepared.env,
-			userId: prepared.userId,
-			entityKind: 'package',
-			entityId: prepared.packageId,
-			requirePersistence: true,
-			serverTiming,
-		})
-	} catch (error) {
-		if (copiedAtStorageLayer) {
-			await deleteUserScopedArtifactRepo({
+	yield* Effect.gen(function* () {
+		ensuredSource = yield* legacy('ensureEntitySource', () =>
+			ensureEntitySource({
+				db: prepared.env.APP_DB,
 				env: prepared.env,
 				userId: prepared.userId,
-				repoName: destRepoId,
-			})
-		}
-		rethrowCommunityForkFailure(error)
-	}
-	try {
+				entityKind: 'package',
+				entityId: prepared.packageId,
+				requirePersistence: true,
+				serverTiming,
+			}),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				if (copiedAtStorageLayer) {
+					yield* legacy('deleteUserScopedArtifactRepo', () =>
+						deleteUserScopedArtifactRepo({
+							env: prepared.env,
+							userId: prepared.userId,
+							repoName: destRepoId,
+						}),
+					)
+				}
+				rethrowCommunityForkFailure(error)
+			}),
+		),
+	)
+	return yield* Effect.gen(function* () {
 		let originCommit = prepared.originCommit
 		let syncedFiles = prepared.files
 		let leftoverOriginReferences = prepared.leftoverOriginReferences
 		if (copiedAtStorageLayer) {
-			try {
-				const persisted = await persistForkedArtifactRepoContents({
-					env: prepared.env,
-					baseUrl: prepared.baseUrl,
-					userId: prepared.userId,
-					source: ensuredSource,
-					originCommit: prepared.originCommit,
-					expectedPackageScope: prepared.expectedPackageScope,
-					targetKodyId: prepared.targetKodyId,
-					changedFiles: prepared.changedFiles,
-					files: prepared.files,
-					bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
-					serverTiming,
-				})
+			yield* Effect.gen(function* () {
+				const persisted = yield* legacy(
+					'persistForkedArtifactRepoContents',
+					() =>
+						persistForkedArtifactRepoContents({
+							env: prepared.env,
+							baseUrl: prepared.baseUrl,
+							userId: prepared.userId,
+							source: ensuredSource,
+							originCommit: prepared.originCommit,
+							expectedPackageScope: prepared.expectedPackageScope,
+							targetKodyId: prepared.targetKodyId,
+							changedFiles: prepared.changedFiles,
+							files: prepared.files,
+							bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
+							serverTiming,
+						}),
+				)
 				originCommit = persisted.copiedOriginCommit
 				leftoverOriginReferences =
 					persisted.leftoverOriginReferences ?? leftoverOriginReferences
-			} catch (error) {
-				// Storage-layer fork can leave a dest whose git clone fails with
-				// persistent Artifacts HTTP 5xx / corrupt pack even when origin
-				// is healthy. Fall back to writing a full tree into a fresh empty
-				// repo. Prefer dest HEAD from origin when preparation still holds
-				// an older pinned snapshot.
-				if (!shouldFallbackFromForkedArtifactPersist(error)) {
-					throw error
-				}
-				const fallbackTree = await resolveCommunityForkArtifactsGitFallbackTree(
-					{
-						env: prepared.env,
-						destRepoId,
-						originRepoId: prepared.originRepoId,
-						preparedOriginCommit: prepared.originCommit,
-						preparedFiles: prepared.files,
-						expectedPackageScope: prepared.expectedPackageScope,
-						targetKodyId: prepared.targetKodyId,
-						listingName: prepared.listingName,
-						targetName: prepared.targetName,
-					},
-				)
-				if (!fallbackTree) {
-					throw error
-				}
-				const destDeleted = await deleteUserScopedArtifactRepo({
-					env: prepared.env,
-					userId: prepared.userId,
-					repoName: destRepoId,
-					waitUntilAbsent: true,
-				})
-				if (!destDeleted) {
-					throw error
-				}
-				console.info(
-					JSON.stringify({
-						message: 'community-fork-artifacts-git-fallback',
-						listingId: prepared.listingId,
-						packageId: prepared.packageId,
-						sourceId: ensuredSource.id,
-						originCommit: fallbackTree.originCommit,
-						preparedOriginCommit: prepared.originCommit,
-						error: getErrorMessage(error),
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						const failure = Cause.squash(cause)
+						const error =
+							failure instanceof OutboundCallError
+								? outboundCause(failure)
+								: failure
+						// Storage-layer fork can leave a dest whose git clone fails with
+						// persistent Artifacts HTTP 5xx / corrupt pack even when origin
+						// is healthy. Fall back to writing a full tree into a fresh empty
+						// repo. Prefer dest HEAD from origin when preparation still holds
+						// an older pinned snapshot.
+						if (!shouldFallbackFromForkedArtifactPersist(error)) {
+							return yield* Effect.fail(error)
+						}
+						const fallbackTree = yield* legacy(
+							'resolveCommunityForkArtifactsGitFallbackTree',
+							() =>
+								resolveCommunityForkArtifactsGitFallbackTree({
+									env: prepared.env,
+									destRepoId,
+									originRepoId: prepared.originRepoId,
+									preparedOriginCommit: prepared.originCommit,
+									preparedFiles: prepared.files,
+									expectedPackageScope: prepared.expectedPackageScope,
+									targetKodyId: prepared.targetKodyId,
+									listingName: prepared.listingName,
+									targetName: prepared.targetName,
+								}),
+						)
+						if (!fallbackTree) {
+							return yield* Effect.fail(error)
+						}
+						const destDeleted = yield* legacy(
+							'deleteUserScopedArtifactRepo',
+							() =>
+								deleteUserScopedArtifactRepo({
+									env: prepared.env,
+									userId: prepared.userId,
+									repoName: destRepoId,
+									waitUntilAbsent: true,
+								}),
+						)
+						if (!destDeleted) {
+							return yield* Effect.fail(error)
+						}
+						console.info(
+							JSON.stringify({
+								message: 'community-fork-artifacts-git-fallback',
+								listingId: prepared.listingId,
+								packageId: prepared.packageId,
+								sourceId: ensuredSource.id,
+								originCommit: fallbackTree.originCommit,
+								preparedOriginCommit: prepared.originCommit,
+								error: getErrorMessage(error),
+							}),
+						)
+						copiedAtStorageLayer = false
+						ensuredSource = yield* legacy('ensureEntitySource', () =>
+							ensureEntitySource({
+								db: prepared.env.APP_DB,
+								env: prepared.env,
+								userId: prepared.userId,
+								entityKind: 'package',
+								entityId: prepared.packageId,
+								requirePersistence: true,
+								serverTiming,
+							}),
+						)
+						if (!ensuredSource.bootstrapAccess) {
+							return yield* Effect.fail(error)
+						}
+						originCommit = fallbackTree.originCommit
+						syncedFiles = fallbackTree.files
+						leftoverOriginReferences = scanLeftoverOriginReferences({
+							files: syncedFiles,
+							originPackageName: prepared.listingName,
+							nextPackageName: prepared.targetName,
+						})
+						const snapshotCommit = yield* legacy(
+							'syncArtifactSourceSnapshot',
+							() =>
+								syncArtifactSourceSnapshot({
+									env: prepared.env,
+									baseUrl: prepared.baseUrl,
+									userId: prepared.userId,
+									sourceId: ensuredSource.id,
+									files: syncedFiles,
+									bootstrapAccess: ensuredSource.bootstrapAccess,
+									serverTiming,
+									runPublishChecks: false,
+								}),
+						)
+						if (snapshotCommit == null) {
+							return yield* Effect.fail(error)
+						}
 					}),
-				)
-				copiedAtStorageLayer = false
-				ensuredSource = await ensureEntitySource({
-					db: prepared.env.APP_DB,
-					env: prepared.env,
-					userId: prepared.userId,
-					entityKind: 'package',
-					entityId: prepared.packageId,
-					requirePersistence: true,
-					serverTiming,
-				})
-				if (!ensuredSource.bootstrapAccess) {
-					throw error
-				}
-				originCommit = fallbackTree.originCommit
-				syncedFiles = fallbackTree.files
-				leftoverOriginReferences = scanLeftoverOriginReferences({
-					files: syncedFiles,
-					originPackageName: prepared.listingName,
-					nextPackageName: prepared.targetName,
-				})
-				const snapshotCommit = await syncArtifactSourceSnapshot({
+				),
+			)
+		} else {
+			yield* legacy('syncArtifactSourceSnapshot', () =>
+				syncArtifactSourceSnapshot({
 					env: prepared.env,
 					baseUrl: prepared.baseUrl,
 					userId: prepared.userId,
 					sourceId: ensuredSource.id,
-					files: syncedFiles,
-					bootstrapAccess: ensuredSource.bootstrapAccess,
+					files: prepared.files,
+					bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
 					serverTiming,
+					// Persist an inert fork even when checks would fail; installer's
+					// parallel runRepoChecks chooses live vs adaptation_required.
 					runPublishChecks: false,
-				})
-				if (snapshotCommit == null) {
-					throw error
-				}
-			}
-		} else {
-			await syncArtifactSourceSnapshot({
-				env: prepared.env,
-				baseUrl: prepared.baseUrl,
-				userId: prepared.userId,
-				sourceId: ensuredSource.id,
-				files: prepared.files,
-				bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
-				serverTiming,
-				// Persist an inert fork even when checks would fail; installer's
-				// parallel runRepoChecks chooses live vs adaptation_required.
-				runPublishChecks: false,
-			})
+				}),
+			)
 		}
 
 		const forkId = crypto.randomUUID()
-		await pushServerTiming(serverTiming, 'fork-row', async () => {
-			await insertCommunityFork(prepared.env.APP_DB, {
-				id: forkId,
-				listing_id: prepared.listingId,
-				upstream_owner_id: prepared.upstreamOwnerId,
-				upstream_package_id: prepared.upstreamPackageId,
-				claim_key: prepared.claimKey,
-				forker_user_id: prepared.userId,
-				origin_commit: originCommit,
-				forked_package_id: prepared.packageId,
-				forked_source_id: ensuredSource.id,
-				target_kody_id: prepared.targetKodyId,
-				listing_name: prepared.listingName,
-				listing_kody_id: prepared.listingKodyId,
-				actor: prepared.actor,
-				...(claimId ? { claim_id: claimId } : {}),
-			})
-			// Private package forks are not community activity and have no
-			// listing to follow.
-			if (!prepared.listingId) return
-			await ensureFollowForCommunityFork({
-				env: prepared.env,
-				listingId: prepared.listingId,
-				followerOrgId: prepared.followerOrgId,
-				creatorUserId: prepared.creatorUserId,
-			})
-			await enqueueRecordedCommunityActivity({
-				env: prepared.env,
-				kind: 'fork',
-				activityId: forkId,
-			})
-		})
+		yield* legacy('pushServerTiming', () =>
+			pushServerTiming(serverTiming, 'fork-row', () =>
+				runEdge(
+					Effect.gen(function* () {
+						yield* insertCommunityFork(prepared.env.APP_DB, {
+							id: forkId,
+							listing_id: prepared.listingId,
+							upstream_owner_id: prepared.upstreamOwnerId,
+							upstream_package_id: prepared.upstreamPackageId,
+							claim_key: prepared.claimKey,
+							forker_user_id: prepared.userId,
+							origin_commit: originCommit,
+							forked_package_id: prepared.packageId,
+							forked_source_id: ensuredSource.id,
+							target_kody_id: prepared.targetKodyId,
+							listing_name: prepared.listingName,
+							listing_kody_id: prepared.listingKodyId,
+							actor: prepared.actor,
+							...(claimId ? { claim_id: claimId } : {}),
+						})
+						// Private package forks are not community activity and have no
+						// listing to follow.
+						if (!prepared.listingId) return undefined
+						const listingId = prepared.listingId
+						yield* legacy('ensureFollowForCommunityFork', () =>
+							ensureFollowForCommunityFork({
+								env: prepared.env,
+								listingId,
+								followerOrgId: prepared.followerOrgId,
+								creatorUserId: prepared.creatorUserId,
+							}),
+						)
+						yield* enqueueRecordedCommunityActivity({
+							env: prepared.env,
+							kind: 'fork',
+							activityId: forkId,
+						})
+					}),
+				),
+			),
+		)
 
 		if (prepared.listingId) invalidateCommunityPublicCache()
 		logCommunityPhaseTiming({
 			phase: 'fork-persist',
-			durationMs: Date.now() - persistStartedAt,
+			durationMs: (yield* Clock.currentTimeMillis) - persistStartedAt,
 			listingId: prepared.listingId ?? undefined,
 			packageId: prepared.packageId,
 			filesCount: Object.keys(syncedFiles).length,
@@ -1854,17 +2159,26 @@ export async function persistPreparedCommunityFork(
 			filesCount: Object.keys(syncedFiles).length,
 			files: syncedFiles,
 			...(serverTiming && serverTiming.length > 0 ? { serverTiming } : {}),
-		}
-	} catch (error) {
-		await cleanupFailedCommunityFork({
-			env: prepared.env,
-			userId: prepared.userId,
-			sourceId: ensuredSource.id,
-			packageId: prepared.packageId,
-		})
-		rethrowCommunityForkFailure(error)
-	}
-}
+		} satisfies ForkCommunityListingResult
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				yield* cleanupFailedCommunityFork({
+					env: prepared.env,
+					userId: prepared.userId,
+					sourceId: ensuredSource.id,
+					packageId: prepared.packageId,
+				})
+				rethrowCommunityForkFailure(error)
+			}),
+		),
+	)
+})
 
 export function buildAlreadyForkedMessage(input: {
 	targetName: string
@@ -1882,46 +2196,51 @@ export function buildAlreadyForkedMessage(input: {
  * deliberate "fork again under a new name"). Without one, any fork of the
  * listing counts: prefer the fork at the listing leaf, else the newest.
  */
-export async function findExistingCommunityFork(input: {
+export const findExistingCommunityFork = Effect.fn(
+	'community.service.findExistingCommunityFork',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	listingId: string
 	kodyId?: string
-}): Promise<CommunityForkRecord | null> {
-	const forks = await listCommunityForksByListingAndUser(input.env.APP_DB, {
+}) {
+	const forks = yield* listCommunityForksByListingAndUser(input.env.APP_DB, {
 		listingId: input.listingId,
 		userId: input.userId,
 	})
-	return await pickExistingFork({
+	return yield* pickExistingFork({
 		forks,
 		kodyId: input.kodyId,
-		loadOriginLeaf: async () =>
-			(
-				await getCommunityListingById(input.env.APP_DB, {
+		loadOriginLeaf: Effect.fnUntraced(function* () {
+			return (
+				(yield* getCommunityListingById(input.env.APP_DB, {
 					listingId: input.listingId,
 					includeDelisted: true,
-				})
-			)?.kodyId ?? null,
+				}))?.kodyId ?? null
+			)
+		}),
 	})
-}
+})
 
-async function pickExistingFork(input: {
-	forks: Array<CommunityForkRecord>
-	kodyId?: string
-	loadOriginLeaf: () => Promise<string | null>
-}): Promise<CommunityForkRecord | null> {
-	const { forks } = input
-	if (forks.length === 0) return null
-	const explicitKodyId = input.kodyId?.trim() || undefined
-	if (explicitKodyId) {
-		return forks.find((fork) => fork.targetKodyId === explicitKodyId) ?? null
-	}
-	const originLeaf = await input.loadOriginLeaf()
-	const atOriginLeaf = originLeaf
-		? forks.find((fork) => fork.targetKodyId === originLeaf)
-		: undefined
-	return atOriginLeaf ?? forks[forks.length - 1] ?? null
-}
+const pickExistingFork = Effect.fn('community.service.pickExistingFork')(
+	function* (input: {
+		forks: Array<CommunityForkRecord>
+		kodyId?: string
+		loadOriginLeaf: () => Effect.Effect<string | null, unknown>
+	}) {
+		const { forks } = input
+		if (forks.length === 0) return null
+		const explicitKodyId = input.kodyId?.trim() || undefined
+		if (explicitKodyId) {
+			return forks.find((fork) => fork.targetKodyId === explicitKodyId) ?? null
+		}
+		const originLeaf = yield* input.loadOriginLeaf()
+		const atOriginLeaf = originLeaf
+			? forks.find((fork) => fork.targetKodyId === originLeaf)
+			: undefined
+		return atOriginLeaf ?? forks[forks.length - 1] ?? null
+	},
+)
 
 /**
  * Fork idempotently per (target owner, listing): hold the
@@ -1930,7 +2249,9 @@ async function pickExistingFork(input: {
  * navigating away mid-fork, an agent and the web UI at once) wait for the
  * first fork and then get it back instead of creating a duplicate.
  */
-export async function runIdempotentCommunityFork<T>(
+export const runIdempotentCommunityFork = Effect.fn(
+	'community.service.runIdempotentCommunityFork',
+)(function* <T>(
 	input: Pick<
 		PrepareCommunityForkInput,
 		'env' | 'userId' | 'listingId' | 'kodyId' | 'creatorUserId'
@@ -1940,23 +2261,26 @@ export async function runIdempotentCommunityFork<T>(
 		claimPollMs?: number
 	},
 	handlers: {
-		existing: (fork: CommunityForkRecord) => Promise<T>
-		create: (hold: { claimId: string }) => Promise<T>
+		existing: (fork: CommunityForkRecord) => Effect.Effect<T, unknown>
+		create: (hold: { claimId: string }) => Effect.Effect<T, unknown>
 	},
-): Promise<T> {
+) {
 	// Banned accounts get neither a new fork nor a handle to an old one.
-	await Promise.all([
-		assertNotCommunityBanned(input.env.APP_DB, input.userId),
-		input.creatorUserId && input.creatorUserId !== input.userId
-			? assertNotCommunityBanned(input.env.APP_DB, input.creatorUserId)
-			: undefined,
-	])
-	return await withForkClaim(
+	yield* Effect.all(
+		[
+			assertNotCommunityBanned(input.env.APP_DB, input.userId),
+			input.creatorUserId && input.creatorUserId !== input.userId
+				? assertNotCommunityBanned(input.env.APP_DB, input.creatorUserId)
+				: Effect.void,
+		],
+		{ concurrency: 'unbounded' },
+	)
+	return yield* withForkClaim(
 		{ ...input, claimKey: input.listingId },
 		() => findExistingCommunityFork(input),
 		handlers,
 	)
-}
+})
 
 type IdempotentForkClaimInput = {
 	env: Env
@@ -1968,15 +2292,17 @@ type IdempotentForkClaimInput = {
 	claimPollMs?: number
 }
 
-async function withForkClaim<T>(
+const withForkClaim = Effect.fn('community.service.withForkClaim')(function* <
+	T,
+>(
 	input: IdempotentForkClaimInput,
-	findExisting: () => Promise<CommunityForkRecord | null>,
+	findExisting: () => Effect.Effect<CommunityForkRecord | null, unknown>,
 	handlers: {
-		existing: (fork: CommunityForkRecord) => Promise<T>
-		create: (hold: { claimId: string }) => Promise<T>
+		existing: (fork: CommunityForkRecord) => Effect.Effect<T, unknown>
+		create: (hold: { claimId: string }) => Effect.Effect<T, unknown>
 	},
-): Promise<T> {
-	return await withCommunityForkClaim(
+) {
+	return yield* withCommunityForkClaim(
 		{
 			db: input.env.APP_DB,
 			ownerId: input.userId,
@@ -1986,15 +2312,15 @@ async function withForkClaim<T>(
 			pollMs: input.claimPollMs,
 			onWaiting: input.onWaiting,
 		},
-		async (hold) => {
-			const existing = await findExisting()
-			if (existing) return await handlers.existing(existing)
+		Effect.fnUntraced(function* (hold: CommunityForkClaimHold) {
+			const existing = yield* findExisting()
+			if (existing) return yield* handlers.existing(existing)
 			// Fence create on a live claim so a lost lease cannot duplicate.
-			await hold.assertHeld()
-			return await handlers.create(hold)
-		},
+			yield* hold.assertHeld()
+			return yield* handlers.create(hold)
+		}),
 	)
-}
+})
 
 export type PrivatePackageForkSource = {
 	/** Org that owns the package being forked. */
@@ -2023,62 +2349,85 @@ export const privatePackageForkNotFoundMessage = 'Package not found.'
  * The source package when `reader` may read it, else null. Non-readers get
  * the same answer as a package that does not exist.
  */
-export async function loadReadablePrivateForkSource(input: {
+export const loadReadablePrivateForkSource = Effect.fn(
+	'community.service.loadReadablePrivateForkSource',
+)(function* (input: {
 	env: Env
 	reader: Pick<McpUserContext, 'userId' | 'username'>
 	sourcePackage: PrivatePackageForkSource
 }) {
-	const saved = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.sourcePackage.ownerId,
-		packageId: input.sourcePackage.packageId,
-	})
+	const saved = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.sourcePackage.ownerId,
+			packageId: input.sourcePackage.packageId,
+		}),
+	)
 	if (!saved) return null
-	const canRead = await viewerCanReadSavedPackage({
-		env: input.env,
-		viewer: input.reader,
-		ownerId: input.sourcePackage.ownerId,
-		packageId: input.sourcePackage.packageId,
-	})
+	const canRead = yield* legacy('viewerCanReadSavedPackage', () =>
+		viewerCanReadSavedPackage({
+			env: input.env,
+			viewer: input.reader,
+			ownerId: input.sourcePackage.ownerId,
+			packageId: input.sourcePackage.packageId,
+		}),
+	)
 	return canRead ? saved : null
-}
+})
 
 /**
  * Prepare a fork of a package the reader may read but that has no community
  * listing (private, or never listed). Files come from the source
  * default-branch HEAD, the same tree `git clone` returns with `package:read`.
  */
-export async function preparePrivatePackageFork(
-	input: PreparePrivatePackageForkInput,
-): Promise<PreparedCommunityFork> {
-	const [, , saved] = await Promise.all([
-		assertNotCommunityBanned(input.env.APP_DB, input.userId),
-		input.creatorUserId && input.creatorUserId !== input.userId
-			? assertNotCommunityBanned(input.env.APP_DB, input.creatorUserId)
-			: undefined,
-		loadReadablePrivateForkSource(input),
-	])
+export const preparePrivatePackageFork = Effect.fn(
+	'community.service.preparePrivatePackageFork',
+)(function* (input: PreparePrivatePackageForkInput) {
+	const [, , saved] = yield* Effect.all(
+		[
+			assertNotCommunityBanned(input.env.APP_DB, input.userId),
+			input.creatorUserId && input.creatorUserId !== input.userId
+				? assertNotCommunityBanned(input.env.APP_DB, input.creatorUserId)
+				: Effect.void,
+			loadReadablePrivateForkSource(input),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!saved) {
-		throw new CommunityActionError(privatePackageForkNotFoundMessage)
+		return yield* Effect.fail(
+			new CommunityActionError(privatePackageForkNotFoundMessage),
+		)
 	}
-	const source = await getEntitySourceById(input.env.APP_DB, saved.sourceId)
+	const source = yield* legacy('getEntitySourceById', () =>
+		getEntitySourceById(input.env.APP_DB, saved.sourceId),
+	)
 	if (!source?.repo_id) {
-		throw new CommunityActionError(
-			'This package has no source to fork yet. Ask the owner to push it first.',
+		return yield* Effect.fail(
+			new CommunityActionError(
+				'This package has no source to fork yet. Ask the owner to push it first.',
+			),
 		)
 	}
 	let preferredCommit: string | null = source.published_commit ?? null
-	try {
-		const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+	yield* Effect.gen(function* () {
+		const head = yield* legacy('resolveArtifactSourceHead', () =>
+			resolveArtifactSourceHead(input.env, source.repo_id),
+		)
 		if (head.commit) preferredCommit = head.commit
-	} catch {
-		// Fall back to the published commit, like community forks.
-	}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.gen(function* () {
+				// Fall back to the published commit, like community forks.
+			}),
+		),
+	)
 	if (!preferredCommit) {
-		throw new CommunityActionError(
-			'This package has no commits to fork yet. Ask the owner to push it first.',
+		return yield* Effect.fail(
+			new CommunityActionError(
+				'This package has no commits to fork yet. Ask the owner to push it first.',
+			),
 		)
 	}
-	const resolved = await resolveForkOriginSourceFiles({
+	const resolved = yield* resolveForkOriginSourceFiles({
 		env: input.env,
 		sourceId: source.id,
 		repoId: source.repo_id,
@@ -2086,22 +2435,26 @@ export async function preparePrivatePackageFork(
 		fallbackCommits: [source.published_commit],
 	})
 	if (!resolved) {
-		throw new CommunityActionError(
-			missingPrivateForkSnapshotMessage({
-				packageId: saved.id,
-				commit: preferredCommit,
-			}),
+		return yield* Effect.fail(
+			new CommunityActionError(
+				missingPrivateForkSnapshotMessage({
+					packageId: saved.id,
+					commit: preferredCommit,
+				}),
+			),
 		)
 	}
 	if (
 		input.expectedOriginCommit &&
 		resolved.commit !== input.expectedOriginCommit
 	) {
-		throw new CommunityActionError(
-			'This package changed after you opened it. Reload the page and try again.',
+		return yield* Effect.fail(
+			new CommunityActionError(
+				'This package changed after you opened it. Reload the page and try again.',
+			),
 		)
 	}
-	return await prepareForkFromOriginFiles({
+	return yield* prepareForkFromOriginFiles({
 		input,
 		files: resolved.files,
 		originCommit: resolved.commit,
@@ -2121,42 +2474,49 @@ export async function preparePrivatePackageFork(
 				userId: input.userId,
 			}),
 	})
-}
+})
 
 function privatePackageForkClaimKey(packageId: string) {
 	return `package:${packageId}`
 }
 
 /** This org's existing fork of a private package, same rules as listings. */
-export async function findExistingPrivatePackageFork(input: {
+export const findExistingPrivatePackageFork = Effect.fn(
+	'community.service.findExistingPrivatePackageFork',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	sourcePackage: PrivatePackageForkSource
 	kodyId?: string
-}): Promise<CommunityForkRecord | null> {
-	const forks = await listCommunityForksByUpstreamPackageAndUser(
+}) {
+	const forks = yield* listCommunityForksByUpstreamPackageAndUser(
 		input.env.APP_DB,
 		{ upstreamPackageId: input.sourcePackage.packageId, userId: input.userId },
 	)
-	return await pickExistingFork({
+	return yield* pickExistingFork({
 		forks,
 		kodyId: input.kodyId,
-		loadOriginLeaf: async () =>
-			(
-				await getSavedPackageById(input.env.APP_DB, {
-					userId: input.sourcePackage.ownerId,
-					packageId: input.sourcePackage.packageId,
-				})
-			)?.kodyId ?? null,
+		loadOriginLeaf: Effect.fnUntraced(function* () {
+			return (
+				(yield* legacy('getSavedPackageById', () =>
+					getSavedPackageById(input.env.APP_DB, {
+						userId: input.sourcePackage.ownerId,
+						packageId: input.sourcePackage.packageId,
+					}),
+				))?.kodyId ?? null
+			)
+		}),
 	})
-}
+})
 
 /**
  * Idempotent per (target org, source package), like
  * {@link runIdempotentCommunityFork}. The read check runs first so a
  * non-reader learns nothing, not even that a fork already exists.
  */
-export async function runIdempotentPrivatePackageFork<T>(
+export const runIdempotentPrivatePackageFork = Effect.fn(
+	'community.service.runIdempotentPrivatePackageFork',
+)(function* <T>(
 	input: Pick<
 		PreparePrivatePackageForkInput,
 		'env' | 'userId' | 'kodyId' | 'creatorUserId' | 'sourcePackage' | 'reader'
@@ -2166,53 +2526,64 @@ export async function runIdempotentPrivatePackageFork<T>(
 		claimPollMs?: number
 	},
 	handlers: {
-		existing: (fork: CommunityForkRecord) => Promise<T>
-		create: (hold: { claimId: string }) => Promise<T>
+		existing: (fork: CommunityForkRecord) => Effect.Effect<T, unknown>
+		create: (hold: { claimId: string }) => Effect.Effect<T, unknown>
 	},
-): Promise<T> {
-	const [, , saved] = await Promise.all([
-		assertNotCommunityBanned(input.env.APP_DB, input.userId),
-		input.creatorUserId && input.creatorUserId !== input.userId
-			? assertNotCommunityBanned(input.env.APP_DB, input.creatorUserId)
-			: undefined,
-		loadReadablePrivateForkSource(input),
-	])
+) {
+	const [, , saved] = yield* Effect.all(
+		[
+			assertNotCommunityBanned(input.env.APP_DB, input.userId),
+			input.creatorUserId && input.creatorUserId !== input.userId
+				? assertNotCommunityBanned(input.env.APP_DB, input.creatorUserId)
+				: Effect.void,
+			loadReadablePrivateForkSource(input),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!saved) {
-		throw new CommunityActionError(privatePackageForkNotFoundMessage)
+		return yield* Effect.fail(
+			new CommunityActionError(privatePackageForkNotFoundMessage),
+		)
 	}
-	return await withForkClaim(
+	return yield* withForkClaim(
 		{ ...input, claimKey: privatePackageForkClaimKey(saved.id) },
 		() => findExistingPrivatePackageFork(input),
 		handlers,
 	)
-}
+})
 
 /** Fork a readable private package into an inert source in `userId`. */
-export async function forkPrivatePackage(
+export const forkPrivatePackage = Effect.fn(
+	'community.service.forkPrivatePackage',
+)(function* (
 	input: PreparePrivatePackageForkInput & {
 		onWaiting?: () => void | Promise<void>
 		claimWaitMs?: number
 		claimPollMs?: number
 	},
-): Promise<ForkCommunityListingResult> {
-	return await runIdempotentPrivatePackageFork<ForkCommunityListingResult>(
+) {
+	return yield* runIdempotentPrivatePackageFork<ForkCommunityListingResult>(
 		input,
 		{
-			existing: async (fork) =>
-				existingForkResult(input.expectedPackageScope, fork, 'package'),
-			create: async (hold) => {
+			existing: (fork: CommunityForkRecord) =>
+				Effect.sync(() => {
+					return existingForkResult(input.expectedPackageScope, fork, 'package')
+				}),
+			create: Effect.fnUntraced(function* (hold: { claimId: string }) {
 				const serverTiming: Array<ServerTimingEntry> = []
-				const prepared = await pushServerTiming(serverTiming, 'prepare', () =>
-					preparePrivatePackageFork(input),
+				const prepared = yield* legacy('pushServerTiming', () =>
+					pushServerTiming(serverTiming, 'prepare', () =>
+						runEdge(preparePrivatePackageFork(input)),
+					),
 				)
-				return await persistPreparedCommunityFork(prepared, {
+				return yield* persistPreparedCommunityFork(prepared, {
 					serverTiming,
 					claimId: hold.claimId,
 				})
-			},
+			}),
 		},
 	)
-}
+})
 
 function existingForkResult(
 	expectedPackageScope: string,
@@ -2242,28 +2613,34 @@ function existingForkResult(
 	}
 }
 
-export async function forkCommunityListing(
+export const forkCommunityListing = Effect.fn(
+	'community.service.forkCommunityListing',
+)(function* (
 	input: PrepareCommunityForkInput & {
 		onWaiting?: () => void | Promise<void>
 		claimWaitMs?: number
 		claimPollMs?: number
 	},
-): Promise<ForkCommunityListingResult> {
-	return await runIdempotentCommunityFork<ForkCommunityListingResult>(input, {
-		existing: async (fork) =>
-			existingForkResult(input.expectedPackageScope, fork, 'listing'),
-		create: async (hold) => {
+) {
+	return yield* runIdempotentCommunityFork<ForkCommunityListingResult>(input, {
+		existing: (fork: CommunityForkRecord) =>
+			Effect.sync(() =>
+				existingForkResult(input.expectedPackageScope, fork, 'listing'),
+			),
+		create: Effect.fnUntraced(function* (hold: { claimId: string }) {
 			const serverTiming: Array<ServerTimingEntry> = []
-			const prepared = await pushServerTiming(serverTiming, 'prepare', () =>
-				prepareCommunityFork(input),
+			const prepared = yield* legacy('pushServerTiming', () =>
+				pushServerTiming(serverTiming, 'prepare', () =>
+					runEdge(prepareCommunityFork(input)),
+				),
 			)
-			return await persistPreparedCommunityFork(prepared, {
+			return yield* persistPreparedCommunityFork(prepared, {
 				serverTiming,
 				claimId: hold.claimId,
 			})
-		},
+		}),
 	})
-}
+})
 
 export type OrphanedCommunityFork = {
 	forkId: string
@@ -2277,20 +2654,12 @@ export type OrphanedCommunityFork = {
 	createdAt: string
 }
 
-export async function cleanupOrphanedCommunityForks(input: {
-	env: Env
-	apply: boolean
-	forkIds?: Array<string>
-}): Promise<{
-	applied: boolean
-	deletedCount: number
-	orphans: Array<OrphanedCommunityFork>
-}> {
-	const orphans = (
-		await listOrphanedCommunityForks(input.env.APP_DB, {
-			forkIds: input.forkIds,
-		})
-	).map((row) => ({
+export const cleanupOrphanedCommunityForks = Effect.fn(
+	'community.service.cleanupOrphanedCommunityForks',
+)(function* (input: { env: Env; apply: boolean; forkIds?: Array<string> }) {
+	const orphans = (yield* listOrphanedCommunityForks(input.env.APP_DB, {
+		forkIds: input.forkIds,
+	})).map((row) => ({
 		forkId: row.id,
 		listingId: row.listing_id,
 		listingName: row.listing_name,
@@ -2306,6 +2675,10 @@ export async function cleanupOrphanedCommunityForks(input: {
 			applied: false,
 			deletedCount: 0,
 			orphans,
+		} satisfies {
+			applied: boolean
+			deletedCount: number
+			orphans: Array<OrphanedCommunityFork>
 		}
 	}
 	if (orphans.length === 0) {
@@ -2313,9 +2686,13 @@ export async function cleanupOrphanedCommunityForks(input: {
 			applied: true,
 			deletedCount: 0,
 			orphans,
+		} satisfies {
+			applied: boolean
+			deletedCount: number
+			orphans: Array<OrphanedCommunityFork>
 		}
 	}
-	const deletedCount = await deleteCommunityForksByIds(
+	const deletedCount = yield* deleteCommunityForksByIds(
 		input.env.APP_DB,
 		orphans.map((row) => row.forkId),
 	)
@@ -2324,8 +2701,12 @@ export async function cleanupOrphanedCommunityForks(input: {
 		applied: true,
 		deletedCount,
 		orphans,
+	} satisfies {
+		applied: boolean
+		deletedCount: number
+		orphans: Array<OrphanedCommunityFork>
 	}
-}
+})
 
 export type AdoptCommunityForkResult = {
 	packageId: string
@@ -2337,24 +2718,37 @@ export type AdoptCommunityForkResult = {
 	alreadyAdopted: boolean
 }
 
-async function resolveOwnedCommunityPackageNameLeaf(input: {
-	db: D1Database
-	userId: OwnerId
-	value: string
-}) {
-	const ownerScope = await getPackageScopeByUserId(input.db, input.userId)
-	try {
+const resolveOwnedCommunityPackageNameLeaf = Effect.fn(
+	'community.service.resolveOwnedCommunityPackageNameLeaf',
+)(function* (input: { db: D1Database; userId: OwnerId; value: string }) {
+	const ownerScope = yield* legacy('getPackageScopeByUserId', () =>
+		getPackageScopeByUserId(input.db, input.userId),
+	)
+	return yield* Effect.sync(() => {
 		return normalizePackageNameInput({
 			value: input.value,
 			ownerScope,
 			action: 'resolve',
 		})
-	} catch (error) {
-		throw new CommunityActionError(getErrorMessage(error))
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				return yield* Effect.fail(
+					new CommunityActionError(getErrorMessage(error)),
+				)
+			}),
+		),
+	)
+})
 
-async function resolveCommunityForkForAdoption(input: {
+const resolveCommunityForkForAdoption = Effect.fn(
+	'community.service.resolveCommunityForkForAdoption',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	packageId?: string
@@ -2364,46 +2758,60 @@ async function resolveCommunityForkForAdoption(input: {
 		(input.packageId !== undefined ? 1 : 0) +
 		(input.kodyId !== undefined ? 1 : 0)
 	if (packageIdCount !== 1) {
-		throw new CommunityActionError(
-			'Provide exactly one of `package_id` or the package name leaf.',
+		return yield* Effect.fail(
+			new CommunityActionError(
+				'Provide exactly one of `package_id` or the package name leaf.',
+			),
 		)
 	}
 
+	const packageId = input.packageId
 	const savedPackage =
-		input.packageId !== undefined
-			? await getSavedPackageById(input.env.APP_DB, {
-					userId: input.userId,
-					packageId: input.packageId,
-				})
-			: await resolveSavedPackageRef(input.env.APP_DB, {
-					userId: input.userId,
-					match: 'slug',
-					ref: await resolveOwnedCommunityPackageNameLeaf({
+		packageId !== undefined
+			? yield* legacy('getSavedPackageById', () =>
+					getSavedPackageById(input.env.APP_DB, {
+						userId: input.userId,
+						packageId,
+					}),
+				)
+			: yield* Effect.gen(function* () {
+					const ref = yield* resolveOwnedCommunityPackageNameLeaf({
 						db: input.env.APP_DB,
 						userId: input.userId,
 						value: input.kodyId ?? '',
-					}),
+					})
+					return yield* legacy('resolveSavedPackageRef', () =>
+						resolveSavedPackageRef(input.env.APP_DB, {
+							userId: input.userId,
+							match: 'slug',
+							ref,
+						}),
+					)
 				})
 	if (!savedPackage) {
 		const missingId = input.packageId ?? input.kodyId
 		// Missing / mistyped package_id or name leaf is caller-clearable.
 		// CommunityActionError keeps these on mcp-event lines and out of Sentry.
-		throw new CommunityActionError(
-			`Saved package "${missingId}" was not found. Confirm the id with search({ domain: "packages" }).`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Saved package "${missingId}" was not found. Confirm the id with search({ domain: "packages" }).`,
+			),
 		)
 	}
 
-	const fork = await getCommunityForkByForkedPackageId(input.env.APP_DB, {
+	const fork = yield* getCommunityForkByForkedPackageId(input.env.APP_DB, {
 		forkerUserId: input.userId,
 		forkedPackageId: savedPackage.id,
 	})
 	if (!fork) {
-		throw new CommunityActionError(
-			`Package "${savedPackage.kodyId}" is already self-authored; adoption is not needed.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Package "${savedPackage.kodyId}" is already self-authored; adoption is not needed.`,
+			),
 		)
 	}
 	return { savedPackage, fork }
-}
+})
 
 export type CommunityForkAdoptionState = {
 	packageId: string
@@ -2414,22 +2822,26 @@ export type CommunityForkAdoptionState = {
 	adoptedAt: string | null
 }
 
-export async function inspectCommunityForkAdoption(input: {
+export const inspectCommunityForkAdoption = Effect.fn(
+	'community.service.inspectCommunityForkAdoption',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	packageId?: string
 	kodyId?: string
-}): Promise<CommunityForkAdoptionState> {
-	const { savedPackage, fork } = await resolveCommunityForkForAdoption(input)
+}) {
+	const { savedPackage, fork } = yield* resolveCommunityForkForAdoption(input)
 	return {
 		packageId: savedPackage.id,
 		kodyId: savedPackage.kodyId,
-		ownerScope: await getPackageScopeByUserId(input.env.APP_DB, input.userId),
+		ownerScope: yield* legacy('getPackageScopeByUserId', () =>
+			getPackageScopeByUserId(input.env.APP_DB, input.userId),
+		),
 		listingId: fork.listingId,
 		originCommit: fork.originCommit,
 		adoptedAt: fork.adoptedAt,
-	}
-}
+	} satisfies CommunityForkAdoptionState
+})
 
 /**
  * Widens implicit user-secret read/use for the fork. Only the signed-in
@@ -2437,20 +2849,24 @@ export async function inspectCommunityForkAdoption(input: {
  * code with the agent's caller context, so any MCP/runtime path would let an
  * unadopted fork adopt itself.
  */
-export async function adoptCommunityFork(input: {
+export const adoptCommunityFork = Effect.fn(
+	'community.service.adoptCommunityFork',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	packageId: string
 	reviewSummary: string
-}): Promise<AdoptCommunityForkResult> {
+}) {
 	const reviewSummary = input.reviewSummary.trim()
 	if (reviewSummary.length < communityForkAdoptionReviewNoteMinLength) {
-		throw new CommunityActionError(
-			`Adoption requires a review note of at least ${communityForkAdoptionReviewNoteMinLength} characters describing what was reviewed and why the fork is trusted.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Adoption requires a review note of at least ${communityForkAdoptionReviewNoteMinLength} characters describing what was reviewed and why the fork is trusted.`,
+			),
 		)
 	}
 
-	const { savedPackage, fork } = await resolveCommunityForkForAdoption({
+	const { savedPackage, fork } = yield* resolveCommunityForkForAdoption({
 		env: input.env,
 		userId: input.userId,
 		packageId: input.packageId,
@@ -2469,8 +2885,8 @@ export async function adoptCommunityFork(input: {
 	const alreadyAdopted = existingAdoption(fork)
 	if (alreadyAdopted) return alreadyAdopted
 
-	const adoptedAt = new Date().toISOString()
-	const updated = await markCommunityForkAdopted(input.env.APP_DB, {
+	const adoptedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const updated = yield* markCommunityForkAdopted(input.env.APP_DB, {
 		forkerUserId: input.userId,
 		forkedPackageId: savedPackage.id,
 		adoptionNote: reviewSummary,
@@ -2478,7 +2894,7 @@ export async function adoptCommunityFork(input: {
 	})
 	if (!updated) {
 		const concurrentAdoption = existingAdoption(
-			await getCommunityForkByForkedPackageId(input.env.APP_DB, {
+			yield* getCommunityForkByForkedPackageId(input.env.APP_DB, {
 				forkerUserId: input.userId,
 				forkedPackageId: savedPackage.id,
 			}),
@@ -2486,8 +2902,10 @@ export async function adoptCommunityFork(input: {
 		if (concurrentAdoption) return concurrentAdoption
 	}
 	if (!updated?.adoptedAt) {
-		throw new CommunityActionError(
-			`Community fork for package "${savedPackage.kodyId}" could not be adopted.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Community fork for package "${savedPackage.kodyId}" could not be adopted.`,
+			),
 		)
 	}
 	return {
@@ -2497,8 +2915,8 @@ export async function adoptCommunityFork(input: {
 		originCommit: updated.originCommit,
 		adoptedAt: updated.adoptedAt,
 		alreadyAdopted: false,
-	}
-}
+	} satisfies AdoptCommunityForkResult
+})
 
 export type AbsorbCommunityForkUpstreamResult = {
 	packageId: string
@@ -2511,7 +2929,9 @@ export type AbsorbCommunityForkUpstreamResult = {
 	alreadyAbsorbed: boolean
 }
 
-export async function absorbCommunityForkUpstream(input: {
+export const absorbCommunityForkUpstream = Effect.fn(
+	'community.service.absorbCommunityForkUpstream',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	packageId?: string
@@ -2522,49 +2942,63 @@ export async function absorbCommunityForkUpstream(input: {
 	 * fork when `originCommit` is omitted; they must still hold package:read.
 	 */
 	reader?: Pick<McpUserContext, 'userId' | 'username'> | null
-}): Promise<AbsorbCommunityForkUpstreamResult> {
+}) {
 	const packageIdCount =
 		(input.packageId !== undefined ? 1 : 0) +
 		(input.kodyId !== undefined ? 1 : 0)
 	if (packageIdCount !== 1) {
-		throw new CommunityActionError(
-			'Provide exactly one of `package_id` or the package name leaf.',
+		return yield* Effect.fail(
+			new CommunityActionError(
+				'Provide exactly one of `package_id` or the package name leaf.',
+			),
 		)
 	}
 
+	const packageId = input.packageId
 	const savedPackage =
-		input.packageId !== undefined
-			? await getSavedPackageById(input.env.APP_DB, {
-					userId: input.userId,
-					packageId: input.packageId,
-				})
-			: await resolveSavedPackageRef(input.env.APP_DB, {
-					userId: input.userId,
-					match: 'slug',
-					ref: await resolveOwnedCommunityPackageNameLeaf({
+		packageId !== undefined
+			? yield* legacy('getSavedPackageById', () =>
+					getSavedPackageById(input.env.APP_DB, {
+						userId: input.userId,
+						packageId,
+					}),
+				)
+			: yield* Effect.gen(function* () {
+					const ref = yield* resolveOwnedCommunityPackageNameLeaf({
 						db: input.env.APP_DB,
 						userId: input.userId,
 						value: input.kodyId ?? '',
-					}),
+					})
+					return yield* legacy('resolveSavedPackageRef', () =>
+						resolveSavedPackageRef(input.env.APP_DB, {
+							userId: input.userId,
+							match: 'slug',
+							ref,
+						}),
+					)
 				})
 	if (!savedPackage) {
 		const missingId = input.packageId ?? input.kodyId
-		throw new CommunityActionError(
-			`Saved package "${missingId}" was not found. Confirm the id with search({ domain: "packages" }).`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Saved package "${missingId}" was not found. Confirm the id with search({ domain: "packages" }).`,
+			),
 		)
 	}
 
-	const fork = await getCommunityForkByForkedPackageId(input.env.APP_DB, {
+	const fork = yield* getCommunityForkByForkedPackageId(input.env.APP_DB, {
 		forkerUserId: input.userId,
 		forkedPackageId: savedPackage.id,
 	})
 	if (!fork) {
-		throw new CommunityActionError(
-			`Package "${savedPackage.kodyId}" is self-authored and has no catalog entry to absorb.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Package "${savedPackage.kodyId}" is self-authored and has no catalog entry to absorb.`,
+			),
 		)
 	}
 
-	const upstream = await resolveForkUpstreamPin({
+	const upstream = yield* resolveForkUpstreamPin({
 		env: input.env,
 		fork,
 		kodyId: savedPackage.kodyId,
@@ -2581,17 +3015,19 @@ export async function absorbCommunityForkUpstream(input: {
 			originCommit: fork.originCommit,
 			listingPinnedCommit: listing.pinnedCommit,
 			alreadyAbsorbed: true,
-		}
+		} satisfies AbsorbCommunityForkUpstreamResult
 	}
 
-	const updated = await updateCommunityForkOriginCommit(input.env.APP_DB, {
+	const updated = yield* updateCommunityForkOriginCommit(input.env.APP_DB, {
 		forkerUserId: input.userId,
 		forkedPackageId: savedPackage.id,
 		originCommit,
 	})
 	if (!updated) {
-		throw new CommunityActionError(
-			`Community fork for package "${savedPackage.kodyId}" could not record the listing update.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Community fork for package "${savedPackage.kodyId}" could not record the listing update.`,
+			),
 		)
 	}
 	return {
@@ -2601,41 +3037,50 @@ export async function absorbCommunityForkUpstream(input: {
 		originCommit: updated.originCommit,
 		listingPinnedCommit: listing.pinnedCommit,
 		alreadyAbsorbed: false,
-	}
-}
+	} satisfies AbsorbCommunityForkUpstreamResult
+})
 
 /**
  * The commit a fork's upstream currently offers: the listing pin, or the
  * private package default-branch HEAD while the reader may still read it.
  */
-async function resolveForkUpstreamPin(input: {
+const resolveForkUpstreamPin = Effect.fn(
+	'community.service.resolveForkUpstreamPin',
+)(function* (input: {
 	env: Env
 	fork: CommunityForkRecord
 	kodyId: string
 	reader: Pick<McpUserContext, 'userId' | 'username'> | null
 	originCommit?: string
-}): Promise<{ pinnedCommit: string }> {
+}) {
 	const { fork } = input
 	if (fork.listingId) {
-		const listing = await getCommunityListingById(input.env.APP_DB, {
+		const listing = yield* getCommunityListingById(input.env.APP_DB, {
 			listingId: fork.listingId,
 			includeDelisted: false,
 		})
 		if (!listing) {
-			throw new CommunityActionError(
-				`The source catalog entry for package "${input.kodyId}" is no longer active.`,
+			return yield* Effect.fail(
+				new CommunityActionError(
+					`The source catalog entry for package "${input.kodyId}" is no longer active.`,
+				),
 			)
 		}
-		return { pinnedCommit: listing.pinnedCommit }
+		return { pinnedCommit: listing.pinnedCommit } satisfies {
+			pinnedCommit: string
+		}
 	}
 	const explicit = input.originCommit?.trim()
 	if (!fork.upstreamOwnerId || !fork.upstreamPackageId || !input.reader) {
-		if (explicit) return { pinnedCommit: explicit }
-		throw new CommunityActionError(
-			`The package "${input.kodyId}" was forked from is not available to you.`,
+		if (explicit)
+			return { pinnedCommit: explicit } satisfies { pinnedCommit: string }
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`The package "${input.kodyId}" was forked from is not available to you.`,
+			),
 		)
 	}
-	const saved = await loadReadablePrivateForkSource({
+	const saved = yield* loadReadablePrivateForkSource({
 		env: input.env,
 		reader: input.reader,
 		sourcePackage: {
@@ -2644,21 +3089,30 @@ async function resolveForkUpstreamPin(input: {
 		},
 	})
 	const source = saved
-		? await getEntitySourceById(input.env.APP_DB, saved.sourceId)
+		? yield* legacy('getEntitySourceById', () =>
+				getEntitySourceById(input.env.APP_DB, saved.sourceId),
+			)
 		: null
 	const head = source?.repo_id
-		? await resolveArtifactSourceHead(input.env, source.repo_id)
+		? yield* legacy('resolveArtifactSourceHead', () =>
+				resolveArtifactSourceHead(input.env, source.repo_id),
+			)
 		: null
 	if (!head?.commit) {
-		if (explicit) return { pinnedCommit: explicit }
-		throw new CommunityActionError(
-			`The package "${input.kodyId}" was forked from is not available to you.`,
+		if (explicit)
+			return { pinnedCommit: explicit } satisfies { pinnedCommit: string }
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`The package "${input.kodyId}" was forked from is not available to you.`,
+			),
 		)
 	}
-	return { pinnedCommit: head.commit }
-}
+	return { pinnedCommit: head.commit } satisfies { pinnedCommit: string }
+})
 
-export async function rateCommunityListing(input: {
+export const rateCommunityListing = Effect.fn(
+	'community.service.rateCommunityListing',
+)(function* (input: {
 	env: Env
 	/** Rater. Ratings stay person-keyed. */
 	userId: OwnerId
@@ -2674,16 +3128,18 @@ export async function rateCommunityListing(input: {
 	stars: number
 	adaptationEffort: number
 	note?: string
-}): Promise<CommunityRatingRecord> {
-	await assertNotCommunityBanned(input.env.APP_DB, input.userId)
+}) {
+	yield* assertNotCommunityBanned(input.env.APP_DB, input.userId)
 
-	const listing = await getCommunityListingById(input.env.APP_DB, {
+	const listing = yield* getCommunityListingById(input.env.APP_DB, {
 		listingId: input.listingId,
 		includeDelisted: false,
 	})
 	if (!listing) {
-		throw new CommunityActionError(
-			`Catalog entry "${input.listingId}" was not found.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Catalog entry "${input.listingId}" was not found.`,
+			),
 		)
 	}
 	const forkOwnerId = input.forkOwnerId ?? input.userId
@@ -2691,27 +3147,31 @@ export async function rateCommunityListing(input: {
 		listing.ownerUserId === input.userId ||
 		listing.ownerUserId === forkOwnerId
 	) {
-		throw new CommunityActionError('You cannot rate your own listing.')
+		return yield* Effect.fail(
+			new CommunityActionError('You cannot rate your own listing.'),
+		)
 	}
 
 	// Forks from before the owner fix may still be keyed by the person id.
 	const fork =
-		(await getCommunityForkByListingAndUser(input.env.APP_DB, {
+		(yield* getCommunityForkByListingAndUser(input.env.APP_DB, {
 			listingId: input.listingId,
 			userId: forkOwnerId,
 		})) ??
 		(forkOwnerId === input.userId
 			? null
-			: await getCommunityForkByListingAndUser(input.env.APP_DB, {
+			: yield* getCommunityForkByListingAndUser(input.env.APP_DB, {
 					listingId: input.listingId,
 					userId: input.userId,
 				}))
 	if (!fork) {
 		// Precondition the agent can clear: fork first, then rate.
-		throw new CommunityActionError('Fork this public package before rating it.')
+		return yield* Effect.fail(
+			new CommunityActionError('Fork this public package before rating it.'),
+		)
 	}
 
-	const rating = await upsertCommunityRating(input.env.APP_DB, {
+	const rating = yield* upsertCommunityRating(input.env.APP_DB, {
 		id: crypto.randomUUID(),
 		listing_id: input.listingId,
 		user_id: input.userId,
@@ -2719,42 +3179,48 @@ export async function rateCommunityListing(input: {
 		adaptation_effort: input.adaptationEffort,
 		note: input.note?.trim() || null,
 	})
-	await enqueueRecordedCommunityActivity({
+	yield* enqueueRecordedCommunityActivity({
 		env: input.env,
 		kind: 'rating',
 		activityId: rating.id,
 	})
 	invalidateCommunityPublicCache()
 	return rating
-}
+})
 
-export async function reportCommunityListing(input: {
+export const reportCommunityListing = Effect.fn(
+	'community.service.reportCommunityListing',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	listingId: string
 	reason: string
-}): Promise<CommunityReportRecord> {
-	await assertNotCommunityBanned(input.env.APP_DB, input.userId)
+}) {
+	yield* assertNotCommunityBanned(input.env.APP_DB, input.userId)
 
-	const listing = await getCommunityListingById(input.env.APP_DB, {
+	const listing = yield* getCommunityListingById(input.env.APP_DB, {
 		listingId: input.listingId,
 		includeDelisted: true,
 	})
 	if (!listing) {
-		throw new CommunityActionError(
-			`Catalog entry "${input.listingId}" was not found.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Catalog entry "${input.listingId}" was not found.`,
+			),
 		)
 	}
 
 	const trimmedReason = input.reason.trim()
 	if (trimmedReason.length < 1 || trimmedReason.length > 2_000) {
-		throw new CommunityActionError(
-			'Report reason must be between 1 and 2000 characters.',
+		return yield* Effect.fail(
+			new CommunityActionError(
+				'Report reason must be between 1 and 2000 characters.',
+			),
 		)
 	}
 
 	const reportId = crypto.randomUUID()
-	await insertCommunityReport(input.env.APP_DB, {
+	yield* insertCommunityReport(input.env.APP_DB, {
 		id: reportId,
 		listing_id: listing.id,
 		listing_name: listing.name,
@@ -2767,85 +3233,94 @@ export async function reportCommunityListing(input: {
 		resolution_note: null,
 	})
 
-	const report = await getCommunityReportById(input.env.APP_DB, reportId)
+	const report = yield* getCommunityReportById(input.env.APP_DB, reportId)
 	if (!report) {
-		throw new Error(`Community report "${reportId}" could not be loaded.`)
+		return yield* Effect.fail(
+			new Error(`Community report "${reportId}" could not be loaded.`),
+		)
 	}
 	return report
-}
+})
 
-export async function listCommunityReports(input: {
-	env: Env
-	status?: CommunityReportRecord['status']
-}): Promise<Array<CommunityReportRecord>> {
-	return await listCommunityReportsFromDb(input.env.APP_DB, {
+export const listCommunityReports = Effect.fn(
+	'community.service.listCommunityReports',
+)(function* (input: { env: Env; status?: CommunityReportRecord['status'] }) {
+	return yield* listCommunityReportsFromDb(input.env.APP_DB, {
 		status: input.status,
 	})
-}
+})
 
-export async function resolveCommunityReport(input: {
+export const resolveCommunityReport = Effect.fn(
+	'community.service.resolveCommunityReport',
+)(function* (input: {
 	env: Env
 	adminUserId: string
 	reportId: string
 	action: CommunityReportResolutionAction
 	resolutionNote?: string
-}): Promise<void> {
-	const report = await getCommunityReportById(input.env.APP_DB, input.reportId)
+}) {
+	const report = yield* getCommunityReportById(input.env.APP_DB, input.reportId)
 	if (!report || report.status !== 'open') {
-		throw new CommunityActionError(
-			`Community report "${input.reportId}" was not found.`,
+		return yield* Effect.fail(
+			new CommunityActionError(
+				`Community report "${input.reportId}" was not found.`,
+			),
 		)
 	}
 
 	switch (input.action) {
 		case 'dismiss': {
-			const resolved = await resolveCommunityReportRow(input.env.APP_DB, {
+			const resolved = yield* resolveCommunityReportRow(input.env.APP_DB, {
 				reportId: input.reportId,
 				status: 'dismissed',
 				resolvedByUserId: input.adminUserId,
 				resolutionNote: input.resolutionNote ?? null,
 			})
 			if (!resolved) {
-				throw new CommunityActionError(
-					`Community report "${input.reportId}" was not found.`,
+				return yield* Effect.fail(
+					new CommunityActionError(
+						`Community report "${input.reportId}" was not found.`,
+					),
 				)
 			}
-			return
+			return undefined
 		}
 		case 'delist': {
-			await setCommunityListingStatus(input.env.APP_DB, {
+			yield* setCommunityListingStatus(input.env.APP_DB, {
 				listingId: report.listingId,
 				status: 'delisted',
 			})
 			invalidateCommunityPublicCache()
-			const resolved = await resolveCommunityReportRow(input.env.APP_DB, {
+			const resolved = yield* resolveCommunityReportRow(input.env.APP_DB, {
 				reportId: input.reportId,
 				status: 'resolved',
 				resolvedByUserId: input.adminUserId,
 				resolutionNote: input.resolutionNote ?? null,
 			})
 			if (!resolved) {
-				throw new CommunityActionError(
-					`Community report "${input.reportId}" was not found.`,
+				return yield* Effect.fail(
+					new CommunityActionError(
+						`Community report "${input.reportId}" was not found.`,
+					),
 				)
 			}
-			return
+			return undefined
 		}
 		case 'delete': {
 			// Hard delete removes listing metadata, ratings, snapshot, and icon.
 			// Fork rows are preserved for provenance and the rate-after-fork gate;
 			// report rows stay denormalized so moderation history survives deletion.
-			const listing = await getCommunityListingById(input.env.APP_DB, {
+			const listing = yield* getCommunityListingById(input.env.APP_DB, {
 				listingId: report.listingId,
 				includeDelisted: true,
 			})
 			// Before the row goes, so a failed KV delete leaves the report open
 			// with the listing still there for a retry.
-			await deleteCommunitySnapshot(
+			yield* deleteCommunitySnapshot(
 				input.env.BUNDLE_ARTIFACTS_KV,
 				report.listingId,
 			)
-			const deleted = await deleteCommunityListing(input.env.APP_DB, {
+			const deleted = yield* deleteCommunityListing(input.env.APP_DB, {
 				listingId: report.listingId,
 			})
 			if (!deleted) {
@@ -2854,65 +3329,74 @@ export async function resolveCommunityReport(input: {
 				)
 			} else {
 				if (listing) {
-					await deleteCommunityIconAssetsBestEffort({
+					yield* deleteCommunityIconAssetsBestEffort({
 						env: input.env,
 						listingId: listing.id,
 						reason: 'hard-delete',
 					})
 				}
-				await deleteCommunityRatingsByListingId(
+				yield* deleteCommunityRatingsByListingId(
 					input.env.APP_DB,
 					report.listingId,
 				)
-				await deleteCommunityActivityEventsByListingId(
+				yield* deleteCommunityActivityEventsByListingId(
 					input.env.APP_DB,
 					report.listingId,
 				)
 				invalidateCommunityPublicCache()
 			}
-			const resolved = await resolveCommunityReportRow(input.env.APP_DB, {
+			const resolved = yield* resolveCommunityReportRow(input.env.APP_DB, {
 				reportId: input.reportId,
 				status: 'resolved',
 				resolvedByUserId: input.adminUserId,
 				resolutionNote: input.resolutionNote ?? null,
 			})
 			if (!resolved) {
-				throw new CommunityActionError(
-					`Community report "${input.reportId}" was not found.`,
+				return yield* Effect.fail(
+					new CommunityActionError(
+						`Community report "${input.reportId}" was not found.`,
+					),
 				)
 			}
-			return
+			return undefined
 		}
 		default: {
 			const unreachable: never = input.action
-			throw new Error(`Unsupported report resolution action: ${unreachable}`)
+			return yield* Effect.fail(
+				new Error(`Unsupported report resolution action: ${unreachable}`),
+			)
 		}
 	}
-}
+})
 
-export async function banCommunityUser(input: {
-	env: Env
-	adminUserId: string
-	userId: OwnerId
-	reason: string
-}): Promise<void> {
-	const trimmedReason = input.reason.trim()
-	if (!trimmedReason) {
-		throw new CommunityActionError('Ban reason is required.')
-	}
-	await insertCommunityBan(input.env.APP_DB, {
-		user_id: input.userId,
-		banned_by_user_id: input.adminUserId,
-		reason: trimmedReason,
-	})
-}
+export const banCommunityUser = Effect.fn('community.service.banCommunityUser')(
+	function* (input: {
+		env: Env
+		adminUserId: string
+		userId: OwnerId
+		reason: string
+	}) {
+		const trimmedReason = input.reason.trim()
+		if (!trimmedReason) {
+			return yield* Effect.fail(
+				new CommunityActionError('Ban reason is required.'),
+			)
+		}
+		yield* insertCommunityBan(input.env.APP_DB, {
+			user_id: input.userId,
+			banned_by_user_id: input.adminUserId,
+			reason: trimmedReason,
+		})
+	},
+)
 
-export async function unbanCommunityUser(input: {
-	env: Env
-	userId: OwnerId
-}): Promise<void> {
-	const removed = await deleteCommunityBan(input.env.APP_DB, input.userId)
+export const unbanCommunityUser = Effect.fn(
+	'community.service.unbanCommunityUser',
+)(function* (input: { env: Env; userId: OwnerId }) {
+	const removed = yield* deleteCommunityBan(input.env.APP_DB, input.userId)
 	if (!removed) {
-		throw new Error(`Community ban for user "${input.userId}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`Community ban for user "${input.userId}" was not found.`),
+		)
 	}
-}
+})

@@ -1,23 +1,11 @@
-/**
- * MCP Events client-support readout for the `mcp-events-extension` flag.
- *
- * The flag's exposure cohort only counts callers of `events/*` methods, so
- * hosts that never implement events (they ignore `capabilities.events`)
- * never enter it, and the cohort reads near zero. This readout reads the
- * `kody_mcp_protocol_events` Analytics Engine dataset over the current UTC
- * month to date and splits every MCP user (blob6) by what their client did:
- *
- * - `doesNotAdvertise`: never declared events support (blob9) and never
- *   called an `events/*` method.
- * - `advertisesNotSubscribed`: declared events support or called an
- *   `events/*` method (the OpenAI profile declares nothing and goes straight
- *   to `events/list`), but never called `events/subscribe`.
- * - `subscribed`: called `events/subscribe`.
- *
- * A user counts once in the totals by their furthest step across clients;
- * `clients` repeats the split per client name. Counts only.
- */
-
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
 import { queryAnalyticsEngineSql } from '#worker/usage/aggregate-rollups.ts'
 import type {
 	McpEventsClientSupportCounts,
@@ -112,10 +100,10 @@ export function buildMcpEventsClientSupportReadout(input: {
 	}
 }
 
-export async function loadMcpEventsClientSupportReadout(
-	env: McpEventsClientSupportReadoutEnv,
-	now: Date = new Date(),
-): Promise<McpEventsClientSupportReadout> {
+export const loadMcpEventsClientSupportReadout = Effect.fn(
+	'feature-flags.mcp-events-client-support-readout.loadMcpEventsClientSupportReadout',
+)(function* (env: McpEventsClientSupportReadoutEnv, now?: Date) {
+	now ??= new Date(yield* Clock.currentTimeMillis)
 	const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = env.CLOUDFLARE_API_TOKEN?.trim()
 	if (
@@ -128,7 +116,7 @@ export async function loadMcpEventsClientSupportReadout(
 			status: 'unavailable',
 			reason:
 				'MCP protocol events are only recorded in Analytics Engine; the MCP_PROTOCOL_EVENTS binding or Analytics Engine SQL credentials are not available here.',
-		}
+		} satisfies McpEventsClientSupportReadout
 	}
 	const monthStart = new Date(
 		Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
@@ -150,25 +138,36 @@ WHERE timestamp >= toDateTime('${toDateTime(monthStart)}')
 GROUP BY blob6, blob4
 FORMAT JSON
 `.trim()
-	try {
-		const rows = await queryAnalyticsEngineSql<McpEventsClientSupportRow>({
-			accountId,
-			apiToken,
-			baseUrl:
-				env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com',
-			query,
-		})
+	return yield* Effect.gen(function* () {
+		const rows = yield* legacy('queryAnalyticsEngineSql', () =>
+			queryAnalyticsEngineSql<McpEventsClientSupportRow>({
+				accountId,
+				apiToken,
+				baseUrl:
+					env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com',
+				query,
+			}),
+		)
 		return buildMcpEventsClientSupportReadout({
 			rows,
 			windowStart: monthStart.toISOString(),
 			windowEnd: now.toISOString(),
 		})
-	} catch (error) {
-		console.warn('mcp-events-client-support-readout-failed', error)
-		const detail = error instanceof Error ? error.message : String(error)
-		return {
-			status: 'unavailable',
-			reason: `MCP Events client-support query failed: ${detail.slice(0, 600)}`,
-		}
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn('mcp-events-client-support-readout-failed', error)
+				const detail = error instanceof Error ? error.message : String(error)
+				return {
+					status: 'unavailable',
+					reason: `MCP Events client-support query failed: ${detail.slice(0, 600)}`,
+				} satisfies McpEventsClientSupportReadout
+			}),
+		),
+	)
+})

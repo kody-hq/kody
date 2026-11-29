@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as CloudflareEmail from '#app/email/cloudflare-email.ts'
@@ -125,13 +126,15 @@ function send(
 		userMessage,
 		followUpVersion,
 	} = input
-	return sendPlatformFeedbackOutcomeEmail({
-		env,
-		feedback: { ...feedback, id, status },
-		status,
-		...(userMessage ? { userMessage } : {}),
-		...(followUpVersion ? { followUpVersion } : {}),
-	})
+	return runEdge(
+		sendPlatformFeedbackOutcomeEmail({
+			env,
+			feedback: { ...feedback, id, status },
+			status,
+			...(userMessage ? { userMessage } : {}),
+			...(followUpVersion ? { followUpVersion } : {}),
+		}),
+	)
 }
 
 function lastSentEmail() {
@@ -242,7 +245,9 @@ test('platform feedback outcome emails thread to the acknowledgement Message-ID 
 		db: createUserDb({}, { acknowledgementMessageId: ackId }),
 	})
 
-	expect(await send(env, { id: 'feedback-threaded' })).toEqual({ sent: true })
+	expect(await send(env, { id: 'feedback-threaded' })).toEqual({
+		sent: true,
+	})
 	const threaded = lastSentEmail()
 	expect(threaded.subject).toBe('Re: We got your Kody feedback')
 	expect(threaded.headers).toEqual({

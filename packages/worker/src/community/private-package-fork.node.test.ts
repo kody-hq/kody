@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -124,92 +125,108 @@ test('a Read grantee and the owner may read the private source; a stranger may n
 	const { env, sourcePackage, viewer } = await seed()
 	expect(
 		(
-			await loadReadablePrivateForkSource({
-				env,
-				reader: viewer('reader'),
-				sourcePackage,
-			})
+			await runEdge(
+				loadReadablePrivateForkSource({
+					env,
+					reader: viewer('reader'),
+					sourcePackage,
+				}),
+			)
 		)?.id,
 	).toBe(sourcePackage.packageId)
 	expect(
 		(
-			await loadReadablePrivateForkSource({
-				env,
-				reader: viewer('owner'),
-				sourcePackage,
-			})
+			await runEdge(
+				loadReadablePrivateForkSource({
+					env,
+					reader: viewer('owner'),
+					sourcePackage,
+				}),
+			)
 		)?.id,
 	).toBe(sourcePackage.packageId)
 	expect(
-		await loadReadablePrivateForkSource({
-			env,
-			reader: viewer('stranger'),
-			sourcePackage,
-		}),
+		await runEdge(
+			loadReadablePrivateForkSource({
+				env,
+				reader: viewer('stranger'),
+				sourcePackage,
+			}),
+		),
 	).toBeNull()
 })
 
 test('a stranger cannot fork and learns nothing, even when forks exist', async () => {
 	const { db, env, people, packageId, sourcePackage, viewer } = await seed()
-	await insertCommunityFork(db, {
-		id: 'fork-private-1',
-		listing_id: null,
-		upstream_owner_id: ownerIdFromStored(people.owner),
-		upstream_package_id: packageId,
-		forker_user_id: ownerIdFromStored(people.stranger),
-		origin_commit: 'commit-1',
-		forked_package_id: 'forked-package-1',
-		forked_source_id: 'forked-source-1',
-		target_kody_id: 'notes',
-		listing_name: '@pf-owner/notes',
-		listing_kody_id: 'notes',
-		claim_key: `package:${packageId}`,
-	})
-	await expect(
-		forkPrivatePackage({
-			env,
-			baseUrl: 'https://heykody.dev',
-			userId: ownerIdFromStored(people.stranger),
-			expectedPackageScope: 'pf-stranger',
-			sourcePackage,
-			reader: viewer('stranger'),
-			actor: 'human',
+	await runEdge(
+		insertCommunityFork(db, {
+			id: 'fork-private-1',
+			listing_id: null,
+			upstream_owner_id: ownerIdFromStored(people.owner),
+			upstream_package_id: packageId,
+			forker_user_id: ownerIdFromStored(people.stranger),
+			origin_commit: 'commit-1',
+			forked_package_id: 'forked-package-1',
+			forked_source_id: 'forked-source-1',
+			target_kody_id: 'notes',
+			listing_name: '@pf-owner/notes',
+			listing_kody_id: 'notes',
+			claim_key: `package:${packageId}`,
 		}),
+	)
+	await expect(
+		runEdge(
+			forkPrivatePackage({
+				env,
+				baseUrl: 'https://heykody.dev',
+				userId: ownerIdFromStored(people.stranger),
+				expectedPackageScope: 'pf-stranger',
+				sourcePackage,
+				reader: viewer('stranger'),
+				actor: 'human',
+			}),
+		),
 	).rejects.toThrow(privatePackageForkNotFoundMessage)
 	await expect(
-		forkPrivatePackage({
-			env,
-			baseUrl: 'https://heykody.dev',
-			userId: ownerIdFromStored(people.stranger),
-			expectedPackageScope: 'pf-stranger',
-			sourcePackage: { ...sourcePackage, packageId: crypto.randomUUID() },
-			reader: viewer('stranger'),
-			actor: 'human',
-		}),
+		runEdge(
+			forkPrivatePackage({
+				env,
+				baseUrl: 'https://heykody.dev',
+				userId: ownerIdFromStored(people.stranger),
+				expectedPackageScope: 'pf-stranger',
+				sourcePackage: { ...sourcePackage, packageId: crypto.randomUUID() },
+				reader: viewer('stranger'),
+				actor: 'human',
+			}),
+		),
 	).rejects.toThrow(privatePackageForkNotFoundMessage)
 })
 
 test('a private fork record tracks its upstream package and is found again', async () => {
 	const { db, env, people, packageId, sourcePackage } = await seed()
-	await insertCommunityFork(db, {
-		id: 'fork-private-2',
-		listing_id: null,
-		upstream_owner_id: ownerIdFromStored(people.owner),
-		upstream_package_id: packageId,
-		forker_user_id: ownerIdFromStored(people.reader),
-		origin_commit: 'commit-1',
-		forked_package_id: 'forked-package-2',
-		forked_source_id: 'forked-source-2',
-		target_kody_id: 'notes',
-		listing_name: '@pf-owner/notes',
-		listing_kody_id: 'notes',
-		claim_key: `package:${packageId}`,
-	})
-	const existing = await findExistingPrivatePackageFork({
-		env,
-		userId: ownerIdFromStored(people.reader),
-		sourcePackage,
-	})
+	await runEdge(
+		insertCommunityFork(db, {
+			id: 'fork-private-2',
+			listing_id: null,
+			upstream_owner_id: ownerIdFromStored(people.owner),
+			upstream_package_id: packageId,
+			forker_user_id: ownerIdFromStored(people.reader),
+			origin_commit: 'commit-1',
+			forked_package_id: 'forked-package-2',
+			forked_source_id: 'forked-source-2',
+			target_kody_id: 'notes',
+			listing_name: '@pf-owner/notes',
+			listing_kody_id: 'notes',
+			claim_key: `package:${packageId}`,
+		}),
+	)
+	const existing = await runEdge(
+		findExistingPrivatePackageFork({
+			env,
+			userId: ownerIdFromStored(people.reader),
+			sourcePackage,
+		}),
+	)
 	expect(existing).toMatchObject({
 		id: 'fork-private-2',
 		listingId: null,
@@ -259,15 +276,17 @@ function prepareReaderFork(
 	seeded: Awaited<ReturnType<typeof seed>>,
 	expectedOriginCommit?: string,
 ) {
-	return preparePrivatePackageFork({
-		env: seeded.env,
-		baseUrl: 'https://heykody.dev',
-		userId: ownerIdFromStored(seeded.people.reader),
-		expectedPackageScope: 'pf-reader',
-		sourcePackage: seeded.sourcePackage,
-		reader: seeded.viewer('reader'),
-		expectedOriginCommit,
-	})
+	return runEdge(
+		preparePrivatePackageFork({
+			env: seeded.env,
+			baseUrl: 'https://heykody.dev',
+			userId: ownerIdFromStored(seeded.people.reader),
+			expectedPackageScope: 'pf-reader',
+			sourcePackage: seeded.sourcePackage,
+			reader: seeded.viewer('reader'),
+			expectedOriginCommit,
+		}),
+	)
 }
 
 test('a private fork reads HEAD from origin git when no snapshot API or KV snapshot exists (production shape)', async () => {

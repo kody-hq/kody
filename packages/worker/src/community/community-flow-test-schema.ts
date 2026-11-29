@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test-schema.ts'
 import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
@@ -12,13 +15,21 @@ import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.t
  * Community flow workers-unit schema. Adds the community tables and the
  * profile columns on top of the shared `users` schema.
  */
-export async function ensureCommunityFlowSchema(db: D1Database) {
-	await ensureUsersTestSchema({
-		db,
-		columns: ['bio', 'avatar_key', 'profile_visibility'],
-	})
-	await ensureUserStorageBucketsTestSchema(db)
-	await ensureSecretBucketsTestSchema(db)
+export const ensureCommunityFlowSchema = Effect.fn(
+	'community.community-flow-test-schema.ensureCommunityFlowSchema',
+)(function* (db: D1Database) {
+	yield* legacy('ensureUsersTestSchema', () =>
+		ensureUsersTestSchema({
+			db,
+			columns: ['bio', 'avatar_key', 'profile_visibility'],
+		}),
+	)
+	yield* legacy('ensureUserStorageBucketsTestSchema', () =>
+		ensureUserStorageBucketsTestSchema(db),
+	)
+	yield* legacy('ensureSecretBucketsTestSchema', () =>
+		ensureSecretBucketsTestSchema(db),
+	)
 	const statements = [
 		`CREATE TABLE IF NOT EXISTS saved_packages (
 			id TEXT PRIMARY KEY NOT NULL,
@@ -224,44 +235,85 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 		)`,
 	]
 	for (const statement of statements) {
-		await db.prepare(statement).run()
+		yield* d1(
+			'community.community-flow-test-schema.ensureCommunityFlowSchema.run',
+			() => db.prepare(statement).run(),
+		)
 	}
 
 	// Best-effort ALTER for persisted worker DBs that already created the older
 	// IF NOT EXISTS saved_packages table without the visibility column.
-	try {
-		await db
-			.prepare(
-				`ALTER TABLE saved_packages ADD COLUMN is_private INTEGER NOT NULL DEFAULT 1`,
-			)
-			.run()
-	} catch {
-		// Column already present on newer schemas.
-	}
-	await ensureSavedPackageInternetVisibleColumn(db)
-	try {
-		await db
-			.prepare(`ALTER TABLE saved_packages ADD COLUMN locked_at TEXT`)
-			.run()
-	} catch {
-		// Column already present.
-	}
-	try {
-		await db
-			.prepare(
-				`ALTER TABLE community_listings ADD COLUMN category TEXT NOT NULL DEFAULT 'other'`,
-			)
-			.run()
-	} catch {
-		// Column already present.
-	}
-	try {
-		await db
-			.prepare(`ALTER TABLE community_listings ADD COLUMN package_version TEXT`)
-			.run()
-	} catch {
-		// Column already present.
-	}
-	await ensureSoftDeleteTestColumns(db)
-	await ensureFollowTables(db)
-}
+	yield* Effect.gen(function* () {
+		yield* d1(
+			'community.community-flow-test-schema.ensureCommunityFlowSchema.run',
+			() =>
+				db
+					.prepare(
+						`ALTER TABLE saved_packages ADD COLUMN is_private INTEGER NOT NULL DEFAULT 1`,
+					)
+					.run(),
+		)
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.gen(function* () {
+				// Column already present on newer schemas.
+			}),
+		),
+	)
+	yield* legacy('ensureSavedPackageInternetVisibleColumn', () =>
+		ensureSavedPackageInternetVisibleColumn(db),
+	)
+	yield* Effect.gen(function* () {
+		yield* d1(
+			'community.community-flow-test-schema.ensureCommunityFlowSchema.run',
+			() =>
+				db
+					.prepare(`ALTER TABLE saved_packages ADD COLUMN locked_at TEXT`)
+					.run(),
+		)
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.gen(function* () {
+				// Column already present.
+			}),
+		),
+	)
+	yield* Effect.gen(function* () {
+		yield* d1(
+			'community.community-flow-test-schema.ensureCommunityFlowSchema.run',
+			() =>
+				db
+					.prepare(
+						`ALTER TABLE community_listings ADD COLUMN category TEXT NOT NULL DEFAULT 'other'`,
+					)
+					.run(),
+		)
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.gen(function* () {
+				// Column already present.
+			}),
+		),
+	)
+	yield* Effect.gen(function* () {
+		yield* d1(
+			'community.community-flow-test-schema.ensureCommunityFlowSchema.run',
+			() =>
+				db
+					.prepare(
+						`ALTER TABLE community_listings ADD COLUMN package_version TEXT`,
+					)
+					.run(),
+		)
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.gen(function* () {
+				// Column already present.
+			}),
+		),
+	)
+	yield* legacy('ensureSoftDeleteTestColumns', () =>
+		ensureSoftDeleteTestColumns(db),
+	)
+	yield* legacy('ensureFollowTables', () => ensureFollowTables(db))
+})

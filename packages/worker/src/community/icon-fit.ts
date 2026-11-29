@@ -1,12 +1,5 @@
-/**
- * Shared ingest fit for package icons and integration / MCP logos.
- *
- * Source files may be up to 4096px / 2 MiB. The UI paints them at ~56–88 CSS
- * pixels, so derived assets are scaled down to {@link iconFitMaxDimension} and
- * re-encoded as WebP once, then stored in R2. Cloudflare Images runs the
- * raster work off-isolate so a 16-megapixel upload cannot OOM the Worker.
- */
-
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 export const iconFitVersion = 2 as const
 export const iconFitMaxDimension = 256
 export const iconFitWebpQuality = 90
@@ -45,52 +38,83 @@ export function uint8ArrayToStream(
 	return new Blob([copy]).stream()
 }
 
-export async function fitIconRaster(input: {
-	images: ImagesBinding
-	bytes: Uint8Array
-}): Promise<FittedIconRaster> {
-	const result = await input.images
-		.input(uint8ArrayToStream(input.bytes))
-		.transform({
-			width: iconFitMaxDimension,
-			height: iconFitMaxDimension,
-			fit: 'scale-down',
-		})
-		.output({
-			format: iconFitOutputContentType,
-			quality: iconFitWebpQuality,
-			anim: false,
-		})
-	const contentType = result.contentType()
-	if (contentType !== iconFitOutputContentType) {
-		throw new Error(
-			`Icon fit produced ${contentType} instead of ${iconFitOutputContentType}.`,
+export const fitIconRaster = Effect.fn('community.icon-fit.fitIconRaster')(
+	function* (input: { images: ImagesBinding; bytes: Uint8Array }) {
+		const result = yield* outbound(
+			'community.icon-fit.fitIconRaster.output',
+			() =>
+				input.images
+					.input(uint8ArrayToStream(input.bytes))
+					.transform({
+						width: iconFitMaxDimension,
+						height: iconFitMaxDimension,
+						fit: 'scale-down',
+					})
+					.output({
+						format: iconFitOutputContentType,
+						quality: iconFitWebpQuality,
+						anim: false,
+					}),
+			{ timeout: '30 seconds' },
 		)
-	}
-	const bytes = new Uint8Array(await result.response().arrayBuffer())
-	if (bytes.byteLength === 0 || bytes.byteLength > maxFittedIconBytes) {
-		throw new Error(
-			`Fitted icons must be between 1 byte and ${maxFittedIconBytes} bytes.`,
+		const contentType = result.contentType()
+		if (contentType !== iconFitOutputContentType) {
+			return yield* Effect.fail(
+				new Error(
+					`Icon fit produced ${contentType} instead of ${iconFitOutputContentType}.`,
+				),
+			)
+		}
+		const bytes = new Uint8Array(
+			yield* outbound(
+				'community.icon-fit.fitIconRaster.arrayBuffer',
+				() => result.response().arrayBuffer(),
+				{ timeout: '30 seconds' },
+			),
 		)
-	}
-	return { bytes, contentType: iconFitOutputContentType }
-}
+		if (bytes.byteLength === 0 || bytes.byteLength > maxFittedIconBytes) {
+			return yield* Effect.fail(
+				new Error(
+					`Fitted icons must be between 1 byte and ${maxFittedIconBytes} bytes.`,
+				),
+			)
+		}
+		return {
+			bytes,
+			contentType: iconFitOutputContentType,
+		} satisfies FittedIconRaster
+	},
+)
 
-export async function convertIconRasterToPng(input: {
-	images: ImagesBinding
-	bytes: Uint8Array
-}): Promise<Uint8Array> {
-	const result = await input.images
-		.input(uint8ArrayToStream(input.bytes))
-		.output({ format: 'image/png', anim: false })
+export const convertIconRasterToPng = Effect.fn(
+	'community.icon-fit.convertIconRasterToPng',
+)(function* (input: { images: ImagesBinding; bytes: Uint8Array }) {
+	const result = yield* outbound(
+		'community.icon-fit.convertIconRasterToPng.output',
+		() =>
+			input.images
+				.input(uint8ArrayToStream(input.bytes))
+				.output({ format: 'image/png', anim: false }),
+		{ timeout: '30 seconds' },
+	)
 	if (result.contentType() !== 'image/png') {
-		throw new Error(
-			`Icon PNG conversion produced ${result.contentType()} instead of image/png.`,
+		return yield* Effect.fail(
+			new Error(
+				`Icon PNG conversion produced ${result.contentType()} instead of image/png.`,
+			),
 		)
 	}
-	const bytes = new Uint8Array(await result.response().arrayBuffer())
+	const bytes = new Uint8Array(
+		yield* outbound(
+			'community.icon-fit.convertIconRasterToPng.arrayBuffer',
+			() => result.response().arrayBuffer(),
+			{ timeout: '30 seconds' },
+		),
+	)
 	if (bytes.byteLength === 0) {
-		throw new Error('Icon PNG conversion produced an empty image.')
+		return yield* Effect.fail(
+			new Error('Icon PNG conversion produced an empty image.'),
+		)
 	}
 	return bytes
-}
+})

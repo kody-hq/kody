@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -79,10 +80,12 @@ function setGlobal(
 test('repo push queue is on by default for every repo owner', async () => {
 	const { db, sources } = createRepoFlagTest()
 	expect(
-		await evaluateRepoFeatureFlag(db, key, {
-			sourceId: sources[0]!,
-			ownerId: ownerStableId,
-		}),
+		await runEdge(
+			evaluateRepoFeatureFlag(db, key, {
+				sourceId: sources[0]!,
+				ownerId: ownerStableId,
+			}),
+		),
 	).toEqual({ enabled: true, source: 'default', repoOverride: false })
 })
 
@@ -95,39 +98,47 @@ test('with the global switch off, the repo allowlist turns one repo on', async (
 		audience: 'everyone',
 	})
 	expect(
-		await evaluateRepoFeatureFlag(db, key, {
-			sourceId: target,
-			ownerId: ownerStableId,
-		}),
+		await runEdge(
+			evaluateRepoFeatureFlag(db, key, {
+				sourceId: target,
+				ownerId: ownerStableId,
+			}),
+		),
 	).toEqual({ enabled: false, source: 'global', repoOverride: false })
 
-	await setFeatureFlagRepoOverride(db, {
-		key,
-		sourceId: target,
-		enabled: true,
-		updatedByStableUserId: 'admin',
-	})
-	expect(
-		await evaluateRepoFeatureFlag(db, key, {
+	await runEdge(
+		setFeatureFlagRepoOverride(db, {
+			key,
 			sourceId: target,
-			ownerId: ownerStableId,
+			enabled: true,
+			updatedByStableUserId: 'admin',
 		}),
+	)
+	expect(
+		await runEdge(
+			evaluateRepoFeatureFlag(db, key, {
+				sourceId: target,
+				ownerId: ownerStableId,
+			}),
+		),
 	).toEqual({ enabled: true, source: 'override', repoOverride: true })
 	expect(
 		(
-			await evaluateRepoFeatureFlag(db, key, {
-				sourceId: other,
-				ownerId: ownerStableId,
-			})
+			await runEdge(
+				evaluateRepoFeatureFlag(db, key, {
+					sourceId: other,
+					ownerId: ownerStableId,
+				}),
+			)
 		).enabled,
 	).toBe(false)
-	expect(await listFeatureFlagRepoOverrides(db, key)).toEqual([
+	expect(await runEdge(listFeatureFlagRepoOverrides(db, key))).toEqual([
 		expect.objectContaining({ sourceId: target, enabled: true }),
 	])
 	expect(
-		await clearFeatureFlagRepoOverride(db, { key, sourceId: target }),
+		await runEdge(clearFeatureFlagRepoOverride(db, { key, sourceId: target })),
 	).toBe(true)
-	expect(await listFeatureFlagRepoOverrides(db, key)).toEqual([])
+	expect(await runEdge(listFeatureFlagRepoOverrides(db, key))).toEqual([])
 })
 
 test('a repo off-override beats a global on and an owner override', async () => {
@@ -143,17 +154,21 @@ test('a repo off-override beats a global on and an owner override', async () => 
 			`INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled) VALUES (?, 2, 1)`,
 		)
 		.run(key)
-	await setFeatureFlagRepoOverride(db, {
-		key,
-		sourceId: target,
-		enabled: false,
-		updatedByStableUserId: null,
-	})
-	expect(
-		await evaluateRepoFeatureFlag(db, key, {
+	await runEdge(
+		setFeatureFlagRepoOverride(db, {
+			key,
 			sourceId: target,
-			ownerId: ownerStableId,
+			enabled: false,
+			updatedByStableUserId: null,
 		}),
+	)
+	expect(
+		await runEdge(
+			evaluateRepoFeatureFlag(db, key, {
+				sourceId: target,
+				ownerId: ownerStableId,
+			}),
+		),
 	).toEqual({ enabled: false, source: 'override', repoOverride: true })
 })
 
@@ -167,22 +182,29 @@ test('experiments audience gates on the repo owner, resolved by stable id or per
 	})
 	for (const ownerId of [ownerStableId, orgOwnedId]) {
 		expect(
-			(await evaluateRepoFeatureFlag(db, key, { sourceId: target, ownerId }))
-				.enabled,
+			(
+				await runEdge(
+					evaluateRepoFeatureFlag(db, key, { sourceId: target, ownerId }),
+				)
+			).enabled,
 		).toBe(false)
 	}
 	sqlite.prepare(`UPDATE users SET experiments_opt_in = 1 WHERE id = 2`).run()
 	for (const ownerId of [ownerStableId, orgOwnedId]) {
 		expect(
-			await evaluateRepoFeatureFlag(db, key, { sourceId: target, ownerId }),
+			await runEdge(
+				evaluateRepoFeatureFlag(db, key, { sourceId: target, ownerId }),
+			),
 		).toEqual({ enabled: true, source: 'global', repoOverride: false })
 	}
 	expect(
 		(
-			await evaluateRepoFeatureFlag(db, key, {
-				sourceId: target,
-				ownerId: 'team-org',
-			})
+			await runEdge(
+				evaluateRepoFeatureFlag(db, key, {
+					sourceId: target,
+					ownerId: 'team-org',
+				}),
+			)
 		).enabled,
 	).toBe(false)
 })
@@ -194,29 +216,35 @@ test('percentage rollout buckets per repo, not per owner', async () => {
 		sources.map(
 			async (sourceId) =>
 				(
-					await evaluateRepoFeatureFlag(db, key, {
-						sourceId,
-						ownerId: ownerStableId,
-					})
+					await runEdge(
+						evaluateRepoFeatureFlag(db, key, {
+							sourceId,
+							ownerId: ownerStableId,
+						}),
+					)
 				).enabled,
 		),
 	)
 	// Same owner, different repos: both buckets are represented.
 	expect(results).toContain(true)
 	expect(results).toContain(false)
-	const again = await evaluateRepoFeatureFlag(db, key, {
-		sourceId: sources[0]!,
-		ownerId: ownerStableId,
-	})
+	const again = await runEdge(
+		evaluateRepoFeatureFlag(db, key, {
+			sourceId: sources[0]!,
+			ownerId: ownerStableId,
+		}),
+	)
 	expect(again.enabled).toBe(results[0])
 	expect(again.source).toBe('rollout')
 	setGlobal(sqlite, { enabled: true, rolloutPercent: 0, audience: 'everyone' })
 	expect(
 		(
-			await evaluateRepoFeatureFlag(db, key, {
-				sourceId: sources[0]!,
-				ownerId: ownerStableId,
-			})
+			await runEdge(
+				evaluateRepoFeatureFlag(db, key, {
+					sourceId: sources[0]!,
+					ownerId: ownerStableId,
+				}),
+			)
 		).enabled,
 	).toBe(false)
 })

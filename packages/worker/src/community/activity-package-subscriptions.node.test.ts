@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { CommunityActivityDispatchCancelledError } from './errors.ts'
 import {
@@ -5,6 +7,15 @@ import {
 	communityActivityRecordedTopic,
 } from './activity-subscription-event.ts'
 
+function effectMock<Args extends ReadonlyArray<unknown>, A>(
+	fn: (...args: Args) => A,
+) {
+	return (...args: Args) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(fn(...args)),
+			catch: (error) => error,
+		})
+}
 const mocks = vi.hoisted(() => ({
 	dispatchAdminPackageSubscriptionEvent: vi.fn(),
 	getCommunityActivityForAdmin: vi.fn(),
@@ -16,7 +27,7 @@ vi.mock('#worker/package-invocations/admin-package-subscriptions.ts', () => ({
 }))
 
 vi.mock('./service.ts', () => ({
-	getCommunityActivityForAdmin: mocks.getCommunityActivityForAdmin,
+	getCommunityActivityForAdmin: effectMock(mocks.getCommunityActivityForAdmin),
 }))
 
 const { dispatchCommunityActivityRecordedSubscriptionEvent } =
@@ -50,16 +61,18 @@ test('community activity dispatch builds metadata-only events through admin pack
 		],
 	)
 
-	const result = await dispatchCommunityActivityRecordedSubscriptionEvent({
-		env: {
-			APP_DB: {} as D1Database,
-			BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
-			APP_BASE_URL: 'https://heykody.dev',
-		},
-		eventId: 'event-1',
-		kind: 'rating',
-		activityId: 'rating-1',
-	})
+	const result = await runEdge(
+		dispatchCommunityActivityRecordedSubscriptionEvent({
+			env: {
+				APP_DB: {} as D1Database,
+				BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
+				APP_BASE_URL: 'https://heykody.dev',
+			},
+			eventId: 'event-1',
+			kind: 'rating',
+			activityId: 'rating-1',
+		}),
+	)
 
 	expect(mocks.getCommunityActivityForAdmin).toHaveBeenCalledWith({
 		db: expect.anything(),
@@ -106,15 +119,17 @@ test('community activity dispatch builds metadata-only events through admin pack
 
 	mocks.getCommunityActivityForAdmin.mockResolvedValue(null)
 	await expect(
-		dispatchCommunityActivityRecordedSubscriptionEvent({
-			env: {
-				APP_DB: {} as D1Database,
-				BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
-				APP_BASE_URL: 'https://heykody.dev',
-			},
-			eventId: 'event-deleted',
-			kind: 'fork',
-			activityId: 'fork-deleted',
-		}),
+		runEdge(
+			dispatchCommunityActivityRecordedSubscriptionEvent({
+				env: {
+					APP_DB: {} as D1Database,
+					BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
+					APP_BASE_URL: 'https://heykody.dev',
+				},
+				eventId: 'event-deleted',
+				kind: 'fork',
+				activityId: 'fork-deleted',
+			}),
+		),
 	).rejects.toBeInstanceOf(CommunityActivityDispatchCancelledError)
 })

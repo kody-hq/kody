@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	applyHomeOgVariant,
 	getHomeOgVariant,
@@ -313,21 +314,23 @@ function resolveRenderedPage(input: {
 }
 
 /** Render the generic OG image for a registered public page. */
-export async function renderPageOgImage(input: {
-	page: PublicOgPage
-	theme?: OgTheme
-	assets?: OgAssetsFetcher
-	/** Raw `og` query value. Only `/` (the home card) honors it. */
-	homeOg?: string | null
-}): Promise<Uint8Array<ArrayBuffer>> {
-	await ensureRenderPipelineReady({ assets: input.assets })
-	const rendered = resolveRenderedPage(input)
-	return renderOgImage(
-		createPageOgMarkup({
-			page: rendered.page,
-			theme: input.theme,
-			highlight: rendered.highlight,
-		}),
-		{ assets: input.assets },
-	)
-}
+export const renderPageOgImage = Effect.fn('og.page-image.renderPageOgImage')(
+	function* (input: {
+		page: PublicOgPage
+		theme?: OgTheme
+		assets?: OgAssetsFetcher
+		/** Raw `og` query value. Only `/` (the home card) honors it. */
+		homeOg?: string | null
+	}) {
+		yield* ensureRenderPipelineReady({ assets: input.assets })
+		const rendered = resolveRenderedPage(input)
+		return yield* renderOgImage(
+			createPageOgMarkup({
+				page: rendered.page,
+				theme: input.theme,
+				highlight: rendered.highlight,
+			}),
+			{ assets: input.assets },
+		)
+	},
+)

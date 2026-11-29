@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { readArtifactTreeAtCommit } from '#worker/repo/artifact-file.ts'
@@ -40,51 +47,71 @@ export function forkOriginCommitCandidates(input: {
 	return out
 }
 
-async function readPublishedAtCommit(input: {
-	env: Env
-	sourceId: string
-	commit: string
-}): Promise<Record<string, string> | null> {
-	try {
-		const published = await readPublishedSourceSnapshot({
-			env: input.env,
-			sourceId: input.sourceId,
-			publishedCommit: input.commit,
-		})
+const readPublishedAtCommit = Effect.fn(
+	'community.fork-origin-source.readPublishedAtCommit',
+)(function* (input: { env: Env; sourceId: string; commit: string }) {
+	const attempt48 = yield* Effect.gen(function* () {
+		const published = yield* legacy('readPublishedSourceSnapshot', () =>
+			readPublishedSourceSnapshot({
+				env: input.env,
+				sourceId: input.sourceId,
+				publishedCommit: input.commit,
+			}),
+		)
 		if (published?.files && Object.keys(published.files).length > 0) {
-			return published.files
+			return { value: published.files }
 		}
-	} catch (error) {
-		// Try the next source for this commit, unless the isolate ran out.
-		if (isCommunityForkResourceLimitCause(error)) {
-			rethrowCommunityForkFailure(error)
-		}
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				// Try the next source for this commit, unless the isolate ran out.
+				if (isCommunityForkResourceLimitCause(error)) {
+					rethrowCommunityForkFailure(error)
+				}
+			}),
+		),
+	)
+	if (attempt48) return attempt48.value
 	return null
-}
+})
 
-async function readMockSnapshotAtCommit(input: {
-	env: Env
-	repoId: string
-	commit: string
-}): Promise<Record<string, string> | null> {
-	try {
-		const treeSnapshot = await readArtifactSourceSnapshot({
-			env: input.env,
-			repoId: input.repoId,
-			commit: input.commit,
-		})
+const readMockSnapshotAtCommit = Effect.fn(
+	'community.fork-origin-source.readMockSnapshotAtCommit',
+)(function* (input: { env: Env; repoId: string; commit: string }) {
+	const attempt71 = yield* Effect.gen(function* () {
+		const treeSnapshot = yield* legacy('readArtifactSourceSnapshot', () =>
+			readArtifactSourceSnapshot({
+				env: input.env,
+				repoId: input.repoId,
+				commit: input.commit,
+			}),
+		)
 		if (treeSnapshot?.files && Object.keys(treeSnapshot.files).length > 0) {
-			return treeSnapshot.files
+			return { value: treeSnapshot.files }
 		}
-	} catch (error) {
-		// Fall through to git for this commit, unless the isolate ran out.
-		if (isCommunityForkResourceLimitCause(error)) {
-			rethrowCommunityForkFailure(error)
-		}
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				// Fall through to git for this commit, unless the isolate ran out.
+				if (isCommunityForkResourceLimitCause(error)) {
+					rethrowCommunityForkFailure(error)
+				}
+			}),
+		),
+	)
+	if (attempt71) return attempt71.value
 	return null
-}
+})
 
 function isMissingOriginObjectError(error: unknown) {
 	if (isArtifactsGitMissingObjectError(error)) return true
@@ -110,37 +137,47 @@ type GitTreeRead =
 	| { files: Record<string, string> }
 	| { files: null; failure?: unknown }
 
-async function readGitTreeAtCommit(input: {
-	env: Env
-	repoId: string
-	commit: string
-}): Promise<GitTreeRead> {
-	try {
-		const files = await readArtifactTreeAtCommit({
-			env: input.env,
-			repoId: input.repoId,
-			commit: input.commit,
-		})
+const readGitTreeAtCommit = Effect.fn(
+	'community.fork-origin-source.readGitTreeAtCommit',
+)(function* (input: { env: Env; repoId: string; commit: string }) {
+	return yield* Effect.gen(function* () {
+		const files = yield* legacy('readArtifactTreeAtCommit', () =>
+			readArtifactTreeAtCommit({
+				env: input.env,
+				repoId: input.repoId,
+				commit: input.commit,
+			}),
+		)
 		if (files && Object.keys(files).length > 0) {
-			return { files }
+			return { files } satisfies GitTreeRead
 		}
-		return { files: null }
-	} catch (error) {
-		// Transient Artifacts HTTP and isolate memory limits must stay 503 /
-		// resource errors — do not mask them as a missing snapshot.
-		if (
-			isCommunityForkResourceLimitCause(error) ||
-			isArtifactsGitTransientRemapError(error)
-		) {
-			rethrowCommunityForkFailure(error)
-		}
-		// Missing commit / repo: try the next candidate. Anything else (REST
-		// info/token failures, unexpected fetch errors) also tries the next
-		// candidate, but is surfaced as unavailable if nothing resolves.
-		if (isMissingOriginObjectError(error)) return { files: null }
-		return { files: null, failure: error }
-	}
-}
+		return { files: null } satisfies GitTreeRead
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				// Transient Artifacts HTTP and isolate memory limits must stay 503 /
+				// resource errors — do not mask them as a missing snapshot.
+				if (
+					isCommunityForkResourceLimitCause(error) ||
+					isArtifactsGitTransientRemapError(error)
+				) {
+					rethrowCommunityForkFailure(error)
+				}
+				// Missing commit / repo: try the next candidate. Anything else (REST
+				// info/token failures, unexpected fetch errors) also tries the next
+				// candidate, but is surfaced as unavailable if nothing resolves.
+				if (isMissingOriginObjectError(error))
+					return { files: null } satisfies GitTreeRead
+				return { files: null, failure: error } satisfies GitTreeRead
+			}),
+		),
+	)
+})
 
 /**
  * Resolve the file tree a fork will copy. For each candidate commit (HEAD /
@@ -150,13 +187,15 @@ async function readGitTreeAtCommit(input: {
  * `expectedPinnedCommit` to HEAD). Does not persist recovered trees into
  * another account's published-source KV.
  */
-export async function resolveForkOriginSourceFiles(input: {
+export const resolveForkOriginSourceFiles = Effect.fn(
+	'community.fork-origin-source.resolveForkOriginSourceFiles',
+)(function* (input: {
 	env: Env
 	sourceId: string | null | undefined
 	repoId: string | null | undefined
 	preferredCommit: string | null | undefined
 	fallbackCommits?: Array<string | null | undefined>
-}): Promise<ForkOriginSourceFiles | null> {
+}) {
 	const commits = forkOriginCommitCandidates({
 		preferredCommit: input.preferredCommit,
 		fallbackCommits: input.fallbackCommits,
@@ -167,7 +206,7 @@ export async function resolveForkOriginSourceFiles(input: {
 
 	for (const commit of commits) {
 		if (sourceId) {
-			const published = await readPublishedAtCommit({
+			const published = yield* readPublishedAtCommit({
 				env: input.env,
 				sourceId,
 				commit,
@@ -177,12 +216,12 @@ export async function resolveForkOriginSourceFiles(input: {
 					files: published,
 					commit,
 					source: 'published-snapshot',
-				}
+				} satisfies ForkOriginSourceFiles | null
 			}
 		}
 
 		if (repoId) {
-			const mock = await readMockSnapshotAtCommit({
+			const mock = yield* readMockSnapshotAtCommit({
 				env: input.env,
 				repoId,
 				commit,
@@ -192,10 +231,10 @@ export async function resolveForkOriginSourceFiles(input: {
 					files: mock,
 					commit,
 					source: 'artifact-snapshot-api',
-				}
+				} satisfies ForkOriginSourceFiles | null
 			}
 
-			const git = await readGitTreeAtCommit({
+			const git = yield* readGitTreeAtCommit({
 				env: input.env,
 				repoId,
 				commit,
@@ -205,15 +244,16 @@ export async function resolveForkOriginSourceFiles(input: {
 					files: git.files,
 					commit,
 					source: 'artifact-git-tree',
-				}
+				} satisfies ForkOriginSourceFiles | null
 			}
 			if ('failure' in git && gitFailure === null) gitFailure = git.failure
 		}
 	}
 
-	if (gitFailure !== null) throw toArtifactsGitUnavailableError(gitFailure)
+	if (gitFailure !== null)
+		return yield* Effect.fail(toArtifactsGitUnavailableError(gitFailure))
 	return null
-}
+})
 
 export function missingCommunityForkSnapshotMessage(listingId: string) {
 	return `Catalog entry snapshot for "${listingId}" was not found and could not be recovered from the origin repository.`

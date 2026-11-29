@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Fiber from 'effect/Fiber'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { sendPlatformFeedbackAcknowledgementEmail } from './acknowledgement-email.ts'
 import type { PlatformFeedbackDispatchQueueMessage } from './dispatch-queue-producer.ts'
@@ -28,41 +35,51 @@ function parsePlatformFeedbackDispatchQueueMessage(
  * path gets it without blocking insert or admin enqueue. Failures never fail
  * the queue message (package fan-out owns retry).
  */
-async function sendPlatformFeedbackAcknowledgementBestEffort(input: {
-	env: Env
-	feedbackId: string
-}) {
-	try {
-		const feedback = await getPlatformFeedbackForAdmin({
+const sendPlatformFeedbackAcknowledgementBestEffort = Effect.fn(
+	'platform-feedback.dispatch-queue.sendPlatformFeedbackAcknowledgementBestEffort',
+)(function* (input: { env: Env; feedbackId: string }) {
+	return yield* Effect.gen(function* () {
+		const feedback = yield* getPlatformFeedbackForAdmin({
 			db: input.env.APP_DB,
 			feedbackId: input.feedbackId,
 		})
-		if (!feedback) return
-		await sendPlatformFeedbackAcknowledgementEmail({
+		if (!feedback) return undefined
+		yield* sendPlatformFeedbackAcknowledgementEmail({
 			env: input.env,
 			feedback,
 		})
-	} catch (error) {
-		console.warn('platform-feedback-acknowledgement-email-failed', {
-			feedbackId: input.feedbackId,
-			error,
-		})
-		try {
-			Sentry.captureException(error, {
-				tags: { scope: 'platform-feedback-acknowledgement-email' },
-				extra: { feedbackId: input.feedbackId },
-			})
-		} catch {
-			// ignore Sentry bootstrap failures
-		}
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn('platform-feedback-acknowledgement-email-failed', {
+					feedbackId: input.feedbackId,
+					error,
+				})
+				yield* Effect.sync(() => {
+					Sentry.captureException(error, {
+						tags: { scope: 'platform-feedback-acknowledgement-email' },
+						extra: { feedbackId: input.feedbackId },
+					})
+				}).pipe(
+					Effect.catchCause(() =>
+						Effect.gen(function* () {
+							// ignore Sentry bootstrap failures
+						}),
+					),
+				)
+			}),
+		),
+	)
+})
 
-export async function handlePlatformFeedbackDispatchQueue(
-	batch: MessageBatch<unknown>,
-	env: Env,
-	_ctx: ExecutionContext,
-) {
+export const handlePlatformFeedbackDispatchQueue = Effect.fn(
+	'platform-feedback.dispatch-queue.handlePlatformFeedbackDispatchQueue',
+)(function* (batch: MessageBatch<unknown>, env: Env, _ctx: ExecutionContext) {
 	for (const queueMessage of batch.messages) {
 		const parsed = parsePlatformFeedbackDispatchQueueMessage(queueMessage.body)
 		if (!parsed) {
@@ -71,31 +88,41 @@ export async function handlePlatformFeedbackDispatchQueue(
 		}
 		// Start the receipt in parallel with admin fan-out so a slow email
 		// provider cannot delay package subscription dispatch.
-		const acknowledgement = sendPlatformFeedbackAcknowledgementBestEffort({
-			env,
-			feedbackId: parsed.feedbackId,
-		})
-		try {
-			await dispatchPlatformFeedbackSubmittedSubscriptionEvent({
+		const acknowledgement = yield* Effect.forkChild(
+			sendPlatformFeedbackAcknowledgementBestEffort({
+				env,
+				feedbackId: parsed.feedbackId,
+			}),
+		)
+		yield* Effect.gen(function* () {
+			yield* dispatchPlatformFeedbackSubmittedSubscriptionEvent({
 				env,
 				feedbackId: parsed.feedbackId,
 			})
 			queueMessage.ack()
-		} catch (error) {
-			if (error instanceof PlatformFeedbackDispatchCancelledError) {
-				queueMessage.ack()
-				continue
-			}
-			console.error('platform-feedback-dispatch-queue-processing-failed', {
-				queueMessageId: queueMessage.id,
-				feedbackId: parsed.feedbackId,
-				error,
-			})
-			queueMessage.retry({
-				delaySeconds: platformFeedbackDispatchRetryDelaySeconds,
-			})
-		} finally {
-			await acknowledgement
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const failure = Cause.squash(cause)
+					const error =
+						failure instanceof OutboundCallError
+							? outboundCause(failure)
+							: failure
+					if (error instanceof PlatformFeedbackDispatchCancelledError) {
+						queueMessage.ack()
+						return
+					}
+					console.error('platform-feedback-dispatch-queue-processing-failed', {
+						queueMessageId: queueMessage.id,
+						feedbackId: parsed.feedbackId,
+						error,
+					})
+					queueMessage.retry({
+						delaySeconds: platformFeedbackDispatchRetryDelaySeconds,
+					})
+				}),
+			),
+			Effect.ensuring(Fiber.await(acknowledgement).pipe(Effect.asVoid)),
+		)
 	}
-}
+})

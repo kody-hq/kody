@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import {
@@ -52,12 +53,14 @@ function setup() {
 		extra: Record<string, unknown> = {},
 		ip?: string,
 	) {
-		return requestNewsletterSignup({
-			env,
-			request: request(ip),
-			form: { email, turnstileToken: 'turnstile-token', ...extra },
-			now,
-		})
+		return runEdge(
+			requestNewsletterSignup({
+				env,
+				request: request(ip),
+				form: { email, turnstileToken: 'turnstile-token', ...extra },
+				now,
+			}),
+		)
 	}
 	function sentToken(call = -1) {
 		const input = mocks.sendNewsletterConfirmationEmail.mock.calls.at(call)![0]
@@ -65,7 +68,9 @@ function setup() {
 		return match![1]!
 	}
 	function confirm(token: string | null, at = now) {
-		return confirmNewsletterSignup({ env, request: request(), token, now: at })
+		return runEdge(
+			confirmNewsletterSignup({ env, request: request(), token, now: at }),
+		)
 	}
 	function user(email: string, optIn = 0, updatedAt: string | null = null) {
 		const id = 'a'.repeat(64)
@@ -97,7 +102,9 @@ function setup() {
 
 test('a sign-up only emails a confirmation link; the address joins the list when the link is confirmed, once', async () => {
 	const { signup, sentToken, confirm, recipients, rows, db } = setup()
-	expect(await signup('  New.Reader@Example.com ')).toEqual({ ok: true })
+	expect(await signup('  New.Reader@Example.com ')).toEqual({
+		ok: true,
+	})
 	expect(mocks.sendNewsletterConfirmationEmail).toHaveBeenCalledTimes(1)
 	expect(mocks.sendNewsletterConfirmationEmail.mock.calls[0]![0]).toMatchObject(
 		{
@@ -133,7 +140,10 @@ test('a sign-up only emails a confirmation link; the address joins the list when
 		},
 	])
 	// The link is single use.
-	expect(await confirm(token)).toEqual({ ok: false, error: 'invalid_link' })
+	expect(await confirm(token)).toEqual({
+		ok: false,
+		error: 'invalid_link',
+	})
 
 	// Unsubscribing through the admin capability removes the address from
 	// the opted-in audience and keeps the stable id.
@@ -187,7 +197,10 @@ test('expired, malformed, and missing tokens confirm nothing; a newer link repla
 	await signup('late@example.com')
 	const first = sentToken()
 	for (const token of [null, '', 'nope', 'A'.repeat(64), 'b'.repeat(64)])
-		expect(await confirm(token)).toEqual({ ok: false, error: 'invalid_link' })
+		expect(await confirm(token)).toEqual({
+			ok: false,
+			error: 'invalid_link',
+		})
 	expect(
 		await confirm(
 			first,
@@ -197,7 +210,10 @@ test('expired, malformed, and missing tokens confirm nothing; a newer link repla
 	await signup('late@example.com')
 	const second = sentToken()
 	expect(second).not.toBe(first)
-	expect(await confirm(first)).toEqual({ ok: false, error: 'invalid_link' })
+	expect(await confirm(first)).toEqual({
+		ok: false,
+		error: 'invalid_link',
+	})
 	expect((await recipients('all-users')).users).toEqual([])
 	expect(await confirm(second)).toEqual({ ok: true })
 	expect((await recipients()).users).toHaveLength(1)
@@ -215,7 +231,10 @@ test('invalid addresses are rejected without an email', async () => {
 		"o'connor@example.com",
 		`${'x'.repeat(250)}@example.com`,
 	])
-		expect(await signup(email)).toEqual({ ok: false, error: 'invalid_email' })
+		expect(await signup(email)).toEqual({
+			ok: false,
+			error: 'invalid_email',
+		})
 	expect(mocks.sendNewsletterConfirmationEmail).not.toHaveBeenCalled()
 	expect(rows()).toEqual([])
 })
@@ -373,7 +392,9 @@ test('a sign-up verifies its Turnstile token with siteverify before any email', 
 	const { signup, rows, siteverify } = setup()
 	mocks.sendNewsletterConfirmationEmail.mockClear()
 
-	await expect(signup('reader@example.com')).resolves.toEqual({ ok: true })
+	await expect(signup('reader@example.com')).resolves.toEqual({
+		ok: true,
+	})
 
 	expect(siteverify).toHaveBeenCalledTimes(1)
 	const [url, init] = siteverify.mock.calls[0]!

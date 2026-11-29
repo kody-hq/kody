@@ -1,17 +1,3 @@
-/**
- * Deterministic package-icon fallbacks for listings without community-icon.*.
- *
- * Taste is the constraint. A hash must never produce neon sludge, complementary
- * overlays, or high-chroma brown/olive. Every icon draws from a hand-tuned
- * analogous palette (wash + two ribbons + a deep ink) and the same spiral
- * composition, so the set reads as one designed family instead of random art.
- *
- * Soft overlapping color fields are a common generative-identicon idea — see
- * boring-avatars "marble" (MIT,
- * https://github.com/boringdesigners/boring-avatars). The spiral ribbons and
- * palettes here are original.
- */
-
 export const communityIconFallbackArtVersion = 1 as const
 
 type FallbackPalette = {

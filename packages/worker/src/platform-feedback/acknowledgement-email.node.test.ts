@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -21,6 +23,15 @@ import {
 import { platformFeedbackTestSchemaSql } from './test-schema.ts'
 import type { PlatformFeedbackRecord } from './types.ts'
 
+function effectMock<Args extends ReadonlyArray<unknown>, A>(
+	fn: (...args: Args) => A,
+) {
+	return (...args: Args) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(fn(...args)),
+			catch: (error) => error,
+		})
+}
 const captureException = vi.hoisted(() => vi.fn())
 
 vi.mock('@sentry/cloudflare', async () => {
@@ -43,7 +54,9 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('./package-subscriptions.ts', () => ({
-	dispatchPlatformFeedbackSubmittedSubscriptionEvent: async () => [],
+	dispatchPlatformFeedbackSubmittedSubscriptionEvent: effectMock(
+		async () => [],
+	),
 }))
 
 const { handlePlatformFeedbackDispatchQueue } =
@@ -253,18 +266,22 @@ test('platform feedback acknowledgement emails send once, skip unsafe recipients
 	const env = createEnv({ db, kv })
 
 	expect(
-		await sendPlatformFeedbackAcknowledgementEmail({
-			env: createEnv({ db }),
-			feedback: openFeedback,
-		}),
+		await runEdge(
+			sendPlatformFeedbackAcknowledgementEmail({
+				env: createEnv({ db }),
+				feedback: openFeedback,
+			}),
+		),
 	).toBe(false)
 	expect(sent).toHaveLength(0)
 
 	expect(
-		await sendPlatformFeedbackAcknowledgementEmail({
-			env,
-			feedback: openFeedback,
-		}),
+		await runEdge(
+			sendPlatformFeedbackAcknowledgementEmail({
+				env,
+				feedback: openFeedback,
+			}),
+		),
 	).toBe(true)
 	expect(sent).toHaveLength(1)
 	expect(sent[0]).toMatchObject({
@@ -290,10 +307,12 @@ test('platform feedback acknowledgement emails send once, skip unsafe recipients
 	).toEqual({ message_id: '<ack-1@email.cf.example>' })
 
 	expect(
-		await sendPlatformFeedbackAcknowledgementEmail({
-			env,
-			feedback: openFeedback,
-		}),
+		await runEdge(
+			sendPlatformFeedbackAcknowledgementEmail({
+				env,
+				feedback: openFeedback,
+			}),
+		),
 	).toBe(false)
 	expect(sent).toHaveLength(1)
 
@@ -324,14 +343,16 @@ test('platform feedback acknowledgement emails send once, skip unsafe recipients
 	for (const case_ of skipped) {
 		if (case_.user) seedUser(sqlite, case_.user)
 		expect(
-			await sendPlatformFeedbackAcknowledgementEmail({
-				env,
-				feedback: {
-					...openFeedback,
-					id: case_.id,
-					submitterUserId: case_.user?.stableUserId ?? 'missing-user',
-				},
-			}),
+			await runEdge(
+				sendPlatformFeedbackAcknowledgementEmail({
+					env,
+					feedback: {
+						...openFeedback,
+						id: case_.id,
+						submitterUserId: case_.user?.stableUserId ?? 'missing-user',
+					},
+				}),
+			),
 		).toBe(false)
 	}
 	expect(sent).toHaveLength(1)
@@ -349,14 +370,16 @@ test('platform feedback acknowledgement send failures release the claim, log, an
 	const env = createEnv({ db, kv })
 
 	expect(
-		await sendPlatformFeedbackAcknowledgementEmail({
-			env,
-			feedback: {
-				...openFeedback,
-				id: 'feedback-fail',
-				submitterUserId: 'user-fail',
-			},
-		}),
+		await runEdge(
+			sendPlatformFeedbackAcknowledgementEmail({
+				env,
+				feedback: {
+					...openFeedback,
+					id: 'feedback-fail',
+					submitterUserId: 'user-fail',
+				},
+			}),
+		),
 	).toBe(false)
 	expect(order).toEqual(['put', 'delete'])
 	expect(
@@ -384,15 +407,17 @@ async function drainDispatchQueue(env: Env, queueBodies: Array<unknown>) {
 		ack: vi.fn(),
 		retry: vi.fn(),
 	}))
-	await handlePlatformFeedbackDispatchQueue(
-		{
-			queue: 'kody-platform-feedback-dispatch',
-			messages,
-			ackAll: vi.fn(),
-			retryAll: vi.fn(),
-		} as unknown as MessageBatch<unknown>,
-		env,
-		{} as ExecutionContext,
+	await runEdge(
+		handlePlatformFeedbackDispatchQueue(
+			{
+				queue: 'kody-platform-feedback-dispatch',
+				messages,
+				ackAll: vi.fn(),
+				retryAll: vi.fn(),
+			} as unknown as MessageBatch<unknown>,
+			env,
+			{} as ExecutionContext,
+		),
 	)
 	return messages
 }

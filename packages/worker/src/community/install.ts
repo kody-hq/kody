@@ -1,3 +1,11 @@
+// effect-edge: Fork wait progress callback requires a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import * as Exit from 'effect/Exit'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { refreshSavedPackageProjection } from '#worker/package-registry/service.ts'
@@ -36,13 +44,19 @@ type ReportInstallProgress = (
 	update: InstallProgressUpdate,
 ) => void | Promise<void>
 
-async function reportInstallProgress(
+const reportInstallProgress = Effect.fn(
+	'community.install.reportInstallProgress',
+)(function* (
 	reportProgress: ReportInstallProgress | null | undefined,
 	update: InstallProgressUpdate,
 ) {
-	if (!reportProgress) return
-	await reportProgress(update)
-}
+	if (!reportProgress) return undefined
+	yield* outbound(
+		'community.install.reportInstallProgress',
+		() => reportProgress(update),
+		{ timeout: '30 seconds' },
+	)
+})
 
 function logInstallPhaseTiming(input: {
 	phase: string
@@ -128,10 +142,10 @@ type InstallCommunityListingInput = {
  * Idempotent per (owner, listing): a repeat or concurrent install returns
  * the existing fork (`alreadyInstalled`) instead of creating a duplicate.
  */
-export async function installCommunityListing(
-	input: InstallCommunityListingInput,
-): Promise<InstallCommunityListingResult> {
-	return await runIdempotentCommunityFork<InstallCommunityListingResult>(
+export const installCommunityListing = Effect.fn(
+	'community.install.installCommunityListing',
+)(function* (input: InstallCommunityListingInput) {
+	return yield* runIdempotentCommunityFork<InstallCommunityListingResult>(
 		{
 			env: input.env,
 			userId: input.userId,
@@ -139,12 +153,14 @@ export async function installCommunityListing(
 			kodyId: input.kodyId,
 			creatorUserId: input.creatorUserId,
 			onWaiting: () =>
-				reportInstallProgress(input.reportProgress, {
-					progress: 1,
-					total: 4,
-					message:
-						'A fork of this listing is already in progress; waiting for it instead of starting another.',
-				}),
+				runEdge(
+					reportInstallProgress(input.reportProgress, {
+						progress: 1,
+						total: 4,
+						message:
+							'A fork of this listing is already in progress; waiting for it instead of starting another.',
+					}),
+				),
 		},
 		{
 			existing: (fork) => existingInstallResult(input, fork, 'listing'),
@@ -165,7 +181,7 @@ export async function installCommunityListing(
 				),
 		},
 	)
-}
+})
 
 type InstallPrivatePackageForkInput = Omit<
 	InstallCommunityListingInput,
@@ -182,10 +198,10 @@ type InstallPrivatePackageForkInput = Omit<
  * fork row names the source package for upstream tracking. Idempotent per
  * (owner, source package).
  */
-export async function installPrivatePackageFork(
-	input: InstallPrivatePackageForkInput,
-): Promise<InstallCommunityListingResult> {
-	return await runIdempotentPrivatePackageFork<InstallCommunityListingResult>(
+export const installPrivatePackageFork = Effect.fn(
+	'community.install.installPrivatePackageFork',
+)(function* (input: InstallPrivatePackageForkInput) {
+	return yield* runIdempotentPrivatePackageFork<InstallCommunityListingResult>(
 		{
 			env: input.env,
 			userId: input.userId,
@@ -194,12 +210,14 @@ export async function installPrivatePackageFork(
 			sourcePackage: input.sourcePackage,
 			reader: input.reader,
 			onWaiting: () =>
-				reportInstallProgress(input.reportProgress, {
-					progress: 1,
-					total: 4,
-					message:
-						'A fork of this package is already in progress; waiting for it instead of starting another.',
-				}),
+				runEdge(
+					reportInstallProgress(input.reportProgress, {
+						progress: 1,
+						total: 4,
+						message:
+							'A fork of this package is already in progress; waiting for it instead of starting another.',
+					}),
+				),
 		},
 		{
 			existing: (fork) => existingInstallResult(input, fork, 'package'),
@@ -221,20 +239,24 @@ export async function installPrivatePackageFork(
 				),
 		},
 	)
-}
+})
 
-async function existingInstallResult(
+const existingInstallResult = Effect.fn(
+	'community.install.existingInstallResult',
+)(function* (
 	input: Pick<
 		InstallCommunityListingInput,
 		'env' | 'userId' | 'expectedPackageScope'
 	>,
 	fork: CommunityForkRecord,
 	subject: 'listing' | 'package',
-): Promise<InstallCommunityListingResult> {
-	const saved = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.userId,
-		packageId: fork.forkedPackageId,
-	})
+) {
+	const saved = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.userId,
+			packageId: fork.forkedPackageId,
+		}),
+	)
 	const packageScope = input.expectedPackageScope.replace(/^@/, '')
 	const targetName = saved?.name ?? `@${packageScope}/${fork.targetKodyId}`
 	const summary: InstallForkSummary = {
@@ -253,36 +275,42 @@ async function existingInstallResult(
 			subject,
 		}),
 	}
-	if (saved) return { ...summary, status: 'installed' }
+	if (saved)
+		return {
+			...summary,
+			status: 'installed',
+		} satisfies InstallCommunityListingResult
 	return {
 		...summary,
 		status: 'adaptation_required',
 		failedChecks: [],
 		crossScopeReferences: [],
-	}
-}
+	} satisfies InstallCommunityListingResult
+})
 
-async function createCommunityInstall(
+const createCommunityInstall = Effect.fn(
+	'community.install.createCommunityInstall',
+)(function* (
 	input: Omit<
 		InstallCommunityListingInput,
 		'listingId' | 'expectedPinnedCommit'
 	> & { listingId?: string },
 	claimId: string,
-	prepareFork: () => Promise<PreparedCommunityFork>,
-): Promise<InstallCommunityListingResult> {
-	const installStartedAt = Date.now()
-	await reportInstallProgress(input.reportProgress, {
+	prepareFork: () => Effect.Effect<PreparedCommunityFork, unknown>,
+) {
+	const installStartedAt = yield* Clock.currentTimeMillis
+	yield* reportInstallProgress(input.reportProgress, {
 		progress: 1,
 		total: 4,
 		message: input.listingId
 			? 'Forking the listing into your account — source sync inbound…'
 			: 'Forking the package into your account.',
 	})
-	const prepareStartedAt = Date.now()
-	const prepared = await prepareFork()
+	const prepareStartedAt = yield* Clock.currentTimeMillis
+	const prepared = yield* prepareFork()
 	logInstallPhaseTiming({
 		phase: 'install-prepare',
-		durationMs: Date.now() - prepareStartedAt,
+		durationMs: (yield* Clock.currentTimeMillis) - prepareStartedAt,
 		listingId: input.listingId,
 		packageId: prepared.packageId,
 		filesCount: Object.keys(prepared.files).length,
@@ -292,36 +320,55 @@ async function createCommunityInstall(
 	// reads the owner package's source root), and forked entity sources are
 	// created with the default manifest path and root — see ensureEntitySource
 	// in persistPreparedCommunityFork.
-	await reportInstallProgress(input.reportProgress, {
+	yield* reportInstallProgress(input.reportProgress, {
 		progress: 2,
 		total: 4,
 		message:
 			'Typechecking and bundling npm deps — overlapping Artifacts bootstrap…',
 	})
-	const overlapStartedAt = Date.now()
-	const persistPromise = persistPreparedCommunityFork(prepared, { claimId })
-	const checksPromise = runRepoChecks({
-		workspace: createSnapshotFilesWorkspace(prepared.files),
-		manifestPath: 'package.json',
-		sourceRoot: '/',
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		expectedPackageScope: input.expectedPackageScope,
-		requirePackageDocs: false,
-		// Phase 1 stamp is authoring-publish only; forks stay adaptable (#3836).
-		enforceCredentialStamp: false,
-	})
+	const overlapStartedAt = yield* Clock.currentTimeMillis
+	const persistEffect = persistPreparedCommunityFork(prepared, { claimId })
+	const checksEffect = legacy('runRepoChecks', () =>
+		runRepoChecks({
+			workspace: createSnapshotFilesWorkspace(prepared.files),
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			expectedPackageScope: input.expectedPackageScope,
+			requirePackageDocs: false,
+			// Phase 1 stamp is authoring-publish only; forks stay adaptable (#3836).
+			enforceCredentialStamp: false,
+		}),
+	)
 	// Overlap is safe only if both sides finish before we return. Promise.all
 	// would reject as soon as checks throw and abandon an in-flight persist,
 	// leaving a fork the client never received (retry then collides).
-	const [persistSettled, checksSettled] = await Promise.allSettled([
-		persistPromise,
-		checksPromise,
-	])
+	const [persistSettled, checksSettled] = yield* Effect.all(
+		[
+			persistEffect.pipe(
+				Effect.exit,
+				Effect.map((exit) =>
+					Exit.isSuccess(exit)
+						? { status: 'fulfilled' as const, value: exit.value }
+						: { status: 'rejected' as const, reason: Cause.squash(exit.cause) },
+				),
+			),
+			checksEffect.pipe(
+				Effect.exit,
+				Effect.map((exit) =>
+					Exit.isSuccess(exit)
+						? { status: 'fulfilled' as const, value: exit.value }
+						: { status: 'rejected' as const, reason: Cause.squash(exit.cause) },
+				),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	logInstallPhaseTiming({
 		phase: 'install-persist-and-checks',
-		durationMs: Date.now() - overlapStartedAt,
+		durationMs: (yield* Clock.currentTimeMillis) - overlapStartedAt,
 		listingId: input.listingId,
 		packageId:
 			persistSettled.status === 'fulfilled'
@@ -341,10 +388,10 @@ async function createCommunityInstall(
 						: 'checks-failed',
 	})
 	if (persistSettled.status === 'rejected') {
-		throw persistSettled.reason
+		return yield* Effect.fail(persistSettled.reason)
 	}
 	if (checksSettled.status === 'rejected') {
-		throw checksSettled.reason
+		return yield* Effect.fail(checksSettled.reason)
 	}
 	const fork = persistSettled.value
 	// Overlapped checks used the prepared pin snapshot. When Artifacts dest
@@ -352,17 +399,19 @@ async function createCommunityInstall(
 	// projecting so install does not publish different contents than the fork.
 	let checks = checksSettled.value
 	if (fork.files !== prepared.files) {
-		checks = await runRepoChecks({
-			workspace: createSnapshotFilesWorkspace(fork.files),
-			manifestPath: 'package.json',
-			sourceRoot: '/',
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			expectedPackageScope: input.expectedPackageScope,
-			requirePackageDocs: false,
-			enforceCredentialStamp: false,
-		})
+		checks = yield* legacy('runRepoChecks', () =>
+			runRepoChecks({
+				workspace: createSnapshotFilesWorkspace(fork.files),
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				expectedPackageScope: input.expectedPackageScope,
+				requirePackageDocs: false,
+				enforceCredentialStamp: false,
+			}),
+		)
 	}
 	const summary: InstallForkSummary = {
 		forkId: fork.forkId,
@@ -374,7 +423,7 @@ async function createCommunityInstall(
 		leftoverOriginReferences: fork.leftoverOriginReferences,
 	}
 	if (!checks.ok) {
-		await reportInstallProgress(input.reportProgress, {
+		yield* reportInstallProgress(input.reportProgress, {
 			progress: 4,
 			total: 4,
 			message:
@@ -382,7 +431,7 @@ async function createCommunityInstall(
 		})
 		logInstallPhaseTiming({
 			phase: 'install-total',
-			durationMs: Date.now() - installStartedAt,
+			durationMs: (yield* Clock.currentTimeMillis) - installStartedAt,
 			listingId: input.listingId,
 			packageId: fork.packageId,
 			status: 'adaptation_required',
@@ -392,10 +441,10 @@ async function createCommunityInstall(
 			status: 'adaptation_required',
 			failedChecks: checks.results.filter((check) => !check.ok),
 			crossScopeReferences: fork.crossScopeReferences,
-		}
+		} satisfies InstallCommunityListingResult
 	}
 
-	await reportInstallProgress(input.reportProgress, {
+	yield* reportInstallProgress(input.reportProgress, {
 		progress: 3,
 		total: 4,
 		message: 'Publishing and indexing — almost ready to invoke…',
@@ -403,49 +452,52 @@ async function createCommunityInstall(
 	// The installer publishes the fork, so its app acts as their profile.
 	// Outside the profiles rollout a fork keeps no publisher, as before.
 	// Remove when: the profiles flag is on for everyone (ADR 0104 rollout).
+	const creatorUserId = input.creatorUserId
 	if (
-		input.creatorUserId &&
-		(await isProfilesEnabledFor(
-			input.env.APP_DB,
-			input.creatorUserId,
-			input.userId,
+		creatorUserId &&
+		(yield* legacy('isProfilesEnabledFor', () =>
+			isProfilesEnabledFor(input.env.APP_DB, creatorUserId, input.userId),
 		))
 	) {
-		await recordPackageAppPublish({
-			db: input.env.APP_DB,
-			scope: { orgId: input.userId, packageId: fork.packageId },
-			personId: input.creatorUserId,
-		})
+		yield* legacy('recordPackageAppPublish', () =>
+			recordPackageAppPublish({
+				db: input.env.APP_DB,
+				scope: { orgId: input.userId, packageId: fork.packageId },
+				personId: creatorUserId,
+			}),
+		)
 	}
-	const projectionStartedAt = Date.now()
-	await refreshSavedPackageProjection({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		userEmail: input.userEmail,
-		packageId: fork.packageId,
-		sourceId: fork.sourceId,
-		sourceFiles: fork.files,
-		waitUntil: input.waitUntil,
-		creatorUserId: input.creatorUserId ?? null,
-		audit: optionalOrgAuditWriter(input.env, {
-			userId: input.creatorUserId ?? null,
+	const projectionStartedAt = yield* Clock.currentTimeMillis
+	yield* legacy('refreshSavedPackageProjection', () =>
+		refreshSavedPackageProjection({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			userEmail: input.userEmail,
+			packageId: fork.packageId,
+			sourceId: fork.sourceId,
+			sourceFiles: fork.files,
+			waitUntil: input.waitUntil,
+			creatorUserId: input.creatorUserId ?? null,
+			audit: optionalOrgAuditWriter(input.env, {
+				userId: input.creatorUserId ?? null,
+			}),
 		}),
-	})
+	)
 	logInstallPhaseTiming({
 		phase: 'install-projection',
-		durationMs: Date.now() - projectionStartedAt,
+		durationMs: (yield* Clock.currentTimeMillis) - projectionStartedAt,
 		listingId: input.listingId,
 		packageId: fork.packageId,
 	})
-	await reportInstallProgress(input.reportProgress, {
+	yield* reportInstallProgress(input.reportProgress, {
 		progress: 4,
 		total: 4,
 		message: 'Installed. Your new package is live.',
 	})
 	logInstallPhaseTiming({
 		phase: 'install-total',
-		durationMs: Date.now() - installStartedAt,
+		durationMs: (yield* Clock.currentTimeMillis) - installStartedAt,
 		listingId: input.listingId,
 		packageId: fork.packageId,
 		status: 'installed',
@@ -453,5 +505,5 @@ async function createCommunityInstall(
 	return {
 		...summary,
 		status: 'installed',
-	}
-}
+	} satisfies InstallCommunityListingResult
+})

@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	loadMatchingPackageSubscriptions,
@@ -32,8 +39,6 @@ function communityForkUpstreamUpdatedAliasParams(
 	return buildCommunityForkUpstreamUpdatedEvent(input)
 }
 
-type FollowAliasInvokeResult = 'delivered' | 'zero_credits' | 'none' | 'failed'
-
 /**
  * Compatibility alias for one fork. Emitted from the follow pipeline when a
  * `follow.published` delivery corresponds to a community listing pin move.
@@ -42,21 +47,25 @@ type FollowAliasInvokeResult = 'delivered' | 'zero_credits' | 'none' | 'failed'
  * for retry.
  * Remove when: no package subscription listens for the fork upstream-updated alias.
  */
-export async function deliverCommunityForkUpstreamUpdatedAlias(input: {
+export const deliverCommunityForkUpstreamUpdatedAlias = Effect.fn(
+	'community.fork-upstream-updated-package-subscriptions.deliverCommunityForkUpstreamUpdatedAlias',
+)(function* (input: {
 	env: Env
 	baseUrl?: string
 	alias: CommunityForkUpstreamUpdatedAliasInput
-}): Promise<FollowAliasInvokeResult> {
+}) {
 	const baseUrl = input.baseUrl ?? getAppBaseUrl({ env: input.env })
 	const params = communityForkUpstreamUpdatedAliasParams(input.alias)
 	let subscriptions: Array<LoadedPackageSubscription> = []
-	try {
-		const loaded = await loadMatchingPackageSubscriptions({
-			env: input.env,
-			baseUrl,
-			userId: input.alias.fork.forkerUserId,
-			topic: communityForkUpstreamUpdatedTopic,
-		})
+	const attempt53 = yield* Effect.gen(function* () {
+		const loaded = yield* legacy('loadMatchingPackageSubscriptions', () =>
+			loadMatchingPackageSubscriptions({
+				env: input.env,
+				baseUrl,
+				userId: input.alias.fork.forkerUserId,
+				topic: communityForkUpstreamUpdatedTopic,
+			}),
+		)
 		if (loaded.discoveryErrors.length > 0) {
 			console.error('community-fork-upstream-updated-discovery-failed', {
 				forkId: input.alias.fork.id,
@@ -69,51 +78,68 @@ export async function deliverCommunityForkUpstreamUpdatedAlias(input: {
 				payload: params as unknown as Record<string, unknown>,
 			}),
 		)
-	} catch (error) {
-		console.error('community-fork-upstream-updated-discovery-failed', {
-			forkId: input.alias.fork.id,
-			error,
-		})
-		return 'failed'
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.error('community-fork-upstream-updated-discovery-failed', {
+					forkId: input.alias.fork.id,
+					error,
+				})
+				return { value: 'failed' }
+			}),
+		),
+	)
+	if (attempt53) return attempt53.value
 	if (subscriptions.length === 0) return 'none'
 	let delivered = false
 	let zeroCredits = false
 	let failed = false
 	for (const { savedPackage } of subscriptions) {
-		try {
-			const response = await invokePackageSubscription({
-				env: input.env,
-				baseUrl,
-				savedPackage,
-				topic: communityForkUpstreamUpdatedTopic,
-				params: params as unknown as Record<string, unknown>,
-				idempotencyKey: `community-fork-upstream-updated:${input.alias.listing.id}:${input.alias.current.pinnedCommit}:${input.alias.fork.id}:${savedPackage.id}`,
-				source: 'community-fork-upstream-updated',
-				request: {
-					kind: 'platform-event',
-					sourceId: 'community-fork-upstream-updated',
-				},
-				actorTokenId: communityForkUpstreamUpdatedSubscriptionActorTokenId,
-				audience: {
-					resource: { type: 'package', id: input.alias.fork.forkedPackageId },
-				},
-			})
+		yield* Effect.gen(function* () {
+			const response = yield* legacy('invokePackageSubscription', () =>
+				invokePackageSubscription({
+					env: input.env,
+					baseUrl,
+					savedPackage,
+					topic: communityForkUpstreamUpdatedTopic,
+					params: params as unknown as Record<string, unknown>,
+					idempotencyKey: `community-fork-upstream-updated:${input.alias.listing.id}:${input.alias.current.pinnedCommit}:${input.alias.fork.id}:${savedPackage.id}`,
+					source: 'community-fork-upstream-updated',
+					request: {
+						kind: 'platform-event',
+						sourceId: 'community-fork-upstream-updated',
+					},
+					actorTokenId: communityForkUpstreamUpdatedSubscriptionActorTokenId,
+					audience: {
+						resource: { type: 'package', id: input.alias.fork.forkedPackageId },
+					},
+				}),
+			)
 			if (response.status === 429) {
 				zeroCredits = true
-				continue
+				return
 			}
 			delivered = true
-		} catch (error) {
-			failed = true
-			console.error('community-fork-upstream-updated-invocation-failed', {
-				forkId: input.alias.fork.id,
-				packageId: savedPackage.id,
-				error,
-			})
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+					failed = true
+					console.error('community-fork-upstream-updated-invocation-failed', {
+						forkId: input.alias.fork.id,
+						packageId: savedPackage.id,
+						error,
+					})
+				}),
+			),
+		)
 	}
 	if (zeroCredits) return 'zero_credits'
 	if (failed && !delivered) return 'failed'
 	return delivered ? 'delivered' : 'none'
-}
+})

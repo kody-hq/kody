@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { packageNameLeafPattern } from '#worker/package-registry/package-name.ts'
 
 /** Cap alternate probes so a packed account cannot spin forever. */
@@ -26,19 +27,21 @@ export function communityForkAlternateLeafCandidates(
  * targets; `isLeafTaken` probes live saved packages (and anything else the
  * caller cares about).
  */
-export async function resolveCommunityForkAlternateLeaf(input: {
+export const resolveCommunityForkAlternateLeaf = Effect.fn(
+	'community.allocate-fork-leaf.resolveCommunityForkAlternateLeaf',
+)(function* (input: {
 	preferredLeaf: string
 	reservedLeaves: ReadonlySet<string>
-	isLeafTaken: (leaf: string) => Promise<boolean>
+	isLeafTaken: (leaf: string) => Effect.Effect<boolean, unknown>
 	maxAttempts?: number
-}): Promise<string | null> {
+}) {
 	for (const candidate of communityForkAlternateLeafCandidates(
 		input.preferredLeaf,
 		input.maxAttempts,
 	)) {
 		if (input.reservedLeaves.has(candidate)) continue
-		if (await input.isLeafTaken(candidate)) continue
+		if (yield* input.isLeafTaken(candidate)) continue
 		return candidate
 	}
 	return null
-}
+})

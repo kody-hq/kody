@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { routes } from '#universal/routes.ts'
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
@@ -67,23 +70,23 @@ function normalizeSlug(value: string) {
  * The package a URL slug addresses: the live owner of the slug, or the package
  * that retired it. `retired` means the slug now redirects elsewhere.
  */
-async function findSavedPackageForSlug(input: {
-	db: D1Database
-	ownerUserId: string
-	slug: string
-}): Promise<{ savedPackage: SavedPackageRecord; retired: boolean } | null> {
-	const savedPackage = await resolveSavedPackageRef(input.db, {
-		userId: input.ownerUserId,
-		ref: input.slug,
-		match: 'slug',
-		followRedirects: true,
-	})
+const findSavedPackageForSlug = Effect.fn(
+	'community.package-url.findSavedPackageForSlug',
+)(function* (input: { db: D1Database; ownerUserId: string; slug: string }) {
+	const savedPackage = yield* legacy('resolveSavedPackageRef', () =>
+		resolveSavedPackageRef(input.db, {
+			userId: input.ownerUserId,
+			ref: input.slug,
+			match: 'slug',
+			followRedirects: true,
+		}),
+	)
 	if (!savedPackage) return null
 	return {
 		savedPackage,
 		retired: getPackageNameLeaf(savedPackage.name) !== input.slug,
-	}
-}
+	} satisfies { savedPackage: SavedPackageRecord; retired: boolean } | null
+})
 
 /**
  * The active listing published at a URL slug, plus the package the slug
@@ -91,31 +94,34 @@ async function findSavedPackageForSlug(input: {
  * package takes that local slug, so the slug's package is dropped rather than
  * paired with a listing it does not belong to.
  */
-async function findListingAndSavedPackageForSlug(input: {
-	db: D1Database
-	ownerUserId: string
-	slug: string
-}) {
-	const [listingAtSlug, found] = await Promise.all([
-		getCommunityListingByOwnerAndKodyId(input.db, {
-			ownerUserId: input.ownerUserId,
-			kodyId: input.slug,
-		}),
-		findSavedPackageForSlug(input),
-	])
+const findListingAndSavedPackageForSlug = Effect.fn(
+	'community.package-url.findListingAndSavedPackageForSlug',
+)(function* (input: { db: D1Database; ownerUserId: string; slug: string }) {
+	const [listingAtSlug, found] = yield* Effect.all(
+		[
+			getCommunityListingByOwnerAndKodyId(input.db, {
+				ownerUserId: input.ownerUserId,
+				kodyId: input.slug,
+			}),
+			findSavedPackageForSlug(input),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const belongsToListing =
 		!listingAtSlug || found?.savedPackage.id === listingAtSlug.packageId
 	return { listingAtSlug, found: belongsToListing ? found : null }
-}
+})
 
-async function getActiveListingForPackage(input: {
+const getActiveListingForPackage = Effect.fn(
+	'community.package-url.getActiveListingForPackage',
+)(function* (input: {
 	db: D1Database
 	ownerUserId: string
 	packageId: string
 }) {
-	const listing = await getCommunityListingByOwnerAndPackage(input.db, input)
+	const listing = yield* getCommunityListingByOwnerAndPackage(input.db, input)
 	return listing?.status === 'active' ? listing : null
-}
+})
 
 /**
  * Resolve `/@username/slug` to the listing it addresses, or to the canonical
@@ -123,11 +129,9 @@ async function getActiveListingForPackage(input: {
  * which the caller renders as a 404 — never as a redirect, so a retired pair
  * cannot be used to bounce visitors at an unrelated package.
  */
-export async function resolveCommunityPackageUrl(input: {
-	db: D1Database
-	username: string
-	kodyId: string
-}): Promise<CommunityPackageUrlTarget | null> {
+export const resolveCommunityPackageUrl = Effect.fn(
+	'community.package-url.resolveCommunityPackageUrl',
+)(function* (input: { db: D1Database; username: string; kodyId: string }) {
 	const requestedUsername = input.username.trim()
 	const requestedSlug = input.kodyId.trim()
 	const username = normalizeUsername(requestedUsername)
@@ -139,20 +143,24 @@ export async function resolveCommunityPackageUrl(input: {
 	const moved = username !== requestedUsername || slug !== requestedSlug
 
 	{
-		const identity = await findPublicOwnerIdentityByHandle({
-			db: input.db,
-			handle: username,
-		})
-		if (identity) {
-			const { listingAtSlug, found } = await findListingAndSavedPackageForSlug({
+		const identity = yield* legacy('findPublicOwnerIdentityByHandle', () =>
+			findPublicOwnerIdentityByHandle({
 				db: input.db,
-				ownerUserId: identity.ownerId,
-				slug,
-			})
+				handle: username,
+			}),
+		)
+		if (identity) {
+			const { listingAtSlug, found } = yield* findListingAndSavedPackageForSlug(
+				{
+					db: input.db,
+					ownerUserId: identity.ownerId,
+					slug,
+				},
+			)
 			const listing =
 				listingAtSlug ??
 				(found
-					? await getActiveListingForPackage({
+					? yield* getActiveListingForPackage({
 							db: input.db,
 							ownerUserId: identity.ownerId,
 							packageId: found.savedPackage.id,
@@ -166,22 +174,20 @@ export async function resolveCommunityPackageUrl(input: {
 				listingId: listing.id,
 				username: identity.handle,
 				kodyId: listing.kodyId,
-			}
+			} satisfies CommunityPackageUrlTarget | null
 		}
 	}
 	return null
-}
+})
 
 /**
  * Resolve `/@username/slug` to a saved package and optional community
  * listing. Used by the canonical package page so owners can open unpublished
  * packages at the same URL visitors use for listings.
  */
-export async function resolvePackagePageUrl(input: {
-	db: D1Database
-	username: string
-	kodyId: string
-}): Promise<PackagePageUrlTarget | null> {
+export const resolvePackagePageUrl = Effect.fn(
+	'community.package-url.resolvePackagePageUrl',
+)(function* (input: { db: D1Database; username: string; kodyId: string }) {
 	const requestedUsername = input.username.trim()
 	const requestedSlug = input.kodyId.trim()
 	const username = normalizeUsername(requestedUsername)
@@ -191,34 +197,40 @@ export async function resolvePackagePageUrl(input: {
 	const moved = username !== requestedUsername || slug !== requestedSlug
 
 	{
-		const identity = await findPublicOwnerIdentityByHandle({
-			db: input.db,
-			handle: username,
-		})
+		const identity = yield* legacy('findPublicOwnerIdentityByHandle', () =>
+			findPublicOwnerIdentityByHandle({
+				db: input.db,
+				handle: username,
+			}),
+		)
 		if (identity) {
 			const ownerUserId = identity.ownerId
-			const { listingAtSlug, found } = await findListingAndSavedPackageForSlug({
-				db: input.db,
-				ownerUserId,
-				slug,
-			})
+			const { listingAtSlug, found } = yield* findListingAndSavedPackageForSlug(
+				{
+					db: input.db,
+					ownerUserId,
+					slug,
+				},
+			)
 			let savedPackage = found && !found.retired ? found.savedPackage : null
 			// Listing `kody_id` only moves on republish, so a slug can still
 			// address a listing whose package has a new local slug.
 			const listing =
 				listingAtSlug ??
 				(savedPackage
-					? await getActiveListingForPackage({
+					? yield* getActiveListingForPackage({
 							db: input.db,
 							ownerUserId,
 							packageId: savedPackage.id,
 						})
 					: null)
 			if (!savedPackage && listing) {
-				savedPackage = await getSavedPackageById(input.db, {
-					userId: ownerUserId,
-					packageId: listing.packageId,
-				})
+				savedPackage = yield* legacy('getSavedPackageById', () =>
+					getSavedPackageById(input.db, {
+						userId: ownerUserId,
+						packageId: listing.packageId,
+					}),
+				)
 			}
 			const packageId = savedPackage?.id ?? listing?.packageId
 			if (packageId) {
@@ -254,7 +266,7 @@ export async function resolvePackagePageUrl(input: {
 			}
 
 			if (!found) return null
-			const currentListing = await getActiveListingForPackage({
+			const currentListing = yield* getActiveListingForPackage({
 				db: input.db,
 				ownerUserId,
 				packageId: found.savedPackage.id,
@@ -268,11 +280,11 @@ export async function resolvePackagePageUrl(input: {
 				packageId: found.savedPackage.id,
 				listingId: currentListing?.id ?? null,
 				listingKodyId: currentListing?.kodyId ?? null,
-			}
+			} satisfies PackagePageUrlTarget | null
 		}
 	}
 	return null
-}
+})
 
 // New retire rows write only `package_slug_redirects` (#1909 phase 2). Release
 // and delete still clear leftover `package_kody_id_redirects` rows so a claimed
@@ -294,27 +306,31 @@ const packageSlugRedirectCleanupTables = [
  * left by a package that no longer owns the name, and letting it stand would
  * forward the new package's own URL to an unrelated one.
  */
-export async function releasePackageSlugRedirect(input: {
-	db: D1Database
-	userId: string
-	slug: string
-}) {
+export const releasePackageSlugRedirect = Effect.fn(
+	'community.package-url.releasePackageSlugRedirect',
+)(function* (input: { db: D1Database; userId: string; slug: string }) {
 	const slug = normalizeSlug(input.slug)
-	if (!slug) return
-	await input.db.batch(
-		packageSlugRedirectCleanupTables.map(({ table, slugColumn }) =>
-			input.db
-				.prepare(`DELETE FROM ${table} WHERE user_id = ? AND ${slugColumn} = ?`)
-				.bind(input.userId, slug),
+	if (!slug) return undefined
+	yield* d1('community.package-url.releasePackageSlugRedirect.batch', () =>
+		input.db.batch(
+			packageSlugRedirectCleanupTables.map(({ table, slugColumn }) =>
+				input.db
+					.prepare(
+						`DELETE FROM ${table} WHERE user_id = ? AND ${slugColumn} = ?`,
+					)
+					.bind(input.userId, slug),
+			),
 		),
 	)
-}
+})
 
 /**
  * Retire the slug a package just moved away from, so links shared under the
  * old slug follow the package to its new one.
  */
-export async function retirePackageSlug(input: {
+export const retirePackageSlug = Effect.fn(
+	'community.package-url.retirePackageSlug',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	packageId: string
@@ -323,51 +339,55 @@ export async function retirePackageSlug(input: {
 }) {
 	const oldSlug = normalizeSlug(input.oldSlug)
 	const newSlug = normalizeSlug(input.newSlug)
-	if (!oldSlug || oldSlug === newSlug) return
+	if (!oldSlug || oldSlug === newSlug) return undefined
 	const { table, slugColumn } = packageSlugRedirectWriteTable
-	await input.db.batch([
-		// Drop any leftover legacy row for the new live slug so it cannot
-		// shadow the package through the read fallback.
-		// Permanent: a renamed account keeps its immutable org slug.
-		...packageSlugRedirectCleanupTables.map(
-			({ table: cleanupTable, slugColumn: cleanupColumn }) =>
-				input.db
-					.prepare(
-						`DELETE FROM ${cleanupTable} WHERE user_id = ? AND ${cleanupColumn} = ?`,
-					)
-					.bind(input.userId, newSlug),
-		),
-		input.db
-			.prepare(
-				`INSERT INTO ${table} (user_id, ${slugColumn}, package_id)
+	yield* d1('community.package-url.retirePackageSlug.batch', () =>
+		input.db.batch([
+			// Drop any leftover legacy row for the new live slug so it cannot
+			// shadow the package through the read fallback.
+			// Permanent: a renamed account keeps its immutable org slug.
+			...packageSlugRedirectCleanupTables.map(
+				({ table: cleanupTable, slugColumn: cleanupColumn }) =>
+					input.db
+						.prepare(
+							`DELETE FROM ${cleanupTable} WHERE user_id = ? AND ${cleanupColumn} = ?`,
+						)
+						.bind(input.userId, newSlug),
+			),
+			input.db
+				.prepare(
+					`INSERT INTO ${table} (user_id, ${slugColumn}, package_id)
 				VALUES (?, ?, ?)
 				ON CONFLICT (user_id, ${slugColumn}) DO UPDATE SET
 					package_id = excluded.package_id,
 					created_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')`,
-			)
-			.bind(input.userId, oldSlug, input.packageId),
-	])
-}
+				)
+				.bind(input.userId, oldSlug, input.packageId),
+		]),
+	)
+})
 
 /**
  * Retired URL leaves that still forward to this package. Used to clear the
  * package-app slug freshness cache before the redirect rows are deleted.
  */
-export async function listPackageSlugRedirects(input: {
-	db: D1Database
-	userId: string
-	packageId: string
-}): Promise<Array<string>> {
-	const rows = await input.db
-		.prepare(
-			`SELECT old_slug AS slug FROM package_slug_redirects
+export const listPackageSlugRedirects = Effect.fn(
+	'community.package-url.listPackageSlugRedirects',
+)(function* (input: { db: D1Database; userId: string; packageId: string }) {
+	const rows = yield* d1(
+		'community.package-url.listPackageSlugRedirects.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT old_slug AS slug FROM package_slug_redirects
 			 WHERE user_id = ? AND package_id = ?
 			 UNION
 			 SELECT old_kody_id AS slug FROM package_kody_id_redirects
 			 WHERE user_id = ? AND package_id = ?`,
-		)
-		.bind(input.userId, input.packageId, input.userId, input.packageId)
-		.all<{ slug: string }>()
+				)
+				.bind(input.userId, input.packageId, input.userId, input.packageId)
+				.all<{ slug: string }>(),
+	)
 	return [
 		...new Set(
 			(rows.results ?? [])
@@ -375,23 +395,23 @@ export async function listPackageSlugRedirects(input: {
 				.filter((slug) => slug.length > 0),
 		),
 	]
-}
+})
 
 /**
  * Deleting a package releases every slug it retired: the slugs no longer lead
  * anywhere, and keeping them would let a later package inherit another
  * package's redirect history.
  */
-export async function deletePackageSlugRedirects(input: {
-	db: D1Database
-	userId: string
-	packageId: string
-}) {
-	await input.db.batch(
-		packageSlugRedirectCleanupTables.map(({ table }) =>
-			input.db
-				.prepare(`DELETE FROM ${table} WHERE user_id = ? AND package_id = ?`)
-				.bind(input.userId, input.packageId),
+export const deletePackageSlugRedirects = Effect.fn(
+	'community.package-url.deletePackageSlugRedirects',
+)(function* (input: { db: D1Database; userId: string; packageId: string }) {
+	yield* d1('community.package-url.deletePackageSlugRedirects.batch', () =>
+		input.db.batch(
+			packageSlugRedirectCleanupTables.map(({ table }) =>
+				input.db
+					.prepare(`DELETE FROM ${table} WHERE user_id = ? AND package_id = ?`)
+					.bind(input.userId, input.packageId),
+			),
 		),
 	)
-}
+})

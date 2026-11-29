@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { kv as callKv } from '@kody-internal/shared/effect/outbound.ts'
 const communitySnapshotPrefix = 'community-snapshot:v1'
 
 /**
@@ -11,9 +13,10 @@ export function buildCommunitySnapshotKvKey(listingId: string) {
 	return `${communitySnapshotPrefix}:${listingId}`
 }
 
-export async function deleteCommunitySnapshot(
-	kv: KVNamespace,
-	listingId: string,
-): Promise<void> {
-	await kv.delete(buildCommunitySnapshotKvKey(listingId))
-}
+export const deleteCommunitySnapshot = Effect.fn(
+	'community.snapshot.deleteCommunitySnapshot',
+)(function* (kv: KVNamespace, listingId: string) {
+	yield* callKv('community.snapshot.deleteCommunitySnapshot.delete', () =>
+		kv.delete(buildCommunitySnapshotKvKey(listingId)),
+	)
+})

@@ -1,3 +1,4 @@
+import * as Option from 'effect/Option'
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
 import { listKodyPackageDependencyNames } from '#worker/package-registry/types.ts'
 import type { CrossScopeReference, LeftoverOriginReference } from './types.ts'
@@ -229,7 +230,7 @@ export function scanCrossScopeReferences(input: {
 
 	for (const [file, content] of Object.entries(input.files)) {
 		if (file === 'package.json') {
-			try {
+			Option.liftThrowable(() => {
 				const parsed = JSON.parse(content) as {
 					kody?: { dependencies?: Array<string> | Record<string, string> }
 				}
@@ -244,9 +245,7 @@ export function scanCrossScopeReferences(input: {
 						})
 					}
 				}
-			} catch {
-				// package.json is validated elsewhere before fork.
-			}
+			})()
 		}
 
 		for (const match of content.matchAll(kodyImportPattern)) {

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -62,17 +63,19 @@ async function createSeededDb() {
 			'plaid-fork-test-cleanup',
 		],
 	] as const) {
-		await insertCommunityFork(db, {
-			id,
-			listing_id: 'listing-plaid',
-			forker_user_id: 'user-kent',
-			origin_commit: 'commit-origin',
-			forked_package_id: packageId,
-			forked_source_id: sourceId,
-			target_kody_id: targetKodyId,
-			listing_name: '@kody/plaid',
-			listing_kody_id: 'plaid',
-		})
+		await runEdge(
+			insertCommunityFork(db, {
+				id,
+				listing_id: 'listing-plaid',
+				forker_user_id: 'user-kent',
+				origin_commit: 'commit-origin',
+				forked_package_id: packageId,
+				forked_source_id: sourceId,
+				target_kody_id: targetKodyId,
+				listing_name: '@kody/plaid',
+				listing_kody_id: 'plaid',
+			}),
+		)
 	}
 	return db
 }
@@ -95,12 +98,12 @@ test('orphan fork cleanup and package delete drop leftover community_forks witho
 
 	expect(await forkCount()).toBe(3)
 	await expect(
-		cleanupOrphanedCommunityForks({ env, apply: true, forkIds: [] }),
+		runEdge(cleanupOrphanedCommunityForks({ env, apply: true, forkIds: [] })),
 	).resolves.toEqual(noop)
 	expect(await forkCount()).toBe(3)
 
 	await expect(
-		cleanupOrphanedCommunityForks({ env, apply: false }),
+		runEdge(cleanupOrphanedCommunityForks({ env, apply: false })),
 	).resolves.toMatchObject({
 		applied: false,
 		deletedCount: 0,
@@ -116,20 +119,24 @@ test('orphan fork cleanup and package delete drop leftover community_forks witho
 	expect(await forkCount()).toBe(3)
 
 	await expect(
-		cleanupOrphanedCommunityForks({
-			env,
-			apply: true,
-			forkIds: ['fork-inert', 'fork-live'],
-		}),
+		runEdge(
+			cleanupOrphanedCommunityForks({
+				env,
+				apply: true,
+				forkIds: ['fork-inert', 'fork-live'],
+			}),
+		),
 	).resolves.toEqual(noop)
 	expect(await forkCount()).toBe(3)
 
 	await expect(
-		cleanupOrphanedCommunityForks({
-			env,
-			apply: true,
-			forkIds: ['fork-orphan'],
-		}),
+		runEdge(
+			cleanupOrphanedCommunityForks({
+				env,
+				apply: true,
+				forkIds: ['fork-orphan'],
+			}),
+		),
 	).resolves.toMatchObject({
 		applied: true,
 		deletedCount: 1,
@@ -138,11 +145,13 @@ test('orphan fork cleanup and package delete drop leftover community_forks witho
 	expect(await forkCount()).toBe(2)
 
 	expect(
-		await deleteCommunityForksForPackage(db, {
-			userId: ownerIdFromStored('user-kent'),
-			packageId: 'package-live',
-			sourceId: 'source-live',
-		}),
+		await runEdge(
+			deleteCommunityForksForPackage(db, {
+				userId: ownerIdFromStored('user-kent'),
+				packageId: 'package-live',
+				sourceId: 'source-live',
+			}),
+		),
 	).toBe(1)
 	const remaining = await db
 		.prepare(`SELECT id, target_kody_id FROM community_forks`)

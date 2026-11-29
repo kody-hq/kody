@@ -1,14 +1,26 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { CommunityActivityDispatchCancelledError } from './errors.ts'
 
+function effectMock<Args extends ReadonlyArray<unknown>, A>(
+	fn: (...args: Args) => A,
+) {
+	return (...args: Args) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(fn(...args)),
+			catch: (error) => error,
+		})
+}
 const mocks = vi.hoisted(() => ({
 	dispatchCommunityActivityRecordedSubscriptionEvent: vi.fn(),
 }))
 
 vi.mock('./activity-package-subscriptions.ts', () => ({
-	dispatchCommunityActivityRecordedSubscriptionEvent:
+	dispatchCommunityActivityRecordedSubscriptionEvent: effectMock(
 		mocks.dispatchCommunityActivityRecordedSubscriptionEvent,
+	),
 }))
 
 const { handleCommunityActivityDispatchQueue } =
@@ -72,10 +84,12 @@ test('community activity queue acks valid, invalid, and cancelled messages and r
 		)
 		.mockRejectedValueOnce(new Error('D1 unavailable'))
 
-	await handleCommunityActivityDispatchQueue(
-		createBatch([valid, invalidKind, extra, deleted, transient]),
-		{ APP_DB: {} } as Env,
-		{} as ExecutionContext,
+	await runEdge(
+		handleCommunityActivityDispatchQueue(
+			createBatch([valid, invalidKind, extra, deleted, transient]),
+			{ APP_DB: {} } as Env,
+			{} as ExecutionContext,
+		),
 	)
 
 	expect(

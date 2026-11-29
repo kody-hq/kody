@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -46,11 +47,13 @@ function createDb() {
 
 test('listPublicProfileRepos returns plain repos with hasPackage false', async () => {
 	const db = createDb()
-	const own = await listPublicProfileRepos(db, {
-		ownerStableUserId: ownerId,
-		ownerUsername: 'owner',
-		includePrivate: true,
-	})
+	const own = await runEdge(
+		listPublicProfileRepos(db, {
+			ownerStableUserId: ownerId,
+			ownerUsername: 'owner',
+			includePrivate: true,
+		}),
+	)
 	expect(own.map((repo) => repo.kodyId).sort()).toEqual([
 		'public-docs',
 		'stash-files',
@@ -62,25 +65,31 @@ test('listPublicProfileRepos returns plain repos with hasPackage false', async (
 		packageId: 'repo-1',
 	})
 
-	const publicOnly = await listPublicProfileRepos(db, {
-		ownerStableUserId: ownerId,
-		ownerUsername: 'owner',
-		includePrivate: false,
-	})
+	const publicOnly = await runEdge(
+		listPublicProfileRepos(db, {
+			ownerStableUserId: ownerId,
+			ownerUsername: 'owner',
+			includePrivate: false,
+		}),
+	)
 	expect(publicOnly.map((repo) => repo.kodyId)).toEqual(['public-docs'])
 })
 
 test('packages and plain repos stay distinct inventories', async () => {
 	const db = createDb()
-	const packages = await listPublicProfilePackages(db, {
-		ownerStableUserId: ownerId,
-		includePrivate: true,
-	})
-	const repos = await listPublicProfileRepos(db, {
-		ownerStableUserId: ownerId,
-		ownerUsername: 'owner',
-		includePrivate: true,
-	})
+	const packages = await runEdge(
+		listPublicProfilePackages(db, {
+			ownerStableUserId: ownerId,
+			includePrivate: true,
+		}),
+	)
+	const repos = await runEdge(
+		listPublicProfileRepos(db, {
+			ownerStableUserId: ownerId,
+			ownerUsername: 'owner',
+			includePrivate: true,
+		}),
+	)
 	expect(packages.every((pkg) => pkg.hasPackage)).toBe(true)
 	expect(repos.every((repo) => !repo.hasPackage)).toBe(true)
 	expect(packages.map((pkg) => pkg.kodyId)).toEqual(['notes'])
@@ -92,21 +101,25 @@ test('packages and plain repos stay distinct inventories', async () => {
 
 test('capped plain-repo search matches @owner/leaf as well as the bare name', async () => {
 	const db = createDb()
-	const byScoped = await listPublicProfileRepos(db, {
-		ownerStableUserId: ownerId,
-		ownerUsername: 'owner',
-		query: '@owner/public-docs',
-		includePrivate: true,
-		limit: 5,
-	})
+	const byScoped = await runEdge(
+		listPublicProfileRepos(db, {
+			ownerStableUserId: ownerId,
+			ownerUsername: 'owner',
+			query: '@owner/public-docs',
+			includePrivate: true,
+			limit: 5,
+		}),
+	)
 	expect(byScoped.map((repo) => repo.kodyId)).toEqual(['public-docs'])
 
-	const byLeaf = await listPublicProfileRepos(db, {
-		ownerStableUserId: ownerId,
-		ownerUsername: 'owner',
-		query: 'stash-files',
-		includePrivate: true,
-		limit: 5,
-	})
+	const byLeaf = await runEdge(
+		listPublicProfileRepos(db, {
+			ownerStableUserId: ownerId,
+			ownerUsername: 'owner',
+			query: 'stash-files',
+			includePrivate: true,
+			limit: 5,
+		}),
+	)
 	expect(byLeaf.map((repo) => repo.kodyId)).toEqual(['stash-files'])
 })

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -70,10 +71,14 @@ function createSeededDb() {
 test('public fork count and list leave out private, hidden, deleted, suspended and inert forks', async () => {
 	const db = createSeededDb()
 	await expect(
-		countCommunityForksByListingIds(db, ['listing-1', 'listing-empty']),
+		runEdge(
+			countCommunityForksByListingIds(db, ['listing-1', 'listing-empty']),
+		),
 	).resolves.toEqual({ 'listing-1': 1, 'listing-empty': 0 })
 	await expect(
-		listPublicCommunityForks(db, { listingId: 'listing-1', limit: 10 }),
+		runEdge(
+			listPublicCommunityForks(db, { listingId: 'listing-1', limit: 10 }),
+		),
 	).resolves.toEqual([
 		{
 			forkId: 'fork-public',
@@ -95,10 +100,12 @@ test('private fork candidates only reach members and grantees of the forking org
 	const db = createSeededDb()
 	const candidateIds = async (personId: string) =>
 		(
-			await listPrivateCommunityForkCandidatesForPerson(db, {
-				listingId: 'listing-1',
-				personId,
-			})
+			await runEdge(
+				listPrivateCommunityForkCandidatesForPerson(db, {
+					listingId: 'listing-1',
+					personId,
+				}),
+			)
 		).map((fork) => fork.forkId)
 	await expect(candidateIds('person-bob')).resolves.toEqual(['fork-private'])
 	await expect(candidateIds('person-carol')).resolves.toEqual(['fork-hidden'])
