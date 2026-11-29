@@ -663,6 +663,18 @@ test('a URL minted for a webhook the package no longer declares is listed as orp
 		)
 		.bind(stale.endpointId)
 		.run()
+	const approval = await insertEnablement({
+		db,
+		enablement: {
+			orgId: ownerIdFromStored(userId),
+			packageId: 'pkg-1',
+			triggerKind: 'webhook',
+			triggerName: 'ship-report',
+			instanceId: stale.endpointId,
+			enablerUserId: personIdFromStored(userId),
+			origin: 'migrated',
+		},
+	})
 	const listing = () =>
 		listWebhooksForUser({
 			env,
@@ -690,7 +702,7 @@ test('a URL minted for a webhook the package no longer declares is listed as orp
 			name: 'ship-report',
 			endpointId: stale.endpointId,
 			instanceLabel: 'old',
-			approved: false,
+			approved: true,
 		},
 	])
 
@@ -717,6 +729,12 @@ test('a URL minted for a webhook the package no longer declares is listed as orp
 			'deleted_at',
 		),
 	).resolves.toMatchObject({ deleted_at: expect.any(String) })
+	await expect(
+		db
+			.prepare(`SELECT state FROM enablements WHERE id = ?`)
+			.bind(approval.id)
+			.first<{ state: string }>(),
+	).resolves.toEqual({ state: 'off' })
 	await expect(remove(stale.endpointId)).rejects.toThrow(
 		'has no webhook endpoint',
 	)
