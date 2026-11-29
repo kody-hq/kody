@@ -42,7 +42,7 @@ MaxAttempt == Cardinality(Publishers)
 TypeOK == /\ published \in Commits
           /\ serving \in Commits
           /\ snaps \subseteq Commits
-          /\ pc \in [Publishers -> {"read", "snap", "move", "project", "done"}]
+          /\ pc \in [Publishers -> {"read", "claim", "snap", "move", "project", "done"}]
           /\ prev \in [Publishers -> Commits]
           /\ wrote \in [Publishers -> BOOLEAN]
           /\ reported \subseteq Publishers
@@ -62,13 +62,19 @@ Init == /\ published = Base
         /\ pubAttempt = 0
 
 \* publishExternalRefSource: read the source row, refuse a non-fast-forward tip.
-\* finalize then takes the next attempt id (UPDATE ... SET publish_attempt_seq = publish_attempt_seq + 1 RETURNING).
 Read(p) == /\ pc[p] = "read"
            /\ prev' = [prev EXCEPT ![p] = published]
-           /\ seq' = seq + 1
-           /\ attempt' = [attempt EXCEPT ![p] = seq + 1]
-           /\ pc' = [pc EXCEPT ![p] = IF DescOrEq(published, Commit[p]) THEN "snap" ELSE "done"]
-           /\ UNCHANGED <<published, serving, snaps, wrote, reported, pubAttempt>>
+           /\ pc' = [pc EXCEPT ![p] = IF DescOrEq(published, Commit[p]) THEN "claim" ELSE "done"]
+           /\ UNCHANGED <<published, serving, snaps, wrote, reported, seq, attempt, pubAttempt>>
+
+\* finalize, after the checks: take the next attempt id
+\* (UPDATE ... SET publish_attempt_seq = publish_attempt_seq + 1 RETURNING). Another run can
+\* claim between this run's read and its claim, so a stale read can hold the higher id.
+Claim(p) == /\ pc[p] = "claim"
+            /\ seq' = seq + 1
+            /\ attempt' = [attempt EXCEPT ![p] = seq + 1]
+            /\ pc' = [pc EXCEPT ![p] = "snap"]
+            /\ UNCHANGED <<published, serving, snaps, prev, wrote, reported, pubAttempt>>
 
 \* work.writeSnapshot: the commit-keyed snapshot is (re)written before the pointer moves;
 \* it reports written: true whenever runtime artifacts are on.
@@ -79,10 +85,11 @@ WriteSnapshot(p) == /\ pc[p] = "snap"
                     /\ UNCHANGED <<published, serving, prev, reported, seq, attempt, pubAttempt>>
 
 \* Current code: updateEntitySource WHERE id = ? AND user_id = ?.
-\* Fix: ... AND published_commit IS <prev> AND published_attempt < <attempt>; zero rows means
-\* another run moved the pointer, and this run stops with a retryable error.
+\* Fix: ... AND published_commit IS <prev> AND publish_attempt_seq = <attempt>: the latest
+\* claim wins. Zero rows means another run read or moved the pointer since, and this run
+\* stops with a retryable error.
 MovePointer(p) == /\ pc[p] = "move"
-                  /\ IF CasMove /\ (published # prev[p] \/ pubAttempt >= attempt[p])
+                  /\ IF CasMove /\ (published # prev[p] \/ seq # attempt[p])
                        THEN /\ pc' = [pc EXCEPT ![p] = "done"]   \* superseded: nothing moved
                             /\ UNCHANGED <<published, pubAttempt>>
                        ELSE /\ published' = Commit[p]
@@ -111,9 +118,9 @@ ProjectFail(p) == /\ pc[p] = "project"
                   /\ UNCHANGED <<serving, prev, wrote, reported, seq, attempt, pubAttempt>>
 
 Next == \E p \in Publishers :
-          Read(p) \/ WriteSnapshot(p) \/ MovePointer(p) \/ ProjectOk(p) \/ ProjectFail(p)
+          Read(p) \/ Claim(p) \/ WriteSnapshot(p) \/ MovePointer(p) \/ ProjectOk(p) \/ ProjectFail(p)
 
-Spec == Init /\ [][Next]_vars /\ \A p \in Publishers : WF_vars(Read(p) \/ WriteSnapshot(p) \/ MovePointer(p) \/ ProjectOk(p))
+Spec == Init /\ [][Next]_vars /\ \A p \in Publishers : WF_vars(Read(p) \/ Claim(p) \/ WriteSnapshot(p) \/ MovePointer(p) \/ ProjectOk(p))
 
 AllDone == \A p \in Publishers : pc[p] = "done"
 
@@ -131,7 +138,8 @@ NoBackwardMove == [][ \/ published' = published
 \* the pointer names that commit or a descendant of it.
 NoLostPublish == AllDone => \A p \in reported : DescOrEq(Commit[p], published)
 
-\* published_attempt never goes down.
+\* A revert keeps published_attempt, so a run older than the one it undid cannot move the
+\* pointer afterwards.
 AttemptMonotonic == [][pubAttempt' >= pubAttempt]_vars
 
 Terminates == <>AllDone
