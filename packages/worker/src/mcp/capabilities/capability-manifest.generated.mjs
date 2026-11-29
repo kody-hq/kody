@@ -29632,16 +29632,44 @@ export const capabilityManifest = {
 								"items": {
 									"type": "string"
 								}
+							},
+							"restored": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
 							}
 						},
 						"required": [
 							"denylist",
-							"removed"
+							"removed",
+							"restored"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageWasmAllowInput = {\n\t/** Lowercase hex SHA-256 values of package Wasm binaries. */\n\tsha256s: Array<string>\n}",
-					"outputTypeDefinition": "type AdminPackageWasmAllowOutput = {\n\tdenylist: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n\tremoved: Array<string>\n}"
+					"outputTypeDefinition": "type AdminPackageWasmAllowOutput = {\n\tdenylist: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n\tremoved: Array<string>\n\trestored: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n}"
 				},
 				{
 					"name": "adminSystemEmailList",
