@@ -29,10 +29,10 @@ const mockModule = vi.hoisted(() => ({
 		typeof PushSubscriptionStore.deleteArtifactsPushSubscriptionBySourceId
 	>(() => Effect.succeed(true)),
 	listRepoSessionsBySource: vi.fn<typeof RepoSessions.listRepoSessionsBySource>(
-		async () => [],
+		() => Effect.tryPromise({ try: async () => [], catch: (error) => error }),
 	),
 	listRepoSessionsByUser: vi.fn<typeof RepoSessions.listRepoSessionsByUser>(
-		async () => [],
+		() => Effect.tryPromise({ try: async () => [], catch: (error) => error }),
 	),
 	hasArtifactsAccess: vi.fn(),
 }))
@@ -130,14 +130,16 @@ test('artifact repo cleanup deletes scoped repos and records warning-only failur
 	mockModule.getEntitySourceByIdForUser.mockReturnValue(
 		Effect.succeed(userSource('user-1', 'package-pkg-1')),
 	)
-	mockModule.listRepoSessionsBySource.mockResolvedValueOnce([
-		createRepoSessionRow({
-			id: 'session-1',
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-1',
-			sourceRepoId: 'package-pkg-1',
-		}),
-	])
+	mockModule.listRepoSessionsBySource.mockReturnValueOnce(
+		Effect.succeed([
+			createRepoSessionRow({
+				id: 'session-1',
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-1',
+				sourceRepoId: 'package-pkg-1',
+			}),
+		]),
+	)
 	await expect(
 		runEdge(cleanupArtifactReposForPackage(sourceCleanupInput)),
 	).resolves.toBe(1)
@@ -149,14 +151,16 @@ test('artifact repo cleanup deletes scoped repos and records warning-only failur
 			userSource('user-1', 'job-job-1', 'source-2'),
 		]),
 	)
-	mockModule.listRepoSessionsByUser.mockResolvedValueOnce([
-		createRepoSessionRow({
-			id: 'session-1',
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-1',
-			sourceRepoId: 'package-pkg-1',
-		}),
-	])
+	mockModule.listRepoSessionsByUser.mockReturnValueOnce(
+		Effect.succeed([
+			createRepoSessionRow({
+				id: 'session-1',
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-1',
+				sourceRepoId: 'package-pkg-1',
+			}),
+		]),
+	)
 	await expect(
 		runEdge(
 			cleanupAllUserArtifactRepos({
@@ -167,7 +171,7 @@ test('artifact repo cleanup deletes scoped repos and records warning-only failur
 		),
 	).resolves.toBe(2)
 
-	mockModule.listRepoSessionsByUser.mockResolvedValue([])
+	mockModule.listRepoSessionsByUser.mockReturnValue(Effect.succeed([]))
 	mockModule.getEntitySourceByIdForUser.mockReturnValue(
 		Effect.succeed(userSource('user-other', 'package-pkg-1')),
 	)

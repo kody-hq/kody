@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { WorkflowStep } from 'cloudflare:workers'
@@ -371,10 +372,12 @@ test('DynamicCallableWorkflowBase executes queued inline code and records comple
 			idempotencyKey: 'execute-smoke',
 			params: { greeting: 'hello' },
 		})
-		invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-			result: { ok: true, p: { greeting: 'hello' } },
-			logs: [],
-		})
+		invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+			Effect.succeed({
+				result: { ok: true, p: { greeting: 'hello' } },
+				logs: [],
+			}),
+		)
 		vi.setSystemTime(new Date('2026-05-03T12:35:00.000Z'))
 		await expect(run()).resolves.toEqual({
 			ok: true,
@@ -427,11 +430,13 @@ test('inline workflow sandbox failures throw UserCodeError except Durable Object
 			runAt,
 			idempotencyKey: `inline-failure-${userCode}`,
 		})
-		invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-			result: undefined,
-			error,
-			logs,
-		})
+		invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+			Effect.succeed({
+				result: undefined,
+				error,
+				logs,
+			}),
+		)
 		const thrown = await run().catch((caught: unknown) => caught)
 		expect(thrown).toBeInstanceOf(Error)
 		expect((thrown as Error).message).toBe(error)
@@ -481,10 +486,12 @@ test('package-created inline workflows retain package secret authorization conte
 		},
 		packageContext,
 	)
-	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-		result: { ok: true },
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+		Effect.succeed({
+			result: { ok: true },
+			logs: [],
+		}),
+	)
 	const legacyPayload = { ...(queued.params as Record<string, unknown>) }
 	delete legacyPayload['packageContext']
 	await expect(run(legacyPayload, 'legacy-inline-workflow')).rejects.toThrow(
@@ -570,7 +577,9 @@ test('package export failures mark the run errored and classify user-code vs inf
 			idempotencyKey: `package-failure-${response.status}-${message}`,
 			params: { key: 'west-sensitive-reopen' },
 		})
-		invocationMocks.invokePackageExport.mockResolvedValueOnce(response)
+		invocationMocks.invokePackageExport.mockReturnValueOnce(
+			Effect.succeed(response),
+		)
 
 		const thrown = await run().catch((caught: unknown) => caught)
 		expect(thrown).toBeInstanceOf(Error)
@@ -622,13 +631,18 @@ test('suspended owners fail inline and package workflow steps once without retri
 		backgroundUserMocks.resolveBackgroundMcpUser.mockRejectedValueOnce(
 			new AccountSuspendedError(),
 		)
-		invocationMocks.invokePackageExport.mockResolvedValueOnce({
-			status: 403,
-			body: {
-				ok: false,
-				error: { code: 'account_suspended', message: accountSuspendedMessage },
-			},
-		})
+		invocationMocks.invokePackageExport.mockReturnValueOnce(
+			Effect.succeed({
+				status: 403,
+				body: {
+					ok: false,
+					error: {
+						code: 'account_suspended',
+						message: accountSuspendedMessage,
+					},
+				},
+			}),
+		)
 
 		const failure = await run().catch((caught: unknown) => caught)
 		if (!(failure instanceof NonRetryableError)) {
@@ -665,12 +679,14 @@ test('inline code that throws a kody-terminal error fails its step once with tha
 		{ step },
 	)
 	invocationMocks.runModuleWithRegistry.mockReset()
-	invocationMocks.runModuleWithRegistry.mockResolvedValue({
-		result: undefined,
-		error:
-			'Error: kody-terminal: packagePublishExternalPush returned checks_failed: bundle: too big',
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValue(
+		Effect.succeed({
+			result: undefined,
+			error:
+				'Error: kody-terminal: packagePublishExternalPush returned checks_failed: bundle: too big',
+			logs: [],
+		}),
+	)
 
 	const failure = await run().catch((caught: unknown) => caught)
 	if (!(failure instanceof NonRetryableError)) {
@@ -717,11 +733,15 @@ test.each([
 	const invoke = invocationMocks.runModuleWithRegistry
 	invoke.mockReset()
 	if (thrown) {
-		invoke.mockRejectedValue(
-			new Error('Publish invocation failed', { cause: new Error(message) }),
+		invoke.mockReturnValue(
+			Effect.fail(
+				new Error('Publish invocation failed', { cause: new Error(message) }),
+			),
 		)
 	} else {
-		invoke.mockResolvedValue({ result: undefined, error: message, logs: [] })
+		invoke.mockReturnValue(
+			Effect.succeed({ result: undefined, error: message, logs: [] }),
+		)
 	}
 	try {
 		await expect(run()).rejects.toBeInstanceOf(NonRetryableError)
@@ -757,12 +777,16 @@ test('a durable publish can still retry a deploy reset', async () => {
 	const invoke = invocationMocks.runModuleWithRegistry
 	invoke.mockReset()
 	invoke
-		.mockResolvedValueOnce({
-			result: undefined,
-			error: 'Durable Object reset because its code was updated.',
-			logs: [],
-		})
-		.mockResolvedValueOnce({ result: { status: 'published' }, logs: [] })
+		.mockReturnValueOnce(
+			Effect.succeed({
+				result: undefined,
+				error: 'Durable Object reset because its code was updated.',
+				logs: [],
+			}),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed({ result: { status: 'published' }, logs: [] }),
+		)
 	try {
 		await expect(run()).resolves.toMatchObject({ status: 'published' })
 		expect(attempts.get('execute inline workflow code')).toBe(2)
@@ -795,7 +819,9 @@ async function failDurablePublish(
 	)
 	const invoke = invocationMocks.runModuleWithRegistry
 	invoke.mockReset()
-	invoke.mockResolvedValue({ result: undefined, ...outcome, logs: [] })
+	invoke.mockReturnValue(
+		Effect.succeed({ result: undefined, ...outcome, logs: [] }),
+	)
 	try {
 		const failure = await run({
 			...(queued.params as object),
@@ -905,12 +931,14 @@ test('a failed inline workflow run names the package and commit it ran for', asy
 		{ step },
 	)
 	invocationMocks.runModuleWithRegistry.mockReset()
-	invocationMocks.runModuleWithRegistry.mockResolvedValue({
-		result: undefined,
-		error:
-			'Error: kody-terminal: packagePublishExternalPush returned checks_failed: credentials: over the limit',
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValue(
+		Effect.succeed({
+			result: undefined,
+			error:
+				'Error: kody-terminal: packagePublishExternalPush returned checks_failed: credentials: over the limit',
+			logs: [],
+		}),
+	)
 
 	await expect(
 		run({ ...(queued.params as object), enqueuedCommit: 'c'.repeat(40) }),
@@ -943,10 +971,12 @@ test('package and inline workflows each record exactly one workflow run with wor
 		idempotencyKey: 'package-single-run-record',
 		params: { key: 'north' },
 	})
-	invocationMocks.invokePackageExport.mockResolvedValueOnce({
-		status: 200,
-		body: { result: { ok: true, source: 'package' }, logs: ['[log] pkg'] },
-	})
+	invocationMocks.invokePackageExport.mockReturnValueOnce(
+		Effect.succeed({
+			status: 200,
+			body: { result: { ok: true, source: 'package' }, logs: ['[log] pkg'] },
+		}),
+	)
 	await packageRun.run()
 	expect(runRecordMocks.beginRunRecord).toHaveBeenCalledTimes(1)
 	expect(runRecordMocks.beginRunRecord).toHaveBeenCalledWith(
@@ -987,10 +1017,12 @@ test('package and inline workflows each record exactly one workflow run with wor
 		runAt,
 		idempotencyKey: 'inline-single-run-record',
 	})
-	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-		result: { ok: true, source: 'inline' },
-		logs: ['[log] inline'],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+		Effect.succeed({
+			result: { ok: true, source: 'inline' },
+			logs: ['[log] inline'],
+		}),
+	)
 	await inlineRun.run()
 	expect(runRecordMocks.beginRunRecord).toHaveBeenCalledTimes(1)
 	expect(runRecordMocks.beginRunRecord).toHaveBeenCalledWith(
@@ -1025,10 +1057,12 @@ test('workflow steps inherit the request that started the workflow', async () =>
 		idempotencyKey: 'package-lineage',
 	})
 	expect(packageRun.queued.params).toMatchObject({ lineage })
-	invocationMocks.invokePackageExport.mockResolvedValue({
-		status: 200,
-		body: { result: { ok: true } },
-	})
+	invocationMocks.invokePackageExport.mockReturnValue(
+		Effect.succeed({
+			status: 200,
+			body: { result: { ok: true } },
+		}),
+	)
 	await packageRun.run()
 	expect(invocationMocks.invokePackageExport).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -1051,10 +1085,12 @@ test('workflow steps inherit the request that started the workflow', async () =>
 		runAt,
 		idempotencyKey: 'inline-lineage',
 	})
-	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-		result: { ok: true },
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+		Effect.succeed({
+			result: { ok: true },
+			logs: [],
+		}),
+	)
 	await inlineRun.run()
 	expect(invocationMocks.runModuleWithRegistry).toHaveBeenLastCalledWith(
 		expect.anything(),
@@ -1119,14 +1155,18 @@ test('workflow steps use the live org role of their starter, not the enqueue sna
 			runRecordMocks.resetProjections()
 			invocationMocks.runModuleWithRegistry.mockReset()
 			invocationMocks.invokePackageExport.mockReset()
-			invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-				result: { ok: true },
-				logs: [],
-			})
-			invocationMocks.invokePackageExport.mockResolvedValueOnce({
-				status: 200,
-				body: { result: { ok: true } },
-			})
+			invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+				Effect.succeed({
+					result: { ok: true },
+					logs: [],
+				}),
+			)
+			invocationMocks.invokePackageExport.mockReturnValueOnce(
+				Effect.succeed({
+					status: 200,
+					body: { result: { ok: true } },
+				}),
+			)
 			const { env, run } = await queueWorkflow({ ...body, runAt }, null, {
 				lineage: teamStarterLineage('owner'),
 			})
@@ -1371,17 +1411,21 @@ test('only the attempt that ends the workflow notifies run error subscribers, an
 	)
 	invocationMocks.runModuleWithRegistry.mockReset()
 	invocationMocks.runModuleWithRegistry
-		.mockResolvedValueOnce({
-			result: undefined,
-			error: 'Error: Execution timed out after 300s',
-			logs: [],
-		})
-		.mockResolvedValueOnce({
-			result: undefined,
-			error: 'Error: Execution timed out after 300s',
-			logs: [],
-		})
-		.mockResolvedValueOnce({ result: { ok: true }, logs: [] })
+		.mockReturnValueOnce(
+			Effect.succeed({
+				result: undefined,
+				error: 'Error: Execution timed out after 300s',
+				logs: [],
+			}),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed({
+				result: undefined,
+				error: 'Error: Execution timed out after 300s',
+				logs: [],
+			}),
+		)
+		.mockReturnValueOnce(Effect.succeed({ result: { ok: true }, logs: [] }))
 
 	await run()
 	expect(attempts.get('execute inline workflow code')).toBe(3)
@@ -1422,11 +1466,13 @@ test('the final failed attempt notifies subscribers and closes stopped attempts 
 		{ step },
 	)
 	invocationMocks.runModuleWithRegistry.mockReset()
-	invocationMocks.runModuleWithRegistry.mockResolvedValue({
-		result: undefined,
-		error: 'Error: boom',
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValue(
+		Effect.succeed({
+			result: undefined,
+			error: 'Error: boom',
+			logs: [],
+		}),
+	)
 
 	await expect(run()).rejects.toThrow(/boom/)
 	expect(attempts.get('execute inline workflow code')).toBe(4)
@@ -1451,7 +1497,9 @@ async function queuePublishRun(params: Record<string, unknown>) {
 	publishRunMocks.routeDurablePublishBuild.mockReset()
 	const invoke = invocationMocks.runModuleWithRegistry
 	invoke.mockReset()
-	invoke.mockResolvedValue({ result: { status: 'published' }, logs: [] })
+	invoke.mockReturnValue(
+		Effect.succeed({ result: { status: 'published' }, logs: [] }),
+	)
 	const { step, attempts } = createRetryingStep()
 	const queued = await queueWorkflow(
 		{
@@ -1697,10 +1745,12 @@ test('a reconciled push run that did not publish fails so the same head can be d
 
 test('a run a person starts with the reconciled push name and code is ordinary inline code, not a publish', async () => {
 	const { run } = await queueReconciledPush(sessionRequestLineage('user-1'))
-	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-		result: null,
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+		Effect.succeed({
+			result: null,
+			logs: [],
+		}),
+	)
 	await run()
 	expect(publishRunMocks.publishReconciledPush).not.toHaveBeenCalled()
 	expect(invocationMocks.runModuleWithRegistry).toHaveBeenCalledTimes(1)

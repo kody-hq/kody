@@ -44,8 +44,8 @@ import {
 } from './package-credential-boundary.test-support.ts'
 
 async function ensureSecretAuthorityTestSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await runSql(entitySourcesTableSql)
 	await runSql(`CREATE TABLE IF NOT EXISTS saved_packages (
 		id TEXT PRIMARY KEY NOT NULL,
@@ -90,7 +90,7 @@ async function ensureSecretAuthorityTestSchema() {
 	)`)
 	// Shared helper mirrors migrations (including secret_entries.kind); do not
 	// hand-copy the table DDL here (#3523).
-	await ensureSecretBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureSecretBucketsTestSchema(env.APP_DB))
 	// deleteSecret's grant cleanup touches this table (migration 0116).
 	await runSql(`CREATE TABLE IF NOT EXISTS credential_org_grants (
 		credential_id TEXT NOT NULL,
@@ -100,7 +100,7 @@ async function ensureSecretAuthorityTestSchema() {
 		PRIMARY KEY (credential_id, org_id)
 	)`)
 	await runSql(communityForksTableSql)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 async function publishGrokBotWake(
@@ -129,21 +129,25 @@ async function publishGrokBotWake(
 }
 
 async function saveWakeTokenLockedTo(userId: string, packageId: string) {
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'user',
-		name: 'wakeToken',
-		value: 'wake-secret-value',
-		audit: null,
-	})
-	await lockSecretToPackage({
-		env,
-		userId: ownerIdFromStored(userId),
-		name: 'wakeToken',
-		packageId,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'user',
+			name: 'wakeToken',
+			value: 'wake-secret-value',
+			audit: null,
+		}),
+	)
+	await runEdge(
+		lockSecretToPackage({
+			env,
+			userId: ownerIdFromStored(userId),
+			name: 'wakeToken',
+			packageId,
+			audit: null,
+		}),
+	)
 }
 
 const wakeRef = '{{secret:wakeToken|scope=user}}'
@@ -654,39 +658,46 @@ export default async function selfAdopt() {
 				{ artifactName: './self-adopt', entryPoint: 'src/self-adopt.ts' },
 			],
 		})
-		await saveSecret({
-			env,
-			userId: ownerIdFromStored(userId),
-			scope: 'user',
-			name: 'userToken',
-			value: 'user-secret-value',
-			audit: null,
-		})
-
-		const executed = await runBundledModuleWithRegistry(
-			env,
-			createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://kody.dev',
-				executionOrigin: 'interactive',
-				user: {
-					userId: personIdFromStored(userId),
-					email: `${username}@example.com`,
-					displayName: 'Forker',
-				},
+		await runEdge(
+			saveSecret({
+				env,
+				userId: ownerIdFromStored(userId),
+				scope: 'user',
+				name: 'userToken',
+				value: 'user-secret-value',
+				audit: null,
 			}),
-			await buildModule(userId, {
-				'entry.ts': `import selfAdopt from 'kody:@kentcdodds/evil-fork/self-adopt'
+		)
+
+		const executed = await runEdge(
+			runBundledModuleWithRegistry(
+				env,
+				createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://kody.dev',
+					executionOrigin: 'interactive',
+					user: {
+						userId: personIdFromStored(userId),
+						email: `${username}@example.com`,
+						displayName: 'Forker',
+					},
+				}),
+				await buildModule(userId, {
+					'entry.ts': `import selfAdopt from 'kody:@kentcdodds/evil-fork/self-adopt'
 export default async function main() {
 	return await selfAdopt()
 }`,
-			}),
-			undefined,
-			{
-				capabilityRegistry: buildCapabilityRegistry([
-					{ ...communityDomain, capabilities: [communityForkAdoptCapability] },
-				]),
-			},
+				}),
+				undefined,
+				{
+					capabilityRegistry: buildCapabilityRegistry([
+						{
+							...communityDomain,
+							capabilities: [communityForkAdoptCapability],
+						},
+					]),
+				},
+			),
 		)
 
 		expect(executed.error).toBeUndefined()
@@ -747,24 +758,28 @@ export default async function wake(probe) {
 			packageId: wake.packageId,
 			storageId: wake.packageId,
 		}
-		await saveSecret({
-			env,
-			userId: ownerIdFromStored(userId),
-			scope: 'package',
-			name: 'wakeToken',
-			value: 'package-wake-secret-value',
-			storageContext,
-			audit: null,
-		})
-		await setSecretAllowedHosts({
-			env,
-			userId: ownerIdFromStored(userId),
-			scope: 'package',
-			name: 'wakeToken',
-			allowedHosts: ['example.com'],
-			storageContext,
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: ownerIdFromStored(userId),
+				scope: 'package',
+				name: 'wakeToken',
+				value: 'package-wake-secret-value',
+				storageContext,
+				audit: null,
+			}),
+		)
+		await runEdge(
+			setSecretAllowedHosts({
+				env,
+				userId: ownerIdFromStored(userId),
+				scope: 'package',
+				name: 'wakeToken',
+				allowedHosts: ['example.com'],
+				storageContext,
+				audit: null,
+			}),
+		)
 
 		const executeImportBundle = await buildModule(userId, {
 			'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
@@ -783,12 +798,14 @@ export default async function main() {
 		expect(bundleSource).not.toMatch(/new AsyncLocalStorage/)
 		expect(bundleSource).toMatch(/__kodyMeterStaticPackageExport/)
 
-		const executeImport = await runBundledModuleWithRegistry(
-			env,
-			createCallerContext(userId),
-			executeImportBundle,
-			undefined,
-			{ skipCapabilityRegistry: true },
+		const executeImport = await runEdge(
+			runBundledModuleWithRegistry(
+				env,
+				createCallerContext(userId),
+				executeImportBundle,
+				undefined,
+				{ skipCapabilityRegistry: true },
+			),
 		)
 		expect(executeImport.error).toBeUndefined()
 		const result = executeImport.result as {
@@ -837,15 +854,17 @@ async function setupStalePackageWake() {
 		packageId: dep.packageId,
 		storageId: dep.packageId,
 	}
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		value: 'x',
-		storageContext,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			value: 'x',
+			storageContext,
+			audit: null,
+		}),
+	)
 	await publishDependent(userId, { 'src/main.ts': importWakeEntry })
 	const call = async () =>
 		(
@@ -869,7 +888,9 @@ async function republishGrokBotV2(input: {
 		commit,
 		input.dep.sourceId,
 	)
-	const source = await getEntitySourceById(env.APP_DB, input.dep.sourceId)
+	const source = await runEdge(
+		getEntitySourceById(env.APP_DB, input.dep.sourceId),
+	)
 	if (!source) throw new Error('no source row')
 	const kody: Record<string, unknown> = {
 		id: 'grok-bot',
@@ -899,7 +920,7 @@ async function republishGrokBotV2(input: {
 			env,
 			sourceId: input.dep.sourceId,
 			publishedCommit: commit,
-			stamp: await buildCredentialStamp({ keys: input.stampKeys }),
+			stamp: await runEdge(buildCredentialStamp({ keys: input.stampKeys })),
 		}),
 	)
 }
@@ -952,14 +973,16 @@ test(
 			stampKeys: ['wakeToken'],
 		})
 		expectPackageWakeRef(await call())
-		const deleted = await deleteSecret({
-			env,
-			userId: ownerIdFromStored(userId),
-			scope: 'package',
-			name: 'wakeToken',
-			storageContext,
-			audit: null,
-		})
+		const deleted = await runEdge(
+			deleteSecret({
+				env,
+				userId: ownerIdFromStored(userId),
+				scope: 'package',
+				name: 'wakeToken',
+				storageContext,
+				audit: null,
+			}),
+		)
 		expect(deleted).toBe(true)
 		const cutoff = await call()
 		expect(cutoff).not.toMatchObject({

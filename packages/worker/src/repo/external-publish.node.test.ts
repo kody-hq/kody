@@ -27,15 +27,24 @@ const mockModule = vi.hoisted(() => ({
 	runRepoChecks: vi.fn(),
 	writePublishedSourceSnapshot: vi.fn<
 		typeof PublishedRuntimeArtifacts.writePublishedSourceSnapshot
-	>(async () => 'snapshot-key'),
+	>(() =>
+		Effect.tryPromise({
+			try: async () => 'snapshot-key',
+			catch: (error) => error,
+		}),
+	),
 	deletePublishedSourceSnapshot: vi.fn<
 		typeof PublishedRuntimeArtifacts.deletePublishedSourceSnapshot
-	>(async () => undefined),
+	>(() =>
+		Effect.tryPromise({ try: async () => undefined, catch: (error) => error }),
+	),
 	loadPublishedSourceSnapshot: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
 	refreshCommunityIconForPackagePublish: vi.fn<
 		typeof CommunityIcon.refreshCommunityIconForPackagePublish
-	>(async () => undefined),
+	>(() =>
+		Effect.tryPromise({ try: async () => undefined, catch: (error) => error }),
+	),
 	refreshIdentityIconForSource: vi.fn<
 		(
 			...args: Parameters<typeof IdentityIcon.refreshIdentityIconForSource>
@@ -46,22 +55,28 @@ const mockModule = vi.hoisted(() => ({
 	>(() => false),
 	publishedPublishChecksAreCurrent: vi.fn<
 		typeof PublishedRuntimeArtifacts.publishedPublishChecksAreCurrent
-	>(async () => true),
+	>(() =>
+		Effect.tryPromise({ try: async () => true, catch: (error) => error }),
+	),
 	writePublishedPublishChecksVersion: vi.fn<
 		typeof PublishedRuntimeArtifacts.writePublishedPublishChecksVersion
-	>(async () => undefined),
+	>(() =>
+		Effect.tryPromise({ try: async () => undefined, catch: (error) => error }),
+	),
 	storePublishedCredentialNeeds: vi.fn(
 		async (_input?: unknown) => null as unknown,
 	),
 	storePublishedCredentialStamp: vi.fn(
 		async (_input?: unknown) => null as unknown,
 	),
-	loadLockedSavedPackage: vi.fn<typeof PublishLock.loadLockedSavedPackage>(
-		async () => null,
+	loadLockedSavedPackage: vi.fn<typeof PublishLock.loadLockedSavedPackage>(() =>
+		Effect.tryPromise({ try: async () => null, catch: (error) => error }),
 	),
 	requireCredentialNeedsApproval: vi.fn<
 		typeof NeedsApproval.requireCredentialNeedsApproval
-	>(async () => null),
+	>(() =>
+		Effect.tryPromise({ try: async () => null, catch: (error) => error }),
+	),
 	syncActiveCommunityListingToPublishedCommit: vi.fn(
 		async (_input?: unknown) => 'skipped' as const,
 	),
@@ -274,18 +289,28 @@ function source(overrides: Record<string, unknown> = {}) {
 }
 
 function setupPublish(sourceOverrides: Record<string, unknown> = {}) {
-	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')
-	mockModule.deletePublishedSourceSnapshot.mockResolvedValue(undefined)
+	mockModule.writePublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed('snapshot-key'),
+	)
+	mockModule.deletePublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	mockModule.loadPublishedSourceSnapshot.mockResolvedValue({
 		files: { 'package.json': '{}' },
 	})
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(false)
-	mockModule.publishedPublishChecksAreCurrent.mockResolvedValue(true)
-	mockModule.writePublishedPublishChecksVersion.mockResolvedValue(undefined)
+	mockModule.publishedPublishChecksAreCurrent.mockReturnValue(
+		Effect.succeed(true),
+	)
+	mockModule.writePublishedPublishChecksVersion.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	mockModule.storePublishedCredentialNeeds.mockResolvedValue(null)
 	mockModule.storePublishedCredentialStamp.mockResolvedValue(null)
-	mockModule.loadLockedSavedPackage.mockResolvedValue(null)
-	mockModule.requireCredentialNeedsApproval.mockResolvedValue(null)
+	mockModule.loadLockedSavedPackage.mockReturnValue(Effect.succeed(null))
+	mockModule.requireCredentialNeedsApproval.mockReturnValue(
+		Effect.succeed(null),
+	)
 	mockModule.getEntitySourceById.mockResolvedValue(source(sourceOverrides))
 }
 
@@ -496,7 +521,9 @@ test('returns no-op when commit is already current', async () => {
 
 test('same-commit republish re-runs checks when stored checker version is stale', async () => {
 	setupPublish()
-	mockModule.publishedPublishChecksAreCurrent.mockResolvedValue(false)
+	mockModule.publishedPublishChecksAreCurrent.mockReturnValue(
+		Effect.succeed(false),
+	)
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
 	mockModule.storePublishedCredentialStamp.mockResolvedValue({
 		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
@@ -574,7 +601,9 @@ test('storage failure after the pointer advances leaves the commit unsealed and 
 	vi.clearAllMocks()
 	setupPublish({ published_commit: 'commit-new' })
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.publishedPublishChecksAreCurrent.mockResolvedValue(false)
+	mockModule.publishedPublishChecksAreCurrent.mockReturnValue(
+		Effect.succeed(false),
+	)
 	mockModule.storePublishedCredentialStamp.mockResolvedValue({
 		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
 		files: { 'package.json': JSON.stringify(manifest) },
@@ -609,7 +638,9 @@ test('storage failure after the pointer advances leaves the commit unsealed and 
 test('finalize seals the checker version only after projection succeeds', async () => {
 	const callOrder: Array<string> = []
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')
+	mockModule.writePublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed('snapshot-key'),
+	)
 	mockModule.updateEntitySource.mockResolvedValue(true)
 	mockModule.storePublishedCredentialStamp.mockResolvedValue({
 		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
@@ -618,9 +649,14 @@ test('finalize seals the checker version only after projection succeeds', async 
 	mockModule.refreshSavedPackageProjection.mockImplementation(async () => {
 		callOrder.push('refreshSavedPackageProjection')
 	})
-	mockModule.writePublishedPublishChecksVersion.mockImplementation(async () => {
-		callOrder.push('writePublishedPublishChecksVersion')
-	})
+	mockModule.writePublishedPublishChecksVersion.mockImplementation(() =>
+		Effect.tryPromise({
+			try: async () => {
+				callOrder.push('writePublishedPublishChecksVersion')
+			},
+			catch: (error) => error,
+		}),
+	)
 
 	await finalizePublishedEntitySource({
 		env: kvEnv,
@@ -638,7 +674,9 @@ test('finalize seals the checker version only after projection succeeds', async 
 
 test('same-commit republish with stale checker returns checks_failed when checks fail', async () => {
 	setupPublish()
-	mockModule.publishedPublishChecksAreCurrent.mockResolvedValue(false)
+	mockModule.publishedPublishChecksAreCurrent.mockReturnValue(
+		Effect.succeed(false),
+	)
 	mockModule.runRepoChecks.mockResolvedValue({
 		ok: false,
 		results: [
@@ -779,7 +817,9 @@ test('publishFromExternalRef fails when projection refresh fails after commit', 
 
 test('same-commit finalize keeps the live snapshot when projection fails', async () => {
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')
+	mockModule.writePublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed('snapshot-key'),
+	)
 	mockModule.deletePublishedSourceSnapshot.mockClear()
 	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
 		new Error('projection unavailable'),
@@ -886,10 +926,15 @@ test('finalize leaves a concurrent pointer alone after projection failure', asyn
 test('finalize writes the published snapshot before flipping published_commit', async () => {
 	const callOrder: Array<string> = []
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.writePublishedSourceSnapshot.mockImplementation(async () => {
-		callOrder.push('writePublishedSourceSnapshot')
-		return 'snapshot-key'
-	})
+	mockModule.writePublishedSourceSnapshot.mockImplementation(() =>
+		Effect.tryPromise({
+			try: async () => {
+				callOrder.push('writePublishedSourceSnapshot')
+				return 'snapshot-key'
+			},
+			catch: (error) => error,
+		}),
+	)
 	mockModule.updateEntitySource.mockImplementation(async () => {
 		callOrder.push('updateEntitySource')
 		return true
@@ -1010,8 +1055,8 @@ test('finalize records who published a package before the new code serves', asyn
 
 test('finalize leaves published_commit alone when snapshot write fails', async () => {
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.writePublishedSourceSnapshot.mockRejectedValueOnce(
-		new Error('kv unavailable'),
+	mockModule.writePublishedSourceSnapshot.mockReturnValueOnce(
+		Effect.fail(new Error('kv unavailable')),
 	)
 	mockModule.updateEntitySource.mockClear()
 
@@ -1033,7 +1078,9 @@ test('finalize leaves published_commit alone when snapshot write fails', async (
 
 test('finalize deletes the orphan snapshot when the pointer flip fails', async () => {
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')
+	mockModule.writePublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed('snapshot-key'),
+	)
 	mockModule.updateEntitySource.mockRejectedValueOnce(
 		new Error('d1 unavailable'),
 	)
@@ -1064,7 +1111,9 @@ test('finalize deletes the orphan snapshot when the pointer flip fails', async (
 
 test('finalize keeps the snapshot when a concurrent pointer flip already landed', async () => {
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')
+	mockModule.writePublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed('snapshot-key'),
+	)
 	mockModule.updateEntitySource.mockRejectedValueOnce(
 		new Error('d1 unavailable'),
 	)
@@ -1092,24 +1141,26 @@ test('finalize keeps the snapshot when a concurrent pointer flip already landed'
 test('locked package finishes checks then withholds published_commit unless allowLockedPublish', async () => {
 	setupPublish()
 	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
-	mockModule.loadLockedSavedPackage.mockResolvedValue({
-		id: 'package-1',
-		userId: ownerIdFromStored('user-1'),
-		name: '@scope/demo',
-		kodyId: 'demo',
-		description: 'Demo',
-		tags: [],
-		searchText: null,
-		sourceId: 'source-1',
-		hasApp: false,
-		hasSkills: false,
-		hidden: false,
-		isPrivate: false,
-		isInternetVisible: false,
-		lockedAt: '2026-08-28T12:00:00.000Z',
-		createdAt: '2026-05-04T00:00:00.000Z',
-		updatedAt: '2026-05-04T00:00:00.000Z',
-	})
+	mockModule.loadLockedSavedPackage.mockReturnValue(
+		Effect.succeed({
+			id: 'package-1',
+			userId: ownerIdFromStored('user-1'),
+			name: '@scope/demo',
+			kodyId: 'demo',
+			description: 'Demo',
+			tags: [],
+			searchText: null,
+			sourceId: 'source-1',
+			hasApp: false,
+			hasSkills: false,
+			hidden: false,
+			isPrivate: false,
+			isInternetVisible: false,
+			lockedAt: '2026-08-28T12:00:00.000Z',
+			createdAt: '2026-05-04T00:00:00.000Z',
+			updatedAt: '2026-05-04T00:00:00.000Z',
+		}),
+	)
 
 	await expect(
 		publish({ deferBundleCheckToRebuild: true }),
@@ -1159,7 +1210,9 @@ test('changed credential needs pause the publish unless the owner approved them'
 		],
 		message: 'needs changed',
 	}
-	mockModule.requireCredentialNeedsApproval.mockResolvedValue(approval)
+	mockModule.requireCredentialNeedsApproval.mockReturnValue(
+		Effect.succeed(approval),
+	)
 
 	await expect(publish()).resolves.toEqual({
 		status: 'approval_required',
@@ -1201,24 +1254,26 @@ test('locked package with failing checks answers checks_failed, never locked or 
 		manifest,
 		sourceFiles: {},
 	})
-	mockModule.loadLockedSavedPackage.mockResolvedValue({
-		id: 'package-1',
-		userId: ownerIdFromStored('user-1'),
-		name: '@scope/demo',
-		kodyId: 'demo',
-		description: 'Demo',
-		tags: [],
-		searchText: null,
-		sourceId: 'source-1',
-		hasApp: false,
-		hasSkills: false,
-		hidden: false,
-		isPrivate: false,
-		isInternetVisible: false,
-		lockedAt: '2026-08-28T12:00:00.000Z',
-		createdAt: '2026-05-04T00:00:00.000Z',
-		updatedAt: '2026-05-04T00:00:00.000Z',
-	})
+	mockModule.loadLockedSavedPackage.mockReturnValue(
+		Effect.succeed({
+			id: 'package-1',
+			userId: ownerIdFromStored('user-1'),
+			name: '@scope/demo',
+			kodyId: 'demo',
+			description: 'Demo',
+			tags: [],
+			searchText: null,
+			sourceId: 'source-1',
+			hasApp: false,
+			hasSkills: false,
+			hidden: false,
+			isPrivate: false,
+			isInternetVisible: false,
+			lockedAt: '2026-08-28T12:00:00.000Z',
+			createdAt: '2026-05-04T00:00:00.000Z',
+			updatedAt: '2026-05-04T00:00:00.000Z',
+		}),
+	)
 
 	const result = await publish()
 	// The approval link comes from the locked / approval_required answers.

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers'
@@ -907,7 +908,7 @@ test('DynamicCallableWorkflowBase records workflow_run usage on terminal transit
 	const usageModule = await import('#worker/usage/record-usage.ts')
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const cases = [
 		{
 			key: 'usage-metering-success',
@@ -944,13 +945,15 @@ test('DynamicCallableWorkflowBase records workflow_run usage on terminal transit
 				}),
 			)
 			if (outcome === 'success') {
-				invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-					result: { ok: true, p: { greeting: 'hello' } },
-					logs: [],
-				})
+				invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+					Effect.succeed({
+						result: { ok: true, p: { greeting: 'hello' } },
+						logs: [],
+					}),
+				)
 			} else {
-				invocationMocks.runModuleWithRegistry.mockRejectedValueOnce(
-					new Error('workflow failed'),
+				invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+					Effect.fail(new Error('workflow failed')),
 				)
 			}
 			vi.setSystemTime(new Date('2026-05-03T12:35:00.000Z'))
@@ -996,7 +999,7 @@ test('workflow_run usage is recorded once across replays and never on failed ter
 	const usageModule = await import('#worker/usage/record-usage.ts')
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	function createReplayableStep() {
 		const cachedResults = new Map<string, unknown>()
 		return {
@@ -1029,10 +1032,12 @@ test('workflow_run usage is recorded once across replays and never on failed ter
 		)
 		return { created, event: queuedPayload(binding, created.id) }
 	}
-	invocationMocks.runModuleWithRegistry.mockResolvedValue({
-		result: { ok: true },
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValue(
+		Effect.succeed({
+			result: { ok: true },
+			logs: [],
+		}),
+	)
 	const workflow = new DynamicCallableWorkflowBase({} as ExecutionContext, env)
 
 	try {
@@ -1210,17 +1215,19 @@ test('a durable publish run keeps a compact result and records its published com
 			{ description: 'x'.repeat(200), source: `./src/export-${index}.ts` },
 		]),
 	)
-	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-		result: {
-			status: 'already_published',
-			published_commit: syntheticPublishCommit,
-			checks_rerun: true,
-			manifest: { name: '@user/many-exports', exports },
-			static_dependents: { total: 0, dependents: [] },
-			phase_timings: { checks_typecheck_ms: 1200, total_ms: 41_000 },
-		},
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+		Effect.succeed({
+			result: {
+				status: 'already_published',
+				published_commit: syntheticPublishCommit,
+				checks_rerun: true,
+				manifest: { name: '@user/many-exports', exports },
+				static_dependents: { total: 0, dependents: [] },
+				phase_timings: { checks_typecheck_ms: 1200, total_ms: 41_000 },
+			},
+			logs: [],
+		}),
+	)
 	const expected = {
 		status: 'already_published',
 		previous_commit: null,
@@ -1275,19 +1282,23 @@ test('a durable publish run that did not publish fails once and still stores the
 	// The publish reports a phase while it runs, as the capability would.
 	reportedRunProgress.length = 0
 	invocationMocks.runModuleWithRegistry.mockImplementationOnce(
-		async (...args: Array<unknown>) => {
-			const options = args[4] as {
-				reportProgress?: (update: {
-					progress: number
-					message?: string
-				}) => Promise<void>
-			}
-			await options.reportProgress?.({
-				progress: 1,
-				message: 'Running publish checks.',
-			})
-			return { result: refusal, logs: [] }
-		},
+		(...args: Array<unknown>) =>
+			Effect.tryPromise({
+				try: async () => {
+					const options = args[4] as {
+						reportProgress?: (update: {
+							progress: number
+							message?: string
+						}) => Promise<void>
+					}
+					await options.reportProgress?.({
+						progress: 1,
+						message: 'Running publish checks.',
+					})
+					return { result: refusal, logs: [] }
+				},
+				catch: (error) => error,
+			}),
 	)
 	await expect(
 		new DynamicCallableWorkflowBase({} as ExecutionContext, env).run(
@@ -1316,10 +1327,12 @@ test('a custom inline workflow that reuses the publish name keeps its own result
 	const env = createWorkflowEnv(binding)
 	const created = await createPublishRun(env, 'user-1:publish-name-reused')
 	const custom = { ok: true, items: [1, 2, 3] }
-	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-		result: custom,
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+		Effect.succeed({
+			result: custom,
+			logs: [],
+		}),
+	)
 	await expect(
 		new DynamicCallableWorkflowBase({} as ExecutionContext, env).run(
 			queuedPayload(binding, created.id),
@@ -1365,11 +1378,13 @@ test('durable publish failures keep platform attribution and report current publ
 	)
 	const detail =
 		"Failed while finalizing the uploaded build: Cannot read properties of undefined (reading 'get')"
-	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-		result: null,
-		error: detail,
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+		Effect.succeed({
+			result: null,
+			error: detail,
+			logs: [],
+		}),
+	)
 
 	const message = `Publish workflow: Publish applied: recorded, not serving. Job rebind: 1 of 2 existing jobs pinned to this commit. ${detail}`
 	await expect(

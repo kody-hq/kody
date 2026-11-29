@@ -34,11 +34,13 @@ async function setup() {
 		)
 		.bind(now, now, ownerId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'owneruser',
-		createdAt: now,
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'owneruser',
+			createdAt: now,
+		}),
+	)
 	const env = {
 		APP_DB: db,
 		AUDIT_DB: createAuditTestDb(),
@@ -69,9 +71,11 @@ async function setup() {
 		placement: string | null,
 		optIn?: { body?: boolean; query?: boolean; source: 'owner' | 'observed' },
 	) => {
-		await secretSetCapability.handler(
-			{ scope: 'user', name, value: `${name}_value` } as never,
-			owner as never,
+		await runEdge(
+			secretSetCapability.handler(
+				{ scope: 'user', name, value: `${name}_value` } as never,
+				owner as never,
+			),
 		)
 		const row = await db
 			.prepare(

@@ -87,7 +87,7 @@ vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
 			...args: Parameters<typeof actual.decryptSecretValue>
 		) => {
 			valueReads.push('secret')
-			return await actual.decryptSecretValue(...args)
+			return await runEdge(actual.decryptSecretValue(...args))
 		},
 	}
 })
@@ -103,7 +103,8 @@ vi.mock('#worker/integrations/token-refresh.ts', async (importOriginal) => {
 			...args: Parameters<typeof actual.refreshIntegrationTokens>
 		) => {
 			const during = integrationHooks.duringRefresh
-			if (!during) return await actual.refreshIntegrationTokens(...args)
+			if (!during)
+				return await runEdge(actual.refreshIntegrationTokens(...args))
 			integrationHooks.duringRefresh = null
 			await during()
 			return {
@@ -126,7 +127,7 @@ vi.mock('#worker/integrations/credentials.ts', async (importOriginal) => {
 		) => {
 			valueReads.push('integration-token')
 			await integrationHooks.beforeTokenRead?.()
-			return await actual.resolveIntegrationAccessToken(...args)
+			return await runEdge(actual.resolveIntegrationAccessToken(...args))
 		},
 	}
 })
@@ -161,7 +162,9 @@ async function setup() {
 		[memberId, 'member'],
 		[collaboratorId, 'collab'],
 	] as const) {
-		await provisionPersonalOrg(db, { stableUserId, username, createdAt: now })
+		await runEdge(
+			provisionPersonalOrg(db, { stableUserId, username, createdAt: now }),
+		)
 	}
 	await db
 		.prepare(
@@ -171,26 +174,28 @@ async function setup() {
 		.bind(orgId, memberId, now)
 		.run()
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: orgId,
-			name: '@owner/notes',
-			kody_id: 'notes',
-			description: 'notes',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${packageId}`,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await runEdge(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: orgId,
+				name: '@owner/notes',
+				kody_id: 'notes',
+				description: 'notes',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${packageId}`,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
 	const env = {
 		APP_DB: db,
@@ -198,26 +203,30 @@ async function setup() {
 		...createInMemoryUserMeterEnv().env,
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as unknown as Env
-	await saveSecret({
-		env,
-		userId: orgId,
-		scope: 'user',
-		name: 'orgToken',
-		value: secretValue,
-		audit: null,
-	})
-	await upsertGrant({
-		db,
-		orgId,
-		resourceType: 'package',
-		resourceId: packageId,
-		family: 'package',
-		subject: { type: 'user', id: collaboratorId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: ownerStableId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: orgId,
+			scope: 'user',
+			name: 'orgToken',
+			value: secretValue,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		upsertGrant({
+			db,
+			orgId,
+			resourceType: 'package',
+			resourceId: packageId,
+			family: 'package',
+			subject: { type: 'user', id: collaboratorId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: ownerStableId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 
 	const personRequest = (
 		stableUserId: string,
@@ -437,7 +446,7 @@ test('a removed member is denied at resolve time even with a stale request conte
 
 	// A live grant left in place makes them an outside collaborator, who keeps
 	// access to what the grant covers.
-	await t.grantUse(await t.secretIdOf('orgToken'), t.memberId)
+	await runEdge(t.grantUse(await t.secretIdOf('orgToken'), t.memberId))
 	await expect(
 		t.resolveSecretAs(t.personRequest(t.memberId, 'member', null)),
 	).resolves.toMatchObject({ found: true })
@@ -513,26 +522,28 @@ test('a trigger with no enablement holds nothing; webhook verification still res
 test('a webhook reads only a secret its own package may read (#3245)', async () => {
 	const t = await setup()
 	const forkId = crypto.randomUUID()
-	await insertSavedPackage(
-		t.db,
-		{
-			id: forkId,
-			user_id: t.orgId,
-			name: '@owner/forked',
-			kody_id: 'forked',
-			description: 'an unadopted community fork',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${forkId}`,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await runEdge(
+		insertSavedPackage(
+			t.db,
+			{
+				id: forkId,
+				user_id: t.orgId,
+				name: '@owner/forked',
+				kody_id: 'forked',
+				description: 'an unadopted community fork',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${forkId}`,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
 	await t.db
 		.prepare(
@@ -550,14 +561,16 @@ test('a webhook reads only a secret its own package may read (#3245)', async () 
 			now,
 		)
 		.run()
-	await setSecretAllowedPackages({
-		env: t.env,
-		userId: t.orgId,
-		name: 'orgToken',
-		scope: 'user',
-		allowedPackages: [t.packageId],
-		audit: null,
-	})
+	await runEdge(
+		setSecretAllowedPackages({
+			env: t.env,
+			userId: t.orgId,
+			name: 'orgToken',
+			scope: 'user',
+			allowedPackages: [t.packageId],
+			audit: null,
+		}),
+	)
 	const webhookRead = (input: {
 		actor: ReturnType<typeof t.personRequest> | null
 		packageId: string | null
@@ -605,15 +618,13 @@ test('a webhook reads only a secret its own package may read (#3245)', async () 
 
 test('a package app in a team org resolves as a person member, never as the org itself; a deleted org is denied', async () => {
 	const t = await setup()
-	const created = await createOrganization(
-		t.db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(t.db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: personIdFromStored(t.ownerStableId),
 			audit: createTestOrgAuditWriter(),
 			slug: 'zeta-co',
 			displayName: 'Zeta Co',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const teamOrg = await t.db
@@ -628,14 +639,16 @@ test('a package app in a team org resolves as a person member, never as the org 
 		)
 		.bind(teamPackageId, teamOrgId)
 		.run()
-	await saveSecret({
-		env: t.env,
-		userId: teamOrgId,
-		scope: 'user',
-		name: 'teamToken',
-		value: secretValue,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env: t.env,
+			userId: teamOrgId,
+			scope: 'user',
+			name: 'teamToken',
+			value: secretValue,
+			audit: null,
+		}),
+	)
 	// What `PackageAppRuntimeBridge` builds for its Owner visitor.
 	const visitorRequest = () =>
 		deriveRequestContext({
@@ -730,14 +743,16 @@ test('a host the secret is not approved for is an audited denial, not a success'
 	})
 	expect(String(error)).not.toContain(secretValue)
 
-	await setSecretAllowedHosts({
-		env: t.env,
-		userId: t.orgId,
-		name: 'orgToken',
-		scope: 'user',
-		allowedHosts: ['api.example.com'],
-		audit: null,
-	})
+	await runEdge(
+		setSecretAllowedHosts({
+			env: t.env,
+			userId: t.orgId,
+			name: 'orgToken',
+			scope: 'user',
+			allowedHosts: ['api.example.com'],
+			audit: null,
+		}),
+	)
 	await expect(resolveForHost('api.example.com')).resolves.toMatchObject({
 		value: secretValue,
 	})
@@ -760,14 +775,16 @@ test('a host the secret is not approved for is an audited denial, not a success'
 test('fetch placements are one audit row each, and a later place does not read the credential again', async () => {
 	const t = await setup()
 	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')
-	await setSecretAllowedHosts({
-		env: t.env,
-		userId: t.orgId,
-		name: 'orgToken',
-		scope: 'user',
-		allowedHosts: ['api.example.com'],
-		audit: null,
-	})
+	await runEdge(
+		setSecretAllowedHosts({
+			env: t.env,
+			userId: t.orgId,
+			name: 'orgToken',
+			scope: 'user',
+			allowedHosts: ['api.example.com'],
+			audit: null,
+		}),
+	)
 	const readsBefore = valueReads.length
 	const credential = {
 		use: 'secret' as const,
@@ -870,14 +887,16 @@ test('fetch placements are one audit row each, and a later place does not read t
 test('a header named body stays distinct from a body placement', async () => {
 	const t = await setup()
 	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')
-	await setSecretAllowedHosts({
-		env: t.env,
-		userId: t.orgId,
-		name: 'orgToken',
-		scope: 'user',
-		allowedHosts: ['api.example.com'],
-		audit: null,
-	})
+	await runEdge(
+		setSecretAllowedHosts({
+			env: t.env,
+			userId: t.orgId,
+			name: 'orgToken',
+			scope: 'user',
+			allowedHosts: ['api.example.com'],
+			audit: null,
+		}),
+	)
 	const readsBefore = valueReads.length
 	await runEdge(
 		resolveCredential({
@@ -953,14 +972,16 @@ test('a claimed package stamp is held to vault grants, and an invalid provider i
 		)
 		.bind(t.orgId)
 		.run()
-	await saveSecret({
-		env: t.env,
-		userId: t.orgId,
-		scope: 'user',
-		name: doorSecretName,
-		value: 'op-sa-token',
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env: t.env,
+			userId: t.orgId,
+			scope: 'user',
+			name: doorSecretName,
+			value: 'op-sa-token',
+			audit: null,
+		}),
+	)
 	await t.db
 		.prepare(
 			`INSERT INTO secret_provider_bindings (
@@ -1108,7 +1129,7 @@ test('a Use grant follows the credential id through a rename; a deleted and recr
 	const collaborator = () => t.personRequest(t.collaboratorId, 'collab', null)
 	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')
 	const originalId = await t.secretIdOf('orgToken')
-	await t.grantUse(originalId, t.collaboratorId)
+	await runEdge(t.grantUse(originalId, t.collaboratorId))
 	await expect(t.resolveSecretAs(collaborator())).resolves.toMatchObject({
 		value: secretValue,
 	})
@@ -1126,21 +1147,25 @@ test('a Use grant follows the credential id through a rename; a deleted and recr
 		code: 'missing_permission',
 	})
 
-	await deleteSecret({
-		env: t.env,
-		userId: t.orgId,
-		scope: 'user',
-		name: 'renamedToken',
-		audit: null,
-	})
-	await saveSecret({
-		env: t.env,
-		userId: t.orgId,
-		scope: 'user',
-		name: 'renamedToken',
-		value: 'recreated-value',
-		audit: null,
-	})
+	await runEdge(
+		deleteSecret({
+			env: t.env,
+			userId: t.orgId,
+			scope: 'user',
+			name: 'renamedToken',
+			audit: null,
+		}),
+	)
+	await runEdge(
+		saveSecret({
+			env: t.env,
+			userId: t.orgId,
+			scope: 'user',
+			name: 'renamedToken',
+			value: 'recreated-value',
+			audit: null,
+		}),
+	)
 	expect(await t.secretIdOf('renamedToken')).not.toBe(originalId)
 	const error = await denial(
 		t.resolveSecretAs(collaborator(), null, 'renamedToken'),
@@ -1170,14 +1195,16 @@ test('a vault Use grant is keyed by the binding: it survives a door key rename, 
 		)
 		.bind(t.orgId)
 		.run()
-	await saveSecret({
-		env: t.env,
-		userId: t.orgId,
-		scope: 'user',
-		name: 'opToken',
-		value: 'op-sa-token',
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env: t.env,
+			userId: t.orgId,
+			scope: 'user',
+			name: 'opToken',
+			value: 'op-sa-token',
+			audit: null,
+		}),
+	)
 	const insertBinding = (doorSecretName: string) =>
 		t.db
 			.prepare(
@@ -1222,11 +1249,11 @@ test('a vault Use grant is keyed by the binding: it survives a door key rename, 
 	// The denial names the vault, not its door key.
 	await expect(resolveVault()).rejects.toThrow(/secret 1password\b/)
 	// Use on the door key secret alone is not Use on the vault.
-	await t.grantUse(await t.secretIdOf('opToken'), t.collaboratorId)
+	await runEdge(t.grantUse(await t.secretIdOf('opToken'), t.collaboratorId))
 	await expect(resolveVault()).rejects.toBeInstanceOf(AuthorizationError)
 
 	const originalBindingId = await bindingId()
-	await t.grantUse(originalBindingId, t.collaboratorId)
+	await runEdge(t.grantUse(originalBindingId, t.collaboratorId))
 	await expect(resolveVault()).rejects.toBeInstanceOf(
 		SecretProviderGrantDeniedError,
 	)
@@ -1293,18 +1320,20 @@ test('an integration Use grant does not carry over to a deleted and recreated co
 	})
 
 	const originalId = await connectionId()
-	await upsertGrant({
-		db: t.db,
-		orgId: t.orgId,
-		resourceType: 'credential',
-		resourceId: originalId,
-		family: 'integration',
-		subject: { type: 'user', id: t.collaboratorId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: t.ownerStableId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(
+		upsertGrant({
+			db: t.db,
+			orgId: t.orgId,
+			resourceType: 'credential',
+			resourceId: originalId,
+			family: 'integration',
+			subject: { type: 'user', id: t.collaboratorId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: t.ownerStableId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	// Granted, with no stored token yet.
 	await expect(resolveToken()).resolves.toBeNull()
 
@@ -1322,14 +1351,16 @@ test('an integration Use grant does not carry over to a deleted and recreated co
 
 test('authorize runs before apply: a denied actor or a refused host never decrypts the secret', async () => {
 	const t = await setup()
-	await setSecretAllowedHosts({
-		env: t.env,
-		userId: t.orgId,
-		name: 'orgToken',
-		scope: 'user',
-		allowedHosts: ['api.example.com'],
-		audit: null,
-	})
+	await runEdge(
+		setSecretAllowedHosts({
+			env: t.env,
+			userId: t.orgId,
+			name: 'orgToken',
+			scope: 'user',
+			allowedHosts: ['api.example.com'],
+			audit: null,
+		}),
+	)
 	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')
 	const resolveAs = (
 		actor: ReturnType<typeof t.personRequest>,
@@ -1390,10 +1421,12 @@ test('a host the integration does not allow never reads or refreshes its token',
 		)
 		.bind(
 			t.orgId,
-			await encryptUserOauthAccessToken(
-				t.env,
-				accessToken,
-				userIntegrationCredentialContext(t.orgId, 'org-google'),
+			await runEdge(
+				encryptUserOauthAccessToken(
+					t.env,
+					accessToken,
+					userIntegrationCredentialContext(t.orgId, 'org-google'),
+				),
 			),
 		)
 		.run()
@@ -1449,18 +1482,20 @@ test('a connection replaced after the Use check never hands its token to the old
 				.prepare(`SELECT id FROM user_integrations WHERE name = 'orgGoogle'`)
 				.first<{ id: string }>()
 		)?.id ?? ''
-	await upsertGrant({
-		db: t.db,
-		orgId: t.orgId,
-		resourceType: 'credential',
-		resourceId: originalId,
-		family: 'integration',
-		subject: { type: 'user', id: t.collaboratorId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: t.ownerStableId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(
+		upsertGrant({
+			db: t.db,
+			orgId: t.orgId,
+			resourceType: 'credential',
+			resourceId: originalId,
+			family: 'integration',
+			subject: { type: 'user', id: t.collaboratorId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: t.ownerStableId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	integrationHooks.beforeTokenRead = async () => {
 		integrationHooks.beforeTokenRead = null
 		await t.db
@@ -1493,18 +1528,20 @@ test('a connection replaced after the Use check never hands its token to the old
 				.prepare(`SELECT id FROM user_integrations WHERE name = 'orgGoogle'`)
 				.first<{ id: string }>()
 		)?.id ?? ''
-	await upsertGrant({
-		db: t.db,
-		orgId: t.orgId,
-		resourceType: 'credential',
-		resourceId: replacementId,
-		family: 'integration',
-		subject: { type: 'user', id: t.collaboratorId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: t.ownerStableId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(
+		upsertGrant({
+			db: t.db,
+			orgId: t.orgId,
+			resourceType: 'credential',
+			resourceId: replacementId,
+			family: 'integration',
+			subject: { type: 'user', id: t.collaboratorId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: t.ownerStableId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	await expect(
 		runEdge(
 			resolveCredential({
@@ -1580,15 +1617,13 @@ test("a run on someone else's execution context resolves the requester's own cre
 
 test('org-only storage resolution never decrypts a matching personal credential', async () => {
 	const t = await setup()
-	const created = await createOrganization(
-		t.db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(t.db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: personIdFromStored(t.ownerStableId),
 			audit: createTestOrgAuditWriter(),
 			slug: 'storage-team',
 			displayName: 'Storage team',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await t.db

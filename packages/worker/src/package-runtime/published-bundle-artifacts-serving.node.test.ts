@@ -88,7 +88,7 @@ async function setUp() {
 		files: packageFiles('commit-1'),
 	})
 	const source = async () => {
-		const row = await getEntitySourceById(db, sourceId)
+		const row = await runEdge(getEntitySourceById(db, sourceId))
 		if (!row) throw new Error('Expected source row.')
 		return row
 	}
@@ -113,11 +113,13 @@ async function setUp() {
 		)
 	/** Finalize moves `published_commit` before publish builds the targets. */
 	const publish = async (commit: string) => {
-		await updateEntitySource(db, {
-			id: sourceId,
-			userId,
-			publishedCommit: commit,
-		})
+		await runEdge(
+			updateEntitySource(db, {
+				id: sourceId,
+				userId,
+				publishedCommit: commit,
+			}),
+		)
 		await runEdge(
 			writePublishedSourceSnapshot({
 				env,
@@ -223,19 +225,23 @@ test('the serving pointer only compare-and-sets to the current published commit'
 	await publish('commit-3')
 
 	await expect(
-		advanceEntitySourceServingCommit(db, {
-			id: sourceId,
-			userId,
-			commit: 'commit-2',
-		}),
+		runEdge(
+			advanceEntitySourceServingCommit(db, {
+				id: sourceId,
+				userId,
+				commit: 'commit-2',
+			}),
+		),
 	).resolves.toBe(false)
 	expect((await source()).serving_commit).toBe('commit-1')
 	await expect(
-		advanceEntitySourceServingCommit(db, {
-			id: sourceId,
-			userId,
-			commit: 'commit-3',
-		}),
+		runEdge(
+			advanceEntitySourceServingCommit(db, {
+				id: sourceId,
+				userId,
+				commit: 'commit-3',
+			}),
+		),
 	).resolves.toBe(true)
 	expect((await source()).serving_commit).toBe('commit-3')
 })

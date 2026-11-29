@@ -467,7 +467,7 @@ async function runWasmTotalCase(input: { externalMatchesRepo: boolean }) {
 	const repoBytes = new Uint8Array(7 * mib)
 	repoBytes.set([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])
 	const repoWasm = Buffer.from(repoBytes).toString('latin1')
-	const repoSha256 = await sha256Hex(repoBytes)
+	const repoSha256 = await runEdge(sha256Hex(repoBytes))
 	const sameSha256 = input.externalMatchesRepo ? repoSha256 : 'd'.repeat(64)
 	const files = new Map<string, string>([
 		[
@@ -650,8 +650,8 @@ test('large packages typecheck in chunks of isolates so one isolate never checks
 
 test('deferred bundle check refuses a repo .wasm whose sha256 is on the denylist', async () => {
 	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
-	const sha256 = await sha256Hex(
-		new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]).buffer,
+	const sha256 = await runEdge(
+		sha256Hex(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]).buffer),
 	)
 	const { kv } = createMemoryKvNamespace({
 		[`${packageWasmDenylistKvPrefix}${sha256}`]: JSON.stringify({

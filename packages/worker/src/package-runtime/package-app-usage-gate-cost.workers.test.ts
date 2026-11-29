@@ -24,7 +24,7 @@ import {
 const now = new Date()
 
 async function seedProOwner(label: string, workerDays: number) {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	const email = `${label}-${crypto.randomUUID()}@example.com`
 	const stableUserId = testStableUserIdFromEmail(email)
 	const username = `${label}-${crypto.randomUUID().slice(0, 8)}`
@@ -35,15 +35,17 @@ async function seedProOwner(label: string, workerDays: number) {
 	)
 		.bind(username, email, 'hash', now.toISOString(), stableUserId)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: 'free',
-		stripeCustomerId: null,
-		stripePlan: 'pro',
-		stripeCreditsEligible: 1,
-		createdAt: now.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: 'free',
+			stripeCustomerId: null,
+			stripePlan: 'pro',
+			stripeCreditsEligible: 1,
+			createdAt: now.toISOString(),
+		}),
+	)
 	await env.APP_DB.prepare(
 		`INSERT INTO usage_rollups (user_id, metric, month, event_count)
 		 VALUES (?, 'dynamic_worker_day', ?, ?)`,
@@ -79,10 +81,10 @@ test('the usage check leaves the critical path: 0 blocking D1 statements while c
 	const check = usageCheck({ db: counting.db, ...within })
 
 	// Before: the check blocked every request.
-	await check()
+	await runEdge(check())
 	const coldStatements = counting.statements.length
 	counting.reset()
-	await check()
+	await runEdge(check())
 	const warmStatements = counting.statements.length
 	expect(coldStatements).toBeGreaterThan(0)
 

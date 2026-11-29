@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Invariant: secret values never enter package or user code. Every
@@ -104,32 +105,36 @@ async function setup() {
 	const db = createD1FromSqlite(sqlite)
 	const ownerStableId = testStableUserIdFromEmail('owner@example.com')
 	const orgId = ownerIdFromStored(ownerStableId)
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerStableId,
-		username: 'owner',
-		createdAt: now,
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerStableId,
+			username: 'owner',
+			createdAt: now,
+		}),
+	)
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: orgId,
-			name: '@owner/signer',
-			kody_id: 'signer',
-			description: 'signer',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${packageId}`,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await runEdge(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: orgId,
+				name: '@owner/signer',
+				kody_id: 'signer',
+				description: 'signer',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${packageId}`,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
 	const env = {
 		APP_DB: db,
@@ -138,38 +143,46 @@ async function setup() {
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as unknown as Env
 	for (const [name, value] of Object.entries(values)) {
-		await secretService.saveSecret({
-			env,
-			userId: orgId,
-			scope: 'user',
-			name,
-			value,
-			audit: null,
-		})
+		await runEdge(
+			secretService.saveSecret({
+				env,
+				userId: orgId,
+				scope: 'user',
+				name,
+				value,
+				audit: null,
+			}),
+		)
 		if (name === 'UNGRANTED_KEY') continue
-		await secretService.lockSecretToPackage({
+		await runEdge(
+			secretService.lockSecretToPackage({
+				env,
+				userId: orgId,
+				name,
+				packageId,
+				audit: null,
+			}),
+		)
+	}
+	await runEdge(
+		secretService.setSecretAllowedHosts({
 			env,
 			userId: orgId,
-			name,
-			packageId,
+			name: 'HOSTED_KEY',
+			scope: 'user',
+			allowedHosts: ['api.example.com'],
 			audit: null,
-		})
-	}
-	await secretService.setSecretAllowedHosts({
-		env,
-		userId: orgId,
-		name: 'HOSTED_KEY',
-		scope: 'user',
-		allowedHosts: ['api.example.com'],
-		audit: null,
-	})
-	vi.spyOn(packageSource, 'loadPackageManifestBySourceId').mockResolvedValue({
-		source: {} as packageSource.LoadedPackageManifest['source'],
-		manifest: parseAuthoredPackageJson({
-			content: manifestJson(credentialSlots),
-			mode: 'published',
 		}),
-	})
+	)
+	vi.spyOn(packageSource, 'loadPackageManifestBySourceId').mockReturnValue(
+		Effect.succeed({
+			source: {} as packageSource.LoadedPackageManifest['source'],
+			manifest: parseAuthoredPackageJson({
+				content: manifestJson(credentialSlots),
+				mode: 'published',
+			}),
+		}),
+	)
 	const callerContext = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
 		baseUrl: 'https://example.com',
@@ -208,14 +221,16 @@ async function setup() {
 			}),
 		)
 	// CapabilityProxy takes the package graph's signed binding, never the id.
-	const packageBinding = await signLocalExecutePackageBinding({
-		env,
-		packageId,
-		subject: {
-			org: orgId,
-			actor: callerContext.request?.actor?.userId ?? null,
-		},
-	})
+	const packageBinding = await runEdge(
+		signLocalExecutePackageBinding({
+			env,
+			packageId,
+			subject: {
+				org: orgId,
+				actor: callerContext.request?.actor?.userId ?? null,
+			},
+		}),
+	)
 	return { env, packageId, packageBinding, callerContext, resolve }
 }
 
@@ -242,17 +257,19 @@ test('packageSecrets.get resolves only opaque refs for every alias, stamp, and g
 test('a stamped package secret mount checks the loaded secret name', async () => {
 	const stamp = vi
 		.spyOn(stampPresence, 'packageCarriesCredentialStamp')
-		.mockResolvedValue(true)
+		.mockReturnValue(Effect.succeed(true))
 	const needs = vi
 		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
-		.mockResolvedValue([
-			{
-				key: 'ALIAS',
-				provider: 'aws',
-				description: 'alias only',
-				multiple: false,
-			},
-		])
+		.mockReturnValue(
+			Effect.succeed([
+				{
+					key: 'ALIAS',
+					provider: 'aws',
+					description: 'alias only',
+					multiple: false,
+				},
+			]),
+		)
 	try {
 		const undeclared = await settle(
 			(await setup()).resolve('SIGNING_KEY', attestedPackageStamp),
@@ -264,15 +281,17 @@ test('a stamped package secret mount checks the loaded secret name', async () =>
 				key: 'SIGNING_KEY',
 			})
 		}
-		needs.mockResolvedValue([
-			{
-				key: 'SIGNING_KEY',
-				kind: 'signing',
-				provider: 'aws',
-				description: 'Signing key.',
-				multiple: false,
-			},
-		])
+		needs.mockReturnValue(
+			Effect.succeed([
+				{
+					key: 'SIGNING_KEY',
+					kind: 'signing',
+					provider: 'aws',
+					description: 'Signing key.',
+					multiple: false,
+				},
+			]),
+		)
 		const declared = await settle(
 			(await setup()).resolve('SIGNING_KEY', attestedPackageStamp),
 		)
@@ -299,10 +318,12 @@ test('packageSecrets.has answers from metadata when ciphertext cannot decrypt', 
 		ref: '{{secret:SIGNING_KEY|scope=user}}',
 		scope: 'user',
 	})
-	const tools = await createCapabilityProxyPackageHostTools({
-		env: t.env,
-		callerContext: t.callerContext,
-	})
+	const tools = await runEdge(
+		createCapabilityProxyPackageHostTools({
+			env: t.env,
+			callerContext: t.callerContext,
+		}),
+	)
 	if (!tools.packageSecretHas) throw new Error('packageSecretHas missing')
 	await expect(
 		tools.packageSecretHas({
@@ -314,10 +335,12 @@ test('packageSecrets.has answers from metadata when ciphertext cannot decrypt', 
 
 test('the local-execute capability proxy returns only opaque refs to package code', async () => {
 	const t = await setup()
-	const tools = await createCapabilityProxyPackageHostTools({
-		env: t.env,
-		callerContext: t.callerContext,
-	})
+	const tools = await runEdge(
+		createCapabilityProxyPackageHostTools({
+			env: t.env,
+			callerContext: t.callerContext,
+		}),
+	)
 	if (!tools.packageSecretGet) throw new Error('packageSecretGet missing')
 	const get = tools.packageSecretGet
 	await expect(

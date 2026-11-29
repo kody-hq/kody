@@ -56,7 +56,7 @@ vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
 			...args: Parameters<typeof actual.decryptSecretValue>
 		) => {
 			valueReads.count += 1
-			return await actual.decryptSecretValue(...args)
+			return await runEdge(actual.decryptSecretValue(...args))
 		},
 	}
 })
@@ -88,22 +88,22 @@ async function setup() {
 		{ stableUserId: string; personId: ReturnType<typeof personIdFromStored> }
 	>
 	for (const [username, person] of Object.entries(people)) {
-		await provisionPersonalOrg(db, {
-			stableUserId: person.stableUserId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.stableUserId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	// Bea owns Acme; Ann and Cy are members.
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bea.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-hooks',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -126,14 +126,16 @@ async function setup() {
 		kind?: string
 		hosts?: Array<string>
 	}) => {
-		await saveSecret({
-			env,
-			userId: input.ownerId,
-			scope: 'user',
-			name: input.name,
-			value: input.value,
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: input.ownerId,
+				scope: 'user',
+				name: input.name,
+				value: input.value,
+				audit: null,
+			}),
+		)
 		const row = await db
 			.prepare(
 				`UPDATE secret_entries SET kind = ?, allowed_hosts = ?
@@ -238,7 +240,7 @@ test('a url credential sends the relative path to its own URL, for an actor with
 		t.resolveUrl({ actor: t.requestAs('ann', 'member'), credentialId: id }),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(valueReads.count).toBe(1)
-	await t.grantUse(id, 'ann')
+	await runEdge(t.grantUse(id, 'ann'))
 	const asAnn = await t.resolveUrl({
 		actor: t.requestAs('ann', 'member'),
 		credentialId: id,
@@ -360,12 +362,14 @@ test('a secret is not a url credential, and placeholders never fill a url creden
 	// Existence and grant checks still see it, so a delete by name is held to
 	// the same package grant as any credential.
 	await expect(
-		findSecret({
-			env: t.env,
-			userId: t.acmeId,
-			name: 'deploy-hook',
-			scope: 'user',
-		}),
+		runEdge(
+			findSecret({
+				env: t.env,
+				userId: t.acmeId,
+				name: 'deploy-hook',
+				scope: 'user',
+			}),
+		),
 	).resolves.toMatchObject({ found: true })
 })
 

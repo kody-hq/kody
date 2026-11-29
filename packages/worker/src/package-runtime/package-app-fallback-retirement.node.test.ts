@@ -101,11 +101,13 @@ async function setup() {
 				input.displayName,
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId,
-			username: input.username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId,
+				username: input.username,
+				createdAt: now,
+			}),
+		)
 		const row = await db
 			.prepare(`SELECT personal_org_id FROM users WHERE stable_user_id = ?`)
 			.bind(stableUserId)

@@ -256,10 +256,12 @@ test('package realtime session broadcast and disconnect paths tolerate partial d
 })
 
 test('package realtime session closes open sockets without running hooks once the owner is suspended', async () => {
-	await ensureUsersTestSchema({
-		db: env.APP_DB,
-		columns: ['email_verified_at'],
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db: env.APP_DB,
+			columns: ['email_verified_at'],
+		}),
+	)
 	const email = `realtime-suspended-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
 	await seedAccount({
@@ -379,10 +381,12 @@ test('package realtime session closes open sockets without running hooks once th
 })
 
 test('package realtime builds a team-org app as its runs-as person and refuses when there is nobody to run as', async () => {
-	await ensureUsersTestSchema({
-		db: env.APP_DB,
-		columns: ['email_verified_at'],
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db: env.APP_DB,
+			columns: ['email_verified_at'],
+		}),
+	)
 	const email = `realtime-team-${crypto.randomUUID()}@example.com`
 	const personId = testStableUserIdFromEmail(email)
 	await seedAccount({
@@ -406,7 +410,7 @@ test('package realtime builds a team-org app as its runs-as person and refuses w
 		return binding
 	}
 
-	await ensureSecretBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureSecretBucketsTestSchema(env.APP_DB))
 	const build = (userId: string) =>
 		runEdge(
 			resolvePackageAppWorkerBuildInput({ env, binding: bindingFor(userId) }),

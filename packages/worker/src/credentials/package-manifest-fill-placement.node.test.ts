@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { readDeclaredPackageSecretFillPlacement } from './package-manifest-fill-placement.ts'
@@ -19,23 +20,27 @@ const loadPackageManifestBySourceIdMock = vi.mocked(
 )
 
 test('readDeclaredPackageSecretFillPlacement returns declared body placement', async () => {
-	getSavedPackageByIdMock.mockResolvedValueOnce({
-		id: 'pkg-1',
-		sourceId: 'src-1',
-	} as Awaited<ReturnType<typeof getSavedPackageById>>)
-	loadPackageManifestBySourceIdMock.mockResolvedValueOnce({
-		manifest: {
-			kody: {
-				credentials: {
-					'refresh-token': {
-						kind: 'secret',
-						description: 'Refresh token for auth/token.',
-						placement: { body: true },
+	getSavedPackageByIdMock.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'pkg-1',
+			sourceId: 'src-1',
+		} as Awaited<ReturnType<typeof getSavedPackageById>>),
+	)
+	loadPackageManifestBySourceIdMock.mockReturnValueOnce(
+		Effect.succeed({
+			manifest: {
+				kody: {
+					credentials: {
+						'refresh-token': {
+							kind: 'secret',
+							description: 'Refresh token for auth/token.',
+							placement: { body: true },
+						},
 					},
 				},
 			},
-		},
-	} as unknown as Awaited<ReturnType<typeof loadPackageManifestBySourceId>>)
+		} as unknown as Awaited<ReturnType<typeof loadPackageManifestBySourceId>>),
+	)
 
 	await expect(
 		runEdge(
@@ -51,22 +56,26 @@ test('readDeclaredPackageSecretFillPlacement returns declared body placement', a
 })
 
 test('readDeclaredPackageSecretFillPlacement returns undeclared when no placement', async () => {
-	getSavedPackageByIdMock.mockResolvedValueOnce({
-		id: 'pkg-1',
-		sourceId: 'src-1',
-	} as Awaited<ReturnType<typeof getSavedPackageById>>)
-	loadPackageManifestBySourceIdMock.mockResolvedValueOnce({
-		manifest: {
-			kody: {
-				credentials: {
-					'refresh-token': {
-						kind: 'secret',
-						description: 'Refresh token for auth/token.',
+	getSavedPackageByIdMock.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'pkg-1',
+			sourceId: 'src-1',
+		} as Awaited<ReturnType<typeof getSavedPackageById>>),
+	)
+	loadPackageManifestBySourceIdMock.mockReturnValueOnce(
+		Effect.succeed({
+			manifest: {
+				kody: {
+					credentials: {
+						'refresh-token': {
+							kind: 'secret',
+							description: 'Refresh token for auth/token.',
+						},
 					},
 				},
 			},
-		},
-	} as unknown as Awaited<ReturnType<typeof loadPackageManifestBySourceId>>)
+		} as unknown as Awaited<ReturnType<typeof loadPackageManifestBySourceId>>),
+	)
 
 	await expect(
 		runEdge(
@@ -82,7 +91,7 @@ test('readDeclaredPackageSecretFillPlacement returns undeclared when no placemen
 })
 
 test('readDeclaredPackageSecretFillPlacement returns unread on load failure', async () => {
-	getSavedPackageByIdMock.mockRejectedValueOnce(new Error('db down'))
+	getSavedPackageByIdMock.mockReturnValueOnce(Effect.fail(new Error('db down')))
 	await expect(
 		runEdge(
 			readDeclaredPackageSecretFillPlacement({
@@ -97,10 +106,12 @@ test('readDeclaredPackageSecretFillPlacement returns unread on load failure', as
 })
 
 test('readDeclaredPackageSecretFillPlacement returns unread when source is missing', async () => {
-	getSavedPackageByIdMock.mockResolvedValueOnce({
-		id: 'pkg-1',
-		sourceId: null,
-	} as unknown as Awaited<ReturnType<typeof getSavedPackageById>>)
+	getSavedPackageByIdMock.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'pkg-1',
+			sourceId: null,
+		} as unknown as Awaited<ReturnType<typeof getSavedPackageById>>),
+	)
 	await expect(
 		runEdge(
 			readDeclaredPackageSecretFillPlacement({

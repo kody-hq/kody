@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import {
@@ -85,15 +86,17 @@ test(
 	{ timeout: 60_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
-		const bundle = await buildKodyAppBundle({
-			env,
-			baseUrl: 'https://kody.dev',
-			userId: 'user-wasm-imports',
-			sourceFiles: appSourceFiles(
-				"import add from './add.wasm'\nexport default { fetch: () => new Response(String(add)) }\n",
-			),
-			entryPoint: 'src/app.ts',
-		})
+		const bundle = await runEdge(
+			buildKodyAppBundle({
+				env,
+				baseUrl: 'https://kody.dev',
+				userId: 'user-wasm-imports',
+				sourceFiles: appSourceFiles(
+					"import add from './add.wasm'\nexport default { fetch: () => new Response(String(add)) }\n",
+				),
+				entryPoint: 'src/app.ts',
+			}),
+		)
 		const wasmModules = Object.entries(bundle.modules).filter(([path]) =>
 			path.endsWith('.wasm'),
 		)
@@ -184,13 +187,16 @@ test(
 	{ timeout: 60_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
-		const bundle = await buildKodyAppClientBundle({
-			sourceFiles: appSourceFiles('export {}\n', {
-				'src/client.ts': "import url from './add.wasm?url'\nconsole.log(url)\n",
-				'src/add.wasm': addWasm,
+		const bundle = await runEdge(
+			buildKodyAppClientBundle({
+				sourceFiles: appSourceFiles('export {}\n', {
+					'src/client.ts':
+						"import url from './add.wasm?url'\nconsole.log(url)\n",
+					'src/add.wasm': addWasm,
+				}),
+				entryPoint: 'src/client.ts',
 			}),
-			entryPoint: 'src/client.ts',
-		})
+		)
 		const wasmPath = Object.keys(bundle.modules).find((path) =>
 			path.endsWith('.wasm'),
 		)

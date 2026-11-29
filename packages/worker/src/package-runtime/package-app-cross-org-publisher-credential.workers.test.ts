@@ -82,14 +82,16 @@ async function storeStubCredential(input: {
 	name: string
 	value: string
 }) {
-	await saveSecret({
-		env,
-		userId: input.ownerId,
-		scope: 'user',
-		name: input.name,
-		value: input.value,
-		audit: null,
-	} as never)
+	await runEdge(
+		saveSecret({
+			env,
+			userId: input.ownerId,
+			scope: 'user',
+			name: input.name,
+			value: input.value,
+			audit: null,
+		} as never),
+	)
 	await env.APP_DB.prepare(
 		`UPDATE secret_entries
 		 SET kind = 'secret', provider = 'publisher-stub', allowed_hosts = ?, inject_json = ?
@@ -132,17 +134,19 @@ async function setup(input: {
 	forgetPackageAppRunsAs(scope)
 	if (input.approved !== false) {
 		const now = new Date().toISOString()
-		await insertPackageCapabilityApproval(env.APP_DB, {
-			id: `approval-${t.packageId}`,
-			package_id: t.packageId,
-			owner_user_id: t.appOwnerId,
-			published_commit: t.savedPackage.publishedCommit,
-			fingerprint: `fingerprint-${t.packageId}`,
-			capability_set_json: '[]',
-			dependency_snapshot_json: '{}',
-			approved_by_user_id: t.ownerId,
-			approved_at: now,
-		})
+		await runEdge(
+			insertPackageCapabilityApproval(env.APP_DB, {
+				id: `approval-${t.packageId}`,
+				package_id: t.packageId,
+				owner_user_id: t.appOwnerId,
+				published_commit: t.savedPackage.publishedCommit,
+				fingerprint: `fingerprint-${t.packageId}`,
+				capability_set_json: '[]',
+				dependency_snapshot_json: '{}',
+				approved_by_user_id: t.ownerId,
+				approved_at: now,
+			}),
+		)
 	}
 	if (input.publisherCredential !== false) {
 		await storeStubCredential({
@@ -159,10 +163,12 @@ async function setup(input: {
 	)
 		.bind(outsiderName, `${outsiderName}@example.com`, outsiderId)
 		.run()
-	await ensurePersonalOrg(env.APP_DB, {
-		stableUserId: outsiderId,
-		username: outsiderName,
-	})
+	await runEdge(
+		ensurePersonalOrg(env.APP_DB, {
+			stableUserId: outsiderId,
+			username: outsiderName,
+		}),
+	)
 	if (input.visitorCredential) {
 		await storeStubCredential({
 			ownerId: outsiderId,
@@ -170,13 +176,15 @@ async function setup(input: {
 			value: visitorSecret,
 		})
 	}
-	const [sessionCookie] = await createPackageAppSessionCookie({
-		env,
-		session: { stableUserId: outsiderId, username: t.appSlug },
-		slug: t.savedPackage.kodyId,
-		secure: true,
-		expiresAt: Date.now() + 60 * 60 * 1000,
-	})
+	const [sessionCookie] = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session: { stableUserId: outsiderId, username: t.appSlug },
+			slug: t.savedPackage.kodyId,
+			secure: true,
+			expiresAt: Date.now() + 60 * 60 * 1000,
+		}),
+	)
 	const cookie = sessionCookie?.split(';')[0] ?? ''
 	const grantSignIn = async (scopes: string) => {
 		await env.APP_DB.prepare(

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -154,9 +155,13 @@ async function run(upload: unknown | null) {
 				steps.push(name)
 				return await callback()
 			},
-			reportProgress: async (value) => {
-				progress.push(value)
-			},
+			reportProgress: (value) =>
+				Effect.tryPromise({
+					try: async () => {
+						progress.push(value)
+					},
+					catch: (error) => error,
+				}),
 		}),
 	)
 	const stored = harness.objects.get(packageRunResultKey(userId, workflowId))

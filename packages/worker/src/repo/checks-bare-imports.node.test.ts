@@ -227,18 +227,22 @@ test('validateBarePackageImportDeclarations skips client externals for client en
 		'src/client.ts':
 			'import { LitElement } from "lit"\nexport { LitElement }\n',
 	}
-	const clientOnly = await validateBarePackageImportDeclarations({
-		manifest: manifestJson,
-		sourceFiles,
-		entryPoints: [{ path: 'src/client.ts', bundleKind: 'client' }],
-	})
+	const clientOnly = await runEdge(
+		validateBarePackageImportDeclarations({
+			manifest: manifestJson,
+			sourceFiles,
+			entryPoints: [{ path: 'src/client.ts', bundleKind: 'client' }],
+		}),
+	)
 	expect(clientOnly.ok).toBe(true)
 
-	const serverEntry = await validateBarePackageImportDeclarations({
-		manifest: manifestJson,
-		sourceFiles,
-		entryPoints: [{ path: 'src/client.ts', bundleKind: 'callable' }],
-	})
+	const serverEntry = await runEdge(
+		validateBarePackageImportDeclarations({
+			manifest: manifestJson,
+			sourceFiles,
+			entryPoints: [{ path: 'src/client.ts', bundleKind: 'callable' }],
+		}),
+	)
 	expect(serverEntry.ok).toBe(false)
 	expect(serverEntry.message).toMatch(/undeclared bare package\(s\): "lit"/)
 })
@@ -249,15 +253,17 @@ test('validateBarePackageImportDeclarations allows unprefixed Node builtins with
 		exports: { '.': './src/index.ts' },
 		kody: { id: 'node-builtins', description: 'Node builtins package' },
 	} as AuthoredPackageJson
-	const result = await validateBarePackageImportDeclarations({
-		manifest: manifestJson,
-		sourceFiles: {
-			'package.json': JSON.stringify(manifestJson),
-			'src/index.ts':
-				'import path from "path"\nimport { Buffer } from "buffer"\nimport { Console } from "console"\nexport default async () => path.join("a", "b") + Buffer.byteLength("x") + String(Console)\n',
-		},
-		entryPoints: [{ path: 'src/index.ts', bundleKind: 'callable' }],
-	})
+	const result = await runEdge(
+		validateBarePackageImportDeclarations({
+			manifest: manifestJson,
+			sourceFiles: {
+				'package.json': JSON.stringify(manifestJson),
+				'src/index.ts':
+					'import path from "path"\nimport { Buffer } from "buffer"\nimport { Console } from "console"\nexport default async () => path.join("a", "b") + Buffer.byteLength("x") + String(Console)\n',
+			},
+			entryPoints: [{ path: 'src/index.ts', bundleKind: 'callable' }],
+		}),
+	)
 	expect(result.ok).toBe(true)
 })
 
@@ -267,16 +273,18 @@ test('validateBarePackageImportDeclarations allows reachable JSON leaves without
 		exports: { '.': './src/index.ts' },
 		kody: { id: 'json-leaf', description: 'JSON leaf package' },
 	} as AuthoredPackageJson
-	const result = await validateBarePackageImportDeclarations({
-		manifest: manifestJson,
-		sourceFiles: {
-			'package.json': JSON.stringify(manifestJson),
-			'src/index.ts':
-				'import data from "./data.json"\nexport default async () => data\n',
-			'src/data.json': '{"ok":true}',
-		},
-		entryPoints: [{ path: 'src/index.ts', bundleKind: 'callable' }],
-	})
+	const result = await runEdge(
+		validateBarePackageImportDeclarations({
+			manifest: manifestJson,
+			sourceFiles: {
+				'package.json': JSON.stringify(manifestJson),
+				'src/index.ts':
+					'import data from "./data.json"\nexport default async () => data\n',
+				'src/data.json': '{"ok":true}',
+			},
+			entryPoints: [{ path: 'src/index.ts', bundleKind: 'callable' }],
+		}),
+	)
 	expect(result.ok).toBe(true)
 })
 
@@ -286,14 +294,16 @@ test('validateBarePackageImportDeclarations fails closed when reachable source d
 		exports: { '.': './src/index.ts' },
 		kody: { id: 'unparseable', description: 'Unparseable package' },
 	} as AuthoredPackageJson
-	const result = await validateBarePackageImportDeclarations({
-		manifest: manifestJson,
-		sourceFiles: {
-			'package.json': JSON.stringify(manifestJson),
-			'src/index.ts': 'export default async () => {\n',
-		},
-		entryPoints: [{ path: 'src/index.ts', bundleKind: 'callable' }],
-	})
+	const result = await runEdge(
+		validateBarePackageImportDeclarations({
+			manifest: manifestJson,
+			sourceFiles: {
+				'package.json': JSON.stringify(manifestJson),
+				'src/index.ts': 'export default async () => {\n',
+			},
+			entryPoints: [{ path: 'src/index.ts', bundleKind: 'callable' }],
+		}),
+	)
 	expect(result.ok).toBe(false)
 	expect(result.message).toMatch(
 		/could not be parsed for bare-import dependency checks \("src\/index\.ts:2:1": Unexpected token/,
@@ -310,14 +320,16 @@ async function validateSingleEntrySource(entryPath: string, source: string) {
 			app: { entry: `./${entryPath}` },
 		},
 	} as AuthoredPackageJson
-	return await validateBarePackageImportDeclarations({
-		manifest: manifestJson,
-		sourceFiles: {
-			'package.json': JSON.stringify(manifestJson),
-			[entryPath]: source,
-		},
-		entryPoints: [{ path: entryPath, bundleKind: 'app' }],
-	})
+	return await runEdge(
+		validateBarePackageImportDeclarations({
+			manifest: manifestJson,
+			sourceFiles: {
+				'package.json': JSON.stringify(manifestJson),
+				[entryPath]: source,
+			},
+			entryPoints: [{ path: entryPath, bundleKind: 'app' }],
+		}),
+	)
 }
 
 const appFetchExport =
@@ -415,29 +427,33 @@ test('validateBarePackageImportDeclarations does not throw on malformed dynamic 
 		exports: { '.': './src/index.ts' },
 		kody: { id: 'dynamic-kody', description: 'Dynamic kody import package' },
 	} as AuthoredPackageJson
-	const malformed = await validateBarePackageImportDeclarations({
-		manifest: manifestJson,
-		sourceFiles: {
-			'package.json': JSON.stringify(manifestJson),
-			'src/index.ts':
-				'export default async () => await import("kody:@not-a-valid")\n',
-		},
-		entryPoints: [{ path: 'src/index.ts', bundleKind: 'callable' }],
-	})
+	const malformed = await runEdge(
+		validateBarePackageImportDeclarations({
+			manifest: manifestJson,
+			sourceFiles: {
+				'package.json': JSON.stringify(manifestJson),
+				'src/index.ts':
+					'export default async () => await import("kody:@not-a-valid")\n',
+			},
+			entryPoints: [{ path: 'src/index.ts', bundleKind: 'callable' }],
+		}),
+	)
 	expect(malformed).toEqual({
 		ok: true,
 		message:
 			'Package entry imports resolve from package.json#dependencies or vendored node_modules.',
 	})
-	const missingExport = await validateBarePackageImportDeclarations({
-		manifest: manifestJson,
-		sourceFiles: {
-			'package.json': JSON.stringify(manifestJson),
-			'src/index.ts':
-				'export default async () => await import("kody:@kody/dynamic-kody/missing")\n',
-		},
-		entryPoints: [{ path: 'src/index.ts', bundleKind: 'callable' }],
-	})
+	const missingExport = await runEdge(
+		validateBarePackageImportDeclarations({
+			manifest: manifestJson,
+			sourceFiles: {
+				'package.json': JSON.stringify(manifestJson),
+				'src/index.ts':
+					'export default async () => await import("kody:@kody/dynamic-kody/missing")\n',
+			},
+			entryPoints: [{ path: 'src/index.ts', bundleKind: 'callable' }],
+		}),
+	)
 	expect(missingExport).toEqual({
 		ok: true,
 		message:
@@ -451,32 +467,36 @@ test('assertBundleHasNoUnresolvedBareImports throws UserCodeError only for undec
 			'import { Schema } from "remix/data-schema"\nexport { Schema }\n',
 	}
 	await expect(
-		assertBundleHasNoUnresolvedBareImports({
-			modules,
-			bundleLabel: 'Saved package module "src/index.ts" bundle',
-			sourceFiles: {
-				'package.json': JSON.stringify({
-					name: '@kody/x',
-					exports: { '.': './src/index.ts' },
-				}),
-				'src/index.ts': 'export const ready = true\n',
-			},
-		}),
+		runEdge(
+			assertBundleHasNoUnresolvedBareImports({
+				modules,
+				bundleLabel: 'Saved package module "src/index.ts" bundle',
+				sourceFiles: {
+					'package.json': JSON.stringify({
+						name: '@kody/x',
+						exports: { '.': './src/index.ts' },
+					}),
+					'src/index.ts': 'export const ready = true\n',
+				},
+			}),
+		),
 	).rejects.toThrow(UserCodeError)
 
 	try {
-		await assertBundleHasNoUnresolvedBareImports({
-			modules,
-			bundleLabel: 'Saved package module "src/index.ts" bundle',
-			sourceFiles: {
-				'package.json': JSON.stringify({
-					name: '@kody/x',
-					dependencies: { remix: '3.0.0' },
-					exports: { '.': './src/index.ts' },
-				}),
-				'src/index.ts': 'export const ready = true\n',
-			},
-		})
+		await runEdge(
+			assertBundleHasNoUnresolvedBareImports({
+				modules,
+				bundleLabel: 'Saved package module "src/index.ts" bundle',
+				sourceFiles: {
+					'package.json': JSON.stringify({
+						name: '@kody/x',
+						dependencies: { remix: '3.0.0' },
+						exports: { '.': './src/index.ts' },
+					}),
+					'src/index.ts': 'export const ready = true\n',
+				},
+			}),
+		)
 		throw new Error('expected throw')
 	} catch (error) {
 		expect(error).toBeInstanceOf(Error)
@@ -491,21 +511,23 @@ test('assertBundleHasNoUnresolvedBareImports allows bare Node builtins left exte
 	// stays external under nodejs_compat and must not fail the post-bundle check
 	// (#4074). Prefixed node: imports are already excluded by the bare-import
 	// predicate; this covers the unprefixed form the pre-bundle check skips.
-	await assertBundleHasNoUnresolvedBareImports({
-		modules: {
-			'bundle.js':
-				'import { createRequire } from "module"\nconst require = createRequire("/")\nexport { require }\n',
-		},
-		bundleLabel: 'Saved package module "src/index.ts" bundle',
-		sourceFiles: {
-			'package.json': JSON.stringify({
-				name: '@kody/x',
-				dependencies: { fflate: '0.8.2' },
-				exports: { '.': './src/index.ts' },
-			}),
-			'src/index.ts': `import { gzipSync } from 'fflate'\nexport default () => gzipSync(new Uint8Array([1]))\n`,
-		},
-	})
+	await runEdge(
+		assertBundleHasNoUnresolvedBareImports({
+			modules: {
+				'bundle.js':
+					'import { createRequire } from "module"\nconst require = createRequire("/")\nexport { require }\n',
+			},
+			bundleLabel: 'Saved package module "src/index.ts" bundle',
+			sourceFiles: {
+				'package.json': JSON.stringify({
+					name: '@kody/x',
+					dependencies: { fflate: '0.8.2' },
+					exports: { '.': './src/index.ts' },
+				}),
+				'src/index.ts': `import { gzipSync } from 'fflate'\nexport default () => gzipSync(new Uint8Array([1]))\n`,
+			},
+		}),
+	)
 })
 
 test('isUndeclaredBarePackageImportFailure distinguishes declared install failures', () => {

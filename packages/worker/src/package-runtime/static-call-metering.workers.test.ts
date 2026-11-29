@@ -72,7 +72,7 @@ async function ensureSavedPackageArtifactSchema() {
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 /**
@@ -88,7 +88,7 @@ async function publishSource(
 ) {
 	silenceIncidentalRuntimeWarnings()
 	await ensureSavedPackageArtifactSchema()
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	const unique = crypto.randomUUID()
 	const userId = options?.userId ?? `user-${unique}`
 	const packageId = `pkg-${unique}`
@@ -157,27 +157,31 @@ async function publishSource(
 }
 
 async function runEntry(userId: string, entrySource: string) {
-	const bundle = await buildKodyModuleBundle({
-		env,
-		baseUrl,
-		userId,
-		sourceFiles: { 'entry.ts': entrySource },
-		entryPoint: 'entry.ts',
-	})
-	return await runBundledModuleWithRegistry(
-		env,
-		createMcpCallerContext({
-			source: { kind: 'mcp-oauth' },
+	const bundle = await runEdge(
+		buildKodyModuleBundle({
+			env,
 			baseUrl,
-			user: {
-				userId: personIdFromStored(userId),
-				email: 'worker@example.com',
-				displayName: 'Worker Test',
-			},
+			userId,
+			sourceFiles: { 'entry.ts': entrySource },
+			entryPoint: 'entry.ts',
 		}),
-		bundle,
-		undefined,
-		{ skipCapabilityRegistry: true },
+	)
+	return await runEdge(
+		runBundledModuleWithRegistry(
+			env,
+			createMcpCallerContext({
+				source: { kind: 'mcp-oauth' },
+				baseUrl,
+				user: {
+					userId: personIdFromStored(userId),
+					email: 'worker@example.com',
+					displayName: 'Worker Test',
+				},
+			}),
+			bundle,
+			undefined,
+			{ skipCapabilityRegistry: true },
+		),
 	)
 }
 
@@ -376,13 +380,15 @@ export function greet(name: string) {
 	return \`hello \${name}\`
 }`,
 		)
-		const artifactBundle = await buildKodyImportableModuleBundle({
-			env,
-			baseUrl,
-			userId,
-			sourceFiles,
-			entryPoint: 'src/index.ts',
-		})
+		const artifactBundle = await runEdge(
+			buildKodyImportableModuleBundle({
+				env,
+				baseUrl,
+				userId,
+				sourceFiles,
+				entryPoint: 'src/index.ts',
+			}),
+		)
 		await runEdge(
 			persistPublishedBundleArtifact({
 				env,

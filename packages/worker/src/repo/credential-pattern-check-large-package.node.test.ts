@@ -19,10 +19,10 @@ vi.mock('#worker/module-source.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof ModuleSource>()
 	return {
 		...actual,
-		async parseModuleSource(source: string) {
+		parseModuleSource(source: string) {
 			heap.parses += 1
 			heap.peak = Math.max(heap.peak, getHeapStatistics().used_heap_size)
-			return await actual.parseModuleSource(source)
+			return actual.parseModuleSource(source)
 		},
 	}
 })
@@ -97,7 +97,7 @@ test('credential stamp scan reads a ~3 MB package one module at a time', async (
 	heap.parses = 0
 	// The scanner itself, which has no size limit: the publish check below
 	// refuses a tree this large before it gets here.
-	const result = await scanCredentialStamp(files)
+	const result = await runEdge(scanCredentialStamp(files))
 
 	expect(result.failures).toEqual([])
 	expect(result.keys).toEqual(['EXAMPLE_TOKEN'])

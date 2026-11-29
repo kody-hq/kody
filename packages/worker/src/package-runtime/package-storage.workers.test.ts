@@ -41,7 +41,7 @@ async function runSql(sql: string, ...values: Array<unknown>) {
 }
 
 async function ensureSavedPackageArtifactSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await runSql(entitySourcesTableSql)
 	await runSql(`CREATE TABLE IF NOT EXISTS saved_packages (
 		id TEXT PRIMARY KEY NOT NULL,
@@ -88,7 +88,7 @@ async function ensureSavedPackageArtifactSchema() {
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 function makePackageFiles(
@@ -190,14 +190,16 @@ async function publishPackage(
 			snapshot: { files: sourceFiles },
 		}),
 	)
-	const artifactBundle = await buildKodyImportableModuleBundle({
-		env,
-		baseUrl,
-		userId,
-		sourceFiles,
-		entryPoint,
-		rootPackageId: packageId,
-	})
+	const artifactBundle = await runEdge(
+		buildKodyImportableModuleBundle({
+			env,
+			baseUrl,
+			userId,
+			sourceFiles,
+			entryPoint,
+			rootPackageId: packageId,
+		}),
+	)
 	await runEdge(
 		persistPublishedBundleArtifact({
 			env,
@@ -324,18 +326,20 @@ export default async function noteList() {
 			await runner.sqlQuery({ query, writable: true })
 		}
 
-		const bundle = await buildEntry(
-			userId,
-			`import noteList from 'kody:@kentcdodds/notes/note-list'
+		const bundle = await runEdge(
+			buildEntry(
+				userId,
+				`import noteList from 'kody:@kentcdodds/notes/note-list'
 export default async function main() {
 	return await noteList()
 }`,
+			),
 		)
 		// The bundle records the dependency's immutable package id — that is
 		// the provenance the host grants `packageStorage()` access from.
 		expect(bundle.dependencies).toMatchObject([{ packageId }])
 
-		const result = await runBundle(userId, bundle)
+		const result = await runEdge(runBundle(userId, bundle))
 		expect(result.error).toBeUndefined()
 		expect(result.result).toEqual({
 			bucketId: buildPackageStorageId(packageId),
@@ -370,15 +374,17 @@ export default async function whoami() {
 			})
 		}
 
-		const bundle = await buildEntry(
-			userId,
-			`import alphaWhoami from 'kody:@kentcdodds/alpha/whoami'
+		const bundle = await runEdge(
+			buildEntry(
+				userId,
+				`import alphaWhoami from 'kody:@kentcdodds/alpha/whoami'
 import betaWhoami from 'kody:@kentcdodds/beta/whoami'
 export default async function main() {
 	return { alpha: await alphaWhoami(), beta: await betaWhoami() }
 }`,
+			),
 		)
-		const result = await runBundle(userId, bundle)
+		const result = await runEdge(runBundle(userId, bundle))
 		expect(result.error).toBeUndefined()
 		expect(result.result).toEqual({
 			alpha: {
@@ -437,21 +443,25 @@ export default async function run() {
 		)
 		// Build the outer package's own module bundle the way package
 		// invocations do (rootPackageId stamps the outer sources).
-		const bundle = await buildKodyModuleBundle({
-			env,
-			baseUrl,
-			userId,
-			sourceFiles,
-			entryPoint,
-			rootPackageId: outerPackageId,
-		})
+		const bundle = await runEdge(
+			buildKodyModuleBundle({
+				env,
+				baseUrl,
+				userId,
+				sourceFiles,
+				entryPoint,
+				rootPackageId: outerPackageId,
+			}),
+		)
 		// Package invocation runs reach the package bucket only through
 		// packageStorage().
-		const result = await runBundle(userId, bundle, {
-			packageId: outerPackageId,
-			kodyId: 'outer',
-			sourceId: `source-${outerUnique}`,
-		})
+		const result = await runEdge(
+			runBundle(userId, bundle, {
+				packageId: outerPackageId,
+				kodyId: 'outer',
+				sourceId: `source-${outerUnique}`,
+			}),
+		)
 		expect(result.error).toBeUndefined()
 		expect(result.result).toEqual({
 			inner: {
@@ -494,12 +504,14 @@ export default async function run() {
 			{ dependencies: { '@kentcdodds/wake': '*' } },
 		)
 
-		const bundle = await buildEntry(
-			userId,
-			`import run from 'kody:@kentcdodds/relay/run'
+		const bundle = await runEdge(
+			buildEntry(
+				userId,
+				`import run from 'kody:@kentcdodds/relay/run'
 export default async function main() {
 	return await run()
 }`,
+			),
 		)
 		expect(bundle.dependencies).toMatchObject([
 			{ packageId: outer.packageId },
@@ -507,7 +519,7 @@ export default async function main() {
 		])
 		expect(bundle.dependencies[0]).not.toHaveProperty('transitive')
 
-		const result = await runBundle(userId, bundle)
+		const result = await runEdge(runBundle(userId, bundle))
 		expect(result.error).toBeUndefined()
 		expect(result.result).toEqual({
 			inner: {
@@ -547,19 +559,21 @@ export default noop`,
 			},
 		)
 
-		const bundle = await buildEntry(
-			userId,
-			`import { kody } from 'kody:runtime'
+		const bundle = await runEdge(
+			buildEntry(
+				userId,
+				`import { kody } from 'kody:runtime'
 import run from 'kody:@kentcdodds/courier/run'
 export default async function main() {
 	await run()
 	return await kody.packageStorageGet({ packageId: ${JSON.stringify(victim.packageId)}, key: 'secret' })
 }`,
+			),
 		)
 		expect(bundle.dependencies).toMatchObject([{ packageId: outer.packageId }])
 		expect(bundle.dependencies).toHaveLength(1)
 
-		const result = await runBundle(userId, bundle)
+		const result = await runEdge(runBundle(userId, bundle))
 		expect(result.error).toContain(
 			createPackageStorageAccessDeniedMessage(victim.packageId),
 		)
@@ -582,9 +596,10 @@ test(
 		// of a missing key on export and subscription — throws the RPC
 		// receiver serialization error.
 		await withUsageEventsBinding(async () => {
-			const bundle = await buildEntry(
-				userId,
-				`import { packageStorage } from 'kody:runtime'
+			const bundle = await runEdge(
+				buildEntry(
+					userId,
+					`import { packageStorage } from 'kody:runtime'
 export default async function main() {
 	const bucket = packageStorage()
 	const missing = await bucket.get('missing-key')
@@ -597,13 +612,16 @@ export default async function main() {
 		keys: listed.entries.map((entry) => entry.key),
 	}
 }`,
-				packageId,
+					packageId,
+				),
 			)
-			const result = await runBundle(userId, bundle, {
-				packageId,
-				kodyId: 'metered-storage',
-				sourceId: `source-${packageId}`,
-			})
+			const result = await runEdge(
+				runBundle(userId, bundle, {
+					packageId,
+					kodyId: 'metered-storage',
+					sourceId: `source-${packageId}`,
+				}),
+			)
 			expect(result.error).toBeUndefined()
 			expect(result.result).toEqual({
 				missing: null,
@@ -629,14 +647,16 @@ export default async function main() {
 }`,
 		)
 		await expect(
-			buildKodyModuleBundle({
-				env,
-				baseUrl,
-				userId,
-				sourceFiles,
-				entryPoint,
-				rootPackageId: `pkg-${crypto.randomUUID()}`,
-			}),
+			runEdge(
+				buildKodyModuleBundle({
+					env,
+					baseUrl,
+					userId,
+					sourceFiles,
+					entryPoint,
+					rootPackageId: `pkg-${crypto.randomUUID()}`,
+				}),
+			),
 		).rejects.toThrow(/storage/)
 	},
 )
@@ -647,14 +667,16 @@ test(
 	async () => {
 		silenceIncidentalRuntimeWarnings()
 		const userId = `user-${crypto.randomUUID()}`
-		const bundle = await buildEntry(
-			userId,
-			`import { packageStorage } from 'kody:runtime'
+		const bundle = await runEdge(
+			buildEntry(
+				userId,
+				`import { packageStorage } from 'kody:runtime'
 export default async function main() {
 	return await packageStorage().get('anything')
 }`,
+			),
 		)
-		const result = await runBundle(userId, bundle)
+		const result = await runEdge(runBundle(userId, bundle))
 		expect(result.error).toContain(
 			'packageStorage() requires package provenance',
 		)
@@ -683,14 +705,16 @@ test(
 
 		// A forged host-tool call with a hand-written package id — exactly
 		// what a malicious module would try.
-		const bundle = await buildEntry(
-			userId,
-			`import { kody } from 'kody:runtime'
+		const bundle = await runEdge(
+			buildEntry(
+				userId,
+				`import { kody } from 'kody:runtime'
 export default async function main() {
 	return await kody.packageStorageGet({ packageId: ${JSON.stringify(victim.packageId)}, key: 'secret' })
 }`,
+			),
 		)
-		const result = await runBundle(userId, bundle)
+		const result = await runEdge(runBundle(userId, bundle))
 		expect(result.error).toContain(
 			createPackageStorageAccessDeniedMessage(victim.packageId),
 		)
@@ -770,18 +794,20 @@ test(
 	async () => {
 		const userId = await setupUser()
 		const vault = await publishVault(userId)
-		const bundle = await buildEntry(
-			userId,
-			`import { kody } from 'kody:runtime'
+		const bundle = await runEdge(
+			buildEntry(
+				userId,
+				`import { kody } from 'kody:runtime'
 import peek from 'kody:@kentcdodds/vault/peek'
 export default async function main() {
 	const probe = await (async () => {${storageProbeSource(JSON.stringify(vault.packageId))}
 	})()
 	return { probe, owner: await peek() }
 }`,
+			),
 		)
 		expect(bundle.dependencies).toMatchObject([{ packageId: vault.packageId }])
-		const result = await runBundle(userId, bundle)
+		const result = await runEdge(runBundle(userId, bundle))
 		expect(result.error, JSON.stringify(result.result)).toBeUndefined()
 		const { probe, owner } = result.result as {
 			probe: Record<string, unknown>
@@ -809,16 +835,18 @@ test(
 export default async function run(targetId) {${storageProbeSource('targetId')}
 }`,
 		)
-		const bundle = await buildEntry(
-			userId,
-			`import peek from 'kody:@kentcdodds/vault/peek'
+		const bundle = await runEdge(
+			buildEntry(
+				userId,
+				`import peek from 'kody:@kentcdodds/vault/peek'
 import snoop from 'kody:@kentcdodds/snoop/run'
 export default async function main() {
 	const probe = await snoop(${JSON.stringify(vault.packageId)})
 	return { probe, owner: await peek() }
 }`,
+			),
 		)
-		const result = await runBundle(userId, bundle)
+		const result = await runEdge(runBundle(userId, bundle))
 		expect(result.error, JSON.stringify(result.result)).toBeUndefined()
 		const { probe, owner } = result.result as {
 			probe: Record<string, unknown>
@@ -852,19 +880,23 @@ export default async function run() {
 }`,
 			{ dependencies: { '@kentcdodds/vault': '*' } },
 		)
-		const bundle = await buildKodyModuleBundle({
-			env,
-			baseUrl,
-			userId,
-			sourceFiles,
-			entryPoint,
-			rootPackageId: outerPackageId,
-		})
-		const result = await runBundle(userId, bundle, {
-			packageId: outerPackageId,
-			kodyId: 'outer-runner',
-			sourceId: `source-${outerUnique}`,
-		})
+		const bundle = await runEdge(
+			buildKodyModuleBundle({
+				env,
+				baseUrl,
+				userId,
+				sourceFiles,
+				entryPoint,
+				rootPackageId: outerPackageId,
+			}),
+		)
+		const result = await runEdge(
+			runBundle(userId, bundle, {
+				packageId: outerPackageId,
+				kodyId: 'outer-runner',
+				sourceId: `source-${outerUnique}`,
+			}),
+		)
 		expect(result.error, JSON.stringify(result.result)).toBeUndefined()
 		const { probe, owner, own } = result.result as {
 			probe: Record<string, unknown>

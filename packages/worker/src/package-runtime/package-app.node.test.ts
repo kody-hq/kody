@@ -57,10 +57,15 @@ const packageAppRuntimeMock = vi.hoisted(() => ({
 	buildKodyAppBundle: vi.fn(),
 	hydrateKodyRuntimeModules: vi.fn<
 		typeof ModuleGraph.hydrateKodyRuntimeModules
-	>(async ({ modules }) => ({
-		modules,
-		dynamicDependencyPackageIds: [],
-	})),
+	>(({ modules }) =>
+		Effect.tryPromise({
+			try: async () => ({
+				modules,
+				dynamicDependencyPackageIds: [],
+			}),
+			catch: (error) => error,
+		}),
+	),
 	loadPublishedBundleArtifactByIdentity: vi.fn(),
 	persistPublishedBundleArtifact: vi.fn(),
 	assertPublishedSourceCanRebuildWithoutInstallingDeps: vi.fn(),
@@ -719,10 +724,15 @@ test('buildPackageAppWorker claims the unique Dynamic Worker day with its surfac
 	})
 	const recordSpy = vi
 		.spyOn(usageModule, 'recordUniqueDynamicWorkerDay')
-		.mockImplementation(async () => {
-			await claimGate
-			return undefined
-		})
+		.mockImplementation(() =>
+			Effect.tryPromise({
+				try: async () => {
+					await claimGate
+					return undefined
+				},
+				catch: (error) => error,
+			}),
+		)
 	const waitUntilTasks: Array<Promise<unknown>> = []
 	const { env } = createPackageAppTestEnv()
 	const failing = createPackageAppTestEnv()
@@ -783,7 +793,7 @@ test('package app worker gets the app location of each package it can act as', a
 	}
 	const resolveSpy = vi
 		.spyOn(packageAppPublicUrl, 'resolvePackageAppRunLocations')
-		.mockResolvedValue(packageApps)
+		.mockReturnValue(Effect.succeed(packageApps))
 	try {
 		await runEdge(buildPackageAppWorker(makeBuildInput(env, 'run-apps')))
 		expect(resolveSpy).toHaveBeenCalledWith(
@@ -1761,10 +1771,14 @@ test('buildPackageAppWorker passes packageStorage grant ids from root, static, a
 		}),
 	)
 	packageAppRuntimeMock.hydrateKodyRuntimeModules.mockImplementation(
-		async ({ modules }) => ({
-			modules,
-			dynamicDependencyPackageIds: ['dynamic-dep-package'],
-		}),
+		({ modules }) =>
+			Effect.tryPromise({
+				try: async () => ({
+					modules,
+					dynamicDependencyPackageIds: ['dynamic-dep-package'],
+				}),
+				catch: (error) => error,
+			}),
 	)
 
 	await runEdge(
