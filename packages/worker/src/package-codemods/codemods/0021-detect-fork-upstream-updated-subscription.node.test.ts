@@ -48,11 +48,12 @@ test('0021 is clean for packages that do not subscribe to the fork topic', async
 })
 
 test('0021 asks for manual review when the manifest cannot be read', async () => {
-	for (const files of [
+	const cases: Array<Record<string, string>> = [
 		{},
 		{ 'package.json': '{ not json' },
 		{ 'package.json': manifest(['community.fork.upstream_updated']) },
-	]) {
+	]
+	for (const files of cases) {
 		const findings = await codemod.detect(files)
 		expect(findings).toHaveLength(1)
 		expect(findings[0]?.message).toContain('manually')
