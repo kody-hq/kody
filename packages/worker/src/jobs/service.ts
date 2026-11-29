@@ -713,6 +713,9 @@ export async function syncPackageJobsForPackage(input: {
 						schedule,
 						timezone,
 					})
+					// A schedule that cannot be placed is refused here, before
+					// any row is written and before its commit serves.
+					computeNextRunAt({ schedule, timezone })
 				}
 			}
 			if (input.checkOnly) return false
