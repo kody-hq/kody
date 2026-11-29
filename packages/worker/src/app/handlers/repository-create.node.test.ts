@@ -98,7 +98,11 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
 
 vi.mock('#mcp/capabilities/repo/repo-create.ts', () => ({
 	repoCreateCapability: {
-		handler: (...args: Array<unknown>) => state.repoCreate(...args),
+		handler: (...args: Array<unknown>) =>
+			Effect.tryPromise({
+				try: async () => state.repoCreate(...args),
+				catch: (error) => error as never,
+			}),
 	},
 }))
 

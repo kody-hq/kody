@@ -113,7 +113,9 @@ vi.mock('#app/session-info.ts', () => ({
 		Effect.tryPromise({
 			try: async () => ({
 				session: {
-					organizations: await mockModule.listOrganizationsForPerson(),
+					organizations: await Effect.runPromise(
+						mockModule.listOrganizationsForPerson(),
+					),
 				},
 				setCookie: undefined,
 			}),

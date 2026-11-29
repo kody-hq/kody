@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#app/skill-metrics.ts', () => ({
-	loadSkillMetrics: vi.fn().mockReturnValue(
+	loadSkillMetrics: vi.fn(() =>
 		Effect.succeed({
 			skillCount: 0,
 			packageCount: 0,

@@ -66,10 +66,12 @@ vi.mock('#worker/mcp-client/hub-client.ts', async (importOriginal) => ({
 		setPreRegisteredOAuthClient: (
 			clientInput: Omit<HubClientInput, 'ownerId'>,
 		) =>
-			mocks.setPreRegisteredOAuthClient({
-				ownerId: input.userId,
-				...clientInput,
-			}),
+			Effect.promise(() =>
+				mocks.setPreRegisteredOAuthClient({
+					ownerId: input.userId,
+					...clientInput,
+				}),
+			),
 	}),
 	getCachedMcpClientHubReadSnapshot: () =>
 		Effect.tryPromise({
@@ -286,10 +288,12 @@ test('an org admin saves, replaces, and removes a client; only the sealed secret
 		),
 	).toBe(clientSecret)
 	await expect(
-		decryptMcpServerOAuthClientSecret(
-			env,
-			sealed,
-			mcpServerOAuthClientSecretContext('server-other'),
+		runEdge(
+			decryptMcpServerOAuthClientSecret(
+				env,
+				sealed,
+				mcpServerOAuthClientSecretContext('server-other'),
+			),
 		),
 	).rejects.toThrow('Unable to decrypt MCP server OAuth client secret.')
 

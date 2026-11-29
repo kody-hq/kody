@@ -4,7 +4,7 @@ import { expect, test, vi, type Mock } from 'vitest'
 const state = vi.hoisted(() => ({
 	user: null as null | { mcpUser: { userId: string } },
 	auth: { user: null as null | { accountDeleting?: boolean } },
-	leaseWrite: vi.fn(async (write: () => Promise<Response>) => write()),
+	leaseWrite: vi.fn((write: () => Effect.Effect<Response, unknown>) => write()),
 	lock: vi.fn(() =>
 		Effect.tryPromise({
 			try: async () => ({
@@ -31,11 +31,9 @@ vi.mock('#app/request-auth-cache.ts', () => ({
 		}),
 }))
 vi.mock('#worker/account/deletion-state.ts', () => ({
-	withAccountWriteLease: (input: { write: () => Promise<Response> }) =>
-		Effect.tryPromise({
-			try: async () => state.leaseWrite(input.write),
-			catch: (error) => error as never,
-		}),
+	withAccountWriteLease: (input: {
+		write: () => Effect.Effect<Response, unknown>
+	}) => Effect.suspend(() => state.leaseWrite(input.write)),
 }))
 vi.mock('#worker/orgs/personal-org-id.ts', () => ({
 	personalOrgIdForPerson: () => 'stable-user-1',

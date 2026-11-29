@@ -49,7 +49,7 @@ vi.mock('#worker/billing/credit-top-ups.ts', async (importOriginal) => {
 		...actual,
 		applyCreditTopUpFromCheckoutSession: (input: unknown) =>
 			Effect.tryPromise({
-				try: () => mocks.applyCreditTopUpFromCheckoutSession(input),
+				try: async () => mocks.applyCreditTopUpFromCheckoutSession(input),
 				catch: (error) => error as never,
 			}),
 	}

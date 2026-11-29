@@ -58,7 +58,7 @@ vi.mock('./identity-icon-response.ts', () => ({
 	identityIconNotFound: () => new Response('Not found', { status: 404 }),
 	ownerIdentityIconCacheControl: 'private, max-age=31536000, immutable',
 	serveIdentityIcon: (...args: Array<unknown>) =>
-		Effect.tryPromise(() => mocks.serveIdentityIcon(...args)),
+		mocks.serveIdentityIcon(...args),
 }))
 
 const source = {
