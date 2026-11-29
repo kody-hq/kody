@@ -222,7 +222,7 @@ The rest of hosted apps is the [Package apps](./package-apps.md) playbook
 (`guide:package_apps`); this is the mount-prefix recipe they share.
 
 Production-hosted package apps live at
-`https://{username}.kody.run/<package-name>/<path>` (mount `/<package-name>`).
+`https://<package-name>--{username}.kody.run/<path>` (empty mount).
 Non-production runtimes may serve inline on the app origin at
 `/@{username}/packages/<package-name>/<path>` instead.
 
@@ -248,7 +248,7 @@ const audioUrl = new URL(
 ```
 
 `hostedUrl` is the full public mount URL and `appBasePath` its origin-relative
-path (empty on a custom hostname). Kody derives both from the current username
+path (empty when the app owns `/`). Kody derives both from the current username
 and package name, including after a rename or fork; never hard-code either
 segment.
 

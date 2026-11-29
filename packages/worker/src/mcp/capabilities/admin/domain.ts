@@ -6,6 +6,7 @@ import {
 	adminMarketingDeliveryEventListCapability,
 } from './admin-marketing.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
+import { adminPackageAppProfileBackfillCapability } from './admin-package-app-profile-backfill.ts'
 import { adminAuditLogQueryCapability } from './admin-audit-log-query.ts'
 import { adminCommunityActivityListCapability } from './admin-community-activity-list.ts'
 import { adminCreditEligibilitySetCapability } from './admin-credit-eligibility-set.ts'
@@ -294,6 +295,7 @@ export const adminDomain = defineDomain({
 		adminFeatureFlagOrgOverrideCapability,
 		adminFeatureFlagRepoOverrideCapability,
 		adminFeatureFlagRepoCheckCapability,
+		adminPackageAppProfileBackfillCapability,
 		adminFeatureFlagDeleteStaleCapability,
 		adminRepoPushQueueCostCapability,
 		adminAppStarterListCapability,

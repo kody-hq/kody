@@ -20,7 +20,13 @@ export type LocalExecuteRuntimeSupport = {
 	}>
 	createLocalExecuteRuntimeShimSource: (
 		modulePath?: string,
-		options?: { packageBindings?: Record<string, string> },
+		options?: {
+			packageBindings?: Record<string, string>
+			packageApps?: Record<
+				string,
+				{ hostedUrl: string | null; appBasePath: string | null }
+			>
+		},
 	) => string
 	createLocalExecutePackageRuntimeModuleSource: (packageId: string) => string
 }
