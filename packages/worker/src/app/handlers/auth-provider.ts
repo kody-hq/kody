@@ -503,13 +503,16 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						env.APP_DB,
 						supersededAccount.id,
 					)
-				: profile.email && profile.emailVerified
+				: // An identity linked to a live account signs in to that account.
+					// An unverified deleted signup may be someone else's; it takes
+					// the supersede path below instead of coming back to life.
+					!connection && profile.email && profile.emailVerified
 					? await findRestorableDeletedAccountByEmail(
 							env.APP_DB,
 							normalizeEmail(profile.email),
 						)
 					: null
-			if (restorable) {
+			if (restorable && (supersededAccount || restorable.emailVerified)) {
 				return redirect(routes.restoreAccount.href(), [
 					...(await startAccountRecovery({
 						env,
