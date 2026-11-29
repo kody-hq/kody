@@ -1,4 +1,7 @@
 import * as Sentry from '@sentry/cloudflare'
+import { bundledWasmModuleDirectory } from './package-wasm-bundle-plugin.ts'
+import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
+import { assertPackageWasmSha256Allowed } from './package-wasm-modules.ts'
 import type { WorkerLoaderModule } from '#worker/worker-loader-types.ts'
 import {
 	sha256Hex,
@@ -3741,6 +3744,26 @@ function loadPackageAppWithoutWorkerId(input: {
 	return input.env.APP_LOADER.load(input.workerOptions)
 }
 
+const bundledWasmModuleShaPattern = new RegExp(
+	`(?:^|/)${bundledWasmModuleDirectory.replaceAll('.', '\\.')}/([0-9a-f]{64})\\.wasm$`,
+)
+
+/**
+ * Runs on every request, including warm isolates, so a denylisted binary stops
+ * serving within the denylist cache TTL instead of when the build cache ages out.
+ */
+async function assertPackageAppWasmAllowed(
+	env: Env,
+	options: Pick<PackageAppWorkerOptions, 'modules'>,
+) {
+	const shas = Object.keys(options.modules ?? {}).flatMap(
+		(modulePath) => bundledWasmModuleShaPattern.exec(modulePath)?.[1] ?? [],
+	)
+	if (shas.length === 0) return
+	const denied = await loadPackageWasmDeniedSha256s(env)
+	for (const sha256 of shas) assertPackageWasmSha256Allowed(sha256, denied)
+}
+
 export async function createPackageAppWorkerId(input: {
 	cacheKey: string
 	workerOptions: Pick<
@@ -4695,6 +4718,7 @@ export async function buildPackageAppWorker(input: {
 				}
 			},
 		})
+		await assertPackageAppWasmAllowed(input.env, build.template.options)
 		// Acquire the request-bound stub before claiming the day. A failed
 		// `APP_LOADER.get()` must not persist a (day, workerId) that a retry
 		// would then skip without a `dynamic_worker_day` event. The loopback

@@ -29398,6 +29398,252 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminReservedUsernameRemoveOutput = {\n\treservedUsernames: {\n\tbuiltIn: Array<string>\n\tadded: Array<string>\n\tremoved: Array<string>\n\tconflicts: Array<{\n\tusername: string\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n}>\n\tupdatedAt: string | null\n\tupdatedBy: string | null\n}\n}"
 				},
 				{
+					"name": "adminPackageWasmDenylist",
+					"domain": "admin",
+					"description": "List package WebAssembly binaries blocked by SHA-256, with reason, time, and the admin who blocked them. Admin-only.",
+					"keywords": [
+						"admin",
+						"wasm",
+						"webassembly",
+						"denylist",
+						"takedown"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"denylist": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"denylist"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageWasmDenylistInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminPackageWasmDenylistOutput = {\n\tdenylist: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n}"
+				},
+				{
+					"name": "adminPackageWasmDeny",
+					"domain": "admin",
+					"description": "Take down package WebAssembly binaries by SHA-256 everywhere: publishes that contain them fail, and package apps, exports, and jobs that load them stop within about a minute. Admin-only.",
+					"keywords": [
+						"admin",
+						"wasm",
+						"webassembly",
+						"denylist",
+						"takedown",
+						"block"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"sha256s": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^[0-9a-f]{64}$"
+								},
+								"description": "Lowercase hex SHA-256 values of package Wasm binaries."
+							},
+							"reason": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 500,
+								"description": "Why the binaries are blocked, kept for the audit trail."
+							}
+						},
+						"required": [
+							"sha256s",
+							"reason"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"denylist": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
+							},
+							"added": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							}
+						},
+						"required": [
+							"denylist",
+							"added"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageWasmDenyInput = {\n\t/** Lowercase hex SHA-256 values of package Wasm binaries. */\n\tsha256s: Array<string>\n\t/** Why the binaries are blocked, kept for the audit trail. */\n\treason: string\n}",
+					"outputTypeDefinition": "type AdminPackageWasmDenyOutput = {\n\tdenylist: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n\tadded: Array<string>\n}"
+				},
+				{
+					"name": "adminPackageWasmAllow",
+					"domain": "admin",
+					"description": "Remove package WebAssembly binaries from the SHA-256 denylist so they publish and load again. Admin-only.",
+					"keywords": [
+						"admin",
+						"wasm",
+						"webassembly",
+						"denylist",
+						"allow",
+						"restore"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"sha256s": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^[0-9a-f]{64}$"
+								},
+								"description": "Lowercase hex SHA-256 values of package Wasm binaries."
+							}
+						},
+						"required": [
+							"sha256s"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"denylist": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
+							},
+							"removed": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							}
+						},
+						"required": [
+							"denylist",
+							"removed"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageWasmAllowInput = {\n\t/** Lowercase hex SHA-256 values of package Wasm binaries. */\n\tsha256s: Array<string>\n}",
+					"outputTypeDefinition": "type AdminPackageWasmAllowOutput = {\n\tdenylist: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n\tremoved: Array<string>\n}"
+				},
+				{
 					"name": "adminSystemEmailList",
 					"domain": "admin",
 					"description": "List operator-owned system inbox messages for reserved platform addresses, with classification and archive state. The default \"inbox\" view hides spam and archived mail; pass view \"spam\", \"archived\", or \"all\" to see them. Admin-only; never returns user-owned email.",

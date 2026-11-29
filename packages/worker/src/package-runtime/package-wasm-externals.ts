@@ -1,4 +1,5 @@
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
+import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	formatWasmExport,
@@ -173,9 +174,13 @@ export async function storePackageWasmExternals(input: {
 }): Promise<Map<string, PackageWasmBinaryLabelInfo>> {
 	const bucket = getPackageWasmBucket(input.env)
 	const binaries = new Map<string, PackageWasmBinaryLabelInfo>()
+	const denied =
+		input.externals.length > 0
+			? await loadPackageWasmDeniedSha256s(input.env)
+			: new Set<string>()
 	for (const external of input.externals) {
 		try {
-			assertPackageWasmSha256Allowed(external.sha256)
+			assertPackageWasmSha256Allowed(external.sha256, denied)
 		} catch (error) {
 			throw new PackageWasmExternalError(
 				`kody.wasm "${external.path}": ${getErrorMessage(error)}`,

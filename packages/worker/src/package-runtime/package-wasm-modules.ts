@@ -1,4 +1,5 @@
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
+import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
 import {
 	readWasmBinaryInfo,
 	type WasmExportEntry,
@@ -11,15 +12,10 @@ export const packageWasmInlineModuleMaxBytes = 4 * 1024 * 1024
 /** Inline Wasm across one artifact; past it, modules go to R2. */
 export const packageWasmInlinePackageMaxBytes = 8 * 1024 * 1024
 
-/**
- * Wasm sha256s that never publish or load. Add a hash here (and deploy) to
- * pull a known-bad module everywhere at once.
- */
-const deniedPackageWasmSha256 = new Set<string>([])
-
+/** Throws for a sha256 on the admin Wasm denylist (`adminPackageWasmDeny`). */
 export function assertPackageWasmSha256Allowed(
 	sha256: string,
-	denied: ReadonlySet<string> = deniedPackageWasmSha256,
+	denied: ReadonlySet<string>,
 ) {
 	if (denied.has(sha256)) {
 		throw new Error(`Package Wasm module ${sha256} is blocked.`)
@@ -100,7 +96,10 @@ export async function writeWasmModuleRecord(input: {
 }): Promise<SerializedWasmModuleRef> {
 	const sha256 = await sha256Hex(input.bytes)
 	if (input.records[sha256]) return { sha256 }
-	assertPackageWasmSha256Allowed(sha256)
+	assertPackageWasmSha256Allowed(
+		sha256,
+		await loadPackageWasmDeniedSha256s(input.env),
+	)
 	const { imports, exports } = readWasmBinaryInfo(new Uint8Array(input.bytes))
 	const byteSize = input.bytes.byteLength
 	const inlineBytes = Object.values(input.records).reduce(
@@ -173,9 +172,13 @@ export async function hydrateWasmModuleRecords(input: {
 	readArtifactRecords: (kvKey: string) => Promise<WasmModuleRecords | null>
 }) {
 	const wanted = [...new Set(input.shas)]
+	const denied =
+		wanted.length > 0
+			? await loadPackageWasmDeniedSha256s(input.env)
+			: new Set<string>()
 	const entries = await Promise.all(
 		wanted.map(async (sha256) => {
-			assertPackageWasmSha256Allowed(sha256)
+			assertPackageWasmSha256Allowed(sha256, denied)
 			const record = input.records?.[sha256]
 			if (!record) {
 				throw new Error(

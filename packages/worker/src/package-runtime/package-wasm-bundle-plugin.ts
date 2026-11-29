@@ -4,9 +4,7 @@ import {
 	WasmBinaryError,
 } from '@kody-internal/shared/wasm-binary.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
-import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
-import { assertPackageWasmSha256Allowed } from './package-wasm-modules.ts'
 import { normalizeWorkspaceModulePath } from './module-graph-path-basics.ts'
 import { resolveRelativeModulePath } from './module-graph-paths.ts'
 import { isWasmImportSpecifier } from './package-bundle-unsupported-imports.ts'
@@ -101,11 +99,6 @@ export function createWasmModulesPlugin(input: {
 					)
 				}
 				const sha256 = await sha256Hex(bytes)
-				try {
-					assertPackageWasmSha256Allowed(sha256)
-				} catch (error) {
-					return fail(getErrorMessage(error))
-				}
 				if (!input.collected.has(sha256)) {
 					input.collected.set(sha256, { sha256, bytes, info })
 					const total = [...input.collected.values()].reduce(
