@@ -1805,3 +1805,34 @@ test('package app events.dispatch emits as the app, or as the bound package for 
 	}
 	expect(packageAppRuntimeMock.packageEventDispatches).toHaveLength(2)
 })
+
+test('package app on its own host reads that host as hostedUrl with an empty appBasePath', async () => {
+	const { env, loader } = createPackageAppTestEnv()
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
+		makeArtifact(),
+	)
+
+	await buildPackageAppWorker(
+		makeBuildInput(env, 'own-host', {
+			baseUrl: 'https://app.kody.test',
+			savedPackage: { kodyId: 'doom', name: '@kody/doom' },
+			runtime: {
+				callerContext: {
+					user: { email: 'owner@example.com', displayName: 'Owner' },
+					request: appVisitorRequest('owner'),
+				} as never,
+				servingUsername: 'kody',
+				hostedOrigin: 'https://doom--kody.kody.run',
+				mount: 'custom-hostname',
+			},
+		}),
+	)
+
+	expect(
+		loaderWorkerOptions(loader)?.env['__kodyPackageContext'],
+	).toMatchObject({
+		hostedUrl: 'https://doom--kody.kody.run',
+		appBasePath: '',
+		assetBasePath: '/_assets',
+	})
+})

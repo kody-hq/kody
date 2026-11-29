@@ -19,6 +19,7 @@
  *    missing key where it was read, so a write from the Durable Object's
  *    location stayed invisible to the next reads here for up to a minute.
  */
+import { resolvePackageAppRunLocations } from '#worker/package-app-public-url.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -144,7 +145,7 @@ export async function serveLocalExecutePackageGraph(input: {
 				imports: imports.length,
 				modules: cached.modules.length,
 			})
-			return await signAllowedPackageGraph(env, cached, subject)
+			return await signAllowedPackageGraph(env, input.baseUrl, cached, subject)
 		}
 	}
 
@@ -160,12 +161,13 @@ export async function serveLocalExecutePackageGraph(input: {
 		request: input.request,
 	})
 	if (cache) await cachePackageGraph(env, cache, graph)
-	return await signAllowedPackageGraph(env, graph, subject)
+	return await signAllowedPackageGraph(env, input.baseUrl, graph, subject)
 }
 
 /** Checks the denylist on every request, cached graph or not, then signs. */
 async function signAllowedPackageGraph(
 	env: Env,
+	baseUrl: string,
 	graph: UnsignedLocalExecutePackageGraph,
 	subject: { org: string; actor: string | null },
 ) {
@@ -182,7 +184,19 @@ async function signAllowedPackageGraph(
 			)
 		}
 	}
-	return await signLocalExecutePackageGraph({ env, graph, subject })
+	// Resolved per request, not cached: a rename, fork, or custom domain moves
+	// the app without changing the graph.
+	const packageApps = await resolvePackageAppRunLocations({
+		env,
+		baseUrl,
+		packageIds: graph.graphPackageIds,
+	})
+	return await signLocalExecutePackageGraph({
+		env,
+		graph,
+		subject,
+		packageApps,
+	})
 }
 
 /**
