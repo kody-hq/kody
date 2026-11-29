@@ -52,7 +52,6 @@ async function connectRehearsal(input: {
 }
 
 async function finishConnect(page: Page, name: string) {
-	await page.getByRole('button', { name: `Continue to ${name}` }).click()
 	const connected = page.getByText("You're connected.", { exact: true })
 	const missingSecret = page.getByText(
 		'No saved client secret matches this client ID and token URL',
@@ -64,6 +63,7 @@ async function finishConnect(page: Page, name: string) {
 	const recordPageError = (error: Error) => browserErrors.push(error.message)
 	page.on('console', recordConsole)
 	page.on('pageerror', recordPageError)
+	await page.getByRole('button', { name: `Continue to ${name}` }).click()
 	try {
 		await expect(connected.or(missingSecret)).toBeVisible({
 			timeout: 20_000,
@@ -72,7 +72,7 @@ async function finishConnect(page: Page, name: string) {
 		// The callback can stop in several places. Name the one it stopped in.
 		const shown = await page
 			.getByRole('main')
-			.innerText()
+			.innerText({ timeout: 2_000 })
 			.catch(() => '(page text unavailable)')
 		throw new Error(
 			[

@@ -57,13 +57,20 @@ export function isNxRemoteCacheRejected(output: string) {
  * ends the run with only the failed task names. Compilers colorize under Nx,
  * so a search for `error TS` misses the colored line too.
  */
-export function nxFailedTaskOutput(output: string, task: string) {
+function nxFailedTaskOutput(output: string, task: string) {
 	const lines = stripNxAnsi(output).split('\n')
-	const start = lines.findIndex((line) => line.trim() === `> nx run ${task}`)
+	// GitHub Actions wraps each task in a log group, and a task run with
+	// arguments carries them after its name.
+	const header = /^(?:##\[group\])?\s*(?:[✔✖❌]\s*)?> nx run (\S+)(?:\s.*)?$/
+	const start = lines.findIndex((line) => header.exec(line)?.[1] === task)
 	if (start === -1) return null
 	const rest = lines.slice(start + 1)
-	const end = rest.findIndex((line) =>
-		/^\s*(?:(?:>|✔|✖|❌)\s+nx run \S|NX\s{2,}\S|Failed tasks:)/.test(line),
+	const end = rest.findIndex(
+		(line) =>
+			header.test(line) ||
+			/^\s*(?:##\[endgroup\]|(?:✔|✖|❌)\s+nx run \S|NX\s{2,}\S|Failed tasks:)/.test(
+				line,
+			),
 	)
 	const body = (end === -1 ? rest : rest.slice(0, end)).join('\n').trim()
 	return body === '' ? null : body

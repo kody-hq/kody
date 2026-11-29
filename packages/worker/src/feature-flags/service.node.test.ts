@@ -13,7 +13,7 @@ import {
 	setFeatureFlagUserOverride,
 	setFeatureFlagUserOverrides,
 } from './service.ts'
-import { everyFeatureFlag } from '#worker/test-support/feature-flag-map.ts'
+import { featureFlagMap } from '#worker/test-support/feature-flag-map.ts'
 
 type GlobalRow = {
 	key: string
@@ -357,12 +357,7 @@ async function userInBucket(db: TestDb, inRollout: boolean) {
 test('isFeatureEnabled falls back to registry default when no DB state exists', async () => {
 	const db = createFeatureFlagsTestDb()
 	expect(await enabledFor(db, [1, null])).toEqual([false, false])
-	await expect(getFeatureFlagsForUser(db, 1)).resolves.toEqual(
-		everyFeatureFlag(false, {
-			'credential-allowed-packages-safety-window': true,
-			'repo-push-queue': true,
-		}),
-	)
+	await expect(getFeatureFlagsForUser(db, 1)).resolves.toEqual(featureFlagMap())
 })
 
 test('global on/off and percentage rollout evaluation', async () => {
@@ -432,11 +427,7 @@ test('user override wins over global off and global on; clear restores evaluatio
 	await setOverride(db, 7, true)
 	expect(await enabledFor(db, [7, 8])).toEqual([true, false])
 	await expect(getFeatureFlagsForUser(db, 7)).resolves.toEqual(
-		everyFeatureFlag(false, {
-			'demo-indicator': true,
-			'credential-allowed-packages-safety-window': true,
-			'repo-push-queue': true,
-		}),
+		featureFlagMap({ 'demo-indicator': true }),
 	)
 
 	await setGlobal(db, true)
@@ -519,15 +510,11 @@ test('getFeatureFlagEvaluationsForUser reports assignment sources', async () => 
 		(await getFeatureFlagEvaluationsForUser(db, userId))['demo-indicator']
 
 	await expect(getFeatureFlagEvaluationsForUser(db, 7)).resolves.toEqual(
-		everyFeatureFlag(
-			{ enabled: false, source: 'default' },
-			{
-				'credential-allowed-packages-safety-window': {
-					enabled: true,
-					source: 'default',
-				},
-				'repo-push-queue': { enabled: true, source: 'default' },
-			},
+		Object.fromEntries(
+			Object.entries(featureFlagMap()).map(([key, enabled]) => [
+				key,
+				{ enabled, source: 'default' },
+			]),
 		),
 	)
 

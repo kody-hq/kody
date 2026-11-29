@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import {
+	nxFailedTaskReport,
 	nxFailedTasksAreRemoteCacheOnly,
 	nxPlaywrightSuitePassed,
 	nxRunReportedTaskFailure,
@@ -309,4 +310,23 @@ test('a long failed task output is cut to its last lines', async () => {
 		'Output of failed task worker:test-e2e (last 200 of 450 lines):',
 	)
 	expect(logs[1]?.split('\n')).toEqual(taskLines.slice(-200))
+})
+
+test('a failed task inside a CI log group, run with arguments, is still found', () => {
+	const output = [
+		'##[group]❌ > nx run worker:test-e2e -- --grep oauth',
+		'',
+		'  1) connect-oauth.spec.ts:12:1 › connects',
+		'##[endgroup]',
+		'##[group]✔ > nx run tools:typecheck',
+		'##[endgroup]',
+		'',
+		'Failed tasks:',
+		'',
+		'- worker:test-e2e',
+	].join('\n')
+	expect(nxFailedTaskReport(output)).toEqual([
+		'Output of failed task worker:test-e2e:',
+		'1) connect-oauth.spec.ts:12:1 › connects',
+	])
 })
