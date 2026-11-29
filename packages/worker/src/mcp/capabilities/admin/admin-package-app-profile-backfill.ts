@@ -47,7 +47,15 @@ type Backfill = z.infer<typeof outputSchema>
 const pendingAppsFrom = `FROM package_app_authority a
 	JOIN saved_packages p ON p.id = a.package_id AND p.user_id = a.owner_id`
 const pendingAppsWhere = `WHERE TRIM(COALESCE(a.published_by_person_id, '')) != ''
-		AND a.profile_grants_commit IS NULL
+		AND (
+			a.profile_grants_commit IS NULL
+			OR NOT EXISTS (
+				SELECT 1 FROM profiles pr
+				WHERE pr.id = a.profile_id
+					AND pr.acting_user_id = a.published_by_person_id
+					AND pr.revoked_at IS NULL
+			)
+		)
 		AND p.has_app = 1${andLiveDeletedAtSql('p')}`
 
 /**
@@ -84,6 +92,23 @@ export async function backfillPackageAppProfiles(input: {
 	for (const row of results) {
 		const app = { org: row.org, package: row.package }
 		try {
+			// A publish that finished since the batch was read owns the profile.
+			const current = await db
+				.prepare(
+					`SELECT published_by_person_id FROM package_app_authority
+					 WHERE package_id = ? AND owner_id = ?`,
+				)
+				.bind(row.package_id, row.owner_id)
+				.first<{ published_by_person_id: string | null }>()
+			if (current?.published_by_person_id !== row.published_by_person_id) {
+				counts.skipped += 1
+				apps.push({
+					...app,
+					status: 'skipped',
+					detail: ['Republished meanwhile.'],
+				})
+				continue
+			}
 			const source = await getEntitySourceByEntity(db, {
 				userId: ownerIdFromStored(row.owner_id),
 				entityKind: 'package',
@@ -119,6 +144,10 @@ export async function backfillPackageAppProfiles(input: {
 							: [],
 			})
 		} catch (error) {
+			console.error('package app profile backfill failed', {
+				packageId: row.package_id,
+				error,
+			})
 			counts.failed += 1
 			apps.push({
 				...app,
