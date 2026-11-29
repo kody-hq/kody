@@ -113,10 +113,7 @@ test('communityForkAdopt returns a website adoption link and never adopts', asyn
 
 	await expect(
 		communityForkAdoptCapability.handler(
-			{
-				package_id: 'pkg-1',
-				review_summary: 'Reviewed auth paths and secret mounts.',
-			},
+			{ package_id: 'pkg-1' },
 			createContext(),
 		),
 	).resolves.toMatchObject({

@@ -31,6 +31,12 @@ import {
 	siteAccessActorTriggerOf,
 } from './access-control.ts'
 import { assertKodyRuntimeIdentifier } from './runtime-identifier.ts'
+import { capabilityDomainNames } from './domain-metadata.ts'
+import {
+	findUnknownInputFields,
+	knownInputFields,
+	unknownInputFieldsMessage,
+} from './unknown-input-fields.ts'
 import {
 	assertTriggeredRunCanAccessSiteCapability,
 	auditTriggeredSiteCapabilityCall,
@@ -56,6 +62,9 @@ export function defineCapability<
 		assertKodyRuntimeIdentifier('capability', definition.name)
 	}
 	const inputParser = createSchemaParser(definition.inputSchema)
+	let knownInputFieldsMemo: Array<string> | null | undefined
+	const inputFields = () =>
+		(knownInputFieldsMemo ??= knownInputFields(definition.inputSchema))
 	const outputParser = definition.outputSchema
 		? createSchemaParser(definition.outputSchema)
 		: null
@@ -185,8 +194,23 @@ export function defineCapability<
 			}
 
 			const invoke = async (): Promise<CapabilityOutput<TOutputSchema>> => {
+				const unknownInputFields = findUnknownInputFields(inputFields(), args)
 				let parsedArgs: InferCapabilitySchema<TInputSchema>
 				try {
+					if (
+						unknownInputFields.length > 0 &&
+						capabilityRejectsUnknownInputFields({
+							readOnly: definition.readOnly === true,
+							domain: definition.domain,
+						})
+					) {
+						throw new UnknownInputFieldsError(
+							unknownInputFieldsMessage(
+								unknownInputFields,
+								inputFields() ?? [],
+							),
+						)
+					}
 					parsedArgs = inputParser(args) as InferCapabilitySchema<TInputSchema>
 				} catch (error) {
 					const callerError = createCapabilityValidationError(
@@ -255,6 +279,9 @@ export function defineCapability<
 						outcome: 'success',
 						durationMs: Math.round(performance.now() - startedAt),
 						...mcpCallerFields,
+						...(unknownInputFields.length > 0
+							? { ignoredInputFields: unknownInputFields.slice(0, 20) }
+							: {}),
 					})
 					// After output parse so leftover-param hints are not stripped by
 					// the capability output schema. Behavior for name/package_id
@@ -309,11 +336,45 @@ function livePersonMode(
 	return rule ? 'by-input' : 'never'
 }
 
+/**
+ * Day every capability starts rejecting unknown input fields. Until then
+ * only read-only and admin capabilities reject them; the rest still drop
+ * them and log the field names as `ignoredInputFields` on the `mcp-event`
+ * line, so callers that send extras can be found first (kody-hq/kody#4337).
+ */
+export const unknownInputFieldsRejectedEverywhereDate = '2026-12-14'
+const unknownInputFieldsRejectedEverywhereAt = Date.parse(
+	`${unknownInputFieldsRejectedEverywhereDate}T00:00:00-07:00`,
+)
+
+export function capabilityRejectsUnknownInputFields(
+	capability: { readOnly: boolean; domain: string },
+	now = Date.now(),
+) {
+	return (
+		capability.readOnly ||
+		capability.domain === capabilityDomainNames.admin ||
+		now >= unknownInputFieldsRejectedEverywhereAt
+	)
+}
+
+class UnknownInputFieldsError extends Error {}
+
 function createCapabilityValidationError(
 	error: unknown,
 	capabilityName: string,
 	valueKind: 'input' | 'output',
 ) {
+	if (error instanceof UnknownInputFieldsError) {
+		return new McpCallerError(
+			[
+				`Invalid input for capability "${capabilityName}".`,
+				error.message,
+				`Repair: Call search({ entity: "capability:${capabilityName}" }) for the exact input shape.`,
+			].join('\n'),
+			{ cause: error },
+		)
+	}
 	if (!(error instanceof z.ZodError)) return error
 
 	if (valueKind === 'input') {
