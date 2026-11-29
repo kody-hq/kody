@@ -586,6 +586,11 @@ export async function syncPublishedPackageJobs(input: {
 	packageId: string
 	sourceId: string
 	commit?: string
+	/**
+	 * Only decide whether the sync may run (plan limits), writing nothing.
+	 * A commit is checked before it serves and synced once it does.
+	 */
+	checkOnly?: boolean
 	actorUserId?: PersonId
 	actorCredential?: EnablerCredential | null
 }) {
@@ -604,9 +609,11 @@ export async function syncPublishedPackageJobs(input: {
 		sourceId: input.sourceId,
 		manifest: loaded.manifest,
 		publishedCommit: loaded.source.published_commit,
+		checkOnly: input.checkOnly,
 		actorUserId: input.actorUserId,
 		actorCredential: input.actorCredential ?? null,
 	})
+	if (input.checkOnly) return false
 	// A prior attempt can write the rows and fail before syncing the alarm.
 	// Confirm the alarm even when those rows already match on retry.
 	if (changed || Object.keys(loaded.manifest.kody.jobs ?? {}).length > 0) {
@@ -624,6 +631,8 @@ export async function syncPackageJobsForPackage(input: {
 	manifest: Awaited<ReturnType<typeof parseAuthoredPackageJson>>
 	/** The commit `manifest` was read at; package jobs record it. */
 	publishedCommit: string | null
+	/** Throw where the sync would be refused, and write nothing. */
+	checkOnly?: boolean
 	/** Publishing person when known; preferred enabler over earliest Owner. */
 	actorUserId?: PersonId
 	/** The publishing person's credential; their job runs stay within it. */
@@ -706,6 +715,7 @@ export async function syncPackageJobsForPackage(input: {
 					})
 				}
 			}
+			if (input.checkOnly) return false
 			const now = new Date().toISOString()
 			let schedulerStateChanged = false
 			const jobAudits: Array<Parameters<typeof recordJobAudit>[1]> = []

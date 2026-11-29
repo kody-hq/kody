@@ -74,8 +74,22 @@ export async function advanceServingCommit(
 	return result.advanced
 }
 
-/** Runs on the source's serving update queue, including job reconciliation. */
+/**
+ * Runs on the source's serving update queue, which is the only writer of the
+ * source's job rows. The rows are written for a commit only once it serves,
+ * so they never describe a build that was superseded or held before serving.
+ */
 export async function advancePackageServingCommit(
+	input: ServingAdvanceInput,
+): Promise<{ advanced: boolean; packageId?: string; heldPackageId?: string }> {
+	const result = await decideAndAdvance(input)
+	// An earlier commit can serve and fail its job sync just before the commit
+	// that supersedes it is published. The rows still owe that sync.
+	if (!result.advanced) await syncJobsToServingCommit(input)
+	return result
+}
+
+async function decideAndAdvance(
 	input: ServingAdvanceInput,
 ): Promise<{ advanced: boolean; packageId?: string; heldPackageId?: string }> {
 	let decision = await decideServingAdvance(input)
@@ -113,9 +127,11 @@ async function advanceToServing(
 	input: ServingAdvanceInput,
 	decision: Exclude<ServingAdvanceDecision, { hold: true }> | null,
 ): Promise<boolean> {
-	// Jobs switch with the code. A sync that fails throws before the pointer
-	// moves, so the commit is not served and a retry runs the sync again.
-	if (!(await syncJobsToCommit(input))) return false
+	// A commit whose jobs the plan refuses is not served: the check throws
+	// before the pointer moves. It writes nothing, so a commit that loses the
+	// pointer write to a newer publish leaves the job rows on the commit that
+	// is serving, with each job's enabled state as it was.
+	if (!(await checkJobsOfCommit(input))) return false
 	const advanced = await advanceEntitySourceServingCommit(
 		input.env.APP_DB,
 		{ id: input.sourceId, userId: input.userId, commit: input.commit },
@@ -133,6 +149,9 @@ async function advanceToServing(
 	if (advanced && decision) {
 		approvedCommitCache.delete(decision.packageId)
 	}
+	// Jobs switch with the code. A sync that fails here throws with the commit
+	// already serving; a retry of this advance runs the sync again.
+	if (advanced) await syncJobsToServingCommit(input)
 	return advanced
 }
 
@@ -175,7 +194,7 @@ export async function releaseHeldServingCommit(input: {
 	return advanced
 }
 
-async function syncJobsToCommit(input: ServingAdvanceInput) {
+async function checkJobsOfCommit(input: ServingAdvanceInput) {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (
 		!source ||
@@ -185,16 +204,52 @@ async function syncJobsToCommit(input: ServingAdvanceInput) {
 	) {
 		return false
 	}
+	await syncJobs(input, {
+		packageId: source.entity_id,
+		commit: input.commit,
+		checkOnly: true,
+	})
+	return true
+}
+
+/**
+ * Bring the job rows to the commit that is serving. A source that has never
+ * served has no jobs yet: its published commit is not built.
+ */
+async function syncJobsToServingCommit(input: ServingAdvanceInput) {
+	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	if (
+		!source ||
+		source.user_id !== input.userId ||
+		source.entity_kind !== 'package' ||
+		!source.serving_commit
+	) {
+		return
+	}
+	await syncJobs(input, {
+		packageId: source.entity_id,
+		commit: source.serving_commit,
+		checkOnly: false,
+	})
+}
+
+async function syncJobs(
+	input: ServingAdvanceInput,
+	target: { packageId: string; commit: string; checkOnly: boolean },
+) {
 	const { syncPublishedPackageJobs } = await import('#worker/jobs/service.ts')
+	// Jobs a commit adds are enabled as whoever made that commit serve.
+	const actor = target.commit === input.commit ? input.actor : undefined
 	await syncPublishedPackageJobs({
 		env: input.env,
 		userId: input.userId,
 		baseUrl: getAppBaseUrl({ env: input.env }),
-		packageId: source.entity_id,
-		sourceId: source.id,
-		commit: input.commit,
-		actorUserId: input.actor?.userId,
-		actorCredential: input.actor?.credential ?? null,
+		packageId: target.packageId,
+		sourceId: input.sourceId,
+		commit: target.commit,
+		checkOnly: target.checkOnly,
+		actorUserId: actor?.userId,
+		actorCredential: actor?.credential ?? null,
 	}).catch((error: unknown) => {
 		throw new Error(
 			`Failed while rebinding package jobs: ${getErrorMessage(error)}`,
@@ -203,7 +258,6 @@ async function syncJobsToCommit(input: ServingAdvanceInput) {
 			},
 		)
 	})
-	return true
 }
 
 /**
