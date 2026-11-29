@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import type { ApiInvocationContext } from './context.ts'
 import { executeRoutingInputFields } from '#worker/execution-contexts/execute-routing.ts'
 import { z } from 'zod'
 import { runExecuteToolCall } from '#mcp/tools/execute.ts'
@@ -59,28 +62,33 @@ export const executeOperationDefinition: NativeApiOperationDefinition = {
 	inputSchema: executeHttpInputSchema,
 	outputSchema: executeHttpOutputSchema,
 	readOnly: false,
-	async handler(params, ctx) {
+	handler: Effect.fn('open-api.executeOperationDefinition')(function* (
+		params: unknown,
+		ctx: ApiInvocationContext,
+	) {
 		const args = parseNativeInput(executeHttpInputSchema, params)
 		const startedByLabel =
 			ctx.principal.kind === 'token' ? ctx.principal.token.name : null
-		const result = await runExecuteToolCall({
-			env: ctx.env,
-			callerContext: ctx.callerContext,
-			loopbackExports: ctx.loopbackExports ?? ({} as Cloudflare.Exports),
-			waitUntil: ctx.waitUntil,
-			args,
-			startedByLabel,
-			transportBudgetMs: openApiExecuteTransportBudgetMs,
-			detachedWorkLimitMs: detachedExecuteWorkLimitMs,
-		})
+		const result = yield* legacy('open-api.runExecuteToolCall', () =>
+			runExecuteToolCall({
+				env: ctx.env,
+				callerContext: ctx.callerContext,
+				loopbackExports: ctx.loopbackExports ?? ({} as Cloudflare.Exports),
+				waitUntil: ctx.waitUntil,
+				args,
+				startedByLabel,
+				transportBudgetMs: openApiExecuteTransportBudgetMs,
+				detachedWorkLimitMs: detachedExecuteWorkLimitMs,
+			}),
+		)
 		// A denial-of-wallet ceiling refused the call before any module ran,
 		// so it is a 429 with Retry-After, not a module failure.
 		const rateLimit = (
 			result.structuredContent as { rateLimit?: unknown } | undefined
 		)?.rateLimit
 		if (result.isError && isWalletGuardLimitErrorDetails(rateLimit)) {
-			throw new WalletGuardLimitError(rateLimit)
+			return yield* Effect.fail(new WalletGuardLimitError(rateLimit))
 		}
 		return result
-	},
+	}),
 }

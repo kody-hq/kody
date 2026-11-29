@@ -1,9 +1,11 @@
+// effect-edge: host tools and the Promise cache loader require Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import type {
-	AdditionalKodyTools,
-	PackageSecretToolOptions,
-} from '#mcp/runtime-helper-manifest.ts'
+import type { AdditionalKodyTools } from '#mcp/runtime-helper-manifest.ts'
 import { authorize, packageResource } from '#worker/authorization/authorize.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
@@ -43,18 +45,22 @@ function isPackageSecretAvailabilityError(error: unknown) {
 	)
 }
 
-async function authorizeLocalExecutePackageId(input: {
+const authorizeLocalExecutePackageId = Effect.fn(
+	'open-api.authorizeLocalExecutePackageId',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	packageBinding: unknown
 }) {
 	const orgUserId = ownerIdFromCaller(input.callerContext)
 	if (!orgUserId) {
-		throw new Error(
-			'packageStorage / packageSecrets require an authenticated user.',
+		return yield* Effect.fail(
+			new Error(
+				'packageStorage / packageSecrets require an authenticated user.',
+			),
 		)
 	}
-	const authorizedPackageId = await authorizeLocalExecutePackageBinding({
+	const authorizedPackageId = yield* authorizeLocalExecutePackageBinding({
 		db: input.env.APP_DB,
 		env: input.env,
 		request: input.callerContext.request,
@@ -66,7 +72,7 @@ async function authorizeLocalExecutePackageId(input: {
 		packageId: authorizedPackageId,
 		grantedPackageIds: new Set([authorizedPackageId]),
 	}
-}
+})
 
 function readPackageBindingFromArgs(args: unknown) {
 	if (args == null || typeof args !== 'object' || Array.isArray(args)) {
@@ -91,31 +97,39 @@ function readPackageSecretCall(args: unknown) {
  * with execute on package A must not stamp package B to skip ad-hoc
  * credential Use checks.
  */
-export async function authorizeLocalExecuteOwnedPackageId(input: {
+export const authorizeLocalExecuteOwnedPackageId = Effect.fn(
+	'open-api.authorizeLocalExecuteOwnedPackageId',
+)(function* (input: {
 	db: D1Database
 	env: Env
 	request: RequestContext | null
 	orgUserId: string
 	packageId: string
 }) {
-	const owned = await getSavedPackageById(input.db, {
-		userId: input.orgUserId,
-		packageId: input.packageId,
-	})
-	if (!owned) {
-		throw new Error(createPackageStorageAccessDeniedMessage(input.packageId))
-	}
-	await authorize(
-		{ env: input.env, request: input.request },
-		'package:execute',
-		packageResource({
-			id: input.packageId,
+	const owned = yield* legacy('open-api.getSavedPackageById', () =>
+		getSavedPackageById(input.db, {
 			userId: input.orgUserId,
-			label: owned.name || owned.kodyId,
+			packageId: input.packageId,
 		}),
 	)
+	if (!owned) {
+		return yield* Effect.fail(
+			new Error(createPackageStorageAccessDeniedMessage(input.packageId)),
+		)
+	}
+	yield* legacy('open-api.authorize', () =>
+		authorize(
+			{ env: input.env, request: input.request },
+			'package:execute',
+			packageResource({
+				id: input.packageId,
+				userId: input.orgUserId,
+				label: owned.name || owned.kodyId,
+			}),
+		),
+	)
 	return input.packageId
-}
+})
 
 /**
  * Verify a local package binding (signed by the package graph for this org
@@ -133,21 +147,27 @@ const runPackageExecuteGrants = new PromiseLruCache<string>({
 	limit: 512,
 })
 
-export async function authorizeLocalExecutePackageBinding(input: {
+export const authorizeLocalExecutePackageBinding = Effect.fn(
+	'open-api.authorizeLocalExecutePackageBinding',
+)(function* (input: {
 	db: D1Database
 	env: Env
 	request: RequestContext | null
 	orgUserId: string
 	packageBinding: unknown
 }) {
-	const packageId = await verifyLocalExecutePackageBinding({
-		env: input.env,
-		token: input.packageBinding,
-		subject: {
-			org: input.orgUserId,
-			actor: input.request?.actor?.userId ?? null,
-		},
-	})
+	const packageId = yield* legacy(
+		'open-api.verifyLocalExecutePackageBinding',
+		() =>
+			verifyLocalExecutePackageBinding({
+				env: input.env,
+				token: input.packageBinding,
+				subject: {
+					org: input.orgUserId,
+					actor: input.request?.actor?.userId ?? null,
+				},
+			}),
+	)
 	const authorizeOwned = () =>
 		authorizeLocalExecuteOwnedPackageId({
 			db: input.db,
@@ -157,20 +177,24 @@ export async function authorizeLocalExecutePackageBinding(input: {
 			packageId,
 		})
 	if (input.request?.credential.kind !== 'execution-context-run') {
-		return await authorizeOwned()
+		return yield* authorizeOwned()
 	}
 	// The whole request context is in the key, so only the same run, actor,
 	// org, membership, profile, and scopes reuse a grant.
-	return await runPackageExecuteGrants.getOrCreate({
-		cacheKey: JSON.stringify([input.orgUserId, packageId, input.request]),
-		create: authorizeOwned,
-	})
-}
+	return yield* legacy('open-api.runPackageExecuteGrants', () =>
+		runPackageExecuteGrants.getOrCreate({
+			cacheKey: JSON.stringify([input.orgUserId, packageId, input.request]),
+			create: () => runEdge(authorizeOwned()),
+		}),
+	)
+})
 
-export async function createCapabilityProxyPackageHostTools(input: {
+export const createCapabilityProxyPackageHostTools = Effect.fn(
+	'open-api.createCapabilityProxyPackageHostTools',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
-}): Promise<AdditionalKodyTools> {
+}): Effect.fn.Return<AdditionalKodyTools, unknown> {
 	const orgUserId = ownerIdFromCaller(input.callerContext)
 	if (!orgUserId) return {}
 
@@ -182,8 +206,10 @@ export async function createCapabilityProxyPackageHostTools(input: {
 		}
 	>()
 
-	const storageToolsFor = async (packageBinding: string) => {
-		const authorized = await authorizeLocalExecutePackageId({
+	const storageToolsFor = Effect.fn('open-api.storageToolsFor')(function* (
+		packageBinding: string,
+	) {
+		const authorized = yield* authorizeLocalExecutePackageId({
 			env: input.env,
 			callerContext: input.callerContext,
 			packageBinding,
@@ -208,74 +234,76 @@ export async function createCapabilityProxyPackageHostTools(input: {
 			storageToolsByPackageId.set(authorized.packageId, entry)
 		}
 		return entry
-	}
+	})
 
-	const resolveSecretAuthority = async (packageBinding: string | null) => {
-		if (!packageBinding) {
-			throw new Error(
-				'Package secret access requires a matching server-side package runtime context.',
-			)
-		}
-		return authorizeLocalExecutePackageId({
-			env: input.env,
-			callerContext: input.callerContext,
-			packageBinding,
-		})
-	}
+	const resolveSecretAuthority = Effect.fn('open-api.resolveSecretAuthority')(
+		function* (packageBinding: string | null) {
+			if (!packageBinding) {
+				return yield* Effect.fail(
+					new Error(
+						'Package secret access requires a matching server-side package runtime context.',
+					),
+				)
+			}
+			return yield* authorizeLocalExecutePackageId({
+				env: input.env,
+				callerContext: input.callerContext,
+				packageBinding,
+			})
+		},
+	)
 
 	const resolveClaimedMount = (inputMount: {
 		packageId: string
 		alias: string
 		access?: 'presence' | 'value'
 	}) =>
-		resolveCredential({
-			env: input.env,
-			orgId: orgUserId,
-			actor: input.callerContext.request,
-			packageStamp: claimedPackageStamp(inputMount.packageId),
-			baseUrl: input.callerContext.baseUrl,
-			credential: {
-				use: 'package-secret-mount',
-				alias: inputMount.alias,
-				callerContext: input.callerContext,
-				...(inputMount.access ? { access: inputMount.access } : {}),
-			},
-		})
+		legacy('open-api.resolveCredential', () =>
+			resolveCredential({
+				env: input.env,
+				orgId: orgUserId,
+				actor: input.callerContext.request,
+				packageStamp: claimedPackageStamp(inputMount.packageId),
+				baseUrl: input.callerContext.baseUrl,
+				credential: {
+					use: 'package-secret-mount',
+					alias: inputMount.alias,
+					callerContext: input.callerContext,
+					...(inputMount.access ? { access: inputMount.access } : {}),
+				},
+			}),
+		)
 
-	const packageSecretTools: PackageSecretToolOptions = {
-		runPackageId: null,
-		get: async (alias, requestedPackageId) => {
-			const authorized = await resolveSecretAuthority(
-				requestedPackageId ?? null,
-			)
-			return (
-				await resolveClaimedMount({
+	const packageSecretTools = {
+		get: (alias: string, requestedPackageId: string | null) =>
+			Effect.gen(function* () {
+				const authorized = yield* resolveSecretAuthority(
+					requestedPackageId ?? null,
+				)
+				return (yield* resolveClaimedMount({
 					packageId: authorized.packageId,
 					alias,
-				})
-			).ref
-		},
-		has: async (alias, requestedPackageId) => {
-			const authorized = await resolveSecretAuthority(
-				requestedPackageId ?? null,
-			)
-			try {
-				await resolveClaimedMount({
+				})).ref
+			}),
+		has: (alias: string, requestedPackageId: string | null) =>
+			Effect.gen(function* () {
+				const authorized = yield* resolveSecretAuthority(
+					requestedPackageId ?? null,
+				)
+				const mount = yield* resolveClaimedMount({
 					packageId: authorized.packageId,
 					alias,
 					access: 'presence',
-				})
-				return true
-			} catch (error) {
-				if (isPackageSecretAvailabilityError(error)) return false
-				throw error
-			}
-		},
+				}).pipe(Effect.result)
+				if (Result.isSuccess(mount)) return true
+				if (isPackageSecretAvailabilityError(mount.failure)) return false
+				return yield* Effect.fail(mount.failure)
+			}),
 	}
 
 	// The storage tools read `packageId` from args and check it against the
 	// granted set, so hand them the verified id in place of the binding.
-	const storageCall = async (
+	const storageCall = Effect.fn('open-api.storageCall')(function* (
 		name:
 			| 'packageStorageGet'
 			| 'packageStorageList'
@@ -284,41 +312,51 @@ export async function createCapabilityProxyPackageHostTools(input: {
 			| 'packageStorageDelete'
 			| 'packageStorageClear',
 		args: unknown,
-	) => {
+	) {
 		const { binding, rest } = readPackageBindingFromArgs(args)
-		const entry = await storageToolsFor(binding)
+		const entry = yield* storageToolsFor(binding)
 		const authorizedPackageId = [...entry.grantedPackageIds][0]!
 		const tool = entry.tools[name]
 		if (!tool) {
-			throw new Error(`${name} is not available in this context.`)
+			return yield* Effect.fail(
+				new Error(`${name} is not available in this context.`),
+			)
 		}
-		return await tool({ ...rest, packageId: authorizedPackageId })
-	}
+		return yield* legacy<unknown>('open-api.packageStorageTool', () =>
+			tool({ ...rest, packageId: authorizedPackageId }),
+		)
+	})
 
 	return {
-		packageStorageGet: async (args: unknown) =>
-			storageCall('packageStorageGet', args),
-		packageStorageList: async (args: unknown) =>
-			storageCall('packageStorageList', args),
-		packageStorageSql: async (args: unknown) =>
-			storageCall('packageStorageSql', args),
-		packageStorageSet: async (args: unknown) =>
-			storageCall('packageStorageSet', args),
-		packageStorageDelete: async (args: unknown) =>
-			storageCall('packageStorageDelete', args),
-		packageStorageClear: async (args: unknown) =>
-			storageCall('packageStorageClear', args),
-		packageSecretGet: async (args: unknown) => {
-			const { alias, binding } = readPackageSecretCall(args)
-			return {
-				value: await packageSecretTools.get(alias, binding || null),
-			}
-		},
-		packageSecretHas: async (args: unknown) => {
-			const { alias, binding } = readPackageSecretCall(args)
-			return {
-				has: await packageSecretTools.has(alias, binding || null),
-			}
-		},
+		packageStorageGet: (args: unknown) =>
+			runEdge(storageCall('packageStorageGet', args)),
+		packageStorageList: (args: unknown) =>
+			runEdge(storageCall('packageStorageList', args)),
+		packageStorageSql: (args: unknown) =>
+			runEdge(storageCall('packageStorageSql', args)),
+		packageStorageSet: (args: unknown) =>
+			runEdge(storageCall('packageStorageSet', args)),
+		packageStorageDelete: (args: unknown) =>
+			runEdge(storageCall('packageStorageDelete', args)),
+		packageStorageClear: (args: unknown) =>
+			runEdge(storageCall('packageStorageClear', args)),
+		packageSecretGet: (args: unknown) =>
+			runEdge(
+				Effect.gen(function* () {
+					const { alias, binding } = readPackageSecretCall(args)
+					return {
+						value: yield* packageSecretTools.get(alias, binding || null),
+					}
+				}),
+			),
+		packageSecretHas: (args: unknown) =>
+			runEdge(
+				Effect.gen(function* () {
+					const { alias, binding } = readPackageSecretCall(args)
+					return {
+						has: yield* packageSecretTools.has(alias, binding || null),
+					}
+				}),
+			),
 	}
-}
+})

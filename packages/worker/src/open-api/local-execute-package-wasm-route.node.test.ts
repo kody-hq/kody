@@ -1,7 +1,7 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { signLocalExecuteWasmGrant } from '#worker/package-runtime/local-execute-package-wasm-grant.ts'
-import { type ApiError } from './errors.ts'
+import type { ApiError } from './errors.ts'
 import { handleLocalExecutePackageWasmRoute } from './local-execute-package-wasm-route.ts'
 
 const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])

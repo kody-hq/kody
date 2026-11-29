@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -92,10 +93,12 @@ function mockBootstrapToolContext(db: D1Database) {
 }
 
 async function callSecretSet() {
-	return runCapabilityProxyCall({
-		ctx,
-		call: { path: ['kody', 'secret_set'], args: [{ value: secretValue }] },
-	}).catch((error: unknown) => error)
+	return runEdge(
+		runCapabilityProxyCall({
+			ctx,
+			call: { path: ['kody', 'secret_set'], args: [{ value: secretValue }] },
+		}),
+	).catch((error: unknown) => error)
 }
 
 afterEach(() => {
@@ -202,13 +205,15 @@ test('CapabilityProxy refuses cliCredentialBootstrap from execute --local', asyn
 		principal: parentTokenPrincipal(),
 	} as unknown as ApiInvocationContext
 
-	const error = await runCapabilityProxyCall({
-		ctx: tokenCtx,
-		call: {
-			path: ['kody', 'cliCredentialBootstrap'],
-			args: [{ scopes: ['org:execute'], lifetime: 'short' }],
-		},
-	}).catch((value: unknown) => value)
+	const error = await runEdge(
+		runCapabilityProxyCall({
+			ctx: tokenCtx,
+			call: {
+				path: ['kody', 'cliCredentialBootstrap'],
+				args: [{ scopes: ['org:execute'], lifetime: 'short' }],
+			},
+		}),
+	).catch((value: unknown) => value)
 	expect(error).toMatchObject({
 		status: 400,
 		message: expect.stringMatching(
@@ -277,22 +282,26 @@ test('dotted kody.mcp[server].tool looks up raw tools-map keys, not sanitizeTool
 		},
 	})
 
-	const dotted = await runCapabilityProxyCall({
-		ctx,
-		call: {
-			path: ['kody', 'mcp', 'home', 'set_pin'],
-			args: [{ pin: '1234' }],
-		},
-	})
+	const dotted = await runEdge(
+		runCapabilityProxyCall({
+			ctx,
+			call: {
+				path: ['kody', 'mcp', 'home', 'set_pin'],
+				args: [{ pin: '1234' }],
+			},
+		}),
+	)
 	expect(dotted.result).toEqual({ ok: true })
 
-	const flat = await runCapabilityProxyCall({
-		ctx,
-		call: {
-			path: ['kody', rawCapabilityName],
-			args: [{ pin: '5678' }],
-		},
-	})
+	const flat = await runEdge(
+		runCapabilityProxyCall({
+			ctx,
+			call: {
+				path: ['kody', rawCapabilityName],
+				args: [{ pin: '5678' }],
+			},
+		}),
+	)
 	expect(flat.result).toEqual({ ok: true })
 
 	expect(calls).toEqual([{ pin: '1234' }, { pin: '5678' }])

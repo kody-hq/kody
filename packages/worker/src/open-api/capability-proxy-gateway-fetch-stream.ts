@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseJsonText } from '#worker/outbound/typed-failure.ts'
 import {
 	executeGatewayFetch,
@@ -59,9 +62,7 @@ export function parseCapabilityProxyGatewayFetchStreamHeaders(
 			'X-Kody-Gateway-Url is required and must be a non-empty absolute URL.',
 		)
 	}
-	try {
-		new URL(url)
-	} catch {
+	if (!URL.canParse(url)) {
 		throw invalidRequest('X-Kody-Gateway-Url must be an absolute URL.')
 	}
 	const method = headers.get(gatewayFetchMethodHeaderName)?.trim() || 'GET'
@@ -102,14 +103,13 @@ function parsePinnedCredentials(raw: string) {
 }
 
 function parseOutboundHeadersJson(raw: string): Record<string, string> {
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(raw)
-	} catch {
+	const decoded = Result.try((): unknown => JSON.parse(raw))
+	if (Result.isFailure(decoded)) {
 		throw invalidRequest(
 			'X-Kody-Gateway-Headers must be valid JSON: an object of header names to string values.',
 		)
 	}
+	const parsed = decoded.success
 	if (parsed == null || typeof parsed !== 'object' || Array.isArray(parsed)) {
 		throw invalidRequest(
 			'X-Kody-Gateway-Headers must be a JSON object of header names to string values.',
@@ -149,10 +149,12 @@ function shouldSendBody(method: string) {
  * from the header or the context run lease. Returns the gateway's Response,
  * not a JSON envelope.
  */
-export async function runCapabilityProxyGatewayFetchStream(input: {
+export const runCapabilityProxyGatewayFetchStream = Effect.fn(
+	'open-api.runCapabilityProxyGatewayFetchStream',
+)(function* (input: {
 	ctx: ApiInvocationContext
 	request: Request
-}): Promise<Response> {
+}): Effect.fn.Return<Response, unknown> {
 	requireLocalExecuteHttpPrincipal(input.ctx)
 	// Same gates as the JSON gatewayFetch hop.
 	assertContextRunRuntimePathAllowed(input.ctx, ['kody', 'gatewayFetch'])
@@ -164,7 +166,7 @@ export async function runCapabilityProxyGatewayFetchStream(input: {
 	const callMap = capabilityProxyCallMap(input.ctx, call.credentials)
 	const orgUserId = ownerIdFromCaller(input.ctx.callerContext)
 	const stampedPackageId = call.packageId
-		? await authorizeLocalExecutePackageBinding({
+		? yield* authorizeLocalExecutePackageBinding({
 				db: input.ctx.env.APP_DB,
 				env: input.ctx.env,
 				request: input.ctx.callerContext.request,
@@ -193,23 +195,25 @@ export async function runCapabilityProxyGatewayFetchStream(input: {
 		outboundInit.body = input.request.body
 		outboundInit.duplex = 'half'
 	}
-	return executeGatewayFetch({
-		env: input.ctx.env,
-		props: {
-			baseUrl: input.ctx.callerContext.baseUrl,
-			userId: orgUserId,
-			email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
-			request: input.ctx.callerContext.request,
-			storageContext,
-			claimedPackageId: stampedPackageId,
-			legacyCredentialPicks: credentialCallMapToJson(callMap),
-			credentialClientBinding: input.ctx.callerContext.request
-				? capabilityProxyCredentialClientBinding(
-						input.ctx.callerContext.request,
-					)
-				: null,
-		},
-		request: new Request(call.url, outboundInit),
-		...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
-	})
-}
+	return yield* legacy('open-api.executeGatewayFetch', () =>
+		executeGatewayFetch({
+			env: input.ctx.env,
+			props: {
+				baseUrl: input.ctx.callerContext.baseUrl,
+				userId: orgUserId,
+				email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
+				request: input.ctx.callerContext.request,
+				storageContext,
+				claimedPackageId: stampedPackageId,
+				legacyCredentialPicks: credentialCallMapToJson(callMap),
+				credentialClientBinding: input.ctx.callerContext.request
+					? capabilityProxyCredentialClientBinding(
+							input.ctx.callerContext.request,
+						)
+					: null,
+			},
+			request: new Request(call.url, outboundInit),
+			...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
+		}),
+	)
+})

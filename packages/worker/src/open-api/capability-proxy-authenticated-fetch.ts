@@ -1,3 +1,8 @@
+// effect-edge: the integration client accepts a fetch callback that returns a Promise
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import {
 	BoundedBodyTooLargeError,
@@ -128,15 +133,13 @@ export function parseCapabilityProxyAuthenticatedFetchArgs(
 		assertBodyByteLength(new TextEncoder().encode(body).byteLength)
 	}
 	if (bodyBase64 !== undefined) {
-		let decoded: Uint8Array
-		try {
-			decoded = base64ToBytes(bodyBase64)
-		} catch {
+		const decoded = Result.try(() => base64ToBytes(bodyBase64))
+		if (Result.isFailure(decoded)) {
 			throw invalidRequest(
 				'authenticatedFetch request.bodyBase64 is not valid base64.',
 			)
 		}
-		assertBodyByteLength(decoded.byteLength)
+		assertBodyByteLength(decoded.success.byteLength)
 	}
 	return {
 		providerName,
@@ -159,27 +162,28 @@ function assertBodyByteLength(byteLength: number) {
 	}
 }
 
-async function authorizeAuthenticatedFetchPackageId(input: {
-	ctx: ApiInvocationContext
-	packageId: string
-}) {
-	return await authorizeLocalExecutePackageBinding({
+const authorizeAuthenticatedFetchPackageId = Effect.fn(
+	'open-api.authorizeAuthenticatedFetchPackageId',
+)(function* (input: { ctx: ApiInvocationContext; packageId: string }) {
+	return yield* authorizeLocalExecutePackageBinding({
 		db: input.ctx.env.APP_DB,
 		env: input.ctx.env,
 		request: input.ctx.callerContext.request,
 		orgUserId: ownerIdFromCaller(input.ctx.callerContext),
 		packageBinding: input.packageId,
 	})
-}
+})
 
-export async function runCapabilityProxyAuthenticatedFetch(input: {
+export const runCapabilityProxyAuthenticatedFetch = Effect.fn(
+	'open-api.runCapabilityProxyAuthenticatedFetch',
+)(function* (input: {
 	ctx: ApiInvocationContext
 	args: ReadonlyArray<unknown>
-}): Promise<CapabilityProxyAuthenticatedFetchResult> {
+}): Effect.fn.Return<CapabilityProxyAuthenticatedFetchResult, unknown> {
 	const call = parseCapabilityProxyAuthenticatedFetchArgs(input.args)
 	const orgUserId = ownerIdFromCaller(input.ctx.callerContext)
 	const stampedPackageId = call.packageId
-		? await authorizeAuthenticatedFetchPackageId({
+		? yield* authorizeAuthenticatedFetchPackageId({
 				ctx: input.ctx,
 				packageId: call.packageId,
 			})
@@ -199,58 +203,73 @@ export async function runCapabilityProxyAuthenticatedFetch(input: {
 		packageId: null,
 		storageId: existingStorage?.storageId ?? null,
 	}
-	const gatewayFetch: typeof fetch = async (requestInput, init) => {
-		const request = new Request(requestInput, init)
-		const headers = new Headers(request.headers)
-		headers.delete(secretAuthorityHeaderName)
-		return executeGatewayFetch({
-			env: input.ctx.env,
-			props: {
-				baseUrl: input.ctx.callerContext.baseUrl,
-				userId: orgUserId,
-				email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
-				request: input.ctx.callerContext.request,
-				storageContext,
-				claimedPackageId: stampedPackageId,
-			},
-			request: new Request(request, { headers }),
-			...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
-		})
-	}
-	const authenticatedFetch = await createAuthenticatedFetch(
-		authority,
-		call.providerName,
-		{ fetch: gatewayFetch },
+	const gatewayFetch: typeof fetch = (requestInput, init) =>
+		runEdge(
+			Effect.gen(function* () {
+				const request = new Request(requestInput, init)
+				const headers = new Headers(request.headers)
+				headers.delete(secretAuthorityHeaderName)
+				return yield* legacy('open-api.executeGatewayFetch', () =>
+					executeGatewayFetch({
+						env: input.ctx.env,
+						props: {
+							baseUrl: input.ctx.callerContext.baseUrl,
+							userId: orgUserId,
+							email: entitlementEmailForOwner(
+								input.ctx.callerContext,
+								orgUserId,
+							),
+							request: input.ctx.callerContext.request,
+							storageContext,
+							claimedPackageId: stampedPackageId,
+						},
+						request: new Request(request, { headers }),
+						...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
+					}),
+				)
+			}),
+		)
+	const authenticatedFetch = yield* legacy(
+		'open-api.createAuthenticatedFetch',
+		() =>
+			createAuthenticatedFetch(authority, call.providerName, {
+				fetch: gatewayFetch,
+			}),
 	)
 	const requestBody =
 		call.request.bodyBase64 !== undefined
 			? base64ToBytes(call.request.bodyBase64)
 			: call.request.body
-	const response = await authenticatedFetch(call.request.url, {
-		method: call.request.method,
-		headers: call.request.headers,
-		body: requestBody,
-	})
-	return serializeAuthenticatedFetchResponse(response)
-}
+	const response = yield* legacy('open-api.authenticatedFetch', () =>
+		authenticatedFetch(call.request.url, {
+			method: call.request.method,
+			headers: call.request.headers,
+			body: requestBody,
+		}),
+	)
+	return yield* serializeAuthenticatedFetchResponse(response)
+})
 
-export async function serializeAuthenticatedFetchResponse(
+export const serializeAuthenticatedFetchResponse = Effect.fn(
+	'open-api.serializeAuthenticatedFetchResponse',
+)(function* (
 	response: Response,
-): Promise<CapabilityProxyAuthenticatedFetchResult> {
-	let buffer: Uint8Array
-	try {
-		buffer = await readBoundedBodyBytes(
+): Effect.fn.Return<CapabilityProxyAuthenticatedFetchResult, unknown> {
+	const buffer = yield* legacy('open-api.readBoundedBodyBytes', () =>
+		readBoundedBodyBytes(
 			response,
 			capabilityProxyAuthenticatedFetchMaxBodyBytes,
-		)
-	} catch (error) {
-		if (error instanceof BoundedBodyTooLargeError) {
-			throw invalidRequest(
-				`authenticatedFetch response body exceeds ${capabilityProxyAuthenticatedFetchMaxBodyBytes} bytes for local execute. Use a smaller response projection, or cloud execute for large payloads.`,
-			)
-		}
-		throw error
-	}
+		),
+	).pipe(
+		Effect.mapError((error) => {
+			if (error instanceof BoundedBodyTooLargeError) {
+				return invalidRequest(
+					`authenticatedFetch response body exceeds ${capabilityProxyAuthenticatedFetchMaxBodyBytes} bytes for local execute. Use a smaller response projection, or cloud execute for large payloads.`,
+				)
+			}
+			return error
+		}),
+	)
 	const headers: Record<string, string> = {}
 	response.headers.forEach((value, key) => {
 		headers[key] = value
@@ -261,4 +280,4 @@ export async function serializeAuthenticatedFetchResponse(
 		headers,
 		bodyBase64: bytesToBase64(buffer),
 	}
-}
+})

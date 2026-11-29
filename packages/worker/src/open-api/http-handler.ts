@@ -478,13 +478,11 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 		const run = timePhase(
 			serverTiming,
 			'operation',
-			legacy('open-api.invokeApiOperation', () =>
-				invokeApiOperation({
-					operationId: matchedOperation.operationId,
-					params,
-					ctx,
-				}),
-			),
+			invokeApiOperation({
+				operationId: matchedOperation.operationId,
+				params,
+				ctx,
+			}),
 		)
 		const respond = (result: unknown) =>
 			json(result, {
@@ -530,12 +528,10 @@ const handleCapabilityProxyGatewayFetchStream = Effect.fn(
 	resolved: ReturnType<typeof resolveApiOperation>
 }) {
 	const userId = personalOrgIdForPerson(input.ctx.callerContext.user)
-	const run = legacy('open-api.runCapabilityProxyGatewayFetchStream', () =>
-		runCapabilityProxyGatewayFetchStream({
-			ctx: input.ctx,
-			request: input.request,
-		}),
-	)
+	const run = runCapabilityProxyGatewayFetchStream({
+		ctx: input.ctx,
+		request: input.request,
+	})
 	let outcome: 'success' | 'error' = 'error'
 	let failureCode: string | null = null
 	return yield* Effect.gen(function* () {

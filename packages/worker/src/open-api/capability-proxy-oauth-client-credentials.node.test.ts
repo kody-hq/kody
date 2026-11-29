@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -49,16 +50,18 @@ function createContext(): ApiInvocationContext {
 
 test('--local oauthClientCredentials mints on the host gateway bound to the CapabilityProxy credential', async () => {
 	const ctx = createContext()
-	const result = await runCapabilityProxyOauthClientCredentials({
-		ctx,
-		args: [
-			{
-				tokenUrl: 'https://auth.example.com/oauth/token',
-				clientIdSecret: 'exampleClientId',
-				clientSecretSecret: 'exampleClientSecret',
-			},
-		],
-	})
+	const result = await runEdge(
+		runCapabilityProxyOauthClientCredentials({
+			ctx,
+			args: [
+				{
+					tokenUrl: 'https://auth.example.com/oauth/token',
+					clientIdSecret: 'exampleClientId',
+					clientSecretSecret: 'exampleClientSecret',
+				},
+			],
+		}),
+	)
 	expect(result).toEqual({
 		access_token: 'sealed-by-gateway',
 		token_type: 'Bearer',

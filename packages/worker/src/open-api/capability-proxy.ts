@@ -1,3 +1,8 @@
+// effect-edge: credential client tool callbacks return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
@@ -157,12 +162,12 @@ class CapabilityInvocationError extends Error {
 	}
 }
 
-async function invokeCapability<T>(invoke: () => Promise<T> | T) {
-	try {
-		return await invoke()
-	} catch (error) {
-		throw new CapabilityInvocationError(error)
-	}
+function invokeCapability<T>(invoke: Effect.Effect<T, unknown>) {
+	return invoke.pipe(
+		Effect.catchCause((cause) =>
+			Effect.fail(new CapabilityInvocationError(Cause.squash(cause))),
+		),
+	)
 }
 
 /**
@@ -177,61 +182,83 @@ export function createCapabilityProxyCredentialClientTools(
 ): CredentialClientToolOptions | undefined {
 	const request = ctx.callerContext.request
 	if (!request) return undefined
-	const runEntriesByKey = new Map<string, Promise<RunCredentialEntries>>()
+	const runEntriesByKey = new Map<
+		string,
+		Effect.Effect<RunCredentialEntries, unknown>
+	>()
 	return {
 		binding: capabilityProxyCredentialClientBinding(request),
 		callMap,
-		resolvePackageId: async (requested) => {
-			const packageId = typeof requested === 'string' ? requested.trim() : ''
-			if (!packageId) return null
-			try {
-				return await authorizeLocalExecutePackageBinding({
-					db: ctx.env.APP_DB,
-					env: ctx.env,
-					request,
-					orgUserId: ownerIdFromCaller(ctx.callerContext),
-					packageBinding: packageId,
-				})
-			} catch (error) {
-				throw (
-					toCredentialClientError(error) ??
-					new CredentialClientError({
-						code: 'credential_denied',
-						message: 'This package is not one you can execute here.',
-						retryWith: [],
-					})
-				)
-			}
-		},
+		resolvePackageId: (requested) =>
+			runEdge(
+				Effect.gen(function* () {
+					const packageId =
+						typeof requested === 'string' ? requested.trim() : ''
+					if (!packageId) return null
+					return yield* authorizeLocalExecutePackageBinding({
+						db: ctx.env.APP_DB,
+						env: ctx.env,
+						request,
+						orgUserId: ownerIdFromCaller(ctx.callerContext),
+						packageBinding: packageId,
+					}).pipe(
+						Effect.catchCause((cause) =>
+							Effect.fail(
+								toCredentialClientError(Cause.squash(cause)) ??
+									new CredentialClientError({
+										code: 'credential_denied',
+										message: 'This package is not one you can execute here.',
+										retryWith: [],
+									}),
+							),
+						),
+					)
+				}),
+			),
 		// Entries come only from the verified binding the call claims;
 		// `resolvePackageId` has already checked `package:execute` on it.
-		runEntries: async (requested) => {
-			if (!isLocalExecutePackageBindingToken(requested)) return null
-			const { entryPackageIds } = await verifyLocalExecutePackageBindingClaims({
-				env: ctx.env,
-				token: requested,
-				subject: {
-					org: ownerIdFromCaller(ctx.callerContext),
-					actor: request.actor?.userId ?? null,
-				},
-			}).catch((error: unknown) => {
-				reportHandledError('capability_proxy.binding_claims', error)
-				return { entryPackageIds: [] as Array<string> }
-			})
-			if (entryPackageIds.length === 0) return null
-			const cacheKey = entryPackageIds.join('\n')
-			let entries = runEntriesByKey.get(cacheKey)
-			if (!entries) {
-				entries = loadRunCredentialNeedEntries({
-					env: ctx.env,
-					orgId: request.org.id,
-					packageIds: entryPackageIds,
-					request,
-				}).then((loaded) => loaded.entries)
-				runEntriesByKey.set(cacheKey, entries)
-			}
-			return await entries
-		},
+		runEntries: (requested) =>
+			runEdge(
+				Effect.gen(function* () {
+					if (!isLocalExecutePackageBindingToken(requested)) return null
+					const { entryPackageIds } = yield* legacy(
+						'open-api.verifyLocalExecutePackageBindingClaims',
+						() =>
+							verifyLocalExecutePackageBindingClaims({
+								env: ctx.env,
+								token: requested,
+								subject: {
+									org: ownerIdFromCaller(ctx.callerContext),
+									actor: request.actor?.userId ?? null,
+								},
+							}),
+					).pipe(
+						Effect.tapError((error) =>
+							Effect.sync(() =>
+								reportHandledError('capability_proxy.binding_claims', error),
+							),
+						),
+						Effect.orElseSucceed(() => ({ entryPackageIds: [] })),
+					)
+					if (entryPackageIds.length === 0) return null
+					const cacheKey = entryPackageIds.join('\n')
+					let entries = runEntriesByKey.get(cacheKey)
+					if (!entries) {
+						entries = yield* Effect.cached(
+							legacy('open-api.loadRunCredentialNeedEntries', () =>
+								loadRunCredentialNeedEntries({
+									env: ctx.env,
+									orgId: request.org.id,
+									packageIds: entryPackageIds,
+									request,
+								}),
+							).pipe(Effect.map((loaded) => loaded.entries)),
+						)
+						runEntriesByKey.set(cacheKey, entries)
+					}
+					return yield* entries
+				}),
+			),
 		...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
 	}
 }
@@ -242,19 +269,23 @@ export function createCapabilityProxyCredentialClientTools(
  * (and `package:execute` on the package it names) and act as that package,
  * claimed. No binding means no package, as before.
  */
-async function authorizeLocalMcpPackageBinding(
+const authorizeLocalMcpPackageBinding = Effect.fn(
+	'open-api.authorizeLocalMcpPackageBinding',
+)(function* (
 	ctx: ApiInvocationContext,
 	options: unknown,
-): Promise<{ kind: 'claimed'; packageId: string } | null> {
+): Effect.fn.Return<{ kind: 'claimed'; packageId: string } | null, unknown> {
 	if (options === undefined || options === null) return null
 	if (typeof options !== 'object' || Array.isArray(options)) {
-		throw invalidRequest(
-			'kody.mcp calls take (args, { packageBinding }) at most; the second argument must be an object.',
+		return yield* Effect.fail(
+			invalidRequest(
+				'kody.mcp calls take (args, { packageBinding }) at most; the second argument must be an object.',
+			),
 		)
 	}
 	const { packageBinding } = options as { packageBinding?: unknown }
 	if (packageBinding === undefined) return null
-	const packageId = await authorizeLocalExecutePackageBinding({
+	const packageId = yield* authorizeLocalExecutePackageBinding({
 		db: ctx.env.APP_DB,
 		env: ctx.env,
 		request: ctx.callerContext.request,
@@ -262,32 +293,35 @@ async function authorizeLocalMcpPackageBinding(
 		packageBinding,
 	})
 	return { kind: 'claimed', packageId }
-}
+})
 
 /**
  * Re-reads one MCP server's tool list from the server. False when the server
  * could not be asked, so the caller keeps the list it had.
  */
-async function refreshMcpServerTools(
-	ctx: ApiInvocationContext,
-	serverId: string,
-) {
-	const userId = ownerIdFromCaller(ctx.callerContext)
-	if (!userId) return false
-	try {
-		const result = await createMcpClientHubClient({
-			env: ctx.env,
-			userId,
-			...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
-		}).refreshServer({ serverId })
-		return result.state === 'ready'
-	} catch (error) {
-		reportHandledError('mcp.unknown_tool_refresh', error)
-		return false
-	}
-}
+const refreshMcpServerTools = Effect.fn('open-api.refreshMcpServerTools')(
+	function* (ctx: ApiInvocationContext, serverId: string) {
+		const userId = ownerIdFromCaller(ctx.callerContext)
+		if (!userId) return false
+		return yield* legacy('open-api.refreshMcpServerTools', () =>
+			createMcpClientHubClient({
+				env: ctx.env,
+				userId,
+				...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+			}).refreshServer({ serverId }),
+		).pipe(
+			Effect.map((result) => result.state === 'ready'),
+			Effect.tapError((error) =>
+				Effect.sync(() =>
+					reportHandledError('mcp.unknown_tool_refresh', error),
+				),
+			),
+			Effect.orElseSucceed(() => false),
+		)
+	},
+)
 
-async function callKodyPath(input: {
+const callKodyPath = Effect.fn('open-api.callKodyPath')(function* (input: {
 	ctx: ApiInvocationContext
 	path: ReadonlyArray<string>
 	args: ReadonlyArray<unknown>
@@ -297,17 +331,17 @@ async function callKodyPath(input: {
 	const { ctx, path, args, redactor, callMap } = input
 	const [, name] = path
 	if (path.length === 2 && name === 'authenticatedFetch') {
-		return invokeCapability(() =>
+		return yield* invokeCapability(
 			runCapabilityProxyAuthenticatedFetch({ ctx, args }),
 		)
 	}
 	if (path.length === 2 && name === 'gatewayFetch') {
-		return invokeCapability(() =>
+		return yield* invokeCapability(
 			runCapabilityProxyGatewayFetch({ ctx, args, callMap }),
 		)
 	}
 	if (path.length === 2 && name === 'oauthClientCredentials') {
-		return invokeCapability(() =>
+		return yield* invokeCapability(
 			runCapabilityProxyOauthClientCredentials({ ctx, args }),
 		)
 	}
@@ -315,7 +349,7 @@ async function callKodyPath(input: {
 		typeof name === 'string' &&
 		(name.startsWith('packageStorage') || name.startsWith('packageSecret'))
 	const packageHostTools = needsPackageHostTools
-		? await createCapabilityProxyPackageHostTools({
+		? yield* createCapabilityProxyPackageHostTools({
 				env: ctx.env,
 				callerContext: ctx.callerContext,
 			})
@@ -326,50 +360,56 @@ async function callKodyPath(input: {
 			: undefined
 	const localPackageStamp =
 		path[1] === 'mcp'
-			? await invokeCapability(() =>
-					authorizeLocalMcpPackageBinding(ctx, args[1]),
-				)
+			? yield* invokeCapability(authorizeLocalMcpPackageBinding(ctx, args[1]))
 			: null
 	const loadToolContext = () =>
-		buildKodyToolContext(ctx.env, ctx.callerContext, {
-			...(localPackageStamp ? { localPackageStamp } : {}),
-			trackSecretInputValue: (value) => redactor.track(value),
-			additionalTools: packageHostTools,
-			workflowTools: createWorkflowTools({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				packageContext: null,
+		legacy('open-api.buildKodyToolContext', () =>
+			buildKodyToolContext(ctx.env, ctx.callerContext, {
+				...(localPackageStamp ? { localPackageStamp } : {}),
+				trackSecretInputValue: (value) => redactor.track(value),
+				additionalTools: packageHostTools,
+				workflowTools: createWorkflowTools({
+					env: ctx.env,
+					callerContext: ctx.callerContext,
+					packageContext: null,
+				}),
+				openApiPrincipal: toCapabilityOpenApiPrincipal(ctx.principal),
+				localExecuteHop: true,
+				...(ctx.callerContext.request
+					? {
+							credentialClientBinding: capabilityProxyCredentialClientBinding(
+								ctx.callerContext.request,
+							),
+						}
+					: {}),
+				...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+				...(credentialClientTools ? { credentialClientTools } : {}),
 			}),
-			openApiPrincipal: toCapabilityOpenApiPrincipal(ctx.principal),
-			localExecuteHop: true,
-			...(ctx.callerContext.request
-				? {
-						credentialClientBinding: capabilityProxyCredentialClientBinding(
-							ctx.callerContext.request,
-						),
-					}
-				: {}),
-			...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
-			...(credentialClientTools ? { credentialClientTools } : {}),
-		})
-	const { tools, mcpServers } = await loadToolContext()
+		)
+	const { tools, mcpServers } = yield* loadToolContext()
 	if (path[1] === 'mcp') {
 		const [, , serverName, toolName] = path
 		if (path.length !== 4 || !serverName || !toolName) {
-			throw notFound(
-				`kody.mcp calls must look like kody.mcp.<server>.<tool>(args); got ${describePath(path)}.`,
+			return yield* Effect.fail(
+				notFound(
+					`kody.mcp calls must look like kody.mcp.<server>.<tool>(args); got ${describePath(path)}.`,
+				),
 			)
 		}
 		const server = mcpServers.find((entry) => entry.name === serverName)
 		if (!server) {
-			throw notFound(
-				`Unknown MCP server "${serverName}". Available MCP servers: ${
-					mcpServers.map((entry) => entry.name).join(', ') || '(none)'
-				}.`,
+			return yield* Effect.fail(
+				notFound(
+					`Unknown MCP server "${serverName}". Available MCP servers: ${
+						mcpServers.map((entry) => entry.name).join(', ') || '(none)'
+					}.`,
+				),
 			)
 		}
 		if (!server.status.connected) {
-			throw invalidRequest(server.status.unavailableMessage)
+			return yield* Effect.fail(
+				invalidRequest(server.status.unavailableMessage),
+			)
 		}
 		// tools map is keyed by raw capability.name (`mcp:server:tool`). Cloud
 		// ToolDispatcher indexes by sanitizeToolName (dispatchName); looking up
@@ -388,9 +428,9 @@ async function callKodyPath(input: {
 		if (!tool) {
 			// The saved tool list can be older than the server (it restarted
 			// with new tools). Ask the server once before calling it unknown.
-			const refreshed = await refreshMcpServerTools(ctx, server.serverId)
+			const refreshed = yield* refreshMcpServerTools(ctx, server.serverId)
 			if (refreshed) {
-				const fresh = await loadToolContext()
+				const fresh = yield* loadToolContext()
 				const freshServer = fresh.mcpServers.find(
 					(entry) => entry.name === serverName,
 				)
@@ -401,23 +441,35 @@ async function callKodyPath(input: {
 			}
 		}
 		if (!tool) {
-			throw notFound(
-				`Unknown tool "${toolName}" for MCP server "${serverName}". Available tools: ${
-					known.capabilities.map((entry) => entry.name).join(', ') || '(none)'
-				}.`,
+			return yield* Effect.fail(
+				notFound(
+					`Unknown tool "${toolName}" for MCP server "${serverName}". Available tools: ${
+						known.capabilities.map((entry) => entry.name).join(', ') || '(none)'
+					}.`,
+				),
 			)
 		}
 		const found = tool
-		return invokeCapability(() => found(args[0]))
+		return yield* invokeCapability(
+			legacy('open-api.invokeNamedMcpTool', () =>
+				Promise.resolve(found(args[0])),
+			),
+		)
 	}
 	const tool = name && Object.hasOwn(tools, name) ? tools[name] : undefined
 	if (path.length !== 2 || !tool) {
-		throw notFound(`Unknown runtime function kody.${path.slice(1).join('.')}.`)
+		return yield* Effect.fail(
+			notFound(`Unknown runtime function kody.${path.slice(1).join('.')}.`),
+		)
 	}
-	return invokeCapability(() => tool(args[0]))
-}
+	return yield* invokeCapability(
+		legacy('open-api.invokeRuntimeTool', () => Promise.resolve(tool(args[0]))),
+	)
+})
 
-async function dispatchCapabilityProxyCall(input: {
+const dispatchCapabilityProxyCall = Effect.fn(
+	'open-api.dispatchCapabilityProxyCall',
+)(function* (input: {
 	ctx: ApiInvocationContext
 	call: CapabilityProxyCallInput
 	redactor: ExecutionSecretRedactor
@@ -426,9 +478,11 @@ async function dispatchCapabilityProxyCall(input: {
 	const [root, name] = call.path
 	if (root === 'kody' && name === commandRuntimeName) {
 		if (call.path.length === 3 && call.path[2] === 'authorize') {
-			return await authorizeContextCommand(ctx, call.args[0])
+			return yield* legacy('open-api.authorizeContextCommand', () =>
+				authorizeContextCommand(ctx, call.args[0]),
+			)
 		}
-		throw commandRequiresContextError()
+		return yield* Effect.fail(commandRequiresContextError())
 	}
 	if (
 		root === 'kody' &&
@@ -436,7 +490,9 @@ async function dispatchCapabilityProxyCall(input: {
 		call.path.length === 3 &&
 		call.path[2] === 'authorize'
 	) {
-		return await authorizeContextLan(ctx, call.args[0])
+		return yield* legacy('open-api.authorizeContextLan', () =>
+			authorizeContextLan(ctx, call.args[0]),
+		)
 	}
 	if (
 		root === 'kody' &&
@@ -444,10 +500,12 @@ async function dispatchCapabilityProxyCall(input: {
 		call.path.length === 3 &&
 		call.path[2] === 'authorize'
 	) {
-		return await authorizeContextFolder(ctx, call.args[0])
+		return yield* legacy('open-api.authorizeContextFolder', () =>
+			authorizeContextFolder(ctx, call.args[0]),
+		)
 	}
 	if (root === 'kody') {
-		return callKodyPath({
+		return yield* callKodyPath({
 			ctx,
 			path: call.path,
 			args: call.args,
@@ -461,12 +519,18 @@ async function dispatchCapabilityProxyCall(input: {
 			callerContext: ctx.callerContext,
 			packageContext: null,
 		})
-		return invokeCapability(() => workflowTools.create(call.args[0] as never))
+		return yield* invokeCapability(
+			legacy('open-api.invokeWorkflowCreate', () =>
+				Promise.resolve(workflowTools.create(call.args[0] as never)),
+			),
+		)
 	}
-	throw notFound(
-		`Unknown runtime path ${describePath(call.path)}. CapabilityProxy serves kody.*, kody.authenticatedFetch, kody.gatewayFetch, kody.oauthClientCredentials, kody.mcp.<server>.<tool>, kody.packageStorage* / kody.packageSecret*, and workflows.create.`,
+	return yield* Effect.fail(
+		notFound(
+			`Unknown runtime path ${describePath(call.path)}. CapabilityProxy serves kody.*, kody.authenticatedFetch, kody.gatewayFetch, kody.oauthClientCredentials, kody.mcp.<server>.<tool>, kody.packageStorage* / kody.packageSecret*, and workflows.create.`,
+		),
 	)
-}
+})
 
 /**
  * Run one proxied `kody:runtime` call. Errors the capability throws reach
@@ -489,54 +553,57 @@ function capabilityProxyOperationName(path: ReadonlyArray<string>) {
 	return 'capability_proxy'
 }
 
-export async function runCapabilityProxyCall(input: {
+export const runCapabilityProxyCall = Effect.fn(
+	'open-api.runCapabilityProxyCall',
+)(function* (input: {
 	ctx: ApiInvocationContext
 	call: CapabilityProxyCallInput
 }) {
 	const redactor = createExecutionSecretRedactor()
-	try {
-		return {
-			result:
-				(await dispatchCapabilityProxyCall({ ...input, redactor })) ?? null,
-		}
-	} catch (error) {
-		const fromCapability = error instanceof CapabilityInvocationError
-		const cause = fromCapability ? error.cause : error
-		const apiError = toApiError(cause, {
-			operation: capabilityProxyOperationName(input.call.path),
-		})
-		if (
-			cause instanceof ApiError ||
-			apiError.status < 500 ||
-			// Transient Artifacts git (and similar) already mapped to sanitized
-			// 503 internal_error — keep that envelope instead of capability_error.
-			(apiError.status === 503 && apiError.code === 'internal_error')
-		) {
-			throwRedacted(apiError, redactor)
-		}
-		if (fromCapability) {
-			throw new ApiError({
-				status: 500,
-				code: 'capability_error',
-				message: redactor.redactErrorMessage(getErrorMessage(cause)),
+	return yield* dispatchCapabilityProxyCall({ ...input, redactor }).pipe(
+		Effect.map((result) => ({ result: result ?? null })),
+		Effect.catchCause((failure) => {
+			const error = Cause.squash(failure)
+			const fromCapability = error instanceof CapabilityInvocationError
+			const cause = fromCapability ? error.cause : error
+			const apiError = toApiError(cause, {
+				operation: capabilityProxyOperationName(input.call.path),
 			})
-		}
-		console.error('capability-proxy platform failure', {
-			path: describePath(input.call.path),
-			userId: input.ctx.callerContext.user?.userId ?? null,
-			error: redactor.redactErrorMessage(getErrorMessage(cause)),
-		})
-		throw apiError
-	}
-}
+			if (
+				cause instanceof ApiError ||
+				apiError.status < 500 ||
+				// Transient Artifacts git (and similar) already mapped to sanitized
+				// 503 internal_error — keep that envelope instead of capability_error.
+				(apiError.status === 503 && apiError.code === 'internal_error')
+			) {
+				return Effect.fail(redactedError(apiError, redactor))
+			}
+			if (fromCapability) {
+				return Effect.fail(
+					new ApiError({
+						status: 500,
+						code: 'capability_error',
+						message: redactor.redactErrorMessage(getErrorMessage(cause)),
+					}),
+				)
+			}
+			console.error('capability-proxy platform failure', {
+				path: describePath(input.call.path),
+				userId: input.ctx.callerContext.user?.userId ?? null,
+				error: redactor.redactErrorMessage(getErrorMessage(cause)),
+			})
+			return Effect.fail(apiError)
+		}),
+	)
+})
 
-function throwRedacted(
+function redactedError(
 	apiError: ApiError,
 	redactor: ExecutionSecretRedactor,
-): never {
+): ApiError {
 	const message = redactor.redactErrorMessage(apiError.message)
-	if (message === apiError.message) throw apiError
-	throw new ApiError({
+	if (message === apiError.message) return apiError
+	return new ApiError({
 		status: apiError.status,
 		code: apiError.code,
 		message,

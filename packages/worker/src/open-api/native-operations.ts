@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import type { ApiInvocationContext } from './context.ts'
 import { z } from 'zod'
 import { mintCliLoginDeviceToken } from '#worker/api-tokens/cli-login-device-token.ts'
 import { toApiTokenView } from '#worker/api-tokens/service.ts'
@@ -33,6 +37,7 @@ import {
 
 function capabilityProxySessionFromPrincipal(
 	ctx: Parameters<NativeApiOperationDefinition['handler']>[1],
+	now: number,
 ) {
 	const principal = requireLocalExecuteHttpPrincipal(ctx)
 	const user = {
@@ -65,7 +70,7 @@ function capabilityProxySessionFromPrincipal(
 			const expiresAt = new Date(principal.expiresAtUnix * 1000).toISOString()
 			const remainingSeconds = Math.max(
 				0,
-				principal.expiresAtUnix - Math.floor(Date.now() / 1000),
+				principal.expiresAtUnix - Math.floor(now / 1000),
 			)
 			return {
 				scopes: ['org:execute'],
@@ -85,7 +90,7 @@ function capabilityProxySessionFromPrincipal(
 				maxExpiresAt: expiresAt,
 				idleTtlSeconds: Math.max(
 					0,
-					Math.floor((principal.deadline - Date.now()) / 1000),
+					Math.floor((principal.deadline - now) / 1000),
 				),
 				user,
 				features,
@@ -112,10 +117,16 @@ const capabilityProxyOperationDefinitions: Record<
 		inputSchema: emptyInputSchema,
 		outputSchema: capabilityProxySessionOutputSchema,
 		readOnly: true,
-		async handler(params, ctx) {
+		handler: Effect.fn('open-api.capabilityProxySession')(function* (
+			params: unknown,
+			ctx: ApiInvocationContext,
+		) {
 			parseNativeInput(emptyInputSchema, params)
-			return capabilityProxySessionFromPrincipal(ctx)
-		},
+			return capabilityProxySessionFromPrincipal(
+				ctx,
+				yield* Clock.currentTimeMillis,
+			)
+		}),
 	},
 	capabilityProxyCall: {
 		summary: 'Proxy one kody:runtime call',
@@ -125,13 +136,16 @@ const capabilityProxyOperationDefinitions: Record<
 		outputSchema: capabilityProxyCallOutputSchema,
 		readOnly: false,
 		usageEntityId: capabilityProxyUsageEntityId,
-		async handler(params, ctx) {
+		handler: Effect.fn('open-api.capabilityProxyCall')(function* (
+			params: unknown,
+			ctx: ApiInvocationContext,
+		) {
 			requireLocalExecuteHttpPrincipal(ctx)
 			const call = parseNativeInput(capabilityProxyCallInputSchema, params)
 			assertContextRunRuntimePathAllowed(ctx, call.path)
 			assertContextRunSpecialPathAllowed(ctx, call.path)
-			return runCapabilityProxyCall({ ctx, call })
-		},
+			return yield* runCapabilityProxyCall({ ctx, call })
+		}),
 	},
 	capabilityProxyGatewayFetch: {
 		summary: 'Stream a secret-bearing outbound fetch',
@@ -140,11 +154,13 @@ const capabilityProxyOperationDefinitions: Record<
 		inputSchema: emptyInputSchema,
 		outputSchema: emptyInputSchema,
 		readOnly: false,
-		async handler() {
-			throw invalidRequest(
-				'capabilityProxyGatewayFetch is a streaming HTTP route only. POST /v1/capability-proxy/gateway-fetch with X-Kody-Gateway-* headers; do not invoke it as JSON.',
+		handler: Effect.fn('open-api.capabilityProxyGatewayFetch')(function* () {
+			return yield* Effect.fail(
+				invalidRequest(
+					'capabilityProxyGatewayFetch is a streaming HTTP route only. POST /v1/capability-proxy/gateway-fetch with X-Kody-Gateway-* headers; do not invoke it as JSON.',
+				),
 			)
-		},
+		}),
 	},
 }
 
@@ -169,7 +185,10 @@ const cliLoginDeviceTokenDefinition: NativeApiOperationDefinition = {
 			),
 	}),
 	readOnly: false,
-	async handler(params, ctx) {
+	handler: Effect.fn('open-api.cliLoginDeviceTokenDefinition')(function* (
+		params: unknown,
+		ctx: ApiInvocationContext,
+	) {
 		const input = parseNativeInput(
 			tokenCreateInputSchema.pick({
 				lifetime: true,
@@ -179,18 +198,20 @@ const cliLoginDeviceTokenDefinition: NativeApiOperationDefinition = {
 			}),
 			params,
 		)
-		return mintCliLoginDeviceToken({
-			ctx,
-			...(input.lifetime === undefined ? {} : { lifetime: input.lifetime }),
-			...(input.idle_ttl_seconds === undefined
-				? {}
-				: { idleTtlSeconds: input.idle_ttl_seconds }),
-			...(input.max_lifetime_seconds === undefined
-				? {}
-				: { maxLifetimeSeconds: input.max_lifetime_seconds }),
-			...(input.name === undefined ? {} : { name: input.name }),
-		})
-	},
+		return yield* legacy('open-api.mintCliLoginDeviceToken', () =>
+			mintCliLoginDeviceToken({
+				ctx,
+				...(input.lifetime === undefined ? {} : { lifetime: input.lifetime }),
+				...(input.idle_ttl_seconds === undefined
+					? {}
+					: { idleTtlSeconds: input.idle_ttl_seconds }),
+				...(input.max_lifetime_seconds === undefined
+					? {}
+					: { maxLifetimeSeconds: input.max_lifetime_seconds }),
+				...(input.name === undefined ? {} : { name: input.name }),
+			}),
+		)
+	}),
 }
 
 export const nativeApiOperationDefinitions: Record<

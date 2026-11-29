@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type { ApiInvocationContext } from './context.ts'
 
@@ -26,10 +28,12 @@ test('profileHandoff mints a short-lived token for the new sub-profile by defaul
 	createProfile.mockResolvedValueOnce(profile)
 	const tokenCreate = vi
 		.spyOn(tokenOperationDefinitions.tokenCreate, 'handler')
-		.mockResolvedValueOnce({ id: 'tok_1' })
-	const result = await tokenOperationDefinitions.profileHandoff.handler(
-		{ name: 'child', scopes: ['org:read'] },
-		ctx,
+		.mockReturnValueOnce(Effect.succeed({ id: 'tok_1' }))
+	const result = await runEdge(
+		tokenOperationDefinitions.profileHandoff.handler(
+			{ name: 'child', scopes: ['org:read'] },
+			ctx,
+		),
 	)
 	expect(createProfile.mock.calls[0]?.[1]).toMatchObject({
 		name: 'child',
@@ -56,11 +60,13 @@ test('profileHandoff revokes the new sub-profile when minting fails', async () =
 	revokeProfile.mockResolvedValueOnce(undefined)
 	const tokenCreate = vi
 		.spyOn(tokenOperationDefinitions.tokenCreate, 'handler')
-		.mockRejectedValueOnce(new Error('mint failed'))
+		.mockReturnValueOnce(Effect.fail(new Error('mint failed')))
 	await expect(
-		tokenOperationDefinitions.profileHandoff.handler(
-			{ name: 'child', scopes: ['org:read'], lifetime: 'long' },
-			ctx,
+		runEdge(
+			tokenOperationDefinitions.profileHandoff.handler(
+				{ name: 'child', scopes: ['org:read'], lifetime: 'long' },
+				ctx,
+			),
 		),
 	).rejects.toThrow('mint failed')
 	expect(tokenCreate.mock.calls[0]?.[0]).toMatchObject({ lifetime: 'long' })

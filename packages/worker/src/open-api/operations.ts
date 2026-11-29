@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import type { SurfacePermission } from '#worker/authorization/authorize.ts'
 
 export const apiOperationMethods = [
@@ -904,9 +905,8 @@ export function matchApiRoute(method: string, pathname: string): ApiRouteMatch {
 function decodePathSegment(
 	value: string,
 ): { kind: 'ok'; value: string } | { kind: 'invalid_encoding' } {
-	try {
-		return { kind: 'ok', value: decodeURIComponent(value) }
-	} catch {
-		return { kind: 'invalid_encoding' }
-	}
+	const decoded = Result.try(() => decodeURIComponent(value))
+	return Result.isSuccess(decoded)
+		? { kind: 'ok', value: decoded.success }
+		: { kind: 'invalid_encoding' }
 }
