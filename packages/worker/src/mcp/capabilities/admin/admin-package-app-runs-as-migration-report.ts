@@ -14,26 +14,35 @@ const outputSchema = z.object({
 		.int()
 		.nonnegative()
 		.describe(
-			'Live app packages whose Owner-picked runs-as person is not their last publisher. They now act as the publisher.',
+			'Live app packages whose stored runs-as pick is not their last publisher. They switch to acting as the publisher (or fail closed with no publisher) once the pick is removed.',
 		),
 	apps: z
 		.array(
 			z.object({
 				org: z.string().describe('Owning org slug.'),
 				package: z.string().describe('Package name.'),
-				runsAs: z.string().describe('Username of the old runs-as pick.'),
+				runsAs: z
+					.string()
+					.describe(
+						'Username of the old runs-as pick (their stored id if the account is gone).',
+					),
 				publisher: z
 					.string()
 					.nullable()
-					.describe('Username of the last publisher, or null if unknown.'),
+					.describe(
+						'Username of the last publisher (their stored id if the account is gone), or null if no publisher was recorded.',
+					),
 			}),
 		)
-		.describe('One row per switched app, for the migration report.'),
+		.describe('One row per app that switches, for the migration report.'),
 })
 
 export type PackageAppRunsAsMigrationReport = z.infer<typeof outputSchema>
 
-/** Apps whose old runs-as pick differs from their publisher (ADR 0104). */
+/**
+ * Apps whose old runs-as pick differs from their publisher (ADR 0104).
+ * Remove when: package_app_authority.runs_as_person_id is dropped (after #5689).
+ */
 export async function buildPackageAppRunsAsMigrationReport(
 	db: D1Database,
 ): Promise<PackageAppRunsAsMigrationReport> {
@@ -41,7 +50,7 @@ export async function buildPackageAppRunsAsMigrationReport(
 		.prepare(
 			`SELECT COALESCE(o.slug, a.owner_id) AS org, p.name AS package,
 				COALESCE(r.username, a.runs_as_person_id) AS runs_as,
-				pub.username AS publisher
+				COALESCE(pub.username, a.published_by_person_id) AS publisher
 			FROM package_app_authority a
 			JOIN saved_packages p ON p.id = a.package_id AND p.user_id = a.owner_id
 			LEFT JOIN orgs o ON o.id = a.owner_id
