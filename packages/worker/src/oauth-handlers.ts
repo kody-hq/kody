@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	createGuestAccount,
 	guestClaimUrl,
@@ -143,48 +152,61 @@ function isAuthorizeBindingError(error: unknown): error is { message: string } {
 	return isOrgAuthorizeError(error)
 }
 
-async function resolveAuthorizeOrgBinding(input: {
+const resolveAuthorizeOrgBinding = Effect.fn(
+	'oauth-handlers.resolveAuthorizeOrgBinding',
+)(function* (input: {
 	authorizeUrl?: URL
 	env: Env
 	request: Request
 	authRequest: AuthRequest
 	userId: string
 	formSlug?: string | null
-}): Promise<{ org: AuthorizeOrg }> {
-	const urlOrg = await resolveAuthorizeOrg({
-		env: input.env,
-		request: input.request,
-		authorizeUrl: input.authorizeUrl,
-		authRequest: input.authRequest,
-		userId: input.userId,
-	})
-	const org = await selectConsentOrg({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		formSlug: input.formSlug ?? null,
-		urlOrg,
-	})
+}): Effect.fn.Return<{ org: AuthorizeOrg }, unknown> {
+	const urlOrg = yield* legacy(
+		'oauth-handlers.resolveAuthorizeOrgBinding.resolveAuthorizeOrg',
+		() =>
+			resolveAuthorizeOrg({
+				env: input.env,
+				request: input.request,
+				authorizeUrl: input.authorizeUrl,
+				authRequest: input.authRequest,
+				userId: input.userId,
+			}),
+	)
+	const org = yield* legacy(
+		'oauth-handlers.resolveAuthorizeOrgBinding.selectConsentOrg',
+		() =>
+			selectConsentOrg({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				formSlug: input.formSlug ?? null,
+				urlOrg,
+			}),
+	)
 	return { org }
-}
+})
 
-async function evaluateSecondAgentGiftAfterAuthorize(
-	env: Env,
-	stableUserId: OwnerId,
-) {
-	const inbound = await loadInboundMcpConnectionState(
-		getOAuthHelpers(env),
-		stableUserId,
+const evaluateSecondAgentGiftAfterAuthorize = Effect.fn(
+	'oauth-handlers.evaluateSecondAgentGiftAfterAuthorize',
+)(function* (env: Env, stableUserId: OwnerId) {
+	const inbound = yield* legacy(
+		'oauth-handlers.evaluateSecondAgentGiftAfterAuthorize.loadInboundMcpConnectionState',
+		() => loadInboundMcpConnectionState(getOAuthHelpers(env), stableUserId),
 	)
 	const ecosystemCount = countConnectedAgentEcosystems(inbound.agents)
 	if (!inbound.listingFailed && hasSecondConnectedMcpClient(inbound.agents)) {
-		await maybeEvaluateSecondAgentStandardGift({
-			db: env.APP_DB,
-			stableUserId,
-			ecosystemCount,
-			listingFailed: inbound.listingFailed,
-		})
+		yield* legacy(
+			'oauth-handlers.evaluateSecondAgentGiftAfterAuthorize.maybeEvaluateSecondAgentStandardGift',
+			() =>
+				maybeEvaluateSecondAgentStandardGift({
+					db: env.APP_DB,
+					stableUserId,
+					ecosystemCount,
+					listingFailed: inbound.listingFailed,
+				}),
+		)
 	}
-}
+})
 
 type OAuthClientResetVerification = {
 	clientId: string
@@ -266,7 +288,9 @@ function requestHasOAuthClientResetVerificationCookie(request: Request) {
 	)
 }
 
-async function createOAuthClientResetVerificationCookie(
+const createOAuthClientResetVerificationCookie = Effect.fn(
+	'oauth-handlers.createOAuthClientResetVerificationCookie',
+)(function* (
 	request: Request,
 	env: Env,
 	verification: OAuthClientResetVerification,
@@ -274,57 +298,91 @@ async function createOAuthClientResetVerificationCookie(
 	const appEnv = getEnv(env)
 	const cookie = getOAuthClientResetVerificationCookie(appEnv.COOKIE_SECRET)
 	return [
-		await cookie.serialize(JSON.stringify(verification), {
-			secure: isSecureRequest(request),
-		}),
+		yield* outbound(
+			'oauth-handlers.createOAuthClientResetVerificationCookie.serialize',
+			() =>
+				cookie.serialize(JSON.stringify(verification), {
+					secure: isSecureRequest(request),
+				}),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause)),
 		// Retire the pre-Start path so it cannot shadow the new cookie on /oauth.
-		await cookie.serialize('', {
-			path: '/oauth',
-			secure: isSecureRequest(request),
-			maxAge: 0,
-			expires: new Date(0),
-		}),
+		yield* outbound(
+			'oauth-handlers.createOAuthClientResetVerificationCookie.serialize',
+			() =>
+				cookie.serialize('', {
+					path: '/oauth',
+					secure: isSecureRequest(request),
+					maxAge: 0,
+					expires: new Date(0),
+				}),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause)),
 	]
-}
+})
 
-async function destroyOAuthClientResetVerificationCookie(
-	request: Request,
-	env: Env,
-) {
+const destroyOAuthClientResetVerificationCookie = Effect.fn(
+	'oauth-handlers.destroyOAuthClientResetVerificationCookie',
+)(function* (request: Request, env: Env) {
 	const appEnv = getEnv(env)
 	const cookie = getOAuthClientResetVerificationCookie(appEnv.COOKIE_SECRET)
-	return Promise.all(
-		['/', '/oauth'].map((path) =>
-			cookie.serialize('', {
-				path,
-				secure: isSecureRequest(request),
-				maxAge: 0,
-				expires: new Date(0),
-			}),
-		),
+	return yield* Effect.forEach(
+		['/', '/oauth'],
+		Effect.fn(
+			'oauth-handlers.destroyOAuthClientResetVerificationCookie.callback',
+		)(function* (path) {
+			return yield* outbound(
+				'oauth-handlers.destroyOAuthClientResetVerificationCookie.callback.serialize',
+				() =>
+					cookie.serialize('', {
+						path,
+						secure: isSecureRequest(request),
+						maxAge: 0,
+						expires: new Date(0),
+					}),
+				{ timeout: 5000 },
+			).pipe(Effect.mapError(outboundCause))
+		}),
+		{ concurrency: 'unbounded' },
 	)
-}
+})
 
-async function readOAuthClientResetVerification(
+const readOAuthClientResetVerification = Effect.fn(
+	'oauth-handlers.readOAuthClientResetVerification',
+)(function* (
 	request: Request,
 	env: Env,
-): Promise<OAuthClientResetVerification | null> {
+): Effect.fn.Return<OAuthClientResetVerification | null, unknown> {
 	const cookieHeader = request.headers.get('Cookie')
 	if (!cookieHeader) return null
 
 	const appEnv = getEnv(env)
-	const stored = await getOAuthClientResetVerificationCookie(
-		appEnv.COOKIE_SECRET,
-	).parse(cookieHeader)
+	const stored = yield* outbound(
+		'oauth-handlers.readOAuthClientResetVerification.parse',
+		() =>
+			getOAuthClientResetVerificationCookie(appEnv.COOKIE_SECRET).parse(
+				cookieHeader,
+			),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
 	if (!stored || typeof stored !== 'string') return null
 
-	try {
+	const result1 = yield* Effect.sync(() => {
 		const parsed = JSON.parse(stored)
-		return isOAuthClientResetVerification(parsed) ? parsed : null
-	} catch {
-		return null
-	}
-}
+		return {
+			value: isOAuthClientResetVerification(parsed) ? parsed : null,
+		} as const
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.sync(() => {
+						return { value: null } as const
+					}),
+		),
+	)
+	return result1.value
+})
 
 function createSetCookieHeaders(cookies: Array<string | null | undefined>) {
 	const headers = new Headers()
@@ -396,12 +454,14 @@ function cimdFetchClientFailure(error: {
 	}
 }
 
-function authorizeFailureContext(request: Request, env: Env) {
+const authorizeFailureContext = Effect.fn(
+	'oauth-handlers.authorizeFailureContext',
+)(function* (request: Request, env: Env) {
 	return {
 		kodyOrigin: getAppBaseUrl({ env, requestUrl: request.url }),
-		at: new Date().toISOString(),
+		at: new Date(yield* Clock.currentTimeMillis).toISOString(),
 	}
-}
+})
 
 /**
  * One structured log line and one audit row per request for an authorize
@@ -450,108 +510,139 @@ function logAuthorizeClientFailure(input: {
 	})
 }
 
-async function resolveAuthRequest(
-	helpers: OAuthHelpers,
-	request: Request,
-	env: Env,
-	authorizeUrl: URL | undefined,
-	surface: AuthorizeSurface,
-): Promise<
-	| { authRequest: AuthRequest; client: ClientInfo }
-	| { error: string; clientFailure?: OAuthAuthorizeClientFailure }
-> {
-	let clientId: string | undefined
-	try {
-		// The provider parser consumes an HTTP authorize request. Keep this adapter
-		// local: sessions, cookies, OIDC and organization checks retain the real request.
-		const authRequest = await helpers.parseAuthRequest(
-			authorizeUrl && authorizeUrl.href !== request.url
-				? new Request(authorizeUrl, { headers: request.headers })
-				: request,
+const resolveAuthRequest = Effect.fn('oauth-handlers.resolveAuthRequest')(
+	function* (
+		helpers: OAuthHelpers,
+		request: Request,
+		env: Env,
+		authorizeUrl: URL | undefined,
+		surface: AuthorizeSurface,
+	): Effect.fn.Return<
+		| { authRequest: AuthRequest; client: ClientInfo }
+		| { error: string; clientFailure?: OAuthAuthorizeClientFailure },
+		unknown
+	> {
+		let clientId: string | undefined
+		const result3 = yield* Effect.gen(function* () {
+			// The provider parser consumes an HTTP authorize request. Keep this adapter
+			// local: sessions, cookies, OIDC and organization checks retain the real request.
+			const authRequest = yield* outbound(
+				'oauth-handlers.resolveAuthRequest.parseAuthRequest',
+				() =>
+					helpers.parseAuthRequest(
+						authorizeUrl && authorizeUrl.href !== request.url
+							? new Request(authorizeUrl, { headers: request.headers })
+							: request,
+					),
+				{ timeout: 5000 },
+			).pipe(Effect.mapError(outboundCause))
+			if (!authRequest.clientId || !authRequest.redirectUri) {
+				return {
+					value: {
+						error:
+							'Invalid OAuth request. Client ID and redirect URI are required.',
+					},
+				} as const
+			}
+			clientId = authRequest.clientId
+			const client = yield* outbound(
+				'oauth-handlers.resolveAuthRequest.lookupClient',
+				() => helpers.lookupClient(authRequest.clientId),
+				{ timeout: 5000 },
+			).pipe(Effect.mapError(outboundCause))
+			if (!client) {
+				const clientFailure: OAuthAuthorizeClientFailure = {
+					kind: 'missing_registration',
+					...(yield* authorizeFailureContext(request, env)),
+				}
+				logAuthorizeClientFailure({
+					request,
+					env,
+					clientId: authRequest.clientId,
+					failure: clientFailure,
+					surface,
+				})
+				return {
+					value: {
+						error: oauthAuthorizeClientFailureMessage(clientFailure),
+						clientFailure,
+					},
+				} as const
+			}
+			defaultMcpResourceForAuthRequest(authRequest, request, env)
+			// RFC 9207: completeAuthorization only adds `iss` when this field is
+			// set. Always use the discovery issuer (`getAppBaseUrl`) so it cannot
+			// drift from `/.well-known/openid-configuration`.
+			authRequest.issuer = getAppBaseUrl({
+				env,
+				requestUrl: request.url,
+			})
+			return { value: { authRequest, client } } as const
+		}).pipe(
+			Effect.catchCause((cause4) =>
+				Cause.hasInterrupts(cause4)
+					? Effect.failCause(cause4)
+					: Effect.gen(function* () {
+							const error = Cause.squash(cause4)
+							if (isMissingClientRegistrationError(error)) {
+								const missingClientId =
+									clientId ??
+									readClientIdFromAuthorizeRequest(request, authorizeUrl) ??
+									'unknown'
+								const clientFailure: OAuthAuthorizeClientFailure = {
+									kind: 'missing_registration',
+									...(yield* authorizeFailureContext(request, env)),
+								}
+								logAuthorizeClientFailure({
+									request,
+									env,
+									clientId: missingClientId,
+									failure: clientFailure,
+									surface,
+								})
+								return {
+									value: {
+										error: oauthAuthorizeClientFailureMessage(clientFailure),
+										clientFailure,
+									},
+								} as const
+							}
+							if (isCimdMetadataResolutionError(error)) {
+								const cimdError = error as {
+									metadataUrl: string
+									detail?: unknown
+								}
+								const clientFailure = {
+									...cimdFetchClientFailure(cimdError),
+									...(yield* authorizeFailureContext(request, env)),
+								}
+								logAuthorizeClientFailure({
+									request,
+									env,
+									clientId: clientId ?? cimdError.metadataUrl,
+									failure: clientFailure,
+									surface,
+								})
+								return {
+									value: {
+										error: oauthAuthorizeClientFailureMessage(clientFailure),
+										clientFailure,
+									},
+								} as const
+							}
+							const message =
+								error instanceof TypeError
+									? invalidOAuthClientRegistrationMessage
+									: error instanceof Error
+										? error.message
+										: 'Unable to parse OAuth request.'
+							return { value: { error: message } } as const
+						}),
+			),
 		)
-		if (!authRequest.clientId || !authRequest.redirectUri) {
-			return {
-				error:
-					'Invalid OAuth request. Client ID and redirect URI are required.',
-			}
-		}
-		clientId = authRequest.clientId
-		const client = await helpers.lookupClient(authRequest.clientId)
-		if (!client) {
-			const clientFailure: OAuthAuthorizeClientFailure = {
-				kind: 'missing_registration',
-				...authorizeFailureContext(request, env),
-			}
-			logAuthorizeClientFailure({
-				request,
-				env,
-				clientId: authRequest.clientId,
-				failure: clientFailure,
-				surface,
-			})
-			return {
-				error: oauthAuthorizeClientFailureMessage(clientFailure),
-				clientFailure,
-			}
-		}
-		defaultMcpResourceForAuthRequest(authRequest, request, env)
-		// RFC 9207: completeAuthorization only adds `iss` when this field is
-		// set. Always use the discovery issuer (`getAppBaseUrl`) so it cannot
-		// drift from `/.well-known/openid-configuration`.
-		authRequest.issuer = getAppBaseUrl({
-			env,
-			requestUrl: request.url,
-		})
-		return { authRequest, client }
-	} catch (error) {
-		if (isMissingClientRegistrationError(error)) {
-			const missingClientId =
-				clientId ??
-				readClientIdFromAuthorizeRequest(request, authorizeUrl) ??
-				'unknown'
-			const clientFailure: OAuthAuthorizeClientFailure = {
-				kind: 'missing_registration',
-				...authorizeFailureContext(request, env),
-			}
-			logAuthorizeClientFailure({
-				request,
-				env,
-				clientId: missingClientId,
-				failure: clientFailure,
-				surface,
-			})
-			return {
-				error: oauthAuthorizeClientFailureMessage(clientFailure),
-				clientFailure,
-			}
-		}
-		if (isCimdMetadataResolutionError(error)) {
-			const cimdError = error as { metadataUrl: string; detail?: unknown }
-			const clientFailure = {
-				...cimdFetchClientFailure(cimdError),
-				...authorizeFailureContext(request, env),
-			}
-			logAuthorizeClientFailure({
-				request,
-				env,
-				clientId: clientId ?? cimdError.metadataUrl,
-				failure: clientFailure,
-				surface,
-			})
-			return {
-				error: oauthAuthorizeClientFailureMessage(clientFailure),
-				clientFailure,
-			}
-		}
-		const message =
-			error instanceof TypeError
-				? invalidOAuthClientRegistrationMessage
-				: error instanceof Error
-					? error.message
-					: 'Unable to parse OAuth request.'
-		return { error: message }
-	}
-}
+		return result3.value
+	},
+)
 
 function readClientIdFromAuthorizeRequest(
 	request: Request,
@@ -574,23 +665,28 @@ function redirectUriMatchesRegisteredUri(
 	registeredUris: Array<string>,
 ) {
 	return registeredUris.some((registeredUri) => {
-		try {
-			const requestUrl = new URL(requestUri)
-			const registeredUrl = new URL(registeredUri)
-			if (
-				isLoopbackHostname(requestUrl.hostname) &&
-				isLoopbackHostname(registeredUrl.hostname)
-			) {
-				return (
-					requestUrl.protocol === registeredUrl.protocol &&
-					requestUrl.hostname === registeredUrl.hostname &&
-					requestUrl.pathname === registeredUrl.pathname &&
-					requestUrl.search === registeredUrl.search
-				)
-			}
-		} catch {
+		const result5 = Result.try({
+			try: () => {
+				const requestUrl = new URL(requestUri)
+				const registeredUrl = new URL(registeredUri)
+				if (
+					isLoopbackHostname(requestUrl.hostname) &&
+					isLoopbackHostname(registeredUrl.hostname)
+				) {
+					return {
+						value:
+							requestUrl.protocol === registeredUrl.protocol &&
+							requestUrl.hostname === registeredUrl.hostname &&
+							requestUrl.pathname === registeredUrl.pathname &&
+							requestUrl.search === registeredUrl.search,
+					} as const
+				}
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(result5)) {
 			return false
-		}
+		} else if (result5.success) return result5.success.value
 		return requestUri === registeredUri
 	})
 }
@@ -603,7 +699,9 @@ function readRegisteredRedirectUris(client: ClientInfo) {
 		: null
 }
 
-async function requestHasRedirectUriMismatch(
+const requestHasRedirectUriMismatch = Effect.fn(
+	'oauth-handlers.requestHasRedirectUriMismatch',
+)(function* (
 	helpers: OAuthHelpers,
 	request: Request,
 	url = new URL(request.url),
@@ -611,17 +709,28 @@ async function requestHasRedirectUriMismatch(
 	const clientId = url.searchParams.get('client_id')?.trim()
 	const redirectUri = url.searchParams.get('redirect_uri')?.trim()
 	if (!clientId || !redirectUri) return false
-	let client: ClientInfo | null
-	try {
-		client = await helpers.lookupClient(clientId)
-	} catch {
-		return false
-	}
+	let client!: ClientInfo | null
+	const result6 = yield* Effect.gen(function* () {
+		client = yield* outbound(
+			'oauth-handlers.requestHasRedirectUriMismatch.lookupClient',
+			() => helpers.lookupClient(clientId),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((cause7) =>
+			Cause.hasInterrupts(cause7)
+				? Effect.failCause(cause7)
+				: Effect.sync(() => {
+						return { value: false } as const
+					}),
+		),
+	)
+	if (result6) return result6.value
 	if (!client) return false
 	const registeredUris = readRegisteredRedirectUris(client)
 	if (!registeredUris) return true
 	return !redirectUriMatchesRegisteredUri(redirectUri, registeredUris)
-}
+})
 
 function resolveScopes(requestedScopes: Array<string>) {
 	if (requestedScopes.length === 0) return oauthScopes
@@ -636,7 +745,9 @@ function resolveScopes(requestedScopes: Array<string>) {
 	return requestedScopes
 }
 
-async function resolveAuthorizeInfoResetState(
+const resolveAuthorizeInfoResetState = Effect.fn(
+	'oauth-handlers.resolveAuthorizeInfoResetState',
+)(function* (
 	request: Request,
 	env: Env,
 	helpers: OAuthHelpers,
@@ -645,7 +756,7 @@ async function resolveAuthorizeInfoResetState(
 ) {
 	const shouldClearVerificationCookie =
 		requestHasOAuthClientResetVerificationCookie(request)
-	const redirectUriMismatch = await requestHasRedirectUriMismatch(
+	const redirectUriMismatch = yield* requestHasRedirectUriMismatch(
 		helpers,
 		request,
 		authorizeUrl,
@@ -654,7 +765,7 @@ async function resolveAuthorizeInfoResetState(
 		return {
 			allowClientReset: true,
 			setCookies: shouldClearVerificationCookie
-				? await destroyOAuthClientResetVerificationCookie(request, env)
+				? yield* destroyOAuthClientResetVerificationCookie(request, env)
 				: [],
 		}
 	}
@@ -664,7 +775,7 @@ async function resolveAuthorizeInfoResetState(
 		if (clientId) {
 			return {
 				allowClientReset: true,
-				setCookies: await createOAuthClientResetVerificationCookie(
+				setCookies: yield* createOAuthClientResetVerificationCookie(
 					request,
 					env,
 					{
@@ -679,10 +790,10 @@ async function resolveAuthorizeInfoResetState(
 	return {
 		allowClientReset: false,
 		setCookies: shouldClearVerificationCookie
-			? await destroyOAuthClientResetVerificationCookie(request, env)
+			? yield* destroyOAuthClientResetVerificationCookie(request, env)
 			: [],
 	}
-}
+})
 
 export type OAuthDecisionData = {
 	ok: boolean
@@ -723,7 +834,9 @@ function decisionError(
 	)
 }
 
-async function handleResetClientRequest(
+const handleResetClientRequest = Effect.fn(
+	'oauth-handlers.handleResetClientRequest',
+)(function* (
 	request: Request,
 	env: Env,
 	helpers: OAuthHelpers,
@@ -733,14 +846,14 @@ async function handleResetClientRequest(
 	const clientId = readClientIdFromAuthorizeRequest(request, authorizeUrl)
 	const hasResetVerificationCookie =
 		requestHasOAuthClientResetVerificationCookie(request)
-	const verifiedClientReset = await readOAuthClientResetVerification(
+	const verifiedClientReset = yield* readOAuthClientResetVerification(
 		request,
 		env,
 	)
 	const clearResetVerificationCookie = hasResetVerificationCookie
-		? await destroyOAuthClientResetVerificationCookie(request, env)
+		? yield* destroyOAuthClientResetVerificationCookie(request, env)
 		: []
-	const redirectUriMismatch = await requestHasRedirectUriMismatch(
+	const redirectUriMismatch = yield* requestHasRedirectUriMismatch(
 		helpers,
 		request,
 		authorizeUrl,
@@ -766,20 +879,25 @@ async function handleResetClientRequest(
 		)
 	}
 
-	const { email: sessionEmail, setCookie } = await resolveSessionEmail(
+	const { email: sessionEmail, setCookie } = yield* resolveSessionEmail(
 		request,
 		env,
 	)
 	if (!sessionEmail) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'oauth',
-			action: 'reset_client',
-			result: 'failure',
-			ip: requestIp,
-			clientId,
-			reason: 'missing_session',
-		})
+		yield* Effect.forkDetach(
+			legacy('oauth-handlers.handleResetClientRequest.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'reset_client',
+					result: 'failure',
+					ip: requestIp,
+					clientId,
+					reason: 'missing_session',
+				}),
+			),
+			{ startImmediately: true },
+		)
 		return decisionError(
 			'Sign in before resetting this connection.',
 			401,
@@ -788,97 +906,155 @@ async function handleResetClientRequest(
 		)
 	}
 
-	try {
+	const result8 = yield* Effect.gen(function* () {
 		const db = createDb(env.APP_DB)
 		const userRecord = liveOAuthUserRecord(
-			await db.findOne(usersTable, {
-				where: { email: sessionEmail },
-			}),
+			yield* outbound(
+				'oauth-handlers.handleResetClientRequest.findOne',
+				() =>
+					db.findOne(usersTable, {
+						where: { email: sessionEmail },
+					}),
+				{ timeout: 5000 },
+			).pipe(Effect.mapError(outboundCause)),
 		)
 		if (!userRecord) {
-			void logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'oauth',
-				action: 'reset_client',
-				result: 'failure',
-				email: sessionEmail,
-				ip: requestIp,
-				clientId,
-				reason: 'user_not_found',
-			})
-			return decisionError(
-				'Signed-in user not found.',
-				401,
-				'unauthorized',
-				createSetCookieHeaders(clearResetVerificationCookie),
+			yield* Effect.forkDetach(
+				legacy('oauth-handlers.handleResetClientRequest.logAuditEvent', () =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'oauth',
+						action: 'reset_client',
+						result: 'failure',
+						email: sessionEmail,
+						ip: requestIp,
+						clientId,
+						reason: 'user_not_found',
+					}),
+				),
+				{ startImmediately: true },
 			)
+			return {
+				value: decisionError(
+					'Signed-in user not found.',
+					401,
+					'unauthorized',
+					createSetCookieHeaders(clearResetVerificationCookie),
+				),
+			} as const
 		}
 		const userId = personIdFromStored(userRecord.stable_user_id)
-		const grants = await listUserOAuthGrantsForClient(helpers, userId, clientId)
-		await Promise.all(
-			grants.map((grant) => revokeOAuthGrant(helpers, grant.id, userId)),
-		)
-		const ownsClient = await userOwnsMcpOauthClient(
-			env.APP_DB,
-			userRecord.id,
+		const grants = yield* listUserOAuthGrantsForClient(
+			helpers,
+			userId,
 			clientId,
+		)
+		yield* Effect.forEach(
+			grants,
+			Effect.fn('oauth-handlers.handleResetClientRequest.callback')(
+				function* (grant) {
+					return yield* revokeOAuthGrant(helpers, grant.id, userId)
+				},
+			),
+			{ concurrency: 'unbounded' },
+		)
+		const ownsClient = yield* legacy(
+			'oauth-handlers.handleResetClientRequest.userOwnsMcpOauthClient',
+			() => userOwnsMcpOauthClient(env.APP_DB, userRecord.id, clientId),
 		)
 		if (ownsClient) {
-			await helpers.deleteClient(clientId)
-			await markUserMcpOauthClientRevokedByClientId(
-				env.APP_DB,
-				userRecord.id,
-				clientId,
+			yield* outbound(
+				'oauth-handlers.handleResetClientRequest.deleteClient',
+				() => helpers.deleteClient(clientId),
+				{ timeout: 5000 },
+			).pipe(Effect.mapError(outboundCause))
+			yield* legacy(
+				'oauth-handlers.handleResetClientRequest.markUserMcpOauthClientRevokedByClientId',
+				() =>
+					markUserMcpOauthClientRevokedByClientId(
+						env.APP_DB,
+						userRecord.id,
+						clientId,
+					),
 			)
 		}
-		await deleteMcpEventSubscriptionsForOauthClient({
-			db: env.APP_DB,
-			oauthClientId: clientId,
-			...(ownsClient ? {} : { userId }),
-		})
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'oauth',
-			action: 'reset_client',
-			result: 'success',
-			email: sessionEmail,
-			ip: requestIp,
-			clientId,
-			reason: ownsClient ? 'deleted_owned_client' : 'revoked_grants_only',
-		})
-		return decisionResult(
-			{
-				ok: true,
-				message: ownsClient
-					? "Deleted your stored client registration and revoked this account's grants. Start the connection again from your client to create a fresh trusted client."
-					: "Revoked this account's grants for the client. Shared client registrations stay in place. Start the connection again from your client.",
-			},
-			{
-				headers: createSetCookieHeaders([
-					...clearResetVerificationCookie,
-					setCookie,
-				]),
-			},
+		yield* legacy(
+			'oauth-handlers.handleResetClientRequest.deleteMcpEventSubscriptionsForOauthClient',
+			() =>
+				deleteMcpEventSubscriptionsForOauthClient({
+					db: env.APP_DB,
+					oauthClientId: clientId,
+					...(ownsClient ? {} : { userId }),
+				}),
 		)
-	} catch (error) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'oauth',
-			action: 'reset_client',
-			result: 'failure',
-			email: sessionEmail,
-			ip: requestIp,
-			clientId,
-			reason: error instanceof Error ? error.message : 'unknown_error',
-		})
-		return decisionError(
-			'Unable to reset this connection right now.',
-			500,
-			'server_error',
-			createSetCookieHeaders(clearResetVerificationCookie),
+		yield* Effect.forkDetach(
+			legacy('oauth-handlers.handleResetClientRequest.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'reset_client',
+					result: 'success',
+					email: sessionEmail,
+					ip: requestIp,
+					clientId,
+					reason: ownsClient ? 'deleted_owned_client' : 'revoked_grants_only',
+				}),
+			),
+			{ startImmediately: true },
 		)
-	}
-}
+		return {
+			value: decisionResult(
+				{
+					ok: true,
+					message: ownsClient
+						? "Deleted your stored client registration and revoked this account's grants. Start the connection again from your client to create a fresh trusted client."
+						: "Revoked this account's grants for the client. Shared client registrations stay in place. Start the connection again from your client.",
+				},
+				{
+					headers: createSetCookieHeaders([
+						...clearResetVerificationCookie,
+						setCookie,
+					]),
+				},
+			),
+		} as const
+	}).pipe(
+		Effect.catchCause((cause9) =>
+			Cause.hasInterrupts(cause9)
+				? Effect.failCause(cause9)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause9)
+						yield* Effect.forkDetach(
+							legacy(
+								'oauth-handlers.handleResetClientRequest.logAuditEvent',
+								() =>
+									logAuditEvent({
+										db: auditDatabaseFromEnv(env),
+										category: 'oauth',
+										action: 'reset_client',
+										result: 'failure',
+										email: sessionEmail,
+										ip: requestIp,
+										clientId,
+										reason:
+											error instanceof Error ? error.message : 'unknown_error',
+									}),
+							),
+							{ startImmediately: true },
+						)
+						return {
+							value: decisionError(
+								'Unable to reset this connection right now.',
+								500,
+								'server_error',
+								createSetCookieHeaders(clearResetVerificationCookie),
+							),
+						} as const
+					}),
+		),
+	)
+	return result8.value
+})
 
 function stampClientAuthorizationRedirect(
 	redirectTo: string,
@@ -969,70 +1145,106 @@ function respondAuthorizeError(
 	return createAuthorizeErrorRedirect(request, errorCode, message, headers)
 }
 
-async function resolveSessionEmail(request: Request, env: Env) {
-	try {
-		const appEnv = getEnv(env)
-		setAuthSessionSecret(appEnv.COOKIE_SECRET)
-		const { parsed, setCookie } = await readLiveAuthSession(request, env)
-		const session = parsed?.session ?? null
-		const email = session?.email?.trim()
-		return {
-			session,
-			email: email ? email.toLowerCase() : null,
-			setCookie,
-		}
-	} catch {
-		return {
-			session: null,
-			email: null,
-			setCookie: null,
-		}
-	}
-}
+const resolveSessionEmail = Effect.fn('oauth-handlers.resolveSessionEmail')(
+	function* (request: Request, env: Env) {
+		const result10 = yield* Effect.gen(function* () {
+			const appEnv = getEnv(env)
+			setAuthSessionSecret(appEnv.COOKIE_SECRET)
+			const { parsed, setCookie } = yield* legacy(
+				'oauth-handlers.resolveSessionEmail.readLiveAuthSession',
+				() => readLiveAuthSession(request, env),
+			)
+			const session = parsed?.session ?? null
+			const email = session?.email?.trim()
+			return {
+				value: {
+					session,
+					email: email ? email.toLowerCase() : null,
+					setCookie,
+				},
+			} as const
+		}).pipe(
+			Effect.catchCause((cause11) =>
+				Cause.hasInterrupts(cause11)
+					? Effect.failCause(cause11)
+					: Effect.sync(() => {
+							return {
+								value: {
+									session: null,
+									email: null,
+									setCookie: null,
+								},
+							} as const
+						}),
+			),
+		)
+		return result10.value
+	},
+)
 
-async function resolveAuthorizeSession(request: Request, env: Env) {
-	try {
+const resolveAuthorizeSession = Effect.fn(
+	'oauth-handlers.resolveAuthorizeSession',
+)(function* (request: Request, env: Env) {
+	const result12 = yield* Effect.gen(function* () {
 		const appEnv = getEnv(env)
 		setAuthSessionSecret(appEnv.COOKIE_SECRET)
-		const { parsed, setCookie } = await readLiveAuthSession(request, env)
+		const { parsed, setCookie } = yield* legacy(
+			'oauth-handlers.resolveAuthorizeSession.readLiveAuthSession',
+			() => readLiveAuthSession(request, env),
+		)
 		if (!parsed) {
 			return {
-				session: null,
-				email: null,
-				stableUserId: null,
-				issuedAt: undefined,
-				setCookie,
-			}
+				value: {
+					session: null,
+					email: null,
+					stableUserId: null,
+					issuedAt: undefined,
+					setCookie,
+				},
+			} as const
 		}
 		const email = parsed.session.email.trim().toLowerCase()
 		return {
-			session: parsed.session,
-			email,
-			stableUserId: parsed.session.stableUserId,
-			issuedAt: parsed.issuedAt,
-			setCookie,
-		}
-	} catch {
-		return {
-			session: null,
-			email: null,
-			stableUserId: null,
-			issuedAt: undefined,
-			setCookie: null,
-		}
-	}
-}
+			value: {
+				session: parsed.session,
+				email,
+				stableUserId: parsed.session.stableUserId,
+				issuedAt: parsed.issuedAt,
+				setCookie,
+			},
+		} as const
+	}).pipe(
+		Effect.catchCause((cause13) =>
+			Cause.hasInterrupts(cause13)
+				? Effect.failCause(cause13)
+				: Effect.sync(() => {
+						return {
+							value: {
+								session: null,
+								email: null,
+								stableUserId: null,
+								issuedAt: undefined,
+								setCookie: null,
+							},
+						} as const
+					}),
+		),
+	)
+	return result12.value
+})
 
 export type OAuthAuthorizeDataResult = {
 	data: OAuthAuthorizeLoaderData
 	setCookies: Array<string | null>
 }
 
-export async function loadOAuthAuthorizeData(
+export const loadOAuthAuthorizeData = Effect.fn(
+	'oauth-handlers.loadOAuthAuthorizeData',
+)(function* (
 	request: Request,
 	env: Env,
 	authorizeUrl = new URL(request.url),
-): Promise<OAuthAuthorizeDataResult> {
+): Effect.fn.Return<OAuthAuthorizeDataResult, unknown> {
 	if (
 		isOAuthAuthorizeClobberedResubmit({
 			searchParams: authorizeUrl.searchParams,
@@ -1063,7 +1275,7 @@ export async function loadOAuthAuthorizeData(
 	}
 	const oidcParams = oidcParamsOrError
 	const helpers = getOAuthHelpers(env)
-	const resolution = await resolveAuthRequest(
+	const resolution = yield* resolveAuthRequest(
 		helpers,
 		request,
 		env,
@@ -1072,7 +1284,7 @@ export async function loadOAuthAuthorizeData(
 	)
 	if ('error' in resolution) {
 		const { allowClientReset, setCookies } =
-			await resolveAuthorizeInfoResetState(
+			yield* resolveAuthorizeInfoResetState(
 				request,
 				env,
 				helpers,
@@ -1092,13 +1304,19 @@ export async function loadOAuthAuthorizeData(
 		}
 	}
 
-	const oidcGate = await evaluateOidcAuthorizeGate({
+	const oidcGate = yield* evaluateOidcAuthorizeGate({
 		params: oidcParams,
-		session: await resolveAuthorizeSession(request, env).then((session) => ({
-			sessionEmail: session.email,
-			sessionStableUserId: session.stableUserId,
-			sessionIssuedAt: session.issuedAt,
-		})),
+		session: yield* resolveAuthorizeSession(request, env).pipe(
+			Effect.flatMap((value) =>
+				Effect.sync(() =>
+					((session) => ({
+						sessionEmail: session.email,
+						sessionStableUserId: session.stableUserId,
+						sessionIssuedAt: session.issuedAt,
+					}))(value),
+				),
+			),
+		),
 		request,
 		env,
 	})
@@ -1116,7 +1334,7 @@ export async function loadOAuthAuthorizeData(
 	const { authRequest, client } = resolution
 	const clearResetVerificationCookie =
 		requestHasOAuthClientResetVerificationCookie(request)
-			? await destroyOAuthClientResetVerificationCookie(request, env)
+			? yield* destroyOAuthClientResetVerificationCookie(request, env)
 			: []
 	const resolvedScopes = resolveScopes(authRequest.scope)
 	if (!Array.isArray(resolvedScopes)) {
@@ -1129,13 +1347,13 @@ export async function loadOAuthAuthorizeData(
 			setCookies: clearResetVerificationCookie,
 		}
 	}
-	const authorizeSession = await resolveAuthorizeSession(request, env)
+	const authorizeSession = yield* resolveAuthorizeSession(request, env)
 	const sessionSetCookie = authorizeSession.setCookie
 	const requireCredentials = oidcGate.treatAsSignedOut
 	const sessionEmail = requireCredentials ? null : authorizeSession.email
 	let emailVerified: boolean | null = null
 	if (sessionEmail) {
-		emailVerified = await isAccountEmailVerified({
+		emailVerified = yield* isAccountEmailVerified({
 			db: env.APP_DB,
 			email: sessionEmail,
 			stableUserId: authorizeSession.stableUserId ?? undefined,
@@ -1158,32 +1376,49 @@ export async function loadOAuthAuthorizeData(
 		// before auto-selecting. Fail closed when the client named an
 		// inaccessible or conflicting org, so the consent screen cannot look
 		// ready and then reject on submit.
-		let resolvedRequested: AuthorizeOrg | null = null
-		try {
-			resolvedRequested = await resolveAuthorizeOrg({
-				authorizeUrl,
-				env,
-				request,
-				authRequest,
-				userId: authorizeSession.stableUserId,
-			})
-		} catch (error) {
-			if (isOrgAuthorizeError(error)) {
-				return {
-					data: {
-						ok: false,
-						error: error.message,
-						allowClientReset: false,
-					},
-					setCookies: [...clearResetVerificationCookie, sessionSetCookie],
-				}
-			}
-			throw error
-		}
+		let resolvedRequested = null as AuthorizeOrg | null
+		const result14 = yield* Effect.gen(function* () {
+			resolvedRequested = yield* legacy(
+				'oauth-handlers.loadOAuthAuthorizeData.resolveAuthorizeOrg',
+				() =>
+					resolveAuthorizeOrg({
+						authorizeUrl,
+						env,
+						request,
+						authRequest,
+						userId: authorizeSession.stableUserId,
+					}),
+			)
+		}).pipe(
+			Effect.catchCause((cause15) =>
+				Cause.hasInterrupts(cause15)
+					? Effect.failCause(cause15)
+					: Effect.gen(function* () {
+							const error = Cause.squash(cause15)
+							if (isOrgAuthorizeError(error)) {
+								return {
+									value: {
+										data: {
+											ok: false,
+											error: error.message,
+											allowClientReset: false,
+										},
+										setCookies: [
+											...clearResetVerificationCookie,
+											sessionSetCookie,
+										] satisfies OAuthAuthorizeDataResult['setCookies'],
+									},
+								} as const
+							}
+							return yield* Effect.fail(error)
+						}),
+			),
+		)
+		if (result14) return result14.value
 		requiredOrgSlug = resolvedRequested?.slug ?? null
-		const accessible = await listOrgsForPerson(
-			env.APP_DB,
-			authorizeSession.stableUserId,
+		const accessible = yield* legacy(
+			'oauth-handlers.loadOAuthAuthorizeData.listOrgsForPerson',
+			() => listOrgsForPerson(env.APP_DB, authorizeSession.stableUserId),
 		)
 		const consent = selectConsentOrgsForLoader(
 			accessible,
@@ -1209,13 +1444,12 @@ export async function loadOAuthAuthorizeData(
 		},
 		setCookies: [...clearResetVerificationCookie, sessionSetCookie],
 	}
-}
+})
 
-export async function handleAuthorizeInfo(
-	request: Request,
-	env: Env,
-): Promise<Response> {
-	const { data, setCookies } = await loadOAuthAuthorizeData(request, env)
+export const handleAuthorizeInfo = Effect.fn(
+	'oauth-handlers.handleAuthorizeInfo',
+)(function* (request: Request, env: Env): Effect.fn.Return<Response, unknown> {
+	const { data, setCookies } = yield* loadOAuthAuthorizeData(request, env)
 	if (!data.ok) {
 		return jsonResponse(
 			{
@@ -1246,7 +1480,7 @@ export async function handleAuthorizeInfo(
 			headers: createSetCookieHeaders(setCookies),
 		},
 	)
-}
+})
 
 export function handleAuthorizeRouteException(
 	request: Request,
@@ -1279,10 +1513,12 @@ export function handleAuthorizeRouteException(
 	return standaloneAuthorizeErrorHtmlResponse(message, 500)
 }
 
-export async function tryHandleSilentOidcAuthorize(
+export const tryHandleSilentOidcAuthorize = Effect.fn(
+	'oauth-handlers.tryHandleSilentOidcAuthorize',
+)(function* (
 	request: Request,
 	env: Env,
-): Promise<Response | null> {
+): Effect.fn.Return<Response | null, unknown> {
 	const prompts =
 		new URL(request.url).searchParams
 			.get('prompt')
@@ -1307,7 +1543,7 @@ export async function tryHandleSilentOidcAuthorize(
 	const oidcParamsOrError = parseOidcAuthorizeParams(request)
 	if (isOidcAuthorizeParamsParseError(oidcParamsOrError)) {
 		const helpers = getOAuthHelpers(env)
-		const resolution = await resolveAuthRequest(
+		const resolution = yield* resolveAuthRequest(
 			helpers,
 			request,
 			env,
@@ -1332,7 +1568,7 @@ export async function tryHandleSilentOidcAuthorize(
 	const oidcParams = oidcParamsOrError
 
 	const helpers = getOAuthHelpers(env)
-	const resolution = await resolveAuthRequest(
+	const resolution = yield* resolveAuthRequest(
 		helpers,
 		request,
 		env,
@@ -1347,8 +1583,8 @@ export async function tryHandleSilentOidcAuthorize(
 	}
 
 	const { authRequest } = resolution
-	const authorizeSession = await resolveAuthorizeSession(request, env)
-	const oidcGate = await evaluateOidcAuthorizeGate({
+	const authorizeSession = yield* resolveAuthorizeSession(request, env)
+	const oidcGate = yield* evaluateOidcAuthorizeGate({
 		params: oidcParams,
 		session: {
 			sessionEmail: authorizeSession.email,
@@ -1405,9 +1641,14 @@ export async function tryHandleSilentOidcAuthorize(
 
 	const db = createDb(env.APP_DB)
 	const userRecord = liveOAuthUserRecord(
-		await db.findOne(usersTable, {
-			where: { stable_user_id: authorizeSession.stableUserId },
-		}),
+		yield* outbound(
+			'oauth-handlers.tryHandleSilentOidcAuthorize.findOne',
+			() =>
+				db.findOne(usersTable, {
+					where: { stable_user_id: authorizeSession.stableUserId },
+				}),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause)),
 	)
 	if (!userRecord) {
 		const redirectTo = oidcClientErrorRedirect(
@@ -1436,7 +1677,7 @@ export async function tryHandleSilentOidcAuthorize(
 		userId: approvedUserId,
 		clientId: authRequest.clientId,
 	})
-	const emailVerified = await isAccountEmailVerified({
+	const emailVerified = yield* isAccountEmailVerified({
 		db: env.APP_DB,
 		email: approvedEmail,
 		stableUserId: approvedUserId,
@@ -1475,30 +1716,41 @@ export async function tryHandleSilentOidcAuthorize(
 
 	const authTime = authorizeSession.issuedAt
 		? Math.floor(authorizeSession.issuedAt / 1000)
-		: Math.floor(Date.now() / 1000)
-	let authorizeOrg: AuthorizeOrg
-	try {
-		const resolved = await resolveAuthorizeOrgBinding({
+		: Math.floor((yield* Clock.currentTimeMillis) / 1000)
+	let authorizeOrg!: AuthorizeOrg
+	const result16 = yield* Effect.gen(function* () {
+		const resolved = yield* resolveAuthorizeOrgBinding({
 			env,
 			request,
 			authRequest,
 			userId: approvedUserId,
 		})
 		authorizeOrg = resolved.org
-	} catch (error) {
-		if (isAuthorizeBindingError(error)) {
-			const redirectTo = oidcClientErrorRedirect(
-				authRequest,
-				'invalid_request',
-				error.message,
-			)
-			if (redirectTo) return Response.redirect(redirectTo, 302)
-			return respondAuthorizeError(request, error.message)
-		}
-		throw error
-	}
+	}).pipe(
+		Effect.catchCause((cause17) =>
+			Cause.hasInterrupts(cause17)
+				? Effect.failCause(cause17)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause17)
+						if (isAuthorizeBindingError(error)) {
+							const redirectTo = oidcClientErrorRedirect(
+								authRequest,
+								'invalid_request',
+								error.message,
+							)
+							if (redirectTo)
+								return { value: Response.redirect(redirectTo, 302) } as const
+							return {
+								value: respondAuthorizeError(request, error.message),
+							} as const
+						}
+						return yield* Effect.fail(error)
+					}),
+		),
+	)
+	if (result16) return result16.value
 
-	const existingGrants = await listUserOAuthGrantsForClient(
+	const existingGrants = yield* listUserOAuthGrantsForClient(
 		helpers,
 		approvedUserId,
 		authRequest.clientId,
@@ -1530,39 +1782,43 @@ export async function tryHandleSilentOidcAuthorize(
 		orgId: authorizeOrg.orgId,
 		personId: approvedUserId,
 	})
-	const { redirectTo: providerRedirectTo } =
-		await helpers.completeAuthorization({
-			request: authRequest,
-			userId: approvedUserId,
-			metadata: {
-				email: approvedEmail,
-				clientId: authRequest.clientId,
-				...bindingFields.metadata,
-			},
-			scope: resolvedScopes,
-			props: {
+	const { redirectTo: providerRedirectTo } = yield* outbound(
+		'oauth-handlers.tryHandleSilentOidcAuthorize.completeAuthorization',
+		() =>
+			helpers.completeAuthorization({
+				request: authRequest,
 				userId: approvedUserId,
-				email: approvedEmail,
-				username,
-				displayName: resolveStoredDisplayName(
-					userRecord.display_name,
+				metadata: {
+					email: approvedEmail,
+					clientId: authRequest.clientId,
+					...bindingFields.metadata,
+				},
+				scope: resolvedScopes,
+				props: {
+					userId: approvedUserId,
+					email: approvedEmail,
 					username,
-				),
-				authTime,
-				...(oidcParams.nonce ? { nonce: oidcParams.nonce } : {}),
-				...bindingFields.props,
-			},
-			// Concurrent hosts sharing one client_id (e.g. ChatGPT + Codex CIMD)
-			// each keep a grant; pruneUserClientOAuthGrants bounds buildup.
-			revokeExistingGrants: false,
-		})
+					displayName: resolveStoredDisplayName(
+						userRecord.display_name,
+						username,
+					),
+					authTime,
+					...(oidcParams.nonce ? { nonce: oidcParams.nonce } : {}),
+					...bindingFields.props,
+				},
+				// Concurrent hosts sharing one client_id (e.g. ChatGPT + Codex CIMD)
+				// each keep a grant; pruneUserClientOAuthGrants bounds buildup.
+				revokeExistingGrants: false,
+			}),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
 	const redirectTo = stampClientAuthorizationRedirect(
 		providerRedirectTo,
 		request,
 		env,
 	)
 	const requestIp = getRequestIp(request) ?? undefined
-	await pruneUserClientOAuthGrants({
+	yield* pruneUserClientOAuthGrants({
 		helpers,
 		userId: approvedUserId,
 		clientId: authRequest.clientId,
@@ -1571,36 +1827,46 @@ export async function tryHandleSilentOidcAuthorize(
 		ip: requestIp,
 	})
 	// An approved CIMD client's live document becomes its last known good copy.
-	await rememberCimdLastKnownGood({ env, clientId: authRequest.clientId })
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'oauth',
-		action: 'authorize',
-		result: 'success',
-		email: approvedEmail,
-		ip: requestIp,
-		clientId: authRequest.clientId,
-	})
+	yield* rememberCimdLastKnownGood({ env, clientId: authRequest.clientId })
+	yield* Effect.forkDetach(
+		legacy('oauth-handlers.tryHandleSilentOidcAuthorize.logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'oauth',
+				action: 'authorize',
+				result: 'success',
+				email: approvedEmail,
+				ip: requestIp,
+				clientId: authRequest.clientId,
+			}),
+		),
+		{ startImmediately: true },
+	)
 	recordMcpConnectFunnelEvent(env, {
 		stage: 'mcp_connect_succeeded',
 		userId: approvedUserId,
 		clientId: authRequest.clientId,
 	})
-	await evaluateSecondAgentGiftAfterAuthorize(
+	yield* evaluateSecondAgentGiftAfterAuthorize(
 		env,
 		personalOrgId(approvedUserId),
 	)
 	return Response.redirect(redirectTo, 302)
-}
+})
 
-export async function handleAuthorizeRequest(
-	request: Request,
-	env: Env,
-): Promise<Response> {
+export const handleAuthorizeRequest = Effect.fn(
+	'oauth-handlers.handleAuthorizeRequest',
+)(function* (request: Request, env: Env): Effect.fn.Return<Response, unknown> {
 	if (request.method !== 'POST')
 		return new Response('Method not allowed', { status: 405 })
-	const formData = await request.formData().catch(() => null)
-	const result = await decideOAuthAuthorization({
+	const formData = yield* outbound(
+		'oauth-handlers.handleAuthorizeRequest.formData',
+		() => request.formData(),
+		{ timeout: 5000 },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(Effect.catch(() => Effect.sync(() => (() => null)())))
+	const result = yield* decideOAuthAuthorization({
 		request,
 		env,
 		authorizeUrl: new URL(request.url),
@@ -1622,22 +1888,24 @@ export async function handleAuthorizeRequest(
 		result.data.code,
 		result.headers,
 	)
-}
+})
 
 /**
  * Try it out: create a guest person and personal org in one write, then
  * complete the same OAuth authorization a signed-in person would get.
  */
-async function completeGuestAuthorization(input: {
+const completeGuestAuthorization = Effect.fn(
+	'oauth-handlers.completeGuestAuthorization',
+)(function* (input: {
 	request: Request
 	env: Env
 	helpers: OAuthHelpers
 	authRequest: AuthRequest
 	requestIp: string | undefined
 	nonce: string | undefined
-}): Promise<OAuthDecisionResult> {
+}): Effect.fn.Return<OAuthDecisionResult, unknown> {
 	const { request, env, helpers, authRequest, requestIp } = input
-	const session = await resolveAuthorizeSession(request, env)
+	const session = yield* resolveAuthorizeSession(request, env)
 	if (session.email) {
 		return decisionError(
 			'You are already signed in. Approve the connection instead.',
@@ -1647,30 +1915,43 @@ async function completeGuestAuthorization(input: {
 	}
 	const resolvedScopes = resolveScopes(authRequest.scope)
 	if (!Array.isArray(resolvedScopes)) return decisionError(resolvedScopes.error)
-	const client = await helpers.lookupClient(authRequest.clientId)
+	const client = yield* outbound(
+		'oauth-handlers.completeGuestAuthorization.lookupClient',
+		() => helpers.lookupClient(authRequest.clientId),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
 	const clientName = client?.clientName?.trim() || null
-	const created = await createGuestAccount({
-		env,
-		requestIp: requestIp ?? null,
-		clientName,
-	})
+	const created = yield* legacy(
+		'oauth-handlers.completeGuestAuthorization.createGuestAccount',
+		() =>
+			createGuestAccount({
+				env,
+				requestIp: requestIp ?? null,
+				clientName,
+			}),
+	)
 	if (!created.ok) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'oauth',
-			action: 'authorize',
-			result: 'failure',
-			ip: requestIp,
-			clientId: authRequest.clientId,
-			reason: 'guest_rate_limited',
-		})
+		yield* Effect.forkDetach(
+			legacy('oauth-handlers.completeGuestAuthorization.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'authorize',
+					result: 'failure',
+					ip: requestIp,
+					clientId: authRequest.clientId,
+					reason: 'guest_rate_limited',
+				}),
+			),
+			{ startImmediately: true },
+		)
 		return decisionError(
 			'Too many guest accounts were started from here today. Log in or sign up to keep going.',
 			429,
 			'guest_rate_limited',
 		)
 	}
-	scheduleUserCreatedEvent({
+	yield* scheduleUserCreatedEvent({
 		env,
 		user: {
 			id: created.personId,
@@ -1690,46 +1971,62 @@ async function completeGuestAuthorization(input: {
 		orgId: created.personalOrgId,
 		personId: userId,
 	})
-	const { redirectTo: providerRedirectTo } =
-		await helpers.completeAuthorization({
-			request: authRequest,
-			userId,
-			metadata: {
-				email: created.email,
-				clientId: authRequest.clientId,
-				guest: true,
-				...bindingFields.metadata,
-			},
-			scope: resolvedScopes,
-			props: {
-				userId,
-				email: created.email,
-				username: created.username,
-				displayName: 'Guest',
-				authTime: Math.floor(Date.now() / 1000),
-				...(input.nonce ? { nonce: input.nonce } : {}),
-				...bindingFields.props,
-			},
-			revokeExistingGrants: false,
-		})
+	const { redirectTo: providerRedirectTo } = yield* Effect.gen(function* () {
+		const value18 = yield* Clock.currentTimeMillis
+		return yield* outbound(
+			'oauth-handlers.completeGuestAuthorization.completeAuthorization',
+			() =>
+				helpers.completeAuthorization({
+					request: authRequest,
+					userId,
+					metadata: {
+						email: created.email,
+						clientId: authRequest.clientId,
+						guest: true,
+						...bindingFields.metadata,
+					},
+					scope: resolvedScopes,
+					props: {
+						userId,
+						email: created.email,
+						username: created.username,
+						displayName: 'Guest',
+						authTime: Math.floor(value18 / 1000),
+						...(input.nonce ? { nonce: input.nonce } : {}),
+						...bindingFields.props,
+					},
+					revokeExistingGrants: false,
+				}),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause))
+	})
 	const redirectTo = stampClientAuthorizationRedirect(
 		providerRedirectTo,
 		request,
 		env,
 	)
-	const setCookie = await createAuthCookie(
-		{ stableUserId: userId, email: created.email, rememberMe: true },
-		isSecureRequest(request),
+	const setCookie = yield* legacy(
+		'oauth-handlers.completeGuestAuthorization.createAuthCookie',
+		() =>
+			createAuthCookie(
+				{ stableUserId: userId, email: created.email, rememberMe: true },
+				isSecureRequest(request),
+			),
 	)
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'oauth',
-		action: 'authorize',
-		result: 'success',
-		ip: requestIp,
-		clientId: authRequest.clientId,
-		reason: 'guest_created',
-	})
+	yield* Effect.forkDetach(
+		legacy('oauth-handlers.completeGuestAuthorization.logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'oauth',
+				action: 'authorize',
+				result: 'success',
+				ip: requestIp,
+				clientId: authRequest.clientId,
+				reason: 'guest_created',
+			}),
+		),
+		{ startImmediately: true },
+	)
 	recordMcpConnectFunnelEvent(env, {
 		stage: 'mcp_connect_succeeded',
 		userId,
@@ -1748,9 +2045,11 @@ async function completeGuestAuthorization(input: {
 		},
 		{ headers: createSetCookieHeaders([setCookie]) },
 	)
-}
+})
 
-export async function decideOAuthAuthorization({
+export const decideOAuthAuthorization = Effect.fn(
+	'oauth-handlers.decideOAuthAuthorization',
+)(function* ({
 	request,
 	env,
 	authorizeUrl,
@@ -1760,13 +2059,13 @@ export async function decideOAuthAuthorization({
 	env: Env
 	authorizeUrl: URL
 	formData: FormData | null
-}): Promise<OAuthDecisionResult> {
+}): Effect.fn.Return<OAuthDecisionResult, unknown> {
 	if (
 		authorizeUrl.origin !== new URL(request.url).origin ||
 		authorizeUrl.pathname !== '/oauth/authorize' ||
 		authorizeUrl.hash
 	)
-		throw new Error('Invalid authorization URL')
+		return yield* Effect.fail(new Error('Invalid authorization URL'))
 	const requestIp = getRequestIp(request) ?? undefined
 	const helpers = getOAuthHelpers(env)
 	const oidcParamsOrError = parseOidcAuthorizeParams(
@@ -1781,13 +2080,19 @@ export async function decideOAuthAuthorization({
 		)
 	}
 	const oidcParams = oidcParamsOrError
-	const oidcGate = await evaluateOidcAuthorizeGate({
+	const oidcGate = yield* evaluateOidcAuthorizeGate({
 		params: oidcParams,
-		session: await resolveAuthorizeSession(request, env).then((session) => ({
-			sessionEmail: session.email,
-			sessionStableUserId: session.stableUserId,
-			sessionIssuedAt: session.issuedAt,
-		})),
+		session: yield* resolveAuthorizeSession(request, env).pipe(
+			Effect.flatMap((value) =>
+				Effect.sync(() =>
+					((session) => ({
+						sessionEmail: session.email,
+						sessionStableUserId: session.stableUserId,
+						sessionIssuedAt: session.issuedAt,
+					}))(value),
+				),
+			),
+		),
 		request,
 		env,
 	})
@@ -1811,7 +2116,7 @@ export async function decideOAuthAuthorization({
 	}
 	const decision = String(formData.get('decision') ?? 'approve')
 	if (decision === 'reset-client') {
-		return handleResetClientRequest(
+		return yield* handleResetClientRequest(
 			request,
 			env,
 			helpers,
@@ -1820,7 +2125,7 @@ export async function decideOAuthAuthorization({
 		)
 	}
 
-	const resolution = await resolveAuthRequest(
+	const resolution = yield* resolveAuthRequest(
 		helpers,
 		request,
 		env,
@@ -1845,15 +2150,20 @@ export async function decideOAuthAuthorization({
 		codeChallengeMethod: authRequest.codeChallengeMethod,
 	})
 	if (pkceError) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'oauth',
-			action: 'authorize',
-			result: 'failure',
-			ip: requestIp,
-			clientId: authRequest.clientId,
-			reason: 'invalid_pkce_method',
-		})
+		yield* Effect.forkDetach(
+			legacy('oauth-handlers.decideOAuthAuthorization.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'authorize',
+					result: 'failure',
+					ip: requestIp,
+					clientId: authRequest.clientId,
+					reason: 'invalid_pkce_method',
+				}),
+			),
+			{ startImmediately: true },
+		)
 		return decisionError(pkceError)
 	}
 
@@ -1866,7 +2176,7 @@ export async function decideOAuthAuthorization({
 	}
 
 	if (decision === 'guest') {
-		return completeGuestAuthorization({
+		return yield* completeGuestAuthorization({
 			request,
 			env,
 			helpers,
@@ -1879,7 +2189,7 @@ export async function decideOAuthAuthorization({
 	const email = String(formData.get('email') ?? '').trim()
 	const password = String(formData.get('password') ?? '')
 	const normalizedEmail = email.toLowerCase()
-	const authorizeSession = await resolveAuthorizeSession(request, env)
+	const authorizeSession = yield* resolveAuthorizeSession(request, env)
 	let setCookie = authorizeSession.setCookie
 	const sessionEmail = oidcGate.treatAsSignedOut ? null : authorizeSession.email
 	const session = oidcGate.treatAsSignedOut ? null : authorizeSession.session
@@ -1895,16 +2205,21 @@ export async function decideOAuthAuthorization({
 	}
 
 	if (!hasFormCredentials && !hasSession) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'oauth',
-			action: 'authorize',
-			result: 'failure',
-			email: normalizedEmail || undefined,
-			ip: requestIp,
-			clientId: authRequest.clientId,
-			reason: 'missing_credentials',
-		})
+		yield* Effect.forkDetach(
+			legacy('oauth-handlers.decideOAuthAuthorization.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'authorize',
+					result: 'failure',
+					email: normalizedEmail || undefined,
+					ip: requestIp,
+					clientId: authRequest.clientId,
+					reason: 'missing_credentials',
+				}),
+			),
+			{ startImmediately: true },
+		)
 		return decisionError('Email and password are required.')
 	}
 
@@ -1916,28 +2231,44 @@ export async function decideOAuthAuthorization({
 	if (hasFormCredentials) {
 		const db = createDb(env.APP_DB)
 		const userRecord = liveOAuthUserRecord(
-			await db.findOne(usersTable, {
-				where: { email: normalizedEmail },
-			}),
+			yield* outbound(
+				'oauth-handlers.decideOAuthAuthorization.findOne',
+				() =>
+					db.findOne(usersTable, {
+						where: { email: normalizedEmail },
+					}),
+				{ timeout: 5000 },
+			).pipe(Effect.mapError(outboundCause)),
 		)
 		let passwordValid = false
 		if (userRecord) {
-			passwordValid = await verifyPassword(password, userRecord.password_hash)
+			passwordValid = yield* legacy(
+				'oauth-handlers.decideOAuthAuthorization.verifyPassword',
+				() => verifyPassword(password, userRecord.password_hash),
+			)
 		} else {
-			await verifyPassword(password, dummyPasswordHash)
+			yield* legacy(
+				'oauth-handlers.decideOAuthAuthorization.verifyPassword',
+				() => verifyPassword(password, dummyPasswordHash),
+			)
 		}
 
 		if (!userRecord || !passwordValid) {
-			void logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'oauth',
-				action: 'authorize',
-				result: 'failure',
-				email: normalizedEmail,
-				ip: requestIp,
-				clientId: authRequest.clientId,
-				reason: 'invalid_credentials',
-			})
+			yield* Effect.forkDetach(
+				legacy('oauth-handlers.decideOAuthAuthorization.logAuditEvent', () =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'oauth',
+						action: 'authorize',
+						result: 'failure',
+						email: normalizedEmail,
+						ip: requestIp,
+						clientId: authRequest.clientId,
+						reason: 'invalid_credentials',
+					}),
+				),
+				{ startImmediately: true },
+			)
 			if (userRecord) {
 				recordMcpConnectFunnelEvent(env, {
 					stage: 'mcp_connect_started',
@@ -1953,59 +2284,82 @@ export async function decideOAuthAuthorization({
 			}
 			return decisionError('Invalid email or password.')
 		}
-		try {
-			await upgradePasswordHashIfNeeded(
+		yield* Effect.gen(function* () {
+			yield* upgradePasswordHashIfNeeded(
 				db,
 				userRecord.id,
 				password,
 				userRecord.password_hash,
 			)
-		} catch {
-			// A failed hash upgrade must never block an otherwise valid login.
-		}
+		}).pipe(
+			Effect.catchCause((cause20) =>
+				Cause.hasInterrupts(cause20)
+					? Effect.failCause(cause20)
+					: Effect.sync(() => {
+							// A failed hash upgrade must never block an otherwise valid login.
+						}),
+			),
+		)
 		const username = getValidOAuthUsername(userRecord.username)
 		if (!username) {
-			void logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'oauth',
-				action: 'authorize',
-				result: 'failure',
-				email: normalizedEmail,
-				ip: requestIp,
-				clientId: authRequest.clientId,
-				reason: 'username_missing',
-			})
+			yield* Effect.forkDetach(
+				legacy('oauth-handlers.decideOAuthAuthorization.logAuditEvent', () =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'oauth',
+						action: 'authorize',
+						result: 'failure',
+						email: normalizedEmail,
+						ip: requestIp,
+						clientId: authRequest.clientId,
+						reason: 'username_missing',
+					}),
+				),
+				{ startImmediately: true },
+			)
 			return decisionError('Username is required.', 401)
 		}
 		// Password alone is not enough when 2FA is on: park a pending verify
 		// cookie and send the user through /verify (TOTP), then resume authorize
 		// without prompt=login / id_token_hint so consent can use the new session.
-		if (await isTwoFactorEnabled(env.APP_DB, userRecord.id)) {
+		if (yield* isTwoFactorEnabled(env.APP_DB, userRecord.id)) {
 			const stableUserId = personIdFromStored(userRecord.stable_user_id)
 			setVerifySessionSecret(env.COOKIE_SECRET)
 			const secure = isSecureRequest(request)
-			const verifyCookie = await createVerifySessionCookie(
-				{
-					stableUserId,
-					email: normalizedEmail,
-					rememberMe: false,
-				},
-				secure,
+			const verifyCookie = yield* legacy(
+				'oauth-handlers.decideOAuthAuthorization.createVerifySessionCookie',
+				() =>
+					createVerifySessionCookie(
+						{
+							stableUserId,
+							email: normalizedEmail,
+							rememberMe: false,
+						},
+						secure,
+					),
 			)
-			const clearSessionCookie = await destroyAuthCookie(secure)
+			const clearSessionCookie = yield* legacy(
+				'oauth-handlers.decideOAuthAuthorization.destroyAuthCookie',
+				() => destroyAuthCookie(secure),
+			)
 			const authorizeResume = stripLoginFromAuthorizePrompt(
 				`${authorizeUrl.pathname}${authorizeUrl.search}`,
 			)
 			const redirectTo = `/verify?redirectTo=${encodeURIComponent(authorizeResume)}`
-			void logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'oauth',
-				action: 'authorize_2fa_challenge',
-				result: 'success',
-				email: normalizedEmail,
-				ip: requestIp,
-				clientId: authRequest.clientId,
-			})
+			yield* Effect.forkDetach(
+				legacy('oauth-handlers.decideOAuthAuthorization.logAuditEvent', () =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'oauth',
+						action: 'authorize_2fa_challenge',
+						result: 'success',
+						email: normalizedEmail,
+						ip: requestIp,
+						clientId: authRequest.clientId,
+					}),
+				),
+				{ startImmediately: true },
+			)
 			recordMcpConnectFunnelEvent(env, {
 				stage: 'mcp_connect_started',
 				userId: stableUserId,
@@ -2038,43 +2392,65 @@ export async function decideOAuthAuthorization({
 				? stripOrgFromResourceUri(authRequest.resource).orgSlug
 				: null
 		if (!formOrgSlug && !urlOrgSlug && !resourceOrgSlug) {
-			const accessible = await listOrgsForPerson(env.APP_DB, approvedUserId)
+			const accessible = yield* legacy(
+				'oauth-handlers.decideOAuthAuthorization.listOrgsForPerson',
+				() => listOrgsForPerson(env.APP_DB, approvedUserId),
+			)
 			requiresOrgChoiceReload = accessible.length > 1
 		}
 	} else if (sessionEmail) {
 		const db = createDb(env.APP_DB)
 		const userRecord = liveOAuthUserRecord(
 			session?.stableUserId
-				? await db.findOne(usersTable, {
-						where: { stable_user_id: session.stableUserId },
-					})
-				: await db.findOne(usersTable, { where: { email: sessionEmail } }),
+				? yield* outbound(
+						'oauth-handlers.decideOAuthAuthorization.findOne',
+						() =>
+							db.findOne(usersTable, {
+								where: { stable_user_id: session.stableUserId },
+							}),
+						{ timeout: 5000 },
+					).pipe(Effect.mapError(outboundCause))
+				: yield* outbound(
+						'oauth-handlers.decideOAuthAuthorization.findOne',
+						() => db.findOne(usersTable, { where: { email: sessionEmail } }),
+						{ timeout: 5000 },
+					).pipe(Effect.mapError(outboundCause)),
 		)
 		if (!userRecord) {
-			void logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'oauth',
-				action: 'authorize',
-				result: 'failure',
-				email: sessionEmail,
-				ip: requestIp,
-				clientId: authRequest.clientId,
-				reason: 'session_user_not_found',
-			})
+			yield* Effect.forkDetach(
+				legacy('oauth-handlers.decideOAuthAuthorization.logAuditEvent', () =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'oauth',
+						action: 'authorize',
+						result: 'failure',
+						email: sessionEmail,
+						ip: requestIp,
+						clientId: authRequest.clientId,
+						reason: 'session_user_not_found',
+					}),
+				),
+				{ startImmediately: true },
+			)
 			return decisionError('Signed-in user not found.', 401)
 		}
 		const username = getValidOAuthUsername(userRecord.username)
 		if (!username) {
-			void logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'oauth',
-				action: 'authorize',
-				result: 'failure',
-				email: sessionEmail,
-				ip: requestIp,
-				clientId: authRequest.clientId,
-				reason: 'username_missing',
-			})
+			yield* Effect.forkDetach(
+				legacy('oauth-handlers.decideOAuthAuthorization.logAuditEvent', () =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'oauth',
+						action: 'authorize',
+						result: 'failure',
+						email: sessionEmail,
+						ip: requestIp,
+						clientId: authRequest.clientId,
+						reason: 'username_missing',
+					}),
+				),
+				{ startImmediately: true },
+			)
 			return decisionError('Username is required.', 401)
 		}
 		approvedEmail = userRecord.email.trim().toLowerCase()
@@ -2085,18 +2461,22 @@ export async function decideOAuthAuthorization({
 		)
 		approvedUserId = personIdFromStored(userRecord.stable_user_id)
 		if (session && approvedEmail !== sessionEmail) {
-			setCookie = await createAuthCookie(
-				{
-					stableUserId: session.stableUserId,
-					email: approvedEmail,
-					rememberMe: session.rememberMe,
-				},
-				isSecureRequest(request),
+			setCookie = yield* legacy(
+				'oauth-handlers.decideOAuthAuthorization.createAuthCookie',
+				() =>
+					createAuthCookie(
+						{
+							stableUserId: session.stableUserId,
+							email: approvedEmail,
+							rememberMe: session.rememberMe,
+						},
+						isSecureRequest(request),
+					),
 			)
 		}
 	}
 
-	const emailVerified = await isAccountEmailVerified({
+	const emailVerified = yield* isAccountEmailVerified({
 		db: env.APP_DB,
 		email: approvedEmail,
 		stableUserId: approvedUserId,
@@ -2113,16 +2493,21 @@ export async function decideOAuthAuthorization({
 			clientId: authRequest.clientId,
 			errorClass: 'email_verification_required',
 		})
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'oauth',
-			action: 'authorize',
-			result: 'failure',
-			email: approvedEmail,
-			ip: requestIp,
-			clientId: authRequest.clientId,
-			reason: 'email_verification_required',
-		})
+		yield* Effect.forkDetach(
+			legacy('oauth-handlers.decideOAuthAuthorization.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'authorize',
+					result: 'failure',
+					email: approvedEmail,
+					ip: requestIp,
+					clientId: authRequest.clientId,
+					reason: 'email_verification_required',
+				}),
+			),
+			{ startImmediately: true },
+		)
 		return decisionError(
 			oauthEmailVerificationRequiredMessage,
 			403,
@@ -2132,13 +2517,17 @@ export async function decideOAuthAuthorization({
 	}
 
 	if (hasFormCredentials) {
-		setCookie = await createAuthCookie(
-			{
-				stableUserId: approvedUserId,
-				email: approvedEmail,
-				rememberMe: false,
-			},
-			isSecureRequest(request),
+		setCookie = yield* legacy(
+			'oauth-handlers.decideOAuthAuthorization.createAuthCookie',
+			() =>
+				createAuthCookie(
+					{
+						stableUserId: approvedUserId,
+						email: approvedEmail,
+						rememberMe: false,
+					},
+					isSecureRequest(request),
+				),
 		)
 		if (requiresOrgChoiceReload) {
 			const reloadTo = stripLoginFromAuthorizePrompt(authorizeUrl.href)
@@ -2155,13 +2544,13 @@ export async function decideOAuthAuthorization({
 		const userId = approvedUserId
 		const displayName = approvedDisplayName || approvedUsername
 		const authTime = hasFormCredentials
-			? Math.floor(Date.now() / 1000)
+			? Math.floor((yield* Clock.currentTimeMillis) / 1000)
 			: authorizeSession.issuedAt
 				? Math.floor(authorizeSession.issuedAt / 1000)
-				: Math.floor(Date.now() / 1000)
-		let authorizeOrg: AuthorizeOrg
-		try {
-			const resolved = await resolveAuthorizeOrgBinding({
+				: Math.floor((yield* Clock.currentTimeMillis) / 1000)
+		let authorizeOrg!: AuthorizeOrg
+		const result21 = yield* Effect.gen(function* () {
+			const resolved = yield* resolveAuthorizeOrgBinding({
 				authorizeUrl,
 				env,
 				request,
@@ -2170,64 +2559,80 @@ export async function decideOAuthAuthorization({
 				formSlug: readOrgSlugFromForm(formData),
 			})
 			authorizeOrg = resolved.org
-		} catch (error) {
-			if (isAuthorizeBindingError(error)) {
-				const redirectTo = createOidcClientErrorRedirectUrl(
-					authRequest,
-					'invalid_request',
-					error.message,
-					request,
-					env,
-				)
-				if (redirectTo) {
-					return decisionResult({
-						ok: false,
-						error: error.message,
-						redirectTo,
-					})
-				}
-				return decisionError(
-					error.message,
-					400,
-					'invalid_request',
-					createSetCookieHeaders([setCookie]),
-				)
-			}
-			throw error
-		}
+		}).pipe(
+			Effect.catchCause((cause22) =>
+				Cause.hasInterrupts(cause22)
+					? Effect.failCause(cause22)
+					: Effect.gen(function* () {
+							const error = Cause.squash(cause22)
+							if (isAuthorizeBindingError(error)) {
+								const redirectTo = createOidcClientErrorRedirectUrl(
+									authRequest,
+									'invalid_request',
+									error.message,
+									request,
+									env,
+								)
+								if (redirectTo) {
+									return {
+										value: decisionResult({
+											ok: false,
+											error: error.message,
+											redirectTo,
+										}),
+									} as const
+								}
+								return {
+									value: decisionError(
+										error.message,
+										400,
+										'invalid_request',
+										createSetCookieHeaders([setCookie]),
+									),
+								} as const
+							}
+							return yield* Effect.fail(error)
+						}),
+			),
+		)
+		if (result21) return result21.value
 		const bindingFields = grantBindingFields({
 			orgId: authorizeOrg.orgId,
 			personId: userId,
 		})
-		const { redirectTo: providerRedirectTo } =
-			await helpers.completeAuthorization({
-				request: authRequest,
-				userId,
-				metadata: {
-					email: approvedEmail,
-					clientId: authRequest.clientId,
-					...bindingFields.metadata,
-				},
-				scope: resolvedScopes,
-				props: {
+		const { redirectTo: providerRedirectTo } = yield* outbound(
+			'oauth-handlers.decideOAuthAuthorization.completeAuthorization',
+			() =>
+				helpers.completeAuthorization({
+					request: authRequest,
 					userId,
-					email: approvedEmail,
-					username: approvedUsername,
-					displayName,
-					authTime,
-					...(oidcParams.nonce ? { nonce: oidcParams.nonce } : {}),
-					...bindingFields.props,
-				},
-				// Concurrent hosts sharing one client_id (e.g. ChatGPT + Codex CIMD)
-				// each keep a grant; pruneUserClientOAuthGrants bounds buildup.
-				revokeExistingGrants: false,
-			})
+					metadata: {
+						email: approvedEmail,
+						clientId: authRequest.clientId,
+						...bindingFields.metadata,
+					},
+					scope: resolvedScopes,
+					props: {
+						userId,
+						email: approvedEmail,
+						username: approvedUsername,
+						displayName,
+						authTime,
+						...(oidcParams.nonce ? { nonce: oidcParams.nonce } : {}),
+						...bindingFields.props,
+					},
+					// Concurrent hosts sharing one client_id (e.g. ChatGPT + Codex CIMD)
+					// each keep a grant; pruneUserClientOAuthGrants bounds buildup.
+					revokeExistingGrants: false,
+				}),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause))
 		const redirectTo = stampClientAuthorizationRedirect(
 			providerRedirectTo,
 			request,
 			env,
 		)
-		await pruneUserClientOAuthGrants({
+		yield* pruneUserClientOAuthGrants({
 			helpers,
 			userId,
 			clientId: authRequest.clientId,
@@ -2235,22 +2640,27 @@ export async function decideOAuthAuthorization({
 			email: approvedEmail,
 			ip: requestIp,
 		})
-		await rememberCimdLastKnownGood({ env, clientId: authRequest.clientId })
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'oauth',
-			action: 'authorize',
-			result: 'success',
-			email: approvedEmail,
-			ip: requestIp,
-			clientId: authRequest.clientId,
-		})
+		yield* rememberCimdLastKnownGood({ env, clientId: authRequest.clientId })
+		yield* Effect.forkDetach(
+			legacy('oauth-handlers.decideOAuthAuthorization.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'authorize',
+					result: 'success',
+					email: approvedEmail,
+					ip: requestIp,
+					clientId: authRequest.clientId,
+				}),
+			),
+			{ startImmediately: true },
+		)
 		recordMcpConnectFunnelEvent(env, {
 			stage: 'mcp_connect_succeeded',
 			userId,
 			clientId: authRequest.clientId,
 		})
-		await evaluateSecondAgentGiftAfterAuthorize(
+		yield* evaluateSecondAgentGiftAfterAuthorize(
 			env,
 			personalOrgId(personIdFromStored(userId)),
 		)
@@ -2261,7 +2671,7 @@ export async function decideOAuthAuthorization({
 	}
 
 	return decisionError(resolvedScopes.error)
-}
+})
 
 /**
  * Legacy OAuth-protected JSON helper for grant props. Remains outside the MCP
@@ -2269,7 +2679,9 @@ export async function decideOAuthAuthorization({
  * MCP audience. Not the OIDC UserInfo endpoint.
  * Permanent: stored data or clients from before this change still exist.
  */
-export async function handleOAuthProtectedApiMe(request: Request, env: Env) {
+export const handleOAuthProtectedApiMe = Effect.fn(
+	'oauth-handlers.handleOAuthProtectedApiMe',
+)(function* (request: Request, env: Env) {
 	const url = new URL(request.url)
 	if (url.pathname !== '/api/me') {
 		return jsonResponse({ error: 'Not found' }, { status: 404 })
@@ -2284,7 +2696,11 @@ export async function handleOAuthProtectedApiMe(request: Request, env: Env) {
 	if (!helpers) {
 		return jsonResponse({ ok: false, error: 'Unauthorized' }, { status: 401 })
 	}
-	const summary = await helpers.unwrapToken(token)
+	const summary = yield* outbound(
+		'oauth-handlers.handleOAuthProtectedApiMe.unwrapToken',
+		() => helpers.unwrapToken(token),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
 	const origin = getAppBaseUrl({ env, requestUrl: request.url })
 	const expectedAudience = mcpOAuthResourceUri(origin)
 	const audience = summary?.audience
@@ -2296,4 +2712,4 @@ export async function handleOAuthProtectedApiMe(request: Request, env: Env) {
 		return jsonResponse({ ok: false, error: 'Unauthorized' }, { status: 401 })
 	}
 	return jsonResponse({ ok: true, user: summary.grant.props })
-}
+})

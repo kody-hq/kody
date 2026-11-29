@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	getUsernameFormatValidationError,
 	normalizeUsername,
@@ -35,24 +37,30 @@ export type PublicOwnerIdentity = {
  * namespace claim), then live `orgs.slug`. Does not read `users` — post-P9
  * platform orgs have no users row.
  */
-export async function findPublicOwnerIdentityByHandle(input: {
+export const findPublicOwnerIdentityByHandle = Effect.fn(
+	'user-lookup.findPublicOwnerIdentityByHandle',
+)(function* (input: {
 	db: D1Database
 	handle: string
-}): Promise<PublicOwnerIdentity | null> {
+}): Effect.fn.Return<PublicOwnerIdentity | null, unknown> {
 	const handle = normalizeUsername(input.handle.trim())
 	if (!handle || getUsernameFormatValidationError(handle)) return null
 
-	const fromHandle = await input.db
-		.prepare(
-			`SELECT h.handle AS handle, h.org_id AS org_id
+	const fromHandle = yield* d1(
+		'user-lookup.findPublicOwnerIdentityByHandle.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT h.handle AS handle, h.org_id AS org_id
 			 FROM handles h
 			 INNER JOIN orgs o ON o.id = h.org_id
 			 WHERE h.handle = ?
 			   AND h.org_id IS NOT NULL
 			   ${andActiveOrgSql('o')}`,
-		)
-		.bind(handle)
-		.first<{ handle: string; org_id: string }>()
+				)
+				.bind(handle)
+				.first<{ handle: string; org_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (fromHandle?.org_id) {
 		return {
 			handle: fromHandle.handle,
@@ -60,20 +68,24 @@ export async function findPublicOwnerIdentityByHandle(input: {
 		}
 	}
 
-	const fromOrg = await input.db
-		.prepare(
-			`SELECT slug, id
+	const fromOrg = yield* d1(
+		'user-lookup.findPublicOwnerIdentityByHandle.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT slug, id
 			 FROM orgs
 			 WHERE slug = ?${andLiveDeletedAtSql()} AND suspended_at IS NULL`,
-		)
-		.bind(handle)
-		.first<{ slug: string; id: string }>()
+				)
+				.bind(handle)
+				.first<{ slug: string; id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!fromOrg) return null
 	return {
 		handle: fromOrg.slug,
 		ownerId: ownerIdFromStored(fromOrg.id),
 	}
-}
+})
 
 /**
  * A public handle that {@link findPublicOwnerIdentityByHandle} resolves back
@@ -83,57 +95,69 @@ export async function findPublicOwnerIdentityByHandle(input: {
  * candidate must round-trip, so a caller-supplied handle can never point a
  * URL at a different owner.
  */
-export async function resolvePublicHandleForOwner(input: {
+export const resolvePublicHandleForOwner = Effect.fn(
+	'user-lookup.resolvePublicHandleForOwner',
+)(function* (input: {
 	db: D1Database
 	ownerId: OwnerId
 	preferredHandle?: string | null
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	const candidates = [input.preferredHandle?.trim() ?? '']
-	const org = await input.db
-		.prepare(`SELECT slug FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`)
-		.bind(input.ownerId)
-		.first<{ slug: string | null }>()
+	const org = yield* d1('user-lookup.resolvePublicHandleForOwner.first', () =>
+		input.db
+			.prepare(`SELECT slug FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`)
+			.bind(input.ownerId)
+			.first<{ slug: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	candidates.push(org?.slug?.trim() ?? '')
-	const claimed = await input.db
-		.prepare(
-			`SELECT handle FROM handles WHERE org_id = ? ORDER BY created_at, handle`,
-		)
-		.bind(input.ownerId)
-		.all<{ handle: string }>()
+	const claimed = yield* d1('user-lookup.resolvePublicHandleForOwner.all', () =>
+		input.db
+			.prepare(
+				`SELECT handle FROM handles WHERE org_id = ? ORDER BY created_at, handle`,
+			)
+			.bind(input.ownerId)
+			.all<{ handle: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	for (const row of claimed.results ?? []) candidates.push(row.handle.trim())
 	const tried = new Set<string>()
 	for (const candidate of candidates) {
 		if (!candidate || tried.has(candidate)) continue
 		tried.add(candidate)
-		const owner = await findPublicOwnerIdentityByHandle({
+		const owner = yield* findPublicOwnerIdentityByHandle({
 			db: input.db,
 			handle: candidate,
 		})
 		if (owner?.ownerId === input.ownerId) return candidate
 	}
 	return null
-}
+})
 
-export async function findPublicUserIdentityByStableUserId(input: {
+export const findPublicUserIdentityByStableUserId = Effect.fn(
+	'user-lookup.findPublicUserIdentityByStableUserId',
+)(function* (input: {
 	db: D1Database
 	userId: string
-}): Promise<PublicUserIdentity | null> {
+}): Effect.fn.Return<PublicUserIdentity | null, unknown> {
 	const userId = input.userId.trim()
 	if (!userId) return null
 
-	const userRecord = await input.db
-		.prepare(
-			`SELECT id, username, email, stable_user_id
+	const userRecord = yield* d1(
+		'user-lookup.findPublicUserIdentityByStableUserId.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, username, email, stable_user_id
 				FROM users
 				WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(userId)
-		.first<{
-			id: number
-			username: string
-			email: string
-			stable_user_id: string
-		}>()
+				)
+				.bind(userId)
+				.first<{
+					id: number
+					username: string
+					email: string
+					stable_user_id: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!userRecord) return null
 
 	return {
@@ -142,28 +166,34 @@ export async function findPublicUserIdentityByStableUserId(input: {
 		email: userRecord.email,
 		mcpUserId: personIdFromStored(userRecord.stable_user_id),
 	}
-}
+})
 
-export async function findPublicUserIdentityByUsername(input: {
+export const findPublicUserIdentityByUsername = Effect.fn(
+	'user-lookup.findPublicUserIdentityByUsername',
+)(function* (input: {
 	db: D1Database
 	username: string
-}): Promise<PublicUserIdentity | null> {
+}): Effect.fn.Return<PublicUserIdentity | null, unknown> {
 	const username = input.username.trim()
 	if (getUsernameFormatValidationError(username)) return null
 
-	const userRecord = await input.db
-		.prepare(
-			`SELECT id, username, email, stable_user_id
+	const userRecord = yield* d1(
+		'user-lookup.findPublicUserIdentityByUsername.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, username, email, stable_user_id
 				FROM users
 				WHERE username = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(username)
-		.first<{
-			id: number
-			username: string
-			email: string
-			stable_user_id: string
-		}>()
+				)
+				.bind(username)
+				.first<{
+					id: number
+					username: string
+					email: string
+					stable_user_id: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!userRecord) return null
 
 	return {
@@ -172,30 +202,34 @@ export async function findPublicUserIdentityByUsername(input: {
 		email: userRecord.email,
 		mcpUserId: personIdFromStored(userRecord.stable_user_id),
 	}
-}
+})
 
-export async function resolvePublicUsername(input: {
+export const resolvePublicUsername = Effect.fn(
+	'user-lookup.resolvePublicUsername',
+)(function* (input: {
 	db: D1Database
 	username?: string | null
 	email?: string | null
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	const username = input.username?.trim()
 	if (username && !getUsernameFormatValidationError(username)) return username
 
 	const email = input.email?.trim().toLowerCase()
 	if (!email) return null
 
-	const userRecord = await input.db
-		.prepare(
-			`SELECT username
+	const userRecord = yield* d1('user-lookup.resolvePublicUsername.first', () =>
+		input.db
+			.prepare(
+				`SELECT username
 				FROM users
 				WHERE email = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(email)
-		.first<{ username: string | null }>()
+			)
+			.bind(email)
+			.first<{ username: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 
 	const resolvedUsername = userRecord?.username?.trim()
 	return resolvedUsername && !getUsernameFormatValidationError(resolvedUsername)
 		? resolvedUsername
 		: null
-}
+})

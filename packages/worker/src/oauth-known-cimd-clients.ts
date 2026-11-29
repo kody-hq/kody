@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 /**
  * Client ID Metadata Documents Kody knows without fetching them.
  *
@@ -96,11 +97,17 @@ export function builtInFallbackCimdDocument(clientId: string) {
 const workerBlockedCimdHosts = new Set(['chatgpt.com'])
 
 export function isWorkerBlockedCimdHost(clientId: string) {
-	try {
-		return workerBlockedCimdHosts.has(new URL(clientId).hostname)
-	} catch {
+	const result1 = Result.try({
+		try: () => {
+			return {
+				value: workerBlockedCimdHosts.has(new URL(clientId).hostname),
+			} as const
+		},
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result1)) {
 		return false
-	}
+	} else return result1.success.value
 }
 
 export type KnownCimdClientKind = 'codex' | 'chatgpt' | 'other'
@@ -118,27 +125,35 @@ export function knownCimdClientKind(clientId: string): KnownCimdClientKind {
  * `chatgpt.com` + `/oauth/codex/<callback_id>/client.json`.
  */
 export function normalizeCimdClientId(clientId: string) {
-	try {
-		const url = new URL(clientId)
-		const callback = codexCallbackClientIdPattern.exec(clientId)
-		if (callback) {
-			return {
-				host: url.hostname,
-				path: '/oauth/codex/<callback_id>/client.json',
+	const result2 = Result.try({
+		try: () => {
+			const url = new URL(clientId)
+			const callback = codexCallbackClientIdPattern.exec(clientId)
+			if (callback) {
+				return {
+					value: {
+						host: url.hostname,
+						path: '/oauth/codex/<callback_id>/client.json',
+					},
+				} as const
 			}
-		}
-		const segments = url.pathname.split('/')
-		const path = segments
-			.map((segment, index) =>
-				index === segments.length - 1 ||
-				segment === '' ||
-				/^[a-z][a-z._-]*$/.test(segment)
-					? segment
-					: '<id>',
-			)
-			.join('/')
-		return { host: url.hostname, path: path.slice(0, 200) }
-	} catch {
+			const segments = url.pathname.split('/')
+			const path = segments
+				.map((segment, index) =>
+					index === segments.length - 1 ||
+					segment === '' ||
+					/^[a-z][a-z._-]*$/.test(segment)
+						? segment
+						: '<id>',
+				)
+				.join('/')
+			return {
+				value: { host: url.hostname, path: path.slice(0, 200) },
+			} as const
+		},
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result2)) {
 		return { host: 'unknown', path: '' }
-	}
+	} else return result2.success.value
 }

@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { oauthPaths } from '#universal/oauth-paths.ts'
 import { logAuditEvent } from '#worker/audit-log.ts'
@@ -44,11 +52,17 @@ const cimdCategory = 'client-id-metadata-document'
 
 function isTokenEndpointRequest(request: Request | undefined) {
 	if (!request) return false
-	try {
-		return new URL(request.url).pathname === oauthPaths.token
-	} catch {
+	const result1 = Result.try({
+		try: () => {
+			return {
+				value: new URL(request.url).pathname === oauthPaths.token,
+			} as const
+		},
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result1)) {
 		return false
-	}
+	} else return result1.success.value
 }
 
 /**
@@ -97,18 +111,23 @@ export function safeClientIdFromBasicAuthorization(
 	authorizationHeader: string | null,
 ) {
 	if (!authorizationHeader?.startsWith('Basic ')) return undefined
-	try {
-		const decoded = atob(authorizationHeader.slice('Basic '.length).trim())
-		const colon = decoded.indexOf(':')
-		if (colon === -1) return undefined
-		const clientId = decodeURIComponent(
-			decoded.slice(0, colon).replace(/\+/g, ' '),
-		).trim()
-		if (!clientId || clientId.length > 2048) return undefined
-		return clientId
-	} catch {
+	const result2 = Result.try({
+		try: () => {
+			const decoded = atob(authorizationHeader.slice('Basic '.length).trim())
+			const colon = decoded.indexOf(':')
+			if (colon === -1) return { value: undefined } as const
+			const clientId = decodeURIComponent(
+				decoded.slice(0, colon).replace(/\+/g, ' '),
+			).trim()
+			if (!clientId || clientId.length > 2048)
+				return { value: undefined } as const
+			return { value: clientId } as const
+		},
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result2)) {
 		return undefined
-	}
+	} else return result2.success.value
 }
 
 /**
@@ -132,29 +151,43 @@ export function runWithTokenRequestClientId<Result>(
 	)
 }
 
-async function safeClientIdFromRequest(request: Request | undefined) {
+const safeClientIdFromRequest = Effect.fn(
+	'oauth-provider-error-log.safeClientIdFromRequest',
+)(function* (request: Request | undefined) {
 	if (!request) return undefined
 	const fromBasic = safeClientIdFromBasicAuthorization(
 		request.headers.get('Authorization'),
 	)
 	if (fromBasic) return fromBasic
-	try {
+	const result3 = yield* Effect.gen(function* () {
 		const contentType = mediaType(request.headers.get('Content-Type'))
 		if (contentType !== 'application/x-www-form-urlencoded') {
-			return undefined
+			return { value: undefined } as const
 		}
-		if (request.bodyUsed) return undefined
+		if (request.bodyUsed) return { value: undefined } as const
 		const clone = request.clone()
-		const body = await clone.text()
+		const body = yield* outbound(
+			'oauth-provider-error-log.safeClientIdFromRequest.text',
+			() => clone.text(),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause))
 		const params = new URLSearchParams(body)
 		const clientId = params.get('client_id')?.trim()
-		if (!clientId || clientId.length > 2048) return undefined
+		if (!clientId || clientId.length > 2048)
+			return { value: undefined } as const
 		// Never read client_secret, refresh_token, code, or assertion fields.
-		return clientId
-	} catch {
-		return undefined
-	}
-}
+		return { value: clientId } as const
+	}).pipe(
+		Effect.catchCause((cause4) =>
+			Cause.hasInterrupts(cause4)
+				? Effect.failCause(cause4)
+				: Effect.sync(() => {
+						return { value: undefined } as const
+					}),
+		),
+	)
+	return result3.value
+})
 
 /**
  * CIMD failures carry the metadata URL (the public client id) and the
@@ -198,9 +231,9 @@ const reportedRequests = new WeakSet<Request>()
  * available). Uses the audit-event console.info path; never logs token values,
  * secrets, emails, or `internal.detail` beyond the CIMD URL and message.
  */
-export async function reportOAuthProviderError(
-	error: OAuthProviderErrorReport,
-) {
+export const reportOAuthProviderError = Effect.fn(
+	'oauth-provider-error-log.reportOAuthProviderError',
+)(function* (error: OAuthProviderErrorReport) {
 	if (!shouldReportOAuthProviderError(error)) return
 	// Read before any await: the store belongs to the token request.
 	const contextClientId = tokenRequestClientId.getStore() ?? undefined
@@ -213,7 +246,7 @@ export async function reportOAuthProviderError(
 	const clientId =
 		cimd.clientId ??
 		contextClientId ??
-		(await safeClientIdFromRequest(error.request))
+		(yield* safeClientIdFromRequest(error.request))
 	// CIMD failures: `invalid_client:cimd:http_404` (stable, groupable).
 	const reason =
 		error.internal.category === cimdCategory && cimd.cimdError
@@ -237,13 +270,17 @@ export async function reportOAuthProviderError(
 		}),
 	)
 
-	await logAuditEvent({
-		db: undefined,
-		category: 'oauth',
-		action: 'token_error',
-		result: 'failure',
-		clientId,
-		path,
-		reason,
-	})
-}
+	yield* legacy(
+		'oauth-provider-error-log.reportOAuthProviderError.logAuditEvent',
+		() =>
+			logAuditEvent({
+				db: undefined,
+				category: 'oauth',
+				action: 'token_error',
+				result: 'failure',
+				clientId,
+				path,
+				reason,
+			}),
+	)
+})

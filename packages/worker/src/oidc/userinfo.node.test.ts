@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { handleOidcUserinfoRequest } from '#worker/oidc/userinfo.ts'
@@ -40,9 +41,11 @@ function createOidcEnv(
 }
 
 function userinfo(env: Env, init?: RequestInit) {
-	return handleOidcUserinfoRequest(
-		new Request('https://heykody.dev/oauth/userinfo', init),
-		env,
+	return runEdge(
+		handleOidcUserinfoRequest(
+			new Request('https://heykody.dev/oauth/userinfo', init),
+			env,
+		),
 	)
 }
 

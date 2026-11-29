@@ -1,3 +1,15 @@
+// effect-edge: framework callbacks and background work cross the Promise boundary
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import * as Semaphore from 'effect/Semaphore'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	kv,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { timingSafeEqualBytes } from '@kody-internal/shared/timing-safe.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -113,15 +125,18 @@ export function parseOAuthRefreshToken(token: string) {
 	return { userId, grantId }
 }
 
-export async function hashOAuthToken(token: string) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(token),
-	)
-	return Array.from(new Uint8Array(digest))
-		.map((byte) => byte.toString(16).padStart(2, '0'))
-		.join('')
-}
+export const hashOAuthToken = Effect.fn('oauth-refresh-family.hashOAuthToken')(
+	function* (token: string) {
+		const digest = yield* outbound(
+			'oauth-refresh-family.hashOAuthToken.digest',
+			() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause))
+		return Array.from(new Uint8Array(digest))
+			.map((byte) => byte.toString(16).padStart(2, '0'))
+			.join('')
+	},
+)
 
 const hashTextEncoder = new TextEncoder()
 
@@ -164,10 +179,10 @@ export function decideRefreshFamilyAction(input: {
 	return { kind: 'pass-through' }
 }
 
-// A lock chain, not a memo: a waiter whose holder's request ended gets a
-// rejection, which `withRefreshFamilyGrantLock` treats as released.
-// oxlint-disable-next-line kody-custom/no-isolate-promise-memo
-const refreshFamilyGrantLocks = new Map<string, Promise<void>>()
+const refreshFamilyGrantLocks = new Map<
+	string,
+	{ semaphore: Semaphore.Semaphore; users: number }
+>()
 
 type RefreshFamilyMemoryRecord = {
 	snapshot: RefreshFamilySnapshot
@@ -204,18 +219,21 @@ function rememberRefreshFamily(
 	})
 }
 
-export async function forgetRefreshFamilyGrant(
-	userId: string,
-	grantId: string,
-) {
+export const forgetRefreshFamilyGrant = Effect.fn(
+	'oauth-refresh-family.forgetRefreshFamilyGrant',
+)(function* (userId: string, grantId: string) {
 	const key = refreshFamilyGrantLockKey(userId, grantId)
 	refreshFamilyForgotten.add(key)
 	refreshFamilyMemory.delete(key)
-	await withRefreshFamilyGrantLock(userId, grantId, async () => {
-		refreshFamilyMemory.delete(key)
-		refreshFamilyForgotten.add(key)
-	})
-}
+	yield* withRefreshFamilyGrantLock(userId, grantId, () =>
+		Effect.sync(() => {
+			refreshFamilyMemory.delete(key)
+			refreshFamilyForgotten.add(key)
+		}).pipe(
+			Effect.withSpan('oauth-refresh-family.forgetRefreshFamilyGrant.callback'),
+		),
+	)
+})
 
 function resolveRefreshFamilyViews(input: {
 	presentedHash: string
@@ -278,51 +296,61 @@ function resolveRefreshFamilyViews(input: {
 	}
 }
 
-async function withRefreshFamilyGrantLock<T>(
+const withRefreshFamilyGrantLock = Effect.fn(
+	'oauth-refresh-family.withRefreshFamilyGrantLock',
+)(function* <T, E>(
 	userId: string,
 	grantId: string,
-	work: () => Promise<T>,
-): Promise<T> {
+	work: () => Effect.Effect<T, E>,
+) {
 	const key = refreshFamilyGrantLockKey(userId, grantId)
-	let release = () => {}
-	const held = new Promise<void>((resolve) => {
-		release = resolve
-	})
-	const previous = refreshFamilyGrantLocks.get(key) ?? Promise.resolve()
-	const tail = previous.then(
-		() => held,
-		() => held,
-	)
-	refreshFamilyGrantLocks.set(key, tail)
-	try {
-		await previous.catch(() => undefined)
-		return await work()
-	} finally {
-		release()
-		if (refreshFamilyGrantLocks.get(key) === tail) {
-			refreshFamilyGrantLocks.delete(key)
-		}
+	let lock = refreshFamilyGrantLocks.get(key)
+	if (!lock) {
+		lock = { semaphore: Semaphore.makeUnsafe(1), users: 0 }
+		refreshFamilyGrantLocks.set(key, lock)
 	}
-}
+	const held = lock
+	held.users++
+	return yield* held.semaphore.withPermit(Effect.suspend(work)).pipe(
+		Effect.ensuring(
+			Effect.sync(() => {
+				held.users--
+				if (held.users === 0) refreshFamilyGrantLocks.delete(key)
+			}),
+		),
+	)
+})
 
-export async function handleMcpOAuthTokenRequest(input: {
+export const handleMcpOAuthTokenRequest = Effect.fn(
+	'oauth-refresh-family.handleMcpOAuthTokenRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	fetchProvider: (request: Request) => Promise<Response>
 }) {
-	const formData = await input.request
-		.clone()
-		.formData()
-		.catch(() => null)
+	const formData = yield* outbound(
+		'oauth-refresh-family.handleMcpOAuthTokenRequest.formData',
+		() => input.request.clone().formData(),
+		{ timeout: 5000 },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(Effect.catch(() => Effect.sync(() => (() => null)())))
 	// Token error reports get the public client_id from here (the provider
 	// does not pass them the request, and its body is consumed by then).
-	return runWithTokenRequestClientId(
-		readFormString(formData?.get('client_id')),
-		() => routeMcpOAuthTokenRequest(input, formData),
-	)
-}
+	return yield* outbound(
+		'oauth-refresh-family.handleMcpOAuthTokenRequest',
+		() =>
+			runWithTokenRequestClientId(
+				readFormString(formData?.get('client_id')),
+				() => runEdge(routeMcpOAuthTokenRequest(input, formData)),
+			),
+		{ timeout: 30000 },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-async function routeMcpOAuthTokenRequest(
+const routeMcpOAuthTokenRequest = Effect.fn(
+	'oauth-refresh-family.routeMcpOAuthTokenRequest',
+)(function* (
 	input: {
 		request: Request
 		env: Env
@@ -335,7 +363,7 @@ async function routeMcpOAuthTokenRequest(
 		const presented = readFormString(formData.get('refresh_token'))
 		const parsed = presented ? parseOAuthRefreshToken(presented) : null
 		if (parsed) {
-			const reuseResponse = await tryRefreshFamilyReuse({
+			const reuseResponse = yield* tryRefreshFamilyReuse({
 				env: input.env,
 				formData,
 			})
@@ -345,15 +373,27 @@ async function routeMcpOAuthTokenRequest(
 					grantType,
 				}
 			}
-			return withRefreshFamilyGrantLock(parsed.userId, parsed.grantId, () =>
-				completeMcpOAuthTokenRequest(input, formData, grantType),
+			return yield* withRefreshFamilyGrantLock(
+				parsed.userId,
+				parsed.grantId,
+				Effect.fn('oauth-refresh-family.routeMcpOAuthTokenRequest.callback')(
+					function* () {
+						return yield* completeMcpOAuthTokenRequest(
+							input,
+							formData,
+							grantType,
+						)
+					},
+				),
 			)
 		}
 	}
-	return completeMcpOAuthTokenRequest(input, formData, grantType)
-}
+	return yield* completeMcpOAuthTokenRequest(input, formData, grantType)
+})
 
-async function completeMcpOAuthTokenRequest(
+const completeMcpOAuthTokenRequest = Effect.fn(
+	'oauth-refresh-family.completeMcpOAuthTokenRequest',
+)(function* (
 	input: {
 		request: Request
 		env: Env
@@ -363,7 +403,7 @@ async function completeMcpOAuthTokenRequest(
 	grantType: string | null,
 ) {
 	if (grantType === 'refresh_token' && formData) {
-		const reuseResponse = await tryRefreshFamilyReuse({
+		const reuseResponse = yield* tryRefreshFamilyReuse({
 			env: input.env,
 			formData,
 		})
@@ -374,16 +414,20 @@ async function completeMcpOAuthTokenRequest(
 			}
 		}
 	}
-	const response = await input.fetchProvider(input.request)
+	const response = yield* outbound(
+		'oauth-refresh-family.completeMcpOAuthTokenRequest.fetchProvider',
+		() => input.fetchProvider(input.request),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
 	if (response.ok) {
 		// A CIMD document that resolved live for this token request becomes the
 		// last known good copy (oauth-cimd-last-known-good.ts). Rejected token
 		// requests never write it.
-		await rememberCimdLastKnownGood({
+		yield* rememberCimdLastKnownGood({
 			env: input.env,
 			clientId: readFormString(formData?.get('client_id')),
 		})
-		await persistRefreshFamilyBestEffort({
+		yield* persistRefreshFamilyBestEffort({
 			env: input.env,
 			response,
 			presentedRefreshToken:
@@ -393,23 +437,25 @@ async function completeMcpOAuthTokenRequest(
 		})
 	}
 	return { response, grantType }
-}
+})
 
 function readFormString(value: FormDataEntryValue | null | undefined) {
 	return typeof value === 'string' && value.length > 0 ? value : null
 }
 
-async function tryRefreshFamilyReuse(input: { env: Env; formData: FormData }) {
+const tryRefreshFamilyReuse = Effect.fn(
+	'oauth-refresh-family.tryRefreshFamilyReuse',
+)(function* (input: { env: Env; formData: FormData }) {
 	const presented = readFormString(input.formData.get('refresh_token'))
 	if (!presented) return null
 	const parsed = parseOAuthRefreshToken(presented)
 	if (!parsed) return null
-	const presentedHash = await hashOAuthToken(presented)
+	const presentedHash = yield* hashOAuthToken(presented)
 	const memoryKey = refreshFamilyGrantLockKey(parsed.userId, parsed.grantId)
 	const memory = refreshFamilyForgotten.has(memoryKey)
 		? null
 		: (refreshFamilyMemory.get(memoryKey) ?? null)
-	const kvReplay = await readRefreshFamilySnapshotAtKey(
+	const kvReplay = yield* readRefreshFamilySnapshotAtKey(
 		input.env,
 		mcpOAuthRefreshFamilyReplayKey(
 			parsed.userId,
@@ -418,12 +464,12 @@ async function tryRefreshFamilyReuse(input: { env: Env; formData: FormData }) {
 		),
 		parsed,
 	)
-	const kvSnapshot = await readRefreshFamilySnapshot(
+	const kvSnapshot = yield* readRefreshFamilySnapshot(
 		input.env,
 		parsed.userId,
 		parsed.grantId,
 	)
-	const kvGrant = await readGrantRefreshIds(
+	const kvGrant = yield* readGrantRefreshIds(
 		input.env,
 		parsed.userId,
 		parsed.grantId,
@@ -443,45 +489,65 @@ async function tryRefreshFamilyReuse(input: { env: Env; formData: FormData }) {
 	})
 	switch (action.kind) {
 		case 'return-replay':
-			return replay ? createFamilyTokenResponse(replay) : null
+			return replay ? yield* createFamilyTokenResponse(replay) : null
 		case 'return-snapshot':
-			return snapshot ? createFamilyTokenResponse(snapshot) : null
+			return snapshot ? yield* createFamilyTokenResponse(snapshot) : null
 		case 'pass-through':
 			return null
 		default: {
 			const exhaustive: never = action.kind
-			throw new Error(`unexpected refresh family action: ${exhaustive}`)
+			return yield* Effect.fail(
+				new Error(`unexpected refresh family action: ${exhaustive}`),
+			)
 		}
 	}
-}
+})
 
-async function persistRefreshFamilyBestEffort(input: {
+const persistRefreshFamilyBestEffort = Effect.fn(
+	'oauth-refresh-family.persistRefreshFamilyBestEffort',
+)(function* (input: {
 	env: Env
 	response: Response
 	presentedRefreshToken: string | null
 }) {
-	try {
-		await persistRefreshFamilyFromTokenResponse(input)
-	} catch (error) {
-		// Snapshot writes are best-effort. The provider already minted tokens;
-		// a KV or encrypt failure must not hide that response. Bare Workers KV
-		// 5xx / 429 binding strings are platform blips (KODY-7W); skip Sentry
-		// for those and keep reporting encrypt / unexpected persist failures.
-		if (!isCloudflareKvTransientHttpErrorMessage(getErrorMessage(error))) {
-			Sentry.captureException(error)
-		}
-	}
-}
+	yield* Effect.gen(function* () {
+		yield* persistRefreshFamilyFromTokenResponse(input)
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.sync(() => {
+						const error = Cause.squash(cause2)
+						// Snapshot writes are best-effort. The provider already minted tokens;
+						// a KV or encrypt failure must not hide that response. Bare Workers KV
+						// 5xx / 429 binding strings are platform blips (KODY-7W); skip Sentry
+						// for those and keep reporting encrypt / unexpected persist failures.
+						if (
+							!isCloudflareKvTransientHttpErrorMessage(getErrorMessage(error))
+						) {
+							Sentry.captureException(error)
+						}
+					}),
+		),
+	)
+})
 
-async function persistRefreshFamilyFromTokenResponse(input: {
+const persistRefreshFamilyFromTokenResponse = Effect.fn(
+	'oauth-refresh-family.persistRefreshFamilyFromTokenResponse',
+)(function* (input: {
 	env: Env
 	response: Response
 	presentedRefreshToken: string | null
 }) {
-	const body = (await input.response
-		.clone()
-		.json()
-		.catch(() => null)) as TokenResponseBody | null
+	const body = (yield* outbound(
+		'oauth-refresh-family.persistRefreshFamilyFromTokenResponse.json',
+		() => input.response.clone().json(),
+		{ timeout: 5000 },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(
+			Effect.catch(() => Effect.sync(() => (() => null)())),
+		)) as TokenResponseBody | null
 	if (!body || typeof body.refresh_token !== 'string') return
 	if (typeof body.access_token !== 'string') return
 	const parsed = parseOAuthRefreshToken(body.refresh_token)
@@ -491,11 +557,11 @@ async function persistRefreshFamilyFromTokenResponse(input: {
 			? Math.floor(body.expires_in)
 			: null
 	if (expiresIn === null || expiresIn < 1) return
-	const nowSeconds = Math.floor(Date.now() / 1000)
+	const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000)
 	const snapshot: RefreshFamilySnapshot = {
 		userId: parsed.userId,
 		grantId: parsed.grantId,
-		currentRefreshTokenHash: await hashOAuthToken(body.refresh_token),
+		currentRefreshTokenHash: yield* hashOAuthToken(body.refresh_token),
 		refreshToken: body.refresh_token,
 		accessToken: body.access_token,
 		accessExpiresAt: nowSeconds + expiresIn,
@@ -504,30 +570,33 @@ async function persistRefreshFamilyFromTokenResponse(input: {
 		resource: typeof body.resource === 'string' ? body.resource : undefined,
 	}
 	const presentedHash = input.presentedRefreshToken
-		? await hashOAuthToken(input.presentedRefreshToken)
+		? yield* hashOAuthToken(input.presentedRefreshToken)
 		: null
 	rememberRefreshFamily(snapshot, presentedHash)
 	if (!canPersistRefreshFamily(input.env)) return
-	await writeRefreshFamilySnapshot(input.env, snapshot)
+	yield* writeRefreshFamilySnapshot(input.env, snapshot)
 	if (presentedHash) {
-		await writeRefreshFamilyReplay(input.env, snapshot, presentedHash)
+		yield* writeRefreshFamilyReplay(input.env, snapshot, presentedHash)
 	}
-}
+})
 
 function canPersistRefreshFamily(env: Env) {
 	return Boolean(env.BUNDLE_ARTIFACTS_KV && env.SECRET_STORE_KEY)
 }
 
-async function readGrantRefreshIds(
+const readGrantRefreshIds = Effect.fn(
+	'oauth-refresh-family.readGrantRefreshIds',
+)(function* (
 	env: Env,
 	userId: string,
 	grantId: string,
-): Promise<RefreshFamilyGrantIds | null> {
+): Effect.fn.Return<RefreshFamilyGrantIds | null, unknown> {
 	if (!env.OAUTH_KV) return null
-	const grant = await env.OAUTH_KV.get<StoredGrantRecord>(
-		`grant:${userId}:${grantId}`,
-		{ type: 'json' },
-	)
+	const grant = yield* kv('oauth-refresh-family.readGrantRefreshIds.get', () =>
+		env.OAUTH_KV.get<StoredGrantRecord>(`grant:${userId}:${grantId}`, {
+			type: 'json',
+		}),
+	).pipe(Effect.mapError(outboundCause))
 	if (!grant) return null
 	return {
 		currentRefreshTokenHash:
@@ -539,34 +608,41 @@ async function readGrantRefreshIds(
 				? grant.previousRefreshTokenId
 				: undefined,
 	}
-}
+})
 
-async function readRefreshFamilySnapshot(
-	env: Env,
-	userId: string,
-	grantId: string,
-) {
-	return readRefreshFamilySnapshotAtKey(
+const readRefreshFamilySnapshot = Effect.fn(
+	'oauth-refresh-family.readRefreshFamilySnapshot',
+)(function* (env: Env, userId: string, grantId: string) {
+	return yield* readRefreshFamilySnapshotAtKey(
 		env,
 		mcpOAuthRefreshFamilySnapshotKey(userId, grantId),
 		{ userId, grantId },
 	)
-}
+})
 
-async function readRefreshFamilySnapshotAtKey(
+const readRefreshFamilySnapshotAtKey = Effect.fn(
+	'oauth-refresh-family.readRefreshFamilySnapshotAtKey',
+)(function* (
 	env: Env,
 	key: string,
 	expected: { userId: string; grantId: string },
 ) {
 	if (!canPersistRefreshFamily(env)) return null
-	const ciphertext = await env.BUNDLE_ARTIFACTS_KV.get(key)
+	const ciphertext = yield* kv(
+		'oauth-refresh-family.readRefreshFamilySnapshotAtKey.get',
+		() => env.BUNDLE_ARTIFACTS_KV.get(key),
+	).pipe(Effect.mapError(outboundCause))
 	if (!ciphertext) return null
-	try {
+	const result3 = yield* Effect.gen(function* () {
 		const parsed = JSON.parse(
-			await decryptSecretValue(
-				env,
-				ciphertext,
-				refreshFamilySecretContext(expected.userId, expected.grantId),
+			yield* legacy(
+				'oauth-refresh-family.readRefreshFamilySnapshotAtKey.decryptSecretValue',
+				() =>
+					decryptSecretValue(
+						env,
+						ciphertext,
+						refreshFamilySecretContext(expected.userId, expected.grantId),
+					),
 			),
 		) as Partial<RefreshFamilySnapshot>
 		if (
@@ -579,72 +655,93 @@ async function readRefreshFamilySnapshotAtKey(
 			typeof parsed.tokenType !== 'string' ||
 			typeof parsed.scope !== 'string'
 		) {
-			return null
+			return { value: null } as const
 		}
 		return {
-			userId: parsed.userId,
-			grantId: parsed.grantId,
-			currentRefreshTokenHash: parsed.currentRefreshTokenHash,
-			refreshToken: parsed.refreshToken,
-			accessToken: parsed.accessToken,
-			accessExpiresAt: parsed.accessExpiresAt,
-			tokenType: parsed.tokenType,
-			scope: parsed.scope,
-			resource:
-				typeof parsed.resource === 'string' ? parsed.resource : undefined,
-		} satisfies RefreshFamilySnapshot
-	} catch {
-		return null
-	}
-}
-
-async function writeRefreshFamilySnapshot(
-	env: Env,
-	snapshot: RefreshFamilySnapshot,
-) {
-	if (!canPersistRefreshFamily(env)) return
-	const ciphertext = await encryptSecretValue(
-		env,
-		JSON.stringify(snapshot),
-		refreshFamilySecretContext(snapshot.userId, snapshot.grantId),
-	)
-	await env.BUNDLE_ARTIFACTS_KV.put(
-		mcpOAuthRefreshFamilySnapshotKey(snapshot.userId, snapshot.grantId),
-		ciphertext,
-		{ expirationTtl: mcpOAuthRefreshFamilySnapshotTtlSeconds },
-	)
-}
-
-async function writeRefreshFamilyReplay(
-	env: Env,
-	snapshot: RefreshFamilySnapshot,
-	tokenHash: string,
-) {
-	if (!canPersistRefreshFamily(env)) return
-	const ciphertext = await encryptSecretValue(
-		env,
-		JSON.stringify(snapshot),
-		refreshFamilySecretContext(snapshot.userId, snapshot.grantId),
-	)
-	await env.BUNDLE_ARTIFACTS_KV.put(
-		mcpOAuthRefreshFamilyReplayKey(
-			snapshot.userId,
-			snapshot.grantId,
-			tokenHash,
+			value: {
+				userId: parsed.userId,
+				grantId: parsed.grantId,
+				currentRefreshTokenHash: parsed.currentRefreshTokenHash,
+				refreshToken: parsed.refreshToken,
+				accessToken: parsed.accessToken,
+				accessExpiresAt: parsed.accessExpiresAt,
+				tokenType: parsed.tokenType,
+				scope: parsed.scope,
+				resource:
+					typeof parsed.resource === 'string' ? parsed.resource : undefined,
+			} satisfies RefreshFamilySnapshot,
+		} as const
+	}).pipe(
+		Effect.catchCause((cause4) =>
+			Cause.hasInterrupts(cause4)
+				? Effect.failCause(cause4)
+				: Effect.sync(() => {
+						return { value: null } as const
+					}),
 		),
-		ciphertext,
-		{ expirationTtl: mcpOAuthRefreshFamilyReplayTtlSeconds },
 	)
-}
+	return result3.value
+})
+
+const writeRefreshFamilySnapshot = Effect.fn(
+	'oauth-refresh-family.writeRefreshFamilySnapshot',
+)(function* (env: Env, snapshot: RefreshFamilySnapshot) {
+	if (!canPersistRefreshFamily(env)) return
+	const ciphertext = yield* legacy(
+		'oauth-refresh-family.writeRefreshFamilySnapshot.encryptSecretValue',
+		() =>
+			encryptSecretValue(
+				env,
+				JSON.stringify(snapshot),
+				refreshFamilySecretContext(snapshot.userId, snapshot.grantId),
+			),
+	)
+	yield* kv('oauth-refresh-family.writeRefreshFamilySnapshot.put', () =>
+		env.BUNDLE_ARTIFACTS_KV.put(
+			mcpOAuthRefreshFamilySnapshotKey(snapshot.userId, snapshot.grantId),
+			ciphertext,
+			{ expirationTtl: mcpOAuthRefreshFamilySnapshotTtlSeconds },
+		),
+	).pipe(Effect.mapError(outboundCause))
+})
+
+const writeRefreshFamilyReplay = Effect.fn(
+	'oauth-refresh-family.writeRefreshFamilyReplay',
+)(function* (env: Env, snapshot: RefreshFamilySnapshot, tokenHash: string) {
+	if (!canPersistRefreshFamily(env)) return
+	const ciphertext = yield* legacy(
+		'oauth-refresh-family.writeRefreshFamilyReplay.encryptSecretValue',
+		() =>
+			encryptSecretValue(
+				env,
+				JSON.stringify(snapshot),
+				refreshFamilySecretContext(snapshot.userId, snapshot.grantId),
+			),
+	)
+	yield* kv('oauth-refresh-family.writeRefreshFamilyReplay.put', () =>
+		env.BUNDLE_ARTIFACTS_KV.put(
+			mcpOAuthRefreshFamilyReplayKey(
+				snapshot.userId,
+				snapshot.grantId,
+				tokenHash,
+			),
+			ciphertext,
+			{ expirationTtl: mcpOAuthRefreshFamilyReplayTtlSeconds },
+		),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 function refreshFamilySecretContext(userId: string, grantId: string) {
 	return `mcp-oauth-refresh-family:${userId}:${grantId}`
 }
 
-function createFamilyTokenResponse(snapshot: RefreshFamilySnapshot) {
+const createFamilyTokenResponse = Effect.fn(
+	'oauth-refresh-family.createFamilyTokenResponse',
+)(function* (snapshot: RefreshFamilySnapshot) {
 	const expiresIn = Math.max(
 		0,
-		snapshot.accessExpiresAt - Math.floor(Date.now() / 1000),
+		snapshot.accessExpiresAt -
+			Math.floor((yield* Clock.currentTimeMillis) / 1000),
 	)
 	const body: Record<string, string | number> = {
 		access_token: snapshot.accessToken,
@@ -664,7 +761,7 @@ function createFamilyTokenResponse(snapshot: RefreshFamilySnapshot) {
 			Pragma: 'no-cache',
 		},
 	})
-}
+})
 
 function addOAuthTokenCorsHeaders(response: Response, request: Request) {
 	const origin = request.headers.get('Origin')

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	evaluateOidcAuthorizeGate,
@@ -20,12 +21,14 @@ const oidcTestEnv = {
 
 async function mintHint(claims: Record<string, unknown>) {
 	const now = Math.floor(Date.now() / 1000)
-	return signOidcJwt(oidcTestEnv, {
-		iss: 'https://heykody.dev',
-		aud: 'chatgpt-client',
-		iat: now - 7200,
-		...claims,
-	})
+	return runEdge(
+		signOidcJwt(oidcTestEnv, {
+			iss: 'https://heykody.dev',
+			aud: 'chatgpt-client',
+			iat: now - 7200,
+			...claims,
+		}),
+	)
 }
 
 test('authorize-oidc rejects implicit and hybrid response types', () => {
@@ -117,19 +120,21 @@ test('authorize-oidc gate handles prompt and max_age combinations', async () => 
 		},
 	]
 	for (const { params, noSessionIssuedAt, expected } of cases) {
-		const result = await evaluateOidcAuthorizeGate({
-			params: { ...params, responseType: 'code' },
-			session: {
-				sessionEmail: 'user@example.com',
-				sessionStableUserId: 'user-1',
-				sessionIssuedAt: noSessionIssuedAt ? undefined : Date.now(),
-			},
-			request: new Request(authorizeUrl),
-			env: {
-				OIDC_SIGNING_KEY_ID: TEST_OIDC_SIGNING_KEY_ID,
-				OIDC_SIGNING_PRIVATE_KEY_PEM: TEST_OIDC_SIGNING_PRIVATE_KEY_PEM,
-			} as unknown as Env,
-		})
+		const result = await runEdge(
+			evaluateOidcAuthorizeGate({
+				params: { ...params, responseType: 'code' },
+				session: {
+					sessionEmail: 'user@example.com',
+					sessionStableUserId: 'user-1',
+					sessionIssuedAt: noSessionIssuedAt ? undefined : Date.now(),
+				},
+				request: new Request(authorizeUrl),
+				env: {
+					OIDC_SIGNING_KEY_ID: TEST_OIDC_SIGNING_KEY_ID,
+					OIDC_SIGNING_PRIVATE_KEY_PEM: TEST_OIDC_SIGNING_PRIVATE_KEY_PEM,
+				} as unknown as Env,
+			}),
+		)
 		expect(result).toEqual(expected)
 	}
 })
@@ -155,16 +160,18 @@ test('authorize-oidc accepts expired id_token_hint when sub matches the session'
 		sub: 'user-1',
 		exp: now - 60,
 	})
-	const result = await evaluateOidcAuthorizeGate({
-		params: { responseType: 'code', idTokenHint: expiredHint },
-		session: {
-			sessionEmail: 'user@example.com',
-			sessionStableUserId: 'user-1',
-			sessionIssuedAt: Date.now(),
-		},
-		request: new Request(authorizeUrl),
-		env: oidcTestEnv,
-	})
+	const result = await runEdge(
+		evaluateOidcAuthorizeGate({
+			params: { responseType: 'code', idTokenHint: expiredHint },
+			session: {
+				sessionEmail: 'user@example.com',
+				sessionStableUserId: 'user-1',
+				sessionIssuedAt: Date.now(),
+			},
+			request: new Request(authorizeUrl),
+			env: oidcTestEnv,
+		}),
+	)
 	expect(result).toEqual({
 		ok: true,
 		treatAsSignedOut: false,
@@ -179,16 +186,18 @@ test('authorize-oidc forces re-auth when id_token_hint sub mismatches the sessio
 		sub: 'other-user',
 		exp: now + 3600,
 	})
-	const interactive = await evaluateOidcAuthorizeGate({
-		params: { responseType: 'code', idTokenHint: mismatchedHint },
-		session: {
-			sessionEmail: 'user@example.com',
-			sessionStableUserId: 'user-1',
-			sessionIssuedAt: Date.now(),
-		},
-		request: new Request(authorizeUrl),
-		env: oidcTestEnv,
-	})
+	const interactive = await runEdge(
+		evaluateOidcAuthorizeGate({
+			params: { responseType: 'code', idTokenHint: mismatchedHint },
+			session: {
+				sessionEmail: 'user@example.com',
+				sessionStableUserId: 'user-1',
+				sessionIssuedAt: Date.now(),
+			},
+			request: new Request(authorizeUrl),
+			env: oidcTestEnv,
+		}),
+	)
 	expect(interactive).toEqual({
 		ok: true,
 		treatAsSignedOut: true,
@@ -196,20 +205,22 @@ test('authorize-oidc forces re-auth when id_token_hint sub mismatches the sessio
 		requireConsent: false,
 	})
 
-	const silent = await evaluateOidcAuthorizeGate({
-		params: {
-			responseType: 'code',
-			prompt: 'none',
-			idTokenHint: mismatchedHint,
-		},
-		session: {
-			sessionEmail: 'user@example.com',
-			sessionStableUserId: 'user-1',
-			sessionIssuedAt: Date.now(),
-		},
-		request: new Request(authorizeUrl),
-		env: oidcTestEnv,
-	})
+	const silent = await runEdge(
+		evaluateOidcAuthorizeGate({
+			params: {
+				responseType: 'code',
+				prompt: 'none',
+				idTokenHint: mismatchedHint,
+			},
+			session: {
+				sessionEmail: 'user@example.com',
+				sessionStableUserId: 'user-1',
+				sessionIssuedAt: Date.now(),
+			},
+			request: new Request(authorizeUrl),
+			env: oidcTestEnv,
+		}),
+	)
 	expect(silent).toEqual({
 		ok: false,
 		error: 'Login required.',
@@ -219,16 +230,18 @@ test('authorize-oidc forces re-auth when id_token_hint sub mismatches the sessio
 })
 
 test('authorize-oidc ignores invalid id_token_hint and keeps a matching session', async () => {
-	const result = await evaluateOidcAuthorizeGate({
-		params: { responseType: 'code', idTokenHint: 'not.a.valid.jwt' },
-		session: {
-			sessionEmail: 'user@example.com',
-			sessionStableUserId: 'user-1',
-			sessionIssuedAt: Date.now(),
-		},
-		request: new Request(authorizeUrl),
-		env: oidcTestEnv,
-	})
+	const result = await runEdge(
+		evaluateOidcAuthorizeGate({
+			params: { responseType: 'code', idTokenHint: 'not.a.valid.jwt' },
+			session: {
+				sessionEmail: 'user@example.com',
+				sessionStableUserId: 'user-1',
+				sessionIssuedAt: Date.now(),
+			},
+			request: new Request(authorizeUrl),
+			env: oidcTestEnv,
+		}),
+	)
 	expect(result).toEqual({
 		ok: true,
 		treatAsSignedOut: false,

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
@@ -91,8 +92,8 @@ async function insertUser(sqlite: DatabaseSync, username: string) {
 }
 
 test('reserved username KV overrides, fallback, memo, permanent lock, and conflicts', async () => {
-	expect(await isEffectivelyReservedUsername('faq')).toBe(true)
-	expect(await isEffectivelyReservedUsername('alice')).toBe(false)
+	expect(await runEdge(isEffectivelyReservedUsername('faq'))).toBe(true)
+	expect(await runEdge(isEffectivelyReservedUsername('alice'))).toBe(false)
 
 	const { env: envWithOverride } = overrideEnv(['brandnew'], ['faq'])
 	const overrideCases = [
@@ -104,7 +105,7 @@ test('reserved username KV overrides, fallback, memo, permanent lock, and confli
 	]
 	expect(
 		await mismatches(overrideCases, (username) =>
-			isEffectivelyReservedUsername(username, envWithOverride),
+			runEdge(isEffectivelyReservedUsername(username, envWithOverride)),
 		),
 	).toEqual([])
 	const errorCases = [
@@ -115,17 +116,17 @@ test('reserved username KV overrides, fallback, memo, permanent lock, and confli
 		await mismatches(
 			errorCases,
 			async (username) =>
-				(await getEffectiveReservedUsernameError(username, envWithOverride)) !==
-				null,
+				(await runEdge(
+					getEffectiveReservedUsernameError(username, envWithOverride),
+				)) !== null,
 		),
 	).toEqual([])
 	expect(
 		await mismatches(
 			errorCases,
 			async (username) =>
-				(await getEffectiveUsernameValidationError(
-					username,
-					envWithOverride,
+				(await runEdge(
+					getEffectiveUsernameValidationError(username, envWithOverride),
 				)) !== null,
 		),
 	).toEqual([])
@@ -143,17 +144,23 @@ test('reserved username KV overrides, fallback, memo, permanent lock, and confli
 	]
 	expect(
 		await mismatches(swearValidationCases, (username) =>
-			getEffectiveUsernameValidationError(username, swearEnv),
+			runEdge(getEffectiveUsernameValidationError(username, swearEnv)),
 		),
 	).toEqual([])
-	expect(await isEffectivelyReservedUsername('fuck_you', swearEnv)).toBe(true)
-	expect(await isEffectivelyReservedUsername('super_fuck', swearEnv)).toBe(true)
+	expect(
+		await runEdge(isEffectivelyReservedUsername('fuck_you', swearEnv)),
+	).toBe(true)
+	expect(
+		await runEdge(isEffectivelyReservedUsername('super_fuck', swearEnv)),
+	).toBe(true)
 
 	consoleWarn.mockImplementation(() => {})
 	expect(
-		await isEffectivelyReservedUsername(
-			'faq',
-			createEnv(createMemoryKv({ [reservedUsernamesKvKey]: '{not-json' })),
+		await runEdge(
+			isEffectivelyReservedUsername(
+				'faq',
+				createEnv(createMemoryKv({ [reservedUsernamesKvKey]: '{not-json' })),
+			),
 		),
 	).toBe(true)
 	expect(consoleWarn).toHaveBeenCalledWith(
@@ -165,11 +172,17 @@ test('reserved username KV overrides, fallback, memo, permanent lock, and confli
 	try {
 		const { kv: memoKv, env: memoEnv } = overrideEnv(['brandnew'])
 		const getSpy = vi.spyOn(memoKv, 'get')
-		expect(await isEffectivelyReservedUsername('brandnew', memoEnv)).toBe(true)
-		expect(await isEffectivelyReservedUsername('brandnew', memoEnv)).toBe(true)
+		expect(
+			await runEdge(isEffectivelyReservedUsername('brandnew', memoEnv)),
+		).toBe(true)
+		expect(
+			await runEdge(isEffectivelyReservedUsername('brandnew', memoEnv)),
+		).toBe(true)
 		expect(getSpy).toHaveBeenCalledTimes(1)
 		await vi.advanceTimersByTimeAsync(30_000)
-		expect(await isEffectivelyReservedUsername('brandnew', memoEnv)).toBe(true)
+		expect(
+			await runEdge(isEffectivelyReservedUsername('brandnew', memoEnv)),
+		).toBe(true)
 		expect(getSpy).toHaveBeenCalledTimes(2)
 	} finally {
 		vi.useRealTimers()
@@ -179,18 +192,24 @@ test('reserved username KV overrides, fallback, memo, permanent lock, and confli
 	const edit = (
 		change: typeof addReservedUsernames,
 		usernames: Array<string>,
-	) => change({ env: setEnv, usernames, updatedBy: 'admin-stable-id' })
+	) => runEdge(change({ env: setEnv, usernames, updatedBy: 'admin-stable-id' }))
 	const added = await edit(addReservedUsernames, [' BrandNew ', 'faq'])
 	expect(added.added).toEqual(['brandnew'])
 	expect(added.removed).toEqual([])
-	expect(await isEffectivelyReservedUsername('brandnew', setEnv)).toBe(true)
+	expect(await runEdge(isEffectivelyReservedUsername('brandnew', setEnv))).toBe(
+		true,
+	)
 	expect((await edit(addReservedUsernames, ['faq'])).removed).toEqual([])
 
 	await edit(removeReservedUsernames, ['faq'])
-	expect((await loadReservedUsernameRecord(setEnv)).removed).toEqual(['faq'])
-	expect(await isEffectivelyReservedUsername('faq', setEnv)).toBe(false)
+	expect((await runEdge(loadReservedUsernameRecord(setEnv))).removed).toEqual([
+		'faq',
+	])
+	expect(await runEdge(isEffectivelyReservedUsername('faq', setEnv))).toBe(
+		false,
+	)
 	await edit(removeReservedUsernames, ['brandnew'])
-	expect((await loadReservedUsernameRecord(setEnv)).added).toEqual([])
+	expect((await runEdge(loadReservedUsernameRecord(setEnv))).added).toEqual([])
 	await expect(
 		edit(removeReservedUsernames, ['kody', 'support']),
 	).rejects.toBeInstanceOf(PermanentlyReservedUsernameError)
@@ -199,10 +218,10 @@ test('reserved username KV overrides, fallback, memo, permanent lock, and confli
 	const conflictStableId = await insertUser(sqlite, 'brandnew')
 	const collideStableId = await insertUser(sqlite, 'fuckyou')
 	expect(
-		await findReservedUsernameConflicts(
-			db,
-			new Set(['brandnew', 'faq', 'fuck']),
-			['fuck'],
+		await runEdge(
+			findReservedUsernameConflicts(db, new Set(['brandnew', 'faq', 'fuck']), [
+				'fuck',
+			]),
 		),
 	).toEqual([
 		{ username: 'brandnew', stableUserId: conflictStableId },
@@ -216,23 +235,33 @@ test('admin snapshot confirms a write from another request env despite a warm va
 		const kv = createMemoryKv()
 		const reader = { ...createEnv(kv), APP_DB: db }
 		const writer = { ...createEnv(kv), APP_DB: db }
-		expect((await loadReservedUsernameRecord(reader)).added).toEqual([])
-		await addReservedUsernames({
-			env: writer,
-			usernames: ['reserved-test'],
-			updatedBy: 'admin-stable-id',
-		})
+		expect((await runEdge(loadReservedUsernameRecord(reader))).added).toEqual(
+			[],
+		)
+		await runEdge(
+			addReservedUsernames({
+				env: writer,
+				usernames: ['reserved-test'],
+				updatedBy: 'admin-stable-id',
+			}),
+		)
 		// The cached validation record demonstrates the independent env memo.
-		expect((await loadReservedUsernameRecord(reader)).added).toEqual([])
-		expect((await loadReservedUsernameAdminSnapshot(reader)).added).toEqual([
-			'reserved-test',
-		])
-		await removeReservedUsernames({
-			env: writer,
-			usernames: ['reserved-test'],
-			updatedBy: 'admin-stable-id',
-		})
-		expect((await loadReservedUsernameAdminSnapshot(reader)).added).toEqual([])
+		expect((await runEdge(loadReservedUsernameRecord(reader))).added).toEqual(
+			[],
+		)
+		expect(
+			(await runEdge(loadReservedUsernameAdminSnapshot(reader))).added,
+		).toEqual(['reserved-test'])
+		await runEdge(
+			removeReservedUsernames({
+				env: writer,
+				usernames: ['reserved-test'],
+				updatedBy: 'admin-stable-id',
+			}),
+		)
+		expect(
+			(await runEdge(loadReservedUsernameAdminSnapshot(reader))).added,
+		).toEqual([])
 	} finally {
 		sqlite.close()
 	}

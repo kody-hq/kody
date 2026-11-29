@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	applyD1Migrations,
 	createExecutionContext,
@@ -194,14 +195,16 @@ test('pending, slow_down, deny, and expiry', async () => {
 
 	const denied = await startDevice()
 	await expect(
-		decideDeviceAuthorizationForPerson({
-			request: verificationRequest(),
-			env,
-			user: person,
-			userCode: denied.user_code,
-			decision: 'deny',
-			orgSlug: null,
-		}),
+		runEdge(
+			decideDeviceAuthorizationForPerson({
+				request: verificationRequest(),
+				env,
+				user: person,
+				userCode: denied.user_code,
+				decision: 'deny',
+				orgSlug: null,
+			}),
+		),
 	).resolves.toEqual({ kind: 'denied' })
 	await allowNextPoll()
 	expect((await poll(denied.device_code)).body.error).toBe('access_denied')
@@ -214,12 +217,14 @@ test('pending, slow_down, deny, and expiry', async () => {
 		.run()
 	expect((await poll(expired.device_code)).body.error).toBe('expired_token')
 	await expect(
-		lookupDeviceAuthorization({
-			request: verificationRequest(),
-			env,
-			user: person,
-			userCode: expired.user_code,
-		}),
+		runEdge(
+			lookupDeviceAuthorization({
+				request: verificationRequest(),
+				env,
+				user: person,
+				userCode: expired.user_code,
+			}),
+		),
 	).resolves.toEqual({ kind: 'not_found' })
 })
 
@@ -227,12 +232,14 @@ test('approved device gets provider tokens once; a reused device_code is refused
 	serveCliMetadata()
 	const person = await seedPerson()
 	const started = await startDevice()
-	const lookup = await lookupDeviceAuthorization({
-		request: verificationRequest(),
-		env,
-		user: person,
-		userCode: started.user_code.toLowerCase(),
-	})
+	const lookup = await runEdge(
+		lookupDeviceAuthorization({
+			request: verificationRequest(),
+			env,
+			user: person,
+			userCode: started.user_code.toLowerCase(),
+		}),
+	)
 	expect(lookup).toMatchObject({
 		kind: 'found',
 		request: {
@@ -242,14 +249,16 @@ test('approved device gets provider tokens once; a reused device_code is refused
 		},
 	})
 	await expect(
-		decideDeviceAuthorizationForPerson({
-			request: verificationRequest(),
-			env,
-			user: person,
-			userCode: started.user_code,
-			decision: 'approve',
-			orgSlug: null,
-		}),
+		runEdge(
+			decideDeviceAuthorizationForPerson({
+				request: verificationRequest(),
+				env,
+				user: person,
+				userCode: started.user_code,
+				decision: 'approve',
+				orgSlug: null,
+			}),
+		),
 	).resolves.toEqual({ kind: 'approved' })
 
 	const granted = await poll(started.device_code)
@@ -273,21 +282,25 @@ test('user code guesses are rate limited per person, and misses keep their slot'
 		attempt += 1
 	) {
 		await expect(
-			lookupDeviceAuthorization({
-				request: verificationRequest(`192.0.2.${100 + attempt}`),
-				env,
-				user: person,
-				userCode: 'BBBB-BBBB',
-			}),
+			runEdge(
+				lookupDeviceAuthorization({
+					request: verificationRequest(`192.0.2.${100 + attempt}`),
+					env,
+					user: person,
+					userCode: 'BBBB-BBBB',
+				}),
+			),
 		).resolves.toEqual({ kind: 'not_found' })
 	}
 	await expect(
-		lookupDeviceAuthorization({
-			request: verificationRequest('192.0.2.200'),
-			env,
-			user: person,
-			userCode: started.user_code,
-		}),
+		runEdge(
+			lookupDeviceAuthorization({
+				request: verificationRequest('192.0.2.200'),
+				env,
+				user: person,
+				userCode: started.user_code,
+			}),
+		),
 	).resolves.toMatchObject({ kind: 'rate_limited' })
 })
 
@@ -301,12 +314,14 @@ test('a sign-in started for an org the person cannot use offers no org to approv
 	})
 	const started = (await response.json()) as DeviceStart
 	await expect(
-		lookupDeviceAuthorization({
-			request: verificationRequest('192.0.2.77'),
-			env,
-			user: person,
-			userCode: started.user_code,
-		}),
+		runEdge(
+			lookupDeviceAuthorization({
+				request: verificationRequest('192.0.2.77'),
+				env,
+				user: person,
+				userCode: started.user_code,
+			}),
+		),
 	).resolves.toMatchObject({
 		kind: 'found',
 		request: {

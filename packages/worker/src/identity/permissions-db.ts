@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
@@ -63,10 +67,9 @@ export function userRolesAndPermissionsByStableIdStatement(
  * from this user's roles (mcp-auth-cache.ts) misses on the next request.
  * Runs in the same batch as the user_roles write.
  */
-function bumpPersonalOrgEpochForUserRowStatement(
-	db: D1Database,
-	userId: number,
-) {
+const bumpPersonalOrgEpochForUserRowStatement = Effect.fn(
+	'permissions-db.bumpPersonalOrgEpochForUserRowStatement',
+)(function* (db: D1Database, userId: number) {
 	return db
 		.prepare(
 			`UPDATE orgs
@@ -75,58 +78,76 @@ function bumpPersonalOrgEpochForUserRowStatement(
 			   SELECT stable_user_id FROM users WHERE id = ?${andLiveDeletedAtSql()}
 			 )${andLiveDeletedAtSql()}`,
 		)
-		.bind(new Date().toISOString(), userId)
-}
+		.bind(new Date(yield* Clock.currentTimeMillis).toISOString(), userId)
+})
 
 function changesOf(result: D1Result | undefined) {
 	return result?.meta?.changes ?? 0
 }
 
-export async function getUserRolesAndPermissions(
+export const getUserRolesAndPermissions = Effect.fn(
+	'permissions-db.getUserRolesAndPermissions',
+)(function* (
 	db: D1Database,
 	userId: number,
-): Promise<{ roles: Array<RoleName>; permissions: Array<PermissionString> }> {
+): Effect.fn.Return<
+	{ roles: Array<RoleName>; permissions: Array<PermissionString> },
+	unknown
+> {
 	// LEFT JOIN permissions so role membership still resolves when a role has
 	// no permission rows yet (background package callers need roles for admin
 	// capability discovery and execute-time checks).
-	const result = await db
-		.prepare(
-			`SELECT DISTINCT r.name AS role_name, p.action, p.entity, p.access
+	const result = yield* d1(
+		'permissions-db.getUserRolesAndPermissions.all',
+		() =>
+			db
+				.prepare(
+					`SELECT DISTINCT r.name AS role_name, p.action, p.entity, p.access
 			 FROM user_roles ur
 			 INNER JOIN roles r ON r.id = ur.role_id
 			 LEFT JOIN role_permissions rp ON rp.role_id = r.id
 			 LEFT JOIN permissions p ON p.id = rp.permission_id
 			 WHERE ur.user_id = ?`,
-		)
-		.bind(userId)
-		.all<PermissionRow>()
+				)
+				.bind(userId)
+				.all<PermissionRow>(),
+	).pipe(Effect.mapError(outboundCause))
 
 	return parseUserRolesAndPermissionRows(result.results)
-}
+})
 
 /**
  * The site roles and permissions person `stableUserId` holds right now, read
  * from D1 (the background caller's roles are cached). Null when that person
  * is missing, deleted, being deleted, or suspended.
  */
-export async function getActiveStableUserRolesAndPermissions(
+export const getActiveStableUserRolesAndPermissions = Effect.fn(
+	'permissions-db.getActiveStableUserRolesAndPermissions',
+)(function* (
 	db: D1Database,
 	stableUserId: string,
-): Promise<{
-	roles: Array<RoleName>
-	permissions: Array<PermissionString>
-} | null> {
-	const user = await db
-		.prepare(
-			`SELECT id FROM users
+): Effect.fn.Return<
+	{
+		roles: Array<RoleName>
+		permissions: Array<PermissionString>
+	} | null,
+	unknown
+> {
+	const user = yield* d1(
+		'permissions-db.getActiveStableUserRolesAndPermissions.first',
+		() =>
+			db
+				.prepare(
+					`SELECT id FROM users
 			 WHERE stable_user_id = ?
 			   AND suspended_at IS NULL AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(stableUserId)
-		.first<{ id: number }>()
+				)
+				.bind(stableUserId)
+				.first<{ id: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!user) return null
-	return await getUserRolesAndPermissions(db, user.id)
-}
+	return yield* getUserRolesAndPermissions(db, user.id)
+})
 
 function isMissingRbacTableError(error: unknown) {
 	if (!(error instanceof Error)) return false
@@ -141,73 +162,113 @@ function isMissingRbacTableError(error: unknown) {
  * List stable user ids for every user holding the admin role. Returns an empty
  * list on pre-RBAC databases so callers can treat "no RBAC tables" as "no admins".
  */
-export async function listAdminStableUserIds(
-	db: D1Database,
-): Promise<Array<string>> {
-	try {
-		const result = await db
-			.prepare(
-				`SELECT DISTINCT u.stable_user_id
+export const listAdminStableUserIds = Effect.fn(
+	'permissions-db.listAdminStableUserIds',
+)(function* (db: D1Database): Effect.fn.Return<Array<string>, unknown> {
+	const result1 = yield* Effect.gen(function* () {
+		const result = yield* d1('permissions-db.listAdminStableUserIds.all', () =>
+			db
+				.prepare(
+					`SELECT DISTINCT u.stable_user_id
 				 FROM users u
 				 INNER JOIN user_roles ur ON ur.user_id = u.id
 				 INNER JOIN roles r ON r.id = ur.role_id
 				 WHERE r.name = 'admin'${andLiveDeletedAtSql()}`,
-			)
-			.all<{ stable_user_id: string }>()
-		return [...new Set((result.results ?? []).map((row) => row.stable_user_id))]
-	} catch (error) {
-		if (isMissingRbacTableError(error)) return []
-		throw error
-	}
-}
+				)
+				.all<{ stable_user_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		return {
+			value: [
+				...new Set((result.results ?? []).map((row) => row.stable_user_id)),
+			],
+		} as const
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause2)
+						if (isMissingRbacTableError(error)) return { value: [] } as const
+						return yield* Effect.fail(error)
+					}),
+		),
+	)
+	return [...result1.value]
+})
 
-export async function assignUserRole(input: {
-	db: D1Database
-	userId: number
-	roleName: RoleName
-}): Promise<{ assigned: boolean }> {
-	const [result] = await input.db.batch([
-		input.db
-			.prepare(
-				`INSERT OR IGNORE INTO user_roles (user_id, role_id)
+export const assignUserRole = Effect.fn('permissions-db.assignUserRole')(
+	function* (input: {
+		db: D1Database
+		userId: number
+		roleName: RoleName
+	}): Effect.fn.Return<{ assigned: boolean }, unknown> {
+		const [result] = yield* Effect.gen(function* () {
+			const value3 = yield* bumpPersonalOrgEpochForUserRowStatement(
+				input.db,
+				input.userId,
+			)
+			return yield* d1('permissions-db.assignUserRole.batch', () =>
+				input.db.batch([
+					input.db
+						.prepare(
+							`INSERT OR IGNORE INTO user_roles (user_id, role_id)
 				 SELECT ?, id FROM roles WHERE name = ?`,
-			)
-			.bind(input.userId, input.roleName),
-		bumpPersonalOrgEpochForUserRowStatement(input.db, input.userId),
-	])
-	return { assigned: changesOf(result) > 0 }
-}
+						)
+						.bind(input.userId, input.roleName),
+					value3,
+				]),
+			).pipe(Effect.mapError(outboundCause))
+		})
+		return { assigned: changesOf(result) > 0 }
+	},
+)
 
-export async function removeUserRole(input: {
-	db: D1Database
-	userId: number
-	roleName: RoleName
-}) {
-	await input.db.batch([
-		input.db
-			.prepare(
-				`DELETE FROM user_roles
+export const removeUserRole = Effect.fn('permissions-db.removeUserRole')(
+	function* (input: { db: D1Database; userId: number; roleName: RoleName }) {
+		yield* Effect.gen(function* () {
+			const value4 = yield* bumpPersonalOrgEpochForUserRowStatement(
+				input.db,
+				input.userId,
+			)
+			return yield* d1('permissions-db.removeUserRole.batch', () =>
+				input.db.batch([
+					input.db
+						.prepare(
+							`DELETE FROM user_roles
 				 WHERE user_id = ?
 				   AND role_id = (SELECT id FROM roles WHERE name = ?)`,
-			)
-			.bind(input.userId, input.roleName),
-		bumpPersonalOrgEpochForUserRowStatement(input.db, input.userId),
-	])
-}
+						)
+						.bind(input.userId, input.roleName),
+					value4,
+				]),
+			).pipe(Effect.mapError(outboundCause))
+		})
+	},
+)
 
 /**
  * Removes the admin role from a user only while at least one other admin
  * remains. The count check lives inside the DELETE statement so concurrent
  * removals cannot both pass a stale pre-check and leave zero admins.
  */
-export async function removeAdminRolePreservingLastAdmin(input: {
+export const removeAdminRolePreservingLastAdmin = Effect.fn(
+	'permissions-db.removeAdminRolePreservingLastAdmin',
+)(function* (input: {
 	db: D1Database
 	userId: number
-}): Promise<{ removed: boolean }> {
-	const [result] = await input.db.batch([
-		input.db
-			.prepare(
-				`DELETE FROM user_roles
+}): Effect.fn.Return<{ removed: boolean }, unknown> {
+	const [result] = yield* Effect.gen(function* () {
+		const value5 = yield* bumpPersonalOrgEpochForUserRowStatement(
+			input.db,
+			input.userId,
+		)
+		return yield* d1(
+			'permissions-db.removeAdminRolePreservingLastAdmin.batch',
+			() =>
+				input.db.batch([
+					input.db
+						.prepare(
+							`DELETE FROM user_roles
 				 WHERE user_id = ?
 				   AND role_id = (SELECT id FROM roles WHERE name = 'admin')
 				   AND (
@@ -217,9 +278,11 @@ export async function removeAdminRolePreservingLastAdmin(input: {
 				     INNER JOIN users u ON u.id = ur.user_id AND u.deleted_at IS NULL
 				     WHERE r.name = 'admin'
 				   ) > 1`,
-			)
-			.bind(input.userId),
-		bumpPersonalOrgEpochForUserRowStatement(input.db, input.userId),
-	])
+						)
+						.bind(input.userId),
+					value5,
+				]),
+		).pipe(Effect.mapError(outboundCause))
+	})
 	return { removed: changesOf(result) > 0 }
-}
+})

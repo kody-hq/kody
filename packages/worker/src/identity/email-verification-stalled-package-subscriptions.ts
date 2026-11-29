@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import {
@@ -15,24 +17,30 @@ const userEmailVerificationStalledSubscriptionActorTokenId =
  * carries `accepted`, and a missed invoke is logged rather than failing
  * the hourly scan.
  */
-export async function dispatchUserEmailVerificationStalledSubscriptionEvent(input: {
+export const dispatchUserEmailVerificationStalledSubscriptionEvent = Effect.fn(
+	'email-verification-stalled-package-subscriptions.dispatchUserEmailVerificationStalledSubscriptionEvent',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	event: UserEmailVerificationStalledEvent
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	return await dispatchAdminPackageSubscriptionEvent({
-		env: input.env,
-		baseUrl,
-		topic: input.event.event,
-		getParams: () => input.event as Record<string, unknown>,
-		source: 'user-email-verification-stalled',
-		buildIdempotencyKey: (savedPackage) =>
-			buildUserEmailVerificationStalledIdempotencyKey({
-				event: input.event,
-				packageId: savedPackage.id,
+	return yield* legacy(
+		'email-verification-stalled-package-subscriptions.dispatchUserEmailVerificationStalledSubscriptionEvent.dispatchAdminPackageSubscriptionEvent',
+		() =>
+			dispatchAdminPackageSubscriptionEvent({
+				env: input.env,
+				baseUrl,
+				topic: input.event.event,
+				getParams: () => input.event as Record<string, unknown>,
+				source: 'user-email-verification-stalled',
+				buildIdempotencyKey: (savedPackage) =>
+					buildUserEmailVerificationStalledIdempotencyKey({
+						event: input.event,
+						packageId: savedPackage.id,
+					}),
+				actorTokenId: userEmailVerificationStalledSubscriptionActorTokenId,
+				waitUntil: input.waitUntil,
 			}),
-		actorTokenId: userEmailVerificationStalledSubscriptionActorTokenId,
-		waitUntil: input.waitUntil,
-	})
-}
+	)
+})

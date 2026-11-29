@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	number,
 	nullable,
@@ -252,25 +257,36 @@ function mapRow(row: Record<string, unknown>): ApiTokenRecord {
 	}
 }
 
-export function getApiTokenStatus(
+export const getApiTokenStatus = Effect.fn('service.getApiTokenStatus')(
+	function* (
+		record: ApiTokenRecord,
+		now?: Date,
+	): Effect.fn.Return<ApiTokenStatus, unknown> {
+		now ??= new Date(yield* Clock.currentTimeMillis)
+		return getApiTokenStatusAt(record, now)
+	},
+)
+
+function getApiTokenStatusAt(
 	record: ApiTokenRecord,
-	now: Date = new Date(),
+	now: Date,
 ): ApiTokenStatus {
 	if (record.revoked_at) return 'revoked'
 	return Date.parse(record.expires_at) > now.getTime() ? 'active' : 'expired'
 }
 
-export function toApiTokenView(
+export const toApiTokenView = Effect.fn('service.toApiTokenView')(function* (
 	record: ApiTokenRecord,
-	now: Date = new Date(),
-): ApiTokenView {
+	now?: Date,
+): Effect.fn.Return<ApiTokenView, unknown> {
+	now ??= new Date(yield* Clock.currentTimeMillis)
 	return {
 		id: record.id,
 		name: record.name,
 		org_id: record.org_id,
 		org_binding: record.org_binding,
 		scopes: record.scopes,
-		status: getApiTokenStatus(record, now),
+		status: getApiTokenStatusAt(record, now),
 		idle_ttl_seconds: record.idle_ttl_seconds,
 		expires_at: record.expires_at,
 		max_expires_at: record.max_expires_at,
@@ -281,7 +297,7 @@ export function toApiTokenView(
 		revoked_at: record.revoked_at,
 		profile_id: record.profile_id ?? null,
 	}
-}
+})
 
 function addSeconds(date: Date, seconds: number) {
 	return new Date(date.getTime() + seconds * 1000)
@@ -327,28 +343,28 @@ function readTokenName(name: string) {
 	return trimmed
 }
 
-async function hashSecret(secret: string) {
-	return sha256Hex(secret)
-}
+const hashSecret = Effect.fn('service.hashSecret')(function* (secret: string) {
+	return yield* legacy('service.hashSecret.sha256Hex', () => sha256Hex(secret))
+})
 
-async function pruneInactiveApiTokens(input: {
-	db: D1Database
-	userId: string
-	now: Date
-}) {
-	const cutoff = addSeconds(
-		input.now,
-		-apiTokenPolicy.inactiveRetentionSeconds,
-	).toISOString()
-	await input.db
-		.prepare(
-			`DELETE FROM api_tokens
+const pruneInactiveApiTokens = Effect.fn('service.pruneInactiveApiTokens')(
+	function* (input: { db: D1Database; userId: string; now: Date }) {
+		const cutoff = addSeconds(
+			input.now,
+			-apiTokenPolicy.inactiveRetentionSeconds,
+		).toISOString()
+		yield* d1('service.pruneInactiveApiTokens.run', () =>
+			input.db
+				.prepare(
+					`DELETE FROM api_tokens
 			WHERE user_id = ?
 				AND (revoked_at < ? OR expires_at < ?)${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.userId, cutoff, cutoff)
-		.run()
-}
+				)
+				.bind(input.userId, cutoff, cutoff)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 type ApiTokenPool = 'person' | 'profile'
 
@@ -364,24 +380,28 @@ function apiTokenPoolCap(pool: ApiTokenPool) {
 		: apiTokenPolicy.maxActiveTokensPerUser
 }
 
-async function countActiveApiTokens(input: {
-	db: D1Database
-	userId: string
-	now: Date
-	pool: ApiTokenPool
-}) {
-	const row = await input.db
-		.prepare(
-			`SELECT COUNT(*) AS count
+const countActiveApiTokens = Effect.fn('service.countActiveApiTokens')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		now: Date
+		pool: ApiTokenPool
+	}) {
+		const row = yield* d1('service.countActiveApiTokens.first', () =>
+			input.db
+				.prepare(
+					`SELECT COUNT(*) AS count
 			FROM api_tokens
 			WHERE user_id = ?
 				AND revoked_at IS NULL
 				AND expires_at > ?${apiTokenPoolSql(input.pool)}${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.userId, input.now.toISOString())
-		.first<{ count: number }>()
-	return Number(row?.count ?? 0)
-}
+				)
+				.bind(input.userId, input.now.toISOString())
+				.first<{ count: number }>(),
+		).pipe(Effect.mapError(outboundCause))
+		return Number(row?.count ?? 0)
+	},
+)
 
 /**
  * Remaining life until the token stops working: time until the stored
@@ -396,25 +416,29 @@ export function apiTokenRemainingLifeMs(
 	return Date.parse(record.expires_at) - now.getTime()
 }
 
-async function listActiveApiTokenRecords(input: {
+const listActiveApiTokenRecords = Effect.fn(
+	'service.listActiveApiTokenRecords',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	now: Date
 	pool: ApiTokenPool
 }) {
-	const rows = await input.db
-		.prepare(
-			`SELECT *
+	const rows = yield* d1('service.listActiveApiTokenRecords.all', () =>
+		input.db
+			.prepare(
+				`SELECT *
 			FROM api_tokens
 			WHERE user_id = ?
 				AND revoked_at IS NULL
 				AND expires_at > ?${apiTokenPoolSql(input.pool)}${andLiveDeletedAtSql()}
 			ORDER BY created_at ASC, id ASC`,
-		)
-		.bind(input.userId, input.now.toISOString())
-		.all<Record<string, unknown>>()
+			)
+			.bind(input.userId, input.now.toISOString())
+			.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map(mapRow)
-}
+})
 
 /**
  * When the account is at or over the active-token cap, revoke active tokens
@@ -424,60 +448,66 @@ async function listActiveApiTokenRecords(input: {
  * concurrent sibling mint is not revoked by post-insert healing. Applies to
  * every mint via `mintApiToken`.
  */
-async function reclaimApiTokenSlots(input: {
-	db: D1Database
-	userId: string
-	now: Date
-	pool: ApiTokenPool
-	excludeTokenIds?: ReadonlyArray<string>
-	/** ISO timestamp: only reclaim rows with created_at strictly earlier. */
-	onlyCreatedBefore?: string
-	slotsNeeded: number
-}) {
-	const excluded = new Set(
-		(input.excludeTokenIds ?? []).filter((id) => typeof id === 'string' && id),
-	)
-	let activeCount = await countActiveApiTokens(input)
-	const cap = apiTokenPoolCap(input.pool)
-	while (activeCount + input.slotsNeeded > cap) {
-		const active = await listActiveApiTokenRecords(input)
-		const candidates = active
-			.filter((record) => {
-				if (excluded.has(record.id)) return false
-				if (
-					input.onlyCreatedBefore &&
-					!(record.created_at < input.onlyCreatedBefore)
-				) {
-					return false
-				}
-				return true
+const reclaimApiTokenSlots = Effect.fn('service.reclaimApiTokenSlots')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		now: Date
+		pool: ApiTokenPool
+		excludeTokenIds?: ReadonlyArray<string>
+		/** ISO timestamp: only reclaim rows with created_at strictly earlier. */
+		onlyCreatedBefore?: string
+		slotsNeeded: number
+	}) {
+		const excluded = new Set(
+			(input.excludeTokenIds ?? []).filter(
+				(id) => typeof id === 'string' && id,
+			),
+		)
+		let activeCount = yield* countActiveApiTokens(input)
+		const cap = apiTokenPoolCap(input.pool)
+		while (activeCount + input.slotsNeeded > cap) {
+			const active = yield* listActiveApiTokenRecords(input)
+			const candidates = active
+				.filter((record) => {
+					if (excluded.has(record.id)) return false
+					if (
+						input.onlyCreatedBefore &&
+						!(record.created_at < input.onlyCreatedBefore)
+					) {
+						return false
+					}
+					return true
+				})
+				.sort((left, right) => {
+					const lifeDiff =
+						apiTokenRemainingLifeMs(left, input.now) -
+						apiTokenRemainingLifeMs(right, input.now)
+					if (lifeDiff !== 0) return lifeDiff
+					return left.id.localeCompare(right.id)
+				})
+			const victim = candidates[0]
+			if (!victim) {
+				// Soft overshoot from concurrent sibling mints; next mint heals.
+				if (input.onlyCreatedBefore && input.slotsNeeded === 0) return
+				return yield* Effect.fail(
+					new McpCallerError(
+						input.pool === 'profile'
+							? `This account already has ${cap} active profile tokens and none can be reclaimed (protected tokens cannot be revoked). Revoke one before minting another.`
+							: `This account already has ${cap} active API tokens and none can be reclaimed (protected tokens cannot be revoked). Revoke one before minting another.`,
+					),
+				)
+			}
+			yield* revokeApiToken({
+				db: input.db,
+				userId: input.userId,
+				tokenId: victim.id,
+				now: input.now,
 			})
-			.sort((left, right) => {
-				const lifeDiff =
-					apiTokenRemainingLifeMs(left, input.now) -
-					apiTokenRemainingLifeMs(right, input.now)
-				if (lifeDiff !== 0) return lifeDiff
-				return left.id.localeCompare(right.id)
-			})
-		const victim = candidates[0]
-		if (!victim) {
-			// Soft overshoot from concurrent sibling mints; next mint heals.
-			if (input.onlyCreatedBefore && input.slotsNeeded === 0) return
-			throw new McpCallerError(
-				input.pool === 'profile'
-					? `This account already has ${cap} active profile tokens and none can be reclaimed (protected tokens cannot be revoked). Revoke one before minting another.`
-					: `This account already has ${cap} active API tokens and none can be reclaimed (protected tokens cannot be revoked). Revoke one before minting another.`,
-			)
+			activeCount = yield* countActiveApiTokens(input)
 		}
-		await revokeApiToken({
-			db: input.db,
-			userId: input.userId,
-			tokenId: victim.id,
-			now: input.now,
-		})
-		activeCount = await countActiveApiTokens(input)
-	}
-}
+	},
+)
 
 /**
  * The token doing the minting, when a token mints a token. A child token can
@@ -491,141 +521,162 @@ export type ApiTokenMintParent = {
 	profileId?: string | null
 }
 
-export async function mintApiToken(input: {
-	db: D1Database
-	userId: string
-	/**
-	 * Org this token is bound to when `orgBinding` is `org`. Defaults to the
-	 * caller's personal org (`userId`). Ignored for auth when `orgBinding` is
-	 * `user` (still stored as the personal org for NOT NULL / display).
-	 */
-	orgId?: string
-	/**
-	 * `org` (default): fixed org from `orgId`. `user`: person-owned; each
-	 * request selects an org via `?org=` (default personal).
-	 */
-	orgBinding?: ApiTokenOrgBinding
-	name: string
-	scopes: ReadonlyArray<unknown>
-	idleTtlSeconds: number
-	maxLifetimeSeconds: number
-	createdVia: ApiTokenCreatedVia
-	parent?: ApiTokenMintParent
-	/**
-	 * Profile (ADR 0092) the token acts as. The caller has already checked the
-	 * minter may act for it (`resolveProfileTokenTarget`).
-	 */
-	profileId?: string | null
-	/** Earliest expiry across the profile chain; the token never outlives it. */
-	profileMaxExpiresAt?: string | null
-	/** Never reclaimed when the active-token pool is full. */
-	excludeTokenId?: string
-	now?: Date
-}): Promise<ApiTokenSecretView> {
-	const now = input.now ?? new Date()
-	const name = readTokenName(input.name)
-	const orgBinding: ApiTokenOrgBinding =
-		input.orgBinding === 'user' ? 'user' : 'org'
-	const orgId =
-		orgBinding === 'user' ? input.userId : input.orgId?.trim() || input.userId
-	let scopes: Array<ApiTokenScope>
-	try {
-		scopes = normalizeApiTokenScopes(input.scopes)
-	} catch (error) {
-		throw new McpCallerError(
-			error instanceof Error ? error.message : String(error),
+export const mintApiToken = Effect.fn('service.mintApiToken')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		/**
+		 * Org this token is bound to when `orgBinding` is `org`. Defaults to the
+		 * caller's personal org (`userId`). Ignored for auth when `orgBinding` is
+		 * `user` (still stored as the personal org for NOT NULL / display).
+		 */
+		orgId?: string
+		/**
+		 * `org` (default): fixed org from `orgId`. `user`: person-owned; each
+		 * request selects an org via `?org=` (default personal).
+		 */
+		orgBinding?: ApiTokenOrgBinding
+		name: string
+		scopes: ReadonlyArray<unknown>
+		idleTtlSeconds: number
+		maxLifetimeSeconds: number
+		createdVia: ApiTokenCreatedVia
+		parent?: ApiTokenMintParent
+		/**
+		 * Profile (ADR 0092) the token acts as. The caller has already checked the
+		 * minter may act for it (`resolveProfileTokenTarget`).
+		 */
+		profileId?: string | null
+		/** Earliest expiry across the profile chain; the token never outlives it. */
+		profileMaxExpiresAt?: string | null
+		/** Never reclaimed when the active-token pool is full. */
+		excludeTokenId?: string
+		now?: Date
+	}): Effect.fn.Return<ApiTokenSecretView, unknown> {
+		const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+		const name = readTokenName(input.name)
+		const orgBinding: ApiTokenOrgBinding =
+			input.orgBinding === 'user' ? 'user' : 'org'
+		const orgId =
+			orgBinding === 'user' ? input.userId : input.orgId?.trim() || input.userId
+		let scopes!: Array<ApiTokenScope>
+		yield* Effect.sync(() => {
+			scopes = normalizeApiTokenScopes(input.scopes)
+		}).pipe(
+			Effect.catchCause((cause2) =>
+				Cause.hasInterrupts(cause2)
+					? Effect.failCause(cause2)
+					: Effect.gen(function* () {
+							const error = Cause.squash(cause2)
+							return yield* Effect.fail(
+								new McpCallerError(
+									error instanceof Error ? error.message : String(error),
+								),
+							)
+						}),
+			),
 		)
-	}
-	if (scopes.length === 0) {
-		throw new McpCallerError('At least one scope is required.')
-	}
-	const parent = input.parent
-	if (parent) {
-		const missing = scopes.filter(
-			(scope) => !apiTokenScopeIncludes(parent.scopes, scope),
-		)
-		if (missing.length > 0) {
-			throw new McpCallerError(
-				`A token cannot grant scopes it does not hold: ${missing.join(', ')}.`,
+		if (scopes.length === 0) {
+			return yield* Effect.fail(
+				new McpCallerError('At least one scope is required.'),
 			)
 		}
-	}
-	const profileId = input.profileId?.trim() || null
-	if (parent?.profileId && !profileId) {
-		throw new McpCallerError(
-			'A profile-bound token can only mint tokens for itself or its sub-profiles.',
-		)
-	}
-	if (profileId && orgBinding !== 'org') {
-		throw new McpCallerError(
-			'A profile token is bound to the profile\'s org; org_binding must be "org".',
-		)
-	}
-	const idleTtlSeconds = readRequiredInteger({
-		value: input.idleTtlSeconds,
-		min: apiTokenPolicy.minIdleTtlSeconds,
-		max: apiTokenPolicy.maxIdleTtlSeconds,
-		field: 'idle_ttl_seconds',
-	})
-	const maxLifetimeSeconds = readRequiredInteger({
-		value: input.maxLifetimeSeconds,
-		min: idleTtlSeconds,
-		max: apiTokenPolicy.maxMaxLifetimeSeconds,
-		field: 'max_lifetime_seconds',
-	})
-	let maxExpiresAtMs = addSeconds(now, maxLifetimeSeconds).getTime()
-	if (parent) {
-		maxExpiresAtMs = Math.min(maxExpiresAtMs, Date.parse(parent.maxExpiresAt))
-	}
-	if (profileId && input.profileMaxExpiresAt) {
-		maxExpiresAtMs = Math.min(
-			maxExpiresAtMs,
-			Date.parse(input.profileMaxExpiresAt),
-		)
-	}
-	if (maxExpiresAtMs <= now.getTime()) {
-		throw new McpCallerError(
-			'The resulting API token would already be expired (absolute max expiry is not in the future).',
-		)
-	}
-	const maxExpiresAt = new Date(maxExpiresAtMs).toISOString()
+		const parent = input.parent
+		if (parent) {
+			const missing = scopes.filter(
+				(scope) => !apiTokenScopeIncludes(parent.scopes, scope),
+			)
+			if (missing.length > 0) {
+				return yield* Effect.fail(
+					new McpCallerError(
+						`A token cannot grant scopes it does not hold: ${missing.join(', ')}.`,
+					),
+				)
+			}
+		}
+		const profileId = input.profileId?.trim() || null
+		if (parent?.profileId && !profileId) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					'A profile-bound token can only mint tokens for itself or its sub-profiles.',
+				),
+			)
+		}
+		if (profileId && orgBinding !== 'org') {
+			return yield* Effect.fail(
+				new McpCallerError(
+					'A profile token is bound to the profile\'s org; org_binding must be "org".',
+				),
+			)
+		}
+		const idleTtlSeconds = readRequiredInteger({
+			value: input.idleTtlSeconds,
+			min: apiTokenPolicy.minIdleTtlSeconds,
+			max: apiTokenPolicy.maxIdleTtlSeconds,
+			field: 'idle_ttl_seconds',
+		})
+		const maxLifetimeSeconds = readRequiredInteger({
+			value: input.maxLifetimeSeconds,
+			min: idleTtlSeconds,
+			max: apiTokenPolicy.maxMaxLifetimeSeconds,
+			field: 'max_lifetime_seconds',
+		})
+		let maxExpiresAtMs = addSeconds(now, maxLifetimeSeconds).getTime()
+		if (parent) {
+			maxExpiresAtMs = Math.min(maxExpiresAtMs, Date.parse(parent.maxExpiresAt))
+		}
+		if (profileId && input.profileMaxExpiresAt) {
+			maxExpiresAtMs = Math.min(
+				maxExpiresAtMs,
+				Date.parse(input.profileMaxExpiresAt),
+			)
+		}
+		if (maxExpiresAtMs <= now.getTime()) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					'The resulting API token would already be expired (absolute max expiry is not in the future).',
+				),
+			)
+		}
+		const maxExpiresAt = new Date(maxExpiresAtMs).toISOString()
 
-	await pruneInactiveApiTokens({ db: input.db, userId: input.userId, now })
-	const protectedIds = input.excludeTokenId ? [input.excludeTokenId] : []
-	const pool: ApiTokenPool = profileId ? 'profile' : 'person'
-	await reclaimApiTokenSlots({
-		db: input.db,
-		userId: input.userId,
-		now,
-		pool,
-		excludeTokenIds: protectedIds,
-		slotsNeeded: 1,
-	})
-	const tokenId = generateApiTokenId()
-	const secret = generateApiTokenSecret()
-	const nowIso = now.toISOString()
-	const record: ApiTokenRecord = {
-		id: tokenId,
-		user_id: input.userId,
-		org_id: orgId,
-		org_binding: orgBinding,
-		name,
-		token_hash: await hashSecret(secret),
-		scopes,
-		idle_ttl_seconds: idleTtlSeconds,
-		expires_at: slidingExpiry({ now, idleTtlSeconds, maxExpiresAt }),
-		max_expires_at: maxExpiresAt,
-		created_via: input.createdVia,
-		created_at: nowIso,
-		updated_at: nowIso,
-		last_used_at: null,
-		rotated_at: null,
-		revoked_at: null,
-		profile_id: profileId,
-	}
-	await input.db
-		.prepare(
-			`INSERT INTO api_tokens (
+		yield* pruneInactiveApiTokens({ db: input.db, userId: input.userId, now })
+		const protectedIds = input.excludeTokenId ? [input.excludeTokenId] : []
+		const pool: ApiTokenPool = profileId ? 'profile' : 'person'
+		yield* reclaimApiTokenSlots({
+			db: input.db,
+			userId: input.userId,
+			now,
+			pool,
+			excludeTokenIds: protectedIds,
+			slotsNeeded: 1,
+		})
+		const tokenId = generateApiTokenId()
+		const secret = generateApiTokenSecret()
+		const nowIso = now.toISOString()
+		const record: ApiTokenRecord = {
+			id: tokenId,
+			user_id: input.userId,
+			org_id: orgId,
+			org_binding: orgBinding,
+			name,
+			token_hash: yield* hashSecret(secret),
+			scopes,
+			idle_ttl_seconds: idleTtlSeconds,
+			expires_at: slidingExpiry({ now, idleTtlSeconds, maxExpiresAt }),
+			max_expires_at: maxExpiresAt,
+			created_via: input.createdVia,
+			created_at: nowIso,
+			updated_at: nowIso,
+			last_used_at: null,
+			rotated_at: null,
+			revoked_at: null,
+			profile_id: profileId,
+		}
+		yield* d1('service.mintApiToken.run', () =>
+			input.db
+				.prepare(
+					`INSERT INTO api_tokens (
 				id,
 				user_id,
 				org_id,
@@ -641,148 +692,170 @@ export async function mintApiToken(input: {
 				updated_at,
 				profile_id
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			record.id,
-			record.user_id,
-			record.org_id,
-			record.org_binding,
-			record.name,
-			record.token_hash,
-			JSON.stringify(record.scopes),
-			record.idle_ttl_seconds,
-			record.expires_at,
-			record.max_expires_at,
-			record.created_via,
-			record.created_at,
-			record.updated_at,
-			record.profile_id,
-		)
-		.run()
-	// Heal concurrent mint races that both reclaimed the same victim. Only
-	// reclaim older rows so a sibling mint created in the same race is kept.
-	await reclaimApiTokenSlots({
-		db: input.db,
-		userId: input.userId,
-		now,
-		pool,
-		excludeTokenIds: [...protectedIds, record.id],
-		onlyCreatedBefore: record.created_at,
-		slotsNeeded: 0,
-	})
-	return {
-		...toApiTokenView(record, now),
-		token: formatApiToken({ tokenId, secret }),
-		token_type: 'Bearer',
-	}
-}
+				)
+				.bind(
+					record.id,
+					record.user_id,
+					record.org_id,
+					record.org_binding,
+					record.name,
+					record.token_hash,
+					JSON.stringify(record.scopes),
+					record.idle_ttl_seconds,
+					record.expires_at,
+					record.max_expires_at,
+					record.created_via,
+					record.created_at,
+					record.updated_at,
+					record.profile_id,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		// Heal concurrent mint races that both reclaimed the same victim. Only
+		// reclaim older rows so a sibling mint created in the same race is kept.
+		yield* reclaimApiTokenSlots({
+			db: input.db,
+			userId: input.userId,
+			now,
+			pool,
+			excludeTokenIds: [...protectedIds, record.id],
+			onlyCreatedBefore: record.created_at,
+			slotsNeeded: 0,
+		})
+		return {
+			...(yield* toApiTokenView(record, now)),
+			token: formatApiToken({ tokenId, secret }),
+			token_type: 'Bearer',
+		}
+	},
+)
 
-export async function getApiTokenRecord(input: {
-	db: D1Database
-	userId: string
-	tokenId: string
-}) {
-	const row = await input.db
-		.prepare(
-			`SELECT * FROM api_tokens WHERE id = ? AND user_id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.tokenId, input.userId)
-		.first<Record<string, unknown>>()
-	return row ? mapRow(row) : null
-}
+export const getApiTokenRecord = Effect.fn('service.getApiTokenRecord')(
+	function* (input: { db: D1Database; userId: string; tokenId: string }) {
+		const row = yield* d1('service.getApiTokenRecord.first', () =>
+			input.db
+				.prepare(
+					`SELECT * FROM api_tokens WHERE id = ? AND user_id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
+				)
+				.bind(input.tokenId, input.userId)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row ? mapRow(row) : null
+	},
+)
 
-export async function listApiTokens(input: {
-	db: D1Database
-	userId: string
-	includeInactive?: boolean
-	now?: Date
-}) {
-	const now = input.now ?? new Date()
-	const rows = await input.db
-		.prepare(
-			`SELECT *
+export const listApiTokens = Effect.fn('service.listApiTokens')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		includeInactive?: boolean
+		now?: Date
+	}) {
+		const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+		const rows = yield* d1('service.listApiTokens.all', () =>
+			input.db
+				.prepare(
+					`SELECT *
 			FROM api_tokens
 			WHERE user_id = ?${andLiveDeletedAtSql()}
 			ORDER BY created_at DESC, id ASC`,
+				)
+				.bind(input.userId)
+				.all<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		const active = (rows.results ?? [])
+			.map(mapRow)
+			.filter(
+				(record) =>
+					input.includeInactive ||
+					getApiTokenStatusAt(record, now) === 'active',
+			)
+		return yield* Effect.forEach(
+			active,
+			(record) => toApiTokenView(record, now),
+			{ concurrency: 1 },
 		)
-		.bind(input.userId)
-		.all<Record<string, unknown>>()
-	return (rows.results ?? [])
-		.map(mapRow)
-		.filter(
-			(record) =>
-				input.includeInactive || getApiTokenStatus(record, now) === 'active',
-		)
-		.map((record) => toApiTokenView(record, now))
-}
+	},
+)
 
-export async function revokeApiToken(input: {
-	db: D1Database
-	userId: string
-	tokenId: string
-	now?: Date
-}) {
-	const nowIso = (input.now ?? new Date()).toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE api_tokens
+export const revokeApiToken = Effect.fn('service.revokeApiToken')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		tokenId: string
+		now?: Date
+	}) {
+		const nowIso = (
+			input.now ?? new Date(yield* Clock.currentTimeMillis)
+		).toISOString()
+		const result = yield* d1('service.revokeApiToken.run', () =>
+			input.db
+				.prepare(
+					`UPDATE api_tokens
 			SET revoked_at = ?, updated_at = ?
 			WHERE id = ? AND user_id = ? AND revoked_at IS NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(nowIso, nowIso, input.tokenId, input.userId)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
+				)
+				.bind(nowIso, nowIso, input.tokenId, input.userId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
 /**
  * Replace the secret of an active token. The previous plaintext stops
  * working immediately; scopes and the absolute expiry are unchanged.
  */
-export async function rotateApiToken(input: {
-	db: D1Database
-	userId: string
-	tokenId: string
-	now?: Date
-}): Promise<ApiTokenSecretView | null> {
-	const now = input.now ?? new Date()
-	const record = await getApiTokenRecord(input)
-	if (!record || getApiTokenStatus(record, now) !== 'active') return null
-	const secret = generateApiTokenSecret()
-	const nowIso = now.toISOString()
-	const rotated: ApiTokenRecord = {
-		...record,
-		token_hash: await hashSecret(secret),
-		expires_at: slidingExpiry({
-			now,
-			idleTtlSeconds: record.idle_ttl_seconds,
-			maxExpiresAt: record.max_expires_at,
-		}),
-		rotated_at: nowIso,
-		updated_at: nowIso,
-	}
-	const result = await input.db
-		.prepare(
-			`UPDATE api_tokens
+export const rotateApiToken = Effect.fn('service.rotateApiToken')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		tokenId: string
+		now?: Date
+	}): Effect.fn.Return<ApiTokenSecretView | null, unknown> {
+		const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+		const record = yield* getApiTokenRecord(input)
+		if (!record || (yield* getApiTokenStatus(record, now)) !== 'active')
+			return null
+		const secret = generateApiTokenSecret()
+		const nowIso = now.toISOString()
+		const rotated: ApiTokenRecord = {
+			...record,
+			token_hash: yield* hashSecret(secret),
+			expires_at: slidingExpiry({
+				now,
+				idleTtlSeconds: record.idle_ttl_seconds,
+				maxExpiresAt: record.max_expires_at,
+			}),
+			rotated_at: nowIso,
+			updated_at: nowIso,
+		}
+		const result = yield* d1('service.rotateApiToken.run', () =>
+			input.db
+				.prepare(
+					`UPDATE api_tokens
 			SET token_hash = ?, expires_at = ?, rotated_at = ?, updated_at = ?
 			WHERE id = ? AND user_id = ? AND token_hash = ? AND revoked_at IS NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			rotated.token_hash,
-			rotated.expires_at,
-			rotated.rotated_at,
-			rotated.updated_at,
-			record.id,
-			record.user_id,
-			record.token_hash,
-		)
-		.run()
-	if ((result.meta.changes ?? 0) === 0) return null
-	return {
-		...toApiTokenView(rotated, now),
-		token: formatApiToken({ tokenId: record.id, secret }),
-		token_type: 'Bearer',
-	}
-}
+				)
+				.bind(
+					rotated.token_hash,
+					rotated.expires_at,
+					rotated.rotated_at,
+					rotated.updated_at,
+					record.id,
+					record.user_id,
+					record.token_hash,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		if ((result.meta.changes ?? 0) === 0) return null
+		return {
+			...(yield* toApiTokenView(rotated, now)),
+			token: formatApiToken({ tokenId: record.id, secret }),
+			token_type: 'Bearer',
+		}
+	},
+)
 
 export type ApiTokenAuthenticationFailure =
 	| 'malformed'
@@ -799,43 +872,52 @@ export type ApiTokenAuthentication =
 			record?: ApiTokenRecord
 	  }
 
-export async function authenticateApiToken(input: {
-	db: D1Database
-	token: string
-	now?: Date
-}): Promise<ApiTokenAuthentication> {
-	const parsed = parseApiToken(input.token)
-	if (!parsed) return { ok: false, reason: 'malformed' }
-	const row = await input.db
-		.prepare(
-			`SELECT * FROM api_tokens WHERE id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(parsed.tokenId)
-		.first<Record<string, unknown>>()
-	if (!row) return { ok: false, reason: 'unknown' }
-	const record = mapRow(row)
-	const hashMatches = await timingSafeEqualString(
-		await hashSecret(parsed.secret),
-		record.token_hash,
-	)
-	// Wrong secret must not expose the owner record: CapabilityProxy observe-only
-	// metering uses `record.user_id` as meteringUserId, and attributing a guess
-	// to the owner corrupts their api_call error metrics.
-	if (!hashMatches) return { ok: false, reason: 'unknown' }
-	const status = getApiTokenStatus(record, input.now)
-	switch (status) {
-		case 'active':
-			return { ok: true, record }
-		case 'revoked':
-			return { ok: false, reason: 'revoked', record }
-		case 'expired':
-			return { ok: false, reason: 'expired', record }
-		default: {
-			const exhaustive: never = status
-			throw new Error(`Unexpected API token status: ${String(exhaustive)}`)
+export const authenticateApiToken = Effect.fn('service.authenticateApiToken')(
+	function* (input: {
+		db: D1Database
+		token: string
+		now?: Date
+	}): Effect.fn.Return<ApiTokenAuthentication, unknown> {
+		const parsed = parseApiToken(input.token)
+		if (!parsed) return { ok: false, reason: 'malformed' }
+		const row = yield* d1('service.authenticateApiToken.first', () =>
+			input.db
+				.prepare(
+					`SELECT * FROM api_tokens WHERE id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
+				)
+				.bind(parsed.tokenId)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!row) return { ok: false, reason: 'unknown' }
+		const record = mapRow(row)
+		const hashMatches = yield* Effect.gen(function* () {
+			const value3 = yield* hashSecret(parsed.secret)
+			return yield* legacy(
+				'service.authenticateApiToken.timingSafeEqualString',
+				() => timingSafeEqualString(value3, record.token_hash),
+			)
+		})
+		// Wrong secret must not expose the owner record: CapabilityProxy observe-only
+		// metering uses `record.user_id` as meteringUserId, and attributing a guess
+		// to the owner corrupts their api_call error metrics.
+		if (!hashMatches) return { ok: false, reason: 'unknown' }
+		const status = yield* getApiTokenStatus(record, input.now)
+		switch (status) {
+			case 'active':
+				return { ok: true, record }
+			case 'revoked':
+				return { ok: false, reason: 'revoked', record }
+			case 'expired':
+				return { ok: false, reason: 'expired', record }
+			default: {
+				const exhaustive: never = status
+				return yield* Effect.fail(
+					new Error(`Unexpected API token status: ${String(exhaustive)}`),
+				)
+			}
 		}
-	}
-}
+	},
+)
 
 /**
  * The token as it stands after a successful request at `now`: `expires_at`
@@ -844,43 +926,51 @@ export async function authenticateApiToken(input: {
  * not write D1 on every call. The window is at most a quarter of the idle
  * TTL, so a token in use always keeps at least three quarters of it.
  */
-export function slideApiTokenExpiry(
-	record: ApiTokenRecord,
-	now: Date = new Date(),
-): ApiTokenRecord | null {
-	const expiresAt = slidingExpiry({
-		now,
-		idleTtlSeconds: record.idle_ttl_seconds,
-		maxExpiresAt: record.max_expires_at,
-	})
-	const debounceMs =
-		Math.min(apiTokenPolicy.touchDebounceSeconds, record.idle_ttl_seconds / 4) *
-		1000
-	if (
-		record.last_used_at !== null &&
-		Date.parse(expiresAt) - Date.parse(record.expires_at) < debounceMs
-	) {
-		return null
-	}
-	return { ...record, expires_at: expiresAt, last_used_at: now.toISOString() }
-}
+export const slideApiTokenExpiry = Effect.fn('service.slideApiTokenExpiry')(
+	function* (
+		record: ApiTokenRecord,
+		now?: Date,
+	): Effect.fn.Return<ApiTokenRecord | null, unknown> {
+		now ??= new Date(yield* Clock.currentTimeMillis)
+		const expiresAt = slidingExpiry({
+			now,
+			idleTtlSeconds: record.idle_ttl_seconds,
+			maxExpiresAt: record.max_expires_at,
+		})
+		const debounceMs =
+			Math.min(
+				apiTokenPolicy.touchDebounceSeconds,
+				record.idle_ttl_seconds / 4,
+			) * 1000
+		if (
+			record.last_used_at !== null &&
+			Date.parse(expiresAt) - Date.parse(record.expires_at) < debounceMs
+		) {
+			return null
+		}
+		return { ...record, expires_at: expiresAt, last_used_at: now.toISOString() }
+	},
+)
 
 /** Persist a record returned by `slideApiTokenExpiry`. */
-export async function touchApiToken(input: {
-	db: D1Database
-	record: ApiTokenRecord
-}) {
-	const usedAt = input.record.last_used_at ?? new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE api_tokens
+export const touchApiToken = Effect.fn('service.touchApiToken')(
+	function* (input: { db: D1Database; record: ApiTokenRecord }) {
+		const usedAt =
+			input.record.last_used_at ??
+			new Date(yield* Clock.currentTimeMillis).toISOString()
+		const result = yield* d1('service.touchApiToken.run', () =>
+			input.db
+				.prepare(
+					`UPDATE api_tokens
 			SET expires_at = ?, last_used_at = ?
 			WHERE id = ? AND revoked_at IS NULL AND expires_at > ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.record.expires_at, usedAt, input.record.id, usedAt)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
+				)
+				.bind(input.record.expires_at, usedAt, input.record.id, usedAt)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
 /** When a token was issued, for password-change lockout. */
 export function getApiTokenIssuedAtMs(record: ApiTokenRecord) {

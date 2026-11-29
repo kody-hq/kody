@@ -1,3 +1,14 @@
+// effect-edge: reserved username memo accepts a Promise loader
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	kv as kvEffect,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { dnsSafeUsernamePattern } from '@kody-internal/shared/public-urls.ts'
 import {
 	builtInReservedUsernameList,
@@ -89,49 +100,71 @@ function emptyRecord(): ReservedUsernamesRecord {
 	}
 }
 
-async function loadReservedUsernameRecordUncached(
+const loadReservedUsernameRecordUncached = Effect.fn(
+	'reserved-username-settings.loadReservedUsernameRecordUncached',
+)(function* (
 	env: ReservedUsernamesEnv,
-): Promise<ReservedUsernamesRecord> {
+): Effect.fn.Return<ReservedUsernamesRecord, unknown> {
 	const kv = env.BUNDLE_ARTIFACTS_KV
 	if (!kv) return emptyRecord()
-	try {
+	const result1 = yield* Effect.gen(function* () {
 		const parsed = parseReservedUsernamesRecord(
-			await kv.get(reservedUsernamesKvKey, 'json'),
+			yield* kvEffect(
+				'reserved-username-settings.loadReservedUsernameRecordUncached.get',
+				() => kv.get(reservedUsernamesKvKey, 'json'),
+			).pipe(Effect.mapError(outboundCause)),
 		)
-		return parsed ?? emptyRecord()
-	} catch (error) {
-		console.warn(reservedUsernamesKvReadFailedLogKey, error)
-		return emptyRecord()
-	}
-}
+		return { value: parsed ?? emptyRecord() } as const
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.sync(() => {
+						const error = Cause.squash(cause2)
+						console.warn(reservedUsernamesKvReadFailedLogKey, error)
+						return { value: emptyRecord() } as const
+					}),
+		),
+	)
+	return result1.value
+})
 
-export async function loadReservedUsernameRecord(
+export const loadReservedUsernameRecord = Effect.fn(
+	'reserved-username-settings.loadReservedUsernameRecord',
+)(function* (
 	env: ReservedUsernamesEnv,
-): Promise<ReservedUsernamesRecord> {
-	return await reservedUsernameRecords.for(env).getOrCreate({
-		cacheKey: reservedUsernameRecordKey,
-		create: () => loadReservedUsernameRecordUncached(env),
-	})
-}
+): Effect.fn.Return<ReservedUsernamesRecord, unknown> {
+	return yield* legacy(
+		'reserved-username-settings.loadReservedUsernameRecord.getOrCreate',
+		() =>
+			reservedUsernameRecords.for(env).getOrCreate({
+				cacheKey: reservedUsernameRecordKey,
+				create: () =>
+					runEdge(
+						Effect.gen(function* () {
+							return yield* loadReservedUsernameRecordUncached(env)
+						}),
+					),
+			}),
+	)
+})
 
-export async function isEffectivelyReservedUsername(
-	username: string,
-	env?: ReservedUsernamesEnv,
-) {
+export const isEffectivelyReservedUsername = Effect.fn(
+	'reserved-username-settings.isEffectivelyReservedUsername',
+)(function* (username: string, env?: ReservedUsernamesEnv) {
 	if (!env) return isReservedUsername(username)
-	const record = await loadReservedUsernameRecord(env)
+	const record = yield* loadReservedUsernameRecord(env)
 	return isUsernameEffectivelyReserved(username, record)
-}
+})
 
-export async function getEffectiveReservedUsernameError(
-	username: string,
-	env?: ReservedUsernamesEnv,
-) {
-	if (await isEffectivelyReservedUsername(username, env)) {
+export const getEffectiveReservedUsernameError = Effect.fn(
+	'reserved-username-settings.getEffectiveReservedUsernameError',
+)(function* (username: string, env?: ReservedUsernamesEnv) {
+	if (yield* isEffectivelyReservedUsername(username, env)) {
 		return 'This username is reserved.'
 	}
 	return null
-}
+})
 
 export function parseReservedUsernameInputs(values: Iterable<string>) {
 	const names: Array<string> = []
@@ -173,7 +206,9 @@ export class InvalidReservedUsernameError extends Error {
 	}
 }
 
-async function writeReservedUsernameRecord(input: {
+const writeReservedUsernameRecord = Effect.fn(
+	'reserved-username-settings.writeReservedUsernameRecord',
+)(function* (input: {
 	env: ReservedUsernamesWriteEnv
 	added: Array<string>
 	removed: Array<string>
@@ -181,18 +216,23 @@ async function writeReservedUsernameRecord(input: {
 }) {
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!kv) {
-		throw new Error(
-			'BUNDLE_ARTIFACTS_KV is required to persist reserved usernames.',
+		return yield* Effect.fail(
+			new Error(
+				'BUNDLE_ARTIFACTS_KV is required to persist reserved usernames.',
+			),
 		)
 	}
-	const updatedAt = new Date().toISOString()
+	const updatedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const record = {
 		added: uniqueSorted(input.added),
 		removed: uniqueSorted(input.removed),
 		updatedAt,
 		updatedBy: input.updatedBy,
 	}
-	await kv.put(reservedUsernamesKvKey, JSON.stringify(record))
+	yield* kvEffect(
+		'reserved-username-settings.writeReservedUsernameRecord.put',
+		() => kv.put(reservedUsernamesKvKey, JSON.stringify(record)),
+	).pipe(Effect.mapError(outboundCause))
 	reservedUsernameRecords.clear(input.env)
 	return record satisfies {
 		added: Array<string>
@@ -200,21 +240,23 @@ async function writeReservedUsernameRecord(input: {
 		updatedAt: string
 		updatedBy: string
 	}
-}
+})
 
-export async function addReservedUsernames(input: {
+export const addReservedUsernames = Effect.fn(
+	'reserved-username-settings.addReservedUsernames',
+)(function* (input: {
 	env: ReservedUsernamesWriteEnv
 	usernames: Iterable<string>
 	updatedBy: string
 }) {
 	const parsed = parseReservedUsernameInputs(input.usernames)
 	if (parsed.invalid.length > 0) {
-		throw new InvalidReservedUsernameError(parsed.invalid)
+		return yield* Effect.fail(new InvalidReservedUsernameError(parsed.invalid))
 	}
 	if (parsed.usernames.length === 0) {
-		throw new Error('Provide at least one username.')
+		return yield* Effect.fail(new Error('Provide at least one username.'))
 	}
-	const current = await loadReservedUsernameRecordUncached(input.env)
+	const current = yield* loadReservedUsernameRecordUncached(input.env)
 	const added = new Set(current.added)
 	const removed = new Set(current.removed)
 	for (const name of parsed.usernames) {
@@ -223,33 +265,37 @@ export async function addReservedUsernames(input: {
 			added.add(name)
 		}
 	}
-	return writeReservedUsernameRecord({
+	return yield* writeReservedUsernameRecord({
 		env: input.env,
 		added: [...added],
 		removed: [...removed],
 		updatedBy: input.updatedBy,
 	})
-}
+})
 
-export async function removeReservedUsernames(input: {
+export const removeReservedUsernames = Effect.fn(
+	'reserved-username-settings.removeReservedUsernames',
+)(function* (input: {
 	env: ReservedUsernamesWriteEnv
 	usernames: Iterable<string>
 	updatedBy: string
 }) {
 	const parsed = parseReservedUsernameInputs(input.usernames)
 	if (parsed.invalid.length > 0) {
-		throw new InvalidReservedUsernameError(parsed.invalid)
+		return yield* Effect.fail(new InvalidReservedUsernameError(parsed.invalid))
 	}
 	if (parsed.usernames.length === 0) {
-		throw new Error('Provide at least one username.')
+		return yield* Effect.fail(new Error('Provide at least one username.'))
 	}
 	const permanentlyReserved = parsed.usernames.filter((name) =>
 		isPermanentlyReservedUsername(name),
 	)
 	if (permanentlyReserved.length > 0) {
-		throw new PermanentlyReservedUsernameError(permanentlyReserved)
+		return yield* Effect.fail(
+			new PermanentlyReservedUsernameError(permanentlyReserved),
+		)
 	}
-	const current = await loadReservedUsernameRecordUncached(input.env)
+	const current = yield* loadReservedUsernameRecordUncached(input.env)
 	const added = new Set(current.added)
 	const removed = new Set(current.removed)
 	for (const name of parsed.usernames) {
@@ -261,17 +307,19 @@ export async function removeReservedUsernames(input: {
 			removed.add(name)
 		}
 	}
-	return writeReservedUsernameRecord({
+	return yield* writeReservedUsernameRecord({
 		env: input.env,
 		added: [...added],
 		removed: [...removed],
 		updatedBy: input.updatedBy,
 	})
-}
+})
 
 const conflictQueryPageSize = 200
 
-export async function findReservedUsernameConflicts(
+export const findReservedUsernameConflicts = Effect.fn(
+	'reserved-username-settings.findReservedUsernameConflicts',
+)(function* (
 	db: D1Database,
 	effectiveUsernames: ReadonlySet<string>,
 	added?: Iterable<string>,
@@ -279,16 +327,20 @@ export async function findReservedUsernameConflicts(
 	const conflicts: Array<ReservedUsernameConflict> = []
 	let offset = 0
 	for (;;) {
-		const result = await db
-			.prepare(
-				`SELECT username, stable_user_id
+		const result = yield* d1(
+			'reserved-username-settings.findReservedUsernameConflicts.all',
+			() =>
+				db
+					.prepare(
+						`SELECT username, stable_user_id
 				 FROM users
 				 WHERE 1 = 1${andLiveDeletedAtSql()}
 				 ORDER BY username ASC
 				 LIMIT ? OFFSET ?`,
-			)
-			.bind(conflictQueryPageSize, offset)
-			.all<{ username: string; stable_user_id: string }>()
+					)
+					.bind(conflictQueryPageSize, offset)
+					.all<{ username: string; stable_user_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		const rows = result.results ?? []
 		for (const row of rows) {
 			if (
@@ -307,14 +359,16 @@ export async function findReservedUsernameConflicts(
 		offset += conflictQueryPageSize
 	}
 	return conflicts
-}
+})
 
-export async function loadReservedUsernameAdminSnapshot(env: Env) {
+export const loadReservedUsernameAdminSnapshot = Effect.fn(
+	'reserved-username-settings.loadReservedUsernameAdminSnapshot',
+)(function* (env: Env) {
 	// Admin reads confirm writes across request env identities. The public
 	// username-validation memo can be stale for its TTL after another request.
-	const record = await loadReservedUsernameRecordUncached(env)
+	const record = yield* loadReservedUsernameRecordUncached(env)
 	const effective = computeEffectiveReservedUsernames(record)
-	const conflicts = await findReservedUsernameConflicts(
+	const conflicts = yield* findReservedUsernameConflicts(
 		env.APP_DB,
 		effective,
 		record.added,
@@ -327,4 +381,4 @@ export async function loadReservedUsernameAdminSnapshot(env: Env) {
 		updatedAt: record.updatedAt,
 		updatedBy: record.updatedBy,
 	}
-}
+})

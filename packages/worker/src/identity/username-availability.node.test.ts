@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createMigratedDb } from '#worker/test-support/auth-provider-harness.ts'
 import { expect, test } from 'vitest'
 import {
@@ -28,10 +29,12 @@ test('checkUsernameAvailability reports available, taken, reserved, and invalid'
 		)
 		.run()
 
-	const available = await checkUsernameAvailability({
-		db,
-		username: 'fresh-handle',
-	})
+	const available = await runEdge(
+		checkUsernameAvailability({
+			db,
+			username: 'fresh-handle',
+		}),
+	)
 	expect(available).toMatchObject({
 		username: 'fresh-handle',
 		status: 'available',
@@ -39,35 +42,43 @@ test('checkUsernameAvailability reports available, taken, reserved, and invalid'
 		suggestions: [],
 	})
 
-	const taken = await checkUsernameAvailability({
-		db,
-		username: 'taken-user',
-		seeds: { email: 'newbie@example.com' },
-	})
+	const taken = await runEdge(
+		checkUsernameAvailability({
+			db,
+			username: 'taken-user',
+			seeds: { email: 'newbie@example.com' },
+		}),
+	)
 	expect(taken.status).toBe('taken')
 	expect(taken.reason).toContain('taken-user')
 	expect(taken.suggestions.length).toBeGreaterThan(0)
 	for (const suggestion of taken.suggestions) {
-		const recheck = await checkUsernameAvailability({
-			db,
-			username: suggestion,
-		})
+		const recheck = await runEdge(
+			checkUsernameAvailability({
+				db,
+				username: suggestion,
+			}),
+		)
 		expect(recheck.status).toBe('available')
 	}
 
-	const reserved = await checkUsernameAvailability({
-		db,
-		username: 'support',
-		seeds: { displayName: 'Ada Lovelace', email: 'ada@example.com' },
-	})
+	const reserved = await runEdge(
+		checkUsernameAvailability({
+			db,
+			username: 'support',
+			seeds: { displayName: 'Ada Lovelace', email: 'ada@example.com' },
+		}),
+	)
 	expect(reserved.status).toBe('reserved')
 	expect(reserved.suggestions.length).toBeGreaterThan(0)
 	expect(reserved.suggestions).not.toContain('support')
 
-	const invalid = await checkUsernameAvailability({
-		db,
-		username: 'ab',
-	})
+	const invalid = await runEdge(
+		checkUsernameAvailability({
+			db,
+			username: 'ab',
+		}),
+	)
 	expect(invalid.status).toBe('invalid')
 })
 
@@ -85,7 +96,9 @@ test('a taken format suggestion falls back to its first free suffix variant', as
 			.run(username, `${stable}@example.com`, stable)
 	}
 
-	const result = await checkUsernameAvailability({ db, username: 'jsdk-j' })
+	const result = await runEdge(
+		checkUsernameAvailability({ db, username: 'jsdk-j' }),
+	)
 	expect(result.status).toBe('taken')
 	expect(result.suggestions[0]).toBe('jsdk-j-3')
 	expect(result.suggestions).not.toContain('jsdk-j-2')

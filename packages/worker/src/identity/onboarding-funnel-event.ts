@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 /**
  * Tiny Analytics Engine writer for funnel stamps. No MCP client classifier
  * and no Waiting imports, so runtime execute can stamp without growing the
@@ -61,25 +62,30 @@ export function recordOnboardingFunnelEvent(
 	env: OnboardingFunnelEnv,
 	input: OnboardingFunnelPoint,
 ): void {
-	try {
-		if (!env.ONBOARDING_FUNNEL_EVENTS) return
-		if (!parsePersonId(input.userId)) return
-		if (!stageSet.has(input.stage)) return
-		const errorClass =
-			input.stage === 'mcp_connect_failed'
-				? sanitizeMcpConnectErrorClass(input.errorClass)
+	const result1 = Result.try({
+		try: () => {
+			if (!env.ONBOARDING_FUNNEL_EVENTS) return { value: undefined } as const
+			if (!parsePersonId(input.userId)) return { value: undefined } as const
+			if (!stageSet.has(input.stage)) return { value: undefined } as const
+			const errorClass =
+				input.stage === 'mcp_connect_failed'
+					? sanitizeMcpConnectErrorClass(input.errorClass)
+					: ''
+			const clientId = input.stage.startsWith('mcp_connect_')
+				? sanitizeFunnelClientId(input.clientId)
 				: ''
-		const clientId = input.stage.startsWith('mcp_connect_')
-			? sanitizeFunnelClientId(input.clientId)
-			: ''
-		env.ONBOARDING_FUNNEL_EVENTS.writeDataPoint({
-			indexes: [input.userId],
-			blobs: [input.stage, dimensionFor(input), errorClass, clientId],
-			doubles: [1],
-		})
-	} catch (error) {
+			env.ONBOARDING_FUNNEL_EVENTS.writeDataPoint({
+				indexes: [input.userId],
+				blobs: [input.stage, dimensionFor(input), errorClass, clientId],
+				doubles: [1],
+			})
+		},
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result1)) {
+		const error = result1.failure
 		console.warn('onboarding-funnel-event-failed', error)
-	}
+	} else if (result1.success) return result1.success.value
 }
 
 export function recordCheckoutFunnelEvent(

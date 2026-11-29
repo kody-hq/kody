@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
@@ -85,9 +87,8 @@ async function build(
 	grantProps: GrantProps,
 ) {
 	const appDb = createMockAppDb(options)
-	const result = await buildMcpUserContextFromGrantProps(
-		{ APP_DB: appDb.db } as Env,
-		grantProps,
+	const result = await runEdge(
+		buildMcpUserContextFromGrantProps({ APP_DB: appDb.db } as Env, grantProps),
 	)
 	return { result, ...appDb }
 }
@@ -152,10 +153,12 @@ test('buildMcpUserContextFromGrantProps resolves identity from the stable user i
 		permissions,
 		...user
 	} of resolvedCases) {
-		mockModule.getUserRolesAndPermissions.mockResolvedValueOnce({
-			roles,
-			permissions,
-		})
+		mockModule.getUserRolesAndPermissions.mockReturnValueOnce(
+			Effect.succeed({
+				roles,
+				permissions,
+			}),
+		)
 		const { result, db, queries } = await build({ row }, grantProps)
 		expect(result).toEqual({
 			user: {
@@ -222,10 +225,12 @@ test('buildMcpUserContextFromGrantProps resolves identity from the stable user i
 })
 
 test('MCP auth reads verification and suspension from the account row', async () => {
-	mockModule.getUserRolesAndPermissions.mockResolvedValue({
-		roles: ['user'],
-		permissions: [],
-	})
+	mockModule.getUserRolesAndPermissions.mockReturnValue(
+		Effect.succeed({
+			roles: ['user'],
+			permissions: [],
+		}),
+	)
 	const verifiedAt = { email_verified_at: '2026-07-22 22:00:00' }
 	const results = await Promise.all(
 		[
@@ -255,10 +260,12 @@ test('MCP auth reads verification and suspension from the account row', async ()
 })
 
 test('buildMcpUserContextWithOrgBindingFromGrantProps reads the user row and org binding in one D1 batch', async () => {
-	mockModule.getUserRolesAndPermissions.mockResolvedValue({
-		roles: ['user'],
-		permissions: [],
-	})
+	mockModule.getUserRolesAndPermissions.mockReturnValue(
+		Effect.succeed({
+			roles: ['user'],
+			permissions: [],
+		}),
+	)
 	const row = account(9, 'stable-member', 'member@example.com', 'member', {
 		email_verified_at: '2026-01-01T00:00:00.000Z',
 	})
@@ -299,14 +306,20 @@ test('buildMcpUserContextWithOrgBindingFromGrantProps reads the user row and org
 		orgId: ownerIdFromStored('org-team'),
 	} as GrantProps
 
-	const bound = await buildMcpUserContextWithOrgBindingFromGrantProps(
-		{
-			APP_DB: createBatchDb({
-				membershipRow: { org_id: 'org-team', org_slug: 'team', role: 'member' },
-				grantRow: null,
-			}),
-		} as Env,
-		grantProps,
+	const bound = await runEdge(
+		buildMcpUserContextWithOrgBindingFromGrantProps(
+			{
+				APP_DB: createBatchDb({
+					membershipRow: {
+						org_id: 'org-team',
+						org_slug: 'team',
+						role: 'member',
+					},
+					grantRow: null,
+				}),
+			} as Env,
+			grantProps,
+		),
 	)
 	expect(bound?.context.user.email).toBe('member@example.com')
 	expect(bound?.context.emailVerified).toBe(true)
@@ -320,22 +333,26 @@ test('buildMcpUserContextWithOrgBindingFromGrantProps reads the user row and org
 	expect(batches[0]?.[1]).toContain('FROM org_memberships')
 
 	// Membership gone in the same snapshot: no role is granted.
-	const unbound = await buildMcpUserContextWithOrgBindingFromGrantProps(
-		{ APP_DB: createBatchDb({ membershipRow: null, grantRow: null }) } as Env,
-		grantProps,
+	const unbound = await runEdge(
+		buildMcpUserContextWithOrgBindingFromGrantProps(
+			{ APP_DB: createBatchDb({ membershipRow: null, grantRow: null }) } as Env,
+			grantProps,
+		),
 	)
 	expect(unbound?.context.user.email).toBe('member@example.com')
 	expect(unbound?.orgBinding).toBeNull()
 
 	// A live grant without membership binds as an outside collaborator.
-	const collaborator = await buildMcpUserContextWithOrgBindingFromGrantProps(
-		{
-			APP_DB: createBatchDb({
-				membershipRow: null,
-				grantRow: { org_id: 'org-team', org_slug: 'team' },
-			}),
-		} as Env,
-		grantProps,
+	const collaborator = await runEdge(
+		buildMcpUserContextWithOrgBindingFromGrantProps(
+			{
+				APP_DB: createBatchDb({
+					membershipRow: null,
+					grantRow: { org_id: 'org-team', org_slug: 'team' },
+				}),
+			} as Env,
+			grantProps,
+		),
 	)
 	expect(collaborator?.orgBinding).toEqual({
 		org: { id: ownerIdFromStored('org-team'), slug: 'team' },

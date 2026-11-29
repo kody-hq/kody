@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { consoleInfo } from '#worker/test-support/console-spies.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
@@ -104,18 +105,20 @@ test('reportOAuthProviderError logs reason and client without secrets', async ()
 		}),
 	})
 
-	await reportOAuthProviderError({
-		code: 'invalid_grant',
-		description: 'Invalid refresh token',
-		status: 400,
-		headers: {},
-		internal: {
-			category: 'refresh-token-grant',
-			reason: 'grant_not_found',
-			detail: { refresh_token: secret },
-		},
-		request,
-	})
+	await runEdge(
+		reportOAuthProviderError({
+			code: 'invalid_grant',
+			description: 'Invalid refresh token',
+			status: 400,
+			headers: {},
+			internal: {
+				category: 'refresh-token-grant',
+				reason: 'grant_not_found',
+				detail: { refresh_token: secret },
+			},
+			request,
+		}),
+	)
 
 	const infoPayload = consoleInfo.mock.calls
 		.filter((call) => call[0] === 'oauth-provider-error')
@@ -152,16 +155,18 @@ test('reportOAuthProviderError logs reason and client without secrets', async ()
 test('reportOAuthProviderError skips CIMD lookups outside the token endpoint', async () => {
 	consoleInfo.mockClear()
 	logAuditEventSpy.mockClear()
-	await reportOAuthProviderError({
-		code: 'invalid_client',
-		description: 'Client authentication failed',
-		status: 401,
-		headers: {},
-		internal: {
-			category: 'client-id-metadata-document',
-			reason: 'metadata_resolution_failed',
-		},
-	})
+	await runEdge(
+		reportOAuthProviderError({
+			code: 'invalid_client',
+			description: 'Client authentication failed',
+			status: 401,
+			headers: {},
+			internal: {
+				category: 'client-id-metadata-document',
+				reason: 'metadata_resolution_failed',
+			},
+		}),
+	)
 	expect(consoleInfo).not.toHaveBeenCalled()
 	expect(logAuditEventSpy).not.toHaveBeenCalled()
 })
@@ -183,21 +188,23 @@ test('reportOAuthProviderError names the CIMD client and reason for a failed ref
 	// The provider has already consumed the body by the time onError runs.
 	await request.text()
 
-	await reportOAuthProviderError({
-		code: 'invalid_client',
-		description: 'Client not found',
-		status: 401,
-		headers: {},
-		internal: {
-			category: 'client-id-metadata-document',
-			reason: 'metadata_resolution_failed',
-			detail: {
-				metadataUrl: clientId,
-				message: 'Client metadata fetch timed out after 10000ms',
+	await runEdge(
+		reportOAuthProviderError({
+			code: 'invalid_client',
+			description: 'Client not found',
+			status: 401,
+			headers: {},
+			internal: {
+				category: 'client-id-metadata-document',
+				reason: 'metadata_resolution_failed',
+				detail: {
+					metadataUrl: clientId,
+					message: 'Client metadata fetch timed out after 10000ms',
+				},
 			},
-		},
-		request,
-	})
+			request,
+		}),
+	)
 
 	const infoPayload = consoleInfo.mock.calls
 		.filter((call) => call[0] === 'oauth-provider-error')
@@ -230,16 +237,18 @@ test('reportOAuthProviderError takes the token request client id when the provid
 	consoleInfo.mockClear()
 	logAuditEventSpy.mockClear()
 	await runWithTokenRequestClientId('dcr-client-123', () =>
-		reportOAuthProviderError({
-			code: 'invalid_grant',
-			description: 'Invalid refresh token',
-			status: 400,
-			headers: {},
-			internal: {
-				category: 'refresh-token-grant',
-				reason: 'grant_not_found',
-			},
-		}),
+		runEdge(
+			reportOAuthProviderError({
+				code: 'invalid_grant',
+				description: 'Invalid refresh token',
+				status: 400,
+				headers: {},
+				internal: {
+					category: 'refresh-token-grant',
+					reason: 'grant_not_found',
+				},
+			}),
+		),
 	)
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
 		expect.objectContaining({

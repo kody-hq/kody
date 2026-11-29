@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { jsonResponse } from '#worker/json-response.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
 
@@ -22,8 +27,16 @@ export function readFormValue(form: FormData | null, key: string) {
 	return typeof value === 'string' && value.length > 0 ? value : null
 }
 
-export async function readOAuthForm(request: Request) {
+export const readOAuthForm = Effect.fn('oauth-errors.readOAuthForm')(function* (
+	request: Request,
+) {
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	if (contentType !== 'application/x-www-form-urlencoded') return null
-	return await request.formData().catch(() => null)
-}
+	return yield* outbound(
+		'oauth-errors.readOAuthForm.formData',
+		() => request.formData(),
+		{ timeout: 5000 },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(Effect.catch(() => Effect.sync(() => (() => null)())))
+})

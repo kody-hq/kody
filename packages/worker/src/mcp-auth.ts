@@ -1,3 +1,15 @@
+// effect-edge: MCP framework callbacks and waitUntil tasks require Promises
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Fiber from 'effect/Fiber'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { acceptQuality } from '@kody-internal/shared/accept-header.ts'
 import {
 	guestClaimCapabilityName,
@@ -371,318 +383,403 @@ function jsonRpcMessageNeedsAccountWriteLease(
 
 // The stateless lane pulls in the MCP server SDK; load it on the first MCP
 // request instead of during Worker startup (see startup-budget.md).
-type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown }
-
-// Capture an eagerly started promise so an early return above never leaves an
-// unhandled rejection, and rethrow at the point the result is consumed.
-function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
-	return promise.then(
-		(value) => ({ ok: true as const, value }),
-		(error: unknown) => ({ ok: false as const, error }),
-	)
-}
-
-function unsettle<T>(settled: Settled<T>): T {
-	if (settled.ok) return settled.value
-	throw settled.error
-}
-
-const loadStatelessLane: () => Promise<typeof StatelessLane> = isolateMemo(
-	() => import('./mcp/stateless-lane.ts'),
+const loadStatelessLane: () => Promise<typeof StatelessLane> = isolateMemo(() =>
+	runEdge(
+		Effect.gen(function* () {
+			return yield* outbound(
+				'mcp-auth.callback.loadModule',
+				() => import('./mcp/stateless-lane.ts'),
+				{ timeout: 5000 },
+			).pipe(Effect.mapError(outboundCause))
+		}),
+	),
 )
 
-export async function handleMcpRequest({
-	request,
-	env,
-	ctx,
-	fetchMcp,
-}: {
-	request: Request
-	env: Env
-	ctx: ExecutionContext
-	fetchMcp: CustomExportedHandler<OAuthContextProps>['fetch']
-}) {
-	const url = new URL(request.url)
-	const origin = getAppBaseUrl({
+export const handleMcpRequest = Effect.fn('mcp-auth.handleMcpRequest')(
+	function* ({
+		request,
 		env,
-		requestUrl: url,
-	})
-	const recordRejection = async (
-		reason: McpAuthDenialReason,
-		email?: string,
-	) => {
-		await recordMcpAuthDenial({
-			db: auditDatabaseFromEnv(env),
-			action: 'mcp_token_rejected',
-			reason,
-			email,
-			ip: getRequestIp(request),
-			path: url.pathname,
+		ctx,
+		fetchMcp,
+	}: {
+		request: Request
+		env: Env
+		ctx: ExecutionContext
+		fetchMcp: CustomExportedHandler<OAuthContextProps>['fetch']
+	}) {
+		const url = new URL(request.url)
+		const origin = getAppBaseUrl({
+			env,
+			requestUrl: url,
 		})
-	}
+		const recordRejection = Effect.fn(
+			'mcp-auth.handleMcpRequest.recordRejection',
+		)(function* (reason: McpAuthDenialReason, email?: string) {
+			yield* legacy(
+				'mcp-auth.handleMcpRequest.recordRejection.recordMcpAuthDenial',
+				() =>
+					recordMcpAuthDenial({
+						db: auditDatabaseFromEnv(env),
+						action: 'mcp_token_rejected',
+						reason,
+						email,
+						ip: getRequestIp(request),
+						path: url.pathname,
+					}),
+			)
+		})
 
-	if (isBrowserMcpNavigation(request)) {
-		return createMcpBrowserLandingResponse(request)
-	}
+		if (isBrowserMcpNavigation(request)) {
+			return createMcpBrowserLandingResponse(request)
+		}
 
-	const context = ctx as OAuthExecutionContext
-	const providerAuth = context.auth
-	let tokenSummary: TokenSummary | null = null
-	let accessToken: string | null = null
+		const context = ctx as OAuthExecutionContext
+		const providerAuth = context.auth
+		let tokenSummary: TokenSummary | null = null
+		let accessToken: string | null = null
 
-	if (providerAuth) {
-		// OAuthProvider apiHandler already validated the bearer token and audience.
-		accessToken = providerAuth.token
-		tokenSummary = {
-			id: 'provider',
-			grantId: 'provider',
-			userId: providerAuth.userId ?? '',
-			createdAt: 0,
-			expiresAt: providerAuth.expiresAt ?? 0,
-			audience: providerAuth.audience,
-			scope: providerAuth.scope,
-			grant: {
-				clientId: providerAuth.clientId ?? '',
+		if (providerAuth) {
+			// OAuthProvider apiHandler already validated the bearer token and audience.
+			accessToken = providerAuth.token
+			tokenSummary = {
+				id: 'provider',
+				grantId: 'provider',
+				userId: providerAuth.userId ?? '',
+				createdAt: 0,
+				expiresAt: providerAuth.expiresAt ?? 0,
+				audience: providerAuth.audience,
 				scope: providerAuth.scope,
-				props: (context.props ?? null) as TokenSummary['grant']['props'],
-			},
-		}
-		if (!tokenHasRequiredMcpScopes(providerAuth.scope)) {
-			return insufficientScope(providerAuth, mcpOauthScopes)
-		}
-	} else {
-		// Rejections before a grant resolves are deliberately not audited. They are
-		// reachable by any anonymous request, so writing a row per attempt would let
-		// a stranger drive unbounded D1 writes, and an unattributable "someone sent
-		// a bad token" carries little signal on its own. Flood control for anonymous
-		// traffic belongs at the edge; see docs/contributing/security.md.
-		const token = readBearerToken(request.headers.get('Authorization'))
-		if (token === null) {
-			return createUnauthorizedResponse(origin, 'missing_credential')
-		}
-		accessToken = token
+				grant: {
+					clientId: providerAuth.clientId ?? '',
+					scope: providerAuth.scope,
+					props: (context.props ?? null) as TokenSummary['grant']['props'],
+				},
+			}
+			if (!tokenHasRequiredMcpScopes(providerAuth.scope)) {
+				return insufficientScope(providerAuth, mcpOauthScopes)
+			}
+		} else {
+			// Rejections before a grant resolves are deliberately not audited. They are
+			// reachable by any anonymous request, so writing a row per attempt would let
+			// a stranger drive unbounded D1 writes, and an unattributable "someone sent
+			// a bad token" carries little signal on its own. Flood control for anonymous
+			// traffic belongs at the edge; see docs/contributing/security.md.
+			const token = readBearerToken(request.headers.get('Authorization'))
+			if (token === null) {
+				return createUnauthorizedResponse(origin, 'missing_credential')
+			}
+			accessToken = token
 
-		const helpers = (env as OAuthEnv).OAUTH_PROVIDER
-		if (!helpers) {
-			return createUnauthorizedResponse(origin, 'invalid_token')
+			const helpers = (env as OAuthEnv).OAUTH_PROVIDER
+			if (!helpers) {
+				return createUnauthorizedResponse(origin, 'invalid_token')
+			}
+
+			tokenSummary = yield* outbound(
+				'mcp-auth.handleMcpRequest.unwrapToken',
+				() => helpers.unwrapToken(token),
+				{ timeout: 5000 },
+			).pipe(Effect.mapError(outboundCause))
+			if (!tokenSummary || !audienceMatches(tokenSummary.audience, origin)) {
+				evictMcpAuthCache(token)
+				return createUnauthorizedResponse(origin, 'invalid_token')
+			}
+			const scopes = tokenSummary.scope ?? tokenSummary.grant.scope ?? []
+			if (!tokenHasRequiredMcpScopes(scopes)) {
+				return insufficientScope(
+					resourceAuthFromTokenSummary(token, tokenSummary, origin),
+					mcpOauthScopes,
+				)
+			}
 		}
 
-		tokenSummary = await helpers.unwrapToken(token)
-		if (!tokenSummary || !audienceMatches(tokenSummary.audience, origin)) {
-			evictMcpAuthCache(token)
-			return createUnauthorizedResponse(origin, 'invalid_token')
-		}
-		const scopes = tokenSummary.scope ?? tokenSummary.grant.scope ?? []
-		if (!tokenHasRequiredMcpScopes(scopes)) {
-			return insufficientScope(
-				resourceAuthFromTokenSummary(token, tokenSummary, origin),
-				mcpOauthScopes,
-			)
-		}
-	}
-
-	const grantProps = tokenSummary.grant.props ?? null
-	// The user row, the org access epochs and (on a cache miss) the grant's
-	// org binding and roles are read in one D1 batch (one transaction, one
-	// round trip; see mcp-auth-cache.ts) and the provider-lane token re-unwrap
-	// overlaps that read; every gate below still runs in the same order.
-	const providerHelpers = providerAuth ? (env as OAuthEnv).OAUTH_PROVIDER : null
-	const providerTokenPromise =
-		providerHelpers && accessToken
-			? settle(providerHelpers.unwrapToken(accessToken))
+		const grantProps = tokenSummary.grant.props ?? null
+		// The user row, the org access epochs and (on a cache miss) the grant's
+		// org binding and roles are read in one D1 batch (one transaction, one
+		// round trip; see mcp-auth-cache.ts) and the provider-lane token re-unwrap
+		// overlaps that read; every gate below still runs in the same order.
+		const providerHelpers = providerAuth
+			? (env as OAuthEnv).OAUTH_PROVIDER
 			: null
-	const authContext = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken,
-	})
-
-	// Fail-closed email verification gate: every MCP request must map to an
-	// account whose email is verified. Tokens without an identifiable user
-	// are rejected too, since verification cannot be established for them. The
-	// context loader reads identity, verification, and suspension in one query.
-	if (!authContext) {
-		evictMcpAuthCache(accessToken)
-		await recordRejection('unidentified_grant')
-		return createEmailVerificationRequiredResponse(origin)
-	}
-	const { user: mcpUser } = authContext.context
-	if (!authContext.context.emailVerified) {
-		evictMcpAuthCache(accessToken)
-		await recordRejection('email_unverified', mcpUser.email)
-		return createEmailVerificationRequiredResponse(origin)
-	}
-
-	// Fail-closed suspension gate, mirroring email verification: a
-	// suspended account keeps its OAuth grants (stateless tokens cannot be
-	// revoked individually) but every MCP request is rejected until an
-	// admin clears the suspension.
-	if (authContext.context.suspended) {
-		evictMcpAuthCache(accessToken)
-		await recordRejection('account_suspended', mcpUser.email)
-		return createAccountSuspendedResponse()
-	}
-
-	// Password reset stamps password_changed_at and revokes grants. Already-
-	// issued access tokens can still unwrap for up to an hour, so reject them
-	// the same way browser cookies die — hosts then refresh, the revoked grant
-	// fails, and they start a new OAuth flow.
-	let tokenCreatedAtMs = tokenSummary.createdAt * 1000
-	if (providerTokenPromise) {
-		const unwrapped = unsettle(await providerTokenPromise)
-		if (unwrapped) tokenCreatedAtMs = unwrapped.createdAt * 1000
-	}
-	if (
-		isCredentialInvalidatedByStoredPasswordChange({
-			issuedAtMs: tokenCreatedAtMs,
-			storedPasswordChangedAt: authContext.context.passwordChangedAt,
+		const providerToken =
+			providerHelpers && accessToken
+				? yield* Effect.forkDetach(
+						outbound(
+							'mcp-auth.handleMcpRequest.unwrapToken',
+							() => providerHelpers.unwrapToken(accessToken),
+							{ timeout: 5000 },
+						).pipe(Effect.mapError(outboundCause), Effect.result),
+						{ startImmediately: true },
+					)
+				: null
+		const authContext = yield* buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken,
 		})
-	) {
-		evictMcpAuthCache(accessToken)
-		await recordRejection('password_changed', mcpUser.email)
-		return createUnauthorizedResponse(origin, 'invalid_token')
-	}
 
-	const { orgBinding } = authContext
-	if (!orgBinding || grantHasRetiredConnectionProfile(grantProps)) {
-		evictMcpAuthCache(accessToken)
-		await recordRejection('denied', mcpUser.email)
-		return createUnauthorizedResponse(origin, 'invalid_token')
-	}
-	const callerContext = createMcpCallerContext({
-		baseUrl: origin,
-		source: { kind: 'mcp-oauth' },
-		executionOrigin: 'interactive',
-		user: mcpUser,
-		oauthClientId: tokenSummary.grant.clientId,
-		orgBinding,
-	})
-	context.props = toMcpCallerContextWire(callerContext)
-
-	// Lane classification: 2025-era ("legacy") requests keep the sessionful
-	// Durable Object McpAgent lane; 2026-07-28 envelope requests are served
-	// by the stateless SDK v2 lane. Every authenticated request records a
-	// lane data point so legacy-lane retirement is a metrics decision — see
-	// ./mcp/protocol-metrics.ts for the readout query.
-	// Remove when: MCP protocol metrics show no 2025-era lane traffic.
-	const classification = await classifyMcpProtocolRequest(request)
-	recordMcpProtocolEvent(env, {
-		lane: classification.lane,
-		method: classification.method,
-		protocolVersion: classification.protocolVersion,
-		clientName: classification.clientName,
-		clientVersion: classification.clientVersion,
-		packageIdentityParam: classification.packageIdentityParam,
-		eventsSupport: classification.eventsSupport,
-		// person-keyed (not personal org)
-		userId: personalOrgId(mcpUser.userId),
-		requestHost: (() => {
-			try {
-				return new URL(request.url).hostname
-			} catch {
-				return ''
-			}
-		})(),
-	})
-	ctx.waitUntil(
-		(async () => {
-			const before = await env.APP_DB.prepare(
-				`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-			)
-				.bind(personalOrgId(mcpUser.userId))
-				.first<{ first_mcp_connected_at: string | null }>()
-			await stampFirstMcpConnected(env.APP_DB, {
-				stableUserId: personalOrgId(mcpUser.userId),
-				clientName: classification.clientName || null,
-			})
-			if (!before?.first_mcp_connected_at) {
-				scheduleKitSubscriberSync({
-					env,
-					stableUserId: personalOrgId(mcpUser.userId),
-					email: mcpUser.email,
-				})
-			}
-		})().catch((error) => {
-			console.warn('mcp-first-connected-kit-sync-failed', error)
-		}),
-	)
-	const inboundClientId = tokenSummary.grant.clientId?.trim()
-	if (inboundClientId) {
-		ctx.waitUntil(
-			recordInboundMcpConnectionLastUsed({
-				env,
-				userId: personalOrgId(mcpUser.userId),
-				clientId: inboundClientId,
-			}).catch((error) => {
-				console.warn('mcp-inbound-connection-last-used-failed', error)
-			}),
-		)
-	}
-
-	try {
-		const legacyRequestIds =
-			classification.lane === 'legacy'
-				? extractJsonRpcRequestIds(classification.parsedBody)
-				: []
-
-		const serveMcp = async () => {
-			const response =
-				classification.lane === 'legacy'
-					? await fetchMcp(
-							request,
-							env,
-							context as ExecutionContext<OAuthContextProps>,
-						)
-					: await (
-							await loadStatelessLane()
-						).handleStatelessMcpRequest({
-							request,
-							env,
-							ctx,
-							callerContext,
-							oauthClientId: inboundClientId || null,
-							...(classification.parsedBody === undefined
-								? {}
-								: { parsedBody: classification.parsedBody }),
-						})
-			return guardLegacyLaneSseResponse(legacyRequestIds, response)
+		// Fail-closed email verification gate: every MCP request must map to an
+		// account whose email is verified. Tokens without an identifiable user
+		// are rejected too, since verification cannot be established for them. The
+		// context loader reads identity, verification, and suspension in one query.
+		if (!authContext) {
+			evictMcpAuthCache(accessToken)
+			yield* recordRejection('unidentified_grant')
+			return createEmailVerificationRequiredResponse(origin)
 		}
-		const guestExpiresAt = authContext.context.guestExpiresAt
+		const { user: mcpUser } = authContext.context
+		if (!authContext.context.emailVerified) {
+			evictMcpAuthCache(accessToken)
+			yield* recordRejection('email_unverified', mcpUser.email)
+			return createEmailVerificationRequiredResponse(origin)
+		}
+
+		// Fail-closed suspension gate, mirroring email verification: a
+		// suspended account keeps its OAuth grants (stateless tokens cannot be
+		// revoked individually) but every MCP request is rejected until an
+		// admin clears the suspension.
+		if (authContext.context.suspended) {
+			evictMcpAuthCache(accessToken)
+			yield* recordRejection('account_suspended', mcpUser.email)
+			return createAccountSuspendedResponse()
+		}
+
+		// Password reset stamps password_changed_at and revokes grants. Already-
+		// issued access tokens can still unwrap for up to an hour, so reject them
+		// the same way browser cookies die — hosts then refresh, the revoked grant
+		// fails, and they start a new OAuth flow.
+		let tokenCreatedAtMs = tokenSummary.createdAt * 1000
+		if (providerToken) {
+			const unwrapped = yield* Effect.fromResult(
+				yield* Fiber.join(providerToken),
+			)
+			if (unwrapped) tokenCreatedAtMs = unwrapped.createdAt * 1000
+		}
 		if (
-			guestExpiresAt &&
-			guestPhase(guestExpiresAt) === 'hold' &&
-			mcpParsedBodyNeedsAccountWriteLease(classification.parsedBody) &&
-			!mentionsGuestClaimCapability(classification.parsedBody)
+			isCredentialInvalidatedByStoredPasswordChange({
+				issuedAtMs: tokenCreatedAtMs,
+				storedPasswordChangedAt: authContext.context.passwordChangedAt,
+			})
 		) {
-			const guest = await readGuestAccountByPerson(env.APP_DB, mcpUser.userId)
-			return createGuestErrorResponse(
-				guestErrorPayload({
-					code: 'guest_claim_required',
-					blocked: 'running code and saving changes',
-					claimUrl: guest ? await readGuestClaimUrl(env, origin, guest) : null,
-				}),
+			evictMcpAuthCache(accessToken)
+			yield* recordRejection('password_changed', mcpUser.email)
+			return createUnauthorizedResponse(origin, 'invalid_token')
+		}
+
+		const { orgBinding } = authContext
+		if (!orgBinding || grantHasRetiredConnectionProfile(grantProps)) {
+			evictMcpAuthCache(accessToken)
+			yield* recordRejection('denied', mcpUser.email)
+			return createUnauthorizedResponse(origin, 'invalid_token')
+		}
+		const callerContext = createMcpCallerContext({
+			baseUrl: origin,
+			source: { kind: 'mcp-oauth' },
+			executionOrigin: 'interactive',
+			user: mcpUser,
+			oauthClientId: tokenSummary.grant.clientId,
+			orgBinding,
+		})
+		context.props = toMcpCallerContextWire(callerContext)
+
+		// Lane classification: 2025-era ("legacy") requests keep the sessionful
+		// Durable Object McpAgent lane; 2026-07-28 envelope requests are served
+		// by the stateless SDK v2 lane. Every authenticated request records a
+		// lane data point so legacy-lane retirement is a metrics decision — see
+		// ./mcp/protocol-metrics.ts for the readout query.
+		// Remove when: MCP protocol metrics show no 2025-era lane traffic.
+		const classification = yield* legacy(
+			'mcp-auth.handleMcpRequest.classifyMcpProtocolRequest',
+			() => classifyMcpProtocolRequest(request),
+		)
+		recordMcpProtocolEvent(env, {
+			lane: classification.lane,
+			method: classification.method,
+			protocolVersion: classification.protocolVersion,
+			clientName: classification.clientName,
+			clientVersion: classification.clientVersion,
+			packageIdentityParam: classification.packageIdentityParam,
+			eventsSupport: classification.eventsSupport,
+			// person-keyed (not personal org)
+			userId: personalOrgId(mcpUser.userId),
+			requestHost: (() => {
+				const result1 = Result.try({
+					try: () => {
+						return { value: new URL(request.url).hostname } as const
+					},
+					catch: (error) => error,
+				})
+				if (Result.isFailure(result1)) {
+					return ''
+				} else return result1.success.value
+			})(),
+		})
+		ctx.waitUntil(
+			runEdge(
+				Effect.fn('mcp-auth.handleMcpRequest.callback')(function* () {
+					const before = yield* d1(
+						'mcp-auth.handleMcpRequest.callback.first',
+						() =>
+							env.APP_DB.prepare(
+								`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+							)
+								.bind(personalOrgId(mcpUser.userId))
+								.first<{ first_mcp_connected_at: string | null }>(),
+					).pipe(Effect.mapError(outboundCause))
+					yield* stampFirstMcpConnected(env.APP_DB, {
+						stableUserId: personalOrgId(mcpUser.userId),
+						clientName: classification.clientName || null,
+					})
+					if (!before?.first_mcp_connected_at) {
+						scheduleKitSubscriberSync({
+							env,
+							stableUserId: personalOrgId(mcpUser.userId),
+							email: mcpUser.email,
+						})
+					}
+				})().pipe(
+					Effect.catch((value) =>
+						Effect.sync(() =>
+							((error) => {
+								console.warn('mcp-first-connected-kit-sync-failed', error)
+							})(value),
+						),
+					),
+				),
+			),
+		)
+		const inboundClientId = tokenSummary.grant.clientId?.trim()
+		if (inboundClientId) {
+			ctx.waitUntil(
+				runEdge(
+					legacy(
+						'mcp-auth.handleMcpRequest.recordInboundMcpConnectionLastUsed',
+						() =>
+							recordInboundMcpConnectionLastUsed({
+								env,
+								userId: personalOrgId(mcpUser.userId),
+								clientId: inboundClientId,
+							}),
+					).pipe(
+						Effect.catch((value) =>
+							Effect.sync(() =>
+								((error) => {
+									console.warn('mcp-inbound-connection-last-used-failed', error)
+								})(value),
+							),
+						),
+					),
+				),
 			)
 		}
-		if (mcpParsedBodyNeedsAccountWriteLease(classification.parsedBody)) {
-			return await withAccountWriteLease({
-				db: env.APP_DB,
-				stableUserId: personalOrgIdForPerson(mcpUser),
-				holder: `mcp:${request.method} ${url.pathname}`,
-				env,
-				write: serveMcp,
-			})
-		}
-		await assertAccountWritableDb(env.APP_DB, personalOrgIdForPerson(mcpUser))
-		return await serveMcp()
-	} catch (error) {
-		if (error instanceof AccountDeletionInProgressError) {
-			return createAccountDeletingResponse(409)
-		}
-		if (error instanceof AccountWriteLeaseLostError) {
-			return createAccountDeletingResponse(503)
-		}
-		throw error
-	}
-}
+
+		const result2 = yield* Effect.gen(function* () {
+			const legacyRequestIds =
+				classification.lane === 'legacy'
+					? extractJsonRpcRequestIds(classification.parsedBody)
+					: []
+
+			const serveMcp = Effect.fn('mcp-auth.handleMcpRequest.serveMcp')(
+				function* () {
+					const response =
+						classification.lane === 'legacy'
+							? yield* outbound(
+									'mcp-auth.handleMcpRequest.fetchMcp',
+									() =>
+										fetchMcp(
+											request,
+											env,
+											context as ExecutionContext<OAuthContextProps>,
+										),
+									{ timeout: 30000 },
+								).pipe(Effect.mapError(outboundCause))
+							: yield* Effect.gen(function* () {
+									const value4 = yield* outbound(
+										'mcp-auth.handleMcpRequest.serveMcp.loadStatelessLane',
+										() => loadStatelessLane(),
+										{ timeout: 5000 },
+									).pipe(Effect.mapError(outboundCause))
+									return yield* legacy(
+										'mcp-auth.handleMcpRequest.serveMcp.handleStatelessMcpRequest',
+										() =>
+											value4.handleStatelessMcpRequest({
+												request,
+												env,
+												ctx,
+												callerContext,
+												oauthClientId: inboundClientId || null,
+												...(classification.parsedBody === undefined
+													? {}
+													: { parsedBody: classification.parsedBody }),
+											}),
+									)
+								})
+					return guardLegacyLaneSseResponse(legacyRequestIds, response)
+				},
+			)
+			const guestExpiresAt = authContext.context.guestExpiresAt
+			if (
+				guestExpiresAt &&
+				guestPhase(guestExpiresAt) === 'hold' &&
+				mcpParsedBodyNeedsAccountWriteLease(classification.parsedBody) &&
+				!mentionsGuestClaimCapability(classification.parsedBody)
+			) {
+				const guest = yield* legacy(
+					'mcp-auth.handleMcpRequest.readGuestAccountByPerson',
+					() => readGuestAccountByPerson(env.APP_DB, mcpUser.userId),
+				)
+				return {
+					value: createGuestErrorResponse(
+						guestErrorPayload({
+							code: 'guest_claim_required',
+							blocked: 'running code and saving changes',
+							claimUrl: guest
+								? yield* legacy(
+										'mcp-auth.handleMcpRequest.readGuestClaimUrl',
+										() => readGuestClaimUrl(env, origin, guest),
+									)
+								: null,
+						}),
+					),
+				} as const
+			}
+			if (mcpParsedBodyNeedsAccountWriteLease(classification.parsedBody)) {
+				return {
+					value: yield* legacy(
+						'mcp-auth.handleMcpRequest.withAccountWriteLease',
+						() =>
+							withAccountWriteLease({
+								db: env.APP_DB,
+								stableUserId: personalOrgIdForPerson(mcpUser),
+								holder: `mcp:${request.method} ${url.pathname}`,
+								env,
+								write: () => runEdge(serveMcp()),
+							}),
+					),
+				} as const
+			}
+			yield* legacy('mcp-auth.handleMcpRequest.assertAccountWritableDb', () =>
+				assertAccountWritableDb(env.APP_DB, personalOrgIdForPerson(mcpUser)),
+			)
+			return { value: yield* serveMcp() } as const
+		}).pipe(
+			Effect.catchCause((cause3) =>
+				Cause.hasInterrupts(cause3)
+					? Effect.failCause(cause3)
+					: Effect.gen(function* () {
+							const error = Cause.squash(cause3)
+							if (error instanceof AccountDeletionInProgressError) {
+								return { value: createAccountDeletingResponse(409) } as const
+							}
+							if (error instanceof AccountWriteLeaseLostError) {
+								return { value: createAccountDeletingResponse(503) } as const
+							}
+							return yield* Effect.fail(error)
+						}),
+			),
+		)
+		return result2.value
+	},
+)
 
 /** Held guests may still run code that claims the account. */
 function mentionsGuestClaimCapability(parsedBody: unknown) {

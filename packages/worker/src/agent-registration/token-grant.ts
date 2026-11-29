@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { cliCredentialBootstrapNarrowScopes } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import { mintApiToken } from '#worker/api-tokens/service.ts'
@@ -29,21 +33,23 @@ export const agentRegistrationTokenName = 'kody-agent'
  * `access_token` is a user-owned `kody_at_`. There is no refresh token and no
  * identity assertion (ADR 0091): the agent registers again when it expires.
  */
-export async function handleAgentClaimTokenRequest(input: {
+export const handleAgentClaimTokenRequest = Effect.fn(
+	'token-grant.handleAgentClaimTokenRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	form: FormData
-}): Promise<Response> {
+}): Effect.fn.Return<Response, unknown> {
 	const { env, form } = input
 	const claimToken = readFormValue(form, 'claim_token')
 	if (!claimToken) {
 		return oauthErrorResponse('invalid_request', 'claim_token is required.')
 	}
-	const row = await findAgentRegistrationByClaimTokenHash(
+	const row = yield* findAgentRegistrationByClaimTokenHash(
 		env.APP_DB,
-		await hashAgentRegistrationSecret(claimToken),
+		yield* hashAgentRegistrationSecret(claimToken),
 	)
-	const now = nowSeconds()
+	const now = yield* nowSeconds()
 	if (!row || row.expires_at <= now) {
 		return oauthErrorResponse(
 			'expired_token',
@@ -63,7 +69,7 @@ export async function handleAgentClaimTokenRequest(input: {
 		)
 	}
 	if (row.status === 'pending') {
-		const pace = await recordAgentClaimPoll(env.APP_DB, row, now)
+		const pace = yield* recordAgentClaimPoll(env.APP_DB, row, now)
 		if (pace.tooFast) {
 			return oauthErrorResponse(
 				'slow_down',
@@ -83,16 +89,22 @@ export async function handleAgentClaimTokenRequest(input: {
 			'The person has not completed the claim yet.',
 		)
 	}
-	if (!row.user_id || !row.org_id) {
+	const { user_id: userId, org_id: orgId } = row
+	if (!userId || !orgId) {
 		return oauthErrorResponse('invalid_grant', 'This claim is incomplete.')
 	}
-	if (!(await loadLiveOrgBindingForOrg(env.APP_DB, row.user_id, row.org_id))) {
+	if (
+		!(yield* legacy(
+			'token-grant.handleAgentClaimTokenRequest.loadLiveOrgBindingForOrg',
+			() => loadLiveOrgBindingForOrg(env.APP_DB, userId, orgId),
+		))
+	) {
 		return oauthErrorResponse(
 			'access_denied',
 			'The person no longer has access to the selected organization.',
 		)
 	}
-	const consumed = await consumeClaimedAgentRegistration(
+	const consumed = yield* consumeClaimedAgentRegistration(
 		env.APP_DB,
 		row.id,
 		now,
@@ -103,12 +115,12 @@ export async function handleAgentClaimTokenRequest(input: {
 			'This registration already issued its token. Register again for a new one.',
 		)
 	}
-	let minted: Awaited<ReturnType<typeof mintApiToken>>
-	try {
-		minted = await mintApiToken({
+	let minted!: Effect.Success<ReturnType<typeof mintApiToken>>
+	const result1 = yield* Effect.gen(function* () {
+		minted = yield* mintApiToken({
 			db: env.APP_DB,
-			userId: row.user_id,
-			orgId: row.org_id,
+			userId,
+			orgId,
 			orgBinding: 'org',
 			name: agentRegistrationTokenName,
 			scopes: cliCredentialBootstrapNarrowScopes,
@@ -116,25 +128,42 @@ export async function handleAgentClaimTokenRequest(input: {
 			maxLifetimeSeconds: row.max_lifetime_seconds,
 			createdVia: 'agent-registration',
 		})
-	} catch (error) {
-		Sentry.captureException(error)
-		await restoreClaimedAgentRegistration(env.APP_DB, row.id)
-		return oauthErrorResponse(
-			'server_error',
-			'Kody could not issue the token. Poll again shortly.',
-			500,
-		)
-	}
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'oauth',
-		action: 'agent_registration_token',
-		result: 'success',
-		ip: getRequestIp(input.request) ?? undefined,
-	})
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause2)
+						Sentry.captureException(error)
+						yield* restoreClaimedAgentRegistration(env.APP_DB, row.id)
+						return {
+							value: oauthErrorResponse(
+								'server_error',
+								'Kody could not issue the token. Poll again shortly.',
+								500,
+							),
+						} as const
+					}),
+		),
+	)
+	if (result1) return result1.value
+	yield* Effect.forkDetach(
+		legacy('token-grant.handleAgentClaimTokenRequest.logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'oauth',
+				action: 'agent_registration_token',
+				result: 'success',
+				ip: getRequestIp(input.request) ?? undefined,
+			}),
+		),
+		{ startImmediately: true },
+	)
 	const expiresIn = Math.max(
 		0,
-		Math.floor((Date.parse(minted.expires_at) - Date.now()) / 1000),
+		Math.floor(
+			(Date.parse(minted.expires_at) - (yield* Clock.currentTimeMillis)) / 1000,
+		),
 	)
 	return jsonResponse(
 		{
@@ -145,4 +174,4 @@ export async function handleAgentClaimTokenRequest(input: {
 		},
 		{ headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' } },
 	)
-}
+})

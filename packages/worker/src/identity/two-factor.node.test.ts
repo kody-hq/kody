@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { generateTOTP } from '@epic-web/totp'
 import { expect, test } from 'vitest'
@@ -45,12 +46,14 @@ async function currentCode(secret: string) {
 }
 
 async function enroll(env: ReturnType<typeof setup>['env'], userId: number) {
-	const created = await createTwoFactorSetup({
-		env,
-		userId,
-		accountName: `user-${userId}`,
-		issuer: 'Kody',
-	})
+	const created = await runEdge(
+		createTwoFactorSetup({
+			env,
+			userId,
+			accountName: `user-${userId}`,
+			issuer: 'Kody',
+		}),
+	)
 	return created
 }
 
@@ -69,21 +72,27 @@ test('setup stores only a sealed secret and the setup URI still carries it', asy
 	expect(storedType()).toBe('2fa-verify')
 	const { otp } = await generateTOTP({ secret })
 	expect(
-		await verifyTwoFactorCode({
-			env,
-			userId: 1,
-			code: otp,
-			type: '2fa-verify',
-		}),
+		await runEdge(
+			verifyTwoFactorCode({
+				env,
+				userId: 1,
+				code: otp,
+				type: '2fa-verify',
+			}),
+		),
 	).toBe(true)
-	expect(await confirmTwoFactorSetup(env.APP_DB, 1)).toBe(true)
+	expect(await runEdge(confirmTwoFactorSetup(env.APP_DB, 1))).toBe(true)
 	expect(storedType()).toBe('2fa')
 	expect(
-		await verifyTwoFactorCode({ env, userId: 1, code: otp, type: '2fa' }),
+		await runEdge(
+			verifyTwoFactorCode({ env, userId: 1, code: otp, type: '2fa' }),
+		),
 	).toBe(true)
 	const wrong = `${otp.slice(0, 5)}${otp.endsWith('0') ? '1' : '0'}`
 	expect(
-		await verifyTwoFactorCode({ env, userId: 1, code: wrong, type: '2fa' }),
+		await runEdge(
+			verifyTwoFactorCode({ env, userId: 1, code: wrong, type: '2fa' }),
+		),
 	).toBe(false)
 })
 
@@ -96,7 +105,9 @@ test('a sealed secret copied onto another user fails closed', async () => {
 		.run(storedSecret(1), '2')
 	const { otp } = await generateTOTP({ secret: first.secret })
 	await expect(
-		verifyTwoFactorCode({ env, userId: 2, code: otp, type: '2fa-verify' }),
+		runEdge(
+			verifyTwoFactorCode({ env, userId: 2, code: otp, type: '2fa-verify' }),
+		),
 	).rejects.toThrow('Unable to decrypt platform secret.')
 })
 
@@ -105,12 +116,14 @@ test('a plaintext 2FA secret fails closed', async () => {
 	const { secret } = await generateTOTP()
 	insertPlaintext(3, secret)
 	await expect(
-		verifyTwoFactorCode({
-			env,
-			userId: 3,
-			code: await currentCode(secret),
-			type: '2fa',
-		}),
+		runEdge(
+			verifyTwoFactorCode({
+				env,
+				userId: 3,
+				code: await currentCode(secret),
+				type: '2fa',
+			}),
+		),
 	).rejects.toThrow('Unable to decrypt platform secret.')
 	expect(storedSecret(3)).toBe(secret)
 })

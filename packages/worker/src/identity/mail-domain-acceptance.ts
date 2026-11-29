@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Decide whether a domain can receive mail, per RFC 5321 implicit MX:
  * a usable MX accepts; a null MX rejects; otherwise an A or AAAA record
@@ -53,24 +59,41 @@ function mxExchange(data: string) {
 	return host
 }
 
-async function queryDns(
+const queryDns = Effect.fn('mail-domain-acceptance.queryDns')(function* (
 	name: string,
 	type: 'MX' | 'A' | 'AAAA',
 	fetchImpl: typeof fetch,
-): Promise<DohQueryResult> {
+): Effect.fn.Return<DohQueryResult, unknown> {
 	const url = new URL(dohEndpoint)
 	url.searchParams.set('name', name)
 	url.searchParams.set('type', type)
-	let response: Response
-	try {
-		response = await fetchImpl(url.toString(), {
-			headers: { accept: 'application/dns-json' },
-			signal: AbortSignal.timeout(mailDomainDohTimeoutMs),
-		})
-	} catch (error) {
-		console.warn('account-email-doh-failed', { domain: name, type, error })
-		return { kind: 'fail_open' }
-	}
+	let response!: Response
+	const result1 = yield* Effect.gen(function* () {
+		response = yield* outbound(
+			'mail-domain-acceptance.queryDns.fetchImpl',
+			(signal) =>
+				fetchImpl(url.toString(), {
+					headers: { accept: 'application/dns-json' },
+					signal,
+				}),
+			{ timeout: mailDomainDohTimeoutMs },
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.sync(() => {
+						const error = Cause.squash(cause2)
+						console.warn('account-email-doh-failed', {
+							domain: name,
+							type,
+							error,
+						})
+						return { value: { kind: 'fail_open' } } as const
+					}),
+		),
+	)
+	if (result1) return result1.value
 	if (!response.ok) {
 		console.warn('account-email-doh-http-failed', {
 			domain: name,
@@ -79,17 +102,29 @@ async function queryDns(
 		})
 		return { kind: 'fail_open' }
 	}
-	let payload: DohResponse
-	try {
-		payload = (await response.json()) as DohResponse
-	} catch (error) {
-		console.warn('account-email-doh-parse-failed', {
-			domain: name,
-			type,
-			error,
-		})
-		return { kind: 'fail_open' }
-	}
+	let payload!: DohResponse
+	const result3 = yield* Effect.gen(function* () {
+		payload = (yield* outbound(
+			'mail-domain-acceptance.queryDns.json',
+			() => response.json(),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause))) as DohResponse
+	}).pipe(
+		Effect.catchCause((cause4) =>
+			Cause.hasInterrupts(cause4)
+				? Effect.failCause(cause4)
+				: Effect.sync(() => {
+						const error = Cause.squash(cause4)
+						console.warn('account-email-doh-parse-failed', {
+							domain: name,
+							type,
+							error,
+						})
+						return { value: { kind: 'fail_open' } } as const
+					}),
+		),
+	)
+	if (result3) return result3.value
 	// 3 = NXDOMAIN. Anything other than NOERROR (0) is not a definitive empty
 	// answer (SERVFAIL, REFUSED, FORMERR) and must fail open.
 	if (payload.Status === 3) return { kind: 'nxdomain' }
@@ -109,16 +144,18 @@ async function queryDns(
 		.map((answer) => answer.data as string)
 	if (data.length === 0) return { kind: 'no_data' }
 	return { kind: 'records', data }
-}
+})
 
 /**
  * `fetchImpl` is required so tests can mock DNS without touching global fetch.
  * Callers in production pass `fetch`.
  */
-export async function lookupMailDomainAcceptance(
+export const lookupMailDomainAcceptance = Effect.fn(
+	'mail-domain-acceptance.lookupMailDomainAcceptance',
+)(function* (
 	domain: string,
 	fetchImpl: typeof fetch,
-): Promise<MailDomainLookup> {
+): Effect.fn.Return<MailDomainLookup, unknown> {
 	const normalized = domain.trim().toLowerCase().replace(/\.$/u, '')
 	if (!normalized || normalized.includes('@') || !normalized.includes('.')) {
 		return rejection(
@@ -127,7 +164,7 @@ export async function lookupMailDomainAcceptance(
 		)
 	}
 
-	const mx = await queryDns(normalized, 'MX', fetchImpl)
+	const mx = yield* queryDns(normalized, 'MX', fetchImpl)
 	if (mx.kind === 'fail_open') return { ok: true, failOpen: true }
 	if (mx.kind === 'nxdomain') {
 		return rejection(
@@ -144,10 +181,13 @@ export async function lookupMailDomainAcceptance(
 		)
 	}
 
-	const [addressV4, addressV6] = await Promise.all([
-		queryDns(normalized, 'A', fetchImpl),
-		queryDns(normalized, 'AAAA', fetchImpl),
-	])
+	const [addressV4, addressV6] = yield* Effect.all(
+		[
+			queryDns(normalized, 'A', fetchImpl),
+			queryDns(normalized, 'AAAA', fetchImpl),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (addressV4.kind === 'fail_open' || addressV6.kind === 'fail_open') {
 		return { ok: true, failOpen: true }
 	}
@@ -158,4 +198,4 @@ export async function lookupMailDomainAcceptance(
 		'email_domain_no_mx',
 		'That email domain does not accept mail (no MX record and no A or AAAA record). Check the domain or use a different address.',
 	)
-}
+})

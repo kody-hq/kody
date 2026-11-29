@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import {
@@ -79,7 +82,9 @@ export function selectOAuthGrantsToPrune(input: {
  * Revoking a grant deletes its tokens via the provider helpers. Audits when
  * anything is pruned (`connection_pruned`); never logs tokens or secrets.
  */
-export async function pruneUserClientOAuthGrants(input: {
+export const pruneUserClientOAuthGrants = Effect.fn(
+	'oauth-grant-prune.pruneUserClientOAuthGrants',
+)(function* (input: {
 	helpers: OAuthGrantHelpers
 	userId: string
 	clientId: string
@@ -91,11 +96,11 @@ export async function pruneUserClientOAuthGrants(input: {
 	ip?: string
 	maxGrants?: number
 	keepGrantIds?: ReadonlySet<string>
-}): Promise<{ revoked: number; excess: number }> {
+}): Effect.fn.Return<{ revoked: number; excess: number }, unknown> {
 	// Best-effort: authorize already minted the new grant. A list/revoke
 	// failure must not turn the success redirect into handleAuthorizeRouteException.
-	try {
-		const grants = await listUserOAuthGrantsForClient(
+	const result1 = yield* Effect.gen(function* () {
+		const grants = yield* listUserOAuthGrantsForClient(
 			input.helpers,
 			input.userId,
 			input.clientId,
@@ -106,71 +111,99 @@ export async function pruneUserClientOAuthGrants(input: {
 			keepGrantIds: input.keepGrantIds,
 		})
 		if (selected.length === 0) {
-			return { revoked: 0, excess: 0 }
+			return { value: { revoked: 0, excess: 0 } } as const
 		}
 
 		let excess = 0
-		try {
+		const result3 = yield* Effect.gen(function* () {
 			for (const item of selected) {
-				await revokeOAuthGrant(input.helpers, item.id, input.userId)
+				yield* revokeOAuthGrant(input.helpers, item.id, input.userId)
 				excess += 1
 			}
-		} catch (error) {
-			console.info(
-				'oauth-grant-prune-failed',
-				JSON.stringify({
-					clientId: input.clientId,
-					message: getErrorMessage(error),
-					revoked: excess,
-					excess,
-				}),
-			)
-			await logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'oauth',
-				action: 'connection_pruned',
-				result: 'failure',
-				email: input.email,
-				ip: input.ip,
-				clientId: input.clientId,
-				reason:
-					excess > 0
-						? `prune_failed;revoked=${excess};excess=${excess}`
-						: 'prune_failed',
-			})
-			return { revoked: excess, excess }
-		}
-
-		await logAuditEvent({
-			db: auditDatabaseFromEnv(input.env),
-			category: 'oauth',
-			action: 'connection_pruned',
-			result: 'success',
-			email: input.email,
-			ip: input.ip,
-			clientId: input.clientId,
-			reason: `revoked=${selected.length};excess=${excess}`,
-		})
-
-		return { revoked: selected.length, excess }
-	} catch (error) {
-		console.info(
-			'oauth-grant-prune-failed',
-			JSON.stringify({
-				clientId: input.clientId,
-				message: getErrorMessage(error),
-			}),
+		}).pipe(
+			Effect.catchCause((cause4) =>
+				Cause.hasInterrupts(cause4)
+					? Effect.failCause(cause4)
+					: Effect.gen(function* () {
+							const error = Cause.squash(cause4)
+							console.info(
+								'oauth-grant-prune-failed',
+								JSON.stringify({
+									clientId: input.clientId,
+									message: getErrorMessage(error),
+									revoked: excess,
+									excess,
+								}),
+							)
+							yield* legacy(
+								'oauth-grant-prune.pruneUserClientOAuthGrants.logAuditEvent',
+								() =>
+									logAuditEvent({
+										db: auditDatabaseFromEnv(input.env),
+										category: 'oauth',
+										action: 'connection_pruned',
+										result: 'failure',
+										email: input.email,
+										ip: input.ip,
+										clientId: input.clientId,
+										reason:
+											excess > 0
+												? `prune_failed;revoked=${excess};excess=${excess}`
+												: 'prune_failed',
+									}),
+							)
+							return { value: { revoked: excess, excess } } as const
+						}),
+			),
 		)
-		await logAuditEvent({
-			db: auditDatabaseFromEnv(input.env),
-			category: 'oauth',
-			action: 'connection_pruned',
-			result: 'failure',
-			email: input.email,
-			ip: input.ip,
-			clientId: input.clientId,
-			reason: 'prune_failed',
-		})
-		return { revoked: 0, excess: 0 }
-	}
-}
+		if (result3) return result3
+
+		yield* legacy(
+			'oauth-grant-prune.pruneUserClientOAuthGrants.logAuditEvent',
+			() =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(input.env),
+					category: 'oauth',
+					action: 'connection_pruned',
+					result: 'success',
+					email: input.email,
+					ip: input.ip,
+					clientId: input.clientId,
+					reason: `revoked=${selected.length};excess=${excess}`,
+				}),
+		)
+
+		return { value: { revoked: selected.length, excess } } as const
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause2)
+						console.info(
+							'oauth-grant-prune-failed',
+							JSON.stringify({
+								clientId: input.clientId,
+								message: getErrorMessage(error),
+							}),
+						)
+						yield* legacy(
+							'oauth-grant-prune.pruneUserClientOAuthGrants.logAuditEvent',
+							() =>
+								logAuditEvent({
+									db: auditDatabaseFromEnv(input.env),
+									category: 'oauth',
+									action: 'connection_pruned',
+									result: 'failure',
+									email: input.email,
+									ip: input.ip,
+									clientId: input.clientId,
+									reason: 'prune_failed',
+								}),
+						)
+						return { value: { revoked: 0, excess: 0 } } as const
+					}),
+		),
+	)
+	return result1.value
+})

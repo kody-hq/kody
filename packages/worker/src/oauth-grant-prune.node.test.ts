@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	mcpOAuthMaxGrantsPerUserClient,
@@ -102,13 +103,15 @@ test('pruneUserClientOAuthGrants revokes selected grants and audits once', async
 	}
 
 	await expect(
-		pruneUserClientOAuthGrants({
-			helpers,
-			userId: 'user-1',
-			clientId: 'https://chatgpt.com/oauth/client.json',
-			env: {},
-			maxGrants: 2,
-		}),
+		runEdge(
+			pruneUserClientOAuthGrants({
+				helpers,
+				userId: 'user-1',
+				clientId: 'https://chatgpt.com/oauth/client.json',
+				env: {},
+				maxGrants: 2,
+			}),
+		),
 	).resolves.toEqual({ revoked: 1, excess: 1 })
 
 	expect(revoked).toEqual(['excess-old'])
@@ -133,12 +136,14 @@ test('pruneUserClientOAuthGrants is best-effort when listing fails', async () =>
 	}
 
 	await expect(
-		pruneUserClientOAuthGrants({
-			helpers,
-			userId: 'user-1',
-			clientId: 'client-a',
-			env: {},
-		}),
+		runEdge(
+			pruneUserClientOAuthGrants({
+				helpers,
+				userId: 'user-1',
+				clientId: 'client-a',
+				env: {},
+			}),
+		),
 	).resolves.toEqual({ revoked: 0, excess: 0 })
 
 	expect(helpers.revokeGrant).not.toHaveBeenCalled()
@@ -171,13 +176,15 @@ test('pruneUserClientOAuthGrants reports completed revokes when a later revoke f
 	}
 
 	await expect(
-		pruneUserClientOAuthGrants({
-			helpers,
-			userId: 'user-1',
-			clientId,
-			env: {},
-			maxGrants: 1,
-		}),
+		runEdge(
+			pruneUserClientOAuthGrants({
+				helpers,
+				userId: 'user-1',
+				clientId,
+				env: {},
+				maxGrants: 1,
+			}),
+		),
 	).resolves.toEqual({ revoked: 1, excess: 1 })
 
 	expect(helpers.revokeGrant).toHaveBeenCalledTimes(2)

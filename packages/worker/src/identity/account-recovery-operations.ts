@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -92,42 +97,50 @@ function toRestorableAccount(
 	}
 }
 
-export async function findRestorableDeletedAccountById(
-	db: D1Database,
-	userId: number,
-	now: Date = new Date(),
-) {
-	const row = await db
-		.prepare(
-			`SELECT ${deletedUserColumns} FROM users
+export const findRestorableDeletedAccountById = Effect.fn(
+	'account-recovery-operations.findRestorableDeletedAccountById',
+)(function* (db: D1Database, userId: number, now?: Date) {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+	const row = yield* d1(
+		'account-recovery-operations.findRestorableDeletedAccountById.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${deletedUserColumns} FROM users
 			 WHERE id = ? AND deleted_at IS NOT NULL`,
-		)
-		.bind(userId)
-		.first<DeletedUserRow>()
+				)
+				.bind(userId)
+				.first<DeletedUserRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return toRestorableAccount(row, now)
-}
+})
 
-export async function findRestorableDeletedAccountByEmail(
-	db: D1Database,
-	email: string,
-	now: Date = new Date(),
-) {
-	const row = await db
-		.prepare(
-			`SELECT ${deletedUserColumns} FROM users
+export const findRestorableDeletedAccountByEmail = Effect.fn(
+	'account-recovery-operations.findRestorableDeletedAccountByEmail',
+)(function* (db: D1Database, email: string, now?: Date) {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+	const row = yield* d1(
+		'account-recovery-operations.findRestorableDeletedAccountByEmail.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${deletedUserColumns} FROM users
 			 WHERE email = ? AND deleted_at IS NOT NULL
 			 ORDER BY id DESC LIMIT 1`,
-		)
-		.bind(email)
-		.first<DeletedUserRow>()
+				)
+				.bind(email)
+				.first<DeletedUserRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return toRestorableAccount(row, now)
-}
+})
 
 /**
  * The cookies that send a proven sign-in for a deleted account to the
  * restore page. Any live session is dropped so nothing else stays reachable.
  */
-export async function startAccountRecovery(input: {
+export const startAccountRecovery = Effect.fn(
+	'account-recovery-operations.startAccountRecovery',
+)(function* (input: {
 	env: Env
 	request: Request
 	account: Pick<RestorableAccount, 'stableUserId' | 'deletedAt' | 'email'>
@@ -135,71 +148,100 @@ export async function startAccountRecovery(input: {
 	rememberMe?: boolean
 }) {
 	const secure = isSecureRequest(input.request)
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'auth',
-		action: 'account_recovery_offered',
-		result: 'success',
-		email: input.account.email,
-		ip: getRequestIp(input.request) ?? undefined,
-		path: new URL(input.request.url).pathname,
-		reason: `proof=${input.proof}`,
-	})
-	return [
-		await createAccountRecoveryCookie(
-			input.env.COOKIE_SECRET,
-			{
-				stableUserId: input.account.stableUserId,
-				deletedAt: input.account.deletedAt,
-				proof: input.proof,
-				rememberMe: input.rememberMe === true,
-			},
-			secure,
+	yield* Effect.forkDetach(
+		legacy(
+			'account-recovery-operations.startAccountRecovery.logAuditEvent',
+			() =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(input.env),
+					category: 'auth',
+					action: 'account_recovery_offered',
+					result: 'success',
+					email: input.account.email,
+					ip: getRequestIp(input.request) ?? undefined,
+					path: new URL(input.request.url).pathname,
+					reason: `proof=${input.proof}`,
+				}),
 		),
-		await destroyAuthCookie(secure),
+		{ startImmediately: true },
+	)
+	return [
+		yield* legacy(
+			'account-recovery-operations.startAccountRecovery.createAccountRecoveryCookie',
+			() =>
+				createAccountRecoveryCookie(
+					input.env.COOKIE_SECRET,
+					{
+						stableUserId: input.account.stableUserId,
+						deletedAt: input.account.deletedAt,
+						proof: input.proof,
+						rememberMe: input.rememberMe === true,
+					},
+					secure,
+				),
+		),
+		yield* legacy(
+			'account-recovery-operations.startAccountRecovery.destroyAuthCookie',
+			() => destroyAuthCookie(secure),
+		),
 	]
-}
+})
 
-async function readRecovery(input: {
-	env: Env
-	request: Request
-	now: Date
-}): Promise<{
-	session: AccountRecoverySession
-	account: RestorableAccount
-} | null> {
-	const session = await readAccountRecoverySession(
-		input.env.COOKIE_SECRET,
-		input.request,
-		input.now,
-	)
-	if (!session) return null
-	const row = await input.env.APP_DB.prepare(
-		`SELECT ${deletedUserColumns} FROM users
+const readRecovery = Effect.fn('account-recovery-operations.readRecovery')(
+	function* (input: {
+		env: Env
+		request: Request
+		now: Date
+	}): Effect.fn.Return<
+		{
+			session: AccountRecoverySession
+			account: RestorableAccount
+		} | null,
+		unknown
+	> {
+		const session = yield* legacy(
+			'account-recovery-operations.readRecovery.readAccountRecoverySession',
+			() =>
+				readAccountRecoverySession(
+					input.env.COOKIE_SECRET,
+					input.request,
+					input.now,
+				),
+		)
+		if (!session) return null
+		const row = yield* d1(
+			'account-recovery-operations.readRecovery.first',
+			() =>
+				input.env.APP_DB.prepare(
+					`SELECT ${deletedUserColumns} FROM users
 		 WHERE stable_user_id = ? AND deleted_at = ?`,
-	)
-		.bind(session.stableUserId, session.deletedAt)
-		.first<DeletedUserRow>()
-	const account = toRestorableAccount(row, input.now)
-	return account ? { session, account } : null
-}
+				)
+					.bind(session.stableUserId, session.deletedAt)
+					.first<DeletedUserRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		const account = toRestorableAccount(row, input.now)
+		return account ? { session, account } : null
+	},
+)
 
-export async function loadAccountRecoveryPage(input: {
-	env: Env
-	request: Request
-	now?: Date
-}) {
-	const recovery = await readRecovery({
+export const loadAccountRecoveryPage = Effect.fn(
+	'account-recovery-operations.loadAccountRecoveryPage',
+)(function* (input: { env: Env; request: Request; now?: Date }) {
+	const recovery = yield* readRecovery({
 		...input,
-		now: input.now ?? new Date(),
+		now: input.now ?? new Date(yield* Clock.currentTimeMillis),
 	})
 	if (!recovery) {
 		return {
 			ok: false as const,
 			redirectTo: routes.login.href(),
-			clearCookie: await destroyAccountRecoveryCookie(
-				input.env.COOKIE_SECRET,
-				isSecureRequest(input.request),
+			clearCookie: yield* legacy(
+				'account-recovery-operations.loadAccountRecoveryPage.destroyAccountRecoveryCookie',
+				() =>
+					destroyAccountRecoveryCookie(
+						input.env.COOKIE_SECRET,
+						isSecureRequest(input.request),
+					),
 			),
 		}
 	}
@@ -211,7 +253,7 @@ export async function loadAccountRecoveryPage(input: {
 		username: recovery.account.username,
 		deletionDate: recovery.account.deletionDate,
 	}
-}
+})
 
 const recoveryExpired = {
 	ok: false as const,
@@ -219,43 +261,50 @@ const recoveryExpired = {
 	error: 'This restore link expired. Sign in again to restore your account.',
 }
 
-async function readRecoveryForAction(input: {
+const readRecoveryForAction = Effect.fn(
+	'account-recovery-operations.readRecoveryForAction',
+)(function* (input: {
 	env: Env
 	request: Request
 	body: Record<string, unknown>
 	now: Date
 }) {
-	const recovery = await readRecovery(input)
+	const recovery = yield* readRecovery(input)
 	const csrf = typeof input.body.csrf === 'string' ? input.body.csrf : ''
 	if (
 		!recovery ||
 		!csrf ||
-		!(await timingSafeEqualString(csrf, recovery.session.csrf))
+		!(yield* legacy(
+			'account-recovery-operations.readRecoveryForAction.timingSafeEqualString',
+			() => timingSafeEqualString(csrf, recovery.session.csrf),
+		))
 	) {
 		return null
 	}
 	return recovery
-}
+})
 
 /**
  * Restore the deleted account behind the recovery cookie, then sign the
  * person in the way their proof allows: a password or provider proof still
  * owes the two-factor code, a passkey already satisfied it.
  */
-export async function restoreDeletedAccount(input: {
+export const restoreDeletedAccount = Effect.fn(
+	'account-recovery-operations.restoreDeletedAccount',
+)(function* (input: {
 	env: Env
 	request: Request
 	body: Record<string, unknown>
 	now?: Date
 }) {
 	const { env, request } = input
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const secure = isSecureRequest(request)
-	const clearRecovery = await destroyAccountRecoveryCookie(
-		env.COOKIE_SECRET,
-		secure,
+	const clearRecovery = yield* legacy(
+		'account-recovery-operations.restoreDeletedAccount.destroyAccountRecoveryCookie',
+		() => destroyAccountRecoveryCookie(env.COOKIE_SECRET, secure),
 	)
-	const recovery = await readRecoveryForAction({ ...input, now })
+	const recovery = yield* readRecoveryForAction({ ...input, now })
 	if (!recovery) {
 		return authOperationResult(recoveryExpired, {
 			status: 401,
@@ -266,56 +315,88 @@ export async function restoreDeletedAccount(input: {
 	const requestIp = getRequestIp(request) ?? undefined
 	const path = new URL(request.url).pathname
 	let restored = true
-	try {
-		await restoreUserAccount({
-			env,
-			userId: ownerIdFromStored(account.stableUserId),
-			actorUserId: account.stableUserId,
-			actorUsername: account.username,
-			now,
-		})
-	} catch (error) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'auth',
-			action: 'account_restore',
-			result: 'failure',
-			email: account.email,
-			ip: requestIp,
-			path,
-			reason: error instanceof Error ? error.message : 'unknown',
-		})
-		// The person comes back before their orgs do. When an org fails (the
-		// free-org cap, say) the account is already live, so sign them in
-		// rather than strand them between a dead cookie and a live account.
-		const live = await env.APP_DB.prepare(
-			`SELECT 1 AS live FROM users WHERE id = ? AND deleted_at IS NULL`,
+	const result1 = yield* Effect.gen(function* () {
+		yield* legacy(
+			'account-recovery-operations.restoreDeletedAccount.restoreUserAccount',
+			() =>
+				restoreUserAccount({
+					env,
+					userId: ownerIdFromStored(account.stableUserId),
+					actorUserId: account.stableUserId,
+					actorUsername: account.username,
+					now,
+				}),
 		)
-			.bind(account.id)
-			.first<{ live: number }>()
-		if (!live)
-			return authOperationResult(
-				{
-					ok: false as const,
-					code: 'restore_failed' as const,
-					error:
-						'This account can no longer be restored. Sign in again or contact support.',
-				},
-				{ status: 409, headers: { 'Set-Cookie': clearRecovery } },
-			)
-		restored = false
-	}
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause2)
+						yield* Effect.forkDetach(
+							legacy(
+								'account-recovery-operations.restoreDeletedAccount.logAuditEvent',
+								() =>
+									logAuditEvent({
+										db: auditDatabaseFromEnv(env),
+										category: 'auth',
+										action: 'account_restore',
+										result: 'failure',
+										email: account.email,
+										ip: requestIp,
+										path,
+										reason: error instanceof Error ? error.message : 'unknown',
+									}),
+							),
+							{ startImmediately: true },
+						)
+						// The person comes back before their orgs do. When an org fails (the
+						// free-org cap, say) the account is already live, so sign them in
+						// rather than strand them between a dead cookie and a live account.
+						const live = yield* d1(
+							'account-recovery-operations.restoreDeletedAccount.first',
+							() =>
+								env.APP_DB.prepare(
+									`SELECT 1 AS live FROM users WHERE id = ? AND deleted_at IS NULL`,
+								)
+									.bind(account.id)
+									.first<{ live: number }>(),
+						).pipe(Effect.mapError(outboundCause))
+						if (!live)
+							return {
+								value: authOperationResult(
+									{
+										ok: false as const,
+										code: 'restore_failed' as const,
+										error:
+											'This account can no longer be restored. Sign in again or contact support.',
+									},
+									{ status: 409, headers: { 'Set-Cookie': clearRecovery } },
+								),
+							} as const
+						restored = false
+					}),
+		),
+	)
+	if (result1) return result1.value
 	if (restored) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'auth',
-			action: 'account_restore',
-			result: 'success',
-			email: account.email,
-			ip: requestIp,
-			path,
-			reason: `proof=${session.proof}`,
-		})
+		yield* Effect.forkDetach(
+			legacy(
+				'account-recovery-operations.restoreDeletedAccount.logAuditEvent',
+				() =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'auth',
+						action: 'account_restore',
+						result: 'success',
+						email: account.email,
+						ip: requestIp,
+						path,
+						reason: `proof=${session.proof}`,
+					}),
+			),
+			{ startImmediately: true },
+		)
 	}
 
 	const headers = new Headers()
@@ -323,14 +404,22 @@ export async function restoreDeletedAccount(input: {
 	const stableUserId = personalOrgId(personIdFromStored(account.stableUserId))
 	if (
 		session.proof !== 'passkey' &&
-		(await isTwoFactorEnabled(env.APP_DB, account.id))
+		(yield* isTwoFactorEnabled(env.APP_DB, account.id))
 	) {
 		setVerifySessionSecret(env.COOKIE_SECRET)
 		headers.append(
 			'Set-Cookie',
-			await createVerifySessionCookie(
-				{ stableUserId, email: account.email, rememberMe: session.rememberMe },
-				secure,
+			yield* legacy(
+				'account-recovery-operations.restoreDeletedAccount.createVerifySessionCookie',
+				() =>
+					createVerifySessionCookie(
+						{
+							stableUserId,
+							email: account.email,
+							rememberMe: session.rememberMe,
+						},
+						secure,
+					),
 			),
 		)
 		return authOperationResult(
@@ -340,17 +429,25 @@ export async function restoreDeletedAccount(input: {
 	}
 	headers.append(
 		'Set-Cookie',
-		await createAuthCookie(
-			{ stableUserId, email: account.email, rememberMe: session.rememberMe },
-			secure,
+		yield* legacy(
+			'account-recovery-operations.restoreDeletedAccount.createAuthCookie',
+			() =>
+				createAuthCookie(
+					{
+						stableUserId,
+						email: account.email,
+						rememberMe: session.rememberMe,
+					},
+					secure,
+				),
 		),
 	)
-	await touchLastActiveAt(env.APP_DB, { stableUserId })
+	yield* touchLastActiveAt(env.APP_DB, { stableUserId })
 	return authOperationResult(
 		{ ok: true as const, redirectTo: routes.account.href() },
 		{ headers },
 	)
-}
+})
 
 /**
  * Leave the restore page without restoring. `startNewAccount` is for a
@@ -359,17 +456,20 @@ export async function restoreDeletedAccount(input: {
  * and provider link and the next sign-in creates a new account. A password
  * or passkey proof goes through signup, which mails its own release link.
  */
-export async function leaveAccountRecovery(input: {
+export const leaveAccountRecovery = Effect.fn(
+	'account-recovery-operations.leaveAccountRecovery',
+)(function* (input: {
 	env: Env
 	request: Request
 	body: Record<string, unknown>
 	now?: Date
 }) {
 	const { env, request } = input
-	const now = input.now ?? new Date()
-	const clearRecovery = await destroyAccountRecoveryCookie(
-		env.COOKIE_SECRET,
-		isSecureRequest(request),
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const clearRecovery = yield* legacy(
+		'account-recovery-operations.leaveAccountRecovery.destroyAccountRecoveryCookie',
+		() =>
+			destroyAccountRecoveryCookie(env.COOKIE_SECRET, isSecureRequest(request)),
 	)
 	const headers = { 'Set-Cookie': clearRecovery }
 	if (input.body.startNewAccount !== true) {
@@ -378,31 +478,38 @@ export async function leaveAccountRecovery(input: {
 			{ headers },
 		)
 	}
-	const recovery = await readRecoveryForAction({ ...input, now })
+	const recovery = yield* readRecoveryForAction({ ...input, now })
 	if (!recovery) {
 		return authOperationResult(recoveryExpired, { status: 401, headers })
 	}
 	if (recovery.session.proof === 'provider') {
-		const releasable = await findSoftDeletedAccountById(
+		const releasable = yield* findSoftDeletedAccountById(
 			env.APP_DB,
 			recovery.account.id,
 		)
 		if (releasable) {
-			await releaseSoftDeletedAccounts(env.APP_DB, [releasable], now)
+			yield* releaseSoftDeletedAccounts(env.APP_DB, [releasable], now)
 		}
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'auth',
-			action: 'account_recovery_declined',
-			result: 'success',
-			email: recovery.account.email,
-			ip: getRequestIp(request) ?? undefined,
-			path: new URL(request.url).pathname,
-			reason: 'released_for_new_account',
-		})
+		yield* Effect.forkDetach(
+			legacy(
+				'account-recovery-operations.leaveAccountRecovery.logAuditEvent',
+				() =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'auth',
+						action: 'account_recovery_declined',
+						result: 'success',
+						email: recovery.account.email,
+						ip: getRequestIp(request) ?? undefined,
+						path: new URL(request.url).pathname,
+						reason: 'released_for_new_account',
+					}),
+			),
+			{ startImmediately: true },
+		)
 	}
 	return authOperationResult(
 		{ ok: true as const, redirectTo: routes.signup.href() },
 		{ headers },
 	)
-}
+})

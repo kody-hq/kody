@@ -1,3 +1,9 @@
+// effect-edge: Cloudflare waitUntil requires a Promise for detached lifecycle dispatch
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { waitUntil } from 'cloudflare:workers'
 import { dispatchUserLifecycleSubscriptionEvent } from './user-lifecycle-package-subscriptions.ts'
 import {
@@ -32,23 +38,23 @@ function scheduleUserLifecycleSubscriptionEvent(input: {
 	env: UserLifecycleScheduleEnv
 	event: UserLifecycleEventInput
 }) {
-	try {
-		waitUntil(
-			Promise.resolve()
-				.then(() =>
-					dispatchUserLifecycleSubscriptionEvent({
-						env: input.env,
-						event: input.event,
-					}),
-				)
-				.catch((error: unknown) => warnDispatchFailed(input.event, error)),
-		)
-	} catch (error) {
-		warnDispatchFailed(input.event, error)
-	}
+	const dispatch = Effect.suspend(() =>
+		dispatchUserLifecycleSubscriptionEvent(input),
+	).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => warnDispatchFailed(input.event, Cause.squash(cause))),
+		),
+	)
+	const result = Result.try({
+		try: () => waitUntil(runEdge(dispatch)),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result)) warnDispatchFailed(input.event, result.failure)
 }
 
-export function scheduleUserCreatedEvent(input: {
+export const scheduleUserCreatedEvent = Effect.fn(
+	'schedule-user-lifecycle-event.scheduleUserCreatedEvent',
+)(function* (input: {
 	env: UserLifecycleScheduleEnv
 	user: UserLifecycleIdentity
 	source: UserCreatedSource
@@ -61,14 +67,18 @@ export function scheduleUserCreatedEvent(input: {
 		event: buildUserCreatedEvent({
 			user: input.user,
 			source: input.source,
-			createdAt: input.createdAt ?? new Date().toISOString(),
+			createdAt:
+				input.createdAt ??
+				new Date(yield* Clock.currentTimeMillis).toISOString(),
 			attribution: input.attribution,
 			guest: input.guest,
 		}),
 	})
-}
+})
 
-export function scheduleUserDeletedEvent(input: {
+export const scheduleUserDeletedEvent = Effect.fn(
+	'schedule-user-lifecycle-event.scheduleUserDeletedEvent',
+)(function* (input: {
 	env: UserLifecycleScheduleEnv
 	user: UserLifecycleIdentity
 	/** The account's `users.created_at`, read before the row is removed. */
@@ -80,10 +90,12 @@ export function scheduleUserDeletedEvent(input: {
 		event: buildUserDeletedEvent({
 			user: input.user,
 			createdAt: input.createdAt,
-			deletedAt: input.deletedAt ?? new Date().toISOString(),
+			deletedAt:
+				input.deletedAt ??
+				new Date(yield* Clock.currentTimeMillis).toISOString(),
 		}),
 	})
-}
+})
 
 export function scheduleGuestClaimedEvent(
 	input: {
@@ -91,12 +103,17 @@ export function scheduleGuestClaimedEvent(
 	} & Parameters<typeof buildUserGuestClaimedEvent>[0],
 ) {
 	const { env, ...event } = input
-	try {
-		scheduleUserLifecycleSubscriptionEvent({
-			env,
-			event: buildUserGuestClaimedEvent(event),
-		})
-	} catch (error) {
+	const result2 = Result.try({
+		try: () => {
+			scheduleUserLifecycleSubscriptionEvent({
+				env,
+				event: buildUserGuestClaimedEvent(event),
+			})
+		},
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result2)) {
+		const error = result2.failure
 		console.warn('user-lifecycle-subscription-dispatch-failed', {
 			event: 'user.guest_claimed',
 			userId: event.user.id,

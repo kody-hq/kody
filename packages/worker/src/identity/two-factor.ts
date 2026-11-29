@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { generateTOTP, getTOTPAuthUri, verifyTOTP } from '@epic-web/totp'
 import {
 	isSealedSecretPayload,
@@ -40,77 +48,88 @@ export function totpSecretContext(target: string) {
 	return `user-db:${target}:totp`
 }
 
-export function sealTotpSecret(
+export const sealTotpSecret = Effect.fn('two-factor.sealTotpSecret')(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	target: string,
 	secret: string,
 ) {
-	return sealPlatformSecret(
-		env,
-		'totp-secret',
-		totpSecretContext(target),
-		secret,
+	return yield* legacy('two-factor.sealTotpSecret.sealPlatformSecret', () =>
+		sealPlatformSecret(env, 'totp-secret', totpSecretContext(target), secret),
 	)
-}
+})
 
 /** Opens a stored TOTP secret. Anything not sealed fails closed. */
-async function openStoredTotpSecret(
-	env: TwoFactorEnv,
-	target: string,
-	stored: string,
-) {
-	if (!isSealedSecretPayload(stored)) {
-		throw new Error('Unable to decrypt platform secret.')
-	}
-	return openPlatformSecret(
-		env,
-		'totp-secret',
-		totpSecretContext(target),
-		stored,
-	)
-}
+const openStoredTotpSecret = Effect.fn('two-factor.openStoredTotpSecret')(
+	function* (env: TwoFactorEnv, target: string, stored: string) {
+		if (!isSealedSecretPayload(stored)) {
+			return yield* Effect.fail(new Error('Unable to decrypt platform secret.'))
+		}
+		return yield* legacy(
+			'two-factor.openStoredTotpSecret.openPlatformSecret',
+			() =>
+				openPlatformSecret(
+					env,
+					'totp-secret',
+					totpSecretContext(target),
+					stored,
+				),
+		)
+	},
+)
 
-export async function findTwoFactorVerification(
-	db: D1Database,
-	userId: number,
-	type: TwoFactorVerificationType,
-) {
-	return db
-		.prepare(
-			`SELECT secret, algorithm, digits, period, char_set
+export const findTwoFactorVerification = Effect.fn(
+	'two-factor.findTwoFactorVerification',
+)(function* (db: D1Database, userId: number, type: TwoFactorVerificationType) {
+	return yield* Effect.gen(function* () {
+		const value1 = yield* Clock.currentTimeMillis
+		return yield* d1('two-factor.findTwoFactorVerification.first', () =>
+			db
+				.prepare(
+					`SELECT secret, algorithm, digits, period, char_set
 			 FROM verifications
 			 WHERE target = ? AND type = ?
 			 AND (expires_at IS NULL OR expires_at > ?)`,
-		)
-		.bind(getTwoFactorTarget(userId), type, Date.now())
-		.first<VerificationRow>()
-}
+				)
+				.bind(getTwoFactorTarget(userId), type, value1)
+				.first<VerificationRow>(),
+		).pipe(Effect.mapError(outboundCause))
+	})
+})
 
-export async function isTwoFactorEnabled(db: D1Database, userId: number) {
-	const verification = await findTwoFactorVerification(
-		db,
-		userId,
-		twoFactorVerificationType,
-	)
-	return verification !== null
-}
+export const isTwoFactorEnabled = Effect.fn('two-factor.isTwoFactorEnabled')(
+	function* (db: D1Database, userId: number) {
+		const verification = yield* findTwoFactorVerification(
+			db,
+			userId,
+			twoFactorVerificationType,
+		)
+		return verification !== null
+	},
+)
 
 /**
  * Creates (or replaces) a pending two-factor setup and returns the otpauth
  * URI for the user's authenticator app. The setup only activates after
  * `confirmTwoFactorSetup`, so abandoning it never locks the user out.
  */
-export async function createTwoFactorSetup(input: {
+export const createTwoFactorSetup = Effect.fn(
+	'two-factor.createTwoFactorSetup',
+)(function* (input: {
 	env: TwoFactorEnv
 	userId: number
 	accountName: string
 	issuer: string
 }) {
-	const { otp: _otp, ...config } = await generateTOTP()
+	const { otp: _otp, ...config } = yield* outbound(
+		'two-factor.createTwoFactorSetup.generateTOTP',
+		() => generateTOTP(),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
 	const target = getTwoFactorTarget(input.userId)
-	const sealedSecret = await sealTotpSecret(input.env, target, config.secret)
-	await input.env.APP_DB.prepare(
-		`INSERT INTO verifications (
+	const sealedSecret = yield* sealTotpSecret(input.env, target, config.secret)
+	yield* d1('two-factor.createTwoFactorSetup.run', () =>
+		input.env.APP_DB.prepare(
+			`INSERT INTO verifications (
 				type, target, secret, algorithm, digits, period, char_set, expires_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
 			ON CONFLICT (target, type) DO UPDATE SET
@@ -121,17 +140,18 @@ export async function createTwoFactorSetup(input: {
 				char_set = excluded.char_set,
 				expires_at = NULL,
 				created_at = CURRENT_TIMESTAMP`,
-	)
-		.bind(
-			twoFactorSetupVerificationType,
-			target,
-			sealedSecret,
-			config.algorithm,
-			config.digits,
-			config.period,
-			config.charSet,
 		)
-		.run()
+			.bind(
+				twoFactorSetupVerificationType,
+				target,
+				sealedSecret,
+				config.algorithm,
+				config.digits,
+				config.period,
+				config.charSet,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 
 	const otpUri = getTOTPAuthUri({
 		secret: config.secret,
@@ -142,36 +162,43 @@ export async function createTwoFactorSetup(input: {
 		issuer: input.issuer,
 	})
 	return { otpUri, secret: config.secret }
-}
+})
 
-export async function verifyTwoFactorCode(input: {
-	env: TwoFactorEnv
-	userId: number
-	code: string
-	type: TwoFactorVerificationType
-}) {
-	const verification = await findTwoFactorVerification(
-		input.env.APP_DB,
-		input.userId,
-		input.type,
-	)
-	if (!verification) return false
+export const verifyTwoFactorCode = Effect.fn('two-factor.verifyTwoFactorCode')(
+	function* (input: {
+		env: TwoFactorEnv
+		userId: number
+		code: string
+		type: TwoFactorVerificationType
+	}) {
+		const verification = yield* findTwoFactorVerification(
+			input.env.APP_DB,
+			input.userId,
+			input.type,
+		)
+		if (!verification) return false
 
-	const secret = await openStoredTotpSecret(
-		input.env,
-		getTwoFactorTarget(input.userId),
-		verification.secret,
-	)
-	const result = await verifyTOTP({
-		otp: input.code,
-		secret,
-		algorithm: verification.algorithm,
-		digits: verification.digits,
-		period: verification.period,
-		charSet: verification.char_set,
-	})
-	return result !== null
-}
+		const secret = yield* openStoredTotpSecret(
+			input.env,
+			getTwoFactorTarget(input.userId),
+			verification.secret,
+		)
+		const result = yield* outbound(
+			'two-factor.verifyTwoFactorCode.verifyTOTP',
+			() =>
+				verifyTOTP({
+					otp: input.code,
+					secret,
+					algorithm: verification.algorithm,
+					digits: verification.digits,
+					period: verification.period,
+					charSet: verification.char_set,
+				}),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause))
+		return result !== null
+	},
+)
 
 /**
  * Promotes the pending `2fa-verify` row to the active `2fa` type in place so
@@ -184,48 +211,68 @@ export async function verifyTwoFactorCode(input: {
  * that a concurrent duplicate confirm can never delete the active factor
  * without promoting a replacement.
  */
-export async function confirmTwoFactorSetup(db: D1Database, userId: number) {
+export const confirmTwoFactorSetup = Effect.fn(
+	'two-factor.confirmTwoFactorSetup',
+)(function* (db: D1Database, userId: number) {
 	const target = getTwoFactorTarget(userId)
-	const [, promotion] = await db.batch([
-		db
-			.prepare(
-				`DELETE FROM verifications WHERE target = ? AND type = ?
+	const [, promotion] = yield* d1(
+		'two-factor.confirmTwoFactorSetup.batch',
+		() =>
+			db.batch([
+				db
+					.prepare(
+						`DELETE FROM verifications WHERE target = ? AND type = ?
 				 AND EXISTS (
 					SELECT 1 FROM verifications WHERE target = ? AND type = ?
 				 )`,
-			)
-			.bind(
-				target,
-				twoFactorVerificationType,
-				target,
-				twoFactorSetupVerificationType,
-			),
-		db
-			.prepare(
-				`UPDATE verifications SET type = ? WHERE target = ? AND type = ?`,
-			)
-			.bind(twoFactorVerificationType, target, twoFactorSetupVerificationType),
-	])
+					)
+					.bind(
+						target,
+						twoFactorVerificationType,
+						target,
+						twoFactorSetupVerificationType,
+					),
+				db
+					.prepare(
+						`UPDATE verifications SET type = ? WHERE target = ? AND type = ?`,
+					)
+					.bind(
+						twoFactorVerificationType,
+						target,
+						twoFactorSetupVerificationType,
+					),
+			]),
+	).pipe(Effect.mapError(outboundCause))
 	return (promotion?.meta.changes ?? 0) > 0
-}
+})
 
-export async function cancelTwoFactorSetup(db: D1Database, userId: number) {
-	await db
-		.prepare(`DELETE FROM verifications WHERE target = ? AND type = ?`)
-		.bind(getTwoFactorTarget(userId), twoFactorSetupVerificationType)
-		.run()
-}
+export const cancelTwoFactorSetup = Effect.fn(
+	'two-factor.cancelTwoFactorSetup',
+)(function* (db: D1Database, userId: number) {
+	yield* d1('two-factor.cancelTwoFactorSetup.run', () =>
+		db
+			.prepare(`DELETE FROM verifications WHERE target = ? AND type = ?`)
+			.bind(getTwoFactorTarget(userId), twoFactorSetupVerificationType)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function disableTwoFactor(db: D1Database, userId: number) {
-	// Also drop any pending setup so a stale scanned secret can't be
-	// re-activated later without going through the full setup flow.
-	const result = await db
-		.prepare(`DELETE FROM verifications WHERE target = ? AND type IN (?, ?)`)
-		.bind(
-			getTwoFactorTarget(userId),
-			twoFactorVerificationType,
-			twoFactorSetupVerificationType,
-		)
-		.run()
-	return result.meta?.changes ?? 0
-}
+export const disableTwoFactor = Effect.fn('two-factor.disableTwoFactor')(
+	function* (db: D1Database, userId: number) {
+		// Also drop any pending setup so a stale scanned secret can't be
+		// re-activated later without going through the full setup flow.
+		const result = yield* d1('two-factor.disableTwoFactor.run', () =>
+			db
+				.prepare(
+					`DELETE FROM verifications WHERE target = ? AND type IN (?, ?)`,
+				)
+				.bind(
+					getTwoFactorTarget(userId),
+					twoFactorVerificationType,
+					twoFactorSetupVerificationType,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		return result.meta?.changes ?? 0
+	},
+)

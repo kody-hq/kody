@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { disposableEmailDomainList } from './disposable-email-domains.ts'
 import {
@@ -26,7 +27,7 @@ test('parseAccountEmail accepts a normal address and rejects a bare username', (
 })
 
 test('typo domains suggest the mailbox the person likely meant', async () => {
-	expect(await assessAccountEmailSyntax('ada@gmial.com')).toEqual({
+	expect(await runEdge(assessAccountEmailSyntax('ada@gmial.com'))).toEqual({
 		ok: false,
 		code: 'email_typo',
 		error: 'That email domain looks mistyped. Did you mean ada@gmail.com?',
@@ -50,12 +51,16 @@ test('disposable domains match subdomains and spare real mailbox providers', asy
 	expect(disposableEmailDomainList.length).toBeGreaterThan(1000)
 	expect(disposableEmailDomainList).toContain('mailinator.com')
 	expect(disposableEmailDomainList).not.toContain('gmail.com')
-	expect(await isDisposableEmailDomain('mailinator.com')).toBe(true)
-	expect(await isDisposableEmailDomain('mail.mailinator.com')).toBe(true)
-	expect(await isDisposableEmailDomain('gmail.com')).toBe(false)
-	expect(await isDisposableEmailDomain('outlook.com')).toBe(false)
-	expect((await assessAccountEmailSyntax('ada@mailinator.com')).ok).toBe(false)
-	expect(await assessAccountEmailSyntax('ada@gmail.com')).toEqual({
+	expect(await runEdge(isDisposableEmailDomain('mailinator.com'))).toBe(true)
+	expect(await runEdge(isDisposableEmailDomain('mail.mailinator.com'))).toBe(
+		true,
+	)
+	expect(await runEdge(isDisposableEmailDomain('gmail.com'))).toBe(false)
+	expect(await runEdge(isDisposableEmailDomain('outlook.com'))).toBe(false)
+	expect(
+		(await runEdge(assessAccountEmailSyntax('ada@mailinator.com'))).ok,
+	).toBe(false)
+	expect(await runEdge(assessAccountEmailSyntax('ada@gmail.com'))).toEqual({
 		ok: true,
 		email: 'ada@gmail.com',
 	})

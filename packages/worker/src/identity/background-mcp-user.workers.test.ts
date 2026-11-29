@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
@@ -30,7 +31,9 @@ test('resolveBackgroundMcpUser loads admin roles only for assigned accounts', as
 	})
 	await assignAdminRole({ db: env.APP_DB, userId: adminAccountId })
 
-	const admin = await resolveBackgroundMcpUser(env.APP_DB, adminStableUserId)
+	const admin = await runEdge(
+		resolveBackgroundMcpUser(env.APP_DB, adminStableUserId),
+	)
 	expect(admin).toMatchObject({
 		userId: adminStableUserId,
 		email: adminEmail,
@@ -47,7 +50,9 @@ test('resolveBackgroundMcpUser loads admin roles only for assigned accounts', as
 		plan: 'max',
 	})
 
-	const user = await resolveBackgroundMcpUser(env.APP_DB, userStableUserId)
+	const user = await runEdge(
+		resolveBackgroundMcpUser(env.APP_DB, userStableUserId),
+	)
 	expect(user.userId).toBe(userStableUserId)
 	expect(user.roles ?? []).not.toContain('admin')
 })
@@ -73,9 +78,9 @@ test('resolveBackgroundMcpUser fails closed for suspended accounts and recovers 
 			.run()
 
 	await setSuspendedAt(new Date().toISOString())
-	const error = await resolveBackgroundMcpUser(env.APP_DB, stableUserId).catch(
-		(caught: unknown) => caught,
-	)
+	const error = await runEdge(
+		resolveBackgroundMcpUser(env.APP_DB, stableUserId),
+	).catch((caught: unknown) => caught)
 	expect(error).toBeInstanceOf(AccountSuspendedError)
 	expect(error).toMatchObject({
 		code: 'account_suspended',
@@ -85,7 +90,7 @@ test('resolveBackgroundMcpUser fails closed for suspended accounts and recovers 
 	// Rejections are not cached, so lifting the suspension resumes at once.
 	await setSuspendedAt(null)
 	await expect(
-		resolveBackgroundMcpUser(env.APP_DB, stableUserId),
+		runEdge(resolveBackgroundMcpUser(env.APP_DB, stableUserId)),
 	).resolves.toMatchObject({ userId: stableUserId, email })
 })
 
@@ -104,7 +109,7 @@ test('resolveBackgroundMcpUser treats a live team org as the background owner', 
 		.bind(orgId, slug, 'Write Lease Org', now, now)
 		.run()
 
-	const user = await resolveBackgroundMcpUser(env.APP_DB, orgId)
+	const user = await runEdge(resolveBackgroundMcpUser(env.APP_DB, orgId))
 	expect(user).toEqual({
 		userId: orgId,
 		email: '',
@@ -129,9 +134,9 @@ test('resolveBackgroundMcpUser fails closed for a missing owner and a deleted, d
 	const missingId = testStableUserIdFromEmail(
 		`bg-missing-${crypto.randomUUID()}@example.com`,
 	)
-	await expect(resolveBackgroundMcpUser(env.APP_DB, missingId)).rejects.toThrow(
-		`Background MCP user was not found: ${missingId}`,
-	)
+	await expect(
+		runEdge(resolveBackgroundMcpUser(env.APP_DB, missingId)),
+	).rejects.toThrow(`Background MCP user was not found: ${missingId}`)
 
 	const now = new Date().toISOString()
 	const insertOrg = async (
@@ -163,19 +168,18 @@ test('resolveBackgroundMcpUser fails closed for a missing owner and a deleted, d
 	}
 
 	const deletedId = await insertOrg('deleted-org', { deleted_at: now })
-	await expect(resolveBackgroundMcpUser(env.APP_DB, deletedId)).rejects.toThrow(
-		`Background MCP user was not found: ${deletedId}`,
-	)
+	await expect(
+		runEdge(resolveBackgroundMcpUser(env.APP_DB, deletedId)),
+	).rejects.toThrow(`Background MCP user was not found: ${deletedId}`)
 
 	const deletingId = await insertOrg('deleting-org', { deleting_at: now })
 	await expect(
-		resolveBackgroundMcpUser(env.APP_DB, deletingId),
+		runEdge(resolveBackgroundMcpUser(env.APP_DB, deletingId)),
 	).rejects.toThrow(`Background MCP user was not found: ${deletingId}`)
 
 	const suspendedId = await insertOrg('suspended-org', { suspended_at: now })
-	const suspendedError = await resolveBackgroundMcpUser(
-		env.APP_DB,
-		suspendedId,
+	const suspendedError = await runEdge(
+		resolveBackgroundMcpUser(env.APP_DB, suspendedId),
 	).catch((caught: unknown) => caught)
 	expect(suspendedError).toBeInstanceOf(AccountSuspendedError)
 	expect(suspendedError).toMatchObject({
@@ -218,9 +222,9 @@ test('resolveBackgroundMcpUser does not fall through a deleting or deleted perso
 		.run()
 
 	await expect(
-		resolveBackgroundMcpUser(env.APP_DB, deletingId),
+		runEdge(resolveBackgroundMcpUser(env.APP_DB, deletingId)),
 	).rejects.toThrow(`Background MCP user was not found: ${deletingId}`)
-	await expect(resolveBackgroundMcpUser(env.APP_DB, deletedId)).rejects.toThrow(
-		`Background MCP user was not found: ${deletedId}`,
-	)
+	await expect(
+		runEdge(resolveBackgroundMcpUser(env.APP_DB, deletedId)),
+	).rejects.toThrow(`Background MCP user was not found: ${deletedId}`)
 })

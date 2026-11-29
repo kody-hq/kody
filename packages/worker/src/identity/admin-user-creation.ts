@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
 import { assessAccountEmail } from '#worker/identity/account-email-policy.ts'
@@ -62,82 +67,120 @@ export type AdminCreatedUser = {
 	setupTokenExpiresAt: number
 }
 
-async function resolveUsername(input: {
-	db: D1Database
-	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>
-	email: string
-	username?: string | null
-}) {
-	const explicitUsername = normalizeUsername(input.username)
-	if (!explicitUsername) {
-		return getAvailableGeneratedUsername(input.db, input.email, input.env)
-	}
+const resolveUsername = Effect.fn('admin-user-creation.resolveUsername')(
+	function* (input: {
+		db: D1Database
+		env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>
+		email: string
+		username?: string | null
+	}) {
+		const explicitUsername = normalizeUsername(input.username)
+		if (!explicitUsername) {
+			return yield* getAvailableGeneratedUsername(
+				input.db,
+				input.email,
+				input.env,
+			)
+		}
 
-	const usernameError = await getEffectiveUsernameValidationError(
-		explicitUsername,
-		input.env,
-	)
-	if (usernameError) {
-		throw new AdminCreateUserError('invalid_username', usernameError)
-	}
-	if (await userExistsByUsername(input.db, explicitUsername)) {
-		throw new AdminCreateUserError(
-			'username_exists',
-			'Username already registered.',
+		const usernameError = yield* getEffectiveUsernameValidationError(
+			explicitUsername,
+			input.env,
 		)
-	}
-	return explicitUsername
-}
+		if (usernameError) {
+			return yield* Effect.fail(
+				new AdminCreateUserError('invalid_username', usernameError),
+			)
+		}
+		if (yield* userExistsByUsername(input.db, explicitUsername)) {
+			return yield* Effect.fail(
+				new AdminCreateUserError(
+					'username_exists',
+					'Username already registered.',
+				),
+			)
+		}
+		return explicitUsername
+	},
+)
 
-async function assertExplicitUsernameUsable(input: {
+const assertExplicitUsernameUsable = Effect.fn(
+	'admin-user-creation.assertExplicitUsernameUsable',
+)(function* (input: {
 	db: D1Database
 	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>
 	username?: string | null
 }) {
 	const explicitUsername = normalizeUsername(input.username)
 	if (!explicitUsername) return
-	const usernameError = await getEffectiveUsernameValidationError(
+	const usernameError = yield* getEffectiveUsernameValidationError(
 		explicitUsername,
 		input.env,
 	)
 	if (usernameError) {
-		throw new AdminCreateUserError('invalid_username', usernameError)
-	}
-	const liveUser = await input.db
-		.prepare(`SELECT id FROM users WHERE username = ?${andLiveDeletedAtSql()}`)
-		.bind(explicitUsername)
-		.first<{ id: number }>()
-	if (liveUser) {
-		throw new AdminCreateUserError(
-			'username_exists',
-			'Username already registered.',
+		return yield* Effect.fail(
+			new AdminCreateUserError('invalid_username', usernameError),
 		)
 	}
-}
+	const liveUser = yield* d1(
+		'admin-user-creation.assertExplicitUsernameUsable.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id FROM users WHERE username = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(explicitUsername)
+				.first<{ id: number }>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (liveUser) {
+		return yield* Effect.fail(
+			new AdminCreateUserError(
+				'username_exists',
+				'Username already registered.',
+			),
+		)
+	}
+})
 
-async function deleteUserBestEffort(input: {
+const deleteUserBestEffort = Effect.fn(
+	'admin-user-creation.deleteUserBestEffort',
+)(function* (input: {
 	db: D1Database
 	userId: number
 	stableUserId: string
 	personalOrgId?: string
 }) {
-	await rollbackPersonalOrgAfterFailedSignup(
-		input.db,
-		input.stableUserId,
-		input.personalOrgId,
+	yield* legacy(
+		'admin-user-creation.deleteUserBestEffort.rollbackPersonalOrgAfterFailedSignup',
+		() =>
+			rollbackPersonalOrgAfterFailedSignup(
+				input.db,
+				input.stableUserId,
+				input.personalOrgId,
+			),
 	)
-	try {
-		await input.db
-			.prepare(`DELETE FROM users WHERE id = ?${andLiveDeletedAtSql()}`)
-			.bind(input.userId)
-			.run()
-	} catch (error) {
-		console.error('Failed to roll back admin-created user:', error)
-		return
-	}
+	const result1 = yield* Effect.gen(function* () {
+		yield* d1('admin-user-creation.deleteUserBestEffort.run', () =>
+			input.db
+				.prepare(`DELETE FROM users WHERE id = ?${andLiveDeletedAtSql()}`)
+				.bind(input.userId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.sync(() => {
+						const error = Cause.squash(cause2)
+						console.error('Failed to roll back admin-created user:', error)
+						return { value: undefined } as const
+					}),
+		),
+	)
+	if (result1) return result1.value
 	// Use the known stable id: a post-DELETE SELECT would find nothing.
 	invalidatePackageAppOwnerCache({ stableUserId: input.stableUserId })
-}
+})
 
 function buildSetupLink(input: { origin: string; token: string }) {
 	const setupUrl = new URL('/reset-password', input.origin)
@@ -156,7 +199,9 @@ function runtimeAllowsExampleDomain(env?: {
 	)
 }
 
-export async function adminCreateUserWithPasswordSetup(input: {
+export const adminCreateUserWithPasswordSetup = Effect.fn(
+	'admin-user-creation.adminCreateUserWithPasswordSetup',
+)(function* (input: {
 	db: D1Database
 	env?: Pick<
 		Env,
@@ -171,169 +216,232 @@ export async function adminCreateUserWithPasswordSetup(input: {
 	/** Local, preview, and test runtimes may store example.com fixtures. */
 	allowExampleDomain?: boolean
 }) {
-	const emailDecision = await assessAccountEmail(input.email, {
+	const emailDecision = yield* assessAccountEmail(input.email, {
 		fetchImpl: input.fetchImpl,
 		allowExampleDomain:
 			input.allowExampleDomain ?? runtimeAllowsExampleDomain(input.env),
 	})
 	if (!emailDecision.ok) {
-		throw new AdminCreateUserError(emailDecision.code, emailDecision.error)
+		return yield* Effect.fail(
+			new AdminCreateUserError(emailDecision.code, emailDecision.error),
+		)
 	}
 	const email = normalizeEmail(emailDecision.email)
 	if (!email) {
-		throw new AdminCreateUserError(
-			'invalid_email',
-			'Enter a valid email address, like name@gmail.com.',
+		return yield* Effect.fail(
+			new AdminCreateUserError(
+				'invalid_email',
+				'Enter a valid email address, like name@gmail.com.',
+			),
 		)
 	}
 
-	const existingUser = await input.db
-		.prepare(`SELECT id FROM users WHERE email = ?${andLiveDeletedAtSql()}`)
-		.bind(email)
-		.first<{ id: number }>()
+	const existingUser = yield* d1(
+		'admin-user-creation.adminCreateUserWithPasswordSetup.first',
+		() =>
+			input.db
+				.prepare(`SELECT id FROM users WHERE email = ?${andLiveDeletedAtSql()}`)
+				.bind(email)
+				.first<{ id: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (existingUser) {
-		throw new AdminCreateUserError('email_exists', 'Email already registered.')
+		return yield* Effect.fail(
+			new AdminCreateUserError('email_exists', 'Email already registered.'),
+		)
 	}
 	// Superseding is irreversible: reject a bad explicit username first.
-	await assertExplicitUsernameUsable(input)
-	await releaseSoftDeletedAccountsForEmail(input.db, email, input.now)
+	yield* assertExplicitUsernameUsable(input)
+	yield* releaseSoftDeletedAccountsForEmail(input.db, email, input.now)
 
-	const username = await resolveUsername({
+	const username = yield* resolveUsername({
 		db: input.db,
 		env: input.env,
 		email,
 		username: input.username,
 	})
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const nowIso = now.toISOString()
-	const allocated = await allocateSignupIdentity(input.db, email)
+	const allocated = yield* allocateSignupIdentity(input.db, email)
 	if (!allocated.ok) {
-		throw new AdminCreateUserError('email_exists', 'Email already registered.')
+		return yield* Effect.fail(
+			new AdminCreateUserError('email_exists', 'Email already registered.'),
+		)
 	}
 	const stableUserId = allocated.stableUserId
 	const personalOrgId = mintPersonalOrgIdForSignup()
-	let userId: number | null = null
+	let userId = null as number | null
 
-	try {
-		const result = await input.db
-			.prepare(
-				`INSERT INTO users (
+	yield* Effect.gen(function* () {
+		const result = yield* d1(
+			'admin-user-creation.adminCreateUserWithPasswordSetup.run',
+			() =>
+				input.db
+					.prepare(
+						`INSERT INTO users (
 					username, email, password_hash, email_verified_at,
 					stable_user_id, personal_org_id
 				) VALUES (?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				username,
-				email,
-				unusablePasswordHash.adminCreated,
-				nowIso,
-				stableUserId,
-				personalOrgId,
-			)
-			.run()
+					)
+					.bind(
+						username,
+						email,
+						unusablePasswordHash.adminCreated,
+						nowIso,
+						stableUserId,
+						personalOrgId,
+					)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
 		const lastRowId = result.meta.last_row_id
 		if (!Number.isSafeInteger(lastRowId) || lastRowId < 1) {
-			throw new AdminCreateUserError(
-				'create_failed',
-				'Unable to create account.',
+			return yield* Effect.fail(
+				new AdminCreateUserError('create_failed', 'Unable to create account.'),
 			)
 		}
 		userId = lastRowId
-		await provisionPersonalOrgForSignup(input.db, {
-			stableUserId,
-			orgId: personalOrgId,
-			username,
-			createdAt: nowIso,
-			plan: 'free',
-			signupWelcomeCreditsPending: 1,
-		})
-	} catch (error) {
-		if (userId != null) {
-			await deleteUserBestEffort({
-				db: input.db,
-				userId,
-				stableUserId,
-				personalOrgId,
-			})
-		}
-		const uniqueField = getUniqueConstraintField(error)
-		if (uniqueField === 'email') {
-			throw new AdminCreateUserError(
-				'email_exists',
-				'Email already registered.',
-			)
-		}
-		if (uniqueField === 'username') {
-			throw new AdminCreateUserError(
-				'username_exists',
-				'Username already registered.',
-			)
-		}
-		throw error
-	}
+		yield* legacy(
+			'admin-user-creation.adminCreateUserWithPasswordSetup.provisionPersonalOrgForSignup',
+			() =>
+				provisionPersonalOrgForSignup(input.db, {
+					stableUserId,
+					orgId: personalOrgId,
+					username,
+					createdAt: nowIso,
+					plan: 'free',
+					signupWelcomeCreditsPending: 1,
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((cause4) =>
+			Cause.hasInterrupts(cause4)
+				? Effect.failCause(cause4)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause4)
+						if (userId != null) {
+							yield* deleteUserBestEffort({
+								db: input.db,
+								userId,
+								stableUserId,
+								personalOrgId,
+							})
+						}
+						const uniqueField = getUniqueConstraintField(error)
+						if (uniqueField === 'email') {
+							return yield* Effect.fail(
+								new AdminCreateUserError(
+									'email_exists',
+									'Email already registered.',
+								),
+							)
+						}
+						if (uniqueField === 'username') {
+							return yield* Effect.fail(
+								new AdminCreateUserError(
+									'username_exists',
+									'Username already registered.',
+								),
+							)
+						}
+						return yield* Effect.fail(error)
+					}),
+		),
+	)
 
-	const { assigned } = await assignUserRole({
+	if (userId === null)
+		return yield* Effect.fail(
+			new AdminCreateUserError('create_failed', 'Unable to create account.'),
+		)
+	const createdUserId = userId
+	const { assigned } = yield* assignUserRole({
 		db: input.db,
-		userId,
+		userId: createdUserId,
 		roleName: 'user',
 	})
 	if (!assigned) {
-		await deleteUserBestEffort({
+		yield* deleteUserBestEffort({
 			db: input.db,
-			userId,
+			userId: createdUserId,
 			stableUserId,
 			personalOrgId,
 		})
-		throw new AdminCreateUserError(
-			'default_role_assignment_failed',
-			'Unable to create account.',
+		return yield* Effect.fail(
+			new AdminCreateUserError(
+				'default_role_assignment_failed',
+				'Unable to create account.',
+			),
 		)
 	}
 
-	try {
-		await claimAccountEmail(input.db, { userId, email, now })
-	} catch (error) {
-		await deleteUserBestEffort({
-			db: input.db,
-			userId,
-			stableUserId,
-			personalOrgId,
-		})
-		throw new AdminCreateUserError(
-			'create_failed',
-			error instanceof Error ? error.message : 'Unable to create account.',
-		)
-	}
+	yield* Effect.gen(function* () {
+		yield* claimAccountEmail(input.db, { userId: createdUserId, email, now })
+	}).pipe(
+		Effect.catchCause((cause6) =>
+			Cause.hasInterrupts(cause6)
+				? Effect.failCause(cause6)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause6)
+						yield* deleteUserBestEffort({
+							db: input.db,
+							userId: createdUserId,
+							stableUserId,
+							personalOrgId,
+						})
+						return yield* Effect.fail(
+							new AdminCreateUserError(
+								'create_failed',
+								error instanceof Error
+									? error.message
+									: 'Unable to create account.',
+							),
+						)
+					}),
+		),
+	)
 
 	const setupTokenExpiresAt = now.getTime() + adminPasswordSetupTokenExpiryMs
-	let resetToken: Awaited<ReturnType<typeof createPasswordResetToken>>
-	try {
-		resetToken = await createPasswordResetToken({
+	let resetToken!: Effect.Success<ReturnType<typeof createPasswordResetToken>>
+	yield* Effect.gen(function* () {
+		resetToken = yield* createPasswordResetToken({
 			db: input.db,
-			userId,
+			userId: createdUserId,
 			expiresAt: setupTokenExpiresAt,
 		})
-	} catch (error) {
-		await deleteUserBestEffort({
-			db: input.db,
-			userId,
-			stableUserId,
-			personalOrgId,
-		})
-		throw new AdminCreateUserError(
-			'setup_token_failed',
-			error instanceof Error ? error.message : 'Unable to create setup link.',
-		)
-	}
+	}).pipe(
+		Effect.catchCause((cause8) =>
+			Cause.hasInterrupts(cause8)
+				? Effect.failCause(cause8)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause8)
+						yield* deleteUserBestEffort({
+							db: input.db,
+							userId: createdUserId,
+							stableUserId,
+							personalOrgId,
+						})
+						return yield* Effect.fail(
+							new AdminCreateUserError(
+								'setup_token_failed',
+								error instanceof Error
+									? error.message
+									: 'Unable to create setup link.',
+							),
+						)
+					}),
+		),
+	)
 
-	await maybeGrantSignupWelcomeCredits({
-		db: input.db,
-		userId: personalOrgId,
-		now,
-	})
+	yield* legacy(
+		'admin-user-creation.adminCreateUserWithPasswordSetup.maybeGrantSignupWelcomeCredits',
+		() =>
+			maybeGrantSignupWelcomeCredits({
+				db: input.db,
+				userId: personalOrgId,
+				now,
+			}),
+	)
 
 	return {
-		userId,
+		userId: createdUserId,
 		stableUserId,
 		email,
 		username,
@@ -343,4 +451,4 @@ export async function adminCreateUserWithPasswordSetup(input: {
 			token: resetToken.token,
 		}),
 	} satisfies AdminCreatedUser
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider'
 import { expect, test } from 'vitest'
@@ -42,7 +43,7 @@ test('resolveOAuthHelpers loads the deferred provider module in workerd and revo
 		),
 	])
 
-	const helpers = await resolveOAuthHelpers<OAuthHelpers>(env)
+	const helpers = await runEdge(resolveOAuthHelpers<OAuthHelpers>(env))
 	expect(helpers).toBeDefined()
 	if (!helpers) throw new Error('unreachable')
 

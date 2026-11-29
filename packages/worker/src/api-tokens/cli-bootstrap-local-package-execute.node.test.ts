@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import {
@@ -71,22 +72,26 @@ test('default CLI bootstrap scopes resolve an owned package for local execute', 
 	const { db, env, userId } = await createHarness()
 	const packageInfo = await seedOwnedPackage(db, userId)
 
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId: ownerIdFromStored(userId),
-		lifetime: 'short',
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId: ownerIdFromStored(userId),
+			lifetime: 'short',
+		}),
+	)
 	expect(minted.scopes).toEqual([...cliCredentialBootstrapPolicy.defaultScopes])
 	expect(minted.scopes).toContain('package:execute')
 	expect(minted.scopes).toEqual(
 		expect.arrayContaining([...localExecuteOrgPermissions, 'org:read']),
 	)
 
-	const redeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: minted.bootstrap_code,
-		lifetime: 'short',
-	})
+	const redeemed = await runEdge(
+		redeemCliCredentialBootstrap({
+			db,
+			code: minted.bootstrap_code,
+			lifetime: 'short',
+		}),
+	)
 	expect(redeemed.token.scopes).toEqual(
 		[...cliCredentialBootstrapPolicy.defaultScopes].sort(),
 	)
@@ -114,16 +119,20 @@ test('default CLI bootstrap scopes resolve an owned package for local execute', 
 
 test('default CLI bootstrap scopes authorize integration:read for local package execute', async () => {
 	const { db, env, userId } = await createHarness()
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId: ownerIdFromStored(userId),
-		lifetime: 'short',
-	})
-	const redeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: minted.bootstrap_code,
-		lifetime: 'short',
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId: ownerIdFromStored(userId),
+			lifetime: 'short',
+		}),
+	)
+	const redeemed = await runEdge(
+		redeemCliCredentialBootstrap({
+			db,
+			code: minted.bootstrap_code,
+			lifetime: 'short',
+		}),
+	)
 	expect(redeemed.token.scopes).toContain('integration:read')
 	expect(redeemed.token.scopes).toContain('integration:use')
 	expect(redeemed.token.scopes).toContain('secret:use')
@@ -148,15 +157,17 @@ test('default CLI bootstrap scopes authorize integration:read for local package 
 		authorize({ env, request }, 'secret:use'),
 	).resolves.toBeUndefined()
 
-	const narrow = await mintApiToken({
-		db,
-		userId,
-		name: 'narrow-pre-parity-bootstrap',
-		scopes: ['org:execute', 'org:read', 'package:execute'],
-		idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
-		maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
-		createdVia: 'cli-bootstrap',
-	})
+	const narrow = await runEdge(
+		mintApiToken({
+			db,
+			userId,
+			name: 'narrow-pre-parity-bootstrap',
+			scopes: ['org:execute', 'org:read', 'package:execute'],
+			idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
+			maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
+			createdVia: 'cli-bootstrap',
+		}),
+	)
 	const narrowRequest = deriveRequestContext({
 		user: {
 			userId: personIdFromStored(userId),
@@ -180,15 +191,17 @@ test('default CLI bootstrap scopes authorize integration:read for local package 
 test('missing package:execute names the scope instead of package-not-found', async () => {
 	const { db, env, userId } = await createHarness()
 	const packageInfo = await seedOwnedPackage(db, userId)
-	const narrow = await mintApiToken({
-		db,
-		userId,
-		name: 'narrow-no-package-execute',
-		scopes: ['org:execute', 'org:read'],
-		idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
-		maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
-		createdVia: 'api',
-	})
+	const narrow = await runEdge(
+		mintApiToken({
+			db,
+			userId,
+			name: 'narrow-no-package-execute',
+			scopes: ['org:execute', 'org:read'],
+			idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
+			maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
+			createdVia: 'api',
+		}),
+	)
 	const request = deriveRequestContext({
 		user: {
 			userId: personIdFromStored(userId),

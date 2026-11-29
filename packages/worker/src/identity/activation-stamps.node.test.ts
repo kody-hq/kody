@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -23,23 +24,31 @@ test('activation stamps are write-once and keep the first client name', async ()
 		.run(stableUserId)
 
 	for (const day of ['27', '28']) {
-		await stampFirstMcpConnected(db, {
-			stableUserId,
-			clientName: day === '27' ? 'claude-ai' : 'cursor',
-			at: `2026-08-${day}T10:00:00.000Z`,
-		})
-		await stampFirstExecute(db, {
-			stableUserId,
-			at: `2026-08-${day}T11:00:00.000Z`,
-		})
-		await stampFirstSearch(db, {
-			stableUserId,
-			at: `2026-08-${day}T11:30:00.000Z`,
-		})
-		await stampFirstSavedPackage(db, {
-			stableUserId,
-			at: `2026-08-${day}T12:00:00.000Z`,
-		})
+		await runEdge(
+			stampFirstMcpConnected(db, {
+				stableUserId,
+				clientName: day === '27' ? 'claude-ai' : 'cursor',
+				at: `2026-08-${day}T10:00:00.000Z`,
+			}),
+		)
+		await runEdge(
+			stampFirstExecute(db, {
+				stableUserId,
+				at: `2026-08-${day}T11:00:00.000Z`,
+			}),
+		)
+		await runEdge(
+			stampFirstSearch(db, {
+				stableUserId,
+				at: `2026-08-${day}T11:30:00.000Z`,
+			}),
+		)
+		await runEdge(
+			stampFirstSavedPackage(db, {
+				stableUserId,
+				at: `2026-08-${day}T12:00:00.000Z`,
+			}),
+		)
 	}
 
 	expect(

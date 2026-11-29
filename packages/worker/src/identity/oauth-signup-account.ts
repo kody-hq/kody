@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { scheduleFounderWelcomeEmail } from '#app/founder-welcome-email.ts'
 import { maybeTagKitSubscriberOnSignup } from '#app/kit-signup.ts'
@@ -79,7 +88,9 @@ export type OauthSignupAccountResult =
  * permanent username. Callers hold the verified provider identity in
  * server-side pending state; this never trusts client-supplied email/provider ids.
  */
-export async function createOauthSignupAccount(input: {
+export const createOauthSignupAccount = Effect.fn(
+	'oauth-signup-account.createOauthSignupAccount',
+)(function* (input: {
 	env: Env
 	provider: OauthProviderId
 	providerUserId: string
@@ -91,7 +102,7 @@ export async function createOauthSignupAccount(input: {
 	path: string
 	cookieHeader: string | null
 	searchParams?: URLSearchParams
-}): Promise<OauthSignupAccountResult> {
+}): Effect.fn.Return<OauthSignupAccountResult, unknown> {
 	const env = input.env
 	const db = createDb(env.APP_DB)
 	const email = input.email
@@ -99,23 +110,26 @@ export async function createOauthSignupAccount(input: {
 	const provider = input.provider
 	const attribution = readFirstTouchAttributionFromCookie(input.cookieHeader)
 
-	const usernameError = await getEffectiveUsernameValidationError(username, env)
+	const usernameError = yield* getEffectiveUsernameValidationError(
+		username,
+		env,
+	)
 	if (usernameError) {
 		return { ok: false, reason: 'invalid_username' }
 	}
 	// The provider verified this email, so its owner supersedes any
 	// soft-deleted account still holding it (and may reclaim its handle).
 	// Superseding is irreversible: reject a username held by anyone else first.
-	const releasable = await findSoftDeletedAccountsHoldingEmail(
+	const releasable = yield* findSoftDeletedAccountsHoldingEmail(
 		env.APP_DB,
 		email,
 	)
-	if (await isUsernameClaimedInIdentity(env.APP_DB, username)) {
+	if (yield* isUsernameClaimedInIdentity(env.APP_DB, username)) {
 		// Its own username, handle, or personal org slug is reclaimable.
 		let heldOnlyByReleasable = false
 		for (const account of releasable) {
 			if (
-				!(await isUsernameClaimedInIdentity(env.APP_DB, username, {
+				!(yield* isUsernameClaimedInIdentity(env.APP_DB, username, {
 					exceptStableUserId: account.stableUserId,
 					exceptOrgId: account.personalOrgId,
 				}))
@@ -126,48 +140,65 @@ export async function createOauthSignupAccount(input: {
 		}
 		if (!heldOnlyByReleasable) return { ok: false, reason: 'username_exists' }
 	}
-	await releaseSoftDeletedAccountsForEmail(env.APP_DB, email)
-	if (await isUsernameClaimedInIdentity(env.APP_DB, username)) {
+	yield* releaseSoftDeletedAccountsForEmail(env.APP_DB, email)
+	if (yield* isUsernameClaimedInIdentity(env.APP_DB, username)) {
 		return { ok: false, reason: 'username_exists' }
 	}
 
-	let stableUserId: OwnerId
+	let stableUserId!: OwnerId
 	let signupPersonalOrgId: OwnerId
-	let newUser: {
+	let newUser = null as {
 		id: number
 		stable_user_id: string
 		email: string
 		username: string
-	} | null = null
+	} | null
 
-	async function rollbackNewUser(userId: number) {
+	const rollbackNewUser = Effect.fn(
+		'oauth-signup-account.createOauthSignupAccount.rollbackNewUser',
+	)(function* (userId: number) {
 		invalidatePackageAppOwnerCache({ stableUserId })
-		await rollbackPersonalOrgAfterFailedSignup(
-			env.APP_DB,
-			stableUserId,
-			signupPersonalOrgId,
+		yield* legacy(
+			'oauth-signup-account.createOauthSignupAccount.rollbackNewUser.rollbackPersonalOrgAfterFailedSignup',
+			() =>
+				rollbackPersonalOrgAfterFailedSignup(
+					env.APP_DB,
+					stableUserId,
+					signupPersonalOrgId,
+				),
 		)
-		try {
-			await env.APP_DB.prepare(
-				`DELETE FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
-			)
-				.bind(userId)
-				.run()
-		} catch (rollbackError) {
-			console.error(
-				'Failed to roll back OAuth-created user row:',
-				rollbackError,
-			)
-		}
-	}
+		yield* Effect.gen(function* () {
+			yield* d1(
+				'oauth-signup-account.createOauthSignupAccount.rollbackNewUser.run',
+				() =>
+					env.APP_DB.prepare(
+						`DELETE FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
+					)
+						.bind(userId)
+						.run(),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCause((cause2) =>
+				Cause.hasInterrupts(cause2)
+					? Effect.failCause(cause2)
+					: Effect.sync(() => {
+							const rollbackError = Cause.squash(cause2)
+							console.error(
+								'Failed to roll back OAuth-created user row:',
+								rollbackError,
+							)
+						}),
+			),
+		)
+	})
 
-	try {
-		const allocated = await allocateSignupIdentity(env.APP_DB, email)
+	const result3 = yield* Effect.gen(function* () {
+		const allocated = yield* allocateSignupIdentity(env.APP_DB, email)
 		if (!allocated.ok) {
 			if (allocated.reason === 'former_email_claimed') {
-				return { ok: false, reason: 'former_email_claimed' }
+				return { value: { ok: false, reason: 'former_email_claimed' } } as const
 			}
-			return { ok: false, reason: 'user_create_conflict' }
+			return { value: { ok: false, reason: 'user_create_conflict' } } as const
 		}
 		stableUserId = personalOrgId(allocated.stableUserId)
 		signupPersonalOrgId = mintPersonalOrgIdForSignup()
@@ -175,150 +206,237 @@ export async function createOauthSignupAccount(input: {
 			stage: 'signup_started',
 			userId: stableUserId,
 		})
-		const createdAt = new Date().toISOString()
-		const createdUser = await db.create(
-			usersTable,
-			{
-				username,
-				email,
-				stable_user_id: stableUserId,
-				personal_org_id: signupPersonalOrgId,
-				password_hash: oauthNoUsablePasswordHash,
-				email_verified_at: createdAt,
-				...firstTouchAttributionCreateFields(attribution),
-				last_active_at: createdAt,
-			},
-			{ returnRow: true },
-		)
+		const createdAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const createdUser = yield* outbound(
+			'oauth-signup-account.createOauthSignupAccount.create',
+			() =>
+				db.create(
+					usersTable,
+					{
+						username,
+						email,
+						stable_user_id: stableUserId,
+						personal_org_id: signupPersonalOrgId,
+						password_hash: oauthNoUsablePasswordHash,
+						email_verified_at: createdAt,
+						...firstTouchAttributionCreateFields(attribution),
+						last_active_at: createdAt,
+					},
+					{ returnRow: true },
+				),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause))
 		newUser = {
 			id: createdUser.id,
 			stable_user_id: stableUserId,
 			email,
 			username,
 		}
-		await provisionPersonalOrgForSignup(env.APP_DB, {
-			stableUserId,
-			orgId: signupPersonalOrgId,
-			username,
-			createdAt,
-			plan: resolvePlanWrite(null),
-			signupWelcomeCreditsPending: 1,
-		})
-	} catch (error) {
-		if (newUser) {
-			await rollbackNewUser(newUser.id)
-		}
-		const uniqueField = getUniqueConstraintField(error)
-		if (uniqueField === 'stable_user_id' || uniqueField === 'personal_org_id') {
-			return { ok: false, reason: 'former_email_claimed' }
-		}
-		if (uniqueField === 'username') {
-			return { ok: false, reason: 'username_exists' }
-		}
-		if (uniqueField) {
-			return { ok: false, reason: 'user_create_conflict' }
-		}
-		throw error
-	}
+		yield* legacy(
+			'oauth-signup-account.createOauthSignupAccount.provisionPersonalOrgForSignup',
+			() =>
+				provisionPersonalOrgForSignup(env.APP_DB, {
+					stableUserId,
+					orgId: signupPersonalOrgId,
+					username,
+					createdAt,
+					plan: resolvePlanWrite(null),
+					signupWelcomeCreditsPending: 1,
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((cause4) =>
+			Cause.hasInterrupts(cause4)
+				? Effect.failCause(cause4)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause4)
+						if (newUser) {
+							yield* rollbackNewUser(newUser.id)
+						}
+						const uniqueField = getUniqueConstraintField(error)
+						if (
+							uniqueField === 'stable_user_id' ||
+							uniqueField === 'personal_org_id'
+						) {
+							return {
+								value: { ok: false, reason: 'former_email_claimed' },
+							} as const
+						}
+						if (uniqueField === 'username') {
+							return {
+								value: { ok: false, reason: 'username_exists' },
+							} as const
+						}
+						if (uniqueField) {
+							return {
+								value: { ok: false, reason: 'user_create_conflict' },
+							} as const
+						}
+						return yield* Effect.fail(error)
+					}),
+		),
+	)
+	if (result3) return result3.value
 
 	if (!newUser) {
 		return { ok: false, reason: 'user_create_conflict' }
 	}
+	const createdUser = newUser
 
 	let assigned = false
-	try {
-		;({ assigned } = await assignUserRole({
+	yield* Effect.gen(function* () {
+		;({ assigned } = yield* assignUserRole({
 			db: env.APP_DB,
-			userId: newUser.id,
+			userId: createdUser.id,
 			roleName: 'user',
 		}))
-	} catch (error) {
-		console.error('Failed to assign default role at OAuth signup:', error)
-	}
+	}).pipe(
+		Effect.catchCause((cause6) =>
+			Cause.hasInterrupts(cause6)
+				? Effect.failCause(cause6)
+				: Effect.sync(() => {
+						const error = Cause.squash(cause6)
+						console.error(
+							'Failed to assign default role at OAuth signup:',
+							error,
+						)
+					}),
+		),
+	)
 	if (!assigned) {
-		await rollbackNewUser(newUser.id)
+		yield* rollbackNewUser(createdUser.id)
 		return { ok: false, reason: 'default_role_assignment_failed' }
 	}
 
-	try {
-		await claimAccountEmail(env.APP_DB, {
-			userId: newUser.id,
+	const result7 = yield* Effect.gen(function* () {
+		yield* claimAccountEmail(env.APP_DB, {
+			userId: createdUser.id,
 			email,
 		})
-	} catch (error) {
-		console.error('Failed to claim OAuth signup email:', error)
-		await rollbackNewUser(newUser.id)
-		return { ok: false, reason: 'email_claim_failed' }
-	}
+	}).pipe(
+		Effect.catchCause((cause8) =>
+			Cause.hasInterrupts(cause8)
+				? Effect.failCause(cause8)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause8)
+						console.error('Failed to claim OAuth signup email:', error)
+						yield* rollbackNewUser(createdUser.id)
+						return {
+							value: { ok: false, reason: 'email_claim_failed' },
+						} as const
+					}),
+		),
+	)
+	if (result7) return result7.value
 
-	try {
-		const inserted = await env.APP_DB.prepare(
-			`INSERT INTO oauth_connections (
+	const result9 = yield* Effect.gen(function* () {
+		const inserted = yield* d1(
+			'oauth-signup-account.createOauthSignupAccount.run',
+			() =>
+				env.APP_DB.prepare(
+					`INSERT INTO oauth_connections (
 				provider_name, provider_id, user_id, provider_display_name
 			)
 			 SELECT ?, ?, id, ?
 			 FROM users
 			 WHERE id = ? AND deleting_at IS NULL`,
-		)
-			.bind(
-				provider,
-				input.providerUserId,
-				input.providerDisplayName,
-				newUser.id,
-			)
-			.run()
+				)
+					.bind(
+						provider,
+						input.providerUserId,
+						input.providerDisplayName,
+						createdUser.id,
+					)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
 		if ((inserted.meta.changes ?? 0) !== 1) {
-			await rollbackNewUser(newUser.id)
-			return { ok: false, reason: 'connection_create_failed' }
+			yield* rollbackNewUser(createdUser.id)
+			return {
+				value: { ok: false, reason: 'connection_create_failed' },
+			} as const
 		}
-	} catch (error) {
-		console.error('Failed to store OAuth connection at signup:', error)
-		if (getUniqueConstraintField(error)) {
-			await rollbackNewUser(newUser.id)
-			return { ok: false, reason: 'connection_conflict' }
-		}
-		await rollbackNewUser(newUser.id)
-		return { ok: false, reason: 'connection_create_failed' }
-	}
+	}).pipe(
+		Effect.catchCause((cause10) =>
+			Cause.hasInterrupts(cause10)
+				? Effect.failCause(cause10)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause10)
+						console.error('Failed to store OAuth connection at signup:', error)
+						if (getUniqueConstraintField(error)) {
+							yield* rollbackNewUser(createdUser.id)
+							return {
+								value: { ok: false, reason: 'connection_conflict' },
+							} as const
+						}
+						yield* rollbackNewUser(createdUser.id)
+						return {
+							value: { ok: false, reason: 'connection_create_failed' },
+						} as const
+					}),
+		),
+	)
+	if (result9) return result9.value
 
 	if (provider === 'discord') {
-		await maybeJoinOfficialDiscordGuild({
-			env,
-			discordUserId: input.providerUserId,
-			accessToken: input.accessToken,
-		})
-		await maybeSyncDiscordGuildRolesForUser({
-			env,
-			userId: newUser.id,
-			discordUserId: input.providerUserId,
-		})
+		yield* legacy(
+			'oauth-signup-account.createOauthSignupAccount.maybeJoinOfficialDiscordGuild',
+			() =>
+				maybeJoinOfficialDiscordGuild({
+					env,
+					discordUserId: input.providerUserId,
+					accessToken: input.accessToken,
+				}),
+		)
+		yield* legacy(
+			'oauth-signup-account.createOauthSignupAccount.maybeSyncDiscordGuildRolesForUser',
+			() =>
+				maybeSyncDiscordGuildRolesForUser({
+					env,
+					userId: createdUser.id,
+					discordUserId: input.providerUserId,
+				}),
+		)
 	}
 
 	const platformEmailDomain = getPlatformEmailDomain(env)
 	if (platformEmailDomain) {
-		try {
-			await ensureDefaultEmailInbox({
-				db: env.APP_DB,
-				userId: signupPersonalOrgId,
-				actorPersonId: stableUserId,
-				username,
-				domain: platformEmailDomain,
-			})
-		} catch (error) {
-			console.warn(
-				'Failed to provision default email inbox at OAuth signup:',
-				error,
+		yield* Effect.gen(function* () {
+			yield* legacy(
+				'oauth-signup-account.createOauthSignupAccount.ensureDefaultEmailInbox',
+				() =>
+					ensureDefaultEmailInbox({
+						db: env.APP_DB,
+						userId: signupPersonalOrgId,
+						actorPersonId: stableUserId,
+						username,
+						domain: platformEmailDomain,
+					}),
 			)
-		}
+		}).pipe(
+			Effect.catchCause((cause12) =>
+				Cause.hasInterrupts(cause12)
+					? Effect.failCause(cause12)
+					: Effect.sync(() => {
+							const error = Cause.squash(cause12)
+							console.warn(
+								'Failed to provision default email inbox at OAuth signup:',
+								error,
+							)
+						}),
+			),
+		)
 	}
 
-	await maybeTagKitSubscriberOnSignup({ env, email })
+	yield* legacy(
+		'oauth-signup-account.createOauthSignupAccount.maybeTagKitSubscriberOnSignup',
+		() => maybeTagKitSubscriberOnSignup({ env, email }),
+	)
 	scheduleKitSubscriberSync({
 		env,
 		email,
 		stableUserId,
 	})
-	scheduleUserCreatedEvent({
+	yield* scheduleUserCreatedEvent({
 		env,
 		user: {
 			id: stableUserId,
@@ -329,34 +447,54 @@ export async function createOauthSignupAccount(input: {
 		attribution,
 	})
 	scheduleFounderWelcomeEmail({ env, email, stableUserId })
-	await maybeGrantSignupWelcomeCredits({
-		db: env.APP_DB,
-		userId: signupPersonalOrgId,
-	})
-	try {
-		await attributeReferralAtSignup({
-			db: env.APP_DB,
-			refereeStableUserId: stableUserId,
-			refereeUsername: username,
-			referralCode: resolveReferralCodeForSignup({
-				searchParams: input.searchParams ?? new URLSearchParams(),
-				cookieHeader: input.cookieHeader,
+	yield* legacy(
+		'oauth-signup-account.createOauthSignupAccount.maybeGrantSignupWelcomeCredits',
+		() =>
+			maybeGrantSignupWelcomeCredits({
+				db: env.APP_DB,
+				userId: signupPersonalOrgId,
 			}),
-		})
-	} catch (error) {
-		console.warn('referral-attribution-failed', error)
-	}
+	)
+	yield* Effect.gen(function* () {
+		yield* legacy(
+			'oauth-signup-account.createOauthSignupAccount.attributeReferralAtSignup',
+			() =>
+				attributeReferralAtSignup({
+					db: env.APP_DB,
+					refereeStableUserId: stableUserId,
+					refereeUsername: username,
+					referralCode: resolveReferralCodeForSignup({
+						searchParams: input.searchParams ?? new URLSearchParams(),
+						cookieHeader: input.cookieHeader,
+					}),
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((cause14) =>
+			Cause.hasInterrupts(cause14)
+				? Effect.failCause(cause14)
+				: Effect.sync(() => {
+						const error = Cause.squash(cause14)
+						console.warn('referral-attribution-failed', error)
+					}),
+		),
+	)
 
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'auth',
-		action: 'oauth_signup',
-		result: 'success',
-		email,
-		ip: input.requestIp,
-		path: input.path,
-		reason: `provider=${provider}`,
-	})
+	yield* Effect.forkDetach(
+		legacy('oauth-signup-account.createOauthSignupAccount.logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'oauth_signup',
+				result: 'success',
+				email,
+				ip: input.requestIp,
+				path: input.path,
+				reason: `provider=${provider}`,
+			}),
+		),
+		{ startImmediately: true },
+	)
 	recordOnboardingFunnelEvent(env, {
 		stage: 'signup_completed',
 		userId: stableUserId,
@@ -365,7 +503,10 @@ export async function createOauthSignupAccount(input: {
 		stage: 'email_verified',
 		userId: stableUserId,
 	})
-	await recordMarketingVerifiedAccount({ env, stableUserId })
+	yield* legacy(
+		'oauth-signup-account.createOauthSignupAccount.recordMarketingVerifiedAccount',
+		() => recordMarketingVerifiedAccount({ env, stableUserId }),
+	)
 
 	return { ok: true, user: newUser }
-}
+})

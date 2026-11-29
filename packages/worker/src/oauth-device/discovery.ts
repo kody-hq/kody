@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { oauthPaths } from '#universal/oauth-paths.ts'
 import { agentClaimGrantType } from '#worker/agent-registration/grant-type.ts'
@@ -40,15 +45,17 @@ export function agentAuthDiscoveryFields(appOrigin: string) {
  * device endpoint, the auth.md `agent_auth` block, and both grant types to its
  * JSON without changing anything else.
  */
-export async function withDeviceGrantDiscovery(
-	request: Request,
-	env: Env,
-	response: Response,
-) {
+export const withDeviceGrantDiscovery = Effect.fn(
+	'discovery.withDeviceGrantDiscovery',
+)(function* (request: Request, env: Env, response: Response) {
 	if (!response.ok) return response
 	const contentType = mediaType(response.headers.get('Content-Type'))
 	if (contentType !== 'application/json') return response
-	const metadata = (await response.json()) as Record<string, unknown>
+	const metadata = (yield* outbound(
+		'discovery.withDeviceGrantDiscovery.json',
+		() => response.json(),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))) as Record<string, unknown>
 	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
 	const grantTypes = addDeviceGrantType(metadata.grant_types_supported)
 	const enriched = {
@@ -64,4 +71,4 @@ export async function withDeviceGrantDiscovery(
 		statusText: response.statusText,
 		headers: response.headers,
 	})
-}
+})

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	auditDatabaseFromEnv,
@@ -60,10 +62,9 @@ export function resolveDeviceScopes(scope: string | null) {
 }
 
 /** `POST /oauth/device_authorization` (RFC 8628 section 3.1). */
-export async function handleDeviceAuthorizationRequest(
-	request: Request,
-	env: Env,
-): Promise<Response> {
+export const handleDeviceAuthorizationRequest = Effect.fn(
+	'authorization-endpoint.handleDeviceAuthorizationRequest',
+)(function* (request: Request, env: Env): Effect.fn.Return<Response, unknown> {
 	if (request.method !== 'POST') {
 		return new Response('Method not allowed', {
 			status: 405,
@@ -72,10 +73,14 @@ export async function handleDeviceAuthorizationRequest(
 	}
 	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
 	const ip = getRequestIp(request) ?? 'unknown'
-	const limit = await checkRateLimit(
-		env.APP_DB,
-		`oauth-device:start:ip:${ip}`,
-		deviceAuthorizationStartRateLimit,
+	const limit = yield* legacy(
+		'authorization-endpoint.handleDeviceAuthorizationRequest.checkRateLimit',
+		() =>
+			checkRateLimit(
+				env.APP_DB,
+				`oauth-device:start:ip:${ip}`,
+				deviceAuthorizationStartRateLimit,
+			),
 	)
 	if (!limit.allowed) {
 		return oauthErrorResponse(
@@ -85,7 +90,7 @@ export async function handleDeviceAuthorizationRequest(
 			{},
 		)
 	}
-	const form = await readOAuthForm(request)
+	const form = yield* readOAuthForm(request)
 	if (!form) {
 		return oauthErrorResponse(
 			'invalid_request',
@@ -97,15 +102,22 @@ export async function handleDeviceAuthorizationRequest(
 		return oauthErrorResponse('invalid_request', 'client_id is required.')
 	}
 	if (!isDeviceGrantClientAllowed(appOrigin, clientId)) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'oauth',
-			action: 'device_authorization',
-			result: 'failure',
-			ip,
-			clientId,
-			reason: 'unauthorized_client',
-		})
+		yield* Effect.forkDetach(
+			legacy(
+				'authorization-endpoint.handleDeviceAuthorizationRequest.logAuditEvent',
+				() =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'oauth',
+						action: 'device_authorization',
+						result: 'failure',
+						ip,
+						clientId,
+						reason: 'unauthorized_client',
+					}),
+			),
+			{ startImmediately: true },
+		)
 		return oauthErrorResponse(
 			'unauthorized_client',
 			deviceGrantUnauthorizedClientMessage,
@@ -124,14 +136,14 @@ export async function handleDeviceAuthorizationRequest(
 	const orgInput = readFormValue(form, 'org')
 	const requestedOrgSlug = orgInput ? normalizeOrgSlug(orgInput) || null : null
 
-	const now = nowSeconds()
-	await purgeExpiredDeviceAuthorizations(env.APP_DB, now)
+	const now = yield* nowSeconds()
+	yield* purgeExpiredDeviceAuthorizations(env.APP_DB, now)
 	const deviceCode = generateDeviceCode()
-	const deviceCodeHash = await hashDeviceCode(deviceCode)
+	const deviceCodeHash = yield* hashDeviceCode(deviceCode)
 	let userCode: string | null = null
 	for (let attempt = 0; attempt < 5 && !userCode; attempt += 1) {
 		const candidate = generateUserCode()
-		const inserted = await insertDeviceAuthorization(env.APP_DB, {
+		const inserted = yield* insertDeviceAuthorization(env.APP_DB, {
 			id: crypto.randomUUID(),
 			device_code_hash: deviceCodeHash,
 			user_code: candidate,
@@ -152,14 +164,21 @@ export async function handleDeviceAuthorizationRequest(
 			503,
 		)
 	}
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'oauth',
-		action: 'device_authorization',
-		result: 'success',
-		ip,
-		clientId,
-	})
+	yield* Effect.forkDetach(
+		legacy(
+			'authorization-endpoint.handleDeviceAuthorizationRequest.logAuditEvent',
+			() =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'device_authorization',
+					result: 'success',
+					ip,
+					clientId,
+				}),
+		),
+		{ startImmediately: true },
+	)
 	const displayCode = formatUserCode(userCode)
 	const verificationUri = new URL(oauthPaths.device, appOrigin)
 	const verificationUriComplete = new URL(verificationUri)
@@ -175,4 +194,4 @@ export async function handleDeviceAuthorizationRequest(
 		},
 		{ headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' } },
 	)
-}
+})

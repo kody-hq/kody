@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider'
 import { expect, test } from 'vitest'
@@ -59,9 +60,11 @@ function seedProviderKv() {
 }
 
 async function libraryHelpersFor(kv: KVNamespace) {
-	const helpers = await resolveOAuthHelpers<OAuthHelpers>({
-		OAUTH_KV: kv,
-	} as Env)
+	const helpers = await runEdge(
+		resolveOAuthHelpers<OAuthHelpers>({
+			OAUTH_KV: kv,
+		} as Env),
+	)
 	if (!helpers) throw new Error('expected library-backed OAuth helpers')
 	return helpers
 }
@@ -69,11 +72,13 @@ async function libraryHelpersFor(kv: KVNamespace) {
 test('resolveOAuthHelpers prefers the injected provider helpers and needs OAUTH_KV otherwise', async () => {
 	const injected = { listUserGrants: async () => ({ items: [] }) }
 	await expect(
-		resolveOAuthHelpers({ OAUTH_PROVIDER: injected } as Env & {
-			OAUTH_PROVIDER: typeof injected
-		}),
+		runEdge(
+			resolveOAuthHelpers({ OAUTH_PROVIDER: injected } as Env & {
+				OAUTH_PROVIDER: typeof injected
+			}),
+		),
 	).resolves.toBe(injected)
-	await expect(resolveOAuthHelpers({} as Env)).resolves.toBeUndefined()
+	await expect(runEdge(resolveOAuthHelpers({} as Env))).resolves.toBeUndefined()
 })
 
 test('library-backed listUserGrants returns only the user’s grants in summary shape and pages with cursors', async () => {

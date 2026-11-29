@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -113,12 +114,14 @@ async function setup() {
 }
 
 async function loadBinding(env: Env, grantProps: object, token: string) {
-	const result = await buildMcpAuthContextCached(env, {
-		grantProps: grantProps as Parameters<
-			typeof buildMcpAuthContextCached
-		>[1]['grantProps'],
-		accessToken: token,
-	})
+	const result = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps: grantProps as Parameters<
+				typeof buildMcpAuthContextCached
+			>[1]['grantProps'],
+			accessToken: token,
+		}),
+	)
 	return result?.orgBinding ?? null
 }
 
@@ -132,10 +135,12 @@ test('a warm entry skips the roles and binding reads but a just-demoted owner is
 	const grantProps = { userId: owner.stableUserId, orgId: org.id }
 	const token = 'token-owner'
 
-	const first = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	const first = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(first?.orgBinding?.role).toBe('owner')
 	expect(first?.orgBinding?.org.id).toBe(org.id)
 	expect(readMcpAuthCache(token)).not.toBeNull()
@@ -144,10 +149,12 @@ test('a warm entry skips the roles and binding reads but a just-demoted owner is
 	expect(statements.some((sql) => /FROM user_roles/i.test(sql))).toBe(true)
 
 	statements.length = 0
-	const second = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	const second = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(second?.orgBinding?.role).toBe('owner')
 	expect(roundTripsSince(statements)).toBe(1)
 	expect(statements.length).toBeLessThan(missStatements)
@@ -163,18 +170,22 @@ test('a warm entry skips the roles and binding reads but a just-demoted owner is
 		role: 'member',
 		audit: createTestOrgAuditWriter(),
 	})
-	const demoted = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	const demoted = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(demoted?.orgBinding?.role).toBe('member')
 
 	// The recomputed entry is warm again and still correct.
 	statements.length = 0
-	const again = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	const again = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(again?.orgBinding?.role).toBe('member')
 	expect(statements.some((sql) => /FROM org_memberships/i.test(sql))).toBe(
 		false,
@@ -186,10 +197,12 @@ test('a just-removed owner loses the org binding on the very next request with t
 	const grantProps = { userId: owner.stableUserId, orgId: org.id }
 	const token = 'token-removed-owner'
 
-	const warm = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	const warm = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(warm?.orgBinding?.role).toBe('owner')
 
 	const result = await offboardOrgMember({
@@ -201,10 +214,12 @@ test('a just-removed owner loses the org binding on the very next request with t
 	})
 	expect(result.membershipSoftDeleted).toBe(true)
 
-	const removed = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	const removed = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(removed?.context.user.userId).toBe(owner.stableUserId)
 	expect(removed?.orgBinding).toBeNull()
 })
@@ -214,24 +229,34 @@ test('global role changes invalidate the cached roles immediately', async () => 
 	const grantProps = { userId: owner.stableUserId, orgId: owner.stableUserId }
 	const token = 'token-roles'
 
-	const before = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	const before = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(before?.context.user.roles ?? []).not.toContain('admin')
 
-	await assignUserRole({ db: env.APP_DB, userId: owner.id, roleName: 'admin' })
-	const promoted = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	await runEdge(
+		assignUserRole({ db: env.APP_DB, userId: owner.id, roleName: 'admin' }),
+	)
+	const promoted = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(promoted?.context.user.roles).toContain('admin')
 
-	await removeUserRole({ db: env.APP_DB, userId: owner.id, roleName: 'admin' })
-	const demoted = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	await runEdge(
+		removeUserRole({ db: env.APP_DB, userId: owner.id, roleName: 'admin' }),
+	)
+	const demoted = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(demoted?.context.user.roles ?? []).not.toContain('admin')
 })
 
@@ -240,28 +265,34 @@ test('suspension and deletion flags are read fresh on every request and evict th
 	const grantProps = { userId: owner.stableUserId, orgId: org.id }
 	const token = 'token-flags'
 
-	const warm = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	const warm = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(warm?.context.suspended).toBe(false)
 
 	sqlite
 		.prepare(`UPDATE users SET suspended_at = ? WHERE id = ?`)
 		.run('2026-10-11T00:00:00.000Z', owner.id)
-	const suspended = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	const suspended = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(suspended?.context.suspended).toBe(true)
 
 	sqlite
 		.prepare(`UPDATE users SET deleting_at = ? WHERE id = ?`)
 		.run('2026-10-11T00:00:01.000Z', owner.id)
-	const deleting = await buildMcpAuthContextCached(env, {
-		grantProps,
-		accessToken: token,
-	})
+	const deleting = await runEdge(
+		buildMcpAuthContextCached(env, {
+			grantProps,
+			accessToken: token,
+		}),
+	)
 	expect(deleting).toBeNull()
 	expect(readMcpAuthCache(token)).toBeNull()
 })
@@ -270,9 +301,13 @@ test('entries are keyed by token, so another token for the same user is derived 
 	const { env, statements, owner, org } = await setup()
 	const grantProps = { userId: owner.stableUserId, orgId: org.id }
 
-	await buildMcpAuthContextCached(env, { grantProps, accessToken: 'a' })
+	await runEdge(
+		buildMcpAuthContextCached(env, { grantProps, accessToken: 'a' }),
+	)
 	statements.length = 0
-	await buildMcpAuthContextCached(env, { grantProps, accessToken: 'b' })
+	await runEdge(
+		buildMcpAuthContextCached(env, { grantProps, accessToken: 'b' }),
+	)
 	expect(statements.some((sql) => /FROM org_memberships/i.test(sql))).toBe(true)
 	expect(readMcpAuthCache('a')).not.toBeNull()
 	expect(readMcpAuthCache('b')).not.toBeNull()

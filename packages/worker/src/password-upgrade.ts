@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import {
 	createPasswordHash,
@@ -12,20 +18,30 @@ import { type AppDatabase, usersTable } from './db.ts'
  * swap on the original hash so a concurrent password change is never
  * overwritten; a zero-row update means the hash moved on and is ignored.
  */
-export async function upgradePasswordHashIfNeeded(
+export const upgradePasswordHashIfNeeded = Effect.fn(
+	'password-upgrade.upgradePasswordHashIfNeeded',
+)(function* (
 	db: AppDatabase,
 	userId: number,
 	verifiedPassword: string,
 	storedHash: string,
 ) {
 	if (!passwordHashNeedsUpgrade(storedHash)) return
-	const passwordHash = await createPasswordHash(verifiedPassword)
-	await db.updateMany(
-		usersTable,
-		{
-			password_hash: passwordHash,
-			updated_at: utcSqliteTimestamp(),
-		},
-		{ where: { id: userId, password_hash: storedHash } },
+	const passwordHash = yield* legacy(
+		'password-upgrade.upgradePasswordHashIfNeeded.createPasswordHash',
+		() => createPasswordHash(verifiedPassword),
 	)
-}
+	yield* outbound(
+		'password-upgrade.upgradePasswordHashIfNeeded.updateMany',
+		() =>
+			db.updateMany(
+				usersTable,
+				{
+					password_hash: passwordHash,
+					updated_at: utcSqliteTimestamp(),
+				},
+				{ where: { id: userId, password_hash: storedHash } },
+			),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
+})

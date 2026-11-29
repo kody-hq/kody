@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({ allowed: vi.fn(), send: vi.fn() }))
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -28,12 +29,14 @@ test('native resend returns recipient cooldown detail without attempting a send'
 		),
 	)
 	const request = new Request('https://kody.test/_serverFn/resend')
-	const result = await resendWebsiteVerification({
-		env: { APP_DB: {} } as Env,
-		request,
-		url: new URL('/account', request.url),
-		body: {},
-	})
+	const result = await runEdge(
+		resendWebsiteVerification({
+			env: { APP_DB: {} } as Env,
+			request,
+			url: new URL('/account', request.url),
+			body: {},
+		}),
+	)
 	expect(result.status).toBe(409)
 	expect(result.data).toEqual({
 		ok: false,
