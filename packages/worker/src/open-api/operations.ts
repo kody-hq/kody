@@ -396,8 +396,6 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 			'packageAppConnectedPersonRevoke',
 		],
 		['PATCH', '/v1/packages/{package_id}', 'packageUpdate'],
-		['GET', '/v1/packages/{package_id}/runs-as', 'packageAppRunsAsGet'],
-		['PUT', '/v1/packages/{package_id}/runs-as', 'packageAppRunsAsSet'],
 		['DELETE', '/v1/packages/{package_id}', 'packageDelete'],
 		[
 			'POST',

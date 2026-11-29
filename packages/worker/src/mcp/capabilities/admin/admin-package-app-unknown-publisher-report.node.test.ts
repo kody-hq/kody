@@ -14,7 +14,7 @@ vi.mock(
 
 const now = '2026-11-28T00:00:00.000Z'
 
-test('counts unknown-publisher apps without an Owner pick, split personal and team', async () => {
+test('counts unknown-publisher apps, split personal and team', async () => {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(
 		sqlite,
@@ -29,7 +29,7 @@ test('counts unknown-publisher apps without an Owner pick, split personal and te
 	const app = (
 		id: string,
 		ownerId: string,
-		authority: { unknown: 0 | 1; runsAs?: string },
+		authority: { unknown: 0 | 1 },
 		hasApp = 1,
 	) => {
 		sqlite
@@ -41,14 +41,13 @@ test('counts unknown-publisher apps without an Owner pick, split personal and te
 		sqlite
 			.prepare(
 				`INSERT INTO package_app_authority
-				 (package_id, owner_id, runs_as_person_id, publisher_unknown, updated_at)
-				 VALUES (?, ?, ?, ?, ?)`,
+				 (package_id, owner_id, publisher_unknown, updated_at)
+				 VALUES (?, ?, ?, ?)`,
 			)
-			.run(id, ownerId, authority.runsAs ?? null, authority.unknown, now)
+			.run(id, ownerId, authority.unknown, now)
 	}
 	app('personal', 'user-ada', { unknown: 1 })
 	app('team', 'org-team', { unknown: 1 })
-	app('picked', 'org-team', { unknown: 1, runsAs: 'user-ada' })
 	app('known', 'org-team', { unknown: 0 })
 	app('no-app', 'org-team', { unknown: 1 }, 0)
 

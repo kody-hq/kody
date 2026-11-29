@@ -31,7 +31,6 @@ import {
 	recordPackageAppPublish,
 	recordPackageAppPublisher,
 	recordPackageAppPublisherUnknown,
-	setPackageAppRunsAsPerson,
 } from './package-app-authority.ts'
 
 vi.mock(
@@ -119,19 +118,13 @@ test('an app runs as its publisher with their live role in the owning org', asyn
 	expect(runsAs.request.actor?.userId).toBe(t.member)
 })
 
-test('a Member republishing keeps the runs-as person an Owner chose', async () => {
+test('a new publisher moves the app to them', async () => {
 	const t = await setup()
 	await recordPackageAppPublisher({
 		db: t.db,
 		scope: t.scope,
 		personId: t.owner,
 	})
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
-
 	await recordPackageAppPublisher({
 		db: t.db,
 		scope: t.scope,
@@ -139,9 +132,9 @@ test('a Member republishing keeps the runs-as person an Owner chose', async () =
 	})
 	expect(await t.runsAs()).toMatchObject({
 		status: 'ready',
-		personId: t.owner,
-		source: 'explicit',
-		role: 'owner',
+		personId: t.member,
+		source: 'publisher',
+		role: 'member',
 	})
 })
 
@@ -173,6 +166,15 @@ test('a git push notes the pusher, and only a live member of the org is found fo
 	expect(
 		await findPackageAppPublishRequester({ db: t.db, scope: t.scope, commit }),
 	).toBe(t.member)
+	await notePackageAppPublishRequester({
+		db: t.db,
+		scope: t.scope,
+		personId: t.owner,
+		commit,
+	})
+	expect(
+		await findPackageAppPublishRequester({ db: t.db, scope: t.scope, commit }),
+	).toBe(t.owner)
 	expect(
 		await findPackageAppPublishRequester({
 			db: t.db,
@@ -243,12 +245,11 @@ test('a push with a git remote write token publishes as the one person who minte
 		scope: t.scope,
 		personId: t.owner,
 		commit,
-		replace: true,
 	})
 	expect(await pusher()).toBe(t.owner)
 })
 
-test('a publish with no known person forgets the publisher and keeps the Owner pick', async () => {
+test('a publish with no known person forgets the publisher', async () => {
 	const t = await setup()
 	await recordPackageAppPublisher({
 		db: t.db,
@@ -260,21 +261,9 @@ test('a publish with no known person forgets the publisher and keeps the Owner p
 		status: 'unavailable',
 		reason: 'not-set',
 	})
-
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
-	await recordPackageAppPublisherUnknown({ db: t.db, scope: t.scope })
-	expect(await t.runsAs()).toMatchObject({
-		status: 'ready',
-		personId: t.owner,
-		source: 'explicit',
-	})
 })
 
-test('a publish that finishes as the org itself records the person who asked for that commit and keeps the Owner pick', async () => {
+test('a publish that finishes as the org itself records the latest person who asked for that commit', async () => {
 	const t = await setup()
 	await recordPackageAppPublish({
 		db: t.db,
@@ -292,7 +281,6 @@ test('a publish that finishes as the org itself records the person who asked for
 		personId: t.owner,
 		source: 'publisher',
 	})
-	// Someone else asking for the same commit does not replace the first.
 	await notePackageAppPublishRequester({
 		db: t.db,
 		scope: t.scope,
@@ -308,35 +296,12 @@ test('a publish that finishes as the org itself records the person who asked for
 	})
 	expect(await t.runsAs()).toMatchObject({
 		status: 'ready',
-		personId: t.member,
+		personId: t.owner,
 		source: 'publisher',
-	})
-
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
-	await notePackageAppPublishRequester({
-		db: t.db,
-		scope: t.scope,
-		personId: t.member,
-		commit: 'commit-3',
-	})
-	await recordPackageAppPublish({
-		db: t.db,
-		scope: t.scope,
-		personId: t.orgId,
-		commit: 'commit-3',
-	})
-	expect(await t.runsAs()).toMatchObject({
-		status: 'ready',
-		personId: t.owner,
-		source: 'explicit',
 	})
 })
 
-test('a publish by an id that is no member, with nobody noted for that commit, forgets the publisher but keeps the Owner pick', async () => {
+test('a publish by an id that is no member, with nobody noted for that commit, forgets the publisher', async () => {
 	const t = await setup()
 	await recordPackageAppPublish({
 		db: t.db,
@@ -376,23 +341,6 @@ test('a publish by an id that is no member, with nobody noted for that commit, f
 		status: 'unavailable',
 		reason: 'not-set',
 	})
-
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
-	await recordPackageAppPublish({
-		db: t.db,
-		scope: t.scope,
-		personId: t.orgId,
-		commit: 'commit-5',
-	})
-	expect(await t.runsAs()).toMatchObject({
-		status: 'ready',
-		personId: t.owner,
-		source: 'explicit',
-	})
 })
 
 test('overlapping publishes of one package each record the person who asked for their commit', async () => {
@@ -431,26 +379,7 @@ test('overlapping publishes of one package each record the person who asked for 
 	})
 })
 
-test('an Owner republishing keeps the runs-as person they chose', async () => {
-	const t = await setup()
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.member,
-	})
-	await recordPackageAppPublisher({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
-	expect(await t.runsAs()).toMatchObject({
-		status: 'ready',
-		personId: t.member,
-		source: 'explicit',
-	})
-})
-
-test('a runs-as person who left the org, or was suspended, fails clearly instead of running as nobody', async () => {
+test('a publisher who left the org, or was suspended, fails clearly instead of running as nobody', async () => {
 	const t = await setup()
 	await recordPackageAppPublisher({
 		db: t.db,
@@ -485,9 +414,9 @@ test('a runs-as person who left the org, or was suspended, fails clearly instead
 	})
 })
 
-test('an explicit runs-as person must be live too: someone outside the org never runs the app', async () => {
+test('a publisher outside the org never runs the app', async () => {
 	const t = await setup()
-	await setPackageAppRunsAsPerson({
+	await recordPackageAppPublisher({
 		db: t.db,
 		scope: t.scope,
 		personId: t.outsider,

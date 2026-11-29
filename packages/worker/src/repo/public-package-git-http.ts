@@ -910,7 +910,6 @@ async function notePushedCommits(input: {
 				},
 				personId: input.pusher.personId,
 				commit,
-				replace: true,
 			})
 		}
 	} catch (error) {

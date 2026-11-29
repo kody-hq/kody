@@ -26,7 +26,6 @@ test('contextRuns allow list snapshot', async () => {
 		'packageDelete',
 		'repoRunChecks',
 		'credentialTriggerPickSet',
-		'packageAppRunsAsSet',
 		'adminSoftDeletePurgeRun',
 		'teamDelete',
 	]) {

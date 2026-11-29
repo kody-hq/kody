@@ -24,7 +24,6 @@ import {
 	packageAppRunsAsUnavailableMessages,
 	recordPackageAppPublisher,
 	recordPackageAppPublisherUnknown,
-	setPackageAppRunsAsPerson,
 } from './package-app-authority.ts'
 import {
 	ensurePackageAppProfile,
@@ -213,14 +212,9 @@ test('a name picked at run time or an undeclared call makes the scan uncertain',
 	expect(undeclared.reasons.join('\n')).toContain('`secretList`')
 })
 
-test('the app acts as its publisher profile, not as the person an owner chose', async () => {
+test('the app acts as its publisher profile', async () => {
 	const t = await setup()
 	const { profileId } = await t.publishAs(t.member)
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
 	const runsAs = await t.runsAs()
 	expect(runsAs).toMatchObject({
 		status: 'ready',
@@ -266,24 +260,19 @@ test('no profile, or a revoked one, fails closed instead of running as the publi
 	expect(await t.runsAs()).toEqual(unavailable)
 })
 
-test("the publisher's flag decides, not the chosen person's", async () => {
+test("the publisher's flag decides, not the org owner's", async () => {
 	const t = await setup()
 	await recordPackageAppPublisher({
 		db: t.db,
 		scope: t.scope,
 		personId: t.member,
 	})
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
 	flag.off.add(t.member)
 	const runsAs = await t.runsAs()
 	expect(runsAs).toMatchObject({
 		status: 'ready',
-		personId: t.owner,
-		source: 'explicit',
+		personId: t.member,
+		source: 'publisher',
 	})
 	if (runsAs.status !== 'ready') throw new Error('expected ready')
 	expect(runsAs.request.credential.profileId ?? null).toBeNull()
@@ -314,16 +303,26 @@ test('publishing the live commit again reconciles once an unattributed publish f
 	expect(await packageAppProfileIsCurrent(input)).toBe(false)
 })
 
-test('with no known publisher the app fails closed instead of running as a chosen person', async () => {
+test('with profiles off, publishing the live commit as someone else moves the app to them', async () => {
 	const t = await setup()
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
+	savedApp.hasApp = true
+	flag.off.add(t.member)
+	flag.off.add(t.owner)
+	await t.publishAs(t.member)
+	const input = { db: t.db, scope: t.scope, commit: 'commit-1' }
+	expect(
+		await packageAppProfileIsCurrent({ ...input, personId: t.member }),
+	).toBe(true)
+	expect(
+		await packageAppProfileIsCurrent({ ...input, personId: t.owner }),
+	).toBe(false)
+})
+
+test('with no known publisher a team app fails closed', async () => {
+	const t = await setup()
 	expect(await t.runsAs()).toMatchObject({
 		status: 'unavailable',
-		reason: 'profile-unavailable',
+		reason: 'not-set',
 	})
 })
 
