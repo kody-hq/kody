@@ -21,11 +21,17 @@ const outputSchema = z.object({
 			z.object({
 				org: z.string().describe('Owning org slug.'),
 				package: z.string().describe('Package name.'),
-				runsAs: z.string().describe('Username of the old runs-as pick.'),
+				runsAs: z
+					.string()
+					.describe(
+						'Username of the old runs-as pick (their stored id if the account is gone).',
+					),
 				publisher: z
 					.string()
 					.nullable()
-					.describe('Username of the last publisher, or null if unknown.'),
+					.describe(
+						'Username of the last publisher (their stored id if the account is gone), or null if no publisher was recorded.',
+					),
 			}),
 		)
 		.describe('One row per switched app, for the migration report.'),
@@ -41,7 +47,7 @@ export async function buildPackageAppRunsAsMigrationReport(
 		.prepare(
 			`SELECT COALESCE(o.slug, a.owner_id) AS org, p.name AS package,
 				COALESCE(r.username, a.runs_as_person_id) AS runs_as,
-				pub.username AS publisher
+				COALESCE(pub.username, a.published_by_person_id) AS publisher
 			FROM package_app_authority a
 			JOIN saved_packages p ON p.id = a.package_id AND p.user_id = a.owner_id
 			LEFT JOIN orgs o ON o.id = a.owner_id

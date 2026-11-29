@@ -49,14 +49,21 @@ test('lists live apps whose runs-as pick is not their publisher', async () => {
 	app('switched', { runsAs: 'user-ada', publisher: 'user-bob' })
 	app('unknown-publisher', { runsAs: 'user-bob', publisher: null })
 	app('same', { runsAs: 'user-ada', publisher: 'user-ada' })
+	app('purged-publisher', { runsAs: 'user-ada', publisher: 'user-gone' })
 	app('no-pick', { runsAs: null, publisher: 'user-ada' })
 	app('no-app', { runsAs: 'user-ada', publisher: 'user-bob' }, 0)
 
 	expect(
 		await buildPackageAppRunsAsMigrationReport(createD1FromSqlite(sqlite)),
 	).toEqual({
-		switchedApps: 2,
+		switchedApps: 3,
 		apps: [
+			{
+				org: 'team',
+				package: '@team/purged-publisher',
+				runsAs: 'ada',
+				publisher: 'user-gone',
+			},
 			{
 				org: 'team',
 				package: '@team/switched',
