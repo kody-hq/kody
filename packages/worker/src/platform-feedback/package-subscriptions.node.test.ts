@@ -49,20 +49,9 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesByIds: effectMock(mocks.listSavedPackagesByIds),
 }))
 
-vi.mock('#worker/package-registry/source.ts', () => {
-	const sourceMocks = createSubscriptionDiscoverySourceMocks(
-		mocks.loadPackageManifestBySourceId,
-	)
-	return {
-		...sourceMocks,
-		loadPackageSourceRowsForUser: effectMock(
-			sourceMocks.loadPackageSourceRowsForUser,
-		),
-		loadPackageManifestForSource: effectMock(
-			sourceMocks.loadPackageManifestForSource,
-		),
-	}
-})
+vi.mock('#worker/package-registry/source.ts', () =>
+	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
+)
 
 vi.mock('./service.ts', () => ({
 	getPlatformFeedbackForAdmin: effectMock(mocks.getPlatformFeedbackForAdmin),

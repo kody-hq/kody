@@ -22,11 +22,13 @@ vi.mock('#worker/mcp/credential-client-tools.ts', () => ({
 	}) => {
 		seenBindings.push(input.options.binding)
 		return {
-			credentialClientOpen: async () => ({ ok: true, value: { handle: 'h' } }),
-			credentialClientSign: async () => ({
-				ok: true,
-				value: { signature: 'sig' },
-			}),
+			credentialClientOpen: () =>
+				Effect.succeed({ ok: true, value: { handle: 'h' } }),
+			credentialClientSign: () =>
+				Effect.succeed({
+					ok: true,
+					value: { signature: 'sig' },
+				}),
 		}
 	},
 }))

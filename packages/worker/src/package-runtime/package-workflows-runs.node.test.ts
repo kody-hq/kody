@@ -141,9 +141,11 @@ vi.mock('#worker/run-records/service.ts', () => ({
 			),
 		),
 	deleteWorkflowProjectionIfCreating: (...args: Array<unknown>) =>
-		effectFromMock(
-			runRecordMocks.deleteWorkflowProjectionIfCreating(
-				...(args as [{ env: Env; userId: string; id: string }]),
+		Effect.suspend(() =>
+			effectFromMock(
+				runRecordMocks.deleteWorkflowProjectionIfCreating(
+					...(args as [{ env: Env; userId: string; id: string }]),
+				),
 			),
 		),
 }))

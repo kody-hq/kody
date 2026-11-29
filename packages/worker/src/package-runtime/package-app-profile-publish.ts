@@ -440,9 +440,9 @@ const auditAddedProfileGrants = Effect.fnUntraced(function* (input: {
 				permissions: grant.permissions,
 			},
 		}).pipe(
-			Effect.catch((error) =>
+			Effect.catchCause((cause) =>
 				Effect.sync(() => {
-					console.error('package-app-profile-audit-failed', error)
+					console.error('package-app-profile-audit-failed', Cause.squash(cause))
 				}),
 			),
 		)

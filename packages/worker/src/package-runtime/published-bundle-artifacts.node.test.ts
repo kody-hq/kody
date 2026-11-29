@@ -30,24 +30,25 @@ const mockModule = vi.hoisted(() => ({
 	getEntitySourceById: vi.fn(),
 	getEntitySourceByIdForUser: vi.fn(),
 	listEntitySourcesByIds: vi.fn((_db: unknown, ids: ReadonlyArray<string>) =>
-		Effect.tryPromise({
-			try: async () => {
-				const sources = []
-				for (const id of ids) {
-					const forUser = await mockModule.getEntitySourceByIdForUser(_db, {
+		Effect.gen(function* () {
+			const sources = []
+			for (const id of ids) {
+				const forUser = yield* effectFromMock(
+					mockModule.getEntitySourceByIdForUser(_db, {
 						id,
 						userId: ownerIdFromStored('user-1'),
-					})
-					if (forUser) {
-						sources.push(forUser)
-						continue
-					}
-					const any = await mockModule.getEntitySourceById(_db, id)
-					if (any) sources.push(any)
+					}),
+				)
+				if (forUser) {
+					sources.push(forUser)
+					continue
 				}
-				return sources
-			},
-			catch: (error) => error,
+				const any = yield* effectFromMock(
+					mockModule.getEntitySourceById(_db, id),
+				)
+				if (any) sources.push(any)
+			}
+			return sources
 		}),
 	),
 	getPublishedBundleArtifactByIdentity: vi.fn(),
@@ -64,7 +65,7 @@ const mockModule = vi.hoisted(() => ({
 			identity.artifactName ?? '',
 			identity.entryPoint,
 		].join('\0'),
-	fanOutListPublishedBundleArtifactsByIdentities: async (
+	fanOutListPublishedBundleArtifactsByIdentities: (
 		db: unknown,
 		input: {
 			userId: string
@@ -75,54 +76,54 @@ const mockModule = vi.hoisted(() => ({
 				entryPoint: string
 			}>
 		},
-	) => {
-		const found = new Map<string, unknown>()
-		for (const identity of input.identities) {
-			const row = await mockModule.getPublishedBundleArtifactByIdentity(db, {
-				userId: input.userId,
-				...identity,
-			})
-			if (row) {
-				found.set(mockModule.identityKey(identity), row)
+	) =>
+		Effect.gen(function* () {
+			const found = new Map<string, unknown>()
+			for (const identity of input.identities) {
+				const row = yield* effectFromMock(
+					mockModule.getPublishedBundleArtifactByIdentity(db, {
+						userId: input.userId,
+						...identity,
+					}),
+				)
+				if (row) {
+					found.set(mockModule.identityKey(identity), row)
+				}
 			}
-		}
-		return found
-	},
+			return found
+		}),
 	insertPublishedBundleArtifactRow: vi.fn(),
 	readPublishedBundleArtifact: vi.fn(),
 	readPublishedSourceSnapshot: vi.fn(),
 	updatePublishedBundleArtifactRow: vi.fn(),
 	upsertPublishedBundleArtifactRow: vi.fn(
 		(db: unknown, input: { userId: string; sourceId: string }) =>
-			Effect.tryPromise({
-				try: async () => {
-					const existing =
-						await mockModule.getPublishedBundleArtifactByIdentity(db, input)
-					if (existing) {
-						await mockModule.updatePublishedBundleArtifactRow(db, {
+			Effect.gen(function* () {
+				const existing = (yield* effectFromMock(
+					mockModule.getPublishedBundleArtifactByIdentity(db, input),
+				)) as { id: string } | null
+				if (existing) {
+					yield* effectFromMock(
+						mockModule.updatePublishedBundleArtifactRow(db, {
 							id: existing.id,
 							...input,
-						})
-						return existing.id
-					}
-					return await mockModule.insertPublishedBundleArtifactRow(db, input)
-				},
-				catch: (error) => error,
+						}),
+					)
+					return existing.id
+				}
+				return yield* effectFromMock(
+					mockModule.insertPublishedBundleArtifactRow(db, input),
+				)
 			}),
 	),
 	upsertPublishedBundleArtifactRows: vi.fn(
-		async (
+		(
 			db: unknown,
 			inputs: ReadonlyArray<{ userId: string; sourceId: string }>,
-		) => {
-			const ids: Array<string | null> = []
-			for (const input of inputs) {
-				ids.push(
-					await runEdge(mockModule.upsertPublishedBundleArtifactRow(db, input)),
-				)
-			}
-			return ids
-		},
+		) =>
+			Effect.forEach(inputs, (input) =>
+				mockModule.upsertPublishedBundleArtifactRow(db, input),
+			),
 	),
 	writePublishedBundleArtifact: vi.fn(),
 }))
@@ -177,11 +178,10 @@ vi.mock('./published-runtime-artifacts.ts', async () => {
 	const actual = await vi.importActual<typeof PublishedRuntimeArtifacts>(
 		'./published-runtime-artifacts.ts',
 	)
-	const Effect = await import('effect/Effect')
 	const fromMock =
 		(mock: (...args: Array<unknown>) => unknown) =>
 		(...args: Array<unknown>) =>
-			Effect.sync(() => mock(...args))
+			Effect.suspend(() => effectFromMock(mock(...args)))
 	return {
 		...actual,
 		readPublishedBundleArtifact: fromMock((...args) =>

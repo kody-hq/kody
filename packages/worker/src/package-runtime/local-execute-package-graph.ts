@@ -1,4 +1,5 @@
 import { r2, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
@@ -221,7 +222,13 @@ export const buildUnsignedLocalExecutePackageGraph = Effect.fn(
 		userId: input.userId,
 		sourceFiles,
 		entryPoint: 'entry.ts',
-	}).pipe(Effect.mapError((error) => mapPrepareFailure(error, staticImports)))
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Cause.hasInterruptsOnly(cause)
+				? Effect.failCause(cause)
+				: Effect.fail(mapPrepareFailure(Cause.squash(cause), staticImports)),
+		),
+	)
 
 	const modulesByName = new Map<string, string>()
 	const wasmBytesByName = new Map<string, Uint8Array>()
