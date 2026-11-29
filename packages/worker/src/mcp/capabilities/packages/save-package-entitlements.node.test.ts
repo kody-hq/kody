@@ -363,6 +363,7 @@ async function setup({
 			})),
 	)
 	mockModule.upsertSavedPackageVector.mockReturnValue(Effect.succeed(undefined))
+	mockModule.deleteSavedPackageProjection.mockReturnValue(Effect.void)
 	mockModule.getEntitySourceByEntity.mockImplementation((input) =>
 		Effect.sync(() => sourceRow(input)),
 	)
@@ -934,15 +935,18 @@ test('packageSave lists placeholder references from the published files, not onl
 	const submitted = buildPackageFiles('kept-file-package')
 	const refresh =
 		mockModule.refreshSavedPackageProjection.getMockImplementation()!
-	mockModule.refreshSavedPackageProjection.mockImplementationOnce(
-		async (input) => ({
-			...(await refresh(input)),
-			files: {
-				...Object.fromEntries(
-					submitted.map((file) => [file.path, file.content]),
-				),
-				'src/kept.ts': "export const h = { a: '{{secret:OLD_KEY}}' }\n",
-			},
+	mockModule.refreshSavedPackageProjection.mockImplementationOnce((input) =>
+		Effect.gen(function* () {
+			const projection = yield* refresh(input)
+			return {
+				...projection,
+				files: {
+					...Object.fromEntries(
+						submitted.map((file) => [file.path, file.content]),
+					),
+					'src/kept.ts': "export const h = { a: '{{secret:OLD_KEY}}' }\n",
+				},
+			}
 		}),
 	)
 
