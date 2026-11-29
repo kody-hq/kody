@@ -15,7 +15,7 @@ export type PackageGraphWasmRef = {
 	grant?: string
 }
 
-export const localPackageWasmPath = 'v1/local-execute/package-wasm'
+const localPackageWasmPath = 'v1/local-execute/package-wasm'
 
 function sha256Hex(bytes: Uint8Array) {
 	return createHash('sha256').update(bytes).digest('hex')
