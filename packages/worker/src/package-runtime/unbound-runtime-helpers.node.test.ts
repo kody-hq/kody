@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	createNullPackagesInvokeRewriteHostSource,
@@ -50,11 +51,13 @@ async function find(
 	modules: Modules,
 	unboundHelperNames = allOptionalHelperNames,
 ) {
-	return await findUnboundRuntimeHelperAccess({
-		errorMessage,
-		modules,
-		unboundHelperNames,
-	})
+	return await runEdge(
+		findUnboundRuntimeHelperAccess({
+			errorMessage,
+			modules,
+			unboundHelperNames,
+		}),
+	)
 }
 
 test('findUnboundRuntimeHelperAccess matches guard-less reads, calls, aliases, namespaces, and inlined helpers', async () => {
@@ -204,36 +207,49 @@ export default async () => await packages.invoke('kody:@owner/pkg/export', { par
 	return client.invoke()
 }`,
 	}
-	const rewritten = await rewriteNullPackagesInvokeErrorMessage({
-		originalMessage: bare,
-		modules: packagesInvokeModules,
-	})
+	const rewritten = await runEdge(
+		rewriteNullPackagesInvokeErrorMessage({
+			originalMessage: bare,
+			modules: packagesInvokeModules,
+		}),
+	)
 	expect(rewritten).toContain(bare)
 	expect(parseUnboundRuntimeHelperMessage(rewritten ?? '')).toBe('packages')
 	expect(rewritten).toContain('packages.invoke')
 	expect(
-		await rewriteNullPackagesInvokeErrorMessage({
-			originalMessage: rewritten ?? '',
-			modules: packagesInvokeModules,
-		}),
+		await runEdge(
+			rewriteNullPackagesInvokeErrorMessage({
+				originalMessage: rewritten ?? '',
+				modules: packagesInvokeModules,
+			}),
+		),
 	).toBeNull()
 	expect(
-		await rewriteNullPackagesInvokeErrorMessage({
-			originalMessage: bare,
-			modules: unrelatedInvokeModules,
-		}),
+		await runEdge(
+			rewriteNullPackagesInvokeErrorMessage({
+				originalMessage: bare,
+				modules: unrelatedInvokeModules,
+			}),
+		),
 	).toBeNull()
 	expect(
-		await rewriteNullPackagesInvokeErrorMessage({
-			originalMessage: "Cannot read properties of null (reading 'getMessage')",
-			modules: packagesInvokeModules,
-		}),
+		await runEdge(
+			rewriteNullPackagesInvokeErrorMessage({
+				originalMessage:
+					"Cannot read properties of null (reading 'getMessage')",
+				modules: packagesInvokeModules,
+			}),
+		),
 	).toBeNull()
 	expect(
-		await modulesContainUnboundPackagesInvokeAccess(packagesInvokeModules),
+		await runEdge(
+			modulesContainUnboundPackagesInvokeAccess(packagesInvokeModules),
+		),
 	).toBe(true)
 	expect(
-		await modulesContainUnboundPackagesInvokeAccess(unrelatedInvokeModules),
+		await runEdge(
+			modulesContainUnboundPackagesInvokeAccess(unrelatedInvokeModules),
+		),
 	).toBe(false)
 })
 
@@ -243,8 +259,8 @@ test('createNullPackagesInvokeRewriteHostSource mirrors rewrite when enabled', a
 export default async () => await packages.invoke('kody:@owner/pkg/export', { params: {} })`,
 	}
 	const hostSource = createNullPackagesInvokeRewriteHostSource({
-		enabled: await modulesContainUnboundPackagesInvokeAccess(
-			packagesInvokeModules,
+		enabled: await runEdge(
+			modulesContainUnboundPackagesInvokeAccess(packagesInvokeModules),
 		),
 	})
 	const runner = new Function(

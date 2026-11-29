@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
 	createRelativeImportSpecifier,
@@ -43,11 +46,16 @@ export function moduleSourceHasInlinedKodyRuntime(source: string) {
  * original source when no rewrite is needed or the runtime sections cannot be
  * identified safely (CLI ALS install remains the fallback for those shapes).
  */
-export async function rewriteInlinedLocalExecuteBundleSource(input: {
+export const rewriteInlinedLocalExecuteBundleSource = Effect.fn(
+	'rewrite-inlined-local-runtime.rewriteInlinedLocalExecuteBundleSource',
+)(function* (input: {
 	modulePath: string
 	source: string
 	primaryRuntimePath: string
-}): Promise<{ source: string; rewritten: boolean; packageId: string | null }> {
+}): Effect.fn.Return<
+	{ source: string; rewritten: boolean; packageId: string | null },
+	unknown
+> {
 	if (!moduleSourceHasInlinedKodyRuntime(input.source)) {
 		return { source: input.source, rewritten: false, packageId: null }
 	}
@@ -65,7 +73,7 @@ export async function rewriteInlinedLocalExecuteBundleSource(input: {
 		.filter((section) => !isRemovableRuntimeSection(section.banner))
 		.map((section) => section.source)
 		.join('')
-	const authorBindings = await collectTopLevelBindingNames(retained)
+	const authorBindings = yield* collectTopLevelBindingNames(retained)
 	if (authorBindings == null) {
 		// Retained author source is not parseable as a module; refuse rather
 		// than emit aliases that might collide with undetectable bindings.
@@ -131,7 +139,7 @@ export async function rewriteInlinedLocalExecuteBundleSource(input: {
 		rewritten: true,
 		packageId,
 	}
-}
+})
 
 type VirtualSection = {
 	banner: string | null
@@ -581,88 +589,93 @@ function collectPatternBoundNames(node: unknown, names: Set<string>) {
  * Top-level value bindings in retained author source. Returns `null` when the
  * source cannot be parsed (caller should refuse the rewrite).
  */
-async function collectTopLevelBindingNames(
+const collectTopLevelBindingNames = Effect.fnUntraced(function* (
 	source: string,
-): Promise<Set<string> | null> {
+): Effect.fn.Return<Set<string> | null, unknown> {
 	if (!source.trim()) return new Set()
-	try {
-		const parsed = (await parseModuleSource(source)) as unknown as ModuleAstNode
-		const program = parsed.program as
-			| { body?: Array<ModuleAstNode> }
-			| undefined
-		const body =
-			program?.body ?? (parsed.body as Array<ModuleAstNode> | undefined)
-		if (!Array.isArray(body)) return new Set()
-		const names = new Set<string>()
-		for (const statement of body) {
-			if (!statement || typeof statement !== 'object') continue
-			const node = statement as ModuleAstNode & {
-				declaration?: ModuleAstNode | null
-				specifiers?: Array<ModuleAstNode>
-				id?: unknown
-				declarations?: Array<{ id?: unknown }>
+	const parsed = yield* legacy('parseModuleSource', () =>
+		parseModuleSource(source),
+	).pipe(Effect.option)
+	if (Option.isNone(parsed)) return null
+	return Option.getOrNull(
+		Option.liftThrowable(readTopLevelBindingNames)(
+			parsed.value as unknown as ModuleAstNode,
+		),
+	)
+})
+
+function readTopLevelBindingNames(parsed: ModuleAstNode): Set<string> {
+	const program = parsed.program as { body?: Array<ModuleAstNode> } | undefined
+	const body =
+		program?.body ?? (parsed.body as Array<ModuleAstNode> | undefined)
+	if (!Array.isArray(body)) return new Set()
+	const names = new Set<string>()
+	for (const statement of body) {
+		if (!statement || typeof statement !== 'object') continue
+		const node = statement as ModuleAstNode & {
+			declaration?: ModuleAstNode | null
+			specifiers?: Array<ModuleAstNode>
+			id?: unknown
+			declarations?: Array<{ id?: unknown }>
+		}
+		if (node.type === 'ImportDeclaration') {
+			for (const specifier of node.specifiers ?? []) {
+				const local = getBindingIdentifierName(
+					(specifier as { local?: unknown }).local,
+				)
+				if (local) names.add(local)
 			}
-			if (node.type === 'ImportDeclaration') {
-				for (const specifier of node.specifiers ?? []) {
-					const local = getBindingIdentifierName(
-						(specifier as { local?: unknown }).local,
-					)
-					if (local) names.add(local)
-				}
-				continue
+			continue
+		}
+		if (
+			node.type === 'FunctionDeclaration' ||
+			node.type === 'ClassDeclaration'
+		) {
+			const name = getBindingIdentifierName(node.id)
+			if (name) names.add(name)
+			continue
+		}
+		if (node.type === 'VariableDeclaration') {
+			for (const declarator of node.declarations ?? []) {
+				collectPatternBoundNames(declarator.id, names)
 			}
+			continue
+		}
+		if (node.type === 'ExportNamedDeclaration' && node.declaration) {
+			const declaration = node.declaration
 			if (
-				node.type === 'FunctionDeclaration' ||
-				node.type === 'ClassDeclaration'
+				declaration.type === 'FunctionDeclaration' ||
+				declaration.type === 'ClassDeclaration'
 			) {
-				const name = getBindingIdentifierName(node.id)
+				const name = getBindingIdentifierName(
+					(declaration as { id?: unknown }).id,
+				)
 				if (name) names.add(name)
 				continue
 			}
-			if (node.type === 'VariableDeclaration') {
-				for (const declarator of node.declarations ?? []) {
+			if (declaration.type === 'VariableDeclaration') {
+				for (const declarator of (
+					declaration as { declarations?: Array<{ id?: unknown }> }
+				).declarations ?? []) {
 					collectPatternBoundNames(declarator.id, names)
 				}
-				continue
 			}
-			if (node.type === 'ExportNamedDeclaration' && node.declaration) {
-				const declaration = node.declaration
-				if (
-					declaration.type === 'FunctionDeclaration' ||
-					declaration.type === 'ClassDeclaration'
-				) {
-					const name = getBindingIdentifierName(
-						(declaration as { id?: unknown }).id,
-					)
-					if (name) names.add(name)
-					continue
-				}
-				if (declaration.type === 'VariableDeclaration') {
-					for (const declarator of (
-						declaration as { declarations?: Array<{ id?: unknown }> }
-					).declarations ?? []) {
-						collectPatternBoundNames(declarator.id, names)
-					}
-				}
-				continue
-			}
-			if (node.type === 'ExportDefaultDeclaration' && node.declaration) {
-				const declaration = node.declaration
-				if (
-					declaration.type === 'FunctionDeclaration' ||
-					declaration.type === 'ClassDeclaration'
-				) {
-					const name = getBindingIdentifierName(
-						(declaration as { id?: unknown }).id,
-					)
-					if (name) names.add(name)
-				}
+			continue
+		}
+		if (node.type === 'ExportDefaultDeclaration' && node.declaration) {
+			const declaration = node.declaration
+			if (
+				declaration.type === 'FunctionDeclaration' ||
+				declaration.type === 'ClassDeclaration'
+			) {
+				const name = getBindingIdentifierName(
+					(declaration as { id?: unknown }).id,
+				)
+				if (name) names.add(name)
 			}
 		}
-		return names
-	} catch {
-		return null
 	}
+	return names
 }
 
 function emitCanonicalAlias(

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Per-app-version capability allowances (ADR 0089 amendment 2026-10-31).
  *
@@ -9,59 +11,69 @@
  */
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
-export async function loadPackageAppCapabilityAllowance(
+export const loadPackageAppCapabilityAllowance = Effect.fn(
+	'package-app-capability-allowances.loadPackageAppCapabilityAllowance',
+)(function* (
 	db: D1Database,
 	input: { packageId: string; publishedCommit: string | null | undefined },
-): Promise<Array<string>> {
+): Effect.fn.Return<Array<string>, unknown> {
 	const publishedCommit = input.publishedCommit?.trim()
 	if (!publishedCommit) return []
-	const rows = await db
-		.prepare(
-			`SELECT capability_name FROM package_app_capability_allowances
+	const rows = yield* d1('package_app_capability_allowances.load', () =>
+		db
+			.prepare(
+				`SELECT capability_name FROM package_app_capability_allowances
 			 WHERE package_id = ? AND published_commit = ?
 			 ORDER BY capability_name`,
-		)
-		.bind(input.packageId, publishedCommit)
-		.all<{ capability_name: string }>()
+			)
+			.bind(input.packageId, publishedCommit)
+			.all<{ capability_name: string }>(),
+	)
 	return (rows.results ?? []).map((row) => row.capability_name)
-}
+})
 
 /**
  * The allowance of the version currently published for this app, found by
  * its entity source or, for a local dev check, its owner and package name.
  */
-export async function loadPublishedCapabilityAllowance(
+export const loadPublishedCapabilityAllowance = Effect.fn(
+	'package-app-capability-allowances.loadPublishedCapabilityAllowance',
+)(function* (
 	db: D1Database,
 	input: {
 		sourceId: string | null
 		ownerId: string | null
 		packageName: string | null | undefined
 	},
-): Promise<Array<string>> {
+): Effect.fn.Return<Array<string>, unknown> {
 	const select = `SELECT p.id AS package_id, s.published_commit AS published_commit
 		FROM saved_packages p
 		JOIN entity_sources s ON s.id = p.source_id`
 	const row = input.sourceId
-		? await db
-				.prepare(
-					`${select} WHERE p.source_id = ?${andLiveDeletedAtSql('p')} LIMIT 1`,
-				)
-				.bind(input.sourceId)
-				.first<{ package_id: string; published_commit: string | null }>()
-		: input.ownerId && input.packageName
-			? await db
+		? yield* d1('package_app_capability_allowances.published_by_source', () =>
+				db
 					.prepare(
-						`${select} WHERE p.user_id = ? AND p.name = ?${andLiveDeletedAtSql('p')} LIMIT 1`,
+						`${select} WHERE p.source_id = ?${andLiveDeletedAtSql('p')} LIMIT 1`,
 					)
-					.bind(input.ownerId, input.packageName)
-					.first<{ package_id: string; published_commit: string | null }>()
+					.bind(input.sourceId)
+					.first<{ package_id: string; published_commit: string | null }>(),
+			)
+		: input.ownerId && input.packageName
+			? yield* d1('package_app_capability_allowances.published_by_name', () =>
+					db
+						.prepare(
+							`${select} WHERE p.user_id = ? AND p.name = ?${andLiveDeletedAtSql('p')} LIMIT 1`,
+						)
+						.bind(input.ownerId, input.packageName)
+						.first<{ package_id: string; published_commit: string | null }>(),
+				)
 			: null
 	if (!row) return []
-	return await loadPackageAppCapabilityAllowance(db, {
+	return yield* loadPackageAppCapabilityAllowance(db, {
 		packageId: row.package_id,
 		publishedCommit: row.published_commit,
 	})
-}
+})
 
 /** Allowed capabilities a source does not declare yet, sorted. */
 export function undeclaredAllowedCapabilities(input: {

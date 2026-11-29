@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 export type PackageAppCookieFinding = {
 	cookieName: string
@@ -184,7 +188,7 @@ export function enforcePackageAppCookieHttpOnly(
 			: []
 	if (setCookies.length === 0) return { response, findings: [] }
 
-	const now = Date.now()
+	const now = DateTime.nowUnsafe().epochMilliseconds
 	const findings: Array<PackageAppCookieFinding> = []
 	const rewritten: Array<string> = []
 	let changed = false
@@ -210,7 +214,9 @@ const packageAppCookieFindingWrites = isolateCollection(
 )
 const findingThrottleMs = 60 * 60 * 1000
 
-export async function recordPackageAppCookieFindings(input: {
+export const recordPackageAppCookieFindings = Effect.fn(
+	'package-app-cookie-httponly.recordPackageAppCookieFindings',
+)(function* (input: {
 	db: D1Database
 	packageId: string
 	findings: ReadonlyArray<PackageAppCookieFinding>
@@ -249,8 +255,8 @@ export async function recordPackageAppCookieFindings(input: {
 		if (packageAppCookieFindingWrites.size > 2000) {
 			packageAppCookieFindingWrites.clear()
 		}
-		try {
-			await input.db
+		yield* d1('package_app_cookie_warnings.upsert', () =>
+			input.db
 				.prepare(
 					`INSERT INTO package_app_cookie_warnings (
 						package_id, owner_user_id, cookie_name, reason, first_seen_at, last_seen_at
@@ -264,33 +270,40 @@ export async function recordPackageAppCookieFindings(input: {
 						last_seen_at = excluded.last_seen_at`,
 				)
 				.bind(finding.cookieName, finding.reason, nowIso, input.packageId)
-				.run()
-		} catch (error) {
-			if (packageAppCookieFindingWrites.get(key) === now) {
-				packageAppCookieFindingWrites.delete(key)
-			}
-			throw error
-		}
+				.run(),
+		).pipe(
+			Effect.tapError(() =>
+				Effect.sync(() => {
+					if (packageAppCookieFindingWrites.get(key) === now) {
+						packageAppCookieFindingWrites.delete(key)
+					}
+				}),
+			),
+		)
 	}
-}
+})
 
-export async function listPackageAppCookieWarnings(input: {
+export const listPackageAppCookieWarnings = Effect.fn(
+	'package-app-cookie-httponly.listPackageAppCookieWarnings',
+)(function* (input: {
 	db: D1Database
 	packageId: string
 	now?: number
-}): Promise<Array<PackageAppCookieWarningView>> {
+}): Effect.fn.Return<Array<PackageAppCookieWarningView>, unknown> {
 	const since = new Date(
-		(input.now ?? Date.now()) - 14 * 24 * 60 * 60 * 1000,
+		(input.now ?? (yield* Clock.currentTimeMillis)) - 14 * 24 * 60 * 60 * 1000,
 	).toISOString()
-	const result = await input.db
-		.prepare(
-			`SELECT cookie_name AS cookieName, reason, last_seen_at AS lastSeenAt
+	const result = yield* d1('package_app_cookie_warnings.list', () =>
+		input.db
+			.prepare(
+				`SELECT cookie_name AS cookieName, reason, last_seen_at AS lastSeenAt
 			 FROM package_app_cookie_warnings
 			 WHERE package_id = ?1 AND last_seen_at >= ?2
 			 ORDER BY last_seen_at DESC
 			 LIMIT 50`,
-		)
-		.bind(input.packageId, since)
-		.all<PackageAppCookieWarningView>()
+			)
+			.bind(input.packageId, since)
+			.all<PackageAppCookieWarningView>(),
+	)
 	return result.results ?? []
-}
+})

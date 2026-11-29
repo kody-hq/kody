@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -34,17 +35,19 @@ test('upserts warning rows and throttles identical writes for one hour', async (
 		cookieName: 'session=do-not-store-this-cookie-value',
 		reason: 'added_httponly' as const,
 	}
-	await recordPackageAppCookieFindings({
-		db,
-		packageId: 'pkg-1',
-		findings: [
-			finding,
-			{ cookieName: 'x'.repeat(140), reason: 'missing_httponly' },
-		],
-		hostname: 'app.example',
-		pathname: '/entry',
-		now,
-	})
+	await runEdge(
+		recordPackageAppCookieFindings({
+			db,
+			packageId: 'pkg-1',
+			findings: [
+				finding,
+				{ cookieName: 'x'.repeat(140), reason: 'missing_httponly' },
+			],
+			hostname: 'app.example',
+			pathname: '/entry',
+			now,
+		}),
+	)
 	const first = sqlite
 		.prepare(
 			'SELECT * FROM package_app_cookie_warnings WHERE package_id = ? AND cookie_name = ?',
@@ -66,14 +69,16 @@ test('upserts warning rows and throttles identical writes for one hour', async (
 		.get('x%') as { cookie_name: string }
 	expect(truncatedName.cookie_name).toHaveLength(128)
 
-	await recordPackageAppCookieFindings({
-		db,
-		packageId: 'pkg-1',
-		findings: [finding],
-		hostname: 'app.example',
-		pathname: '/entry',
-		now: now + 30 * 60 * 1000,
-	})
+	await runEdge(
+		recordPackageAppCookieFindings({
+			db,
+			packageId: 'pkg-1',
+			findings: [finding],
+			hostname: 'app.example',
+			pathname: '/entry',
+			now: now + 30 * 60 * 1000,
+		}),
+	)
 	const throttled = sqlite
 		.prepare(
 			'SELECT * FROM package_app_cookie_warnings WHERE package_id = ? AND cookie_name = ?',
@@ -82,22 +87,26 @@ test('upserts warning rows and throttles identical writes for one hour', async (
 	expect(throttled.last_seen_at).toBe(new Date(now).toISOString())
 
 	const afterHour = now + 60 * 60 * 1000 + 1
-	await recordPackageAppCookieFindings({
-		db,
-		packageId: 'pkg-1',
-		findings: [finding],
-		hostname: 'app.example',
-		pathname: '/entry',
-		now: afterHour,
-	})
-	await recordPackageAppCookieFindings({
-		db,
-		packageId: 'pkg-1',
-		findings: [{ cookieName: 'session', reason: 'missing_httponly' }],
-		hostname: 'app.example',
-		pathname: '/entry',
-		now: afterHour + 1,
-	})
+	await runEdge(
+		recordPackageAppCookieFindings({
+			db,
+			packageId: 'pkg-1',
+			findings: [finding],
+			hostname: 'app.example',
+			pathname: '/entry',
+			now: afterHour,
+		}),
+	)
+	await runEdge(
+		recordPackageAppCookieFindings({
+			db,
+			packageId: 'pkg-1',
+			findings: [{ cookieName: 'session', reason: 'missing_httponly' }],
+			hostname: 'app.example',
+			pathname: '/entry',
+			now: afterHour + 1,
+		}),
+	)
 	const updated = sqlite
 		.prepare(
 			'SELECT * FROM package_app_cookie_warnings WHERE package_id = ? AND cookie_name = ?',
@@ -123,22 +132,26 @@ test('logs and writes only unthrottled findings', async () => {
 	}
 
 	try {
-		await recordPackageAppCookieFindings({
-			db,
-			packageId: 'pkg-1',
-			findings: [finding],
-			hostname: 'app.example',
-			pathname: '/entry',
-			now,
-		})
-		await recordPackageAppCookieFindings({
-			db,
-			packageId: 'pkg-1',
-			findings: [finding],
-			hostname: 'app.example',
-			pathname: '/entry',
-			now: now + 30 * 60 * 1000,
-		})
+		await runEdge(
+			recordPackageAppCookieFindings({
+				db,
+				packageId: 'pkg-1',
+				findings: [finding],
+				hostname: 'app.example',
+				pathname: '/entry',
+				now,
+			}),
+		)
+		await runEdge(
+			recordPackageAppCookieFindings({
+				db,
+				packageId: 'pkg-1',
+				findings: [finding],
+				hostname: 'app.example',
+				pathname: '/entry',
+				now: now + 30 * 60 * 1000,
+			}),
+		)
 
 		expect(consoleWarn).toHaveBeenCalledTimes(1)
 		expect(consoleWarn).toHaveBeenCalledWith('package-app-cookie-httponly', {
@@ -204,6 +217,8 @@ test('owner warning reads are recent, ordered, capped, and omitted for non-owner
 	expect(warnings?.at(-1)?.cookieName).toBe('cookie-49')
 	expect(warnings?.some(({ cookieName }) => cookieName === 'stale')).toBe(false)
 	expect(
-		await listPackageAppCookieWarnings({ db, packageId: 'pkg-1', now }),
+		await runEdge(
+			listPackageAppCookieWarnings({ db, packageId: 'pkg-1', now }),
+		),
 	).toEqual(warnings)
 })

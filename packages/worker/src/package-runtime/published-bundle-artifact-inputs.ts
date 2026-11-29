@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { normalizePackageWorkspacePath } from '#worker/package-registry/manifest.ts'
 import type { ModuleImportNodesCache } from './import-specifiers.ts'
 import {
@@ -13,7 +15,9 @@ import {
  * entry, plus bundler root config and `node_modules` files that every
  * target receives.
  */
-export async function collectPublishedPackageArtifactInputPaths(input: {
+export const collectPublishedPackageArtifactInputPaths = Effect.fn(
+	'published-bundle-artifact-inputs.collectPublishedPackageArtifactInputPaths',
+)(function* (input: {
 	files: Record<string, string>
 	entryPoint: string
 	/**
@@ -24,14 +28,16 @@ export async function collectPublishedPackageArtifactInputPaths(input: {
 	importNodesCache?: ModuleImportNodesCache
 }) {
 	const rootPackage = readRootPackage(input.files)
-	const paths = await collectReachableSourceFilePaths({
-		files: input.files,
-		entryPoint: input.entryPoint,
-		rootPackage,
-		...(input.importNodesCache
-			? { importNodesCache: input.importNodesCache }
-			: {}),
-	})
+	const paths = yield* legacy('collectReachableSourceFilePaths', () =>
+		collectReachableSourceFilePaths({
+			files: input.files,
+			entryPoint: input.entryPoint,
+			rootPackage,
+			...(input.importNodesCache
+				? { importNodesCache: input.importNodesCache }
+				: {}),
+		}),
+	)
 	for (const path of Object.keys(input.files)) {
 		const normalized = normalizePackageWorkspacePath(path)
 		if (
@@ -42,7 +48,7 @@ export async function collectPublishedPackageArtifactInputPaths(input: {
 		}
 	}
 	return paths
-}
+})
 
 function fileContentAt(
 	files: Record<string, string>,
@@ -61,19 +67,21 @@ function fileContentAt(
  * reachable inputs, bundler root config, or vendored `node_modules` differ
  * between snapshots, or the graph is empty so reuse cannot be proven.
  */
-export async function publishedPackageArtifactTargetInputsChanged(input: {
+export const publishedPackageArtifactTargetInputsChanged = Effect.fn(
+	'published-bundle-artifact-inputs.publishedPackageArtifactTargetInputsChanged',
+)(function* (input: {
 	entryPoint: string
 	previousFiles: Record<string, string>
 	nextFiles: Record<string, string>
 	importNodesCache?: ModuleImportNodesCache
 }) {
 	const cache = input.importNodesCache
-	const previousPaths = await collectPublishedPackageArtifactInputPaths({
+	const previousPaths = yield* collectPublishedPackageArtifactInputPaths({
 		files: input.previousFiles,
 		entryPoint: input.entryPoint,
 		...(cache ? { importNodesCache: cache } : {}),
 	})
-	const nextPaths = await collectPublishedPackageArtifactInputPaths({
+	const nextPaths = yield* collectPublishedPackageArtifactInputPaths({
 		files: input.nextFiles,
 		entryPoint: input.entryPoint,
 		...(cache ? { importNodesCache: cache } : {}),
@@ -89,4 +97,4 @@ export async function publishedPackageArtifactTargetInputsChanged(input: {
 		}
 	}
 	return false
-}
+})

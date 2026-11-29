@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -124,17 +125,21 @@ test('the seed turns undeclared-capability fallbacks into allowances pinned to t
 	sqlite.exec(seedSql.slice(seedSql.indexOf('INSERT OR IGNORE')))
 
 	expect(
-		await loadPackageAppCapabilityAllowance(db, {
-			packageId: 'pkg-a',
-			publishedCommit: 'commit-a',
-		}),
+		await runEdge(
+			loadPackageAppCapabilityAllowance(db, {
+				packageId: 'pkg-a',
+				publishedCommit: 'commit-a',
+			}),
+		),
 	).toEqual(['mcp:home:bond_get_device_state', 'secretList'])
 	// The allowance is for that one version only.
 	expect(
-		await loadPackageAppCapabilityAllowance(db, {
-			packageId: 'pkg-a',
-			publishedCommit: 'commit-next',
-		}),
+		await runEdge(
+			loadPackageAppCapabilityAllowance(db, {
+				packageId: 'pkg-a',
+				publishedCommit: 'commit-next',
+			}),
+		),
 	).toEqual([])
 	expect(
 		sqlite
@@ -145,19 +150,23 @@ test('the seed turns undeclared-capability fallbacks into allowances pinned to t
 	).toEqual({ n: 0 })
 
 	expect(
-		await loadPublishedCapabilityAllowance(db, {
-			sourceId: 'source-pkg-a',
-			ownerId: null,
-			packageName: null,
-		}),
+		await runEdge(
+			loadPublishedCapabilityAllowance(db, {
+				sourceId: 'source-pkg-a',
+				ownerId: null,
+				packageName: null,
+			}),
+		),
 	).toEqual(['mcp:home:bond_get_device_state', 'secretList'])
 	// A local dev check finds the published version by owner and name.
 	expect(
-		await loadPublishedCapabilityAllowance(db, {
-			sourceId: null,
-			ownerId: 'org-1',
-			packageName: '@org/a',
-		}),
+		await runEdge(
+			loadPublishedCapabilityAllowance(db, {
+				sourceId: null,
+				ownerId: 'org-1',
+				packageName: '@org/a',
+			}),
+		),
 	).toEqual(['mcp:home:bond_get_device_state', 'secretList'])
 	// A new publish moves the published commit, so the allowance stops applying.
 	sqlite
@@ -166,11 +175,13 @@ test('the seed turns undeclared-capability fallbacks into allowances pinned to t
 		)
 		.run()
 	expect(
-		await loadPublishedCapabilityAllowance(db, {
-			sourceId: 'source-pkg-a',
-			ownerId: null,
-			packageName: null,
-		}),
+		await runEdge(
+			loadPublishedCapabilityAllowance(db, {
+				sourceId: 'source-pkg-a',
+				ownerId: null,
+				packageName: null,
+			}),
+		),
 	).toEqual([])
 })
 
