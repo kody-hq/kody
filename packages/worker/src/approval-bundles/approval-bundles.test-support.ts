@@ -73,7 +73,7 @@ export async function setupApprovalBundleFixture(input: {
 			}),
 		)
 	}
-	// effect-migration: needs packages/worker/src/identity/reserved-username-settings.ts:loadReservedUsernameRecord to stop returning a Promise into the Effect runtime
+	// effect-migration: needs packages/worker/src/identity/reserved-username-settings.ts:loadReservedUsernameRecord to pass an Effect cache loader
 	const created = await runEdge(
 		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bea.personId,

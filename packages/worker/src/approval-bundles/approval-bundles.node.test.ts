@@ -16,7 +16,7 @@ import {
 	mappingFixtureBaseUrl,
 	type MappingFixturePerson,
 } from '#worker/test-support/package-credential-mapping-fixture.ts'
-import { setupApprovalBundleFixture } from './approval-bundles.fixture.ts'
+import { setupApprovalBundleFixture } from './approval-bundles.test-support.ts'
 import { listPendingCredentialProposals } from '#worker/credentials/agent-credential-proposals.ts'
 import {
 	approvalItemsAwaitingDecision,
