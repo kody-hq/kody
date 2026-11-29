@@ -263,7 +263,7 @@ export const googleOauthTranscriptActs: Array<TranscriptAct> = [
 			},
 			{
 				role: 'agent',
-				text: 'Almost. Stay on `Testing` and refresh tokens expire after seven days. Everything looks fine during setup, then the integration dies a week later with `invalid_grant` on refresh. On the `Audience` page, click `Publish app` to move to `Production`. Google shows an “unverified app” warning on consent; for a personal app that is expected. Click Advanced, then continue to your app when you authorize. Reply when status is Production.',
+				text: 'Almost. If you stay on `Testing`, refresh tokens expire after seven days. Everything looks fine during setup, then the integration dies a week later with `invalid_grant` on refresh. On the `Audience` page, click `Publish app` to move to `Production`. Google shows an “unverified app” warning on consent; for a personal app that is expected. Click Advanced, then continue to your app when you authorize. Reply when status is Production.',
 			},
 			{
 				role: 'user',
