@@ -1,3 +1,4 @@
+import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
@@ -768,6 +769,11 @@ const collectEntitlementCaps = Effect.fn('waiting.collectEntitlementCaps')(
 					resource: row.resource,
 					label: row.label,
 				}))
-		}).pipe(Effect.catch(() => Effect.succeed([])))
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterrupts(cause),
+				() => Effect.succeed([]),
+			),
+		)
 	},
 )

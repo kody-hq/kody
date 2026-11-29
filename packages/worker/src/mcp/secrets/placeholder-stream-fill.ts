@@ -5,7 +5,10 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Result from 'effect/Result'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Fills literal secret placeholders in a request body as it streams, with a
  * carry-over buffer so a placeholder split across chunks is still found.
@@ -419,7 +422,7 @@ export function createPlaceholderFillStream(input: {
 				'placeholder-stream-fill.resolve',
 				() => input.resolve(batch),
 				{ timeout: Duration.seconds(30) },
-			)
+			).pipe(Effect.mapError(outboundCause))
 			recordValues(values)
 		}
 		recordValues([...input.replacements.values()])

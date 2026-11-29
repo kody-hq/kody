@@ -509,19 +509,21 @@ test('explicit request budgets cap independent roots at four without blocking se
 		userId: string,
 		{ loader }: ReturnType<typeof createBudgetState>,
 	) =>
-		runWithDynamicWorkerEvaluationBudget(
-			async () =>
-				await Promise.all(
-					Array.from({ length: 5 }, (_, index) =>
-						runExecutor(
-							{
-								env: createExecutorTestEnv(loader),
-								gatewayProps: createGatewayProps(userId),
-							},
-							`async () => ${index}`,
+		Effect.runPromise(
+			runWithDynamicWorkerEvaluationBudget(
+				async () =>
+					await Promise.all(
+						Array.from({ length: 5 }, (_, index) =>
+							runExecutor(
+								{
+									env: createExecutorTestEnv(loader),
+									gatewayProps: createGatewayProps(userId),
+								},
+								`async () => ${index}`,
+							),
 						),
 					),
-				),
+			),
 		)
 
 	const first = createBudgetState()
@@ -543,8 +545,8 @@ test('explicit request budgets cap independent roots at four without blocking se
 
 	for (const release of first.state.releases.splice(0)) release()
 	for (const release of second.state.releases.splice(0)) release()
-	await expect(Effect.runPromise(firstRequest)).resolves.toHaveLength(5)
-	await expect(Effect.runPromise(secondRequest)).resolves.toHaveLength(5)
+	await expect(firstRequest).resolves.toHaveLength(5)
+	await expect(secondRequest).resolves.toHaveLength(5)
 	expect(first.state.active).toBe(0)
 	expect(second.state.active).toBe(0)
 })

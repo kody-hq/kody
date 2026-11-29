@@ -109,7 +109,9 @@ function createExecuteContext() {
 }
 
 test('locked MCP server honors stamp packageId from package-via-execute and denies bare execute', async () => {
-	mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+	mocks.callTool.mockReturnValue(
+		Effect.succeed({ content: [{ type: 'text', text: 'ok' }] }),
+	)
 	mocks.assertCanUseMcpServer.mockReturnValue(Effect.succeed(undefined))
 
 	const synthesized = synthesizeMcpServerToolDomain({
@@ -162,7 +164,9 @@ test('locked MCP server honors stamp packageId from package-via-execute and deni
 test('dispatcher restores grant set after ALS gap so secret-free package stamp reaches locked MCP', async () => {
 	// Production gap: sandbox → ToolDispatcher RPC drops host ALS. #2792's
 	// host-only ALS injection test stayed green while package-via-execute failed.
-	mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+	mocks.callTool.mockReturnValue(
+		Effect.succeed({ content: [{ type: 'text', text: 'ok' }] }),
+	)
 	mocks.assertCanUseMcpServer.mockReturnValue(Effect.succeed(undefined))
 
 	const synthesized = synthesizeMcpServerToolDomain({
@@ -281,7 +285,9 @@ test('dispatcher restores grant set after ALS gap so secret-free package stamp r
 })
 
 test('a stamped package cannot call an undeclared MCP server capability', async () => {
-	mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+	mocks.callTool.mockReturnValue(
+		Effect.succeed({ content: [{ type: 'text', text: 'ok' }] }),
+	)
 	mocks.assertCanUseMcpServer.mockReturnValue(Effect.succeed(undefined))
 	const stamp = vi
 		.spyOn(stampPresence, 'packageCarriesCredentialStamp')
@@ -358,7 +364,9 @@ test('a stamped package cannot call an undeclared MCP server capability', async 
 })
 
 test('a local kody.mcp hop acts as its claimed package binding; no binding stays no package', async () => {
-	mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+	mocks.callTool.mockReturnValue(
+		Effect.succeed({ content: [{ type: 'text', text: 'ok' }] }),
+	)
 	mocks.assertCanUseMcpServer.mockReturnValue(Effect.succeed(undefined))
 	const stamp = vi
 		.spyOn(stampPresence, 'packageCarriesCredentialStamp')

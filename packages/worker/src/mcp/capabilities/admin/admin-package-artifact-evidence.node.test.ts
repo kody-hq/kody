@@ -426,31 +426,29 @@ function selectedHashes(
 
 /** Mirrors the job-pin write of `syncPackageJobsForPackage`: pins follow the source pointer, enabled is untouched. */
 function projectionRefreshThatSyncsJobPins(env: Env) {
-	return async (input: { sourceId: string; userId: string }) => {
-		const source = await env.APP_DB.prepare(
-			`SELECT published_commit FROM entity_sources WHERE id = ?`,
-		)
-			.bind(input.sourceId)
-			.first<{ published_commit: string }>()
-		const store = jobsData(env)
-		for (const { record } of await runCapabilityEffect(
-			store.listJobsForUser({
-				userId: input.userId,
-			}),
-		)) {
-			if (record.sourceId !== input.sourceId) continue
-			await runCapabilityEffect(
-				store.refreshPackageJobIdentity({
-					userId: input.userId,
-					jobId: record.id,
-					sourceId: record.sourceId,
-					publishedCommit: source?.published_commit ?? null,
-					callerContextJson: '{}',
-					updatedAt: new Date().toISOString(),
-				}),
+	return Effect.fn(function* (input: { sourceId: string; userId: string }) {
+		const source = yield* Effect.promise(() =>
+			env.APP_DB.prepare(
+				`SELECT published_commit FROM entity_sources WHERE id = ?`,
 			)
+				.bind(input.sourceId)
+				.first<{ published_commit: string }>(),
+		)
+		const store = jobsData(env)
+		for (const { record } of yield* store.listJobsForUser({
+			userId: input.userId,
+		})) {
+			if (record.sourceId !== input.sourceId) continue
+			yield* store.refreshPackageJobIdentity({
+				userId: input.userId,
+				jobId: record.id,
+				sourceId: record.sourceId,
+				publishedCommit: source?.published_commit ?? null,
+				callerContextJson: '{}',
+				updatedAt: new Date().toISOString(),
+			})
 		}
-	}
+	})
 }
 
 beforeEach(() => {
@@ -1008,14 +1006,15 @@ test('job attribution repair guards CAS mismatch and pointer races at write time
 	const d1Store = createD1JobsStore(t.env.APP_DB)
 	let race: (() => void) | null = null
 	;(t.env as unknown as { JOBS: unknown }).JOBS = {
-		...d1Store,
+		getJobById: (input: Parameters<typeof d1Store.getJobById>[0]) =>
+			runCapabilityEffect(d1Store.getJobById(input)),
 		repairPackageJobPublishedCommit(
 			input: Parameters<typeof d1Store.repairPackageJobPublishedCommit>[0],
 		) {
 			const pending = race
 			race = null
 			pending?.()
-			return d1Store.repairPackageJobPublishedCommit(input)
+			return runCapabilityEffect(d1Store.repairPackageJobPublishedCommit(input))
 		},
 	}
 	const apply = () =>
@@ -1052,14 +1051,14 @@ test('job attribution repair guards CAS mismatch and pointer races at write time
 		repairPackageJobPublishedCommit(
 			input: Parameters<typeof d1Store.repairPackageJobPublishedCommit>[0],
 		) {
-			return d1Store.repairPackageJobPublishedCommit(input).pipe(
-				Effect.map((wrote) => {
-					if (input.publishedCommit === oldCommit) {
-						t.setSource(newerCommit, newerCommit)
-					}
-					return wrote
-				}),
-			)
+			return runCapabilityEffect(
+				d1Store.repairPackageJobPublishedCommit(input),
+			).then((wrote) => {
+				if (input.publishedCommit === oldCommit) {
+					t.setSource(newerCommit, newerCommit)
+				}
+				return wrote
+			})
 		},
 	}
 	expect(await apply()).toMatchObject({

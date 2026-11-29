@@ -950,6 +950,7 @@ export const expandSecretPlaceholders = Effect.fn(
 			body: sourceBody,
 			contentType: headers.get('content-type'),
 		})
+		const context = yield* Effect.context<never>()
 		const fill = createPlaceholderFillStream({
 			source: classifiedBody,
 			format,
@@ -986,7 +987,7 @@ export const expandSecretPlaceholders = Effect.fn(
 						const before = substitutedValues.length
 						yield* resolvePlaceholderBatch(sources)
 						return substitutedValues.slice(before)
-					}),
+					}).pipe(Effect.provideContext(context)),
 				),
 		})
 		nextBody = fill.stream

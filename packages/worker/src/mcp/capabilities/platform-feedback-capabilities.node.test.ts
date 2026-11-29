@@ -83,12 +83,9 @@ vi.mock(
 		const actual = await importOriginal<typeof PlatformFeedbackSubmitterMail>()
 		return {
 			...actual,
-			readPlatformFeedbackSubmitterContact: async (...args: Array<unknown>) =>
-				(await mockModule.readPlatformFeedbackSubmitterContact(...args)) ?? {
-					reachable: true,
-					emailVerified: true,
-					unreachableReason: null,
-				},
+			readPlatformFeedbackSubmitterContact: (...args: Array<unknown>) =>
+				mockModule.readPlatformFeedbackSubmitterContact(...args) ??
+				Effect.succeed(reachableContact),
 		}
 	},
 )
@@ -488,8 +485,8 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 })
 
 test('admin platform feedback resolve and dismiss email the submitter without failing the update', async () => {
-	mockModule.readPlatformFeedbackSubmitterContact.mockResolvedValue(
-		reachableContact,
+	mockModule.readPlatformFeedbackSubmitterContact.mockReturnValue(
+		Effect.succeed(reachableContact),
 	)
 	mockModule.getPlatformFeedbackForAdmin.mockReturnValue(
 		Effect.succeed(openFeedback),
@@ -687,8 +684,8 @@ test('admin platform feedback follow_up stores and emails a new note on closed f
 	mockModule.getPlatformFeedbackForAdmin.mockReturnValue(
 		Effect.succeed(resolvedFeedback),
 	)
-	mockModule.readPlatformFeedbackSubmitterContact.mockResolvedValue(
-		reachableContact,
+	mockModule.readPlatformFeedbackSubmitterContact.mockReturnValue(
+		Effect.succeed(reachableContact),
 	)
 	mockModule.recordPlatformFeedbackFollowUpForAdmin.mockReturnValue(
 		Effect.succeed({
@@ -753,11 +750,13 @@ test('admin platform feedback follow_up stores and emails a new note on closed f
 	).rejects.toThrow(/Stored the follow-up note.*email was not sent/)
 
 	mockModule.recordPlatformFeedbackFollowUpForAdmin.mockClear()
-	mockModule.readPlatformFeedbackSubmitterContact.mockResolvedValueOnce({
-		reachable: false,
-		emailVerified: false,
-		unreachableReason: 'account_suspended',
-	})
+	mockModule.readPlatformFeedbackSubmitterContact.mockReturnValueOnce(
+		Effect.succeed({
+			reachable: false,
+			emailVerified: false,
+			unreachableReason: 'account_suspended',
+		}),
+	)
 	await expect(
 		runCapabilityEffect(
 			adminPlatformFeedbackUpdateCapability.handler(
@@ -1052,8 +1051,8 @@ test('admin platform feedback reopen to triaged needs an admin and a note, recor
 		(input: Parameters<typeof actual.updatePlatformFeedbackForAdmin>[0]) =>
 			actual.updatePlatformFeedbackForAdmin({ ...input, db: feedbackDb }),
 	)
-	mockModule.readPlatformFeedbackSubmitterContact.mockResolvedValue(
-		reachableContact,
+	mockModule.readPlatformFeedbackSubmitterContact.mockReturnValue(
+		Effect.succeed(reachableContact),
 	)
 	mockModule.sendPlatformFeedbackOutcomeEmail.mockReset()
 	mockModule.queueSend.mockReset()

@@ -127,6 +127,7 @@ function resetMocks() {
 	mockModule.absorbCommunityForkUpstream.mockReturnValue(
 		Effect.succeed(undefined),
 	)
+	mockModule.refreshSavedPackageProjection.mockReturnValue(Effect.void)
 	mockModule.getSavedPackageById.mockReturnValue(
 		Effect.succeed({
 			id: 'package-1',

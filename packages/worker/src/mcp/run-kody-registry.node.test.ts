@@ -642,6 +642,7 @@ test('buildKodyFns updates package jobs through production-shaped bindings', asy
 	})
 	const repoSessionAccesses: Array<string> = []
 	const jobManagerSyncPayloads: Array<{ userId: string; source?: string }> = []
+	const jobStore = createD1JobsStore(db)
 	const env = createRunKodyRegistryTestEnv({
 		APP_DB: db,
 		SENTRY_ENVIRONMENT: 'production',
@@ -659,7 +660,10 @@ test('buildKodyFns updates package jobs through production-shaped bindings', asy
 			},
 		},
 		JOBS: {
-			...createD1JobsStore(db),
+			getJobById: (input: Parameters<typeof jobStore.getJobById>[0]) =>
+				runEdge(jobStore.getJobById(input)),
+			updateJob: (input: Parameters<typeof jobStore.updateJob>[0]) =>
+				runEdge(jobStore.updateJob(input)),
 			async syncAlarm(input: { userId: string }) {
 				if (input.userId !== userId) {
 					throw new Error(`Expected JOBS.syncAlarm to be scoped to ${userId}`)
