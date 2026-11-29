@@ -201,12 +201,13 @@ Contract: `packages/shared/src/backup-staging.ts`.
      stored is never buffered. Only a new snapshot is read into memory, one at a
      time. Progress is persisted once per wave. Unchanged R2 objects check their
      blob keys in the same waves of 8. A source with no snapshot for its
-     `published_commit` is a summary `warnings` entry when any publish of it
-     built a bundle (`published_bundle_artifacts`): a snapshot went missing. A
-     source with no snapshot that never built a bundle has nothing to back up
-     and is listed in the summary's `neverBundledSources` (`sourceId@commit`)
-     instead. Publish stores the snapshot before it writes `published_commit`,
-     so new rows of that kind cannot appear.
+     `published_commit` is a summary `warnings` entry when that commit has a
+     bundle (`published_bundle_artifacts`): a snapshot went missing. A source
+     whose published commit has neither a snapshot nor a bundle never built that
+     commit, so there is nothing to back up, and it is listed in the summary's
+     `neverBundledSources` (`sourceId@commit`) instead. Publish stores the
+     snapshot before it writes `published_commit`, so new rows of that kind
+     cannot appear.
    - **Stranded-day drain** — a night with more staging work than the
      00:30–06:10 window can hold ends with `exporter/progress.json` but no
      `exporter/summary.json` (a _stranded day_; first hit live on 2026-08-07).

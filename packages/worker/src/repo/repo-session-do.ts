@@ -2250,16 +2250,13 @@ class RepoSessionBase extends DurableObject<Env> {
 		// The snapshot is stored before `published_commit` names the commit. A
 		// caller that dies after this call returns then leaves a source whose
 		// published commit can be read, never a pointer to a missing snapshot.
-		const storesSnapshot = hasPublishedRuntimeArtifacts(this.env)
-		if (storesSnapshot) {
-			await pushServerTiming(serverTiming, 'bootstrap-published-snapshot', () =>
-				writePublishedSourceSnapshot({
-					env: this.env,
-					source: { ...source, published_commit: publishedCommit },
-					files: snapshotFiles,
-				}),
-			)
-		}
+		await pushServerTiming(serverTiming, 'bootstrap-published-snapshot', () =>
+			writePublishedSourceSnapshot({
+				env: this.env,
+				source: { ...source, published_commit: publishedCommit },
+				files: snapshotFiles,
+			}),
+		)
 		await pushServerTiming(
 			serverTiming,
 			'bootstrap-published-commit',
@@ -2273,13 +2270,18 @@ class RepoSessionBase extends DurableObject<Env> {
 						sourceRoot: source.source_root,
 					})
 				} catch (error) {
-					if (storesSnapshot) {
-						await deletePublishedSourceSnapshot({
-							env: this.env,
-							sourceId: source.id,
+					await deletePublishedSourceSnapshot({
+						env: this.env,
+						sourceId: source.id,
+						publishedCommit,
+					}).catch((cleanupError) => {
+						console.error(
+							'repo-bootstrap-source-snapshot-cleanup-failed',
+							source.id,
 							publishedCommit,
-						}).catch(() => undefined)
-					}
+							cleanupError,
+						)
+					})
 					throw error
 				}
 			},

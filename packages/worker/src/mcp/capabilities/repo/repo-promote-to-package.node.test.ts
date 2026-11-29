@@ -290,6 +290,18 @@ test('repoPromoteToPackage hands the promoting credential to the package project
 	)
 })
 
+test('repoPromoteToPackage leaves the first publish audit row to publishSession', async () => {
+	const { promote } = setup()
+
+	await promote()
+
+	// publishSession records the first publish. A second row from the
+	// projection refresh would emit `package.created` twice.
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({ firstPublish: true, audit: null }),
+	)
+})
+
 test('repoPromoteToPackage inherits repo visibility, not package.json private', async () => {
 	const { promote } = setup({
 		repoIsPrivate: true,

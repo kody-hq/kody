@@ -1,7 +1,3 @@
-import {
-	optionalOrgAuditWriter,
-	orgAuditCauseFromCaller,
-} from '#worker/orgs/org-audit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
 import { authorizePackageCreate } from '#worker/authorization/authorize.ts'
@@ -263,7 +259,14 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 							env: ctx.env,
 							sourceId: source.id,
 							publishedCommit: finalizedCommit,
-						}).catch(() => null)
+						}).catch((readError) => {
+							console.error(
+								'repo-promote-to-package-finalized-snapshot-read-failed',
+								packageId,
+								readError,
+							)
+							return null
+						})
 					: null
 				if (!finalizedCommit || !finalizedSnapshot) {
 					await revertFailedPromote()
@@ -317,11 +320,9 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 				sourceId: source.id,
 				firstPublish: true,
 				creatorUserId: owner.actorUserId,
-				audit: optionalOrgAuditWriter(
-					ctx.env,
-					ctx.callerContext.request ?? null,
-					orgAuditCauseFromCaller(ctx.callerContext),
-				),
+				// publishSession already recorded this first publish. A second
+				// audit row here would emit `package.created` twice.
+				audit: null,
 			}).catch(() => undefined)
 			// Listing is best-effort after publish committed: throwing here
 			// would fail a successful promote, leave the plain-repo row, and

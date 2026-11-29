@@ -241,7 +241,7 @@ export type StagingSummary = {
 	warnings: Array<string>
 	/**
 	 * `sourceId@commit` of sources whose published commit has no snapshot and
-	 * that never built a bundle. Nothing was produced, so nothing is missing
+	 * no bundle. That commit never built, so nothing is missing
 	 * from the backup. Absent in summaries written before this was recorded.
 	 */
 	neverBundledSources?: Array<string>

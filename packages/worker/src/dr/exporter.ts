@@ -248,7 +248,7 @@ export type DrExporterProgress = {
 	warnings: Array<string>
 	/**
 	 * `sourceId@commit` of sources whose published commit has no snapshot and
-	 * that never built a bundle: nothing was ever produced to back up.
+	 * has no bundle either: that commit never built, so there is nothing to back up.
 	 */
 	neverBundledSources: Array<string>
 }
@@ -419,6 +419,8 @@ function parseProgress(value: unknown): DrExporterProgress | null {
 		return null
 	}
 	// A day that was in flight before this list existed resumes with it empty.
+	// Remove when: no export day checkpointed before this list shipped can still
+	// be resumed (scheduled catch-up or an operator resume).
 	const neverBundledSources = Array.isArray(record.neverBundledSources)
 		? (record.neverBundledSources as Array<string>)
 		: []
@@ -1573,7 +1575,7 @@ async function exportArtifactsPhase(input: {
 						`Missing source snapshot KV key ${kvKey} for source ${item.sourceId}`,
 					)
 				} else {
-					// The source never built anything, so there is nothing to
+					// The published commit never built, so there is nothing to
 					// back up. A warning is for a snapshot that went missing.
 					progress.neverBundledSources.push(
 						`${item.sourceId}@${item.publishedCommit}`,
