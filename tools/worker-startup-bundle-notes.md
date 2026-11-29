@@ -489,9 +489,10 @@ raised again.
 
   This is shipped product code. The checked candidates for an additional module
   (`xstate`, `tldts`, `package-codemods/`) all have synchronous callers, so
-  deferring them means making those callers async first. After the alias, on
-  main `b92ea7166`: platform 7_784_046 and runtime 5_902_534. Reviewed ceilings
-  platform 7_800_000 and runtime 5_920_000. Largest remaining deferral
-  candidates: `mime-db` through the agents SDK reply path (about 137 KB,
-  platform, unused by Kody), the `tldts` trie (about 123 KB, eight synchronous
-  callers), and `ajv` through the MCP SDK validator (about 113 KB, platform).
+  deferring them means making those callers async first. On main `b92ea7166` the
+  alias takes platform from 7_854_687 to 7_784_046 and runtime from 5_973_024 to
+  5_902_534. Reviewed ceilings platform 7_800_000 and runtime 5_920_000. Largest
+  remaining deferral candidates: `mime-db` through the agents SDK reply path
+  (about 137 KB, platform, unused by Kody), the `tldts` trie (about 123 KB,
+  eight synchronous callers), and `ajv` through the MCP SDK validator (about 113
+  KB, platform).
