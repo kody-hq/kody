@@ -361,7 +361,7 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 					: null,
 			}).catch((error: unknown) => {
 				console.error(
-					'repo-promote-to-package-projection-refresh-failed: package search, skills and jobs stay stale until the next publish or reindex',
+					'repo-promote-to-package-projection-refresh-failed: package search, skills and jobs stay stale until the next publish',
 					packageId,
 					error,
 				)
