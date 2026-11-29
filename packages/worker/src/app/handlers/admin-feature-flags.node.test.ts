@@ -1,11 +1,13 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 import type * as AuditLog from '#worker/audit-log.ts'
 import { adminOperationOutcome } from '#worker/test-support/admin-operation-outcome.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -359,44 +361,52 @@ function createFeatureFlagsClient(
 				const { action, ...fields } = body as Record<string, unknown>
 				switch (action) {
 					case 'set_global':
-						return setAdminGlobalFeatureFlag({
-							env,
-							request,
-							fields: fields as Parameters<
-								typeof setAdminGlobalFeatureFlag
-							>[0]['fields'],
-						})
+						return runEdge(
+							setAdminGlobalFeatureFlag({
+								env,
+								request,
+								fields: fields as Parameters<
+									typeof setAdminGlobalFeatureFlag
+								>[0]['fields'],
+							}),
+						)
 					case 'set_user_override':
-						return setAdminFeatureFlagOverride({
-							env,
-							request,
-							fields: fields as Parameters<
-								typeof setAdminFeatureFlagOverride
-							>[0]['fields'],
-						})
+						return runEdge(
+							setAdminFeatureFlagOverride({
+								env,
+								request,
+								fields: fields as Parameters<
+									typeof setAdminFeatureFlagOverride
+								>[0]['fields'],
+							}),
+						)
 					case 'clear_user_override':
-						return clearAdminFeatureFlagOverride({
-							env,
-							request,
-							fields: fields as Parameters<
-								typeof clearAdminFeatureFlagOverride
-							>[0]['fields'],
-						})
+						return runEdge(
+							clearAdminFeatureFlagOverride({
+								env,
+								request,
+								fields: fields as Parameters<
+									typeof clearAdminFeatureFlagOverride
+								>[0]['fields'],
+							}),
+						)
 					case 'delete_stale':
-						return deleteAdminStaleFeatureFlag({
-							env,
-							request,
-							fields: fields as { key: string },
-						})
+						return runEdge(
+							deleteAdminStaleFeatureFlag({
+								env,
+								request,
+								fields: fields as { key: string },
+							}),
+						)
 					default:
 						throw new Error('Unknown fixture operation')
 				}
 			}
 			const { requireUserWithRole } = await import('#app/permissions-server.ts')
-			await requireUserWithRole(request, env, 'admin')
+			await runEdge(requireUserWithRole(request, env, 'admin'))
 			const { loadAdminFeatureFlagsData } =
 				await import('#app/admin-feature-flags-data.ts')
-			return loadAdminFeatureFlagsData(env)
+			return runEdge(loadAdminFeatureFlagsData(env))
 		})
 	return {
 		get: () => send(),
@@ -444,13 +454,13 @@ function expectSetGlobalAudit(reason: string) {
 test('admin feature flags operations lifecycle: auth, list, set_global, and validation errors', async () => {
 	const { get, post, expectFlag, expectError } = createFeatureFlagsClient()
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		createAdminActor(['user']),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(createAdminActor(['user'])),
 	)
 	expect((await get()).status).toBe(403)
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		createAdminActor(['admin']),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(createAdminActor(['admin'])),
 	)
 	await expectFlag(await get(), {
 		stale: false,
@@ -512,8 +522,8 @@ test('admin feature flags operations lifecycle: auth, list, set_global, and vali
 })
 
 test('admin feature flags set_user_override validates user identity and existence', async () => {
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		createAdminActor(['admin']),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(createAdminActor(['admin'])),
 	)
 	const { post, expectFlag, expectError } = createFeatureFlagsClient({
 		users: [
@@ -548,8 +558,8 @@ test('admin feature flags set_user_override validates user identity and existenc
 })
 
 test('admin feature flags clear_user_override accepts the same identity as set', async () => {
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		createAdminActor(['admin']),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(createAdminActor(['admin'])),
 	)
 	const { post, expectFlag, expectError } = createFeatureFlagsClient({
 		users: [
@@ -590,8 +600,8 @@ test('admin feature flags clear_user_override accepts the same identity as set',
 })
 
 test('each feature flag mutation independently requires admin before resolving targets or changing data', async () => {
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		createAdminActor(['user']),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(createAdminActor(['user'])),
 	)
 	const { post, expectError } = createFeatureFlagsClient()
 	for (const body of [
@@ -611,8 +621,8 @@ test('each feature flag mutation independently requires admin before resolving t
 test('reserved username operations independently require admin before writing', async () => {
 	const { addAdminReservedUsernames, removeAdminReservedUsernames } =
 		await import('#worker/admin/reserved-usernames-operations.ts')
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		createAdminActor(['user']),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(createAdminActor(['user'])),
 	)
 	const env = createFeatureFlagsTestEnv() as unknown as Env
 	const request = new Request('https://example.com/_serverFn/admin')
@@ -621,7 +631,7 @@ test('reserved username operations independently require admin before writing', 
 		removeAdminReservedUsernames,
 	]) {
 		await expect(
-			operation({ env, request, usernames: ['example'] }),
+			runEdge(operation({ env, request, usernames: ['example'] })),
 		).rejects.toMatchObject({ status: 403 })
 	}
 })

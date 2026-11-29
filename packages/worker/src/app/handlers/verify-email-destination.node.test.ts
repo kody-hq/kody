@@ -1,24 +1,27 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { executeVerifyEmailDestination } from '#app/handlers/verify-email-destination.ts'
 import { verifyEmailDestinationToken } from '#worker/email/destination-verification.ts'
 
 vi.mock('#worker/email/destination-verification.ts', () => ({
-	verifyEmailDestinationToken: vi.fn(),
+	verifyEmailDestinationToken: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/audit-log.ts', () => ({
 	auditDatabaseFromEnv: vi.fn(),
 	getRequestIp: vi.fn(() => null),
-	logAuditEvent: vi.fn(),
+	logAuditEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 test('verified destination CTA returns to the email inbox destinations panel', async () => {
-	vi.mocked(verifyEmailDestinationToken).mockResolvedValue({
-		ok: true,
-		userId: 1,
-		email: 'pager@example.com',
-	})
+	vi.mocked(verifyEmailDestinationToken).mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			userId: 1,
+			email: 'pager@example.com',
+		}),
+	)
 	const env = {
 		APP_DB: {} as D1Database,
 	} as Env
@@ -40,10 +43,12 @@ test('verified destination CTA returns to the email inbox destinations panel', a
 
 test('destination verification failures offer a resend path', async () => {
 	const env = { APP_DB: {} as D1Database } as Env
-	vi.mocked(verifyEmailDestinationToken).mockResolvedValue({
-		ok: false,
-		reason: 'invalid_token',
-	})
+	vi.mocked(verifyEmailDestinationToken).mockReturnValue(
+		Effect.succeed({
+			ok: false,
+			reason: 'invalid_token',
+		}),
+	)
 	const failed = await runEdge(
 		executeVerifyEmailDestination({
 			request: new Request('https://example.com/verify-email-destination'),

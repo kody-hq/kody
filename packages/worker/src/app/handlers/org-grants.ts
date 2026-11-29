@@ -72,16 +72,16 @@ export const grantRevokeAllowed = Effect.fn('org-grants.grantRevokeAllowed')(
 		if (!isGrantResourceType(resourceType)) return false
 		return yield* Effect.gen(function* () {
 			yield* authorizeGrantRevoke(
-					{
-						env,
-						callerContext: {
-							user: user.mcpUser,
-							request: user.request,
-						},
+				{
+					env,
+					callerContext: {
+						user: user.mcpUser,
+						request: user.request,
 					},
-					resourceType,
-					grant.resourceId,
-				)
+				},
+				resourceType,
+				grant.resourceId,
+			)
 			return true
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -103,7 +103,11 @@ export const loadOrgGrantsData = Effect.fn('org-grants.loadOrgGrantsData')(
 		user: AuthenticatedAppUser
 		org: ManagedOrg
 	}): Effect.fn.Return<OrgGrantsLoaderData, unknown> {
-		const canManage = yield* orgHasPermission(input.env, input.user, 'member:write')
+		const canManage = yield* orgHasPermission(
+			input.env,
+			input.user,
+			'member:write',
+		)
 		const grants = yield* listOrgGrantsForView(input.env.APP_DB, input.org.id)
 		return {
 			ok: true as const,
@@ -255,10 +259,7 @@ const listGrantPeople = Effect.fn('org-grants.listGrantPeople')(function* (
 	orgId: string,
 ): Effect.fn.Return<Array<OrgGrantPersonView>, unknown> {
 	const [members, outside] = yield* Effect.all(
-		[
-			listOrgMembers(db, orgId),
-			listOutsideCollaborators(db, orgId),
-		],
+		[listOrgMembers(db, orgId), listOutsideCollaborators(db, orgId)],
 		{ concurrency: 'unbounded' },
 	)
 	return [
@@ -288,17 +289,17 @@ export const revokeOrganizationGrant = Effect.fn(
 }: {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	grantId?: unknown
 	orgSlug?: string
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'member:write',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'member:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -358,16 +359,16 @@ const revokeOneGrant = Effect.fn('org-grants.revokeOneGrant')(function* ({
 	const { resourceType } = grant
 	const outcome2 = yield* Effect.gen(function* () {
 		yield* authorizeGrantRevoke(
-				{
-					env,
-					callerContext: {
-						user: user.mcpUser,
-						request: user.request,
-					},
+			{
+				env,
+				callerContext: {
+					user: user.mcpUser,
+					request: user.request,
 				},
-				resourceType,
-				grant.resourceId,
-			)
+			},
+			resourceType,
+			grant.resourceId,
+		)
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -398,11 +399,11 @@ const revokeOneGrant = Effect.fn('org-grants.revokeOneGrant')(function* ({
 	if (outcome2) return outcome2.value
 	const outcome3 = yield* Effect.gen(function* () {
 		yield* softDeleteGrant({
-				db: env.APP_DB,
-				orgId,
-				grantId: grant.id,
-				audit: orgAuditWriterFromRequest(env, user.request),
-			})
+			db: env.APP_DB,
+			orgId,
+			grantId: grant.id,
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -437,17 +438,17 @@ export const revokeOrganizationGrants = Effect.fn(
 }: {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	grantIds: ReadonlyArray<string>
 	orgSlug?: string
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'member:write',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'member:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -514,10 +515,7 @@ const listOrgWideReadSubjects = Effect.fn('org-grants.listOrgWideReadSubjects')(
 			])
 		}
 		const [members, teams] = yield* Effect.all(
-			[
-				listOrgMembers(db, orgId),
-				listTeams(db, orgId),
-			],
+			[listOrgMembers(db, orgId), listTeams(db, orgId)],
 			{ concurrency: 'unbounded' },
 		)
 		const subjects: Array<OrgWideReadSubjectView> = []
@@ -656,7 +654,7 @@ export const grantOrganizationManageAccess = Effect.fn(
 type OrganizationAccessInput = {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	subject?: unknown
 	permissions?: unknown
 	orgSlug?: string
@@ -669,12 +667,12 @@ const setOrganizationAccess = Effect.fn('org-grants.setOrganizationAccess')(
 	) {
 		const config = organizationAccessKinds[kind]
 		const access = yield* resolveOrgManagementAccess({
-					request,
-					orgSlug,
-					env,
-					user,
-					permission: 'member:write',
-				})
+			request,
+			orgSlug,
+			env,
+			user,
+			permission: 'member:write',
+		})
 		if (!access.ok) {
 			return operationResult(
 				{ ok: false as const, error: access.error },
@@ -722,13 +720,13 @@ const setOrganizationAccess = Effect.fn('org-grants.setOrganizationAccess')(
 			callerContext: { user: user.mcpUser, request: user.request },
 		}
 		const existing = yield* listGrants({
-					db: env.APP_DB,
-					orgId: access.org.id,
-					resourceType: 'org',
-					resourceId: access.org.id,
-					subjectType: subject.type,
-					subjectId: subject.id,
-				})
+			db: env.APP_DB,
+			orgId: access.org.id,
+			resourceType: 'org',
+			resourceId: access.org.id,
+			subjectType: subject.type,
+			subjectId: subject.id,
+		})
 		const keptFrom = (grants: typeof existing) =>
 			grants
 				.flatMap((grant) => grant.permissions)
@@ -761,33 +759,33 @@ const setOrganizationAccess = Effect.fn('org-grants.setOrganizationAccess')(
 				// Unchecking the last box clears a grant that held only these.
 				for (const grant of existing) {
 					yield* softDeleteGrant({
-								db: env.APP_DB,
-								orgId: access.org.id,
-								grantId: grant.id,
-								audit: orgAuditWriterFromRequest(env, user.request),
-							})
+						db: env.APP_DB,
+						orgId: access.org.id,
+						grantId: grant.id,
+						audit: orgAuditWriterFromRequest(env, user.request),
+					})
 				}
 				return {
 					value: operationResult({ ok: true as const, permissions: chosen }),
 				}
 			}
 			const resolved = yield* resolveAuthorizedGrantPermissions(ctx, {
-						family: 'org',
-						permissions,
-						alreadyHeld: liveKept,
-					})
+				family: 'org',
+				permissions,
+				alreadyHeld: liveKept,
+			})
 			yield* upsertGrant({
-					db: env.APP_DB,
-					orgId: access.org.id,
-					resourceType: 'org',
-					resourceId: access.org.id,
-					family: 'org',
-					subject,
-					preset: null,
-					permissions: resolved,
-					createdByUserId: user.mcpUser.userId,
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+				db: env.APP_DB,
+				orgId: access.org.id,
+				resourceType: 'org',
+				resourceId: access.org.id,
+				family: 'org',
+				subject,
+				preset: null,
+				permissions: resolved,
+				createdByUserId: user.mcpUser.userId,
+				audit: orgAuditWriterFromRequest(env, user.request),
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {

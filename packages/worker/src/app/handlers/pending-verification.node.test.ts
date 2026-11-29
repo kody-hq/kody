@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	createAuthCookie,
@@ -112,7 +113,7 @@ test('pending verification requires a live session, preserves redirectTo after v
 		email: 'pending@example.com',
 		rememberMe: false,
 	}
-	const cookie = await createAuthCookie(session, false)
+	const cookie = await runEdge(createAuthCookie(session, false))
 
 	async function read(env: Env, search = '', cookie?: string) {
 		native.env = env

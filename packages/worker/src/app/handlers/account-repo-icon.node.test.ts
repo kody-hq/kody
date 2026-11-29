@@ -1,14 +1,14 @@
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { createAccountRepoIconHandler } from './account-repo-icon.ts'
 import type * as IdentityIconResponse from './identity-icon-response.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	getUserRepoById: vi.fn(),
-	getEntitySourceByEntity: vi.fn(),
-	serveIdentityIcon: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getUserRepoById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getEntitySourceByEntity: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	serveIdentityIcon: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -57,17 +57,21 @@ function callHandler(iconCommit = 'idx-1') {
 }
 
 test('repo identity icon serves the indexed commit for the owner', async () => {
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('user-1') },
-	})
-	mocks.getUserRepoById.mockResolvedValue({
-		id: 'repo-1',
-		userId: ownerIdFromStored('user-1'),
-		name: 'notes',
-	})
-	mocks.getEntitySourceByEntity.mockResolvedValue(source)
-	mocks.serveIdentityIcon.mockResolvedValue(
-		new Response('icon', { status: 200 }),
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			mcpUser: { userId: ownerIdFromStored('user-1') },
+		}),
+	)
+	mocks.getUserRepoById.mockReturnValue(
+		Effect.succeed({
+			id: 'repo-1',
+			userId: ownerIdFromStored('user-1'),
+			name: 'notes',
+		}),
+	)
+	mocks.getEntitySourceByEntity.mockReturnValue(Effect.succeed(source))
+	mocks.serveIdentityIcon.mockReturnValue(
+		Effect.succeed(new Response('icon', { status: 200 })),
 	)
 
 	const response = await callHandler()
@@ -84,17 +88,21 @@ test('repo identity icon serves the indexed commit for the owner', async () => {
 })
 
 test('repo identity icon rejects guests and stale commits', async () => {
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	expect((await callHandler()).status).toBe(404)
 
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('user-1') },
-	})
-	mocks.getUserRepoById.mockResolvedValue({
-		id: 'repo-1',
-		userId: ownerIdFromStored('user-1'),
-		name: 'notes',
-	})
-	mocks.getEntitySourceByEntity.mockResolvedValue(source)
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			mcpUser: { userId: ownerIdFromStored('user-1') },
+		}),
+	)
+	mocks.getUserRepoById.mockReturnValue(
+		Effect.succeed({
+			id: 'repo-1',
+			userId: ownerIdFromStored('user-1'),
+			name: 'notes',
+		}),
+	)
+	mocks.getEntitySourceByEntity.mockReturnValue(Effect.succeed(source))
 	expect((await callHandler('old-commit')).status).toBe(404)
 })

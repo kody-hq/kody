@@ -1,12 +1,13 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { CommunityActionError } from '#worker/community/errors.ts'
 import { reportWebsiteCommunityPackage } from './community-detail.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	reportCommunityListing: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	reportCommunityListing: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -17,19 +18,25 @@ vi.mock('#app/authenticated-user.ts', () => ({
 vi.mock('#worker/community/service.ts', () => ({
 	reportCommunityListing: (...args: Array<unknown>) =>
 		mockModule.reportCommunityListing(...args),
-	getCommunityListingWithAggregates: vi.fn(),
+	getCommunityListingWithAggregates: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
 }))
 
 const env = {} as Env
 
 test('community report POST enforces auth, validation, and error mapping', async () => {
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('stable-reporter-id') },
-	})
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			mcpUser: { userId: ownerIdFromStored('stable-reporter-id') },
+		}),
+	)
 	const invalidReason = await runEdge(
 		reportWebsiteCommunityPackage({
 			env,
-			user: await mockModule.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mockModule.readAuthenticatedAppUser(),
+			),
 			request: new Request(
 				'https://example.com/community/listing-1/report.json',
 				{
@@ -47,11 +54,15 @@ test('community report POST enforces auth, validation, and error mapping', async
 	expect((invalidReason.data as { ok: boolean }).ok).toBe(false)
 	expect(mockModule.reportCommunityListing).not.toHaveBeenCalled()
 
-	mockModule.reportCommunityListing.mockResolvedValue({ id: 'report-1' })
+	mockModule.reportCommunityListing.mockReturnValue(
+		Effect.succeed({ id: 'report-1' }),
+	)
 	const success = await runEdge(
 		reportWebsiteCommunityPackage({
 			env,
-			user: await mockModule.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mockModule.readAuthenticatedAppUser(),
+			),
 			request: new Request(
 				'https://example.com/community/listing-1/report.json',
 				{
@@ -74,13 +85,17 @@ test('community report POST enforces auth, validation, and error mapping', async
 		reason: 'Unsafe imports',
 	})
 
-	mockModule.reportCommunityListing.mockRejectedValue(
-		new CommunityActionError('banned from community participation'),
+	mockModule.reportCommunityListing.mockReturnValue(
+		Effect.fail(
+			new CommunityActionError('banned from community participation'),
+		) as never,
 	)
 	const userFacingError = await runEdge(
 		reportWebsiteCommunityPackage({
 			env,
-			user: await mockModule.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mockModule.readAuthenticatedAppUser(),
+			),
 			request: new Request(
 				'https://example.com/community/listing-1/report.json',
 				{
@@ -101,11 +116,15 @@ test('community report POST enforces auth, validation, and error mapping', async
 	})
 
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-	mockModule.reportCommunityListing.mockRejectedValue(new Error('db timeout'))
+	mockModule.reportCommunityListing.mockReturnValue(
+		Effect.fail(new Error('db timeout')) as never,
+	)
 	const serverError = await runEdge(
 		reportWebsiteCommunityPackage({
 			env,
-			user: await mockModule.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mockModule.readAuthenticatedAppUser(),
+			),
 			request: new Request(
 				'https://example.com/community/listing-1/report.json',
 				{

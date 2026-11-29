@@ -1,8 +1,9 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as webhookReads from '#app/package-webhooks-data.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type * as OrgsRepoModule from '#worker/orgs/repo.ts'
 import {
 	mintPackageWebhook,
@@ -21,7 +22,7 @@ import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -32,14 +33,17 @@ vi.mock('#app/authenticated-user.ts', () => ({
 // A personal org: the session person owns the `owner` slug and no other.
 vi.mock('#worker/orgs/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof OrgsRepoModule>()),
-	loadOrgBindingForSlug: vi.fn(
-		async (_db: unknown, personId: string, slug: string) =>
-			slug.trim().toLowerCase() === 'owner'
-				? {
-						org: { id: ownerIdFromStored(personId), slug: 'owner' },
-						role: 'owner',
-					}
-				: null,
+	loadOrgBindingForSlug: vi.fn((_db: unknown, personId: string, slug: string) =>
+		Effect.tryPromise({
+			try: async () =>
+				slug.trim().toLowerCase() === 'owner'
+					? {
+							org: { id: ownerIdFromStored(personId), slug: 'owner' },
+							role: 'owner',
+						}
+					: null,
+			catch: (error) => error as never,
+		}),
 	),
 }))
 
@@ -62,57 +66,69 @@ const savedPackage = {
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 	resolveSavedPackage: vi.fn(
-		async (input: { userId: string; packageIdOrKodyId: string }) =>
-			input.packageIdOrKodyId === 'pkg-1' ||
-			input.packageIdOrKodyId === 'sentry-bridge'
-				? { ...savedPackage, userId: input.userId }
-				: null,
+		(input: { userId: string; packageIdOrKodyId: string }) =>
+			Effect.tryPromise({
+				try: async () =>
+					input.packageIdOrKodyId === 'pkg-1' ||
+					input.packageIdOrKodyId === 'sentry-bridge'
+						? { ...savedPackage, userId: input.userId }
+						: null,
+				catch: (error) => error as never,
+			}),
 	),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: vi.fn(
-		async (_db: unknown, input: { userId: string }) => [
-			{ ...savedPackage, userId: ownerIdFromStored(input.userId) },
-		],
+	listSavedPackagesByUserId: vi.fn((_db: unknown, input: { userId: string }) =>
+		Effect.tryPromise({
+			try: async () => [
+				{ ...savedPackage, userId: ownerIdFromStored(input.userId) },
+			],
+			catch: (error) => error as never,
+		}),
 	),
-	resolveSavedPackageRef: vi.fn(),
+	resolveSavedPackageRef: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageManifestBySourceId: vi.fn(async () => ({
-		manifest: {
-			name: '@owner/sentry-bridge',
-			exports: {
-				'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
-				'./dispatch-launcher': './src/dispatch-launcher.ts',
-			},
-			kody: {
-				id: 'sentry-bridge',
-				description: 'Sentry bridge',
-				webhooks: [
-					{
-						name: 'sentry',
-						export: './handle-sentry-webhook',
-						responseMode: 'ack',
-						verification: {
-							type: 'hmac-sha256',
-							header: 'sentry-hook-signature',
-							secretName: 'sentryWebhookSecret',
-							encoding: 'hex',
-						},
+	loadPackageManifestBySourceId: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => ({
+				manifest: {
+					name: '@owner/sentry-bridge',
+					exports: {
+						'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+						'./dispatch-launcher': './src/dispatch-launcher.ts',
 					},
-					{
-						name: 'launcher',
-						export: './dispatch-launcher',
-						responseMode: 'sync',
-						inputMode: 'params',
-						rateLimitPerMinute: 600,
+					kody: {
+						id: 'sentry-bridge',
+						description: 'Sentry bridge',
+						webhooks: [
+							{
+								name: 'sentry',
+								export: './handle-sentry-webhook',
+								responseMode: 'ack',
+								verification: {
+									type: 'hmac-sha256',
+									header: 'sentry-hook-signature',
+									secretName: 'sentryWebhookSecret',
+									encoding: 'hex',
+								},
+							},
+							{
+								name: 'launcher',
+								export: './dispatch-launcher',
+								responseMode: 'sync',
+								inputMode: 'params',
+								rateLimitPerMinute: 600,
+							},
+						],
 					},
-				],
-			},
-		},
-	})),
+				},
+			}),
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 const apiUrl =
@@ -122,12 +138,14 @@ const otherParams = { username: 'someone-else', kodyId: 'sentry-bridge' }
 
 async function setup(sessionUsername = 'owner') {
 	const userId = testStableUserIdFromEmail('owner@example.com')
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		email: 'owner@example.com',
-		username: sessionUsername,
-		mcpUser: { userId },
-		request: sessionRequestContext(userId, sessionUsername),
-	})
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			email: 'owner@example.com',
+			username: sessionUsername,
+			mcpUser: { userId },
+			request: sessionRequestContext(userId, sessionUsername),
+		}),
+	)
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(`
 		CREATE TABLE orgs (
@@ -439,7 +457,7 @@ test('package webhook operations reject unknown webhooks, empty names, and anony
 		}),
 	)
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	expect((await get()).status).toBe(401)
 })
 
@@ -468,7 +486,7 @@ test('native webhook reads share API data and owner-only denials', async () => {
 			),
 		),
 	).toEqual({ status: 404, error: 'Package not found.' })
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(Effect.succeed(null))
 	expect(
 		await runEdge(readPackageWebhooksData(request, ownerParams, env)),
 	).toEqual({

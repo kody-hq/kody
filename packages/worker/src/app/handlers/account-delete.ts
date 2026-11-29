@@ -1,6 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { destroyAuthCookie, isSecureRequest } from '#app/auth-session.ts'
 import { isAccountDeletionConfirmation } from '#universal/account-deletion-confirmation.ts'
@@ -48,19 +48,16 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 		const url = new URL(request.url)
 		const { confirmation, password } = readDeleteRequestFields(body)
 		if (!confirmation || !isAccountDeletionConfirmation(confirmation)) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'account_delete',
-						result: 'failure',
-						email: user.email,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'invalid_confirmation',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'account_delete',
+				result: 'failure',
+				email: user.email,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'invalid_confirmation',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return {
 				status: 400 as const,
 				payload: {
@@ -71,7 +68,7 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 		}
 
 		const db = createDb(env.APP_DB)
-		const userRow = yield* legacy('account-delete.deleteAccount.findOne', () =>
+		const userRow = yield* d1('account-delete.deleteAccount.findOne', () =>
 			db.findOne(usersTable, {
 				where: { id: user.userId },
 			}),
@@ -93,21 +90,21 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 					},
 				}
 			}
-			const passwordValid = yield* verifyPassword(password, userRow.password_hash)
+			const passwordValid = yield* verifyPassword(
+				password,
+				userRow.password_hash,
+			)
 			if (!passwordValid) {
-				yield* Effect.forkDetach(
-					logAuditEvent({
-							db: auditDatabaseFromEnv(env),
-							category: 'auth',
-							action: 'account_delete',
-							result: 'failure',
-							email: user.email,
-							ip: requestIp,
-							path: url.pathname,
-							reason: 'invalid_password',
-						}),
-					{ startImmediately: true },
-				)
+				yield* logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'auth',
+					action: 'account_delete',
+					result: 'failure',
+					email: user.email,
+					ip: requestIp,
+					path: url.pathname,
+					reason: 'invalid_password',
+				}).pipe(Effect.forkDetach({ startImmediately: true }))
 				return {
 					status: 401 as const,
 					payload: { error: 'Current password did not match.' as const },
@@ -115,34 +112,31 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 			}
 		}
 
-		let result!: Awaited<ReturnType<typeof softDeleteUserAccount>>
+		let result!: Effect.Success<ReturnType<typeof softDeleteUserAccount>>
 		const outcome1 = yield* Effect.gen(function* () {
 			result = yield* softDeleteUserAccount({
-						env,
-						// Account deletion targets the person, not their personal org.
-						userId: personalOrgId(user.mcpUser.userId),
-						actorUserId: personalOrgId(user.mcpUser.userId),
-						actorUsername: user.username,
-					})
+				env,
+				// Account deletion targets the person, not their personal org.
+				userId: personalOrgId(user.mcpUser.userId),
+				actorUserId: personalOrgId(user.mcpUser.userId),
+				actorUsername: user.username,
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
 					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
 					const error = Cause.squash(cause)
 					if (error instanceof UserDeleteBlockedSoleOwnerError) {
-						yield* Effect.forkDetach(
-							logAuditEvent({
-									db: auditDatabaseFromEnv(env),
-									category: 'auth',
-									action: 'account_delete',
-									result: 'failure',
-									email: user.email,
-									ip: requestIp,
-									path: url.pathname,
-									reason: 'sole_owner_with_members',
-								}),
-							{ startImmediately: true },
-						)
+						yield* logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'auth',
+							action: 'account_delete',
+							result: 'failure',
+							email: user.email,
+							ip: requestIp,
+							path: url.pathname,
+							reason: 'sole_owner_with_members',
+						}).pipe(Effect.forkDetach({ startImmediately: true }))
 						const orgList = error.blockers
 							.map((blocker) => `@${blocker.orgSlug}`)
 							.join(', ')
@@ -170,7 +164,7 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 		)
 		if (outcome1) return outcome1.value
 
-		scheduleUserDeletedEvent({
+		yield* scheduleUserDeletedEvent({
 			env,
 			user: {
 				id: personalOrgId(user.mcpUser.userId),
@@ -181,19 +175,16 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 			createdAt: userRow.created_at,
 		})
 
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'account_delete',
-					result: 'success',
-					email: user.email,
-					ip: requestIp,
-					path: url.pathname,
-					reason: 'soft_deleted',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'account_delete',
+			result: 'success',
+			email: user.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'soft_deleted',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 		return {
 			status: 200 as const,

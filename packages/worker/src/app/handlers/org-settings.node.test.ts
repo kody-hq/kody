@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -5,7 +6,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -22,8 +23,8 @@ import {
 import { consoleError } from '#worker/test-support/console-spies.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	requireAuthenticatedPageUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	renderAppPage: vi.fn(async (input: { status?: number; notFound?: boolean }) =>
 		Response.json(
 			{
@@ -33,9 +34,9 @@ const mocks = vi.hoisted(() => ({
 			{ status: input.status ?? 200 },
 		),
 	),
-	softDeleteOrg: vi.fn(),
+	softDeleteOrg: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	processUserAvatar: vi.fn(),
-	saveOrgAvatar: vi.fn(),
+	saveOrgAvatar: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/authenticated-user.ts', () => ({
 	readAuthenticatedAppUser: (...args: Array<unknown>) =>
@@ -104,11 +105,13 @@ let acmeId = ''
 async function seed() {
 	sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({
-		db,
-		columns: ['avatar_key'],
-	})
+	await runEdge(ensureOrgsTestSchema(db))
+	await runEdge(
+		ensureUsersTestSchema({
+			db,
+			columns: ['avatar_key'],
+		}),
+	)
 	sqlite.exec(`CREATE TABLE IF NOT EXISTS saved_packages (
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,
@@ -123,21 +126,21 @@ async function seed() {
 				 VALUES (?, ?, ?, 'x', ?)`,
 			)
 			.run(person.id, username, `${username}@example.com`, person.personId)
-		await provisionPersonalOrg(db, {
-			stableUserId: person.personId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.personId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.ada.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'zeta-co',
 			displayName: 'Zeta Co',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	acmeId = (await db
@@ -173,10 +176,8 @@ function createEnv() {
 
 async function signIn(person: Person, request: Request) {
 	const slug = new URL(request.url).pathname.split('/')[1]?.slice(1) ?? person
-	const binding = (await loadOrgBindingForSlug(
-		db,
-		people[person].personId,
-		slug,
+	const binding = (await runEdge(
+		loadOrgBindingForSlug(db, people[person].personId, slug),
 	)) ?? {
 		org: {
 			id: ownerIdFromStored(people[person].personId),
@@ -203,8 +204,8 @@ async function signIn(person: Person, request: Request) {
 			orgBinding: binding,
 		}),
 	} as AuthenticatedAppUser
-	mocks.readAuthenticatedAppUser.mockResolvedValue(user)
-	mocks.requireAuthenticatedPageUser.mockResolvedValue(user)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(user))
+	mocks.requireAuthenticatedPageUser.mockReturnValue(Effect.succeed(user))
 	return user
 }
 
@@ -219,15 +220,19 @@ beforeEach(async () => {
 })
 
 async function readSettings(env: Env, { request }: { request: Request }) {
-	const user = await mocks.readAuthenticatedAppUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
+	)
 	const orgSlug = new URL(request.url).pathname.split('/')[1]!.slice(1)
-	const access = await resolveOrgManagementAccess({
-		env,
-		request,
-		user,
-		orgSlug,
-		permission: 'org:read',
-	})
+	const access = await runEdge(
+		resolveOrgManagementAccess({
+			env,
+			request,
+			user,
+			orgSlug,
+			permission: 'org:read',
+		}),
+	)
 	return access.ok
 		? {
 				status: 200,
@@ -245,7 +250,9 @@ async function callSettings(
 	env: Env,
 	{ request }: { request: Request },
 ) {
-	const user = await mocks.readAuthenticatedAppUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
+	)
 	const context = {
 		env,
 		request,
@@ -418,8 +425,8 @@ test('org avatar upload keeps validation as 400 and storage failures as 500', as
 		bytes: Uint8Array.from([1, 2, 3]),
 		contentType: 'image/png',
 	})
-	mocks.saveOrgAvatar.mockRejectedValue(
-		new Error('Organization was not found.'),
+	mocks.saveOrgAvatar.mockReturnValue(
+		Effect.fail(new Error('Organization was not found.')) as never,
 	)
 	const form = new FormData()
 	form.set(
@@ -743,7 +750,9 @@ test('owners set member permissions on a team org; members and personal orgs can
 			{ method: 'POST' },
 		)
 		await signIn(person, request)
-		const user = await mocks.readAuthenticatedAppUser(request, env)
+		const user = await runEdge<ReturnType<Mock>, unknown>(
+			mocks.readAuthenticatedAppUser(request, env),
+		)
 		return runEdge(
 			updateOrganizationMemberCreation({
 				env,

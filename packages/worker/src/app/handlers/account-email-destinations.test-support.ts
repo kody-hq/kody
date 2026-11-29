@@ -15,18 +15,20 @@ export * from './account-email-destinations.ts'
 export function testAccountEmailDestinationsHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
 
 			if (request.method === 'GET') {
-				const destinations = await listEmailNotificationDestinations({
-					db: env.APP_DB,
-					dbUserId: user.userId,
-					accountEmail: user.email,
-					accountEmailVerified: user.emailVerified,
-				})
+				const destinations = await runEdge(
+					listEmailNotificationDestinations({
+						db: env.APP_DB,
+						dbUserId: user.userId,
+						accountEmail: user.email,
+						accountEmailVerified: user.emailVerified,
+					}),
+				)
 				return operationResult(buildEmailDestinationsLoaderData(destinations))
 			}
 

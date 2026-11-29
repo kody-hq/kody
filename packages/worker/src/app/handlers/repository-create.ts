@@ -4,6 +4,7 @@ import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	callCapabilityAsWebsite,
 	websiteCapabilityContext,
+	type WebsiteCapabilityCaller,
 } from '#app/website-capability.ts'
 import { isMcpCallerError } from '#mcp/caller-error.ts'
 import { repoCreateCapability } from '#mcp/capabilities/repo/repo-create.ts'
@@ -31,7 +32,9 @@ import {
 	type RepositoryOwnerOption,
 } from '#universal/repository-create.ts'
 
-type User = NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+type User = NonNullable<
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+>
 
 type RepositoryCreateInput = {
 	env: Env
@@ -40,8 +43,11 @@ type RepositoryCreateInput = {
 }
 
 function callerContextFor(input: RepositoryCreateInput, binding: OrgBinding) {
-	return websiteCapabilityContext({ ...input, orgBinding: binding })
-		.callerContext
+	// effect-migration: needs packages/worker/src/app/website-capability.ts:WebsiteUser it types the user as Awaited<ReturnType> of an Effect; should be Effect.Success
+	return websiteCapabilityContext({
+		...input,
+		orgBinding: binding,
+	} as unknown as WebsiteCapabilityCaller).callerContext
 }
 
 const canCreateIn = Effect.fn('repository-create.canCreateIn')(function* (
@@ -51,9 +57,9 @@ const canCreateIn = Effect.fn('repository-create.canCreateIn')(function* (
 	const callerContext = callerContextFor(input, binding)
 	if (!callerContext.request) return false
 	const access = yield* computeEffectivePermissions({
-				env: input.env,
-				request: callerContext.request!,
-			})
+		env: input.env,
+		request: callerContext.request!,
+	})
 	return checkPermission(access, 'package:create').allowed
 })
 
@@ -67,12 +73,15 @@ export const loadRepositoryCreateOptions = Effect.fn(
 	input: RepositoryCreateInput,
 ): Effect.fn.Return<RepositoryCreateOptions, unknown> {
 	const { env, user } = input
-	const organizations = yield* listOrganizationsForPerson(env.APP_DB, user.mcpUser.userId)
+	const organizations = yield* listOrganizationsForPerson(
+		env.APP_DB,
+		user.mcpUser.userId,
+	)
 	const bindings = yield* loadOrgBindingsForSlugs(
-				env.APP_DB,
-				user.mcpUser.userId,
-				organizations.map((organization) => organization.slug),
-			)
+		env.APP_DB,
+		user.mcpUser.userId,
+		organizations.map((organization) => organization.slug),
+	)
 	const candidates = organizations.flatMap((organization) => {
 		const binding = bindings.get(organization.slug.trim().toLowerCase())
 		return binding ? [{ organization, binding }] : []
@@ -80,11 +89,11 @@ export const loadRepositoryCreateOptions = Effect.fn(
 	// One compile for every org, so each package:create check below reads
 	// its permissions from the request memo instead of D1.
 	yield* compileAccessForRequests({
-				db: env.APP_DB,
-				requests: candidates.flatMap(
-					({ binding }) => callerContextFor(input, binding).request ?? [],
-				),
-			})
+		db: env.APP_DB,
+		requests: candidates.flatMap(
+			({ binding }) => callerContextFor(input, binding).request ?? [],
+		),
+	})
 	const checked = yield* Effect.forEach(
 		candidates,
 		Effect.fnUntraced(function* ({ organization, binding }) {
@@ -124,23 +133,23 @@ export const createWebsiteRepository = Effect.fn(
 	if (nameError)
 		return { ok: false as const, error: nameError, field: 'name' as const }
 	const binding = yield* loadOrgBindingForSlug(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				input.ownerSlug,
-			)
+		input.env.APP_DB,
+		input.user.mcpUser.userId,
+		input.ownerSlug,
+	)
 	const ownerRefused = {
 		ok: false as const,
 		error: "You can't create repositories in that account.",
 		field: 'owner' as const,
 	}
 	if (!binding?.org.slug) return ownerRefused
-	let created!: Awaited<ReturnType<typeof repoCreateCapability.handler>>
+	let created!: Effect.Success<ReturnType<typeof repoCreateCapability.handler>>
 	const outcome1 = yield* Effect.gen(function* () {
 		created = yield* callCapabilityAsWebsite(
-					{ ...input, orgBinding: binding },
-					repoCreateCapability,
-					{ name: input.name },
-				)
+			{ ...input, orgBinding: binding } as unknown as WebsiteCapabilityCaller,
+			repoCreateCapability,
+			{ name: input.name },
+		)
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

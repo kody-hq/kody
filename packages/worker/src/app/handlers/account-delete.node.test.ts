@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { accountDeletionConfirmationPhrase } from '#universal/account-deletion-confirmation.ts'
 import { UserDeleteBlockedSoleOwnerError } from '#worker/orgs/soft-delete.ts'
@@ -6,14 +7,16 @@ import {
 	logAuditEventSpy,
 } from '#worker/test-support/audit-log-spy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeAll, expect, test, vi } from 'vitest'
+import { beforeAll, expect, test, vi, type Mock } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUserForDeletion: vi.fn(),
-	softDeleteUserAccount: vi.fn(),
-	scheduleUserDeletedEvent: vi.fn(),
+	readAuthenticatedAppUserForDeletion: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
+	softDeleteUserAccount: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	scheduleUserDeletedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	findOne: vi.fn(),
-	verifyPassword: vi.fn(),
+	verifyPassword: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -32,7 +35,7 @@ vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => {
 })
 
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
-	scheduleUserCreatedEvent: vi.fn(),
+	scheduleUserCreatedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	scheduleUserDeletedEvent: (...args: Array<unknown>) =>
 		mocks.scheduleUserDeletedEvent(...args),
 }))
@@ -78,7 +81,9 @@ async function requestDelete(body: unknown) {
 }
 
 function signInOauthOnlyUser() {
-	mocks.readAuthenticatedAppUserForDeletion.mockResolvedValue(signedInUser)
+	mocks.readAuthenticatedAppUserForDeletion.mockReturnValue(
+		Effect.succeed(signedInUser),
+	)
 	mocks.findOne.mockResolvedValue({
 		id: 7,
 		password_hash: 'oauth_created_no_usable_password',
@@ -90,24 +95,30 @@ beforeAll(() => {
 })
 
 test('account deletion requires GOODBYE KODY, password when one exists, and soft-deletes', async () => {
-	mocks.readAuthenticatedAppUserForDeletion.mockResolvedValueOnce(null)
+	mocks.readAuthenticatedAppUserForDeletion.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	const unauthenticated = await requestDelete({
 		confirmation: accountDeletionConfirmationPhrase,
 	})
 	expect(unauthenticated.status).toBe(401)
 
-	mocks.readAuthenticatedAppUserForDeletion.mockResolvedValue(signedInUser)
+	mocks.readAuthenticatedAppUserForDeletion.mockReturnValue(
+		Effect.succeed(signedInUser),
+	)
 	mocks.findOne.mockResolvedValue({
 		id: 7,
 		password_hash: 'pbkdf2_sha256$100000$salt$hash',
 		created_at: '2026-09-30 08:15:00',
 	})
-	mocks.verifyPassword.mockResolvedValue(false)
-	mocks.softDeleteUserAccount.mockResolvedValue({
-		userId: ownerIdFromStored('stable-ada'),
-		deletedAt: '2026-10-01T12:00:00.000Z',
-		deletedOrgIds: ['stable-ada'],
-	})
+	mocks.verifyPassword.mockReturnValue(Effect.succeed(false))
+	mocks.softDeleteUserAccount.mockReturnValue(
+		Effect.succeed({
+			userId: ownerIdFromStored('stable-ada'),
+			deletedAt: '2026-10-01T12:00:00.000Z',
+			deletedOrgIds: ['stable-ada'],
+		}),
+	)
 
 	const rejections = [
 		[{ password: 'secret' }, 400],
@@ -123,7 +134,7 @@ test('account deletion requires GOODBYE KODY, password when one exists, and soft
 	}
 	expect(mocks.softDeleteUserAccount).not.toHaveBeenCalled()
 
-	mocks.verifyPassword.mockResolvedValue(true)
+	mocks.verifyPassword.mockReturnValue(Effect.succeed(true))
 	const deleted = await requestDelete({
 		confirmation: `  ${accountDeletionConfirmationPhrase}  `,
 		password: 'secret',
@@ -180,10 +191,12 @@ test('account deletion requires GOODBYE KODY, password when one exists, and soft
 
 test('sole Owner of an org with other members is blocked with a 409', async () => {
 	signInOauthOnlyUser()
-	mocks.softDeleteUserAccount.mockRejectedValueOnce(
-		new UserDeleteBlockedSoleOwnerError([
-			{ orgId: ownerIdFromStored('org-acme'), orgSlug: 'acme' },
-		]),
+	mocks.softDeleteUserAccount.mockReturnValueOnce(
+		Effect.fail(
+			new UserDeleteBlockedSoleOwnerError([
+				{ orgId: ownerIdFromStored('org-acme'), orgSlug: 'acme' },
+			]),
+		) as never,
 	)
 
 	const response = await requestDelete({
@@ -208,11 +221,13 @@ test('sole Owner of an org with other members is blocked with a 409', async () =
 
 test('a successful soft deletion reports restore window metadata', async () => {
 	signInOauthOnlyUser()
-	mocks.softDeleteUserAccount.mockResolvedValueOnce({
-		userId: ownerIdFromStored('stable-ada'),
-		deletedAt: '2026-10-01T12:00:00.000Z',
-		deletedOrgIds: ['stable-ada', 'org-side'],
-	})
+	mocks.softDeleteUserAccount.mockReturnValueOnce(
+		Effect.succeed({
+			userId: ownerIdFromStored('stable-ada'),
+			deletedAt: '2026-10-01T12:00:00.000Z',
+			deletedOrgIds: ['stable-ada', 'org-side'],
+		}),
+	)
 
 	const softDeleted = await requestDelete({
 		confirmation: accountDeletionConfirmationPhrase,

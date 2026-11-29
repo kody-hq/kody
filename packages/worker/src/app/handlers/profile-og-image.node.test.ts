@@ -1,13 +1,14 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type { CommunityProfileRecord } from '#worker/community/types.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createProfileOgImageHandler } from './profile.ts'
 
 const mocks = vi.hoisted(() => ({
-	getCommunityProfileByUsername: vi.fn(),
-	getUserAvatarObject: vi.fn(),
-	renderProfileOgImage: vi.fn(),
+	getCommunityProfileByUsername: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getUserAvatarObject: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	renderProfileOgImage: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/community/profile-service.ts', () => ({
@@ -47,12 +48,14 @@ const tinyPng = Uint8Array.from([
 ])
 
 test('profile OG image public PNG, avatar fallback, and unavailable profiles', async () => {
-	mocks.getCommunityProfileByUsername.mockResolvedValue(publicProfile)
+	mocks.getCommunityProfileByUsername.mockReturnValue(
+		Effect.succeed(publicProfile),
+	)
 	mocks.getUserAvatarObject.mockResolvedValue({
 		httpMetadata: { contentType: 'image/png' },
 		arrayBuffer: async () => tinyPng.buffer.slice(0),
 	})
-	mocks.renderProfileOgImage.mockResolvedValue(tinyPng)
+	mocks.renderProfileOgImage.mockReturnValue(Effect.succeed(tinyPng))
 
 	const handler = createProfileOgImageHandler({} as Env)
 	const publicResponse = await handler({
@@ -74,9 +77,13 @@ test('profile OG image public PNG, avatar fallback, and unavailable profiles', a
 	)
 
 	consoleError.mockImplementation(() => {})
-	mocks.getCommunityProfileByUsername.mockResolvedValue(publicProfile)
-	mocks.getUserAvatarObject.mockRejectedValue(new Error('r2 unavailable'))
-	mocks.renderProfileOgImage.mockResolvedValue(tinyPng)
+	mocks.getCommunityProfileByUsername.mockReturnValue(
+		Effect.succeed(publicProfile),
+	)
+	mocks.getUserAvatarObject.mockReturnValue(
+		Effect.fail(new Error('r2 unavailable')) as never,
+	)
+	mocks.renderProfileOgImage.mockReturnValue(Effect.succeed(tinyPng))
 	const fallbackResponse = await handler({
 		request: new Request('https://example.com/profiles/alice/og.png'),
 		params: { username: 'alice' },
@@ -92,7 +99,7 @@ test('profile OG image public PNG, avatar fallback, and unavailable profiles', a
 		expect.any(Error),
 	)
 
-	mocks.getCommunityProfileByUsername.mockResolvedValue(null)
+	mocks.getCommunityProfileByUsername.mockReturnValue(Effect.succeed(null))
 	const unavailable = await handler({
 		request: new Request('https://example.com/profiles/secret/og.png'),
 		params: { username: 'secret' },

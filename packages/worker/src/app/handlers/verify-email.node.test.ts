@@ -1,7 +1,7 @@
-import type * as Effect from 'effect/Effect'
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { executeVerifyEmail } from '#app/handlers/verify-email.ts'
 import { verifyEmailToken } from '#app/email-verification.ts'
 import { buildEmailVerificationUrl } from '#worker/identity/email-verification-tokens.ts'
@@ -25,19 +25,34 @@ vi.mock('cloudflare:workers', async (importOriginal) => {
 })
 
 vi.mock('#worker/newsletter/consent-outbox.ts', () => ({
-	recordMarketingVerifiedAccount: vi.fn(async () => {}),
+	recordMarketingVerifiedAccount: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => {},
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#app/email-verification.ts', () => ({
-	verifyEmailToken: vi.fn(),
+	verifyEmailToken: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/founder-welcome-email.ts', () => ({
-	sendFounderWelcomeEmail: vi.fn(async () => true),
+	sendFounderWelcomeEmail: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => true,
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#app/user-usage-campaign-emails.ts', () => ({
-	openVerifiedNoMcpCampaignEvent: vi.fn(async () => true),
+	openVerifiedNoMcpCampaignEvent: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => true,
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#worker/kit/subscriber-sync.ts', () => ({
@@ -45,19 +60,26 @@ vi.mock('#worker/kit/subscriber-sync.ts', () => ({
 }))
 
 vi.mock('#worker/identity/email-verified.ts', () => ({
-	onEmailVerified: vi.fn(async () => {}),
+	onEmailVerified: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => {},
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 test('verify-email handler wires success CTA from redirectTo and rejects open redirects', async () => {
 	waitUntilImpl.mockClear()
 	vi.mocked(sendFounderWelcomeEmail).mockClear()
-	vi.mocked(verifyEmailToken).mockResolvedValue({
-		ok: true,
-		userId: 1,
-		email: 'verified@example.com',
-		stableUserId: ownerIdFromStored('user_verified'),
-		newlyVerified: false,
-	})
+	vi.mocked(verifyEmailToken).mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			userId: 1,
+			email: 'verified@example.com',
+			stableUserId: ownerIdFromStored('user_verified'),
+			newlyVerified: false,
+		}),
+	)
 	const env = {
 		APP_DB: {} as D1Database,
 	} as Env
@@ -116,13 +138,15 @@ test('signup verification resumes the original package-app authorization request
 		token: 'signup-verification-token',
 		redirectTo: authorizeResume,
 	})
-	vi.mocked(verifyEmailToken).mockResolvedValue({
-		ok: true,
-		userId: 1,
-		email: 'verified@example.com',
-		stableUserId: ownerIdFromStored('user_verified'),
-		newlyVerified: false,
-	})
+	vi.mocked(verifyEmailToken).mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			userId: 1,
+			email: 'verified@example.com',
+			stableUserId: ownerIdFromStored('user_verified'),
+			newlyVerified: false,
+		}),
+	)
 	const response = await runEdge(
 		executeVerifyEmail({
 			request: new Request(verificationUrl),
@@ -147,14 +171,18 @@ test('verify-email sends the founder welcome now and defers the connect-agent ti
 	const sendGate = new Promise<boolean>((resolve) => {
 		releaseSend = resolve
 	})
-	vi.mocked(sendFounderWelcomeEmail).mockReturnValueOnce(sendGate)
-	vi.mocked(verifyEmailToken).mockResolvedValue({
-		ok: true,
-		userId: 1,
-		email: 'verified@example.com',
-		stableUserId: ownerIdFromStored('user_verified'),
-		newlyVerified: true,
-	})
+	vi.mocked(sendFounderWelcomeEmail).mockReturnValueOnce(
+		Effect.promise(() => sendGate),
+	)
+	vi.mocked(verifyEmailToken).mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			userId: 1,
+			email: 'verified@example.com',
+			stableUserId: ownerIdFromStored('user_verified'),
+			newlyVerified: true,
+		}),
+	)
 	const env = {
 		APP_DB: {} as D1Database,
 	} as Env

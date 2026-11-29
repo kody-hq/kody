@@ -1,10 +1,12 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -131,29 +133,33 @@ function createEnv() {
 }
 
 async function listAs(env: Env, personId: string, search = '') {
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		username: personId,
-		mcpUser: { userId: personId, username: personId },
-	})
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			username: personId,
+			mcpUser: { userId: personId, username: personId },
+		}),
+	)
 	const params = new URLSearchParams(search)
 	const parsedLimit = Number.parseInt(params.get('limit') ?? '', 10)
-	const binding = await loadOrgBindingForSlug(
-		env.APP_DB,
-		personId as never,
-		'acme',
+	const binding = await runEdge(
+		loadOrgBindingForSlug(env.APP_DB, personId as never, 'acme'),
 	)
-	const user = await mocks.readAuthenticatedAppUser()
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(),
+	)
 	const data = binding?.role
-		? await loadOrgRepositoriesData({
-				env,
-				user,
-				binding,
-				query: params.get('q') ?? '',
-				limit:
-					Number.isFinite(parsedLimit) && parsedLimit > 0
-						? Math.min(parsedLimit, 100)
-						: undefined,
-			})
+		? await runEdge(
+				loadOrgRepositoriesData({
+					env,
+					user,
+					binding,
+					query: params.get('q') ?? '',
+					limit:
+						Number.isFinite(parsedLimit) && parsedLimit > 0
+							? Math.min(parsedLimit, 100)
+							: undefined,
+				}),
+			)
 		: { ok: false, error: 'Not found.' }
 
 	return {
@@ -266,42 +272,44 @@ test('app inventory includes an app-only grant without exposing the package link
 	)
 		.bind('grant-app-only')
 		.run()
-	const binding = await loadOrgBindingForSlug(
-		env.APP_DB,
-		memberId as never,
-		'acme',
+	const binding = await runEdge(
+		loadOrgBindingForSlug(env.APP_DB, memberId as never, 'acme'),
 	)
 	if (!binding) throw new Error('Missing test membership')
 	const user = { mcpUser: { userId: memberId, username: 'member' } } as never
-	const repositories = await loadOrgRepositoriesData({
-		env,
-		user,
-		binding,
-		query: '',
-	})
+	const repositories = await runEdge(
+		loadOrgRepositoriesData({
+			env,
+			user,
+			binding,
+			query: '',
+		}),
+	)
 	expect(repositories.packages.some((pkg) => pkg.kodyId === 'secret')).toBe(
 		false,
 	)
-	const apps = await loadOrgRepositoriesData({
-		env,
-		user,
-		binding,
-		query: '',
-		includeAppGrants: true,
-	})
-	const ownerBinding = await loadOrgBindingForSlug(
-		env.APP_DB,
-		ownerId as never,
-		'acme',
+	const apps = await runEdge(
+		loadOrgRepositoriesData({
+			env,
+			user,
+			binding,
+			query: '',
+			includeAppGrants: true,
+		}),
+	)
+	const ownerBinding = await runEdge(
+		loadOrgBindingForSlug(env.APP_DB, ownerId as never, 'acme'),
 	)
 	if (!ownerBinding) throw new Error('Missing owner membership')
-	const ownerApps = await loadOrgRepositoriesData({
-		env,
-		user: { mcpUser: { userId: ownerId, username: 'owner' } } as never,
-		binding: ownerBinding,
-		query: '',
-		includeAppGrants: true,
-	})
+	const ownerApps = await runEdge(
+		loadOrgRepositoriesData({
+			env,
+			user: { mcpUser: { userId: ownerId, username: 'owner' } } as never,
+			binding: ownerBinding,
+			query: '',
+			includeAppGrants: true,
+		}),
+	)
 	expect(
 		ownerApps.packages.find((pkg) => pkg.kodyId === 'secret')?.iconUrl,
 	).toBeTruthy()
@@ -319,15 +327,17 @@ test('app inventory includes an app-only grant without exposing the package link
 		APP_BASE_URL: 'https://kody.test',
 	} as unknown as Env
 	await expect(
-		resolvePackageAppLinks({
-			env: envWithAppOrigin,
-			username: 'acme',
-			kodyId: 'secret',
-			viewer: { userId: memberId as never, username: 'member' },
-			ownerUserId: teamId,
-			hasPackage: true,
-			hasApp: true,
-		}),
+		runEdge(
+			resolvePackageAppLinks({
+				env: envWithAppOrigin,
+				username: 'acme',
+				kodyId: 'secret',
+				viewer: { userId: memberId as never, username: 'member' },
+				ownerUserId: teamId,
+				hasPackage: true,
+				hasApp: true,
+			}),
+		),
 	).resolves.toMatchObject({
 		packageAppHref: '/@acme/packages/secret/open',
 	})
@@ -337,13 +347,15 @@ test('app inventory includes an app-only grant without exposing the package link
 	)
 		.bind('pkg-secret')
 		.run()
-	const publicApps = await loadOrgRepositoriesData({
-		env,
-		user,
-		binding,
-		query: '',
-		includeAppGrants: true,
-	})
+	const publicApps = await runEdge(
+		loadOrgRepositoriesData({
+			env,
+			user,
+			binding,
+			query: '',
+			includeAppGrants: true,
+		}),
+	)
 	expect(
 		publicApps.packages.find((pkg) => pkg.kodyId === 'secret')?.iconUrl,
 	).toBeTruthy()

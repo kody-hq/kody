@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as OrgBilling from '#worker/orgs/billing.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
@@ -16,13 +18,17 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	requireAuthenticatedPageUser: vi.fn(),
-	syncSeatsAfterMembershipChange: vi.fn(),
-	assertCanAcceptFreeOrgOwnership: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	syncSeatsAfterMembershipChange: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
+	assertCanAcceptFreeOrgOwnership: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -71,8 +77,8 @@ let acmeId = ''
 async function seed() {
 	sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
+	await runEdge(ensureOrgsTestSchema(db))
+	await runEdge(ensureUsersTestSchema({ db, columns: ['avatar_key'] }))
 	const now = '2026-01-01T00:00:00.000Z'
 	for (const [username, person] of Object.entries(people)) {
 		sqlite
@@ -87,21 +93,21 @@ async function seed() {
 				person.personId,
 				username,
 			)
-		await provisionPersonalOrg(db, {
-			stableUserId: person.personId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.personId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.ada.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'zeta-co',
 			displayName: 'Zeta Co',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	acmeId = (await db
@@ -134,10 +140,8 @@ function createEnv() {
 
 async function signIn(person: Person, request: Request) {
 	const slug = new URL(request.url).pathname.split('/')[1]?.slice(1) ?? person
-	const binding = (await loadOrgBindingForSlug(
-		db,
-		people[person].personId,
-		slug,
+	const binding = (await runEdge(
+		loadOrgBindingForSlug(db, people[person].personId, slug),
 	)) ?? {
 		org: {
 			id: ownerIdFromStored(people[person].personId),
@@ -164,8 +168,8 @@ async function signIn(person: Person, request: Request) {
 			orgBinding: binding,
 		}),
 	} as AuthenticatedAppUser
-	mocks.readAuthenticatedAppUser.mockResolvedValue(user)
-	mocks.requireAuthenticatedPageUser.mockResolvedValue(user)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(user))
+	mocks.requireAuthenticatedPageUser.mockReturnValue(Effect.succeed(user))
 }
 
 beforeEach(async () => {

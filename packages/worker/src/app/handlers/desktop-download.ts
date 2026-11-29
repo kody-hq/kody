@@ -1,7 +1,7 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -51,10 +51,11 @@ export function createDesktopDownloadHandler(
 				}
 				const version = yield* (
 					fetchLatestVersion
-						? legacy(
+						? outbound(
 								'desktop-download.createDesktopDownloadHandler.fetchLatestVersion',
 								() => fetchLatestVersion(),
-							)
+								{ timeout: Duration.infinity },
+							).pipe(Effect.mapError(outboundCause))
 						: fetchDesktopLatestVersion()
 				).pipe(Effect.catch(() => Effect.succeed(null)))
 				if (!version) {

@@ -1,30 +1,34 @@
-import { afterEach, beforeAll, expect, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { afterEach, beforeAll, expect, test, vi, type Mock } from 'vitest'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import type * as signupWelcomeCredits from '#worker/billing/signup-welcome-credits.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const lifecycleMocks = vi.hoisted(() => ({
-	scheduleUserCreatedEvent: vi.fn(),
+	scheduleUserCreatedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 const welcomeCreditMocks = vi.hoisted(() => ({
 	maybeGrantSignupWelcomeCredits: vi.fn<
 		typeof signupWelcomeCredits.maybeGrantSignupWelcomeCredits
-	>(async () => ({
-		applied: true,
-		entryId: 'signup_welcome:test',
-		balanceMicroUsd: 5_000_000,
-		createdAt: '2026-09-29T00:00:00.000Z',
-	})),
+	>(() =>
+		Effect.succeed({
+			applied: true,
+			entryId: 'signup_welcome:test',
+			balanceMicroUsd: 5_000_000,
+			createdAt: '2026-09-29T00:00:00.000Z',
+		}),
+	),
 	reconcileSignupWelcomeCreditsIfPending: vi.fn<
 		typeof signupWelcomeCredits.reconcileSignupWelcomeCreditsIfPending
-	>(async () => null),
+	>(() => Effect.succeed(null)),
 }))
 
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
 	scheduleUserCreatedEvent: (...args: Array<unknown>) =>
 		lifecycleMocks.scheduleUserCreatedEvent(...args),
-	scheduleUserDeletedEvent: vi.fn(),
+	scheduleUserDeletedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/billing/signup-welcome-credits.ts', () => ({
@@ -380,7 +384,7 @@ function createTestDb(
 			id: nextId,
 			email,
 			username,
-			password_hash: await createPasswordHash(password),
+			password_hash: await runEdge(createPasswordHash(password)),
 			plan: 'free',
 			stable_user_id: testStableUserIdFromEmail(email),
 			personal_org_id: testStableUserIdFromEmail(email),

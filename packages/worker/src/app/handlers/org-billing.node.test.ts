@@ -7,7 +7,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadRequestOrgResolution } from '#app/org-request-binding.ts'
 import { createBillingLinkReference } from '#worker/billing/billing-config.ts'
@@ -30,16 +30,26 @@ import { consoleError } from '#worker/test-support/console-spies.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	requireAuthenticatedPageUser: vi.fn(),
-	userHasMcpOAuthGrants: vi.fn(async (..._args: Array<unknown>) => false),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	userHasMcpOAuthGrants: vi.fn((..._args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: async () => false,
+			catch: (error) => error as never,
+		}),
+	),
 	linkStripeCustomerFromCheckoutSessionAttribution:
 		vi.fn<(...args: Array<unknown>) => Promise<unknown>>(),
-	loadAccountBillingData: vi.fn(async (input: Record<string, unknown>) => ({
-		ok: true,
-		org: input.org,
-		seats: input.seats,
-	})),
+	loadAccountBillingData: vi.fn((input: Record<string, unknown>) =>
+		Effect.tryPromise({
+			try: async () => ({
+				ok: true,
+				org: input.org,
+				seats: input.seats,
+			}),
+			catch: (error) => error as never,
+		}),
+	),
 	createCheckoutSession:
 		vi.fn<(...args: Array<unknown>) => Promise<{ id: string; url: string }>>(),
 	createBillingPortalSession:
@@ -80,31 +90,57 @@ vi.mock('#worker/billing/subscription-sync.ts', () => ({
 		}
 	},
 	linkStripeCustomerFromCheckoutSessionAttribution: (...args: Array<unknown>) =>
-		mocks.linkStripeCustomerFromCheckoutSessionAttribution(...args),
+		Effect.tryPromise({
+			try: () =>
+				mocks.linkStripeCustomerFromCheckoutSessionAttribution(...args),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/billing/plan-transfer.ts', () => ({
-	advancePlanTransferForCheckoutSession: async () => null,
+	advancePlanTransferForCheckoutSession: () =>
+		Effect.tryPromise({
+			try: async () => null,
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/platform-feedback/service.ts', () => ({
 	submitPlatformFeedback: (...args: Array<unknown>) =>
-		mocks.submitPlatformFeedback(...args),
+		Effect.tryPromise({
+			try: () => mocks.submitPlatformFeedback(...args),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/platform-feedback/dispatch-queue-producer.ts', () => ({
 	enqueuePlatformFeedbackDispatch: (...args: Array<unknown>) =>
-		mocks.enqueuePlatformFeedbackDispatch(...args),
+		Effect.tryPromise({
+			try: () => mocks.enqueuePlatformFeedbackDispatch(...args),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/billing/stripe-client.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof StripeClient>()
 	return {
 		...actual,
 		createCheckoutSession: (...args: Array<unknown>) =>
-			mocks.createCheckoutSession(...args),
+			Effect.tryPromise({
+				try: () => mocks.createCheckoutSession(...args),
+				catch: (error) => error as never,
+			}),
 		createBillingPortalSession: (...args: Array<unknown>) =>
-			mocks.createBillingPortalSession(...args),
+			Effect.tryPromise({
+				try: () => mocks.createBillingPortalSession(...args),
+				catch: (error) => error as never,
+			}),
 		listSubscriptions: (...args: Array<unknown>) =>
-			mocks.listSubscriptions(...args),
+			Effect.tryPromise({
+				try: () => mocks.listSubscriptions(...args),
+				catch: (error) => error as never,
+			}),
 		findActivePromotionCode: (...args: Array<unknown>) =>
-			mocks.findActivePromotionCode(...args),
+			Effect.tryPromise({
+				try: () => mocks.findActivePromotionCode(...args),
+				catch: (error) => error as never,
+			}),
 	}
 })
 
@@ -134,7 +170,7 @@ let db: D1Database
 async function seed() {
 	sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
-	await ensureUsersTestSchema({ db })
+	await runEdge(ensureUsersTestSchema({ db }))
 	for (const [username, person] of Object.entries(people)) {
 		sqlite
 			.prepare(
@@ -206,7 +242,9 @@ function signInAs(person: Person | null) {
 			email: `${person}@example.com`,
 			displayName: person,
 		}
-		const resolution = await loadRequestOrgResolution(request, env, personId)
+		const resolution = await runEdge(
+			loadRequestOrgResolution(request, env, personId),
+		)
 		const orgBinding =
 			typeof resolution === 'string'
 				? {
@@ -233,11 +271,21 @@ function signInAs(person: Person | null) {
 			}),
 		} satisfies AuthenticatedAppUser
 	}
-	mocks.readAuthenticatedAppUser.mockImplementation(sign)
+	mocks.readAuthenticatedAppUser.mockImplementation(
+		(...args: Parameters<typeof sign>) =>
+			Effect.tryPromise({
+				try: () => sign(...args),
+				catch: (error) => error as never,
+			}),
+	)
 	mocks.requireAuthenticatedPageUser.mockImplementation(
-		async (request: Request, env: Env) =>
-			(await sign(request, env)) ??
-			Response.redirect('https://example.com/login', 302),
+		(request: Request, env: Env) =>
+			Effect.tryPromise({
+				try: async () =>
+					(await sign(request, env)) ??
+					Response.redirect('https://example.com/login', 302),
+				catch: (error) => error as never,
+			}),
 	)
 }
 
@@ -276,7 +324,9 @@ async function call<T>(
 	init?: RequestInit,
 ) {
 	const request = new Request(`https://example.com${path}`, init)
-	const user = await mocks.readAuthenticatedAppUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
+	)
 	if (!user) throw new Error('Sign in required.')
 	return runEdge(
 		operation({
@@ -388,7 +438,9 @@ test('an owner subscribes the team org in the URL with one seat per owner and me
 	}
 	expect(checkoutArgs).toEqual(
 		expect.objectContaining({
-			clientReferenceId: await createBillingLinkReference(env, 'org-acme'),
+			clientReferenceId: await runEdge(
+				createBillingLinkReference(env, 'org-acme'),
+			),
 			// Ada (owner) and Bob (member); Cara's billing role is not a seat.
 			quantity: 2,
 			customerEmail: 'ada@example.com',
@@ -403,7 +455,7 @@ test('an owner subscribes the team org in the URL with one seat per owner and me
 	expect(checkoutArgs.metadata).not.toHaveProperty('kody_stable_user_id')
 	expect(checkoutArgs.metadata.kody_org_id).not.toBe(people.ada.personId)
 	expect(checkoutArgs.clientReferenceId).not.toBe(
-		await createBillingLinkReference(env, people.ada.personId),
+		await runEdge(createBillingLinkReference(env, people.ada.personId)),
 	)
 })
 
@@ -511,11 +563,13 @@ test('promo codes apply only to the billing interval their kody_interval metadat
 				}),
 			)
 			// Abandoned checkout: release the claim so the next case can reserve.
-			await releasePromoReservation({
-				db: env.APP_DB,
-				userId: people.ada.personId,
-				claimKey: 'lifetime',
-			})
+			await runEdge(
+				releasePromoReservation({
+					db: env.APP_DB,
+					userId: people.ada.personId,
+					claimKey: 'lifetime',
+				}),
+			)
 		}
 	} finally {
 		consoleError.mockReset()
@@ -757,7 +811,9 @@ test('checkout return links the Stripe customer onto the org in the URL', async 
 	const env = createEnv()
 	const getSuccess = async (sessionId: string | null = null) => {
 		const request = new Request('https://example.com/@acme/-/billing/success')
-		const user = await mocks.readAuthenticatedAppUser(request, env)
+		const user = await runEdge<ReturnType<Mock>, unknown>(
+			mocks.readAuthenticatedAppUser(request, env),
+		)
 		return runEdge(
 			completeOrgBillingCheckout({
 				request,
@@ -801,11 +857,10 @@ test('checkout return checks onboarding against the stamped personal organizatio
 	const env = createEnv()
 	signInAs('ada')
 	mocks.linkStripeCustomerFromCheckoutSessionAttribution.mockResolvedValue({})
-	mocks.userHasMcpOAuthGrants.mockResolvedValue(true)
+	mocks.userHasMcpOAuthGrants.mockReturnValue(Effect.succeed(true))
 	const request = new Request('https://example.com/@acme/-/billing/success')
-	const user: AuthenticatedAppUser = await mocks.readAuthenticatedAppUser(
-		request,
-		env,
+	const user: AuthenticatedAppUser = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
 	)
 	user.mcpUser = {
 		...user.mcpUser,
@@ -1139,12 +1194,12 @@ test('a missing billing plan becomes unavailable without hiding unrelated read f
 	const getBilling = (slug: string) =>
 		call(readWebsiteBilling, env, `/@${slug}/-/billing`)
 	signInAs('ada')
-	mocks.loadAccountBillingData.mockRejectedValueOnce(
-		new BillingPlanUnavailableError('Plan unavailable'),
+	mocks.loadAccountBillingData.mockReturnValueOnce(
+		Effect.fail(new BillingPlanUnavailableError('Plan unavailable')) as never,
 	)
 	expect((await getBilling('acme')).data).toBeNull()
-	mocks.loadAccountBillingData.mockRejectedValueOnce(
-		new Error('Database unavailable'),
+	mocks.loadAccountBillingData.mockReturnValueOnce(
+		Effect.fail(new Error('Database unavailable')) as never,
 	)
 	await expect(getBilling('acme')).rejects.toThrow('Database unavailable')
 })

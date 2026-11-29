@@ -5,7 +5,9 @@ import { deleteAccount } from './account-delete.ts'
 export function testAccountDeleteHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUserForDeletion(request, env)
+			const user = await runEdge(
+				readAuthenticatedAppUserForDeletion(request, env),
+			)
 			if (!user) {
 				return operationResult(
 					{ error: 'Authentication required.' },

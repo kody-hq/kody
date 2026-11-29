@@ -29,7 +29,9 @@ export const setAccountIntegrationUsage = Effect.fn(
 )(function* (
 	input: {
 		env: Env
-		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+		user: NonNullable<
+			Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+		>
 	} & z.infer<typeof setUsageSchema>,
 ) {
 	yield* requireWebsiteIntegrationPermission({
@@ -42,16 +44,16 @@ export const setAccountIntegrationUsage = Effect.fn(
 	const allowedPackageIds =
 		input.usageMode === 'packages' ? (input.allowedPackageIds ?? []) : []
 	const updated = yield* setIntegrationUsage({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				name: input.name,
-				usageMode: input.usageMode,
-				allowedPackageIds,
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		env: input.env,
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		name: input.name,
+		usageMode: input.usageMode,
+		allowedPackageIds,
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	if (!updated) {
 		return operationResult(
 			{ ok: false as const, error: 'Connection not found.' as const },
@@ -70,7 +72,9 @@ export const approveAccountIntegrationPackage = Effect.fn(
 )(function* (
 	input: {
 		env: Env
-		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+		user: NonNullable<
+			Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+		>
 	} & z.infer<typeof approvePackageSchema>,
 ) {
 	yield* requireWebsiteIntegrationPermission({
@@ -85,8 +89,8 @@ export const approveAccountIntegrationPackage = Effect.fn(
 		user: input.user.mcpUser,
 	})
 	const savedPackage = (yield* listSavedPackagesByUserId(input.env.APP_DB, {
-				userId,
-			})).find((entry) => entry.id === input.packageId)
+		userId,
+	})).find((entry) => entry.id === input.packageId)
 	if (!savedPackage) {
 		return operationResult(
 			{
@@ -97,12 +101,12 @@ export const approveAccountIntegrationPackage = Effect.fn(
 		)
 	}
 	const updated = yield* grantIntegrationPackage({
-				env: input.env,
-				userId,
-				name: input.name,
-				packageId: input.packageId,
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		env: input.env,
+		userId,
+		name: input.name,
+		packageId: input.packageId,
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	if (!updated) {
 		return operationResult(
 			{ ok: false as const, error: 'Connection not found.' as const },
@@ -123,7 +127,7 @@ export const disconnectAccountIntegration = Effect.fn(
 	'account-integrations.disconnectAccountIntegration',
 )(function* (input: {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	name: string
 }) {
 	yield* requireWebsiteIntegrationPermission({
@@ -134,14 +138,14 @@ export const disconnectAccountIntegration = Effect.fn(
 		connectionName: input.name,
 	})
 	const deleted = yield* deleteIntegration({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				name: input.name,
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		env: input.env,
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		name: input.name,
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	if (!deleted) {
 		return operationResult(
 			{ ok: false as const, error: 'Connection not found.' as const },
@@ -155,7 +159,7 @@ export const deleteAccountOauthApp = Effect.fn(
 	'account-integrations.deleteAccountOauthApp',
 )(function* (input: {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	appSlug: string
 }) {
 	yield* requireWebsiteIntegrationPermission({
@@ -169,10 +173,10 @@ export const deleteAccountOauthApp = Effect.fn(
 		user: input.user.mcpUser,
 	})
 	const existing = yield* getOauthApp({
-				env: input.env,
-				userId,
-				slug: input.appSlug,
-			})
+		env: input.env,
+		userId,
+		slug: input.appSlug,
+	})
 	if (!existing) {
 		return operationResult(
 			{ ok: false as const, error: 'OAuth app not found.' as const },
@@ -180,11 +184,11 @@ export const deleteAccountOauthApp = Effect.fn(
 		)
 	}
 	const result = yield* deleteOauthAppWithConnections({
-				env: input.env,
-				userId,
-				slug: existing.slug,
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		env: input.env,
+		userId,
+		slug: existing.slug,
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	if (!result.deleted) {
 		return operationResult(
 			{ ok: false as const, error: 'OAuth app not found.' as const },
@@ -203,7 +207,9 @@ export const rotateAccountOauthAppCredentials = Effect.fn(
 )(function* (
 	input: {
 		env: Env
-		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+		user: NonNullable<
+			Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+		>
 	} & z.infer<typeof rotateOauthAppCredentialsSchema>,
 ) {
 	yield* requireWebsiteIntegrationPermission({
@@ -217,10 +223,10 @@ export const rotateAccountOauthAppCredentials = Effect.fn(
 		user: input.user.mcpUser,
 	})
 	const existing = yield* getOauthApp({
-				env: input.env,
-				userId,
-				slug: input.appSlug,
-			})
+		env: input.env,
+		userId,
+		slug: input.appSlug,
+	})
 	if (!existing) {
 		return operationResult(
 			{ ok: false as const, error: 'OAuth app not found.' as const },
@@ -234,27 +240,27 @@ export const rotateAccountOauthAppCredentials = Effect.fn(
 		// One write: a new client id drops the old secret unless a new one comes with it.
 		const rotated = yield* Effect.gen(function* () {
 			const argument1 = yield* encryptUserOauthAppClientSecret({
-						env: input.env,
-						userId,
-						slug: existing.slug,
-						value: input.clientSecret!,
-					})
+				env: input.env,
+				userId,
+				slug: existing.slug,
+				value: input.clientSecret!,
+			})
 			return yield* rotateOauthAppClientCredentials({
-						env: input.env,
-						userId,
-						slug: existing.slug,
-						clientId: nextClientId,
-						...(input.clientSecret
-							? {
-									clientSecretEncrypted: argument1,
-								}
-							: {}),
-					})
+				env: input.env,
+				userId,
+				slug: existing.slug,
+				clientId: nextClientId,
+				...(input.clientSecret
+					? {
+							clientSecretEncrypted: argument1,
+						}
+					: {}),
+			})
 		})
 		const joined = yield* listJoinedIntegrations({
-					env: input.env,
-					userId,
-				})
+			env: input.env,
+			userId,
+		})
 		const connections = joined
 			.filter((entry) => entry.app.slug === rotated.slug)
 			.map(({ connection }) => ({

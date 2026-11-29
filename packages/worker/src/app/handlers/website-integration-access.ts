@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	AuthorizationError,
@@ -23,7 +22,7 @@ import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { MemberCreationPermission } from '#worker/authorization/member-creation-permissions.ts'
 
 type WebsiteUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 type IntegrationPermission = Extract<OrgPermission, `integration:${string}`>
@@ -64,20 +63,20 @@ export const requireWebsiteIntegrationPermission = Effect.fn(
 		if (outcome2) return { value: outcome2.value }
 		const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 		const credentialId = yield* findIntegrationCredentialId({
-					env: input.env,
-					userId: orgId,
-					name: input.connectionName!,
-				})
+			env: input.env,
+			userId: orgId,
+			name: input.connectionName!,
+		})
 		yield* authorize(
-					{ env: input.env, request },
-					input.permission,
-					credentialId
-						? credentialResource(orgId, {
-								id: credentialId,
-								name: input.connectionName!,
-							})
-						: missingCredentialResource(orgId, input.connectionName!),
-				)
+			{ env: input.env, request },
+			input.permission,
+			credentialId
+				? credentialResource(orgId, {
+						id: credentialId,
+						name: input.connectionName!,
+					})
+				: missingCredentialResource(orgId, input.connectionName!),
+		)
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -115,23 +114,23 @@ export const requireWebsiteOauthAppConnectAccess = Effect.fn(
 }) {
 	if (!input.clientSecret?.trim()) {
 		const reused = yield* findOauthAppReusedByConfig({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					config: input.config,
-				})
+			env: input.env,
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			config: input.config,
+		})
 		if (reused) {
 			const connectionName = canonicalIntegrationName(input.config.name)
 			const existing = yield* findIntegrationCredentialId({
-						env: input.env,
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
-						name: connectionName,
-					})
+				env: input.env,
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				name: connectionName,
+			})
 			if (!existing) {
 				yield* requireWebsiteCreatePermission({
 					env: input.env,
@@ -191,14 +190,11 @@ export const requireWebsitePermission = Effect.fn(
 	permission: OrgPermission
 	/** Verb phrase for the denial, e.g. "add secrets". */
 	action: string
-	check: () => Promise<unknown>
+	check: () => Effect.Effect<unknown, unknown>
 }) {
 	const request = input.user.request
 	yield* Effect.gen(function* () {
-		yield* legacy(
-			'website-integration-access.requireWebsitePermission.check',
-			() => input.check(),
-		)
+		yield* input.check()
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

@@ -5,7 +5,7 @@ import { cancelWorkflowRunForUser } from '#worker/package-runtime/package-workfl
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 export const cancelAccountWorkflowRun = Effect.fn(
@@ -22,13 +22,13 @@ export const cancelAccountWorkflowRun = Effect.fn(
 	}
 
 	const result = yield* cancelWorkflowRunForUser({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				workflowRunId: id,
-			})
+		env: input.env,
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		workflowRunId: id,
+	})
 
 	switch (result.outcome) {
 		case 'not_found':

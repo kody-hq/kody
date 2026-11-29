@@ -1,57 +1,90 @@
-import { expect, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const state = vi.hoisted(() => ({
 	user: null as null | { mcpUser: { userId: string } },
 	auth: { user: null as null | { accountDeleting?: boolean } },
 	leaseWrite: vi.fn(async (write: () => Promise<Response>) => write()),
-	lock: vi.fn(async () => ({
-		data: { ok: true, packageId: 'pkg-1' },
-		status: 200,
-	})),
+	lock: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => ({
+				data: { ok: true, packageId: 'pkg-1' },
+				status: 200,
+			}),
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: async () => state.user,
+	readAuthenticatedAppUser: () =>
+		Effect.tryPromise({
+			try: async () => state.user,
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#app/request-auth-cache.ts', () => ({
-	loadResolvedRequestAuth: async () => state.auth,
+	loadResolvedRequestAuth: () =>
+		Effect.tryPromise({
+			try: async () => state.auth,
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/account/deletion-state.ts', () => ({
-	withAccountWriteLease: async (input: { write: () => Promise<Response> }) =>
-		state.leaseWrite(input.write),
+	withAccountWriteLease: (input: { write: () => Promise<Response> }) =>
+		Effect.tryPromise({
+			try: async () => state.leaseWrite(input.write),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/orgs/personal-org-id.ts', () => ({
 	personalOrgIdForPerson: () => 'stable-user-1',
 }))
 vi.mock('#app/account-packages-data.ts', () => ({
-	loadAccountPackagesData: async () => ({ ok: true, packages: [] }),
+	loadAccountPackagesData: () =>
+		Effect.tryPromise({
+			try: async () => ({ ok: true, packages: [] }),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#app/account-package-publish-lock.ts', () => ({
 	lockAccountPackage: state.lock,
-	unlockAccountPackage: vi.fn(),
-	approveAccountPackagePublish: vi.fn(),
+	unlockAccountPackage: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	approveAccountPackagePublish: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/account-package-visibility.ts', () => ({
-	setAccountPackageVisibility: vi.fn(),
+	setAccountPackageVisibility: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/account-package-capability-approval.ts', () => ({
-	setAccountPackageInternetVisible: vi.fn(),
-	approveAccountPackageCapabilities: vi.fn(),
-	approveAccountPackageCapabilitiesAndGoPublic: vi.fn(),
-	approveAccountPackageCredentialNeeds: vi.fn(),
-	approveAccountPackageWentPublic: vi.fn(),
+	setAccountPackageInternetVisible: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
+	approveAccountPackageCapabilities: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
+	approveAccountPackageCapabilitiesAndGoPublic: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
+	approveAccountPackageCredentialNeeds: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
+	approveAccountPackageWentPublic: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
 }))
 vi.mock('#app/account-package-delete.ts', () => ({
-	deleteAccountPackage: vi.fn(),
+	deleteAccountPackage: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/account-package-adopt.ts', () => ({
-	adoptAccountPackageFork: vi.fn(),
+	adoptAccountPackageFork: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/account-package-write-access.ts', () => ({
-	loadWritableAccountSavedPackage: vi.fn(),
+	loadWritableAccountSavedPackage: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
 }))
 vi.mock('#worker/community/service.ts', () => ({
-	absorbCommunityForkUpstream: vi.fn(),
+	absorbCommunityForkUpstream: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 const { createAccountPackagesApiHandler } =

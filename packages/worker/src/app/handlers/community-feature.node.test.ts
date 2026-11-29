@@ -1,14 +1,15 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { CommunityActionError } from '#worker/community/errors.ts'
 import { featureWebsiteCommunityPackage } from './community-feature.ts'
 import type * as AuditLog from '#worker/audit-log.ts'
 
 const mockModule = vi.hoisted(() => ({
-	requireUserWithRole: vi.fn(),
-	setCommunityListingFeatured: vi.fn(),
-	logAuditEvent: vi.fn(),
+	requireUserWithRole: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	setCommunityListingFeatured: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	logAuditEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/permissions-server.ts', () => ({
@@ -50,8 +51,8 @@ function buildFeatureRequest(body: unknown) {
 }
 
 test('community feature POST enforces admin role, validation, and error mapping', async () => {
-	mockModule.requireUserWithRole.mockRejectedValue(
-		new Response('Forbidden', { status: 403 }),
+	mockModule.requireUserWithRole.mockReturnValue(
+		Effect.fail(new Response('Forbidden', { status: 403 })) as never,
 	)
 	const forbidden = await runEdge(
 		featureWebsiteCommunityPackage(buildFeatureRequest({ featured: true })),
@@ -59,10 +60,12 @@ test('community feature POST enforces admin role, validation, and error mapping'
 	expect(forbidden.status).toBe(403)
 	expect(mockModule.setCommunityListingFeatured).not.toHaveBeenCalled()
 
-	mockModule.requireUserWithRole.mockResolvedValue({
-		email: 'admin@example.com',
-		mcpUser: { userId: ownerIdFromStored('stable-admin-id') },
-	})
+	mockModule.requireUserWithRole.mockReturnValue(
+		Effect.succeed({
+			email: 'admin@example.com',
+			mcpUser: { userId: ownerIdFromStored('stable-admin-id') },
+		}),
+	)
 
 	const invalidBody = await runEdge(
 		featureWebsiteCommunityPackage(buildFeatureRequest({ featured: 'yes' })),
@@ -70,10 +73,12 @@ test('community feature POST enforces admin role, validation, and error mapping'
 	expect(invalidBody.status).toBe(400)
 	expect(mockModule.setCommunityListingFeatured).not.toHaveBeenCalled()
 
-	mockModule.setCommunityListingFeatured.mockResolvedValue({
-		id: 'listing-1',
-		featured: true,
-	})
+	mockModule.setCommunityListingFeatured.mockReturnValue(
+		Effect.succeed({
+			id: 'listing-1',
+			featured: true,
+		}),
+	)
 	const success = await runEdge(
 		featureWebsiteCommunityPackage(buildFeatureRequest({ featured: true })),
 	)
@@ -93,8 +98,10 @@ test('community feature POST enforces admin role, validation, and error mapping'
 		}),
 	)
 
-	mockModule.setCommunityListingFeatured.mockRejectedValue(
-		new CommunityActionError('Catalog entry "listing-1" was not found.'),
+	mockModule.setCommunityListingFeatured.mockReturnValue(
+		Effect.fail(
+			new CommunityActionError('Catalog entry "listing-1" was not found.'),
+		) as never,
 	)
 	const userFacingError = await runEdge(
 		featureWebsiteCommunityPackage(buildFeatureRequest({ featured: true })),
@@ -106,8 +113,8 @@ test('community feature POST enforces admin role, validation, and error mapping'
 	})
 
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-	mockModule.setCommunityListingFeatured.mockRejectedValue(
-		new Error('db timeout'),
+	mockModule.setCommunityListingFeatured.mockReturnValue(
+		Effect.fail(new Error('db timeout')) as never,
 	)
 	const serverError = await runEdge(
 		featureWebsiteCommunityPackage(buildFeatureRequest({ featured: false })),

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import { testAccountConnectionsApiHandler } from '#app/handlers/account-connections.test-support.ts'
 import { publicAuthProvidersLoaderData } from '#app/public-auth-providers.ts'
@@ -31,10 +33,18 @@ import {
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { HttpResponse, http } from 'msw'
 import type { DatabaseSync } from 'node:sqlite'
-import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	expect,
+	test,
+	vi,
+	type Mock,
+} from 'vitest'
 
 const lifecycleMocks = vi.hoisted(() => ({
-	scheduleUserCreatedEvent: vi.fn(),
+	scheduleUserCreatedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	scheduleGuestClaimedEvent: vi.fn(),
 	scheduleFounderWelcomeEmail: vi.fn(),
 }))
@@ -47,7 +57,7 @@ vi.mock('#app/founder-welcome-email.ts', () => ({
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
 	scheduleUserCreatedEvent: (...args: Array<unknown>) =>
 		lifecycleMocks.scheduleUserCreatedEvent(...args),
-	scheduleUserDeletedEvent: vi.fn(),
+	scheduleUserDeletedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	scheduleGuestClaimedEvent: (...args: Array<unknown>) =>
 		lifecycleMocks.scheduleGuestClaimedEvent(...args),
 }))
@@ -88,22 +98,26 @@ async function completePendingFromCallback(
 	// load path instead.
 	const { loadOauthPendingSignupPage } =
 		await import('#worker/identity/oauth-pending-signup-operations.ts')
-	const loaded = await loadOauthPendingSignupPage({
-		env,
-		request: new Request('http://example.com/signup/choose-username', {
-			headers: { Cookie: pendingCookie },
+	const loaded = await runEdge(
+		loadOauthPendingSignupPage({
+			env,
+			request: new Request('http://example.com/signup/choose-username', {
+				headers: { Cookie: pendingCookie },
+			}),
 		}),
-	})
+	)
 	expect(loaded.ok).toBe(true)
 	if (!loaded.ok) throw new Error('expected pending signup')
-	return completeOauthPendingSignup({
-		env,
-		request: new Request('http://example.com/signup/choose-username', {
-			method: 'POST',
-			headers: { Cookie: completionCookie },
+	return runEdge(
+		completeOauthPendingSignup({
+			env,
+			request: new Request('http://example.com/signup/choose-username', {
+				method: 'POST',
+				headers: { Cookie: completionCookie },
+			}),
+			body: { username, csrf: loaded.csrf },
 		}),
-		body: { username, csrf: loaded.csrf },
-	})
+	)
 }
 
 afterEach(() => {
@@ -147,13 +161,15 @@ async function completeProviderFlow(
 
 async function sessionCookieFor(email: string) {
 	return getCookiePair(
-		await createAuthCookie(
-			{
-				stableUserId: testStableUserIdFromEmail(email),
-				email,
-				rememberMe: false,
-			},
-			false,
+		await runEdge(
+			createAuthCookie(
+				{
+					stableUserId: testStableUserIdFromEmail(email),
+					email,
+					rememberMe: false,
+				},
+				false,
+			),
 		),
 	)
 }
@@ -455,24 +471,28 @@ test('github sign-in to MCP authorize resumes after username choice', async () =
 	// An expired pending cookie restarts sign-up with the authorize URL intact.
 	const { loadOauthPendingSignupPage } =
 		await import('#worker/identity/oauth-pending-signup-operations.ts')
-	const expired = await loadOauthPendingSignupPage({
-		env,
-		request: new Request(`http://example.com${chooseLocation}`),
-		fallbackRedirectTo: new URL(
-			chooseLocation ?? '',
-			'http://example.com',
-		).searchParams.get('redirectTo'),
-	})
+	const expired = await runEdge(
+		loadOauthPendingSignupPage({
+			env,
+			request: new Request(`http://example.com${chooseLocation}`),
+			fallbackRedirectTo: new URL(
+				chooseLocation ?? '',
+				'http://example.com',
+			).searchParams.get('redirectTo'),
+		}),
+	)
 	expect(expired).toMatchObject({
 		ok: false,
 		code: 'pending_expired',
 		redirectTo: `/signup?${new URLSearchParams({ redirectTo: authorizeResume })}`,
 	})
-	const unsafe = await loadOauthPendingSignupPage({
-		env,
-		request: new Request('http://example.com/signup/choose-username'),
-		fallbackRedirectTo: '//evil.example/oauth/authorize',
-	})
+	const unsafe = await runEdge(
+		loadOauthPendingSignupPage({
+			env,
+			request: new Request('http://example.com/signup/choose-username'),
+			fallbackRedirectTo: '//evil.example/oauth/authorize',
+		}),
+	)
 	expect(unsafe).toMatchObject({ ok: false, redirectTo: '/signup' })
 	const completed = await completePendingFromCallback(
 		env,
@@ -527,7 +547,9 @@ test('google sign-in links a matching verified email to the existing account', a
 		.prepare(`SELECT password_hash, email_verified_at FROM users WHERE id = 7`)
 		.get() as { password_hash: string; email_verified_at: string | null }
 	expect(user.email_verified_at).toBeTruthy()
-	expect(await verifyPassword('test-password', user.password_hash)).toBe(true)
+	expect(
+		await runEdge(verifyPassword('test-password', user.password_hash)),
+	).toBe(true)
 	expect([
 		countRows(sqlite, 'verifications', `WHERE target = '7'`),
 		countRows(sqlite, 'passkeys', 'WHERE user_id = 7'),
@@ -584,7 +606,9 @@ test('google sign-in reclaims an unverified password account matching the provid
 		.get() as { password_hash: string; email_verified_at: string | null }
 	expect(user.email_verified_at).toBeTruthy()
 	expect(user.password_hash).toBe('reclaimed_unverified_no_usable_password')
-	expect(await verifyPassword('test-password', user.password_hash)).toBe(false)
+	expect(
+		await runEdge(verifyPassword('test-password', user.password_hash)),
+	).toBe(false)
 	expect([
 		countRows(sqlite, 'verifications', `WHERE target = '8'`),
 		countRows(sqlite, 'passkeys', 'WHERE user_id = 8'),
@@ -741,7 +765,7 @@ test('discord sign-in creates a verified account and assigns the guild role', as
 	expect(rolePuts).toEqual(['222222222222222222', '222222222222222222'])
 	expect(roleDeletes).toHaveLength(4)
 
-	const passwordHash = await createPasswordHash('test-password')
+	const passwordHash = await runEdge(createPasswordHash('test-password'))
 	sqlite
 		.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`)
 		.run(passwordHash, user.id)
@@ -931,7 +955,7 @@ test('native OAuth start returns authorization URLs for signed-out and signed-in
 	// The first-party UI calls the server function and
 	// navigates itself because the CSP blocks form-POST and fetch-followed
 	// redirects to the provider origin.
-	const response = await jsonStart('github').response
+	const response = await runEdge(jsonStart('github').response)
 	expect(response.status).toBe(200)
 	const payload = response.data as {
 		ok: boolean
@@ -945,7 +969,7 @@ test('native OAuth start returns authorization URLs for signed-out and signed-in
 		'kody_oauth_login=',
 	)
 
-	const unknownProviderResponse = await jsonStart('nope').response
+	const unknownProviderResponse = await runEdge(jsonStart('nope').response)
 	expect(unknownProviderResponse.status).toBe(400)
 	expect(unknownProviderResponse.data).toEqual({
 		ok: false,
@@ -971,7 +995,7 @@ test('native OAuth start returns authorization URLs for signed-out and signed-in
 			},
 			body: JSON.stringify(emptyPublicFormProtection()),
 		})
-		expect((await started.response).status).toBe(200)
+		expect((await runEdge(started.response)).status).toBe(200)
 	}
 })
 
@@ -1081,14 +1105,16 @@ test('a session cookie revoked by a password change cannot link a provider', asy
 		emailVerified: true,
 	})
 	const cookie = getCookiePair(
-		await createAuthCookie(
-			{
-				stableUserId: testStableUserIdFromEmail('revoked-linker@example.com'),
-				email: 'revoked-linker@example.com',
-				rememberMe: false,
-			},
-			false,
-			Date.now() - 60_000,
+		await runEdge(
+			createAuthCookie(
+				{
+					stableUserId: testStableUserIdFromEmail('revoked-linker@example.com'),
+					email: 'revoked-linker@example.com',
+					rememberMe: false,
+				},
+				false,
+				Date.now() - 60_000,
+			),
 		),
 	)
 	sqlite
@@ -1284,12 +1310,14 @@ test('github signup skips a KV-reserved provider handle', async () => {
 	)
 	const { loadOauthPendingSignupPage } =
 		await import('#worker/identity/oauth-pending-signup-operations.ts')
-	const loaded = await loadOauthPendingSignupPage({
-		env,
-		request: new Request('http://example.com/signup/choose-username', {
-			headers: { Cookie: pendingCookieFrom(callbackResponse) },
+	const loaded = await runEdge(
+		loadOauthPendingSignupPage({
+			env,
+			request: new Request('http://example.com/signup/choose-username', {
+				headers: { Cookie: pendingCookieFrom(callbackResponse) },
+			}),
 		}),
-	})
+	)
 	expect(loaded.ok).toBe(true)
 	if (!loaded.ok) throw new Error('expected pending')
 	expect(loaded.suggestedUsername).not.toBe('octo-cat')
@@ -1324,23 +1352,27 @@ test('OAuth claim with an existing account waits for confirmation', async () => 
 		username: 'existing-user',
 		emailVerified: true,
 	})
-	const created = await createGuestAccount({
-		env,
-		requestIp: '203.0.113.9',
-		clientName: 'Claim Agent',
-	})
+	const created = await runEdge(
+		createGuestAccount({
+			env,
+			requestIp: '203.0.113.9',
+			clientName: 'Claim Agent',
+		}),
+	)
 	if (!created.ok) throw new Error('guest was not created')
 	mockGithubProfileExchange('existing@example.com', 99077)
 	lifecycleMocks.scheduleGuestClaimedEvent.mockClear()
 	const startUrl = 'http://example.com/auth/github'
-	const started = await startWebsiteOAuth({
-		env,
-		provider: 'github',
-		url: new URL(startUrl),
-		request: new Request(startUrl),
-		body: {},
-		guestClaim: { code: created.claimCode, username: null },
-	})
+	const started = await runEdge(
+		startWebsiteOAuth({
+			env,
+			provider: 'github',
+			url: new URL(startUrl),
+			request: new Request(startUrl),
+			body: {},
+			guestClaim: { code: created.claimCode, username: null },
+		}),
+	)
 	if (!('authorizeUrl' in started.data) || !started.data.authorizeUrl)
 		throw new Error('Expected OAuth authorization URL')
 	const state = new URL(started.data.authorizeUrl).searchParams.get('state')
@@ -1379,11 +1411,13 @@ test('claiming a guest with GitHub emits one user.guest_claimed and no user.crea
 	lifecycleMocks.scheduleFounderWelcomeEmail.mockClear()
 	const { sqlite, db } = createMigratedDb()
 	const env = createAppEnv(db)
-	const created = await createGuestAccount({
-		env,
-		requestIp: '203.0.113.9',
-		clientName: 'Claim Agent',
-	})
+	const created = await runEdge(
+		createGuestAccount({
+			env,
+			requestIp: '203.0.113.9',
+			clientName: 'Claim Agent',
+		}),
+	)
 	if (!created.ok) throw new Error('guest was not created')
 	sqlite.exec(`
 		INSERT INTO mcp_memories (id, user_id, subject, summary)
@@ -1393,14 +1427,16 @@ test('claiming a guest with GitHub emits one user.guest_claimed and no user.crea
 	lifecycleMocks.scheduleUserCreatedEvent.mockClear()
 	lifecycleMocks.scheduleGuestClaimedEvent.mockClear()
 	const startUrl = 'http://example.com/auth/github'
-	const started = await startWebsiteOAuth({
-		env,
-		provider: 'github',
-		url: new URL(startUrl),
-		request: new Request(startUrl),
-		body: {},
-		guestClaim: { code: created.claimCode, username: 'claimer' },
-	})
+	const started = await runEdge(
+		startWebsiteOAuth({
+			env,
+			provider: 'github',
+			url: new URL(startUrl),
+			request: new Request(startUrl),
+			body: {},
+			guestClaim: { code: created.claimCode, username: 'claimer' },
+		}),
+	)
 	if (!('authorizeUrl' in started.data) || !started.data.authorizeUrl) {
 		throw new Error('Expected OAuth authorization URL')
 	}

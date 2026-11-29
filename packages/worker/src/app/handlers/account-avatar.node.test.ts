@@ -1,13 +1,14 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { testAccountAvatarApiPostHandler } from './account-avatar.test-support.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	processUserAvatar: vi.fn(),
-	saveUserAvatar: vi.fn(),
-	deleteUserAvatar: vi.fn(),
-	loadAccountProfileData: vi.fn(),
+	saveUserAvatar: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	deleteUserAvatar: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadAccountProfileData: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -53,7 +54,7 @@ function createEnv() {
 test('account avatar API auth, upload, remove, and invalid type', async () => {
 	const handler = testAccountAvatarApiPostHandler(createEnv())
 
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	const unauthorized = await handler.execute({
 		request: new Request('http://example.com/account/profile/avatar.json', {
 			method: 'POST',
@@ -64,14 +65,16 @@ test('account avatar API auth, upload, remove, and invalid type', async () => {
 	expect(unauthorized.status).toBe(401)
 	expect((unauthorized.data as { ok: boolean }).ok).toBe(false)
 
-	mocks.readAuthenticatedAppUser.mockResolvedValue(authedUser)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(authedUser))
 	mocks.processUserAvatar.mockReturnValue({
 		bytes: Uint8Array.from([1, 2, 3]),
 		contentType: 'image/png',
 	})
-	mocks.saveUserAvatar.mockResolvedValue('user-avatars/stable-alice/hash.png')
-	mocks.loadAccountProfileData.mockRejectedValue(
-		new Error('Profile read unavailable'),
+	mocks.saveUserAvatar.mockReturnValue(
+		Effect.succeed('user-avatars/stable-alice/hash.png'),
+	)
+	mocks.loadAccountProfileData.mockReturnValue(
+		Effect.fail(new Error('Profile read unavailable')) as never,
 	)
 
 	const form = new FormData()
@@ -103,7 +106,7 @@ test('account avatar API auth, upload, remove, and invalid type', async () => {
 		}),
 	)
 
-	mocks.deleteUserAvatar.mockResolvedValue(undefined)
+	mocks.deleteUserAvatar.mockReturnValue(Effect.succeed(undefined))
 	const remove = await handler.execute({
 		request: new Request('http://example.com/account/profile/avatar.json', {
 			method: 'POST',

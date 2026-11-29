@@ -21,18 +21,20 @@ export * from './account-secrets.ts'
 export function testAccountSecretsApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
 
 			if (request.method === 'GET') {
-				const payload = await loadAccountSecretsSelection({
-					...connectSecretsInput(new URL(request.url).search),
-					selectedSecretId: readAccountSecretsSelectedSecretId(request.url),
-					env,
-					user,
-				})
+				const payload = await runEdge(
+					loadAccountSecretsSelection({
+						...connectSecretsInput(new URL(request.url).search),
+						selectedSecretId: readAccountSecretsSelectedSecretId(request.url),
+						env,
+						user,
+					}),
+				)
 				return operationResult(payload)
 			}
 

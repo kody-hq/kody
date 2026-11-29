@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -15,11 +17,11 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	requireAuthenticatedPageUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -53,8 +55,8 @@ let acmeId = ''
 async function seed() {
 	sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
+	await runEdge(ensureOrgsTestSchema(db))
+	await runEdge(ensureUsersTestSchema({ db, columns: ['avatar_key'] }))
 	const now = '2026-01-01T00:00:00.000Z'
 	for (const [username, person] of Object.entries(people)) {
 		sqlite
@@ -69,21 +71,21 @@ async function seed() {
 				person.personId,
 				username,
 			)
-		await provisionPersonalOrg(db, {
-			stableUserId: person.personId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.personId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.ada.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'zeta-co',
 			displayName: 'Zeta Co',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	acmeId = (await db
@@ -116,10 +118,8 @@ function createEnv() {
 
 async function signIn(person: Person, request: Request) {
 	const slug = new URL(request.url).pathname.split('/')[1]?.slice(1) ?? person
-	const binding = (await loadOrgBindingForSlug(
-		db,
-		people[person].personId,
-		slug,
+	const binding = (await runEdge(
+		loadOrgBindingForSlug(db, people[person].personId, slug),
 	)) ?? {
 		org: {
 			id: ownerIdFromStored(people[person].personId),
@@ -146,8 +146,8 @@ async function signIn(person: Person, request: Request) {
 			orgBinding: binding,
 		}),
 	} as AuthenticatedAppUser
-	mocks.readAuthenticatedAppUser.mockResolvedValue(user)
-	mocks.requireAuthenticatedPageUser.mockResolvedValue(user)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(user))
+	mocks.requireAuthenticatedPageUser.mockReturnValue(Effect.succeed(user))
 }
 
 beforeEach(async () => {
@@ -240,15 +240,13 @@ test('owner can create a team and add a member', async () => {
 test('team member remove rejects a team id from another organization', async () => {
 	const env = createEnv()
 	// Bob creates the foreign org so Ada stays under the free-org ownership cap.
-	const other = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const other = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bob.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'other-co',
 			displayName: 'Other Co',
-		},
+		}),
 	)
 	if (!other.ok) throw new Error(other.error)
 	const otherId = (await db
@@ -256,22 +254,26 @@ test('team member remove rejects a team id from another organization', async () 
 		.first<{ id: string }>())!.id
 	const { createTeam, addTeamMember } =
 		await import('#worker/orgs/access-writes.ts')
-	const foreign = await createTeam({
-		db,
-		orgId: otherId,
-		slug: 'foreign',
-		name: 'Foreign',
-		createdByUserId: people.bob.personId,
-		audit: createTestOrgAuditWriter(),
-	})
-	await addTeamMember({
-		db,
-		orgId: otherId,
-		teamId: foreign.id,
-		userId: people.bob.personId,
-		addedByUserId: people.bob.personId,
-		audit: createTestOrgAuditWriter(),
-	})
+	const foreign = await runEdge(
+		createTeam({
+			db,
+			orgId: otherId,
+			slug: 'foreign',
+			name: 'Foreign',
+			createdByUserId: people.bob.personId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
+	await runEdge(
+		addTeamMember({
+			db,
+			orgId: otherId,
+			teamId: foreign.id,
+			userId: people.bob.personId,
+			addedByUserId: people.bob.personId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 
 	const removeReq = new Request('https://kody.test/@zeta-co/-/teams', {
 		method: 'POST',

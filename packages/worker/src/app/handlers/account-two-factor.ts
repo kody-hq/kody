@@ -31,15 +31,18 @@ const limitTwoFactorMutation = Effect.fn(
 	user: AuthenticatedAppUser,
 	verifiesCode: boolean,
 ) {
-	const ingress = yield* checkAuthRateLimit(env, `auth:ip:${getRequestIp(request) ?? 'unknown'}`)
+	const ingress = yield* checkAuthRateLimit(
+		env,
+		`auth:ip:${getRequestIp(request) ?? 'unknown'}`,
+	)
 	const limit =
 		!ingress.allowed || !verifiesCode
 			? ingress
 			: yield* checkRateLimit(
-							env.APP_DB,
-							`auth:2fa-manage:${user.sessionUserId}`,
-							twoFactorVerifyRateLimitConfig,
-						)
+					env.APP_DB,
+					`auth:2fa-manage:${user.sessionUserId}`,
+					twoFactorVerifyRateLimitConfig,
+				)
 	if (limit.allowed) return null
 	return {
 		ok: false as const,
@@ -79,9 +82,7 @@ export const startAccountTwoFactorSetup = Effect.fn(
 	// A hijacked session must not be able to swap out the active
 	// factor: re-enrollment requires disabling first, which demands
 	// a current code.
-	if (
-		yield* isTwoFactorEnabled(env.APP_DB, user.userId)
-	) {
+	if (yield* isTwoFactorEnabled(env.APP_DB, user.userId)) {
 		return {
 			ok: false as const,
 			error:
@@ -89,23 +90,20 @@ export const startAccountTwoFactorSetup = Effect.fn(
 		}
 	}
 	const { otpUri, secret } = yield* createTwoFactorSetup({
-				env,
-				userId: user.userId,
-				accountName: user.email,
-				issuer: url.hostname,
-			})
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'account',
-				action: 'two_factor_setup_start',
-				result: 'success',
-				email: user.email,
-				ip: requestIp,
-				path: '/account/two-factor',
-			}),
-		{ startImmediately: true },
-	)
+		env,
+		userId: user.userId,
+		accountName: user.email,
+		issuer: url.hostname,
+	})
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: 'two_factor_setup_start',
+		result: 'success',
+		email: user.email,
+		ip: requestIp,
+		path: '/account/two-factor',
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return { ok: true as const, otpUri, secret }
 })
 export const confirmAccountTwoFactorSetup = Effect.fn(
@@ -134,19 +132,17 @@ export const confirmAccountTwoFactorSetup = Effect.fn(
 	}
 	// A stale pending row must never replace an already-active
 	// factor (same reasoning as the setup guard).
-	if (
-		yield* isTwoFactorEnabled(env.APP_DB, user.userId)
-	) {
+	if (yield* isTwoFactorEnabled(env.APP_DB, user.userId)) {
 		return {
 			ok: false as const,
 			error: 'Two-factor authentication is already enabled.' as const,
 		}
 	}
 	const pendingSetup = yield* findTwoFactorVerification(
-				env.APP_DB,
-				user.userId,
-				twoFactorSetupVerificationType,
-			)
+		env.APP_DB,
+		user.userId,
+		twoFactorSetupVerificationType,
+	)
 	if (!pendingSetup) {
 		return {
 			ok: false as const,
@@ -154,25 +150,22 @@ export const confirmAccountTwoFactorSetup = Effect.fn(
 		}
 	}
 	const codeValid = yield* verifyTwoFactorCode({
-				env,
-				userId: user.userId,
-				code,
-				type: twoFactorSetupVerificationType,
-			})
+		env,
+		userId: user.userId,
+		code,
+		type: twoFactorSetupVerificationType,
+	})
 	if (!codeValid) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: 'two_factor_enable',
-						result: 'failure',
-						email: user.email,
-						ip: requestIp,
-						path: '/account/two-factor',
-						reason: 'invalid_code',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'two_factor_enable',
+			result: 'failure',
+			email: user.email,
+			ip: requestIp,
+			path: '/account/two-factor',
+			reason: 'invalid_code',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return { ok: false as const, error: 'Invalid code.' as const }
 	}
 	const promoted = yield* confirmTwoFactorSetup(env.APP_DB, user.userId)
@@ -182,18 +175,15 @@ export const confirmAccountTwoFactorSetup = Effect.fn(
 			error: 'No two-factor setup is in progress.' as const,
 		}
 	}
-	yield* Effect.forkDetach(
-		logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'two_factor_enable',
-					result: 'success',
-					email: user.email,
-					ip: requestIp,
-					path: '/account/two-factor',
-				}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: 'two_factor_enable',
+		result: 'success',
+		email: user.email,
+		ip: requestIp,
+		path: '/account/two-factor',
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return yield* loadTwoFactorStatus(env.APP_DB, user.userId)
 })
 export const cancelAccountTwoFactorSetup = Effect.fn(
@@ -241,39 +231,33 @@ export const disableAccountTwoFactor = Effect.fn(
 		}
 	}
 	const codeValid = yield* verifyTwoFactorCode({
-				env,
-				userId: user.userId,
-				code,
-				type: twoFactorVerificationType,
-			})
+		env,
+		userId: user.userId,
+		code,
+		type: twoFactorVerificationType,
+	})
 	if (!codeValid) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'two_factor_disable',
-					result: 'failure',
-					email: user.email,
-					ip: requestIp,
-					path: '/account/two-factor',
-					reason: 'invalid_code',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'two_factor_disable',
+			result: 'failure',
+			email: user.email,
+			ip: requestIp,
+			path: '/account/two-factor',
+			reason: 'invalid_code',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return { ok: false as const, error: 'Invalid code.' as const }
 	}
 	yield* disableTwoFactor(env.APP_DB, user.userId)
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'account',
-				action: 'two_factor_disable',
-				result: 'success',
-				email: user.email,
-				ip: requestIp,
-				path: '/account/two-factor',
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: 'two_factor_disable',
+		result: 'success',
+		email: user.email,
+		ip: requestIp,
+		path: '/account/two-factor',
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return yield* loadTwoFactorStatus(env.APP_DB, user.userId)
 })

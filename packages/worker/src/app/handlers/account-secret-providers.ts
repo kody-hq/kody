@@ -13,7 +13,7 @@ import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { createVaultItemCredential } from '#worker/credentials/vault-item-credential.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 export const createAccountVaultItemCredential = Effect.fn(
@@ -29,17 +29,17 @@ export const createAccountVaultItemCredential = Effect.fn(
 	provider?: string
 }) {
 	yield* authorizeOrgWide(
-				{ env: input.env, request: input.user.request },
-				'secret:write',
-			)
+		{ env: input.env, request: input.user.request },
+		'secret:write',
+	)
 	yield* createVaultItemCredential({
-				...input,
-				ownerId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		...input,
+		ownerId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	return operationResult({ ok: true as const })
 })
 
@@ -56,19 +56,19 @@ export const bindAccountSecretProvider = Effect.fn(
 	requestUrl: string
 }) {
 	const bound = yield* bindSecretProvider({
-				env: input.env,
-				baseUrl: new URL(input.requestUrl).origin,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				providerId: input.provider.trim(),
-				packageId: input.packageId.trim(),
-				doorCredentialId: input.doorCredentialId,
-				doorSecretName: input.doorSecretName,
-				config: input.config,
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		env: input.env,
+		baseUrl: new URL(input.requestUrl).origin,
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		providerId: input.provider.trim(),
+		packageId: input.packageId.trim(),
+		doorCredentialId: input.doorCredentialId,
+		doorSecretName: input.doorSecretName,
+		config: input.config,
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	return operationResult({ ok: true as const, bound })
 })
 
@@ -76,14 +76,14 @@ export const unbindAccountSecretProvider = Effect.fn(
 	'account-secret-providers.unbindAccountSecretProvider',
 )(function* (input: { env: Env; user: AuthenticatedUser; provider: string }) {
 	yield* unbindSecretProvider({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				providerId: input.provider.trim(),
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		env: input.env,
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		providerId: input.provider.trim(),
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	return operationResult({ ok: true as const })
 })
 
@@ -97,16 +97,16 @@ export const grantAccountSecretProvider = Effect.fn(
 	packageId: string
 }) {
 	const granted = yield* grantSecretProviderToPackage({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				providerId: input.provider.trim(),
-				ref: input.ref.trim(),
-				packageId: input.packageId.trim(),
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		env: input.env,
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		providerId: input.provider.trim(),
+		ref: input.ref.trim(),
+		packageId: input.packageId.trim(),
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	return operationResult({ ok: true as const, granted })
 })
 
@@ -120,15 +120,15 @@ export const revokeAccountSecretProvider = Effect.fn(
 	packageId: string
 }) {
 	yield* revokeSecretProviderGrant({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				providerId: input.provider.trim(),
-				ref: input.ref.trim(),
-				packageId: input.packageId.trim(),
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		env: input.env,
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		providerId: input.provider.trim(),
+		ref: input.ref.trim(),
+		packageId: input.packageId.trim(),
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	return operationResult({ ok: true as const })
 })

@@ -1,21 +1,25 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 import type * as AuditLog from '#worker/audit-log.ts'
 import type { PackageCodemodRunStepResult } from '#worker/package-codemods/engine.ts'
 import type { PackageCodemodRunRecord } from '#worker/package-codemods/ledger.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	listPackageCodemods: vi.fn(),
 	getPackageCodemodById: vi.fn(),
-	listPackageCodemodRuns: vi.fn(),
-	listPackageCodemodRunItems: vi.fn(),
-	getPackageCodemodRunById: vi.fn(),
-	markAbandonedPackageCodemodRuns: vi.fn(),
-	updatePackageCodemodRunStatus: vi.fn(),
-	runPackageCodemodStep: vi.fn(),
+	listPackageCodemodRuns: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	listPackageCodemodRunItems: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getPackageCodemodRunById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	markAbandonedPackageCodemodRuns: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
+	updatePackageCodemodRunStatus: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	runPackageCodemodStep: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -103,43 +107,51 @@ const getCodemods = (env: Env, search = '') =>
 	adminOperationOutcome(async () => {
 		const url = new URL(`https://example.com/admin/codemods${search}`)
 		const { requireUserWithRole } = await import('#app/permissions-server.ts')
-		await requireUserWithRole(
-			new Request(url, { headers: { Accept: 'application/json' } }),
-			env,
-			'admin',
+		await runEdge(
+			requireUserWithRole(
+				new Request(url, { headers: { Accept: 'application/json' } }),
+				env,
+				'admin',
+			),
 		)
 		const runId = url.searchParams.get('runId')
 		return runId
-			? readAdminCodemodRunItems(env, {
-					runId,
-					afterId: url.searchParams.get('afterId'),
-					limit: url.searchParams.has('limit')
-						? Number(url.searchParams.get('limit'))
-						: undefined,
-				})
-			: loadAdminCodemodsData(env)
+			? runEdge(
+					readAdminCodemodRunItems(env, {
+						runId,
+						afterId: url.searchParams.get('afterId'),
+						limit: url.searchParams.has('limit')
+							? Number(url.searchParams.get('limit'))
+							: undefined,
+					}),
+				)
+			: runEdge(loadAdminCodemodsData(env))
 	})
 const postRun = (env: Env, body: unknown) =>
 	adminOperationOutcome(() =>
-		adminCodemodsRun({
-			env,
-			request: new Request('https://example.com/admin/codemods', {
-				headers: { Accept: 'application/json' },
+		runEdge(
+			adminCodemodsRun({
+				env,
+				request: new Request('https://example.com/admin/codemods', {
+					headers: { Accept: 'application/json' },
+				}),
+				url: new URL('https://example.com/admin/codemods'),
+				body: body as Record<string, unknown>,
 			}),
-			url: new URL('https://example.com/admin/codemods'),
-			body: body as Record<string, unknown>,
-		}),
+		),
 	)
 const postStop = (env: Env, body: unknown) =>
 	adminOperationOutcome(() =>
-		adminCodemodsRunStop({
-			env,
-			request: new Request('https://example.com/admin/codemods', {
-				headers: { Accept: 'application/json' },
+		runEdge(
+			adminCodemodsRunStop({
+				env,
+				request: new Request('https://example.com/admin/codemods', {
+					headers: { Accept: 'application/json' },
+				}),
+				url: new URL('https://example.com/admin/codemods'),
+				body: body as Record<string, unknown>,
 			}),
-			url: new URL('https://example.com/admin/codemods'),
-			body: body as Record<string, unknown>,
-		}),
+		),
 	)
 
 async function expectAdminGate(
@@ -149,14 +161,14 @@ async function expectAdminGate(
 		[null, 401],
 		[createAdminActor(['user']), 403],
 	] as const) {
-		mockModule.readAuthenticatedAppUser.mockResolvedValue(actor)
+		mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(actor))
 		expect([actor?.roles, (await send()).status]).toEqual([
 			actor?.roles,
 			status,
 		])
 	}
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		createAdminActor(['admin']),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(createAdminActor(['admin'])),
 	)
 }
 
@@ -179,8 +191,8 @@ test('admin codemods GET requires admin and returns codemods, recent runs, and p
 	mockModule.listPackageCodemods.mockReturnValue([
 		{ id: codemodId, description: 'Migrate ambient storage imports.' },
 	])
-	mockModule.listPackageCodemodRuns.mockResolvedValue([sampleRun])
-	mockModule.markAbandonedPackageCodemodRuns.mockResolvedValue(0)
+	mockModule.listPackageCodemodRuns.mockReturnValue(Effect.succeed([sampleRun]))
+	mockModule.markAbandonedPackageCodemodRuns.mockReturnValue(Effect.succeed(0))
 
 	await expectAdminGate(() => getCodemods(handler))
 	const response = await getCodemods(handler)
@@ -204,7 +216,7 @@ test('admin codemods GET requires admin and returns codemods, recent runs, and p
 	expect(Date.now() - cutoffMs).toBeGreaterThanOrEqual(60 * 60 * 1000 - 1)
 	expect(Date.now() - cutoffMs).toBeLessThan(2 * 60 * 60 * 1000)
 
-	mockModule.getPackageCodemodRunById.mockResolvedValue(sampleRun)
+	mockModule.getPackageCodemodRunById.mockReturnValue(Effect.succeed(sampleRun))
 	const items = Array.from({ length: 2 }, (_, index) => ({
 		id: `item-${index}`,
 		runId: 'run-1',
@@ -221,7 +233,7 @@ test('admin codemods GET requires admin and returns codemods, recent runs, and p
 		createdAt: '2026-07-30T10:00:00.000Z',
 		updatedAt: '2026-07-30T10:00:00.000Z',
 	}))
-	mockModule.listPackageCodemodRunItems.mockResolvedValue(items)
+	mockModule.listPackageCodemodRunItems.mockReturnValue(Effect.succeed(items))
 	const itemsResponse = await getCodemods(
 		handler,
 		'?runId=run-1&limit=2&afterId=item-0',
@@ -276,7 +288,7 @@ test('admin codemods run POST requires admin, rejects invalid requests, audits, 
 			needsManual: [],
 		}),
 	})
-	mockModule.runPackageCodemodStep.mockResolvedValue(stepResult)
+	mockModule.runPackageCodemodStep.mockReturnValue(Effect.succeed(stepResult))
 
 	await expectAdminGate(() =>
 		postRun(handler, { codemodId, mode: 'scan', scope: 'fleet' }),
@@ -364,20 +376,24 @@ test('admin codemods run POST requires admin, rejects invalid requests, audits, 
 test('admin codemods stop POST requires admin and marks running runs abandoned', async () => {
 	const env = createTestEnv()
 	const handler = env
-	mockModule.updatePackageCodemodRunStatus.mockResolvedValue(undefined)
+	mockModule.updatePackageCodemodRunStatus.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 
 	await expectAdminGate(() => postStop(handler, { runId: 'run-1' }))
 
-	mockModule.updatePackageCodemodRunStatus.mockResolvedValue(1)
+	mockModule.updatePackageCodemodRunStatus.mockReturnValue(Effect.succeed(1))
 	expect((await postStop(handler, {})).status).toBe(400)
 
-	mockModule.getPackageCodemodRunById.mockResolvedValue(null)
+	mockModule.getPackageCodemodRunById.mockReturnValue(Effect.succeed(null))
 	expect((await postStop(handler, { runId: 'run-missing' })).status).toBe(404)
 
-	mockModule.getPackageCodemodRunById.mockResolvedValue({
-		...sampleRun,
-		status: 'completed',
-	})
+	mockModule.getPackageCodemodRunById.mockReturnValue(
+		Effect.succeed({
+			...sampleRun,
+			status: 'completed',
+		}),
+	)
 	const alreadyTerminal = await postStop(handler, { runId: 'run-1' })
 	expect(alreadyTerminal.status).toBe(200)
 	await expect(Promise.resolve(alreadyTerminal.data)).resolves.toEqual({
@@ -387,10 +403,12 @@ test('admin codemods stop POST requires admin and marks running runs abandoned',
 	})
 	expect(mockModule.updatePackageCodemodRunStatus).not.toHaveBeenCalled()
 
-	mockModule.getPackageCodemodRunById.mockResolvedValue({
-		...sampleRun,
-		status: 'running',
-	})
+	mockModule.getPackageCodemodRunById.mockReturnValue(
+		Effect.succeed({
+			...sampleRun,
+			status: 'running',
+		}),
+	)
 	const stopped = await postStop(handler, { runId: 'run-1' })
 	expect(stopped.status).toBe(200)
 	await expect(Promise.resolve(stopped.data)).resolves.toEqual({
@@ -416,10 +434,10 @@ test('admin codemods stop POST requires admin and marks running runs abandoned',
 	// Race: the run completed between the read and the conditional write; the
 	// stop endpoint reports the winning status instead of overwriting it.
 	logAuditEventSpy.mockClear()
-	mockModule.updatePackageCodemodRunStatus.mockResolvedValue(0)
+	mockModule.updatePackageCodemodRunStatus.mockReturnValue(Effect.succeed(0))
 	mockModule.getPackageCodemodRunById
-		.mockResolvedValueOnce({ ...sampleRun, status: 'running' })
-		.mockResolvedValueOnce({ ...sampleRun, status: 'completed' })
+		.mockReturnValueOnce(Effect.succeed({ ...sampleRun, status: 'running' }))
+		.mockReturnValueOnce(Effect.succeed({ ...sampleRun, status: 'completed' }))
 	const lostRace = await postStop(handler, { runId: 'run-1' })
 	expect(lostRace.status).toBe(200)
 	await expect(Promise.resolve(lostRace.data)).resolves.toEqual({

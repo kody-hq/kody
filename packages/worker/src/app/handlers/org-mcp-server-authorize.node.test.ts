@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import type { McpServerAuthorizeContinueResponse } from '#universal/loader-data.ts'
 import type { McpClientHubClient } from '#worker/mcp-client/hub-client.ts'
@@ -28,11 +29,24 @@ vi.mock('#worker/mcp-client/hub-client.ts', () => ({
 	createMcpClientHubClient: (input: { userId: string }) =>
 		({
 			readPendingAuthorization: (readInput: { serverId: string }) =>
-				mocks.readPendingAuthorization({
-					ownerId: input.userId,
-					serverId: readInput.serverId,
+				Effect.tryPromise({
+					try: () =>
+						mocks.readPendingAuthorization({
+							ownerId: input.userId,
+							serverId: readInput.serverId,
+						}),
+					catch: (error) => error as never,
 				}),
-			bindOAuthAttemptActor: mocks.bindOAuthAttemptActor,
+			bindOAuthAttemptActor: (...args: Array<unknown>) =>
+				Effect.tryPromise({
+					try: () =>
+						(
+							mocks.bindOAuthAttemptActor as (
+								...input: Array<unknown>
+							) => Promise<{ ok: boolean }>
+						)(...args),
+					catch: (error) => error as never,
+				}),
 		}) as Partial<McpClientHubClient>,
 }))
 
@@ -60,7 +74,7 @@ async function seed() {
 	setAuthSessionSecret(cookieSecret)
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
-	const passwordHash = await createPasswordHash('test-password')
+	const passwordHash = await runEdge(createPasswordHash('test-password'))
 	for (const [username, person] of Object.entries(people)) {
 		sqlite.exec(`
 			INSERT INTO users (
@@ -131,13 +145,15 @@ async function seed() {
 }
 
 async function cookieFor(person: Person) {
-	return createAuthCookie(
-		{
-			stableUserId: personId(person),
-			email: people[person].email,
-			rememberMe: false,
-		},
-		false,
+	return runEdge(
+		createAuthCookie(
+			{
+				stableUserId: personId(person),
+				email: people[person].email,
+				rememberMe: false,
+			},
+			false,
+		),
 	)
 }
 

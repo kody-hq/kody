@@ -63,22 +63,22 @@ async function setup() {
 				ids[username],
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: ids[username],
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: ids[username],
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	// Bea owns the org; Ann is a member; Cy holds a grant only; Dee is a stranger.
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: personIdFromStored(ids.bea),
 			audit: createTestOrgAuditWriter(),
 			slug: 'work-co',
 			displayName: 'Work Co',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const orgId = (await db
@@ -107,22 +107,28 @@ async function setup() {
 			 VALUES ('grant-cy', ?, 'package', 'pkg-deploy', 'user', ?, 'use', ?, ?, ?)`,
 		)
 		.run(orgId, ids.cy, ids.bea, now, now)
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(orgId),
-		scope: 'user',
-		name: 'workToken',
-		value: 'v',
-		audit: null,
-	})
-	const tokenId = (
-		await findCredentialIdsByLegacyName(db, orgId, {
-			type: 'secret',
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(orgId),
+			scope: 'user',
 			name: 'workToken',
-		})
+			value: 'v',
+			audit: null,
+		}),
+	)
+	const tokenId = (
+		await runEdge(
+			findCredentialIdsByLegacyName(db, orgId, {
+				type: 'secret',
+				name: 'workToken',
+			}),
+		)
 	)[0]!
 	const signIn = async (person: Person) => {
-		const binding = (await loadOrgBindingForSlug(db, ids[person], 'work-co'))!
+		const binding = (await runEdge(
+			loadOrgBindingForSlug(db, ids[person], 'work-co'),
+		))!
 		const mcpUser = {
 			userId: personIdFromStored(ids[person]),
 			username: person,
@@ -144,13 +150,15 @@ async function setup() {
 	const request = new Request('https://kody.test/@work-co/-/grants')
 	const load = async (viewer: Person, subject: Person) => {
 		const user = await signIn(viewer)
-		const access = await resolveOrgManagementAccess({
-			env,
-			request,
-			user,
-			orgSlug: 'work-co',
-			permission: 'member:read',
-		})
+		const access = await runEdge(
+			resolveOrgManagementAccess({
+				env,
+				request,
+				user,
+				orgSlug: 'work-co',
+				permission: 'member:read',
+			}),
+		)
 		if (!access.ok) throw new Error(access.error)
 		return runEdge(
 			loadOrgSubjectAccessData({
@@ -178,13 +186,15 @@ async function setup() {
 		)
 	const loadSubject = async (viewer: Person, key: string) => {
 		const user = await signIn(viewer)
-		const access = await resolveOrgManagementAccess({
-			env,
-			request,
-			user,
-			orgSlug: 'work-co',
-			permission: 'member:read',
-		})
+		const access = await runEdge(
+			resolveOrgManagementAccess({
+				env,
+				request,
+				user,
+				orgSlug: 'work-co',
+				permission: 'member:read',
+			}),
+		)
 		if (!access.ok) throw new Error(access.error)
 		const subject = parseOrgAccessSubjectKey(key)
 		if (!subject) throw new Error(`bad subject ${key}`)

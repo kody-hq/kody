@@ -1,4 +1,5 @@
-import { expect, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
+import { expect, test, vi, type Mock } from 'vitest'
 import { loadPackage } from '../../../start/server/public-data.ts'
 const state = vi.hoisted(() => ({ payload: {} as Record<string, unknown> }))
 vi.mock('@tanstack/react-start', async () => ({
@@ -19,17 +20,25 @@ vi.mock('@tanstack/react-start/server', () => ({
 vi.mock('#app/env.ts', () => ({ getEnv: (env: unknown) => env }))
 vi.mock('#app/auth-session.ts', () => ({ setAuthSessionSecret: vi.fn() }))
 vi.mock('#app/session-info.ts', () => ({
-	loadSessionInfo: async () => ({ session: null, setCookie: null }),
+	loadSessionInfo: () =>
+		Effect.tryPromise({
+			try: async () => ({ session: null, setCookie: null }),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('../../../start/server/document-head.ts', () => ({
 	loadDocumentHead: () => ({ title: 'Package settings' }),
 }))
 vi.mock('#app/community-package-payload.ts', () => ({
-	loadCommunityPackagePayload: async () => ({
-		kind: 'page',
-		data: state.payload,
-	}),
-	loadCommunityDetailPayload: vi.fn(),
+	loadCommunityPackagePayload: () =>
+		Effect.tryPromise({
+			try: async () => ({
+				kind: 'page',
+				data: state.payload,
+			}),
+			catch: (error) => error as never,
+		}),
+	loadCommunityDetailPayload: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 const settings = () =>

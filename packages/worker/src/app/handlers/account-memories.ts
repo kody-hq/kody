@@ -9,7 +9,7 @@ import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 const handleDeleteAction = Effect.fn('account-memories.handleDeleteAction')(
@@ -28,15 +28,15 @@ const handleDeleteAction = Effect.fn('account-memories.handleDeleteAction')(
 		}
 		const force = input.force
 		const deleted = yield* deleteMemory({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					memoryId,
-					force,
-					audit: optionalOrgAuditWriter(input.env, input.user.request),
-				})
+			env: input.env,
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			memoryId,
+			force,
+			audit: optionalOrgAuditWriter(input.env, input.user.request),
+		})
 		if (!deleted) {
 			return operationResult(
 				{ ok: false as const, error: 'Memory not found.' as const },
@@ -65,9 +65,7 @@ export const deleteAccountMemoryRecord = Effect.fn(
 			request: user.request,
 			user: user.mcpUser,
 		})
-		if (
-			!(yield* isPersonalOrg(env.APP_DB, ownerId))
-		) {
+		if (!(yield* isPersonalOrg(env.APP_DB, ownerId))) {
 			return operationResult(
 				{ ok: false as const, error: memoryLegacyWriteFrozenMessage },
 				400,

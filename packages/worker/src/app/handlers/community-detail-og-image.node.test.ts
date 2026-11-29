@@ -1,15 +1,20 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type { CommunityListingWithAggregates } from '#worker/community/types.ts'
 import type * as IconFitModule from '#worker/community/icon-fit.ts'
 import { createCommunityDetailOgImageHandler } from './community-detail.ts'
 
 const mocks = vi.hoisted(() => ({
-	getCommunityIconObject: vi.fn(),
-	getCommunityListingWithAggregates: vi.fn(),
-	renderCommunityIconFallbackPng: vi.fn(),
-	renderCommunityOgImage: vi.fn(),
-	convertIconRasterToPng: vi.fn(),
+	getCommunityIconObject: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityListingWithAggregates: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
+	renderCommunityIconFallbackPng: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
+	renderCommunityOgImage: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	convertIconRasterToPng: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/community/community-icon.ts', () => ({
@@ -22,7 +27,7 @@ vi.mock('#worker/community/community-icon.ts', () => ({
 vi.mock('#worker/community/service.ts', () => ({
 	getCommunityListingWithAggregates: (...args: Array<unknown>) =>
 		mocks.getCommunityListingWithAggregates(...args),
-	reportCommunityListing: vi.fn(),
+	reportCommunityListing: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/community/icon-fit.ts', async (importOriginal) => {
@@ -79,7 +84,9 @@ const tinyPng = Uint8Array.from([
 ])
 
 test('community detail OG image embeds PNG icons and converts WebP for satori', async () => {
-	mocks.getCommunityListingWithAggregates.mockResolvedValue(listing)
+	mocks.getCommunityListingWithAggregates.mockReturnValue(
+		Effect.succeed(listing),
+	)
 	mocks.getCommunityIconObject.mockResolvedValue({
 		descriptor: {
 			version: 1,
@@ -94,7 +101,7 @@ test('community detail OG image embeds PNG icons and converts WebP for satori', 
 			arrayBuffer: async () => tinyPng.buffer.slice(0),
 		},
 	})
-	mocks.renderCommunityOgImage.mockResolvedValue(tinyPng)
+	mocks.renderCommunityOgImage.mockReturnValue(Effect.succeed(tinyPng))
 
 	const handler = createCommunityDetailOgImageHandler({} as Env)
 	const pngResponse = await handler({
@@ -116,7 +123,7 @@ test('community detail OG image embeds PNG icons and converts WebP for satori', 
 
 	mocks.renderCommunityOgImage.mockClear()
 	mocks.renderCommunityIconFallbackPng.mockClear()
-	mocks.convertIconRasterToPng.mockResolvedValue(tinyPng)
+	mocks.convertIconRasterToPng.mockReturnValue(Effect.succeed(tinyPng))
 	mocks.getCommunityIconObject.mockResolvedValue({
 		descriptor: {
 			version: 2,
@@ -131,7 +138,7 @@ test('community detail OG image embeds PNG icons and converts WebP for satori', 
 			arrayBuffer: async () => new ArrayBuffer(12),
 		},
 	})
-	mocks.renderCommunityOgImage.mockResolvedValue(tinyPng)
+	mocks.renderCommunityOgImage.mockReturnValue(Effect.succeed(tinyPng))
 
 	const webpResponse = await handler({
 		request: new Request('https://example.com/community/listing-1/og.png'),

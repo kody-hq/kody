@@ -1,6 +1,10 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { expect, test, vi } from 'vitest'
-const state = vi.hoisted(() => ({ authorize: vi.fn(), clear: vi.fn() }))
+import { expect, test, vi, type Mock } from 'vitest'
+const state = vi.hoisted(() => ({
+	authorize: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	clear: vi.fn(() => Effect.succeed(undefined)) as Mock,
+}))
 vi.mock('#worker/authorization/authorize.ts', () => ({
 	authorize: state.authorize,
 }))
@@ -14,12 +18,14 @@ const user = {
 	mcpUser: { userId: 'person-a' },
 } as unknown as Parameters<typeof resumeAccountOutboundDelivery>[0]['user']
 test('resuming outbound requires write authority before clearing only the bound mailbox owner pause', async () => {
-	state.authorize.mockRejectedValueOnce(new Error('Missing email:write'))
+	state.authorize.mockReturnValueOnce(
+		Effect.fail(new Error('Missing email:write')) as never,
+	)
 	await expect(
 		runEdge(resumeAccountOutboundDelivery({ env, user })),
 	).rejects.toThrow('Missing email:write')
 	expect(state.clear).not.toHaveBeenCalled()
-	state.authorize.mockResolvedValue(undefined)
+	state.authorize.mockReturnValue(Effect.succeed(undefined))
 	expect(
 		(await runEdge(resumeAccountOutboundDelivery({ env, user }))).data,
 	).toEqual({

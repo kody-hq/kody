@@ -10,6 +10,7 @@ import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	callCapabilityAsWebsite,
 	websiteCapabilityContext,
+	type WebsiteCapabilityCaller,
 } from '#app/website-capability.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
@@ -34,7 +35,9 @@ import type {
 import { routes } from '#universal/routes.ts'
 import { readExecutionContextFailure } from './execution-contexts.ts'
 
-type AppUser = NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+type AppUser = NonNullable<
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+>
 
 type ScopedInput = {
 	env: Env
@@ -70,13 +73,17 @@ const loadScope = Effect.fn('profiles.loadScope')(function* (
 	input: ScopedInput,
 ): Effect.fn.Return<ProfilesScope | null, unknown> {
 	const binding = yield* loadOrgBindingForSlug(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				input.orgSlug,
-			)
+		input.env.APP_DB,
+		input.user.mcpUser.userId,
+		input.orgSlug,
+	)
 	if (!binding) return null
 	return {
-		ctx: websiteCapabilityContext({ ...input, orgBinding: binding }),
+		// effect-migration: needs packages/worker/src/app/website-capability.ts:WebsiteUser it types the user as Awaited<ReturnType> of an Effect; should be Effect.Success
+		ctx: websiteCapabilityContext({
+			...input,
+			orgBinding: binding,
+		} as unknown as WebsiteCapabilityCaller),
 		binding,
 		personal: yield* isPersonalOrg(input.env.APP_DB, binding.org.id),
 	}
@@ -118,14 +125,14 @@ const callTokenOperation = Effect.fn('profiles.callTokenOperation')(function* (
 			new Error('Profile tokens need a signed-in person.'),
 		)
 	const result = yield* invokeApiOperation({
-				operationId,
-				params,
-				ctx: createApiInvocationContext({
-					env,
-					callerContext: { ...callerContext, user },
-					principal: { kind: 'mcp' },
-				}),
-			})
+		operationId,
+		params,
+		ctx: createApiInvocationContext({
+			env,
+			callerContext: { ...callerContext, user },
+			principal: { kind: 'mcp' },
+		}),
+	})
 	return result && typeof result === 'object'
 		? (result as Record<string, unknown>)
 		: {}
@@ -437,9 +444,7 @@ export const loadProfilesPageData = Effect.fn('profiles.loadProfilesPageData')(
 		const db = input.env.APP_DB
 		const org = scope.binding.org
 		const userId = input.user.mcpUser.userId
-		if (
-			!(yield* isProfilesEnabledFor(db, userId, org.id))
-		) {
+		if (!(yield* isProfilesEnabledFor(db, userId, org.id))) {
 			return { enabled: false as const, orgSlug: input.orgSlug }
 		}
 		const isOwner =

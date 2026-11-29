@@ -38,7 +38,7 @@ export const updateAccountAvatar = Effect.fn(
 	avatar,
 }: {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	request: Request
 	avatar: File | null
 }) {
@@ -54,26 +54,24 @@ export const updateAccountAvatar = Effect.fn(
 			contentType: avatar.type || 'application/octet-stream',
 			sourceBytes: yield* readFileBytes(avatar),
 		})
-		avatarKey = yield* saveUserAvatar({
-					env,
-					numericUserId: user.userId,
-					stableUserId,
-					bytes: processed.bytes,
-					contentType: processed.contentType,
-				})
+		// effect-migration: needs packages/worker/src/community/avatar.ts:saveUserAvatar passes a Promise to withAccountWriteLease, so its success type infers as unknown
+		avatarKey = (yield* saveUserAvatar({
+			env,
+			numericUserId: user.userId,
+			stableUserId,
+			bytes: processed.bytes,
+			contentType: processed.contentType,
+		})) as string | null
 	}
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'account',
-				action: avatar === null ? 'delete_avatar' : 'upload_avatar',
-				result: 'success',
-				email: user.email,
-				ip: getRequestIp(request) ?? undefined,
-				path: '/account',
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: avatar === null ? 'delete_avatar' : 'upload_avatar',
+		result: 'success',
+		email: user.email,
+		ip: getRequestIp(request) ?? undefined,
+		path: '/account',
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return {
 		ok: true as const,
 		avatarUrl: buildUserAvatarUrl({ username: user.username, avatarKey }),

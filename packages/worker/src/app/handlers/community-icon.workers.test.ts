@@ -1,7 +1,8 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import type * as CommunityIconModule from '#worker/community/community-icon.ts'
 import type { CommunityListingRecord } from '#worker/community/types.ts'
@@ -13,9 +14,11 @@ import {
 } from './community-icon.ts'
 
 const mocks = vi.hoisted(() => ({
-	getCommunityIconObject: vi.fn(),
-	getCommunityListingById: vi.fn(),
-	renderCommunityIconFallbackPng: vi.fn(),
+	getCommunityIconObject: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityListingById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	renderCommunityIconFallbackPng: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
 }))
 
 vi.mock('#worker/community/community-icon.ts', async (importOriginal) => {
@@ -121,10 +124,15 @@ async function requestIcon(
 
 test('a cached community icon is served without D1, KV, or R2 reads', async () => {
 	const listing = makeListing()
-	mocks.getCommunityListingById.mockReset().mockResolvedValue(listing)
-	mocks.getCommunityIconObject
+	mocks.getCommunityListingById
 		.mockReset()
-		.mockImplementation(async () => iconObject())
+		.mockReturnValue(Effect.succeed(listing))
+	mocks.getCommunityIconObject.mockReset().mockImplementation(() =>
+		Effect.tryPromise({
+			try: async () => iconObject(),
+			catch: (error) => error as never,
+		}),
+	)
 
 	const miss = await requestIcon(
 		{ APP_BASE_URL: origin } as unknown as Env,
@@ -158,8 +166,13 @@ test('a cached community icon is served without D1, KV, or R2 reads', async () =
 	expect(mocks.getCommunityIconObject).not.toHaveBeenCalled()
 
 	// The pinned commit is a different URL and a different cache entry.
-	mocks.getCommunityListingById.mockResolvedValue(listing)
-	mocks.getCommunityIconObject.mockImplementation(async () => iconObject())
+	mocks.getCommunityListingById.mockReturnValue(Effect.succeed(listing))
+	mocks.getCommunityIconObject.mockImplementation(() =>
+		Effect.tryPromise({
+			try: async () => iconObject(),
+			catch: (error) => error as never,
+		}),
+	)
 	const pinned = await requestIcon(
 		{ APP_BASE_URL: origin } as unknown as Env,
 		listing,
@@ -173,13 +186,15 @@ test('fallback icons and 404s are never stored', async () => {
 	silenceExpectedConsoleErrors(['community-icon-load-failed'])
 	const listing = makeListing()
 	const env = { APP_BASE_URL: origin } as unknown as Env
-	mocks.getCommunityListingById.mockReset().mockResolvedValue(listing)
+	mocks.getCommunityListingById
+		.mockReset()
+		.mockReturnValue(Effect.succeed(listing))
 	mocks.getCommunityIconObject
 		.mockReset()
-		.mockRejectedValue(new Error('R2 unavailable'))
+		.mockReturnValue(Effect.fail(new Error('R2 unavailable')) as never)
 	mocks.renderCommunityIconFallbackPng
 		.mockReset()
-		.mockResolvedValue(Uint8Array.from([0x89, 0x50, 0x4e, 0x47]))
+		.mockReturnValue(Effect.succeed(Uint8Array.from([0x89, 0x50, 0x4e, 0x47])))
 
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const fallback = await requestIcon(env, listing, listing.iconCommit)

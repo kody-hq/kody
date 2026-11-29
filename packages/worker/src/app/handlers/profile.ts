@@ -1,8 +1,13 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+	r2,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { getUserAvatarObject } from '#worker/community/avatar.ts'
@@ -21,7 +26,10 @@ export const findMemberOrganization = Effect.fn(
 )(function* (env: Env, request: Request, slug: string) {
 	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) return null
-	const organizations = yield* listOrganizationsForPerson(env.APP_DB, user.mcpUser.userId)
+	const organizations = yield* listOrganizationsForPerson(
+		env.APP_DB,
+		user.mcpUser.userId,
+	)
 	return organizations.find((org) => org.slug === slug && !org.personal) ?? null
 })
 
@@ -40,9 +48,9 @@ const loadProfileOgAvatarDataUri = Effect.fn(
 
 	return yield* Effect.gen(function* () {
 		const object = yield* getUserAvatarObject({
-					env: input.env,
-					avatarKey: input.profile.avatarKey!,
-				})
+			env: input.env,
+			avatarKey: input.profile.avatarKey!,
+		})
 		if (!object) return null
 
 		const contentType = object.httpMetadata?.contentType ?? ''
@@ -51,7 +59,7 @@ const loadProfileOgAvatarDataUri = Effect.fn(
 		}
 
 		const bytes = new Uint8Array(
-			yield* legacy('profile.loadProfileOgAvatarDataUri.arrayBuffer', () =>
+			yield* r2('profile.loadProfileOgAvatarDataUri.arrayBuffer', () =>
 				object.arrayBuffer(),
 			),
 		)
@@ -83,10 +91,10 @@ export function createProfileOgImageHandler(env: Env) {
 		runEdge(
 			Effect.gen(function* () {
 				const profile = yield* getCommunityProfileByUsername({
-							env,
-							username: params.username,
-							includePrivate: false,
-						})
+					env,
+					username: params.username,
+					includePrivate: false,
+				})
 				if (!profile) {
 					return new Response('Not found', { status: 404 as const })
 				}
@@ -105,20 +113,21 @@ export function createProfileOgImageHandler(env: Env) {
 				// the OG renderer pulls in satori and @resvg/resvg-wasm plus two wasm
 				// binaries, which would otherwise bloat isolate cold starts for a
 				// route that is only hit by social-media crawlers.
-				const { renderProfileOgImage } = yield* legacy(
+				const { renderProfileOgImage } = yield* outbound(
 					'profile.createProfileOgImageHandler.import.profile-og-image',
 					() => import('#worker/community/profile-og-image.ts'),
-				)
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
 				const png = yield* renderProfileOgImage({
-							displayName: profile.displayName,
-							username: profile.username,
-							bio: profile.bio,
-							publicPackageCount: profile.publicPackageCount,
-							listingCount: profile.listingCount,
-							avatarDataUri,
-							theme,
-							assets: env.ASSETS,
-						})
+					displayName: profile.displayName,
+					username: profile.username,
+					bio: profile.bio,
+					publicPackageCount: profile.publicPackageCount,
+					listingCount: profile.listingCount,
+					avatarDataUri,
+					theme,
+					assets: env.ASSETS,
+				})
 
 				return new Response(png, {
 					status: 200 as const,

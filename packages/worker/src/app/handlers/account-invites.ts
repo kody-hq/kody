@@ -22,7 +22,7 @@ import { routes } from '#universal/routes.ts'
 import { orgOverviewPath } from '#universal/org-pages.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 function notFound() {
@@ -120,12 +120,12 @@ export const acceptWebsiteInvite = Effect.fn(
 	if ('data' in invite) return invite
 	return yield* Effect.gen(function* () {
 		const org = yield* acceptAddressedInvite({
-					db: env.APP_DB,
-					env,
-					invite,
-					user: recipient(user),
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+			db: env.APP_DB,
+			env,
+			invite,
+			user: recipient(user),
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 		return operationResult({
 			ok: true as const,
 			redirectTo: yield* redirectAfterAccept(env.APP_DB, invite, org.slug),
@@ -152,11 +152,11 @@ export const declineWebsiteInvite = Effect.fn(
 	if ('data' in invite) return invite
 	return yield* Effect.gen(function* () {
 		yield* declineAddressedInvite({
-					db: env.APP_DB,
-					invite,
-					user: recipient(user),
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+			db: env.APP_DB,
+			invite,
+			user: recipient(user),
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 		return operationResult({ ok: true as const })
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -172,5 +172,5 @@ export const declineWebsiteInvite = Effect.fn(
 type InviteOperationContext = {
 	env: Env
 	request: Request
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 }

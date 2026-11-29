@@ -5,6 +5,7 @@ import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	callCapabilityAsWebsite,
 	websiteCapabilityContext,
+	type WebsiteCapabilityCaller,
 } from '#app/website-capability.ts'
 import { isMcpCallerError } from '#mcp/caller-error.ts'
 import { resolvePersonId } from '#mcp/capabilities/access/shared.ts'
@@ -45,7 +46,9 @@ import {
 	visibleContexts,
 } from '#universal/execution-contexts.ts'
 
-type AppUser = NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+type AppUser = NonNullable<
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+>
 
 /**
  * The capabilities the website calls. If any name is missing from the
@@ -122,13 +125,17 @@ export const loadExecutionContextsScope = Effect.fn(
 	orgSlug: string
 }): Effect.fn.Return<ExecutionContextsScope | null, unknown> {
 	const binding = yield* loadOrgBindingForSlug(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				input.orgSlug,
-			)
+		input.env.APP_DB,
+		input.user.mcpUser.userId,
+		input.orgSlug,
+	)
 	if (!binding) return null
 	return {
-		ctx: websiteCapabilityContext({ ...input, orgBinding: binding }),
+		// effect-migration: needs packages/worker/src/app/website-capability.ts:WebsiteUser it types the user as Awaited<ReturnType> of an Effect; should be Effect.Success
+		ctx: websiteCapabilityContext({
+			...input,
+			orgBinding: binding,
+		} as unknown as WebsiteCapabilityCaller),
 		org: binding.org,
 		personal: yield* isPersonalOrg(input.env.APP_DB, binding.org.id),
 		binding,
@@ -418,11 +425,11 @@ export const loadExecutionContextsPageData = Effect.fn(
 	const pageOrg = yield* getOrgBySlug(env.APP_DB, input.orgSlug)
 	const enabled =
 		(yield* isFeatureEnabled(
-					env.APP_DB,
-					executionContextsFlagKey,
-					user.userId,
-					pageOrg ? { orgId: pageOrg.id } : null,
-				)) && (yield* executionContextsCapabilitiesAvailable())
+			env.APP_DB,
+			executionContextsFlagKey,
+			user.userId,
+			pageOrg ? { orgId: pageOrg.id } : null,
+		)) && (yield* executionContextsCapabilitiesAvailable())
 	if (!enabled) return { enabled: false as const, orgSlug: input.orgSlug }
 	const scope = yield* loadExecutionContextsScope(input)
 	if (!scope) return { notFound: true as const }
@@ -839,8 +846,8 @@ export const listExecutionContextRunsForUser = Effect.fn(
 			// Run history filters on user ids; people type the handle they see.
 			const requester = input.requester
 				? yield* resolvePersonId(input.env.APP_DB, {
-								username: input.requester!.trim().replace(/^@/, ''),
-							})
+						username: input.requester!.trim().replace(/^@/, ''),
+					})
 				: undefined
 			const result = yield* callCapability(
 				scope,
@@ -1068,13 +1075,12 @@ const readMachineAccess = Effect.fn('execution-contexts.readMachineAccess')(
 		const db = scope.ctx.env.APP_DB
 		const viewerId = scope.ctx.callerContext.request?.actor?.userId ?? null
 		const profiles =
-			viewerId &&
-			(yield* isProfilesEnabledFor(db, viewerId, scope.org.id))
+			viewerId && (yield* isProfilesEnabledFor(db, viewerId, scope.org.id))
 				? yield* listGrantableProfiles({
-								db,
-								orgId: scope.org.id,
-								actingUserId: viewerId,
-							})
+						db,
+						orgId: scope.org.id,
+						actingUserId: viewerId,
+					})
 				: []
 		return {
 			canGrant: result.canGrant === true,

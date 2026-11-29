@@ -174,9 +174,9 @@ function createCommunityIconLoader(env: Env) {
 		runEdge(
 			Effect.gen(function* () {
 				const listing = yield* getCommunityListingById(env.APP_DB, {
-							listingId: params.listingId,
-							includeDelisted: false,
-						})
+					listingId: params.listingId,
+					includeDelisted: false,
+				})
 				// The pinned snapshot commit stays servable alongside the current
 				// icon commit so pages cached just before a package publish do not
 				// break; anything else is a stale URL and is rejected.
@@ -189,11 +189,17 @@ function createCommunityIconLoader(env: Env) {
 				}
 
 				return yield* Effect.gen(function* () {
-					const { descriptor, object } = yield* getCommunityIconObject({
-								env,
-								listing,
-								iconCommit: params.iconCommit,
-							})
+					// effect-migration: needs packages/worker/src/community/community-icon.ts:getCommunityIconObject its descriptor infers as unknown through the outbound cachified call
+					const { descriptor: iconDescriptor, object } =
+						yield* getCommunityIconObject({
+							env,
+							listing,
+							iconCommit: params.iconCommit,
+						})
+					const descriptor = iconDescriptor as {
+						contentType: string
+						byteLength: number
+					}
 					return new Response(object.body, {
 						headers: {
 							'Cache-Control': communityIconCacheControl,
@@ -211,7 +217,9 @@ function createCommunityIconLoader(env: Env) {
 							const error = Cause.squash(cause)
 							console.error('community-icon-load-failed', listing.id, error)
 							const outcome2 = yield* Effect.gen(function* () {
-								const fallback = yield* renderCommunityIconFallbackPng(listing.name)
+								const fallback = yield* renderCommunityIconFallbackPng(
+									listing.name,
+								)
 								return {
 									value: new Response(new Uint8Array(fallback).buffer, {
 										headers: {

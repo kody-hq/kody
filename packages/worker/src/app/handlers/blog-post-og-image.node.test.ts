@@ -1,9 +1,10 @@
-import { expect, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
+import { expect, test, vi, type Mock } from 'vitest'
 import { listBlogPosts } from '#worker/blog/catalog.ts'
 import { createBlogPostOgImageHandler } from './blog.ts'
 
 const mocks = vi.hoisted(() => ({
-	renderBlogPostOgImage: vi.fn(),
+	renderBlogPostOgImage: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/blog/og-image.ts', () => ({
@@ -21,7 +22,7 @@ const tinyPng = Uint8Array.from([
 ])
 
 test('blog post OG image renders PNG for a catalog post and 404s unknown slugs', async () => {
-	mocks.renderBlogPostOgImage.mockResolvedValue(tinyPng)
+	mocks.renderBlogPostOgImage.mockReturnValue(Effect.succeed(tinyPng))
 	const handler = createBlogPostOgImageHandler({} as Env)
 	const post = listBlogPosts().find((entry) => !entry.ogImage)
 	expect(post).toBeDefined()

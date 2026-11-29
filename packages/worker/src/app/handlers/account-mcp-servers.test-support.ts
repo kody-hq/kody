@@ -22,9 +22,11 @@ export * from './account-mcp-servers.ts'
 export function testAccountMcpServersApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			let user = await readAuthenticatedAppUser(request, env, {
-				resourceRequest: new Request(new URL('/', request.url)),
-			})
+			let user = await runEdge(
+				readAuthenticatedAppUser(request, env, {
+					resourceRequest: new Request(new URL('/', request.url)),
+				}),
+			)
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
@@ -32,10 +34,8 @@ export function testAccountMcpServersApiHandler(env: Env) {
 			// Reconstruct the explicit resource scope for this legacy test adapter,
 			// matching the named operations' already-authorized principal contract.
 			// Permanent: stored data or clients from before this change still exist.
-			const binding = await loadRequestOrgResolution(
-				request,
-				env,
-				user.mcpUser.userId,
+			const binding = await runEdge(
+				loadRequestOrgResolution(request, env, user.mcpUser.userId),
 			)
 			if (
 				binding === 'denied' ||
@@ -58,12 +58,14 @@ export function testAccountMcpServersApiHandler(env: Env) {
 
 			if (request.method === 'GET') {
 				return operationResult(
-					await loadAccountMcpServersData({
-						env,
-						user,
-						requestUrl: request.url,
-						waitUntil,
-					}),
+					await runEdge(
+						loadAccountMcpServersData({
+							env,
+							user,
+							requestUrl: request.url,
+							waitUntil,
+						}),
+					),
 				)
 			}
 

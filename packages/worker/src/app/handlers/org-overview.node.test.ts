@@ -1,31 +1,35 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	loadProfileData: vi.fn(),
-	loadOrgRepositoriesData: vi.fn(),
-	loadAccountActivityData: vi.fn(),
-	loadAccountJobsData: vi.fn(),
-	loadWorkspaceRunCharts: vi.fn(),
-	loadOrgUsagePageResult: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadProfileData: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadOrgRepositoriesData: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadAccountActivityData: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadAccountJobsData: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadWorkspaceRunCharts: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadOrgUsagePageResult: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/skill-metrics.ts', () => ({
-	loadSkillMetrics: vi.fn().mockResolvedValue({
-		skillCount: 0,
-		packageCount: 0,
-		instructionReads: 0,
-		supportingFileReads: 0,
-		readers: 0,
-		since: '2026-01-01',
-		topSkills: [],
-		dailyReads: [],
-		skillActivity: [],
-		recentReads: [],
-	}),
+	loadSkillMetrics: vi.fn().mockReturnValue(
+		Effect.succeed({
+			skillCount: 0,
+			packageCount: 0,
+			instructionReads: 0,
+			supportingFileReads: 0,
+			readers: 0,
+			since: '2026-01-01',
+			topSkills: [],
+			dailyReads: [],
+			skillActivity: [],
+			recentReads: [],
+		}),
+	),
 }))
 vi.mock('#worker/run-records/service.ts', () => ({
 	loadWorkspaceRunCharts: mocks.loadWorkspaceRunCharts,
@@ -52,9 +56,14 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#app/page-auth.ts', () => ({
-	requireAuthenticatedPageUser: async () =>
-		(await mocks.readAuthenticatedAppUser()) ??
-		Response.redirect('https://kody.test/login', 302),
+	requireAuthenticatedPageUser: () =>
+		Effect.tryPromise({
+			try: async () =>
+				(await runEdge<ReturnType<Mock>, unknown>(
+					mocks.readAuthenticatedAppUser(),
+				)) ?? Response.redirect('https://kody.test/login', 302),
+			catch: (error) => error as never,
+		}),
 }))
 const native = vi.hoisted(() => ({
 	env: {} as Env,
@@ -106,7 +115,7 @@ const bobId = 'person-bob'
 async function createEnv() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	const now = '2026-01-01T00:00:00.000Z'
 	for (const [id, slug] of [
 		[adaId, 'ada'],
@@ -146,41 +155,51 @@ async function getOverview(env: Env, orgSlug: string) {
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.loadWorkspaceRunCharts.mockResolvedValue({
-		since: '2026-01-01T00:00:00.000Z',
-		until: '2026-01-07T12:00:00.000Z',
-		countsSince: null,
-		days: [],
-		sources: [],
-	})
-	mocks.loadOrgUsagePageResult.mockResolvedValue({
-		kind: 'denied',
-		status: 403,
-	})
-	mocks.loadProfileData.mockResolvedValue({ packages: [] })
-	mocks.loadOrgRepositoriesData.mockResolvedValue({ packages: [] })
-	mocks.loadAccountActivityData.mockResolvedValue({
-		summary: {
-			since: '2025-12-31T12:00:00.000Z',
-			total: 0,
-			errors: 0,
-			running: 0,
-			ignored: 0,
-			resolved: 0,
-		},
-		runs: [],
-	})
-	mocks.loadAccountJobsData.mockResolvedValue({ jobs: [] })
+	mocks.loadWorkspaceRunCharts.mockReturnValue(
+		Effect.succeed({
+			since: '2026-01-01T00:00:00.000Z',
+			until: '2026-01-07T12:00:00.000Z',
+			countsSince: null,
+			days: [],
+			sources: [],
+		}),
+	)
+	mocks.loadOrgUsagePageResult.mockReturnValue(
+		Effect.succeed({
+			kind: 'denied',
+			status: 403,
+		}),
+	)
+	mocks.loadProfileData.mockReturnValue(Effect.succeed({ packages: [] }))
+	mocks.loadOrgRepositoriesData.mockReturnValue(
+		Effect.succeed({ packages: [] }),
+	)
+	mocks.loadAccountActivityData.mockReturnValue(
+		Effect.succeed({
+			summary: {
+				since: '2025-12-31T12:00:00.000Z',
+				total: 0,
+				errors: 0,
+				running: 0,
+				ignored: 0,
+				resolved: 0,
+			},
+			runs: [],
+		}),
+	)
+	mocks.loadAccountJobsData.mockReturnValue(Effect.succeed({ jobs: [] }))
 	mocks.readAuthenticatedAppUser.mockReset()
 	native.setResponseHeader.mockClear()
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		username: 'ada-renamed',
-		mcpUser: { userId: adaId },
-	})
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			username: 'ada-renamed',
+			mcpUser: { userId: adaId },
+		}),
+	)
 })
 
 test('signed-out visitors go to login', async () => {
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	await expect(getOverview(await createEnv(), 'ada')).rejects.toMatchObject({
 		options: { href: expect.stringContaining('/login') },
 	})
@@ -237,9 +256,11 @@ test.each(['owner', 'member', 'billing'])(
 	async (role) => {
 		const env = await createEnv()
 		await setAcmeRole(env, role)
-		mocks.loadOrgRepositoriesData.mockResolvedValue({
-			packages: [{ kodyId: 'team-repo' }],
-		})
+		mocks.loadOrgRepositoriesData.mockReturnValue(
+			Effect.succeed({
+				packages: [{ kodyId: 'team-repo' }],
+			}),
+		)
 		const result = await getOverview(env, 'acme')
 		expect(result.slug).toBe('acme')
 		expect(result.repositories).toEqual([{ kodyId: 'team-repo' }])
@@ -333,56 +354,62 @@ test('grant-only collaborators cannot read the org dashboard', async () => {
 
 test('dashboard shows only runnable jobs, soonest first, and caps activity', async () => {
 	const job = { enabled: true, killSwitchEnabled: false, expired: false }
-	mocks.loadAccountJobsData.mockResolvedValue({
-		jobs: [
-			{ ...job, id: 'later', nextRunAt: '2026-10-23T10:00:00Z' },
-			{
-				...job,
-				id: 'paused',
-				enabled: false,
-				nextRunAt: '2026-10-20T10:00:00Z',
+	mocks.loadAccountJobsData.mockReturnValue(
+		Effect.succeed({
+			jobs: [
+				{ ...job, id: 'later', nextRunAt: '2026-10-23T10:00:00Z' },
+				{
+					...job,
+					id: 'paused',
+					enabled: false,
+					nextRunAt: '2026-10-20T10:00:00Z',
+				},
+				{
+					...job,
+					id: 'stopped',
+					killSwitchEnabled: true,
+					nextRunAt: '2026-10-20T10:00:00Z',
+				},
+				{
+					...job,
+					id: 'expired',
+					expired: true,
+					nextRunAt: '2026-10-20T10:00:00Z',
+				},
+				{ ...job, id: 'next', nextRunAt: '2026-10-22T10:00:00Z' },
+			],
+		}),
+	)
+	mocks.loadAccountActivityData.mockReturnValue(
+		Effect.succeed({
+			summary: {
+				since: '2025-12-31T12:00:00.000Z',
+				total: 99,
+				errors: 3,
+				running: 1,
+				ignored: 0,
+				resolved: 0,
 			},
-			{
-				...job,
-				id: 'stopped',
-				killSwitchEnabled: true,
-				nextRunAt: '2026-10-20T10:00:00Z',
-			},
-			{
-				...job,
-				id: 'expired',
-				expired: true,
-				nextRunAt: '2026-10-20T10:00:00Z',
-			},
-			{ ...job, id: 'next', nextRunAt: '2026-10-22T10:00:00Z' },
-		],
-	})
-	mocks.loadAccountActivityData.mockResolvedValue({
-		summary: {
-			since: '2025-12-31T12:00:00.000Z',
-			total: 99,
-			errors: 3,
-			running: 1,
-			ignored: 0,
-			resolved: 0,
-		},
-		runs: Array.from({ length: 12 }, (_, i) => ({ id: String(i) })),
-	})
-	mocks.loadWorkspaceRunCharts.mockResolvedValue({
-		since: '2026-01-01T00:00:00.000Z',
-		until: '2026-01-07T12:00:00.000Z',
-		countsSince: '2026-01-03',
-		days: [
-			{ day: '2026-01-01', success: 0, error: 0, running: 0 },
-			{ day: '2026-01-02', success: 0, error: 0, running: 0 },
-			{ day: '2026-01-03', success: 10, error: 2, running: 0 },
-			{ day: '2026-01-04', success: 0, error: 0, running: 0 },
-			{ day: '2026-01-05', success: 0, error: 0, running: 0 },
-			{ day: '2026-01-06', success: 0, error: 0, running: 0 },
-			{ day: '2026-01-07', success: 0, error: 0, running: 0 },
-		],
-		sources: [{ surface: 'execute', count: 12 }],
-	})
+			runs: Array.from({ length: 12 }, (_, i) => ({ id: String(i) })),
+		}),
+	)
+	mocks.loadWorkspaceRunCharts.mockReturnValue(
+		Effect.succeed({
+			since: '2026-01-01T00:00:00.000Z',
+			until: '2026-01-07T12:00:00.000Z',
+			countsSince: '2026-01-03',
+			days: [
+				{ day: '2026-01-01', success: 0, error: 0, running: 0 },
+				{ day: '2026-01-02', success: 0, error: 0, running: 0 },
+				{ day: '2026-01-03', success: 10, error: 2, running: 0 },
+				{ day: '2026-01-04', success: 0, error: 0, running: 0 },
+				{ day: '2026-01-05', success: 0, error: 0, running: 0 },
+				{ day: '2026-01-06', success: 0, error: 0, running: 0 },
+				{ day: '2026-01-07', success: 0, error: 0, running: 0 },
+			],
+			sources: [{ surface: 'execute', count: 12 }],
+		}),
+	)
 	const result = await getOverview(await createEnv(), 'ada')
 	expect(result.upcomingJobs.map((job) => job.id)).toEqual(['next', 'later'])
 	expect(result.runHistory?.runs).toHaveLength(6)
@@ -403,15 +430,17 @@ test('dashboard shows only runnable jobs, soonest first, and caps activity', asy
 })
 
 test('dashboard uses the scoped billing reader and returns only dashboard fields', async () => {
-	mocks.loadOrgUsagePageResult.mockResolvedValue({
-		kind: 'data',
-		payload: {
-			whereItWent: { rows: [] },
-			includedCompute: [],
-			creditsAlarm: null,
-			privateExtra: 'not-needed',
-		},
-	})
+	mocks.loadOrgUsagePageResult.mockReturnValue(
+		Effect.succeed({
+			kind: 'data',
+			payload: {
+				whereItWent: { rows: [] },
+				includedCompute: [],
+				creditsAlarm: null,
+				privateExtra: 'not-needed',
+			},
+		}),
+	)
 	const result = await getOverview(await createEnv(), 'ada')
 	expect(result.billing).toEqual({
 		whereItWent: { rows: [] },

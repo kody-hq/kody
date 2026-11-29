@@ -18,28 +18,25 @@ export const saveExperimentsPreference = Effect.fn(
 }: {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	experimentsOptIn: boolean
 }) {
 	yield* setExperimentsOptIn(env.APP_DB, {
-				userId: user.userId,
-				enabled: experimentsOptIn,
-			})
+		userId: user.userId,
+		enabled: experimentsOptIn,
+	})
 
 	const requestIp = getRequestIp(request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'account',
-				action: experimentsOptIn ? 'experiments_opt_in' : 'experiments_opt_out',
-				result: 'success',
-				email: user.email,
-				ip: requestIp,
-				path: new URL(request.url).pathname,
-				reason: `experiments_opt_in=${experimentsOptIn}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: experimentsOptIn ? 'experiments_opt_in' : 'experiments_opt_out',
+		result: 'success',
+		email: user.email,
+		ip: requestIp,
+		path: new URL(request.url).pathname,
+		reason: `experiments_opt_in=${experimentsOptIn}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return operationResult({ ok: true as const, experimentsOptIn })
 })

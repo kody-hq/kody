@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeAll, expect, test, vi } from 'vitest'
 import {
 	createAuthCookie,
@@ -222,16 +223,18 @@ function createResendClient(
 			{
 				method: 'POST',
 				headers: signedIn
-					? { Cookie: await createAuthCookie(session, false) }
+					? { Cookie: await runEdge(createAuthCookie(session, false)) }
 					: {},
 			},
 		)
-		return resendWebsiteVerification({
-			env,
-			request,
-			url: new URL(request.url),
-			body: {},
-		})
+		return runEdge(
+			resendWebsiteVerification({
+				env,
+				request,
+				url: new URL(request.url),
+				body: {},
+			}),
+		)
 	}
 	return { state: testDb.state, send }
 }

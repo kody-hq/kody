@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	createAuthCookie,
 	setAuthSessionSecret,
@@ -78,7 +79,7 @@ async function createRequest(input: {
 	method?: 'GET' | 'POST'
 	body?: Record<string, string>
 }) {
-	const cookie = await createAuthCookie(input.session, false)
+	const cookie = await runEdge(createAuthCookie(input.session, false))
 	return new Request('http://example.com/account/email-destinations.json', {
 		method: input.method ?? 'POST',
 		headers: {

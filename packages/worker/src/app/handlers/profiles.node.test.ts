@@ -1,10 +1,11 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	binding: vi.fn(),
-	personal: vi.fn(),
-	enabled: vi.fn(),
+	binding: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	personal: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	enabled: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	capability: vi.fn(),
 	operation: vi.fn(),
 }))
@@ -26,22 +27,33 @@ vi.mock('#app/website-capability.ts', () => ({
 		_ctx: unknown,
 		capability: { name: string },
 		args: unknown,
-	) => mocks.capability(capability.name, args),
+	) =>
+		Effect.tryPromise({
+			try: async () => mocks.capability(capability.name, args),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#mcp/capabilities/registry.ts', () => ({
-	getStaticRegistry: async () => ({
-		capabilityMap: new Proxy(
-			{},
-			{ get: (_target, name) => ({ name: String(name) }) },
-		),
-	}),
+	getStaticRegistry: () =>
+		Effect.tryPromise({
+			try: async () => ({
+				capabilityMap: new Proxy(
+					{},
+					{ get: (_target, name) => ({ name: String(name) }) },
+				),
+			}),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/open-api/context.ts', () => ({
 	createApiInvocationContext: () => ({}),
 }))
 vi.mock('#worker/open-api/invoke.ts', () => ({
 	invokeApiOperation: (input: { operationId: string; params: unknown }) =>
-		mocks.operation(input.operationId, input.params),
+		Effect.tryPromise({
+			try: async () => mocks.operation(input.operationId, input.params),
+			catch: (error) => error as never,
+		}),
 }))
 
 const {
@@ -87,12 +99,14 @@ function profileRow(id: string, parent: string | null, status: string) {
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.binding.mockResolvedValue({
-		org: { id: 'org_acme', slug: 'acme' },
-		role: 'owner',
-	})
-	mocks.personal.mockResolvedValue(false)
-	mocks.enabled.mockResolvedValue(true)
+	mocks.binding.mockReturnValue(
+		Effect.succeed({
+			org: { id: 'org_acme', slug: 'acme' },
+			role: 'owner',
+		}),
+	)
+	mocks.personal.mockReturnValue(Effect.succeed(false))
+	mocks.enabled.mockReturnValue(Effect.succeed(true))
 	mocks.capability.mockResolvedValue({
 		profiles: [
 			profileRow('root', null, 'revoked'),
@@ -130,7 +144,7 @@ beforeEach(() => {
 })
 
 test('flag off returns the opt-in state without calling capabilities', async () => {
-	mocks.enabled.mockResolvedValue(false)
+	mocks.enabled.mockReturnValue(Effect.succeed(false))
 	await expect(
 		runEdge(loadProfilesPageData({ ...base, allMembers: false })),
 	).resolves.toEqual({
@@ -141,7 +155,7 @@ test('flag off returns the opt-in state without calling capabilities', async () 
 })
 
 test('an unknown org is not found', async () => {
-	mocks.binding.mockResolvedValue(null)
+	mocks.binding.mockReturnValue(Effect.succeed(null))
 	await expect(
 		runEdge(loadProfilesPageData({ ...base, allMembers: false })),
 	).resolves.toEqual({
@@ -168,10 +182,12 @@ test('Owners asking for every member pass all_members; members cannot', async ()
 	])
 	expect(data.tokens.map((token) => token.id)).toEqual(['tok_1'])
 
-	mocks.binding.mockResolvedValue({
-		org: { id: 'org_acme', slug: 'acme' },
-		role: 'member',
-	})
+	mocks.binding.mockReturnValue(
+		Effect.succeed({
+			org: { id: 'org_acme', slug: 'acme' },
+			role: 'member',
+		}),
+	)
 	const member = await runEdge(
 		loadProfilesPageData({ ...base, allMembers: true }),
 	)

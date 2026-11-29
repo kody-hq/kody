@@ -1,10 +1,11 @@
+import * as Effect from 'effect/Effect'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const listedWorkflow = {
 	id: 'dynwf-1',
@@ -29,28 +30,30 @@ const listedWorkflow = {
 const mockModule = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn<
 		typeof authenticatedUserModule.readAuthenticatedAppUser
-	>(async () => ({
-		sessionUserId: '42',
-		userId: 42,
-		username: 'test-user',
-		email: 'user@example.com',
-		emailVerified: true,
-		emailVerificationDelivery: null,
-		displayName: 'user',
-		roles: ['user'],
-		permissions: [],
-		artifactOwnerIds: [],
-		mcpUser: {
-			userId: personIdFromStored('stable-user-1'),
-			email: 'user@example.com',
+	>(() =>
+		Effect.succeed({
+			sessionUserId: '42',
+			userId: 42,
 			username: 'test-user',
+			email: 'user@example.com',
+			emailVerified: true,
+			emailVerificationDelivery: null,
 			displayName: 'user',
-		},
-		request: sessionRequestContext('stable-user-1'),
-	})),
-	listWorkflowRunsForUser: vi.fn(),
-	cancelWorkflowRunForUser: vi.fn(),
-	getWorkflowProjection: vi.fn(),
+			roles: ['user'],
+			permissions: [],
+			artifactOwnerIds: [],
+			mcpUser: {
+				userId: personIdFromStored('stable-user-1'),
+				email: 'user@example.com',
+				username: 'test-user',
+				displayName: 'user',
+			},
+			request: sessionRequestContext('stable-user-1'),
+		}),
+	),
+	listWorkflowRunsForUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	cancelWorkflowRunForUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getWorkflowProjection: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -80,9 +83,9 @@ function createEnv() {
 
 function resetList(workflows = [listedWorkflow]) {
 	mockModule.listWorkflowRunsForUser.mockReset()
-	mockModule.listWorkflowRunsForUser.mockResolvedValue(workflows)
+	mockModule.listWorkflowRunsForUser.mockReturnValue(Effect.succeed(workflows))
 	mockModule.getWorkflowProjection.mockReset()
-	mockModule.getWorkflowProjection.mockResolvedValue(null)
+	mockModule.getWorkflowProjection.mockReturnValue(Effect.succeed(null))
 	mockModule.cancelWorkflowRunForUser.mockReset()
 }
 
@@ -125,13 +128,15 @@ test('workflows API lists, cancels, and rejects unauthenticated or invalid reque
 	})
 
 	resetList()
-	mockModule.cancelWorkflowRunForUser.mockResolvedValueOnce({
-		outcome: 'cancelled',
-		run: { ...listedWorkflow, status: 'cancelled' },
-	})
+	mockModule.cancelWorkflowRunForUser.mockReturnValueOnce(
+		Effect.succeed({
+			outcome: 'cancelled',
+			run: { ...listedWorkflow, status: 'cancelled' },
+		}),
+	)
 	mockModule.listWorkflowRunsForUser.mockClear()
-	mockModule.listWorkflowRunsForUser.mockRejectedValue(
-		new Error('Page unavailable'),
+	mockModule.listWorkflowRunsForUser.mockReturnValue(
+		Effect.fail(new Error('Page unavailable')) as never,
 	)
 	const cancelResponse = await handler.execute({
 		request: new Request('https://example.com/account/workflows.json', {
@@ -159,31 +164,33 @@ test('workflows API lists, cancels, and rejects unauthenticated or invalid reque
 
 	resetList()
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(Effect.succeed(null))
 	const unauthorized = await handler.execute({
 		request: new Request('https://example.com/account/workflows.json'),
 	})
 	expect(unauthorized.status).toBe(401)
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce({
-		sessionUserId: '42',
-		userId: 42,
-		username: 'test-user',
-		email: 'user@example.com',
-		emailVerified: true,
-		emailVerificationDelivery: null,
-		displayName: 'user',
-		roles: ['user'],
-		permissions: [],
-		artifactOwnerIds: [],
-		mcpUser: {
-			userId: personIdFromStored('stable-user-1'),
-			email: 'user@example.com',
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed({
+			sessionUserId: '42',
+			userId: 42,
 			username: 'test-user',
+			email: 'user@example.com',
+			emailVerified: true,
+			emailVerificationDelivery: null,
 			displayName: 'user',
-		},
-		request: sessionRequestContext('stable-user-1'),
-	})
+			roles: ['user'],
+			permissions: [],
+			artifactOwnerIds: [],
+			mcpUser: {
+				userId: personIdFromStored('stable-user-1'),
+				email: 'user@example.com',
+				username: 'test-user',
+				displayName: 'user',
+			},
+			request: sessionRequestContext('stable-user-1'),
+		}),
+	)
 	const methodNotAllowed = await handler.execute({
 		request: new Request('https://example.com/account/workflows.json', {
 			method: 'PUT',

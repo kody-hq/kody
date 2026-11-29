@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -11,11 +12,19 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('#app/page-auth.ts', () => ({
-	requireAuthenticatedPageUser: () => mockModule.requireAuthenticatedPageUser(),
+	requireAuthenticatedPageUser: () =>
+		Effect.tryPromise({
+			try: () => mockModule.requireAuthenticatedPageUser(),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/orgs/repo.ts', () => ({
-	getOrgById: (db: unknown, id: string) => mockModule.getOrgById(db, id),
+	getOrgById: (db: unknown, id: string) =>
+		Effect.tryPromise({
+			try: () => mockModule.getOrgById(db, id),
+			catch: (error) => error as never,
+		}),
 }))
 
 const env = { APP_DB: {} } as Env

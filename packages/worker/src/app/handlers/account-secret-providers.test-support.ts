@@ -13,30 +13,33 @@ export * from './account-secret-providers.ts'
 export function testAccountSecretProvidersApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
 			if (request.method === 'GET') {
 				return operationResult(
-					await loadAccountSecretProvidersData({
-						env,
-						userId: ownerIdFromCaller({
-							request: user.request,
-							user: user.mcpUser,
+					await runEdge(
+						loadAccountSecretProvidersData({
+							env,
+							userId: ownerIdFromCaller({
+								request: user.request,
+								user: user.mcpUser,
+							}),
+							email: user.email,
+							approval: {
+								provider:
+									new URL(request.url).searchParams.get('provider') ??
+									undefined,
+								ref: new URL(request.url).searchParams.get('ref') ?? undefined,
+								packageId:
+									new URL(request.url).searchParams.get('package_id') ??
+									undefined,
+								packageName:
+									new URL(request.url).searchParams.get('package') ?? undefined,
+							},
 						}),
-						email: user.email,
-						approval: {
-							provider:
-								new URL(request.url).searchParams.get('provider') ?? undefined,
-							ref: new URL(request.url).searchParams.get('ref') ?? undefined,
-							packageId:
-								new URL(request.url).searchParams.get('package_id') ??
-								undefined,
-							packageName:
-								new URL(request.url).searchParams.get('package') ?? undefined,
-						},
-					}),
+					),
 				)
 			}
 			if (request.method !== 'POST') {

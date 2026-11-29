@@ -25,7 +25,7 @@ export const featureWebsiteCommunityPackage = Effect.fn(
 }) {
 	const { env, request, listingId } = input
 
-	let actor!: Awaited<ReturnType<typeof requireUserWithRole>>
+	let actor!: Effect.Success<ReturnType<typeof requireUserWithRole>>
 	const outcome1 = yield* Effect.gen(function* () {
 		actor = yield* requireUserWithRole(request, env, 'admin')
 	}).pipe(
@@ -57,23 +57,20 @@ export const featureWebsiteCommunityPackage = Effect.fn(
 
 	return yield* Effect.gen(function* () {
 		const listing = yield* setCommunityListingFeatured({
-					env,
-					listingId: listingId,
-					featured: parsed.data.featured,
-				})
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'admin',
-						action: 'community_listing_feature',
-						result: 'success',
-						email: actor.email,
-						ip: getRequestIp(request) ?? undefined,
-						path: new URL(request.url).pathname,
-						reason: `listing_id=${listing.id};featured=${parsed.data.featured}`,
-					}),
-			{ startImmediately: true },
-		)
+			env,
+			listingId: listingId,
+			featured: parsed.data.featured,
+		})
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'admin',
+			action: 'community_listing_feature',
+			result: 'success',
+			email: actor.email,
+			ip: getRequestIp(request) ?? undefined,
+			path: new URL(request.url).pathname,
+			reason: `listing_id=${listing.id};featured=${parsed.data.featured}`,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return operationResult({ ok: true as const, featured: listing.featured })
 	}).pipe(
 		Effect.catchCause((cause) =>

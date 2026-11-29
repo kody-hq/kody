@@ -1,7 +1,11 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { buildPackagePagePath } from '@kody-internal/shared/public-urls.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -64,7 +68,9 @@ export const handlePackageAppRequest = Effect.fn(
 	'package-app.handlePackageAppRequest',
 )(function* (request: Request, env: Env) {
 	const tagged = withPackageAppRequestId(request)
-	return yield* legacy(
+	// The request context lives in AsyncLocalStorage, so the handler must start
+	// inside `runWithRequestContext` for its async continuations to see it.
+	return yield* outbound(
 		'package-app.handlePackageAppRequest.runWithRequestContext',
 		() =>
 			runWithRequestContext(tagged.request, () =>
@@ -72,7 +78,8 @@ export const handlePackageAppRequest = Effect.fn(
 					handleTaggedPackageAppRequest(tagged.request, tagged.requestId, env),
 				),
 			),
-	)
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 })
 
 const handleTaggedPackageAppRequest = Effect.fn(
@@ -105,91 +112,92 @@ const handleTaggedPackageAppRequest = Effect.fn(
 		})
 	}
 	const org = yield* resolvePackageAppOrgOwnerByHandle({
-				env,
-				handle: packagePath.username,
-			})
+		env,
+		handle: packagePath.username,
+	})
 	const slugLookup = org
 		? yield* resolveSavedPackageForPackageAppSlug({
-						db: env.APP_DB,
-						userId: org.userId,
-						slug: packagePath.kodyId,
-					})
+				db: env.APP_DB,
+				userId: org.userId,
+				slug: packagePath.kodyId,
+			})
 		: null
 	const approvedPublishedCommit = yield* resolveInternetVisibleApprovedCommit({
-				env,
-				lookup: slugLookup,
-			})
+		env,
+		// effect-migration: needs packages/worker/src/app/package-app-internet-visible.ts:PackageAppSlugLookup it uses Awaited<ReturnType> of an Effect; should be Effect.Success
+		lookup: slugLookup as unknown as Parameters<
+			typeof resolveInternetVisibleApprovedCommit
+		>[0]['lookup'],
+	})
 	// Mirrors the app origin: a signed-in person who cannot run the app is
 	// served anonymously plus identity while they hold a live grant for it.
 	const serveAnonymously =
 		org && approvedPublishedCommit
 			? (
-					identity: Awaited<
+					identity: Effect.Success<
 						ReturnType<typeof resolvePackageAppIdentityOnlyVisitor>
 					> = null,
 					consentPrincipal: typeof identity = null,
 				) =>
-					runEdge(
-						Effect.gen(function* () {
-							return applyPackageAppCacheHeaders(
-								yield* servePackageAppRequest({
-											request,
-											env,
-											packagePath,
-											owner: {
-												userId: org.userId,
-												username: org.username,
-												email: '',
-												displayName: org.displayName,
-											},
-											visitor: null,
-											identity,
-											consentPrincipal: identity ? null : consentPrincipal,
-											approvedPublishedCommit,
-										}),
-								identity ? 'signed-in' : 'anonymous',
-							)
-						}),
-					)
+					Effect.gen(function* () {
+						return applyPackageAppCacheHeaders(
+							yield* servePackageAppRequest({
+								request,
+								env,
+								packagePath,
+								owner: {
+									userId: org.userId,
+									username: org.username,
+									email: '',
+									displayName: org.displayName,
+								},
+								visitor: null,
+								identity,
+								consentPrincipal: identity ? null : consentPrincipal,
+								approvedPublishedCommit,
+							}),
+							identity ? 'signed-in' : 'anonymous',
+						)
+					})
 			: null
 	const packageAppSession = yield* readPackageAppSession({
-				request,
-				env,
-				slug: packagePath.kodyId,
-			})
+		request,
+		env,
+		slug: packagePath.kodyId,
+	})
 	if (packageAppSession) {
 		const authorized = yield* authorizePackageAppVisitorForOrg({
-					env,
-					stableUserId: packageAppSession.session.stableUserId,
-					issuedAt: packageAppSession.issuedAt,
-					handle: packagePath.username,
-					kodyId: packagePath.kodyId,
-					credential: packageAppSession.session.credential,
-				})
+			env,
+			stableUserId: packageAppSession.session.stableUserId,
+			issuedAt: packageAppSession.issuedAt,
+			handle: packagePath.username,
+			kodyId: packagePath.kodyId,
+			credential: packageAppSession.session.credential,
+		})
 		if (authorized.kind === 'ok') {
 			const response = yield* servePackageAppRequest({
-						request,
-						env,
-						packagePath,
-						owner: authorized.owner,
-						visitor: authorized.visitor,
-						visitSession: packageAppVisitSessionFor({
-							parsed: packageAppSession,
-							handle: packagePath.username,
-							kodyId: packagePath.kodyId,
-						}),
-						...(authorized.agent ? { dispatch: { agent: true } } : {}),
-					})
+				request,
+				env,
+				packagePath,
+				owner: authorized.owner,
+				visitor: authorized.visitor,
+				visitSession: packageAppVisitSessionFor({
+					parsed: packageAppSession,
+					handle: packagePath.username,
+					kodyId: packagePath.kodyId,
+				}),
+				...(authorized.agent ? { dispatch: { agent: true } } : {}),
+			})
 			return applyPackageAppCacheHeaders(response, 'signed-in')
 		}
 		if (serveAnonymously) {
 			const identity = yield* resolvePackageAppIdentityOnlyVisitor({
-						env,
-						authorized,
-						handle: packagePath.username,
-						packagePath,
-						kodyId: slugLookup?.savedPackage.kodyId,
-					}).pipe(
+				env,
+				authorized,
+				handle: packagePath.username,
+				packagePath,
+				kodyId: slugLookup?.savedPackage.kodyId,
+			}).pipe(
 				Effect.catch((error: unknown) =>
 					Effect.sync(() => {
 						console.warn('package-app-identity-lookup-failed', error)
@@ -197,13 +205,9 @@ const handleTaggedPackageAppRequest = Effect.fn(
 					}),
 				),
 			)
-			return yield* legacy(
-				'package-app.handleTaggedPackageAppRequest.serveAnonymously',
-				() =>
-					serveAnonymously(
-						identity,
-						authorized.kind === 'forbidden' ? authorized.person : null,
-					),
+			return yield* serveAnonymously(
+				identity,
+				authorized.kind === 'forbidden' ? authorized.person : null,
 			)
 		}
 		if (authorized.kind === 'forbidden') {
@@ -222,11 +226,7 @@ const handleTaggedPackageAppRequest = Effect.fn(
 	}
 	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) {
-		if (serveAnonymously)
-			return yield* legacy(
-				'package-app.handleTaggedPackageAppRequest.serveAnonymously',
-				() => serveAnonymously(),
-			)
+		if (serveAnonymously) return yield* serveAnonymously()
 		if (requestHasSessionCookie(request)) {
 			logPackageAppAuthFailed({
 				requestId,
@@ -242,26 +242,26 @@ const handleTaggedPackageAppRequest = Effect.fn(
 		})
 	}
 	const canExecute = yield* viewerCanExecutePackageApp({
-				env,
-				viewer: user.mcpUser,
-				ownerId: org.userId,
-				appId: slugLookup?.savedPackage.id ?? null,
-			})
+		env,
+		viewer: user.mcpUser,
+		ownerId: org.userId,
+		appId: slugLookup?.savedPackage.id ?? null,
+	})
 	if (!canExecute) {
 		if (serveAnonymously) {
 			const username = user.mcpUser.username
 			const identity = username
 				? yield* resolvePackageAppIdentityOnlyVisitor({
-								env,
-								authorized: {
-									kind: 'forbidden',
-									visitorEmail: '',
-									person: { userId: user.mcpUser.userId, username },
-								},
-								handle: packagePath.username,
-								packagePath,
-								kodyId: slugLookup?.savedPackage.kodyId,
-							}).pipe(
+						env,
+						authorized: {
+							kind: 'forbidden',
+							visitorEmail: '',
+							person: { userId: user.mcpUser.userId, username },
+						},
+						handle: packagePath.username,
+						packagePath,
+						kodyId: slugLookup?.savedPackage.kodyId,
+					}).pipe(
 						Effect.catch((error: unknown) =>
 							Effect.sync(() => {
 								console.warn('package-app-identity-lookup-failed', error)
@@ -270,13 +270,9 @@ const handleTaggedPackageAppRequest = Effect.fn(
 						),
 					)
 				: null
-			return yield* legacy(
-				'package-app.handleTaggedPackageAppRequest.serveAnonymously',
-				() =>
-					serveAnonymously(
-						identity,
-						username ? { userId: user.mcpUser.userId, username } : null,
-					),
+			return yield* serveAnonymously(
+				identity,
+				username ? { userId: user.mcpUser.userId, username } : null,
 			)
 		}
 		return new Response(null, {
@@ -298,36 +294,34 @@ const handleTaggedPackageAppRequest = Effect.fn(
 		{ concurrency: 'unbounded' },
 	)
 	const response = yield* servePackageAppRequest({
-				request,
-				env,
-				packagePath,
-				owner: {
-					userId: org.userId,
-					username: org.username,
-					email:
-						org.userId === personalOrgIdForPerson(user.mcpUser)
-							? user.email
-							: '',
-					displayName: org.displayName,
-				},
-				visitor: {
-					userId: user.mcpUser.userId,
-					username: user.username,
-					role: binding?.role ?? null,
-				},
-				visitSession:
-					parsedAuthSession?.issuedAt !== undefined
-						? {
-								stableUserId: user.mcpUser.userId,
-								issuedAt: parsedAuthSession.issuedAt,
-								expiresAt: getAuthSessionExpiresAtMs({
-									rememberMe: parsedAuthSession.session.rememberMe,
-									issuedAt: parsedAuthSession.issuedAt,
-								}),
-								handle: packagePath.username,
-								kodyId: packagePath.kodyId,
-							}
-						: null,
-			})
+		request,
+		env,
+		packagePath,
+		owner: {
+			userId: org.userId,
+			username: org.username,
+			email:
+				org.userId === personalOrgIdForPerson(user.mcpUser) ? user.email : '',
+			displayName: org.displayName,
+		},
+		visitor: {
+			userId: user.mcpUser.userId,
+			username: user.username,
+			role: binding?.role ?? null,
+		},
+		visitSession:
+			parsedAuthSession?.issuedAt !== undefined
+				? {
+						stableUserId: user.mcpUser.userId,
+						issuedAt: parsedAuthSession.issuedAt,
+						expiresAt: getAuthSessionExpiresAtMs({
+							rememberMe: parsedAuthSession.session.rememberMe,
+							issuedAt: parsedAuthSession.issuedAt,
+						}),
+						handle: packagePath.username,
+						kodyId: packagePath.kodyId,
+					}
+				: null,
+	})
 	return applyPackageAppCacheHeaders(response, 'signed-in')
 })

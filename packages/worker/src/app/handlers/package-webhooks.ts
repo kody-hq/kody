@@ -42,7 +42,7 @@ type WebhookActionIntent = (typeof webhookActionIntents)[number]
 
 type AuthenticatedUser = WebhooksUser &
 	Pick<
-		NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>,
+		NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>,
 		'email' | 'request'
 	>
 
@@ -64,13 +64,17 @@ const authorizePackageWebhooks = Effect.fn(
 		return { status: 401 as const, error: 'Unauthorized.' as const }
 	}
 	const notFound = { status: 404 as const, error: 'Package not found.' }
-	const binding = yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, params.username)
+	const binding = yield* loadOrgBindingForSlug(
+		env.APP_DB,
+		user.mcpUser.userId,
+		params.username,
+	)
 	if (!binding) return notFound
 	const savedPackage = yield* resolveSavedPackage({
-				db: env.APP_DB,
-				userId: binding.org.id,
-				packageIdOrKodyId: params.kodyId.trim(),
-			})
+		db: env.APP_DB,
+		userId: binding.org.id,
+		packageIdOrKodyId: params.kodyId.trim(),
+	})
 	if (!savedPackage) return notFound
 	const boundRequest = deriveRequestContext({
 		user: user.mcpUser,
@@ -78,9 +82,9 @@ const authorizePackageWebhooks = Effect.fn(
 		orgBinding: binding,
 	})
 	const access = yield* computeEffectivePermissions({
-				env,
-				request: boundRequest,
-			})
+		env,
+		request: boundRequest,
+	})
 	const resource = packageResource(savedPackage)
 	if (!checkPermission(access, 'package:read', resource).allowed) {
 		return notFound
@@ -111,11 +115,11 @@ export const readPackageWebhooksData = Effect.fn(
 	return {
 		status: 200 as const,
 		data: yield* loadPackageWebhooksData({
-					env,
-					requestUrl: request.url,
-					user: access.user,
-					kodyId: access.packageKodyId,
-				}),
+			env,
+			requestUrl: request.url,
+			user: access.user,
+			kodyId: access.packageKodyId,
+		}),
 	}
 })
 
@@ -133,20 +137,17 @@ export function mintPackageWebhook(input: PackageWebhookInput) {
 		input,
 		'mint',
 		Effect.fnUntraced(function* (target) {
-			if (
-				!input.createInstance &&
-				(yield* isWebhookUrlMinted(target))
-			)
+			if (!input.createInstance && (yield* isWebhookUrlMinted(target)))
 				return yield* Effect.fail(
 					new McpCallerError(
 						'This webhook already has a URL. Rotate it to issue a new one, or mint another URL with a label.',
 					),
 				)
 			const minted = yield* mintWebhookUrlForUser({
-						...target,
-						createInstance: input.createInstance === true,
-						instanceLabel: input.instanceLabel?.trim() || null,
-					})
+				...target,
+				createInstance: input.createInstance === true,
+				instanceLabel: input.instanceLabel?.trim() || null,
+			})
 			return {
 				revealed: yield* revealForUi({
 					...target,
@@ -202,32 +203,32 @@ export const removeOrphanedPackageWebhookEndpoint = Effect.fn(
 	const endpointId = input.endpointId.trim()
 	const audit = (result: 'success' | 'failure', reason?: string) =>
 		logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'webhook_endpoint_delete',
-					result,
-					email: user.email,
-					ip: getRequestIp(request) ?? undefined,
-					path: new URL(request.url).pathname,
-					reason: [
-						`package=${packageKodyId}`,
-						`endpoint=${endpointId}`,
-						...(reason ? [reason] : []),
-					].join(' '),
-				})
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'webhook_endpoint_delete',
+			result,
+			email: user.email,
+			ip: getRequestIp(request) ?? undefined,
+			path: new URL(request.url).pathname,
+			reason: [
+				`package=${packageKodyId}`,
+				`endpoint=${endpointId}`,
+				...(reason ? [reason] : []),
+			].join(' '),
+		})
 	const failure = 'Unable to remove the webhook URL.'
 	return yield* Effect.gen(function* () {
 		const removed = yield* deleteOrphanedWebhookEndpointForUser({
-					env,
-					request: user.request,
-					baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
-					userId: ownerIdFromCaller({
-						request: user.request,
-						user: user.mcpUser,
-					}),
-					kodyId: packageKodyId,
-					endpointId,
-				})
+			env,
+			request: user.request,
+			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
+			userId: ownerIdFromCaller({
+				request: user.request,
+				user: user.mcpUser,
+			}),
+			kodyId: packageKodyId,
+			endpointId,
+		})
 		yield* audit('success', `webhook=${removed.name}`)
 		const payload: PackageWebhooksActionPayload = { ok: true }
 		return operationResult(payload)
@@ -302,25 +303,22 @@ const changePackageWebhook = Effect.fn('package-webhooks.changePackageWebhook')(
 		}
 
 		const audit = (result: 'success' | 'failure', reason?: string) =>
-			Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: auditActionFor(intent),
-						result,
-						email: user.email,
-						ip: getRequestIp(request) ?? undefined,
-						path: new URL(request.url).pathname,
-						reason: [
-							`package=${packageKodyId}`,
-							`webhook=${webhookName}`,
-							...(input.endpointId ? [`endpoint=${input.endpointId}`] : []),
-							...(input.createInstance ? ['createInstance'] : []),
-							...(reason ? [reason] : []),
-						].join(' '),
-					}),
-				{ startImmediately: true },
-			)
+			logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'account',
+				action: auditActionFor(intent),
+				result,
+				email: user.email,
+				ip: getRequestIp(request) ?? undefined,
+				path: new URL(request.url).pathname,
+				reason: [
+					`package=${packageKodyId}`,
+					`webhook=${webhookName}`,
+					...(input.endpointId ? [`endpoint=${input.endpointId}`] : []),
+					...(input.createInstance ? ['createInstance'] : []),
+					...(reason ? [reason] : []),
+				].join(' '),
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 		return yield* Effect.gen(function* () {
 			const { revealed, approvalUrl } = yield* apply({
@@ -377,17 +375,17 @@ const revealForUi = Effect.fn('package-webhooks.revealForUi')(
 		endpointId?: string | null
 	}): Effect.fn.Return<PackageWebhookRevealedUrl, unknown> {
 		const revealed = yield* revealWebhookUrlForWebsite({
-					env: input.env,
-					userId: input.userId,
-					email: input.email,
-					username: input.username,
-					requestUrl: input.requestUrl,
-					target: {
-						kodyId: input.packageKodyId,
-						webhookName: input.webhookName,
-						endpointId: input.endpointId,
-					},
-				})
+			env: input.env,
+			userId: input.userId,
+			email: input.email,
+			username: input.username,
+			requestUrl: input.requestUrl,
+			target: {
+				kodyId: input.packageKodyId,
+				webhookName: input.webhookName,
+				endpointId: input.endpointId,
+			},
+		})
 		return {
 			id: packageWebhookItemId({
 				packageKodyId: input.packageKodyId,

@@ -1,9 +1,11 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -83,19 +85,21 @@ const { adminOperationOutcome } =
 const read = () =>
 	adminOperationOutcome(async () => {
 		const env = createRolesTestEnv() as unknown as Env
-		await requireUserWithPermission(
-			new Request('https://example.com/admin/roles', {
-				headers: { Accept: 'application/json' },
-			}),
-			env,
-			'read:role:any',
+		await runEdge(
+			requireUserWithPermission(
+				new Request('https://example.com/admin/roles', {
+					headers: { Accept: 'application/json' },
+				}),
+				env,
+				'read:role:any',
+			),
 		)
-		return loadAdminRolesData(env)
+		return runEdge(loadAdminRolesData(env))
 	})
 
 test('admin roles API returns 403 without read:role:any permission', async () => {
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		createAdminActor(['user']),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(createAdminActor(['user'])),
 	)
 	const response = await read()
 	expect(response.status).toBe(403)

@@ -7,13 +7,13 @@ export * from './account-profile.ts'
 export function testAccountProfileApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
 
 			if (request.method === 'GET') {
-				return operationResult(await loadAccountProfileData(user, env))
+				return operationResult(await runEdge(loadAccountProfileData(user, env)))
 			}
 
 			if (request.method !== 'POST') {

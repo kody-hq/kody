@@ -1,14 +1,15 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	getMcpServerSettingById: vi.fn(),
-	loadFittedMcpServerLogo: vi.fn(),
-	loadOrgBindingForSlug: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getMcpServerSettingById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadFittedMcpServerLogo: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadOrgBindingForSlug: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -37,47 +38,55 @@ const personalOrgId = ownerIdFromStored('user-1')
 const teamOrgId = ownerIdFromStored('org-acme')
 
 function logoOk() {
-	mockModule.getMcpServerSettingById.mockResolvedValueOnce({
-		id: 's1',
-		logoKey: 'user-mcp-server-logos/org-acme/s1/abc.webp',
-		logoContentType: 'image/webp',
-		logoSource: 'favicon',
-		faviconSourceHost: 'example.com',
-	})
-	mockModule.loadFittedMcpServerLogo.mockResolvedValueOnce({
-		body: new Blob([Uint8Array.from([1, 2, 3])]).stream(),
-		size: 3,
-		httpEtag: '"abc"',
-		contentType: 'image/webp',
-		cacheControl: 'private, no-store',
-	})
+	mockModule.getMcpServerSettingById.mockReturnValueOnce(
+		Effect.succeed({
+			id: 's1',
+			logoKey: 'user-mcp-server-logos/org-acme/s1/abc.webp',
+			logoContentType: 'image/webp',
+			logoSource: 'favicon',
+			faviconSourceHost: 'example.com',
+		}),
+	)
+	mockModule.loadFittedMcpServerLogo.mockReturnValueOnce(
+		Effect.succeed({
+			body: new Blob([Uint8Array.from([1, 2, 3])]).stream(),
+			size: 3,
+			httpEtag: '"abc"',
+			contentType: 'image/webp',
+			cacheControl: 'private, no-store',
+		}),
+	)
 }
 
 test('MCP server logo route is owner-scoped and private', async () => {
 	const handler = createMcpServerLogoHandler({} as Env)
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(Effect.succeed(null))
 	const anonymous = await handler({
 		request: new Request('https://example.com/account/mcp-servers/logos/s1'),
 		params: { serverId: 's1' },
 	} as never)
 	expect(anonymous.status).toBe(404)
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce({
-		mcpUser: { userId: personIdFromStored('user-1') },
-		request: { org: { id: personalOrgId, slug: 'user-1' } },
-	})
-	mockModule.getMcpServerSettingById.mockResolvedValueOnce(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed({
+			mcpUser: { userId: personIdFromStored('user-1') },
+			request: { org: { id: personalOrgId, slug: 'user-1' } },
+		}),
+	)
+	mockModule.getMcpServerSettingById.mockReturnValueOnce(Effect.succeed(null))
 	const missing = await handler({
 		request: new Request('https://example.com/account/mcp-servers/logos/s1'),
 		params: { serverId: 's1' },
 	} as never)
 	expect(missing.status).toBe(404)
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce({
-		mcpUser: { userId: personIdFromStored('user-1') },
-		request: { org: { id: personalOrgId, slug: 'user-1' } },
-	})
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed({
+			mcpUser: { userId: personIdFromStored('user-1') },
+			request: { org: { id: personalOrgId, slug: 'user-1' } },
+		}),
+	)
 	logoOk()
 	const ok = await handler({
 		request: new Request('https://example.com/account/mcp-servers/logos/s1'),
@@ -95,15 +104,19 @@ test('MCP server logo route is owner-scoped and private', async () => {
 
 test('MCP server logo uses the team org from a same-origin Referer', async () => {
 	const handler = createMcpServerLogoHandler({ APP_DB: {} } as Env)
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce({
-		mcpUser: { userId: personIdFromStored('user-1') },
-		// Logo path is person-scoped, so request.org stays personal.
-		request: { org: { id: personalOrgId, slug: 'user-1' } },
-	})
-	mockModule.loadOrgBindingForSlug.mockResolvedValueOnce({
-		org: { id: teamOrgId, slug: 'acme' },
-		role: 'member',
-	})
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed({
+			mcpUser: { userId: personIdFromStored('user-1') },
+			// Logo path is person-scoped, so request.org stays personal.
+			request: { org: { id: personalOrgId, slug: 'user-1' } },
+		}),
+	)
+	mockModule.loadOrgBindingForSlug.mockReturnValueOnce(
+		Effect.succeed({
+			org: { id: teamOrgId, slug: 'acme' },
+			role: 'member',
+		}),
+	)
 	logoOk()
 
 	const ok = await handler({

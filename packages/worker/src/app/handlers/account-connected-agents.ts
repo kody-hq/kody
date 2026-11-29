@@ -65,9 +65,9 @@ export const loadAccountConnectedAgentsData = Effect.fn(
 	const { personId, orgId } = connectedAgentsScope(input.user)
 	const helpers = yield* resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
 	const state = yield* loadInboundMcpConnectionState(helpers, personId, {
-				env: input.env,
-				orgId,
-			})
+		env: input.env,
+		orgId,
+	})
 
 	return {
 		ok: true as const,
@@ -81,7 +81,7 @@ export const loadAccountConnectedAgentsData = Effect.fn(
 type AgentMutationContext = {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 }
 export const revokeAccountConnectedAgent = Effect.fn(
 	'account-connected-agents.revokeAccountConnectedAgent',
@@ -104,21 +104,21 @@ export const revokeAccountConnectedAgent = Effect.fn(
 
 	const { personId, orgId } = connectedAgentsScope(user)
 	const revoked = yield* revokeConnectedMcpAgent({
-				helpers,
-				userId: personId,
-				clientId: clientId,
-				orgId,
-				env,
-			})
+		helpers,
+		userId: personId,
+		clientId: clientId,
+		orgId,
+		env,
+	})
 	if ('error' in revoked) {
 		// Retry cleanup when grants are already gone but subscription
 		// rows may have survived a prior partial revoke.
 		if (!revoked.clientRemains) {
 			yield* deleteMcpEventSubscriptionsForOauthClient({
-						db: env.APP_DB,
-						oauthClientId: clientId,
-						userId: personId,
-					})
+				db: env.APP_DB,
+				oauthClientId: clientId,
+				userId: personId,
+			})
 		}
 		return operationResult(
 			{ ok: false as const, error: 'Connected agent not found.' as const },
@@ -127,24 +127,21 @@ export const revokeAccountConnectedAgent = Effect.fn(
 	}
 	if (!revoked.clientRemains) {
 		yield* deleteMcpEventSubscriptionsForOauthClient({
-					db: env.APP_DB,
-					oauthClientId: clientId,
-					userId: personId,
-				})
+			db: env.APP_DB,
+			oauthClientId: clientId,
+			userId: personId,
+		})
 	}
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'oauth',
-					action: 'mcp_inbound_grant_revoke',
-					result: 'success',
-					email: user.email,
-					ip: getRequestIp(request) ?? undefined,
-					path: new URL(request.url).pathname,
-					clientId: clientId,
-				}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'oauth',
+		action: 'mcp_inbound_grant_revoke',
+		result: 'success',
+		email: user.email,
+		ip: getRequestIp(request) ?? undefined,
+		path: new URL(request.url).pathname,
+		clientId: clientId,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return operationResult({ ok: true as const })
 })

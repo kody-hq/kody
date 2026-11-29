@@ -1,6 +1,7 @@
+import * as Effect from 'effect/Effect'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { beforeAll, expect, test, vi } from 'vitest'
+import { beforeAll, expect, test, vi, type Mock } from 'vitest'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -15,13 +16,13 @@ import {
 } from '#universal/email-claim-errors.ts'
 
 const lifecycleMocks = vi.hoisted(() => ({
-	scheduleUserCreatedEvent: vi.fn(),
+	scheduleUserCreatedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
 	scheduleUserCreatedEvent: (...args: Array<unknown>) =>
 		lifecycleMocks.scheduleUserCreatedEvent(...args),
-	scheduleUserDeletedEvent: vi.fn(),
+	scheduleUserDeletedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 const { createAuthHandler } = await import('#app/handlers/auth.ts')

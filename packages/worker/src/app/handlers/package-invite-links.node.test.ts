@@ -1,11 +1,11 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	scope: vi.fn(),
-	create: vi.fn(),
-	revoke: vi.fn(),
-	list: vi.fn(),
+	create: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	revoke: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	list: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/handlers/package-collaborators.ts', () => ({
 	loadCollaboratorsScope: (...args: Array<unknown>) =>
@@ -20,7 +20,11 @@ vi.mock('#worker/orgs/invite-links.ts', async (original) => ({
 	revokeOrgInviteLink: mocks.revoke,
 	listActiveOrgInviteLinks: mocks.list,
 	generateInviteLinkToken: () => 'one-time-token',
-	hashInviteLinkToken: async () => 'token-hash',
+	hashInviteLinkToken: () =>
+		Effect.tryPromise({
+			try: async () => 'token-hash',
+			catch: (error) => error as never,
+		}),
 }))
 import {
 	createPackageInviteLink,
@@ -43,8 +47,12 @@ beforeEach(() => {
 		kind: 'ready',
 		scope: { org: { id: 'org' }, savedPackage: { id: 'package' } },
 	})
-	mocks.create.mockResolvedValue({ id: 'link', expiresAt: null, maxUses: 1 })
-	mocks.list.mockRejectedValue(new Error('List read unavailable'))
+	mocks.create.mockReturnValue(
+		Effect.succeed({ id: 'link', expiresAt: null, maxUses: 1 }),
+	)
+	mocks.list.mockReturnValue(
+		Effect.fail(new Error('List read unavailable')) as never,
+	)
 })
 test('accepted creation returns its one-time link without a postwrite list read', async () => {
 	const result = await runEdge(createPackageInviteLink(input))

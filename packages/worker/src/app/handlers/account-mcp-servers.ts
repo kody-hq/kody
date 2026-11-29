@@ -6,7 +6,10 @@ import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { requireAuthenticatedPageUser } from '#app/page-auth.ts'
-import { callCapabilityAsWebsite } from '#app/website-capability.ts'
+import {
+	callCapabilityAsWebsite,
+	type WebsiteCapabilityCaller,
+} from '#app/website-capability.ts'
 import { mcpServerAddCapability } from '#mcp/capabilities/mcp-servers/mcp-server-add.ts'
 import { mcpServerReconnectCapability } from '#mcp/capabilities/mcp-servers/mcp-server-reconnect.ts'
 import { mcpServerRemoveCapability } from '#mcp/capabilities/mcp-servers/mcp-server-remove.ts'
@@ -47,7 +50,7 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { waitUntil } from 'cloudflare:workers'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 /**
@@ -71,15 +74,15 @@ const callbackRequestForServer = Effect.fn(
 	)
 	if (!serverId) return fallback
 	const ownerId = yield* getMcpServerOwnerId({
-				db: input.env.APP_DB,
-				id: serverId,
-			})
+		db: input.env.APP_DB,
+		id: serverId,
+	})
 	if (!ownerId || ownerId === fallback.org.id) return fallback
 	const orgBinding = yield* loadOrgBindingForOrg(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				ownerId,
-			)
+		input.env.APP_DB,
+		input.user.mcpUser.userId,
+		ownerId,
+	)
 	if (!orgBinding) return fallback
 	const request = deriveRequestContext({
 		user: input.user.mcpUser,
@@ -133,45 +136,47 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 					serverId,
 					authorizationNeeded,
 					lastError,
-				} = yield* hub.handleOAuthCallback({
-							url: request.url,
-							callbackUrl: oauth.callbackUrl,
-							actor: mcpOAuthAttemptActorFromIds({
-								ownerOrgId: ownerId,
-								personId: user.mcpUser.userId,
-							}),
-						}).pipe(
-					Effect.catch((error) =>
-						Effect.succeed({
-							authSuccess: false,
-							authError: getErrorMessage(error),
-							serverName: null,
-							serverId: null,
-							authorizationNeeded: false,
-							lastError: null,
+				} = yield* hub
+					.handleOAuthCallback({
+						url: request.url,
+						callbackUrl: oauth.callbackUrl,
+						actor: mcpOAuthAttemptActorFromIds({
+							ownerOrgId: ownerId,
+							personId: user.mcpUser.userId,
 						}),
-					),
-				)
+					})
+					.pipe(
+						Effect.catch((error) =>
+							Effect.succeed({
+								authSuccess: false,
+								authError: getErrorMessage(error),
+								serverName: null,
+								serverId: null,
+								authorizationNeeded: false,
+								lastError: null,
+							}),
+						),
+					)
 				const enrichedAuthError = authError
 					? enrichMcpOAuthProviderError(authError, oauth)
 					: authError
 
 				if (serverId && authSuccess && !lastError) {
 					yield* setMcpServerLastError({
-								env,
-								userId: ownerId,
-								id: serverId,
-								lastError: null,
-							}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
+						env,
+						userId: ownerId,
+						id: serverId,
+						lastError: null,
+					}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
 				} else if (serverId && lastError) {
 					yield* setMcpServerLastError({
-								env,
-								userId: ownerId,
-								id: serverId,
-								lastError: enrichedAuthError
-									? { ...lastError, message: enrichedAuthError }
-									: lastError,
-							}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
+						env,
+						userId: ownerId,
+						id: serverId,
+						lastError: enrichedAuthError
+							? { ...lastError, message: enrichedAuthError }
+							: lastError,
+					}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
 				}
 
 				const returnToOnboarding =
@@ -226,11 +231,16 @@ const handleAddAction = Effect.fn('account-mcp-servers.handleAddAction')(
 		request: Request
 	}) {
 		const bearerToken = input.bearerToken?.trim()
-		const added = yield* callCapabilityAsWebsite(input, mcpServerAddCapability, {
-					name: input.name.trim(),
-					url: input.url.trim(),
-					...(bearerToken ? { bearerToken } : {}),
-				})
+		// effect-migration: needs packages/worker/src/app/website-capability.ts:WebsiteUser it types the user as Awaited<ReturnType> of an Effect; should be Effect.Success
+		const added = yield* callCapabilityAsWebsite(
+			input as unknown as WebsiteCapabilityCaller,
+			mcpServerAddCapability,
+			{
+				name: input.name.trim(),
+				url: input.url.trim(),
+				...(bearerToken ? { bearerToken } : {}),
+			},
+		)
 		return operationResult({
 			ok: true as const,
 			selectedServerId: added.id,
@@ -253,9 +263,13 @@ const handleConnectionAction = Effect.fn(
 	kind: 'reconnect' | 'refresh'
 }) {
 	if (input.kind === 'reconnect') {
-		const result = yield* callCapabilityAsWebsite(input, mcpServerReconnectCapability, {
-					server: input.id,
-				})
+		const result = yield* callCapabilityAsWebsite(
+			input as unknown as WebsiteCapabilityCaller,
+			mcpServerReconnectCapability,
+			{
+				server: input.id,
+			},
+		)
 		return operationResult({
 			ok: true as const,
 			selectedServerId: result.id,
@@ -279,24 +293,24 @@ const handleConnectionAction = Effect.fn(
 	const result = yield* hub.refreshServer({ serverId: setting.id })
 	if (result.state === 'ready') {
 		yield* setMcpServerLastError({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					id: setting.id,
-					lastError: null,
-				}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
+			env: input.env,
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			id: setting.id,
+			lastError: null,
+		}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
 	} else if (result.lastError) {
 		yield* setMcpServerLastError({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					id: setting.id,
-					lastError: result.lastError!,
-				}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
+			env: input.env,
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			id: setting.id,
+			lastError: result.lastError!,
+		}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
 	}
 	return operationResult(connectionOutcome(input, setting, result))
 })
@@ -310,10 +324,14 @@ const handleSetEnabledAction = Effect.fn(
 	enabled: boolean
 	request: Request
 }) {
-	const updated = yield* callCapabilityAsWebsite(input, mcpServerSetEnabledCapability, {
-				server: input.id,
-				enabled: input.enabled,
-			})
+	const updated = yield* callCapabilityAsWebsite(
+		input as unknown as WebsiteCapabilityCaller,
+		mcpServerSetEnabledCapability,
+		{
+			server: input.id,
+			enabled: input.enabled,
+		},
+	)
 	return operationResult({ ok: true as const, selectedServerId: updated.id })
 })
 
@@ -335,16 +353,16 @@ const handleSetUsageAction = Effect.fn(
 	const allowedPackageIds =
 		usageMode === 'packages' ? input.allowedPackageIds : []
 	const updated = yield* setMcpServerUsage({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				id: setting.id,
-				usageMode,
-				allowedPackageIds,
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		env: input.env,
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		id: setting.id,
+		usageMode,
+		allowedPackageIds,
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	return operationResult({ ok: true as const, selectedServerId: updated.id })
 })
 
@@ -355,9 +373,13 @@ const handleDeleteAction = Effect.fn('account-mcp-servers.handleDeleteAction')(
 		id: string
 		request: Request
 	}) {
-		const deleted = yield* callCapabilityAsWebsite(input, mcpServerRemoveCapability, {
-					server: input.id,
-				})
+		const deleted = yield* callCapabilityAsWebsite(
+			input as unknown as WebsiteCapabilityCaller,
+			mcpServerRemoveCapability,
+			{
+				server: input.id,
+			},
+		)
 		if (!deleted.removed) {
 			return operationResult(
 				{ ok: false as const, error: 'MCP server not found.' as const },
@@ -385,9 +407,9 @@ const handleOAuthClientAction = Effect.fn(
 	kind: 'set' | 'remove'
 }) {
 	yield* authorize(
-			{ env: input.env, request: input.user.request },
-			'integration:write',
-		)
+		{ env: input.env, request: input.user.request },
+		'integration:write',
+	)
 	const setting = yield* requireSetting(input)
 	let client: { clientId: string; clientSecret: string } | null = null
 	if (input.kind === 'set') {
@@ -401,19 +423,19 @@ const handleOAuthClientAction = Effect.fn(
 		client = { clientId: parsed.clientId, clientSecret: parsed.clientSecret }
 	}
 	const change = yield* setMcpServerPreRegisteredOAuthClient({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				personId: input.user.mcpUser.userId,
-				id: setting.id,
-				callbackUrl: resolveMcpServerOAuthClientUrls({
-					env: input.env,
-					requestUrl: input.request.url,
-				}).callbackUrl,
-				client,
-			})
+		env: input.env,
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		personId: input.user.mcpUser.userId,
+		id: setting.id,
+		callbackUrl: resolveMcpServerOAuthClientUrls({
+			env: input.env,
+			requestUrl: input.request.url,
+		}).callbackUrl,
+		client,
+	})
 	if (!change.changed) {
 		return operationResult(
 			{
@@ -424,22 +446,22 @@ const handleOAuthClientAction = Effect.fn(
 		)
 	}
 	yield* recordOrgAuditEvent(
-				orgAuditWriterFromRequest(input.env, input.user.request),
-				{
-					orgId: input.user.request.org.id,
-					action: client
-						? change.previousClientId
-							? 'mcp_server.oauth_client_replaced'
-							: 'mcp_server.oauth_client_set'
-						: 'mcp_server.oauth_client_removed',
-					resourceType: 'mcp_server',
-					resourceId: setting.id,
-					details: {
-						serverName: setting.name,
-						clientId: client?.clientId ?? change.previousClientId,
-					},
-				},
-			)
+		orgAuditWriterFromRequest(input.env, input.user.request),
+		{
+			orgId: input.user.request.org.id,
+			action: client
+				? change.previousClientId
+					? 'mcp_server.oauth_client_replaced'
+					: 'mcp_server.oauth_client_set'
+				: 'mcp_server.oauth_client_removed',
+			resourceType: 'mcp_server',
+			resourceId: setting.id,
+			details: {
+				serverName: setting.name,
+				clientId: client?.clientId ?? change.previousClientId,
+			},
+		},
+	)
 	return operationResult({
 		...connectionOutcome(input, setting, change.connection),
 		oauthClientId: client?.clientId ?? null,
@@ -453,13 +475,13 @@ const requireSetting = Effect.fn('account-mcp-servers.requireSetting')(
 			return yield* Effect.fail(new Error('MCP server id is required.'))
 		}
 		const setting = yield* getMcpServerSettingById({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					id,
-				})
+			env: input.env,
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			id,
+		})
 		if (!setting) {
 			return yield* Effect.fail(new Error('MCP server not found.'))
 		}

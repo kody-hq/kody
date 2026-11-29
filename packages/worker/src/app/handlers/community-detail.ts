@@ -1,8 +1,13 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+	r2,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { toPublicCommunityListing } from '#app/community-public.ts'
@@ -45,15 +50,20 @@ const loadCommunityOgIconDataUri = Effect.fn(
 	listing: CommunityListingRecord
 }): Effect.fn.Return<string, unknown> {
 	const outcome1 = yield* Effect.gen(function* () {
-		const { descriptor, object } = yield* getCommunityIconObject({
-					env: input.env,
-					listing: input.listing,
-					iconCommit: input.listing.iconCommit,
-				})
+		// effect-migration: needs packages/worker/src/community/community-icon.ts:getCommunityIconObject its descriptor infers as unknown through the outbound cachified call
+		const { descriptor: iconDescriptor, object } =
+			yield* getCommunityIconObject({
+				env: input.env,
+				listing: input.listing,
+				iconCommit: input.listing.iconCommit,
+			})
+		const descriptor = iconDescriptor as {
+			contentType: string
+			byteLength: number
+		}
 		const bytes = new Uint8Array(
-			yield* legacy(
-				'community-detail.loadCommunityOgIconDataUri.arrayBuffer',
-				() => object.arrayBuffer(),
+			yield* r2('community-detail.loadCommunityOgIconDataUri.arrayBuffer', () =>
+				object.arrayBuffer(),
 			),
 		)
 		if (
@@ -66,9 +76,9 @@ const loadCommunityOgIconDataUri = Effect.fn(
 		}
 		if (descriptor.contentType === 'image/webp') {
 			const png = yield* convertIconRasterToPng({
-						images: input.env.IMAGES,
-						bytes,
-					})
+				images: input.env.IMAGES,
+				bytes,
+			})
 			return { value: `data:image/png;base64,${bytesToBase64(png)}` }
 		}
 	}).pipe(
@@ -98,10 +108,10 @@ export function createCommunityDetailOgImageHandler(env: Env) {
 			Effect.gen(function* () {
 				const listingId = params.listingId
 				const listing = yield* getCommunityListingWithAggregates({
-							env,
-							listingId,
-							includeDelisted: false,
-						})
+					env,
+					listingId,
+					includeDelisted: false,
+				})
 				if (!listing) {
 					return new Response('Not found', { status: 404 as const })
 				}
@@ -118,21 +128,22 @@ export function createCommunityDetailOgImageHandler(env: Env) {
 				// the OG renderer pulls in satori and @resvg/resvg-wasm plus two wasm
 				// binaries, which would otherwise bloat isolate cold starts for a
 				// route that is only hit by social-media crawlers.
-				const { renderCommunityOgImage } = yield* legacy(
+				const { renderCommunityOgImage } = yield* outbound(
 					'community-detail.createCommunityDetailOgImageHandler.import.og-image',
 					() => import('#worker/community/og-image.ts'),
-				)
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
 				const png = yield* renderCommunityOgImage({
-							name: publicListing.name,
-							description: publicListing.description,
-							ownerUsername: publicListing.ownerUsername,
-							averageStars: publicListing.averageStars,
-							ratingCount: publicListing.ratingCount,
-							forkCount: publicListing.forkCount,
-							iconDataUri,
-							theme,
-							assets: env.ASSETS,
-						})
+					name: publicListing.name,
+					description: publicListing.description,
+					ownerUsername: publicListing.ownerUsername,
+					averageStars: publicListing.averageStars,
+					ratingCount: publicListing.ratingCount,
+					forkCount: publicListing.forkCount,
+					iconDataUri,
+					theme,
+					assets: env.ASSETS,
+				})
 
 				return new Response(png, {
 					status: 200 as const,
@@ -179,12 +190,12 @@ export const reportWebsiteCommunityPackage = Effect.fn(
 
 	return yield* Effect.gen(function* () {
 		yield* reportCommunityListing({
-					env,
-					// Reports identify the acting person, not their personal org.
-					userId: personalOrgId(user.mcpUser.userId),
-					listingId: listingId,
-					reason: parsedReason.data,
-				})
+			env,
+			// Reports identify the acting person, not their personal org.
+			userId: personalOrgId(user.mcpUser.userId),
+			listingId: listingId,
+			reason: parsedReason.data,
+		})
 		return operationResult({ ok: true as const })
 	}).pipe(
 		Effect.catchCause((cause) =>

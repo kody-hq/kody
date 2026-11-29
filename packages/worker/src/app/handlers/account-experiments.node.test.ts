@@ -1,17 +1,18 @@
+import * as Effect from 'effect/Effect'
 import type * as accountExperimentsData from '#app/account-experiments-data.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { loadExperimentsPage } from '../../../start/server/account-collections.ts'
 import { testAccountExperimentsApiHandler } from './account-experiments.test-support.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	requireAuthenticatedPageUser: vi.fn(),
-	loadAccountExperimentsData: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadAccountExperimentsData: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	setExperimentsOptIn: vi.fn<typeof accountExperimentsData.setExperimentsOptIn>(
-		async () => undefined,
+		() => Effect.succeed(undefined),
 	),
 }))
 
@@ -83,16 +84,22 @@ test('native experiments loader requires authentication and returns persisted op
 		status: 302,
 		headers: { Location: '/login' },
 	})
-	mockModule.requireAuthenticatedPageUser.mockResolvedValueOnce(loginRedirect)
+	mockModule.requireAuthenticatedPageUser.mockReturnValueOnce(
+		Effect.succeed(loginRedirect),
+	)
 	await expect(loadExperimentsPage({ data: {} })).rejects.toMatchObject({
 		options: { href: '/login', statusCode: 302 },
 	})
-	mockModule.requireAuthenticatedPageUser.mockResolvedValueOnce(createUser())
-	mockModule.loadAccountExperimentsData.mockResolvedValueOnce({
-		ok: true,
-		experimentsOptIn: false,
-		experiments: [],
-	})
+	mockModule.requireAuthenticatedPageUser.mockReturnValueOnce(
+		Effect.succeed(createUser()),
+	)
+	mockModule.loadAccountExperimentsData.mockReturnValueOnce(
+		Effect.succeed({
+			ok: true,
+			experimentsOptIn: false,
+			experiments: [],
+		}),
+	)
 	const result = await loadExperimentsPage({ data: {} })
 	expect(result.payload).toEqual({
 		ok: true,
@@ -110,7 +117,7 @@ test('account experiments API persists opt-in and opt-out with audit', async () 
 	const handler = testAccountExperimentsApiHandler(env)
 	const url = new URL('https://kody.example/account/experiments.json')
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	const unauthorized = await handler.execute({
 		request: new Request(url, { method: 'GET' }),
 		params: {},
@@ -119,9 +126,9 @@ test('account experiments API persists opt-in and opt-out with audit', async () 
 	expect(unauthorized.status).toBe(401)
 
 	const user = createUser()
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(user)
-	mockModule.loadAccountExperimentsData.mockRejectedValue(
-		new Error('Preference read unavailable'),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(user))
+	mockModule.loadAccountExperimentsData.mockReturnValue(
+		Effect.fail(new Error('Preference read unavailable')) as never,
 	)
 	const optIn = await handler.execute({
 		request: new Request(url, {

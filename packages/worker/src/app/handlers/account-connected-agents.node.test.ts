@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import {
 	createAuthCookie,
@@ -15,7 +17,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
@@ -27,7 +29,7 @@ const userOneSession: AuthSession = {
 }
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -96,13 +98,15 @@ test('connected agents API lists unique inbound clients and revokes every grant 
 		}),
 	}
 	const signIn = (emailVerified: boolean) =>
-		mockModule.readAuthenticatedAppUser.mockResolvedValue({
-			email: userOneSession.email,
-			emailVerified,
-			mcpUser: { userId: userOneSession.stableUserId },
-		})
+		mockModule.readAuthenticatedAppUser.mockReturnValue(
+			Effect.succeed({
+				email: userOneSession.email,
+				emailVerified,
+				mcpUser: { userId: userOneSession.stableUserId },
+			}),
+		)
 	signIn(true)
-	const cookie = await createAuthCookie(userOneSession, false)
+	const cookie = await runEdge(createAuthCookie(userOneSession, false))
 	const meter = createInMemoryUserMeterEnv()
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
@@ -112,11 +116,13 @@ test('connected agents API lists unique inbound clients and revokes every grant 
 		.prepare(`INSERT INTO users (username, email, password_hash, stable_user_id)
 		VALUES ('one', 'one@example.com', 'hash', ?)`)
 		.run(userOneSession.stableUserId)
-	await provisionPersonalOrg(createD1FromSqlite(sqlite), {
-		stableUserId: userOneSession.stableUserId,
-		username: 'one',
-		createdAt: new Date().toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(createD1FromSqlite(sqlite), {
+			stableUserId: userOneSession.stableUserId,
+			username: 'one',
+			createdAt: new Date().toISOString(),
+		}),
+	)
 
 	const insertSubscription = sqlite.prepare(
 		`INSERT INTO mcp_event_subscriptions (
@@ -187,20 +193,24 @@ test('connected agents API lists unique inbound clients and revokes every grant 
 	expect(unverified.data).toMatchObject({ mcpServerUrl: '' })
 	signIn(true)
 
-	await recordInboundMcpConnectionLastUsed({
-		env: meter.env,
-		userId: ownerIdFromStored(userOneSession.stableUserId),
-		clientId: 'client-a',
-		lastUsedAt: '2026-03-20T12:00:00.000Z',
-		nowMs: Date.parse('2026-03-20T12:00:00.000Z'),
-	})
-	await recordInboundMcpConnectionLastUsed({
-		env: meter.env,
-		userId: ownerIdFromStored(userOneSession.stableUserId),
-		clientId: 'https://chatgpt.com/oauth/vG3/client.json',
-		lastUsedAt: '2026-03-10T12:00:00.000Z',
-		nowMs: Date.parse('2026-03-10T12:00:00.000Z'),
-	})
+	await runEdge(
+		recordInboundMcpConnectionLastUsed({
+			env: meter.env,
+			userId: ownerIdFromStored(userOneSession.stableUserId),
+			clientId: 'client-a',
+			lastUsedAt: '2026-03-20T12:00:00.000Z',
+			nowMs: Date.parse('2026-03-20T12:00:00.000Z'),
+		}),
+	)
+	await runEdge(
+		recordInboundMcpConnectionLastUsed({
+			env: meter.env,
+			userId: ownerIdFromStored(userOneSession.stableUserId),
+			clientId: 'https://chatgpt.com/oauth/vG3/client.json',
+			lastUsedAt: '2026-03-10T12:00:00.000Z',
+			nowMs: Date.parse('2026-03-10T12:00:00.000Z'),
+		}),
+	)
 	const listedWithLastUsed = await request()
 	expect(listedWithLastUsed.status).toBe(200)
 	expect(
@@ -249,10 +259,12 @@ test('connected agents API lists unique inbound clients and revokes every grant 
 			.map((row) => row['id']),
 	).toEqual(['sub_chatgpt', 'sub_other_user'])
 	expect(
-		await listInboundMcpConnectionLastUsed({
-			env: meter.env,
-			userId: ownerIdFromStored(userOneSession.stableUserId),
-		}),
+		await runEdge(
+			listInboundMcpConnectionLastUsed({
+				env: meter.env,
+				userId: ownerIdFromStored(userOneSession.stableUserId),
+			}),
+		),
 	).toEqual(
 		new Map([
 			['https://chatgpt.com/oauth/vG3/client.json', '2026-03-10T12:00:00.000Z'],
@@ -270,7 +282,7 @@ test('connected agents API lists unique inbound clients and revokes every grant 
 	const missing = await revoke('missing')
 	expect(missing.status).toBe(404)
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	const unauthorized = await execute({
 		request: new Request(url),
 		url: new URL(url),
@@ -324,12 +336,14 @@ test('connected agents API on a team org lists and revokes only agents approved 
 		})),
 	}
 	const signInTo = (orgId: string) =>
-		mockModule.readAuthenticatedAppUser.mockResolvedValue({
-			email: userOneSession.email,
-			emailVerified: true,
-			mcpUser: { userId: personId },
-			request: { org: { id: orgId, slug: 'acme' } },
-		})
+		mockModule.readAuthenticatedAppUser.mockReturnValue(
+			Effect.succeed({
+				email: userOneSession.email,
+				emailVerified: true,
+				mcpUser: { userId: personId },
+				request: { org: { id: orgId, slug: 'acme' } },
+			}),
+		)
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
 	sqlite

@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	rotateOauthAppCredentialsSchema,
 	disconnectConnectionSchema,
@@ -30,7 +31,7 @@ export * from './account-integrations.ts'
 export function testAccountIntegrationsApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
@@ -40,13 +41,15 @@ export function testAccountIntegrationsApiHandler(env: Env) {
 				if (searchParams.get('connectChooser') === '1') {
 					return operationResult({
 						ok: true,
-						chooser: await loadConnectOauthChooser({
-							env,
-							userId: ownerIdFromCaller({
-								request: user.request,
-								user: user.mcpUser,
+						chooser: await runEdge(
+							loadConnectOauthChooser({
+								env,
+								userId: ownerIdFromCaller({
+									request: user.request,
+									user: user.mcpUser,
+								}),
 							}),
-						}),
+						),
 					})
 				}
 				const name = searchParams.get('name')?.trim()
@@ -54,17 +57,22 @@ export function testAccountIntegrationsApiHandler(env: Env) {
 				if (name && !approvalPackageId) {
 					// `app=<slug>` reuses a saved bring-your-own app under `name`.
 					// `platform=` is ignored: built-in connect is retired.
-					const integration = await loadAccountIntegrationByName(
-						env,
-						user,
-						name,
-						readConnectOauthLookupOptions(searchParams),
+					const integration = await runEdge(
+						loadAccountIntegrationByName(
+							env,
+							user,
+							name,
+							readConnectOauthLookupOptions(searchParams),
+						),
 					)
-					const [existingConnection, hasStoredClientSecret] = await Promise.all(
-						[
-							loadExistingConnectionSummary(env, user, name),
-							hasStoredConnectClientSecret(env, user, name, integration),
-						],
+					const [existingConnection, hasStoredClientSecret] = await runEdge(
+						Effect.all(
+							[
+								loadExistingConnectionSummary(env, user, name),
+								hasStoredConnectClientSecret(env, user, name, integration),
+							],
+							{ concurrency: 'unbounded' },
+						),
 					)
 					return operationResult({
 						ok: true,
@@ -76,7 +84,9 @@ export function testAccountIntegrationsApiHandler(env: Env) {
 				}
 				const appSlug = searchParams.get('appSlug')?.trim()
 				if (appSlug) {
-					const app = await loadAccountOauthAppBySlug(env, user, appSlug)
+					const app = await runEdge(
+						loadAccountOauthAppBySlug(env, user, appSlug),
+					)
 					if (!app) {
 						return operationResult(
 							{ ok: false, error: 'OAuth app not found.' },
@@ -86,13 +96,16 @@ export function testAccountIntegrationsApiHandler(env: Env) {
 					return operationResult({ ok: true, app })
 				}
 				return operationResult(
-					await loadAccountIntegrationsData(env, user, {
-						waitUntil,
-						approvalName:
-							new URL(request.url).searchParams.get('name') ?? undefined,
-						approvalPackageId:
-							new URL(request.url).searchParams.get('package_id') ?? undefined,
-					}),
+					await runEdge(
+						loadAccountIntegrationsData(env, user, {
+							waitUntil,
+							approvalName:
+								new URL(request.url).searchParams.get('name') ?? undefined,
+							approvalPackageId:
+								new URL(request.url).searchParams.get('package_id') ??
+								undefined,
+						}),
+					),
 				)
 			}
 

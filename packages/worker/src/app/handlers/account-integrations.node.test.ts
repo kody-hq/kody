@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as secretsService from '#mcp/secrets/service.ts'
@@ -78,123 +79,145 @@ const mockModule = vi.hoisted(() => {
 		googleApp,
 		readAuthenticatedAppUser: vi.fn<
 			typeof authenticatedUserModule.readAuthenticatedAppUser
-		>(async () => ({
-			sessionUserId: '42',
-			userId: 42,
-			username: 'test-user',
-			email: 'user@example.com',
-			emailVerified: true,
-			emailVerificationDelivery: null,
-			displayName: 'user',
-			roles: ['user'],
-			permissions: [],
-			artifactOwnerIds: [],
-			mcpUser: {
-				userId: personIdFromStored('stable-user-1'),
-				email: 'user@example.com',
+		>(() =>
+			Effect.succeed({
+				sessionUserId: '42',
+				userId: 42,
 				username: 'test-user',
+				email: 'user@example.com',
+				emailVerified: true,
+				emailVerificationDelivery: null,
 				displayName: 'user',
-			},
-			request: sessionRequestContext('stable-user-1'),
-		})),
-		readAuthSessionResult: async () => ({ session: null, setCookie: null }),
+				roles: ['user'],
+				permissions: [],
+				artifactOwnerIds: [],
+				mcpUser: {
+					userId: personIdFromStored('stable-user-1'),
+					email: 'user@example.com',
+					username: 'test-user',
+					displayName: 'user',
+				},
+				request: sessionRequestContext('stable-user-1'),
+			}),
+		),
+		readAuthSessionResult: () =>
+			Effect.tryPromise({
+				try: async () => ({ session: null, setCookie: null }),
+				catch: (error) => error as never,
+			}),
 		listJoinedIntegrations: vi.fn<
 			typeof IntegrationsService.listJoinedIntegrations
-		>(async () => [
-			joined(googleApp, 'google', 'Personal', ['openid', 'email']),
-			joined(googleApp, 'google-calendar', 'Work calendar', [
-				'calendar.readonly',
+		>(() =>
+			Effect.succeed([
+				joined(googleApp, 'google', 'Personal', ['openid', 'email']),
+				joined(googleApp, 'google-calendar', 'Work calendar', [
+					'calendar.readonly',
+				]),
+				githubJoined,
 			]),
-			githubJoined,
-		]),
+		),
 		getJoinedIntegration: vi.fn<
 			typeof IntegrationsService.getJoinedIntegration
-		>(async () => githubJoined),
+		>(() => Effect.succeed(githubJoined)),
 		findOauthAppForProviderSetup: vi.fn<
 			typeof IntegrationsService.findOauthAppForProviderSetup
-		>(async () => null),
-		listOauthApps: vi.fn<typeof IntegrationsService.listOauthApps>(async () => [
-			{ ...githubApp, connectionCount: 1 },
-			{ ...googleApp, connectionCount: 2 },
-		]),
-		getOauthApp: vi.fn<typeof IntegrationsService.getOauthApp>(
-			async () => googleApp,
+		>(() => Effect.succeed(null)),
+		listOauthApps: vi.fn<typeof IntegrationsService.listOauthApps>(() =>
+			Effect.succeed([
+				{ ...githubApp, connectionCount: 1 },
+				{ ...googleApp, connectionCount: 2 },
+			]),
+		),
+		getOauthApp: vi.fn<typeof IntegrationsService.getOauthApp>(() =>
+			Effect.succeed(googleApp),
 		),
 		rotateOauthAppClientCredentials: vi.fn<
 			typeof IntegrationsService.rotateOauthAppClientCredentials
-		>(async () => ({
-			...googleApp,
-			clientId: 'shared-google-client-rotated',
-			updatedAt: '1970-01-01T00:00:00.002Z',
-		})),
+		>(() =>
+			Effect.succeed({
+				...googleApp,
+				clientId: 'shared-google-client-rotated',
+				updatedAt: '1970-01-01T00:00:00.002Z',
+			}),
+		),
 		getAvailablePlatformApp: vi.fn<
 			typeof IntegrationsService.getAvailablePlatformApp
-		>(async () => null),
+		>(() => Effect.succeed(null)),
 		listAvailablePlatformApps: vi.fn<
 			typeof IntegrationsService.listAvailablePlatformApps
-		>(async () => []),
-		listSecrets: vi.fn<typeof secretsService.listSecrets>(async () => []),
-		saveSecret: vi.fn<typeof secretsService.saveSecret>(async () => ({
-			name: 'googleClientSecret',
-			scope: 'user' as const,
-			description: 'google OAuth client secret',
-			packageId: null,
-			allowedHosts: ['oauth2.googleapis.com'],
-			allowedPackages: [],
-			createdAt: '1970-01-01T00:00:00.002Z',
-			updatedAt: '1970-01-01T00:00:00.002Z',
-			expiresAt: null,
-			ttlMs: null,
-			placement: null,
-			disconnected: false,
-		})),
-		setSecretAllowedHosts: vi.fn<typeof secretsService.setSecretAllowedHosts>(
-			async (input) => ({
-				name: input.name,
-				scope: input.scope,
-				description: '',
+		>(() => Effect.succeed([])),
+		listSecrets: vi.fn<typeof secretsService.listSecrets>(() =>
+			Effect.succeed([]),
+		),
+		saveSecret: vi.fn<typeof secretsService.saveSecret>(() =>
+			Effect.succeed({
+				name: 'googleClientSecret',
+				scope: 'user' as const,
+				description: 'google OAuth client secret',
 				packageId: null,
-				allowedHosts: input.allowedHosts,
+				allowedHosts: ['oauth2.googleapis.com'],
 				allowedPackages: [],
-				...stamps,
+				createdAt: '1970-01-01T00:00:00.002Z',
+				updatedAt: '1970-01-01T00:00:00.002Z',
 				expiresAt: null,
 				ttlMs: null,
 				placement: null,
 				disconnected: false,
 			}),
 		),
-		deleteIntegration: vi.fn<typeof IntegrationsService.deleteIntegration>(
-			async () => true,
+		setSecretAllowedHosts: vi.fn<typeof secretsService.setSecretAllowedHosts>(
+			(input) =>
+				Effect.succeed({
+					name: input.name,
+					scope: input.scope,
+					description: '',
+					packageId: null,
+					allowedHosts: input.allowedHosts,
+					allowedPackages: [],
+					...stamps,
+					expiresAt: null,
+					ttlMs: null,
+					placement: null,
+					disconnected: false,
+				}),
+		),
+		deleteIntegration: vi.fn<typeof IntegrationsService.deleteIntegration>(() =>
+			Effect.succeed(true),
 		),
 		deleteOauthAppWithConnections: vi.fn<
 			typeof IntegrationsService.deleteOauthAppWithConnections
-		>(async () => ({
-			deleted: true,
-			connectionNames: ['google', 'google-calendar'],
-		})),
+		>(() =>
+			Effect.succeed({
+				deleted: true,
+				connectionNames: ['google', 'google-calendar'],
+			}),
+		),
 		listSavedPackagesByUserId: vi.fn<
 			typeof PackageRegistryRepo.listSavedPackagesByUserId
-		>(async () => []),
+		>(() => Effect.succeed([])),
 		getOauthAppClientSecretCiphertext: vi.fn<
 			typeof IntegrationsRepo.getOauthAppClientSecretCiphertext
-		>(async () => null),
+		>(() => Effect.succeed(null)),
 		encryptUserOauthAppClientSecret: vi.fn<
 			typeof IntegrationsCredentials.encryptUserOauthAppClientSecret
-		>(async () => 'encrypted-client-secret'),
+		>(() => Effect.succeed('encrypted-client-secret')),
 		setIntegrationUsage: vi.fn<typeof IntegrationsService.setIntegrationUsage>(
-			async () => ({
+			() =>
+				Effect.succeed({
+					...joined(googleApp, 'google', 'Personal', []).connection,
+					usageMode: 'packages',
+					allowedPackageIds: ['pkg-mail'],
+				}),
+		),
+		grantIntegrationPackage: vi.fn<
+			typeof IntegrationsService.grantIntegrationPackage
+		>(() =>
+			Effect.succeed({
 				...joined(googleApp, 'google', 'Personal', []).connection,
 				usageMode: 'packages',
 				allowedPackageIds: ['pkg-mail'],
 			}),
 		),
-		grantIntegrationPackage: vi.fn<
-			typeof IntegrationsService.grantIntegrationPackage
-		>(async () => ({
-			...joined(googleApp, 'google', 'Personal', []).connection,
-			usageMode: 'packages',
-			allowedPackageIds: ['pkg-mail'],
-		})),
 	}
 })
 
@@ -467,9 +490,15 @@ test('integrations API resolves named connections for connect OAuth, including m
 		},
 	})
 
-	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
-	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
-	mockModule.findOauthAppForProviderSetup.mockResolvedValueOnce(null)
+	mockModule.getJoinedIntegration.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
+	mockModule.getJoinedIntegration.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
+	mockModule.findOauthAppForProviderSetup.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	const missingResponse = await get('?name=missing')
 	expect(missingResponse.status).toBe(200)
 	expect(missingResponse.data).toEqual({
@@ -480,19 +509,23 @@ test('integrations API resolves named connections for connect OAuth, including m
 		integration: null,
 	})
 
-	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
-	mockModule.findOauthAppForProviderSetup.mockResolvedValueOnce({
-		...mockModule.googleApp,
-		slug: 'spotify',
-		provider: 'spotify',
-		clientId: 'spotify-client-from-setup',
-		hasClientSecret: false,
-		tokenUrl: 'https://accounts.spotify.com/api/token',
-		authorizeUrl: 'https://accounts.spotify.com/authorize',
-		deviceAuthorizationUrl: null,
-		apiBaseUrl: null,
-		extraAuthorizeParams: {},
-	} as never)
+	mockModule.getJoinedIntegration.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
+	mockModule.findOauthAppForProviderSetup.mockReturnValueOnce(
+		Effect.succeed({
+			...mockModule.googleApp,
+			slug: 'spotify',
+			provider: 'spotify',
+			clientId: 'spotify-client-from-setup',
+			hasClientSecret: false,
+			tokenUrl: 'https://accounts.spotify.com/api/token',
+			authorizeUrl: 'https://accounts.spotify.com/authorize',
+			deviceAuthorizationUrl: null,
+			apiBaseUrl: null,
+			extraAuthorizeParams: {},
+		} as never),
+	)
 	const abandonedResponse = await get('?name=spotify')
 	expect(abandonedResponse.status).toBe(200)
 	expect(abandonedResponse.data).toMatchObject({
@@ -513,11 +546,15 @@ test('integrations API resolves named connections for connect OAuth, including m
 		withEnv({ userId: 'stable-user-1' as OwnerId, name: 'spotify' }),
 	)
 
-	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
-	mockModule.findOauthAppForProviderSetup.mockResolvedValueOnce({
-		...mockModule.googleApp,
-		hasClientSecret: false,
-	} as never)
+	mockModule.getJoinedIntegration.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
+	mockModule.findOauthAppForProviderSetup.mockReturnValueOnce(
+		Effect.succeed({
+			...mockModule.googleApp,
+			hasClientSecret: false,
+		} as never),
+	)
 	const familyResponse = await get('?name=google-calendar')
 	expect(familyResponse.status).toBe(200)
 	const familyPayload = familyResponse.data
@@ -592,21 +629,26 @@ test('integrations API rotates OAuth app credentials with auth scoping and valid
 		/new-google-client-secret|"access_token"\s*:|"refresh_token"\s*:/,
 	)
 
-	mockModule.listSecrets.mockResolvedValueOnce([
-		{
-			name: 'googleClientSecret',
-			scope: 'user' as const,
-			description: 'google OAuth client secret',
-			packageId: null,
-			allowedHosts: ['oauth2.googleapis.com', 'custom-package-api.example.com'],
-			allowedPackages: [],
-			createdAt: '1970-01-01T00:00:00.000Z',
-			updatedAt: '1970-01-01T00:00:00.001Z',
-			expiresAt: null,
-			ttlMs: null,
-			placement: null,
-		},
-	] as never)
+	mockModule.listSecrets.mockReturnValueOnce(
+		Effect.succeed([
+			{
+				name: 'googleClientSecret',
+				scope: 'user' as const,
+				description: 'google OAuth client secret',
+				packageId: null,
+				allowedHosts: [
+					'oauth2.googleapis.com',
+					'custom-package-api.example.com',
+				],
+				allowedPackages: [],
+				createdAt: '1970-01-01T00:00:00.000Z',
+				updatedAt: '1970-01-01T00:00:00.001Z',
+				expiresAt: null,
+				ttlMs: null,
+				placement: null,
+			},
+		] as never),
+	)
 	const mergeResponse = await rotate({ clientSecret: 'rotated-secret-value' })
 	expect(mergeResponse.status).toBe(200)
 	expect(mockModule.encryptUserOauthAppClientSecret).toHaveBeenCalledWith(
@@ -620,7 +662,7 @@ test('integrations API rotates OAuth app credentials with auth scoping and valid
 
 	// Rejections below must not reach the app lookup, rotation, or secret
 	// writes beyond what the successful calls already made.
-	mockModule.getOauthApp.mockResolvedValueOnce(null as never)
+	mockModule.getOauthApp.mockReturnValueOnce(Effect.succeed(null as never))
 	const callCounts = () => [
 		mockModule.getOauthApp.mock.calls.length,
 		mockModule.rotateOauthAppClientCredentials.mock.calls.length,
@@ -648,30 +690,34 @@ test('integrations API rotates OAuth app credentials with auth scoping and valid
 	expect(callCounts()).toEqual(beforeInvalid)
 
 	const beforeUnauthorized = callCounts()
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null as never)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
 	const unauthorizedResponse = await rotate({ clientSecret: 'secret-value' })
 	expect(unauthorizedResponse.status).toBe(401)
 	expect(callCounts()[1]).toBe(beforeUnauthorized[1])
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce({
-		sessionUserId: '99',
-		userId: 99,
-		username: 'other-user',
-		email: 'other@example.com',
-		emailVerified: true,
-		emailVerificationDelivery: null,
-		displayName: 'other',
-		roles: ['user'],
-		permissions: [],
-		artifactOwnerIds: [],
-		mcpUser: {
-			userId: personIdFromStored('stable-user-other'),
-			email: 'other@example.com',
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed({
+			sessionUserId: '99',
+			userId: 99,
 			username: 'other-user',
+			email: 'other@example.com',
+			emailVerified: true,
+			emailVerificationDelivery: null,
 			displayName: 'other',
-		},
-		request: sessionRequestContext('stable-user-other'),
-	})
+			roles: ['user'],
+			permissions: [],
+			artifactOwnerIds: [],
+			mcpUser: {
+				userId: personIdFromStored('stable-user-other'),
+				email: 'other@example.com',
+				username: 'other-user',
+				displayName: 'other',
+			},
+			request: sessionRequestContext('stable-user-other'),
+		}),
+	)
 	const otherUserResponse = await rotate({
 		clientId: 'other-client',
 		clientSecret: 'other-secret',
@@ -709,7 +755,7 @@ test('integrations API disconnects a connection and deletes a user-lane OAuth ap
 		}),
 	)
 
-	mockModule.deleteIntegration.mockResolvedValueOnce(false)
+	mockModule.deleteIntegration.mockReturnValueOnce(Effect.succeed(false))
 	const missingDisconnect = await post({
 		action: 'disconnect_connection',
 		name: 'missing',
@@ -733,7 +779,7 @@ test('integrations API disconnects a connection and deletes a user-lane OAuth ap
 		withAudit({ userId: 'stable-user-1' as OwnerId, slug: 'google' }),
 	)
 
-	mockModule.getOauthApp.mockResolvedValueOnce(null as never)
+	mockModule.getOauthApp.mockReturnValueOnce(Effect.succeed(null as never))
 	const missingApp = await post({
 		action: 'delete_oauth_app',
 		appSlug: 'missing',
@@ -743,24 +789,26 @@ test('integrations API disconnects a connection and deletes a user-lane OAuth ap
 
 test('integrations API sets usage, returns approval payload, and grants a package without widening any', async () => {
 	const { get, post } = createHandler()
-	mockModule.listSavedPackagesByUserId.mockResolvedValue([
-		{
-			id: 'pkg-mail',
-			userId: 'stable-user-1' as OwnerId,
-			name: 'mail',
-			kodyId: 'mail',
-			description: '',
-			tags: [],
-			searchText: null,
-			sourceId: 'source-mail',
-			hasApp: false,
-			hidden: false,
-			isPrivate: false,
-			isInternetVisible: false,
-			createdAt: '1970-01-01T00:00:00.000Z',
-			updatedAt: '1970-01-01T00:00:00.001Z',
-		},
-	] as never)
+	mockModule.listSavedPackagesByUserId.mockReturnValue(
+		Effect.succeed([
+			{
+				id: 'pkg-mail',
+				userId: 'stable-user-1' as OwnerId,
+				name: 'mail',
+				kodyId: 'mail',
+				description: '',
+				tags: [],
+				searchText: null,
+				sourceId: 'source-mail',
+				hasApp: false,
+				hidden: false,
+				isPrivate: false,
+				isInternetVisible: false,
+				createdAt: '1970-01-01T00:00:00.000Z',
+				updatedAt: '1970-01-01T00:00:00.001Z',
+			},
+		] as never),
+	)
 
 	const usageResponse = await post({
 		action: 'set_usage',
@@ -800,11 +848,13 @@ test('integrations API sets usage, returns approval payload, and grants a packag
 	})
 	expect(approvalPayload.integration).toBeUndefined()
 
-	mockModule.grantIntegrationPackage.mockResolvedValueOnce({
-		name: 'google',
-		usageMode: 'any',
-		allowedPackageIds: [],
-	} as never)
+	mockModule.grantIntegrationPackage.mockReturnValueOnce(
+		Effect.succeed({
+			name: 'google',
+			usageMode: 'any',
+			allowedPackageIds: [],
+		} as never),
+	)
 	const approveAny = await post({
 		action: 'approve_package',
 		name: 'google',

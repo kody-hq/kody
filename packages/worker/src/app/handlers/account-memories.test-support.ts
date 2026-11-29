@@ -13,20 +13,24 @@ export * from './account-memories.ts'
 export function testAccountMemoriesApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
 
 			if (request.method === 'GET') {
 				return operationResult(
-					await loadAccountMemoriesData({
-						env,
-						user,
-						query: readAccountMemoriesQuery(request.url),
-						includeDeleted: readAccountMemoriesIncludeDeleted(request.url),
-						selectedMemoryId: readAccountMemoriesSelectedMemoryId(request.url),
-					}),
+					await runEdge(
+						loadAccountMemoriesData({
+							env,
+							user,
+							query: readAccountMemoriesQuery(request.url),
+							includeDeleted: readAccountMemoriesIncludeDeleted(request.url),
+							selectedMemoryId: readAccountMemoriesSelectedMemoryId(
+								request.url,
+							),
+						}),
+					),
 				)
 			}
 

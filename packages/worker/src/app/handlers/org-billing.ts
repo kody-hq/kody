@@ -1,7 +1,11 @@
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { operationResult } from '../operation-result.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -98,15 +102,15 @@ export const resolveOrgBillingAccess = Effect.fn(
 }): Effect.fn.Return<OrgBillingAccess, unknown> {
 	const resolution = input.orgSlug
 		? ((yield* loadOrgBindingForSlug(
-						input.env.APP_DB,
-						input.user.mcpUser.userId,
-						input.orgSlug!,
-					)) ?? 'denied')
+				input.env.APP_DB,
+				input.user.mcpUser.userId,
+				input.orgSlug!,
+			)) ?? 'denied')
 		: yield* loadRequestOrgResolution(
-						input.request,
-						input.env,
-						input.user.mcpUser.userId,
-					)
+				input.request,
+				input.env,
+				input.user.mcpUser.userId,
+			)
 	if (
 		typeof resolution !== 'string' &&
 		resolution.org.id !== input.user.request.org.id
@@ -126,9 +130,9 @@ export const resolveOrgBillingAccess = Effect.fn(
 	const slug = resolution.org.slug ?? input.user.username
 	const outcome1 = yield* Effect.gen(function* () {
 		yield* authorize(
-				{ env: input.env, request: input.user.request },
-				input.permission,
-			)
+			{ env: input.env, request: input.user.request },
+			input.permission,
+		)
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -202,13 +206,13 @@ export const loadOrgBillingPageData = Effect.fn(
 		return yield* Effect.gen(function* () {
 			const argument1 = yield* countLiveSeats(input.env.APP_DB, input.org.id)
 			return yield* loadAccountBillingData({
-						env: input.env,
-						userId: input.user.userId,
-						org: input.org,
-						seats: Math.max(1, argument1),
-						errorCode: input.errorCode,
-						noticeCode: input.noticeCode,
-					})
+				env: input.env,
+				userId: input.user.userId,
+				org: input.org,
+				seats: Math.max(1, argument1),
+				errorCode: input.errorCode,
+				noticeCode: input.noticeCode,
+			})
 		})
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -254,10 +258,10 @@ export const openWebsiteBillingPortal = Effect.fn(
 	if (!customerId) return errorUrl('no_customer')
 	return yield* Effect.gen(function* () {
 		const portal = yield* createBillingPortalSession(env, {
-					customerId,
-					returnUrl: orgBillingUrl(request, org.slug).toString(),
-					configuration: getBillingPortalConfigurationId(env),
-				})
+			customerId,
+			returnUrl: orgBillingUrl(request, org.slug).toString(),
+			configuration: getBillingPortalConfigurationId(env),
+		})
 		return operationResult({ ok: true as const, url: portal.url })
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -315,26 +319,23 @@ export const completeOrgBillingCheckout = Effect.fn(
 		// Link the Stripe customer onto the request-bound org. The member
 		// is the authorizing actor only (audit email below).
 		yield* linkStripeCustomerFromCheckoutSessionAttribution({
-					env,
-					sessionId,
-					orgId: org.id,
-				})
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'billing_checkout_linked',
-					result: 'success',
-					email: user.email,
-					ip: requestIp,
-					path: `${orgBillingPath(orgSlug)}/success`,
-				}),
-			{ startImmediately: true },
-		)
+			env,
+			sessionId,
+			orgId: org.id,
+		})
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'billing_checkout_linked',
+			result: 'success',
+			email: user.email,
+			ip: requestIp,
+			path: `${orgBillingPath(orgSlug)}/success`,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		const planTransfer = yield* advancePlanTransferForCheckoutSession({
-					env,
-					sessionId,
-				})
+			env,
+			sessionId,
+		})
 		if (planTransfer && planTransfer.target_org_id === org.id) {
 			return {
 				ok: true as const,
@@ -342,7 +343,10 @@ export const completeOrgBillingCheckout = Effect.fn(
 				planTransfer: { id: planTransfer.id, status: planTransfer.status },
 			}
 		}
-		const hasMcpClient = yield* userHasMcpOAuthGrants(env, personalOrgIdForPerson(user.mcpUser))
+		const hasMcpClient = yield* userHasMcpOAuthGrants(
+			env,
+			personalOrgIdForPerson(user.mcpUser),
+		)
 		const needsOnboarding = !user.emailVerified || !hasMcpClient
 		return { ok: true as const, needsOnboarding }
 	}).pipe(
@@ -352,19 +356,16 @@ export const completeOrgBillingCheckout = Effect.fn(
 				const error = Cause.squash(cause)
 				const code =
 					error instanceof BillingLinkError ? error.code : 'link_failed'
-				yield* Effect.forkDetach(
-					logAuditEvent({
-							db: auditDatabaseFromEnv(env),
-							category: 'account',
-							action: 'billing_checkout_linked',
-							result: 'failure',
-							email: user.email,
-							ip: requestIp,
-							path: `${orgBillingPath(orgSlug)}/success`,
-							reason: code,
-						}),
-					{ startImmediately: true },
-				)
+				yield* logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'account',
+					action: 'billing_checkout_linked',
+					result: 'failure',
+					email: user.email,
+					ip: requestIp,
+					path: `${orgBillingPath(orgSlug)}/success`,
+					reason: code,
+				}).pipe(Effect.forkDetach({ startImmediately: true }))
 				return billingErrorRedirect(request, org.slug, code)
 			}),
 		),
@@ -439,11 +440,11 @@ export const attachWebsiteReferral = Effect.fn(
 	}
 	const body = input.body as { referrer?: unknown } | null
 	const result = yield* attributeReferralBeforeFirstPayment({
-				db: input.env.APP_DB,
-				refereeStableUserId: input.user.mcpUser.userId,
-				referrerInput: body?.referrer,
-				listPaidInvoices: referralPaidInvoiceLister(input.env),
-			})
+		db: input.env.APP_DB,
+		refereeStableUserId: input.user.mcpUser.userId,
+		referrerInput: body?.referrer,
+		listPaidInvoices: referralPaidInvoiceLister(input.env),
+	})
 	if (result.outcome === 'rejected') {
 		const rejection = lateReferralRejections[result.reason]
 		return operationResult(
@@ -526,10 +527,7 @@ export const startWebsiteCheckout = Effect.fn(
 	const { org } = access
 	const customerId =
 		(yield* readOrgStripeCustomerId(env.APP_DB, org.id)) || undefined
-	const seatQuantity = Math.max(
-		1,
-		yield* countLiveSeats(env.APP_DB, org.id),
-	)
+	const seatQuantity = Math.max(1, yield* countLiveSeats(env.APP_DB, org.id))
 	const billingUrl = orgBillingUrl(request, org.slug).toString()
 	const requestIp = getRequestIp(request) ?? undefined
 	const requestPath = new URL(request.url).pathname
@@ -582,10 +580,10 @@ export const startWebsiteCheckout = Effect.fn(
 				)?.id
 				if (!subscriptionItemId) {
 					const portal = yield* createBillingPortalSession(env, {
-								customerId,
-								returnUrl: billingUrl,
-								configuration: getBillingPortalConfigurationId(env),
-							})
+						customerId,
+						returnUrl: billingUrl,
+						configuration: getBillingPortalConfigurationId(env),
+					})
 					return operationResult({
 						ok: true as const,
 						url: portal.url,
@@ -595,30 +593,27 @@ export const startWebsiteCheckout = Effect.fn(
 				const updatedUrl = new URL(billingUrl)
 				updatedUrl.searchParams.set('billing', 'updated')
 				const portal = yield* createBillingPortalSession(env, {
-							customerId,
-							returnUrl: billingUrl,
-							configuration: getBillingPortalConfigurationId(env),
-							flowData: {
-								type: 'subscription_update_confirm',
-								subscriptionId: subscription.id,
-								subscriptionItemId,
-								priceId,
-								afterCompletionRedirectUrl: updatedUrl.toString(),
-								quantity: seatQuantity,
-							},
-						})
-				yield* Effect.forkDetach(
-					logAuditEvent({
-							db: auditDatabaseFromEnv(env),
-							category: 'account',
-							action: 'billing_plan_change_started',
-							result: 'success',
-							email: user.email,
-							ip: requestIp,
-							path: requestPath,
-						}),
-					{ startImmediately: true },
-				)
+					customerId,
+					returnUrl: billingUrl,
+					configuration: getBillingPortalConfigurationId(env),
+					flowData: {
+						type: 'subscription_update_confirm',
+						subscriptionId: subscription.id,
+						subscriptionItemId,
+						priceId,
+						afterCompletionRedirectUrl: updatedUrl.toString(),
+						quantity: seatQuantity,
+					},
+				})
+				yield* logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'account',
+					action: 'billing_plan_change_started',
+					result: 'success',
+					email: user.email,
+					ip: requestIp,
+					path: requestPath,
+				}).pipe(Effect.forkDetach({ startImmediately: true }))
 				return operationResult({
 					ok: true as const,
 					url: portal.url,
@@ -630,10 +625,10 @@ export const startWebsiteCheckout = Effect.fn(
 				// one subscription, so let the customer sort out which to keep.
 				// Permanent: stored data or clients from before this change still exist.
 				const portal = yield* createBillingPortalSession(env, {
-							customerId,
-							returnUrl: billingUrl,
-							configuration: getBillingPortalConfigurationId(env),
-						})
+					customerId,
+					returnUrl: billingUrl,
+					configuration: getBillingPortalConfigurationId(env),
+				})
 				return operationResult({
 					ok: true as const,
 					url: portal.url,
@@ -651,10 +646,10 @@ export const startWebsiteCheckout = Effect.fn(
 			const resolved = yield* Effect.gen(function* () {
 				const argument1 = new Date(yield* Clock.currentTimeMillis)
 				return yield* resolveCheckoutPromotionCode(env, {
-							code: promo.code!,
-							interval,
-							now: argument1,
-						})
+					code: promo.code!,
+					interval,
+					now: argument1,
+				})
 			})
 			if (!resolved.ok) {
 				return operationResult(
@@ -667,7 +662,7 @@ export const startWebsiteCheckout = Effect.fn(
 			promoClaim =
 				(yield* Effect.gen(function* () {
 					const argument1 = new Date(yield* Clock.currentTimeMillis)
-					return yield* legacy(
+					return yield* outbound(
 						'org-billing.startWebsiteCheckout.resolveBlackFridayCheckoutPromo',
 						() =>
 							resolveBlackFridayCheckoutPromo({
@@ -677,7 +672,8 @@ export const startWebsiteCheckout = Effect.fn(
 								interval,
 								now: argument1,
 							}),
-					)
+						{ timeout: Duration.infinity },
+					).pipe(Effect.mapError(outboundCause))
 				})) ?? undefined
 			promoIsOptional = promoClaim !== undefined
 		}
@@ -686,12 +682,12 @@ export const startWebsiteCheckout = Effect.fn(
 			const reserved = yield* Effect.gen(function* () {
 				const argument1 = new Date(yield* Clock.currentTimeMillis)
 				return yield* reservePromoClaim({
-							db: env.APP_DB,
-							userId: user.mcpUser.userId,
-							...claim,
-							orgId: org.id,
-							now: argument1,
-						})
+					db: env.APP_DB,
+					userId: user.mcpUser.userId,
+					...claim,
+					orgId: org.id,
+					now: argument1,
+				})
 			})
 			if (!reserved && !promoIsOptional) {
 				return operationResult(
@@ -740,10 +736,10 @@ export const startWebsiteCheckout = Effect.fn(
 					const error = Cause.squash(cause)
 					if (promoClaim) {
 						yield* releasePromoReservation({
-									db: env.APP_DB,
-									userId: user.mcpUser.userId,
-									claimKey: promoClaim!.claimKey,
-								})
+							db: env.APP_DB,
+							userId: user.mcpUser.userId,
+							claimKey: promoClaim!.claimKey,
+						})
 					}
 					// The code passed Kody's checks, so a 400 here is Stripe's own
 					// coupon rule (product restriction, first-time-only).
@@ -775,29 +771,26 @@ export const startWebsiteCheckout = Effect.fn(
 		if (outcome6) return outcome6.value
 		if (promoClaim) {
 			yield* attachPromoReservationSession({
-						db: env.APP_DB,
-						userId: user.mcpUser.userId,
-						claimKey: promoClaim!.claimKey,
-						checkoutSessionId: session.id,
-					})
+				db: env.APP_DB,
+				userId: user.mcpUser.userId,
+				claimKey: promoClaim!.claimKey,
+				checkoutSessionId: session.id,
+			})
 		}
 		recordCheckoutFunnelEvent(env, {
 			stage: 'checkout_started',
 			userId: org.id,
 			plan,
 		})
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'billing_checkout_started',
-					result: 'success',
-					email: user.email,
-					ip: requestIp,
-					path: requestPath,
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'billing_checkout_started',
+			result: 'success',
+			email: user.email,
+			ip: requestIp,
+			path: requestPath,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return operationResult({
 			ok: true as const,
 			url: session.url,
@@ -873,19 +866,19 @@ export const submitWebsiteCancellationFeedback = Effect.fn(
 
 	return yield* Effect.gen(function* () {
 		const feedback = yield* submitPlatformFeedback({
-					db: env.APP_DB,
-					submitterUserId: user.mcpUser.userId,
-					submitterUsername,
-					submitterEmail: user.email,
-					category: 'cancellation',
-					summary: 'Subscription cancellation feedback',
-					details,
-				})
+			db: env.APP_DB,
+			submitterUserId: user.mcpUser.userId,
+			submitterUsername,
+			submitterEmail: user.email,
+			category: 'cancellation',
+			summary: 'Subscription cancellation feedback',
+			details,
+		})
 		yield* Effect.gen(function* () {
 			yield* enqueuePlatformFeedbackDispatch({
-						queue: env.PLATFORM_FEEDBACK_DISPATCH_QUEUE,
-						feedbackId: feedback.id,
-					})
+				queue: env.PLATFORM_FEEDBACK_DISPATCH_QUEUE,
+				feedbackId: feedback.id,
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -895,18 +888,15 @@ export const submitWebsiteCancellationFeedback = Effect.fn(
 				}),
 			),
 		)
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: 'billing_cancellation_feedback',
-						result: 'success',
-						email: user.email,
-						ip: getRequestIp(request) ?? undefined,
-						path: new URL(request.url).pathname,
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'billing_cancellation_feedback',
+			result: 'success',
+			email: user.email,
+			ip: getRequestIp(request) ?? undefined,
+			path: new URL(request.url).pathname,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return operationResult({ ok: true as const })
 	}).pipe(
 		Effect.catchCause((cause) =>

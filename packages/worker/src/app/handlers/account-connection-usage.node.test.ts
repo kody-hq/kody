@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
@@ -10,14 +11,19 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	loadConnectionUsage: vi.fn(async (input: Record<string, unknown>) => ({
-		ok: true,
-		input,
-	})),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadConnectionUsage: vi.fn((input: Record<string, unknown>) =>
+		Effect.tryPromise({
+			try: async () => ({
+				ok: true,
+				input,
+			}),
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -52,7 +58,7 @@ beforeEach(async () => {
 	vi.clearAllMocks()
 	const sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
-	await ensureUsersTestSchema({ db })
+	await runEdge(ensureUsersTestSchema({ db }))
 	for (const [username, person] of Object.entries(people)) {
 		sqlite
 			.prepare(
@@ -102,52 +108,56 @@ function createEnv() {
  * with the person's role there, otherwise the personal org.
  */
 function signInAs(person: Person | null, team?: { role: OrgRole }) {
-	mocks.readAuthenticatedAppUser.mockImplementation(async () => {
-		if (!person) return null
-		const { id, personId } = people[person]
-		const mcpUser = {
-			userId: personIdFromStored(personId),
-			email: `${person}@example.com`,
-			displayName: person,
-		}
-		return {
-			sessionUserId: String(id),
-			userId: id,
-			username: person,
-			email: mcpUser.email,
-			emailVerified: true,
-			emailVerificationDelivery: null,
-			displayName: person,
-			roles: ['user'],
-			permissions: [],
-			artifactOwnerIds: [String(id)],
-			mcpUser,
-			request: deriveRequestContext({
-				user: mcpUser,
-				source: { kind: 'session' },
-				orgBinding: team
-					? {
-							org: { id: ownerIdFromStored('org-acme'), slug: 'acme' },
-							role: team.role,
-						}
-					: {
-							org: { id: ownerIdFromStored(personId), slug: person },
-							role: 'owner',
-						},
-			}),
-		} satisfies AuthenticatedAppUser
-	})
+	mocks.readAuthenticatedAppUser.mockImplementation(() =>
+		Effect.tryPromise({
+			try: async () => {
+				if (!person) return null
+				const { id, personId } = people[person]
+				const mcpUser = {
+					userId: personIdFromStored(personId),
+					email: `${person}@example.com`,
+					displayName: person,
+				}
+				return {
+					sessionUserId: String(id),
+					userId: id,
+					username: person,
+					email: mcpUser.email,
+					emailVerified: true,
+					emailVerificationDelivery: null,
+					displayName: person,
+					roles: ['user'],
+					permissions: [],
+					artifactOwnerIds: [String(id)],
+					mcpUser,
+					request: deriveRequestContext({
+						user: mcpUser,
+						source: { kind: 'session' },
+						orgBinding: team
+							? {
+									org: { id: ownerIdFromStored('org-acme'), slug: 'acme' },
+									role: team.role,
+								}
+							: {
+									org: { id: ownerIdFromStored(personId), slug: person },
+									role: 'owner',
+								},
+					}),
+				} satisfies AuthenticatedAppUser
+			},
+			catch: (error) => error as never,
+		}),
+	)
 }
 
 async function getUsage(orgSlug?: string) {
-	const user =
-		(await mocks.readAuthenticatedAppUser()) as AuthenticatedAppUser | null
+	const user = (await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(),
+	)) as AuthenticatedAppUser | null
 	if (!user) return { status: 401, error: 'Unauthorized.' }
 	if (orgSlug) {
-		const binding = await loadOrgBindingForSlug(
-			db,
-			user.mcpUser.userId,
-			orgSlug,
+		const binding = await runEdge(
+			loadOrgBindingForSlug(db, user.mcpUser.userId, orgSlug),
 		)
 		if (!binding || binding.role == null)
 			return { status: 404, error: 'Organization not found.' }
@@ -216,7 +226,9 @@ test('team org: only owners and billing admins see teammates and Automation', as
 
 test('explicit org binding rejects non-members before reading usage', async () => {
 	expect(
-		await loadOrgBindingForSlug(db, personIdFromStored('person-bob'), 'acme'),
+		await runEdge(
+			loadOrgBindingForSlug(db, personIdFromStored('person-bob'), 'acme'),
+		),
 	).toMatchObject({ org: { slug: 'acme' }, role: 'member' })
 	signInAs('dan')
 	expect(await getUsage('acme')).toEqual({

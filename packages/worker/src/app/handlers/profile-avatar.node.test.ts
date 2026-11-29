@@ -1,12 +1,13 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { createProfileAvatarHandler } from './profile-avatar.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	getUserSocialRowByUsername: vi.fn(),
-	getUserAvatarObject: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getUserSocialRowByUsername: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getUserAvatarObject: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -60,14 +61,16 @@ async function runHandler(
 }
 
 test('profile avatar cache visibility, anon 404, and cacheKey mismatch', async () => {
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
-	mocks.getUserSocialRowByUsername.mockResolvedValue(publicRow)
-	mocks.getUserAvatarObject.mockResolvedValue({
-		body: new Blob([Uint8Array.from([1, 2, 3])]).stream(),
-		httpMetadata: { contentType: 'image/png' },
-		httpEtag: '"etag"',
-		size: 3,
-	})
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
+	mocks.getUserSocialRowByUsername.mockReturnValue(Effect.succeed(publicRow))
+	mocks.getUserAvatarObject.mockReturnValue(
+		Effect.succeed({
+			body: new Blob([Uint8Array.from([1, 2, 3])]).stream(),
+			httpMetadata: { contentType: 'image/png' },
+			httpEtag: '"etag"',
+			size: 3,
+		}),
+	)
 
 	const publicResponse = await runHandler(
 		new Request('https://example.com/profiles/alice/avatar/abcdef.png'),
@@ -79,21 +82,27 @@ test('profile avatar cache visibility, anon 404, and cacheKey mismatch', async (
 	)
 	expect(publicResponse.headers.get('Content-Type')).toBe('image/png')
 
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		userId: 1,
-		email: 'alice@example.com',
-		mcpUser: { userId: ownerIdFromStored('stable-alice') },
-		request: sessionRequestContext('stable-alice'),
-	})
-	mocks.getUserSocialRowByUsername.mockResolvedValue({
-		...publicRow,
-		profile_visibility: 'private',
-	})
-	mocks.getUserAvatarObject.mockResolvedValue({
-		body: new Blob([Uint8Array.from([9])]).stream(),
-		httpMetadata: { contentType: 'image/png' },
-		size: 1,
-	})
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			userId: 1,
+			email: 'alice@example.com',
+			mcpUser: { userId: ownerIdFromStored('stable-alice') },
+			request: sessionRequestContext('stable-alice'),
+		}),
+	)
+	mocks.getUserSocialRowByUsername.mockReturnValue(
+		Effect.succeed({
+			...publicRow,
+			profile_visibility: 'private',
+		}),
+	)
+	mocks.getUserAvatarObject.mockReturnValue(
+		Effect.succeed({
+			body: new Blob([Uint8Array.from([9])]).stream(),
+			httpMetadata: { contentType: 'image/png' },
+			size: 1,
+		}),
+	)
 	const privateResponse = await runHandler(
 		new Request('https://example.com/profiles/alice/avatar/abcdef.png'),
 		{ username: 'alice', hash: 'abcdef', ext: 'png' },
@@ -101,11 +110,13 @@ test('profile avatar cache visibility, anon 404, and cacheKey mismatch', async (
 	expect(privateResponse.status).toBe(200)
 	expect(privateResponse.headers.get('Cache-Control')).toBe('private, no-store')
 
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
-	mocks.getUserSocialRowByUsername.mockResolvedValue({
-		...publicRow,
-		profile_visibility: 'private',
-	})
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
+	mocks.getUserSocialRowByUsername.mockReturnValue(
+		Effect.succeed({
+			...publicRow,
+			profile_visibility: 'private',
+		}),
+	)
 	mocks.getUserAvatarObject.mockClear()
 	const anonPrivate = await runHandler(
 		new Request('https://example.com/profiles/alice/avatar/abcdef.png'),
@@ -114,7 +125,7 @@ test('profile avatar cache visibility, anon 404, and cacheKey mismatch', async (
 	expect(anonPrivate.status).toBe(404)
 	expect(mocks.getUserAvatarObject).not.toHaveBeenCalled()
 
-	mocks.getUserSocialRowByUsername.mockResolvedValue(publicRow)
+	mocks.getUserSocialRowByUsername.mockReturnValue(Effect.succeed(publicRow))
 	mocks.getUserAvatarObject.mockClear()
 	const mismatch = await runHandler(
 		new Request('https://example.com/profiles/alice/avatar/wrong.png'),

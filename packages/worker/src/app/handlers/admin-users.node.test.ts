@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type {
 	AdminUsersMutationData,
 	AdminUsersLoaderData,
@@ -12,12 +14,14 @@ import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	adminCreateUserWithPasswordSetup: vi.fn(),
-	scheduleUserCreatedEvent: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	adminCreateUserWithPasswordSetup: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
+	scheduleUserCreatedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	loadAdminUsersData: undefined as
 		| ((...args: Array<unknown>) => Promise<unknown>)
 		| undefined,
@@ -206,8 +210,8 @@ function setupAdminUsers(
 	userRoles: Array<[number, RoleName]>,
 	actorRoles: Array<RoleName> = ['admin'],
 ) {
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		createAdminActor(actorRoles),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(createAdminActor(actorRoles)),
 	)
 	const env = createAdminTestEnv({ users, userRoles })
 	const send = (search: string, body?: Record<string, unknown>) =>
@@ -219,80 +223,102 @@ function setupAdminUsers(
 			if (body) {
 				switch (body.action) {
 					case 'assign_role':
-						return userOperations.assignAdminUserRole({
-							env: env as unknown as Env,
-							request,
-							...body,
-						})
+						return runEdge(
+							userOperations.assignAdminUserRole({
+								env: env as unknown as Env,
+								request,
+								...body,
+							}),
+						)
 					case 'remove_role':
-						return userOperations.removeAdminUserRole({
-							env: env as unknown as Env,
-							request,
-							...body,
-						})
+						return runEdge(
+							userOperations.removeAdminUserRole({
+								env: env as unknown as Env,
+								request,
+								...body,
+							}),
+						)
 					case 'update_plan':
-						return userOperations.setAdminUserPlan({
-							env: env as unknown as Env,
-							request,
-							...body,
-						})
+						return runEdge(
+							userOperations.setAdminUserPlan({
+								env: env as unknown as Env,
+								request,
+								...body,
+							}),
+						)
 					case 'suspend_user':
-						return userOperations.setAdminUserSuspension({
-							env: env as unknown as Env,
-							request,
-							...body,
-							suspended: true,
-						})
+						return runEdge(
+							userOperations.setAdminUserSuspension({
+								env: env as unknown as Env,
+								request,
+								...body,
+								suspended: true,
+							}),
+						)
 					case 'unsuspend_user':
-						return userOperations.setAdminUserSuspension({
-							env: env as unknown as Env,
-							request,
-							...body,
-							suspended: false,
-						})
+						return runEdge(
+							userOperations.setAdminUserSuspension({
+								env: env as unknown as Env,
+								request,
+								...body,
+								suspended: false,
+							}),
+						)
 					case 'resume_email_outbound':
-						return userOperations.resumeAdminUserEmail({
-							env: env as unknown as Env,
-							request,
-							...body,
-						})
+						return runEdge(
+							userOperations.resumeAdminUserEmail({
+								env: env as unknown as Env,
+								request,
+								...body,
+							}),
+						)
 					case 'mark_email_verified':
-						return userOperations.verifyAdminUserEmail({
-							env: env as unknown as Env,
-							request,
-							...body,
-						})
+						return runEdge(
+							userOperations.verifyAdminUserEmail({
+								env: env as unknown as Env,
+								request,
+								...body,
+							}),
+						)
 					case 'mint_verify_url':
-						return userOperations.mintAdminUserVerificationUrl({
-							env: env as unknown as Env,
-							request,
-							...body,
-						})
+						return runEdge(
+							userOperations.mintAdminUserVerificationUrl({
+								env: env as unknown as Env,
+								request,
+								...body,
+							}),
+						)
 					case 'mark_email_destination_verified':
-						return userOperations.verifyAdminUserEmailDestination({
-							env: env as unknown as Env,
-							request,
-							...body,
-						})
+						return runEdge(
+							userOperations.verifyAdminUserEmailDestination({
+								env: env as unknown as Env,
+								request,
+								...body,
+							}),
+						)
 					case 'create_user':
-						return userOperations.createAdminUser({
-							env: env as unknown as Env,
-							request,
-							...body,
-						})
+						return runEdge(
+							userOperations.createAdminUser({
+								env: env as unknown as Env,
+								request,
+								...body,
+							}),
+						)
 					default:
 						throw new Error('Unsupported admin user fixture action')
 				}
 			}
 			const { requireUserWithPermission } =
 				await import('#app/permissions-server.ts')
-			await requireUserWithPermission(
-				request,
-				env as unknown as Env,
-				'read:user:any',
+			await runEdge(
+				requireUserWithPermission(
+					request,
+					env as unknown as Env,
+					'read:user:any',
+				),
 			)
 			const { loadAdminUsersData } = await import('#worker/admin/users-data.ts')
-			return loadAdminUsersData(env as unknown as Env, url.toString())
+			return runEdge(loadAdminUsersData(env as unknown as Env, url.toString()))
 		})
 
 	return {
@@ -786,7 +812,9 @@ test('create_user action returns setup link, logs audit, maps duplicate email to
 		setupTokenExpiresAt: createdUser.setupTokenExpiresAt,
 	}
 
-	mockModule.adminCreateUserWithPasswordSetup.mockResolvedValueOnce(createdUser)
+	mockModule.adminCreateUserWithPasswordSetup.mockReturnValueOnce(
+		Effect.succeed(createdUser),
+	)
 	const created = await post(createBody)
 	expect(created.status).toBe(200)
 	const createdPayload = (await Promise.resolve(
@@ -806,11 +834,13 @@ test('create_user action returns setup link, logs audit, maps duplicate email to
 	})
 	expectAdminAudit('create_user')
 
-	mockModule.adminCreateUserWithPasswordSetup.mockRejectedValueOnce(
-		new AdminUserCreation.AdminCreateUserError(
-			'email_exists',
-			'That email is already in use.',
-		),
+	mockModule.adminCreateUserWithPasswordSetup.mockReturnValueOnce(
+		Effect.fail(
+			new AdminUserCreation.AdminCreateUserError(
+				'email_exists',
+				'That email is already in use.',
+			),
+		) as never,
 	)
 	const duplicate = await post({
 		action: 'create_user',
@@ -823,7 +853,9 @@ test('create_user action returns setup link, logs audit, maps duplicate email to
 		code: 'email_exists',
 	})
 
-	mockModule.adminCreateUserWithPasswordSetup.mockResolvedValueOnce(createdUser)
+	mockModule.adminCreateUserWithPasswordSetup.mockReturnValueOnce(
+		Effect.succeed(createdUser),
+	)
 	const listRead = vi.fn(async () => {
 		throw new Error('list refresh failed')
 	})

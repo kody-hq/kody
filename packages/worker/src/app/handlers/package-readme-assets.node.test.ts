@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PackagePage from '#app/package-page.ts'
@@ -57,25 +58,41 @@ const mocks = vi.hoisted(() => ({
 vi.mock('#worker/community/package-url.ts', () => ({
 	resolveCommunityPackageUrl: (
 		...args: Parameters<typeof CommunityPackageUrl.resolveCommunityPackageUrl>
-	) => mocks.resolveCommunityPackageUrl(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mocks.resolveCommunityPackageUrl(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/community/repo.ts', () => ({
 	getCommunityListingById: (
 		...args: Parameters<typeof CommunityRepo.getCommunityListingById>
-	) => mocks.getCommunityListingById(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mocks.getCommunityListingById(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
-	) => mocks.getEntitySourceById(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mocks.getEntitySourceById(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/repo/artifact-file.ts', () => ({
 	readArtifactFileAtCommit: (
 		...args: Parameters<typeof ArtifactFile.readArtifactFileAtCommit>
-	) => mocks.readArtifactFileAtCommit(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mocks.readArtifactFileAtCommit(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
@@ -83,12 +100,19 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 		...args: Parameters<
 			typeof PublishedRuntimeArtifacts.readPublishedSourceSnapshot
 		>
-	) => mocks.readPublishedSourceSnapshot(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mocks.readPublishedSourceSnapshot(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/package-page.ts', () => ({
 	loadPackagePage: (...args: Parameters<typeof PackagePage.loadPackagePage>) =>
-		mocks.loadPackagePage(...args),
+		Effect.tryPromise({
+			try: () => mocks.loadPackagePage(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 const {

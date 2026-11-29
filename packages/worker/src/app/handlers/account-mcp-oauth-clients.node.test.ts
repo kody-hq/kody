@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	createAuthCookie,
 	setAuthSessionSecret,
@@ -19,7 +20,7 @@ async function seedUser(
 	sqlite: DatabaseSync,
 	input: { id: number; email: string; username: string; verified?: boolean },
 ) {
-	const passwordHash = await createPasswordHash('test-password')
+	const passwordHash = await runEdge(createPasswordHash('test-password'))
 	const stableUserId = testStableUserIdFromEmail(input.email)
 	const verifiedSql = input.verified === false ? 'NULL' : 'CURRENT_TIMESTAMP'
 	sqlite.exec(`
@@ -94,7 +95,7 @@ test('account MCP OAuth clients API mints, lists without the secret, isolates us
 	const handler = testAccountMcpOauthClientsApiHandler(
 		createAppEnv(db, helpers),
 	)
-	const cookie = await createAuthCookie(userOneSession, false)
+	const cookie = await runEdge(createAuthCookie(userOneSession, false))
 
 	const anonymous = await runHandler(
 		handler,
@@ -165,7 +166,7 @@ test('account MCP OAuth clients API mints, lists without the secret, isolates us
 		handler,
 		new Request('http://example.com/account/mcp-oauth-clients.json', {
 			headers: {
-				Cookie: await createAuthCookie(otherSession, false),
+				Cookie: await runEdge(createAuthCookie(otherSession, false)),
 			},
 		}),
 	)

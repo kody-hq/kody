@@ -1,7 +1,7 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outbound,
@@ -108,24 +108,25 @@ export function createBlogPostOgImageHandler(env: Env) {
 				// the OG renderer pulls in satori and @resvg/resvg-wasm plus two wasm
 				// binaries, which would otherwise bloat isolate cold starts for a
 				// route that is only hit by social-media crawlers.
-				const { renderBlogPostOgImage } = yield* legacy(
+				const { renderBlogPostOgImage } = yield* outbound(
 					'blog.createBlogPostOgImageHandler.import.og-image',
 					() => import('#worker/blog/og-image.ts'),
-				)
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
 				const imageDataUri = yield* loadBlogOgArtworkDataUri({
 					env,
 					request,
 					post,
 				})
 				const png = yield* renderBlogPostOgImage({
-							title: post.title,
-							description: post.description,
-							date: post.date,
-							category: getBlogCategory(post.category)?.label ?? null,
-							theme,
-							assets: env.ASSETS,
-							...(imageDataUri ? { imageDataUri } : {}),
-						})
+					title: post.title,
+					description: post.description,
+					date: post.date,
+					category: getBlogCategory(post.category)?.label ?? null,
+					theme,
+					assets: env.ASSETS,
+					...(imageDataUri ? { imageDataUri } : {}),
+				})
 
 				return new Response(png, {
 					status: 200 as const,

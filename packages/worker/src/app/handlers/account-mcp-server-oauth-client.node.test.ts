@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import {
 	decryptMcpServerOAuthClientSecret,
@@ -69,22 +71,26 @@ vi.mock('#worker/mcp-client/hub-client.ts', async (importOriginal) => ({
 				...clientInput,
 			}),
 	}),
-	getCachedMcpClientHubReadSnapshot: async () => {
-		if (mocks.snapshotFails) throw new Error('hub snapshot unavailable')
-		return {
-			servers: [...mocks.clientIds].map(([serverId, oauthClientId]) => ({
-				serverId,
-				name: 'github',
-				url: 'https://api.github.example/mcp',
-				state: 'authenticating',
-				authorizationPending: true,
-				error: null,
-				instructions: null,
-				tools: [],
-				oauthClientId,
-			})),
-		}
-	},
+	getCachedMcpClientHubReadSnapshot: () =>
+		Effect.tryPromise({
+			try: async () => {
+				if (mocks.snapshotFails) throw new Error('hub snapshot unavailable')
+				return {
+					servers: [...mocks.clientIds].map(([serverId, oauthClientId]) => ({
+						serverId,
+						name: 'github',
+						url: 'https://api.github.example/mcp',
+						state: 'authenticating',
+						authorizationPending: true,
+						error: null,
+						instructions: null,
+						tools: [],
+						oauthClientId,
+					})),
+				}
+			},
+			catch: (error) => error as never,
+		}),
 }))
 
 const { testAccountMcpServersApiHandler } =
@@ -125,7 +131,7 @@ async function seed() {
 	setAuthSessionSecret(cookieSecret)
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
-	const passwordHash = await createPasswordHash('test-password')
+	const passwordHash = await runEdge(createPasswordHash('test-password'))
 	for (const [username, person] of Object.entries(people)) {
 		sqlite.exec(`
 			INSERT INTO users (
@@ -191,13 +197,15 @@ async function callApi(
 	},
 ) {
 	const orgSlug = input.orgSlug ?? 'acme'
-	const cookie = await createAuthCookie(
-		{
-			stableUserId: personId(input.person),
-			email: people[input.person].email,
-			rememberMe: false,
-		},
-		false,
+	const cookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId: personId(input.person),
+				email: people[input.person].email,
+				rememberMe: false,
+			},
+			false,
+		),
 	)
 	const request = new Request(
 		`${origin}/@${orgSlug}/-/mcp-servers/server-acme`,
@@ -269,10 +277,12 @@ test('an org admin saves, replaces, and removes a client; only the sealed secret
 	expect(JSON.stringify(firstCall)).not.toContain(clientSecret)
 	const sealed = firstCall.client?.sealedClientSecret ?? ''
 	expect(
-		await decryptMcpServerOAuthClientSecret(
-			env,
-			sealed,
-			mcpServerOAuthClientSecretContext('server-acme'),
+		await runEdge(
+			decryptMcpServerOAuthClientSecret(
+				env,
+				sealed,
+				mcpServerOAuthClientSecretContext('server-acme'),
+			),
 		),
 	).toBe(clientSecret)
 	await expect(

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	createAuthCookie,
 	setAuthSessionSecret,
@@ -27,11 +29,11 @@ import { generateTOTP } from '@epic-web/totp'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
-	scheduleUserCreatedEvent: vi.fn(),
-	scheduleUserDeletedEvent: vi.fn(),
+	scheduleUserCreatedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	scheduleUserDeletedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 const { createAuthHandler } = await import('#app/handlers/auth.ts')
@@ -60,7 +62,7 @@ function createMigratedSqlite() {
 }
 
 function getTestPasswordHash() {
-	testPasswordHash ??= createPasswordHash('ilikecode')
+	testPasswordHash ??= runEdge(createPasswordHash('ilikecode'))
 	return testPasswordHash
 }
 
@@ -107,7 +109,7 @@ function openRowSecret(row: VerificationRow) {
 
 async function currentCode(row: VerificationRow) {
 	const { otp } = await generateTOTP({
-		secret: await openRowSecret(row),
+		secret: await runEdge(openRowSecret(row)),
 		algorithm: row.algorithm,
 		digits: row.digits,
 		period: row.period,
@@ -160,7 +162,7 @@ async function setupTwoFactor({ seedUser = true } = {}) {
 			postJson(
 				'/account/two-factor.json',
 				body,
-				await createAuthCookie(session, false),
+				await runEdge(createAuthCookie(session, false)),
 			),
 		)
 	return {
@@ -235,7 +237,7 @@ test('two-factor setup requires authentication and a valid code before activatin
 	const pendingRow = readRow()!
 	expect(pendingRow.type).toBe('2fa-verify')
 	expect(pendingRow.secret).not.toContain(setupPayload.secret)
-	expect(await openRowSecret(pendingRow)).toBe(setupPayload.secret)
+	expect(await runEdge(openRowSecret(pendingRow))).toBe(setupPayload.secret)
 
 	expect((await post({ intent: 'confirm', code: '000000' })).status).toBe(400)
 	expect(readRow()?.type).toBe('2fa-verify')
@@ -310,13 +312,12 @@ test('login issues the session directly without 2fa and defers it to code verifi
 	).toBe(false)
 
 	const verifyCookie = pendingCookie?.split(';')[0] ?? ''
-	const invalidVerify = await verify('000000', verifyCookie)
+	const invalidVerify = await runEdge(verify('000000', verifyCookie))
 	expect(invalidVerify.status).toBe(400)
 	expect(invalidVerify.headers.get('Set-Cookie')).toBeNull()
 
-	const validVerify = await verify(
-		await currentCode(verificationRow),
-		verifyCookie,
+	const validVerify = await runEdge(
+		verify(await currentCode(verificationRow), verifyCookie),
 	)
 	expect(validVerify.status).toBe(200)
 	expect(validVerify.data).toEqual({ ok: true })
@@ -326,7 +327,7 @@ test('login issues the session directly without 2fa and defers it to code verifi
 	).toBe(true)
 	expect(verifySetCookies.some(isClearedCookie('kody_verify'))).toBe(true)
 
-	const missingVerify = await verify('123456')
+	const missingVerify = await runEdge(verify('123456'))
 	expect(missingVerify.status).toBe(401)
 	expect(missingVerify.data).toMatchObject({
 		ok: false,
@@ -338,20 +339,22 @@ test('repeated invalid codes lock the account out of 2fa verification', async ()
 	const { enable, verify } = await setupTwoFactor()
 	const verificationRow = await enable()
 	const pendingCookie = (
-		await createVerifySessionCookie(
-			{
-				stableUserId: session.stableUserId,
-				email: session.email,
-				rememberMe: false,
-			},
-			false,
+		await runEdge(
+			createVerifySessionCookie(
+				{
+					stableUserId: session.stableUserId,
+					email: session.email,
+					rememberMe: false,
+				},
+				false,
+			),
 		)
 	).split(';')[0]
 
 	for (let i = 0; i < twoFactorVerifyRateLimitConfig.maxRequests; i++) {
-		expect((await verify('000000', pendingCookie)).status).toBe(400)
+		expect((await runEdge(verify('000000', pendingCookie))).status).toBe(400)
 	}
-	const locked = await verify('000000', pendingCookie)
+	const locked = await runEdge(verify('000000', pendingCookie))
 	expect(locked.status).toBe(429)
 	expect(locked.data).toMatchObject({ ok: false, code: 'locked' })
 	expect(locked.headers.get('Retry-After')).toBe(
@@ -363,9 +366,8 @@ test('repeated invalid codes lock the account out of 2fa verification', async ()
 
 	// The budget is keyed on the account, so re-minting the pending cookie by
 	// logging in again does not buy more guesses.
-	const validAfterLockout = await verify(
-		await currentCode(verificationRow),
-		pendingCookie,
+	const validAfterLockout = await runEdge(
+		verify(await currentCode(verificationRow), pendingCookie),
 	)
 	expect(validAfterLockout.status).toBe(429)
 })
@@ -429,8 +431,8 @@ test('a duplicate confirm cannot delete the active factor', async () => {
 	// Simulates two racing confirm requests that both passed the code check:
 	// the first promotes, the second must be a no-op rather than deleting the
 	// freshly-activated row.
-	expect(await confirmTwoFactorSetup(db, 1)).toBe(true)
-	expect(await confirmTwoFactorSetup(db, 1)).toBe(false)
+	expect(await runEdge(confirmTwoFactorSetup(db, 1))).toBe(true)
+	expect(await runEdge(confirmTwoFactorSetup(db, 1))).toBe(false)
 	expect(readRow()).toMatchObject({ type: '2fa', secret: pendingRow.secret })
 })
 
@@ -454,7 +456,7 @@ test('a deleted person cannot finish a previously issued TOTP challenge or mint 
 		.find((cookie) => cookie.startsWith('kody_verify='))!
 		.split(';')[0]!
 	sqlite.exec(`UPDATE users SET deleted_at = CURRENT_TIMESTAMP WHERE id = 1`)
-	const result = await verify(await currentCode(row), cookie)
+	const result = await runEdge(verify(await currentCode(row), cookie))
 	expect(result.status).toBe(400)
 	expect(result.data).toMatchObject({ ok: false, error: 'Invalid code.' })
 	expect(
@@ -480,13 +482,15 @@ test('a deleted person cannot finish a previously issued TOTP challenge or mint 
 
 async function pendingVerifyCookie() {
 	return (
-		await createVerifySessionCookie(
-			{
-				stableUserId: session.stableUserId,
-				email: session.email,
-				rememberMe: false,
-			},
-			false,
+		await runEdge(
+			createVerifySessionCookie(
+				{
+					stableUserId: session.stableUserId,
+					email: session.email,
+					rememberMe: false,
+				},
+				false,
+			),
 		)
 	).split(';')[0]
 }
@@ -497,19 +501,18 @@ test('a filled honeypot is refused without spending the code guess budget', asyn
 	const pendingCookie = await pendingVerifyCookie()
 
 	for (let i = 0; i <= twoFactorVerifyRateLimitConfig.maxRequests; i++) {
-		const refused = await verify(
-			await currentCode(verificationRow),
-			pendingCookie,
-			{ kody_hp: 'bot' },
+		const refused = await runEdge(
+			verify(await currentCode(verificationRow), pendingCookie, {
+				kody_hp: 'bot',
+			}),
 		)
 		expect(refused.status).toBe(400)
 		expect(refused.data).toMatchObject({ ok: false })
 		expect(refused.headers.getSetCookie()).toEqual([])
 	}
 
-	const verified = await verify(
-		await currentCode(verificationRow),
-		pendingCookie,
+	const verified = await runEdge(
+		verify(await currentCode(verificationRow), pendingCookie),
 	)
 	expect(verified.data).toMatchObject({ ok: true })
 })
@@ -528,9 +531,8 @@ test('code verification requires the Turnstile check when it is configured', asy
 	)
 	vi.stubGlobal('fetch', siteverify)
 	try {
-		const missing = await verify(
-			await currentCode(verificationRow),
-			pendingCookie,
+		const missing = await runEdge(
+			verify(await currentCode(verificationRow), pendingCookie),
 		)
 		expect(missing.status).toBe(400)
 		expect(missing.data).toMatchObject({
@@ -539,10 +541,10 @@ test('code verification requires the Turnstile check when it is configured', asy
 		})
 		expect(siteverify).not.toHaveBeenCalled()
 
-		const verified = await verify(
-			await currentCode(verificationRow),
-			pendingCookie,
-			{ turnstileToken: 'token-from-widget' },
+		const verified = await runEdge(
+			verify(await currentCode(verificationRow), pendingCookie, {
+				turnstileToken: 'token-from-widget',
+			}),
 		)
 		expect(verified.data).toMatchObject({ ok: true })
 		expect(siteverify).toHaveBeenCalledTimes(1)

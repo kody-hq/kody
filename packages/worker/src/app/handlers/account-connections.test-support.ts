@@ -11,14 +11,16 @@ export * from './account-connections.ts'
 export function testAccountConnectionsApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
 
 			if (request.method === 'GET') {
 				return operationResult(
-					await loadAccountConnectionsData({ env, userId: user.userId }),
+					await runEdge(
+						loadAccountConnectionsData({ env, userId: user.userId }),
+					),
 				)
 			}
 

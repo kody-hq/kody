@@ -81,15 +81,15 @@ const resolveCreditsOrg = Effect.fn('account-credits.resolveCreditsOrg')(
 	> {
 		const resolution = input.orgSlug
 			? ((yield* loadOrgBindingForSlug(
-							input.env.APP_DB,
-							input.user.mcpUser.userId,
-							input.orgSlug!,
-						)) ?? 'denied')
+					input.env.APP_DB,
+					input.user.mcpUser.userId,
+					input.orgSlug!,
+				)) ?? 'denied')
 			: yield* loadRequestOrgResolution(
-							input.request,
-							input.env,
-							input.user.mcpUser.userId,
-						)
+					input.request,
+					input.env,
+					input.user.mcpUser.userId,
+				)
 		if (
 			typeof resolution !== 'string' &&
 			resolution.org.id !== input.user.request.org.id
@@ -108,9 +108,9 @@ const resolveCreditsOrg = Effect.fn('account-credits.resolveCreditsOrg')(
 		}
 		const outcome1 = yield* Effect.gen(function* () {
 			yield* authorize(
-					{ env: input.env, request: input.user.request },
-					'billing:write',
-				)
+				{ env: input.env, request: input.user.request },
+				'billing:write',
+			)
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -205,11 +205,11 @@ export const startWebsiteCreditTopUp = Effect.fn(
 	}
 	const now = new Date(yield* Clock.currentTimeMillis)
 	const creditsUser = yield* loadAccountCreditsUser({
-				env,
-				userId: user.userId,
-				orgId: access.org.id,
-				now,
-			})
+		env,
+		userId: user.userId,
+		orgId: access.org.id,
+		now,
+	})
 	if (!creditsUser?.canBuyCredits || !creditsUser.stripeCustomerId) {
 		return operationResult(
 			{
@@ -222,35 +222,32 @@ export const startWebsiteCreditTopUp = Effect.fn(
 		)
 	}
 	yield* ensureCreditWallet({
-				db: env.APP_DB,
-				userId: creditsUser.orgId,
-				entitlement: creditsUser.entitlement,
-				now,
-			})
+		db: env.APP_DB,
+		userId: creditsUser.orgId,
+		entitlement: creditsUser.entitlement,
+		now,
+	})
 	return yield* Effect.gen(function* () {
 		const checkout = yield* startCreditTopUpCheckout({
-					env,
-					orgId: creditsUser.orgId,
-					stripeCustomerId: creditsUser.stripeCustomerId!,
-					amountCents: amount.cents,
-					creditsUrl: new URL(
-						orgUsageCreditsPath(access.org.slug),
-						request.url,
-					).toString(),
-				})
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'credits_top_up_started',
-					result: 'success',
-					email: user.email,
-					ip: getRequestIp(request) ?? undefined,
-					path: new URL(request.url).pathname,
-					reason: `amount_cents=${amount.cents}`,
-				}),
-			{ startImmediately: true },
-		)
+			env,
+			orgId: creditsUser.orgId,
+			stripeCustomerId: creditsUser.stripeCustomerId!,
+			amountCents: amount.cents,
+			creditsUrl: new URL(
+				orgUsageCreditsPath(access.org.slug),
+				request.url,
+			).toString(),
+		})
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'credits_top_up_started',
+			result: 'success',
+			email: user.email,
+			ip: getRequestIp(request) ?? undefined,
+			path: new URL(request.url).pathname,
+			reason: `amount_cents=${amount.cents}`,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return operationResult({ ok: true as const, url: checkout.url })
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -317,11 +314,11 @@ export const saveWebsiteCreditSettings = Effect.fn(
 	}
 	const now = new Date(yield* Clock.currentTimeMillis)
 	const creditsUser = yield* loadAccountCreditsUser({
-				env,
-				userId: user.userId,
-				orgId: access.org.id,
-				now,
-			})
+		env,
+		userId: user.userId,
+		orgId: access.org.id,
+		now,
+	})
 	if (!creditsUser?.canBuyCredits) {
 		return operationResult(
 			{
@@ -334,17 +331,17 @@ export const saveWebsiteCreditSettings = Effect.fn(
 		)
 	}
 	yield* ensureCreditWallet({
-				db: env.APP_DB,
-				userId: creditsUser.orgId,
-				entitlement: creditsUser.entitlement,
-				now,
-			})
+		db: env.APP_DB,
+		userId: creditsUser.orgId,
+		entitlement: creditsUser.entitlement,
+		now,
+	})
 	yield* updateCreditWalletSettings({
-				db: env.APP_DB,
-				userId: creditsUser.orgId,
-				autoRefill: autoRefill.value,
-				notify,
-				now,
-			})
+		db: env.APP_DB,
+		userId: creditsUser.orgId,
+		autoRefill: autoRefill.value,
+		notify,
+		now,
+	})
 	return operationResult({ ok: true as const })
 })

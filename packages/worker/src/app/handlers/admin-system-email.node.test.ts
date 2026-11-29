@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as AuthenticatedUser from '#app/authenticated-user.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 import type * as AuditLog from '#worker/audit-log.ts'
@@ -163,8 +165,8 @@ function createHarness() {
 		search?: string
 		roles?: Array<RoleName>
 	}) => {
-		mockModule.readAuthenticatedAppUser.mockResolvedValue(
-			createActor(input.roles ?? ['admin']),
+		mockModule.readAuthenticatedAppUser.mockReturnValue(
+			Effect.succeed(createActor(input.roles ?? ['admin'])),
 		)
 		const requestUrl = new URL(url)
 		if (input.search) {
@@ -175,32 +177,38 @@ function createHarness() {
 				headers: { Accept: 'application/json' },
 			})
 			if (input.body)
-				return deleteAdminSystemEmail({
-					env,
-					request,
-					messageId:
-						typeof input.body.message_id === 'string'
-							? input.body.message_id
-							: '',
-				})
+				return runEdge(
+					deleteAdminSystemEmail({
+						env,
+						request,
+						messageId:
+							typeof input.body.message_id === 'string'
+								? input.body.message_id
+								: '',
+					}),
+				)
 			const { requireUserWithRole } = await import('#app/permissions-server.ts')
-			const actor = await requireUserWithRole(request, env, 'admin')
+			const actor = await runEdge(requireUserWithRole(request, env, 'admin'))
 			const { loadAdminSystemEmailData } =
 				await import('#worker/admin/system-email-data.ts')
 			const { auditSystemEmailAccess } =
 				await import('#worker/admin/system-email-operations.ts')
-			const payload = await loadAdminSystemEmailData(env, requestUrl.toString())
-			await auditSystemEmailAccess({
-				env,
-				request,
-				actorEmail: actor.email,
-				action: payload.selectedMessage
-					? 'adminSystemEmailGet'
-					: 'adminSystemEmailList',
-				reason: payload.selectedMessage
-					? `target_message_id=${payload.selectedMessage.id}`
-					: 'system_email_list',
-			})
+			const payload = await runEdge(
+				loadAdminSystemEmailData(env, requestUrl.toString()),
+			)
+			await runEdge(
+				auditSystemEmailAccess({
+					env,
+					request,
+					actorEmail: actor.email,
+					action: payload.selectedMessage
+						? 'adminSystemEmailGet'
+						: 'adminSystemEmailList',
+					reason: payload.selectedMessage
+						? `target_message_id=${payload.selectedMessage.id}`
+						: 'system_email_list',
+				}),
+			)
 			return payload
 		})
 	}
@@ -208,7 +216,9 @@ function createHarness() {
 		run: (input: { env: Env; request: Request }) => Promise<unknown>,
 		roles: Array<RoleName> = ['admin'],
 	) => {
-		mockModule.readAuthenticatedAppUser.mockResolvedValue(createActor(roles))
+		mockModule.readAuthenticatedAppUser.mockReturnValue(
+			Effect.succeed(createActor(roles)),
+		)
 		return adminOperationOutcome(() =>
 			run({
 				env,
@@ -350,13 +360,21 @@ test('admin system email spam and archive are non-destructive, filtered, and aud
 
 	const forbidden = await admin(
 		(input) =>
-			classifyAdminSystemEmail({ ...input, messageId, classification: 'spam' }),
+			runEdge(
+				classifyAdminSystemEmail({
+					...input,
+					messageId,
+					classification: 'spam',
+				}),
+			),
 		['user'],
 	)
 	expect(forbidden.status).toBe(403)
 
 	const spam = await admin((input) =>
-		classifyAdminSystemEmail({ ...input, messageId, classification: 'spam' }),
+		runEdge(
+			classifyAdminSystemEmail({ ...input, messageId, classification: 'spam' }),
+		),
 	)
 	expect(spam.status).toBe(200)
 	expect(spam.data).toEqual({ ok: true, messageId, classification: 'spam' })
@@ -390,7 +408,7 @@ test('admin system email spam and archive are non-destructive, filtered, and aud
 	])
 
 	const blocked = await admin((input) =>
-		blockAdminSystemEmailSender({ ...input, messageId }),
+		runEdge(blockAdminSystemEmailSender({ ...input, messageId })),
 	)
 	expect(blocked.status).toBe(200)
 	expect(blocked.data).toMatchObject({
@@ -414,12 +432,14 @@ test('admin system email spam and archive are non-destructive, filtered, and aud
 	)
 
 	const restored = await admin((input) =>
-		classifyAdminSystemEmail({
-			...input,
-			messageId,
-			classification: 'accepted',
-			archived: true,
-		}),
+		runEdge(
+			classifyAdminSystemEmail({
+				...input,
+				messageId,
+				classification: 'accepted',
+				archived: true,
+			}),
+		),
 	)
 	expect(restored.status).toBe(200)
 	const row = sqlite
@@ -442,7 +462,7 @@ test('admin system email spam and archive are non-destructive, filtered, and aud
 	expect((await listIds('?view=all')).total).toBe(1)
 
 	const unarchived = await admin((input) =>
-		classifyAdminSystemEmail({ ...input, messageId, archived: false }),
+		runEdge(classifyAdminSystemEmail({ ...input, messageId, archived: false })),
 	)
 	expect(unarchived.data).toEqual({ ok: true, messageId, archived: false })
 	expect((await listIds()).messages).toEqual([
@@ -450,11 +470,13 @@ test('admin system email spam and archive are non-destructive, filtered, and aud
 	])
 
 	const missing = await admin((input) =>
-		classifyAdminSystemEmail({
-			...input,
-			messageId: 'missing-id',
-			classification: 'spam',
-		}),
+		runEdge(
+			classifyAdminSystemEmail({
+				...input,
+				messageId: 'missing-id',
+				classification: 'spam',
+			}),
+		),
 	)
 	expect(missing.status).toBe(404)
 	expect(logAuditEventSpy).toHaveBeenLastCalledWith(
@@ -465,11 +487,11 @@ test('admin system email spam and archive are non-destructive, filtered, and aud
 		}),
 	)
 	const empty = await admin((input) =>
-		classifyAdminSystemEmail({ ...input, messageId }),
+		runEdge(classifyAdminSystemEmail({ ...input, messageId })),
 	)
 	expect(empty.status).toBe(400)
 	const missingSender = await admin((input) =>
-		blockAdminSystemEmailSender({ ...input, messageId: 'missing-id' }),
+		runEdge(blockAdminSystemEmailSender({ ...input, messageId: 'missing-id' })),
 	)
 	expect(missingSender.status).toBe(404)
 

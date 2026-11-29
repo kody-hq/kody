@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as appBaseUrl from '#worker/app-base-url.ts'
 import type * as packageRepo from '#worker/package-registry/repo.ts'
@@ -6,7 +7,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const packageJob = {
 	id: 'package-job:pkg-1:nightly',
@@ -88,55 +89,64 @@ const alarmState = {
 const mockModule = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn<
 		typeof authenticatedUserModule.readAuthenticatedAppUser
-	>(async () => ({
-		sessionUserId: '42',
-		userId: 42,
-		username: 'test-user',
-		email: 'user@example.com',
-		emailVerified: true,
-		emailVerificationDelivery: null,
-		displayName: 'user',
-		roles: ['user'],
-		permissions: [],
-		artifactOwnerIds: [],
-		mcpUser: {
-			userId: personIdFromStored('stable-user-1'),
-			email: 'user@example.com',
+	>(() =>
+		Effect.succeed({
+			sessionUserId: '42',
+			userId: 42,
 			username: 'test-user',
+			email: 'user@example.com',
+			emailVerified: true,
+			emailVerificationDelivery: null,
 			displayName: 'user',
-		},
-		request: sessionRequestContext('stable-user-1'),
-	})),
-	authorize: vi.fn(async (..._args: Array<unknown>) => undefined),
-	inspectJobsForUser: vi.fn(),
-	updateJob: vi.fn(),
-	runJobNowViaManager: vi.fn(),
+			roles: ['user'],
+			permissions: [],
+			artifactOwnerIds: [],
+			mcpUser: {
+				userId: personIdFromStored('stable-user-1'),
+				email: 'user@example.com',
+				username: 'test-user',
+				displayName: 'user',
+			},
+			request: sessionRequestContext('stable-user-1'),
+		}),
+	),
+	authorize: vi.fn((..._args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: async () => undefined,
+			catch: (error) => error as never,
+		}),
+	),
+	inspectJobsForUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	updateJob: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	runJobNowViaManager: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	getAppBaseUrl: vi.fn<typeof appBaseUrl.getAppBaseUrl>(
 		() => 'https://example.com',
 	),
-	listRunRecords: vi.fn(),
+	listRunRecords: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	listSavedPackagesByUserId: vi.fn<
 		typeof packageRepo.listSavedPackagesByUserId
-	>(async () => [
-		{
-			id: 'pkg-1',
-			userId: ownerIdFromStored('stable-user-1'),
-			name: 'State Store',
-			kodyId: 'state-store',
-			description: '',
-			tags: [],
-			searchText: null,
-			sourceId: 'source-pkg-1',
-			hasApp: false,
-			hasSkills: false,
-			hidden: false,
-			isPrivate: true,
-			isInternetVisible: false,
-			lockedAt: null,
-			createdAt: new Date(0).toISOString(),
-			updatedAt: new Date(0).toISOString(),
-		},
-	]),
+	>(() =>
+		Effect.succeed([
+			{
+				id: 'pkg-1',
+				userId: ownerIdFromStored('stable-user-1'),
+				name: 'State Store',
+				kodyId: 'state-store',
+				description: '',
+				tags: [],
+				searchText: null,
+				sourceId: 'source-pkg-1',
+				hasApp: false,
+				hasSkills: false,
+				hidden: false,
+				isPrivate: true,
+				isInternetVisible: false,
+				lockedAt: null,
+				createdAt: new Date(0).toISOString(),
+				updatedAt: new Date(0).toISOString(),
+			},
+		]),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -146,12 +156,20 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#app/auth-session.ts', () => ({
-	readAuthSessionResult: async () => ({ session: null, setCookie: null }),
+	readAuthSessionResult: () =>
+		Effect.tryPromise({
+			try: async () => ({ session: null, setCookie: null }),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/auth-redirect.ts', () => ({
 	redirectToLogin: () => new Response(null, { status: 302 }),
-	redirectToLoginWhenUnauthenticated: () => new Response(null, { status: 302 }),
+	redirectToLoginWhenUnauthenticated: () =>
+		Effect.try({
+			try: () => new Response(null, { status: 302 }),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/app-base-url.ts', () => ({
@@ -201,55 +219,61 @@ const jobsUrl = 'https://example.com/account/jobs.json'
 function stubInspection(
 	jobs: Array<typeof packageJob | typeof missingPackageJob>,
 ) {
-	mockModule.inspectJobsForUser.mockResolvedValue({ jobs, alarm: alarmState })
+	mockModule.inspectJobsForUser.mockReturnValue(
+		Effect.succeed({ jobs, alarm: alarmState }),
+	)
 	mockModule.listRunRecords.mockImplementation(
-		async (input: { filter?: { jobId?: string | null } }) => {
-			const jobId = input.filter?.jobId
-			const job = jobs.find((entry) => entry.id === jobId)
-			return {
-				runs: (job?.runHistory ?? []).map((entry, index) => {
-					const trigger =
-						'trigger' in entry && typeof entry.trigger === 'string'
-							? entry.trigger
-							: null
-					const idempotencyKey =
-						'idempotencyKey' in entry &&
-						typeof entry.idempotencyKey === 'string'
-							? entry.idempotencyKey
-							: null
+		(input: { filter?: { jobId?: string | null } }) =>
+			Effect.tryPromise({
+				try: async () => {
+					const jobId = input.filter?.jobId
+					const job = jobs.find((entry) => entry.id === jobId)
 					return {
-						id: `${jobId}-run-${index}`,
-						surface: 'job' as const,
-						status: entry.status,
-						name: job?.name ?? null,
-						packageId: null,
-						kodyId: null,
-						sourceId: job?.sourceId ?? null,
-						publishedCommit: job?.publishedCommit ?? null,
-						storageId: job?.storageId ?? null,
-						jobId: jobId ?? null,
-						workflowId: null,
-						invocationId: null,
-						sessionId: null,
-						idempotencyKey,
-						parentRunId: null,
-						startedAt: entry.startedAt,
-						finishedAt: entry.finishedAt,
-						durationMs: entry.durationMs,
-						errorName: 'error' in entry ? 'Error' : null,
-						errorMessage: 'error' in entry ? entry.error : null,
-						errorTriage: null,
-						triageNote: null,
-						triagedAt: null,
-						triagedBy: null,
-						startedBy: null,
-						metadata: trigger ? { trigger } : {},
-						logCount: 0,
+						runs: (job?.runHistory ?? []).map((entry, index) => {
+							const trigger =
+								'trigger' in entry && typeof entry.trigger === 'string'
+									? entry.trigger
+									: null
+							const idempotencyKey =
+								'idempotencyKey' in entry &&
+								typeof entry.idempotencyKey === 'string'
+									? entry.idempotencyKey
+									: null
+							return {
+								id: `${jobId}-run-${index}`,
+								surface: 'job' as const,
+								status: entry.status,
+								name: job?.name ?? null,
+								packageId: null,
+								kodyId: null,
+								sourceId: job?.sourceId ?? null,
+								publishedCommit: job?.publishedCommit ?? null,
+								storageId: job?.storageId ?? null,
+								jobId: jobId ?? null,
+								workflowId: null,
+								invocationId: null,
+								sessionId: null,
+								idempotencyKey,
+								parentRunId: null,
+								startedAt: entry.startedAt,
+								finishedAt: entry.finishedAt,
+								durationMs: entry.durationMs,
+								errorName: 'error' in entry ? 'Error' : null,
+								errorMessage: 'error' in entry ? entry.error : null,
+								errorTriage: null,
+								triageNote: null,
+								triagedAt: null,
+								triagedBy: null,
+								startedBy: null,
+								metadata: trigger ? { trigger } : {},
+								logCount: 0,
+							}
+						}),
+						nextCursor: null,
 					}
-				}),
-				nextCursor: null,
-			}
-		},
+				},
+				catch: (error) => error as never,
+			}),
 	)
 }
 
@@ -360,7 +384,9 @@ test('jobs API lists package jobs and selected detail', async () => {
 test('jobs API rejects unauthenticated, unsupported, and removed actions', async () => {
 	const { get, post, put } = createJobsClient()
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null as never)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
 	expect((await get()).status).toBe(401)
 	expect((await put()).status).toBe(405)
 
@@ -388,15 +414,19 @@ test('jobs API rejects unauthenticated, unsupported, and removed actions', async
 
 test('jobs API kill switch and run now are user-scoped', async () => {
 	const { env, post } = createJobsClient()
-	mockModule.runJobNowViaManager.mockResolvedValue({
-		job: packageJob,
-		execution: { ok: true, logs: [] },
-	})
+	mockModule.runJobNowViaManager.mockReturnValue(
+		Effect.succeed({
+			job: packageJob,
+			execution: { ok: true, logs: [] },
+		}),
+	)
 
-	mockModule.updateJob.mockResolvedValue({
-		...packageJob,
-		killSwitchEnabled: true,
-	})
+	mockModule.updateJob.mockReturnValue(
+		Effect.succeed({
+			...packageJob,
+			killSwitchEnabled: true,
+		}),
+	)
 	const killSwitchResponse = await post({
 		action: 'set_kill_switch',
 		id: packageJob.id,
@@ -438,8 +468,10 @@ test('jobs API kill switch and run now are user-scoped', async () => {
 test('run now refuses a caller without job:execute', async () => {
 	const { post } = createJobsClient()
 	mockModule.runJobNowViaManager.mockClear()
-	mockModule.authorize.mockRejectedValueOnce(
-		new Error('Missing job:execute. An org Owner can grant it.'),
+	mockModule.authorize.mockReturnValueOnce(
+		Effect.fail(
+			new Error('Missing job:execute. An org Owner can grant it.'),
+		) as never,
 	)
 	const response = await post({ action: 'run_now', id: packageJob.id })
 	expect(response.status).toBe(400)
@@ -453,13 +485,17 @@ test('run now refuses a caller without job:execute', async () => {
 test('accepted job changes do not depend on a jobs page read', async () => {
 	const { post } = createJobsClient()
 	const original = mockModule.inspectJobsForUser.getMockImplementation()
-	mockModule.inspectJobsForUser.mockRejectedValue(new Error('Page unavailable'))
+	mockModule.inspectJobsForUser.mockReturnValue(
+		Effect.fail(new Error('Page unavailable')) as never,
+	)
 	mockModule.inspectJobsForUser.mockClear()
-	mockModule.updateJob.mockResolvedValue(packageJob)
-	mockModule.runJobNowViaManager.mockResolvedValue({
-		job: packageJob,
-		execution: { ok: true, logs: [] },
-	})
+	mockModule.updateJob.mockReturnValue(Effect.succeed(packageJob))
+	mockModule.runJobNowViaManager.mockReturnValue(
+		Effect.succeed({
+			job: packageJob,
+			execution: { ok: true, logs: [] },
+		}),
+	)
 	try {
 		const switched = await post({
 			action: 'set_kill_switch',

@@ -1,10 +1,12 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 /**
  * Profile package list is filtered by the viewer's real org access: personal
  * org id (not person id), canSeeResource for owners/members/grants, and
  * public-only SQL for anonymous and unrelated signed-in viewers.
  */
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
@@ -13,7 +15,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -179,45 +181,49 @@ async function loadAs(
 	env: Env,
 	viewer: { personId: string; username: string } | null,
 ) {
-	mocks.readAuthenticatedAppUser.mockResolvedValue(
-		viewer
-			? {
-					username: viewer.username,
-					mcpUser: {
-						userId: personIdFromStored(viewer.personId),
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(
+			viewer
+				? {
 						username: viewer.username,
-						personalOrgId: ownerIdFromStored(
-							viewer.personId === ownerPersonId
-								? ownerOrgId
-								: viewer.personId === grantPersonId
-									? grantOrgId
-									: viewer.personId === billingPersonId
-										? billingOrgId
-										: otherOrgId,
-						),
-					},
-				}
-			: null,
+						mcpUser: {
+							userId: personIdFromStored(viewer.personId),
+							username: viewer.username,
+							personalOrgId: ownerIdFromStored(
+								viewer.personId === ownerPersonId
+									? ownerOrgId
+									: viewer.personId === grantPersonId
+										? grantOrgId
+										: viewer.personId === billingPersonId
+											? billingOrgId
+											: otherOrgId,
+							),
+						},
+					}
+				: null,
+		),
 	)
-	return loadProfileData(
-		env,
-		new Request('https://example.com/@owner'),
-		'owner',
-		undefined,
-		{
-			query: '',
-		},
+	return runEdge(
+		loadProfileData(
+			env,
+			new Request('https://example.com/@owner'),
+			'owner',
+			undefined,
+			{
+				query: '',
+			},
+		),
 	)
 }
 
 function packageIds(
-	data: Awaited<ReturnType<typeof loadProfileData>>,
+	data: Effect.Success<ReturnType<typeof loadProfileData>>,
 ): Array<string> {
 	return (data?.packages ?? []).map((pkg) => pkg.kodyId).sort()
 }
 
 function packagePayload(
-	data: Awaited<ReturnType<typeof loadProfileData>>,
+	data: Effect.Success<ReturnType<typeof loadProfileData>>,
 ): Array<{ kodyId: string; isPrivate?: boolean }> {
 	return (data?.packages ?? []).map((pkg) => ({
 		kodyId: pkg.kodyId,

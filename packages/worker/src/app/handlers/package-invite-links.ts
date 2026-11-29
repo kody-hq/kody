@@ -50,7 +50,12 @@ const listView = Effect.fn('package-invite-links.listView')(function* (
 ): Effect.fn.Return<PackageInviteLinksView, unknown> {
 	const links = yield* Effect.gen(function* () {
 		const argument1 = new Date(yield* Clock.currentTimeMillis)
-		return yield* listActiveOrgInviteLinks(db, orgId, argument1.toISOString(), scope)
+		return yield* listActiveOrgInviteLinks(
+			db,
+			orgId,
+			argument1.toISOString(),
+			scope,
+		)
 	})
 	return { ok: true as const, links: links.flatMap(toView) }
 })
@@ -130,12 +135,12 @@ export const revokePackageInviteLink = Effect.fn(
 	}
 	const outcome1 = yield* Effect.gen(function* () {
 		yield* revokeOrgInviteLink({
-					db,
-					orgId: scope.org.id,
-					linkId,
-					scope: linkScope,
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+			db,
+			orgId: scope.org.id,
+			linkId,
+			scope: linkScope,
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -198,33 +203,33 @@ export const createPackageInviteLink = Effect.fn(
 	const tokenHash = yield* hashInviteLinkToken(token)
 	return yield* Effect.gen(function* () {
 		const created = yield* createOrgInviteLink({
-					db,
-					orgId: scope.org.id,
-					target: {
-						kind: 'resource',
-						resourceType: 'package',
-						resourceId: scope.savedPackage.id,
-						preset,
-					},
-					createdByUserId: user.mcpUser.userId,
-					tokenHash,
-					allowedEmailDomains,
-					maxUses,
-					expiresAt,
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+			db,
+			orgId: scope.org.id,
+			target: {
+				kind: 'resource',
+				resourceType: 'package',
+				resourceId: scope.savedPackage.id,
+				preset,
+			},
+			createdByUserId: user.mcpUser.userId,
+			tokenHash,
+			allowedEmailDomains,
+			maxUses,
+			expiresAt,
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 		const warnings = yield* unmappableCredentialGrantWarnings({
-					env,
-					orgId: scope.org.id,
-					resourceType: 'package',
-					resourceId: scope.savedPackage.id,
-					permissions: resolveGrantPermissions({
-						family: 'package',
-						preset,
-						permissions: null,
-					}),
-					changesAllowed: false,
-				})
+			env,
+			orgId: scope.org.id,
+			resourceType: 'package',
+			resourceId: scope.savedPackage.id,
+			permissions: resolveGrantPermissions({
+				family: 'package',
+				preset,
+				permissions: null,
+			}),
+			changesAllowed: false,
+		})
 		return operationResult({
 			ok: true as const,
 			inviteLink: {
@@ -259,5 +264,5 @@ export const createPackageInviteLink = Effect.fn(
 type InviteOperationContext = {
 	env: Env
 	request: Request
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 }

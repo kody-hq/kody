@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	dismissAdminCommunityReport,
 	delistAdminCommunityReport,
@@ -8,14 +10,14 @@ import {
 import type { CommunityReportRecord } from '#worker/community/types.ts'
 import { adminOperationOutcome } from '#worker/test-support/admin-operation-outcome.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	requireUserWithRole: vi.fn(),
-	getCommunityReportById: vi.fn(),
-	resolveCommunityReport: vi.fn(),
-	banCommunityUser: vi.fn(),
-	listCommunityReports: vi.fn(),
+	requireUserWithRole: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityReportById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	resolveCommunityReport: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	banCommunityUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	listCommunityReports: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/permissions-server.ts', () => ({
@@ -59,10 +61,12 @@ const adminActor = {
 const env = { APP_DB: {} } as Env
 
 test('admin community reports POST dispatches moderation intents', async () => {
-	mockModule.requireUserWithRole.mockResolvedValue(adminActor)
-	mockModule.getCommunityReportById.mockResolvedValue(sampleReport)
-	mockModule.resolveCommunityReport.mockResolvedValue(undefined)
-	mockModule.banCommunityUser.mockResolvedValue(undefined)
+	mockModule.requireUserWithRole.mockReturnValue(Effect.succeed(adminActor))
+	mockModule.getCommunityReportById.mockReturnValue(
+		Effect.succeed(sampleReport),
+	)
+	mockModule.resolveCommunityReport.mockReturnValue(Effect.succeed(undefined))
+	mockModule.banCommunityUser.mockReturnValue(Effect.succeed(undefined))
 
 	const mutate = (body: {
 		intent: 'dismiss' | 'delist' | 'delete' | 'ban_reporter' | 'ban_reportee'
@@ -78,15 +82,15 @@ test('admin community reports POST dispatches moderation intents', async () => {
 			}
 			switch (intent) {
 				case 'dismiss':
-					return dismissAdminCommunityReport(input)
+					return runEdge(dismissAdminCommunityReport(input))
 				case 'delist':
-					return delistAdminCommunityReport(input)
+					return runEdge(delistAdminCommunityReport(input))
 				case 'delete':
-					return deleteAdminCommunityReport(input)
+					return runEdge(deleteAdminCommunityReport(input))
 				case 'ban_reporter':
-					return banAdminReportReporter(input)
+					return runEdge(banAdminReportReporter(input))
 				case 'ban_reportee':
-					return banAdminReportOwner(input)
+					return runEdge(banAdminReportOwner(input))
 			}
 		})
 

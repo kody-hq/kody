@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type * as emailVerification from '#app/email-verification.ts'
@@ -82,23 +83,24 @@ const mockModule = await vi.hoisted(async () => {
 		authenticatedUser,
 		readAuthenticatedAppUser: vi.fn<
 			typeof authenticatedUserModule.readAuthenticatedAppUser
-		>(async () => authenticatedUser),
+		>(() => Effect.succeed(authenticatedUser)),
 		isAccountEmailVerified: vi.fn<
 			typeof emailVerification.isAccountEmailVerified
-		>(async () => true),
-		getUserPlan: vi.fn<typeof EntitlementService.getUserPlan>(
-			async () => 'free' as const,
+		>(() => Effect.succeed(true)),
+		getUserPlan: vi.fn<typeof EntitlementService.getUserPlan>(() =>
+			Effect.succeed('free' as const),
 		),
 		getUserEntitlement: vi.fn<typeof EntitlementService.getUserEntitlement>(
-			async () => ({
-				plan: 'free' as const,
-				ladder: 'public' as const,
-				creditWallet: 'none',
-			}),
+			() =>
+				Effect.succeed({
+					plan: 'free' as const,
+					ladder: 'public' as const,
+					creditWallet: 'none',
+				}),
 		),
 		readEntitlementResourceUsage: vi.fn<
 			typeof EntitlementService.readEntitlementResourceUsage
-		>(async () => 2),
+		>(() => Effect.succeed(2)),
 		resolveEntitlementLimit: vi.fn<typeof resolveEntitlementLimit>(
 			(_entitlement, resource) => {
 				switch (resource) {
@@ -119,92 +121,102 @@ const mockModule = await vi.hoisted(async () => {
 			typeof EmailPlatformAddress.getPlatformEmailDomain
 		>(() => 'inbox.example.com'),
 		listEmailInboxesForUser: vi.fn<typeof emailRepo.listEmailInboxesForUser>(
-			async () => [
+			() =>
+				Effect.succeed([
+					{
+						id: 'inbox-1',
+						userId: ownerIdFromStored('stable-user-1'),
+						packageId: null,
+						name: 'default',
+						description: '',
+						enabled: true,
+						createdAt: new Date(0).toISOString(),
+						updatedAt: new Date(0).toISOString(),
+					},
+				]),
+		),
+		listEmailInboxAddressesForUser: vi.fn<
+			typeof emailRepo.listEmailInboxAddressesForUser
+		>(() =>
+			Effect.succeed([
 				{
-					id: 'inbox-1',
+					id: 'addr-1',
+					inboxId: 'inbox-1',
 					userId: ownerIdFromStored('stable-user-1'),
-					packageId: null,
-					name: 'default',
-					description: '',
+					address: 'test-user@inbox.example.com',
+					localPart: 'test-user',
+					domain: 'inbox.example.com',
 					enabled: true,
 					createdAt: new Date(0).toISOString(),
 					updatedAt: new Date(0).toISOString(),
 				},
-			],
+			]),
 		),
-		listEmailInboxAddressesForUser: vi.fn<
-			typeof emailRepo.listEmailInboxAddressesForUser
-		>(async () => [
-			{
-				id: 'addr-1',
-				inboxId: 'inbox-1',
-				userId: ownerIdFromStored('stable-user-1'),
-				address: 'test-user@inbox.example.com',
-				localPart: 'test-user',
-				domain: 'inbox.example.com',
-				enabled: true,
-				createdAt: new Date(0).toISOString(),
-				updatedAt: new Date(0).toISOString(),
-			},
-		]),
 		listOwnerEmailMessagesPage: vi.fn<
 			typeof ownerEmailReader.listOwnerEmailMessagesPage
-		>(async () => ({
-			total: 1,
-			messages: [messageRecord],
-		})),
+		>(() =>
+			Effect.succeed({
+				total: 1,
+				messages: [messageRecord],
+			}),
+		),
 		getOwnerEmailMessageById: vi.fn<
 			typeof ownerEmailReader.getOwnerEmailMessageById
-		>(async () => messageRecord),
+		>(() => Effect.succeed(messageRecord)),
 		listOwnerEmailAttachmentsForMessage: vi.fn<
 			typeof ownerEmailReader.listOwnerEmailAttachmentsForMessage
-		>(async () => [
-			{
-				id: 'att-1',
-				messageId: 'msg-1',
-				filename: 'note.txt',
-				contentType: 'text/plain',
-				contentId: null,
-				disposition: 'attachment',
-				size: 12,
-				storageKind: 'inline',
-				storageKey: null,
-				createdAt: new Date(0).toISOString(),
-			},
-		]),
+		>(() =>
+			Effect.succeed([
+				{
+					id: 'att-1',
+					messageId: 'msg-1',
+					filename: 'note.txt',
+					contentType: 'text/plain',
+					contentId: null,
+					disposition: 'attachment',
+					size: 12,
+					storageKind: 'inline',
+					storageKey: null,
+					createdAt: new Date(0).toISOString(),
+				},
+			]),
+		),
 		listOwnerEmailDeliveryEvents: vi.fn<
 			typeof ownerEmailReader.listOwnerEmailDeliveryEvents
-		>(async () => [
-			{
-				id: 'evt-1',
-				messageId: 'msg-1',
-				userId: ownerIdFromStored('stable-user-1'),
-				inboxId: 'inbox-1',
-				eventType: 'received' as const,
-				provider: 'cloudflare',
-				providerMessageId: null,
-				providerEventId: null,
-				detailJson: '{}',
-				createdAt: new Date(0).toISOString(),
-			},
-		]),
+		>(() =>
+			Effect.succeed([
+				{
+					id: 'evt-1',
+					messageId: 'msg-1',
+					userId: ownerIdFromStored('stable-user-1'),
+					inboxId: 'inbox-1',
+					eventType: 'received' as const,
+					provider: 'cloudflare',
+					providerMessageId: null,
+					providerEventId: null,
+					detailJson: '{}',
+					createdAt: new Date(0).toISOString(),
+				},
+			]),
+		),
 		setEmailMessageClassification: vi.fn<
 			typeof emailService.setEmailMessageClassification
-		>(async () => true),
-		deleteEmailMessage: vi.fn<typeof emailService.deleteEmailMessage>(
-			async () => true,
+		>(() => Effect.succeed(true)),
+		deleteEmailMessage: vi.fn<typeof emailService.deleteEmailMessage>(() =>
+			Effect.succeed(true),
 		),
 		upsertEmailSenderRule: vi.fn<typeof senderRules.upsertEmailSenderRule>(
-			async (input) => ({
-				id: 'rule-1',
-				userId: input.userId,
-				kind: input.kind,
-				value: input.value,
-				effect: input.effect,
-				note: input.note ?? '',
-				createdAt: new Date(0).toISOString(),
-				updatedAt: new Date(0).toISOString(),
-			}),
+			(input) =>
+				Effect.succeed({
+					id: 'rule-1',
+					userId: input.userId,
+					kind: input.kind,
+					value: input.value,
+					effect: input.effect,
+					note: input.note ?? '',
+					createdAt: new Date(0).toISOString(),
+					updatedAt: new Date(0).toISOString(),
+				}),
 		),
 		// Unverified personal inboxes ask whether the org is a users row.
 		// A hit keeps the verification shell; this file's viewer is personal.
@@ -225,12 +237,20 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#app/auth-session.ts', () => ({
-	readAuthSessionResult: async () => ({ session: null, setCookie: null }),
+	readAuthSessionResult: () =>
+		Effect.tryPromise({
+			try: async () => ({ session: null, setCookie: null }),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/auth-redirect.ts', () => ({
 	redirectToLogin: () => new Response(null, { status: 302 }),
-	redirectToLoginWhenUnauthenticated: () => new Response(null, { status: 302 }),
+	redirectToLoginWhenUnauthenticated: () =>
+		Effect.try({
+			try: () => new Response(null, { status: 302 }),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/email-verification.ts', () => ({
@@ -291,14 +311,23 @@ vi.mock('#worker/email/repo.ts', () => ({
 	listEmailInboxAddressesForUser: (
 		...args: Parameters<typeof emailRepo.listEmailInboxAddressesForUser>
 	) => mockModule.listEmailInboxAddressesForUser(...args),
-	getEmailInboxById: async () => null,
+	getEmailInboxById: () =>
+		Effect.tryPromise({
+			try: async () => null,
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/email/inbound-sender.ts', () => ({
-	classifyInboundEmailSender: vi.fn(async () => ({
-		kind: 'unverified',
-		reason: 'From address was not authenticated.',
-	})),
+	classifyInboundEmailSender: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => ({
+				kind: 'unverified',
+				reason: 'From address was not authenticated.',
+			}),
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#worker/email/owner-email-reader.ts', () => ({
@@ -345,10 +374,12 @@ function createEnv(input?: {
 	const meter = input?.meter ?? createInMemoryUserMeterEnv()
 	const messages = input?.messages ?? [messageRecord]
 	const messageTotal = input?.messageTotal ?? messages.length
-	mockModule.listOwnerEmailMessagesPage.mockImplementation(async () => ({
-		total: messageTotal,
-		messages,
-	}))
+	mockModule.listOwnerEmailMessagesPage.mockImplementation(() =>
+		Effect.succeed({
+			total: messageTotal,
+			messages,
+		}),
+	)
 	return {
 		APP_DB: {
 			prepare: (query: string) => mockModule.prepare(query),
@@ -398,7 +429,7 @@ function createEmailClient(env: Env) {
 
 test('email API lists messages with pagination, UserMeter usage, and owner-scoped selected detail', async () => {
 	using _frozenTime = useFrozenUtcTime('2026-07-31T15:00:00.000Z')
-	const day = utcDayKey()
+	const day = utcDayKey(new Date())
 	const userId = ownerIdFromStored('stable-user-1')
 	const meter = createInMemoryUserMeterEnv()
 	await meter.seed({ userId, resource: 'email_sends_per_day', day, count: 13 })
@@ -490,7 +521,9 @@ test('email API lists messages with pagination, UserMeter usage, and owner-scope
 		}),
 	})
 
-	mockModule.getOwnerEmailMessageById.mockResolvedValueOnce(null as never)
+	mockModule.getOwnerEmailMessageById.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
 	const missingSelection = await get('?selected=missing-msg')
 	expect(missingSelection.status).toBe(200)
 	expect(mockModule.getOwnerEmailMessageById).toHaveBeenLastCalledWith(
@@ -503,7 +536,9 @@ test('email API lists messages with pagination, UserMeter usage, and owner-scope
 
 	expect((await put()).status).toBe(405)
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null as never)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
 	expect((await get()).status).toBe(401)
 })
 
@@ -516,7 +551,9 @@ test('email API lists classification filters and classifies inbound messages', a
 	}
 	const meter = createInMemoryUserMeterEnv()
 	const env = createEnv({ meter, messages: [quarantinedMessage] })
-	mockModule.getOwnerEmailMessageById.mockResolvedValueOnce(quarantinedMessage)
+	mockModule.getOwnerEmailMessageById.mockReturnValueOnce(
+		Effect.succeed(quarantinedMessage),
+	)
 
 	const { get, post } = createEmailClient(env)
 	const listResponse = await get(
@@ -540,7 +577,9 @@ test('email API lists classification filters and classifies inbound messages', a
 
 	// Mutation results are independent of the current list and selection.
 	createEnv({ meter, messages: [messageRecord] })
-	mockModule.getOwnerEmailMessageById.mockResolvedValue(messageRecord)
+	mockModule.getOwnerEmailMessageById.mockReturnValue(
+		Effect.succeed(messageRecord),
+	)
 	const classify = (classification: string, messageId = 'msg-1') =>
 		post({ action: 'classify', message_id: messageId, classification })
 	const classifyCall = (
@@ -587,7 +626,9 @@ test('email API lists classification filters and classifies inbound messages', a
 		}),
 	)
 
-	mockModule.setEmailMessageClassification.mockResolvedValueOnce(false)
+	mockModule.setEmailMessageClassification.mockReturnValueOnce(
+		Effect.succeed(false),
+	)
 	expect((await classify('quarantined', 'missing')).status).toBe(404)
 	expect(logAuditEventSpy).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -640,11 +681,13 @@ test('email API archives and unarchives without touching classification', async 
 test('block sender is explicit, derives the address from the stored message, and is audited', async () => {
 	const env = createEnv()
 	const { post } = createEmailClient(env)
-	mockModule.getOwnerEmailMessageById.mockResolvedValueOnce({
-		...messageRecord,
-		fromAddress: 'Spammer <Spam@Example.com>',
-		classification: 'spam',
-	})
+	mockModule.getOwnerEmailMessageById.mockReturnValueOnce(
+		Effect.succeed({
+			...messageRecord,
+			fromAddress: 'Spammer <Spam@Example.com>',
+			classification: 'spam',
+		}),
+	)
 	const response = await post({ action: 'block_sender', message_id: 'msg-1' })
 	expect(response.status).toBe(200)
 	expect(mockModule.upsertEmailSenderRule).toHaveBeenCalledWith(
@@ -670,14 +713,18 @@ test('block sender is explicit, derives the address from the stored message, and
 	)
 
 	mockModule.upsertEmailSenderRule.mockClear()
-	mockModule.getOwnerEmailMessageById.mockResolvedValueOnce(null as never)
+	mockModule.getOwnerEmailMessageById.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
 	expect(
 		(await post({ action: 'block_sender', message_id: 'missing' })).status,
 	).toBe(404)
-	mockModule.getOwnerEmailMessageById.mockResolvedValueOnce({
-		...messageRecord,
-		direction: 'outbound',
-	})
+	mockModule.getOwnerEmailMessageById.mockReturnValueOnce(
+		Effect.succeed({
+			...messageRecord,
+			direction: 'outbound',
+		}),
+	)
 	expect(
 		(await post({ action: 'block_sender', message_id: 'msg-1' })).status,
 	).toBe(400)
@@ -705,7 +752,7 @@ test('email deletion succeeds without reading the list or usage again', async ()
 	expect(response.data).toEqual({ ok: true, messageId: 'msg-1' })
 	expect(mockModule.listEmailInboxesForUser).not.toHaveBeenCalled()
 
-	mockModule.deleteEmailMessage.mockResolvedValueOnce(false)
+	mockModule.deleteEmailMessage.mockReturnValueOnce(Effect.succeed(false))
 	const missingResponse = await post({
 		action: 'delete',
 		message_id: 'foreign-or-missing',
@@ -717,11 +764,13 @@ test('email deletion succeeds without reading the list or usage again', async ()
 })
 
 test('email API gates unverified accounts and skips mailbox queries', async () => {
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce({
-		...mockModule.authenticatedUser,
-		emailVerified: false,
-	})
-	mockModule.isAccountEmailVerified.mockResolvedValueOnce(false)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed({
+			...mockModule.authenticatedUser,
+			emailVerified: false,
+		}),
+	)
+	mockModule.isAccountEmailVerified.mockReturnValueOnce(Effect.succeed(false))
 
 	const response = await createEmailClient(createEnv()).get()
 	expect(response.status).toBe(200)

@@ -1,13 +1,15 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import type { AdminPlatformFeedbackLoaderData } from '#universal/loader-data.ts'
 import type * as AdminPlatformFeedbackData from '#app/admin-platform-feedback-data.ts'
 import type * as AuditLog from '#worker/audit-log.ts'
 
 const mockModule = vi.hoisted(() => ({
-	requireUserWithRole: vi.fn(),
-	loadAdminPlatformFeedbackData: vi.fn(),
+	requireUserWithRole: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadAdminPlatformFeedbackData: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/permissions-server.ts', () => ({
@@ -79,20 +81,24 @@ const { adminOperationOutcome } =
 test('admin platform feedback JSON requires admin and audits list and detail reads', async () => {
 	const requestHandler = (search = '') =>
 		adminOperationOutcome(() =>
-			readAdminPlatformFeedback({
-				env,
-				request: new Request(
-					`https://example.com/admin/platform-feedback.json${search}`,
-					{ headers: { Accept: 'application/json' } },
-				),
-			}),
+			runEdge(
+				readAdminPlatformFeedback({
+					env,
+					request: new Request(
+						`https://example.com/admin/platform-feedback.json${search}`,
+						{ headers: { Accept: 'application/json' } },
+					),
+				}),
+			),
 		)
 
-	mockModule.requireUserWithRole.mockRejectedValueOnce(
-		new Response(JSON.stringify({ ok: false, error: 'Forbidden.' }), {
-			status: 403,
-			headers: { 'Content-Type': 'application/json' },
-		}),
+	mockModule.requireUserWithRole.mockReturnValueOnce(
+		Effect.fail(
+			new Response(JSON.stringify({ ok: false, error: 'Forbidden.' }), {
+				status: 403,
+				headers: { 'Content-Type': 'application/json' },
+			}),
+		) as never,
 	)
 	const forbidden = await requestHandler()
 	expect(forbidden.status).toBe(403)
@@ -104,10 +110,14 @@ test('admin platform feedback JSON requires admin and audits list and detail rea
 	expect(mockModule.loadAdminPlatformFeedbackData).not.toHaveBeenCalled()
 	expect(logAuditEventSpy).not.toHaveBeenCalled()
 
-	mockModule.requireUserWithRole.mockResolvedValue({
-		email: 'admin@example.com',
-	})
-	mockModule.loadAdminPlatformFeedbackData.mockResolvedValueOnce(listPayload)
+	mockModule.requireUserWithRole.mockReturnValue(
+		Effect.succeed({
+			email: 'admin@example.com',
+		}),
+	)
+	mockModule.loadAdminPlatformFeedbackData.mockReturnValueOnce(
+		Effect.succeed(listPayload),
+	)
 	const listResponse = await requestHandler()
 	expect(listResponse.status).toBe(200)
 	expect(await Promise.resolve(listResponse.data)).toEqual(listPayload)
@@ -124,7 +134,9 @@ test('admin platform feedback JSON requires admin and audits list and detail rea
 	)
 
 	logAuditEventSpy.mockClear()
-	mockModule.loadAdminPlatformFeedbackData.mockResolvedValueOnce(detailPayload)
+	mockModule.loadAdminPlatformFeedbackData.mockReturnValueOnce(
+		Effect.succeed(detailPayload),
+	)
 	const detailResponse = await requestHandler('?feedbackId=feedback-1')
 	expect(detailResponse.status).toBe(200)
 	expect(await Promise.resolve(detailResponse.data)).toEqual(detailPayload)
@@ -138,7 +150,9 @@ test('admin platform feedback JSON requires admin and audits list and detail rea
 	)
 
 	logAuditEventSpy.mockClear()
-	mockModule.loadAdminPlatformFeedbackData.mockResolvedValueOnce(listPayload)
+	mockModule.loadAdminPlatformFeedbackData.mockReturnValueOnce(
+		Effect.succeed(listPayload),
+	)
 	const notFoundResponse = await requestHandler('?feedbackId=missing-feedback')
 	expect(notFoundResponse.status).toBe(200)
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
@@ -151,7 +165,9 @@ test('admin platform feedback JSON requires admin and audits list and detail rea
 	)
 
 	logAuditEventSpy.mockClear()
-	mockModule.loadAdminPlatformFeedbackData.mockResolvedValueOnce(listPayload)
+	mockModule.loadAdminPlatformFeedbackData.mockReturnValueOnce(
+		Effect.succeed(listPayload),
+	)
 	const unsafeId = `missing\n${'x'.repeat(300)}`
 	await requestHandler(`?feedbackId=${encodeURIComponent(unsafeId)}`)
 	const boundedReason = logAuditEventSpy.mock.calls[0]?.[0].reason

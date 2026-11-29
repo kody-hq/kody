@@ -41,7 +41,7 @@ const requirePackageTriggerEnablement = Effect.fn(
 )(function* (input: {
 	env: Env
 	scope: NonNullable<
-		Awaited<ReturnType<typeof loadPackageMappingScopeForViewer>>
+		Effect.Success<ReturnType<typeof loadPackageMappingScopeForViewer>>
 	>
 	enablementId: string
 	trigger: PackageCredentialsEnablementAction['trigger']
@@ -56,10 +56,10 @@ const requirePackageTriggerEnablement = Effect.fn(
 		)
 	}
 	const enablement = yield* getEnablementById({
-				db: input.env.APP_DB,
-				orgId: input.scope.savedPackage.userId,
-				id: input.enablementId,
-			})
+		db: input.env.APP_DB,
+		orgId: input.scope.savedPackage.userId,
+		id: input.enablementId,
+	})
 	const notFound = new TriggerEnablementError(
 		'trigger_unknown',
 		`Enablement "${input.enablementId}" was not found for this package trigger.`,
@@ -82,7 +82,7 @@ const validateEnablementActions = Effect.fn(
 )(function* (input: {
 	env: Env
 	scope: NonNullable<
-		Awaited<ReturnType<typeof loadPackageMappingScopeForViewer>>
+		Effect.Success<ReturnType<typeof loadPackageMappingScopeForViewer>>
 	>
 	actions: ReadonlyArray<PackageCredentialsEnablementAction>
 }) {
@@ -245,7 +245,7 @@ const applyEnablementActions = Effect.fn(
 )(function* (input: {
 	env: Env
 	scope: NonNullable<
-		Awaited<ReturnType<typeof loadPackageMappingScopeForViewer>>
+		Effect.Success<ReturnType<typeof loadPackageMappingScopeForViewer>>
 	>
 	actions: ReadonlyArray<PackageCredentialsEnablementAction>
 }) {
@@ -253,31 +253,31 @@ const applyEnablementActions = Effect.fn(
 	for (const action of input.actions) {
 		if (action.state === 'off') {
 			yield* disableEnablementForCaller({
-						env: input.env,
-						request: input.scope.request,
-						enablementId: action.enablementId!,
-					})
+				env: input.env,
+				request: input.scope.request,
+				enablementId: action.enablementId!,
+			})
 			continue
 		}
 		if (action.narrowTo) {
 			yield* narrowEmailCatchAllForCaller({
-						env: input.env,
-						request: input.scope.request,
-						enablementId: action.enablementId!,
-						sender: action.narrowTo!,
-					})
+				env: input.env,
+				request: input.scope.request,
+				enablementId: action.enablementId!,
+				sender: action.narrowTo!,
+			})
 			continue
 		}
 		if (action.createInstance) {
 			const plan = yield* planTriggerEnablementForCaller({
-						env: input.env,
-						baseUrl: input.scope.baseUrl,
-						request: input.scope.request,
-						savedPackage: input.scope.savedPackage,
-						kind: action.trigger.kind,
-						name: action.trigger.name,
-						createInstance: true,
-					})
+				env: input.env,
+				baseUrl: input.scope.baseUrl,
+				request: input.scope.request,
+				savedPackage: input.scope.savedPackage,
+				kind: action.trigger.kind,
+				name: action.trigger.name,
+				createInstance: true,
+			})
 			if (plan.enablement) continue
 			const toggle = planEnablementToggle({
 				env: input.env,
@@ -293,10 +293,10 @@ const applyEnablementActions = Effect.fn(
 				to: 'on',
 			})
 			yield* runNewEnablementPlans({
-						db: input.env.APP_DB,
-						plans: [plan],
-						after: plannedEnablementToggleStatements(toggle),
-					})
+				db: input.env.APP_DB,
+				plans: [plan],
+				after: plannedEnablementToggleStatements(toggle),
+			})
 			yield* deliverPlannedEnablementToggle(toggle)
 			// The new enablement is committed. Arming is best-effort here: a thrown
 			// error would invite a retry, and a retried createInstance inserts a
@@ -304,11 +304,11 @@ const applyEnablementActions = Effect.fn(
 			// createInstance) or jobUpdate({ enabled: true }) arms it later.
 			yield* Effect.gen(function* () {
 				yield* armCronJobsForCallerEnablementIds({
-							env: input.env,
-							request: input.scope.request,
-							orgId: input.scope.savedPackage.userId,
-							enablementIds: [plan.enablementId],
-						})
+					env: input.env,
+					request: input.scope.request,
+					orgId: input.scope.savedPackage.userId,
+					enablementIds: [plan.enablementId],
+				})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.gen(function* () {
@@ -332,13 +332,13 @@ const applyEnablementActions = Effect.fn(
 			continue
 		}
 		yield* enableTriggerForCaller({
-					env: input.env,
-					baseUrl: input.scope.baseUrl,
-					request: input.scope.request,
-					packageIdOrKodyId: input.scope.savedPackage.id,
-					kind: action.trigger.kind,
-					name: action.trigger.name,
-				})
+			env: input.env,
+			baseUrl: input.scope.baseUrl,
+			request: input.scope.request,
+			packageIdOrKodyId: input.scope.savedPackage.id,
+			kind: action.trigger.kind,
+			name: action.trigger.name,
+		})
 	}
 })
 
@@ -350,7 +350,7 @@ export const mutatePackageCredentialMappings = Effect.fn(
 	body,
 }: {
 	scope: NonNullable<
-		Awaited<ReturnType<typeof loadPackageMappingScopeForViewer>>
+		Effect.Success<ReturnType<typeof loadPackageMappingScopeForViewer>>
 	>
 	body: unknown
 }) {
@@ -492,13 +492,11 @@ export const mutatePackageCredentialMappings = Effect.fn(
 		if (outcome3) return outcome3.value
 	}
 	const fresh = yield* loadPackageMappingScope({
-				env,
-				baseUrl: scope.baseUrl,
-				request: scope.request,
-				savedPackage: scope.savedPackage,
-				canManage: scope.canManage,
-			})
-	return operationResult(
-		yield* buildPackageCredentialsView(fresh),
-	)
+		env,
+		baseUrl: scope.baseUrl,
+		request: scope.request,
+		savedPackage: scope.savedPackage,
+		canManage: scope.canManage,
+	})
+	return operationResult(yield* buildPackageCredentialsView(fresh))
 })

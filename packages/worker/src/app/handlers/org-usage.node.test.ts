@@ -1,10 +1,11 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadRequestOrgResolution } from '#app/org-request-binding.ts'
 import type * as CreditTopUps from '#worker/billing/credit-top-ups.ts'
@@ -15,12 +16,17 @@ import { consoleError } from '#worker/test-support/console-spies.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	requireAuthenticatedPageUser: vi.fn(),
-	loadAccountUsageData: vi.fn(async (input: Record<string, unknown>) => ({
-		ok: true,
-		org: input.org,
-	})),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadAccountUsageData: vi.fn((input: Record<string, unknown>) =>
+		Effect.tryPromise({
+			try: async () => ({
+				ok: true,
+				org: input.org,
+			}),
+			catch: (error) => error as never,
+		}),
+	),
 	applyCreditTopUpFromCheckoutSession:
 		vi.fn<(input: unknown) => Promise<unknown>>(),
 }))
@@ -42,7 +48,10 @@ vi.mock('#worker/billing/credit-top-ups.ts', async (importOriginal) => {
 	return {
 		...actual,
 		applyCreditTopUpFromCheckoutSession: (input: unknown) =>
-			mocks.applyCreditTopUpFromCheckoutSession(input),
+			Effect.tryPromise({
+				try: () => mocks.applyCreditTopUpFromCheckoutSession(input),
+				catch: (error) => error as never,
+			}),
 	}
 })
 
@@ -66,7 +75,7 @@ let db: D1Database
 async function seed() {
 	sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
-	await ensureUsersTestSchema({ db })
+	await runEdge(ensureUsersTestSchema({ db }))
 	for (const [username, person] of Object.entries(people)) {
 		sqlite
 			.prepare(
@@ -125,7 +134,9 @@ function signInAs(person: Person | null) {
 			email: `${person}@example.com`,
 			displayName: person,
 		}
-		const resolution = await loadRequestOrgResolution(request, env, personId)
+		const resolution = await runEdge(
+			loadRequestOrgResolution(request, env, personId),
+		)
 		const orgBinding =
 			typeof resolution === 'string'
 				? {
@@ -152,11 +163,21 @@ function signInAs(person: Person | null) {
 			}),
 		} satisfies AuthenticatedAppUser
 	}
-	mocks.readAuthenticatedAppUser.mockImplementation(sign)
+	mocks.readAuthenticatedAppUser.mockImplementation(
+		(...args: Parameters<typeof sign>) =>
+			Effect.tryPromise({
+				try: () => sign(...args),
+				catch: (error) => error as never,
+			}),
+	)
 	mocks.requireAuthenticatedPageUser.mockImplementation(
-		async (request: Request, env: Env) =>
-			(await sign(request, env)) ??
-			Response.redirect('https://example.com/login', 302),
+		(request: Request, env: Env) =>
+			Effect.tryPromise({
+				try: async () =>
+					(await sign(request, env)) ??
+					Response.redirect('https://example.com/login', 302),
+				catch: (error) => error as never,
+			}),
 	)
 }
 
@@ -167,7 +188,9 @@ async function call(
 	completion = false,
 ) {
 	const request = new Request(`https://example.com${path}`, init)
-	const user = await mocks.requireAuthenticatedPageUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.requireAuthenticatedPageUser(request, env),
+	)
 	if (user instanceof Response)
 		return {
 			status: user.status,
@@ -223,10 +246,14 @@ async function call(
 beforeEach(async () => {
 	vi.clearAllMocks()
 	mocks.loadAccountUsageData.mockImplementation(
-		async (input: Record<string, unknown>) => ({
-			ok: true,
-			org: input.org,
-		}),
+		(input: Record<string, unknown>) =>
+			Effect.tryPromise({
+				try: async () => ({
+					ok: true,
+					org: input.org,
+				}),
+				catch: (error) => error as never,
+			}),
 	)
 	await seed()
 	signInAs('ada')
@@ -374,9 +401,11 @@ test('unknown and prototype keys do not map to notices or errors', async () => {
 
 test('typed usage selection cannot authorize one org while reading another', async () => {
 	const env = createEnv()
-	const user = await mocks.requireAuthenticatedPageUser(
-		new Request('https://example.com/@ada/-/usage'),
-		env,
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.requireAuthenticatedPageUser(
+			new Request('https://example.com/@ada/-/usage'),
+			env,
+		),
 	)
 	if (user instanceof Response) throw new Error('Expected authenticated actor')
 	const result = await runEdge(

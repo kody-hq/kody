@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import {
 	createAuthCookie,
@@ -27,7 +28,7 @@ async function seedUser(
 	sqlite: DatabaseSync,
 	input: { id: number; email: string; username: string },
 ) {
-	const passwordHash = await createPasswordHash('test-password')
+	const passwordHash = await runEdge(createPasswordHash('test-password'))
 	sqlite.exec(`
 		INSERT INTO users (
 			id, username, email, stable_user_id, password_hash, email_verified_at
@@ -127,16 +128,18 @@ test('secret providers API lists grants and revokes them on the website', async 
 			'pkg-provider',
 			'onePasswordServiceAccountToken',
 		)
-	await grantSecretProviderToPackage({
-		env,
-		userId: ownerIdFromStored(ownerStableId),
-		providerId: '1password',
-		ref: canonicalRef,
-		packageId: 'pkg-consumer',
-		audit: null,
-	})
+	await runEdge(
+		grantSecretProviderToPackage({
+			env,
+			userId: ownerIdFromStored(ownerStableId),
+			providerId: '1password',
+			ref: canonicalRef,
+			packageId: 'pkg-consumer',
+			audit: null,
+		}),
+	)
 	const handler = testAccountSecretProvidersApiHandler(env)
-	const cookie = await createAuthCookie(ownerSession, false)
+	const cookie = await runEdge(createAuthCookie(ownerSession, false))
 
 	const listed = await runHandler(
 		handler,

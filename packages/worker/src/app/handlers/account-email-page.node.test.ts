@@ -1,5 +1,6 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type * as EmailDestinations from '#worker/email/destinations.ts'
 import {
 	loadEmailList,
@@ -13,8 +14,8 @@ import {
 import { identityEmailDestinationId } from '#universal/email-destinations.ts'
 
 const state = vi.hoisted(() => ({
-	collection: vi.fn(),
-	authenticate: vi.fn(),
+	collection: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	authenticate: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	env: { APP_DB: {}, SENTRY_ENVIRONMENT: 'test' },
 	request: new Request('https://example.com/_serverFn/read'),
 }))
@@ -41,14 +42,16 @@ vi.mock('#app/page-auth.ts', () => ({
 }))
 
 vi.mock('#app/account-email-data.ts', () => ({
-	readAccountEmailData: vi.fn(),
+	readAccountEmailData: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/email/destinations.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof EmailDestinations>()
 	return {
 		...actual,
-		listEmailNotificationDestinations: vi.fn(),
+		listEmailNotificationDestinations: vi.fn(() =>
+			Effect.succeed(undefined),
+		) as Mock,
 	}
 })
 
@@ -76,35 +79,39 @@ test('email server resources return independent message lists and actor destinat
 			displayName: 'user',
 		},
 	}
-	state.authenticate.mockResolvedValue(user)
-	vi.mocked(readAccountEmailData).mockResolvedValue({
-		ok: true,
-		emailVerified: true,
-		email: 'user@example.com',
-		username: 'test-user',
-		inboxAddress: 'test-user@inbox.example.com',
-		verificationMessage: null,
-		outboundDeliveryPausedAt: null,
-		inboxes: [],
-		messages: [],
-		selectedMessage: null,
-		usage: null,
-		page: 1,
-		pageSize: 25,
-		total: 0,
-		query: '',
-		view: 'inbox',
-	})
-	vi.mocked(listEmailNotificationDestinations).mockResolvedValue([
-		{
-			id: identityEmailDestinationId,
+	state.authenticate.mockReturnValue(Effect.succeed(user))
+	vi.mocked(readAccountEmailData).mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			emailVerified: true,
 			email: 'user@example.com',
-			kind: 'identity',
-			verified: true,
-			isDefault: true,
-			canRemove: false,
-		},
-	])
+			username: 'test-user',
+			inboxAddress: 'test-user@inbox.example.com',
+			verificationMessage: null,
+			outboundDeliveryPausedAt: null,
+			inboxes: [],
+			messages: [],
+			selectedMessage: null,
+			usage: null,
+			page: 1,
+			pageSize: 25,
+			total: 0,
+			query: '',
+			view: 'inbox',
+		}),
+	)
+	vi.mocked(listEmailNotificationDestinations).mockReturnValue(
+		Effect.succeed([
+			{
+				id: identityEmailDestinationId,
+				email: 'user@example.com',
+				kind: 'identity',
+				verified: true,
+				isDefault: true,
+				canRemove: false,
+			},
+		]),
+	)
 
 	const [payload, destinations] = await Promise.all([
 		loadEmailList({
@@ -153,14 +160,18 @@ test('email server resources return independent message lists and actor destinat
 })
 
 test('org inbox passes explicit filters and never derives selection from a request URL', async () => {
-	state.collection.mockResolvedValue({
-		bindings: { APP_DB: {} },
-		user: { userId: 42 },
-		request: new Request('https://example.com/_serverFn/read?selected=other'),
-	})
-	vi.mocked(readAccountEmailData).mockResolvedValue({
-		selectedMessage: null,
-	} as Awaited<ReturnType<typeof readAccountEmailData>>)
+	state.collection.mockReturnValue(
+		Effect.succeed({
+			bindings: { APP_DB: {} },
+			user: { userId: 42 },
+			request: new Request('https://example.com/_serverFn/read?selected=other'),
+		}),
+	)
+	vi.mocked(readAccountEmailData).mockReturnValue(
+		Effect.succeed({
+			selectedMessage: null,
+		} as Effect.Success<ReturnType<typeof readAccountEmailData>>),
+	)
 	await loadEmailList({
 		data: {
 			org: 'team',

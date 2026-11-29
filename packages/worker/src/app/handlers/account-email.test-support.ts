@@ -16,12 +16,12 @@ export * from './account-email.ts'
 export function testAccountEmailApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
 			try {
-				await authorize({ env, request: user.request }, 'email:read')
+				await runEdge(authorize({ env, request: user.request }, 'email:read'))
 			} catch (error) {
 				if (!(error instanceof AuthorizationError)) throw error
 				return operationResult({ ok: false, error: error.message }, 403)
@@ -29,7 +29,7 @@ export function testAccountEmailApiHandler(env: Env) {
 
 			if (request.method === 'GET') {
 				return operationResult(
-					await loadAccountEmailData({ env, request, user }),
+					await runEdge(loadAccountEmailData({ env, request, user })),
 				)
 			}
 

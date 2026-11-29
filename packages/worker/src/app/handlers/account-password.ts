@@ -1,6 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	applyPasswordChange,
@@ -97,19 +97,16 @@ export const changeAccountPassword = Effect.fn(
 	const newPassword = parsed.success ? parsed.value.newPassword : ''
 
 	if (!parsed.success || !newPassword) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'password_change',
-					result: 'failure',
-					email: user.email,
-					ip: requestIp,
-					path: url.pathname,
-					reason: 'invalid_payload',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_change',
+			result: 'failure',
+			email: user.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'invalid_payload',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return {
 			status: 400 as const,
 			payload: {
@@ -121,26 +118,23 @@ export const changeAccountPassword = Effect.fn(
 
 	const passwordError = getPasswordPolicyError(newPassword)
 	if (passwordError) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'password_change',
-					result: 'failure',
-					email: user.email,
-					ip: requestIp,
-					path: url.pathname,
-					reason: 'weak_password',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_change',
+			result: 'failure',
+			email: user.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'weak_password',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return {
 			status: 400 as const,
 			payload: { ok: false as const, error: passwordError },
 		}
 	}
 
-	const userRecord = yield* legacy(
+	const userRecord = yield* d1(
 		'account-password.changeAccountPassword.findOne',
 		() =>
 			db.findOne(usersTable, {
@@ -155,20 +149,21 @@ export const changeAccountPassword = Effect.fn(
 	}
 
 	const rateLimitKey = `password-change:user:${user.userId}`
-	const rateLimit = yield* checkRateLimit(env.APP_DB, rateLimitKey, passwordChangeRateLimitConfig)
+	const rateLimit = yield* checkRateLimit(
+		env.APP_DB,
+		rateLimitKey,
+		passwordChangeRateLimitConfig,
+	)
 	if (!rateLimit.allowed) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'password_change',
-					result: 'rate_limited',
-					email: user.email,
-					ip: requestIp,
-					path: url.pathname,
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_change',
+			result: 'rate_limited',
+			email: user.email,
+			ip: requestIp,
+			path: url.pathname,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return {
 			status: 429 as const,
 			payload: {
@@ -183,19 +178,16 @@ export const changeAccountPassword = Effect.fn(
 	const hasUsablePassword = isUsablePasswordHash(userRecord.password_hash)
 	if (hasUsablePassword) {
 		if (!currentPassword) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_change',
-						result: 'failure',
-						email: user.email,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'missing_current_password',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'password_change',
+				result: 'failure',
+				email: user.email,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'missing_current_password',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return {
 				status: 400 as const,
 				payload: {
@@ -204,21 +196,21 @@ export const changeAccountPassword = Effect.fn(
 				},
 			}
 		}
-		const passwordValid = yield* verifyPassword(currentPassword, userRecord.password_hash)
+		const passwordValid = yield* verifyPassword(
+			currentPassword,
+			userRecord.password_hash,
+		)
 		if (!passwordValid) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_change',
-						result: 'failure',
-						email: user.email,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'invalid_password',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'password_change',
+				result: 'failure',
+				email: user.email,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'invalid_password',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return {
 				status: 401 as const,
 				payload: {
@@ -229,19 +221,16 @@ export const changeAccountPassword = Effect.fn(
 			}
 		}
 		if (currentPassword === newPassword) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_change',
-						result: 'failure',
-						email: user.email,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'same_password',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'password_change',
+				result: 'failure',
+				email: user.email,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'same_password',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return {
 				status: 400 as const,
 				payload: {
@@ -255,16 +244,14 @@ export const changeAccountPassword = Effect.fn(
 	const helpers = (env as Env & { OAUTH_PROVIDER?: OAuthGrantHelpers })
 		.OAUTH_PROVIDER
 	const result = yield* applyPasswordChange({
-				db,
-				d1: env.APP_DB,
-				helpers,
-				userId: user.userId,
-				// Password sessions are person-owned.
-				stableUserId: personalOrgId(
-					personIdFromStored(userRecord.stable_user_id),
-				),
-				password: newPassword,
-			})
+		db,
+		d1: env.APP_DB,
+		helpers,
+		userId: user.userId,
+		// Password sessions are person-owned.
+		stableUserId: personalOrgId(personIdFromStored(userRecord.stable_user_id)),
+		password: newPassword,
+	})
 
 	const sessionUserId = user.sessionUserId
 	const sessionEmail = user.email
@@ -275,31 +262,28 @@ export const changeAccountPassword = Effect.fn(
 		return yield* Effect.gen(function* () {
 			const argument1 = yield* passwordChangeIssuedAt(result)
 			return yield* createAuthCookie(
-						{
-							stableUserId: sessionUserId,
-							email: sessionEmail,
-							rememberMe: parsedSession?.session.rememberMe ?? false,
-						},
-						isSecureRequest(request),
-						argument1,
-					)
+				{
+					stableUserId: sessionUserId,
+					email: sessionEmail,
+					rememberMe: parsedSession?.session.rememberMe ?? false,
+				},
+				isSecureRequest(request),
+				argument1,
+			)
 		})
 	})
 
 	if (!result.ok) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'password_change',
-					result: 'failure',
-					email: user.email,
-					ip: requestIp,
-					path: url.pathname,
-					reason: applyFailureReason(result),
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_change',
+			result: 'failure',
+			email: user.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: applyFailureReason(result),
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		if (!result.stamped) {
 			return {
 				status: 500 as const,
@@ -319,18 +303,15 @@ export const changeAccountPassword = Effect.fn(
 		}
 	}
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'password_change',
-				result: 'success',
-				email: user.email,
-				ip: requestIp,
-				path: url.pathname,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'auth',
+		action: 'password_change',
+		result: 'success',
+		email: user.email,
+		ip: requestIp,
+		path: url.pathname,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return {
 		status: 200 as const,
 		payload: {

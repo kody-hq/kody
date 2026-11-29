@@ -1,7 +1,8 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as RateLimitModule from '#app/rate-limit.ts'
 import type * as TwoFactorModule from '#worker/identity/two-factor.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	checkAuthRateLimit,
@@ -21,14 +22,14 @@ import {
 } from './account-two-factor.ts'
 vi.mock('#app/rate-limit.ts', async (original) => ({
 	...(await original<typeof RateLimitModule>()),
-	checkAuthRateLimit: vi.fn(),
-	checkRateLimit: vi.fn(),
+	checkAuthRateLimit: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	checkRateLimit: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#worker/identity/two-factor.ts', async (original) => ({
 	...(await original<typeof TwoFactorModule>()),
-	verifyTwoFactorCode: vi.fn(),
-	isTwoFactorEnabled: vi.fn(),
-	cancelTwoFactorSetup: vi.fn(),
+	verifyTwoFactorCode: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	isTwoFactorEnabled: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	cancelTwoFactorSetup: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 const env = { APP_DB: {} } as Env
 const user = {
@@ -40,14 +41,18 @@ const request = new Request('https://kody.test/_serverFn/opaque', {
 })
 beforeEach(() => {
 	vi.clearAllMocks()
-	vi.mocked(checkAuthRateLimit).mockResolvedValue({
-		allowed: true,
-		retryAfterSeconds: null,
-	})
-	vi.mocked(checkRateLimit).mockResolvedValue({
-		allowed: false,
-		retryAfterSeconds: 900,
-	})
+	vi.mocked(checkAuthRateLimit).mockReturnValue(
+		Effect.succeed({
+			allowed: true,
+			retryAfterSeconds: null,
+		}),
+	)
+	vi.mocked(checkRateLimit).mockReturnValue(
+		Effect.succeed({
+			allowed: false,
+			retryAfterSeconds: 900,
+		}),
+	)
 })
 for (const mutate of [
 	startAccountTwoFactorSetup,
@@ -56,10 +61,12 @@ for (const mutate of [
 	disableAccountTwoFactor,
 ]) {
 	test(`${mutate.name} enforces ingress before touching factor state`, async () => {
-		vi.mocked(checkAuthRateLimit).mockResolvedValue({
-			allowed: false,
-			retryAfterSeconds: 60,
-		})
+		vi.mocked(checkAuthRateLimit).mockReturnValue(
+			Effect.succeed({
+				allowed: false,
+				retryAfterSeconds: 60,
+			}),
+		)
 		expect(
 			await runEdge<unknown, unknown>(
 				mutate({ env, request, user, code: '123456' }),

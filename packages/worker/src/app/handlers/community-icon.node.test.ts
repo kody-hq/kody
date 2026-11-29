@@ -1,14 +1,17 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createCommunityIconHandler } from './community-icon.ts'
 import type * as CommunityIconModule from '#worker/community/community-icon.ts'
 import type { CommunityListingRecord } from '#worker/community/types.ts'
 
 const mocks = vi.hoisted(() => ({
-	getCommunityIconObject: vi.fn(),
-	getCommunityListingById: vi.fn(),
-	renderCommunityIconFallbackPng: vi.fn(),
+	getCommunityIconObject: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityListingById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	renderCommunityIconFallbackPng: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
 }))
 
 vi.mock('#worker/community/community-icon.ts', async (importOriginal) => {
@@ -78,9 +81,12 @@ test('community icon handler serves cached R2 bytes for current and pinned commi
 			httpEtag: '"icon-etag"',
 		},
 	})
-	mocks.getCommunityListingById.mockResolvedValue(listing)
-	mocks.getCommunityIconObject.mockImplementation(async () =>
-		createIconObject(),
+	mocks.getCommunityListingById.mockReturnValue(Effect.succeed(listing))
+	mocks.getCommunityIconObject.mockImplementation(() =>
+		Effect.tryPromise({
+			try: async () => createIconObject(),
+			catch: (error) => error as never,
+		}),
 	)
 
 	const currentResponse = await callHandler()
@@ -105,14 +111,16 @@ test('community icon handler serves cached R2 bytes for current and pinned commi
 
 test('community icon handler rejects stale commit URLs and degrades to a safe fallback', async () => {
 	consoleError.mockImplementation(() => {})
-	mocks.getCommunityListingById.mockResolvedValue(listing)
+	mocks.getCommunityListingById.mockReturnValue(Effect.succeed(listing))
 	expect((await callHandler('old-commit')).status).toBe(404)
 
-	mocks.getCommunityIconObject.mockRejectedValue(
-		new Error('Artifacts unavailable'),
+	mocks.getCommunityIconObject.mockReturnValue(
+		Effect.fail(new Error('Artifacts unavailable')) as never,
 	)
 	const fallbackPng = Uint8Array.from([0x89, 0x50, 0x4e, 0x47])
-	mocks.renderCommunityIconFallbackPng.mockResolvedValue(fallbackPng)
+	mocks.renderCommunityIconFallbackPng.mockReturnValue(
+		Effect.succeed(fallbackPng),
+	)
 	const response = await callHandler()
 	expect(response.status).toBe(200)
 	expect(response.headers.get('Content-Type')).toBe('image/png')
@@ -122,8 +130,8 @@ test('community icon handler rejects stale commit URLs and degrades to a safe fa
 	)
 	expect(new Uint8Array(await response.arrayBuffer())).toEqual(fallbackPng)
 
-	mocks.renderCommunityIconFallbackPng.mockRejectedValue(
-		new Error('Renderer unavailable'),
+	mocks.renderCommunityIconFallbackPng.mockReturnValue(
+		Effect.fail(new Error('Renderer unavailable')) as never,
 	)
 	const lastResortResponse = await callHandler()
 	expect(lastResortResponse.headers.get('Content-Type')).toBe(

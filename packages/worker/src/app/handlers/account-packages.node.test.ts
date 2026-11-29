@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as OrgRepo from '#worker/orgs/repo.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import {
@@ -5,7 +7,7 @@ import {
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as packageRepo from '#worker/package-registry/repo.ts'
 import type * as packageSource from '#worker/package-registry/source.ts'
@@ -65,83 +67,93 @@ const mockModule = vi.hoisted(() => {
 		publishedManifestContent,
 		readAuthenticatedAppUser: vi.fn<
 			typeof authenticatedUserModule.readAuthenticatedAppUser
-		>(async () => ({
-			sessionUserId: '42',
-			userId: 42,
-			username: 'test-user',
-			email: 'user@example.com',
-			emailVerified: true,
-			emailVerificationDelivery: null,
-			displayName: 'user',
-			roles: ['user'],
-			permissions: [],
-			artifactOwnerIds: [],
-			mcpUser: {
-				userId: personIdFromStored('stable-user-1'),
-				email: 'user@example.com',
+		>(() =>
+			Effect.succeed({
+				sessionUserId: '42',
+				userId: 42,
 				username: 'test-user',
+				email: 'user@example.com',
+				emailVerified: true,
+				emailVerificationDelivery: null,
 				displayName: 'user',
-			},
-			request: sessionRequestContext('stable-user-1'),
-		})),
+				roles: ['user'],
+				permissions: [],
+				artifactOwnerIds: [],
+				mcpUser: {
+					userId: personIdFromStored('stable-user-1'),
+					email: 'user@example.com',
+					username: 'test-user',
+					displayName: 'user',
+				},
+				request: sessionRequestContext('stable-user-1'),
+			}),
+		),
 		searchSavedPackagesByUserId: vi.fn<
 			typeof packageRepo.searchSavedPackagesByUserId
-		>(async () => ({
-			items: [savedPackage],
-			total: 1,
-		})),
-		getSavedPackageById: vi.fn<typeof packageRepo.getSavedPackageById>(
-			async () => savedPackage,
+		>(() =>
+			Effect.succeed({
+				items: [savedPackage],
+				total: 1,
+			}),
+		),
+		getSavedPackageById: vi.fn<typeof packageRepo.getSavedPackageById>(() =>
+			Effect.succeed(savedPackage),
 		),
 		getSavedPackageByIdInAnyOrg: vi.fn<
 			typeof packageRepo.getSavedPackageByIdInAnyOrg
-		>(async (_db, packageId) =>
-			packageId === savedPackage.id ? savedPackage : null,
+		>((_db, packageId) =>
+			Effect.succeed(packageId === savedPackage.id ? savedPackage : null),
 		),
 		getSavedPackageWithCommunityProvenanceById: vi.fn<
 			typeof packageRepo.getSavedPackageWithCommunityProvenanceById
-		>(async () => ({
-			...savedPackage,
-			sourceListingId: null,
-			listingCurrent: null,
-			listingKodyId: null,
-			listingName: null,
-			originCommit: null,
-			listingPinnedCommit: null,
-			listingPublishedAt: null,
-			listingAhead: null,
-			forkListingRelation: null,
-		})),
+		>(() =>
+			Effect.succeed({
+				...savedPackage,
+				sourceListingId: null,
+				listingCurrent: null,
+				listingKodyId: null,
+				listingName: null,
+				originCommit: null,
+				listingPinnedCommit: null,
+				listingPublishedAt: null,
+				listingAhead: null,
+				forkListingRelation: null,
+			}),
+		),
 		listSavedPackageCommunityProvenanceByIds: vi.fn<
 			typeof packageRepo.listSavedPackageCommunityProvenanceByIds
-		>(async () => []),
-		getEntitySourceById: vi.fn<typeof entitySources.getEntitySourceById>(
-			async () => null,
+		>(() => Effect.succeed([])),
+		getEntitySourceById: vi.fn<typeof entitySources.getEntitySourceById>(() =>
+			Effect.succeed(null),
 		),
 		getAppBaseUrl: () => 'https://example.com',
 		loadPackageSourceRowForUser: vi.fn<
 			typeof packageSource.loadPackageSourceRowForUser
-		>(async () => sourceRow),
+		>(() => Effect.succeed(sourceRow)),
 		loadPublishedEntityManifest: vi.fn<
 			typeof publishedSource.loadPublishedEntityManifest
-		>(async () => ({
-			source: sourceRow,
-			content: publishedManifestContent,
-			manifest: {
-				name: '@test/discord-gateway',
-				exports: {
-					'./dispatch-message-created': { import: './src/index.ts' },
+		>(() =>
+			Effect.succeed({
+				source: sourceRow,
+				content: publishedManifestContent,
+				manifest: {
+					name: '@test/discord-gateway',
+					exports: {
+						'./dispatch-message-created': { import: './src/index.ts' },
+					},
+					kody: {
+						id: 'discord-gateway',
+						description: 'Dispatch Discord gateway events.',
+					},
 				},
-				kody: {
-					id: 'discord-gateway',
-					description: 'Dispatch Discord gateway events.',
-				},
-			},
-		})),
+			}),
+		),
 		getCommunityListingByOwnerAndPackage: vi.fn<
 			typeof communityRepo.getCommunityListingByOwnerAndPackage
-		>(async () => null),
-		requireAuthenticatedPageUser: vi.fn(),
+		>(() => Effect.succeed(null)),
+		requireAuthenticatedPageUser: vi.fn(() =>
+			Effect.succeed(undefined),
+		) as Mock,
 	}
 })
 
@@ -152,13 +164,21 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#app/auth-session.ts', () => ({
-	readAuthSessionResult: async () => ({ session: null, setCookie: null }),
+	readAuthSessionResult: () =>
+		Effect.tryPromise({
+			try: async () => ({ session: null, setCookie: null }),
+			catch: (error) => error as never,
+		}),
 	setAuthSessionSecret: vi.fn(),
 }))
 
 vi.mock('#app/auth-redirect.ts', () => ({
 	redirectToLogin: () => new Response(null, { status: 302 }),
-	redirectToLoginWhenUnauthenticated: () => new Response(null, { status: 302 }),
+	redirectToLoginWhenUnauthenticated: () =>
+		Effect.try({
+			try: () => new Response(null, { status: 302 }),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/page-auth.ts', () => ({
@@ -195,26 +215,45 @@ vi.mock('#worker/app-base-url.ts', () => ({
 }))
 
 vi.mock('#worker/community/fork-listing-relation.ts', () => ({
-	applySavedPackageForkListingAncestry: async ({
+	applySavedPackageForkListingAncestry: ({
 		records,
 	}: {
 		records: Array<unknown>
-	}) => records,
+	}) =>
+		Effect.tryPromise({
+			try: async () => records,
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/package-viewer-access.ts', () => ({
-	viewerCanReadSavedPackage: vi.fn(async () => true),
-	viewerCanManageSavedPackage: vi.fn(async () => true),
+	viewerCanReadSavedPackage: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => true,
+			catch: (error) => error as never,
+		}),
+	),
+	viewerCanManageSavedPackage: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => true,
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#worker/orgs/repo.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof OrgRepo>()
 	return {
 		...actual,
-		loadOrgBindingForOrg: vi.fn(async () => ({
-			org: { id: ownerIdFromStored('stable-user-1'), slug: 'test-user' },
-			role: 'owner' as const,
-		})),
+		loadOrgBindingForOrg: vi.fn(() =>
+			Effect.tryPromise({
+				try: async () => ({
+					org: { id: ownerIdFromStored('stable-user-1'), slug: 'test-user' },
+					role: 'owner' as const,
+				}),
+				catch: (error) => error as never,
+			}),
+		),
 	}
 })
 
@@ -277,9 +316,11 @@ function createPackagesClient() {
 			const request = new Request(
 				`https://example.com/account/packages${search}`,
 			)
-			const user = await mockModule.readAuthenticatedAppUser(request, env)
+			const user = await runEdge(
+				mockModule.readAuthenticatedAppUser(request, env),
+			)
 			if (!user) throw new Error('Sign in required.')
-			return loadAccountPackagesData({ env, request, user })
+			return runEdge(loadAccountPackagesData({ env, request, user }))
 		},
 	}
 }
@@ -365,8 +406,8 @@ test('packages API lists with filters, ignores invalid values, and rejects unkno
 		source: mockModule.sourceRow,
 	})
 
-	mockModule.loadPublishedEntityManifest.mockRejectedValueOnce(
-		new Error('Saved package source bindings are not available.'),
+	mockModule.loadPublishedEntityManifest.mockReturnValueOnce(
+		Effect.fail(new Error('Saved package source bindings are not available.')),
 	)
 	expect(await get('?selected=pkg-1')).toMatchObject({
 		ok: true,
@@ -377,8 +418,8 @@ test('packages API lists with filters, ignores invalid values, and rejects unkno
 		},
 	})
 
-	mockModule.getSavedPackageWithCommunityProvenanceById.mockResolvedValue(
-		null as never,
+	mockModule.getSavedPackageWithCommunityProvenanceById.mockReturnValue(
+		Effect.succeed(null as never),
 	)
 	const invalid = await get('?app=bogus&sort=bogus&selected=missing-package')
 	expect(mockModule.searchSavedPackagesByUserId).toHaveBeenLastCalledWith(
@@ -392,21 +433,25 @@ test('packages API lists with filters, ignores invalid values, and rejects unkno
 		sort: 'updated',
 	})
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null as never)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
 	await expect(get()).rejects.toThrow('Sign in required.')
 })
 
 test('account package detail redirects the owner to the canonical package URL', async () => {
-	mockModule.requireAuthenticatedPageUser.mockResolvedValue({
-		username: 'test-user',
-		email: 'user@example.com',
-		mcpUser: {
-			userId: personIdFromStored('stable-user-1'),
-			email: 'user@example.com',
+	mockModule.requireAuthenticatedPageUser.mockReturnValue(
+		Effect.succeed({
 			username: 'test-user',
-			displayName: 'user',
-		},
-	})
+			email: 'user@example.com',
+			mcpUser: {
+				userId: personIdFromStored('stable-user-1'),
+				email: 'user@example.com',
+				username: 'test-user',
+				displayName: 'user',
+			},
+		}),
+	)
 	await expect(
 		loadAccountPackageAlias({
 			data: { packageId: 'pkg-1', search: '?q=discord' },
@@ -417,31 +462,39 @@ test('account package detail redirects the owner to the canonical package URL', 
 			statusCode: 302,
 		},
 	})
-	mockModule.getSavedPackageById.mockResolvedValueOnce(null)
-	mockModule.getSavedPackageByIdInAnyOrg.mockResolvedValueOnce(null)
+	mockModule.getSavedPackageById.mockReturnValueOnce(Effect.succeed(null))
+	mockModule.getSavedPackageByIdInAnyOrg.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	await expect(
 		loadAccountPackageAlias({ data: { packageId: 'missing', search: '' } }),
 	).rejects.toMatchObject({ isNotFound: true })
 })
 
 test('native package alias redirects accessible team packages to their owning organization and requires manage access for approval', async () => {
-	mockModule.requireAuthenticatedPageUser.mockResolvedValue({
-		username: 'test-user',
-		mcpUser: { userId: personIdFromStored('stable-user-1') },
-	})
+	mockModule.requireAuthenticatedPageUser.mockReturnValue(
+		Effect.succeed({
+			username: 'test-user',
+			mcpUser: { userId: personIdFromStored('stable-user-1') },
+		}),
+	)
 	const { loadOrgBindingForOrg } = await import('#worker/orgs/repo.ts')
 	const { viewerCanManageSavedPackage, viewerCanReadSavedPackage } =
 		await import('#app/package-viewer-access.ts')
-	const binding = await loadOrgBindingForOrg(
-		{} as D1Database,
-		personIdFromStored('stable-user-1'),
-		ownerIdFromStored('stable-user-1'),
+	const binding = await runEdge(
+		loadOrgBindingForOrg(
+			{} as D1Database,
+			personIdFromStored('stable-user-1'),
+			ownerIdFromStored('stable-user-1'),
+		),
 	)
 	if (!binding) throw new Error('Missing fixture binding')
-	vi.mocked(loadOrgBindingForOrg).mockResolvedValueOnce({
-		...binding,
-		org: { ...binding.org, slug: 'shared-team' },
-	})
+	vi.mocked(loadOrgBindingForOrg).mockReturnValueOnce(
+		Effect.succeed({
+			...binding,
+			org: { ...binding.org, slug: 'shared-team' },
+		}),
+	)
 	await expect(
 		loadAccountPackageAlias({
 			data: { packageId: 'pkg-1', search: '?q=discord' },
@@ -452,13 +505,17 @@ test('native package alias redirects accessible team packages to their owning or
 			statusCode: 302,
 		},
 	})
-	vi.mocked(viewerCanManageSavedPackage).mockResolvedValueOnce(false)
+	vi.mocked(viewerCanManageSavedPackage).mockReturnValueOnce(
+		Effect.succeed(false),
+	)
 	await expect(
 		loadAccountPackageAlias({
 			data: { packageId: 'pkg-1', approval: 'publish', search: '' },
 		}),
 	).rejects.toMatchObject({ isNotFound: true })
-	vi.mocked(viewerCanReadSavedPackage).mockResolvedValueOnce(false)
+	vi.mocked(viewerCanReadSavedPackage).mockReturnValueOnce(
+		Effect.succeed(false),
+	)
 	await expect(
 		loadAccountPackageAlias({ data: { packageId: 'pkg-1', search: '' } }),
 	).rejects.toMatchObject({ isNotFound: true })
@@ -469,11 +526,14 @@ test('packages API loads the selected package detail while list provenance is st
 	const provenanceGate = new Promise<void>((resolve) => {
 		releaseProvenance = resolve
 	})
-	mockModule.listSavedPackageCommunityProvenanceByIds.mockImplementation(
-		async () => {
-			await provenanceGate
-			return []
-		},
+	mockModule.listSavedPackageCommunityProvenanceByIds.mockImplementation(() =>
+		Effect.tryPromise({
+			try: async () => {
+				await provenanceGate
+				return []
+			},
+			catch: (error) => error as never,
+		}),
 	)
 
 	const responding = createPackagesClient().get('?selected=pkg-1')

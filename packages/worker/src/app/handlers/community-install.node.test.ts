@@ -1,9 +1,10 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, test, vi, type Mock } from 'vitest'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
 import { durableObjectIsolateMemoryResetMessage } from '#worker/sentry-options.ts'
@@ -13,13 +14,13 @@ import type * as CloudflareWorkers from 'cloudflare:workers'
 import type * as Authorize from '#worker/authorization/authorize.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	getCommunityListingById: vi.fn(),
-	installCommunityListing: vi.fn(),
-	getPackageScopeByUserId: vi.fn(),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityListingById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	installCommunityListing: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getPackageScopeByUserId: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	waitUntil: vi.fn(),
-	loadOrgBindingForSlug: vi.fn(),
-	authorizePackageCreate: vi.fn(),
+	loadOrgBindingForSlug: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	authorizePackageCreate: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/orgs/repo.ts', () => ({
@@ -96,7 +97,9 @@ test('community install POST enforces gates and maps install outcomes', async ()
 		const response = await runEdge(
 			installWebsiteCommunityPackage({
 				env,
-				user: await mockModule.readAuthenticatedAppUser(),
+				user: await runEdge<ReturnType<Mock>, unknown>(
+					mockModule.readAuthenticatedAppUser(),
+				),
 				request: new Request(
 					'https://example.com/community/listing-1/install.json',
 					{
@@ -116,20 +119,22 @@ test('community install POST enforces gates and maps install outcomes', async ()
 		}
 	}
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		email: 'userb@example.com',
-		mcpUser: {
-			userId: personIdFromStored('stable-user-b'),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
 			email: 'userb@example.com',
-			personalOrgId: personalOwnerId,
-		},
-	})
-	mockModule.getPackageScopeByUserId.mockResolvedValue('userb')
-	mockModule.getCommunityListingById.mockResolvedValue(null)
+			mcpUser: {
+				userId: personIdFromStored('stable-user-b'),
+				email: 'userb@example.com',
+				personalOrgId: personalOwnerId,
+			},
+		}),
+	)
+	mockModule.getPackageScopeByUserId.mockReturnValue(Effect.succeed('userb'))
+	mockModule.getCommunityListingById.mockReturnValue(Effect.succeed(null))
 	expect((await post({})).status).toBe(404)
 
-	mockModule.getCommunityListingById.mockResolvedValue(
-		listing('listing-1', '@someone/demo'),
+	mockModule.getCommunityListingById.mockReturnValue(
+		Effect.succeed(listing('listing-1', '@someone/demo')),
 	)
 	const unacknowledged = await post({})
 	expect(unacknowledged.status).toBe(409)
@@ -140,8 +145,8 @@ test('community install POST enforces gates and maps install outcomes', async ()
 	expect(mockModule.installCommunityListing).not.toHaveBeenCalled()
 
 	// `@kody/*` listings are ordinary community packages from the `@kody` org.
-	mockModule.getCommunityListingById.mockResolvedValue(
-		listing('listing-kody', '@kody/notion-mcp'),
+	mockModule.getCommunityListingById.mockReturnValue(
+		Effect.succeed(listing('listing-kody', '@kody/notion-mcp')),
 	)
 	const kodyOrgListing = await post({})
 	expect(kodyOrgListing.status).toBe(409)
@@ -151,13 +156,15 @@ test('community install POST enforces gates and maps install outcomes', async ()
 	})
 	expect(mockModule.installCommunityListing).not.toHaveBeenCalled()
 
-	mockModule.getCommunityListingById.mockResolvedValue(
-		listing('listing-1', '@someone/demo'),
+	mockModule.getCommunityListingById.mockReturnValue(
+		Effect.succeed(listing('listing-1', '@someone/demo')),
 	)
 	expect((await post({ acknowledged: 'yes' })).status).toBe(400)
 	expect(mockModule.installCommunityListing).not.toHaveBeenCalled()
 
-	mockModule.installCommunityListing.mockResolvedValue(installed('demo'))
+	mockModule.installCommunityListing.mockReturnValue(
+		Effect.succeed(installed('demo')),
+	)
 	const success = await post()
 	expect(success.status).toBe(200)
 	expect(success.payload).toMatchObject({
@@ -193,15 +200,17 @@ test('community install POST enforces gates and maps install outcomes', async ()
 	}
 	const leftoverPromptLine =
 		'still names the package it was forked from on these lines: src/events/normalize.ts:12. Review each one and change it to "@userb/demo"'
-	mockModule.installCommunityListing.mockResolvedValue(
-		installed('demo', {
-			status: 'adaptation_required',
-			failedChecks: [{ kind: 'bundle', ok: false, message: 'unresolved' }],
-			crossScopeReferences: [
-				{ file: 'src/index.ts', specifier: 'kody:@usera/' },
-			],
-			leftoverOriginReferences: [leftover],
-		}),
+	mockModule.installCommunityListing.mockReturnValue(
+		Effect.succeed(
+			installed('demo', {
+				status: 'adaptation_required',
+				failedChecks: [{ kind: 'bundle', ok: false, message: 'unresolved' }],
+				crossScopeReferences: [
+					{ file: 'src/index.ts', specifier: 'kody:@usera/' },
+				],
+				leftoverOriginReferences: [leftover],
+			}),
+		),
 	)
 	const adaptation = await post()
 	expect(adaptation.status).toBe(200)
@@ -215,8 +224,8 @@ test('community install POST enforces gates and maps install outcomes', async ()
 	})
 	expect(adaptation.payload.agentPrompt).toContain(leftoverPromptLine)
 
-	mockModule.installCommunityListing.mockResolvedValue(
-		installed('demo', { leftoverOriginReferences: [leftover] }),
+	mockModule.installCommunityListing.mockReturnValue(
+		Effect.succeed(installed('demo', { leftoverOriginReferences: [leftover] })),
 	)
 	const installedWithLeftover = await post()
 	expect(installedWithLeftover.payload).toMatchObject({
@@ -225,10 +234,12 @@ test('community install POST enforces gates and maps install outcomes', async ()
 		agentPrompt: expect.stringContaining(leftoverPromptLine),
 	})
 
-	mockModule.installCommunityListing.mockRejectedValue(
-		new CommunityActionError(
-			'You already have a saved package named "demo". Pass a different package name leaf to fork this listing.',
-		),
+	mockModule.installCommunityListing.mockReturnValue(
+		Effect.fail(
+			new CommunityActionError(
+				'You already have a saved package named "demo". Pass a different package name leaf to fork this listing.',
+			),
+		) as never,
 	)
 	const userFacingError = await post()
 	expect(userFacingError.status).toBe(400)
@@ -238,8 +249,8 @@ test('community install POST enforces gates and maps install outcomes', async ()
 	})
 
 	consoleError.mockImplementation(() => {})
-	mockModule.installCommunityListing.mockRejectedValue(
-		new Error('artifacts unavailable'),
+	mockModule.installCommunityListing.mockReturnValue(
+		Effect.fail(new Error('artifacts unavailable')) as never,
 	)
 	expect(await post()).toEqual({
 		status: 500,
@@ -262,11 +273,13 @@ test('community install POST enforces gates and maps install outcomes', async ()
 			},
 		},
 	)
-	mockModule.installCommunityListing.mockRejectedValue(
-		new Error(
-			'Artifacts git clone failed for https://example.test/repo.git: HTTP Error: 500 Internal Server Error',
-			{ cause: artifactsClone },
-		),
+	mockModule.installCommunityListing.mockReturnValue(
+		Effect.fail(
+			new Error(
+				'Artifacts git clone failed for https://example.test/repo.git: HTTP Error: 500 Internal Server Error',
+				{ cause: artifactsClone },
+			),
+		) as never,
 	)
 	expect(await post()).toEqual({
 		status: 503,
@@ -278,8 +291,8 @@ test('community install POST enforces gates and maps install outcomes', async ()
 		},
 	})
 
-	mockModule.installCommunityListing.mockRejectedValue(
-		new Error(durableObjectIsolateMemoryResetMessage),
+	mockModule.installCommunityListing.mockReturnValue(
+		Effect.fail(new Error(durableObjectIsolateMemoryResetMessage)) as never,
 	)
 	expect(await post()).toEqual({
 		status: 503,
@@ -299,23 +312,29 @@ test('community install POST enforces gates and maps install outcomes', async ()
 
 test('community install uses the personal org despite a leftover team cookie or explicit URL org', async () => {
 	const personalOrgId = ownerIdFromStored('org-personal-user-b')
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		email: 'userb@example.com',
-		mcpUser: {
-			userId: personIdFromStored('stable-user-b'),
-			personalOrgId,
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
 			email: 'userb@example.com',
-		},
-	})
-	mockModule.getPackageScopeByUserId.mockResolvedValue('userb')
-	mockModule.getCommunityListingById.mockResolvedValue(
-		listing('listing-1', '@someone/demo'),
+			mcpUser: {
+				userId: personIdFromStored('stable-user-b'),
+				personalOrgId,
+				email: 'userb@example.com',
+			},
+		}),
 	)
-	mockModule.installCommunityListing.mockResolvedValue(installed('demo'))
+	mockModule.getPackageScopeByUserId.mockReturnValue(Effect.succeed('userb'))
+	mockModule.getCommunityListingById.mockReturnValue(
+		Effect.succeed(listing('listing-1', '@someone/demo')),
+	)
+	mockModule.installCommunityListing.mockReturnValue(
+		Effect.succeed(installed('demo')),
+	)
 	const result = await runEdge(
 		installWebsiteCommunityPackage({
 			env,
-			user: await mockModule.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mockModule.readAuthenticatedAppUser(),
+			),
 			request: new Request('https://example.com/_serverFn/install?org=acme', {
 				method: 'POST',
 				headers: { Cookie: 'kody_last_org=acme' },
@@ -346,27 +365,36 @@ describe('community install `org` param', () => {
 	}
 
 	async function installInto(body: Record<string, unknown>) {
-		mockModule.readAuthenticatedAppUser.mockResolvedValue({
-			email: 'userb@example.com',
-			mcpUser: {
-				userId: personIdFromStored('stable-user-b'),
-				personalOrgId,
+		mockModule.readAuthenticatedAppUser.mockReturnValue(
+			Effect.succeed({
 				email: 'userb@example.com',
-			},
-		})
-		mockModule.getPackageScopeByUserId.mockImplementation(
-			async (_db: unknown, ownerId: unknown) =>
-				ownerId === teamOrgId ? 'example-team' : 'userb',
+				mcpUser: {
+					userId: personIdFromStored('stable-user-b'),
+					personalOrgId,
+					email: 'userb@example.com',
+				},
+			}),
 		)
-		mockModule.getCommunityListingById.mockResolvedValue(
-			listing('listing-1', '@someone/demo'),
+		mockModule.getPackageScopeByUserId.mockImplementation(
+			(_db: unknown, ownerId: unknown) =>
+				Effect.tryPromise({
+					try: async () => (ownerId === teamOrgId ? 'example-team' : 'userb'),
+					catch: (error) => error as never,
+				}),
+		)
+		mockModule.getCommunityListingById.mockReturnValue(
+			Effect.succeed(listing('listing-1', '@someone/demo')),
 		)
 		mockModule.installCommunityListing.mockReset()
-		mockModule.installCommunityListing.mockResolvedValue(installed('demo'))
+		mockModule.installCommunityListing.mockReturnValue(
+			Effect.succeed(installed('demo')),
+		)
 		return runEdge(
 			installWebsiteCommunityPackage({
 				env,
-				user: await mockModule.readAuthenticatedAppUser(),
+				user: await runEdge<ReturnType<Mock>, unknown>(
+					mockModule.readAuthenticatedAppUser(),
+				),
 				request: new Request(
 					'https://example.com/community/listing-1/install.json',
 					{ method: 'POST' },
@@ -378,8 +406,10 @@ describe('community install `org` param', () => {
 	}
 
 	test('an org where the viewer may create packages receives the fork', async () => {
-		mockModule.loadOrgBindingForSlug.mockResolvedValue(teamBinding)
-		mockModule.authorizePackageCreate.mockResolvedValue(undefined)
+		mockModule.loadOrgBindingForSlug.mockReturnValue(
+			Effect.succeed(teamBinding),
+		)
+		mockModule.authorizePackageCreate.mockReturnValue(Effect.succeed(undefined))
 		const result = await installInto({ org: '@Example-Team' })
 		expect(result.status).toBe(200)
 		expect(mockModule.loadOrgBindingForSlug).toHaveBeenCalledWith(
@@ -402,15 +432,19 @@ describe('community install `org` param', () => {
 	})
 
 	test('an org without package:create is rejected before any fork', async () => {
-		mockModule.loadOrgBindingForSlug.mockResolvedValue(teamBinding)
-		mockModule.authorizePackageCreate.mockRejectedValue(
-			new AuthorizationError({
-				code: 'missing_permission',
-				permission: 'package:create',
-				orgId: teamOrgId,
-				resource: null,
-				message: 'Not allowed.',
-			}),
+		mockModule.loadOrgBindingForSlug.mockReturnValue(
+			Effect.succeed(teamBinding),
+		)
+		mockModule.authorizePackageCreate.mockReturnValue(
+			Effect.fail(
+				new AuthorizationError({
+					code: 'missing_permission',
+					permission: 'package:create',
+					orgId: teamOrgId,
+					resource: null,
+					message: 'Not allowed.',
+				}),
+			) as never,
 		)
 		const result = await installInto({ org: 'example-team' })
 		expect(result.status).toBe(403)
@@ -422,7 +456,7 @@ describe('community install `org` param', () => {
 	})
 
 	test('an org the viewer cannot see reads as not found', async () => {
-		mockModule.loadOrgBindingForSlug.mockResolvedValue(null)
+		mockModule.loadOrgBindingForSlug.mockReturnValue(Effect.succeed(null))
 		const result = await installInto({ org: 'missing-team' })
 		expect(result.status).toBe(404)
 		expect(result.data).toEqual({
