@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	type CredentialReferenceVia,
 	scanModuleCredentialReferences,
@@ -41,12 +44,11 @@ export function readSecretMountAliases(
 	manifestSource: string | null | undefined,
 ): Array<string> | null {
 	if (manifestSource == null) return null
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(manifestSource)
-	} catch {
-		return null
-	}
+	const parsedOption = Option.liftThrowable((source: string): unknown =>
+		JSON.parse(source),
+	)(manifestSource)
+	if (Option.isNone(parsedOption)) return null
+	const parsed = parsedOption.value
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return null
 	if (!Object.hasOwn(parsed.kody, 'secretMounts')) return null
 	const mounts = parsed.kody.secretMounts
@@ -99,23 +101,27 @@ export function secretMountsKeptCompatNote(aliases: ReadonlyArray<string>) {
  * bundled source snapshot. Computed aliases set `computed` so callers warn
  * without inventing a name.
  */
-export async function bundledPackageSecretMountReads(
+export const bundledPackageSecretMountReads = Effect.fn(
+	'secret-mount-compat.bundledPackageSecretMountReads',
+)(function* (
 	files: Record<string, string>,
-): Promise<MountRead> {
+): Effect.fn.Return<MountRead, unknown> {
 	const aliases = new Set<string>()
 	let computed = false
-	await scanModuleCredentialReferences(files, () => ({
-		add: () => undefined,
-		named: (name, _kind, via) => {
-			if (mountReadVias.has(via)) aliases.add(name)
-		},
-		computed: (_kind, via) => {
-			if (mountReadVias.has(via)) computed = true
-		},
-		unnamed: () => undefined,
-	}))
+	yield* legacy('scanModuleCredentialReferences', () =>
+		scanModuleCredentialReferences(files, () => ({
+			add: () => undefined,
+			named: (name, _kind, via) => {
+				if (mountReadVias.has(via)) aliases.add(name)
+			},
+			computed: (_kind, via) => {
+				if (mountReadVias.has(via)) computed = true
+			},
+			unnamed: () => undefined,
+		})),
+	)
 	return { aliases: [...aliases].sort(), computed }
-}
+})
 
 function addReader(
 	readers: Map<string, Set<string>>,
@@ -289,7 +295,7 @@ function declaredMountsFromFiles(
 	return readSecretMountAliases(source) ?? []
 }
 
-async function readsAtCommit(input: {
+const readsAtCommit = Effect.fnUntraced(function* (input: {
 	env: Env
 	sourceId: string
 	commit: string
@@ -297,14 +303,14 @@ async function readsAtCommit(input: {
 }) {
 	const cached = input.cache.get(input.commit)
 	if (cached) return cached
-	const snapshot = await readPublishedSourceSnapshot({
+	const snapshot = yield* readPublishedSourceSnapshot({
 		env: input.env,
 		sourceId: input.sourceId,
 		publishedCommit: input.commit,
 	})
 	const read: SnapshotMountRead = snapshot?.files
 		? {
-				...(await bundledPackageSecretMountReads(snapshot.files)),
+				...(yield* bundledPackageSecretMountReads(snapshot.files)),
 				declaredMounts: declaredMountsFromFiles(
 					snapshot.files,
 					snapshot.manifestPath,
@@ -313,40 +319,45 @@ async function readsAtCommit(input: {
 		: { aliases: [], computed: true, declaredMounts: [] }
 	input.cache.set(input.commit, read)
 	return read
-}
+})
 
-async function aliasesAtCommit(input: {
+const aliasesAtCommit = Effect.fnUntraced(function* (input: {
 	env: Env
 	sourceId: string
 	commit: string | null | undefined
 }) {
 	if (!input.commit) return []
-	const snapshot = await readPublishedSourceSnapshot({
+	const snapshot = yield* readPublishedSourceSnapshot({
 		env: input.env,
 		sourceId: input.sourceId,
 		publishedCommit: input.commit,
 	})
 	if (!snapshot?.files) return []
 	return declaredMountsFromFiles(snapshot.files, snapshot.manifestPath)
-}
+})
 
-async function dependentReads(input: {
+const dependentReads = Effect.fnUntraced(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
 	nextCommit: string
-}): Promise<{
-	dependents: Array<SecretMountDependentRead>
-	/** Mounts declared on readable bundled snapshots. */
-	declaredMounts: Array<string>
-}> {
-	const rows = await listStaticDependentBundleArtifactRows(input.env.APP_DB, {
-		userId: input.userId,
-		sourceId: input.sourceId,
-		currentDependencyCommit: input.nextCommit,
-		packageLimit: defaultStaticDependentPackageLimit,
-		artifactsPerPackageLimit: defaultStaticDependentArtifactsPerPackageLimit,
-	})
+}): Effect.fn.Return<
+	{
+		dependents: Array<SecretMountDependentRead>
+		/** Mounts declared on readable bundled snapshots. */
+		declaredMounts: Array<string>
+	},
+	unknown
+> {
+	const rows = yield* legacy('listStaticDependentBundleArtifactRows', () =>
+		listStaticDependentBundleArtifactRows(input.env.APP_DB, {
+			userId: input.userId,
+			sourceId: input.sourceId,
+			currentDependencyCommit: input.nextCommit,
+			packageLimit: defaultStaticDependentPackageLimit,
+			artifactsPerPackageLimit: defaultStaticDependentArtifactsPerPackageLimit,
+		}),
+	)
 	const cache = new Map<string, SnapshotMountRead>()
 	const declaredMounts = new Set<string>()
 	const byPackage = new Map<string, SecretMountDependentRead>()
@@ -366,7 +377,7 @@ async function dependentReads(input: {
 			existing.computed = true
 			continue
 		}
-		const read = await readsAtCommit({
+		const read = yield* readsAtCommit({
 			env: input.env,
 			sourceId: input.sourceId,
 			commit,
@@ -382,7 +393,7 @@ async function dependentReads(input: {
 		dependents: [...byPackage.values()],
 		declaredMounts: [...declaredMounts].sort(),
 	}
-}
+})
 
 function previousMountAliases(input: {
 	fromCommit: ReadonlyArray<string>
@@ -404,7 +415,9 @@ function manifestSourceFromFiles(
  * source snapshot those rows already pinned. Failures become "no notice"
  * so a dependents lookup cannot fail the publish itself.
  */
-export async function loadSecretMountCompatNotice(input: {
+export const loadSecretMountCompatNotice = Effect.fn(
+	'secret-mount-compat.loadSecretMountCompatNotice',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
@@ -414,14 +427,14 @@ export async function loadSecretMountCompatNotice(input: {
 	previousCommit?: string | null
 	previousFiles?: Record<string, string> | null
 	sourceRoot?: string
-}): Promise<string | null> {
-	try {
+}): Effect.fn.Return<string | null> {
+	return yield* Effect.gen(function* () {
 		let manifestSource = readPackageManifestSource(
 			input.nextFiles,
 			input.sourceRoot,
 		)
 		if (manifestSource == null) {
-			const snapshot = await readPublishedSourceSnapshot({
+			const snapshot = yield* readPublishedSourceSnapshot({
 				env: input.env,
 				sourceId: input.sourceId,
 				publishedCommit: input.nextCommit,
@@ -435,13 +448,13 @@ export async function loadSecretMountCompatNotice(input: {
 		}
 		if (manifestSource == null) return null
 		const keptAliases = readSecretMountAliases(manifestSource) ?? []
-		const summary = await getStaticPackageDependentsSummary({
+		const summary = yield* getStaticPackageDependentsSummary({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			sourceId: input.sourceId,
 			currentDependencyCommit: input.nextCommit,
 		})
-		const { dependents } = await dependentReads({
+		const { dependents } = yield* dependentReads({
 			env: input.env,
 			userId: input.userId,
 			sourceId: input.sourceId,
@@ -452,7 +465,7 @@ export async function loadSecretMountCompatNotice(input: {
 				? input.previousCommit
 				: null
 		const previousAliases = previousMountAliases({
-			fromCommit: await aliasesAtCommit({
+			fromCommit: yield* aliasesAtCommit({
 				env: input.env,
 				sourceId: input.sourceId,
 				commit: previousCommit,
@@ -475,14 +488,16 @@ export async function loadSecretMountCompatNotice(input: {
 			dependents,
 			truncated: summary.truncated,
 		}).notice
-	} catch {
+	}).pipe(
 		// Best-effort. A missing artifacts binding or a dependents query
 		// failure omits the warning and does not fail the publish.
-		return null
-	}
-}
+		Effect.catchCause(() => Effect.succeed(null)),
+	)
+})
 
-export async function annotateStaticDependentsWithSecretMounts(input: {
+export const annotateStaticDependentsWithSecretMounts = Effect.fn(
+	'secret-mount-compat.annotateStaticDependentsWithSecretMounts',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
@@ -490,11 +505,11 @@ export async function annotateStaticDependentsWithSecretMounts(input: {
 	summary: StaticPackageDependentsSummary
 	nextFiles?: Record<string, string> | null
 	previousCommit?: string | null
-}): Promise<StaticPackageDependentsSummary> {
-	try {
+}): Effect.fn.Return<StaticPackageDependentsSummary> {
+	return yield* Effect.gen(function* () {
 		let manifestSource = manifestSourceFromFiles(input.nextFiles)
 		if (manifestSource == null) {
-			const snapshot = await readPublishedSourceSnapshot({
+			const snapshot = yield* readPublishedSourceSnapshot({
 				env: input.env,
 				sourceId: input.sourceId,
 				publishedCommit: input.nextCommit,
@@ -508,7 +523,7 @@ export async function annotateStaticDependentsWithSecretMounts(input: {
 		}
 		if (manifestSource == null) return input.summary
 		const keptAliases = readSecretMountAliases(manifestSource) ?? []
-		const { dependents } = await dependentReads({
+		const { dependents } = yield* dependentReads({
 			env: input.env,
 			userId: input.userId,
 			sourceId: input.sourceId,
@@ -521,7 +536,7 @@ export async function annotateStaticDependentsWithSecretMounts(input: {
 		const report = describeSecretMountCompat({
 			keptAliases,
 			previousAliases: previousMountAliases({
-				fromCommit: await aliasesAtCommit({
+				fromCommit: yield* aliasesAtCommit({
 					env: input.env,
 					sourceId: input.sourceId,
 					commit: previousCommit,
@@ -532,7 +547,5 @@ export async function annotateStaticDependentsWithSecretMounts(input: {
 			truncated: input.summary.truncated,
 		})
 		return applySecretMountCompatToSummary(input.summary, report)
-	} catch {
-		return input.summary
-	}
-}
+	}).pipe(Effect.catchCause(() => Effect.succeed(input.summary)))
+})

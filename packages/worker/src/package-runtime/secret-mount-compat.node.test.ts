@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { buildStaticPackageDependentsSummary } from './static-package-dependents.ts'
 import {
@@ -46,24 +47,28 @@ test('readPackageManifestSource accepts repo-root and source-root file maps', ()
 
 test('bundledPackageSecretMountReads names literal packageSecrets.get aliases', async () => {
 	expect(
-		await bundledPackageSecretMountReads({
-			'src/wake.ts': [
-				"import { packageSecrets } from 'kody:runtime'",
-				'export default async function wake() {',
-				'  return await packageSecrets.get("wakeToken")',
-				'}',
-			].join('\n'),
-		}),
+		await runEdge(
+			bundledPackageSecretMountReads({
+				'src/wake.ts': [
+					"import { packageSecrets } from 'kody:runtime'",
+					'export default async function wake() {',
+					'  return await packageSecrets.get("wakeToken")',
+					'}',
+				].join('\n'),
+			}),
+		),
 	).toEqual({ aliases: ['wakeToken'], computed: false })
 	expect(
-		await bundledPackageSecretMountReads({
-			'src/wake.ts': [
-				"import { packageSecrets } from 'kody:runtime'",
-				'export default async function wake(alias: string) {',
-				'  return await packageSecrets.get(alias)',
-				'}',
-			].join('\n'),
-		}),
+		await runEdge(
+			bundledPackageSecretMountReads({
+				'src/wake.ts': [
+					"import { packageSecrets } from 'kody:runtime'",
+					'export default async function wake(alias: string) {',
+					'  return await packageSecrets.get(alias)',
+					'}',
+				].join('\n'),
+			}),
+		),
 	).toEqual({ aliases: [], computed: true })
 })
 

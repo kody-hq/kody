@@ -111,7 +111,7 @@ export const collectTopLevelFetchCollisionNames = Effect.fn(
 				| undefined
 			const body =
 				program?.body ?? (parsed.body as Array<ModuleAstNode> | undefined)
-			if (!Array.isArray(body)) return new Set()
+			if (!Array.isArray(body)) return new Set<string>()
 			const names = new Set<string>()
 			for (const statement of body) {
 				if (!statement || typeof statement !== 'object') continue
