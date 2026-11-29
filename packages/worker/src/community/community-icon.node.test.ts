@@ -221,9 +221,11 @@ const entitySourceRow = {
 }
 
 function mockArtifactIcon(path: string, bytes: Uint8Array) {
-	mocks.getEntitySourceById.mockResolvedValue(entitySourceRow)
+	mocks.getEntitySourceById.mockReturnValue(Effect.succeed(entitySourceRow))
 	mocks.getCommunityListingById.mockResolvedValue(listing)
-	mocks.readFirstArtifactFileAtCommit.mockResolvedValue({ path, bytes })
+	mocks.readFirstArtifactFileAtCommit.mockReturnValue(
+		Effect.succeed({ path, bytes }),
+	)
 }
 
 function getPinnedIcon(env: Env) {
@@ -321,7 +323,7 @@ test('pinned SVG icons load from Artifacts at the pinned commit', async () => {
 })
 
 test('community icons without a package source row throw so the route serves an uncached monogram', async () => {
-	mocks.getEntitySourceById.mockResolvedValue(null)
+	mocks.getEntitySourceById.mockReturnValue(Effect.succeed(null))
 	mocks.getCommunityListingById.mockResolvedValue(listing)
 
 	await expect(getPinnedIcon(createIconEnv().env)).rejects.toThrow(listing.id)
@@ -369,10 +371,12 @@ test('community icons ahead of the pinned commit load from the artifact repo at 
 	const iconCommit = 'def456'
 	const publishedListing = { ...listing, iconCommit }
 	mockArtifactIcon('community-icon.png', createPngHeader(128, 128))
-	mocks.getEntitySourceById.mockResolvedValue({
-		...entitySourceRow,
-		published_commit: iconCommit,
-	})
+	mocks.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			...entitySourceRow,
+			published_commit: iconCommit,
+		}),
+	)
 	mocks.getCommunityListingById.mockResolvedValue(publishedListing)
 
 	const result = await runEdge(

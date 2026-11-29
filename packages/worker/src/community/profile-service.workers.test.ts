@@ -5,7 +5,7 @@ import {
 	getCommunityPublicCacheVersion,
 	invalidateCommunityPublicCache,
 } from '#app/data-cache.ts'
-import { jobsData } from '#worker/jobs/jobs-data.ts'
+import { jobsData, jobsService } from '#worker/jobs/jobs-data.ts'
 import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import { createJobStorageId } from '@kody-internal/shared/jobs/storage-id.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -151,32 +151,36 @@ async function insertListing(
 async function insertTestJob(userId: string, packageId: string) {
 	const name = `job ${crypto.randomUUID()} for ${packageId}`
 	const id = buildPackageJobId(packageId, name)
-	await runEdge(
-		jobsData(env).insertJob({
-			userId,
-			callerContextJson: '{}',
-			job: {
-				version: 1,
-				id,
-				userId: ownerIdFromStored(userId),
-				name,
-				sourceId: `source-${packageId}`,
-				publishedCommit: null,
-				storageId: createJobStorageId(id),
-				schedule: { type: 'interval', every: '1h' },
-				timezone: 'UTC',
-				enabled: true,
-				killSwitchEnabled: false,
-				expiresAt: null,
-				createdAt: fixedNow,
-				updatedAt: fixedNow,
-				nextRunAt: fixedNow,
-				runCount: 0,
-				successCount: 0,
-				errorCount: 0,
-			},
-		}),
-	)
+	const input: Parameters<ReturnType<typeof jobsData>['insertJob']>[0] = {
+		userId,
+		callerContextJson: '{}',
+		job: {
+			version: 1,
+			id,
+			userId: ownerIdFromStored(userId),
+			name,
+			sourceId: `source-${packageId}`,
+			publishedCommit: null,
+			storageId: createJobStorageId(id),
+			schedule: { type: 'interval', every: '1h' },
+			timezone: 'UTC',
+			enabled: true,
+			killSwitchEnabled: false,
+			expiresAt: null,
+			createdAt: fixedNow,
+			updatedAt: fixedNow,
+			nextRunAt: fixedNow,
+			runCount: 0,
+			successCount: 0,
+			errorCount: 0,
+		},
+	}
+	const jobs = jobsService(env)
+	if (jobs) {
+		await jobs.insertJob(input)
+	} else {
+		await runEdge(jobsData(env).insertJob(input))
+	}
 }
 
 function listPackages(

@@ -18,8 +18,10 @@ const mockModule = vi.hoisted(() => ({
 	persistPreparedCommunityFork: vi.fn(),
 	runRepoChecks: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
-	recordPackageAppPublish: vi.fn(async (_input: unknown) => {}),
-	isProfilesEnabledFor: vi.fn(async (..._args: Array<unknown>) => true),
+	recordPackageAppPublish: vi.fn((_input: unknown) => Effect.void),
+	isProfilesEnabledFor: vi.fn((..._args: Array<unknown>) =>
+		Effect.succeed(true),
+	),
 	getSavedPackageById: vi.fn(),
 	existingFork: null as null | Record<string, unknown>,
 }))
@@ -161,11 +163,13 @@ function install(
 function mockCleanInstall() {
 	mockModule.prepareCommunityFork.mockResolvedValue(preparedFork())
 	mockModule.persistPreparedCommunityFork.mockResolvedValue(forkResult())
-	mockModule.runRepoChecks.mockResolvedValue({
-		ok: true,
-		results: [{ kind: 'manifest', ok: true, message: 'ok' }],
-	})
-	mockModule.refreshSavedPackageProjection.mockResolvedValue(undefined)
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			results: [{ kind: 'manifest', ok: true, message: 'ok' }],
+		}),
+	)
+	mockModule.refreshSavedPackageProjection.mockReturnValue(Effect.void)
 }
 
 async function waitFor(condition: () => boolean) {
@@ -240,7 +244,7 @@ test('install publishes clean forks, keeps failed checks inert, and propagates e
 	})
 	// Outside the profiles rollout a fork keeps no publisher.
 	mockModule.recordPackageAppPublish.mockClear()
-	mockModule.isProfilesEnabledFor.mockResolvedValueOnce(false)
+	mockModule.isProfilesEnabledFor.mockReturnValueOnce(Effect.succeed(false))
 	await install({ creatorUserId: 'person-b' })
 	expect(mockModule.recordPackageAppPublish).not.toHaveBeenCalled()
 
@@ -268,10 +272,12 @@ test('install publishes clean forks, keeps failed checks inert, and propagates e
 		ok: false,
 		message: 'unresolved kody import',
 	}
-	mockModule.runRepoChecks.mockResolvedValue({
-		ok: false,
-		results: [{ kind: 'manifest', ok: true, message: 'ok' }, failedCheck],
-	})
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({
+			ok: false,
+			results: [{ kind: 'manifest', ok: true, message: 'ok' }, failedCheck],
+		}),
+	)
 	mockModule.refreshSavedPackageProjection.mockClear()
 	await expect(install()).resolves.toEqual({
 		status: 'adaptation_required',
@@ -288,8 +294,8 @@ test('install publishes clean forks, keeps failed checks inert, and propagates e
 	await expect(install()).rejects.toThrow('banned from community participation')
 
 	mockCleanInstall()
-	mockModule.refreshSavedPackageProjection.mockRejectedValue(
-		new Error('saved_packages entitlement exceeded'),
+	mockModule.refreshSavedPackageProjection.mockReturnValue(
+		Effect.fail(new Error('saved_packages entitlement exceeded')),
 	)
 	await expect(install()).rejects.toThrow('saved_packages entitlement exceeded')
 })
@@ -304,11 +310,13 @@ test('install overlaps Artifacts persist with publish checks', async () => {
 		await persistGate.promise
 		return forkResult()
 	})
-	mockModule.runRepoChecks.mockImplementation(async () => {
-		started.push('checks')
-		await checksGate.promise
-		return { ok: true, results: [] }
-	})
+	mockModule.runRepoChecks.mockImplementation(() =>
+		Effect.promise(async () => {
+			started.push('checks')
+			await checksGate.promise
+			return { ok: true, results: [] }
+		}),
+	)
 	const installPromise = install()
 	await waitFor(() => started.includes('persist') && started.includes('checks'))
 	persistGate.resolve()
@@ -324,8 +332,8 @@ test('install overlaps Artifacts persist with publish checks', async () => {
 		persistFinished = true
 		return forkResult()
 	})
-	mockModule.runRepoChecks.mockRejectedValue(
-		new Error('isolated check isolate reset'),
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.fail(new Error('isolated check isolate reset')),
 	)
 	mockModule.refreshSavedPackageProjection.mockClear()
 	const checksThrowPromise = install()
@@ -344,12 +352,14 @@ test('install overlaps Artifacts persist with publish checks', async () => {
 	mockModule.persistPreparedCommunityFork.mockRejectedValue(
 		new Error('artifact bootstrap failed'),
 	)
-	mockModule.runRepoChecks.mockImplementation(async () => {
-		checksStarted = true
-		await persistFailChecksGate.promise
-		checksFinished = true
-		return { ok: true, results: [] }
-	})
+	mockModule.runRepoChecks.mockImplementation(() =>
+		Effect.promise(async () => {
+			checksStarted = true
+			await persistFailChecksGate.promise
+			checksFinished = true
+			return { ok: true, results: [] }
+		}),
+	)
 	const persistThrowPromise = install()
 	await waitFor(() => checksStarted)
 	expect(checksFinished).toBe(false)
@@ -373,8 +383,8 @@ test('install re-checks and projects the synced fork files when fallback differs
 		}),
 	)
 	mockModule.runRepoChecks
-		.mockResolvedValueOnce({ ok: true, results: [] })
-		.mockResolvedValueOnce({ ok: true, results: [] })
+		.mockReturnValueOnce(Effect.succeed({ ok: true, results: [] }))
+		.mockReturnValueOnce(Effect.succeed({ ok: true, results: [] }))
 
 	await expect(install()).resolves.toMatchObject({
 		status: 'installed',
@@ -405,7 +415,7 @@ test('install returns the existing fork instead of forking again', async () => {
 	}
 	try {
 		// Inert fork (no live package yet): still the same fork, needs adapting.
-		mockModule.getSavedPackageById.mockResolvedValueOnce(null)
+		mockModule.getSavedPackageById.mockReturnValueOnce(Effect.succeed(null))
 		expect(await install()).toEqual({
 			status: 'adaptation_required',
 			forkId: 'fork-existing',
@@ -421,11 +431,13 @@ test('install returns the existing fork instead of forking again', async () => {
 			leftoverOriginReferences: [],
 		})
 		// Published fork: installed under its live name.
-		mockModule.getSavedPackageById.mockResolvedValueOnce({
-			id: 'package-existing',
-			name: '@userb/demo-renamed',
-			sourceId: 'source-live',
-		})
+		mockModule.getSavedPackageById.mockReturnValueOnce(
+			Effect.succeed({
+				id: 'package-existing',
+				name: '@userb/demo-renamed',
+				sourceId: 'source-live',
+			}),
+		)
 		expect(await install()).toMatchObject({
 			status: 'installed',
 			alreadyInstalled: true,

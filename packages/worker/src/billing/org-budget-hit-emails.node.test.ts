@@ -1,5 +1,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -13,7 +14,7 @@ import {
 } from './org-budget-hit-emails.ts'
 
 vi.mock('#app/email/cloudflare-email.ts', () => ({
-	sendCloudflareEmail: vi.fn(async () => ({ ok: true as const })),
+	sendCloudflareEmail: vi.fn(() => Effect.succeed({ ok: true as const })),
 }))
 
 const { sendCloudflareEmail } = await import('#app/email/cloudflare-email.ts')

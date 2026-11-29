@@ -2,6 +2,7 @@ import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
+import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { buildPublishedSourceManifestSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { exportRunRecords } from '#worker/run-records/service.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -251,6 +252,7 @@ test(
 			),
 		)
 		await ensurePlatformFeedbackTestSchema(env.APP_DB)
+		await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 		await ensureRbacTestSchema(env.APP_DB)
 
 		const submitter = await seedUser('feedback-submitter')
