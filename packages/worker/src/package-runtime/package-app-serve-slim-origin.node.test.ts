@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -86,7 +87,7 @@ test('servePackageAppRequest forwards to RUNTIME_WORKER when PackageAppRuntimeBr
 	})
 
 	const input = createServeInput({ RUNTIME_WORKER: {} } as Env)
-	const response = await servePackageAppRequest(input)
+	const response = await runEdge(servePackageAppRequest(input))
 
 	expect(response).toBe(forwarded)
 	expect(runtimeForwardMock.servePackageApp).toHaveBeenCalledWith({
@@ -114,8 +115,8 @@ test('servePackageAppRequest stays local when PackageAppRuntimeBridge is availab
 		null,
 	)
 
-	const response = await servePackageAppRequest(
-		createServeInput({ RUNTIME_WORKER: {} } as Env),
+	const response = await runEdge(
+		servePackageAppRequest(createServeInput({ RUNTIME_WORKER: {} } as Env)),
 	)
 
 	expect(response.status).toBe(404)
@@ -130,7 +131,9 @@ test('servePackageAppRequest fails closed when PackageAppRuntimeBridge and RUNTI
 	runtimeForwardMock.hasLocalPackageAppRuntimeBridge.mockReturnValue(false)
 	runtimeForwardMock.getRuntimeWorkerService.mockReturnValue(null)
 
-	const response = await servePackageAppRequest(createServeInput({} as Env))
+	const response = await runEdge(
+		servePackageAppRequest(createServeInput({} as Env)),
+	)
 
 	expect(response.status).toBe(500)
 	const body = (await response.json()) as { cause?: string }

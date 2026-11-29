@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -445,65 +446,67 @@ async function serveHelloWorld(input?: {
 		mount === 'user-subdomain'
 			? 'https://demo-user.kody.run'
 			: 'https://example.com'
-	return await servePackageAppRequest({
-		request: new Request(`${requestOrigin}${requestPath}`, input?.init),
-		env: {
-			APP_DB: input?.externalVisitor?.db ?? {},
-			BUNDLE_ARTIFACTS_KV: {},
-		} as Env,
-		owner: {
-			userId: ownerIdFromStored('user-1'),
-			username: 'demo-user',
-			email: 'demo-user@example.com',
-			displayName: 'Demo User',
-		},
-		visitSession: input?.outsider
-			? null
-			: {
-					stableUserId: 'user-1',
-					issuedAt: Date.now(),
-					expiresAt: Date.now() + 60_000,
-					handle: 'demo-user',
-					kodyId,
-				},
-		visitor: input?.outsider
-			? null
-			: input?.externalVisitor
-				? {
-						userId: personIdFromStored('outside-visitor'),
-						username: 'visitor',
-						role: null,
-					}
+	return await runEdge(
+		servePackageAppRequest({
+			request: new Request(`${requestOrigin}${requestPath}`, input?.init),
+			env: {
+				APP_DB: input?.externalVisitor?.db ?? {},
+				BUNDLE_ARTIFACTS_KV: {},
+			} as Env,
+			owner: {
+				userId: ownerIdFromStored('user-1'),
+				username: 'demo-user',
+				email: 'demo-user@example.com',
+				displayName: 'Demo User',
+			},
+			visitSession: input?.outsider
+				? null
 				: {
-						userId: personIdFromStored('user-1'),
-						username: 'demo-user',
-						role: 'owner',
-						...(input?.profileId
-							? {
-									credential: {
-										scopes: null,
-										profileId: input.profileId,
-										profileChain: [input.profileId],
-										profileOrgId: ownerIdFromStored('user-1'),
-									},
-								}
-							: {}),
+						stableUserId: 'user-1',
+						issuedAt: Date.now(),
+						expiresAt: Date.now() + 60_000,
+						handle: 'demo-user',
+						kodyId,
 					},
-		...(input?.outsider
-			? {
-					identity: input.outsider.identity ?? null,
-					consentPrincipal: input.outsider.consentPrincipal ?? null,
-					approvedPublishedCommit: 'commit-1',
-				}
-			: {}),
-		packagePath: {
-			username: 'demo-user',
-			kodyId,
-			restPath,
-			mount,
-		},
-		dispatch: input?.dispatch,
-	})
+			visitor: input?.outsider
+				? null
+				: input?.externalVisitor
+					? {
+							userId: personIdFromStored('outside-visitor'),
+							username: 'visitor',
+							role: null,
+						}
+					: {
+							userId: personIdFromStored('user-1'),
+							username: 'demo-user',
+							role: 'owner',
+							...(input?.profileId
+								? {
+										credential: {
+											scopes: null,
+											profileId: input.profileId,
+											profileChain: [input.profileId],
+											profileOrgId: ownerIdFromStored('user-1'),
+										},
+									}
+								: {}),
+						},
+			...(input?.outsider
+				? {
+						identity: input.outsider.identity ?? null,
+						consentPrincipal: input.outsider.consentPrincipal ?? null,
+						approvedPublishedCommit: 'commit-1',
+					}
+				: {}),
+			packagePath: {
+				username: 'demo-user',
+				kodyId,
+				restPath,
+				mount,
+			},
+			dispatch: input?.dispatch,
+		}),
+	)
 }
 
 test('an unconfirmed outside visitor cannot start an app request or realtime session', async () => {
@@ -1827,26 +1830,28 @@ test('custom hostnames mount the bound app at the host root', () => {
 test('VCS probe paths 404 before building the package-app worker', async () => {
 	seedFixture({ kodyId: 'probe-app' })
 	mockModule.buildPackageAppWorker.mockClear()
-	const response = await servePackageAppRequest({
-		request: new Request('https://app.example/.git/config'),
-		env: {
-			APP_DB: {},
-			BUNDLE_ARTIFACTS_KV: {},
-		} as Env,
-		owner: {
-			userId: ownerIdFromStored('user-1'),
-			username: 'demo-user',
-			email: 'demo-user@example.com',
-			displayName: 'Demo User',
-		},
-		visitor: null,
-		packagePath: {
-			username: 'demo-user',
-			kodyId: 'probe-app',
-			restPath: '/.git/config',
-			mount: 'custom-hostname',
-		},
-	})
+	const response = await runEdge(
+		servePackageAppRequest({
+			request: new Request('https://app.example/.git/config'),
+			env: {
+				APP_DB: {},
+				BUNDLE_ARTIFACTS_KV: {},
+			} as Env,
+			owner: {
+				userId: ownerIdFromStored('user-1'),
+				username: 'demo-user',
+				email: 'demo-user@example.com',
+				displayName: 'Demo User',
+			},
+			visitor: null,
+			packagePath: {
+				username: 'demo-user',
+				kodyId: 'probe-app',
+				restPath: '/.git/config',
+				mount: 'custom-hostname',
+			},
+		}),
+	)
 	expect(response.status).toBe(404)
 	expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
 })
