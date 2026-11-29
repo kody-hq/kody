@@ -319,7 +319,7 @@ export function formatOnboardingSearchNotice(
 ): string | null {
 	if (remainingLabels.length === 0) return null
 	const count = remainingLabels.length
-	return `Onboarding: ${count} step${count === 1 ? '' : 's'} left — ${remainingLabels.join(', ')}. Kody is Your agents\u2019 cloud, not a gateway. Details: ${baseUrl}/onboarding`
+	return `Onboarding: ${count} step${count === 1 ? '' : 's'} left: ${remainingLabels.join(', ')}. Kody is Your agents\u2019 cloud, not a gateway. Details: ${baseUrl}/onboarding`
 }
 
 export const onboardingExplorePackagesLabel = 'Explore packages'

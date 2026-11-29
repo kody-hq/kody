@@ -131,7 +131,7 @@ function communityListingHead({
 		return titleOnly('Package')
 	}
 	const title = shell.listingId
-		? `${shell.name} — Kody public package`
+		? `${shell.name} | Kody public package`
 		: shell.name
 	if (!shell.listingId) {
 		return {
@@ -232,7 +232,7 @@ function docDetailHead({
 		return titleOnly('Docs')
 	}
 	const title =
-		doc.slug === docsIntroSlug ? 'Kody Docs' : `${doc.title} — Kody Docs`
+		doc.slug === docsIntroSlug ? 'Kody Docs' : `${doc.title} | Kody Docs`
 	return {
 		title,
 		description: doc.summary,
@@ -319,7 +319,7 @@ const routeDocumentHeads = {
 		if (!post?.ok) {
 			return titleOnly('Blog')
 		}
-		const title = `${post.title} — Kody Blog`
+		const title = `${post.title} | Kody Blog`
 		return {
 			title,
 			canonicalPath: pathname,
@@ -339,7 +339,7 @@ const routeDocumentHeads = {
 	blogCategory: ({ loaderData, pathname }) => {
 		const category = loaderData?.blogCategory
 		if (!category?.ok) return titleOnly('Blog')
-		const title = `${category.label} — Kody Blog`
+		const title = `${category.label} | Kody Blog`
 		return {
 			title,
 			canonicalPath: pathname,
@@ -361,7 +361,7 @@ const routeDocumentHeads = {
 	blogSeries: ({ loaderData, pathname }) => {
 		const series = loaderData?.blogSeries
 		if (!series?.ok) return titleOnly('Blog')
-		const title = `${series.title} — Kody Blog`
+		const title = `${series.title} | Kody Blog`
 		return {
 			title,
 			canonicalPath: pathname,
@@ -374,7 +374,7 @@ const routeDocumentHeads = {
 	},
 	docs: docDetailHead,
 	docsConnect: ({ pathname }) => ({
-		title: 'Connect a provider — Kody Docs',
+		title: 'Connect a provider | Kody Docs',
 		description:
 			'Verified walkthroughs for connecting Discord, GitHub, Google, Notion, Origin, Salesforce, Slack, or Spotify to Kody.',
 		canonicalPath: pathname,
@@ -464,7 +464,7 @@ const routeDocumentHeads = {
 			return titleOnly(title)
 		}
 
-		const ogTitle = `${shell.displayName} (@${shell.username}) — Kody`
+		const ogTitle = `${shell.displayName} (@${shell.username}) | Kody`
 		const isOrg = shell.ownerKind === 'org'
 		const ogDescription =
 			shell.bio == null || shell.bio.trim() === ''

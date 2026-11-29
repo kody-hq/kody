@@ -27,8 +27,8 @@ export function CaseStudiesRoute() {
 			<header css={headCss}>
 				<h1>Case studies</h1>
 				<p>
-					Longer notes from people using Kody — how it shows up in their work,
-					in their words. The same stories also live on the{' '}
+					Longer notes from people using Kody: how it shows up in their work, in
+					their words. The same stories also live on the{' '}
 					<SiteLink href={routes.blogPost.href({ slug: 'early-kody-users' })}>
 						case studies blog post
 					</SiteLink>
