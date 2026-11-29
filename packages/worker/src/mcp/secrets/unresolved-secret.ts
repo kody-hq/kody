@@ -1,3 +1,4 @@
+import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { packageJobIdPrefix } from '@kody-internal/shared/jobs/package-job-id.ts'
@@ -76,8 +77,9 @@ const listInaccessibleSecretMatches = Effect.fn(
 		userId: input.userId,
 		name: input.name,
 	})
+	const now = new Date(yield* Clock.currentTimeMillis)
 	const inaccessible = locations.filter((location) => {
-		if (isSecretExpired(location.expires_at)) return false
+		if (isSecretExpired(location.expires_at, now)) return false
 		return !isSecretVisibleToLookup({
 			scope: location.scope,
 			bindingKey: location.binding_key,
@@ -97,7 +99,10 @@ const listInaccessibleSecretMatches = Effect.fn(
 				.filter((packageId) => packageId.length > 0),
 		),
 	]
-	const orgSlug = yield* getOrgById(input.env.APP_DB, ownerIdFromStored(input.userId)).pipe(
+	const orgSlug = yield* getOrgById(
+		input.env.APP_DB,
+		ownerIdFromStored(input.userId),
+	).pipe(
 		Effect.map((org) => org?.slug.trim() || null),
 		Effect.catch(() => Effect.succeed(null as string | null)),
 	)
@@ -107,9 +112,9 @@ const listInaccessibleSecretMatches = Effect.fn(
 		packageIds,
 		(packageId) =>
 			getSavedPackageById(input.env.APP_DB, {
-					userId: input.userId,
-					packageId,
-				}).pipe(
+				userId: input.userId,
+				packageId,
+			}).pipe(
 				Effect.tap((savedPackage) =>
 					Effect.sync(() => {
 						if (savedPackage?.kodyId) {

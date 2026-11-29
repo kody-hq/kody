@@ -1,3 +1,4 @@
+import type * as Effect from 'effect/Effect'
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 import type { CapabilitySpec } from '#mcp/capabilities/types.ts'
 import { buildKodyCapabilityAccessor } from '#mcp/kody-capability-accessors.ts'
@@ -47,7 +48,7 @@ export function mcpServerUsage(kodyName: string) {
 }
 
 export function listSynthesizedMcpServers(
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>,
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>,
 ): Array<SynthesizedMcpServer> {
 	const domainsByName = new Map(
 		(registry.capabilityDomains ?? []).map((domain) => [domain.name, domain]),
@@ -212,7 +213,7 @@ export function buildMcpServerSearchMatch(input: {
 
 export function queryMatchesSynthesizedMcpServer(input: {
 	query: string
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 }) {
 	const queryTokens = new Set(extractSearchTokens(input.query))
 	return listSynthesizedMcpServers(input.registry).some((server) =>

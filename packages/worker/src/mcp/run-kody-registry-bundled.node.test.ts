@@ -25,7 +25,9 @@ import { d1NetworkConnectionLostMessage } from '#worker/d1-retry.ts'
 // Runs resolve each run package's app location; these fixtures have no saved
 // package rows.
 beforeEach(() => {
-	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockResolvedValue([])
+	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockReturnValue(
+		Effect.succeed([]),
+	)
 })
 
 vi.mock('#worker/package-runtime/module-graph.ts', async () => {
@@ -34,13 +36,15 @@ vi.mock('#worker/package-runtime/module-graph.ts', async () => {
 	)
 	return {
 		...actual,
-		buildKodyModuleBundle: vi.fn(async () => ({
-			mainModule: 'entry.js',
-			modules: {
-				'entry.js':
-					'export default async function main(input = {}) { return input }',
-			},
-		})),
+		buildKodyModuleBundle: vi.fn(() =>
+			Effect.sync(() => ({
+				mainModule: 'entry.js',
+				modules: {
+					'entry.js':
+						'export default async function main(input = {}) { return input }',
+				},
+			})),
+		),
 	}
 })
 
@@ -65,7 +69,9 @@ const emptyRegistry = {
 	capabilityMap: {},
 	capabilitySpecs: {},
 	capabilityToolDescriptors: {},
-} as Awaited<ReturnType<typeof registryModule.getCapabilityRegistryForContext>>
+} as Effect.Success<
+	ReturnType<typeof registryModule.getCapabilityRegistryForContext>
+>
 const okBundle = {
 	mainModule: 'entry.js',
 	modules: { 'entry.js': 'export default async () => "ok"' },
@@ -175,8 +181,8 @@ function createWorkflowEnv() {
 
 test('runBundledModuleWithRegistry passes params and injects runtime helpers', async () => {
 	silenceIncidentalRuntimeWarnings()
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		emptyRegistry,
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(emptyRegistry),
 	)
 	const executor = mockExecutor(() => ({
 		result: { room: 'office' },
@@ -282,7 +288,7 @@ test('runBundledModuleWithRegistry uses a prebuilt capability registry and gates
 	silenceIncidentalRuntimeWarnings()
 	const getRegistrySpy = vi
 		.spyOn(registryModule, 'getCapabilityRegistryForContext')
-		.mockResolvedValue(emptyRegistry)
+		.mockReturnValue(Effect.succeed(emptyRegistry))
 	const executor = mockExecutor()
 
 	await runOk({
@@ -312,7 +318,7 @@ test('runBundledModuleWithRegistry records package_export usage for bundled runs
 	}
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const executor = mockExecutor()
 	const runPackage = () => runOk({ packageContext }, callerContext)
 	const expectOnePackageExport = (outcome: 'success' | 'error') => {
@@ -432,14 +438,17 @@ export default async function main() {
 	// (literal dynamic `import("kody:@...")` target) must be matched too:
 	// the original bundle has no runtime import, only the hydrated module
 	// graph the sandbox actually executed does.
-	vi.spyOn(moduleGraph, 'hydrateKodyRuntimeModules').mockResolvedValue({
-		modules: {
-			'entry.js': dynamicImportEntry,
-			'.__kody_dynamic__/scope/notes/note-list.js': `import { email } from '../../.__kody_virtual__/runtime.js'
+	vi.spyOn(moduleGraph, 'hydrateKodyRuntimeModules').mockReturnValue(
+		Effect.succeed({
+			modules: {
+				'entry.js': dynamicImportEntry,
+				'.__kody_dynamic__/scope/notes/note-list.js': `import { email } from '../../.__kody_virtual__/runtime.js'
 export default async () => await email.getMessage('m-1')`,
-		},
-		dynamicDependencyPackageIds: [],
-	})
+			},
+			dynamicDependencyPackageIds: [],
+			dynamicDependencyPackageNames: {},
+		}),
+	)
 	const hydratedResult = await runEdge(
 		runBundledModuleWithRegistry(
 			env,
@@ -481,11 +490,13 @@ test('runBundledModuleWithRegistry records execute run success, failure, and cal
 	const persistedStatuses: Array<string> = []
 	const finishSpy = vi
 		.spyOn(runRecords, 'finishRunRecord')
-		.mockImplementation(async (input) => {
-			if (!input.handle) return false
-			persistedStatuses.push(input.status)
-			return true
-		})
+		.mockImplementation((input) =>
+			Effect.sync(() => {
+				if (!input.handle) return false
+				persistedStatuses.push(input.status)
+				return true
+			}),
+		)
 	const executor = mockExecutor(() => ({
 		result: 'ok',
 		logs: ['success log'],
@@ -580,7 +591,7 @@ test('runBundledModuleWithRegistry leaves claimed job transient failures running
 	}
 	const finishSpy = vi
 		.spyOn(runRecords, 'finishRunRecord')
-		.mockResolvedValue(true)
+		.mockReturnValue(Effect.succeed(true))
 	let executeError: unknown
 	mockExecutor(() => {
 		if (executeError instanceof Error) throw executeError
@@ -658,7 +669,7 @@ test('runBundledModuleWithRegistry retries transient Durable Object isolate rese
 	vi.spyOn(runRecords, 'beginRunRecord').mockReturnValue(handle)
 	const finishSpy = vi
 		.spyOn(runRecords, 'finishRunRecord')
-		.mockResolvedValue(true)
+		.mockReturnValue(Effect.succeed(true))
 	const resetMessage = 'Durable Object reset because its code was updated.'
 	const resetResult = (dispatcherAttempts: number) => ({
 		result: undefined,
@@ -752,13 +763,12 @@ test('runBundledModuleWithRegistry schedules finish via waitUntil when provided'
 	})
 	const finishSpy = vi
 		.spyOn(runRecords, 'finishRunRecord')
-		.mockImplementation(async (input) => {
+		.mockImplementation((input) => {
 			if (input.waitUntil) {
 				input.waitUntil(finishGate)
-				return true
+				return Effect.succeed(true)
 			}
-			await finishGate
-			return true
+			return Effect.promise(() => finishGate).pipe(Effect.as(true))
 		})
 	mockExecutor()
 	const waitUntilTasks: Array<Promise<unknown>> = []
@@ -801,7 +811,7 @@ test('runBundledModuleWithRegistry schedules meter finalize via waitUntil for cl
 			metadata: {},
 		},
 	}
-	vi.spyOn(runRecords, 'finishRunRecord').mockResolvedValue(true)
+	vi.spyOn(runRecords, 'finishRunRecord').mockReturnValue(Effect.succeed(true))
 	mockExecutor()
 	const waitUntilTasks: Array<Promise<unknown>> = []
 

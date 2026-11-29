@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createHmac } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
@@ -40,27 +41,31 @@ const liveMcpMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	getSavedPackageById: vi.fn(async () =>
-		liveMcpMocks.stillExposes
-			? { id: 'pkg-gateway', sourceId: 'src-1', kodyId: 'discord-gateway' }
-			: null,
+	getSavedPackageById: vi.fn(() =>
+		Effect.sync(() =>
+			liveMcpMocks.stillExposes
+				? { id: 'pkg-gateway', sourceId: 'src-1', kodyId: 'discord-gateway' }
+				: null,
+		),
 	),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageManifestBySourceId: vi.fn(async () => ({
-		manifest: {
-			name: '@kentcdodds/discord-gateway',
-			kody: {
-				emits: {
-					'@kentcdodds/discord.message.created': {
-						description: 'Discord message',
-						mcp: liveMcpMocks.stillExposes,
+	loadPackageManifestBySourceId: vi.fn(() =>
+		Effect.sync(() => ({
+			manifest: {
+				name: '@kentcdodds/discord-gateway',
+				kody: {
+					emits: {
+						'@kentcdodds/discord.message.created': {
+							description: 'Discord message',
+							mcp: liveMcpMocks.stillExposes,
+						},
 					},
 				},
 			},
-		},
-	})),
+		})),
+	),
 }))
 
 const baseUrl = 'https://kody.example'

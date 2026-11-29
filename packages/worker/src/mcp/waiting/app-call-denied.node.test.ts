@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -25,15 +26,16 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/orgs/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof orgsRepo>()),
-	loadOrgBindingForOrg: async () => ({
-		org: { id: 'org-a', slug: 'acme' },
-		role: mocks.role,
-	}),
+	loadOrgBindingForOrg: () =>
+		Effect.sync(() => ({
+			org: { id: 'org-a', slug: 'acme' },
+			role: mocks.role,
+		})),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof packageRepo>()),
-	listSavedPackagesByUserId: async () => mocks.packages,
+	listSavedPackagesByUserId: () => Effect.sync(() => mocks.packages),
 }))
 
 const orgId = ownerIdFromStored('org-a')
@@ -65,17 +67,19 @@ test('owners see a denied app call until its profile grants are set again', asyn
 	const now = new Date()
 	const seenAt = new Date(now.getTime() - 60_000).toISOString()
 	for (const kind of ['profile_denied', 'capability_not_declared'] as const) {
-		await recordPackageAppAuthorityRejection({
-			db: env.APP_DB,
-			event: {
-				ownerId: String(orgId),
-				packageId: 'pkg-app',
-				callName: kind === 'profile_denied' ? 'secretList' : 'jobList',
-				kind,
-				visitorId: null,
-			},
-			firstSeenAt: seenAt,
-		})
+		await Effect.runPromise(
+			recordPackageAppAuthorityRejection({
+				db: env.APP_DB,
+				event: {
+					ownerId: String(orgId),
+					packageId: 'pkg-app',
+					callName: kind === 'profile_denied' ? 'secretList' : 'jobList',
+					kind,
+					visitorId: null,
+				},
+				firstSeenAt: seenAt,
+			}),
+		)
 	}
 
 	const denied = async () =>
@@ -86,17 +90,19 @@ test('owners see a denied app call until its profile grants are set again', asyn
 
 	// Newer denials of removed apps never crowd out a live app's.
 	for (let index = 0; index < 20; index++) {
-		await recordPackageAppAuthorityRejection({
-			db: env.APP_DB,
-			event: {
-				ownerId: String(orgId),
-				packageId: `pkg-removed-${index}`,
-				callName: 'secretList',
-				kind: 'profile_denied',
-				visitorId: null,
-			},
-			firstSeenAt: new Date(now.getTime() - 1_000).toISOString(),
-		})
+		await Effect.runPromise(
+			recordPackageAppAuthorityRejection({
+				db: env.APP_DB,
+				event: {
+					ownerId: String(orgId),
+					packageId: `pkg-removed-${index}`,
+					callName: 'secretList',
+					kind: 'profile_denied',
+					visitorId: null,
+				},
+				firstSeenAt: new Date(now.getTime() - 1_000).toISOString(),
+			}),
+		)
 	}
 	expect(await denied()).toEqual([
 		{ id: 'pkg-app', name: '@acme/app', kodyId: 'app', callName: 'secretList' },

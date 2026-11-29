@@ -41,41 +41,42 @@ function capabilitySpec(name: string, overrides: Record<string, unknown> = {}) {
 
 const mockModule = vi.hoisted(() => ({
 	getCapabilityRegistryForContext: vi.fn(
-		async (
+		(
 			..._args: Parameters<
 				typeof CapabilityRegistry.getCapabilityRegistryForContext
 			>
-		) => ({
-			capabilitySpecs: {
-				search_docs: {
-					name: 'search_docs',
-					description: 'Search docs capability',
-					domain: 'meta',
-					keywords: [],
-					inputFields: [],
-					requiredInputFields: [],
-					outputFields: [],
-					readOnly: true,
-					idempotent: true,
-					destructive: false,
-					inputSchema: { type: 'object', properties: {} },
+		): Effect.Effect<{ capabilitySpecs: Record<string, unknown> }, unknown> =>
+			Effect.sync(() => ({
+				capabilitySpecs: {
+					search_docs: {
+						name: 'search_docs',
+						description: 'Search docs capability',
+						domain: 'meta',
+						keywords: [],
+						inputFields: [],
+						requiredInputFields: [],
+						outputFields: [],
+						readOnly: true,
+						idempotent: true,
+						destructive: false,
+						inputSchema: { type: 'object', properties: {} },
+					},
 				},
-			},
-		}),
+			})),
 	),
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
 	listSavedPackagesByUserId: vi.fn<
 		typeof PackageRepo.listSavedPackagesByUserId
-	>(async () => []),
+	>(() => Effect.sync(() => [])),
 	listUserSecretsForSearch: vi.fn<
 		typeof SecretsService.listUserSecretsForSearch
-	>(async () => []),
+	>(() => Effect.sync(() => [])),
 	listJoinedIntegrations: vi.fn<
 		typeof IntegrationsService.listJoinedIntegrations
-	>(async () => []),
+	>(() => Effect.sync(() => [])),
 	getJoinedIntegration: vi.fn<typeof IntegrationsService.getJoinedIntegration>(
-		async () => null,
+		() => Effect.sync(() => null),
 	),
 	loadPackageSourceBySourceId: vi.fn(),
 	loadRelevantMemoriesForTool: vi.fn<
@@ -86,10 +87,10 @@ const mockModule = vi.hoisted(() => ({
 	>(() => Effect.void),
 	searchCommunityListings: vi.fn<
 		typeof CommunityService.searchCommunityListings
-	>(async () => []),
+	>(() => Effect.sync(() => [])),
 	deriveWaitingItemsForStableUser: vi.fn<
 		typeof DeriveWaiting.deriveWaitingItemsForStableUser
-	>(async () => []),
+	>(() => Effect.sync(() => [])),
 	buildOnboardingSearchNotice: vi.fn<
 		typeof OnboardingNotice.buildOnboardingSearchNotice
 	>(() => Effect.succeed(null)),
@@ -104,11 +105,11 @@ vi.mock('#mcp/capabilities/registry.ts', () => ({
 }))
 
 vi.mock('#worker/community/fork-listing-relation.ts', () => ({
-	applySavedPackageForkListingAncestry: async ({
+	applySavedPackageForkListingAncestry: ({
 		records,
 	}: {
 		records: Array<unknown>
-	}) => records,
+	}) => Effect.sync(() => records),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -118,14 +119,17 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		mockModule.resolveSavedPackageRef(...args),
 	getSavedPackageWithCommunityProvenanceById: (...args: Array<unknown>) =>
 		mockModule.getSavedPackageById(...args),
-	resolveSavedPackageRefWithCommunityProvenance: async (
+	resolveSavedPackageRefWithCommunityProvenance: (
 		db: unknown,
 		input: { userId: string; ref: string },
 	) =>
-		(await mockModule.getSavedPackageById(db, {
-			userId: input.userId,
-			packageId: input.ref,
-		})) ?? (await mockModule.resolveSavedPackageRef(db, input)),
+		Effect.gen(function* () {
+			const found = yield* mockModule.getSavedPackageById(db, {
+				userId: input.userId,
+				packageId: input.ref,
+			})
+			return found ?? (yield* mockModule.resolveSavedPackageRef(db, input))
+		}),
 	listSavedPackagesByUserId: (
 		...args: Parameters<typeof PackageRepo.listSavedPackagesByUserId>
 	) => mockModule.listSavedPackagesByUserId(...args),
@@ -195,12 +199,15 @@ vi.mock('./search-onboarding-notice.ts', () => ({
 
 vi.mock('#worker/entitlements/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof EntitlementsService>()
-	return { ...actual, getUserPlan: async () => 'free' }
+	return { ...actual, getUserPlan: () => Effect.sync(() => 'free') }
 })
 
 vi.mock('#worker/search-rate-limit.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof SearchRateLimit>()
-	return { ...actual, consumeSearchRateLimit: vi.fn(async () => 'free') }
+	return {
+		...actual,
+		consumeSearchRateLimit: vi.fn(() => Effect.sync(() => 'free')),
+	}
 })
 
 const { registerSearchTool, SEARCH_MEMORY_ENRICHMENT_BUDGET_MS } =
@@ -404,8 +411,8 @@ test('search tool returns compact query markdown while preserving structured aux
 		result: { matches: [] },
 	})
 
-	mockModule.getCapabilityRegistryForContext.mockRejectedValueOnce(
-		new Error('Registry unavailable'),
+	mockModule.getCapabilityRegistryForContext.mockReturnValueOnce(
+		Effect.fail(new Error('Registry unavailable')),
 	)
 	const handledErrorResponse = await handler({
 		query: 'search docs',
@@ -419,28 +426,30 @@ test('search tool returns compact query markdown while preserving structured aux
 
 test('ranked search prepends ## Waiting for block items, skips domain browse, and drops waiting past its budget', async () => {
 	consoleWarn.mockImplementation(() => {})
-	mockModule.deriveWaitingItemsForStableUser.mockResolvedValue([
-		{
-			id: 'integration-auth:google',
-			kind: 'integration-auth',
-			title: 'Google · kent@gmail.com stopped working',
-			why: 'The provider rejected the saved sign-in.',
-			who: 'you',
-			doLabel: 'Reconnect',
-			href: '/connect/oauth?provider=google',
-			severity: 'block',
-		},
-		{
-			id: 'onboarding:connect-agent',
-			kind: 'onboarding',
-			title: 'Connect an agent',
-			why: 'Setup is still unfinished.',
-			who: 'you',
-			doLabel: 'Continue setup',
-			href: '/onboarding',
-			severity: 'setup',
-		},
-	])
+	mockModule.deriveWaitingItemsForStableUser.mockReturnValue(
+		Effect.succeed([
+			{
+				id: 'integration-auth:google',
+				kind: 'integration-auth',
+				title: 'Google · kent@gmail.com stopped working',
+				why: 'The provider rejected the saved sign-in.',
+				who: 'you',
+				doLabel: 'Reconnect',
+				href: '/connect/oauth?provider=google',
+				severity: 'block',
+			},
+			{
+				id: 'onboarding:connect-agent',
+				kind: 'onboarding',
+				title: 'Connect an agent',
+				why: 'Setup is still unfinished.',
+				who: 'you',
+				doLabel: 'Continue setup',
+				href: '/onboarding',
+				severity: 'setup',
+			},
+		]),
+	)
 	const handler = await getSearchHandler()
 
 	const ranked = await handler({
@@ -464,7 +473,7 @@ test('ranked search prepends ## Waiting for block items, skips domain browse, an
 	expect(mockModule.deriveWaitingItemsForStableUser).not.toHaveBeenCalled()
 
 	mockModule.deriveWaitingItemsForStableUser.mockImplementationOnce(
-		() => new Promise(() => {}),
+		() => Effect.never,
 	)
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 	try {
@@ -518,7 +527,7 @@ test('ranked search returns results without waiting the full onboarding notice w
 test('search fails fast with a clear deadline error instead of hanging until the MCP client times out', async () => {
 	consoleWarn.mockImplementation(() => {})
 	mockModule.getCapabilityRegistryForContext.mockImplementationOnce(
-		() => new Promise(() => {}),
+		() => Effect.never,
 	)
 	const handler = await getSearchHandler()
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -543,8 +552,8 @@ test('search fails fast with a clear deadline error instead of hanging until the
 
 test('search tool excludes hidden packages by default and includes them with includeHiddenPackages', async () => {
 	consoleWarn.mockImplementation(() => {})
-	mockModule.listSavedPackagesByUserId.mockImplementation(async () =>
-		createSavedPackages(),
+	mockModule.listSavedPackagesByUserId.mockImplementation(() =>
+		Effect.sync(() => createSavedPackages()),
 	)
 	const handler = await getSearchHandler()
 
@@ -570,26 +579,30 @@ test('search tool excludes hidden packages by default and includes them with inc
 
 test('search tool treats exact package identity as authoritative and still resolves hidden entity lookups', async () => {
 	const exactPackageId = '550e8400-e29b-41d4-a716-446655440000'
-	mockModule.getSavedPackageById.mockResolvedValue(
-		savedPackage(exactPackageId, {
-			name: '@user/exact-notes',
-			kodyId: 'exact-notes',
-			tags: ['notes'],
-			hidden: true,
-		}),
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed(
+			savedPackage(exactPackageId, {
+				name: '@user/exact-notes',
+				kodyId: 'exact-notes',
+				tags: ['notes'],
+				hidden: true,
+			}),
+		),
 	)
 	const manifest = {
 		name: '@user/exact-notes',
 		exports: { '.': './index.ts' },
 		kody: { id: 'exact-notes', description: 'Exact notes package' },
 	}
-	mockModule.loadPackageSourceBySourceId.mockResolvedValueOnce({
-		manifest,
-		files: {
-			'package.json': JSON.stringify(manifest),
-			'index.ts': 'export default function main() {}',
-		},
-	})
+	mockModule.loadPackageSourceBySourceId.mockReturnValueOnce(
+		Effect.succeed({
+			manifest,
+			files: {
+				'package.json': JSON.stringify(manifest),
+				'index.ts': 'export default function main() {}',
+			},
+		}),
+	)
 	const handler = await getSearchHandler()
 
 	const hiddenResponse = await handler({
@@ -649,13 +662,15 @@ test('search tool batches entity detail with per-ref isolation and preserves sin
 				toolName: `${tool}widget`,
 			},
 		})
-	mockModule.getCapabilityRegistryForContext.mockResolvedValue({
-		capabilitySpecs: {
-			search_docs: capabilitySpec('search_docs'),
-			'mcp:widgets:createwidget': widgetSpec('create', 'name'),
-			'mcp:widgets:getwidget': widgetSpec('get', 'id'),
-		},
-	} as never)
+	mockModule.getCapabilityRegistryForContext.mockReturnValue(
+		Effect.succeed({
+			capabilitySpecs: {
+				search_docs: capabilitySpec('search_docs'),
+				'mcp:widgets:createwidget': widgetSpec('create', 'name'),
+				'mcp:widgets:getwidget': widgetSpec('get', 'id'),
+			},
+		} as never),
+	)
 	const handler = await getSearchHandler(null)
 
 	const singleResponse = await handler({
@@ -754,11 +769,11 @@ test('search tool batches entity detail with per-ref isolation and preserves sin
 
 	logMcpEventSpy.mockClear()
 	mockModule.getSavedPackageById.mockImplementation(
-		async (_db: unknown, input: { packageId: string }) =>
-			savedPackage(input.packageId, { isPrivate: true }),
+		(_db: unknown, input: { packageId: string }) =>
+			Effect.sync(() => savedPackage(input.packageId, { isPrivate: true })),
 	)
-	mockModule.loadPackageSourceBySourceId.mockRejectedValue(
-		new Error('D1 read failed'),
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.fail(new Error('D1 read failed')),
 	)
 	const platformFail = await (
 		await getSearchHandler()
@@ -830,43 +845,45 @@ test('integration entity detail enriches related packages without bloating ranke
 			updatedAt: now,
 		},
 	}
-	mockModule.listJoinedIntegrations.mockResolvedValue([
-		githubJoinedIntegration,
-	] as never)
-	mockModule.getJoinedIntegration.mockResolvedValue(
-		githubJoinedIntegration as never,
+	mockModule.listJoinedIntegrations.mockReturnValue(
+		Effect.succeed([githubJoinedIntegration] as never),
 	)
-	mockModule.searchCommunityListings.mockResolvedValue([
-		{
-			id: 'listing-github',
-			ownerUserId: ownerIdFromStored('owner-1'),
-			packageId: 'pkg-github',
-			sourceId: 'source-github',
-			kodyId: 'github',
-			name: '@kody/github',
-			description: 'GitHub helpers',
-			tags: ['github', 'api'],
-			category: 'integrations',
-			searchText: null,
-			readmeContent: null,
-			license: 'MIT',
-			pinnedCommit: 'abc123',
-			iconCommit: 'abc123',
-			status: 'active',
-			trustedCommit: 'abc123',
-			trustedAt: now,
-			trusted: true,
-			featuredAt: null,
-			featured: false,
-			createdAt: now,
-			updatedAt: now,
-			publishedAt: now,
-			averageStars: null,
-			ratingCount: 0,
-			averageAdaptationEffort: null,
-			forkCount: 0,
-		},
-	] as never)
+	mockModule.getJoinedIntegration.mockReturnValue(
+		Effect.succeed(githubJoinedIntegration as never),
+	)
+	mockModule.searchCommunityListings.mockReturnValue(
+		Effect.succeed([
+			{
+				id: 'listing-github',
+				ownerUserId: ownerIdFromStored('owner-1'),
+				packageId: 'pkg-github',
+				sourceId: 'source-github',
+				kodyId: 'github',
+				name: '@kody/github',
+				description: 'GitHub helpers',
+				tags: ['github', 'api'],
+				category: 'integrations',
+				searchText: null,
+				readmeContent: null,
+				license: 'MIT',
+				pinnedCommit: 'abc123',
+				iconCommit: 'abc123',
+				status: 'active',
+				trustedCommit: 'abc123',
+				trustedAt: now,
+				trusted: true,
+				featuredAt: null,
+				featured: false,
+				createdAt: now,
+				updatedAt: now,
+				publishedAt: now,
+				averageStars: null,
+				ratingCount: 0,
+				averageAdaptationEffort: null,
+				forkCount: 0,
+			},
+		] as never),
+	)
 	const handler = await getSearchHandler()
 
 	const ranked = await handler({
@@ -912,13 +929,15 @@ test('integration entity detail enriches related packages without bloating ranke
 
 	// A same-provider user package wins over community listings.
 	mockModule.searchCommunityListings.mockClear()
-	mockModule.listSavedPackagesByUserId.mockResolvedValue([
-		savedPackage('pkg-user-github', {
-			name: '@user/github',
-			kodyId: 'github',
-			tags: ['github'],
-		}),
-	] as never)
+	mockModule.listSavedPackagesByUserId.mockReturnValue(
+		Effect.succeed([
+			savedPackage('pkg-user-github', {
+				name: '@user/github',
+				kodyId: 'github',
+				tags: ['github'],
+			}),
+		] as never),
+	)
 	const userPackageDetail = await handler({
 		entity: 'integration:github',
 		conversationId: 'conv-integration-user-pkg',
@@ -1058,12 +1077,14 @@ test('search reserves maxResponseSize for memories and still enriches from memor
 	expect(textOf(tightResponse)).not.toMatch(/inlined export call contract/i)
 
 	mockModule.loadRelevantMemoriesForTool.mockClear()
-	mockModule.getCapabilityRegistryForContext.mockResolvedValueOnce({
-		capabilityDomains: [
-			{ name: 'meta', description: 'Search and registry metadata.' },
-		],
-		capabilitySpecs: { search_docs: capabilitySpec('search_docs') },
-	} as never)
+	mockModule.getCapabilityRegistryForContext.mockReturnValueOnce(
+		Effect.succeed({
+			capabilityDomains: [
+				{ name: 'meta', description: 'Search and registry metadata.' },
+			],
+			capabilitySpecs: { search_docs: capabilitySpec('search_docs') },
+		} as never),
+	)
 	const whitespaceResponse = await handler({
 		query: '   ',
 		conversationId: 'conv-whitespace-memory-context',
@@ -1113,12 +1134,14 @@ test('search tool domain param: browse, reject unknown, scope ranked results, an
 	expect(unknownResponse.structuredContent.error).toContain('meta')
 	expect(mockModule.loadRelevantMemoriesForTool).not.toHaveBeenCalled()
 
-	mockModule.getCapabilityRegistryForContext.mockResolvedValueOnce({
-		capabilityDomains: [
-			{ name: 'meta', description: 'Search and registry metadata.' },
-		],
-		capabilitySpecs: { search_docs: capabilitySpec('search_docs') },
-	} as never)
+	mockModule.getCapabilityRegistryForContext.mockReturnValueOnce(
+		Effect.succeed({
+			capabilityDomains: [
+				{ name: 'meta', description: 'Search and registry metadata.' },
+			],
+			capabilitySpecs: { search_docs: capabilitySpec('search_docs') },
+		} as never),
+	)
 	const emptyIndex = await anonymous({ conversationId: 'conv-empty-index' })
 	expect(emptyIndex.isError).toBeUndefined()
 	expect(emptyIndex.structuredContent.result).toMatchObject({
@@ -1133,8 +1156,8 @@ test('search tool domain param: browse, reject unknown, scope ranked results, an
 	})
 	expect(mockModule.loadRelevantMemoriesForTool).not.toHaveBeenCalled()
 
-	mockModule.listSavedPackagesByUserId.mockResolvedValue(
-		createSavedPackages() as never,
+	mockModule.listSavedPackagesByUserId.mockReturnValue(
+		Effect.succeed(createSavedPackages() as never),
 	)
 	const scopedResponse = await (
 		await getSearchHandler()

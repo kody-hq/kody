@@ -84,20 +84,20 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 	const jevPlan: Effect.Effect<PlanName> =
 		input.userId && input.env.APP_DB && ownerId
 			? getUserPlan(input.env.APP_DB, {
-						userId: ownerId,
-						email: entitlementEmail,
-					}).pipe(Effect.orElseSucceed(() => 'free' as const))
+					userId: ownerId,
+					email: entitlementEmail,
+				}).pipe(Effect.orElseSucceed(() => 'free' as const))
 			: Effect.succeed('free')
-	const jevPlanFiber = yield* Effect.forkDetach(jevPlan, {
+	const jevPlanFiber = yield* Effect.forkDetach({
 		startImmediately: true,
-	})
+	})(jevPlan)
 	const rateLimitStart = readMonotonicTimeMs()
 	// Abuse ceiling only (not an entitlement): reject before embeddings / Jev.
 	yield* consumeSearchRateLimit({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			email: entitlementEmail,
-		})
+		db: input.env.APP_DB,
+		userId: input.userId,
+		email: entitlementEmail,
+	})
 	phaseTimings.rateLimitMs = elapsedMs(rateLimitStart)
 	const domainFilter = input.domain?.trim() || undefined
 	const usernameStart = readMonotonicTimeMs()
@@ -112,10 +112,10 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 	const username = boundToTeamOrg
 		? boundOrg!.slug!.trim()
 		: yield* resolvePublicUsername({
-					db: input.env.APP_DB,
-					username: input.callerContext.user?.username ?? null,
-					email: input.callerContext.user?.email ?? null,
-				})
+				db: input.env.APP_DB,
+				username: input.callerContext.user?.username ?? null,
+				email: input.callerContext.user?.email ?? null,
+			})
 	phaseTimings.usernameLookupMs = elapsedMs(usernameStart)
 	// Domain-scoped searches rank capabilities only; exact package identity
 	// resolution does not apply.
@@ -176,9 +176,8 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 		normalizedQuery &&
 		!isCapabilitySearchOffline(input.env)
 	) {
-		yield* Effect.forkDetach(
+		yield* Effect.forkDetach({ startImmediately: true })(
 			embeddingCache.embedText(normalizedQuery).pipe(Effect.ignore),
-			{ startImmediately: true },
 		)
 	}
 	const memoryLaunch = shouldEnrichMemory

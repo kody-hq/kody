@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -124,11 +125,13 @@ afterEach(() => {
 })
 
 function arrange() {
-	mocks.listSavedPackagesByUserId.mockResolvedValue([
-		savedPackage('pkg-private', 'private-notes'),
-		savedPackage('pkg-gateway', 'discord-gateway'),
-		savedPackage('pkg-alerts', 'alerts'),
-	])
+	mocks.listSavedPackagesByUserId.mockReturnValue(
+		Effect.succeed([
+			savedPackage('pkg-private', 'private-notes'),
+			savedPackage('pkg-gateway', 'discord-gateway'),
+			savedPackage('pkg-alerts', 'alerts'),
+		]),
+	)
 	mocks.loadPackageManifestBySourceId.mockImplementation(
 		async (input: { sourceId: string }) => {
 			const manifest = manifestsBySourceId.get(input.sourceId)
@@ -195,15 +198,17 @@ test('an org-bound connection lists the org packages, not the acting person pack
 		},
 	})
 	mocks.listSavedPackagesByUserId.mockImplementation(
-		async (_db: unknown, input: { userId: string }) =>
-			input.userId === 'org-1'
-				? [
-						{
-							...savedPackage('pkg-alerts', 'alerts'),
-							userId: ownerIdFromStored('org-1'),
-						},
-					]
-				: [],
+		(_db: unknown, input: { userId: string }) =>
+			Effect.sync(() =>
+				input.userId === 'org-1'
+					? [
+							{
+								...savedPackage('pkg-alerts', 'alerts'),
+								userId: ownerIdFromStored('org-1'),
+							},
+						]
+					: [],
+			),
 	)
 	const sources = await listMcpEventSources({ env, callerContext })
 	expect(mocks.listSavedPackagesByUserId).toHaveBeenCalledWith(env.APP_DB, {

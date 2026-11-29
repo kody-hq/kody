@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -99,7 +100,7 @@ const observedAppSource =
 	'export default { async fetch() { return new Response("ok") } }\n'
 
 async function seedObservedPackageUser() {
-	await ensureEntitlementTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEntitlementTestSchema(env.APP_DB))
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
 	await env.APP_DB.prepare(`DELETE FROM entity_sources WHERE user_id = ?`)
 		.bind('user-1')
@@ -243,7 +244,9 @@ test('packageSave logs parse failures, rejects invalid manifests, and logs succe
 	// successful save's artifact rebuild.
 	silenceIncidentalRuntimeWarnings()
 	await seedObservedPackageUser()
-	const packageSave = (await getStaticRegistry()).capabilityMap['packageSave']
+	// effect-migration: needs packages/worker/src/mcp/capabilities/builtin-domains.ts:loadBuiltinDomains yield the memoized domain list rather than resolving to a nested Effect
+	const packageSave = (await Effect.runPromise(getStaticRegistry()))
+		.capabilityMap['packageSave']
 	if (!packageSave) throw new Error('Expected packageSave capability')
 	const handler = packageSave.handler
 	const userCallerContext = createMcpCallerContext({
@@ -322,156 +325,162 @@ test('packageSave logs parse failures, rejects invalid manifests, and logs succe
 	expect(repoMockModule.ensureEntitySource).not.toHaveBeenCalled()
 
 	takeMcpEvents()
-	repoMockModule.ensureEntitySource.mockResolvedValue({
-		id: 'package-package-1',
-		user_id: ownerIdFromStored('user-1'),
-		entity_kind: 'package',
-		entity_id: 'package-1',
-		repo_id: 'package-package-1',
-		published_commit: null,
-		indexed_commit: null,
-		manifest_path: 'package.json',
-		source_root: '/',
-		created_at: '2026-04-13T00:00:00.000Z',
-		updated_at: '2026-04-13T00:00:00.000Z',
-		bootstrapAccess: {
-			defaultBranch: 'main',
-			remote: 'https://example.com/artifacts/package-package-1.git',
-			token: 'art_v1_bootstrap?expires=1760000000',
-			expiresAt: '2026-06-06T00:00:00.000Z',
-		},
-	})
-	repoMockModule.syncArtifactSourceSnapshot.mockResolvedValue(
-		'published-commit-1',
+	repoMockModule.ensureEntitySource.mockReturnValue(
+		Effect.succeed({
+			id: 'package-package-1',
+			user_id: ownerIdFromStored('user-1'),
+			entity_kind: 'package',
+			entity_id: 'package-1',
+			repo_id: 'package-package-1',
+			published_commit: null,
+			indexed_commit: null,
+			manifest_path: 'package.json',
+			source_root: '/',
+			created_at: '2026-04-13T00:00:00.000Z',
+			updated_at: '2026-04-13T00:00:00.000Z',
+			bootstrapAccess: {
+				defaultBranch: 'main',
+				remote: 'https://example.com/artifacts/package-package-1.git',
+				token: 'art_v1_bootstrap?expires=1760000000',
+				expiresAt: '2026-06-06T00:00:00.000Z',
+			},
+		}),
 	)
-	pendingSecretsMockModule.buildPendingPackageSecretApprovalsSummary.mockResolvedValue(
-		null,
+	repoMockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('published-commit-1'),
+	)
+	pendingSecretsMockModule.buildPendingPackageSecretApprovalsSummary.mockReturnValue(
+		Effect.succeed(null),
 	)
 	pendingSecretsMockModule.formatPendingPackageSecretApprovalsGuidance.mockReturnValue(
 		'',
 	)
-	packageServiceMockModule.refreshSavedPackageProjection.mockResolvedValue({
-		record: {
-			id: 'package-1',
-			userId: ownerIdFromStored('user-1'),
-			name: '@user/observed-package',
-			kodyId: 'observed-package',
-			description: 'Observation test package.',
-			tags: [],
-			searchText: null,
-			sourceId: 'package-package-1',
-			hasApp: true,
-			hidden: false,
-			isPrivate: true,
-			isInternetVisible: false,
-			lockedAt: null,
-			createdAt: '2026-04-13T00:00:00.000Z',
-			updatedAt: '2026-04-13T00:00:00.000Z',
-		},
-	})
+	packageServiceMockModule.refreshSavedPackageProjection.mockReturnValue(
+		Effect.succeed({
+			record: {
+				id: 'package-1',
+				userId: ownerIdFromStored('user-1'),
+				name: '@user/observed-package',
+				kodyId: 'observed-package',
+				description: 'Observation test package.',
+				tags: [],
+				searchText: null,
+				sourceId: 'package-package-1',
+				hasApp: true,
+				hidden: false,
+				isPrivate: true,
+				isInternetVisible: false,
+				lockedAt: null,
+				createdAt: '2026-04-13T00:00:00.000Z',
+				updatedAt: '2026-04-13T00:00:00.000Z',
+			},
+		}),
+	)
 	const bundleArtifactsKvStore = new Map<string, string>()
-	const result = await handler(
-		{
-			confirm_destructive_overwrite: true,
-			files: [
-				{ path: 'package.json', content: observedPackageJson },
-				{ path: 'src/index.ts', content: observedIndexSource },
-				{ path: 'src/app.ts', content: observedAppSource },
-			],
-		},
-		{
-			env: createTestEnv({
-				BUNDLE_ARTIFACTS_KV: {
-					get: async (_key: string, type?: 'text' | 'json') => {
-						if (type === 'json') {
-							return {
-								version: 1,
-								sourceId: 'package-package-1',
-								repoId: 'package-package-1',
-								entityKind: 'package',
-								entityId: 'package-1',
-								publishedCommit: 'published-commit-1',
-								manifestPath: 'package.json',
-								sourceRoot: '/',
-								files: {
-									'package.json': observedPackageJson,
-									'src/index.ts': observedIndexSource,
-									'src/app.ts': observedAppSource,
-								},
-								createdAt: '2026-04-13T00:00:00.000Z',
+	const result = await Effect.runPromise(
+		handler(
+			{
+				confirm_destructive_overwrite: true,
+				files: [
+					{ path: 'package.json', content: observedPackageJson },
+					{ path: 'src/index.ts', content: observedIndexSource },
+					{ path: 'src/app.ts', content: observedAppSource },
+				],
+			},
+			{
+				env: createTestEnv({
+					BUNDLE_ARTIFACTS_KV: {
+						get: async (_key: string, type?: 'text' | 'json') => {
+							if (type === 'json') {
+								return {
+									version: 1,
+									sourceId: 'package-package-1',
+									repoId: 'package-package-1',
+									entityKind: 'package',
+									entityId: 'package-1',
+									publishedCommit: 'published-commit-1',
+									manifestPath: 'package.json',
+									sourceRoot: '/',
+									files: {
+										'package.json': observedPackageJson,
+										'src/index.ts': observedIndexSource,
+										'src/app.ts': observedAppSource,
+									},
+									createdAt: '2026-04-13T00:00:00.000Z',
+								}
 							}
-						}
-						return null
+							return null
+						},
+						put: async (key: string, value: string) => {
+							bundleArtifactsKvStore.set(key, value)
+						},
+						delete: async (key: string) => {
+							bundleArtifactsKvStore.delete(key)
+						},
+						list: async (options?: { prefix?: string; cursor?: string }) => ({
+							keys: Array.from(bundleArtifactsKvStore.keys())
+								.filter((key) => key.startsWith(options?.prefix ?? ''))
+								.sort()
+								.map((name) => ({ name })),
+							list_complete: true,
+							cursor: undefined,
+						}),
 					},
-					put: async (key: string, value: string) => {
-						bundleArtifactsKvStore.set(key, value)
+					CLOUDFLARE_ACCOUNT_ID: 'acct',
+					CLOUDFLARE_API_TOKEN: 'token',
+					CLOUDFLARE_API_BASE_URL: 'https://example.com',
+					REPO_SESSION: {
+						idFromName(name: string) {
+							return name as unknown as DurableObjectId
+						},
+						get() {
+							return {
+								openSession: async () => ({
+									id: 'session-1',
+									source_id: 'source-package-1',
+									base_commit: 'published-commit-1',
+									source_root: '/',
+									conversation_id: null,
+									status: 'active',
+									expires_at: null,
+									last_checkpoint_at: null,
+									last_checkpoint_commit: null,
+									last_check_run_id: null,
+									last_check_tree_hash: null,
+									created_at: '2026-04-13T00:00:00.000Z',
+									updated_at: '2026-04-13T00:00:00.000Z',
+									published_commit: 'published-commit-1',
+									manifest_path: 'package.json',
+									entity_type: 'package',
+								}),
+								readFile: async ({ path }: { path: string }) => ({
+									path,
+									content: path === 'package.json' ? observedPackageJson : null,
+								}),
+								tree: async () => ({
+									path: '/',
+									name: '',
+									type: 'directory',
+									size: 0,
+									children: [],
+								}),
+								discardSession: async () => ({
+									ok: true,
+									sessionId: 'session-1',
+									deleted: true,
+								}),
+							}
+						},
 					},
-					delete: async (key: string) => {
-						bundleArtifactsKvStore.delete(key)
+					AI: {
+						run: async () => ({
+							data: [Array.from({ length: 384 }, () => 0)],
+						}),
 					},
-					list: async (options?: { prefix?: string; cursor?: string }) => ({
-						keys: Array.from(bundleArtifactsKvStore.keys())
-							.filter((key) => key.startsWith(options?.prefix ?? ''))
-							.sort()
-							.map((name) => ({ name })),
-						list_complete: true,
-						cursor: undefined,
-					}),
-				},
-				CLOUDFLARE_ACCOUNT_ID: 'acct',
-				CLOUDFLARE_API_TOKEN: 'token',
-				CLOUDFLARE_API_BASE_URL: 'https://example.com',
-				REPO_SESSION: {
-					idFromName(name: string) {
-						return name as unknown as DurableObjectId
-					},
-					get() {
-						return {
-							openSession: async () => ({
-								id: 'session-1',
-								source_id: 'source-package-1',
-								base_commit: 'published-commit-1',
-								source_root: '/',
-								conversation_id: null,
-								status: 'active',
-								expires_at: null,
-								last_checkpoint_at: null,
-								last_checkpoint_commit: null,
-								last_check_run_id: null,
-								last_check_tree_hash: null,
-								created_at: '2026-04-13T00:00:00.000Z',
-								updated_at: '2026-04-13T00:00:00.000Z',
-								published_commit: 'published-commit-1',
-								manifest_path: 'package.json',
-								entity_type: 'package',
-							}),
-							readFile: async ({ path }: { path: string }) => ({
-								path,
-								content: path === 'package.json' ? observedPackageJson : null,
-							}),
-							tree: async () => ({
-								path: '/',
-								name: '',
-								type: 'directory',
-								size: 0,
-								children: [],
-							}),
-							discardSession: async () => ({
-								ok: true,
-								sessionId: 'session-1',
-								deleted: true,
-							}),
-						}
-					},
-				},
-				AI: {
-					run: async () => ({
-						data: [Array.from({ length: 384 }, () => 0)],
-					}),
-				},
-			}),
-			callerContext: userCallerContext,
-		},
+				}),
+				callerContext: userCallerContext,
+			},
+		),
 	)
 	expect((result as { package_id: string }).package_id).toBeTruthy()
 	expect((result as { has_app: boolean }).has_app).toBe(true)

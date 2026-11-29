@@ -24,7 +24,6 @@ import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { assembleMcpServerInstructionsForCaller } from './assemble-mcp-server-instructions.ts'
 import { registerTools } from './register-tools.ts'
 import { registerPackageSkillsExtensionWhenEnabled } from './skills/register-package-skills.ts'
@@ -90,11 +89,11 @@ export const handleStatelessMcpRequest = Effect.fn(
 						parsedBody: input.parsedBody,
 					})
 					yield* registerMcpEvents({
-							server,
-							env,
-							callerContext,
-							oauthClientId: input.oauthClientId ?? null,
-						})
+						server,
+						env,
+						callerContext,
+						oauthClientId: input.oauthClientId ?? null,
+					})
 					return server
 				}),
 			),
@@ -108,12 +107,14 @@ export const handleStatelessMcpRequest = Effect.fn(
 		},
 	)
 	return yield* runWithInboundRequestSignal(request.signal, () =>
-		runWithDynamicWorkerEvaluationBudget(() =>
-			handler.fetch(
-				request,
-				input.parsedBody === undefined
-					? undefined
-					: { parsedBody: input.parsedBody },
+		runEdge(
+			runWithDynamicWorkerEvaluationBudget(() =>
+				handler.fetch(
+					request,
+					input.parsedBody === undefined
+						? undefined
+						: { parsedBody: input.parsedBody },
+				),
 			),
 		),
 	)

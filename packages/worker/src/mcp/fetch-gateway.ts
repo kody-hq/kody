@@ -3,7 +3,6 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -221,10 +220,10 @@ const applyPackageAppVisitTicketToGateway = Effect.fn(
 		)
 	}
 	const claims = yield* verifyPackageAppVisitTicket({
-			env: input.env,
-			ticket,
-			audience,
-		})
+		env: input.env,
+		ticket,
+		audience,
+	})
 	const headers = new Headers(input.request.headers)
 	headers.delete(packageAppVisitTicketHeaderName)
 	if (!claims.visitor) {
@@ -252,9 +251,9 @@ const applyPackageAppVisitTicketToGateway = Effect.fn(
 				: requestContextFromVisitClaims(claims),
 			executorVisitorRequest: claims.executorOnly
 				? yield* createPackageAppVisitorPersonalRequest({
-							db: input.env.APP_DB,
-							visitor: claims.visitor!,
-						})
+						db: input.env.APP_DB,
+						visitor: claims.visitor!,
+					})
 				: null,
 			credentialClientBinding: claims.credentialClientBinding,
 		},
@@ -406,12 +405,12 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 			const email =
 				billedUserId === input.props.userId ? input.props.email : null
 			yield* consumeDailyEntitlement({
-					db: input.env.APP_DB,
-					env: input.env,
-					userId: billedUserId,
-					email,
-					resource: 'outbound_fetches_per_day',
-				})
+				db: input.env.APP_DB,
+				env: input.env,
+				userId: billedUserId,
+				email,
+				resource: 'outbound_fetches_per_day',
+			})
 		}
 		const credentialClientToken = input.request.headers.get(
 			credentialClientHeaderName,
@@ -457,13 +456,13 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 					usedLegacyPlaceholders: () => false,
 				}
 			: yield* inExecution(() =>
-						expandAsPackageAppAuthority({
-							request: codeRequest,
-							props: input.props,
-							env: input.env,
-							waitUntil: input.waitUntil,
-						}),
-					)
+					expandAsPackageAppAuthority({
+						request: codeRequest,
+						props: input.props,
+						env: input.env,
+						waitUntil: input.waitUntil,
+					}),
+				)
 		const { bodyFillDone, deferRedirectFollow } = expanded
 		let transformed = expanded.request
 		let substitutedValues = expanded.substitutedValues
@@ -510,9 +509,8 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 			}
 			if (isApprovedRequestPlacement && credentialClient) {
 				if (isRedirectStatus(upstream.status)) {
-					yield* Effect.forkDetach(
+					yield* Effect.forkDetach({ startImmediately: true })(
 						cancelUpstreamBody(upstream).pipe(Effect.ignore),
-						{ startImmediately: true },
 					)
 					return yield* Effect.fail(
 						new CredentialClientError({
@@ -529,9 +527,8 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 					credentialClient.placement.sealed
 				) {
 					// Do not return even transformed or encoded ciphertext echoes.
-					yield* Effect.forkDetach(
+					yield* Effect.forkDetach({ startImmediately: true })(
 						cancelUpstreamBody(upstream).pipe(Effect.ignore),
-						{ startImmediately: true },
 					)
 					upstream = new Response(null, { status: upstream.status })
 				}
@@ -581,9 +578,9 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 					const retriedSessionId = retried.login?.sessionId
 					if (retriedSessionId) {
 						yield* recordRetriedLoginSession(input.env, {
-								sessionId: retriedSessionId,
-								rejected: upstream.status === 401,
-							}).pipe(Effect.ignore)
+							sessionId: retriedSessionId,
+							rejected: upstream.status === 401,
+						}).pipe(Effect.ignore)
 					}
 				}
 			}
@@ -609,14 +606,14 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 			if (substitutedValues.length > 0 && input.props.userId) {
 				const org = input.props.userId
 				return yield* sealTokenResponse({
-						env: input.env,
-						response: tracked,
-						requestUrl: transformed.url,
-						mintedWith: expanded.mintedWith,
-						filledValues: substitutedValues,
-						org,
-						binding: input.props.credentialClientBinding ?? null,
-					})
+					env: input.env,
+					response: tracked,
+					requestUrl: transformed.url,
+					mintedWith: expanded.mintedWith,
+					filledValues: substitutedValues,
+					org,
+					binding: input.props.credentialClientBinding ?? null,
+				})
 			}
 			return tracked
 		}).pipe(
@@ -665,11 +662,14 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 	const activeDeadline = deadline as OutboundFetchDeadline | undefined
 	const logoutNow = logout as (() => Promise<void>) | undefined
 	if (logoutNow) {
-		const cleanup = legacy('credentialLoginLogout', logoutNow)
+		// effect-migration: needs packages/worker/src/credentials/login-resolver.ts:registerLogout pass the logout Effect without running it
+		const cleanup = outbound('credentialLoginLogout', logoutNow, {
+			timeout: 'Infinity',
+		}).pipe(Effect.mapError(outboundCause))
 		if (streamingResponse && activeDeadline) {
 			const deferredCleanup = activeDeadline.done.pipe(Effect.andThen(cleanup))
 			if (input.waitUntil) input.waitUntil(runEdge(deferredCleanup))
-			else yield* Effect.forkDetach(deferredCleanup, { startImmediately: true })
+			else yield* Effect.forkDetach({ startImmediately: true })(deferredCleanup)
 		} else {
 			yield* cleanup
 		}
@@ -684,16 +684,16 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 				Effect.gen(function* () {
 					const durationMs = (yield* Clock.currentTimeMillis) - startedAtMs
 					yield* recordUsage(input.env, {
-							userId,
-							eventType: 'outbound_fetch',
-							entityId: meteredEntityId,
-							durationMs,
-							outcome: meteredResponse ? 'success' : 'error',
-							...usageAttributionFieldsFromRequest(input.props.request),
-							...(meteredResponse
-								? readResponseContentLengthBytes(meteredResponse)
-								: {}),
-						})
+						userId,
+						eventType: 'outbound_fetch',
+						entityId: meteredEntityId,
+						durationMs,
+						outcome: meteredResponse ? 'success' : 'error',
+						...usageAttributionFieldsFromRequest(input.props.request),
+						...(meteredResponse
+							? readResponseContentLengthBytes(meteredResponse)
+							: {}),
+					})
 				}),
 			),
 		)
@@ -702,7 +702,7 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 		} else if (!meteredResponse) {
 			yield* usage
 		} else {
-			yield* Effect.forkDetach(usage, { startImmediately: true })
+			yield* Effect.forkDetach({ startImmediately: true })(usage)
 		}
 	}
 	return yield* result

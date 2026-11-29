@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -115,22 +116,28 @@ async function buildIndex(
 		packageId: record.id,
 		kodyId: record.name,
 		publishedCommit,
-		skills: await collectPackageSkills({ files, kodyId: record.name }),
+		skills: await Effect.runPromise(
+			collectPackageSkills({ files, kodyId: record.name }),
+		),
 	})
 }
 
 beforeEach(() => {
 	for (const mock of Object.values(mocks)) mock.mockReset()
-	mocks.listOwn.mockResolvedValue([])
+	mocks.listOwn.mockReturnValue(Effect.succeed([]))
 	mocks.listEntitySourcesByIds.mockImplementation(
-		async (_db: unknown, ids: Array<string>) =>
-			ids.map((id) => ({ id, published_commit: 'commit-1' })),
+		(_db: unknown, ids: Array<string>) =>
+			Effect.sync(() =>
+				ids.map((id) => ({ id, published_commit: 'commit-1' })),
+			),
 	)
-	mocks.readIndex.mockResolvedValue(null)
-	mocks.loadSource.mockResolvedValue({
-		files: packageFiles,
-		manifest: { name: '@owner/ship', kody: { id: 'ship' } },
-	})
+	mocks.readIndex.mockReturnValue(Effect.succeed(null))
+	mocks.loadSource.mockReturnValue(
+		Effect.succeed({
+			files: packageFiles,
+			manifest: { name: '@owner/ship', kody: { id: 'ship' } },
+		}),
+	)
 })
 
 test('anonymous callers get an empty catalog without touching storage', async () => {
@@ -146,8 +153,8 @@ test('anonymous callers get an empty catalog without touching storage', async ()
 })
 
 test('an org-bound connection lists the org skills, not the acting person skills', async () => {
-	mocks.listOwn.mockImplementation(
-		async (_db: unknown, input: { userId: string }) =>
+	mocks.listOwn.mockImplementation((_db: unknown, input: { userId: string }) =>
+		Effect.sync(() =>
 			input.userId === 'org-1'
 				? [savedPackage({ userId: ownerIdFromStored('org-1') })]
 				: [
@@ -156,8 +163,11 @@ test('an org-bound connection lists the org skills, not the acting person skills
 							userId: ownerIdFromStored('user-1'),
 						}),
 					],
+		),
 	)
-	mocks.readIndex.mockImplementation(async () => buildIndex(savedPackage()))
+	mocks.readIndex.mockImplementation(() =>
+		Effect.sync(() => buildIndex(savedPackage())),
+	)
 	const catalog = await loadCallerSkillsCatalog({
 		env,
 		callerContext: createMcpCallerContext({
@@ -195,14 +205,13 @@ test('lists the caller org skills from KV indexes, skipping hidden and skill-les
 		kodyId: 'second',
 		sourceId: 'source-2',
 	})
-	mocks.listOwn.mockResolvedValue([own, hidden, noSkills, second])
+	mocks.listOwn.mockReturnValue(Effect.succeed([own, hidden, noSkills, second]))
 	const indexes = new Map<string, PackageSkillsIndex>()
 	for (const record of [own, second]) {
 		indexes.set(record.id, await buildIndex(record))
 	}
-	mocks.readIndex.mockImplementation(
-		async (input: { packageId: string }) =>
-			indexes.get(input.packageId) ?? null,
+	mocks.readIndex.mockImplementation((input: { packageId: string }) =>
+		Effect.sync(() => indexes.get(input.packageId) ?? null),
 	)
 
 	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
@@ -249,7 +258,7 @@ test('lists the caller org skills from KV indexes, skipping hidden and skill-les
 })
 
 test('rebuilds and persists a missing index for packages published before the flag', async () => {
-	mocks.listOwn.mockResolvedValue([savedPackage()])
+	mocks.listOwn.mockReturnValue(Effect.succeed([savedPackage()]))
 
 	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
 
@@ -268,8 +277,8 @@ test('rebuilds and persists a missing index for packages published before the fl
 })
 
 test('skips a package when its lazy rebuild fails instead of blanking the catalog', async () => {
-	mocks.listOwn.mockResolvedValue([savedPackage()])
-	mocks.loadSource.mockRejectedValue(new Error('snapshot gone'))
+	mocks.listOwn.mockReturnValue(Effect.succeed([savedPackage()]))
+	mocks.loadSource.mockReturnValue(Effect.fail(new Error('snapshot gone')))
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 	try {
 		const catalog = await loadCallerSkillsCatalog({ env, callerContext })
@@ -286,8 +295,8 @@ test('skips a package when its lazy rebuild fails instead of blanking the catalo
 
 test('skills/get returns one skill and rejects unknown URIs with -32602', async () => {
 	const own = savedPackage()
-	mocks.listOwn.mockResolvedValue([own])
-	mocks.readIndex.mockResolvedValue(await buildIndex(own))
+	mocks.listOwn.mockReturnValue(Effect.succeed([own]))
+	mocks.readIndex.mockReturnValue(Effect.succeed(await buildIndex(own)))
 	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
 
 	const found = buildSkillsGetResult(
@@ -315,8 +324,8 @@ test('skills/get returns one skill and rejects unknown URIs with -32602', async 
 
 test('resources/read returns verified text content and rejects unknown URIs', async () => {
 	const own = savedPackage()
-	mocks.listOwn.mockResolvedValue([own])
-	mocks.readIndex.mockResolvedValue(await buildIndex(own))
+	mocks.listOwn.mockReturnValue(Effect.succeed([own]))
+	mocks.readIndex.mockReturnValue(Effect.succeed(await buildIndex(own)))
 	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
 
 	const result = await readCatalogSkillResource({
@@ -353,13 +362,18 @@ test('skips packages whose skills index cannot load without failing the catalog'
 		kodyId: 'broken',
 		sourceId: 'source-broken',
 	})
-	mocks.listOwn.mockResolvedValue([own, broken])
-	mocks.readIndex.mockImplementation(async (input: { packageId: string }) => {
-		if (input.packageId === broken.id) {
-			throw new Error('kv unavailable')
-		}
-		return buildIndex(own)
-	})
+	mocks.listOwn.mockReturnValue(Effect.succeed([own, broken]))
+	mocks.readIndex.mockImplementation((input: { packageId: string }) =>
+		Effect.try({
+			try: () => {
+				if (input.packageId === broken.id) {
+					throw new Error('kv unavailable')
+				}
+				return buildIndex(own)
+			},
+			catch: (cause) => cause,
+		}),
+	)
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 	try {
 		const catalog = await loadCallerSkillsCatalog({ env, callerContext })
@@ -390,12 +404,16 @@ test('resources/read returns binary skill assets as base64 blobs', async () => {
 		'skills/ship-it/assets/logo.png': pngMagic,
 	}
 	const own = savedPackage()
-	mocks.listOwn.mockResolvedValue([own])
-	mocks.readIndex.mockResolvedValue(await buildIndex(own, 'commit-1', files))
-	mocks.loadSource.mockResolvedValue({
-		files,
-		manifest: { name: '@owner/ship', kody: { id: 'ship' } },
-	})
+	mocks.listOwn.mockReturnValue(Effect.succeed([own]))
+	mocks.readIndex.mockReturnValue(
+		Effect.succeed(await buildIndex(own, 'commit-1', files)),
+	)
+	mocks.loadSource.mockReturnValue(
+		Effect.succeed({
+			files,
+			manifest: { name: '@owner/ship', kody: { id: 'ship' } },
+		}),
+	)
 	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
 
 	const result = await readCatalogSkillResource({
@@ -417,16 +435,18 @@ test('resources/read returns binary skill assets as base64 blobs', async () => {
 
 test('resources/read fails when the snapshot no longer matches the indexed digest', async () => {
 	const own = savedPackage()
-	mocks.listOwn.mockResolvedValue([own])
-	mocks.readIndex.mockResolvedValue(await buildIndex(own))
+	mocks.listOwn.mockReturnValue(Effect.succeed([own]))
+	mocks.readIndex.mockReturnValue(Effect.succeed(await buildIndex(own)))
 	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
-	mocks.loadSource.mockResolvedValue({
-		files: {
-			...packageFiles,
-			'skills/ship-it/references/guide.md': '# Tampered\n',
-		},
-		manifest: { kody: { id: '@owner/ship' } },
-	})
+	mocks.loadSource.mockReturnValue(
+		Effect.succeed({
+			files: {
+				...packageFiles,
+				'skills/ship-it/references/guide.md': '# Tampered\n',
+			},
+			manifest: { kody: { id: '@owner/ship' } },
+		}),
+	)
 
 	const failure = await readCatalogSkillResource({
 		env,
@@ -442,8 +462,8 @@ test('resources/read fails when the snapshot no longer matches the indexed diges
 })
 
 test('human inventories report index failures instead of silently dropping packages', async () => {
-	mocks.listOwn.mockResolvedValue([savedPackage()])
-	mocks.readIndex.mockRejectedValue(new Error('Index unavailable'))
+	mocks.listOwn.mockReturnValue(Effect.succeed([savedPackage()]))
+	mocks.readIndex.mockReturnValue(Effect.fail(new Error('Index unavailable')))
 	await expect(
 		loadCallerSkillsCatalog({ env, callerContext, failOnError: true }),
 	).rejects.toThrow('Index unavailable')

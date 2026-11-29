@@ -543,8 +543,8 @@ test('explicit request budgets cap independent roots at four without blocking se
 
 	for (const release of first.state.releases.splice(0)) release()
 	for (const release of second.state.releases.splice(0)) release()
-	await expect(firstRequest).resolves.toHaveLength(5)
-	await expect(secondRequest).resolves.toHaveLength(5)
+	await expect(Effect.runPromise(firstRequest)).resolves.toHaveLength(5)
+	await expect(Effect.runPromise(secondRequest)).resolves.toHaveLength(5)
 	expect(first.state.active).toBe(0)
 	expect(second.state.active).toBe(0)
 })
@@ -643,27 +643,29 @@ test('createExecuteExecutor enforces the host timeout: hang, late settle, abort-
 		}),
 	)
 	const queueUser = createGatewayProps('queue-user')
-	await runWithDynamicWorkerEvaluationBudget(async () => {
-		const holders = Array.from({ length: 4 }, () =>
-			runExecutor(
-				{ env: sharedEnv, gatewayProps: queueUser, timeoutMs: 10_000 },
-				'async () => "holder"',
-			),
-		)
-		await allHoldersStarted
-		expect(evaluateStarts).toBe(4)
+	await Effect.runPromise(
+		runWithDynamicWorkerEvaluationBudget(async () => {
+			const holders = Array.from({ length: 4 }, () =>
+				runExecutor(
+					{ env: sharedEnv, gatewayProps: queueUser, timeoutMs: 10_000 },
+					'async () => "holder"',
+				),
+			)
+			await allHoldersStarted
+			expect(evaluateStarts).toBe(4)
 
-		const queuedResult = await runExecutor(
-			{ env: sharedEnv, gatewayProps: queueUser, timeoutMs: 40 },
-			'async () => "queued"',
-		)
-		expect(queuedResult.error).toContain('Execution timed out after 40ms:')
-		expect(evaluateStarts).toBe(4)
+			const queuedResult = await runExecutor(
+				{ env: sharedEnv, gatewayProps: queueUser, timeoutMs: 40 },
+				'async () => "queued"',
+			)
+			expect(queuedResult.error).toContain('Execution timed out after 40ms:')
+			expect(evaluateStarts).toBe(4)
 
-		releaseHolders()
-		await Promise.all(holders)
-		expect(evaluateStarts).toBe(4)
-	})
+			releaseHolders()
+			await Promise.all(holders)
+			expect(evaluateStarts).toBe(4)
+		}),
+	)
 })
 
 test('createExecuteExecutor reuses stable dynamic worker ids until binding context or module graph changes', async () => {

@@ -12,9 +12,10 @@ const mockModule = vi.hoisted(() => ({
 	listSecretLocationsByNameForUser: vi.fn(),
 	getSavedPackageById: vi.fn(),
 	getOrgById: vi.fn(
-		async (..._args: Array<unknown>): Promise<{ slug: string } | null> => ({
-			slug: 'acme',
-		}),
+		(..._args: Array<unknown>): Effect.Effect<{ slug: string } | null> =>
+			Effect.sync(() => ({
+				slug: 'acme',
+			})),
 	),
 }))
 
@@ -78,11 +79,13 @@ test('unresolved secret errors distinguish inaccessible scopes from a true miss'
 			expires_at: null,
 		},
 	])
-	mockModule.getSavedPackageById.mockResolvedValue({
-		id: 'pkg-1',
-		kodyId: 'discord-gateway',
-		name: '@user/discord-gateway',
-	})
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed({
+			id: 'pkg-1',
+			kodyId: 'discord-gateway',
+			name: '@user/discord-gateway',
+		}),
+	)
 	const packageMiss = await unresolved({ storageContext: noPackage })
 	expect(parseMissingSecretMessage(packageMiss)).toBeNull()
 	expect(parseSecretScopeUnavailableMessage(packageMiss)).toEqual({
@@ -134,7 +137,7 @@ test('unresolved secret errors distinguish inaccessible scopes from a true miss'
 	)
 	expect(mockModule.getOrgById).toHaveBeenCalledWith(env.APP_DB, userId)
 
-	mockModule.getOrgById.mockResolvedValueOnce(null)
+	mockModule.getOrgById.mockReturnValueOnce(Effect.succeed(null))
 	const noOrgMiss = await unresolved({
 		scope: 'package',
 		storageContext: noPackage,
@@ -188,12 +191,14 @@ test('unresolved package secrets name a job that lost package context and do not
 			expires_at: null,
 		},
 	])
-	mockModule.getSavedPackageById.mockResolvedValue({
-		id: owningPackageId,
-		kodyId: 'discord-gateway',
-		name: '@user/discord-gateway',
-		updatedAt: '2026-04-20T00:00:00.000Z',
-	})
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed({
+			id: owningPackageId,
+			kodyId: 'discord-gateway',
+			name: '@user/discord-gateway',
+			updatedAt: '2026-04-20T00:00:00.000Z',
+		}),
+	)
 
 	const missingContext = await unresolved({
 		storageContext: {

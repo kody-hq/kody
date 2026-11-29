@@ -4,6 +4,7 @@
  * integration:use must not expand org placeholders; Owners and granted
  * actors may. A saved package never stands in for the person.
  */
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -46,11 +47,12 @@ vi.mock(
 		...(await importOriginal<
 			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
 		>()),
-		readFillPlacementOptIn: async () => ({
-			query: true,
-			path: true,
-			body: true,
-		}),
+		readFillPlacementOptIn: () =>
+			Effect.sync(() => ({
+				query: true,
+				path: true,
+				body: true,
+			})),
 	}),
 )
 
@@ -60,7 +62,7 @@ async function createOrgDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyRepositoryMigrations(sqlite, migrationsDirectory)
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await Effect.runPromise(ensureOrgsTestSchema(db))
 	return db
 }
 
@@ -70,17 +72,19 @@ const integrationCredentialId = 'cred-integration-org-google'
 function mockPackageManifest(name: string, credentials?: unknown) {
 	return vi
 		.spyOn(packageSource, 'loadPackageManifestBySourceId')
-		.mockResolvedValue({
-			source: {} as packageSource.LoadedPackageManifest['source'],
-			manifest: parseAuthoredPackageJson({
-				content: JSON.stringify({
-					name,
-					exports: { '.': './index.ts' },
-					kody: { description: 'Test package.', credentials },
+		.mockReturnValue(
+			Effect.succeed({
+				source: {} as packageSource.LoadedPackageManifest['source'],
+				manifest: parseAuthoredPackageJson({
+					content: JSON.stringify({
+						name,
+						exports: { '.': './index.ts' },
+						kody: { description: 'Test package.', credentials },
+					}),
+					mode: 'published',
 				}),
-				mode: 'published',
 			}),
-		})
+		)
 }
 
 function userSecret(
@@ -102,7 +106,9 @@ function mockSecretForUse(secret: secretService.ResolvedSecret) {
 	const { value: _value, ...found } = secret
 	return vi
 		.spyOn(secretService, 'findSecretForUse')
-		.mockResolvedValue({ found, readValue: async () => secret })
+		.mockReturnValue(
+			Effect.succeed({ found, readValue: () => Effect.succeed(secret) }),
+		)
 }
 
 test('ambient fetch placeholders require secret:use / integration:use for members and outside collaborators', async () => {
@@ -112,21 +118,27 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 	const memberId = testStableUserIdFromEmail('member-b@example.com')
 	const collaboratorId = testStableUserIdFromEmail('collab-c@example.com')
 	const now = '2026-10-10T00:00:00.000Z'
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'ownera',
-		createdAt: now,
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: memberId,
-		username: 'memberb',
-		createdAt: now,
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: collaboratorId,
-		username: 'collabc',
-		createdAt: now,
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'ownera',
+			createdAt: now,
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: memberId,
+			username: 'memberb',
+			createdAt: now,
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: collaboratorId,
+			username: 'collabc',
+			createdAt: now,
+		}),
+	)
 	await db
 		.prepare(
 			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
@@ -135,39 +147,43 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 		.bind(ownerId, memberId, now)
 		.run()
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: ownerId,
-			name: '@ownera/notes',
-			kody_id: 'notes',
-			description: 'notes',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${packageId}`,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await Effect.runPromise(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: ownerId,
+				name: '@ownera/notes',
+				kody_id: 'notes',
+				description: 'notes',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${packageId}`,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
-	await upsertGrant({
-		db,
-		orgId: ownerId,
-		resourceType: 'package',
-		resourceId: packageId,
-		family: 'package',
-		subject: { type: 'user', id: collaboratorId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await Effect.runPromise(
+		upsertGrant({
+			db,
+			orgId: ownerId,
+			resourceType: 'package',
+			resourceId: packageId,
+			family: 'package',
+			subject: { type: 'user', id: collaboratorId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 
 	const userMeter = createInMemoryUserMeterEnv()
 	const env = {
@@ -180,26 +196,29 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 	} as unknown as Env
 
 	mockSecretForUse(userSecret('org-secret-value', ['example.com']))
-	vi.spyOn(
-		integrationPackageAccess,
-		'assertCanUseIntegration',
-	).mockResolvedValue(undefined)
+	vi.spyOn(integrationPackageAccess, 'assertCanUseIntegration').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	vi.spyOn(
 		integrationCredentials,
 		'resolveIntegrationAccessToken',
-	).mockResolvedValue({
-		credentialId: integrationCredentialId,
-		accessToken: 'oauth-access',
-	})
+	).mockReturnValue(
+		Effect.succeed({
+			credentialId: integrationCredentialId,
+			accessToken: 'oauth-access',
+		}),
+	)
 	vi.spyOn(
 		integrationCredentials,
 		'findIntegrationCredentialId',
-	).mockResolvedValue(integrationCredentialId)
-	vi.spyOn(integrationService, 'getJoinedIntegration').mockResolvedValue({
-		lane: 'user',
-		app: { apiBaseUrl: 'https://example.com' },
-		connection: { requiredHosts: ['example.com'] },
-	} as never)
+	).mockReturnValue(Effect.succeed(integrationCredentialId))
+	vi.spyOn(integrationService, 'getJoinedIntegration').mockReturnValue(
+		Effect.succeed({
+			lane: 'user',
+			app: { apiBaseUrl: 'https://example.com' },
+			connection: { requiredHosts: ['example.com'] },
+		} as never),
+	)
 
 	const secretRequest = () =>
 		new Request('https://example.com/api', {
@@ -247,30 +266,34 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 	})
 
 	const expandFor = (request: typeof ownerRequest) =>
-		expandSecretPlaceholders({
-			request: secretRequest(),
-			props: {
-				baseUrl: 'https://example.com',
-				userId: ownerId,
-				email: null,
-				request,
-				storageContext: null,
-			},
-			env,
-		}).then(({ request: expanded }) => expanded)
+		Effect.runPromise(
+			expandSecretPlaceholders({
+				request: secretRequest(),
+				props: {
+					baseUrl: 'https://example.com',
+					userId: ownerId,
+					email: null,
+					request,
+					storageContext: null,
+				},
+				env,
+			}),
+		).then(({ request: expanded }) => expanded)
 
 	const expandIntegrationFor = (request: typeof ownerRequest) =>
-		expandSecretPlaceholders({
-			request: integrationRequest(),
-			props: {
-				baseUrl: 'https://example.com',
-				userId: ownerId,
-				email: null,
-				request,
-				storageContext: null,
-			},
-			env,
-		}).then(({ request: expanded }) => expanded)
+		Effect.runPromise(
+			expandSecretPlaceholders({
+				request: integrationRequest(),
+				props: {
+					baseUrl: 'https://example.com',
+					userId: ownerId,
+					email: null,
+					request,
+					storageContext: null,
+				},
+				env,
+			}),
+		).then(({ request: expanded }) => expanded)
 
 	// Owner A: ambient placeholders resolve.
 	const ownerSecret = await expandFor(ownerRequest)
@@ -340,30 +363,34 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 	// Grant Use on those credential ids → member may use.
 	// Fresh request contexts: effective permissions are cached per request
 	// object, so reusing the pre-grant memberRequest would keep the denial.
-	await upsertGrant({
-		db,
-		orgId: ownerId,
-		resourceType: 'credential',
-		resourceId: secretCredentialId,
-		family: 'secret',
-		subject: { type: 'user', id: memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
-	await upsertGrant({
-		db,
-		orgId: ownerId,
-		resourceType: 'credential',
-		resourceId: integrationCredentialId,
-		family: 'integration',
-		subject: { type: 'user', id: memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await Effect.runPromise(
+		upsertGrant({
+			db,
+			orgId: ownerId,
+			resourceType: 'credential',
+			resourceId: secretCredentialId,
+			family: 'secret',
+			subject: { type: 'user', id: memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
+	await Effect.runPromise(
+		upsertGrant({
+			db,
+			orgId: ownerId,
+			resourceType: 'credential',
+			resourceId: integrationCredentialId,
+			family: 'integration',
+			subject: { type: 'user', id: memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	const memberAfterGrant = deriveRequestContext({
 		user: {
 			userId: personIdFromStored(memberId),
@@ -407,11 +434,13 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 		},
 		env,
 	})
-	await expect(packageAuthoritySecret).rejects.toMatchObject({
-		name: 'AuthorizationError',
-		code: 'missing_permission',
-		permission: 'secret:use',
-	})
+	await expect(Effect.runPromise(packageAuthoritySecret)).rejects.toMatchObject(
+		{
+			name: 'AuthorizationError',
+			code: 'missing_permission',
+			permission: 'secret:use',
+		},
+	)
 })
 
 async function setupDeclaredPackage(input: {
@@ -425,32 +454,36 @@ async function setupDeclaredPackage(input: {
 	)
 	const ownerId = ownerIdFromStored(ownerStableId)
 	const now = '2026-10-11T00:00:00.000Z'
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: input.username,
-		createdAt: now,
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: input.username,
+			createdAt: now,
+		}),
+	)
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: ownerId,
-			name: input.packageName,
-			kody_id: input.packageName.split('/')[1]!,
-			description: 'test package',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${packageId}`,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await Effect.runPromise(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: ownerId,
+				name: input.packageName,
+				kody_id: input.packageName.split('/')[1]!,
+				description: 'test package',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${packageId}`,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
 	const ownerRequest = deriveRequestContext({
 		user: {
@@ -474,8 +507,8 @@ async function setupDeclaredPackage(input: {
 	const expandAsPackage = async (url: string, init: RequestInit = {}) => {
 		const auditWrites: Array<Promise<unknown>> = []
 		try {
-			const { request: expanded, bodyFillDone } =
-				await expandSecretPlaceholders({
+			const { request: expanded, bodyFillDone } = await Effect.runPromise(
+				expandSecretPlaceholders({
 					request: new Request(url, init),
 					props: {
 						baseUrl: 'https://example.com',
@@ -492,7 +525,8 @@ async function setupDeclaredPackage(input: {
 					},
 					env,
 					waitUntil: (promise) => auditWrites.push(promise),
-				})
+				}),
+			)
 			// Body placeholders resolve while the body streams. Drain a clone so
 			// placement / host-denial errors surface here while the returned
 			// Request still has a readable body for assertions.
@@ -527,15 +561,17 @@ test.each(['user', 'package'] as const)(
 				description: 'Resend API key.',
 			},
 		})
-		vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
-			{
-				key: 'resend',
-				kind: 'secret',
-				provider: 'resend',
-				description: 'Resend API key.',
-				multiple: false,
-			},
-		])
+		vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+			Effect.succeed([
+				{
+					key: 'resend',
+					kind: 'secret',
+					provider: 'resend',
+					description: 'Resend API key.',
+					multiple: false,
+				},
+			]),
+		)
 		const { db, env, ownerId, packageId, now, expandAsPackage } =
 			await setupDeclaredPackage({
 				username: 'compat',
@@ -558,7 +594,7 @@ test.each(['user', 'package'] as const)(
 				value,
 				audit: null,
 			})
-		await save('resend', 'mapped-credential')
+		await Effect.runPromise(save('resend', 'mapped-credential'))
 		const row = await db
 			.prepare(
 				"UPDATE secret_entries SET provider = 'resend', allowed_hosts = ? WHERE name = 'resend' RETURNING id",
@@ -588,16 +624,18 @@ test.each(['user', 'package'] as const)(
 				},
 			})
 		await setMapping([row!.id])
-		await secretService.renameSecret({
-			env,
-			userId: ownerId,
-			scope,
-			storageContext,
-			fromName: 'resend',
-			toName: 'renamed',
-			audit: null,
-		})
-		await save('resend', 'legacy-name-credential')
+		await Effect.runPromise(
+			secretService.renameSecret({
+				env,
+				userId: ownerId,
+				scope,
+				storageContext,
+				fromName: 'resend',
+				toName: 'renamed',
+				audit: null,
+			}),
+		)
+		await Effect.runPromise(save('resend', 'legacy-name-credential'))
 		expect((await expand()).headers.get('X-Api-Key')).toBe('mapped-credential')
 		for (const ids of [[], ['stale-id'], [row!.id, 'another-id']]) {
 			await setMapping(ids)
@@ -648,26 +686,29 @@ test('leak: a declared package fills its credentials anywhere on an allowed host
 	)
 	const tokenSpy = vi
 		.spyOn(integrationCredentials, 'resolveIntegrationAccessToken')
-		.mockResolvedValue({
-			credentialId: integrationCredentialId,
-			accessToken: 'google-access',
-		})
-	vi.spyOn(
-		integrationPackageAccess,
-		'assertCanUseIntegration',
-	).mockResolvedValue(undefined)
-	vi.spyOn(integrationService, 'getJoinedIntegration').mockResolvedValue({
-		lane: 'user',
-		app: { apiBaseUrl: 'https://api.resend.com' },
-		connection: { requiredHosts: ['api.resend.com'] },
-	} as never)
+		.mockReturnValue(
+			Effect.succeed({
+				credentialId: integrationCredentialId,
+				accessToken: 'google-access',
+			}),
+		)
+	vi.spyOn(integrationPackageAccess, 'assertCanUseIntegration').mockReturnValue(
+		Effect.succeed(undefined),
+	)
+	vi.spyOn(integrationService, 'getJoinedIntegration').mockReturnValue(
+		Effect.succeed({
+			lane: 'user',
+			app: { apiBaseUrl: 'https://api.resend.com' },
+			connection: { requiredHosts: ['api.resend.com'] },
+		} as never),
+	)
 	// A legacy connection (no placement) whose owner opted in to every part.
 	vi.spyOn(
 		integrationCredentials,
 		'findIntegrationCredentialId',
-	).mockResolvedValue(integrationCredentialId)
-	vi.spyOn(integrationsRepo, 'getIntegrationFillPlacement').mockResolvedValue(
-		null,
+	).mockReturnValue(Effect.succeed(integrationCredentialId))
+	vi.spyOn(integrationsRepo, 'getIntegrationFillPlacement').mockReturnValue(
+		Effect.succeed(null),
 	)
 	const { expandAsPackage } = await setupDeclaredPackage({
 		username: 'ownerp',

@@ -25,11 +25,12 @@ vi.mock(
 		...(await importOriginal<
 			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
 		>()),
-		readFillPlacementOptIn: async () => ({
-			query: true,
-			path: true,
-			body: true,
-		}),
+		readFillPlacementOptIn: () =>
+			Effect.sync(() => ({
+				query: true,
+				path: true,
+				body: true,
+			})),
 	}),
 )
 

@@ -10,7 +10,6 @@
  */
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
@@ -167,63 +166,61 @@ const softDeleteTeamMemory = Effect.fn(
 	}
 	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	return yield* withAccountWriteLease<SoftDeleteTeamMemoryResult>({
-			db: input.env.APP_DB,
-			stableUserId: ownerId,
-			env: input.env,
-			// Remove runEdge when: account/deletion-state migrates to Effect.
-			write: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const updated = yield* updateMemory(
-							input.env.APP_DB,
-							input.orgId,
-							input.memory.id,
-							{
-								category: input.memory.category,
-								status: 'deleted',
-								subject: input.memory.subject,
-								summary: input.memory.summary,
-								details: input.memory.details,
-								tags_json: input.memory.tags_json,
-								source_uris_json: input.memory.source_uris_json,
-								dedupe_key: input.memory.dedupe_key,
-								last_accessed_at: input.memory.last_accessed_at,
-								deleted_at: now,
-							},
-						)
-						if (!updated) {
-							return {
-								status: 'not_updated',
-							} satisfies SoftDeleteTeamMemoryResult
-						}
-						// One immediate retry: D1 soft-delete stands even if Vectorize fails.
-						const vectorDeleted = yield* tryDeleteMemoryVector(
-							input.env,
-							input.memory.id,
-							1,
-						)
-						if (vectorDeleted) {
-							yield* markMemoryVectorDeleted({
-								db: input.env.APP_DB,
-								orgId: input.orgId,
-								memoryId: input.memory.id,
-								at: now,
-							})
-						} else {
-							yield* markMemoryVectorCleanupAttempted({
-								db: input.env.APP_DB,
-								orgId: input.orgId,
-								memoryId: input.memory.id,
-								at: now,
-							})
-						}
-						return {
-							status: 'soft_deleted',
-							vectorDeleted,
-						} satisfies SoftDeleteTeamMemoryResult
-					}),
-				),
-		})
+		db: input.env.APP_DB,
+		stableUserId: ownerId,
+		env: input.env,
+
+		write: () =>
+			Effect.gen(function* () {
+				const updated = yield* updateMemory(
+					input.env.APP_DB,
+					input.orgId,
+					input.memory.id,
+					{
+						category: input.memory.category,
+						status: 'deleted',
+						subject: input.memory.subject,
+						summary: input.memory.summary,
+						details: input.memory.details,
+						tags_json: input.memory.tags_json,
+						source_uris_json: input.memory.source_uris_json,
+						dedupe_key: input.memory.dedupe_key,
+						last_accessed_at: input.memory.last_accessed_at,
+						deleted_at: now,
+					},
+				)
+				if (!updated) {
+					return {
+						status: 'not_updated',
+					} satisfies SoftDeleteTeamMemoryResult
+				}
+				// One immediate retry: D1 soft-delete stands even if Vectorize fails.
+				const vectorDeleted = yield* tryDeleteMemoryVector(
+					input.env,
+					input.memory.id,
+					1,
+				)
+				if (vectorDeleted) {
+					yield* markMemoryVectorDeleted({
+						db: input.env.APP_DB,
+						orgId: input.orgId,
+						memoryId: input.memory.id,
+						at: now,
+					})
+				} else {
+					yield* markMemoryVectorCleanupAttempted({
+						db: input.env.APP_DB,
+						orgId: input.orgId,
+						memoryId: input.memory.id,
+						at: now,
+					})
+				}
+				return {
+					status: 'soft_deleted',
+					vectorDeleted,
+				} satisfies SoftDeleteTeamMemoryResult
+			}),
+	})
 })
 
 const isLiveOrgMemory = Effect.fn('memory-personalize-purge.isLiveOrgMemory')(
@@ -718,10 +715,10 @@ export const runMemoryPersonalizePurge = Effect.fn(
 		// failed soft-delete, stayed blocked, or were blocked on an earlier
 		// page keep their grants so readers remain visible on retry.
 		const memoryGrants = yield* listGrants({
-				db: input.env.APP_DB,
-				orgId: org.id,
-				resourceType: 'memory',
-			})
+			db: input.env.APP_DB,
+			orgId: org.id,
+			resourceType: 'memory',
+		})
 		const liveMemoryIds = yield* listLiveOrgMemoryIds({
 			db: input.env.APP_DB,
 			orgId: org.id,
@@ -742,11 +739,11 @@ export const runMemoryPersonalizePurge = Effect.fn(
 				continue
 			}
 			yield* softDeleteGrant({
-					db: input.env.APP_DB,
-					orgId: org.id,
-					grantId: grant.id,
-					audit: input.audit,
-				}).pipe(
+				db: input.env.APP_DB,
+				orgId: org.id,
+				grantId: grant.id,
+				audit: input.audit,
+			}).pipe(
 				Effect.tap(() =>
 					Effect.sync(() => {
 						grantsRevoked += 1

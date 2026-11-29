@@ -58,7 +58,7 @@ function toUserSuggestion(
 }
 
 function toCommunitySuggestion(input: {
-	listing: Awaited<ReturnType<typeof searchCommunityListings>>[number]
+	listing: Effect.Success<ReturnType<typeof searchCommunityListings>>[number]
 	baseUrl: string
 }): RelatedIntegrationPackageSuggestion {
 	return {
@@ -108,19 +108,19 @@ const collectSameProviderCommunitySuggestions = Effect.fnUntraced(
 	}): Effect.fn.Return<Array<RelatedIntegrationPackageSuggestion>> {
 		const provider = canonicalIntegrationName(input.providerName)
 		const listings = yield* searchCommunityListings({
-					env: input.env,
-					query: provider,
-					limit: communitySuggestionCandidateLimit,
-					resultFilter: (listing) =>
-						packageIdentityMentionsProvider(
-							{
-								kodyId: listing.kodyId,
-								name: listing.name,
-								tags: listing.tags,
-							},
-							provider,
-						),
-				}).pipe(Effect.orElseSucceed(() => []))
+			env: input.env,
+			query: provider,
+			limit: communitySuggestionCandidateLimit,
+			resultFilter: (listing) =>
+				packageIdentityMentionsProvider(
+					{
+						kodyId: listing.kodyId,
+						name: listing.name,
+						tags: listing.tags,
+					},
+					provider,
+				),
+		}).pipe(Effect.orElseSucceed(() => []))
 
 		const sameProvider = listings.filter((listing) =>
 			packageIdentityMentionsProvider(

@@ -27,7 +27,7 @@ export type SearchEntityCandidateInput = {
 	pageLimit?: number
 	offline: boolean
 	userId?: OwnerId
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 	optionalRows: Pick<
 		OptionalSearchRowsResult,
 		'packageRows' | 'userSecretRows' | 'userIntegrationRows'
@@ -41,7 +41,7 @@ export type SearchEntityCandidateInput = {
 }
 
 export type SearchEntityDescriptorInput = {
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 	optionalRows: Pick<
 		OptionalSearchRowsResult,
 		'packageRows' | 'userSecretRows' | 'userIntegrationRows'

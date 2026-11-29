@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import {
@@ -45,22 +46,24 @@ test('executeGatewayFetch verifies a visit ticket and refuses a forged one', asy
 		sourceId: 'src-1',
 		publishedCommit: 'commit-1',
 	}
-	const minted = await mintPackageAppVisitTicket({
-		env,
-		visitor: {
-			userId: personIdFromStored('person-a'),
-			username: 'alpha',
-			role: 'member',
-		},
-		owner: {
-			userId: ownerIdFromStored('org-1'),
-			orgSlug: 'acme',
-			email: 'owner@example.com',
-			displayName: 'Acme',
-		},
-		audience,
-		credentialClientBinding: 'run:visit-a',
-	})
+	const minted = await Effect.runPromise(
+		mintPackageAppVisitTicket({
+			env,
+			visitor: {
+				userId: personIdFromStored('person-a'),
+				username: 'alpha',
+				role: 'member',
+			},
+			owner: {
+				userId: ownerIdFromStored('org-1'),
+				orgSlug: 'acme',
+				email: 'owner@example.com',
+				displayName: 'Acme',
+			},
+			audience,
+			credentialClientBinding: 'run:visit-a',
+		}),
+	)
 	const seen: Array<Request> = []
 	const globalFetch = vi.fn(async (input: Request) => {
 		seen.push(input)
@@ -110,7 +113,7 @@ test('a ticketless gateway fetch does not inherit a warm isolate first visitor',
 	resetIsolateState()
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const waitUntilTasks: Array<Promise<unknown>> = []
 	const response = await runEdge(
 		executeGatewayFetch({

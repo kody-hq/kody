@@ -21,15 +21,15 @@ const mockModule = vi.hoisted(() => ({
 
 // These fixtures have no owner or package rows, so no profile package exists.
 vi.mock('#worker/package-app-profile-host.ts', () => ({
-	hasProfilePackageApp: async () => false,
+	hasProfilePackageApp: () => Effect.sync(() => false),
 }))
 
 vi.mock('#worker/community/fork-listing-relation.ts', () => ({
-	applySavedPackageForkListingAncestry: async ({
+	applySavedPackageForkListingAncestry: ({
 		records,
 	}: {
 		records: Array<unknown>
-	}) => records,
+	}) => Effect.sync(() => records),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -169,7 +169,7 @@ function createJoinedIntegration(name: string): JoinedIntegration {
 }
 
 test('resolveEntityDetail reports unresolvable entity refs as caller errors', async () => {
-	mockModule.getJoinedIntegration.mockResolvedValue(null)
+	mockModule.getJoinedIntegration.mockReturnValue(Effect.succeed(null))
 	const badType =
 		'Entity type must be one of: capability, guide, integration, mcp-server, package, or secret.'
 	const expected = [
@@ -335,10 +335,11 @@ test('resolveEntityDetail loads official guides without a signed-in user and gat
 
 test('resolveEntityDetail loads {name}:integration via getJoinedIntegration, isolated by userId', async () => {
 	mockModule.getJoinedIntegration.mockImplementation(
-		async (input: { userId: string; name: string }) => {
-			if (input.userId !== 'user-1' || input.name !== 'github') return null
-			return createJoinedIntegration('github')
-		},
+		(input: { userId: string; name: string }) =>
+			Effect.sync(() => {
+				if (input.userId !== 'user-1' || input.name !== 'github') return null
+				return createJoinedIntegration('github')
+			}),
 	)
 	mockModule.collectIntegrationPackageSuggestions.mockReturnValue(
 		Effect.succeed([]),
@@ -389,19 +390,23 @@ test('resolveEntityDetail loads {name}:integration via getJoinedIntegration, iso
 })
 
 test('resolveEntityDetail hostedUrl uses PACKAGE_APP_BASE_URL when configured', async () => {
-	mockModule.resolveSavedPackageRef.mockResolvedValue({
-		packageId: 'pkg-1',
-		kodyId: 'demo',
-		name: '@user/demo',
-		description: 'Demo package',
-		hasApp: true,
-		sourceId: 'source-1',
-	})
-	mockModule.getSavedPackageById.mockResolvedValue(null)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		manifest: { kody: {}, exports: {} },
-		files: {},
-	})
+	mockModule.resolveSavedPackageRef.mockReturnValue(
+		Effect.succeed({
+			packageId: 'pkg-1',
+			kodyId: 'demo',
+			name: '@user/demo',
+			description: 'Demo package',
+			hasApp: true,
+			sourceId: 'source-1',
+		}),
+	)
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(null))
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: { kody: {}, exports: {} },
+			files: {},
+		}),
+	)
 
 	const detail = await resolve('package:demo', {
 		agent: createAgent({
@@ -419,19 +424,23 @@ test('resolveEntityDetail hostedUrl uses PACKAGE_APP_BASE_URL when configured', 
 })
 
 test('resolveEntityDetail hostedUrl uses the package name leaf when kodyId lags', async () => {
-	mockModule.resolveSavedPackageRef.mockResolvedValue({
-		packageId: 'pkg-1',
-		kodyId: 'stale-id',
-		name: '@user/demo',
-		description: 'Demo package',
-		hasApp: true,
-		sourceId: 'source-1',
-	})
-	mockModule.getSavedPackageById.mockResolvedValue(null)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		manifest: { kody: {}, exports: {} },
-		files: {},
-	})
+	mockModule.resolveSavedPackageRef.mockReturnValue(
+		Effect.succeed({
+			packageId: 'pkg-1',
+			kodyId: 'stale-id',
+			name: '@user/demo',
+			description: 'Demo package',
+			hasApp: true,
+			sourceId: 'source-1',
+		}),
+	)
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(null))
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: { kody: {}, exports: {} },
+			files: {},
+		}),
+	)
 
 	const detail = await resolve('package:stale-id', {
 		agent: createAgent({
@@ -446,35 +455,39 @@ test('resolveEntityDetail hostedUrl uses the package name leaf when kodyId lags'
 })
 
 test('resolveEntityDetail passes package export fragments and hidden known-id packages', async () => {
-	mockModule.resolveSavedPackageRef.mockResolvedValue({
-		id: 'pkg-hidden',
-		packageId: 'pkg-hidden',
-		kodyId: 'home-controls',
-		name: '@user/home-controls',
-		description: 'Hidden home controls',
-		hasApp: false,
-		hidden: true,
-		sourceId: 'source-hidden',
-		userId: ownerIdFromStored('user-1'),
-		tags: [],
-		searchText: null,
-		isPrivate: false,
-		isInternetVisible: false,
-		createdAt: '2026-03-20T00:00:00.000Z',
-		updatedAt: '2026-03-20T00:00:00.000Z',
-	})
-	mockModule.getSavedPackageById.mockResolvedValue(null)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		manifest: {
+	mockModule.resolveSavedPackageRef.mockReturnValue(
+		Effect.succeed({
+			id: 'pkg-hidden',
+			packageId: 'pkg-hidden',
+			kodyId: 'home-controls',
 			name: '@user/home-controls',
-			exports: { './bond-area-shades': './src/bond-area-shades.ts' },
-			kody: { id: 'home-controls', description: 'Hidden home controls' },
-		},
-		files: {
-			'src/bond-area-shades.ts':
-				'/** Lower shades. */\nexport default async function bondAreaShades() { return true }',
-		},
-	})
+			description: 'Hidden home controls',
+			hasApp: false,
+			hidden: true,
+			sourceId: 'source-hidden',
+			userId: ownerIdFromStored('user-1'),
+			tags: [],
+			searchText: null,
+			isPrivate: false,
+			isInternetVisible: false,
+			createdAt: '2026-03-20T00:00:00.000Z',
+			updatedAt: '2026-03-20T00:00:00.000Z',
+		}),
+	)
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(null))
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@user/home-controls',
+				exports: { './bond-area-shades': './src/bond-area-shades.ts' },
+				kody: { id: 'home-controls', description: 'Hidden home controls' },
+			},
+			files: {
+				'src/bond-area-shades.ts':
+					'/** Lower shades. */\nexport default async function bondAreaShades() { return true }',
+			},
+		}),
+	)
 
 	expect(await resolve('package:home-controls#bond-area-shades')).toMatchObject(
 		{

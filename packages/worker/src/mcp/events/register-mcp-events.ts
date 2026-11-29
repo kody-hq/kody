@@ -1,7 +1,6 @@
 // effect-edge: MCP SDK setRequestHandler callbacks must return Promises
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type {
 	McpServer,
 	ServerCapabilities,
@@ -71,20 +70,22 @@ export const registerMcpEvents = Effect.fn('events.registerMcpEvents')(
 		// chokepoint) so execute and other non-events clients stay out of cohorts.
 		// Clients no longer declare events support, so the exposure is written
 		// when the client calls an `events/*` method, not on every request.
-		const evaluations = yield* resolveCallerFeatureFlagEvaluations(input.env, input.callerContext)
+		const evaluations = yield* resolveCallerFeatureFlagEvaluations(
+			input.env,
+			input.callerContext,
+		)
 		const evaluation = evaluations?.[mcpEventsExtensionFlagKey]
 		if (!evaluation?.enabled) return false
 		const stableUserId = input.callerContext.user.userId
-		let exposure: Promise<void> | null = null
-		const recordExposure = () =>
-			legacy('feature-flags.recordMcpEventsClientsFlagExposure', () => {
-				exposure ??= recordMcpEventsClientsFlagExposure({
+		const recordExposure = yield* Effect.cached(
+			Effect.suspend(() =>
+				recordMcpEventsClientsFlagExposure({
 					env: input.env,
 					stableUserId,
 					evaluation,
-				})
-				return exposure
-			})
+				}),
+			),
+		)
 
 		const principal: McpEventsPrincipal = {
 			env: input.env,
@@ -101,7 +102,7 @@ export const registerMcpEvents = Effect.fn('events.registerMcpEvents')(
 			async () =>
 				runEdge(
 					Effect.gen(function* () {
-						yield* recordExposure()
+						yield* recordExposure
 						const sources = yield* listMcpEventSources({
 							env: input.env,
 							callerContext: input.callerContext,
@@ -124,7 +125,7 @@ export const registerMcpEvents = Effect.fn('events.registerMcpEvents')(
 			async (params) =>
 				runEdge(
 					Effect.gen(function* () {
-						yield* recordExposure()
+						yield* recordExposure
 						return yield* subscribeMcpEvent(principal, params)
 					}),
 				),
@@ -138,7 +139,7 @@ export const registerMcpEvents = Effect.fn('events.registerMcpEvents')(
 			async (params) =>
 				runEdge(
 					Effect.gen(function* () {
-						yield* recordExposure()
+						yield* recordExposure
 						return yield* unsubscribeMcpEvent(principal, params)
 					}),
 				),

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -51,7 +52,9 @@ test('a single capability denial is audited without becoming a Sentry error', as
 	const callerContext = memberContext('user-1')
 
 	await expect(
-		assertCallerCanAccessCapability(callerContext, adminCapability),
+		Effect.runPromise(
+			assertCallerCanAccessCapability(callerContext, adminCapability),
+		),
 	).rejects.toThrow(/lacks required role "admin"/)
 
 	expect(auditEventSummaries()).toEqual(['mcp_capability_denied:failure'])
@@ -81,10 +84,12 @@ test('a principal enumerating admin capabilities stays visible in the audit log'
 
 	for (const name of probedCapabilities) {
 		await expect(
-			assertCallerCanAccessCapability(callerContext, {
-				name,
-				requiredRole: 'admin',
-			}),
+			Effect.runPromise(
+				assertCallerCanAccessCapability(callerContext, {
+					name,
+					requiredRole: 'admin',
+				}),
+			),
 		).rejects.toThrow(/lacks required role "admin"/)
 	}
 
@@ -105,12 +110,14 @@ test('a principal enumerating admin capabilities stays visible in the audit log'
 
 test('audit denials carry the raw identifier for the sink to hash, never a stored secret', async () => {
 	await expect(
-		assertCallerCanAccessCapability(
-			createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-			}),
-			adminCapability,
+		Effect.runPromise(
+			assertCallerCanAccessCapability(
+				createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+				}),
+				adminCapability,
+			),
 		),
 	).rejects.toThrow(/Authenticated MCP user is required/)
 

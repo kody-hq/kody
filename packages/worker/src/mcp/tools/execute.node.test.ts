@@ -55,7 +55,7 @@ vi.mock(
 	'#worker/execution-contexts/execute-routing.ts',
 	async (importActual) => ({
 		...(await importActual<object>()),
-		routeExecuteForCaller: async () => routingMock.outcome,
+		routeExecuteForCaller: () => Effect.sync(() => routingMock.outcome),
 	}),
 )
 
@@ -89,57 +89,57 @@ const mockModule = vi.hoisted(() => ({
 	>(() => Effect.succeed(null)),
 	createPackageEventTools: vi.fn(),
 	getCapabilityRegistryForContext: vi.fn(
-		async (
+		(
 			..._args: Parameters<
 				typeof CapabilityRegistryModule.getCapabilityRegistryForContext
 			>
-		) => ({
-			capabilityHandlers: {
-				codingGuideGet: true,
-			},
-		}),
+		) =>
+			Effect.sync(() => ({
+				capabilityHandlers: {
+					codingGuideGet: true,
+				},
+			})),
 	),
 	getRunRecordByIdempotencyKey: vi.fn<
 		typeof RunRecordsServiceModule.getRunRecordByIdempotencyKey
-	>(async () => null),
-	getRunRecord: vi.fn<typeof RunRecordsServiceModule.getRunRecord>(
-		async () => null,
+	>(() => Effect.sync(() => null)),
+	getRunRecord: vi.fn<typeof RunRecordsServiceModule.getRunRecord>(() =>
+		Effect.sync(() => null),
 	),
 	beginRunRecord: vi.fn<typeof RunRecordsServiceModule.beginRunRecord>(
 		() => null,
 	),
 	ensureRunRecordStarted: vi.fn<
 		typeof RunRecordsServiceModule.ensureRunRecordStarted
-	>(async () => true),
-	claimRunRecord: vi.fn<typeof RunRecordsServiceModule.claimRunRecord>(
-		async () => null,
+	>(() => Effect.sync(() => true)),
+	claimRunRecord: vi.fn<typeof RunRecordsServiceModule.claimRunRecord>(() =>
+		Effect.sync(() => null),
 	),
 	updateRunningRunRecordMetadata: vi.fn<
 		typeof RunRecordsServiceModule.updateRunningRunRecordMetadata
-	>(async () => true),
+	>(() => Effect.sync(() => true)),
 	finishRunRecord: vi.fn(
-		async (
-			..._args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>
-		) => undefined,
+		(..._args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>) =>
+			Effect.sync(() => undefined),
 	),
 	abandonRunRecord: vi.fn(
-		async (
-			..._args: Parameters<typeof RunRecordsServiceModule.abandonRunRecord>
-		) => undefined,
+		(..._args: Parameters<typeof RunRecordsServiceModule.abandonRunRecord>) =>
+			Effect.sync(() => undefined),
 	),
 	resolveCallerFeatureFlags: vi.fn(
-		async (
+		(
 			..._args: Parameters<typeof AccessControlModule.resolveCallerFeatureFlags>
-		) => ({
-			'mcp-events-extension': false,
-		}),
+		): Effect.Effect<Record<string, boolean>, unknown> =>
+			Effect.sync(() => ({
+				'mcp-events-extension': false,
+			})),
 	),
 	callerFeatureFlagEvaluationFailure: vi.fn(
-		async (
+		(
 			..._args: Parameters<
 				typeof AccessControlModule.callerFeatureFlagEvaluationFailure
 			>
-		): Promise<{ cause: unknown } | null> => null,
+		): Effect.Effect<{ cause: unknown } | null> => Effect.sync(() => null),
 	),
 }))
 
@@ -363,10 +363,14 @@ async function getExecuteRegistration(
 	} = {},
 ) {
 	vi.clearAllMocks()
-	mockModule.resolveCallerFeatureFlags.mockResolvedValue({
-		'mcp-events-extension': false,
-	})
-	mockModule.callerFeatureFlagEvaluationFailure.mockResolvedValue(null)
+	mockModule.resolveCallerFeatureFlags.mockReturnValue(
+		Effect.succeed({
+			'mcp-events-extension': false,
+		}),
+	)
+	mockModule.callerFeatureFlagEvaluationFailure.mockReturnValue(
+		Effect.succeed(null),
+	)
 	const registerTool = vi.fn()
 
 	await runEdge(
@@ -779,10 +783,12 @@ test('execute tool replays finished keyed runs and reports in-progress without r
 		conversationId: string,
 		record: Record<string, unknown> = {},
 	) => {
-		mockModule.getRunRecordByIdempotencyKey.mockResolvedValueOnce({
-			...finishedRun,
-			...record,
-		} as never)
+		mockModule.getRunRecordByIdempotencyKey.mockReturnValueOnce(
+			Effect.succeed({
+				...finishedRun,
+				...record,
+			} as never),
+		)
 		const response = await handler({
 			code: shouldNotRunCode,
 			idempotencyKey: 'spawn-agent-1',
@@ -926,11 +932,15 @@ test('execute tool claims a keyed run, passes the handle, and returns runId', as
 			displayName: 'Claim',
 		},
 	})
-	mockModule.getRunRecordByIdempotencyKey.mockResolvedValueOnce(null)
-	mockModule.claimRunRecord.mockResolvedValueOnce({
-		claimed: true,
-		handle: claimedHandle,
-	} as never)
+	mockModule.getRunRecordByIdempotencyKey.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
+	mockModule.claimRunRecord.mockReturnValueOnce(
+		Effect.succeed({
+			claimed: true,
+			handle: claimedHandle,
+		} as never),
+	)
 	moduleReturns({ spawned: true }, { runId: 'run-claimed-1' })
 	const code = 'export default async () => ({ spawned: true })'
 	const response = await handler({
@@ -1048,10 +1058,12 @@ test('execute tool persists a cloud fallback onto the running keyed row', async 
 			displayName: 'Claim Fallback',
 		},
 	})
-	mockModule.claimRunRecord.mockResolvedValueOnce({
-		claimed: true,
-		handle: claimedHandle,
-	} as never)
+	mockModule.claimRunRecord.mockReturnValueOnce(
+		Effect.succeed({
+			claimed: true,
+			handle: claimedHandle,
+		} as never),
+	)
 	moduleReturns({ ok: true }, { runId: 'run-claimed-fallback' })
 	await handler({
 		code: 'export default async () => ({ ok: true })',
@@ -1238,10 +1250,12 @@ test('execute tool releases a keyed claim when a usage denial stops the load', a
 				email: 'claim-denied@example.com',
 			},
 		})
-		mockModule.claimRunRecord.mockResolvedValueOnce({
-			claimed: true,
-			handle: claimedHandle,
-		} as never)
+		mockModule.claimRunRecord.mockReturnValueOnce(
+			Effect.succeed({
+				claimed: true,
+				handle: claimedHandle,
+			} as never),
+		)
 		mockModule.runModuleWithRegistry.mockRejectedValueOnce(denial)
 		mockModule.finishRunRecord.mockClear()
 		const response = await handler({
@@ -1550,8 +1564,8 @@ test('execute does not run or reach the registry when live flag resolution fails
 			email: 'flag-fail@example.com',
 		},
 	})
-	mockModule.resolveCallerFeatureFlags.mockRejectedValueOnce(
-		new Error('flag resolution failed'),
+	mockModule.resolveCallerFeatureFlags.mockReturnValueOnce(
+		Effect.fail(new Error('flag resolution failed')),
 	)
 
 	const denied = await handler({
@@ -1578,7 +1592,9 @@ test('execute does not run or reach the registry when flag evaluation fails clos
 	const cause = new Error(
 		'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
 	)
-	mockModule.callerFeatureFlagEvaluationFailure.mockResolvedValueOnce({ cause })
+	mockModule.callerFeatureFlagEvaluationFailure.mockReturnValueOnce(
+		Effect.succeed({ cause }),
+	)
 
 	const denied = await handler({
 		code: shouldNotRunCode,
@@ -1733,10 +1749,12 @@ test('execute keeps a caller-supplied idempotency key on the transport-budget fo
 	const handle = transportFollowHandle('run-supplied', 'caller-key')
 	const handler = await getExecuteHandler(transportCaller)
 	mockModule.runModuleWithRegistry.mockReturnValueOnce(new Promise(() => {}))
-	mockModule.claimRunRecord.mockResolvedValueOnce({
-		claimed: true,
-		handle,
-	})
+	mockModule.claimRunRecord.mockReturnValueOnce(
+		Effect.succeed({
+			claimed: true,
+			handle,
+		}),
+	)
 	const response = await handler({
 		code: okCode,
 		idempotencyKey: 'caller-key',
@@ -1846,8 +1864,10 @@ test('execute still returns the run id when the run-log read fails and does not 
 	const handler = await getExecuteHandler(transportCaller)
 	mockModule.beginRunRecord.mockReturnValueOnce(handle)
 	mockModule.runModuleWithRegistry.mockReturnValueOnce(new Promise(() => {}))
-	mockModule.ensureRunRecordStarted.mockResolvedValueOnce(true)
-	mockModule.getRunRecord.mockRejectedValueOnce(new Error('run log down'))
+	mockModule.ensureRunRecordStarted.mockReturnValueOnce(Effect.succeed(true))
+	mockModule.getRunRecord.mockReturnValueOnce(
+		Effect.fail(new Error('run log down')),
+	)
 	const response = await handler({
 		code: okCode,
 		conversationId: 'conv-read-failed',
@@ -1870,8 +1890,8 @@ test('execute omits an unconfirmed idempotency key from the follow response', as
 	const handler = await getExecuteHandler(transportCaller)
 	mockModule.beginRunRecord.mockReturnValueOnce(handle)
 	mockModule.runModuleWithRegistry.mockReturnValueOnce(new Promise(() => {}))
-	mockModule.ensureRunRecordStarted.mockResolvedValueOnce(false)
-	mockModule.getRunRecord.mockResolvedValueOnce(null)
+	mockModule.ensureRunRecordStarted.mockReturnValueOnce(Effect.succeed(false))
+	mockModule.getRunRecord.mockReturnValueOnce(Effect.succeed(null))
 	const response = await handler({
 		code: okCode,
 		conversationId: 'conv-unconfirmed',

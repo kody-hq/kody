@@ -2,10 +2,10 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
+import { waitForAbort } from './inbound-request-signal.ts'
 import * as Fiber from 'effect/Fiber'
 import * as Exit from 'effect/Exit'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { createIntrinsicChangeDetectorSource } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
@@ -27,6 +27,7 @@ import {
 } from '@kody-internal/shared/workers-hung-request.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { exports as workerExports } from 'cloudflare:workers'
+// effect-migration: needs packages/worker/src/isolate-memo.ts:isolateMemo return an Effect-backed cache load instead of supplying a Promise to getOrCreate
 import { loadNormalizeCode } from '#worker/codemode-normalize-load.ts'
 import {
 	dynamicWorkerUsageTailLoaderIdSuffix,
@@ -444,14 +445,12 @@ function hostEvaluationKeepAlive() {
 export const raceWithHostEvaluationDeadline = Effect.fn(
 	'mcp.raceWithHostEvaluationDeadline',
 )(function* <T>(
-	evaluate: (signal: AbortSignal) => Promise<T>,
+	evaluate: (signal: AbortSignal) => Effect.Effect<T, unknown>,
 	timeoutMs: number,
 	externalSignal?: AbortSignal,
 ): Effect.fn.Return<T, unknown> {
 	const controller = new AbortController()
-	const evaluation = legacy('dynamicWorker.evaluate', () =>
-		evaluate(controller.signal),
-	)
+	const evaluation = Effect.suspend(() => evaluate(controller.signal))
 	if (
 		!externalSignal &&
 		(!Number.isFinite(timeoutMs) || timeoutMs >= maxSupportedExecutorTimeoutMs)
@@ -459,32 +458,15 @@ export const raceWithHostEvaluationDeadline = Effect.fn(
 		return yield* evaluation
 	}
 	const callerAbort = externalSignal
-		? Effect.callback<never, Error>((resume) => {
-				const onExternalAbort = () => {
-					const reason = externalSignal.reason
-					// A caller disconnect must not be relabeled as the sandbox wall-clock
-					// timeout. Only a real Error reason (AbortError, or an upstream
-					// timeout) is forwarded; a bare abort is the inbound request ending.
-					resume(
-						Effect.fail(
-							reason instanceof Error
-								? reason
-								: new DOMException(
-										callerDisconnectedSandboxMessage,
-										'AbortError',
-									),
-						),
-					)
-				}
-				if (externalSignal.aborted) {
-					onExternalAbort()
-					return
-				}
-				externalSignal.addEventListener('abort', onExternalAbort, {
-					once: true,
-				})
-				return Effect.sync(() =>
-					externalSignal.removeEventListener('abort', onExternalAbort),
+		? waitForAbort(externalSignal, () => {
+				const reason = externalSignal.reason
+				// A caller disconnect must not be relabeled as the sandbox wall-clock
+				// timeout. Only a real Error reason (AbortError, or an upstream
+				// timeout) is forwarded; a bare abort is the inbound request ending.
+				return Effect.fail(
+					reason instanceof Error
+						? reason
+						: new DOMException(callerDisconnectedSandboxMessage, 'AbortError'),
 				)
 			})
 		: Effect.never
@@ -500,12 +482,12 @@ export const raceWithHostEvaluationDeadline = Effect.fn(
 					),
 				)
 			: Effect.never
-	const running = yield* Effect.forkChild(evaluation, {
+	const running = yield* Effect.forkDetach({
 		startImmediately: true,
-	})
-	const keepalive = yield* Effect.forkChild(hostEvaluationKeepAlive(), {
+	})(evaluation)
+	const keepalive = yield* Effect.forkChild({
 		startImmediately: true,
-	})
+	})(hostEvaluationKeepAlive())
 	const deadline = Effect.raceFirst(callerAbort, timeout).pipe(
 		Effect.tapError((error) => Effect.sync(() => controller.abort(error))),
 	)
@@ -775,10 +757,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				providers,
 				invocation,
 			)
-			const normalizeCode = yield* legacy(
-				'loadNormalizeCode',
-				loadNormalizeCode,
-			)
+			const normalizeCode = yield* loadNormalizeCode()
 			const executorModule = createExecutorModule({
 				normalizedCode: normalizeCode(code),
 				providers,
@@ -818,23 +797,24 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				...(attributedPackageId ? { packageId: attributedPackageId } : {}),
 				...usageConnectionFieldsFromRequest(input.gatewayProps.request),
 			}
-			let claimedDay: Effect.Effect<{ created: boolean } | undefined, unknown>
-			if (input.claimWorkerDay) {
-				claimedDay = Effect.succeed(
-					yield* input.claimWorkerDay(billingWorkerId, dayAttribution),
-				)
-			} else {
-				const claim = yield* Effect.forkDetach(
-					recordUniqueDynamicWorkerDay({
+			const claimWorkerDay = input.claimWorkerDay
+			const claim = claimWorkerDay
+				? null
+				: yield* Effect.forkDetach({ startImmediately: true })(
+						recordUniqueDynamicWorkerDay({
 							env: input.usageEnv,
 							userId: input.gatewayProps.userId,
 							workerId: billingWorkerId,
 							surface: input.surface ?? 'execute',
 							...dayAttribution,
 						}),
-					{ startImmediately: true },
-				)
-				claimedDay = Fiber.join(claim)
+					)
+			const claimedDay = claimWorkerDay
+				? Effect.succeed(yield* claimWorkerDay(billingWorkerId, dayAttribution))
+				: claim
+					? Fiber.join(claim)
+					: Effect.succeed(undefined)
+			if (claim) {
 				yield* runExecuteBookkeeping(
 					claimedDay,
 					input.waitUntil,
@@ -1038,20 +1018,20 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 									Effect.flatMap((claimed) => {
 										if (!claimed) return Effect.void
 										return recordDynamicWorkerInvoke({
-												env: input.usageEnv,
-												userId: input.gatewayProps.userId,
-												durationMs,
-												outcome,
-												surface: input.surface ?? 'execute',
-												cacheReuse: claimed.created ? 'miss' : 'hit',
-												codeChars,
-												paramsChars,
-												executeShape: input.executeShape,
-												...usageAttributionFieldsFromRequest(
-													input.gatewayProps.request,
-												),
-												waitUntil: input.waitUntil,
-											})
+											env: input.usageEnv,
+											userId: input.gatewayProps.userId,
+											durationMs,
+											outcome,
+											surface: input.surface ?? 'execute',
+											cacheReuse: claimed.created ? 'miss' : 'hit',
+											codeChars,
+											paramsChars,
+											executeShape: input.executeShape,
+											...usageAttributionFieldsFromRequest(
+												input.gatewayProps.request,
+											),
+											waitUntil: input.waitUntil,
+										})
 									}),
 								),
 								input.waitUntil,
@@ -1061,22 +1041,22 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 						const usageUserId = input.gatewayProps.userId
 						if (input.recordExecuteUsage !== false && usageUserId) {
 							yield* recordUsage(
-									input.usageEnv,
-									{
-										userId: usageUserId,
-										eventType: 'execute',
-										durationMs,
-										outcome,
-										surface: 'execute',
-										...usageAttributionFieldsFromRequest(
-											input.gatewayProps.request,
-										),
-										...(input.executeShape
-											? { executeShape: input.executeShape }
-											: {}),
-									},
-									{ waitUntil: input.waitUntil },
-								).pipe(Effect.orDie)
+								input.usageEnv,
+								{
+									userId: usageUserId,
+									eventType: 'execute',
+									durationMs,
+									outcome,
+									surface: 'execute',
+									...usageAttributionFieldsFromRequest(
+										input.gatewayProps.request,
+									),
+									...(input.executeShape
+										? { executeShape: input.executeShape }
+										: {}),
+								},
+								{ waitUntil: input.waitUntil },
+							).pipe(Effect.orDie)
 						}
 					}),
 				),
@@ -1433,7 +1413,7 @@ export const createExecutorModuleSource = Effect.fn(
 	timeoutMs: number
 	excludedHostname?: string
 }) {
-	const normalizeCode = yield* legacy('loadNormalizeCode', loadNormalizeCode)
+	const normalizeCode = yield* loadNormalizeCode()
 	return createExecutorModule({
 		...input,
 		normalizedCode: normalizeCode(code),
@@ -1542,7 +1522,7 @@ export function createToolDispatchers(
 			rawNamesBySanitizedName.set(sanitizedName, name)
 			sanitizedFns[sanitizedName] = (...rawArgs) =>
 				runEdge(
-					legacy('runWithCapturedDynamicWorkerEvaluationContext', () => {
+					Effect.suspend(() => {
 						// Discard any sandbox-supplied authority field (GHSA-5fv3).
 						const { args } = takeSecretAuthorityFromCapabilityArgs(rawArgs)
 						const requestedPackageId = boundPackageId

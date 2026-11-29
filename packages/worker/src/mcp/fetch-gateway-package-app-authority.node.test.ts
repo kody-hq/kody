@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -66,22 +67,26 @@ const env = {
 test('a streamed body placeholder the actor cannot fill fails closed', async () => {
 	const resolveCredential = vi
 		.spyOn(credentialResolution, 'resolveCredential')
-		.mockRejectedValue(new McpCallerError('Secret "token" was not found.'))
-	const expanded = await expandSecretPlaceholders({
-		request: new Request('https://api.example.com/v1/token', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ refresh_token: '{{secret:token}}' }),
+		.mockReturnValue(
+			Effect.fail(new McpCallerError('Secret "token" was not found.')),
+		)
+	const expanded = await Effect.runPromise(
+		expandSecretPlaceholders({
+			request: new Request('https://api.example.com/v1/token', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ refresh_token: '{{secret:token}}' }),
+			}),
+			props: {
+				baseUrl: 'https://example.com',
+				userId: ownerIdFromStored('user-123'),
+				email: null,
+				request: sessionRequestContext('publisher-1', 'grace'),
+				storageContext: null,
+			},
+			env,
 		}),
-		props: {
-			baseUrl: 'https://example.com',
-			userId: ownerIdFromStored('user-123'),
-			email: null,
-			request: sessionRequestContext('publisher-1', 'grace'),
-			storageContext: null,
-		},
-		env,
-	})
+	)
 	await expect(expanded.request.text()).rejects.toThrow(
 		/Secret "token" was not found/,
 	)

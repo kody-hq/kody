@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -37,13 +38,15 @@ function createCaller(userId: string) {
 }
 
 async function bundleLines(runEnv: Env, userId: string, lines: Array<string>) {
-	return await buildKodyModuleBundle({
-		env: runEnv,
-		baseUrl: 'https://kody.dev',
-		userId,
-		sourceFiles: { 'entry.ts': lines.join('\n') },
-		entryPoint: 'entry.ts',
-	})
+	return await Effect.runPromise(
+		buildKodyModuleBundle({
+			env: runEnv,
+			baseUrl: 'https://kody.dev',
+			userId,
+			sourceFiles: { 'entry.ts': lines.join('\n') },
+			entryPoint: 'entry.ts',
+		}),
+	)
 }
 
 async function runBundle(

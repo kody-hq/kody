@@ -1,3 +1,4 @@
+import type * as Effect from 'effect/Effect'
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 
 import type { SearchMatch } from './search-format-types.ts'
@@ -10,7 +11,7 @@ import type { SearchCandidate } from './search-types.ts'
 
 export function queryMatchesSynthesizedProvider(input: {
 	query: string
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 }) {
 	return queryMatchesSynthesizedMcpServer(input)
 }
@@ -22,7 +23,7 @@ export function queryMatchesSynthesizedProvider(input: {
 export function collapseSynthesizedProviderMatches(input: {
 	query: string
 	candidates: Array<SearchCandidate>
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 }): Array<SearchMatch> {
 	const serversByKey = new Map(
 		listSynthesizedMcpServers(input.registry).map((server) => [

@@ -75,11 +75,13 @@ async function createPerson(prefix: string): Promise<Person> {
 	)
 		.bind(username, `${username}@example.com`, stableUserId, stableUserId)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		createdAt: new Date().toISOString(),
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			createdAt: new Date().toISOString(),
+		}),
+	)
 	return { username, stableUserId, personId: personIdFromStored(stableUserId) }
 }
 
@@ -88,19 +90,21 @@ async function createTeam(
 	members: Array<Person>,
 ): Promise<Team> {
 	const slug = `team-${crypto.randomUUID().slice(0, 8)}`
-	const created = await createOrganization(env.APP_DB, env, {
-		personId: owner.personId,
-		audit: {
-			appDb: env.APP_DB,
-			db: env.AUDIT_DB,
-			actorUserId: owner.stableUserId,
-			actorUsername: owner.username,
-			credentialKind: null,
-			credentialId: null,
-		},
-		slug,
-		displayName: 'Team',
-	})
+	const created = await Effect.runPromise(
+		createOrganization(env.APP_DB, env, {
+			personId: owner.personId,
+			audit: {
+				appDb: env.APP_DB,
+				db: env.AUDIT_DB,
+				actorUserId: owner.stableUserId,
+				actorUsername: owner.username,
+				credentialKind: null,
+				credentialId: null,
+			},
+			slug,
+			displayName: 'Team',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const row = await env.APP_DB.prepare(`SELECT id FROM orgs WHERE slug = ?`)
 		.bind(slug)
@@ -124,35 +128,39 @@ async function savePersonalSecret(
 ) {
 	const owner = personalOrgId(person.personId)
 	const name = 'probeToken'
-	await saveSecret({
-		env,
-		userId: owner,
-		scope: 'user',
-		name,
-		value,
-		audit: null,
-	})
-	await setSecretAllowedHosts({
-		env,
-		userId: owner,
-		scope: 'user',
-		name,
-		allowedHosts: ['upstream.example.com'],
-		audit: null,
-	})
+	await Effect.runPromise(
+		saveSecret({
+			env,
+			userId: owner,
+			scope: 'user',
+			name,
+			value,
+			audit: null,
+		}),
+	)
+	await Effect.runPromise(
+		setSecretAllowedHosts({
+			env,
+			userId: owner,
+			scope: 'user',
+			name,
+			allowedHosts: ['upstream.example.com'],
+			audit: null,
+		}),
+	)
 	if (!grantToOrg) return
-	const [credentialId] = await findCredentialIdsByLegacyName(
-		env.APP_DB,
-		owner,
-		{ type: 'secret', name },
+	const [credentialId] = await Effect.runPromise(
+		findCredentialIdsByLegacyName(env.APP_DB, owner, { type: 'secret', name }),
 	)
 	if (!credentialId) throw new Error('credential id not found')
-	await grantPersonalCredentialToOrg({
-		db: env.APP_DB,
-		ownerPersonId: person.personId,
-		credentialId,
-		orgId: grantToOrg,
-	})
+	await Effect.runPromise(
+		grantPersonalCredentialToOrg({
+			db: env.APP_DB,
+			ownerPersonId: person.personId,
+			credentialId,
+			orgId: grantToOrg,
+		}),
+	)
 }
 
 function caller(
@@ -185,12 +193,13 @@ function caller(
 }
 
 async function buildProbe() {
-	return await buildKodyModuleBundle({
-		env,
-		baseUrl: 'https://kody.dev',
-		userId: 'probe-builder',
-		sourceFiles: {
-			'main.ts': `const SCENARIO = ${JSON.stringify(crypto.randomUUID())}
+	return await Effect.runPromise(
+		buildKodyModuleBundle({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId: 'probe-builder',
+			sourceFiles: {
+				'main.ts': `const SCENARIO = ${JSON.stringify(crypto.randomUUID())}
 export default async function main() {
 	const res = await fetch('https://upstream.example.com/probe', {
 		method: 'POST',
@@ -198,9 +207,10 @@ export default async function main() {
 	})
 	return { status: res.status, scenario: SCENARIO }
 }`,
-		},
-		entryPoint: 'main.ts',
-	})
+			},
+			entryPoint: 'main.ts',
+		}),
+	)
 }
 
 type Bundle = Awaited<ReturnType<typeof buildProbe>>

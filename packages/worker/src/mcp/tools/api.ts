@@ -6,10 +6,6 @@ import { z } from 'zod'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
-	outbound,
-	outboundCause,
-} from '@kody-internal/shared/effect/outbound.ts'
-import {
 	defaultExecutionResponseLimitBytes,
 	formatLimitedExecutionOutput,
 	limitExecutionResultValue,
@@ -27,9 +23,9 @@ import { isolateMemo } from '#worker/isolate-memo.ts'
 
 // The operation catalog builds zod schemas at module scope; load it on the
 // first api call instead of during platform startup (see startup-budget.md).
-const loadOpenApiInvoke: () => Promise<typeof OpenApiInvoke> = isolateMemo(
-	() => import('#worker/open-api/invoke.ts'),
-)
+// effect-migration: needs packages/worker/src/isolate-memo.ts:isolateMemo adapt the lazy Promise import to the Effect cache
+const loadOpenApiInvoke: () => Effect.Effect<typeof OpenApiInvoke, unknown> =
+	isolateMemo(() => import('#worker/open-api/invoke.ts'))
 
 export const apiToolDescription = [
 	'Call one Kody API operation directly: no sandbox, no execute quota. Same operations as the HTTP API at https://api.kody.codes/openapi.json.',
@@ -138,23 +134,19 @@ export function registerApiTool(agent: McpRegistrationAgent) {
 									}),
 								)
 							}
-							const { invokeApiOperation } = yield* outbound(
-								'mcp.api.loadOpenApiInvoke',
-								loadOpenApiInvoke,
-								{ timeout: 'Infinity' },
-							).pipe(Effect.mapError(outboundCause))
+							const { invokeApiOperation } = yield* loadOpenApiInvoke()
 							const result = yield* invokeApiOperation({
-									operationId,
-									params: params ?? {},
-									ctx: createApiInvocationContext({
-										env,
-										callerContext: { ...callerContext, user },
-										principal: { kind: 'mcp' },
-										...(agent.waitUntil
-											? { waitUntil: agent.waitUntil.bind(agent) }
-											: {}),
-									}),
-								})
+								operationId,
+								params: params ?? {},
+								ctx: createApiInvocationContext({
+									env,
+									callerContext: { ...callerContext, user },
+									principal: { kind: 'mcp' },
+									...(agent.waitUntil
+										? { waitUntil: agent.waitUntil.bind(agent) }
+										: {}),
+								}),
+							})
 							const limited = limitExecutionResultValue(
 								result ?? null,
 								defaultExecutionResponseLimitBytes,

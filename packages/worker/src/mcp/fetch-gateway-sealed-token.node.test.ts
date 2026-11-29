@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -90,8 +91,8 @@ beforeEach(() => {
 })
 
 test('fetch gateway seals token fields of a credential-filled response and fills them on egress', async () => {
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret('client-secret-value', ['auth.example.com']),
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(userSecret('client-secret-value', ['auth.example.com'])),
 	)
 	const seen: Array<string | null> = []
 	const globalFetch = vi.fn(async (outbound: Request) => {
@@ -135,11 +136,13 @@ test('fetch gateway seals token fields of a credential-filled response and fills
 })
 
 test('a token minted on a separate auth domain fills on the client secret approved hosts', async () => {
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret('client-secret-value', [
-			'login.example-auth.com',
-			'api.example.org',
-		]),
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(
+			userSecret('client-secret-value', [
+				'login.example-auth.com',
+				'api.example.org',
+			]),
+		),
 	)
 	const seen: Array<string | null> = []
 	const globalFetch = vi.fn(async (outbound: Request) => {
@@ -176,8 +179,10 @@ test('a token minted on a separate auth domain fills on the client secret approv
 })
 
 test('an Entra client-credentials token reaches its audience APIs with the secret approved only for login', async () => {
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret('client-secret-value', ['login.microsoftonline.com']),
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(
+			userSecret('client-secret-value', ['login.microsoftonline.com']),
+		),
 	)
 	const jwt = (aud: string) =>
 		`${Buffer.from('{"alg":"RS256"}').toString('base64url')}.${Buffer.from(JSON.stringify({ aud })).toString('base64url')}.sig`
@@ -259,24 +264,26 @@ test('an any-host JWT fill counts the host it was sent to for the caller that mi
 	try {
 		const record = vi
 			.spyOn(anyHostCallers, 'recordJwtSignAnyHostDestination')
-			.mockResolvedValue(undefined)
+			.mockReturnValue(Effect.succeed(undefined))
 		const seen: Array<string | null> = []
 		const globalFetch = vi.fn(async (outbound: Request) => {
 			seen.push(outbound.headers.get('authorization'))
 			return Response.json({ ok: true })
 		}) as unknown as typeof fetch
 		const runProps = { ...props, credentialClientBinding: 'run-a' }
-		const anyHost = await sealToken({
-			env,
-			value: 'signed-jwt',
-			to: {
-				org: props.userId,
-				binding: 'run-a',
-				domains: [anySealedTokenDomain],
-				source: 'jwt-sign',
-				anyHostPackageId: 'pkg-1',
-			},
-		})
+		const anyHost = await Effect.runPromise(
+			sealToken({
+				env,
+				value: 'signed-jwt',
+				to: {
+					org: props.userId,
+					binding: 'run-a',
+					domains: [anySealedTokenDomain],
+					source: 'jwt-sign',
+					anyHostPackageId: 'pkg-1',
+				},
+			}),
+		)
 		const pending: Array<Promise<unknown>> = []
 		await runEdge(
 			executeGatewayFetch({
@@ -299,16 +306,18 @@ test('an any-host JWT fill counts the host it was sent to for the caller that mi
 		expect(JSON.stringify(record.mock.calls)).not.toContain('signed-jwt')
 
 		record.mockClear()
-		const bound = await sealToken({
-			env,
-			value: 'bound-jwt',
-			to: {
-				org: props.userId,
-				binding: 'run-a',
-				domains: ['partner.example'],
-				source: 'jwt-sign',
-			},
-		})
+		const bound = await Effect.runPromise(
+			sealToken({
+				env,
+				value: 'bound-jwt',
+				to: {
+					org: props.userId,
+					binding: 'run-a',
+					domains: ['partner.example'],
+					source: 'jwt-sign',
+				},
+			}),
+		)
 		await runEdge(
 			executeGatewayFetch({
 				env,
@@ -327,8 +336,8 @@ test('an any-host JWT fill counts the host it was sent to for the caller that mi
 })
 
 test('a token exchanged for a secretJwtSign JWT fills on the signing secret approved hosts and names it when refused', async () => {
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret('unused', []),
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(userSecret('unused', [])),
 	)
 	const seen: Array<{ url: string; authorization: string | null }> = []
 	const globalFetch = vi.fn(async (outbound: Request) => {
@@ -348,27 +357,29 @@ test('a token exchanged for a secretJwtSign JWT fills on the signing secret appr
 	}) as unknown as typeof fetch
 	const runProps = { ...props, credentialClientBinding: 'run-a' }
 	// What secretJwtSign returns for aud https://oauth2.googleapis.com/token.
-	const jwt = await sealToken({
-		env,
-		value: 'signed-google-jwt',
-		to: {
-			org: props.userId,
-			binding: 'run-a',
-			domains: ['oauth2.googleapis.com'],
-			source: 'jwt-sign',
-			mintedWith: [
-				{
-					secret: 'gcpReadonlyServiceAccount',
-					scope: 'user',
-					hosts: [
-						'run.googleapis.com',
-						'sqladmin.googleapis.com',
-						'logging.googleapis.com',
-					],
-				},
-			],
-		},
-	})
+	const jwt = await Effect.runPromise(
+		sealToken({
+			env,
+			value: 'signed-google-jwt',
+			to: {
+				org: props.userId,
+				binding: 'run-a',
+				domains: ['oauth2.googleapis.com'],
+				source: 'jwt-sign',
+				mintedWith: [
+					{
+						secret: 'gcpReadonlyServiceAccount',
+						scope: 'user',
+						hosts: [
+							'run.googleapis.com',
+							'sqladmin.googleapis.com',
+							'logging.googleapis.com',
+						],
+					},
+				],
+			},
+		}),
+	)
 	const send = (request: Request) =>
 		runEdge(executeGatewayFetch({ env, props: runProps, request, globalFetch }))
 	const token = (await (
@@ -409,24 +420,26 @@ test('a refused token minted with another package secret names it without a link
 	const globalFetch = vi.fn(async () =>
 		Response.json({ ok: true }),
 	) as unknown as typeof fetch
-	const token = await sealToken({
-		env,
-		value: 'ya29.opaque-google-token',
-		to: {
-			org: props.userId,
-			binding: 'run-a',
-			domains: ['oauth2.googleapis.com'],
-			source: 'token-response',
-			mintedWith: [
-				{
-					secret: 'gcpPackageKey',
-					scope: 'package',
-					bucket: 'pkg-google',
-					hosts: ['run.googleapis.com'],
-				},
-			],
-		},
-	})
+	const token = await Effect.runPromise(
+		sealToken({
+			env,
+			value: 'ya29.opaque-google-token',
+			to: {
+				org: props.userId,
+				binding: 'run-a',
+				domains: ['oauth2.googleapis.com'],
+				source: 'token-response',
+				mintedWith: [
+					{
+						secret: 'gcpPackageKey',
+						scope: 'package',
+						bucket: 'pkg-google',
+						hosts: ['run.googleapis.com'],
+					},
+				],
+			},
+		}),
+	)
 	await expect(
 		runEdge(
 			executeGatewayFetch({

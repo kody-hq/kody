@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -32,7 +33,7 @@ vi.mock('#worker/orgs/repo.ts', () => ({
 }))
 
 vi.mock('#worker/credentials/allowed-packages-safety-window.ts', () => ({
-	allowDuringAllowedPackagesSafetyWindow: vi.fn(async () => false),
+	allowDuringAllowedPackagesSafetyWindow: vi.fn(() => Effect.sync(() => false)),
 }))
 
 vi.mock('#worker/credentials/allowed-packages-would-block.ts', () => ({
@@ -93,12 +94,14 @@ beforeEach(() => {
 	mockModule.getCommunityForkByForkedPackageId.mockReset()
 	mockModule.getOrgById.mockReset()
 	mockModule.scheduleAllowedPackagesWouldBlock.mockReset()
-	mockModule.getSavedPackageById.mockResolvedValue(savedPackage)
-	mockModule.getOrgById.mockResolvedValue(null)
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(savedPackage))
+	mockModule.getOrgById.mockReturnValue(Effect.succeed(null))
 })
 
 test('self-authored package outside a non-empty list is refused and records a would-block marker', async () => {
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(null)
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValue(
+		Effect.succeed(null),
+	)
 	await expect(
 		assertPackageCanAccessResolvedSecret(accessInput()),
 	).rejects.toBeInstanceOf(PackageSecretAccessDeniedError)
@@ -115,7 +118,9 @@ test('self-authored package outside a non-empty list is refused and records a wo
 })
 
 test('adopted fork outside a non-empty list is refused and records adopted', async () => {
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(adoptedFork)
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValue(
+		Effect.succeed(adoptedFork),
+	)
 	await expect(
 		assertPackageCanAccessResolvedSecret(accessInput()),
 	).rejects.toBeInstanceOf(PackageSecretAccessDeniedError)
@@ -127,7 +132,9 @@ test('adopted fork outside a non-empty list is refused and records adopted', asy
 })
 
 test('no marker when the list is empty or already lists the package', async () => {
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(null)
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValue(
+		Effect.succeed(null),
+	)
 	await expect(
 		assertPackageCanAccessResolvedSecret(
 			accessInput({ resolved: { ...lockedElsewhere, allowedPackages: [] } }),
@@ -145,12 +152,16 @@ test('no marker when the list is empty or already lists the package', async () =
 
 test('no marker on paths that already deny or skip the exception', async () => {
 	// Unadopted fork: denied as before.
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(unadoptedFork)
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValue(
+		Effect.succeed(unadoptedFork),
+	)
 	await expect(
 		assertPackageCanAccessResolvedSecret(accessInput()),
 	).rejects.toBeInstanceOf(PackageSecretAccessDeniedError)
 	// Mutate: always requires the list.
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(null)
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValue(
+		Effect.succeed(null),
+	)
 	await expect(
 		assertPackageCanAccessResolvedSecret(accessInput({ intent: 'mutate' })),
 	).rejects.toBeInstanceOf(PackageSecretAccessDeniedError)

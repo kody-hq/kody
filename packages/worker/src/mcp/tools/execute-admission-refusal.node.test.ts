@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AccessControlModule from '#mcp/capabilities/access-control.ts'
@@ -33,8 +34,9 @@ vi.mock(
 	'#mcp/capabilities/access-control.ts',
 	async (importOriginal: () => Promise<typeof AccessControlModule>) => ({
 		...(await importOriginal()),
-		resolveCallerFeatureFlags: async () => ({ 'mcp-events-extension': false }),
-		callerFeatureFlagEvaluationFailure: async () => null,
+		resolveCallerFeatureFlags: () =>
+			Effect.sync(() => ({ 'mcp-events-extension': false })),
+		callerFeatureFlagEvaluationFailure: () => Effect.sync(() => null),
 	}),
 )
 

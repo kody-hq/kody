@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { buildCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
 import type { Capability } from '#mcp/capabilities/types.ts'
@@ -26,7 +27,7 @@ function capability(
 		source: 'builtin',
 		inputSchema: { type: 'object', properties: {} },
 		inputTypeDefinition: '',
-		handler: async () => null,
+		handler: () => Effect.succeed(null),
 	}
 }
 

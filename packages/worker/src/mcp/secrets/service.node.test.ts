@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -797,10 +798,12 @@ test('package insert marks unread defaults; later secretSet repairs untouched de
 	const packageContext = ctx('pkg-unread')
 	const readSpy = vi
 		.spyOn(packageManifestPlacement, 'readDeclaredPackageSecretFillPlacement')
-		.mockResolvedValueOnce({
-			status: 'unread',
-			reason: 'manifest_load_failed',
-		})
+		.mockReturnValueOnce(
+			Effect.succeed({
+				status: 'unread',
+				reason: 'manifest_load_failed',
+			}),
+		)
 
 	const inserted = await saveSecret({
 		env,
@@ -831,10 +834,12 @@ test('package insert marks unread defaults; later secretSet repairs untouched de
 		}),
 	])
 
-	readSpy.mockResolvedValueOnce({
-		status: 'applied',
-		placement: { body: true },
-	})
+	readSpy.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'applied',
+			placement: { body: true },
+		}),
+	)
 	const repaired = await saveSecret({
 		env,
 		userId,
@@ -857,10 +862,12 @@ test('package insert marks unread defaults; later secretSet repairs untouched de
 			 WHERE name = 'refreshToken'`,
 		)
 		.run(JSON.stringify({ headers: true }))
-	readSpy.mockResolvedValueOnce({
-		status: 'applied',
-		placement: { body: true },
-	})
+	readSpy.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'applied',
+			placement: { body: true },
+		}),
+	)
 	const ownerWins = await saveSecret({
 		env,
 		userId,
@@ -884,8 +891,12 @@ test('a placement repair that fails rolls back the value write with it', async (
 	const packageContext = ctx('pkg-repair')
 	const readSpy = vi
 		.spyOn(packageManifestPlacement, 'readDeclaredPackageSecretFillPlacement')
-		.mockResolvedValueOnce({ status: 'unread', reason: 'manifest_load_failed' })
-		.mockResolvedValueOnce({ status: 'unread', reason: 'manifest_load_failed' })
+		.mockReturnValueOnce(
+			Effect.succeed({ status: 'unread', reason: 'manifest_load_failed' }),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed({ status: 'unread', reason: 'manifest_load_failed' }),
+		)
 	for (const name of ['single', 'batched']) {
 		await saveSecret({
 			env,
@@ -921,7 +932,9 @@ test('a placement repair that fails rolls back the value write with it', async (
 		},
 	} as D1Database
 	const failingEnv = { ...env, APP_DB: failingDb }
-	readSpy.mockResolvedValue({ status: 'applied', placement: { body: true } })
+	readSpy.mockReturnValue(
+		Effect.succeed({ status: 'applied', placement: { body: true } }),
+	)
 
 	await expect(
 		saveSecret({
@@ -1130,10 +1143,10 @@ test('a new credential records the opt-in its website form passes; a copied orig
 	})
 	if (!owner.found || !code.found) throw new Error('expected both credentials')
 	await expect(
-		readFillPlacementOptIn(env.APP_DB, owner.credentialId!),
+		Effect.runPromise(readFillPlacementOptIn(env.APP_DB, owner.credentialId!)),
 	).resolves.toEqual({ query: false, path: false, body: true })
 	await expect(
-		readFillPlacementOptIn(env.APP_DB, code.credentialId!),
+		Effect.runPromise(readFillPlacementOptIn(env.APP_DB, code.credentialId!)),
 	).resolves.toEqual({ query: false, path: false, body: false })
 })
 
@@ -1161,6 +1174,6 @@ test('a website save of an existing credential records its opt-in even when plac
 	})
 	if (!found.found) throw new Error('expected the credential')
 	await expect(
-		readFillPlacementOptIn(env.APP_DB, found.credentialId!),
+		Effect.runPromise(readFillPlacementOptIn(env.APP_DB, found.credentialId!)),
 	).resolves.toEqual({ query: true, path: false, body: false })
 })

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -44,11 +45,12 @@ vi.mock(
 		...(await importOriginal<
 			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
 		>()),
-		readFillPlacementOptIn: async () => ({
-			query: true,
-			path: true,
-			body: true,
-		}),
+		readFillPlacementOptIn: () =>
+			Effect.sync(() => ({
+				query: true,
+				path: true,
+				body: true,
+			})),
 	}),
 )
 
@@ -105,11 +107,13 @@ const props = {
 type GatewayProps = Parameters<typeof expandSecretPlaceholders>[0]['props']
 
 const expand = async (request: Request, runProps: GatewayProps = props) => {
-	const { request: expanded, bodyFillDone } = await expandSecretPlaceholders({
-		request,
-		props: runProps,
-		env,
-	})
+	const { request: expanded, bodyFillDone } = await Effect.runPromise(
+		expandSecretPlaceholders({
+			request,
+			props: runProps,
+			env,
+		}),
+	)
 	// Body placeholders resolve while the body streams. Drain a clone so
 	// placement / host-denial errors surface on expand, while the returned
 	// Request still has a readable body for assertions.
@@ -248,7 +252,7 @@ test('fetch gateway blocks or expands secret placeholders based on host approval
 		})
 	const resolveSpy = vi
 		.spyOn(secretService, 'resolveSecret')
-		.mockResolvedValue(userSecret('secret-value', []))
+		.mockReturnValue(Effect.succeed(userSecret('secret-value', [])))
 
 	expect(await readHostApprovals(expand(createRequest()))).toEqual({
 		entries: [
@@ -263,7 +267,9 @@ test('fetch gateway blocks or expands secret placeholders based on host approval
 		bulkApprovalUrl: null,
 	})
 
-	resolveSpy.mockResolvedValue(userSecret('secret-value', ['example.com']))
+	resolveSpy.mockReturnValue(
+		Effect.succeed(userSecret('secret-value', ['example.com'])),
+	)
 	const transformed = await expand(createRequest())
 	expect(transformed.headers.get('Authorization')).toBe('Bearer secret-value')
 	expect(await transformed.text()).toBe(JSON.stringify({ query: 'me' }))
@@ -272,8 +278,10 @@ test('fetch gateway blocks or expands secret placeholders based on host approval
 test('fetch gateway fills placeholders in the URL path and query on an allowed host', async () => {
 	const resolveSpy = vi
 		.spyOn(secretService, 'resolveSecret')
-		.mockImplementation(async ({ name }) =>
-			userSecret(`${name}-value`, ['api.telegram.org', 'api.example.com']),
+		.mockImplementation(({ name }) =>
+			Effect.sync(() =>
+				userSecret(`${name}-value`, ['api.telegram.org', 'api.example.com']),
+			),
 		)
 
 	// Request serialization percent-encodes `{` / `}` in the path.
@@ -310,11 +318,12 @@ test('fetch gateway fills placeholders in the URL path and query on an allowed h
 })
 
 test('fetch gateway URL fill keeps routing and unrelated query bytes as written', async () => {
-	vi.spyOn(secretService, 'resolveSecret').mockImplementation(
-		async ({ name }) =>
+	vi.spyOn(secretService, 'resolveSecret').mockImplementation(({ name }) =>
+		Effect.sync(() =>
 			userSecret(name === 'routey' ? '../admin?x#y' : `${name}-value`, [
 				'api.example.com',
 			]),
+		),
 	)
 
 	const encodedPath = await expand(
@@ -342,12 +351,15 @@ test('fetch gateway URL fill keeps routing and unrelated query bytes as written'
 })
 
 test('gateway warns on 4xx when a path fill encoded routing characters from a credential', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
-	vi.spyOn(secretService, 'resolveSecret').mockImplementation(
-		async ({ name }) =>
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
+	vi.spyOn(secretService, 'resolveSecret').mockImplementation(({ name }) =>
+		Effect.sync(() =>
 			userSecret(name === 'webhookPath' ? 'T000/B000/xxx' : `${name}-value`, [
 				'hooks.example.com',
 			]),
+		),
 	)
 	const seen: Array<Request> = []
 	const globalFetch = vi.fn(async (outbound: Request) => {
@@ -407,8 +419,8 @@ test('gateway warns on 4xx when a path fill encoded routing characters from a cr
 })
 
 test('fetch gateway keeps byte bodies as bytes, adding no Content-Type', async () => {
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret('secret-value', ['api.example.com']),
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(userSecret('secret-value', ['api.example.com'])),
 	)
 	const encoder = new TextEncoder()
 	const headerOnly = await expand(
@@ -432,11 +444,12 @@ test('fetch gateway keeps byte bodies as bytes, adding no Content-Type', async (
 })
 
 test('fetch gateway fills placeholders in JSON, form, and text bodies on an allowed host', async () => {
-	vi.spyOn(secretService, 'resolveSecret').mockImplementation(
-		async ({ name }) =>
+	vi.spyOn(secretService, 'resolveSecret').mockImplementation(({ name }) =>
+		Effect.sync(() =>
 			userSecret(name === 'quoted' ? 'pa"ss\\word' : `${name}-value`, [
 				'api.example.com',
 			]),
+		),
 	)
 	const send = (contentType: string, body: string) =>
 		expand(
@@ -500,13 +513,13 @@ test('fetch gateway fills placeholders in JSON, form, and text bodies on an allo
 })
 
 test('fetch gateway fills placeholders in one pass across headers, URL, and body', async () => {
-	vi.spyOn(secretService, 'resolveSecret').mockImplementation(
-		async ({ name }) => {
+	vi.spyOn(secretService, 'resolveSecret').mockImplementation(({ name }) =>
+		Effect.sync(() => {
 			if (name === 'token') {
 				return userSecret('{{secret:apiKey}}', ['api.example.com'])
 			}
 			return userSecret(`${name}-value`, ['api.example.com'])
-		},
+		}),
 	)
 
 	const expanded = await expand(
@@ -541,15 +554,15 @@ test('fetch gateway fills placeholders in one pass across headers, URL, and body
 
 test('fetch gateway stream body keeps single-pass fill when a value recombines with the next chunk', async () => {
 	// Hosted and local (--local → gatewayFetchStream) share createPlaceholderFillStream.
-	vi.spyOn(secretService, 'resolveSecret').mockImplementation(
-		async ({ name }) => {
+	vi.spyOn(secretService, 'resolveSecret').mockImplementation(({ name }) =>
+		Effect.sync(() => {
 			if (name === 'token') {
 				// Value ends with an unclosed opener so a naive carry of filled
 				// bytes plus the next chunk would form {{secret:apiKey}}.
 				return userSecret('prefix-{{secret:api', ['api.example.com'])
 			}
 			return userSecret('api-key-value', ['api.example.com'])
-		},
+		}),
 	)
 
 	const encoder = new TextEncoder()
@@ -575,21 +588,22 @@ test('fetch gateway stream body keeps single-pass fill when a value recombines w
 
 test('fetch gateway fills integration-token placeholders without nested expansion', async () => {
 	vi.spyOn(credentialResolution, 'resolveCredential').mockImplementation(
-		async ({ credential }) => {
-			if (credential.use === 'integration-token') {
+		({ credential }) =>
+			Effect.sync(() => {
+				if (credential.use === 'integration-token') {
+					expect(credential).toMatchObject({
+						name: 'github',
+						requestHost: 'api.github.com',
+					})
+					return '{{secret:apiKey}}'
+				}
 				expect(credential).toMatchObject({
-					name: 'github',
+					use: 'secret',
+					name: 'apiKey',
 					requestHost: 'api.github.com',
 				})
-				return '{{secret:apiKey}}'
-			}
-			expect(credential).toMatchObject({
-				use: 'secret',
-				name: 'apiKey',
-				requestHost: 'api.github.com',
-			})
-			return userSecret('api-key-value', ['api.github.com'])
-		},
+				return userSecret('api-key-value', ['api.github.com'])
+			}),
 	)
 	const sent = await expand(
 		new Request('https://api.github.com/user', {
@@ -607,14 +621,15 @@ test('fetch gateway fills integration-token placeholders without nested expansio
 
 test('fetch gateway fills integration tokens in the body against the integration hosts', async () => {
 	vi.spyOn(credentialResolution, 'resolveCredential').mockImplementation(
-		async ({ credential }) => {
-			expect(credential).toMatchObject({
-				use: 'integration-token',
-				name: 'github',
-				requestHost: 'api.github.com',
-			})
-			return 'gho_value'
-		},
+		({ credential }) =>
+			Effect.sync(() => {
+				expect(credential).toMatchObject({
+					use: 'integration-token',
+					name: 'github',
+					requestHost: 'api.github.com',
+				})
+				return 'gho_value'
+			}),
 	)
 	const sent = await expand(
 		new Request('https://api.github.com/graphql', {
@@ -629,7 +644,9 @@ test('fetch gateway fills integration tokens in the body against the integration
 test('fetch gateway headers-only fills headers and sends a body that quotes placeholder syntax verbatim', async () => {
 	const resolveSpy = vi
 		.spyOn(secretService, 'resolveSecret')
-		.mockResolvedValue(userSecret('secret-value', ['api.example.com']))
+		.mockReturnValue(
+			Effect.succeed(userSecret('secret-value', ['api.example.com'])),
+		)
 	const issueBody = JSON.stringify({
 		title: 'Placeholder docs',
 		body: 'Use {{secret:githubToken|scope=user}} or {{secret:githubToken}} in a header.',
@@ -659,7 +676,9 @@ test('fetch gateway headers-only fills headers and sends a body that quotes plac
 test('fetch gateway refuses a placeholder over plain HTTP, naming the slot and host, before resolving', async () => {
 	const resolveSpy = vi
 		.spyOn(secretService, 'resolveSecret')
-		.mockResolvedValue(userSecret('secret-value', ['api.example.com']))
+		.mockReturnValue(
+			Effect.succeed(userSecret('secret-value', ['api.example.com'])),
+		)
 	const credentialSpy = vi.spyOn(credentialResolution, 'resolveCredential')
 	const requests = [
 		() =>
@@ -720,8 +739,8 @@ test('fetch gateway refuses a placeholder in the URL host or user info', async (
 })
 
 test('fetch gateway refuses a body placeholder on a host the secret does not allow, naming the slot and host', async () => {
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret('secret-value', ['bsky.social']),
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(userSecret('secret-value', ['bsky.social'])),
 	)
 	const refused = expand(
 		new Request('https://evil.example/xrpc/session', {
@@ -748,8 +767,8 @@ test('fetch gateway refuses a body placeholder on a host the secret does not all
 		},
 	)
 
-	vi.spyOn(credentialResolution, 'resolveCredential').mockRejectedValueOnce(
-		new IntegrationHostNotAllowedError('github', 'evil.example'),
+	vi.spyOn(credentialResolution, 'resolveCredential').mockReturnValueOnce(
+		Effect.fail(new IntegrationHostNotAllowedError('github', 'evil.example')),
 	)
 	await expect(
 		expand(
@@ -766,15 +785,14 @@ test('fetch gateway refuses a body placeholder on a host the secret does not all
 })
 
 test('fetch gateway bulk host approval uses the secret scope, not the package runtime context', async () => {
-	vi.spyOn(packageRepo, 'getSavedPackageById').mockResolvedValue(
-		savedPackage('pkg-1', 'example-package'),
+	vi.spyOn(packageRepo, 'getSavedPackageById').mockReturnValue(
+		Effect.succeed(savedPackage('pkg-1', 'example-package')),
 	)
-	vi.spyOn(
-		communityRepo,
-		'getCommunityForkByForkedPackageId',
-	).mockResolvedValue(null)
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret('secret-value', [], ['pkg-1']),
+	vi.spyOn(communityRepo, 'getCommunityForkByForkedPackageId').mockReturnValue(
+		Effect.succeed(null),
+	)
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(userSecret('secret-value', [], ['pkg-1'])),
 	)
 
 	const approvals = await readHostApprovals(
@@ -801,15 +819,17 @@ test('fetch gateway requires package approval before resolving user secrets', as
 		})
 	const packageSpy = vi
 		.spyOn(packageRepo, 'getSavedPackageById')
-		.mockResolvedValue(savedPackage('pkg-1', 'example-package'))
+		.mockReturnValue(Effect.succeed(savedPackage('pkg-1', 'example-package')))
 	const forkSpy = vi
 		.spyOn(communityRepo, 'getCommunityForkByForkedPackageId')
-		.mockResolvedValue(communityFork('pkg-1', 'example-package'))
+		.mockReturnValue(Effect.succeed(communityFork('pkg-1', 'example-package')))
 	const resolveSpy = vi
 		.spyOn(secretService, 'resolveSecret')
-		.mockResolvedValueOnce(userSecret('secret-value', ['example.com'], []))
-		.mockResolvedValueOnce(
-			userSecret('secret-value', ['example.com'], ['pkg-1']),
+		.mockReturnValueOnce(
+			Effect.succeed(userSecret('secret-value', ['example.com'], [])),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed(userSecret('secret-value', ['example.com'], ['pkg-1'])),
 		)
 
 	await expect(expand(request(), packageRunProps('pkg-1'))).rejects.toSatisfy(
@@ -838,22 +858,26 @@ test('fetch gateway authorizes {{secret}} as the stamped package, not the import
 		grantedSecretAuthorityPackageIds: ['pkg-a', 'pkg-b'],
 	})
 	vi.spyOn(packageRepo, 'getSavedPackageById').mockImplementation(
-		async (_db, input) =>
-			input.packageId === 'pkg-a'
-				? savedPackage('pkg-a', 'wake-owner', { sourceId: 'source-a' })
-				: savedPackage('pkg-b', 'importer', { sourceId: 'source-b' }),
+		(_db, input) =>
+			Effect.sync(() =>
+				input.packageId === 'pkg-a'
+					? savedPackage('pkg-a', 'wake-owner', { sourceId: 'source-a' })
+					: savedPackage('pkg-b', 'importer', { sourceId: 'source-b' }),
+			),
 	)
 	vi.spyOn(
 		communityRepo,
 		'getCommunityForkByForkedPackageId',
-	).mockImplementation(async (_db, input) =>
-		communityFork(
-			input.forkedPackageId,
-			input.forkedPackageId === 'pkg-a' ? 'wake-owner' : 'importer',
+	).mockImplementation((_db, input) =>
+		Effect.sync(() =>
+			communityFork(
+				input.forkedPackageId,
+				input.forkedPackageId === 'pkg-a' ? 'wake-owner' : 'importer',
+			),
 		),
 	)
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret('secret-value', ['example.com'], ['pkg-a']),
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(userSecret('secret-value', ['example.com'], ['pkg-a'])),
 	)
 
 	// GHSA-5fv3: the package comes from the host-minted per-package binding
@@ -897,29 +921,35 @@ test('fetch gateway gates integration tokens by the connection grant and require
 		})
 	const packageSpy = vi
 		.spyOn(packageRepo, 'getSavedPackageById')
-		.mockResolvedValue(savedPackage('pkg-1', 'example-package'))
+		.mockReturnValue(Effect.succeed(savedPackage('pkg-1', 'example-package')))
 	const forkSpy = vi
 		.spyOn(communityRepo, 'getCommunityForkByForkedPackageId')
-		.mockResolvedValue(communityFork('pkg-1', 'example-package'))
+		.mockReturnValue(Effect.succeed(communityFork('pkg-1', 'example-package')))
 	const resolveSpy = vi
 		.spyOn(secretService, 'resolveSecret')
-		.mockResolvedValue(userSecret('oauth-access', ['example.com'], []))
+		.mockReturnValue(
+			Effect.succeed(userSecret('oauth-access', ['example.com'], [])),
+		)
 	const tokenSpy = vi
 		.spyOn(integrationCredentials, 'resolveIntegrationAccessToken')
-		.mockResolvedValue({
-			credentialId: 'cred-integration',
-			accessToken: 'oauth-access',
-		})
+		.mockReturnValue(
+			Effect.succeed({
+				credentialId: 'cred-integration',
+				accessToken: 'oauth-access',
+			}),
+		)
 	const grantSpy = vi
 		.spyOn(integrationPackageAccess, 'assertCanUseIntegration')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const joinedSpy = vi
 		.spyOn(integrationService, 'getJoinedIntegration')
-		.mockResolvedValue({
-			lane: 'user',
-			app: { apiBaseUrl: 'https://example.com' },
-			connection: { requiredHosts: ['example.com'] },
-		} as never)
+		.mockReturnValue(
+			Effect.succeed({
+				lane: 'user',
+				app: { apiBaseUrl: 'https://example.com' },
+				connection: { requiredHosts: ['example.com'] },
+			} as never),
+		)
 
 	// Integration-owned token names are gated by the connection grant, not
 	// secret allowed_packages.
@@ -967,19 +997,21 @@ test('fetch gateway gates integration tokens by the connection grant and require
 	)
 
 	// A host outside requiredHosts is refused before the token resolves.
-	joinedSpy.mockResolvedValue({
-		lane: 'user',
-		app: { apiBaseUrl: 'https://www.googleapis.com' },
-		connection: {
-			requiredHosts: ['www.googleapis.com', 'oauth2.googleapis.com'],
-		},
-	} as never)
+	joinedSpy.mockReturnValue(
+		Effect.succeed({
+			lane: 'user',
+			app: { apiBaseUrl: 'https://www.googleapis.com' },
+			connection: {
+				requiredHosts: ['www.googleapis.com', 'oauth2.googleapis.com'],
+			},
+		} as never),
+	)
 	await expect(
 		expand(integrationRequest('https://evil.example/steal')),
 	).rejects.toThrow('does not allow requests to host "evil.example"')
 
 	// A token without a joined connection is refused.
-	joinedSpy.mockResolvedValue(null)
+	joinedSpy.mockReturnValue(Effect.succeed(null))
 	await expect(
 		expand(integrationRequest('https://evil.example/steal')),
 	).rejects.toThrow('does not have a stored access token')
@@ -1015,7 +1047,9 @@ test('opt-out header controls secret resolution and strips itself from forwarded
 	expect(offTransformed.url).toBe('https://discord.com/api/channels/1/messages')
 	expect(resolveSpy).not.toHaveBeenCalled()
 
-	resolveSpy.mockResolvedValue(userSecret('secret-value', ['example.com']))
+	resolveSpy.mockReturnValue(
+		Effect.succeed(userSecret('secret-value', ['example.com'])),
+	)
 	const onTransformed = await expand(
 		new Request('https://example.com/api', {
 			method: 'POST',
@@ -1053,8 +1087,10 @@ test('fetch gateway preserves request bodies and honors opt-out for text and bin
 		new Uint8Array(await (await expand(request)).arrayBuffer())
 	const resolveSpy = vi
 		.spyOn(secretService, 'resolveSecret')
-		.mockResolvedValue(
-			userSecret('secret-value', ['discord.com', 'example.com']),
+		.mockReturnValue(
+			Effect.succeed(
+				userSecret('secret-value', ['discord.com', 'example.com']),
+			),
 		)
 
 	const boundary = '----TestBoundary123'
@@ -1117,18 +1153,20 @@ test('fetch gateway preserves request bodies and honors opt-out for text and bin
 		new TextDecoder('utf-8', { fatal: true }).decode(textMultipartBody),
 	).not.toThrow()
 	resolveSpy.mockClear()
-	resolveSpy.mockImplementation(async ({ name }) =>
-		name === 'discordBotToken'
-			? userSecret('secret-value', ['discord.com'])
-			: {
-					credentialId: null,
-					found: false,
-					value: null,
-					scope: null,
-					allowedHosts: [],
-					allowedPackages: [],
-					placement: null,
-				},
+	resolveSpy.mockImplementation(({ name }) =>
+		Effect.sync(() =>
+			name === 'discordBotToken'
+				? userSecret('secret-value', ['discord.com'])
+				: {
+						credentialId: null,
+						found: false,
+						value: null,
+						scope: null,
+						allowedHosts: [],
+						allowedPackages: [],
+						placement: null,
+					},
+		),
 	)
 	const transformedTextMultipart = await expand(
 		discordMultipart(textBoundary, textMultipartBody, {
@@ -1148,8 +1186,8 @@ test('fetch gateway preserves request bodies and honors opt-out for text and bin
 
 	// A multipart text part that intends a credential is filled.
 	resolveSpy.mockClear()
-	resolveSpy.mockResolvedValue(
-		userSecret('part-secret', ['discord.com', 'example.com']),
+	resolveSpy.mockReturnValue(
+		Effect.succeed(userSecret('part-secret', ['discord.com', 'example.com'])),
 	)
 	const fillBoundary = '----KodyFillMultipart'
 	const fillMultipartBody = concatBytes(
@@ -1173,8 +1211,8 @@ test('fetch gateway preserves request bodies and honors opt-out for text and bin
 	// BOM-prefixed JSON, binary, and opt-out bodies pass through byte-for-byte
 	// without resolution.
 	resolveSpy.mockClear()
-	resolveSpy.mockResolvedValue(
-		userSecret('secret-value', ['discord.com', 'example.com']),
+	resolveSpy.mockReturnValue(
+		Effect.succeed(userSecret('secret-value', ['discord.com', 'example.com'])),
 	)
 	const bomBody = concatBytes(
 		new Uint8Array([0xef, 0xbb, 0xbf]),
@@ -1196,7 +1234,9 @@ test('fetch gateway preserves request bodies and honors opt-out for text and bin
 	)
 	// Literal placeholders in otherwise-binary bodies fill when resolution is on.
 	resolveSpy.mockClear()
-	resolveSpy.mockResolvedValue(userSecret('bin-secret', ['example.com']))
+	resolveSpy.mockReturnValue(
+		Effect.succeed(userSecret('bin-secret', ['example.com'])),
+	)
 	const filledBinary = await bodyBytes(
 		new Request('https://example.com/upload', {
 			method: 'PUT',
@@ -1245,18 +1285,20 @@ test('fetch gateway derives Basic Auth header and enforces host approval', async
 	}
 	const resolveSpy = vi.spyOn(secretService, 'resolveSecret')
 	const mockPaypalSecrets = (hostsByName: Record<string, Array<string>>) =>
-		resolveSpy.mockImplementation(async ({ name }) =>
-			name in hostsByName
-				? userSecret(values[name]!, hostsByName[name]!)
-				: {
-						credentialId: null,
-						found: false,
-						value: null,
-						scope: null,
-						allowedHosts: [],
-						allowedPackages: [],
-						placement: null,
-					},
+		resolveSpy.mockImplementation(({ name }) =>
+			Effect.sync(() =>
+				name in hostsByName
+					? userSecret(values[name]!, hostsByName[name]!)
+					: {
+							credentialId: null,
+							found: false,
+							value: null,
+							scope: null,
+							allowedHosts: [],
+							allowedPackages: [],
+							placement: null,
+						},
+			),
 		)
 	const tokenRequest = (authorization: string, init: RequestInit = {}) =>
 		new Request('https://api-m.paypal.com/v1/oauth2/token', {
@@ -1341,7 +1383,7 @@ test('fetch gateway resolves path-only URLs against baseUrl and sets a default U
 test('gateway fetch records outbound_fetch usage metering', async () => {
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const fetchStub = vi.fn()
 	const waitUntil = vi.fn()
 	// Usage is recorded when the body ends, so drain it.
@@ -1472,8 +1514,8 @@ test('gateway fetch records outbound_fetch usage metering', async () => {
 	})
 	// A filled URL path meters only the host, never the secret.
 	fetchStub.mockClear()
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret('tok_path_value', ['example.com']),
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(userSecret('tok_path_value', ['example.com'])),
 	)
 	await gatewayFetch('/bot%7B%7Bsecret:token%7D%7D/getMe')
 	expect(fetchStub.mock.calls[0]?.[0]?.url).toBe(
@@ -1488,15 +1530,17 @@ test('gateway fetch records outbound_fetch usage metering', async () => {
 })
 
 test('leak: a substituted secret the remote echoes back is redacted before the caller sees it', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const values: Record<string, string> = {
 		apiToken: 'sk_live_echo_123456',
 		clientId: 'client-id',
 		clientSecret: 'client-secret',
 	}
 	vi.spyOn(secretService, 'resolveSecret').mockImplementation(
-		async ({ name }: { name: string }) =>
-			userSecret(values[name]!, ['api.example.com']),
+		({ name }: { name: string }) =>
+			Effect.sync(() => userSecret(values[name]!, ['api.example.com'])),
 	)
 	const encoder = new TextEncoder()
 	const echoFetch = vi.fn(async (request: Request) => {
@@ -1569,10 +1613,12 @@ test('leak: a substituted secret the remote echoes back is redacted before the c
 })
 
 test('leak: a secret filled into the body or URL is redacted from echoes in every encoding and from fetch errors', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const secret = 'app pass/"word"&1'
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret(secret, ['api.example.com']),
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(userSecret(secret, ['api.example.com'])),
 	)
 	const sentBodies: Array<string> = []
 	const echoFetch = vi.fn(async (request: Request) => {
@@ -1720,7 +1766,7 @@ const forever = { afterMs: Infinity }
 test('fetch gateway idle deadline resets on every body chunk', async () => {
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	// Six chunks 30ms apart: 180ms total, past the 100ms idle deadline.
 	const { fetchStub } = createTimedBodyFetch(
 		Array.from({ length: 6 }, () => ({ afterMs: 30 })),
@@ -1748,7 +1794,7 @@ test('fetch gateway idle deadline resets on every body chunk', async () => {
 test('fetch gateway aborts a silent hang after headers at the idle deadline', async () => {
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const { fetchStub, upstreamCancel } = createTimedBodyFetch([
 		{ afterMs: 0 },
 		forever,
@@ -1785,7 +1831,7 @@ test('fetch gateway aborts a silent hang after headers at the idle deadline', as
 test('fetch gateway stops a slow drip at the overall deadline', async () => {
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	// Every gap is under the idle deadline; only the overall cap can stop it.
 	const { fetchStub, upstreamCancel } = createTimedBodyFetch(
 		Array.from({ length: 100 }, () => ({ afterMs: 20 })),
@@ -1831,7 +1877,9 @@ test('fetch gateway stops a slow drip at the overall deadline', async () => {
 })
 
 test('fetch gateway default deadlines let steady chunks stream past a minute and stop at five minutes', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	vi.useFakeTimers()
 	try {
 		const { fetchStub, upstreamCancel } = createTimedBodyFetch(
@@ -1876,7 +1924,7 @@ test('fetch gateway default deadlines let steady chunks stream past a minute and
 test('fetch gateway meters an abandoned body once, at the overall deadline', async () => {
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const { fetchStub, upstreamCancel } = createTimedBodyFetch([
 		{ afterMs: 0 },
 		forever,
@@ -1900,7 +1948,9 @@ test('fetch gateway meters an abandoned body once, at the overall deadline', asy
 })
 
 test('fetch gateway forwards a caller abort after headers', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const { fetchStub } = createTimedBodyFetch([{ afterMs: 0 }, forever])
 	const caller = new AbortController()
 	const response = await runEdge(
@@ -1924,7 +1974,9 @@ test('fetch gateway forwards a caller abort after headers', async () => {
 })
 
 test('fetch gateway idle deadline ignores time the consumer spends not reading', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const { fetchStub } = createTimedBodyFetch([{ afterMs: 0 }, { afterMs: 0 }])
 	const response = await runEdge(
 		executeGatewayFetch({
@@ -1945,16 +1997,20 @@ test('fetch gateway provider placeholders: normalize mixed case, deny wrong host
 	const providerRequest = (url: string, placeholder: string) =>
 		new Request(url, { headers: { Authorization: `Bearer ${placeholder}` } })
 	const canonical = `{{secret/1password:${providerRef}}}`
-	vi.spyOn(providerService, 'getSecretProviderBinding').mockResolvedValue(null)
+	vi.spyOn(providerService, 'getSecretProviderBinding').mockReturnValue(
+		Effect.succeed(null),
+	)
 	const resolveSpy = vi
 		.spyOn(providerService, 'resolveProviderSecret')
-		.mockResolvedValue({
-			provider: '1password',
-			ref: providerRef,
-			canonicalRef: providerRef,
-			value: 'vault-password',
-			hosts: ['app.example.com'],
-		})
+		.mockReturnValue(
+			Effect.succeed({
+				provider: '1password',
+				ref: providerRef,
+				canonicalRef: providerRef,
+				value: 'vault-password',
+				hosts: ['app.example.com'],
+			}),
+		)
 	const userSecretSpy = vi.spyOn(secretService, 'resolveSecret')
 
 	const allowed = await expand(
@@ -1995,7 +2051,7 @@ test('fetch gateway provider placeholders: normalize mixed case, deny wrong host
 test('gateway fetch meters a cross-org package-app visit to the visiting org', async () => {
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const fetchStub = vi.fn(async () => new Response('ok', { status: 200 }))
 	try {
 		const response = await runEdge(

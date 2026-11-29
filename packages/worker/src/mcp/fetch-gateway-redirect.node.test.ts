@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -21,11 +22,12 @@ vi.mock(
 		...(await importOriginal<
 			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
 		>()),
-		readFillPlacementOptIn: async () => ({
-			query: true,
-			path: true,
-			body: true,
-		}),
+		readFillPlacementOptIn: () =>
+			Effect.sync(() => ({
+				query: true,
+				path: true,
+				body: true,
+			})),
 	}),
 )
 
@@ -99,9 +101,11 @@ beforeEach(() => {
 })
 
 test('stream body credential in a later chunk does not follow 307 to another host', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret('super-secret-token', ['api.example.com']),
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(userSecret('super-secret-token', ['api.example.com'])),
 	)
 	const encoder = new TextEncoder()
 	const body = new ReadableStream<Uint8Array>({
@@ -163,7 +167,9 @@ test('stream body credential in a later chunk does not follow 307 to another hos
 })
 
 test('ordinary streamed POST without credentials still follows a 302', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const encoder = new TextEncoder()
 	const body = new ReadableStream<Uint8Array>({
 		start(controller) {
@@ -208,7 +214,9 @@ test('ordinary streamed POST without credentials still follows a 302', async () 
 })
 
 test('ordinary redirect follow strips privileged headers across origins', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const fetchStub = vi.fn(async (request: Request) => {
 		if (request.url.includes('other.example.net')) {
 			expect(request.headers.get('authorization')).toBeNull()
@@ -246,7 +254,9 @@ test('ordinary redirect follow strips privileged headers across origins', async 
 })
 
 test('ordinary redirect follow does not downgrade https to http', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const fetchStub = vi.fn(async () => {
 		return new Response(null, {
 			status: 302,
@@ -274,7 +284,9 @@ test('ordinary redirect follow does not downgrade https to http', async () => {
 })
 
 test('outbound fetch to loopback, private, or metadata hosts is refused before sending', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const fetchStub = vi.fn(async () => new Response('internal', { status: 200 }))
 	for (const url of [
 		'http://169.254.169.254/latest/meta-data/',
@@ -300,7 +312,9 @@ test('outbound fetch to loopback, private, or metadata hosts is refused before s
 })
 
 test('a followed redirect to a private host is refused', async () => {
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const encoder = new TextEncoder()
 	const body = new ReadableStream<Uint8Array>({
 		start(controller) {

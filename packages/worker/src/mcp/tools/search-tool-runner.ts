@@ -3,7 +3,10 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { observeSessionToolCall } from '#worker/session-analytics/record.ts'
 import { attachGuestResultBlock } from '#worker/guest/guest-result-block.ts'
 import { recordSkillFileRead } from '#worker/package-registry/skill-read-events.ts'
@@ -155,20 +158,19 @@ export const runSearchTool = Effect.fn('mcp.runSearchTool')(function* (
 ) {
 	const observed: { searchTask: string | null } = { searchTask: null }
 	const result = yield* observeSessionToolCall({
-			env: input.env,
-			callerContext: input.callerContext,
-			tool: 'search',
-			conversationId: input.args.conversationId,
-			memoryContext: input.args.memoryContext,
-			waitUntil: input.waitUntil,
-			searchTask: () => observed.searchTask,
-			run: () =>
-				runEdge(runSearchToolWithoutGuestBlock({ ...input, observed })),
-		})
+		env: input.env,
+		callerContext: input.callerContext,
+		tool: 'search',
+		conversationId: input.args.conversationId,
+		memoryContext: input.args.memoryContext,
+		waitUntil: input.waitUntil,
+		searchTask: () => observed.searchTask,
+		run: () => runEdge(runSearchToolWithoutGuestBlock({ ...input, observed })),
+	})
 	return yield* attachGuestResultBlock(result, {
-			env: input.env,
-			callerContext: input.callerContext,
-		})
+		env: input.env,
+		callerContext: input.callerContext,
+	})
 })
 
 const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
@@ -349,11 +351,11 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 				const waitingContent = yield* Effect.gen(function* () {
 					const waiting = yield* settleWithBudget(
 						deriveWaitingItemsForStableUser({
-								env: env,
-								personId: callerUserId,
-								orgId: callerContext.request?.org.id ?? null,
-								email: callerContext.user?.email ?? '',
-							}),
+							env: env,
+							personId: callerUserId,
+							orgId: callerContext.request?.org.id ?? null,
+							email: callerContext.user?.email ?? '',
+						}),
 						SEARCH_WAITING_ITEMS_BUDGET_MS,
 					)
 					if (waiting.timedOut) endToEndPhaseTimings.waitingItemsTimedOut = true
@@ -381,8 +383,8 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 			if (!domainFilter && isAppCreationSearchQuery(trimmedQuery)) {
 				const appStartersStart = readMonotonicTimeMs()
 				const recommended = yield* listRecommendedAppStarters(env, {
-							budgetMs: SEARCH_APP_STARTERS_BUDGET_MS,
-						}).pipe(
+					budgetMs: SEARCH_APP_STARTERS_BUDGET_MS,
+				}).pipe(
 					Effect.catch((error) =>
 						Effect.sync(() => {
 							// Search still links the guide, without starter recommendations.
@@ -415,10 +417,10 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 		username = boundToTeamOrg
 			? boundOrgSlug
 			: yield* resolvePublicUsername({
-						db: env.APP_DB,
-						username: callerContext.user?.username ?? null,
-						email: callerContext.user?.email ?? null,
-					})
+					db: env.APP_DB,
+					username: callerContext.user?.username ?? null,
+					email: callerContext.user?.email ?? null,
+				})
 		endToEndPhaseTimings.usernameLookupMs = elapsedMs(usernameStart)
 		const rowAndRegistryLoadStart = readMonotonicTimeMs()
 		const searchRows = yield* loadSearchRowsAndRegistry({
@@ -500,18 +502,21 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 	})
 
 	return yield* Effect.gen(function* () {
-		const outcome = yield* legacy('sentry.searchSpan', () =>
-			Sentry.startSpan(
-				{
-					name: 'mcp.tool.search',
-					op: 'mcp.tool',
-					attributes: {
-						'mcp.tool': 'search',
+		const outcome = yield* outbound(
+			'sentry.searchSpan',
+			() =>
+				Sentry.startSpan(
+					{
+						name: 'mcp.tool.search',
+						op: 'mcp.tool',
+						attributes: {
+							'mcp.tool': 'search',
+						},
 					},
-				},
-				() => runEdge(runWithSearchDeadline(searchSpan)),
-			),
-		)
+					() => runEdge(runWithSearchDeadline(searchSpan)),
+				),
+			{ timeout: 'Infinity' },
+		).pipe(Effect.mapError(outboundCause))
 
 		if (outcome.mode === 'entity') {
 			const entityResult = formatEntityDetailMarkdown(outcome.detail, {
@@ -928,15 +933,15 @@ const recordSearchSkillRead = Effect.fnUntraced(function* (
 	const skillName = /^skills\/([^/]+)\//.exec(path)?.[1]
 	if (content === undefined || !skillName) return
 	yield* recordSkillFileRead({
-			env,
-			callerContext,
-			channel: 'search',
-			packageId: detail.record.id,
-			packageName: detail.record.name,
-			packageOwnerId: detail.record.userId,
-			publishedCommit: detail.publishedCommit ?? null,
-			path,
-			content,
-			hasManifest: detail.files[`skills/${skillName}/SKILL.md`] !== undefined,
-		})
+		env,
+		callerContext,
+		channel: 'search',
+		packageId: detail.record.id,
+		packageName: detail.record.name,
+		packageOwnerId: detail.record.userId,
+		publishedCommit: detail.publishedCommit ?? null,
+		path,
+		content,
+		hasManifest: detail.files[`skills/${skillName}/SKILL.md`] !== undefined,
+	})
 })

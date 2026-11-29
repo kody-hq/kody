@@ -155,16 +155,14 @@ export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
 		const packagesAndDependents = Effect.gen(function* () {
 			const packagesProbe = yield* probe(
 				listSavedPackagesByUserId(env.APP_DB, {
-						userId: user.stableUserId,
-					}),
+					userId: user.stableUserId,
+				}),
 			)
 			const pkgs = packagesProbe.ok ? packagesProbe.value : []
 			const [heldPublishesProbe, appsWithoutRunsAsProbe, appCallsDeniedProbe] =
 				yield* Effect.all(
 					[
-						probe(
-							listHeldForApprovalPackages(env.APP_DB, pkgs),
-						),
+						probe(listHeldForApprovalPackages(env.APP_DB, pkgs)),
 						probe(
 							appsWithoutRunsAs(env, user.stableUserId, user.personId, pkgs),
 						),
@@ -208,14 +206,12 @@ export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
 		] = yield* Effect.all(
 			[
 				readOnboardingChecklistDismissed({
-						env,
-						personId: user.actorStableUserId ?? user.stableUserId,
-					}).pipe(Effect.catch(() => Effect.succeed(true))),
+					env,
+					personId: user.actorStableUserId ?? user.stableUserId,
+				}).pipe(Effect.catch(() => Effect.succeed(true))),
 				userHasMcpOAuthGrants(env, user.actorStableUserId ?? user.stableUserId),
 				collectMcpServerSignals(env, user.stableUserId, input.waitUntil),
-				probe(
-					listJoinedIntegrations({ env, userId: user.stableUserId }),
-				),
+				probe(listJoinedIntegrations({ env, userId: user.stableUserId })),
 				probe(
 					listSecrets({
 						env,
@@ -234,22 +230,22 @@ export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
 				probeHasMemory(env.APP_DB, user.stableUserId),
 				probeHasJob(env, user.stableUserId),
 				readOfficialDiscordMembershipForUser({
-						env,
-						userId: user.userId,
-					}),
+					env,
+					userId: user.userId,
+				}),
 				// The viewer's own enablements in this org, never another member's.
 				probe(
 					listEnablementsForOrg({
-							db: env.APP_DB,
-							orgId: user.stableUserId,
-							enablerUserId: user.actorStableUserId ?? user.stableUserId,
-						}),
+						db: env.APP_DB,
+						orgId: user.stableUserId,
+						enablerUserId: user.actorStableUserId ?? user.stableUserId,
+					}),
 				),
 				probe(
 					listNoticesForViewer(env.APP_DB, {
-							userId: user.actorStableUserId ?? user.stableUserId,
-							orgId: user.stableUserId,
-						}),
+						userId: user.actorStableUserId ?? user.stableUserId,
+						orgId: user.stableUserId,
+					}),
 				),
 				collectSessionAnalyticsChoice(env.APP_DB, user),
 			],
@@ -266,25 +262,25 @@ export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
 		// A failed package probe leaves both inputs unknown so the checklist
 		// re-derives them itself.
 		const checklist = yield* deriveOnboardingChecklist({
-					env,
-					personId: user.actorStableUserId ?? user.stableUserId,
-					userId: user.stableUserId,
-					emailVerified: user.emailVerified,
-					hasMcpClient,
-					...(packagesProbe.ok && {
-						hasAccessWin: !!(
-							activationStamps?.first_search_at ||
-							activationStamps?.first_execute_at ||
-							firstMemory ||
-							packagesProbe.value.length
-						),
-						savedPackageCount: packagesProbe.value.length,
-					}),
-					now,
-				}).pipe(
+			env,
+			personId: user.actorStableUserId ?? user.stableUserId,
+			userId: user.stableUserId,
+			emailVerified: user.emailVerified,
+			hasMcpClient,
+			...(packagesProbe.ok && {
+				hasAccessWin: !!(
+					activationStamps?.first_search_at ||
+					activationStamps?.first_execute_at ||
+					firstMemory ||
+					packagesProbe.value.length
+				),
+				savedPackageCount: packagesProbe.value.length,
+			}),
+			now,
+		}).pipe(
 			Effect.catch(() =>
 				Effect.succeed({
-					items: [] as Awaited<
+					items: [] as Effect.Success<
 						ReturnType<typeof deriveOnboardingChecklist>
 					>['items'],
 					complete: true,
@@ -427,7 +423,10 @@ const userHasMcpOAuthGrants = Effect.fn('waiting.userHasMcpOAuthGrants')(
 		return yield* Effect.gen(function* () {
 			const helpers = yield* resolveOAuthHelpers<OAuthGrantListHelpers>(env)
 			if (!helpers) return false
-			const inbound = yield* loadInboundMcpConnectionState(helpers, stableUserId)
+			const inbound = yield* loadInboundMcpConnectionState(
+				helpers,
+				stableUserId,
+			)
 			return inbound.uniqueClientCount > 0
 		}).pipe(Effect.catch(() => Effect.succeed(false)))
 	},
@@ -441,17 +440,19 @@ const collectMcpServerSignals = Effect.fn('waiting.collectMcpServerSignals')(
 	) {
 		const settings = yield* listMcpServerSettings({ env, userId }).pipe(
 			Effect.catch(() =>
-				Effect.succeed([] as Awaited<ReturnType<typeof listMcpServerSettings>>),
+				Effect.succeed(
+					[] as Effect.Success<ReturnType<typeof listMcpServerSettings>>,
+				),
 			),
 		)
 		const enabled = settings.filter((server) => server.enabled)
 		if (enabled.length === 0) return [] as Array<WaitingMcpServerSignal>
 
 		const snapshot = yield* getCachedMcpClientHubServers({
-					env,
-					userId,
-					waitUntil,
-				}).pipe(
+			env,
+			userId,
+			waitUntil,
+		}).pipe(
 			Effect.map((s): Pick<McpClientHubSnapshot, 'servers'> | null => s),
 			// A hub blip must not invent reconnect cards for every enabled server.
 			Effect.catch(() => Effect.succeed(null)),
@@ -478,7 +479,7 @@ const collectMcpServerSignals = Effect.fn('waiting.collectMcpServerSignals')(
 )
 
 function reconnectableIntegrationAuth(
-	rows: Awaited<ReturnType<typeof listJoinedIntegrations>>,
+	rows: Effect.Success<ReturnType<typeof listJoinedIntegrations>>,
 ): Array<WaitingIntegrationAuthSignal> {
 	const items: Array<WaitingIntegrationAuthSignal> = []
 	for (const joined of rows) {
@@ -532,7 +533,7 @@ const appsWithoutRunsAs = Effect.fn('waiting.appsWithoutRunsAs')(function* (
 	env: WaitingEnv,
 	orgId: string,
 	personId: string,
-	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
+	packages: Effect.Success<ReturnType<typeof listSavedPackagesByUserId>>,
 ) {
 	const apps = packages.filter((pkg) => pkg.hasApp)
 	if (apps.length === 0) return []
@@ -550,9 +551,9 @@ const appsWithoutRunsAs = Effect.fn('waiting.appsWithoutRunsAs')(function* (
 		apps,
 		(pkg) =>
 			loadPackageAppRunsAs({
-					env,
-					scope: { orgId: ownerIdFromStored(orgId), packageId: pkg.id },
-				}).pipe(
+				env,
+				scope: { orgId: ownerIdFromStored(orgId), packageId: pkg.id },
+			}).pipe(
 				Effect.catch((error) => {
 					console.warn(
 						'waiting: could not read who an app runs as, so its app-runs-as item is omitted',
@@ -581,7 +582,7 @@ const appCallsDenied = Effect.fn('waiting.appCallsDenied')(function* (
 	env: WaitingEnv,
 	orgId: string,
 	personId: string,
-	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
+	packages: Effect.Success<ReturnType<typeof listSavedPackagesByUserId>>,
 	now: number,
 ) {
 	const apps = new Map(
@@ -626,7 +627,7 @@ const appCallsDenied = Effect.fn('waiting.appCallsDenied')(function* (
 })
 
 function lockedSavedPackages(
-	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
+	packages: Effect.Success<ReturnType<typeof listSavedPackagesByUserId>>,
 ) {
 	return packages
 		.filter((pkg) => isSavedPackageLocked(pkg.lockedAt))
@@ -681,10 +682,12 @@ const probeHasJob = Effect.fn('waiting.probeHasJob')(function* (
 	env: WaitingEnv,
 	userId: OwnerId,
 ) {
-	return yield* jobsData(env).countJobsForUser({ userId }).pipe(
-		Effect.map((count) => count > 0),
-		Effect.catch(() => Effect.succeed(null)),
-	)
+	return yield* jobsData(env)
+		.countJobsForUser({ userId })
+		.pipe(
+			Effect.map((count) => count > 0),
+			Effect.catch(() => Effect.succeed(null)),
+		)
 })
 
 const collectPendingEmailChange = Effect.fn(
@@ -721,12 +724,12 @@ const collectErrorRate = Effect.fn('waiting.collectErrorRate')(function* (
 	// `/account/activity`. Monthly usage_rollups never drop when the user
 	// ignores or resolves a run, so they cannot be the Waiting gate.
 	return yield* summarizeRunRecords({
-			env,
-			userId,
-			since: new Date(
-				now.getTime() - accountActivitySummaryWindowMs,
-			).toISOString(),
-		}).pipe(
+		env,
+		userId,
+		since: new Date(
+			now.getTime() - accountActivitySummaryWindowMs,
+		).toISOString(),
+	}).pipe(
 		Effect.map((summary) => ({
 			errorCount: summary.errors,
 			eventCount: summary.total,
@@ -739,17 +742,17 @@ const collectEntitlementCaps = Effect.fn('waiting.collectEntitlementCaps')(
 	function* (env: Env, user: DeriveWaitingUser, now: Date) {
 		return yield* Effect.gen(function* () {
 			const entitlement = yield* getUserEntitlement(env.APP_DB, {
-					userId: user.stableUserId,
-					// stableUserId is always an org id, so the plan resolves from its row.
-					email: null,
-				})
+				userId: user.stableUserId,
+				// stableUserId is always an org id, so the plan resolves from its row.
+				email: null,
+			})
 			const snapshot = yield* readEntitlementUsageSnapshot({
-						db: env.APP_DB,
-						env,
-						usageUserId: user.stableUserId,
-						entitlement,
-						now,
-					})
+				db: env.APP_DB,
+				env,
+				usageUserId: user.stableUserId,
+				entitlement,
+				now,
+			})
 			return snapshot.resources
 				.filter(
 					(row) =>

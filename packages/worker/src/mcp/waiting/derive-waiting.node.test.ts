@@ -37,8 +37,8 @@ type CountJobsForUser = ReturnType<
 >['countJobsForUser']
 
 const mockModule = vi.hoisted(() => ({
-	summarizeRunRecords: vi.fn<typeof runRecordsService.summarizeRunRecords>(
-		async () => ({
+	summarizeRunRecords: vi.fn<typeof runRecordsService.summarizeRunRecords>(() =>
+		Effect.sync(() => ({
 			since: new Date(0).toISOString(),
 			total: 0,
 			errors: 0,
@@ -46,11 +46,11 @@ const mockModule = vi.hoisted(() => ({
 			resolved: 0,
 			running: 0,
 			bySurface: [],
-		}),
+		})),
 	),
 	listJoinedIntegrations: vi.fn<
 		typeof integrationsService.listJoinedIntegrations
-	>(async () => []),
+	>(() => Effect.sync(() => [])),
 	listSecrets: vi.fn<
 		(
 			...args: Parameters<typeof secretsService.listSecrets>
@@ -58,16 +58,16 @@ const mockModule = vi.hoisted(() => ({
 	>(async () => []),
 	listSavedPackagesByUserId: vi.fn<
 		typeof packageRepo.listSavedPackagesByUserId
-	>(async () => []),
+	>(() => Effect.sync(() => [])),
 	listMemoriesByUserId: vi.fn<
 		(
 			...args: Parameters<typeof memoryRepo.listMemoriesByUserId>
 		) => Promise<Array<McpMemoryRow>>
 	>(async () => []),
-	countJobsForUser: vi.fn<CountJobsForUser>(async () => 0),
+	countJobsForUser: vi.fn<CountJobsForUser>(() => Effect.sync(() => 0)),
 	readOfficialDiscordMembershipForUser: vi.fn<
 		typeof guildMembership.readOfficialDiscordMembershipForUser
-	>(async () => false),
+	>(() => Effect.sync(() => false)),
 }))
 
 vi.mock('#worker/run-records/service.ts', () => ({
@@ -319,12 +319,16 @@ function stubEnv(stamps?: Parameters<typeof createStubDb>[0]) {
 
 function mockFirstUseProbesPresent(discordMember: boolean) {
 	mockModule.listMemoriesByUserId.mockResolvedValue([commuteMemory])
-	mockModule.listSavedPackagesByUserId.mockResolvedValue([demoPackage])
-	mockModule.countJobsForUser.mockResolvedValue(1)
-	mockModule.listJoinedIntegrations.mockResolvedValue([githubIntegration])
+	mockModule.listSavedPackagesByUserId.mockReturnValue(
+		Effect.succeed([demoPackage]),
+	)
+	mockModule.countJobsForUser.mockReturnValue(Effect.succeed(1))
+	mockModule.listJoinedIntegrations.mockReturnValue(
+		Effect.succeed([githubIntegration]),
+	)
 	mockModule.listSecrets.mockResolvedValue([apiKeySecret])
-	mockModule.readOfficialDiscordMembershipForUser.mockResolvedValue(
-		discordMember,
+	mockModule.readOfficialDiscordMembershipForUser.mockReturnValue(
+		Effect.succeed(discordMember),
 	)
 }
 
@@ -336,13 +340,15 @@ test('waiting error-rate card uses open Activity errors, not monthly rollups', a
 	const env = stubEnv()
 	const summary = { since, running: 0, bySurface: [] }
 
-	mockModule.summarizeRunRecords.mockResolvedValueOnce({
-		...summary,
-		total: 162103,
-		errors: 0,
-		ignored: 800,
-		resolved: 407,
-	})
+	mockModule.summarizeRunRecords.mockReturnValueOnce(
+		Effect.succeed({
+			...summary,
+			total: 162103,
+			errors: 0,
+			ignored: 800,
+			resolved: 407,
+		}),
+	)
 	const triaged = await collectWaitingSignals({ env, user, now })
 	expect(mockModule.summarizeRunRecords).toHaveBeenCalledWith({
 		env,
@@ -354,13 +360,15 @@ test('waiting error-rate card uses open Activity errors, not monthly rollups', a
 		buildWaitingItems(triaged, 'ada').map((item) => item.kind),
 	).not.toContain('error-rate')
 
-	mockModule.summarizeRunRecords.mockResolvedValueOnce({
-		...summary,
-		total: 20,
-		errors: 12,
-		ignored: 0,
-		resolved: 0,
-	})
+	mockModule.summarizeRunRecords.mockReturnValueOnce(
+		Effect.succeed({
+			...summary,
+			total: 20,
+			errors: 12,
+			ignored: 0,
+			resolved: 0,
+		}),
+	)
 	const open = await collectWaitingSignals({ env, user, now })
 	expect(open.errorRate).toEqual({ errorCount: 12, eventCount: 20 })
 	expect(
@@ -402,15 +410,19 @@ test('waiting first-use signals emit cards only when the probe knows they are mi
 	).toEqual([])
 
 	mockModule.listMemoriesByUserId.mockRejectedValueOnce(new Error('d1 blip'))
-	mockModule.countJobsForUser.mockRejectedValueOnce(new Error('jobs down'))
-	mockModule.listJoinedIntegrations.mockRejectedValueOnce(
-		new Error('integrations down'),
+	mockModule.countJobsForUser.mockReturnValueOnce(
+		Effect.fail(new Error('jobs down')),
+	)
+	mockModule.listJoinedIntegrations.mockReturnValueOnce(
+		Effect.fail(new Error('integrations down')),
 	)
 	mockModule.listSecrets.mockRejectedValueOnce(new Error('secrets down'))
-	mockModule.listSavedPackagesByUserId.mockRejectedValueOnce(
-		new Error('packages down'),
+	mockModule.listSavedPackagesByUserId.mockReturnValueOnce(
+		Effect.fail(new Error('packages down')),
 	)
-	mockModule.readOfficialDiscordMembershipForUser.mockResolvedValueOnce(null)
+	mockModule.readOfficialDiscordMembershipForUser.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	const unknown = await collectWaitingSignals({ env: stubEnv(), user })
 	expect(unknown.firstUseMissing).toEqual([])
 
@@ -436,7 +448,9 @@ test('waiting first-use signals emit cards only when the probe knows they are mi
 })
 
 test('waiting onboarding checklist reuses first-use probes and falls back to its own package count when the probe fails', async () => {
-	mockModule.listSavedPackagesByUserId.mockResolvedValueOnce([demoPackage])
+	mockModule.listSavedPackagesByUserId.mockReturnValueOnce(
+		Effect.succeed([demoPackage]),
+	)
 	const queries: Array<string> = []
 	const signals = await collectWaitingSignals({
 		env: {
@@ -466,8 +480,8 @@ test('waiting onboarding checklist reuses first-use probes and falls back to its
 		),
 	).toHaveLength(1)
 
-	mockModule.listSavedPackagesByUserId.mockRejectedValueOnce(
-		new Error('packages down'),
+	mockModule.listSavedPackagesByUserId.mockReturnValueOnce(
+		Effect.fail(new Error('packages down')),
 	)
 	const fallback = await collectWaitingSignals({
 		env: stubEnv({
@@ -497,40 +511,50 @@ test('waiting shows missing_refresh_token only for connections whose refresh is 
 		['github-kent', { access_token: 'gho_kent', scope: 'repo' }],
 		['google', { access_token: 'ya29', expires_in: 3599 }],
 	] as const) {
-		await actual.upsertIntegration({
-			env,
-			userId: user.stableUserId,
-			config: {
+		await Effect.runPromise(
+			actual.upsertIntegration({
+				env,
+				userId: user.stableUserId,
+				config: {
+					name,
+					tokenUrl: 'https://example.com/oauth/token',
+					flow: 'pkce',
+					clientId: `${name}-client`,
+					requiredHosts: ['example.com'],
+				},
+				audit: null,
+			}),
+		)
+		await Effect.runPromise(
+			persistIntegrationTokens({
+				env,
+				userId: user.stableUserId,
 				name,
-				tokenUrl: 'https://example.com/oauth/token',
-				flow: 'pkce',
-				clientId: `${name}-client`,
-				requiredHosts: ['example.com'],
-			},
-			audit: null,
-		})
-		await persistIntegrationTokens({
-			env,
-			userId: user.stableUserId,
-			name,
-			accessToken: tokenPayload.access_token,
-			refreshPolicy: inferIntegrationRefreshPolicy(tokenPayload),
-			audit: null,
-		})
-		await writeIntegrationAuthFailure({
-			db: env.APP_DB,
-			userId: user.stableUserId,
-			name,
-			reason: 'missing_refresh_token',
-			reconnectable: true,
-			expectedTokenRefreshedAt: null,
-		})
+				accessToken: tokenPayload.access_token,
+				refreshPolicy: inferIntegrationRefreshPolicy(tokenPayload),
+				audit: null,
+			}),
+		)
+		await Effect.runPromise(
+			writeIntegrationAuthFailure({
+				db: env.APP_DB,
+				userId: user.stableUserId,
+				name,
+				reason: 'missing_refresh_token',
+				reconnectable: true,
+				expectedTokenRefreshedAt: null,
+			}),
+		)
 	}
-	mockModule.listJoinedIntegrations.mockResolvedValueOnce(
-		await actual.listJoinedIntegrations({
-			env,
-			userId: user.stableUserId,
-		}),
+	mockModule.listJoinedIntegrations.mockReturnValueOnce(
+		Effect.succeed(
+			await Effect.runPromise(
+				actual.listJoinedIntegrations({
+					env,
+					userId: user.stableUserId,
+				}),
+			),
+		),
 	)
 
 	const signals = await collectWaitingSignals({ env: stubEnv(), user })

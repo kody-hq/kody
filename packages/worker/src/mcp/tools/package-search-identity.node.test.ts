@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -193,13 +194,13 @@ const noMatch = { recognized: true, match: null }
 test('package identity resolution is user-scoped, gates hidden matches, and skips unsafe lookups', async () => {
 	const hidden = createSavedPackage({ hidden: true })
 	mockModule.getSavedPackageById
-		.mockResolvedValueOnce(createSavedPackage())
-		.mockResolvedValueOnce(hidden)
-		.mockResolvedValueOnce(hidden)
-		.mockResolvedValueOnce(null)
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
+		.mockReturnValueOnce(Effect.succeed(hidden))
+		.mockReturnValueOnce(Effect.succeed(hidden))
+		.mockReturnValueOnce(Effect.succeed(null))
 	mockModule.resolveSavedPackageRef
-		.mockResolvedValueOnce(createSavedPackage())
-		.mockResolvedValueOnce(null)
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
+		.mockReturnValueOnce(Effect.succeed(null))
 
 	await expect(resolve()).resolves.toMatchObject({
 		recognized: true,
@@ -251,8 +252,12 @@ test('package identity resolution is user-scoped, gates hidden matches, and skip
 
 test('package identity match includes listingAhead only when the fork is behind', async () => {
 	mockModule.getSavedPackageById
-		.mockResolvedValueOnce({ ...createSavedPackage(), listingAhead: true })
-		.mockResolvedValueOnce({ ...createSavedPackage(), listingAhead: false })
+		.mockReturnValueOnce(
+			Effect.succeed({ ...createSavedPackage(), listingAhead: true }),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed({ ...createSavedPackage(), listingAhead: false }),
+		)
 
 	await expect(resolve()).resolves.toMatchObject({
 		recognized: true,

@@ -94,8 +94,8 @@ class MCPBase extends McpAgent<Env, State, Props> {
 								{ timeout: 'Infinity' },
 							).pipe(Effect.mapError(outboundCause))
 							yield* stampFirstMcpConnected(this.env.APP_DB, {
-									stableUserId: userId,
-								})
+								stableUserId: userId,
+							})
 							if (!before?.first_mcp_connected_at) {
 								scheduleKitSubscriberSync({
 									env: this.env,
@@ -179,7 +179,9 @@ class MCPBase extends McpAgent<Env, State, Props> {
 	override fetch(request: Request): Promise<Response> {
 		return runEdge(
 			runWithInboundRequestSignal(request.signal, () =>
-				runWithDynamicWorkerEvaluationBudget(() => super.fetch(request)),
+				runEdge(
+					runWithDynamicWorkerEvaluationBudget(() => super.fetch(request)),
+				),
 			),
 		)
 	}

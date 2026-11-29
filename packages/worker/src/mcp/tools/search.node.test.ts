@@ -110,7 +110,7 @@ function cap(
 		source: 'builtin',
 		inputSchema: { type: 'object' as const, properties: {} },
 		inputTypeDefinition: '',
-		handler: async () => null,
+		handler: () => Effect.succeed(null),
 		...overrides,
 	}
 }
@@ -425,7 +425,7 @@ test('searchUnified hides admin capabilities from non-admins in offline search',
 					idempotent: true,
 					requiredRole: 'admin',
 					inputSchema: { type: 'object', properties: {} },
-					handler: async () => null,
+					handler: () => Effect.succeed(null),
 				}),
 			],
 		},
@@ -442,7 +442,7 @@ test('searchUnified hides admin capabilities from non-admins in offline search',
 					readOnly: true,
 					idempotent: true,
 					inputSchema: { type: 'object', properties: {} },
-					handler: async () => null,
+					handler: () => Effect.succeed(null),
 				}),
 			],
 		},
@@ -537,16 +537,18 @@ test('buildSavedPackageSearchRows defers source loading and hydrates only top ma
 		}),
 		manifestPath: 'package.json',
 	})
-	sourceMocks.loadPackageSourceBySourceId.mockResolvedValueOnce({
-		source: { id: 'source-trace' },
-		manifest,
-		files: {
-			'package.json': '{}',
-			'README.md': `# Trace package\n\n${readmeBody}`,
-			'src/trace-processor.d.ts':
-				'/**\n * Trace failed processor service storage writes.\n */\nexport declare function traceProcessorFailure(messageId: string): Promise<void>\n',
-		},
-	})
+	sourceMocks.loadPackageSourceBySourceId.mockReturnValueOnce(
+		Effect.succeed({
+			source: { id: 'source-trace' },
+			manifest,
+			files: {
+				'package.json': '{}',
+				'README.md': `# Trace package\n\n${readmeBody}`,
+				'src/trace-processor.d.ts':
+					'/**\n * Trace failed processor service storage writes.\n */\nexport declare function traceProcessorFailure(messageId: string): Promise<void>\n',
+			},
+		}),
+	)
 	const buildRows = (record: PackageSearchRow['record']) =>
 		runEdge(
 			buildSavedPackageSearchRows({
@@ -605,8 +607,8 @@ test('buildSavedPackageSearchRows defers source loading and hydrates only top ma
 	expect(sourceMocks.loadPackageSourceBySourceId).toHaveBeenCalledTimes(1)
 
 	consoleWarn.mockImplementation(() => {})
-	sourceMocks.loadPackageSourceBySourceId.mockRejectedValueOnce(
-		new Error('missing-source'),
+	sourceMocks.loadPackageSourceBySourceId.mockReturnValueOnce(
+		Effect.fail(new Error('missing-source')),
 	)
 	const failedHydration = await buildRows(
 		packageRecord('package-123', 'user-123', {
@@ -829,7 +831,7 @@ test('searchUnified domain scoping: filter, browse, reject unknown, and overview
 						properties: { to: { type: 'string' } },
 						required: ['to'],
 					},
-					handler: async () => null,
+					handler: () => Effect.succeed(null),
 				}),
 				defineDomainCapability('email', {
 					name: 'emailMessageList',
@@ -840,7 +842,7 @@ test('searchUnified domain scoping: filter, browse, reject unknown, and overview
 					readOnly: true,
 					idempotent: true,
 					inputSchema: { type: 'object', properties: {} },
-					handler: async () => null,
+					handler: () => Effect.succeed(null),
 				}),
 			],
 		},
@@ -858,7 +860,7 @@ test('searchUnified domain scoping: filter, browse, reject unknown, and overview
 					readOnly: false,
 					idempotent: false,
 					inputSchema: { type: 'object', properties: {} },
-					handler: async () => null,
+					handler: () => Effect.succeed(null),
 				}),
 			],
 		},

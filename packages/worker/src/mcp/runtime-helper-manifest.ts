@@ -1,7 +1,10 @@
 // effect-edge: codemode provider execute callbacks
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	resolveProvider,
 	type ResolvedProvider,
@@ -25,7 +28,7 @@ import {
 	createPackageStorageKodyTools,
 } from '#worker/storage-runner.ts'
 import type { PackageWorkflowCreateInput } from '#worker/package-runtime/package-workflows.ts'
-import type { ComputedPackageImportTools } from '#worker/package-runtime/computed-package-import.ts'
+import type { ComputedPackageImportCallInput } from '#worker/package-runtime/computed-package-import.ts'
 import type {
 	PackageStaticCallMeterInput,
 	PackageStaticCallMeterTools,
@@ -116,6 +119,7 @@ export type CredentialClientToolOptions = {
 }
 
 export type EmailToolOptions = {
+	// effect-migration: needs packages/worker/src/package-invocations/module-execution.ts:emailTools expose Effect callbacks
 	getMessage: (messageId: string) => Promise<unknown>
 	getAttachment: (attachmentId: string) => Promise<unknown>
 }
@@ -141,7 +145,11 @@ export type PackageInvokeInput = {
 	options?: PackageInvokeOptions
 }
 
-export type { ComputedPackageImportTools }
+export type ComputedPackageImportTools = {
+	callDefault: (
+		input: ComputedPackageImportCallInput,
+	) => Effect.Effect<unknown, unknown>
+}
 
 export type PackageInvokeNormalizedInput = {
 	specifier: string
@@ -463,9 +471,11 @@ function createEmailKodyTools(
 							typeof args === 'object' && args !== null && 'message_id' in args
 								? String((args as { message_id: unknown }).message_id ?? '')
 								: ''
-						return legacy('emailTools.getMessage', () =>
-							emailTools.getMessage(messageId),
-						)
+						return outbound(
+							'emailTools.getMessage',
+							() => emailTools.getMessage(messageId),
+							{ timeout: 'Infinity' },
+						).pipe(Effect.mapError(outboundCause))
 					},
 				}),
 		...(context.capabilityMap.emailAttachmentGet
@@ -480,9 +490,11 @@ function createEmailKodyTools(
 										(args as { attachment_id: unknown }).attachment_id ?? '',
 									)
 								: ''
-						return legacy('emailTools.getAttachment', () =>
-							emailTools.getAttachment(attachmentId),
-						)
+						return outbound(
+							'emailTools.getAttachment',
+							() => emailTools.getAttachment(attachmentId),
+							{ timeout: 'Infinity' },
+						).pipe(Effect.mapError(outboundCause))
 					},
 				}),
 	}
@@ -524,8 +536,8 @@ function createStaticCallMeterRuntimeBridgeProvider(
 				execute: (args: unknown) =>
 					runEdge(
 						staticCallMeterTools.record(
-								(args ?? {}) as PackageStaticCallMeterInput,
-							),
+							(args ?? {}) as PackageStaticCallMeterInput,
+						),
 					),
 			},
 		},
@@ -542,13 +554,11 @@ function createComputedPackageImportRuntimeBridgeProvider(
 			callDefault: {
 				execute: (args: unknown) =>
 					runEdge(
-						legacy('computedPackageImportTools.callDefault', () =>
-							computedPackageImportTools.callDefault(
-								(args ?? {}) as {
-									specifier: string
-									params?: Record<string, unknown>
-								},
-							),
+						computedPackageImportTools.callDefault(
+							(args ?? {}) as {
+								specifier: string
+								params?: Record<string, unknown>
+							},
 						),
 					),
 			},
@@ -587,14 +597,14 @@ const runtimeHelperManifest: Array<RuntimeHelperManifestEntry> = [
 			return {
 				[INTEGRATION_RUNTIME_CONFIG_TOOL_NAME]: (args) =>
 					readIntegrationRuntimeConfig({
-							env: context.env,
-							callerContext: context.callerContext,
-							integrationGet,
-							packageStamp: attestedPackageStampFromCaller({
-								storageContext: context.callerContext.storageContext,
-							}).packageStamp,
-							args,
-						}),
+						env: context.env,
+						callerContext: context.callerContext,
+						integrationGet,
+						packageStamp: attestedPackageStampFromCaller({
+							storageContext: context.callerContext.storageContext,
+						}).packageStamp,
+						args,
+					}),
 			}
 		},
 	},
@@ -623,7 +633,11 @@ const runtimeHelperManifest: Array<RuntimeHelperManifestEntry> = [
 			return Object.fromEntries(
 				Object.entries(tools).map(([name, execute]) => [
 					name,
-					(args: unknown) => legacy<unknown>(name, () => execute(args)),
+					// effect-migration: needs packages/worker/src/storage-runner.ts:createPackageStorageKodyTools expose Effect handlers
+					(args: unknown) =>
+						outbound<unknown>(name, () => execute(args), {
+							timeout: 'Infinity',
+						}).pipe(Effect.mapError(outboundCause)),
 				]),
 			)
 		},

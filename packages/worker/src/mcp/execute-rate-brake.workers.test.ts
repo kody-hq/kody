@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { env, runInDurableObject } from 'cloudflare:test'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { UserMeter } from '#worker/entitlements/user-meter-do.ts'
@@ -25,7 +26,7 @@ async function seedOrg(input: {
 	stripePlan?: string | null
 	creditsEligible?: boolean
 }): Promise<SeededOrg> {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureCreditWalletTestSchema(env.APP_DB))
 	const email = `${input.label}-${crypto.randomUUID()}@example.com`
 	const stableUserId = testStableUserIdFromEmail(email)
 	const username = `${input.label}-${crypto.randomUUID().slice(0, 8)}`
@@ -42,15 +43,17 @@ async function seedOrg(input: {
 			stableUserId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: 'free',
-		stripeCustomerId: null,
-		stripePlan: input.stripePlan ?? null,
-		stripeCreditsEligible: input.creditsEligible ? 1 : 0,
-		createdAt: now.toISOString(),
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: 'free',
+			stripeCustomerId: null,
+			stripePlan: input.stripePlan ?? null,
+			stripeCreditsEligible: input.creditsEligible ? 1 : 0,
+			createdAt: now.toISOString(),
+		}),
+	)
 	return { email, stableUserId }
 }
 
@@ -152,10 +155,12 @@ test('a free multi-seat org scales the runaway brake from getUserEntitlement', a
 	const org = await seedOrg({ label: 'rate-brake-free-seats' })
 	await addSeat(org)
 	await addSeat(org)
-	const entitlement = await getCachedUserEntitlement(env.APP_DB, {
-		userId: org.stableUserId,
-		email: org.email,
-	})
+	const entitlement = await Effect.runPromise(
+		getCachedUserEntitlement(env.APP_DB, {
+			userId: org.stableUserId,
+			email: org.email,
+		}),
+	)
 	expect(entitlement).toMatchObject({
 		plan: 'free',
 		creditWallet: 'none',
@@ -168,10 +173,12 @@ test('a free multi-seat org scales the runaway brake from getUserEntitlement', a
 
 test('a 3-seat Pro org admits 900 execute calls per minute and refuses the 901st', async () => {
 	const { org } = await seedThreeSeatPro('rate-brake-three-seat')
-	const entitlement = await getCachedUserEntitlement(env.APP_DB, {
-		userId: org.stableUserId,
-		email: org.email,
-	})
+	const entitlement = await Effect.runPromise(
+		getCachedUserEntitlement(env.APP_DB, {
+			userId: org.stableUserId,
+			email: org.email,
+		}),
+	)
 	expect(entitlement.seats).toBe(3)
 	expect(
 		resolveEntitlementLimit(entitlement, 'execute_calls_per_minute', now),
@@ -190,10 +197,12 @@ test('removing a seat shrinks the execute runaway brake on the next check', asyn
 	await fillBrake(org, 600)
 	expect(
 		(
-			await getCachedUserEntitlement(env.APP_DB, {
-				userId: org.stableUserId,
-				email: org.email,
-			})
+			await Effect.runPromise(
+				getCachedUserEntitlement(env.APP_DB, {
+					userId: org.stableUserId,
+					email: org.email,
+				}),
+			)
 		).seats,
 	).toBe(3)
 
@@ -204,18 +213,22 @@ test('removing a seat shrinks the execute runaway brake on the next check', asyn
 
 test('an admin override raises the execute runaway brake above seats × 300', async () => {
 	const { org } = await seedThreeSeatPro('rate-brake-override')
-	await applyAdminOrgLimitOverrideChanges({
-		db: env.APP_DB,
-		target: { orgId: org.stableUserId },
-		changes: [{ key: 'execute_calls_per_minute', value: 1_200 }],
-		reason: 'rate brake override test',
-		audit: await adminAudit(),
-		now,
-	})
-	const entitlement = await getCachedUserEntitlement(env.APP_DB, {
-		userId: org.stableUserId,
-		email: org.email,
-	})
+	await Effect.runPromise(
+		applyAdminOrgLimitOverrideChanges({
+			db: env.APP_DB,
+			target: { orgId: org.stableUserId },
+			changes: [{ key: 'execute_calls_per_minute', value: 1_200 }],
+			reason: 'rate brake override test',
+			audit: await adminAudit(),
+			now,
+		}),
+	)
+	const entitlement = await Effect.runPromise(
+		getCachedUserEntitlement(env.APP_DB, {
+			userId: org.stableUserId,
+			email: org.email,
+		}),
+	)
 	expect(
 		resolveEntitlementLimit(
 			{

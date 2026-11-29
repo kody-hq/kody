@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -48,7 +49,7 @@ function rankGuides(query: string, includeAdminGuides?: boolean) {
 	)
 }
 
-const { guides } = await importGuideCatalog()
+const { guides } = await Effect.runPromise(importGuideCatalog())
 
 function guideDetail(id: string, section?: string) {
 	const guide = guides.find((entry) => entry.id === id)
@@ -313,7 +314,7 @@ test.each(['executor credential', 'publisher and executor credential'])(
 )
 
 test('API token queries rank guide:api_tokens above similarly named capabilities', async () => {
-	const fullRegistry = await getStaticRegistry()
+	const fullRegistry = await Effect.runPromise(getStaticRegistry())
 	for (const query of [
 		'revoke api key',
 		'revoke an api token',
@@ -337,7 +338,7 @@ test('API token queries rank guide:api_tokens above similarly named capabilities
 })
 
 test('queries where the user must supply a secret rank guide:connect_secret first', async () => {
-	const fullRegistry = await getStaticRegistry()
+	const fullRegistry = await Effect.runPromise(getStaticRegistry())
 	for (const query of [
 		'user needs to enter an API key',
 		'ask the user to enter an api key',

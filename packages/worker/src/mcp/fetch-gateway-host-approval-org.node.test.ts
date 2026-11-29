@@ -2,6 +2,7 @@
  * Host approval links open the org that owns the secret: a granted personal
  * Key used in a team run is approved in its owner's personal org.
  */
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -62,11 +63,13 @@ const props = {
 type GatewayProps = Parameters<typeof expandSecretPlaceholders>[0]['props']
 
 async function expand(request: Request, runProps: GatewayProps) {
-	const { request: expanded, bodyFillDone } = await expandSecretPlaceholders({
-		request,
-		props: runProps,
-		env,
-	})
+	const { request: expanded, bodyFillDone } = await Effect.runPromise(
+		expandSecretPlaceholders({
+			request,
+			props: runProps,
+			env,
+		}),
+	)
 	await bodyFillDone
 	return expanded
 }
@@ -97,6 +100,7 @@ function userSecret(
 }
 
 beforeEach(() => {
+	// effect-migration: needs packages/worker/src/test-support/secret-lookup.ts:lookupSecretsThroughResolveSecret return Effects from the lookup and value-read mocks
 	lookupSecretsThroughResolveSecret()
 })
 
@@ -104,25 +108,29 @@ test('host approval for a granted personal Key in a team run links the owner per
 	const teamOrgId = ownerIdFromStored('team-org')
 	const personalOrgId = ownerIdFromStored('ada-personal')
 	const request = sessionRequestContext('user-123', 'ada')
-	vi.spyOn(personalOrgIdModule, 'loadPersonalOrgIdForPerson').mockResolvedValue(
-		personalOrgId,
+	vi.spyOn(personalOrgIdModule, 'loadPersonalOrgIdForPerson').mockReturnValue(
+		Effect.succeed(personalOrgId),
 	)
-	vi.spyOn(orgOwnerEmails, 'loadOrgSlug').mockImplementation(async (_db, id) =>
-		id === personalOrgId ? 'ada' : null,
+	vi.spyOn(orgOwnerEmails, 'loadOrgSlug').mockImplementation((_db, id) =>
+		Effect.sync(() => (id === personalOrgId ? 'ada' : null)),
 	)
-	vi.spyOn(credentialResolver, 'authorizeActorPersonalUse').mockResolvedValue()
-	vi.spyOn(secretService, 'resolveSecret').mockImplementation(async (input) =>
-		input.userId === personalOrgId
-			? userSecret('secret-value', [])
-			: {
-					credentialId: null,
-					found: false,
-					value: null,
-					scope: null,
-					allowedHosts: [],
-					allowedPackages: [],
-					placement: null,
-				},
+	vi.spyOn(credentialResolver, 'authorizeActorPersonalUse').mockReturnValue(
+		Effect.succeed(undefined),
+	)
+	vi.spyOn(secretService, 'resolveSecret').mockImplementation((input) =>
+		Effect.sync(() =>
+			input.userId === personalOrgId
+				? userSecret('secret-value', [])
+				: {
+						credentialId: null,
+						found: false,
+						value: null,
+						scope: null,
+						allowedHosts: [],
+						allowedPackages: [],
+						placement: null,
+					},
+		),
 	)
 	const approvals = await readHostApprovals(
 		expand(

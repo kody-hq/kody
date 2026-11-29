@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
@@ -151,8 +152,10 @@ test('queueable subscription-style work waits instead of fail-fast under a paren
 	const env: Env = createLoaderEnv(async () => {
 		counter.start()
 		if (counter.state.started === 1) {
-			const result = await runQueueableDynamicWorkerWork(async () =>
-				fanOut(env, 'queueable-user', 5),
+			const result = await Effect.runPromise(
+				runQueueableDynamicWorkerWork(async () =>
+					fanOut(env, 'queueable-user', 5),
+				),
 			)
 			counter.state.active -= 1
 			return { result, logs: [] }
@@ -193,17 +196,19 @@ test('createToolDispatchers restores the captured budget after an ALS gap', asyn
 		return { result: 'done', logs: [] }
 	})
 	let dispatchers: ReturnType<typeof createToolDispatchers> | undefined
-	await runWithDynamicWorkerEvaluationBudget(async () => {
-		dispatchers = createToolDispatchers(
-			[
-				{
-					name: 'kody',
-					fns: { fanOut: async () => fanOut(env, 'rpc-user', 5) },
-				},
-			],
-			{ active: true },
-		)
-	})
+	await Effect.runPromise(
+		runWithDynamicWorkerEvaluationBudget(async () => {
+			dispatchers = createToolDispatchers(
+				[
+					{
+						name: 'kody',
+						fns: { fanOut: async () => fanOut(env, 'rpc-user', 5) },
+					},
+				],
+				{ active: true },
+			)
+		}),
+	)
 
 	const kodyDispatcher = dispatchers?.kody
 	if (!kodyDispatcher) throw new Error('Expected kody dispatcher')

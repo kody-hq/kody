@@ -95,7 +95,7 @@ export function buildExactPackageSearchResult(input: {
 }
 
 function listSearchDomainNames(
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>,
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>,
 ): Array<string> {
 	const names = new Set<string>(
 		(registry.capabilityDomains ?? []).map((domain) => domain.name),
@@ -107,9 +107,9 @@ function listSearchDomainNames(
 }
 
 function scopeRegistryToDomain(
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>,
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>,
 	domain: string,
-): Awaited<ReturnType<typeof getCapabilityRegistryForContext>> {
+): Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>> {
 	return {
 		...registry,
 		capabilitySpecs: Object.fromEntries(
@@ -124,7 +124,7 @@ function scopeRegistryToDomain(
 function buildDomainBrowseResult(input: {
 	env: Env
 	domain: string
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 	limit: number
 }): SearchUnifiedResult {
 	const queryUnderstandingStart = readMonotonicTimeMs()
@@ -172,7 +172,7 @@ export const searchUnified = Effect.fn('mcp.searchUnified')(function* (input: {
 	limit: number
 	/** Authenticated user; required for fail-closed package Vectorize isolation. */
 	userId?: OwnerId
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 	optionalRows: Pick<
 		OptionalSearchRowsResult,
 		'packageRows' | 'userSecretRows' | 'userIntegrationRows'
@@ -313,9 +313,8 @@ export const searchUnified = Effect.fn('mcp.searchUnified')(function* (input: {
 		const sharedQueryVector = offline
 			? queryEmbedding
 			: yield* (
-						input.embedText ??
-						((text) => embedTextForVectorize(input.env, text))
-					)(intent.normalizedQuery)
+					input.embedText ?? ((text) => embedTextForVectorize(input.env, text))
+				)(intent.normalizedQuery)
 		return {
 			queryEmbedding,
 			sharedQueryVector,
@@ -487,7 +486,7 @@ export const searchPackages = Effect.fn('mcp.searchPackages')(
 			userId: input.userId,
 			registry: {
 				capabilitySpecs: {},
-			} as Awaited<ReturnType<typeof getCapabilityRegistryForContext>>,
+			} as Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>,
 			optionalRows: {
 				packageRows: input.rows,
 				userSecretRows: [],

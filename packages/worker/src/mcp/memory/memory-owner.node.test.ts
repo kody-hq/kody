@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -24,8 +25,10 @@ const assertMemoryGrantsAllowedOnOrg = (
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
+	await Effect.runPromise(ensureOrgsTestSchema(db))
+	await Effect.runPromise(
+		ensureUsersTestSchema({ db, columns: ['avatar_key'] }),
+	)
 	return db
 }
 
@@ -39,15 +42,19 @@ test('assertPersonalMemoryWritable allows personal orgs and freezes team orgs', 
 		)
 		.bind(ada)
 		.run()
-	await provisionPersonalOrg(db, { stableUserId: ada, username: 'ada-freeze' })
+	await Effect.runPromise(
+		provisionPersonalOrg(db, { stableUserId: ada, username: 'ada-freeze' }),
+	)
 	await assertPersonalMemoryWritable(db, ownerIdFromStored(ada))
 
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'freeze-team-co',
-		displayName: 'Freeze Team',
-	})
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'freeze-team-co',
+			displayName: 'Freeze Team',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'freeze-team-co'`)
