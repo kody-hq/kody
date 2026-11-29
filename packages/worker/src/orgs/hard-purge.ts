@@ -8,6 +8,7 @@ import {
 	deleteUserAccount,
 	purgeOwnerOutOfBandSurfaces,
 } from '#app/account-deletion.ts'
+import { cancelKodySubscriptionsForSoftDelete } from '#worker/billing/soft-delete-billing.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { wipePinnedConnectionsForOrg } from '#worker/integrations/pinned-connections.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
@@ -48,6 +49,18 @@ export class PersonalOrgHardPurgeBlockedForLiveUserError extends Error {
 	constructor(orgId: OwnerId) {
 		super(`personal_org_hard_purge_blocked_live_user:${orgId}`)
 		this.name = 'PersonalOrgHardPurgeBlockedForLiveUserError'
+	}
+}
+
+/**
+ * Soft delete cancels subscriptions best-effort. Purging the org row would drop
+ * the only link to a subscription that is still billing, so purge refuses
+ * until a retry cancels it.
+ */
+export class OrgPurgeBillingCancelFailedError extends Error {
+	constructor(orgId: OwnerId) {
+		super(`org_purge_billing_cancel_failed:${orgId}`)
+		this.name = 'OrgPurgeBillingCancelFailedError'
 	}
 }
 
@@ -94,6 +107,13 @@ export async function hardPurgeOrg(input: {
 	}
 	if (relation === 'soft_deleted_person') {
 		throw new PersonalOrgPurgesWithPersonError(input.orgId)
+	}
+	const billing = await cancelKodySubscriptionsForSoftDelete({
+		env: input.env,
+		ownerId: input.orgId,
+	})
+	if (billing.failed > 0) {
+		throw new OrgPurgeBillingCancelFailedError(input.orgId)
 	}
 	await wipeOrgPinnedConnections(input.env, input.orgId)
 	// Team org: collect the same out-of-band keys account deletion collects

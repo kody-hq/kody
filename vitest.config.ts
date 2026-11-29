@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import { ignoreVitestTeardownRpcError } from './tools/vitest-teardown-rpc.ts'
 import { markdownAsText } from './tools/vite-markdown-as-text.ts'
@@ -10,10 +11,11 @@ export default defineConfig({
 	plugins: [suppressThirdPartySourcemapWarnings(), markdownAsText()],
 	test: {
 		onUnhandledError: ignoreVitestTeardownRpcError,
+		// Absolute, so a run started from a package directory still finds them.
 		projects: [
 			'./vitest.node.config.ts',
 			'./vitest.workers.config.ts',
 			'./vitest.mcp-e2e.config.ts',
-		],
+		].map((path) => fileURLToPath(new URL(path, import.meta.url))),
 	},
 })

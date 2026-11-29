@@ -7,6 +7,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { createSuccessfulDeletionEnv } from '#worker/test-support/account-deletion.ts'
 import { purgePersistedMcpAgentSession } from '#mcp/session-registry.ts'
 import * as stripeClient from '#worker/billing/stripe-client.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	spyOnStripeRefundClient,
 	stripeSubscription,
@@ -39,6 +40,7 @@ vi.mock('#worker/jobs/jobs-data.ts', () => ({
 const {
 	finishLegacyUserDeletion,
 	hardPurgeOrg,
+	OrgPurgeBillingCancelFailedError,
 	LegacyUserDeletionNotPendingError,
 	PersonalOrgHardPurgeBlockedForLiveUserError,
 	PersonalOrgPurgesWithPersonError,
@@ -312,6 +314,58 @@ test('hardPurgeOrg deletes org-owned children and the org graph from one invento
 		permissions: 1,
 		handles: 1,
 	})
+})
+
+test('hardPurgeOrg keeps a team org whose subscription cancel failed, and purges it once cancel succeeds', async () => {
+	consoleWarn.mockImplementation(() => {})
+	vi.spyOn(stripeClient, 'listSubscriptions').mockResolvedValue([
+		stripeSubscription('sub_team', 'active'),
+	])
+	const cancelSubscription = vi
+		.spyOn(stripeClient, 'cancelSubscription')
+		.mockRejectedValueOnce(new Error('stripe down'))
+		.mockResolvedValue(undefined)
+	try {
+		const sqlite = new DatabaseSync(':memory:')
+		applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+		const appDb = createD1FromSqlite(sqlite)
+		const orgId = ownerIdFromStored('org-billing-purge')
+		const ts = '2026-01-01T00:00:00.000Z'
+		await appDb
+			.prepare(
+				`INSERT INTO orgs (
+					id, slug, display_name, plan, entitlement_ladder,
+					stripe_customer_id, created_at, updated_at, deleted_at
+				) VALUES (?, 'billing-purge', 'Billing', 'pro', 'public', 'cus_team', ?, ?, ?)`,
+			)
+			.bind(orgId, ts, ts, ts)
+			.run()
+		const env = createSuccessfulDeletionEnv(appDb, {
+			AUDIT_DB: createAuditDb(),
+			STRIPE_SECRET_KEY: 'sk_test_secret',
+		})
+		await expect(hardPurgeOrg({ env, orgId })).rejects.toBeInstanceOf(
+			OrgPurgeBillingCancelFailedError,
+		)
+		expect(
+			await countRows(
+				appDb,
+				`SELECT COUNT(*) AS n FROM orgs WHERE id = ?`,
+				orgId,
+			),
+		).toBe(1)
+		await hardPurgeOrg({ env, orgId })
+		expect(cancelSubscription).toHaveBeenCalledTimes(2)
+		expect(
+			await countRows(
+				appDb,
+				`SELECT COUNT(*) AS n FROM orgs WHERE id = ?`,
+				orgId,
+			),
+		).toBe(0)
+	} finally {
+		vi.restoreAllMocks()
+	}
 })
 
 test('hardPurgeOrg removes team-org published_bundle_artifacts and their KV keys', async () => {
