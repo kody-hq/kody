@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	getPackageAppClientEntryPath,
 	getPackageAppEntryPath,
@@ -18,10 +20,15 @@ import {
  * isolate, so publish rejects it. Shared helpers imported by both graphs are
  * fine; only the client entry itself is off limits to the Worker.
  */
-export async function validatePackageAppGraphSeparation(input: {
+export const validatePackageAppGraphSeparation = Effect.fn(
+	'package-app-client-graph.validatePackageAppGraphSeparation',
+)(function* (input: {
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
-}): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
+}): Effect.fn.Return<
+	{ ok: true; message: string } | { ok: false; message: string },
+	unknown
+> {
 	const appEntry = getPackageAppEntryPath(input.manifest)
 	const clientEntry = getPackageAppClientEntryPath(input.manifest)
 	if (!appEntry || !clientEntry) {
@@ -43,11 +50,14 @@ export async function validatePackageAppGraphSeparation(input: {
 			message: `package.json#kody.app.entry and kody.app.client both point at "${resolvedClientEntry}". The Worker fetch handler and the browser client are separate module graphs; give the client its own entry (for example ./src/client/index.ts).`,
 		}
 	}
-	const workerGraph = await collectReachableSourceFilePaths({
-		files: input.sourceFiles,
-		entryPoint: resolvedAppEntry,
-		rootPackage: readRootPackage(input.sourceFiles),
-	})
+	const workerGraph = yield* legacy('collectReachableSourceFilePaths', () =>
+		collectReachableSourceFilePaths({
+			files: input.sourceFiles,
+			entryPoint: resolvedAppEntry,
+			rootPackage: readRootPackage(input.sourceFiles),
+		}),
+	)
+
 	if (workerGraph.has(resolvedClientEntry)) {
 		return {
 			ok: false,
@@ -58,4 +68,4 @@ export async function validatePackageAppGraphSeparation(input: {
 		ok: true,
 		message: `Worker entry "${resolvedAppEntry}" does not import the client entry "${resolvedClientEntry}".`,
 	}
-}
+})

@@ -1,3 +1,6 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { isWebSocketUpgradeRequest } from '#worker/package-runtime/websocket-upgrade.ts'
 import { wantsJson } from '#worker/utils.ts'
 import { packageAppDefaultHeader } from './package-app-defaults.ts'
@@ -33,13 +36,15 @@ export function packageAppWriteRateLimitKey(input: {
 }
 
 /** `null` to serve, or the 429 response to send instead. */
-export async function refusePackageAppWriteOverRateLimit(input: {
+export const refusePackageAppWriteOverRateLimit = Effect.fn(
+	'package-app-default-rate-limit.refusePackageAppWriteOverRateLimit',
+)(function* (input: {
 	request: Request
 	env: object
 	packageId: string
 	/** Smoke tests (`appFetch` with `synthetic: true`) are not visitor traffic. */
 	synthetic: boolean
-}): Promise<Response | null> {
+}): Effect.fn.Return<Response | null, unknown> {
 	const { request } = input
 	if (input.synthetic) return null
 	if (readMethods.has(request.method)) return null
@@ -48,9 +53,14 @@ export async function refusePackageAppWriteOverRateLimit(input: {
 	if (!limiter) return null
 	const ip = request.headers.get('CF-Connecting-IP')?.trim()
 	if (!ip) return null
-	const { success } = await limiter.limit({
-		key: packageAppWriteRateLimitKey({ packageId: input.packageId, ip }),
-	})
+	const { success } = yield* outbound(
+		'package_app.write_rate_limit',
+		() =>
+			limiter.limit({
+				key: packageAppWriteRateLimitKey({ packageId: input.packageId, ip }),
+			}),
+		{ timeout: Duration.seconds(30) },
+	)
 	if (success) return null
 	const retryAfter = String(packageAppWriteRateLimit.windowSeconds)
 	const message =
@@ -74,4 +84,4 @@ export async function refusePackageAppWriteOverRateLimit(input: {
 		status: 429,
 		headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8' },
 	})
-}
+})
