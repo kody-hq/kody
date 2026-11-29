@@ -3,6 +3,7 @@
  * Sequential loads with a RequestContext share one unfiltered scope read
  * (KODY-BF).
  */
+import * as Effect from 'effect/Effect'
 import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -55,18 +56,20 @@ async function writeMapping(input: {
 	target: CredentialMappingRowTarget
 	credentialIds: ReadonlyArray<string>
 }) {
-	await runCredentialMappingWrite(
-		input.db,
-		buildWriteCredentialMappingStatement({
-			db: input.db,
-			orgId,
-			packageId,
-			needKey: input.needKey,
-			target: input.target,
-			credentialIds: input.credentialIds,
-			updatedByUserId: personId,
-			now,
-		}),
+	await Effect.runPromise(
+		runCredentialMappingWrite(
+			input.db,
+			buildWriteCredentialMappingStatement({
+				db: input.db,
+				orgId,
+				packageId,
+				needKey: input.needKey,
+				target: input.target,
+				credentialIds: input.credentialIds,
+				updatedByUserId: personId,
+				now,
+			}),
+		),
 	)
 }
 
@@ -100,13 +103,15 @@ test('loadCredentialMappings batches concurrent need keys into one IN read (KODY
 	const keys = ['mail', 'chat', 'docs'] as const
 	const results = await Promise.all(
 		keys.map((needKey) =>
-			loadCredentialMappings({
-				db,
-				orgId,
-				packageId,
-				personId,
-				needKey,
-			}),
+			Effect.runPromise(
+				loadCredentialMappings({
+					db,
+					orgId,
+					packageId,
+					personId,
+					needKey,
+				}),
+			),
 		),
 	)
 
@@ -131,13 +136,15 @@ test('loadCredentialMappings batches concurrent need keys into one IN read (KODY
 
 	queries.length = 0
 	await expect(
-		loadCredentialMappings({
-			db,
-			orgId,
-			packageId,
-			personId,
-			needKey: 'mail',
-		}),
+		Effect.runPromise(
+			loadCredentialMappings({
+				db,
+				orgId,
+				packageId,
+				personId,
+				needKey: 'mail',
+			}),
+		),
 	).resolves.toEqual([
 		expect.objectContaining({
 			needKey: 'mail',
@@ -172,20 +179,24 @@ test('batched loadCredentialMappings keeps org-before-mine precedence per need k
 	})
 
 	const [mail, chat] = await Promise.all([
-		loadCredentialMappings({
-			db,
-			orgId,
-			packageId,
-			personId,
-			needKey: 'mail',
-		}),
-		loadCredentialMappings({
-			db,
-			orgId,
-			packageId,
-			personId,
-			needKey: 'chat',
-		}),
+		Effect.runPromise(
+			loadCredentialMappings({
+				db,
+				orgId,
+				packageId,
+				personId,
+				needKey: 'mail',
+			}),
+		),
+		Effect.runPromise(
+			loadCredentialMappings({
+				db,
+				orgId,
+				packageId,
+				personId,
+				needKey: 'chat',
+			}),
+		),
 	])
 
 	expect(mail.map((row) => [row.target.target, row.credentialIds])).toEqual([
@@ -223,13 +234,15 @@ test('batched loadCredentialMappings falls back to an unfiltered read when need 
 
 	const results = await Promise.all(
 		keys.map((needKey) =>
-			loadCredentialMappings({
-				db,
-				orgId,
-				packageId,
-				personId,
-				needKey,
-			}),
+			Effect.runPromise(
+				loadCredentialMappings({
+					db,
+					orgId,
+					packageId,
+					personId,
+					needKey,
+				}),
+			),
 		),
 	)
 	expect(results[0]![0]?.credentialIds).toEqual(['cred-need-0'])
@@ -255,36 +268,42 @@ test('batched loadCredentialMappings isolates scopes so different packages do no
 		target: { target: 'org' },
 		credentialIds: ['cred-a'],
 	})
-	await runCredentialMappingWrite(
-		db,
-		buildWriteCredentialMappingStatement({
+	await Effect.runPromise(
+		runCredentialMappingWrite(
 			db,
-			orgId,
-			packageId: otherPackageId,
-			needKey: 'mail',
-			target: { target: 'org' },
-			credentialIds: ['cred-b'],
-			updatedByUserId: personId,
-			now,
-		}),
+			buildWriteCredentialMappingStatement({
+				db,
+				orgId,
+				packageId: otherPackageId,
+				needKey: 'mail',
+				target: { target: 'org' },
+				credentialIds: ['cred-b'],
+				updatedByUserId: personId,
+				now,
+			}),
+		),
 	)
 	queries.length = 0
 
 	const [left, right] = await Promise.all([
-		loadCredentialMappings({
-			db,
-			orgId,
-			packageId,
-			personId,
-			needKey: 'mail',
-		}),
-		loadCredentialMappings({
-			db,
-			orgId,
-			packageId: otherPackageId,
-			personId,
-			needKey: 'mail',
-		}),
+		Effect.runPromise(
+			loadCredentialMappings({
+				db,
+				orgId,
+				packageId,
+				personId,
+				needKey: 'mail',
+			}),
+		),
+		Effect.runPromise(
+			loadCredentialMappings({
+				db,
+				orgId,
+				packageId: otherPackageId,
+				personId,
+				needKey: 'mail',
+			}),
+		),
 	])
 
 	expect(left[0]?.credentialIds).toEqual(['cred-a'])
@@ -318,17 +337,21 @@ test('sequential loadCredentialMappings with request shares one unfiltered scope
 	})
 	queries.length = 0
 
-	const results: Array<Awaited<ReturnType<typeof loadCredentialMappings>>> = []
+	const results: Array<
+		Effect.Success<ReturnType<typeof loadCredentialMappings>>
+	> = []
 	for (const needKey of ['mail', 'chat', 'docs'] as const) {
 		results.push(
-			await loadCredentialMappings({
-				db,
-				orgId,
-				packageId,
-				personId,
-				needKey,
-				request,
-			}),
+			await Effect.runPromise(
+				loadCredentialMappings({
+					db,
+					orgId,
+					packageId,
+					personId,
+					needKey,
+					request,
+				}),
+			),
 		)
 	}
 
@@ -347,14 +370,16 @@ test('sequential loadCredentialMappings with request shares one unfiltered scope
 	queries.length = 0
 	const otherRequest = {} as RequestContext
 	await expect(
-		loadCredentialMappings({
-			db,
-			orgId,
-			packageId,
-			personId,
-			needKey: 'mail',
-			request: otherRequest,
-		}),
+		Effect.runPromise(
+			loadCredentialMappings({
+				db,
+				orgId,
+				packageId,
+				personId,
+				needKey: 'mail',
+				request: otherRequest,
+			}),
+		),
 	).resolves.toEqual([
 		expect.objectContaining({
 			needKey: 'mail',

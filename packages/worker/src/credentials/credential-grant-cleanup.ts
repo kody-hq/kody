@@ -1,3 +1,4 @@
+import * as Clock from 'effect/Clock'
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { inviteState } from '#worker/orgs/invite-state.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -20,7 +21,9 @@ export function credentialGrantCleanupStatements(
 		credentialIdBindings: ReadonlyArray<unknown>
 	},
 ): Array<D1PreparedStatement> {
-	const now = new Date().toISOString()
+	const now = new Date(
+		Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+	).toISOString()
 	const grantBindings = [input.ownerId, ...input.credentialIdBindings]
 	return [
 		db

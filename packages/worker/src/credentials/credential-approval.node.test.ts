@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import {
@@ -74,7 +75,9 @@ test('one Approve writes default and trigger mappings and turns the trigger on',
 		'Daily digest posts to Slack',
 	)
 	const scope = await t.scopeFor('bea', 'owner')
-	const { view } = await resolveCredentialApproval(scope, proposal)
+	const { view } = await Effect.runPromise(
+		resolveCredentialApproval(scope, proposal),
+	)
 	expect(view).toMatchObject({
 		ok: true,
 		package: { id: t.savedPackage.id, kodyId: 'digest' },
@@ -96,15 +99,18 @@ test('one Approve writes default and trigger mappings and turns the trigger on',
 	])
 	expect(view.fingerprint).toMatch(/^[0-9a-f]{64}$/)
 	expect(
-		(await resolveCredentialApproval(scope, proposal)).view.fingerprint,
+		(await Effect.runPromise(resolveCredentialApproval(scope, proposal))).view
+			.fingerprint,
 	).toBe(view.fingerprint)
 	expect(await t.enablementCount()).toBe(0)
 
-	const outcome = await approveCredentialProposal({
-		scope,
-		proposal,
-		fingerprint: view.fingerprint,
-	})
+	const outcome = await Effect.runPromise(
+		approveCredentialProposal({
+			scope,
+			proposal,
+			fingerprint: view.fingerprint,
+		}),
+	)
 	expect(outcome.status).toBe('approved')
 	expect(outcome.view.changes.map((change) => change.before)).toEqual([
 		[expect.objectContaining({ id: prod })],
@@ -136,27 +142,35 @@ test('Approve refuses a proposal with errors and one that changed since review',
 	const broken = proposalOf([
 		{ target: mine, needKey: 'nope', credentials: [{ name: 'resend-prod' }] },
 	])
-	const brokenView = (await resolveCredentialApproval(scope, broken)).view
+	const brokenView = (
+		await Effect.runPromise(resolveCredentialApproval(scope, broken))
+	).view
 	expect(brokenView.canApprove).toBe(false)
 	expect(brokenView.changes[0]!.error?.code).toBe('need_unknown')
-	const invalid = await approveCredentialProposal({
-		scope,
-		proposal: broken,
-		fingerprint: brokenView.fingerprint,
-	})
+	const invalid = await Effect.runPromise(
+		approveCredentialProposal({
+			scope,
+			proposal: broken,
+			fingerprint: brokenView.fingerprint,
+		}),
+	)
 	expect(invalid.status).toBe('invalid')
 
 	const badQuery = parseCredentialApprovalQuery(
 		new URLSearchParams('mine[mail]=org:'),
 	)
-	const badQueryView = (await resolveCredentialApproval(scope, badQuery)).view
+	const badQueryView = (
+		await Effect.runPromise(resolveCredentialApproval(scope, badQuery))
+	).view
 	expect(badQueryView.canApprove).toBe(false)
 	expect(badQueryView.errors).not.toEqual([])
 
 	const empty = (
-		await resolveCredentialApproval(
-			scope,
-			parseCredentialApprovalQuery(new URLSearchParams()),
+		await Effect.runPromise(
+			resolveCredentialApproval(
+				scope,
+				parseCredentialApprovalQuery(new URLSearchParams()),
+			),
 		)
 	).view
 	expect(empty.canApprove).toBe(false)
@@ -164,17 +178,21 @@ test('Approve refuses a proposal with errors and one that changed since review',
 	const proposal = proposalOf([
 		{ target: mine, needKey: 'mail', credentials: [{ name: 'resend-prod' }] },
 	])
-	const reviewed = (await resolveCredentialApproval(scope, proposal)).view
+	const reviewed = (
+		await Effect.runPromise(resolveCredentialApproval(scope, proposal))
+	).view
 	expect(reviewed.canApprove).toBe(true)
 	// The mapping changes after review, so the reviewed "before" is wrong.
 	await t.apply('bea', 'owner', [
 		{ target: mine, needKey: 'mail', credentials: [] },
 	])
-	const stale = await approveCredentialProposal({
-		scope: await t.scopeFor('bea', 'owner'),
-		proposal,
-		fingerprint: reviewed.fingerprint,
-	})
+	const stale = await Effect.runPromise(
+		approveCredentialProposal({
+			scope: await t.scopeFor('bea', 'owner'),
+			proposal,
+			fingerprint: reviewed.fingerprint,
+		}),
+	)
 	expect(stale.status).toBe('stale')
 	expect(stale.view.changes[0]!.before).toEqual([])
 	const view = await buildPackageCredentialsView(
@@ -182,11 +200,13 @@ test('Approve refuses a proposal with errors and one that changed since review',
 	)
 	expect(view.needs[0]!.defaults.mine?.credentials).toEqual([])
 
-	const fresh = await approveCredentialProposal({
-		scope: await t.scopeFor('bea', 'owner'),
-		proposal,
-		fingerprint: stale.view.fingerprint,
-	})
+	const fresh = await Effect.runPromise(
+		approveCredentialProposal({
+			scope: await t.scopeFor('bea', 'owner'),
+			proposal,
+			fingerprint: stale.view.fingerprint,
+		}),
+	)
 	expect(fresh.status).toBe('approved')
 })
 
@@ -197,14 +217,18 @@ test('a replaced credential with the same name changes the fingerprint', async (
 		{ target: mine, needKey: 'mail', credentials: [{ name: 'resend-prod' }] },
 	])
 	const before = (
-		await resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal)
+		await Effect.runPromise(
+			resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal),
+		)
 	).view
 	await t.db
 		.prepare(`UPDATE secret_entries SET id = ? WHERE name = 'resend-prod'`)
 		.bind(crypto.randomUUID())
 		.run()
 	const after = (
-		await resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal)
+		await Effect.runPromise(
+			resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal),
+		)
 	).view
 	expect(after.canApprove).toBe(true)
 	expect(after.fingerprint).not.toBe(before.fingerprint)
@@ -217,17 +241,21 @@ test('an edit between the final check and the write fails Approve and writes not
 		{ target: mine, needKey: 'mail', credentials: [{ name: 'resend-prod' }] },
 	])
 	const scope = await t.scopeFor('bea', 'owner')
-	const reviewed = (await resolveCredentialApproval(scope, proposal)).view
+	const reviewed = (
+		await Effect.runPromise(resolveCredentialApproval(scope, proposal))
+	).view
 	// `scope` still holds the rows read before this edit, as a racing
 	// request would leave them.
 	await t.apply('bea', 'owner', [
 		{ target: mine, needKey: 'mail', credentials: [] },
 	])
-	const outcome = await approveCredentialProposal({
-		scope,
-		proposal,
-		fingerprint: reviewed.fingerprint,
-	})
+	const outcome = await Effect.runPromise(
+		approveCredentialProposal({
+			scope,
+			proposal,
+			fingerprint: reviewed.fingerprint,
+		}),
+	)
 	expect(outcome.status).toBe('stale')
 	const view = await buildPackageCredentialsView(
 		await t.scopeFor('bea', 'owner'),
@@ -244,18 +272,22 @@ test('a trigger turned on and mapped after review fails Approve as stale and kee
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'team-slack' }] },
 	])
 	const scope = await t.scopeFor('bea', 'owner')
-	const reviewed = (await resolveCredentialApproval(scope, proposal)).view
+	const reviewed = (
+		await Effect.runPromise(resolveCredentialApproval(scope, proposal))
+	).view
 	expect(reviewed.changes[0]!.willEnable).toBe(true)
 	// Another tab turns the trigger on with a different pick; `scope` still
 	// holds the rows read before it.
 	await t.apply('bea', 'owner', [
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'backup-slack' }] },
 	])
-	const outcome = await approveCredentialProposal({
-		scope,
-		proposal,
-		fingerprint: reviewed.fingerprint,
-	})
+	const outcome = await Effect.runPromise(
+		approveCredentialProposal({
+			scope,
+			proposal,
+			fingerprint: reviewed.fingerprint,
+		}),
+	)
 	expect(outcome.status).toBe('stale')
 	const view = await buildPackageCredentialsView(
 		await t.scopeFor('bea', 'owner'),
@@ -279,27 +311,28 @@ test('a stored mapping of unusable credentials shows their ids and changes the f
 		.bind(new Date().toISOString(), gone1, gone2)
 		.run()
 	const storeMine = (id: string) =>
-		runCredentialMappingWrite(
-			t.db,
-			buildWriteCredentialMappingStatement({
-				db: t.db,
-				orgId: t.acmeId,
-				packageId: t.savedPackage.id,
-				needKey: 'mail',
-				target: { target: 'mine', personId: t.people.bea.personId },
-				credentialIds: [id],
-				updatedByUserId: t.people.bea.personId,
-				now: new Date().toISOString(),
-			}),
+		Effect.runPromise(
+			runCredentialMappingWrite(
+				t.db,
+				buildWriteCredentialMappingStatement({
+					db: t.db,
+					orgId: t.acmeId,
+					packageId: t.savedPackage.id,
+					needKey: 'mail',
+					target: { target: 'mine', personId: t.people.bea.personId },
+					credentialIds: [id],
+					updatedByUserId: t.people.bea.personId,
+					now: new Date().toISOString(),
+				}),
+			),
 		)
 	const proposal = proposalOf([
 		{ target: mine, needKey: 'mail', credentials: [{ name: 'resend-prod' }] },
 	])
 	const view = async () =>
 		(
-			await resolveCredentialApproval(
-				await t.scopeFor('bea', 'owner'),
-				proposal,
+			await Effect.runPromise(
+				resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal),
 			)
 		).view
 	await storeMine(gone1)
@@ -320,9 +353,8 @@ test('renaming a credential picked by id changes the fingerprint', async () => {
 	])
 	const fingerprint = async () =>
 		(
-			await resolveCredentialApproval(
-				await t.scopeFor('bea', 'owner'),
-				proposal,
+			await Effect.runPromise(
+				resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal),
 			)
 		).view.fingerprint
 	const before = await fingerprint()
@@ -339,25 +371,29 @@ test('a member cannot approve org defaults but can approve their own', async () 
 	await t.grantUse(prod, 'ann')
 	const scope = await t.scopeFor('ann', 'member')
 	const orgView = (
-		await resolveCredentialApproval(
-			scope,
-			proposalOf([
-				{
-					target: orgDefault,
-					needKey: 'mail',
-					credentials: [{ name: 'resend-prod' }],
-				},
-			]),
+		await Effect.runPromise(
+			resolveCredentialApproval(
+				scope,
+				proposalOf([
+					{
+						target: orgDefault,
+						needKey: 'mail',
+						credentials: [{ name: 'resend-prod' }],
+					},
+				]),
+			),
 		)
 	).view
 	expect(orgView.canApprove).toBe(false)
 	expect(orgView.changes[0]!.error?.code).toBe('not_allowed')
 	const mineView = (
-		await resolveCredentialApproval(
-			scope,
-			proposalOf([
-				{ target: mine, needKey: 'mail', credentials: [{ id: prod }] },
-			]),
+		await Effect.runPromise(
+			resolveCredentialApproval(
+				scope,
+				proposalOf([
+					{ target: mine, needKey: 'mail', credentials: [{ id: prod }] },
+				]),
+			),
 		)
 	).view
 	expect(mineView.canApprove).toBe(true)
@@ -368,27 +404,31 @@ test('publisher-supplied needs reject personal and trigger mapping proposals', a
 	const credentialId = await t.storeKey('publisher-key', 'resend')
 	const needs = vi
 		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
-		.mockResolvedValue([
-			{
-				key: 'mail',
-				kind: 'secret',
-				provider: 'resend',
-				description: 'Publisher email.',
-				multiple: false,
-				supplier: 'publisher',
-			},
-		])
-	const scope = await t.scopeFor('bea', 'owner')
-	for (const target of [mine, daily]) {
-		const { view } = await resolveCredentialApproval(
-			scope,
-			proposalOf([
+		.mockReturnValue(
+			Effect.succeed([
 				{
-					target,
-					needKey: 'mail',
-					credentials: [{ id: credentialId }],
+					key: 'mail',
+					kind: 'secret',
+					provider: 'resend',
+					description: 'Publisher email.',
+					multiple: false,
+					supplier: 'publisher',
 				},
 			]),
+		)
+	const scope = await t.scopeFor('bea', 'owner')
+	for (const target of [mine, daily]) {
+		const { view } = await Effect.runPromise(
+			resolveCredentialApproval(
+				scope,
+				proposalOf([
+					{
+						target,
+						needKey: 'mail',
+						credentials: [{ id: credentialId }],
+					},
+				]),
+			),
 		)
 		expect(view.changes[0]?.error).toMatchObject({
 			code: 'not_allowed',
@@ -414,9 +454,11 @@ test('an enable-only proposal turns a minted webhook on at Approve, once', async
 	)
 
 	const unminted = (
-		await resolveCredentialApproval(
-			await t.scopeFor('ann', 'member'),
-			enableIncoming,
+		await Effect.runPromise(
+			resolveCredentialApproval(
+				await t.scopeFor('ann', 'member'),
+				enableIncoming,
+			),
 		)
 	).view
 	expect(unminted.canApprove).toBe(false)
@@ -449,7 +491,9 @@ test('an enable-only proposal turns a minted webhook on at Approve, once', async
 	expect(await t.enablementCount()).toBe(0)
 
 	const scope = await t.scopeFor('ann', 'member')
-	const { view } = await resolveCredentialApproval(scope, enableIncoming)
+	const { view } = await Effect.runPromise(
+		resolveCredentialApproval(scope, enableIncoming),
+	)
 	expect(view).toMatchObject({
 		canApprove: true,
 		changes: [],
@@ -461,11 +505,13 @@ test('an enable-only proposal turns a minted webhook on at Approve, once', async
 			},
 		],
 	})
-	const outcome = await approveCredentialProposal({
-		scope,
-		proposal: enableIncoming,
-		fingerprint: view.fingerprint,
-	})
+	const outcome = await Effect.runPromise(
+		approveCredentialProposal({
+			scope,
+			proposal: enableIncoming,
+			fingerprint: view.fingerprint,
+		}),
+	)
 	expect(outcome.status).toBe('approved')
 	expect(outcome.view.enable[0]!.willEnable).toBe(false)
 	expect(await t.enablementCount()).toBe(1)
@@ -481,20 +527,26 @@ test('an enable-only proposal turns a minted webhook on at Approve, once', async
 	})
 
 	// Approving again writes nothing; someone else cannot take the webhook over.
-	const again = await resolveCredentialApproval(
-		await t.scopeFor('ann', 'member'),
-		enableIncoming,
+	const again = await Effect.runPromise(
+		resolveCredentialApproval(
+			await t.scopeFor('ann', 'member'),
+			enableIncoming,
+		),
 	)
-	await approveCredentialProposal({
-		scope: await t.scopeFor('ann', 'member'),
-		proposal: enableIncoming,
-		fingerprint: again.view.fingerprint,
-	})
+	await Effect.runPromise(
+		approveCredentialProposal({
+			scope: await t.scopeFor('ann', 'member'),
+			proposal: enableIncoming,
+			fingerprint: again.view.fingerprint,
+		}),
+	)
 	expect(await t.enablementCount()).toBe(1)
 	const bea = (
-		await resolveCredentialApproval(
-			await t.scopeFor('bea', 'owner'),
-			enableIncoming,
+		await Effect.runPromise(
+			resolveCredentialApproval(
+				await t.scopeFor('bea', 'owner'),
+				enableIncoming,
+			),
 		)
 	).view
 	expect(bea.canApprove).toBe(false)
@@ -531,7 +583,9 @@ test('a webhook another person turns on between resolve and write is a conflict 
 		},
 	])
 	const scope = await t.scopeFor('ann', 'member')
-	const { view } = await resolveCredentialApproval(scope, proposal)
+	const { view } = await Effect.runPromise(
+		resolveCredentialApproval(scope, proposal),
+	)
 	expect(view).toMatchObject({
 		canApprove: true,
 		changes: [
@@ -564,11 +618,13 @@ test('a webhook another person turns on between resolve and write is a conflict 
 			return typeof value === 'function' ? value.bind(target) : value
 		},
 	})
-	const outcome = await approveCredentialProposal({
-		scope: { ...scope, env: { ...scope.env, APP_DB: racingDb } },
-		proposal,
-		fingerprint: view.fingerprint,
-	})
+	const outcome = await Effect.runPromise(
+		approveCredentialProposal({
+			scope: { ...scope, env: { ...scope.env, APP_DB: racingDb } },
+			proposal,
+			fingerprint: view.fingerprint,
+		}),
+	)
 	expect(outcome.status).toBe('conflict')
 	if (outcome.status !== 'conflict') return
 	expect(outcome.message).toContain('another person')
@@ -619,7 +675,9 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 		).searchParams,
 	)
 	const scope = await t.scopeFor('bea', 'owner')
-	const reviewed = await resolveCredentialApproval(scope, received)
+	const reviewed = await Effect.runPromise(
+		resolveCredentialApproval(scope, received),
+	)
 	expect(reviewed.view.canApprove).toBe(true)
 	expect(reviewed.view.sender).toEqual({
 		kind: 'address',
@@ -629,11 +687,13 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 		willEnable: true,
 		error: null,
 	})
-	const outcome = await approveCredentialProposal({
-		scope,
-		proposal: received,
-		fingerprint: reviewed.view.fingerprint,
-	})
+	const outcome = await Effect.runPromise(
+		approveCredentialProposal({
+			scope,
+			proposal: received,
+			fingerprint: reviewed.view.fingerprint,
+		}),
+	)
 	expect(outcome.status).toBe('approved')
 	const row = await t.db
 		.prepare(
@@ -654,16 +714,17 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 		state: 'on',
 	})
 
-	const again = await resolveCredentialApproval(
-		await t.scopeFor('bea', 'owner'),
-		received,
+	const again = await Effect.runPromise(
+		resolveCredentialApproval(await t.scopeFor('bea', 'owner'), received),
 	)
 	expect(again.view.enable[0]!.willEnable).toBe(false)
-	await approveCredentialProposal({
-		scope: await t.scopeFor('bea', 'owner'),
-		proposal: received,
-		fingerprint: again.view.fingerprint,
-	})
+	await Effect.runPromise(
+		approveCredentialProposal({
+			scope: await t.scopeFor('bea', 'owner'),
+			proposal: received,
+			fingerprint: again.view.fingerprint,
+		}),
+	)
 	expect(await t.enablementCount()).toBe(1)
 
 	const otherSender = parseCredentialApprovalQuery(
@@ -678,18 +739,19 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 			'https://kody.test',
 		).searchParams,
 	)
-	const other = await resolveCredentialApproval(
-		await t.scopeFor('bea', 'owner'),
-		otherSender,
+	const other = await Effect.runPromise(
+		resolveCredentialApproval(await t.scopeFor('bea', 'owner'), otherSender),
 	)
 	expect(other.view.enable[0]!.willEnable).toBe(true)
 	expect(
 		(
-			await approveCredentialProposal({
-				scope: await t.scopeFor('bea', 'owner'),
-				proposal: otherSender,
-				fingerprint: other.view.fingerprint,
-			})
+			await Effect.runPromise(
+				approveCredentialProposal({
+					scope: await t.scopeFor('bea', 'owner'),
+					proposal: otherSender,
+					fingerprint: other.view.fingerprint,
+				}),
+			)
 		).status,
 	).toBe('approved')
 	expect(await t.enablementCount()).toBe(2)
@@ -705,19 +767,20 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 			'https://kody.test',
 		).searchParams,
 	)
-	const blocked = await resolveCredentialApproval(
-		await t.scopeFor('bea', 'owner'),
-		missingSender,
+	const blocked = await Effect.runPromise(
+		resolveCredentialApproval(await t.scopeFor('bea', 'owner'), missingSender),
 	)
 	expect(blocked.view.canApprove).toBe(false)
 	expect(blocked.view.errors.join(' ')).toContain('sender_kind')
 	expect(
 		(
-			await approveCredentialProposal({
-				scope: await t.scopeFor('bea', 'owner'),
-				proposal: missingSender,
-				fingerprint: blocked.view.fingerprint,
-			})
+			await Effect.runPromise(
+				approveCredentialProposal({
+					scope: await t.scopeFor('bea', 'owner'),
+					proposal: missingSender,
+					fingerprint: blocked.view.fingerprint,
+				}),
+			)
 		).status,
 	).toBe('invalid')
 	expect(await t.enablementCount()).toBe(2)
@@ -766,18 +829,20 @@ test('approving a sender mapping writes that sender enablement, not an older one
 		'2026-10-13T00:01:00.000Z',
 	)
 	const writeMapping = (enablementId: string, credentialId: string) =>
-		runCredentialMappingWrite(
-			t.db,
-			buildWriteCredentialMappingStatement({
-				db: t.db,
-				orgId: t.acmeId,
-				packageId: t.savedPackage.id,
-				needKey: 'mail',
-				target: { target: 'enablement', enablementId, personId: enabler },
-				credentialIds: [credentialId],
-				updatedByUserId: enabler,
-				now: '2026-10-13T00:00:00.000Z',
-			}),
+		Effect.runPromise(
+			runCredentialMappingWrite(
+				t.db,
+				buildWriteCredentialMappingStatement({
+					db: t.db,
+					orgId: t.acmeId,
+					packageId: t.savedPackage.id,
+					needKey: 'mail',
+					target: { target: 'enablement', enablementId, personId: enabler },
+					credentialIds: [credentialId],
+					updatedByUserId: enabler,
+					now: '2026-10-13T00:00:00.000Z',
+				}),
+			),
 		)
 	await writeMapping(senderA.id, credA)
 	await writeMapping(senderB.id, credB)
@@ -805,7 +870,9 @@ test('approving a sender mapping writes that sender enablement, not an older one
 		).searchParams,
 	)
 	const scope = await t.scopeFor('bea', 'owner')
-	const reviewed = await resolveCredentialApproval(scope, proposal)
+	const reviewed = await Effect.runPromise(
+		resolveCredentialApproval(scope, proposal),
+	)
 	expect(reviewed.view.canApprove).toBe(true)
 	expect(reviewed.view.changes[0]).toMatchObject({
 		willEnable: false,
@@ -814,11 +881,13 @@ test('approving a sender mapping writes that sender enablement, not an older one
 	})
 	expect(
 		(
-			await approveCredentialProposal({
-				scope,
-				proposal,
-				fingerprint: reviewed.view.fingerprint,
-			})
+			await Effect.runPromise(
+				approveCredentialProposal({
+					scope,
+					proposal,
+					fingerprint: reviewed.view.fingerprint,
+				}),
+			)
 		).status,
 	).toBe('approved')
 	const rows = await t.db
@@ -884,7 +953,9 @@ test('a concurrent approval of the same sender reuses that enablement', async ()
 		).searchParams,
 	)
 	const scope = await t.scopeFor('bea', 'owner')
-	const reviewed = await resolveCredentialApproval(scope, proposal)
+	const reviewed = await Effect.runPromise(
+		resolveCredentialApproval(scope, proposal),
+	)
 	expect(reviewed.view.canApprove).toBe(true)
 	expect(reviewed.view.changes[0]!.willEnable).toBe(true)
 	let raced = false
@@ -916,11 +987,13 @@ test('a concurrent approval of the same sender reuses that enablement', async ()
 			return typeof value === 'function' ? value.bind(target) : value
 		},
 	})
-	const outcome = await approveCredentialProposal({
-		scope: { ...scope, env: { ...scope.env, APP_DB: racingDb } },
-		proposal,
-		fingerprint: reviewed.view.fingerprint,
-	})
+	const outcome = await Effect.runPromise(
+		approveCredentialProposal({
+			scope: { ...scope, env: { ...scope.env, APP_DB: racingDb } },
+			proposal,
+			fingerprint: reviewed.view.fingerprint,
+		}),
+	)
 	expect(outcome.status).toBe('approved')
 	expect(await t.enablementCount()).toBe(1)
 	const mapping = await t.db
@@ -979,13 +1052,17 @@ test('approving a sender someone else already runs is a conflict', async () => {
 		).searchParams,
 	)
 	const scope = await t.scopeFor('ann', 'member')
-	const reviewed = await resolveCredentialApproval(scope, proposal)
+	const reviewed = await Effect.runPromise(
+		resolveCredentialApproval(scope, proposal),
+	)
 	expect(reviewed.view.canApprove).toBe(true)
-	const outcome = await approveCredentialProposal({
-		scope,
-		proposal,
-		fingerprint: reviewed.view.fingerprint,
-	})
+	const outcome = await Effect.runPromise(
+		approveCredentialProposal({
+			scope,
+			proposal,
+			fingerprint: reviewed.view.fingerprint,
+		}),
+	)
 	expect(outcome.status).toBe('conflict')
 	if (outcome.status !== 'conflict') return
 	expect(outcome.message).toContain('another person')

@@ -4,6 +4,9 @@
  * is rebuilt on the next publish. A stored stamp is what turns on runtime
  * fail-closed for that package (issue #3836 phase 3).
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { resolveSecretProviderSlots } from './secret-provider-slots.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
@@ -35,45 +38,56 @@ import { packageSourceFiles } from './credential-needs-closure.ts'
  * `storePublishedCredentialStamp` writes). Exported so fleet can tell a
  * current stamp from one that still pins a pre-stamp empty fallback.
  */
-export async function resolvePublishedCredentialDepStamps(input: {
+export const resolvePublishedCredentialDepStamps = Effect.fn(
+	'credential-stamp-store.resolvePublishedCredentialDepStamps',
+)(function* (input: {
 	env: Env
 	userId: string
 	packageName: string
 	files: Record<string, string>
-}): Promise<Array<CredentialDepStamp>> {
-	return loadDependencyStamps(input)
-}
+}): Effect.fn.Return<Array<CredentialDepStamp>, unknown> {
+	return yield* loadDependencyStamps(input)
+})
 
-async function loadDependencyStamps(input: {
+const loadDependencyStamps = Effect.fn(
+	'credential-stamp-store.loadDependencyStamps',
+)(function* (input: {
 	env: Env
 	userId: string
 	packageName: string
 	files: Record<string, string>
-}): Promise<Array<CredentialDepStamp>> {
+}): Effect.fn.Return<Array<CredentialDepStamp>, unknown> {
 	// Import collection AST-walks every file; drop oversized client modules
 	// the same way scanCredentialStamp does so fleet pin checks and publish
 	// do not DO-reset on multi-MB client bundles.
 	const files = omitOversizedClientCredentialStampModules(
 		input.files,
-		await collectServerRuntimeModulePaths(input.files),
+		yield* collectServerRuntimeModulePaths(input.files),
 	)
 	const names = [
 		...new Set(
-			(await collectStaticKodyPackageImportsFromFiles(files))
+			(yield* legacy('collectStaticKodyPackageImportsFromFiles', () =>
+				collectStaticKodyPackageImportsFromFiles(files),
+			))
 				.map((imported) => imported.packageName)
 				.filter((name) => name !== input.packageName),
 		),
 	].sort()
-	const resolutions = await Promise.all(
-		names.map(async (packageName) => {
-			const resolution = await resolveSavedPackageImport({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				specifier: { packageName, exportName: '.' },
-			})
-			if (!resolution?.row.sourceId) return null
-			return resolution
-		}),
+	const resolutions = yield* Effect.forEach(
+		names,
+		(packageName) =>
+			Effect.gen(function* () {
+				const resolution = yield* legacy('resolveSavedPackageImport', () =>
+					resolveSavedPackageImport({
+						db: input.env.APP_DB,
+						userId: input.userId,
+						specifier: { packageName, exportName: '.' },
+					}),
+				)
+				if (!resolution?.row.sourceId) return null
+				return resolution
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	const found = resolutions.filter(
 		(resolution): resolution is NonNullable<typeof resolution> =>
@@ -84,94 +98,118 @@ async function loadDependencyStamps(input: {
 	const [singleId] = sourceIds
 	const sourceRows =
 		sourceIds.length === 1 && singleId
-			? await getEntitySourceById(input.env.APP_DB, singleId).then((row) =>
-					row ? [row] : [],
+			? yield* legacy('getEntitySourceById', () =>
+					getEntitySourceById(input.env.APP_DB, singleId),
+				).pipe(Effect.map((row) => (row ? [row] : [])))
+			: yield* legacy('listEntitySourcesByIds', () =>
+					listEntitySourcesByIds(input.env.APP_DB, sourceIds),
 				)
-			: await listEntitySourcesByIds(input.env.APP_DB, sourceIds)
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
-	const deps = await Promise.all(
-		found.map(async (resolution) => {
-			const source = sourcesById.get(resolution.row.sourceId)
-			const publishedCommit = source?.published_commit
-			if (!publishedCommit) return null
-			const stored = await readPublishedCredentialStamp({
-				env: input.env,
-				sourceId: resolution.row.sourceId,
-				publishedCommit,
-			})
-			if (!isStoredCredentialStamp(stored)) {
-				// Pre-stamp dependency: pin an empty stamp hash so the root
-				// still records the published commit. Phase 2 republish fills
-				// real hashes; phase 3 refuses drift.
-				const empty = await buildCredentialStamp({ keys: [] })
+	const deps = yield* Effect.forEach(
+		found,
+		(resolution) =>
+			Effect.gen(function* () {
+				const source = sourcesById.get(resolution.row.sourceId)
+				const publishedCommit = source?.published_commit
+				if (!publishedCommit) return null
+				const stored = yield* legacy('readPublishedCredentialStamp', () =>
+					readPublishedCredentialStamp({
+						env: input.env,
+						sourceId: resolution.row.sourceId,
+						publishedCommit,
+					}),
+				)
+				if (!isStoredCredentialStamp(stored)) {
+					// Pre-stamp dependency: pin an empty stamp hash so the root
+					// still records the published commit. Phase 2 republish fills
+					// real hashes; phase 3 refuses drift.
+					const empty = yield* buildCredentialStamp({ keys: [] })
+					return {
+						packageId: resolution.row.id,
+						publishedCommit,
+						stampHash: empty.stampHash,
+					} satisfies CredentialDepStamp
+				}
 				return {
 					packageId: resolution.row.id,
 					publishedCommit,
-					stampHash: empty.stampHash,
+					stampHash: stored.stampHash,
 				} satisfies CredentialDepStamp
-			}
-			return {
-				packageId: resolution.row.id,
-				publishedCommit,
-				stampHash: stored.stampHash,
-			} satisfies CredentialDepStamp
-		}),
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return deps.filter((dep): dep is CredentialDepStamp => dep != null)
-}
+})
 
 /**
  * Build and store the credential stamp for one package publish. Also merges
  * missing stamp keys into the in-memory file map's package.json (caller should
  * pass the same files written to the source snapshot when possible).
  */
-export async function storePublishedCredentialStamp(input: {
+export const storePublishedCredentialStamp = Effect.fn(
+	'credential-stamp-store.storePublishedCredentialStamp',
+)(function* (input: {
 	env: Env
 	source: EntitySourceRow
 	publishedCommit: string
 	files: Record<string, string>
-}): Promise<{ stamp: CredentialStamp; files: Record<string, string> } | null> {
+}): Effect.fn.Return<
+	{ stamp: CredentialStamp; files: Record<string, string> } | null,
+	unknown
+> {
 	if (input.source.entity_kind !== 'package') return null
-	try {
+	return yield* Effect.gen(function* () {
 		const { files, manifestContent } = packageSourceFiles(input)
 		if (typeof manifestContent !== 'string') return null
 		const manifest = parseAuthoredPackageJson({
 			content: manifestContent,
 			mode: 'published',
 		})
-		const scanned = await scanCredentialStamp(files, {
-			secretProviders: await resolveSecretProviderSlots({
-				env: input.env,
-				userId: input.source.user_id,
-				files,
-			}),
+		const scanned = yield* scanCredentialStamp(files, {
+			secretProviders: yield* legacy('resolveSecretProviderSlots', () =>
+				resolveSecretProviderSlots({
+					env: input.env,
+					userId: input.source.user_id,
+					files,
+				}),
+			),
 		})
 		const merged = mergeCredentialStampIntoManifestFiles(files, scanned.keys)
-		const depStamps = await loadDependencyStamps({
+		const depStamps = yield* loadDependencyStamps({
 			env: input.env,
 			userId: input.source.user_id,
 			packageName: manifest.name,
 			files: merged.files,
 		})
-		const stamp = await buildCredentialStamp({
+		const stamp = yield* buildCredentialStamp({
 			keys: scanned.keys,
 			depStamps,
 		})
-		await writePublishedCredentialStamp({
-			env: input.env,
-			sourceId: input.source.id,
-			publishedCommit: input.publishedCommit,
-			stamp,
-		})
-		return { stamp, files: merged.files }
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: 'repo.publish.store-credential-stamp' },
-			extra: {
+		yield* legacy('writePublishedCredentialStamp', () =>
+			writePublishedCredentialStamp({
+				env: input.env,
 				sourceId: input.source.id,
 				publishedCommit: input.publishedCommit,
-			},
-		})
-		return null
-	}
-}
+				stamp,
+			}),
+		)
+		return { stamp, files: merged.files }
+	}).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			(cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+
+					Sentry.captureException(error, {
+						tags: { scope: 'repo.publish.store-credential-stamp' },
+						extra: {
+							sourceId: input.source.id,
+							publishedCommit: input.publishedCommit,
+						},
+					})
+					return null
+				}),
+		),
+	)
+})

@@ -1,3 +1,6 @@
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
+import type * as SecretsCryptoModule from '#mcp/secrets/crypto.ts'
+import * as Effect from 'effect/Effect'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -38,14 +41,14 @@ const valueReads = vi.hoisted(() => ({ count: 0 }))
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},
 }))
 
 vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('#mcp/secrets/crypto.ts')>()
+	const actual = await importOriginal<typeof SecretsCryptoModule>()
 	return {
 		...actual,
 		decryptSecretValue: async (
@@ -276,18 +279,20 @@ test.each([
 			inject: { kind: 'header', name: 'X-Session', format: '{value}' },
 		})
 		const binding = 'run:single-request-login'
-		const handle = await signCredentialClientHandle({
-			env: t.env,
-			handle: {
-				id: credentialId,
-				name: 'ephemeral-reports',
-				kind: 'login',
-				scope: 'org',
-				org: t.acmeId,
-				actor: request.actor!.userId,
-				binding,
-			},
-		})
+		const handle = await Effect.runPromise(
+			signCredentialClientHandle({
+				env: t.env,
+				handle: {
+					id: credentialId,
+					name: 'ephemeral-reports',
+					kind: 'login',
+					scope: 'org',
+					org: t.acmeId,
+					actor: request.actor!.userId,
+					binding,
+				},
+			}),
+		)
 		const calls: Array<string> = []
 		const logouts: Array<Exchange> = []
 		const pending: Array<Promise<unknown>> = []
@@ -755,7 +760,9 @@ test('invalid_grant from the token endpoint needs reconnecting and stops the exc
 		expect(error.message).not.toContain('dummy-refresh')
 	}
 	expect(exchanges).toHaveLength(1)
-	const listed = await listCredentialsForViewer({ env: t.env, request: actor })
+	const listed = await Effect.runPromise(
+		listCredentialsForViewer({ env: t.env, request: actor }),
+	)
 	expect(listed.find((item) => item.id === id)).toMatchObject({
 		status: 'needs_attention',
 		statusMessage: expect.stringContaining(

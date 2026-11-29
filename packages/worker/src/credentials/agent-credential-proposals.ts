@@ -6,6 +6,10 @@
  * recorded too. `credentialTriggerPickSet` may set a trigger pick only to one
  * of those approved values, so no pick changes without a person's approval.
  */
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type {
 	CredentialTriggerKind,
@@ -66,53 +70,57 @@ function proposalJson(proposal: ParsedCredentialProposal) {
 }
 
 /** Records a proposal under the agent that made it; returns its id. */
-export async function recordCredentialProposal(input: {
+export const recordCredentialProposal = Effect.fn(
+	'agent-credential-proposals.recordCredentialProposal',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	agent: ProposingAgent
 	proposal: ParsedCredentialProposal
 	now?: Date
-}): Promise<string> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<string, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const id = crypto.randomUUID()
 	const { agent } = input
-	await input.db.batch([
-		input.db
-			.prepare(
-				`DELETE FROM credential_mapping_proposals
+	yield* d1('agent-credential-proposals.recordCredentialProposal.batch', () =>
+		input.db.batch([
+			input.db
+				.prepare(
+					`DELETE FROM credential_mapping_proposals
 				WHERE org_id = ? AND package_id = ? AND person_user_id = ?
 					AND agent_credential_kind = ? AND agent_credential_id = ?
 					AND approved_at IS NULL AND created_at < ?`,
-			)
-			.bind(
-				input.orgId,
-				input.packageId,
-				agent.personId,
-				agent.credentialKind,
-				agent.credentialId,
-				new Date(now.getTime() - pendingProposalTtlMs).toISOString(),
-			),
-		input.db
-			.prepare(
-				`INSERT INTO credential_mapping_proposals (
+				)
+				.bind(
+					input.orgId,
+					input.packageId,
+					agent.personId,
+					agent.credentialKind,
+					agent.credentialId,
+					new Date(now.getTime() - pendingProposalTtlMs).toISOString(),
+				),
+			input.db
+				.prepare(
+					`INSERT INTO credential_mapping_proposals (
 					id, org_id, package_id, person_user_id, agent_credential_kind,
 					agent_credential_id, proposal_json, created_at
 				) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				id,
-				input.orgId,
-				input.packageId,
-				agent.personId,
-				agent.credentialKind,
-				agent.credentialId,
-				proposalJson(input.proposal),
-				now.toISOString(),
-			),
-	])
+				)
+				.bind(
+					id,
+					input.orgId,
+					input.packageId,
+					agent.personId,
+					agent.credentialKind,
+					agent.credentialId,
+					proposalJson(input.proposal),
+					now.toISOString(),
+				),
+		]),
+	).pipe(Effect.mapError(outboundCause))
 	return id
-}
+})
 
 /**
  * The statement that records, on the recorded proposal `proposalId`, the
@@ -122,28 +130,34 @@ export async function recordCredentialProposal(input: {
  * link, another org or package, or another approver records nothing (null).
  * Picks approved earlier on the same proposal stay approved.
  */
-export async function planCredentialProposalApproval(input: {
+export const planCredentialProposalApproval = Effect.fn(
+	'agent-credential-proposals.planCredentialProposalApproval',
+)(function* (input: {
 	scope: PackageMappingScope
 	proposalId: string
 	proposal: ParsedCredentialProposal
 	resolved: ReadonlyArray<ResolvedMappingChange>
 	now?: Date
-}): Promise<D1PreparedStatement | null> {
+}): Effect.fn.Return<D1PreparedStatement | null, unknown> {
 	const { scope } = input
 	const db = scope.env.APP_DB
-	const row = await db
-		.prepare(
-			`SELECT proposal_json, approved_picks_json
+	const row = yield* d1(
+		'agent-credential-proposals.planCredentialProposalApproval.first',
+		() =>
+			db
+				.prepare(
+					`SELECT proposal_json, approved_picks_json
 			FROM credential_mapping_proposals
 			WHERE id = ? AND org_id = ? AND package_id = ? AND person_user_id = ?`,
-		)
-		.bind(
-			input.proposalId,
-			scope.request.org.id,
-			scope.savedPackage.id,
-			scope.actorId,
-		)
-		.first<{ proposal_json: string; approved_picks_json: string | null }>()
+				)
+				.bind(
+					input.proposalId,
+					scope.request.org.id,
+					scope.savedPackage.id,
+					scope.actorId,
+				)
+				.first<{ proposal_json: string; approved_picks_json: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row || row.proposal_json !== proposalJson(input.proposal)) return null
 	const picks = parsePicks(row.approved_picks_json ?? '[]')
 	for (const change of input.resolved) {
@@ -164,18 +178,29 @@ export async function planCredentialProposalApproval(input: {
 		)
 		.bind(
 			JSON.stringify(picks),
-			(input.now ?? new Date()).toISOString(),
+			(input.now ?? new Date(yield* Clock.currentTimeMillis)).toISOString(),
 			input.proposalId,
 		)
-}
+})
 
 function parsePicks(json: string): Array<ApprovedTriggerPick> {
-	try {
-		const parsed: unknown = JSON.parse(json)
-		return Array.isArray(parsed) ? (parsed as Array<ApprovedTriggerPick>) : []
-	} catch {
-		return []
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				const parsed: unknown = JSON.parse(json)
+				return Array.isArray(parsed)
+					? (parsed as Array<ApprovedTriggerPick>)
+					: []
+			},
+			catch: (error) => error,
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return []
+			},
+		},
+	)
 }
 
 function samePick(a: ApprovedTriggerPick, b: ApprovedTriggerPick) {
@@ -190,35 +215,41 @@ function samePick(a: ApprovedTriggerPick, b: ApprovedTriggerPick) {
 }
 
 /** Whether this agent proposed `pick` and its person approved it. */
-export async function agentHasApprovedPick(input: {
+export const agentHasApprovedPick = Effect.fn(
+	'agent-credential-proposals.agentHasApprovedPick',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	agent: ProposingAgent
 	pick: ApprovedTriggerPick
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const { agent } = input
-	const { results } = await input.db
-		.prepare(
-			`SELECT approved_picks_json FROM credential_mapping_proposals
+	const { results } = yield* d1(
+		'agent-credential-proposals.agentHasApprovedPick.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT approved_picks_json FROM credential_mapping_proposals
 			WHERE org_id = ? AND package_id = ? AND person_user_id = ?
 				AND agent_credential_kind = ? AND agent_credential_id = ?
 				AND approved_at IS NOT NULL`,
-		)
-		.bind(
-			input.orgId,
-			input.packageId,
-			agent.personId,
-			agent.credentialKind,
-			agent.credentialId,
-		)
-		.all<{ approved_picks_json: string | null }>()
+				)
+				.bind(
+					input.orgId,
+					input.packageId,
+					agent.personId,
+					agent.credentialKind,
+					agent.credentialId,
+				)
+				.all<{ approved_picks_json: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return results.some((row) =>
 		parsePicks(row.approved_picks_json ?? '[]').some((approved) =>
 			samePick(approved, input.pick),
 		),
 	)
-}
+})
 
 export type RecordedCredentialProposal = {
 	id: string
@@ -234,23 +265,32 @@ export type RecordedCredentialProposal = {
 
 /** The proposal as `credentialMappingPropose` recorded it; null when unreadable. */
 function readRecordedProposal(json: string): ParsedCredentialProposal | null {
-	try {
-		const parsed = JSON.parse(json) as Partial<
-			Pick<ParsedCredentialProposal, 'changes' | 'enable' | 'reason'>
-		> & { sender?: ParsedCredentialProposal['sender'] }
-		if (!Array.isArray(parsed.changes) || !Array.isArray(parsed.enable)) {
-			return null
-		}
-		return {
-			changes: parsed.changes,
-			enable: parsed.enable,
-			reason: typeof parsed.reason === 'string' ? parsed.reason : null,
-			sender: parsed.sender ?? null,
-			errors: [],
-		}
-	} catch {
-		return null
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				const parsed = JSON.parse(json) as Partial<
+					Pick<ParsedCredentialProposal, 'changes' | 'enable' | 'reason'>
+				> & { sender?: ParsedCredentialProposal['sender'] }
+				if (!Array.isArray(parsed.changes) || !Array.isArray(parsed.enable)) {
+					return null
+				}
+				return {
+					changes: parsed.changes,
+					enable: parsed.enable,
+					reason: typeof parsed.reason === 'string' ? parsed.reason : null,
+					sender: parsed.sender ?? null,
+					errors: [],
+				}
+			},
+			catch: (error) => error,
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return null
+			},
+		},
+	)
 }
 
 function mapRecordedProposal(
@@ -276,21 +316,27 @@ const recordedProposalColumns = `id, org_id, package_id, person_user_id,
 	created_at`
 
 /** One recorded proposal made for `personId` in `orgId`. */
-export async function getRecordedCredentialProposal(input: {
+export const getRecordedCredentialProposal = Effect.fn(
+	'agent-credential-proposals.getRecordedCredentialProposal',
+)(function* (input: {
 	db: D1Database
 	id: string
 	orgId: string
 	personId: string
-}): Promise<RecordedCredentialProposal | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${recordedProposalColumns} FROM credential_mapping_proposals
+}): Effect.fn.Return<RecordedCredentialProposal | null, unknown> {
+	const row = yield* d1(
+		'agent-credential-proposals.getRecordedCredentialProposal.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT ${recordedProposalColumns} FROM credential_mapping_proposals
 			WHERE id = ? AND org_id = ? AND person_user_id = ?`,
-		)
-		.bind(input.id, input.orgId, input.personId)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.id, input.orgId, input.personId)
+				.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? mapRecordedProposal(row) : null
-}
+})
 
 /**
  * Unapproved proposals made for `personId` in `orgId` within the pending
@@ -299,25 +345,31 @@ export async function getRecordedCredentialProposal(input: {
  * newest record is approved. Approvals are scoped to the proposing agent, so
  * equal proposals from different agents stay separate.
  */
-export async function listPendingCredentialProposals(input: {
+export const listPendingCredentialProposals = Effect.fn(
+	'agent-credential-proposals.listPendingCredentialProposals',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	personId: string
 	now?: Date
-}): Promise<Array<RecordedCredentialProposal>> {
-	const now = input.now ?? new Date()
-	const { results } = await input.db
-		.prepare(
-			`SELECT ${recordedProposalColumns} FROM credential_mapping_proposals
+}): Effect.fn.Return<Array<RecordedCredentialProposal>, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const { results } = yield* d1(
+		'agent-credential-proposals.listPendingCredentialProposals.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT ${recordedProposalColumns} FROM credential_mapping_proposals
 			WHERE org_id = ? AND person_user_id = ? AND created_at >= ?
 			ORDER BY created_at DESC, id`,
-		)
-		.bind(
-			input.orgId,
-			input.personId,
-			new Date(now.getTime() - pendingProposalTtlMs).toISOString(),
-		)
-		.all<Record<string, unknown>>()
+				)
+				.bind(
+					input.orgId,
+					input.personId,
+					new Date(now.getTime() - pendingProposalTtlMs).toISOString(),
+				)
+				.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	const seen = new Set<string>()
 	const proposals: Array<RecordedCredentialProposal> = []
 	for (const row of results ?? []) {
@@ -334,20 +386,22 @@ export async function listPendingCredentialProposals(input: {
 		if (recorded) proposals.push(recorded)
 	}
 	return proposals
-}
+})
 
 /** A member leaving an org takes their agents' proposals with them. */
-export async function deleteCredentialProposalsForMember(input: {
-	db: D1Database
-	orgId: string
-	personId: string
-}) {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM credential_mapping_proposals
+export const deleteCredentialProposalsForMember = Effect.fn(
+	'agent-credential-proposals.deleteCredentialProposalsForMember',
+)(function* (input: { db: D1Database; orgId: string; personId: string }) {
+	const result = yield* d1(
+		'agent-credential-proposals.deleteCredentialProposalsForMember.run',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM credential_mapping_proposals
 			WHERE org_id = ? AND person_user_id = ?`,
-		)
-		.bind(input.orgId, input.personId)
-		.run()
+				)
+				.bind(input.orgId, input.personId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.meta?.changes ?? 0
-}
+})

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -21,14 +22,18 @@ const mocks = vi.hoisted(() => ({
 		expired: boolean
 	}>,
 	usableByPackageError: null as Error | null,
-	suppliersFlag: vi.fn(async () => false),
+	suppliersFlag: vi.fn<() => Effect.Effect<boolean, unknown>>(() =>
+		Effect.succeed(false),
+	),
 }))
 
 vi.mock('./credential-needs-closure.ts', () => ({
-	loadPublishedCredentialNeeds: async (input: { sourceId: string }) => {
-		if (input.sourceId === 'broken') throw new Error('closure unreadable')
-		return mocks.needs.get(input.sourceId) ?? []
-	},
+	loadPublishedCredentialNeeds: (input: { sourceId: string }) =>
+		Effect.suspend(() => {
+			if (input.sourceId === 'broken')
+				return Effect.fail(new Error('closure unreadable'))
+			return Effect.succeed(mocks.needs.get(input.sourceId) ?? [])
+		}),
 }))
 
 vi.mock('./credential-suppliers-flag.ts', () => ({
@@ -39,17 +44,19 @@ vi.mock('./credential-suppliers-flag.ts', () => ({
 
 vi.mock('./credential-candidates.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof CredentialCandidates>()),
-	listUsableCredentials: async () => mocks.usable,
-	listUsableCredentialsByPackage: async (input: {
+	listUsableCredentials: () => Effect.sync(() => mocks.usable),
+	listUsableCredentialsByPackage: (input: {
 		packageIds: ReadonlyArray<string>
-	}) => {
-		if (mocks.usableByPackageError) throw mocks.usableByPackageError
-		const byPackage = new Map<string, typeof mocks.usable>()
-		for (const packageId of input.packageIds) {
-			byPackage.set(packageId, mocks.usable)
-		}
-		return byPackage
-	},
+	}) =>
+		Effect.suspend(() => {
+			if (mocks.usableByPackageError)
+				return Effect.fail(mocks.usableByPackageError)
+			const byPackage = new Map<string, typeof mocks.usable>()
+			for (const packageId of input.packageIds) {
+				byPackage.set(packageId, mocks.usable)
+			}
+			return Effect.succeed(byPackage)
+		}),
 }))
 
 const { loadCredentialDetail } = await import('./credential-detail.ts')
@@ -93,7 +100,7 @@ beforeEach(() => {
 	mocks.needs.clear()
 	mocks.usable = []
 	mocks.usableByPackageError = null
-	mocks.suppliersFlag.mockReset().mockResolvedValue(false)
+	mocks.suppliersFlag.mockReset().mockReturnValue(Effect.succeed(false))
 })
 
 test('a usable-credentials failure marks usage unreadable without failing detail', async () => {
@@ -122,14 +129,16 @@ test('a usable-credentials failure marks usage unreadable without failing detail
 		])
 	}
 	mocks.usableByPackageError = new Error('usable load failed')
-	const detail = await loadCredentialDetail({
-		env,
-		request: {} as RequestContext,
-		orgId: 'org-1',
-		ownedByViewer: true,
-		credential: item({ id: 'openai-1', name: 'OPENAI', provider: 'openai' }),
-		packages: [pkg('triage'), pkg('digest')],
-	})
+	const detail = await Effect.runPromise(
+		loadCredentialDetail({
+			env,
+			request: {} as RequestContext,
+			orgId: 'org-1',
+			ownedByViewer: true,
+			credential: item({ id: 'openai-1', name: 'OPENAI', provider: 'openai' }),
+			packages: [pkg('triage'), pkg('digest')],
+		}),
+	)
 	expect(detail.usage).toEqual([])
 	expect(detail.usageUnreadable).toBe(2)
 	expect(detail.grants).toEqual([])
@@ -138,15 +147,19 @@ test('a usable-credentials failure marks usage unreadable without failing detail
 
 test('a suppliers-flag failure marks usage unreadable without failing detail', async () => {
 	const { env } = setup()
-	mocks.suppliersFlag.mockRejectedValue(new Error('flag lookup failed'))
-	const detail = await loadCredentialDetail({
-		env,
-		request: {} as RequestContext,
-		orgId: 'org-1',
-		ownedByViewer: false,
-		credential: item({ id: 'openai-1', name: 'OPENAI', provider: 'openai' }),
-		packages: [pkg('triage'), pkg('digest')],
-	})
+	mocks.suppliersFlag.mockReturnValue(
+		Effect.fail(new Error('flag lookup failed')),
+	)
+	const detail = await Effect.runPromise(
+		loadCredentialDetail({
+			env,
+			request: {} as RequestContext,
+			orgId: 'org-1',
+			ownedByViewer: false,
+			credential: item({ id: 'openai-1', name: 'OPENAI', provider: 'openai' }),
+			packages: [pkg('triage'), pkg('digest')],
+		}),
+	)
 	expect(detail.usage).toEqual([])
 	expect(detail.usageUnreadable).toBe(2)
 	expect(detail.placeholder).toBe('{{secret:OPENAI}}')
@@ -178,14 +191,16 @@ test('credential usage respects package locks and package scope', async () => {
 		])
 	}
 	const detail = (credential: CredentialListItem) =>
-		loadCredentialDetail({
-			env,
-			request: {} as RequestContext,
-			orgId: 'org-1',
-			ownedByViewer: false,
-			credential,
-			packages: [pkg('triage'), pkg('digest'), pkg('broken', 'broken')],
-		})
+		Effect.runPromise(
+			loadCredentialDetail({
+				env,
+				request: {} as RequestContext,
+				orgId: 'org-1',
+				ownedByViewer: false,
+				credential,
+				packages: [pkg('triage'), pkg('digest'), pkg('broken', 'broken')],
+			}),
+		)
 	const credential = item({
 		id: 'openai-1',
 		name: 'OPENAI',
@@ -209,14 +224,16 @@ test('usage checks a bounded number of packages and says so', async () => {
 	const atCap = Array.from({ length: 40 }, (_, i) => pkg(`p${i}`))
 	const overCap = [...atCap, pkg('p40'), pkg('p41')]
 	const load = (packages: Array<ReturnType<typeof pkg>>) =>
-		loadCredentialDetail({
-			env,
-			request: {} as RequestContext,
-			orgId: 'org-1',
-			ownedByViewer: false,
-			credential: item({ id: 'a', name: 'A' }),
-			packages,
-		})
+		Effect.runPromise(
+			loadCredentialDetail({
+				env,
+				request: {} as RequestContext,
+				orgId: 'org-1',
+				ownedByViewer: false,
+				credential: item({ id: 'a', name: 'A' }),
+				packages,
+			}),
+		)
 	expect((await load(atCap)).usageTruncated).toBe(false)
 	expect((await load(overCap)).usageTruncated).toBe(true)
 })
@@ -233,14 +250,16 @@ test("the viewer's own credential lists the team orgs it is granted to", async (
 			('mine', 'ann', 'org-gone', '2026-10-05T00:00:00.000Z');
 	`)
 	const load = (ownedByViewer: boolean) =>
-		loadCredentialDetail({
-			env,
-			request: {} as RequestContext,
-			orgId: 'ann-org',
-			ownedByViewer,
-			credential: item({ id: 'mine', name: 'mine' }),
-			packages: [],
-		})
+		Effect.runPromise(
+			loadCredentialDetail({
+				env,
+				request: {} as RequestContext,
+				orgId: 'ann-org',
+				ownedByViewer,
+				credential: item({ id: 'mine', name: 'mine' }),
+				packages: [],
+			}),
+		)
 	const owned = await load(true)
 	expect(owned.grants).toEqual([
 		{ orgSlug: 'acme', orgName: 'Acme', grantedAt: '2026-10-05T00:00:00.000Z' },
@@ -266,14 +285,16 @@ test('a grants query failure leaves detail usable with shared-with unavailable',
 		}
 		return originalPrepare(query)
 	}) as typeof env.APP_DB.prepare
-	const detail = await loadCredentialDetail({
-		env,
-		request: {} as RequestContext,
-		orgId: 'ann-org',
-		ownedByViewer: true,
-		credential: item({ id: 'mine', name: 'mine' }),
-		packages: [],
-	})
+	const detail = await Effect.runPromise(
+		loadCredentialDetail({
+			env,
+			request: {} as RequestContext,
+			orgId: 'ann-org',
+			ownedByViewer: true,
+			credential: item({ id: 'mine', name: 'mine' }),
+			packages: [],
+		}),
+	)
 	expect(detail.grants).toEqual([])
 	expect(detail.grantsUnavailable).toBe(true)
 	expect(detail.placeholder).toBe('{{secret:mine}}')
@@ -296,14 +317,16 @@ test("host settings cover the org's own Keys and OAuth connections only", async 
 	`)
 	const hostSettings = async (credential: CredentialListItem) =>
 		(
-			await loadCredentialDetail({
-				env,
-				request: {} as RequestContext,
-				orgId: 'org-1',
-				ownedByViewer: true,
-				credential,
-				packages: [],
-			})
+			await Effect.runPromise(
+				loadCredentialDetail({
+					env,
+					request: {} as RequestContext,
+					orgId: 'org-1',
+					ownedByViewer: true,
+					credential,
+					packages: [],
+				}),
+			)
 		).hostSettings
 
 	expect(

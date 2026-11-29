@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { bodyPlacementSchema, prepareBodyPlacement } from './body-placement.ts'
 
@@ -27,14 +28,16 @@ const validBody =
 function outbound(
 	body: string,
 	url = endpoint,
-	method = 'PUT',
+	method: 'PUT' | 'POST' = 'PUT',
 	headers = { 'content-type': 'application/json' },
 ) {
 	return new Request(url, { method, headers, body })
 }
 
 test('fills only the pinned GraphQL field and uses the owner operation', async () => {
-	const place = await prepareBodyPlacement(approved, outbound(validBody))
+	const place = await Effect.runPromise(
+		prepareBodyPlacement(approved, outbound(validBody)),
+	)
 	const value = 'synthetic"\nvalue'
 	const wire = place(value)
 	expect(JSON.parse(wire.body)).toEqual({
@@ -107,11 +110,11 @@ test.each([
 	],
 	['body overflow', () => outbound(validBody + ' '.repeat(256 * 1024))],
 ])('refuses %s', async (_, request) => {
-	await expect(prepareBodyPlacement(approved, request())).rejects.toMatchObject(
-		{
-			code: 'invalid_request',
-		},
-	)
+	await expect(
+		Effect.runPromise(prepareBodyPlacement(approved, request())),
+	).rejects.toMatchObject({
+		code: 'invalid_request',
+	})
 })
 
 test('rejects overlapping paths and encoded endpoints at approval time', () => {
@@ -139,7 +142,9 @@ test('sets only the approved key id with sealed-box output, never plaintext', as
 			recipientPublicKey: 'NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ=',
 		},
 	})
-	const place = await prepareBodyPlacement(encrypted, outbound(validBody))
+	const place = await Effect.runPromise(
+		prepareBodyPlacement(encrypted, outbound(validBody)),
+	)
 	const value = 'synthetic plaintext'
 	const wire = place(value)
 	expect(wire.sealed).toBe(true)
@@ -148,10 +153,12 @@ test('sets only the approved key id with sealed-box output, never plaintext', as
 	expect(variables.keyId).toBe('approved-key')
 	expect(wire.substitutedValues).toEqual([value, variables.updates[0].value])
 	await expect(
-		prepareBodyPlacement(
-			encrypted,
-			outbound(
-				validBody.replace('"resource":', '"keyId":"caller-key","resource":'),
+		Effect.runPromise(
+			prepareBodyPlacement(
+				encrypted,
+				outbound(
+					validBody.replace('"resource":', '"keyId":"caller-key","resource":'),
+				),
 			),
 		),
 	).rejects.toMatchObject({ code: 'invalid_request' })

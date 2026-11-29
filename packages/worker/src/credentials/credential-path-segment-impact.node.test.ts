@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { encryptSecretValue, userSecretContext } from '#mcp/secrets/crypto.ts'
@@ -240,7 +241,9 @@ test('analyzeCredentialPathSegmentImpact counts path fills whose values encode r
 		SECRET_STORE_KEY: secretStoreKey,
 	}
 
-	const report = await analyzeCredentialPathSegmentImpact({ env, runId })
+	const report = await Effect.runPromise(
+		analyzeCredentialPathSegmentImpact({ env, runId }),
+	)
 	expect(report.pathReferences).toBe(2)
 	expect(report.packagesWithPathPlacement).toBe(2)
 	expect(report.packagesWithRoutingChars).toBe(1)
@@ -313,7 +316,9 @@ test('analyzeCredentialPathSegmentImpact counts other-org package Keys on path f
 		SECRET_STORE_KEY: secretStoreKey,
 	}
 
-	const report = await analyzeCredentialPathSegmentImpact({ env, runId })
+	const report = await Effect.runPromise(
+		analyzeCredentialPathSegmentImpact({ env, runId }),
+	)
 	expect(report.packagesWithRoutingChars).toBe(1)
 	expect(report.credentialsWithRoutingChars).toBe(1)
 	expect(report.undecryptableCredentials).toBe(0)
@@ -441,7 +446,9 @@ test('analyzeCredentialPathSegmentImpact continues when a path Key will not decr
 		SECRET_STORE_KEY: secretStoreKey,
 	}
 
-	const report = await analyzeCredentialPathSegmentImpact({ env, runId })
+	const report = await Effect.runPromise(
+		analyzeCredentialPathSegmentImpact({ env, runId }),
+	)
 	expect(report.packagesWithPathPlacement).toBe(1)
 	expect(report.packagesWithRoutingChars).toBe(0)
 	expect(report.undecryptableCredentials).toBe(1)
@@ -461,6 +468,8 @@ test('analyzeCredentialPathSegmentImpact refuses an incomplete inventory run', a
 		SECRET_STORE_KEY: secretStoreKey,
 	}
 	await expect(
-		analyzeCredentialPathSegmentImpact({ env, runId: 'run-incomplete' }),
+		Effect.runPromise(
+			analyzeCredentialPathSegmentImpact({ env, runId: 'run-incomplete' }),
+		),
 	).rejects.toThrow(/not complete/)
 })

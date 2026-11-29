@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -95,27 +96,29 @@ function seedEnv(input: {
 }
 
 test('collectLiteralUserSecretNames skips package/session scopes and integrations', async () => {
-	const scan = await scanPackageCredentials({
-		files: {
-			'index.ts': `
+	const scan = await Effect.runPromise(
+		scanPackageCredentials({
+			files: {
+				'index.ts': `
 				const a = '{{secret:USER_KEY}}'
 				const b = '{{secret:PKG_KEY|scope=package}}'
 				const c = '{{integration-token:oauthToken}}'
 			`,
-		},
-		slots: {
-			SLOT_KEY: {
-				kind: 'secret',
-				provider: 'resend',
-				description: 'Slot key.',
 			},
-			OAUTH: {
-				kind: 'oauth',
-				provider: 'github',
-				description: 'OAuth.',
+			slots: {
+				SLOT_KEY: {
+					kind: 'secret',
+					provider: 'resend',
+					description: 'Slot key.',
+				},
+				OAUTH: {
+					kind: 'oauth',
+					provider: 'github',
+					description: 'OAuth.',
+				},
 			},
-		},
-	})
+		}),
+	)
 	expect(collectLiteralUserSecretNames(scan)).toEqual(['SLOT_KEY', 'USER_KEY'])
 })
 
@@ -127,15 +130,17 @@ test('builder warns when the package is not on a non-empty allowed list', async 
 			{ id: 'pkg-notes', name: '@owner/notes', kodyId: 'notes' },
 		],
 	})
-	const warnings = await buildCredentialAllowedPackagesPublishWarnings({
-		env,
-		baseUrl,
-		userId,
-		packageId: 'pkg-demo',
-		packageDisplayName: '@owner/demo',
-		kodyId: 'demo',
-		files: packageFiles('RESEND_API_KEY'),
-	})
+	const warnings = await Effect.runPromise(
+		buildCredentialAllowedPackagesPublishWarnings({
+			env,
+			baseUrl,
+			userId,
+			packageId: 'pkg-demo',
+			packageDisplayName: '@owner/demo',
+			kodyId: 'demo',
+			files: packageFiles('RESEND_API_KEY'),
+		}),
+	)
 	expect(warnings).toHaveLength(1)
 	expect(warnings[0]?.credentialName).toBe('RESEND_API_KEY')
 	// allowed_packages are stored sorted (localeCompare), so @someone/pkg is first.
@@ -154,15 +159,17 @@ test('builder stays quiet when the list is empty or already includes the package
 		packages: [{ id: 'pkg-demo', name: '@owner/demo', kodyId: 'demo' }],
 	})
 	await expect(
-		buildCredentialAllowedPackagesPublishWarningNotice({
-			env: empty.env,
-			baseUrl,
-			userId,
-			packageId: 'pkg-demo',
-			packageDisplayName: '@owner/demo',
-			kodyId: 'demo',
-			files: packageFiles('RESEND_API_KEY'),
-		}),
+		Effect.runPromise(
+			buildCredentialAllowedPackagesPublishWarningNotice({
+				env: empty.env,
+				baseUrl,
+				userId,
+				packageId: 'pkg-demo',
+				packageDisplayName: '@owner/demo',
+				kodyId: 'demo',
+				files: packageFiles('RESEND_API_KEY'),
+			}),
+		),
 	).resolves.toBeNull()
 
 	const allowed = seedEnv({
@@ -170,15 +177,17 @@ test('builder stays quiet when the list is empty or already includes the package
 		packages: [{ id: 'pkg-demo', name: '@owner/demo', kodyId: 'demo' }],
 	})
 	await expect(
-		buildCredentialAllowedPackagesPublishWarningNotice({
-			env: allowed.env,
-			baseUrl,
-			userId,
-			packageId: 'pkg-demo',
-			packageDisplayName: '@owner/demo',
-			kodyId: 'demo',
-			files: packageFiles('RESEND_API_KEY'),
-		}),
+		Effect.runPromise(
+			buildCredentialAllowedPackagesPublishWarningNotice({
+				env: allowed.env,
+				baseUrl,
+				userId,
+				packageId: 'pkg-demo',
+				packageDisplayName: '@owner/demo',
+				kodyId: 'demo',
+				files: packageFiles('RESEND_API_KEY'),
+			}),
+		),
 	).resolves.toBeNull()
 })
 
@@ -316,16 +325,18 @@ test('builder ignores siblings in monorepo trees that include a root package.jso
 			"export const h = { Authorization: 'Bearer {{secret:DEMO_KEY}}' }\n",
 		'packages/other/src/index.ts': "export const y = '{{secret:OTHER_KEY}}'\n",
 	}
-	const warnings = await buildCredentialAllowedPackagesPublishWarnings({
-		env,
-		baseUrl,
-		userId,
-		packageId: 'pkg-demo',
-		packageDisplayName: '@owner/demo',
-		kodyId: 'demo',
-		files: monorepo,
-		sourceRoot: 'packages/demo',
-	})
+	const warnings = await Effect.runPromise(
+		buildCredentialAllowedPackagesPublishWarnings({
+			env,
+			baseUrl,
+			userId,
+			packageId: 'pkg-demo',
+			packageDisplayName: '@owner/demo',
+			kodyId: 'demo',
+			files: monorepo,
+			sourceRoot: 'packages/demo',
+		}),
+	)
 	expect(warnings.map((warning) => warning.credentialName)).toEqual([
 		'DEMO_KEY',
 	])

@@ -1,3 +1,4 @@
+// effect-edge: The registered gateway logout callback returns a Promise.
 /**
  * The `login` credential kind (ADR 0068): the value holds login fields (for
  * example a username and password) as one JSON object, and the credential's
@@ -8,8 +9,22 @@
  * the cache and register logout with the caller.
  * Neither the fields, the login response, nor the session ever reach code.
  */
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
-import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	publishedPackageCacheLimit,
+	publishedPackageCacheTtlMs,
+} from '#worker/package-registry/published-package-cache.ts'
 import { z } from 'zod'
 import { readBoundedBody } from '#mcp/capabilities/integrations/read-bounded-body.ts'
 import { isPublicFetchHostname } from '#mcp/events/ssrf.ts'
@@ -27,7 +42,8 @@ import {
 	CredentialRequestRefusedError,
 	isCredentialPlacementHeader,
 } from './credential-request.ts'
-import type { CredentialResolver } from './credential-resolver.ts'
+import { createCredentialEffectLru } from './credential-effect-cache.ts'
+import type { CredentialResolver, ResolverCall } from './credential-resolver.ts'
 import {
 	type LoginSession,
 	type ObtainedLoginSession,
@@ -180,7 +196,11 @@ type ExchangeResult = {
  */
 const sessions = isolateCollection(new Map<string, Session>())
 const pendingSessions = isolateCollection(
-	new PromiseLruCache<ObtainedLoginSession>({ retainSettled: false }),
+	createCredentialEffectLru<ObtainedLoginSession>({
+		ttlMs: publishedPackageCacheTtlMs,
+		limit: publishedPackageCacheLimit,
+		retainSettled: false,
+	}),
 )
 
 function misconfigured(): never {
@@ -198,7 +218,10 @@ function readOAuthError(payload: unknown) {
 }
 
 /** `Retry-After` as seconds (delta-seconds or an HTTP date), else null. */
-export function readRetryAfterSeconds(value: string | null, now = Date.now()) {
+export function readRetryAfterSeconds(
+	value: string | null,
+	now = Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+) {
 	if (!value) return null
 	const trimmed = value.trim()
 	if (/^\d+$/.test(trimmed)) return Number(trimmed)
@@ -209,22 +232,27 @@ export function readRetryAfterSeconds(value: string | null, now = Date.now()) {
 
 function parseJson(text: string | null) {
 	if (text == null) return null
-	try {
-		return JSON.parse(text) as unknown
-	} catch {
-		return null
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				return JSON.parse(text) as unknown
+			},
+			catch: (error) => error,
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return null
+			},
+		},
+	)
 }
 
 function readExchange(configJson: string | null, hosts: ReadonlyArray<string>) {
 	const parsed = loginExchangeSchema.safeParse(parseJson(configJson))
 	if (!parsed.success) misconfigured()
-	let url: URL
-	try {
-		url = new URL(parsed.data.url)
-	} catch {
-		misconfigured()
-	}
+	const url = URL.parse(parsed.data.url)
+	if (!url) misconfigured()
 	assertHttpsUrl(url)
 	if (url.username || url.password) misconfigured()
 	if (!credentialHostsAllow(hosts, url.hostname)) {
@@ -301,47 +329,77 @@ function readPath(payload: unknown, path: string) {
 	return current
 }
 
-async function runExchange(
+const requestDeadline = Effect.fn('login-resolver.requestDeadline')(function* (
+	timeoutMs: number,
+) {
+	const controller = new AbortController()
+	yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()))
+	yield* Effect.forkScoped(
+		Effect.sleep(timeoutMs).pipe(
+			Effect.andThen(Effect.sync(() => controller.abort())),
+		),
+	)
+	return controller.signal
+})
+
+const runExchange = Effect.fn('login-resolver.runExchange')(function* (
 	exchange: ReturnType<typeof readExchange>,
 	fields: ReadonlyMap<string, string>,
-): Promise<ExchangeResult> {
+) {
 	const { contentType, body } = renderBody(exchange, fields)
-	let response: Response
-	try {
-		response = await fetch(exchange.url.href, {
-			method: exchange.method,
-			headers: { 'content-type': contentType, accept: 'application/json' },
-			body,
-			redirect: 'manual',
-			signal: AbortSignal.timeout(exchangeTimeoutMs),
-		})
-	} catch {
-		throw new CredentialLoginFailedError(null)
-	}
+	const deadline = yield* requestDeadline(exchangeTimeoutMs)
+	const response = yield* outbound(
+		'login-resolver.runExchange',
+		(signal) =>
+			fetch(exchange.url.href, {
+				method: exchange.method,
+				headers: { 'content-type': contentType, accept: 'application/json' },
+				body,
+				redirect: 'manual',
+				signal: AbortSignal.any([deadline, signal]),
+			}),
+		{ timeout: exchangeTimeoutMs },
+	).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			() => Effect.fail(new CredentialLoginFailedError(null)),
+		),
+	)
 	if (!response.ok) {
 		const providerRetryAfterSeconds = readRetryAfterSeconds(
 			response.headers.get('retry-after'),
+			yield* Clock.currentTimeMillis,
 		)
 		const invalidGrant =
 			response.status >= 400 &&
 			response.status < 500 &&
 			readOAuthError(
 				parseJson(
-					await readBoundedBody(response, maxErrorBodyBytes).catch(() => null),
+					yield* legacy('readBoundedBody', () =>
+						readBoundedBody(response, maxErrorBodyBytes),
+					).pipe(Effect.catch(() => Effect.sync(() => null))),
 				),
 			) === 'invalid_grant'
-		await response.body?.cancel().catch(() => {})
-		throw new CredentialLoginFailedError(response.status, {
-			invalidGrant,
-			providerRetryAfterSeconds,
-		})
+		yield* outbound(
+			'login-resolver.cancelExchangeErrorBody',
+			() => response.body?.cancel(),
+			{ timeout: exchangeTimeoutMs },
+		).pipe(Effect.ignore)
+		return yield* Effect.fail(
+			new CredentialLoginFailedError(response.status, {
+				invalidGrant,
+				providerRetryAfterSeconds,
+			}),
+		)
 	}
 	const payload = parseJson(
-		await readBoundedBody(response, maxExchangeResponseBytes).catch(() => null),
+		yield* legacy('readBoundedBody', () =>
+			readBoundedBody(response, maxExchangeResponseBytes),
+		).pipe(Effect.catch(() => Effect.sync(() => null))),
 	)
 	const token = readPath(payload, exchange.tokenPath)
 	if (typeof token !== 'string' || token === '') {
-		throw new CredentialLoginFailedError(response.status)
+		return yield* Effect.fail(new CredentialLoginFailedError(response.status))
 	}
 	const expiresIn = exchange.expiresInPath
 		? readPath(payload, exchange.expiresInPath)
@@ -354,21 +412,22 @@ async function runExchange(
 		typeof reported === 'number' && Number.isFinite(reported)
 			? Math.min(reported, maxSessionSeconds)
 			: exchange.ttlSeconds
-	const expiresAt = Date.now() + seconds * 1000 - sessionExpirySkewMs
+	const expiresAt =
+		(yield* Clock.currentTimeMillis) + seconds * 1000 - sessionExpirySkewMs
 	const rotated = exchange.refreshToken
 		? readPath(payload, exchange.refreshToken.path)
 		: undefined
 	return {
 		token,
-		expiresAt: expiresAt > Date.now() ? expiresAt : null,
+		expiresAt: expiresAt > (yield* Clock.currentTimeMillis) ? expiresAt : null,
 		rotatedRefreshToken:
 			typeof rotated === 'string' &&
 			rotated !== '' &&
 			rotated !== fields.get(exchange.refreshToken!.field)
 				? rotated
 				: null,
-	}
-}
+	} satisfies ExchangeResult
+}, Effect.scoped)
 
 function remember(key: string, session: Session) {
 	sessions.delete(key)
@@ -411,43 +470,72 @@ function credentialHeaderValue(value: string) {
 	return value
 }
 
-async function logoutOnce(url: string, headers: Headers) {
-	try {
-		const response = await fetch(url, {
-			method: 'POST',
-			headers,
-			redirect: 'manual',
-			signal: AbortSignal.timeout(logoutTimeoutMs),
+const logoutOnce = Effect.fn('login-resolver.logoutOnce')(function* (
+	url: string,
+	headers: Headers,
+) {
+	{
+		yield* Effect.gen(function* () {
+			const deadline = yield* requestDeadline(logoutTimeoutMs)
+			const response = yield* outbound(
+				'login-resolver.logoutOnce',
+				(signal) =>
+					fetch(url, {
+						method: 'POST',
+						headers,
+						redirect: 'manual',
+						signal: AbortSignal.any([deadline, signal]),
+					}),
+				{ timeout: logoutTimeoutMs },
+			).pipe(Effect.mapError(outboundCause))
+			yield* outbound(
+				'login-resolver.response.body?.cancel',
+				() => response.body?.cancel(),
+				{ timeout: logoutTimeoutMs },
+			).pipe(Effect.mapError(outboundCause))
 		})
-		await response.body?.cancel()
-	} catch {
-		// Cleanup must not replace the protected request's result or error.
+			.pipe(
+				Effect.catchCauseIf(
+					(cause) => !Cause.hasInterruptsOnly(cause),
+					// Cleanup must not replace the protected request's result or error.
+					() => Effect.void,
+				),
+			)
+			.pipe(Effect.scoped)
 	}
-}
+})
 
 /** Audited like a value replacement; the details never carry the value. */
-async function auditRotatedValue(
-	input: { env: Env; actor: Parameters<typeof optionalOrgAuditWriter>[1] },
-	found: { ownerId: string; credentialId: string; name: string },
-) {
-	try {
-		await recordCredentialAudit(
-			optionalOrgAuditWriter(input.env, input.actor),
-			{
-				orgId: found.ownerId,
-				credential: {
-					id: found.credentialId,
-					kind: 'secret',
-					name: found.name,
-				},
-				action: credentialAuditActions.valueReplaced,
-				details: { replacedBy: 'login_exchange.refreshToken' },
-			},
-		)
-	} catch {
-		// The value already committed; a failed audit row is reported, not thrown.
-	}
-}
+const auditRotatedValue = Effect.fn('login-resolver.auditRotatedValue')(
+	function* (
+		input: { env: Env; actor: Parameters<typeof optionalOrgAuditWriter>[1] },
+		found: { ownerId: string; credentialId: string; name: string },
+	) {
+		{
+			yield* Effect.gen(function* () {
+				yield* recordCredentialAudit(
+					optionalOrgAuditWriter(input.env, input.actor),
+					{
+						orgId: found.ownerId,
+						credential: {
+							id: found.credentialId,
+							kind: 'secret',
+							name: found.name,
+						},
+						action: credentialAuditActions.valueReplaced,
+						details: { replacedBy: 'login_exchange.refreshToken' },
+					},
+				)
+			}).pipe(
+				Effect.catchCauseIf(
+					(cause) => !Cause.hasInterruptsOnly(cause),
+					// The value already committed; a failed audit row is reported, not thrown.
+					() => Effect.void,
+				),
+			)
+		}
+	},
+)
 
 export const loginCredentialResolver: CredentialResolver<'login'> = {
 	auditSubject: (credential) => ({
@@ -457,17 +545,32 @@ export const loginCredentialResolver: CredentialResolver<'login'> = {
 		credentialId: null,
 		details: { host: credential.requestUrl.hostname },
 	}),
-	async resolve(call) {
+	resolve: Effect.fn('login-resolver.resolve')(function* (
+		call: ResolverCall<{
+			use: 'login'
+			credentialId: string
+			requestUrl: URL
+			expectedInject?:
+				| { kind: 'header'; name: string; format: string }
+				| { kind: 'query'; param: string }
+			rejectedSessionId?: string | null
+			registerLogout?: (logout: () => Promise<void>) => void
+		}>,
+	) {
 		const { credential } = call
-		let lookup = await findStoredCredential(call, credential.credentialId)
+		let lookup = yield* legacy('findStoredCredential', () =>
+			findStoredCredential(call, credential.credentialId),
+		)
 		let exchange: ReturnType<typeof readExchange> | null = null
 		let inject: ReturnType<typeof readInject> | null = null
-		const authorize = async () => {
-			const found = await authorizeStoredCredential(
-				call,
-				credential.credentialId,
-				lookup,
-				'login',
+		const authorize = Effect.fn('login-resolver.authorize')(function* () {
+			const found = yield* legacy('authorizeStoredCredential', () =>
+				authorizeStoredCredential(
+					call,
+					credential.credentialId,
+					lookup,
+					'login',
+				),
 			)
 			assertHttpsUrl(credential.requestUrl)
 			if (
@@ -476,9 +579,11 @@ export const loginCredentialResolver: CredentialResolver<'login'> = {
 					credential.requestUrl.hostname,
 				)
 			) {
-				throw new CredentialRequestRefusedError(
-					'host_not_allowed',
-					'This login credential does not sign in to requests for that host.',
+				return yield* Effect.fail(
+					new CredentialRequestRefusedError(
+						'host_not_allowed',
+						'This login credential does not sign in to requests for that host.',
+					),
 				)
 			}
 			exchange = readExchange(found.configJson, found.allowedHosts)
@@ -486,15 +591,19 @@ export const loginCredentialResolver: CredentialResolver<'login'> = {
 			inject = sessionInject
 			if (exchange.singleRequest) {
 				if (!credential.registerLogout) {
-					throw new CredentialRequestRefusedError(
-						'invalid_request',
-						'Use a single-request Login directly through credential().fetch().',
+					return yield* Effect.fail(
+						new CredentialRequestRefusedError(
+							'invalid_request',
+							'Use a single-request Login directly through credential().fetch().',
+						),
 					)
 				}
 				if (credential.requestUrl.origin !== exchange.url.origin) {
-					throw new CredentialRequestRefusedError(
-						'host_not_allowed',
-						'Single-request Login only sends sessions to the login origin.',
+					return yield* Effect.fail(
+						new CredentialRequestRefusedError(
+							'host_not_allowed',
+							'Single-request Login only sends sessions to the login origin.',
+						),
 					)
 				}
 				if (
@@ -515,167 +624,222 @@ export const loginCredentialResolver: CredentialResolver<'login'> = {
 				credential.expectedInject &&
 				JSON.stringify(inject) !== JSON.stringify(credential.expectedInject)
 			) {
-				throw new CredentialRequestRefusedError(
-					'invalid_request',
-					'The approved login placement changed.',
+				return yield* Effect.fail(
+					new CredentialRequestRefusedError(
+						'invalid_request',
+						'The approved login placement changed.',
+					),
 				)
 			}
-		}
-		const applyOnce = async (): Promise<ResolvedLoginSession> => {
-			// `authorize` returned, so the lookup, exchange, and inject are set.
-			const { found, readValue } = lookup!
-			const env = call.input.env
-			const before = found.revisionFields
-			const sessionOptions = {
-				env,
-				ownerId: found.ownerId,
-				credentialId: found.credentialId,
-				revision: found.revision,
-				isCurrent: async () =>
-					(await env.APP_DB.prepare(
-						`SELECT 1 FROM secret_entries
+		})
+		const applyOnce = Effect.fn('login-resolver.applyOnce')(
+			function* (): Effect.fn.Return<ResolvedLoginSession, unknown> {
+				// `authorize` returned, so the lookup, exchange, and inject are set.
+				const { found, readValue } = lookup!
+				const env = call.input.env
+				const before = found.revisionFields
+				const sessionOptions = {
+					env,
+					ownerId: found.ownerId,
+					credentialId: found.credentialId,
+					revision: found.revision,
+					isCurrent: Effect.fn('login-resolver.isCurrent')(function* () {
+						return (
+							(yield* d1('login-resolver.isCurrent.first', () =>
+								env.APP_DB.prepare(
+									`SELECT 1 FROM secret_entries
 						WHERE id = ? AND encrypted_value = ? AND config_json IS ?
 							AND allowed_hosts = ? AND inject_json = ?
 							AND deleted_at IS NULL`,
-					)
-						.bind(
-							found.credentialId,
-							before.encryptedValue,
-							before.configJson,
-							before.allowedHostsJson,
-							before.injectJson,
+								)
+									.bind(
+										found.credentialId,
+										before.encryptedValue,
+										before.configJson,
+										before.allowedHostsJson,
+										before.injectJson,
+									)
+									.first(),
+							).pipe(Effect.mapError(outboundCause))) !== null
 						)
-						.first()) !== null,
-			}
-			const profile = exchange!.singleRequest
-			if (profile) {
-				let applied: ResolvedLoginSession | undefined
-				await obtainLoginSession({
-					...sessionOptions,
-					cacheSession: false,
-					exchange: async () => {
-						const { fields } = readLoginFields(await readValue())
-						const headers = new Headers()
-						for (const { name, field } of profile.headers) {
-							headers.set(name, credentialHeaderValue(fields.get(field) ?? ''))
-						}
-						const { token } = await runExchange(exchange!, fields)
-						const placed = placeSession(inject!, token, null)
-						if (placed.placement.kind !== 'header') misconfigured()
-						const { name, value } = placed.placement
-						headers.set(name, credentialHeaderValue(value))
-						credential.registerLogout!(() =>
-							logoutOnce(profile.logoutUrl, headers),
-						)
-						applied = {
-							...placed,
-							singleRequestHeaders: headers,
-							substitutedValues: [
-								...new Set([...placed.substitutedValues, ...headers.values()]),
-							],
-						}
-						return { token, expiresAt: null }
-					},
-				})
-				if (!applied) misconfigured()
-				call.subject.details = {
-					...call.subject.details,
-					session: 'single-request',
+					}),
 				}
-				return applied
-			}
-			const key = `${found.credentialId}|${found.revision}`
-			const rejected = credential.rejectedSessionId ?? null
-			const cached = sessions.get(key)
-			if (rejected) {
-				if (cached?.sessionId === rejected) sessions.delete(key)
-			} else if (cached?.expiresAt && cached.expiresAt > Date.now()) {
-				call.subject.details = { ...call.subject.details, session: 'cached' }
-				return placeSession(inject!, cached.token, cached.sessionId)
-			}
-			const obtain = async () => {
-				const obtained = await obtainLoginSession({
-					...sessionOptions,
-					rejectedSessionId: rejected,
-					exchange: async (): Promise<LoginSession> => {
-						const { fields, object } = readLoginFields(await readValue())
-						const result = await runExchange(exchange!, fields)
-						const session = {
-							token: result.token,
-							expiresAt: result.expiresAt,
-						}
-						if (!result.rotatedRefreshToken) return session
-						const encryptedValue = await encryptSecretValue(
-							env,
-							JSON.stringify({
-								...object,
-								[exchange!.refreshToken!.field]: result.rotatedRefreshToken,
-							}),
-							userSecretContext(found.ownerId),
-						)
-						return {
-							...session,
-							replacement: {
-								credentialId: found.credentialId,
-								encryptedValue,
-								revision: await storedCredentialRevision({
-									...before,
-									encryptedValue,
-								}),
-								valueStatement: env.APP_DB.prepare(
-									`UPDATE secret_entries SET encrypted_value = ?, updated_at = ?
+				const profile = exchange!.singleRequest
+				if (profile) {
+					let applied: ResolvedLoginSession | undefined
+					yield* obtainLoginSession({
+						...sessionOptions,
+						cacheSession: false,
+						exchange: Effect.fn('login-resolver.exchange')(function* () {
+							const { fields } = readLoginFields(
+								yield* legacy('readValue', () => readValue()),
+							)
+							const headers = new Headers()
+							for (const { name, field } of profile.headers) {
+								headers.set(
+									name,
+									credentialHeaderValue(fields.get(field) ?? ''),
+								)
+							}
+							const { token } = yield* runExchange(exchange!, fields)
+							const placed = placeSession(inject!, token, null)
+							if (placed.placement.kind !== 'header') misconfigured()
+							const { name, value } = placed.placement
+							headers.set(name, credentialHeaderValue(value))
+							credential.registerLogout!(() =>
+								runEdge(logoutOnce(profile.logoutUrl, headers)),
+							)
+							applied = {
+								...placed,
+								singleRequestHeaders: headers,
+								substitutedValues: [
+									...new Set([
+										...placed.substitutedValues,
+										...headers.values(),
+									]),
+								],
+							}
+							return { token, expiresAt: null }
+						}),
+					})
+					if (!applied) misconfigured()
+					call.subject.details = {
+						...call.subject.details,
+						session: 'single-request',
+					}
+					return applied
+				}
+				const key = `${found.credentialId}|${found.revision}`
+				const rejected = credential.rejectedSessionId ?? null
+				const cached = sessions.get(key)
+				if (rejected) {
+					if (cached?.sessionId === rejected) sessions.delete(key)
+				} else if (
+					cached?.expiresAt &&
+					cached.expiresAt > (yield* Clock.currentTimeMillis)
+				) {
+					call.subject.details = { ...call.subject.details, session: 'cached' }
+					return placeSession(inject!, cached.token, cached.sessionId)
+				}
+				const obtain = Effect.fn('login-resolver.obtain')(function* () {
+					const obtained = yield* obtainLoginSession({
+						...sessionOptions,
+						rejectedSessionId: rejected,
+						exchange: Effect.fn('login-resolver.exchange')(
+							function* (): Effect.fn.Return<LoginSession, unknown> {
+								const { fields, object } = readLoginFields(
+									yield* legacy('readValue', () => readValue()),
+								)
+								const result = yield* runExchange(exchange!, fields)
+								const session = {
+									token: result.token,
+									expiresAt: result.expiresAt,
+								}
+								if (!result.rotatedRefreshToken) return session
+								const encryptedValue = yield* legacy('encryptSecretValue', () =>
+									encryptSecretValue(
+										env,
+										JSON.stringify({
+											...object,
+											[exchange!.refreshToken!.field]:
+												result.rotatedRefreshToken,
+										}),
+										userSecretContext(found.ownerId),
+									),
+								)
+								return {
+									...session,
+									replacement: {
+										credentialId: found.credentialId,
+										encryptedValue,
+										revision: yield* legacy('storedCredentialRevision', () =>
+											storedCredentialRevision({
+												...before,
+												encryptedValue,
+											}),
+										),
+										valueStatement: env.APP_DB.prepare(
+											`UPDATE secret_entries SET encrypted_value = ?, updated_at = ?
 									WHERE id = ? AND encrypted_value = ? AND config_json IS ?
 										AND allowed_hosts = ? AND inject_json = ?
 										AND deleted_at IS NULL`,
-								).bind(
-									encryptedValue,
-									new Date().toISOString(),
-									found.credentialId,
-									before.encryptedValue,
-									before.configJson,
-									before.allowedHostsJson,
-									before.injectJson,
-								),
+										).bind(
+											encryptedValue,
+											new Date(yield* Clock.currentTimeMillis).toISOString(),
+											found.credentialId,
+											before.encryptedValue,
+											before.configJson,
+											before.allowedHostsJson,
+											before.injectJson,
+										),
+									},
+								}
 							},
-						}
-					},
+						),
+					})
+					if (obtained.valueReplaced && obtained.source === 'new') {
+						yield* auditRotatedValue(call.input, found)
+					}
+					return obtained
 				})
-				if (obtained.valueReplaced && obtained.source === 'new') {
-					await auditRotatedValue(call.input, found)
+				const { session, source, sessionId } = yield* rejected
+					? obtain()
+					: pendingSessions.getOrCreate(key, obtain())
+				remember(key, { ...session, sessionId })
+				call.subject.details = {
+					...call.subject.details,
+					session: rejected ? `${source}-after-401` : source,
 				}
-				return obtained
-			}
-			const { session, source, sessionId } = await (rejected
-				? obtain()
-				: pendingSessions.getOrCreate({ cacheKey: key, create: obtain }))
-			remember(key, { ...session, sessionId })
-			call.subject.details = {
-				...call.subject.details,
-				session: rejected ? `${source}-after-401` : source,
-			}
-			return placeSession(inject!, session.token, sessionId)
-		}
+				return placeSession(inject!, session.token, sessionId)
+			},
+		)
 		return {
 			authorize,
-			async apply(): Promise<ResolvedLoginSession> {
-				try {
-					return await applyOnce()
-				} catch (error) {
-					if (!(error instanceof StaleLoginCredentialError)) throw error
+			apply: Effect.fn('login-resolver.apply')(function* () {
+				{
+					const completion6 = yield* Effect.gen(function* () {
+						return { kind: 'return', value: yield* applyOnce() } as const
+					}).pipe(
+						Effect.catchCauseIf(
+							(cause) => !Cause.hasInterruptsOnly(cause),
+							(cause) =>
+								Effect.gen(function* () {
+									const error = Cause.squash(cause)
+
+									if (!(error instanceof StaleLoginCredentialError))
+										return yield* Effect.fail(error)
+
+									return { kind: 'fallthrough' } as const
+								}),
+						),
+					)
+					if (completion6.kind === 'return') return completion6.value
 				}
 				// Another caller rotated the value; its session is under the new revision.
-				lookup = await findStoredCredential(call, credential.credentialId)
-				await authorize()
-				try {
-					return await applyOnce()
-				} catch (error) {
-					if (error instanceof StaleLoginCredentialError) {
-						throw new CredentialLoginFailedError(null)
-					}
-					throw error
-				}
-			},
+				lookup = yield* legacy('findStoredCredential', () =>
+					findStoredCredential(call, credential.credentialId),
+				)
+				yield* authorize()
+				return yield* Effect.gen(function* () {
+					return yield* applyOnce()
+				}).pipe(
+					Effect.catchCauseIf(
+						(cause) => !Cause.hasInterruptsOnly(cause),
+						(cause) =>
+							Effect.gen(function* () {
+								const error = Cause.squash(cause)
+
+								if (error instanceof StaleLoginCredentialError) {
+									return yield* Effect.fail(
+										new CredentialLoginFailedError(null),
+									)
+								}
+								return yield* Effect.fail(error)
+							}),
+					),
+				)
+			}),
 		}
-	},
+	}),
 	isFound: () => true,
 }

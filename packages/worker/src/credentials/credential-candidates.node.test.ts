@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -159,11 +160,13 @@ async function setup() {
 		scopes?: Array<OrgPermission>,
 		packageId?: string,
 	) =>
-		listUsableCredentials({
-			env,
-			request: requestAs(person, role, scopes),
-			packageId,
-		})
+		Effect.runPromise(
+			listUsableCredentials({
+				env,
+				request: requestAs(person, role, scopes),
+				packageId,
+			}),
+		)
 	const grantUse = (credentialId: string, person: keyof typeof people) =>
 		upsertGrant({
 			db,
@@ -646,9 +649,11 @@ test('org-reachable credentials include each member personal credential granted 
 		provider: 'github',
 	})
 	expect(
-		(await listOrgReachableCredentials({ db: t.db, orgId: t.acmeId })).map(
-			({ name, scope }) => ({ name, scope }),
-		),
+		(
+			await Effect.runPromise(
+				listOrgReachableCredentials({ db: t.db, orgId: t.acmeId }),
+			)
+		).map(({ name, scope }) => ({ name, scope })),
 	).toEqual([{ name: 'gh-pat', scope: 'org' }])
 
 	await grantPersonalCredentialToOrg({
@@ -659,9 +664,11 @@ test('org-reachable credentials include each member personal credential granted 
 	})
 
 	expect(
-		(await listOrgReachableCredentials({ db: t.db, orgId: t.acmeId })).map(
-			({ name, scope, hosts }) => ({ name, scope, hosts }),
-		),
+		(
+			await Effect.runPromise(
+				listOrgReachableCredentials({ db: t.db, orgId: t.acmeId }),
+			)
+		).map(({ name, scope, hosts }) => ({ name, scope, hosts })),
 	).toEqual([
 		{ name: 'gh-pat', scope: 'org', hosts: [] },
 		{ name: 'ann-gh', scope: 'personal', hosts: ['api.github.com'] },

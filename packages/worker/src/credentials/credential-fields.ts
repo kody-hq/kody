@@ -8,6 +8,10 @@
  * Field updates here are audited. Hosts are supplied with the value or edited
  * through the dedicated website host flow for eligible Keys and connections.
  */
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getDomain, getPublicSuffix } from 'tldts'
 import { z } from 'zod'
@@ -151,12 +155,14 @@ export function assertLoginExchangeOnHosts(input: {
 	exchangeUrl: string
 	hosts: ReadonlyArray<string>
 }) {
-	let url: URL
-	try {
-		url = new URL(input.exchangeUrl)
-	} catch {
+	const completion1 = Result.try({
+		try: () => new URL(input.exchangeUrl),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion1)) {
 		throw new McpCallerError('The login exchange url is not a valid URL.')
 	}
+	const url = completion1.success
 	if (url.protocol !== 'https:') {
 		throw new McpCallerError('The login exchange url must use https://.')
 	}
@@ -233,12 +239,14 @@ function parseInject(injectJson: string | null | undefined): CredentialInject {
 export function readCredentialInject(
 	injectJson: string | null | undefined,
 ): CredentialInject | null {
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(injectJson ?? 'null')
-	} catch {
+	const completion2 = Result.try({
+		try: () => JSON.parse(injectJson ?? 'null'),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion2)) {
 		return null
 	}
+	const parsed = completion2.success
 	const inject = credentialInjectSchema.safeParse(parsed)
 	return inject.success ? inject.data : null
 }
@@ -261,23 +269,28 @@ export type CredentialFields = {
 	placement: CredentialFillPlacement | null
 }
 
-async function readFields(db: D1Database, credential: OrgCredential) {
+const readFields = Effect.fn('credential-fields.readFields')(function* (
+	db: D1Database,
+	credential: OrgCredential,
+) {
 	const isSecret = credential.kind === 'secret'
 	const hasPlacement = credential.kind in placementFieldTables
-	const row = await db
-		.prepare(
-			`SELECT provider, inject_json${isSecret ? ', kind' : ''}${
-				hasPlacement ? ', placement_json' : ''
-			}
+	const row = yield* d1('credential-fields.readFields.first', () =>
+		db
+			.prepare(
+				`SELECT provider, inject_json${isSecret ? ', kind' : ''}${
+					hasPlacement ? ', placement_json' : ''
+				}
 			FROM ${fieldTables[credential.kind]} WHERE id = ?`,
-		)
-		.bind(credential.id)
-		.first<{
-			provider: string | null
-			inject_json: string
-			kind?: string
-			placement_json?: string | null
-		}>()
+			)
+			.bind(credential.id)
+			.first<{
+				provider: string | null
+				inject_json: string
+				kind?: string
+				placement_json?: string | null
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		credential,
 		provider: row?.provider ?? null,
@@ -287,14 +300,16 @@ async function readFields(db: D1Database, credential: OrgCredential) {
 			: null,
 		storedKind: isSecret ? parseStoredKind(row?.kind) : null,
 	}
-}
+})
 
 /**
  * Sets `provider`, `inject`, and/or placeholder `placement` on one credential
  * of `orgId`, committed together with its audit event. The caller has already
  * authorized the manager's write permission.
  */
-export async function updateCredentialFields(input: {
+export const updateCredentialFields = Effect.fn(
+	'credential-fields.updateCredentialFields',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	credentialId: string
@@ -311,36 +326,44 @@ export async function updateCredentialFields(input: {
 	 * website handlers set it.
 	 */
 	ownerOptIn?: true | FillPlacementOptIn
-}): Promise<CredentialFields> {
-	const credential = await getOrgCredential(
+}): Effect.fn.Return<CredentialFields, unknown> {
+	const credential = yield* getOrgCredential(
 		input.db,
 		input.orgId,
 		input.credentialId,
 	)
 	if (!credential?.live) {
-		throw new McpCallerError('No credential with that id in this org.')
+		return yield* Effect.fail(
+			new McpCallerError('No credential with that id in this org.'),
+		)
 	}
 	const touchesProviderOrInject =
 		input.update.provider !== undefined || input.update.inject !== undefined
 	const touchesPlacement = input.update.placement !== undefined
 	if (credential.kind === 'vault') {
 		if (touchesProviderOrInject) {
-			throw new McpCallerError(
-				'A vault binding takes its inject from each reference; it has no provider or inject to set. Only placement may change.',
+			return yield* Effect.fail(
+				new McpCallerError(
+					'A vault binding takes its inject from each reference; it has no provider or inject to set. Only placement may change.',
+				),
 			)
 		}
 		if (!touchesPlacement) {
-			throw new McpCallerError(
-				'A vault binding takes its inject from each reference; it has no provider or inject to set.',
+			return yield* Effect.fail(
+				new McpCallerError(
+					'A vault binding takes its inject from each reference; it has no provider or inject to set.',
+				),
 			)
 		}
 	}
 	if (credential.kind === 'mcp-server' && touchesPlacement) {
-		throw new McpCallerError(
-			'MCP servers have no placeholder fill placement; only provider can change.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'MCP servers have no placeholder fill placement; only provider can change.',
+			),
 		)
 	}
-	const before = await readFields(input.db, credential)
+	const before = yield* readFields(input.db, credential)
 	const provider =
 		input.update.provider === undefined
 			? before.provider
@@ -355,8 +378,10 @@ export async function updateCredentialFields(input: {
 		credential.kind !== 'vault' &&
 		JSON.stringify(inject) !== JSON.stringify(defaultCredentialInject)
 	) {
-		throw new McpCallerError(
-			'OAuth connections and MCP servers always send their token as `Authorization: Bearer {value}`; only provider can change.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'OAuth connections and MCP servers always send their token as `Authorization: Bearer {value}`; only provider can change.',
+			),
 		)
 	}
 	if (before.storedKind) {
@@ -412,34 +437,36 @@ export async function updateCredentialFields(input: {
 	if (setsPlacement) {
 		details.placement = { before: before.placement, after: placement }
 	}
-	await runAppDbBatchWithOrgAudit({
-		appDb: input.db,
-		audit: input.audit,
-		statements: [
-			statement,
-			...(setsPlacement && input.ownerOptIn
-				? [
-						ownerFillPlacementOptInStatement({
-							db: input.db,
-							credentialId: credential.id,
-							optIn:
-								input.ownerOptIn === true
-									? fillPlacementOptInFromPlacement(placement)
-									: input.ownerOptIn,
-						}),
-					]
-				: []),
-		],
-		event: {
-			orgId: input.orgId,
-			action: 'credential.fields_updated',
-			resourceType: 'credential',
-			resourceId: credential.id,
-			details,
-		},
-	})
+	yield* legacy('runAppDbBatchWithOrgAudit', () =>
+		runAppDbBatchWithOrgAudit({
+			appDb: input.db,
+			audit: input.audit,
+			statements: [
+				statement,
+				...(setsPlacement && input.ownerOptIn
+					? [
+							ownerFillPlacementOptInStatement({
+								db: input.db,
+								credentialId: credential.id,
+								optIn:
+									input.ownerOptIn === true
+										? fillPlacementOptInFromPlacement(placement)
+										: input.ownerOptIn,
+							}),
+						]
+					: []),
+			],
+			event: {
+				orgId: input.orgId,
+				action: 'credential.fields_updated',
+				resourceType: 'credential',
+				resourceId: credential.id,
+				details,
+			},
+		}),
+	)
 	return { credential, provider, inject, placement }
-}
+})
 
 export function injectWithoutRequestDetails(inject: CredentialInject) {
 	return inject.kind === 'body' ||
@@ -449,16 +476,18 @@ export function injectWithoutRequestDetails(inject: CredentialInject) {
 		: inject
 }
 
-export async function readCredentialFields(input: {
+export const readCredentialFields = Effect.fn(
+	'credential-fields.readCredentialFields',
+)(function* (input: {
 	db: D1Database
 	credential: OrgCredential
-}): Promise<CredentialFields> {
-	const { credential, provider, inject, placement } = await readFields(
+}): Effect.fn.Return<CredentialFields, unknown> {
+	const { credential, provider, inject, placement } = yield* readFields(
 		input.db,
 		input.credential,
 	)
 	return { credential, provider, inject, placement }
-}
+})
 
 export type StoredCredentialPlacement = {
 	id: string
@@ -475,30 +504,36 @@ export type StoredCredentialPlacement = {
  * `orgId`'s live user-scope secret `name`, never its value. Null when there
  * is no such secret.
  */
-export async function readStoredCredentialPlacement(input: {
+export const readStoredCredentialPlacement = Effect.fn(
+	'credential-fields.readStoredCredentialPlacement',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	name: string
-}): Promise<StoredCredentialPlacement | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT e.id AS id, e.kind AS kind, e.allowed_hosts AS allowed_hosts,
+}): Effect.fn.Return<StoredCredentialPlacement | null, unknown> {
+	const row = yield* d1(
+		'credential-fields.readStoredCredentialPlacement.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT e.id AS id, e.kind AS kind, e.allowed_hosts AS allowed_hosts,
 				e.config_json AS config_json, e.provider AS provider,
 				e.inject_json AS inject_json, e.placement_json AS placement_json
 			FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
 			WHERE b.user_id = ? AND b.scope = 'user' AND b.binding_key = ''
 				AND e.name = ? AND e.deleted_at IS NULL AND b.deleted_at IS NULL`,
-		)
-		.bind(input.orgId, input.name)
-		.first<{
-			id: string
-			kind: string
-			allowed_hosts: string
-			config_json: string | null
-			provider: string | null
-			inject_json: string
-			placement_json: string | null
-		}>()
+				)
+				.bind(input.orgId, input.name)
+				.first<{
+					id: string
+					kind: string
+					allowed_hosts: string
+					config_json: string | null
+					provider: string | null
+					inject_json: string
+					placement_json: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
 	const hosts = z.array(z.string()).safeParse(JSON.parse(row.allowed_hosts))
 	const exchange = row.config_json
@@ -513,4 +548,4 @@ export async function readStoredCredentialPlacement(input: {
 		inject: parseInject(row.inject_json),
 		placement: readCredentialFillPlacement(row.placement_json),
 	}
-}
+})

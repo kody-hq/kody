@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -71,7 +72,7 @@ async function insertConnection(
 }
 
 async function credential(env: Env, id: string): Promise<OrgCredential> {
-	const found = await getOrgCredential(env.APP_DB, orgId, id)
+	const found = await Effect.runPromise(getOrgCredential(env.APP_DB, orgId, id))
 	if (!found) throw new Error(`missing credential ${id}`)
 	return found
 }
@@ -94,13 +95,15 @@ test('renaming an OAuth connection keeps its id, id-keyed mappings, and usable t
 		actorUserId: 'person-1',
 	})
 
-	const result = await renameOrgCredential({
-		env,
-		orgId,
-		credential: await credential(env, id),
-		name: 'new-google',
-		audit,
-	})
+	const result = await Effect.runPromise(
+		renameOrgCredential({
+			env,
+			orgId,
+			credential: await credential(env, id),
+			name: 'new-google',
+			audit,
+		}),
+	)
 
 	expect(result).toMatchObject({
 		name: 'new-google',
@@ -179,41 +182,49 @@ test('renaming refuses a name another connection or MCP server already uses', as
 		.run()
 	for (const name of ['second', 'linear-mcp']) {
 		await expect(
+			Effect.runPromise(
+				renameOrgCredential({
+					env,
+					orgId,
+					credential: await credential(env, id),
+					name,
+					audit: null,
+				}),
+			),
+		).rejects.toThrow(`named "${name}" already exists in this org`)
+	}
+	await expect(
+		Effect.runPromise(
 			renameOrgCredential({
 				env,
 				orgId,
 				credential: await credential(env, id),
-				name,
+				name: 'has spaces',
 				audit: null,
 			}),
-		).rejects.toThrow(`named "${name}" already exists in this org`)
-	}
-	await expect(
-		renameOrgCredential({
-			env,
-			orgId,
-			credential: await credential(env, id),
-			name: 'has spaces',
-			audit: null,
-		}),
+		),
 	).rejects.toThrow('is not a valid connection name')
 	await expect(
-		renameOrgCredential({
-			env,
-			orgId,
-			credential: await credential(env, id),
-			name: 'Work-Google',
-			audit: null,
-		}),
+		Effect.runPromise(
+			renameOrgCredential({
+				env,
+				orgId,
+				credential: await credential(env, id),
+				name: 'Work-Google',
+				audit: null,
+			}),
+		),
 	).rejects.toThrow('is not a valid connection name')
 	await expect(
-		renameOrgCredential({
-			env,
-			orgId,
-			credential: await credential(env, id),
-			name: 'kody-sealed.abc',
-			audit: null,
-		}),
+		Effect.runPromise(
+			renameOrgCredential({
+				env,
+				orgId,
+				credential: await credential(env, id),
+				name: 'kody-sealed.abc',
+				audit: null,
+			}),
+		),
 	).rejects.toThrow('reserves for sealed tokens')
 	await expect(credential(env, id)).resolves.toMatchObject({ name: 'first' })
 })
@@ -229,13 +240,15 @@ test('renaming an OAuth connection waits out a held token refresh lease', async 
 		.bind(new Date(Date.now() + 60_000).toISOString(), id)
 		.run()
 	await expect(
-		renameOrgCredential({
-			env,
-			orgId,
-			credential: await credential(env, id),
-			name: 'renamed',
-			audit: null,
-		}),
+		Effect.runPromise(
+			renameOrgCredential({
+				env,
+				orgId,
+				credential: await credential(env, id),
+				name: 'renamed',
+				audit: null,
+			}),
+		),
 	).rejects.toThrow('changed while renaming')
 	await expect(credential(env, id)).resolves.toMatchObject({ name: 'leased' })
 })
@@ -248,13 +261,15 @@ test('renaming an MCP server keeps its id and relabels the hub registration', as
 	)
 		.bind(orgId)
 		.run()
-	const result = await renameOrgCredential({
-		env,
-		orgId,
-		credential: await credential(env, 'mcp-1'),
-		name: 'new-mcp',
-		audit: null,
-	})
+	const result = await Effect.runPromise(
+		renameOrgCredential({
+			env,
+			orgId,
+			credential: await credential(env, 'mcp-1'),
+			name: 'new-mcp',
+			audit: null,
+		}),
+	)
 	expect(result).toMatchObject({ name: 'new-mcp', previousName: 'old-mcp' })
 	await expect(credential(env, 'mcp-1')).resolves.toMatchObject({
 		kind: 'mcp-server',
@@ -265,25 +280,29 @@ test('renaming an MCP server keeps its id and relabels the hub registration', as
 		name: 'new-mcp',
 	})
 	await expect(
-		renameOrgCredential({
-			env,
-			orgId,
-			credential: await credential(env, 'mcp-1'),
-			name: 'Not_Valid',
-			audit: null,
-		}),
+		Effect.runPromise(
+			renameOrgCredential({
+				env,
+				orgId,
+				credential: await credential(env, 'mcp-1'),
+				name: 'Not_Valid',
+				audit: null,
+			}),
+		),
 	).rejects.toThrow('Server name must use lowercase letters')
 })
 
 test('vault bindings explain why they cannot be renamed', async () => {
 	const { env } = createEnv()
 	await expect(
-		renameOrgCredential({
-			env,
-			orgId,
-			credential: { id: 'vault-1', kind: 'vault', name: 'vault', live: true },
-			name: 'other',
-			audit: null,
-		}),
+		Effect.runPromise(
+			renameOrgCredential({
+				env,
+				orgId,
+				credential: { id: 'vault-1', kind: 'vault', name: 'vault', live: true },
+				name: 'other',
+				audit: null,
+			}),
+		),
 	).rejects.toThrow(vaultBindingRenameRefusal)
 })

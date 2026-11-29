@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -85,15 +86,17 @@ test('scope keeps packages someone other than their author may run', async () =>
 		adoptedAt: '2026-10-15T01:00:00.000Z',
 	})
 
-	const selected = await selectCredentialNeedEnforcementScope(db, [
-		pkg('pkg-solo', 'solo'),
-		pkg('pkg-solo-public', 'solo', true),
-		pkg('pkg-team', 'team-org'),
-		pkg('pkg-shared', 'sharer'),
-		pkg('pkg-revoked', 'revoked'),
-		pkg('pkg-fork', 'forker'),
-		pkg('pkg-adopted', 'adopter'),
-	])
+	const selected = await Effect.runPromise(
+		selectCredentialNeedEnforcementScope(db, [
+			pkg('pkg-solo', 'solo'),
+			pkg('pkg-solo-public', 'solo', true),
+			pkg('pkg-team', 'team-org'),
+			pkg('pkg-shared', 'sharer'),
+			pkg('pkg-revoked', 'revoked'),
+			pkg('pkg-fork', 'forker'),
+			pkg('pkg-adopted', 'adopter'),
+		]),
+	)
 
 	expect(selected.map((entry) => entry.id)).toEqual([
 		'pkg-solo-public',
@@ -101,5 +104,7 @@ test('scope keeps packages someone other than their author may run', async () =>
 		'pkg-shared',
 		'pkg-fork',
 	])
-	expect(await selectCredentialNeedEnforcementScope(db, [])).toEqual([])
+	expect(
+		await Effect.runPromise(selectCredentialNeedEnforcementScope(db, [])),
+	).toEqual([])
 })

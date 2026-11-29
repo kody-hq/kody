@@ -9,6 +9,7 @@
  * `fill-placement-enforcement.ts`, which also applies the owner opt-in for
  * query, path, and body.
  */
+import * as Result from 'effect/Result'
 import { z } from 'zod'
 import {
 	scheduleFillPlacementObservation,
@@ -83,12 +84,15 @@ export function readCredentialFillPlacement(
 	placementJson: string | null | undefined,
 ): CredentialFillPlacement | null {
 	if (placementJson == null || placementJson === '') return null
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(placementJson)
-	} catch {
+
+	const completion1 = Result.try({
+		try: () => JSON.parse(placementJson),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion1)) {
 		return null
 	}
+	const parsed = completion1.success
 	if (parsed === null) return null
 	const placement = credentialFillPlacementSchema.safeParse(parsed)
 	return placement.success ? placement.data : null

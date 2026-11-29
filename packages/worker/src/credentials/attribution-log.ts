@@ -1,3 +1,10 @@
+// effect-edge: Cloudflare waitUntil schedules the coalesced D1 write
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { waitUntil } from 'cloudflare:workers'
 
 /**
@@ -91,23 +98,38 @@ function buildUpsert(db: D1Database, row: PendingRefusal) {
 		)
 }
 
-async function flushPending(db: D1Database, delayMs: number) {
-	await new Promise((resolve) => setTimeout(resolve, Math.max(0, delayMs)))
+const flushPending = Effect.fn('attribution-log.flushPending')(function* (
+	db: D1Database,
+	delayMs: number,
+) {
+	yield* Effect.sleep(Math.max(0, delayMs))
 	flushScheduled.delete(db)
 	const pending = pendingByDb.get(db)
 	if (!pending || pending.size === 0) return
 	const rows = [...pending.values()]
 	pending.clear()
-	try {
-		await db.batch(rows.map((row) => buildUpsert(db, row)))
-	} catch (error) {
-		console.error('credential-unbound-use-refusal-record-failed', {
-			rows: rows.length,
-			credentialId: rows[0]?.credentialId,
-			error: error instanceof Error ? error.message : String(error),
-		})
+	{
+		yield* Effect.gen(function* () {
+			yield* d1('attribution-log.flushPending.batch', () =>
+				db.batch(rows.map((row) => buildUpsert(db, row))),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				(cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						console.error('credential-unbound-use-refusal-record-failed', {
+							rows: rows.length,
+							credentialId: rows[0]?.credentialId,
+							error: error instanceof Error ? error.message : String(error),
+						})
+					}),
+			),
+		)
 	}
-}
+})
 
 function enqueue(input: {
 	env: Pick<Env, 'APP_DB'>
@@ -118,50 +140,66 @@ function enqueue(input: {
 	now?: string
 	flushDelayMs?: number
 }): void {
-	try {
-		const db = input.env.APP_DB
-		const row = input.row
-		if (!db || !row.ownerId || !row.credentialId) return
-		const now = input.now ?? new Date().toISOString()
-		const day = now.slice(0, 10)
-		const key = [
-			day,
-			row.ownerId,
-			row.credentialId,
-			row.kind,
-			row.surface,
-			row.pattern,
-			row.runPackageId,
-			row.boundPackageId,
-			row.changedIntrinsics,
-		].join('\0')
-		let pending = pendingByDb.get(db)
-		if (!pending) {
-			pending = new Map()
-			pendingByDb.set(db, pending)
-		}
-		const existing = pending.get(key)
-		if (existing) {
-			existing.observations += 1
-			if (now > existing.lastSeenAt) existing.lastSeenAt = now
-			return
-		}
-		pending.set(key, {
-			...row,
-			day,
-			firstSeenAt: now,
-			lastSeenAt: now,
-			observations: 1,
+	{
+		const attempt2 = Result.try({
+			try: () => {
+				const db = input.env.APP_DB
+				const row = input.row
+				if (!db || !row.ownerId || !row.credentialId) return
+				const now =
+					input.now ??
+					new Date(
+						Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+					).toISOString()
+				const day = now.slice(0, 10)
+				const key = [
+					day,
+					row.ownerId,
+					row.credentialId,
+					row.kind,
+					row.surface,
+					row.pattern,
+					row.runPackageId,
+					row.boundPackageId,
+					row.changedIntrinsics,
+				].join('\0')
+				let pending = pendingByDb.get(db)
+				if (!pending) {
+					pending = new Map()
+					pendingByDb.set(db, pending)
+				}
+				const existing = pending.get(key)
+				if (existing) {
+					existing.observations += 1
+					if (now > existing.lastSeenAt) existing.lastSeenAt = now
+					return
+				}
+				pending.set(key, {
+					...row,
+					day,
+					firstSeenAt: now,
+					lastSeenAt: now,
+					observations: 1,
+				})
+				if (flushScheduled.has(db)) return
+				flushScheduled.add(db)
+				waitUntil(
+					runEdge(
+						flushPending(
+							db,
+							input.flushDelayMs ?? unboundUseRefusalFlushDelayMs,
+						),
+					),
+				)
+			},
+			catch: (error) => error,
 		})
-		if (flushScheduled.has(db)) return
-		flushScheduled.add(db)
-		waitUntil(
-			flushPending(db, input.flushDelayMs ?? unboundUseRefusalFlushDelayMs),
-		)
-	} catch (error) {
-		console.error('credential-unbound-use-refusal-schedule-failed', {
-			error: error instanceof Error ? error.message : String(error),
-		})
+		if (Result.isFailure(attempt2)) {
+			const error = attempt2.failure
+			console.error('credential-unbound-use-refusal-schedule-failed', {
+				error: error instanceof Error ? error.message : String(error),
+			})
+		}
 	}
 }
 

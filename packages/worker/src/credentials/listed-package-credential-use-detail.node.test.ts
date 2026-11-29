@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 const stored = vi.hoisted(() => ({
@@ -84,10 +85,12 @@ test('counts references to a listed credential only in bundles that read fetch t
 		`export const a = () => fetch(url, '{{secret:apiKey}}')`,
 	]
 	expect(
-		await runListedPackageCredentialUseDetail({
-			env: makeEnv(),
-			packageId: 'package',
-		}),
+		await Effect.runPromise(
+			runListedPackageCredentialUseDetail({
+				env: makeEnv(),
+				packageId: 'package',
+			}),
+		),
 	).toEqual({
 		packageId: 'package',
 		found: true,
@@ -112,26 +115,32 @@ test('pages through the bundles of a package', async () => {
 	stored.credentials = []
 	stored.mappings = []
 	stored.bundles = [directRead, directRead, directRead]
-	const first = await runListedPackageCredentialUseDetail({
-		env: makeEnv(),
-		packageId: 'package',
-		bundlesPerCall: 2,
-	})
+	const first = await Effect.runPromise(
+		runListedPackageCredentialUseDetail({
+			env: makeEnv(),
+			packageId: 'package',
+			bundlesPerCall: 2,
+		}),
+	)
 	expect([first.bundles, first.nextOffset]).toEqual([2, 2])
-	const second = await runListedPackageCredentialUseDetail({
-		env: makeEnv(),
-		packageId: 'package',
-		bundlesPerCall: 2,
-		offset: 2,
-	})
+	const second = await Effect.runPromise(
+		runListedPackageCredentialUseDetail({
+			env: makeEnv(),
+			packageId: 'package',
+			bundlesPerCall: 2,
+			offset: 2,
+		}),
+	)
 	expect([second.bundles, second.nextOffset]).toEqual([1, null])
 })
 
 test('an unknown package reports nothing', async () => {
-	const detail = await runListedPackageCredentialUseDetail({
-		env: makeEnv(),
-		packageId: 'missing',
-	})
+	const detail = await Effect.runPromise(
+		runListedPackageCredentialUseDetail({
+			env: makeEnv(),
+			packageId: 'missing',
+		}),
+	)
 	expect([detail.found, detail.bundles, detail.credentials]).toEqual([
 		false,
 		0,

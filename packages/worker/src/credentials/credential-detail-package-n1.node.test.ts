@@ -3,6 +3,7 @@
  * mcp_server_settings / user-scope secrets once per package (Sentry KODY-BD /
  * issue 7810484425). Shared org rows load once; package-bound Keys batch.
  */
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
 import {
@@ -235,27 +236,28 @@ async function setup(packageCount: number) {
 	}
 
 	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockImplementation(
-		async (input) => {
-			// Mirror the real closure: resolve the supplier flag when callers
-			// omit a precomputed value (the KODY-BV N+1 path).
-			const supplierSemanticsEnabled =
-				input.supplierSemanticsEnabled ??
-				(await isPackageCredentialSuppliersEnabled({
-					db: input.env.APP_DB,
-					orgId: input.userId,
-					request: input.request,
-				}))
-			void supplierSemanticsEnabled
-			return [
-				{
-					key: 'openai',
-					kind: 'secret' as const,
-					provider: 'openai',
-					description: '',
-					multiple: false,
-				},
-			]
-		},
+		(input) =>
+			Effect.gen(function* () {
+				// Mirror the real closure: resolve the supplier flag when callers
+				// omit a precomputed value (the KODY-BV N+1 path).
+				const supplierSemanticsEnabled =
+					input.supplierSemanticsEnabled ??
+					(yield* isPackageCredentialSuppliersEnabled({
+						db: input.env.APP_DB,
+						orgId: input.userId,
+						request: input.request,
+					}))
+				void supplierSemanticsEnabled
+				return [
+					{
+						key: 'openai',
+						kind: 'secret' as const,
+						provider: 'openai',
+						description: '',
+						multiple: false,
+					},
+				]
+			}),
 	)
 
 	const request = deriveRequestContext({
@@ -280,11 +282,13 @@ async function setup(packageCount: number) {
 test('listUsableCredentialsByPackage keeps mcp/user-scope loads constant across packages (KODY-BD)', async () => {
 	const small = await setup(3)
 	small.queries.length = 0
-	await listUsableCredentialsByPackage({
-		env: small.env,
-		request: small.request,
-		packageIds: small.packages.map((pkg) => pkg.id),
-	})
+	await Effect.runPromise(
+		listUsableCredentialsByPackage({
+			env: small.env,
+			request: small.request,
+			packageIds: small.packages.map((pkg) => pkg.id),
+		}),
+	)
 	const smallCounts = {
 		mcp: small.queries.filter(isMcpServerSettingsListLookup).length,
 		userSecrets: small.queries.filter(isUserScopeSecretListLookup).length,
@@ -293,11 +297,13 @@ test('listUsableCredentialsByPackage keeps mcp/user-scope loads constant across 
 
 	const large = await setup(8)
 	large.queries.length = 0
-	const largeByPackage = await listUsableCredentialsByPackage({
-		env: large.env,
-		request: large.request,
-		packageIds: large.packages.map((pkg) => pkg.id),
-	})
+	const largeByPackage = await Effect.runPromise(
+		listUsableCredentialsByPackage({
+			env: large.env,
+			request: large.request,
+			packageIds: large.packages.map((pkg) => pkg.id),
+		}),
+	)
 	const largeCounts = {
 		mcp: large.queries.filter(isMcpServerSettingsListLookup).length,
 		userSecrets: large.queries.filter(isUserScopeSecretListLookup).length,
@@ -330,11 +336,13 @@ test('listUsableCredentialsByPackage keeps mcp/user-scope loads constant across 
 	const firstPackage = large.packages[0]
 	expect(firstPackage).toBeDefined()
 	if (!firstPackage) throw new Error('expected at least one package')
-	const solo = await listUsableCredentials({
-		env: large.env,
-		request: large.request,
-		packageId: firstPackage.id,
-	})
+	const solo = await Effect.runPromise(
+		listUsableCredentials({
+			env: large.env,
+			request: large.request,
+			packageId: firstPackage.id,
+		}),
+	)
 	expect(
 		(largeByPackage.get(firstPackage.id) ?? []).map(
 			({ id, name, packageId, expired }) => ({
@@ -357,18 +365,20 @@ test('listUsableCredentialsByPackage keeps mcp/user-scope loads constant across 
 test('loadCredentialDetail usage across packages does not scale mcp lookups with package count (KODY-BD)', async () => {
 	const t = await setup(6)
 	t.queries.length = 0
-	const detail = await loadCredentialDetail({
-		env: t.env,
-		request: t.request,
-		orgId: t.acmeId,
-		ownedByViewer: true,
-		credential: credentialItem({
-			id: t.orgKeyId,
-			name: 'OPENAI',
-			provider: 'openai',
+	const detail = await Effect.runPromise(
+		loadCredentialDetail({
+			env: t.env,
+			request: t.request,
+			orgId: t.acmeId,
+			ownedByViewer: true,
+			credential: credentialItem({
+				id: t.orgKeyId,
+				name: 'OPENAI',
+				provider: 'openai',
+			}),
+			packages: t.packages,
 		}),
-		packages: t.packages,
-	})
+	)
 
 	expect(detail.usage).toHaveLength(6)
 	expect(detail.usage.every((row) => row.fit === 'auto')).toBe(true)
@@ -379,34 +389,38 @@ test('loadCredentialDetail usage across packages does not scale mcp lookups with
 test('loadCredentialDetail usage issues at most one org-owner lookup (KODY-BV)', async () => {
 	const small = await setup(3)
 	small.queries.length = 0
-	await loadCredentialDetail({
-		env: small.env,
-		request: small.request,
-		orgId: small.acmeId,
-		ownedByViewer: true,
-		credential: credentialItem({
-			id: small.orgKeyId,
-			name: 'OPENAI',
-			provider: 'openai',
+	await Effect.runPromise(
+		loadCredentialDetail({
+			env: small.env,
+			request: small.request,
+			orgId: small.acmeId,
+			ownedByViewer: true,
+			credential: credentialItem({
+				id: small.orgKeyId,
+				name: 'OPENAI',
+				provider: 'openai',
+			}),
+			packages: small.packages,
 		}),
-		packages: small.packages,
-	})
+	)
 	const smallOwners = small.queries.filter(isOrgOwnerLookup).length
 
 	const large = await setup(6)
 	large.queries.length = 0
-	const detail = await loadCredentialDetail({
-		env: large.env,
-		request: large.request,
-		orgId: large.acmeId,
-		ownedByViewer: true,
-		credential: credentialItem({
-			id: large.orgKeyId,
-			name: 'OPENAI',
-			provider: 'openai',
+	const detail = await Effect.runPromise(
+		loadCredentialDetail({
+			env: large.env,
+			request: large.request,
+			orgId: large.acmeId,
+			ownedByViewer: true,
+			credential: credentialItem({
+				id: large.orgKeyId,
+				name: 'OPENAI',
+				provider: 'openai',
+			}),
+			packages: large.packages,
 		}),
-		packages: large.packages,
-	})
+	)
 	const largeOwners = large.queries.filter(isOrgOwnerLookup).length
 
 	expect(detail.usage).toHaveLength(6)
@@ -440,11 +454,13 @@ test('package-bound Key batch chunks under maxD1BoundParameters (KODY-BD)', asyn
 			.run()
 	}
 	t.queries.length = 0
-	const byPackage = await listUsableCredentialsByPackage({
-		env: t.env,
-		request: t.request,
-		packageIds,
-	})
+	const byPackage = await Effect.runPromise(
+		listUsableCredentialsByPackage({
+			env: t.env,
+			request: t.request,
+			packageIds,
+		}),
+	)
 
 	expect(byPackage.size).toBe(packageIds.length)
 	expect(t.queries.filter(isMcpServerSettingsListLookup)).toHaveLength(1)

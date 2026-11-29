@@ -3,6 +3,11 @@
  * fills it, the team orgs a personal credential is granted to, and which of
  * the org's package needs it can fill. Reads no value.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { CredentialListItem } from '#universal/credential-contracts.ts'
@@ -16,7 +21,6 @@ import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
 	listUsableCredentialsByPackage,
 	resolveNeedCandidates,
-	type UsableCredential,
 } from './credential-candidates.ts'
 import { readCredentialHostSettings } from './credential-hosts.ts'
 import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
@@ -56,37 +60,50 @@ export function credentialPlaceholder(credential: CredentialListItem) {
 	}
 }
 
-async function listGrants(db: D1Database, credentialId: string) {
+const listGrants = Effect.fn('credential-detail.listGrants')(function* (
+	db: D1Database,
+	credentialId: string,
+) {
 	// Personal-org detail always loads grants (`ownedByViewer`). Soft-fail to
 	// null (unavailable, not "none") so a D1 blip cannot 500 the whole
 	// credentials pane (and often never reaches http-entry Sentry when Start
 	// renders InternalErrorPage instead).
-	try {
-		const result = await db
-			.prepare(
-				`SELECT o.slug AS slug, COALESCE(o.display_name, o.slug) AS name,
+	return yield* Effect.gen(function* () {
+		const result = yield* d1('credential-detail.listGrants.all', () =>
+			db
+				.prepare(
+					`SELECT o.slug AS slug, COALESCE(o.display_name, o.slug) AS name,
 				g.created_at AS created_at
 			FROM credential_org_grants g JOIN orgs o ON o.id = g.org_id
 			WHERE g.credential_id = ? AND o.deleted_at IS NULL
 			ORDER BY o.slug`,
-			)
-			.bind(credentialId)
-			.all<{ slug: string; name: string; created_at: string }>()
+				)
+				.bind(credentialId)
+				.all<{ slug: string; name: string; created_at: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		return (result.results ?? []).map((row) => ({
 			orgSlug: row.slug,
 			orgName: row.name,
 			grantedAt: row.created_at,
 		}))
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: 'credentials.detail.grants' },
-			extra: { credentialId },
-		})
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			(cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
 
-async function listUsage(input: {
+					Sentry.captureException(error, {
+						tags: { scope: 'credentials.detail.grants' },
+						extra: { credentialId },
+					})
+					return null
+				}),
+		),
+	)
+})
+
+const listUsage = Effect.fn('credential-detail.listUsage')(function* (input: {
 	env: Env
 	request: RequestContext
 	orgId: string
@@ -100,24 +117,25 @@ async function listUsage(input: {
 	// KODY-BV), and every package's entity-source row loads in one batch
 	// (KODY-C1). A flag failure marks usage unreadable once instead of failing
 	// the whole detail.
-	let supplierSemanticsEnabled: boolean
-	try {
-		supplierSemanticsEnabled = await isPackageCredentialSuppliersEnabled({
+
+	const completion2 = yield* Effect.result(
+		isPackageCredentialSuppliersEnabled({
 			db: input.env.APP_DB,
 			orgId: input.orgId,
 			request: input.request,
-		})
-	} catch (error) {
+		}),
+	)
+	if (Result.isFailure(completion2)) {
+		const error = completion2.failure
 		Sentry.captureException(error, {
 			tags: { scope: 'credentials.detail.usage' },
 			extra: { orgId: input.orgId },
 		})
 		return { usage: [], unreadable: input.packages.length }
 	}
-	let usableByPackage: Map<string, Array<UsableCredential>>
-	let needResults: Awaited<ReturnType<typeof loadPackageNeeds>>
-	try {
-		;[usableByPackage, needResults] = await Promise.all([
+	const supplierSemanticsEnabled = Result.getOrThrow(completion2)
+	const packageData = yield* Effect.all(
+		[
 			listUsableCredentialsByPackage({
 				env: input.env,
 				request: input.request,
@@ -130,16 +148,27 @@ async function listUsage(input: {
 				packages: input.packages,
 				supplierSemanticsEnabled,
 			}),
-		])
-	} catch (error) {
-		// Usable-credential load was uncaught before: any org with packages
-		// turned every credential detail into a 500 while the list still worked.
-		Sentry.captureException(error, {
-			tags: { scope: 'credentials.detail.usage' },
-			extra: { orgId: input.orgId },
-		})
-		return { usage: [], unreadable: input.packages.length }
-	}
+		],
+		{ concurrency: 'unbounded' },
+	).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			(cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+
+					// Usable-credential load was uncaught before: any org with packages
+					// turned every credential detail into a 500 while the list still worked.
+					Sentry.captureException(error, {
+						tags: { scope: 'credentials.detail.usage' },
+						extra: { orgId: input.orgId },
+					})
+					return null
+				}),
+		),
+	)
+	if (!packageData) return { usage: [], unreadable: input.packages.length }
+	const [usableByPackage, needResults] = packageData
 	const packageViews = needResults.map(({ pkg, needs }) => ({
 		pkg,
 		needs,
@@ -182,63 +211,96 @@ async function listUsage(input: {
 		),
 		unreadable,
 	}
-}
+})
 
 /**
  * Each package's published needs, or null when they could not be read. A
  * package whose source row is missing or deleted has no needs.
  */
-async function loadPackageNeeds(input: {
-	env: Env
-	request: RequestContext
-	orgId: string
-	packages: ReadonlyArray<SavedPackageRecord>
-	supplierSemanticsEnabled: boolean
-}) {
-	let sourcesById: Map<string, EntitySourceRow>
-	try {
-		const rows = await listEntitySourcesByIds(
-			input.env.APP_DB,
-			input.packages.map((pkg) => pkg.sourceId),
-		)
-		sourcesById = new Map(rows.map((row) => [row.id, row]))
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: 'credentials.detail.usage' },
-			extra: { orgId: input.orgId },
-		})
-		return input.packages.map((pkg) => ({ pkg, needs: null }))
-	}
-	return await Promise.all(
-		input.packages.map(async (pkg) => {
-			try {
-				const needs = savedCredentialNeeds(
-					await loadPublishedCredentialNeeds({
-						env: input.env,
-						userId: input.orgId,
-						sourceId: pkg.sourceId,
-						source: sourcesById.get(pkg.sourceId) ?? null,
-						supplierSemanticsEnabled: input.supplierSemanticsEnabled,
-						request: input.request,
-					}),
+const loadPackageNeeds = Effect.fn('credential-detail.loadPackageNeeds')(
+	function* (input: {
+		env: Env
+		request: RequestContext
+		orgId: string
+		packages: ReadonlyArray<SavedPackageRecord>
+		supplierSemanticsEnabled: boolean
+	}) {
+		let sourcesById: Map<string, EntitySourceRow>
+		{
+			const completion4 = yield* Effect.gen(function* () {
+				const rows = yield* legacy('listEntitySourcesByIds', () =>
+					listEntitySourcesByIds(
+						input.env.APP_DB,
+						input.packages.map((pkg) => pkg.sourceId),
+					),
 				)
-				return { pkg, needs }
-			} catch (error) {
-				Sentry.captureException(error, {
-					tags: { scope: 'credentials.detail.usage' },
-					extra: { packageId: pkg.id },
-				})
-				return { pkg, needs: null }
-			}
-		}),
-	)
-}
+				sourcesById = new Map(rows.map((row) => [row.id, row]))
+
+				return { kind: 'fallthrough' as const }
+			}).pipe(
+				Effect.catchCauseIf(
+					(cause) => !Cause.hasInterruptsOnly(cause),
+					(cause) =>
+						Effect.sync(() => {
+							const error = Cause.squash(cause)
+
+							Sentry.captureException(error, {
+								tags: { scope: 'credentials.detail.usage' },
+								extra: { orgId: input.orgId },
+							})
+							return {
+								kind: 'return' as const,
+								value: input.packages.map((pkg) => ({ pkg, needs: null })),
+							}
+						}),
+				),
+			)
+			if (completion4.kind === 'return') return completion4.value
+		}
+		return yield* Effect.forEach(
+			input.packages,
+			(pkg) =>
+				Effect.gen(function* () {
+					return yield* Effect.gen(function* () {
+						const needs = savedCredentialNeeds(
+							yield* loadPublishedCredentialNeeds({
+								env: input.env,
+								userId: input.orgId,
+								sourceId: pkg.sourceId,
+								source: sourcesById.get(pkg.sourceId) ?? null,
+								supplierSemanticsEnabled: input.supplierSemanticsEnabled,
+								request: input.request,
+							}),
+						)
+						return { pkg, needs }
+					}).pipe(
+						Effect.catchCauseIf(
+							(cause) => !Cause.hasInterruptsOnly(cause),
+							(cause) =>
+								Effect.sync(() => {
+									const error = Cause.squash(cause)
+
+									Sentry.captureException(error, {
+										tags: { scope: 'credentials.detail.usage' },
+										extra: { packageId: pkg.id },
+									})
+									return { pkg, needs: null }
+								}),
+						),
+					)
+				}),
+			{ concurrency: 'unbounded' },
+		)
+	},
+)
 
 /**
  * A personal credential granted into a team org is edited from the personal
  * org that owns it, so only the org's own Keys and OAuth connections qualify.
  */
-async function readEditableHostSettings(input: {
+const readEditableHostSettings = Effect.fn(
+	'credential-detail.readEditableHostSettings',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	credential: CredentialListItem
@@ -247,7 +309,7 @@ async function readEditableHostSettings(input: {
 	switch (input.credential.kind) {
 		case 'secret':
 		case 'oauth':
-			return readCredentialHostSettings({
+			return yield* readCredentialHostSettings({
 				db: input.db,
 				orgId: input.orgId,
 				credential: {
@@ -267,9 +329,11 @@ async function readEditableHostSettings(input: {
 			return exhaustive
 		}
 	}
-}
+})
 
-export async function loadCredentialDetail(input: {
+export const loadCredentialDetail = Effect.fn(
+	'credential-detail.loadCredentialDetail',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	orgId: string
@@ -278,7 +342,7 @@ export async function loadCredentialDetail(input: {
 	credential: CredentialListItem
 	/** The org's packages, most recently updated first. */
 	packages: ReadonlyArray<SavedPackageRecord>
-}): Promise<AccountCredentialDetail> {
+}): Effect.fn.Return<AccountCredentialDetail, unknown> {
 	// A package key fills its own package's placeholders and that package's
 	// declared needs. A locked credential is never picked for a package
 	// outside its locks.
@@ -291,43 +355,54 @@ export async function loadCredentialDetail(input: {
 		? reachable.filter((pkg) => pkg.id === input.credential.packageId)
 		: reachable.slice(0, maxUsagePackages)
 	const [grants, usage, hostSettings, fillPlacementObservation] =
-		await Promise.all([
-			input.ownedByViewer
-				? listGrants(input.env.APP_DB, input.credential.id)
-				: [],
-			checked.length > 0
-				? listUsage({
-						env: input.env,
-						request: input.request,
-						orgId: input.orgId,
-						credentialId: input.credential.id,
-						packages: checked,
-					})
-				: { usage: [], unreadable: 0 },
-			readEditableHostSettings({
-				db: input.env.APP_DB,
-				orgId: input.orgId,
-				credential: input.credential,
-			}).catch((error: unknown) => {
-				Sentry.captureException(error, {
-					tags: { scope: 'credentials.detail.hosts' },
-					extra: { credentialId: input.credential.id },
-				})
-				return null
-			}),
-			showsFillPlacementObservation(input.credential.kind)
-				? readFillPlacementObservation(
-						input.env.APP_DB,
-						input.credential.id,
-					).catch((error: unknown) => {
-						Sentry.captureException(error, {
-							tags: { scope: 'credentials.detail.fill_placement' },
-							extra: { credentialId: input.credential.id },
+		yield* Effect.all(
+			[
+				input.ownedByViewer
+					? listGrants(input.env.APP_DB, input.credential.id)
+					: Effect.succeed([]),
+				checked.length > 0
+					? listUsage({
+							env: input.env,
+							request: input.request,
+							orgId: input.orgId,
+							credentialId: input.credential.id,
+							packages: checked,
 						})
-						return null
-					})
-				: null,
-		])
+					: Effect.succeed({ usage: [], unreadable: 0 }),
+				readEditableHostSettings({
+					db: input.env.APP_DB,
+					orgId: input.orgId,
+					credential: input.credential,
+				}).pipe(
+					Effect.catch((error: unknown) =>
+						Effect.sync(() => {
+							Sentry.captureException(error, {
+								tags: { scope: 'credentials.detail.hosts' },
+								extra: { credentialId: input.credential.id },
+							})
+							return null
+						}),
+					),
+				),
+				showsFillPlacementObservation(input.credential.kind)
+					? readFillPlacementObservation(
+							input.env.APP_DB,
+							input.credential.id,
+						).pipe(
+							Effect.catch((error: unknown) =>
+								Effect.sync(() => {
+									Sentry.captureException(error, {
+										tags: { scope: 'credentials.detail.fill_placement' },
+										extra: { credentialId: input.credential.id },
+									})
+									return null
+								}),
+							),
+						)
+					: Effect.succeed(null),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	return {
 		id: input.credential.id,
 		placeholder: credentialPlaceholder(input.credential),
@@ -340,7 +415,7 @@ export async function loadCredentialDetail(input: {
 		hostSettings,
 		fillPlacementObservation,
 	}
-}
+})
 
 function showsFillPlacementObservation(
 	kind: CredentialListItem['kind'],

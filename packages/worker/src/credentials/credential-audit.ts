@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 /**
  * Org audit rows for credential writes that had none: create, value replace,
@@ -75,7 +77,9 @@ export function credentialAuditEvent(
  * Records credential changes after their APP_DB write committed (the
  * transitional outbox path). A null writer records nothing.
  */
-export async function recordCredentialAudit(
+export const recordCredentialAudit = Effect.fn(
+	'credential-audit.recordCredentialAudit',
+)(function* (
 	writer: OrgAuditWriter | null,
 	changes: CredentialAuditChange | ReadonlyArray<CredentialAuditChange>,
 ) {
@@ -84,35 +88,44 @@ export async function recordCredentialAudit(
 		? changes
 		: [changes as CredentialAuditChange]
 	for (const change of list) {
-		await recordOrgAuditEvent(writer, credentialAuditEvent(change))
+		yield* legacy('recordOrgAuditEvent', () =>
+			recordOrgAuditEvent(writer, credentialAuditEvent(change)),
+		)
 	}
 	// Every credential create is audited here, so this is where its creator
 	// gets access. Vault bindings are org-wide configuration, never granted.
 	for (const change of list) {
 		if (change.action !== credentialAuditActions.created) continue
-		if (change.credential.kind === 'vault' || !writer.env) continue
+		const env = writer.env
+		if (change.credential.kind === 'vault' || !env) continue
 		// The credential is stored; adminCreatorAccessBackfill repairs a
 		// missed grant, so it must not fail the create.
-		await grantCreatorAccess({
-			env: writer.env,
-			orgId: change.orgId,
-			creatorUserId: writer.actorUserId,
-			creatorProfileId: writer.actorProfileId ?? null,
-			audit: writer,
-			resources: [
-				{
-					resourceType: 'credential',
-					resourceId: change.credential.id,
-					family: credentialPermissionFamily(change.credential.kind),
-				},
-			],
-		}).catch((error: unknown) => {
-			Sentry.captureException(error, {
-				tags: { context: 'credential-creator-grant' },
-			})
-		})
+		yield* legacy('grantCreatorAccess', () =>
+			grantCreatorAccess({
+				env,
+				orgId: change.orgId,
+				creatorUserId: writer.actorUserId,
+				creatorProfileId: writer.actorProfileId ?? null,
+				audit: writer,
+				resources: [
+					{
+						resourceType: 'credential',
+						resourceId: change.credential.id,
+						family: credentialPermissionFamily(change.credential.kind),
+					},
+				],
+			}),
+		).pipe(
+			Effect.catch((error: unknown) =>
+				Effect.sync(() => {
+					Sentry.captureException(error, {
+						tags: { context: 'credential-creator-grant' },
+					})
+				}),
+			),
+		)
 	}
-}
+})
 
 /** Sorted, de-duplicated list comparison for allowed package and host lists. */
 export function sameStringSet(

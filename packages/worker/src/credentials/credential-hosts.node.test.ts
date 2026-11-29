@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -74,7 +75,7 @@ async function readAuditRows(auditDb: D1Database) {
 }
 
 async function credential(db: D1Database, id: string) {
-	const found = await getOrgCredential(db, orgId, id)
+	const found = await Effect.runPromise(getOrgCredential(db, orgId, id))
 	if (!found) throw new Error(`missing ${id}`)
 	return found
 }
@@ -114,13 +115,15 @@ test('a list cannot grow past the maximum, but one already over it can shrink', 
 	const hostsOf = (count: number) =>
 		Array.from({ length: count }, (_, index) => `h${index}.example.com`)
 	await expect(
-		updateCredentialHosts({
-			db,
-			orgId,
-			credentialId: 'cred-key',
-			hosts: hostsOf(credentialHostsMax + 1),
-			audit,
-		}),
+		Effect.runPromise(
+			updateCredentialHosts({
+				db,
+				orgId,
+				credentialId: 'cred-key',
+				hosts: hostsOf(credentialHostsMax + 1),
+				audit,
+			}),
+		),
 	).rejects.toThrow(
 		`A credential can allow at most ${credentialHostsMax} hosts.`,
 	)
@@ -130,13 +133,15 @@ test('a list cannot grow past the maximum, but one already over it can shrink', 
 			`UPDATE secret_entries SET allowed_hosts = ? WHERE id = 'cred-key'`,
 		)
 		.run(JSON.stringify(hostsOf(credentialHostsMax + 3)))
-	const shrunk = await updateCredentialHosts({
-		db,
-		orgId,
-		credentialId: 'cred-key',
-		hosts: hostsOf(credentialHostsMax + 2),
-		audit,
-	})
+	const shrunk = await Effect.runPromise(
+		updateCredentialHosts({
+			db,
+			orgId,
+			credentialId: 'cred-key',
+			hosts: hostsOf(credentialHostsMax + 2),
+			audit,
+		}),
+	)
 	expect(shrunk.changed).toBe(true)
 	expect(shrunk.hosts).toHaveLength(credentialHostsMax + 2)
 })
@@ -144,20 +149,24 @@ test('a list cannot grow past the maximum, but one already over it can shrink', 
 test('an OAuth connection adds hosts beside its fixed API host, audited, token untouched', async () => {
 	const { sqlite, db, auditDb, audit } = setup()
 	expect(
-		await readCredentialHostSettings({
-			db,
-			orgId,
-			credential: await credential(db, 'cred-dropbox'),
-		}),
+		await Effect.runPromise(
+			readCredentialHostSettings({
+				db,
+				orgId,
+				credential: await credential(db, 'cred-dropbox'),
+			}),
+		),
 	).toEqual({ hosts: [], fixedHosts: ['api.dropboxapi.com'] })
 
-	const updated = await updateCredentialHosts({
-		db,
-		orgId,
-		credentialId: 'cred-dropbox',
-		hosts: ['content.dropboxapi.com', 'notify.dropboxapi.com'],
-		audit,
-	})
+	const updated = await Effect.runPromise(
+		updateCredentialHosts({
+			db,
+			orgId,
+			credentialId: 'cred-dropbox',
+			hosts: ['content.dropboxapi.com', 'notify.dropboxapi.com'],
+			audit,
+		}),
+	)
 	expect(updated).toEqual({
 		hosts: ['content.dropboxapi.com', 'notify.dropboxapi.com'],
 		fixedHosts: ['api.dropboxapi.com'],
@@ -197,23 +206,27 @@ test('an OAuth connection adds hosts beside its fixed API host, audited, token u
 test('a distinct token host stays, so refresh keeps working', async () => {
 	const { sqlite, db, audit } = setup()
 	expect(
-		await readCredentialHostSettings({
-			db,
-			orgId,
-			credential: await credential(db, 'cred-google'),
-		}),
+		await Effect.runPromise(
+			readCredentialHostSettings({
+				db,
+				orgId,
+				credential: await credential(db, 'cred-google'),
+			}),
+		),
 	).toEqual({
 		hosts: ['gmail.googleapis.com'],
 		fixedHosts: ['oauth2.googleapis.com', 'www.googleapis.com'],
 	})
 
-	await updateCredentialHosts({
-		db,
-		orgId,
-		credentialId: 'cred-google',
-		hosts: [],
-		audit,
-	})
+	await Effect.runPromise(
+		updateCredentialHosts({
+			db,
+			orgId,
+			credentialId: 'cred-google',
+			hosts: [],
+			audit,
+		}),
+	)
 	const row = sqlite
 		.prepare(
 			`SELECT required_hosts_json FROM user_integrations WHERE id = 'cred-google'`,
@@ -228,20 +241,24 @@ test('a distinct token host stays, so refresh keeps working', async () => {
 test('a connection to a built-in app is not editable, since reconnect resets its hosts', async () => {
 	const { db, auditDb, audit } = setup()
 	expect(
-		await readCredentialHostSettings({
-			db,
-			orgId,
-			credential: await credential(db, 'cred-github'),
-		}),
+		await Effect.runPromise(
+			readCredentialHostSettings({
+				db,
+				orgId,
+				credential: await credential(db, 'cred-github'),
+			}),
+		),
 	).toBeNull()
 	await expect(
-		updateCredentialHosts({
-			db,
-			orgId,
-			credentialId: 'cred-github',
-			hosts: ['uploads.github.com', 'evil.example.com'],
-			audit,
-		}),
+		Effect.runPromise(
+			updateCredentialHosts({
+				db,
+				orgId,
+				credentialId: 'cred-github',
+				hosts: ['uploads.github.com', 'evil.example.com'],
+				audit,
+			}),
+		),
 	).rejects.toThrow('Kody sets the hosts of a connection to a built-in app.')
 	expect(await readAuditRows(auditDb)).toEqual([])
 })
@@ -249,22 +266,26 @@ test('a connection to a built-in app is not editable, since reconnect resets its
 test('a Key replaces its hosts and must keep at least one', async () => {
 	const { sqlite, db, auditDb, audit } = setup()
 	await expect(
+		Effect.runPromise(
+			updateCredentialHosts({
+				db,
+				orgId,
+				credentialId: 'cred-key',
+				hosts: [],
+				audit,
+			}),
+		),
+	).rejects.toThrow('Keep at least one host.')
+
+	await Effect.runPromise(
 		updateCredentialHosts({
 			db,
 			orgId,
 			credentialId: 'cred-key',
-			hosts: [],
+			hosts: ['api.openai.com', 'eu.api.openai.com'],
 			audit,
 		}),
-	).rejects.toThrow('Keep at least one host.')
-
-	await updateCredentialHosts({
-		db,
-		orgId,
-		credentialId: 'cred-key',
-		hosts: ['api.openai.com', 'eu.api.openai.com'],
-		audit,
-	})
+	)
 	const row = sqlite
 		.prepare(
 			`SELECT allowed_hosts, encrypted_value FROM secret_entries WHERE id = 'cred-key'`,
@@ -286,13 +307,15 @@ test('an unchanged list writes and audits nothing', async () => {
 		.prepare(`SELECT updated_at FROM secret_entries WHERE id = 'cred-key'`)
 		.get()
 	expect(
-		await updateCredentialHosts({
-			db,
-			orgId,
-			credentialId: 'cred-key',
-			hosts: ['api.openai.com'],
-			audit,
-		}),
+		await Effect.runPromise(
+			updateCredentialHosts({
+				db,
+				orgId,
+				credentialId: 'cred-key',
+				hosts: ['api.openai.com'],
+				audit,
+			}),
+		),
 	).toEqual({ hosts: ['api.openai.com'], fixedHosts: [], changed: false })
 	expect(
 		sqlite
@@ -305,30 +328,36 @@ test('an unchanged list writes and audits nothing', async () => {
 test('URL credentials, other orgs, and unknown ids are refused', async () => {
 	const { db, auditDb, audit } = setup()
 	expect(
-		await readCredentialHostSettings({
-			db,
-			orgId,
-			credential: await credential(db, 'cred-url'),
-		}),
+		await Effect.runPromise(
+			readCredentialHostSettings({
+				db,
+				orgId,
+				credential: await credential(db, 'cred-url'),
+			}),
+		),
 	).toBeNull()
 	await expect(
-		updateCredentialHosts({
-			db,
-			orgId,
-			credentialId: 'cred-url',
-			hosts: ['evil.example.com'],
-			audit,
-		}),
-	).rejects.toThrow('take their hosts with their value')
-	for (const id of ['cred-other-org', 'cred-missing']) {
-		await expect(
+		Effect.runPromise(
 			updateCredentialHosts({
 				db,
 				orgId,
-				credentialId: id,
+				credentialId: 'cred-url',
 				hosts: ['evil.example.com'],
 				audit,
 			}),
+		),
+	).rejects.toThrow('take their hosts with their value')
+	for (const id of ['cred-other-org', 'cred-missing']) {
+		await expect(
+			Effect.runPromise(
+				updateCredentialHosts({
+					db,
+					orgId,
+					credentialId: id,
+					hosts: ['evil.example.com'],
+					audit,
+				}),
+			),
 		).rejects.toThrow('No credential with that id in this org.')
 	}
 	expect(await readAuditRows(auditDb)).toEqual([])

@@ -6,6 +6,9 @@
  * package allowlists and usage modes do not apply. Hosts and HTTPS are
  * checked before any value is read.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -163,70 +166,99 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 		credentialId: null,
 		details: { host: credential.requestUrl.hostname },
 	}),
-	async resolve(call) {
+	resolve: Effect.fn('client-resolver.resolve')(function* (
+		call: ResolverCall<{
+			use: 'client-key'
+			credentialId: string
+			requestUrl: URL
+			outboundRequest?: Request
+			attestedPackageId?: string
+		}>,
+	) {
 		const { credential } = call
-		const lookup = await findStoredCredential(call, credential.credentialId)
+		const lookup = yield* legacy('findStoredCredential', () =>
+			findStoredCredential(call, credential.credentialId),
+		)
 		let inject: CredentialInject | null = null
 		let placeBody: PrepareBodyPlacement | null = null
 		let placePath: ReturnType<typeof preparePathPlacement> | null = null
-		let compose: Awaited<
+		let compose: Effect.Success<
 			ReturnType<typeof prepareCredentialComposition>
 		> | null = null
 		let readValue: (() => Promise<string>) | null = null
 		const members = new Map<string, () => Promise<string>>()
 		const connections = new Map<
 			string,
-			() => Promise<ResolvedClientPlacement>
+			() => Effect.Effect<ResolvedClientPlacement, unknown>
 		>()
-		async function assertFill(
+		const assertFill = Effect.fn('client-resolver.assertFill')(function* (
 			found: NonNullable<StoredCredentialLookup>['found'],
 			sites: ReadonlyArray<CredentialFillSite>,
 			approved: boolean,
 		) {
-			const placement = await resolveEffectiveFillPlacement({
+			const placement = yield* resolveEffectiveFillPlacement({
 				db: call.input.env.APP_DB,
 				credentialId: found.credentialId,
 				stored: found.placement,
 			})
-			try {
-				enforceFillPlacement({
-					env: call.input.env,
-					credentialName: found.name,
-					credentialId: found.credentialId,
-					slot: null,
-					placement,
-					sites,
-					surface: 'credential-client',
-				})
-			} catch (error) {
-				if (!(error instanceof SecretPlacementError)) throw error
-				throw new CredentialRequestRefusedError(
-					'invalid_request',
-					approved
-						? 'The credential owner must approve this request placement.'
-						: error.message,
+			{
+				yield* Effect.sync(() => {
+					enforceFillPlacement({
+						env: call.input.env,
+						credentialName: found.name,
+						credentialId: found.credentialId,
+						slot: null,
+						placement,
+						sites,
+						surface: 'credential-client',
+					})
+				}).pipe(
+					Effect.catchCauseIf(
+						(cause) => !Cause.hasInterruptsOnly(cause),
+						(cause) =>
+							Effect.gen(function* () {
+								const error = Cause.squash(cause)
+
+								if (!(error instanceof SecretPlacementError))
+									return yield* Effect.fail(error)
+								return yield* Effect.fail(
+									new CredentialRequestRefusedError(
+										'invalid_request',
+										approved
+											? 'The credential owner must approve this request placement.'
+											: error.message,
+									),
+								)
+							}),
+					),
 				)
 			}
-		}
+		})
 		return {
-			async authorize() {
-				const found = await authorizeStoredCredential(
-					call,
-					credential.credentialId,
-					lookup,
-					'secret',
+			authorize: Effect.fn('client-resolver.authorize')(function* () {
+				const found = yield* legacy('authorizeStoredCredential', () =>
+					authorizeStoredCredential(
+						call,
+						credential.credentialId,
+						lookup,
+						'secret',
+					),
 				)
 				assertRequestOnHosts(
 					found.allowedHosts,
 					credential.requestUrl,
 					'This credential',
 				)
-				readValue = await prepareVaultItemRead(call, found, lookup!.readValue)
+				readValue = yield* legacy('prepareVaultItemRead', () =>
+					prepareVaultItemRead(call, found, lookup!.readValue),
+				)
 				inject = readCredentialInject(found.injectJson)
 				if (!inject) {
-					throw new CredentialRequestRefusedError(
-						'invalid_request',
-						"This credential's inject is not set up correctly. Its manager can fix it with credentialUpdate.",
+					return yield* Effect.fail(
+						new CredentialRequestRefusedError(
+							'invalid_request',
+							"This credential's inject is not set up correctly. Its manager can fix it with credentialUpdate.",
+						),
 					)
 				}
 				const approved =
@@ -247,20 +279,24 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 						credential.attestedPackageId !== inject.packageId ||
 						(found.packageId !== null && found.packageId !== inject.packageId)
 					) {
-						throw new CredentialRequestRefusedError(
-							'invalid_request',
-							'This credential placement requires its approved package.',
+						return yield* Effect.fail(
+							new CredentialRequestRefusedError(
+								'invalid_request',
+								'This credential placement requires its approved package.',
+							),
 						)
 					}
 				}
 				if (inject.kind === 'composition') {
 					if (inject.entryCredentialId !== credential.credentialId) {
-						throw new CredentialRequestRefusedError(
-							'invalid_request',
-							'Use the need mapped to the entry credential.',
+						return yield* Effect.fail(
+							new CredentialRequestRefusedError(
+								'invalid_request',
+								'Use the need mapped to the entry credential.',
+							),
 						)
 					}
-					compose = await prepareCredentialComposition(
+					compose = yield* prepareCredentialComposition(
 						inject,
 						credential.outboundRequest!,
 					)
@@ -293,24 +329,27 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 									credentialId: site.credentialId,
 								},
 							}
-							const connection = await findOauthConnection(
+							const connection = yield* findOauthConnection(
 								target,
 								site.credentialId,
 							)
-							if (connection?.owner !== found.ownerId) throw refuse()
+							if (connection?.owner !== found.ownerId)
+								return yield* Effect.fail(refuse())
 							const handle = oauthHandle(target, connection)
-							await handle.authorize()
+							yield* handle.authorize()
 							subject.name = 'composition'
 							connections.set(site.credentialId, handle.apply)
 						} else {
-							const login = await findStoredCredential(call, site.credentialId)
+							const login = yield* legacy('findStoredCredential', () =>
+								findStoredCredential(call, site.credentialId),
+							)
 							if (
 								login?.found.ownerId !== found.ownerId ||
 								(login.found.packageId !== null &&
 									login.found.packageId !== inject.packageId)
 							)
-								throw refuse()
-							const handle = await loginCredentialResolver.resolve({
+								return yield* Effect.fail(refuse())
+							const handle = yield* loginCredentialResolver.resolve({
 								...call,
 								subject,
 								credential: {
@@ -320,17 +359,22 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 									expectedInject: site.inject,
 								},
 							})
-							await handle.authorize()
+							yield* handle.authorize()
 							subject.name = 'composition'
-							connections.set(site.credentialId, async () => ({
-								...(await handle.apply()),
-								shape: 'approved login session',
-							}))
+							connections.set(
+								site.credentialId,
+								Effect.fn('client-resolver.authorize')(function* () {
+									return {
+										...(yield* handle.apply()),
+										shape: 'approved login session',
+									}
+								}),
+							)
 						}
 					}
 					for (const [id, sites] of compositionFillSites(inject)) {
 						if (id === credential.credentialId) {
-							await assertFill(found, sites, true)
+							yield* assertFill(found, sites, true)
 							members.set(id, readValue)
 							continue
 						}
@@ -341,12 +385,16 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 							companions: undefined,
 						}
 						;(call.subject.companions ??= []).push(memberSubject)
-						const other = await findStoredCredential(call, id)
-						const member = await authorizeStoredCredential(
-							{ ...call, subject: memberSubject },
-							id,
-							other,
-							'secret',
+						const other = yield* legacy('findStoredCredential', () =>
+							findStoredCredential(call, id),
+						)
+						const member = yield* legacy('authorizeStoredCredential', () =>
+							authorizeStoredCredential(
+								{ ...call, subject: memberSubject },
+								id,
+								other,
+								'secret',
+							),
 						)
 						memberSubject.name = 'composition'
 						if (
@@ -356,9 +404,11 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 							JSON.stringify(readCredentialInject(member.injectJson)) !==
 								JSON.stringify(inject)
 						) {
-							throw new CredentialRequestRefusedError(
-								'invalid_request',
-								'Every credential must approve this same request composition.',
+							return yield* Effect.fail(
+								new CredentialRequestRefusedError(
+									'invalid_request',
+									'Every credential must approve this same request composition.',
+								),
 							)
 						}
 						assertRequestOnHosts(
@@ -366,39 +416,44 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 							credential.requestUrl,
 							'An approved credential',
 						)
-						await assertFill(member, sites, true)
+						yield* assertFill(member, sites, true)
 						members.set(
 							id,
-							await prepareVaultItemRead(call, member, other!.readValue),
+							yield* legacy('prepareVaultItemRead', () =>
+								prepareVaultItemRead(call, member, other!.readValue),
+							),
 						)
 					}
 					return
 				}
-				await assertFill(
+				yield* assertFill(
 					found,
 					[fillSiteFromCredentialInject(inject)],
 					approved,
 				)
 				if (inject.kind === 'body') {
-					placeBody = await prepareBodyPlacement(
+					placeBody = yield* prepareBodyPlacement(
 						inject,
 						credential.outboundRequest!,
 					)
 				} else if (inject.kind === 'path') {
 					placePath = preparePathPlacement(inject, credential.outboundRequest!)
 				}
-			},
-			async apply() {
+			}),
+			apply: Effect.fn('client-resolver.apply')(function* () {
 				if (compose) {
 					const values = new Map<string, string>()
-					for (const [id, read] of members) values.set(id, await read())
+					for (const [id, read] of members)
+						values.set(id, yield* legacy('read', () => read()))
 					const redactions: Array<string> = []
 					for (const [id, read] of connections) {
-						const { placement, substitutedValues } = await read()
+						const { placement, substitutedValues } = yield* read()
 						if (placement.kind !== 'header' && placement.kind !== 'query') {
-							throw new CredentialRequestRefusedError(
-								'invalid_request',
-								'The approved connection placement changed.',
+							return yield* Effect.fail(
+								new CredentialRequestRefusedError(
+									'invalid_request',
+									'The approved connection placement changed.',
+								),
 							)
 						}
 						values.set(id, placement.value)
@@ -406,9 +461,9 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 					}
 					return compose(values, redactions)
 				}
-				const value = await readValue!()
+				const value = yield* legacy('callback', () => readValue!())
 				if (inject!.kind === 'composition')
-					throw new Error('Composition was not prepared.')
+					return yield* Effect.fail(new Error('Composition was not prepared.'))
 				if (inject!.kind === 'path') {
 					const { url, substitutedValues } = placePath!(value)
 					return {
@@ -424,9 +479,9 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 					substitutedValues,
 					shape: 'JSON body',
 				}
-			},
+			}),
 		}
-	},
+	}),
 	isFound: () => true,
 }
 
@@ -436,32 +491,38 @@ type OauthConnection = {
 }
 
 /** The connection in the run org, else the actor's own personal one. */
-async function findOauthConnection(
-	call: ResolverCall,
-	credentialId: string,
-): Promise<OauthConnection | null> {
-	const { input } = call
-	const org = await findCredentialById({
-		db: input.env.APP_DB,
-		ownerId: input.orgId,
-		id: credentialId,
-		scope: 'org',
-	})
-	if (org) return { owner: input.orgId, connection: org }
-	const person = input.actor?.actor?.userId
-	if (!person) return null
-	const owner = await loadPersonalOrgIdForPerson(input.env.APP_DB, person)
-	const personal = await findCredentialById({
-		db: input.env.APP_DB,
-		ownerId: owner,
-		id: credentialId,
-		scope: 'personal',
-		runOrgId: input.orgId,
-	})
-	return personal ? { owner, connection: personal } : null
-}
+const findOauthConnection = Effect.fn('client-resolver.findOauthConnection')(
+	function* (
+		call: ResolverCall,
+		credentialId: string,
+	): Effect.fn.Return<OauthConnection | null, unknown> {
+		const { input } = call
+		const org = yield* findCredentialById({
+			db: input.env.APP_DB,
+			ownerId: input.orgId,
+			id: credentialId,
+			scope: 'org',
+		})
+		if (org) return { owner: input.orgId, connection: org }
+		const person = input.actor?.actor?.userId
+		if (!person) return null
+		const owner = yield* legacy('loadPersonalOrgIdForPerson', () =>
+			loadPersonalOrgIdForPerson(input.env.APP_DB, person),
+		)
+		const personal = yield* findCredentialById({
+			db: input.env.APP_DB,
+			ownerId: owner,
+			id: credentialId,
+			scope: 'personal',
+			runOrgId: input.orgId,
+		})
+		return personal ? { owner, connection: personal } : null
+	},
+)
 
-async function authorizeOauthConnection(
+const authorizeOauthConnection = Effect.fn(
+	'client-resolver.authorizeOauthConnection',
+)(function* (
 	call: ResolverCall<
 		CredentialTargetFor<'client-oauth' | 'client-oauth-refresh'>
 	>,
@@ -469,17 +530,18 @@ async function authorizeOauthConnection(
 ) {
 	const { credentialId } = call.credential
 	if (!found) {
-		await authorizeActorUse(call, null, credentialId)
-		throw new CredentialNotFoundError()
+		yield* authorizeActorUse(call, null, credentialId)
+		return yield* Effect.fail(new CredentialNotFoundError())
 	}
 	const { connection } = found
-	if (connection.expired) throw new CredentialNotFoundError()
+	if (connection.expired)
+		return yield* Effect.fail(new CredentialNotFoundError())
 	call.subject.name = connection.name
 	if (connection.scope === 'org') {
-		await authorizeActorUse(call, connection.id, connection.name)
+		yield* authorizeActorUse(call, connection.id, connection.name)
 	} else {
 		call.subject.credentialId = connection.id
-		await authorizeActorPersonalUse({
+		yield* authorizeActorPersonalUse({
 			env: call.input.env,
 			actor: call.input.actor,
 			orgId: call.input.orgId,
@@ -488,60 +550,68 @@ async function authorizeOauthConnection(
 			permission: permissionForUse(call.credential.use),
 		})
 	}
-	if (connection.kind !== 'oauth') throw new CredentialNotFoundError()
-}
+	if (connection.kind !== 'oauth')
+		return yield* Effect.fail(new CredentialNotFoundError())
+})
 
 /**
  * Tokens are read by name, so a connection replaced after the Use check
  * could hand over the replacement's token. Refuse when the name no longer
  * names the authorized connection.
  */
-async function assertConnectionUnchanged(
-	call: ResolverCall,
-	found: OauthConnection,
-) {
-	const current = await findIntegrationCredentialId({
-		env: call.input.env,
-		userId: found.owner,
-		name: found.connection.name,
-	})
+const assertConnectionUnchanged = Effect.fn(
+	'client-resolver.assertConnectionUnchanged',
+)(function* (call: ResolverCall, found: OauthConnection) {
+	const current = yield* legacy('findIntegrationCredentialId', () =>
+		findIntegrationCredentialId({
+			env: call.input.env,
+			userId: found.owner,
+			name: found.connection.name,
+		}),
+	)
 	if (current !== found.connection.id) {
-		throw new Error(
-			createMissingIntegrationAccessTokenMessage(found.connection.name),
+		return yield* Effect.fail(
+			new Error(
+				createMissingIntegrationAccessTokenMessage(found.connection.name),
+			),
 		)
 	}
-}
+})
 
 function oauthHandle(
 	call: ResolverCall<CredentialTargetFor<'client-oauth'>>,
 	found: OauthConnection | null,
 ) {
 	return {
-		async authorize() {
-			await authorizeOauthConnection(call, found)
+		authorize: Effect.fn('client-resolver.authorize')(function* () {
+			yield* authorizeOauthConnection(call, found)
 			assertRequestOnHosts(
 				found!.connection.hosts,
 				call.credential.requestUrl,
 				'This connection',
 			)
-		},
-		async apply() {
-			const resolved = await resolveIntegrationAccessToken({
-				env: call.input.env,
-				userId: found!.owner,
-				name: found!.connection.name,
-			})
-			await assertConnectionUnchanged(call, found!)
+		}),
+		apply: Effect.fn('client-resolver.apply')(function* () {
+			const resolved = yield* legacy('resolveIntegrationAccessToken', () =>
+				resolveIntegrationAccessToken({
+					env: call.input.env,
+					userId: found!.owner,
+					name: found!.connection.name,
+				}),
+			)
+			yield* assertConnectionUnchanged(call, found!)
 			if (!resolved?.accessToken) {
-				throw new Error(
-					createMissingIntegrationAccessTokenMessage(found!.connection.name),
+				return yield* Effect.fail(
+					new Error(
+						createMissingIntegrationAccessTokenMessage(found!.connection.name),
+					),
 				)
 			}
 			return placeByInject(
 				{ kind: 'header', name: 'Authorization', format: 'Bearer {value}' },
 				resolved.accessToken,
 			)
-		},
+		}),
 	}
 }
 
@@ -553,12 +623,18 @@ export const clientOauthResolver: CredentialResolver<'client-oauth'> = {
 		credentialId: null,
 		details: { host: credential.requestUrl.hostname },
 	}),
-	async resolve(call) {
+	resolve: Effect.fn('client-resolver.resolve')(function* (
+		call: ResolverCall<{
+			use: 'client-oauth'
+			credentialId: string
+			requestUrl: URL
+		}>,
+	) {
 		return oauthHandle(
 			call,
-			await findOauthConnection(call, call.credential.credentialId),
+			yield* findOauthConnection(call, call.credential.credentialId),
 		)
-	},
+	}),
 	isFound: () => true,
 }
 
@@ -570,26 +646,35 @@ export const clientOauthRefreshResolver: CredentialResolver<'client-oauth-refres
 			name: credential.credentialId,
 			credentialId: null,
 		}),
-		async resolve(call) {
-			const found = await findOauthConnection(
+		resolve: Effect.fn('client-resolver.resolve')(function* (
+			call: ResolverCall<{
+				use: 'client-oauth-refresh'
+				credentialId: string
+				userEmail?: string
+				waitUntil?: (promise: Promise<unknown>) => void
+			}>,
+		) {
+			const found = yield* findOauthConnection(
 				call,
 				call.credential.credentialId,
 			)
 			return {
 				authorize: () => authorizeOauthConnection(call, found),
-				async apply() {
-					await assertConnectionUnchanged(call, found!)
-					const result = await refreshIntegrationTokens({
-						env: call.input.env,
-						userId: found!.owner,
-						userEmail: call.credential.userEmail,
-						name: found!.connection.name,
-						waitUntil: call.credential.waitUntil,
-					})
-					await assertConnectionUnchanged(call, found!)
+				apply: Effect.fn('client-resolver.apply')(function* () {
+					yield* assertConnectionUnchanged(call, found!)
+					const result = yield* legacy('refreshIntegrationTokens', () =>
+						refreshIntegrationTokens({
+							env: call.input.env,
+							userId: found!.owner,
+							userEmail: call.credential.userEmail,
+							name: found!.connection.name,
+							waitUntil: call.credential.waitUntil,
+						}),
+					)
+					yield* assertConnectionUnchanged(call, found!)
 					return { refreshed: result.refreshed }
-				},
+				}),
 			}
-		},
+		}),
 		isFound: () => true,
 	}

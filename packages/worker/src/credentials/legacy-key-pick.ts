@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { enablementIdOf } from '#worker/request-context/request-context.ts'
 import type { SecretScope } from '#mcp/secrets/types.ts'
@@ -14,7 +15,9 @@ import {
 import type { SavedCredentialNeed } from './credential-needs.ts'
 import { CredentialRequestRefusedError } from './credential-request.ts'
 
-export async function pickLegacyMappedKey(input: {
+export const pickLegacyMappedKey = Effect.fn(
+	'legacy-key-pick.pickLegacyMappedKey',
+)(function* (input: {
 	env: Env
 	request: RequestContext | null
 	legacyCredentialPicks?: CredentialCallMapJson | null
@@ -40,7 +43,7 @@ export async function pickLegacyMappedKey(input: {
 		: undefined
 	const enablementId = enablementIdOf(request)
 	const rows = packageId
-		? await loadCredentialMappings({
+		? yield* loadCredentialMappings({
 				db: env.APP_DB,
 				orgId: request.org.id,
 				packageId,
@@ -59,20 +62,20 @@ export async function pickLegacyMappedKey(input: {
 	const need =
 		input.declaredNeed ??
 		(packageId
-			? (
-					await loadPackageNeeds({
-						env,
-						packageId,
-						orgId: request.org.id,
-						request,
-					})
-				).find((need) => need.key === reference.name)
+			? (yield* loadPackageNeeds({
+					env,
+					packageId,
+					orgId: request.org.id,
+					request,
+				})).find((need) => need.key === reference.name)
 			: undefined)
 	if (packageId && !need) return null
 	if (need?.supplier === 'executor' && input.packageApp) {
-		throw new CredentialRequestRefusedError(
-			'invalid_request',
-			'Use credential.visitor(key) for this app credential need.',
+		return yield* Effect.fail(
+			new CredentialRequestRefusedError(
+				'invalid_request',
+				'Use credential.visitor(key) for this app credential need.',
+			),
 		)
 	}
 	const picks = need?.supplier === 'publisher' ? undefined : callPicks
@@ -88,7 +91,7 @@ export async function pickLegacyMappedKey(input: {
 	const selected =
 		id &&
 		liveUsableCredentials(
-			await listUsableCredentials({
+			yield* listUsableCredentials({
 				env,
 				request,
 				packageId,
@@ -101,10 +104,12 @@ export async function pickLegacyMappedKey(input: {
 				(need?.supplier !== 'publisher' || credential.scope === 'org'),
 		)
 	if (!selected || (need && !mappedCredentialFitsNeed(selected, need))) {
-		throw new CredentialRequestRefusedError(
-			'invalid_request',
-			'This credential need requires one available Key mapping. Review the mapping or use credential(key).',
+		return yield* Effect.fail(
+			new CredentialRequestRefusedError(
+				'invalid_request',
+				'This credential need requires one available Key mapping. Review the mapping or use credential(key).',
+			),
 		)
 	}
 	return selected.id
-}
+})

@@ -1,3 +1,10 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { visit } from 'jsonc-parser'
 import { z } from 'zod'
 import { CredentialRequestRefusedError } from './credential-request.ts'
@@ -17,20 +24,29 @@ const fieldPath = z
 type FieldPath = z.infer<typeof fieldPath>
 
 export function isCanonicalEndpoint(endpoint: string) {
-	try {
-		const url = new URL(endpoint)
-		return (
-			url.protocol === 'https:' &&
-			!url.username &&
-			!url.password &&
-			!url.search &&
-			!url.hash &&
-			`${url.origin}${url.pathname}` === endpoint &&
-			!/%|\/\//.test(url.pathname)
-		)
-	} catch {
-		return false
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				const url = new URL(endpoint)
+				return (
+					url.protocol === 'https:' &&
+					!url.username &&
+					!url.password &&
+					!url.search &&
+					!url.hash &&
+					`${url.origin}${url.pathname}` === endpoint &&
+					!/%|\/\//.test(url.pathname)
+				)
+			},
+			catch: (error) => error,
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return false
+			},
+		},
+	)
 }
 
 function overlaps(left: FieldPath, right: FieldPath): boolean {
@@ -139,7 +155,9 @@ function hasJsonMediaType(request: Request) {
 	)
 }
 
-export async function readJsonPlacementBody(request: Request) {
+export const readJsonPlacementBody = Effect.fn(
+	'body-placement.readJsonPlacementBody',
+)(function* (request: Request) {
 	if (!hasJsonMediaType(request))
 		refuse('The credential placement requires an application/json body.')
 	if (!request.body)
@@ -148,24 +166,45 @@ export async function readJsonPlacementBody(request: Request) {
 	const decoder = new TextDecoder('utf-8', { fatal: true })
 	let text = ''
 	let bytes = 0
-	try {
-		while (true) {
-			const { done, value } = await reader.read()
-			if (done) break
-			bytes += value.byteLength
-			if (bytes > maxBodyBytes) {
-				void reader.cancel().catch(() => {})
-				refuse('The credential placement request body is too large.')
+	{
+		yield* Effect.gen(function* () {
+			while (true) {
+				const { done, value } = yield* outbound(
+					'body-placement.reader.read',
+					() => reader.read(),
+					{ timeout: '30 seconds' },
+				).pipe(Effect.mapError(outboundCause))
+				if (done) break
+				bytes += value.byteLength
+				if (bytes > maxBodyBytes) {
+					void reader.cancel().catch(() => {})
+					refuse('The credential placement request body is too large.')
+				}
+				text += decoder.decode(value, { stream: true })
 			}
-			text += decoder.decode(value, { stream: true })
-		}
-		text += decoder.decode()
-	} catch (error) {
-		if (error instanceof CredentialRequestRefusedError) throw error
-		void reader.cancel().catch(() => {})
-		refuse('The credential placement requires a UTF-8 JSON body.')
-	} finally {
-		reader.releaseLock()
+			text += decoder.decode()
+		})
+			.pipe(
+				Effect.catchCauseIf(
+					(cause) => !Cause.hasInterruptsOnly(cause),
+					(cause) =>
+						Effect.gen(function* () {
+							const error = Cause.squash(cause)
+
+							if (error instanceof CredentialRequestRefusedError)
+								return yield* Effect.fail(error)
+							void reader.cancel().catch(() => {})
+							refuse('The credential placement requires a UTF-8 JSON body.')
+						}),
+				),
+			)
+			.pipe(
+				Effect.ensuring(
+					Effect.sync(() => {
+						reader.releaseLock()
+					}),
+				),
+			)
 	}
 	const containers: Array<Set<string> | null> = []
 	function open(container: Set<string> | null) {
@@ -174,42 +213,52 @@ export async function readJsonPlacementBody(request: Request) {
 		containers.push(container)
 	}
 	const body: unknown = (() => {
-		try {
-			visit(
-				text,
-				{
-					onObjectBegin: () => open(new Set()),
-					onArrayBegin: () => open(null),
-					onObjectEnd: () => {
-						containers.pop()
-					},
-					onArrayEnd: () => {
-						containers.pop()
-					},
-					onObjectProperty: (key) => {
-						const keys = containers.at(-1)
-						if (!keys || keys.has(key) || forbiddenKeys.has(key)) {
-							refuse(
-								'The credential placement body contains an ambiguous field.',
-							)
-						}
-						keys.add(key)
-					},
-					onError: () =>
-						refuse('The credential placement requires valid JSON.'),
+		{
+			const attempt3 = Result.try({
+				try: () => {
+					visit(
+						text,
+						{
+							onObjectBegin: () => open(new Set()),
+							onArrayBegin: () => open(null),
+							onObjectEnd: () => {
+								containers.pop()
+							},
+							onArrayEnd: () => {
+								containers.pop()
+							},
+							onObjectProperty: (key) => {
+								const keys = containers.at(-1)
+								if (!keys || keys.has(key) || forbiddenKeys.has(key)) {
+									refuse(
+										'The credential placement body contains an ambiguous field.',
+									)
+								}
+								keys.add(key)
+							},
+							onError: () =>
+								refuse('The credential placement requires valid JSON.'),
+						},
+						{ disallowComments: true },
+					)
+					return { kind: 'return' as const, value: JSON.parse(text) }
 				},
-				{ disallowComments: true },
-			)
-			return JSON.parse(text)
-		} catch (error) {
-			if (error instanceof CredentialRequestRefusedError) throw error
-			refuse('The credential placement requires valid JSON.')
+				catch: (error) => error,
+			})
+			if (Result.isFailure(attempt3)) {
+				const error = attempt3.failure
+
+				if (error instanceof CredentialRequestRefusedError) throw error
+				refuse('The credential placement requires valid JSON.')
+			} else {
+				if (attempt3.success.kind === 'return') return attempt3.success.value
+			}
 		}
 	})()
 	if (!isObject(body))
 		refuse('The credential placement requires a JSON object body.')
 	return body
-}
+})
 
 function child(container: unknown, key: string | number): unknown {
 	if (typeof key === 'number' && Array.isArray(container)) {
@@ -238,23 +287,21 @@ function writableField(body: JsonObject, path: FieldPath) {
 	}
 }
 
-export type PrepareBodyPlacement = Awaited<
+export type PrepareBodyPlacement = Effect.Success<
 	ReturnType<typeof prepareBodyPlacement>
 >
 
 /** Checks the owner-approved target and caller data before the resolver reads the value. */
-export async function prepareBodyPlacement(
-	placement: BodyPlacement,
-	request: Request,
-) {
-	const apply = await prepareBodyPlacements([placement], request)
+export const prepareBodyPlacement = Effect.fn(
+	'body-placement.prepareBodyPlacement',
+)(function* (placement: BodyPlacement, request: Request) {
+	const apply = yield* prepareBodyPlacements([placement], request)
 	return (value: string) => apply([value])
-}
+})
 
-export async function prepareBodyPlacements(
-	placements: ReadonlyArray<BodyPlacement>,
-	request: Request,
-) {
+export const prepareBodyPlacements = Effect.fn(
+	'body-placement.prepareBodyPlacements',
+)(function* (placements: ReadonlyArray<BodyPlacement>, request: Request) {
 	const [placement] = placements
 	if (
 		!placement ||
@@ -276,7 +323,7 @@ export async function prepareBodyPlacements(
 			'This request does not match the approved credential placement endpoint, method, and media type.',
 		)
 	}
-	const body = await readJsonPlacementBody(request)
+	const body = yield* readJsonPlacementBody(request)
 	if (placement.graphql) {
 		if (
 			Object.keys(body).some((key) => key !== 'variables') ||
@@ -328,12 +375,21 @@ export async function prepareBodyPlacements(
 			const value = values[index]!
 			let wireValue = value
 			if (output.format === 'sealed-box-base64') {
-				try {
-					wireValue = sealToRecipientPublicKey(value, output.recipientPublicKey)
-				} catch {
-					refuse(
-						'The approved recipient key cannot be used for this credential placement.',
-					)
+				{
+					const attempt4 = Result.try({
+						try: () => {
+							wireValue = sealToRecipientPublicKey(
+								value,
+								output.recipientPublicKey,
+							)
+						},
+						catch: (error) => error,
+					})
+					if (Result.isFailure(attempt4)) {
+						refuse(
+							'The approved recipient key cannot be used for this credential placement.',
+						)
+					}
 				}
 				setKeyId!(output.recipientKeyId)
 				sealed = true
@@ -348,4 +404,4 @@ export async function prepareBodyPlacements(
 			sealed,
 		}
 	}
-}
+})

@@ -5,6 +5,10 @@
  * convert (`0015`) fill missing slots and descriptions. A stored stamp limits
  * every run of that package to its declared slots (ADR 0068, 2026-10-16).
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
@@ -56,7 +60,6 @@ import {
 	packageCredentialSlotKindValues,
 	secretProviderSlotKind,
 	packageCredentialSlotNamePattern,
-	type AuthoredPackageJson,
 	type PackageCredentialKind,
 	type PackageCredentialSlotKind,
 	type PackageCredentialSlot,
@@ -102,12 +105,15 @@ const buildOutputDirectoryNames = new Set(['dist', 'build', 'out', '.output'])
  */
 function readPackageAppClientDirectory(manifestSource: string | undefined) {
 	if (manifestSource == null) return null
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(manifestSource)
-	} catch {
+
+	const completion1 = Result.try({
+		try: () => JSON.parse(manifestSource),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion1)) {
 		return null
 	}
+	const parsed = completion1.success
 	const app = (parsed as { kody?: { app?: { client?: unknown } } } | null)?.kody
 		?.app
 	const client = app?.client
@@ -119,12 +125,15 @@ function readPackageAppClientDirectory(manifestSource: string | undefined) {
 				? (client as { entry: string }).entry
 				: null
 	if (!entry?.trim()) return null
-	let normalized: string
-	try {
-		normalized = normalizePackageWorkspacePath(entry.trim())
-	} catch {
+
+	const completion2 = Result.try({
+		try: () => normalizePackageWorkspacePath(entry.trim()),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion2)) {
 		return null
 	}
+	const normalized = completion2.success
 	const lastSlash = normalized.lastIndexOf('/')
 	return lastSlash > 0 ? normalized.slice(0, lastSlash) : null
 }
@@ -335,12 +344,15 @@ function readManifestCredentialSlots(
 	manifestSource: string | undefined,
 ): Record<string, ManifestCredentialSlot> {
 	if (manifestSource == null) return {}
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(manifestSource)
-	} catch {
+
+	const completion3 = Result.try({
+		try: () => JSON.parse(manifestSource),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion3)) {
 		return {}
 	}
+	const parsed = completion3.success
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return {}
 	const credentials = parsed.kody.credentials
 	if (!isPlainObject(credentials)) return {}
@@ -781,19 +793,21 @@ const unparsedCredentialMentionPattern = /\b(?:credentials?|kody)\b/
  * A server-runtime module the parser rejects could alias or pass credential
  * around unseen, so it fails closed when it mentions credential or kody.
  */
-async function unparsedServerModuleFailure(
+const unparsedServerModuleFailure = Effect.fn(
+	'credential-stamp.unparsedServerModuleFailure',
+)(function* (
 	path: string,
 	source: string,
-): Promise<CredentialStampGateFailure | null> {
+): Effect.fn.Return<CredentialStampGateFailure | null, unknown> {
 	if (!unparsedCredentialMentionPattern.test(source)) return null
 	const parseError =
-		(await readModuleParseError(source)) ?? 'unknown parse error'
+		(yield* readModuleParseError(source)) ?? 'unknown parse error'
 	return {
 		code: 'non_literal',
 		path,
 		message: `${path}: server-runtime module could not be parsed (${parseError}), so publish cannot check how it uses credential, credentials, or kody. Fix the syntax error, or rewrite the module in syntax TypeScript accepts.`,
 	}
-}
+})
 
 /**
  * Shared agent-facing fix for unstampable / non-literal credential use
@@ -820,20 +834,20 @@ function nonLiteralFixMessage(kind: string) {
  * entry except `app-client`, plus modules reachable from those entries.
  * Modules shared with the UI graph follow the server rule.
  */
-export async function collectServerRuntimeModulePaths(
+export const collectServerRuntimeModulePaths = Effect.fn(
+	'credential-stamp.collectServerRuntimeModulePaths',
+)(function* (
 	files: Record<string, string>,
-): Promise<Set<string>> {
+): Effect.fn.Return<Set<string>, unknown> {
 	const manifestSource = files[packageManifestPath]
 	if (manifestSource == null) return new Set()
-	let manifest: AuthoredPackageJson
-	try {
-		manifest = parseAuthoredPackageJson({
-			content: manifestSource,
-			mode: 'published',
-		})
-	} catch {
-		return new Set()
-	}
+	const parsedManifest = Result.try({
+		try: () =>
+			parseAuthoredPackageJson({ content: manifestSource, mode: 'published' }),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(parsedManifest)) return new Set()
+	const manifest = parsedManifest.success
 	const rootPackage = {
 		manifest,
 		prefix: '',
@@ -851,10 +865,18 @@ export async function collectServerRuntimeModulePaths(
 	// `main` / `module` are not on AuthoredPackageJson; read them from the
 	// raw manifest. `browser` and kody.app.client stay UI-only roots.
 	let rawManifest: unknown
-	try {
-		rawManifest = JSON.parse(manifestSource)
-	} catch {
-		rawManifest = null
+	{
+		yield* Effect.sync(() => {
+			rawManifest = JSON.parse(manifestSource)
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				() =>
+					Effect.sync(() => {
+						rawManifest = null
+					}),
+			),
+		)
 	}
 	if (isPlainObject(rawManifest)) {
 		for (const field of ['main', 'module'] as const) {
@@ -874,19 +896,21 @@ export async function collectServerRuntimeModulePaths(
 	// About 100 entries share most modules; parse each module once.
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	for (const entry of serverEntries) {
-		for (const path of await collectReachableSourceFilePaths({
-			files,
-			entryPoint: entry,
-			rootPackage,
-			importNodesCache,
-		})) {
+		for (const path of yield* legacy('collectReachableSourceFilePaths', () =>
+			collectReachableSourceFilePaths({
+				files,
+				entryPoint: entry,
+				rootPackage,
+				importNodesCache,
+			}),
+		)) {
 			if (scannableModuleFilePattern.test(path)) {
 				serverReachable.add(path)
 			}
 		}
 	}
 	return serverReachable
-}
+})
 
 const globalObjectNames = new Set(['globalThis', 'window', 'global', 'self'])
 
@@ -943,12 +967,17 @@ function isEvalOrFunctionTarget(node: AstNode | null | undefined): boolean {
 const serverEvalTextFallbackPattern =
 	/\b(?:globalThis|window|global|self)\s*(?:\?\.)?\s*(?:\.\s*(?:eval|Function)\b|\[\s*['"](?:eval|Function)['"]\s*\])|\beval\s*\(|\b(?:new\s+)?Function\s*\(|\bimport\s*\(\s*[^'"`]/
 
-async function scanServerEvalFailures(
+const scanServerEvalFailures = Effect.fn(
+	'credential-stamp.scanServerEvalFailures',
+)(function* (
 	files: Record<string, string>,
 	serverPaths: ReadonlySet<string>,
-): Promise<Array<CredentialStampGateFailure>> {
+): Effect.fn.Return<Array<CredentialStampGateFailure>, unknown> {
 	const failures: Array<CredentialStampGateFailure> = []
-	const visit = async (path: string, parsed: AstNode | null) => {
+	const visit = Effect.fn('credential-stamp.visit')(function* (
+		path: string,
+		parsed: AstNode | null,
+	) {
 		const source = files[path]
 		if (source == null) return
 		if (!parsed) {
@@ -973,7 +1002,10 @@ async function scanServerEvalFailures(
 				foundEval = true
 			}
 		})
-		const dynamicImports = await collectDynamicImportExpressionNodes(source)
+		const dynamicImports = yield* legacy(
+			'collectDynamicImportExpressionNodes',
+			() => collectDynamicImportExpressionNodes(source),
+		)
 		const hasNonLiteralImport = dynamicImports.some(
 			(node) => node.literalSpecifier == null,
 		)
@@ -984,46 +1016,54 @@ async function scanServerEvalFailures(
 				message: `${path}: server-runtime code must not use eval, new Function (including globalThis/window aliases and Function("…")()), or import() with a non-literal specifier. Move that code into a kody.app.client (UI) entry, or rewrite it to static imports. Shared modules imported by server entries follow the server rule.`,
 			})
 		}
-	}
-	await forEachScannableModule(
+	})
+	yield* forEachScannableModule(
 		files,
-		async (path, parsed) => {
-			if (serverPaths.has(path)) await visit(path, parsed)
-		},
+		Effect.fn('credential-stamp.scanServerEvalFailures')(function* (
+			path: string,
+			parsed: AstNode | null,
+		) {
+			if (serverPaths.has(path)) yield* visit(path, parsed)
+		}),
 		{ sorted: true },
 	)
 	// Server-reachable modules the runtime walk does not list.
-	const walk = await scannableModuleWalk(files)
+	const walk = yield* scannableModuleWalk(files)
 	for (const path of [...serverPaths].sort()) {
 		if (walk.listed.has(path) || !walk.visits(path) || files[path] == null) {
 			continue
 		}
-		await visit(path, await parseModule(files[path]))
+		yield* visit(path, yield* parseModule(files[path]))
 	}
 	return failures.sort(compareFailurePaths)
-}
+})
 
 /**
  * Collect literal `kody.mcp.SERVER` / `kody.mcp["SERVER"]` names and fail on
  * dynamic access (`kody.mcp[variable]`, `const { mcp } = kody` then computed).
  */
-export async function scanLiteralMcpServerKeys(
+export const scanLiteralMcpServerKeys = Effect.fn(
+	'credential-stamp.scanLiteralMcpServerKeys',
+)(function* (
 	files: Record<string, string>,
 	serverPaths?: ReadonlySet<string>,
-): Promise<{
-	keys: Array<string>
-	failures: Array<CredentialStampGateFailure>
-}> {
+): Effect.fn.Return<
+	{
+		keys: Array<string>
+		failures: Array<CredentialStampGateFailure>
+	},
+	unknown
+> {
 	files = omitOversizedClientCredentialStampModules(
 		files,
-		serverPaths ?? (await collectServerRuntimeModulePaths(files)),
+		serverPaths ?? (yield* collectServerRuntimeModulePaths(files)),
 	)
 	const keys = new Set<string>()
 	const failures: Array<CredentialStampGateFailure> = []
 	const declaredMcpKeys = declaredMcpCredentialKeys(
 		readManifestCredentialSlots(files[packageManifestPath]),
 	)
-	await forEachScannableModule(files, (path, parsed, constants) => {
+	yield* forEachScannableModule(files, (path, parsed, constants) => {
 		const source = files[path]!
 		if (!parsed) {
 			if (
@@ -1194,7 +1234,7 @@ export async function scanLiteralMcpServerKeys(
 		})
 	})
 	return { keys: [...keys].sort(), failures: dedupeFailures(failures) }
-}
+})
 
 type McpAliasTable = {
 	moduleNames: Set<string>
@@ -1647,10 +1687,12 @@ export function inferCredentialStampDescription(input: {
  * Plan seal updates: add missing slots / descriptions where inferable, and
  * list blocking failures / uninferable keys that need an agent or owner.
  */
-export async function planCredentialStampSeal(
+export const planCredentialStampSeal = Effect.fn(
+	'credential-stamp.planCredentialStampSeal',
+)(function* (
 	files: Record<string, string>,
-): Promise<CredentialStampSealPlan> {
-	const scanned = await scanCredentialStamp(files)
+): Effect.fn.Return<CredentialStampSealPlan, unknown> {
+	const scanned = yield* scanCredentialStamp(files)
 	const slots = readManifestCredentialSlots(files[packageManifestPath])
 	const mcpKeySet = new Set(scanned.mcpKeys)
 	const jwtKeySet = new Set(scanned.jwtSignKeys)
@@ -1722,7 +1764,7 @@ export async function planCredentialStampSeal(
 		staleManifestKeys: scanned.staleManifestKeys,
 		sealReady,
 	}
-}
+})
 
 /**
  * Apply {@link planCredentialStampSeal} updates into package.json without
@@ -1737,12 +1779,15 @@ export function applyCredentialStampSealPlan(
 	}
 	const source = files[packageManifestPath]
 	if (source == null) return { files, changed: false }
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(source)
-	} catch {
+
+	const completion6 = Result.try({
+		try: () => JSON.parse(source),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion6)) {
 		return { files, changed: false }
 	}
+	const parsed = completion6.success
 	if (!isPlainObject(parsed)) return { files, changed: false }
 	const kody = isPlainObject(parsed.kody) ? { ...parsed.kody } : {}
 	const existing = isPlainObject(kody.credentials)
@@ -1813,10 +1858,12 @@ export type CredentialStampPasses = {
  * When the file map adopted a module plan, only that plan's modules are
  * walked; {@link mergeCredentialStampPasses} joins the parts.
  */
-export async function collectCredentialStampPasses(
+export const collectCredentialStampPasses = Effect.fn(
+	'credential-stamp.collectCredentialStampPasses',
+)(function* (
 	files: Record<string, string>,
 	serverPaths: ReadonlySet<string>,
-): Promise<CredentialStampPasses> {
+): Effect.fn.Return<CredentialStampPasses, unknown> {
 	const keys = new Set<string>()
 	const oauthKeys = new Set<string>()
 	const slots = readManifestCredentialSlots(files[packageManifestPath])
@@ -1824,7 +1871,7 @@ export async function collectCredentialStampPasses(
 	const nameSummaries: CredentialStampPasses['nameSummaries'] = []
 	// One parse of each module serves every scan below.
 	const [scan, , , mcp, legacyFindings, serverEvalFailures] =
-		await shareModulePasses(files, [
+		yield* shareModulePasses(files, [
 			// Sites ride along so the publish check reads its request-placement
 			// hits from this scan instead of walking every module again.
 			() =>
@@ -1834,73 +1881,86 @@ export async function collectCredentialStampPasses(
 					sites: true,
 				}),
 			() =>
-				scanModuleCredentialReferences(files, (_path) => ({
-					add: () => {},
-					named: (name, kind) => {
-						if (packageCredentialSlotNamePattern.test(name)) {
-							keys.add(name)
-							if (kind === 'integration') oauthKeys.add(name)
-						}
-					},
-					// Non-literal helper args are refused via 0010 unstampable patterns.
-					computed: () => {},
-					// Vault placeholders are gated from inventory placements below: only
-					// request / credential-mapped sites fail the stamp. Display strings
-					// (status example/help fields) are not credential uses.
-					unnamed: () => {},
-				})),
-			() =>
-				forEachScannableModule(files, async (path, parsed, constants) => {
-					if (!parsed && serverPaths.has(path)) {
-						const failure = await unparsedServerModuleFailure(
-							path,
-							files[path]!,
-						)
-						if (failure) moduleFailures.push(failure)
-					}
-					const keyScan: KeyScan = {
-						key: (key) => {
-							if (packageCredentialSlotNamePattern.test(key)) keys.add(key)
-							else {
-								moduleFailures.push({
-									code: 'invalid_key',
-									path,
-									message: `${path}: credential("${key}") is not a valid kody.credentials key. Rename it.`,
-								})
+				legacy('scanModuleCredentialReferences', () =>
+					scanModuleCredentialReferences(files, (_path) => ({
+						add: () => {},
+						named: (name, kind) => {
+							if (packageCredentialSlotNamePattern.test(name)) {
+								keys.add(name)
+								if (kind === 'integration') oauthKeys.add(name)
 							}
 						},
-						computed: () => {
-							moduleFailures.push({
-								code: 'non_literal',
+						// Non-literal helper args are refused via 0010 unstampable patterns.
+						computed: () => {},
+						// Vault placeholders are gated from inventory placements below: only
+						// request / credential-mapped sites fail the stamp. Display strings
+						// (status example/help fields) are not credential uses.
+						unnamed: () => {},
+					})),
+				),
+			() =>
+				forEachScannableModule(
+					files,
+					Effect.fn('credential-stamp.collectCredentialStampPasses')(function* (
+						path: string,
+						parsed: AstNode | null,
+						constants: ReadonlyMap<string, string>,
+					) {
+						if (!parsed && serverPaths.has(path)) {
+							const failure = yield* unparsedServerModuleFailure(
 								path,
-								message: nonLiteralFixMessage(
-									`${path}: credential() / credentials() / credential.visitor() was called with a non-literal key. Call it with a literal key, e.g. credential.visitor("SLOT") for a need each visitor supplies.`,
-								),
-							})
-						},
-						named: () => {
-							moduleFailures.push({
-								code: 'credential_named',
-								path,
-								message: `${path}: credential.named() is only for ad hoc execute and unshared personal-org packages (not stamped). ${credentialStampConversionFixGuidance}`,
-							})
-						},
-						indirect: () => {
-							moduleFailures.push({
-								code: 'non_literal',
-								path,
-								message: `${path}: passes credential/credentials around instead of calling it with a literal key. Call credential("SLOT"), credentials("SLOT"), or credential.visitor("SLOT") directly. Type-only uses are fine: for a client type, import type { KodyCredentialClient } from "kody:runtime" (or write typeof credential inside a type). ${credentialStampConversionFixGuidance}`,
-							})
-						},
-					}
-					if (parsed) scanParsedCredentialKeys(parsed, constants, keyScan)
-					else scanUnparsedCredentialKeys(files[path]!, keyScan)
-				}),
+								files[path]!,
+							)
+							if (failure) moduleFailures.push(failure)
+						}
+						const keyScan: KeyScan = {
+							key: (key) => {
+								if (packageCredentialSlotNamePattern.test(key)) keys.add(key)
+								else {
+									moduleFailures.push({
+										code: 'invalid_key',
+										path,
+										message: `${path}: credential("${key}") is not a valid kody.credentials key. Rename it.`,
+									})
+								}
+							},
+							computed: () => {
+								moduleFailures.push({
+									code: 'non_literal',
+									path,
+									message: nonLiteralFixMessage(
+										`${path}: credential() / credentials() / credential.visitor() was called with a non-literal key. Call it with a literal key, e.g. credential.visitor("SLOT") for a need each visitor supplies.`,
+									),
+								})
+							},
+							named: () => {
+								moduleFailures.push({
+									code: 'credential_named',
+									path,
+									message: `${path}: credential.named() is only for ad hoc execute and unshared personal-org packages (not stamped). ${credentialStampConversionFixGuidance}`,
+								})
+							},
+							indirect: () => {
+								moduleFailures.push({
+									code: 'non_literal',
+									path,
+									message: `${path}: passes credential/credentials around instead of calling it with a literal key. Call credential("SLOT"), credentials("SLOT"), or credential.visitor("SLOT") directly. Type-only uses are fine: for a client type, import type { KodyCredentialClient } from "kody:runtime" (or write typeof credential inside a type). ${credentialStampConversionFixGuidance}`,
+								})
+							},
+						}
+						if (parsed) scanParsedCredentialKeys(parsed, constants, keyScan)
+						else scanUnparsedCredentialKeys(files[path]!, keyScan)
+					}),
+				),
 			() => scanLiteralMcpServerKeys(files, serverPaths),
 			() =>
-				detectLegacyCredentialPatternsCodemod.detect(files, {
-					packageName: '',
-				}),
+				legacy('detectLegacyCredentialPatternsCodemod.detect', () =>
+					Promise.resolve(
+						detectLegacyCredentialPatternsCodemod.detect(files, {
+							packageName: '',
+						}),
+					),
+				),
 			() => scanServerEvalFailures(files, serverPaths),
 			() =>
 				forEachScannableModule(files, (path, parsed, constants) => {
@@ -1922,7 +1982,7 @@ export async function collectCredentialStampPasses(
 			left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
 		),
 	}
-}
+})
 
 function compareFailurePaths(
 	left: CredentialStampGateFailure,
@@ -1984,21 +2044,23 @@ export function mergeCredentialStampPasses(
  * gate failures (non-literal uses, unstampable legacy patterns, server eval).
  * Remove when: #1909 phase 4 drops `package_kody_id_redirects`.
  */
-export async function scanCredentialStamp(
+export const scanCredentialStamp = Effect.fn(
+	'credential-stamp.scanCredentialStamp',
+)(function* (
 	files: Record<string, string>,
 	options: {
 		/** From {@link resolveSecretProviderSlots}; unresolved slots seal nothing. */
 		secretProviders?: ResolvedSecretProviderSlots
 	} = {},
-): Promise<CredentialStampScan> {
-	const serverPaths = await collectServerRuntimeModulePaths(files)
+): Effect.fn.Return<CredentialStampScan, unknown> {
+	const serverPaths = yield* collectServerRuntimeModulePaths(files)
 	files = omitOversizedClientCredentialStampModules(files, serverPaths)
 	return sealCredentialStamp(
 		files[packageManifestPath],
-		await collectCredentialStampPasses(files, serverPaths),
+		yield* collectCredentialStampPasses(files, serverPaths),
 		options,
 	)
-}
+})
 
 /**
  * Turn the module passes of a whole tree into its stamp: the sorted keys and
@@ -2416,12 +2478,15 @@ export function mergeCredentialStampIntoManifestFiles(
 	if (source == null || keys.length === 0) {
 		return { files, addedKeys: [] }
 	}
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(source)
-	} catch {
+
+	const completion7 = Result.try({
+		try: () => JSON.parse(source),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion7)) {
 		return { files, addedKeys: [] }
 	}
+	const parsed = completion7.success
 	if (!isPlainObject(parsed)) return { files, addedKeys: [] }
 	const kody = isPlainObject(parsed.kody) ? { ...parsed.kody } : {}
 	const existing = isPlainObject(kody.credentials)
@@ -2452,10 +2517,12 @@ function detectJsonIndent(source: string) {
 }
 
 /** Content hash over sorted keys and dependency stamp pins. */
-export async function computeCredentialStampHash(input: {
+export const computeCredentialStampHash = Effect.fn(
+	'credential-stamp.computeCredentialStampHash',
+)(function* (input: {
 	keys: ReadonlyArray<string>
 	depStamps: ReadonlyArray<CredentialDepStamp>
-}): Promise<string> {
+}): Effect.fn.Return<string, unknown> {
 	const payload = {
 		keys: [...input.keys].sort(),
 		depStamps: [...input.depStamps]
@@ -2466,22 +2533,26 @@ export async function computeCredentialStampHash(input: {
 			}))
 			.sort((left, right) => left.packageId.localeCompare(right.packageId)),
 	}
-	return sha256Hex(canonicalJsonStringify(payload))
-}
+	return yield* legacy('sha256Hex', () =>
+		sha256Hex(canonicalJsonStringify(payload)),
+	)
+})
 
-export async function buildCredentialStamp(input: {
+export const buildCredentialStamp = Effect.fn(
+	'credential-stamp.buildCredentialStamp',
+)(function* (input: {
 	keys: ReadonlyArray<string>
 	depStamps?: ReadonlyArray<CredentialDepStamp>
-}): Promise<CredentialStamp> {
+}): Effect.fn.Return<CredentialStamp, unknown> {
 	const keys = [...input.keys].sort()
 	const depStamps = [...(input.depStamps ?? [])].sort((left, right) =>
 		left.packageId.localeCompare(right.packageId),
 	)
-	const stampHash = await computeCredentialStampHash({ keys, depStamps })
+	const stampHash = yield* computeCredentialStampHash({ keys, depStamps })
 	return {
 		version: credentialStampVersion,
 		keys,
 		depStamps,
 		stampHash,
 	}
-}
+})

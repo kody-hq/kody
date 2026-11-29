@@ -5,6 +5,7 @@
  * read its entity_sources row once per package (Sentry KODY-C1 / issue
  * 7816576729).
  */
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -278,18 +279,20 @@ async function setup(packageCount: number) {
 test('loadCredentialDetail evaluates suppliers flag once across packages (KODY-BW)', async () => {
 	const t = await setup(5)
 	t.queries.length = 0
-	const detail = await loadCredentialDetail({
-		env: t.env,
-		request: t.request,
-		orgId: t.acmeId,
-		ownedByViewer: true,
-		credential: credentialItem({
-			id: t.orgKeyId,
-			name: 'OPENAI',
-			provider: 'openai',
+	const detail = await Effect.runPromise(
+		loadCredentialDetail({
+			env: t.env,
+			request: t.request,
+			orgId: t.acmeId,
+			ownedByViewer: true,
+			credential: credentialItem({
+				id: t.orgKeyId,
+				name: 'OPENAI',
+				provider: 'openai',
+			}),
+			packages: t.packages,
 		}),
-		packages: t.packages,
-	})
+	)
 
 	expect(detail.usage).toHaveLength(5)
 	expect(detail.usage.every((row) => row.fit === 'auto')).toBe(true)
@@ -302,18 +305,20 @@ test('loadCredentialDetail evaluates suppliers flag once across packages (KODY-B
 })
 
 function loadDetail(t: Awaited<ReturnType<typeof setup>>) {
-	return loadCredentialDetail({
-		env: t.env,
-		request: t.request,
-		orgId: t.acmeId,
-		ownedByViewer: true,
-		credential: credentialItem({
-			id: t.orgKeyId,
-			name: 'OPENAI',
-			provider: 'openai',
+	return Effect.runPromise(
+		loadCredentialDetail({
+			env: t.env,
+			request: t.request,
+			orgId: t.acmeId,
+			ownedByViewer: true,
+			credential: credentialItem({
+				id: t.orgKeyId,
+				name: 'OPENAI',
+				provider: 'openai',
+			}),
+			packages: t.packages,
 		}),
-		packages: t.packages,
-	})
+	)
 }
 
 test('loadCredentialDetail reads entity_sources in one batch across packages (KODY-C1)', async () => {

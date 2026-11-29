@@ -1,3 +1,5 @@
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
+import * as Effect from 'effect/Effect'
 /**
  * Each MCP tool call writes its own audit row. The connection decision stays
  * one `credential.resolve` row, and the call row never holds arguments or
@@ -55,7 +57,7 @@ const hub = vi.hoisted(() => ({
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},
@@ -194,7 +196,9 @@ test('each tool call writes an mcp.call row and the resolution stays one credent
 		content: [{ type: 'text', text: resultSentinel }],
 	})
 	const connection = await t.connect(t.requestAs('bea', 'owner'))
-	const result = await connection.callTool({ toolName: 'search\u0000', args })
+	const result = await Effect.runPromise(
+		connection.callTool({ toolName: 'search\u0000', args }),
+	)
 
 	const protocol = new Error(
 		`Structured content does not match schema for ${messageSentinel}`,
@@ -204,12 +208,12 @@ test('each tool call writes an mcp.call row and the resolution stays one credent
 	hub.impl = async () => {
 		throw protocol
 	}
-	const thrown = await connection
-		.callTool({ toolName: 'x'.repeat(200), args })
-		.then(
-			() => null,
-			(error: unknown) => error,
-		)
+	const thrown = await Effect.runPromise(
+		connection.callTool({ toolName: 'x'.repeat(200), args }),
+	).then(
+		() => null,
+		(error: unknown) => error,
+	)
 
 	expect(result.content).toEqual([{ type: 'text', text: resultSentinel }])
 	expect(thrown).toBe(protocol)
@@ -284,10 +288,12 @@ test('a tool result flagged isError is a failure, and a hostile error class is n
 	const content = [{ type: 'text' as const, text: resultSentinel }]
 	hub.impl = async () => ({ content, isError: true })
 	const connection = await t.connect(t.requestAs('bea', 'owner'))
-	const result = await connection.callTool({
-		toolName: messageSentinel,
-		args: { note: argumentSentinel },
-	})
+	const result = await Effect.runPromise(
+		connection.callTool({
+			toolName: messageSentinel,
+			args: { note: argumentSentinel },
+		}),
+	)
 
 	const hostile = new Error(`leaked ${messageSentinel} ${secretSentinel}`)
 	hostile.name = messageSentinel
@@ -295,15 +301,15 @@ test('a tool result flagged isError is a failure, and a hostile error class is n
 	hub.impl = async () => {
 		throw hostile
 	}
-	const thrown = await connection
-		.callTool({
+	const thrown = await Effect.runPromise(
+		connection.callTool({
 			toolName: 'sk-live-tooltoken',
 			args: { note: argumentSentinel },
-		})
-		.then(
-			() => null,
-			(error: unknown) => error,
-		)
+		}),
+	).then(
+		() => null,
+		(error: unknown) => error,
+	)
 
 	expect(result).toEqual({ content, isError: true })
 	expect(thrown).toBe(hostile)
@@ -338,18 +344,18 @@ test('a payload the caller rejects is a failure row and the rejection is rethrow
 		content: [{ type: 'text', text: resultSentinel }],
 	})
 	const connection = await t.connect(t.requestAs('bea', 'owner'))
-	const thrown = await connection
-		.callTool({
+	const thrown = await Effect.runPromise(
+		connection.callTool({
 			toolName: 'search',
 			args: { note: argumentSentinel },
 			accept() {
 				throw rejection
 			},
-		})
-		.then(
-			() => null,
-			(error: unknown) => error,
-		)
+		}),
+	).then(
+		() => null,
+		(error: unknown) => error,
+	)
 	expect(thrown).toBe(rejection)
 	const rows = await t.audits()
 	expect(rows.map((row) => [row.action, row.result])).toEqual([
@@ -411,10 +417,12 @@ test('an audit write failure does not fail the tool call or record its arguments
 		},
 	})
 	await expect(
-		connection.callTool({
-			toolName: 'search',
-			args: { token: secretSentinel },
-		}),
+		Effect.runPromise(
+			connection.callTool({
+				toolName: 'search',
+				args: { token: secretSentinel },
+			}),
+		),
 	).resolves.toMatchObject({
 		content: [{ type: 'text', text: resultSentinel }],
 	})

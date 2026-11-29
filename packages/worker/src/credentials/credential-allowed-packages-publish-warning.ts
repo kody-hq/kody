@@ -10,6 +10,10 @@
  *
  * Does not change fill, access, publish, or save behavior.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	scanPackageCredentials,
@@ -131,7 +135,9 @@ export function resolveAllowedPackagesListEntries(input: {
  * whose allowed-packages list excludes it. Null when there is nothing to warn
  * about (empty list, package already allowed, or no attributable fills).
  */
-export async function buildCredentialAllowedPackagesPublishWarningNotice(input: {
+export const buildCredentialAllowedPackagesPublishWarningNotice = Effect.fn(
+	'credential-allowed-packages-publish-warning.buildCredentialAllowedPackagesPublishWarningNotice',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	baseUrl: string
 	userId: OwnerId
@@ -142,22 +148,30 @@ export async function buildCredentialAllowedPackagesPublishWarningNotice(input: 
 	files: Record<string, string>
 	sourceRoot?: string | null
 	slots?: Record<string, PackageCredentialSlot> | undefined
-}): Promise<string | null> {
-	try {
-		const warnings = await buildCredentialAllowedPackagesPublishWarnings(input)
+}): Effect.fn.Return<string | null, unknown> {
+	return yield* Effect.gen(function* () {
+		const warnings = yield* buildCredentialAllowedPackagesPublishWarnings(input)
 		return formatCredentialAllowedPackagesPublishWarnings(warnings)
-	} catch {
-		// Non-blocking: any warning failure leaves the save/publish result unchanged.
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			() =>
+				Effect.sync(() => {
+					// Non-blocking: any warning failure leaves the save/publish result unchanged.
+					return null
+				}),
+		),
+	)
+})
 
 /**
  * Resolve the saved package then build the notice. Swallows lookup/scan
  * failures so stub APP_DB in unit tests and transient D1 errors never fail
  * publish or save.
  */
-export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
+export const loadCredentialAllowedPackagesPublishWarningNotice = Effect.fn(
+	'credential-allowed-packages-publish-warning.loadCredentialAllowedPackagesPublishWarningNotice',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	baseUrl: string
 	userId: OwnerId
@@ -166,14 +180,16 @@ export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
 	files: Record<string, string>
 	sourceRoot?: string | null
 	slots?: Record<string, PackageCredentialSlot> | undefined
-}): Promise<string | null> {
-	try {
-		const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-			userId: input.userId,
-			packageId: input.packageId,
-		})
+}): Effect.fn.Return<string | null, unknown> {
+	return yield* Effect.gen(function* () {
+		const savedPackage = yield* legacy('getSavedPackageById', () =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: input.userId,
+				packageId: input.packageId,
+			}),
+		)
 		if (!savedPackage) return null
-		return await buildCredentialAllowedPackagesPublishWarningNotice({
+		return yield* buildCredentialAllowedPackagesPublishWarningNotice({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			userId: input.userId,
@@ -185,10 +201,16 @@ export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
 			sourceRoot: input.sourceRoot,
 			slots: input.slots,
 		})
-	} catch {
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			() =>
+				Effect.sync(() => {
+					return null
+				}),
+		),
+	)
+})
 
 /**
  * Scope a repo-rooted file map to the package source root.
@@ -214,7 +236,9 @@ export function filesForPackageSourceRoot(
 	)
 }
 
-export async function buildCredentialAllowedPackagesPublishWarnings(input: {
+export const buildCredentialAllowedPackagesPublishWarnings = Effect.fn(
+	'credential-allowed-packages-publish-warning.buildCredentialAllowedPackagesPublishWarnings',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	baseUrl: string
 	userId: OwnerId
@@ -225,20 +249,22 @@ export async function buildCredentialAllowedPackagesPublishWarnings(input: {
 	files: Record<string, string>
 	sourceRoot?: string | null
 	slots?: Record<string, PackageCredentialSlot> | undefined
-}): Promise<Array<CredentialAllowedPackagesPublishWarning>> {
-	try {
+}): Effect.fn.Return<Array<CredentialAllowedPackagesPublishWarning>, unknown> {
+	return yield* Effect.gen(function* () {
 		const scopedFiles = filesForPackageSourceRoot(input.files, input.sourceRoot)
-		let scan: PackageCredentialScan
-		try {
-			scan = await scanPackageCredentials({
+
+		const completion4 = yield* Effect.result(
+			scanPackageCredentials({
 				files: scopedFiles,
 				slots:
 					input.slots ??
 					readDeclaredCredentialSlots(scopedFiles['package.json']),
-			})
-		} catch {
+			}),
+		)
+		if (Result.isFailure(completion4)) {
 			return []
 		}
+		const scan = Result.getOrThrow(completion4)
 		const secretNames = collectLiteralUserSecretNames(scan)
 		if (secretNames.length === 0) return []
 
@@ -253,13 +279,15 @@ export async function buildCredentialAllowedPackagesPublishWarnings(input: {
 			allowedPackages: Array<string>
 		}> = []
 		for (const name of secretNames) {
-			const found = await findSecret({
-				env: input.env,
-				userId: input.userId,
-				name,
-				scope: 'user',
-				storageContext,
-			})
+			const found = yield* legacy('findSecret', () =>
+				findSecret({
+					env: input.env,
+					userId: input.userId,
+					name,
+					scope: 'user',
+					storageContext,
+				}),
+			)
 			if (!found.found || found.scope !== 'user') continue
 			if (found.allowedPackages.length === 0) continue
 			if (found.allowedPackages.includes(input.packageId)) continue
@@ -270,10 +298,12 @@ export async function buildCredentialAllowedPackagesPublishWarnings(input: {
 		const allowedIds = [
 			...new Set(mismatched.flatMap((entry) => entry.allowedPackages)),
 		]
-		const packages = await listSavedPackagesByIds(input.env.APP_DB, {
-			userId: input.userId,
-			packageIds: allowedIds,
-		})
+		const packages = yield* legacy('listSavedPackagesByIds', () =>
+			listSavedPackagesByIds(input.env.APP_DB, {
+				userId: input.userId,
+				packageIds: allowedIds,
+			}),
+		)
 		const packagesById = new Map(
 			packages.map((saved) => [
 				saved.id,
@@ -281,11 +311,13 @@ export async function buildCredentialAllowedPackagesPublishWarnings(input: {
 			]),
 		)
 
-		const orgSlug = await resolveSecretPageOrgSlug({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			orgSlug: input.orgSlug,
-		})
+		const orgSlug = yield* legacy('resolveSecretPageOrgSlug', () =>
+			resolveSecretPageOrgSlug({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				orgSlug: input.orgSlug,
+			}),
+		)
 		if (!orgSlug) return []
 
 		return mismatched.map((entry) => ({
@@ -305,10 +337,16 @@ export async function buildCredentialAllowedPackagesPublishWarnings(input: {
 				storageContext,
 			}),
 		}))
-	} catch {
-		return []
-	}
-}
+	}).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			() =>
+				Effect.sync(() => {
+					return []
+				}),
+		),
+	)
+})
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return value != null && typeof value === 'object' && !Array.isArray(value)
@@ -324,12 +362,15 @@ export function readDeclaredCredentialSlots(
 	manifestSource: string | undefined,
 ): Record<string, PackageCredentialSlot> | undefined {
 	if (manifestSource == null) return undefined
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(manifestSource)
-	} catch {
+
+	const completion5 = Result.try({
+		try: () => JSON.parse(manifestSource),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion5)) {
 		return undefined
 	}
+	const parsed = completion5.success
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return undefined
 	const credentials = parsed.kody.credentials
 	if (!isPlainObject(credentials)) return undefined

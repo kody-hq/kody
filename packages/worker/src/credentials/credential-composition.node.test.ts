@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	credentialCompositionSchema,
@@ -31,12 +32,14 @@ test('composition emits two-secret Basic auth, cookies, and a query credential',
 		['two', 'pass'],
 		['three', 'token+1'],
 	])
-	const apply = await prepareCredentialComposition(
-		profile,
-		new Request(endpoint, {
-			method: 'POST',
-			headers: { 'X-HTTP-Method-Override': 'DELETE' },
-		}),
+	const apply = await Effect.runPromise(
+		prepareCredentialComposition(
+			profile,
+			new Request(endpoint, {
+				method: 'POST',
+				headers: { 'X-HTTP-Method-Override': 'DELETE' },
+			}),
+		),
 	)
 	const result = apply(values)
 	expect(result).toMatchObject({
@@ -57,22 +60,28 @@ test('composition emits two-secret Basic auth, cookies, and a query credential',
 		'https://other.example/resource',
 	]) {
 		await expect(
-			prepareCredentialComposition(
-				profile,
-				new Request(url, { method: 'POST' }),
+			Effect.runPromise(
+				prepareCredentialComposition(
+					profile,
+					new Request(url, { method: 'POST' }),
+				),
 			),
 		).rejects.toThrow('does not match')
 	}
 	await expect(
-		prepareCredentialComposition(profile, new Request(endpoint)),
+		Effect.runPromise(
+			prepareCredentialComposition(profile, new Request(endpoint)),
+		),
 	).rejects.toThrow('does not match')
 	await expect(
-		prepareCredentialComposition(
-			profile,
-			new Request(endpoint, {
-				method: 'POST',
-				headers: { cookie: 'override' },
-			}),
+		Effect.runPromise(
+			prepareCredentialComposition(
+				profile,
+				new Request(endpoint, {
+					method: 'POST',
+					headers: { cookie: 'override' },
+				}),
+			),
 		),
 	).rejects.toThrow('distinct')
 })
@@ -90,9 +99,11 @@ test('composition refuses duplicate locations case-insensitively and Basic auth 
 		],
 	})
 	await expect(
-		prepareCredentialComposition(
-			profile,
-			new Request(endpoint, { method: 'POST' }),
+		Effect.runPromise(
+			prepareCredentialComposition(
+				profile,
+				new Request(endpoint, { method: 'POST' }),
+			),
 		),
 	).rejects.toThrow('distinct')
 })
@@ -109,13 +120,15 @@ test('two-Key Basic auth can carry an explicitly approved public JSON body', asy
 			body: '{"limit":10}',
 		})
 	await expect(
-		prepareCredentialComposition(profile, jsonRequest()),
+		Effect.runPromise(prepareCredentialComposition(profile, jsonRequest())),
 	).rejects.toThrow('explicitly approve')
 	const approved = credentialCompositionSchema.parse({
 		...profile,
 		publicBody: 'application/json',
 	})
-	const apply = await prepareCredentialComposition(approved, jsonRequest())
+	const apply = await Effect.runPromise(
+		prepareCredentialComposition(approved, jsonRequest()),
+	)
 	const { placement } = apply(
 		new Map([
 			['one', 'user'],
@@ -127,6 +140,8 @@ test('two-Key Basic auth can carry an explicitly approved public JSON body', asy
 	expect(placement.headers.get('content-type')).toBe('application/json')
 	expect(placement.headers.get('authorization')).toBe('Basic dXNlcjpwYXNz')
 	await expect(
-		prepareCredentialComposition(approved, jsonRequest('text/plain')),
+		Effect.runPromise(
+			prepareCredentialComposition(approved, jsonRequest('text/plain')),
+		),
 	).rejects.toThrow('application/json')
 })

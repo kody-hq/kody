@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -135,10 +136,12 @@ async function setup() {
 		audit: null,
 	})
 	const annTokenId = (
-		await findCredentialIdsByLegacyName(db, annOrgId, {
-			type: 'secret',
-			name: 'annToken',
-		})
+		await Effect.runPromise(
+			findCredentialIdsByLegacyName(db, annOrgId, {
+				type: 'secret',
+				name: 'annToken',
+			}),
+		)
 	)[0]!
 	await grantPersonalCredentialToOrg({
 		db,
@@ -161,10 +164,12 @@ async function setup() {
 			scopes: scopes as never,
 		})
 	const stripeKeyId = (
-		await findCredentialIdsByLegacyName(db, acmeId, {
-			type: 'secret',
-			name: 'stripeKey',
-		})
+		await Effect.runPromise(
+			findCredentialIdsByLegacyName(db, acmeId, {
+				type: 'secret',
+				name: 'stripeKey',
+			}),
+		)
 	)[0]!
 	const grantToAnn = (credentialId: string, permissions: Array<string>) => {
 		const insertPermission = sqlite.prepare(
@@ -211,10 +216,12 @@ const summary = (items: Array<CredentialListItem>) =>
 
 test('lists Keys, OAuth integrations, and MCP servers as one shape', async () => {
 	const t = await setup()
-	const beaItems = await listCredentialsForViewer({
-		env: t.env,
-		request: t.requestAs(t.bea, 'owner'),
-	})
+	const beaItems = await Effect.runPromise(
+		listCredentialsForViewer({
+			env: t.env,
+			request: t.requestAs(t.bea, 'owner'),
+		}),
+	)
 	expect(summary(beaItems)).toEqual([
 		'org:oauth:github',
 		'org:mcp:linear',
@@ -258,10 +265,12 @@ test('listCredentialsForViewer preserves non-null fill placement on Keys and OAu
 			`UPDATE user_integrations SET placement_json = ? WHERE id = 'i-github'`,
 		)
 		.run(JSON.stringify({ headers: ['Authorization'] }))
-	const beaItems = await listCredentialsForViewer({
-		env: t.env,
-		request: t.requestAs(t.bea, 'owner'),
-	})
+	const beaItems = await Effect.runPromise(
+		listCredentialsForViewer({
+			env: t.env,
+			request: t.requestAs(t.bea, 'owner'),
+		}),
+	)
 	const byName = Object.fromEntries(beaItems.map((item) => [item.name, item]))
 	expect(byName.stripeKey?.placement).toEqual({ headers: true, body: true })
 	expect(byName.github?.placement).toEqual({ headers: ['Authorization'] })
@@ -271,10 +280,12 @@ test('listCredentialsForViewer preserves non-null fill placement on Keys and OAu
 test('a member sees the org credentials granted to them plus their own granted personal ones', async () => {
 	const t = await setup()
 	const annItems = () =>
-		listCredentialsForViewer({
-			env: t.env,
-			request: t.requestAs(t.ann, 'member'),
-		})
+		Effect.runPromise(
+			listCredentialsForViewer({
+				env: t.env,
+				request: t.requestAs(t.ann, 'member'),
+			}),
+		)
 	expect(summary(await annItems())).toEqual(['personal:secret:annToken'])
 	expect((await annItems())[0]).toMatchObject({ id: t.annTokenId })
 	t.grantToAnn(t.stripeKeyId, ['secret:use'])
@@ -288,28 +299,37 @@ test('a member sees the org credentials granted to them plus their own granted p
 
 test('a scoped token without secret Use drops personal Keys', async () => {
 	const t = await setup()
-	const items = await listCredentialsForViewer({
-		env: t.env,
-		request: t.requestAs(t.ann, 'member', [
-			'secret:use',
-			'integration:read',
-			'integration:use',
-		]),
-	})
+	const items = await Effect.runPromise(
+		listCredentialsForViewer({
+			env: t.env,
+			request: t.requestAs(t.ann, 'member', [
+				'secret:use',
+				'integration:read',
+				'integration:use',
+			]),
+		}),
+	)
 	expect(summary(items)).toContain('personal:secret:annToken')
-	const withoutSecretUse = await listCredentialsForViewer({
-		env: t.env,
-		request: t.requestAs(t.ann, 'member', ['secret:read', 'integration:read']),
-	})
+	const withoutSecretUse = await Effect.runPromise(
+		listCredentialsForViewer({
+			env: t.env,
+			request: t.requestAs(t.ann, 'member', [
+				'secret:read',
+				'integration:read',
+			]),
+		}),
+	)
 	expect(summary(withoutSecretUse)).not.toContain('personal:secret:annToken')
 })
 
 test('a package Key needs package read, not just org-wide secret Use', async () => {
 	const t = await setup()
-	const items = await listCredentialsForViewer({
-		env: t.env,
-		request: t.requestAs(t.bea, 'owner', ['secret:use']),
-	})
+	const items = await Effect.runPromise(
+		listCredentialsForViewer({
+			env: t.env,
+			request: t.requestAs(t.bea, 'owner', ['secret:use']),
+		}),
+	)
 	expect(summary(items)).toEqual(['org:secret:stripeKey'])
 })
 
@@ -327,10 +347,12 @@ test('OAuth status is ok when connected, needs attention when not connected or a
 			 VALUES ('i-failed', ?, 'failed-oauth', 'gh-app', 'ct', ?, ?, 'provider_rejected')`,
 		)
 		.run(t.acmeId, now, now)
-	const items = await listCredentialsForViewer({
-		env: t.env,
-		request: t.requestAs(t.bea, 'owner'),
-	})
+	const items = await Effect.runPromise(
+		listCredentialsForViewer({
+			env: t.env,
+			request: t.requestAs(t.bea, 'owner'),
+		}),
+	)
 	const byName = Object.fromEntries(items.map((item) => [item.name, item]))
 	expect(byName.github).toMatchObject({ status: 'ok' })
 	expect(byName['pending-oauth']).toMatchObject({
@@ -350,11 +372,13 @@ test('a Key in an expired bucket shows as expired at the bucket expiry', async (
 			 WHERE id = (SELECT bucket_id FROM secret_entries WHERE id = ?)`,
 		)
 		.run(bucketExpiry, t.stripeKeyId)
-	const items = await listCredentialsForViewer({
-		env: t.env,
-		request: t.requestAs(t.bea, 'owner'),
-		now: new Date(now),
-	})
+	const items = await Effect.runPromise(
+		listCredentialsForViewer({
+			env: t.env,
+			request: t.requestAs(t.bea, 'owner'),
+			now: new Date(now),
+		}),
+	)
 	expect(items.find((item) => item.name === 'stripeKey')).toMatchObject({
 		status: 'expired',
 		expiresAt: bucketExpiry,
@@ -366,11 +390,13 @@ test('a Key with an empty value shows as disconnected, not missing', async () =>
 	t.sqlite
 		.prepare(`UPDATE secret_entries SET encrypted_value = '' WHERE id = ?`)
 		.run(t.stripeKeyId)
-	const items = await listCredentialsForViewer({
-		env: t.env,
-		request: t.requestAs(t.bea, 'owner'),
-		now: new Date(now),
-	})
+	const items = await Effect.runPromise(
+		listCredentialsForViewer({
+			env: t.env,
+			request: t.requestAs(t.bea, 'owner'),
+			now: new Date(now),
+		}),
+	)
 	expect(items.find((item) => item.name === 'stripeKey')).toMatchObject({
 		status: 'disconnected',
 	})
@@ -398,10 +424,12 @@ test('lists more granted personal credentials than one D1 statement can bind', a
 			orgId: t.acmeId,
 		})
 	}
-	const items = await listCredentialsForViewer({
-		env: t.env,
-		request: t.requestAs(t.ann, 'member'),
-	})
+	const items = await Effect.runPromise(
+		listCredentialsForViewer({
+			env: t.env,
+			request: t.requestAs(t.ann, 'member'),
+		}),
+	)
 	expect(items.filter((item) => item.scope === 'personal')).toHaveLength(121)
 })
 
@@ -419,9 +447,11 @@ test('a granted personal MCP server is not listed; credential() cannot use it', 
 		credentialId: 'mcp-ann',
 		orgId: t.acmeId,
 	})
-	const items = await listCredentialsForViewer({
-		env: t.env,
-		request: t.requestAs(t.ann, 'member'),
-	})
+	const items = await Effect.runPromise(
+		listCredentialsForViewer({
+			env: t.env,
+			request: t.requestAs(t.ann, 'member'),
+		}),
+	)
 	expect(summary(items)).toEqual(['personal:secret:annToken'])
 })

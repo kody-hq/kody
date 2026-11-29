@@ -12,6 +12,9 @@
  * this is about declaration only.
  * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
  */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { getSecretProviderBinding } from '#mcp/secrets/secret-providers/repo.ts'
@@ -30,6 +33,7 @@ import {
 	credentialSlotPrefixCoversName,
 	type SavedPackageRecord,
 } from '#worker/package-registry/types.ts'
+import { memoizeCredentialEffect } from './credential-effect-cache.ts'
 import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
 import {
 	isSecretProviderNeed,
@@ -81,20 +85,14 @@ type EnforcedPackage =
 			/** Stamp enforcement applies to the author too. */
 			stamped: boolean
 			saved: SavedPackageRecord | null
-			stored: () => Promise<Declarations>
-			fresh: () => Promise<Declarations>
+			stored: Effect.Effect<Declarations, unknown>
+			fresh: Effect.Effect<Declarations, unknown>
 	  }
 
 const enforcementByRequest = new WeakMap<
 	RequestContext,
-	Map<string, Promise<EnforcedPackage>>
+	Map<string, Effect.Effect<EnforcedPackage, unknown>>
 >()
-const flagByRequest = new WeakMap<RequestContext, Promise<boolean>>()
-
-function memo<T>(load: () => Promise<T>) {
-	let promise: Promise<T> | null = null
-	return () => (promise ??= load())
-}
 
 /** Package and session buckets are bound to the package by construction. */
 function isPackageBoundScope(scope: SecretScope | null) {
@@ -254,43 +252,48 @@ function undeclaredError(
 	})
 }
 
-async function isAuthorsOwnPackage(input: {
+const isAuthorsOwnPackage = Effect.fn(
+	'credential-need-enforcement.isAuthorsOwnPackage',
+)(function* (input: {
 	env: Env
 	request: RequestContext | null
 	saved: SavedPackageRecord
 }) {
 	const person = input.request?.actor
 	if (!person || input.saved.isInternetVisible) return false
-	const personalOrgId = await loadPersonalOrgIdForPerson(
-		input.env.APP_DB,
-		person.userId,
-		input.request,
+	const personalOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
+		loadPersonalOrgIdForPerson(input.env.APP_DB, person.userId, input.request),
 	)
 	if (input.saved.userId !== personalOrgId) return false
-	const unadoptedFork = await input.env.APP_DB.prepare(
-		`SELECT 1 AS fork FROM community_forks
+	const unadoptedFork = yield* d1(
+		'credential-need-enforcement.isAuthorsOwnPackage.first',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT 1 AS fork FROM community_forks
 		WHERE forked_package_id = ? AND adopted_at IS NULL
 		LIMIT 1`,
-	)
-		.bind(input.saved.id)
-		.first<{ fork: number }>()
+			)
+				.bind(input.saved.id)
+				.first<{ fork: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return !unadoptedFork
-}
+})
 
-async function loadEnforcedPackage(input: {
+const loadEnforcedPackage = Effect.fn(
+	'credential-need-enforcement.loadEnforcedPackage',
+)(function* (input: {
 	env: Env
 	request: RequestContext | null
 	orgId: string
 	packageId: string
-}): Promise<EnforcedPackage> {
+}): Effect.fn.Return<EnforcedPackage, unknown> {
 	// Needs are a fact about the package. An imported dependency lives in
 	// another org than the run that is using it.
-	const saved = await getSavedPackageByIdInAnyOrg(
-		input.env.APP_DB,
-		input.packageId,
+	const saved = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
+		getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId),
 	)
-	const empty = async (): Promise<Declarations> => []
-	const stamped = await packageCarriesCredentialStamp(input)
+	const empty = Effect.succeed([])
+	const stamped = yield* packageCarriesCredentialStamp(input)
 	if (!saved) {
 		return {
 			kind: 'enforced',
@@ -302,33 +305,39 @@ async function loadEnforcedPackage(input: {
 	}
 	// Author exemption is the legacy flag path. A stamp replaces it.
 	// Remove when: no published package declares `ownerCredentialForVisitors`.
-	if (!stamped && (await isAuthorsOwnPackage({ ...input, saved }))) {
+	if (!stamped && (yield* isAuthorsOwnPackage({ ...input, saved }))) {
 		return { kind: 'exempt' }
 	}
 	// Declarations of the commit the app runs, not one held for approval.
-	const source = memo(async () => {
-		const row = await getEntitySourceById(input.env.APP_DB, saved.sourceId)
-		return row ? toUnheldSourceView(row) : null
-	})
+	const source = yield* Effect.cached(
+		Effect.gen(function* () {
+			const row = yield* legacy('getEntitySourceById', () =>
+				getEntitySourceById(input.env.APP_DB, saved.sourceId),
+			)
+			return row ? toUnheldSourceView(row) : null
+		}),
+	)
 	const declarations = (fresh: boolean) =>
-		memo(async () =>
-			loadPublishedCredentialNeeds({
-				env: input.env,
-				userId: saved.userId,
-				sourceId: saved.sourceId,
-				source: await source(),
-				fresh,
-				request: input.request,
+		Effect.cached(
+			Effect.gen(function* () {
+				return yield* loadPublishedCredentialNeeds({
+					env: input.env,
+					userId: saved.userId,
+					sourceId: saved.sourceId,
+					source: yield* source,
+					fresh,
+					request: input.request,
+				})
 			}),
 		)
 	return {
 		kind: 'enforced',
 		stamped,
 		saved,
-		stored: declarations(false),
-		fresh: declarations(true),
+		stored: yield* declarations(false),
+		fresh: yield* declarations(true),
 	}
-}
+})
 
 function enforcedPackageFor(input: {
 	env: Env
@@ -343,34 +352,37 @@ function enforcedPackageFor(input: {
 		enforcementByRequest.set(input.request, byPackage)
 	}
 	const cacheKey = `${input.orgId}\n${input.packageId}`
-	let loaded = byPackage.get(cacheKey)
-	if (!loaded) {
-		loaded = loadEnforcedPackage(input)
-		byPackage.set(cacheKey, loaded)
-		loaded.catch(() => byPackage.delete(cacheKey))
-	}
-	return loaded
+	return memoizeCredentialEffect(
+		byPackage,
+		cacheKey,
+		loadEnforcedPackage(input),
+	)
 }
+
+const flagByRequest = new WeakMap<
+	RequestContext,
+	Map<string, Effect.Effect<boolean, unknown>>
+>()
 
 function isEnforcementOn(env: Env, request: RequestContext | null) {
 	// Workers-unit D1 does not apply migrations, so a missing flag table is the
 	// registry default (off).
-	const load = () =>
-		isFeatureGloballyEnabled(
-			env.APP_DB,
-			credentialNeedEnforcementFlagKey,
-		).catch((error: unknown) => {
-			if (isMissingFeatureFlagsTable(error)) return false
-			throw error
-		})
-	if (!request) return load()
-	let enabled = flagByRequest.get(request)
-	if (!enabled) {
-		enabled = load()
-		flagByRequest.set(request, enabled)
-		enabled.catch(() => flagByRequest.delete(request))
+	const load = legacy('isFeatureGloballyEnabled', () =>
+		isFeatureGloballyEnabled(env.APP_DB, credentialNeedEnforcementFlagKey),
+	).pipe(
+		Effect.catch((error) =>
+			isMissingFeatureFlagsTable(error)
+				? Effect.succeed(false)
+				: Effect.fail(error),
+		),
+	)
+	if (!request) return load
+	let flags = flagByRequest.get(request)
+	if (!flags) {
+		flags = new Map()
+		flagByRequest.set(request, flags)
 	}
-	return enabled
+	return memoizeCredentialEffect(flags, credentialNeedEnforcementFlagKey, load)
 }
 
 /**
@@ -378,66 +390,76 @@ function isEnforcementOn(env: Env, request: RequestContext | null) {
  * credential stamp always limits it. Otherwise the global flag does, and the
  * author's own package stays exempt. Ad hoc code never is.
  */
-export async function isPackageCredentialUseLimited(input: {
+export const isPackageCredentialUseLimited = Effect.fn(
+	'credential-need-enforcement.isPackageCredentialUseLimited',
+)(function* (input: {
 	env: Env
 	request: RequestContext | null
 	orgId: string
 	packageId: string | null
 }) {
 	if (!input.packageId) return false
-	const stamped = await packageCarriesCredentialStamp({
+	const stamped = yield* packageCarriesCredentialStamp({
 		...input,
 		packageId: input.packageId,
 	})
-	if (!stamped && !(await isEnforcementOn(input.env, input.request))) {
+	if (!stamped && !(yield* isEnforcementOn(input.env, input.request))) {
 		return false
 	}
-	const enforced = await enforcedPackageFor({
+	const enforced = yield* enforcedPackageFor({
 		...input,
 		packageId: input.packageId,
 	})
 	return enforced.kind === 'enforced'
-}
+})
 
 /** Fills `boundPackage` on provider uses from the org's provider bindings. */
-async function withBoundProviderPackages(input: {
+const withBoundProviderPackages = Effect.fn(
+	'credential-need-enforcement.withBoundProviderPackages',
+)(function* (input: {
 	env: Env
 	orgId: string
 	references: ReadonlyArray<CredentialNeedReference>
-}): Promise<ReadonlyArray<CredentialNeedReference>> {
+}): Effect.fn.Return<ReadonlyArray<CredentialNeedReference>, unknown> {
 	if (!input.references.some((reference) => reference.use === 'provider')) {
 		return input.references
 	}
-	const byProvider = new Map<string, Promise<string | null>>()
+	const byProvider = new Map<string, Effect.Effect<string | null, unknown>>()
 	const boundPackage = (provider: string) => {
 		const id = normalizeSecretProviderNeedId(provider)
-		let loaded = byProvider.get(id)
-		if (!loaded) {
-			loaded = (async () => {
+		return memoizeCredentialEffect(
+			byProvider,
+			id,
+			Effect.fn('credential-need-enforcement.boundPackage')(function* () {
 				if (!secretProviderIdPattern.test(id)) return null
-				const binding = await getSecretProviderBinding(input.env.APP_DB, {
-					userId: input.orgId,
-					providerId: id,
-				})
+				const binding = yield* legacy('getSecretProviderBinding', () =>
+					getSecretProviderBinding(input.env.APP_DB, {
+						userId: input.orgId,
+						providerId: id,
+					}),
+				)
 				if (!binding) return null
-				const bound = await getSavedPackageByIdInAnyOrg(
-					input.env.APP_DB,
-					binding.packageId,
+				const bound = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
+					getSavedPackageByIdInAnyOrg(input.env.APP_DB, binding.packageId),
 				)
 				return bound?.name ?? null
-			})()
-			byProvider.set(id, loaded)
-		}
-		return loaded
+			})(),
+		)
 	}
-	return Promise.all(
-		input.references.map(async (reference) =>
-			reference.use === 'provider'
-				? { ...reference, boundPackage: await boundPackage(reference.provider) }
-				: reference,
-		),
+	return yield* Effect.forEach(
+		input.references,
+		(reference) =>
+			Effect.gen(function* () {
+				return reference.use === 'provider'
+					? {
+							...reference,
+							boundPackage: yield* boundPackage(reference.provider),
+						}
+					: reference
+			}),
+		{ concurrency: 'unbounded' },
 	)
-}
+})
 
 /**
  * Throws {@link CredentialNeedUndeclaredError} for the first use the stamped
@@ -448,30 +470,32 @@ async function withBoundProviderPackages(input: {
  * published still counts. Imports resolve only within the package's org, and
  * a dependency gains a need only through its owner's approval pause.
  */
-export async function assertCredentialUsesDeclared(input: {
+export const assertCredentialUsesDeclared = Effect.fn(
+	'credential-need-enforcement.assertCredentialUsesDeclared',
+)(function* (input: {
 	env: Env
 	request: RequestContext | null
 	orgId: string
 	packageId: string | null
 	references: ReadonlyArray<CredentialNeedReference>
-}): Promise<ReadonlyMap<string, CredentialNeed>> {
+}): Effect.fn.Return<ReadonlyMap<string, CredentialNeed>, unknown> {
 	const declared = new Map<string, CredentialNeed>()
 	if (!input.packageId || input.references.length === 0) return declared
-	const stamped = await packageCarriesCredentialStamp({
+	const stamped = yield* packageCarriesCredentialStamp({
 		...input,
 		packageId: input.packageId,
 	})
-	if (!stamped && !(await isEnforcementOn(input.env, input.request))) {
+	if (!stamped && !(yield* isEnforcementOn(input.env, input.request))) {
 		return declared
 	}
-	const enforced = await enforcedPackageFor({
+	const enforced = yield* enforcedPackageFor({
 		env: input.env,
 		request: input.request,
 		orgId: input.orgId,
 		packageId: input.packageId,
 	})
 	if (enforced.kind === 'exempt') return declared
-	const references = await withBoundProviderPackages({
+	const references = yield* withBoundProviderPackages({
 		env: input.env,
 		orgId: input.orgId,
 		references: input.references,
@@ -484,13 +508,15 @@ export async function assertCredentialUsesDeclared(input: {
 		if (need) declared.set(referenceKey(reference), need)
 		return isCredentialReferenceDeclared(reference, declarations)
 	}
-	const stored = await enforced.stored()
+	const stored = yield* enforced.stored
 	const missing = references.filter((reference) => !record(reference, stored))
 	if (missing.length === 0) return declared
-	const fresh = await enforced.fresh()
+	const fresh = yield* enforced.fresh
 	const undeclared = missing.find((reference) => !record(reference, fresh))
 	if (undeclared) {
-		throw undeclaredError(undeclared, enforced.saved, enforced.stamped, fresh)
+		return yield* Effect.fail(
+			undeclaredError(undeclared, enforced.saved, enforced.stamped, fresh),
+		)
 	}
 	return declared
-}
+})

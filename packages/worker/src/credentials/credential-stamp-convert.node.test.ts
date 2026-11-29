@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	collectAllowlistedUndeclaredBareDeps,
@@ -26,10 +27,12 @@ test('leaves |scope=package alone (would widen to session secrets)', async () =>
 		'src/index.ts':
 			"export const h = { Authorization: 'Bearer {{secret:TOKEN|scope=package}}' }",
 	}
-	const result = await convertCredentialStampFiles({
-		packageName: '@acme/demo',
-		files,
-	})
+	const result = await Effect.runPromise(
+		convertCredentialStampFiles({
+			packageName: '@acme/demo',
+			files,
+		}),
+	)
 	expect(result.skippedHoldout).toBe(false)
 	expect(result.sealReady).toBe(false)
 	expect(result.changed).toBe(false)
@@ -49,11 +52,15 @@ test('adds allowlisted undeclared remix then seals literal credentials', async (
 			'}',
 		].join('\n'),
 	}
-	expect(await collectAllowlistedUndeclaredBareDeps(files)).toEqual(['remix'])
-	const result = await convertCredentialStampFiles({
-		packageName: '@acme/demo',
-		files,
-	})
+	expect(
+		await Effect.runPromise(collectAllowlistedUndeclaredBareDeps(files)),
+	).toEqual(['remix'])
+	const result = await Effect.runPromise(
+		convertCredentialStampFiles({
+			packageName: '@acme/demo',
+			files,
+		}),
+	)
 	expect(result.sealReady).toBe(true)
 	expect(result.changed).toBe(true)
 	const parsed = JSON.parse(result.files['package.json']!)
@@ -72,11 +79,15 @@ test('collects side-effect bare imports for allowlisted deps', async () => {
 			'}',
 		].join('\n'),
 	}
-	expect(await collectAllowlistedUndeclaredBareDeps(files)).toEqual(['remix'])
-	const result = await convertCredentialStampFiles({
-		packageName: '@acme/demo',
-		files,
-	})
+	expect(
+		await Effect.runPromise(collectAllowlistedUndeclaredBareDeps(files)),
+	).toEqual(['remix'])
+	const result = await Effect.runPromise(
+		convertCredentialStampFiles({
+			packageName: '@acme/demo',
+			files,
+		}),
+	)
 	expect(result.sealReady).toBe(true)
 	expect(result.changed).toBe(true)
 	const parsed = JSON.parse(result.files['package.json']!)
@@ -89,10 +100,12 @@ test('skips Kent holdouts without changing files', async () => {
 		'src/index.ts':
 			"export const h = { Authorization: 'Bearer {{secret:TOKEN|scope=package}}' }",
 	}
-	const result = await convertCredentialStampFiles({
-		packageName: '@kentcdodds/raycast',
-		files,
-	})
+	const result = await Effect.runPromise(
+		convertCredentialStampFiles({
+			packageName: '@kentcdodds/raycast',
+			files,
+		}),
+	)
 	expect(result.skippedHoldout).toBe(true)
 	expect(result.changed).toBe(false)
 	expect(result.files).toEqual(files)
@@ -109,10 +122,12 @@ test('skips computed credential names without rewriting source', async () => {
 			'}',
 		].join('\n'),
 	}
-	const result = await convertCredentialStampFiles({
-		packageName: '@acme/demo',
-		files,
-	})
+	const result = await Effect.runPromise(
+		convertCredentialStampFiles({
+			packageName: '@acme/demo',
+			files,
+		}),
+	)
 	expect(result.sealReady).toBe(false)
 	expect(result.changed).toBe(false)
 	expect(result.files).toEqual(files)
@@ -125,10 +140,12 @@ test('seals a |scope=user name and keeps the placeholder as written', async () =
 		'src/index.ts':
 			"export const h = { Authorization: 'Bearer {{secret:TOKEN|scope=user}}' }",
 	}
-	const result = await convertCredentialStampFiles({
-		packageName: '@acme/demo',
-		files,
-	})
+	const result = await Effect.runPromise(
+		convertCredentialStampFiles({
+			packageName: '@acme/demo',
+			files,
+		}),
+	)
 	expect(result.sealReady).toBe(true)
 	expect(result.changedPaths).toEqual(['package.json'])
 	expect(result.files['src/index.ts']).toBe(files['src/index.ts'])

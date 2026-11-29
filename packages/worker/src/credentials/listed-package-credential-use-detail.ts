@@ -4,6 +4,9 @@
  * also refer to a credential that is locked to the package. Counts and
  * booleans only. Writes nothing.
  */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { parseAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import {
@@ -87,12 +90,14 @@ export function countCredentialReferences(
 	return counts
 }
 
-export async function runListedPackageCredentialUseDetail(input: {
+export const runListedPackageCredentialUseDetail = Effect.fn(
+	'listed-package-credential-use-detail.runListedPackageCredentialUseDetail',
+)(function* (input: {
 	env: Env
 	packageId: string
 	offset?: number
 	bundlesPerCall?: number
-}): Promise<ListedPackageCredentialUseDetail> {
+}): Effect.fn.Return<ListedPackageCredentialUseDetail, unknown> {
 	const detail: ListedPackageCredentialUseDetail = {
 		packageId: input.packageId,
 		found: false,
@@ -109,34 +114,41 @@ export async function runListedPackageCredentialUseDetail(input: {
 		},
 		nextOffset: null,
 	}
-	const savedPackage = await getSavedPackageByIdInAnyOrg(
-		input.env.APP_DB,
-		input.packageId,
+	const savedPackage = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
+		getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId),
 	)
 	if (!savedPackage) return detail
 	detail.found = true
-	const listed = await input.env.APP_DB.prepare(
-		`SELECT e.id AS id, e.name AS name, b.user_id AS owner_id, e.allowed_packages AS allowed_packages
+	const listed = yield* d1(
+		'listed-package-credential-use-detail.runListedPackageCredentialUseDetail.all',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT e.id AS id, e.name AS name, b.user_id AS owner_id, e.allowed_packages AS allowed_packages
 		 FROM secret_entries e
 		 JOIN secret_buckets b ON b.id = e.bucket_id
 		 WHERE e.id IS NOT NULL
 		   AND e.allowed_packages LIKE ?${andLiveDeletedAtSql('e')}${andLiveDeletedAtSql('b')}`,
-	)
-		.bind(`%${input.packageId}%`)
-		.all<{
-			id: string
-			name: string
-			owner_id: string
-			allowed_packages: string
-		}>()
+			)
+				.bind(`%${input.packageId}%`)
+				.all<{
+					id: string
+					name: string
+					owner_id: string
+					allowed_packages: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	const credentials = (listed.results ?? []).filter((row) =>
 		parseAllowedPackages(row.allowed_packages).includes(input.packageId),
 	)
-	const mappings = await input.env.APP_DB.prepare(
-		`SELECT credential_ids_json FROM credential_mappings WHERE package_id = ?`,
-	)
-		.bind(input.packageId)
-		.all<{ credential_ids_json: string }>()
+	const mappings = yield* d1(
+		'listed-package-credential-use-detail.runListedPackageCredentialUseDetail.all',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT credential_ids_json FROM credential_mappings WHERE package_id = ?`,
+			)
+				.bind(input.packageId)
+				.all<{ credential_ids_json: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	detail.credentials = credentials.map((row) => ({
 		credentialId: row.id,
 		ownerIsPackageOwner: row.owner_id === savedPackage.userId,
@@ -146,7 +158,7 @@ export async function runListedPackageCredentialUseDetail(input: {
 	}))
 	const lockedNames = new Set(credentials.map((row) => row.name))
 	const offset = Math.max(0, input.offset ?? 0)
-	const { bundles, rows, more } = await readStoredBundles({
+	const { bundles, rows, more } = yield* readStoredBundles({
 		env: input.env,
 		userId: savedPackage.userId,
 		sourceId: savedPackage.sourceId,
@@ -161,7 +173,7 @@ export async function runListedPackageCredentialUseDetail(input: {
 	for (const bundle of bundles) {
 		detail.bundles += 1
 		const modules = bundle.modules ?? {}
-		if (!(await scanModulesForGlobalObjectFetch(modules)).globalReads) continue
+		if (!(yield* scanModulesForGlobalObjectFetch(modules)).globalReads) continue
 		detail.bundlesWithDirectRead += 1
 		const counts = countCredentialReferences(modules, lockedNames)
 		totals.lockedCredentialPlaceholders += counts.locked
@@ -172,4 +184,4 @@ export async function runListedPackageCredentialUseDetail(input: {
 		if (counts.clientCalls > 0) totals.withCredentialClientCall += 1
 	}
 	return detail
-}
+})

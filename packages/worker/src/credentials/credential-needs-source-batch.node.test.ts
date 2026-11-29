@@ -4,6 +4,7 @@
  * import's package-name lookup and then `getEntitySourceById` — serial after
  * await, so the KODY-7H microtask batcher never coalesced (KODY-AK).
  */
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -37,7 +38,7 @@ vi.mock('#worker/repo/published-source.ts', () => ({
 }))
 
 vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: async () => false,
+	isPackageCredentialSuppliersEnabled: () => Effect.succeed(false),
 }))
 
 const { computeCredentialNeedsClosure } =
@@ -152,22 +153,24 @@ test('credential-needs dependency walk issues one entity_sources IN query', asyn
 	const db = createD1FromSqlite(sqlite, { queries })
 	const env = { APP_DB: db } as Env
 
-	const { needs } = await computeCredentialNeedsClosure({
-		env,
-		userId,
-		manifest: {
-			name: '@org/root',
-			exports: { '.': './index.js' },
-			kody: { description: 'Root', credentials: {} },
-		} as never,
-		files: {
-			'index.ts': [
-				"import a from 'kody:@org/dep-a'",
-				"import b from 'kody:@org/dep-b'",
-				"import c from 'kody:@org/dep-c'",
-			].join('\n'),
-		},
-	})
+	const { needs } = await Effect.runPromise(
+		computeCredentialNeedsClosure({
+			env,
+			userId,
+			manifest: {
+				name: '@org/root',
+				exports: { '.': './index.js' },
+				kody: { description: 'Root', credentials: {} },
+			} as never,
+			files: {
+				'index.ts': [
+					"import a from 'kody:@org/dep-a'",
+					"import b from 'kody:@org/dep-b'",
+					"import c from 'kody:@org/dep-c'",
+				].join('\n'),
+			},
+		}),
+	)
 
 	expect(needs.map((need) => need.key).sort()).toEqual([
 		'pkg-a',
@@ -202,16 +205,18 @@ test('credential-needs dependency walk keeps a lone source as id = ?', async () 
 	const db = createD1FromSqlite(sqlite, { queries })
 	const env = { APP_DB: db } as Env
 
-	await computeCredentialNeedsClosure({
-		env,
-		userId,
-		manifest: {
-			name: '@org/root',
-			exports: { '.': './index.js' },
-			kody: { description: 'Root', credentials: {} },
-		} as never,
-		files: { 'index.ts': "import only from 'kody:@org/dep-only'" },
-	})
+	await Effect.runPromise(
+		computeCredentialNeedsClosure({
+			env,
+			userId,
+			manifest: {
+				name: '@org/root',
+				exports: { '.': './index.js' },
+				kody: { description: 'Root', credentials: {} },
+			} as never,
+			files: { 'index.ts': "import only from 'kody:@org/dep-only'" },
+		}),
+	)
 
 	expect(
 		queries.filter((query) => query.includes('FROM entity_sources')),

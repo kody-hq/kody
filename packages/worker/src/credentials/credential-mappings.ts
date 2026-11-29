@@ -5,6 +5,11 @@
  * credential ids only. A mapping grants nothing: resolution keeps only refs
  * the actor can Use right now.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import * as Deferred from 'effect/Deferred'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
@@ -12,6 +17,7 @@ import {
 	credentialMappingGenerationOf,
 } from './credential-read-generation.ts'
 import type { UsableCredential } from './credential-candidates.ts'
+import { memoizeCredentialEffect } from './credential-effect-cache.ts'
 
 export { bumpCredentialMappingGeneration }
 
@@ -45,16 +51,26 @@ type Row = {
  * read as `[]`, which means "none on purpose".
  */
 function parseIds(json: string): Array<string> | null {
-	try {
-		const parsed: unknown = JSON.parse(json)
-		if (
-			Array.isArray(parsed) &&
-			parsed.every((entry) => typeof entry === 'string')
-		) {
-			return parsed
+	{
+		const attempt1 = Result.try({
+			try: () => {
+				const parsed: unknown = JSON.parse(json)
+				if (
+					Array.isArray(parsed) &&
+					parsed.every((entry) => typeof entry === 'string')
+				) {
+					return { kind: 'return' as const, value: parsed }
+				}
+
+				return { kind: 'fallthrough' as const }
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt1)) {
+			// Reported by the caller with the row's identity.
+		} else {
+			if (attempt1.success.kind === 'return') return attempt1.success.value
 		}
-	} catch {
-		// Reported by the caller with the row's identity.
 	}
 	return null
 }
@@ -125,7 +141,7 @@ const pendingCredentialMappingBatches = new WeakMap<
 
 const credentialMappingsByRequest = new WeakMap<
 	RequestContext,
-	Map<string, Promise<Array<CredentialMappingRow>>>
+	Map<string, Effect.Effect<Array<CredentialMappingRow>, unknown>>
 >()
 
 function mappingScopeKey(input: {
@@ -156,7 +172,9 @@ function rowsForNeedKey(
  * Optional `needKey` / `needKeys` narrow the SQL; callers that batch several
  * keys prefer one unfiltered (or `IN`) read and filter in memory.
  */
-async function queryCredentialMappings(input: {
+const queryCredentialMappings = Effect.fn(
+	'credential-mappings.queryCredentialMappings',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
@@ -164,7 +182,7 @@ async function queryCredentialMappings(input: {
 	enablementIds: ReadonlyArray<string>
 	needKey?: string
 	needKeys?: ReadonlyArray<string>
-}): Promise<Array<CredentialMappingRow>> {
+}): Effect.fn.Return<Array<CredentialMappingRow>, unknown> {
 	const clauses = [`target = 'org'`]
 	const binds: Array<string> = [input.orgId, input.packageId]
 	if (input.personId) {
@@ -190,16 +208,20 @@ async function queryCredentialMappings(input: {
 		needFilter = ` AND need_key IN (${needKeys.map(() => '?').join(', ')})`
 		binds.push(...needKeys)
 	}
-	const result = await input.db
-		.prepare(
-			`SELECT need_key, target, person_user_id, enablement_id,
+	const result = yield* d1(
+		'credential-mappings.queryCredentialMappings.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT need_key, target, person_user_id, enablement_id,
 				credential_ids_json, updated_by_user_id, updated_at
 			FROM credential_mappings
 			WHERE org_id = ? AND package_id = ? AND (${clauses.join(' OR ')})${needFilter}
 			ORDER BY need_key, target, enablement_id`,
-		)
-		.bind(...binds)
-		.all<Row>()
+				)
+				.bind(...binds)
+				.all<Row>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).flatMap((row): Array<CredentialMappingRow> => {
 		const target = toTarget(row)
 		if (!target) return []
@@ -226,9 +248,11 @@ async function queryCredentialMappings(input: {
 			},
 		]
 	})
-}
+})
 
-async function flushCredentialMappingBatch(db: D1Database) {
+const flushCredentialMappingBatch = Effect.fn(
+	'credential-mappings.flushCredentialMappingBatch',
+)(function* (db: D1Database) {
 	const pending = pendingCredentialMappingBatches.get(db)
 	pendingCredentialMappingBatches.delete(db)
 	if (!pending || pending.length === 0) return
@@ -244,49 +268,62 @@ async function flushCredentialMappingBatch(db: D1Database) {
 		else byScope.set(key, [request])
 	}
 
-	await Promise.all(
-		[...byScope.values()].map(async (requests) => {
-			const [first] = requests
-			if (!first) return
-			try {
-				const needKeys = requests.map((request) => request.needKey)
-				const wantsAll = needKeys.some((key) => key === undefined)
-				const uniqueNeedKeys = [
-					...new Set(
-						needKeys.filter((key): key is string => key !== undefined),
-					),
-				]
-				// orgId + packageId + optional personId + enablementIds + need keys.
-				const fixedBinds =
-					2 + (first.personId ? 1 : 0) + first.enablementIds.length
-				const needKeyBindsFit =
-					uniqueNeedKeys.length > 0 &&
-					fixedBinds + uniqueNeedKeys.length <= maxD1BoundParameters
-				const rows = await queryCredentialMappings({
-					db,
-					orgId: first.orgId,
-					packageId: first.packageId,
-					personId: first.personId,
-					enablementIds: first.enablementIds,
-					...(wantsAll || !needKeyBindsFit
-						? {}
-						: uniqueNeedKeys.length === 1
-							? { needKey: uniqueNeedKeys[0] }
-							: { needKeys: uniqueNeedKeys }),
-				})
-				for (const request of requests) {
-					request.resolve(
-						rowsForNeedKey(rows, request.needKey, request.includeInvalid),
+	yield* Effect.forEach(
+		[...byScope.values()],
+		(requests) =>
+			Effect.gen(function* () {
+				const [first] = requests
+				if (!first) return
+				{
+					yield* Effect.gen(function* () {
+						const needKeys = requests.map((request) => request.needKey)
+						const wantsAll = needKeys.some((key) => key === undefined)
+						const uniqueNeedKeys = [
+							...new Set(
+								needKeys.filter((key): key is string => key !== undefined),
+							),
+						]
+						// orgId + packageId + optional personId + enablementIds + need keys.
+						const fixedBinds =
+							2 + (first.personId ? 1 : 0) + first.enablementIds.length
+						const needKeyBindsFit =
+							uniqueNeedKeys.length > 0 &&
+							fixedBinds + uniqueNeedKeys.length <= maxD1BoundParameters
+						const rows = yield* queryCredentialMappings({
+							db,
+							orgId: first.orgId,
+							packageId: first.packageId,
+							personId: first.personId,
+							enablementIds: first.enablementIds,
+							...(wantsAll || !needKeyBindsFit
+								? {}
+								: uniqueNeedKeys.length === 1
+									? { needKey: uniqueNeedKeys[0] }
+									: { needKeys: uniqueNeedKeys }),
+						})
+						for (const request of requests) {
+							request.resolve(
+								rowsForNeedKey(rows, request.needKey, request.includeInvalid),
+							)
+						}
+					}).pipe(
+						Effect.catchCauseIf(
+							(cause) => !Cause.hasInterruptsOnly(cause),
+							(cause) =>
+								Effect.sync(() => {
+									const error = Cause.squash(cause)
+
+									// Isolate failures per scope so one D1 error does not reject
+									// unrelated lookups that share the same microtask flush.
+									for (const request of requests) request.reject(error)
+								}),
+						),
 					)
 				}
-			} catch (error) {
-				// Isolate failures per scope so one D1 error does not reject
-				// unrelated lookups that share the same microtask flush.
-				for (const request of requests) request.reject(error)
-			}
-		}),
+			}),
+		{ concurrency: 'unbounded' },
 	)
-}
+})
 
 /**
  * The package's mappings a viewer can see: the org layer, the viewer's own
@@ -295,7 +332,9 @@ async function flushCredentialMappingBatch(db: D1Database) {
  * Pass `request` on credential open / package execute so sequential need-key
  * lookups share one unfiltered scope read for the execution.
  */
-export async function loadCredentialMappings(input: {
+export const loadCredentialMappings = Effect.fn(
+	'credential-mappings.loadCredentialMappings',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
@@ -308,7 +347,7 @@ export async function loadCredentialMappings(input: {
 	 * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
 	 */
 	includeInvalid?: boolean
-}): Promise<Array<CredentialMappingRow>> {
+}): Effect.fn.Return<Array<CredentialMappingRow>, unknown> {
 	const enablementIds = input.enablementIds ?? []
 	const scope = {
 		orgId: input.orgId,
@@ -326,63 +365,64 @@ export async function loadCredentialMappings(input: {
 			byScope = new Map()
 			credentialMappingsByRequest.set(input.request, byScope)
 		}
-		let allRows = byScope.get(scopeKey)
-		if (!allRows) {
-			allRows = queryCredentialMappings({
-				db: input.db,
-				...scope,
-			})
-			byScope.set(scopeKey, allRows)
-			allRows.catch(() => {
-				if (byScope.get(scopeKey) === allRows) byScope.delete(scopeKey)
-			})
-		}
-		return rowsForNeedKey(await allRows, input.needKey, input.includeInvalid)
+		const allRows = yield* memoizeCredentialEffect(
+			byScope,
+			scopeKey,
+			queryCredentialMappings({ db: input.db, ...scope }),
+		)
+		return rowsForNeedKey(allRows, input.needKey, input.includeInvalid)
 	}
 	const db = input.db
-	return await new Promise<Array<CredentialMappingRow>>((resolve, reject) => {
-		const pending = pendingCredentialMappingBatches.get(db)
-		const request: PendingCredentialMappingRequest = {
-			orgId: input.orgId,
-			packageId: input.packageId,
-			personId: input.personId,
-			enablementIds,
-			needKey: input.needKey,
-			includeInvalid: input.includeInvalid,
-			resolve,
-			reject,
-		}
-		if (pending) {
-			pending.push(request)
-			return
-		}
+	const result = yield* Deferred.make<Array<CredentialMappingRow>, unknown>()
+	const request: PendingCredentialMappingRequest = {
+		...scope,
+		needKey: input.needKey,
+		includeInvalid: input.includeInvalid,
+		resolve: (rows) => {
+			Deferred.doneUnsafe(result, Effect.succeed(rows))
+		},
+		reject: (error) => {
+			Deferred.doneUnsafe(result, Effect.fail(error))
+		},
+	}
+	const pending = pendingCredentialMappingBatches.get(db)
+	if (pending) {
+		pending.push(request)
+	} else {
 		pendingCredentialMappingBatches.set(db, [request])
-		queueMicrotask(() => {
-			void flushCredentialMappingBatch(db)
-		})
-	})
-}
+		yield* Effect.forkDetach(
+			Effect.yieldNow.pipe(Effect.andThen(flushCredentialMappingBatch(db))),
+		)
+	}
+	return yield* Deferred.await(result)
+})
 
 /**
  * Every stored mapping on the package, on every target (org default, each
  * member's default, each trigger override). For listing what the package can
  * reach, not for resolving one actor's run.
  */
-export async function loadAllCredentialMappingsForPackage(input: {
+export const loadAllCredentialMappingsForPackage = Effect.fn(
+	'credential-mappings.loadAllCredentialMappingsForPackage',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
-}): Promise<Array<CredentialMappingRow>> {
-	const result = await input.db
-		.prepare(
-			`SELECT need_key, target, person_user_id, enablement_id,
+}): Effect.fn.Return<Array<CredentialMappingRow>, unknown> {
+	const result = yield* d1(
+		'credential-mappings.loadAllCredentialMappingsForPackage.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT need_key, target, person_user_id, enablement_id,
 				credential_ids_json, updated_by_user_id, updated_at
 			FROM credential_mappings
 			WHERE org_id = ? AND package_id = ?
 			ORDER BY need_key, target, person_user_id, enablement_id`,
-		)
-		.bind(input.orgId, input.packageId)
-		.all<Row>()
+				)
+				.bind(input.orgId, input.packageId)
+				.all<Row>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).flatMap((row): Array<CredentialMappingRow> => {
 		const target = toTarget(row)
 		const credentialIds = parseIds(row.credential_ids_json)
@@ -397,7 +437,7 @@ export async function loadAllCredentialMappingsForPackage(input: {
 			},
 		]
 	})
-}
+})
 
 /** Sets one need's mapping on one target; `null` clears it (inherit). */
 export function buildWriteCredentialMappingStatement(input: {
@@ -460,14 +500,16 @@ export function buildWriteCredentialMappingStatement(input: {
  * same-request open cannot keep a pre-write snapshot under a premature
  * generation bump.
  */
-export async function runCredentialMappingWrite(
-	db: D1Database,
-	statement: D1PreparedStatement,
-) {
-	const result = await statement.run()
+export const runCredentialMappingWrite = Effect.fn(
+	'credential-mappings.runCredentialMappingWrite',
+)(function* (db: D1Database, statement: D1PreparedStatement) {
+	const result = yield* d1(
+		'credential-mappings.runCredentialMappingWrite.run',
+		() => statement.run(),
+	).pipe(Effect.mapError(outboundCause))
 	bumpCredentialMappingGeneration(db)
 	return result
-}
+})
 
 /** Invalidate mapping caches after a batch that included mapping writes. */
 export function noteCredentialMappingWritesCommitted(db: D1Database) {
@@ -512,36 +554,40 @@ export function buildCredentialMappingUnchangedStatement(input: {
 }
 
 /** Deleting a package drops every mapping for its needs. */
-export async function deleteCredentialMappingsForPackage(input: {
-	db: D1Database
-	orgId: string
-	packageId: string
-}) {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM credential_mappings WHERE org_id = ? AND package_id = ?`,
-		)
-		.bind(input.orgId, input.packageId)
-		.run()
+export const deleteCredentialMappingsForPackage = Effect.fn(
+	'credential-mappings.deleteCredentialMappingsForPackage',
+)(function* (input: { db: D1Database; orgId: string; packageId: string }) {
+	const result = yield* d1(
+		'credential-mappings.deleteCredentialMappingsForPackage.run',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM credential_mappings WHERE org_id = ? AND package_id = ?`,
+				)
+				.bind(input.orgId, input.packageId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	bumpCredentialMappingGeneration(input.db)
 	return result.meta?.changes ?? 0
-}
+})
 
 /** A member leaving an org takes their own defaults and trigger overrides with them. */
-export async function deleteCredentialMappingsForMember(input: {
-	db: D1Database
-	orgId: string
-	personId: string
-}) {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM credential_mappings WHERE org_id = ? AND person_user_id = ?`,
-		)
-		.bind(input.orgId, input.personId)
-		.run()
+export const deleteCredentialMappingsForMember = Effect.fn(
+	'credential-mappings.deleteCredentialMappingsForMember',
+)(function* (input: { db: D1Database; orgId: string; personId: string }) {
+	const result = yield* d1(
+		'credential-mappings.deleteCredentialMappingsForMember.run',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM credential_mappings WHERE org_id = ? AND person_user_id = ?`,
+				)
+				.bind(input.orgId, input.personId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	bumpCredentialMappingGeneration(input.db)
 	return result.meta?.changes ?? 0
-}
+})
 
 export type StoredMappingResolution =
 	| {

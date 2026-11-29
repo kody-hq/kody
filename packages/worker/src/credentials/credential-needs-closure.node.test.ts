@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 
@@ -16,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 	>(),
 	manifests: new Map<string, unknown>(),
 	snapshots: new Map<string, Record<string, string>>(),
-	supplierFlag: vi.fn(async () => false),
+	supplierFlag: vi.fn(() => Effect.succeed(false)),
 }))
 
 vi.mock('./credential-suppliers-flag.ts', () => ({
@@ -124,7 +125,7 @@ beforeEach(() => {
 	mocks.manifests.clear()
 	mocks.snapshots.clear()
 	mocks.supplierFlag.mockReset()
-	mocks.supplierFlag.mockResolvedValue(false)
+	mocks.supplierFlag.mockReturnValue(Effect.succeed(false))
 })
 
 test('publish stores own needs plus each imported package closure, and reads it back', async () => {
@@ -159,28 +160,30 @@ test('publish stores own needs plus each imported package closure, and reads it 
 			'export default () => [triage, notify, self, missing]',
 		].join('\n'),
 	}
-	await storePublishedCredentialNeeds({
-		env,
-		source: {
-			id: 'src-app',
-			user_id: 'org-1',
-			entity_kind: 'package',
-			manifest_path: 'package.json',
-			source_root: '/',
-		} as never,
-		publishedCommit: 'c3',
-		files: {
-			...files,
-			'package.json': JSON.stringify({
-				name: '@acme/app',
-				exports: { '.': './index.ts' },
-				kody: {
-					description: 'App.',
-					credentials: { github: { kind: 'oauth', description: 'Repos.' } },
-				},
-			}),
-		},
-	})
+	await Effect.runPromise(
+		storePublishedCredentialNeeds({
+			env,
+			source: {
+				id: 'src-app',
+				user_id: 'org-1',
+				entity_kind: 'package',
+				manifest_path: 'package.json',
+				source_root: '/',
+			} as never,
+			publishedCommit: 'c3',
+			files: {
+				...files,
+				'package.json': JSON.stringify({
+					name: '@acme/app',
+					exports: { '.': './index.ts' },
+					kody: {
+						description: 'App.',
+						credentials: { github: { kind: 'oauth', description: 'Repos.' } },
+					},
+				}),
+			},
+		}),
+	)
 	const expected = [
 		{
 			key: 'github',
@@ -213,23 +216,27 @@ test('publish stores own needs plus each imported package closure, and reads it 
 		published_commit: 'c3',
 	})
 	expect(
-		await loadPublishedCredentialNeeds({
-			env,
-			userId: 'org-1',
-			sourceId: 'src-app',
-		}),
+		await Effect.runPromise(
+			loadPublishedCredentialNeeds({
+				env,
+				userId: 'org-1',
+				sourceId: 'src-app',
+			}),
+		),
 	).toEqual(expected)
 	expect(
-		await loadPublishedCredentialNeeds({
-			env,
-			userId: 'org-2',
-			sourceId: 'src-app',
-		}),
+		await Effect.runPromise(
+			loadPublishedCredentialNeeds({
+				env,
+				userId: 'org-2',
+				sourceId: 'src-app',
+			}),
+		),
 	).toEqual([])
 })
 
 test('pinned closures preserve supplier and required status on readback', async () => {
-	mocks.supplierFlag.mockResolvedValue(true)
+	mocks.supplierFlag.mockReturnValue(Effect.succeed(true))
 	addPackage({
 		name: '@fixture/dependency',
 		sourceId: 'src-dependency',
@@ -250,25 +257,27 @@ test('pinned closures preserve supplier and required status on readback', async 
 		sourceId: 'src-root',
 		commit: 'c2',
 	})
-	await storePublishedCredentialNeeds({
-		env,
-		source: {
-			id: 'src-root',
-			user_id: 'org-1',
-			entity_kind: 'package',
-			manifest_path: 'package.json',
-			source_root: '/',
-		} as never,
-		publishedCommit: 'c2',
-		files: {
-			'package.json': JSON.stringify({
-				name: '@fixture/root',
-				exports: { '.': './index.ts' },
-				kody: { description: 'Root.' },
-			}),
-			'index.ts': "import dependency from 'kody:@fixture/dependency'",
-		},
-	})
+	await Effect.runPromise(
+		storePublishedCredentialNeeds({
+			env,
+			source: {
+				id: 'src-root',
+				user_id: 'org-1',
+				entity_kind: 'package',
+				manifest_path: 'package.json',
+				source_root: '/',
+			} as never,
+			publishedCommit: 'c2',
+			files: {
+				'package.json': JSON.stringify({
+					name: '@fixture/root',
+					exports: { '.': './index.ts' },
+					kody: { description: 'Root.' },
+				}),
+				'index.ts': "import dependency from 'kody:@fixture/dependency'",
+			},
+		}),
+	)
 	expect(mocks.kv.get('src-root:c2')).toEqual([
 		expect.objectContaining({
 			key: 'calendar',
@@ -278,11 +287,13 @@ test('pinned closures preserve supplier and required status on readback', async 
 		}),
 	])
 	await expect(
-		loadPublishedCredentialNeeds({
-			env,
-			userId: 'org-1',
-			sourceId: 'src-root',
-		}),
+		Effect.runPromise(
+			loadPublishedCredentialNeeds({
+				env,
+				userId: 'org-1',
+				sourceId: 'src-root',
+			}),
+		),
 	).resolves.toEqual([
 		expect.objectContaining({
 			key: 'calendar',
@@ -291,13 +302,15 @@ test('pinned closures preserve supplier and required status on readback', async 
 			from: '@fixture/dependency',
 		}),
 	])
-	mocks.supplierFlag.mockResolvedValue(false)
+	mocks.supplierFlag.mockReturnValue(Effect.succeed(false))
 	await expect(
-		loadPublishedCredentialNeeds({
-			env,
-			userId: 'org-1',
-			sourceId: 'src-root',
-		}),
+		Effect.runPromise(
+			loadPublishedCredentialNeeds({
+				env,
+				userId: 'org-1',
+				sourceId: 'src-root',
+			}),
+		),
 	).resolves.toEqual([
 		{
 			key: 'calendar',
@@ -310,7 +323,7 @@ test('pinned closures preserve supplier and required status on readback', async 
 })
 
 test('published visitor needs cannot reference publisher-supplied credentials', async () => {
-	mocks.supplierFlag.mockResolvedValue(true)
+	mocks.supplierFlag.mockReturnValue(Effect.succeed(true))
 	const packageManifest = {
 		...manifest('@fixture/app', {
 			database: {
@@ -337,12 +350,14 @@ test('published visitor needs cannot reference publisher-supplied credentials', 
 			},
 		},
 	} as unknown as AuthoredPackageJson
-	const closure = await computeCredentialNeedsClosure({
-		env,
-		userId: 'org-1',
-		manifest: packageManifest,
-		files: { 'index.ts': 'export default {}' },
-	})
+	const closure = await Effect.runPromise(
+		computeCredentialNeedsClosure({
+			env,
+			userId: 'org-1',
+			manifest: packageManifest,
+			files: { 'index.ts': 'export default {}' },
+		}),
+	)
 	expect(closure.conflicts).toContain(
 		'kody.app.visitorNeeds.database cannot reference publisher-supplied credential need "database".',
 	)
@@ -355,19 +370,21 @@ test('a dependency that declares the same key with another kind is a conflict', 
 		commit: 'c1',
 		credentials: { github: { kind: 'secret', description: 'PAT.' } },
 	})
-	const { conflicts } = await computeCredentialNeedsClosure({
-		env,
-		userId: 'org-1',
-		manifest: manifest('@acme/app', {
-			github: { kind: 'oauth', description: 'Repos.' },
+	const { conflicts } = await Effect.runPromise(
+		computeCredentialNeedsClosure({
+			env,
+			userId: 'org-1',
+			manifest: manifest('@acme/app', {
+				github: { kind: 'oauth', description: 'Repos.' },
+			}),
+			files: { 'index.ts': "import pat from 'kody:@acme/gh-pat'" },
 		}),
-		files: { 'index.ts': "import pat from 'kody:@acme/gh-pat'" },
-	})
+	)
 	expect(conflicts).toHaveLength(1)
 })
 
 test('supplierSemanticsEnabled is reused through dependency recursion (KODY-BT)', async () => {
-	mocks.supplierFlag.mockResolvedValue(true)
+	mocks.supplierFlag.mockReturnValue(Effect.succeed(true))
 	addPackage({
 		name: '@acme/leaf',
 		sourceId: 'src-leaf',
@@ -380,13 +397,15 @@ test('supplierSemanticsEnabled is reused through dependency recursion (KODY-BT)'
 		commit: 'c1',
 		files: { 'index.ts': "import leaf from 'kody:@acme/leaf'" },
 	})
-	await computeCredentialNeedsClosure({
-		env,
-		userId: 'org-1',
-		manifest: manifest('@acme/root', undefined),
-		files: { 'index.ts': "import mid from 'kody:@acme/mid'" },
-		supplierSemanticsEnabled: false,
-	})
+	await Effect.runPromise(
+		computeCredentialNeedsClosure({
+			env,
+			userId: 'org-1',
+			manifest: manifest('@acme/root', undefined),
+			files: { 'index.ts': "import mid from 'kody:@acme/mid'" },
+			supplierSemanticsEnabled: false,
+		}),
+	)
 	expect(mocks.supplierFlag).not.toHaveBeenCalled()
 })
 
@@ -404,11 +423,13 @@ test('a publish that stored no closure is computed from its published source', a
 		files: { 'index.ts': "import c from 'kody:@acme/connector'" },
 	})
 	expect(
-		await loadPublishedCredentialNeeds({
-			env,
-			userId: 'org-1',
-			sourceId: 'src-bridge',
-		}),
+		await Effect.runPromise(
+			loadPublishedCredentialNeeds({
+				env,
+				userId: 'org-1',
+				sourceId: 'src-bridge',
+			}),
+		),
 	).toEqual([
 		{
 			key: 'github',
@@ -436,11 +457,13 @@ test('an import cycle between unstored closures ends', async () => {
 		files: { 'index.ts': "import a from 'kody:@acme/a'" },
 	})
 	expect(
-		await loadPublishedCredentialNeeds({
-			env,
-			userId: 'org-1',
-			sourceId: 'src-a',
-		}),
+		await Effect.runPromise(
+			loadPublishedCredentialNeeds({
+				env,
+				userId: 'org-1',
+				sourceId: 'src-a',
+			}),
+		),
 	).toEqual([
 		{
 			key: 'linear',
@@ -500,26 +523,28 @@ test('a nested package stores only its own imports from a repo-relative snapshot
 		commit: 'c1',
 		credentials: { resend: { kind: 'secret', description: 'Email.' } },
 	})
-	await storePublishedCredentialNeeds({
-		env,
-		source: {
-			id: 'src-demo',
-			user_id: 'org-1',
-			entity_kind: 'package',
-			manifest_path: 'packages/demo/package.json',
-			source_root: '/packages/demo/',
-		} as never,
-		publishedCommit: 'c9',
-		files: {
-			'packages/demo/package.json': JSON.stringify({
-				name: '@acme/demo',
-				exports: { '.': './index.ts' },
-				kody: { description: 'Demo.' },
-			}),
-			'packages/demo/index.ts': "import c from 'kody:@acme/connector'",
-			'packages/other/index.ts': "import m from 'kody:@acme/mailer'",
-		},
-	})
+	await Effect.runPromise(
+		storePublishedCredentialNeeds({
+			env,
+			source: {
+				id: 'src-demo',
+				user_id: 'org-1',
+				entity_kind: 'package',
+				manifest_path: 'packages/demo/package.json',
+				source_root: '/packages/demo/',
+			} as never,
+			publishedCommit: 'c9',
+			files: {
+				'packages/demo/package.json': JSON.stringify({
+					name: '@acme/demo',
+					exports: { '.': './index.ts' },
+					kody: { description: 'Demo.' },
+				}),
+				'packages/demo/index.ts': "import c from 'kody:@acme/connector'",
+				'packages/other/index.ts': "import m from 'kody:@acme/mailer'",
+			},
+		}),
+	)
 	expect(mocks.kv.get('src-demo:c9')).toEqual([
 		expect.objectContaining({ key: 'github', from: '@acme/connector' }),
 	])
@@ -534,31 +559,35 @@ test('a dependency lookup failure throws instead of yielding a partial closure',
 	})
 	mocks.manifests.delete('src-connector')
 	await expect(
-		computeCredentialNeedsClosure({
-			env,
-			userId: 'org-1',
-			manifest: manifest('@acme/app', undefined),
-			files: { 'index.ts': "import c from 'kody:@acme/connector'" },
-		}),
-	).rejects.toThrow()
-	await storePublishedCredentialNeeds({
-		env,
-		source: {
-			id: 'src-app',
-			user_id: 'org-1',
-			entity_kind: 'package',
-			manifest_path: 'package.json',
-			source_root: '/',
-		} as never,
-		publishedCommit: 'c3',
-		files: {
-			'package.json': JSON.stringify({
-				name: '@acme/app',
-				exports: { '.': './index.ts' },
-				kody: { description: 'App.' },
+		Effect.runPromise(
+			computeCredentialNeedsClosure({
+				env,
+				userId: 'org-1',
+				manifest: manifest('@acme/app', undefined),
+				files: { 'index.ts': "import c from 'kody:@acme/connector'" },
 			}),
-			'index.ts': "import c from 'kody:@acme/connector'",
-		},
-	})
+		),
+	).rejects.toThrow(/./)
+	await Effect.runPromise(
+		storePublishedCredentialNeeds({
+			env,
+			source: {
+				id: 'src-app',
+				user_id: 'org-1',
+				entity_kind: 'package',
+				manifest_path: 'package.json',
+				source_root: '/',
+			} as never,
+			publishedCommit: 'c3',
+			files: {
+				'package.json': JSON.stringify({
+					name: '@acme/app',
+					exports: { '.': './index.ts' },
+					kody: { description: 'App.' },
+				}),
+				'index.ts': "import c from 'kody:@acme/connector'",
+			},
+		}),
+	)
 	expect(mocks.kv.has('src-app:c3')).toBe(false)
 })

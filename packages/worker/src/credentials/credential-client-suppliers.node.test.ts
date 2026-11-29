@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
@@ -84,14 +85,16 @@ const rejection = async (promise: Promise<unknown>) =>
 	)
 
 const mockNeeds = (needs: Array<Partial<CredentialNeed> & { key: string }>) =>
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
-		needs.map((need) => ({
-			kind: 'secret',
-			provider: need.key,
-			description: '',
-			multiple: false,
-			...need,
-		})),
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed(
+			needs.map((need) => ({
+				kind: 'secret',
+				provider: need.key,
+				description: '',
+				multiple: false,
+				...need,
+			})),
+		),
 	)
 
 const mapCredential = async (
@@ -103,18 +106,20 @@ const mapCredential = async (
 		credentialId: string
 	},
 ) =>
-	await runCredentialMappingWrite(
-		t.db,
-		buildWriteCredentialMappingStatement({
-			db: t.db,
-			orgId: t.acmeId,
-			packageId: input.packageId,
-			needKey: input.needKey,
-			target: input.target,
-			credentialIds: [input.credentialId],
-			updatedByUserId: t.people.bea.personId,
-			now,
-		}),
+	await Effect.runPromise(
+		runCredentialMappingWrite(
+			t.db,
+			buildWriteCredentialMappingStatement({
+				db: t.db,
+				orgId: t.acmeId,
+				packageId: input.packageId,
+				needKey: input.needKey,
+				target: input.target,
+				credentialIds: [input.credentialId],
+				updatedByUserId: t.people.bea.personId,
+				now,
+			}),
+		),
 	)
 
 const savePackage = async (
@@ -170,9 +175,11 @@ test('flag-off runtime resolution still uses a legacy org mapping', async () => 
 		credentialId,
 	})
 	await expect(
-		openCredentialClient(
-			contextFor(t, t.requestAs('bea', 'owner'), packageId),
-			{ key: 'mail' },
+		Effect.runPromise(
+			openCredentialClient(
+				contextFor(t, t.requestAs('bea', 'owner'), packageId),
+				{ key: 'mail' },
+			),
 		),
 	).resolves.toMatchObject({ name: 'legacy-mail' })
 })
@@ -181,46 +188,20 @@ test('call maps cannot select publisher-supplied credentials', async () => {
 	const t = await setup()
 	const packageId = t.savedPackage.id
 	const request = t.requestAs('bea', 'owner')
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
-		{
-			key: 'mail',
-			kind: 'secret',
-			provider: 'resend',
-			description: 'Publisher email.',
-			multiple: false,
-			supplier: 'publisher',
-		},
-	])
-	const refusal = await rejection(
-		validateCredentialCallMap({
-			env: t.env,
-			request,
-			map: normalizeCredentialCallMap({ mail: 'mailer' })!,
-			packageIds: [packageId],
-			strict: true,
-			baseUrl: 'https://example.com',
-		}),
-	)
-	expect(refusal.body).toMatchObject({
-		code: 'invalid_request',
-		message:
-			'Credential need "mail" is supplied by the publisher. Only the org-level mapping can set it.',
-	})
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
-		ownCredentialNeeds(
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed([
 			{
-				mail: {
-					kind: 'secret',
-					provider: 'resend',
-					description: 'Publisher email.',
-					ownerCredentialForVisitors: true,
-				},
+				key: 'mail',
+				kind: 'secret',
+				provider: 'resend',
+				description: 'Publisher email.',
+				multiple: false,
+				supplier: 'publisher',
 			},
-			{ supplierSemanticsEnabled: true },
-		),
+		]),
 	)
-	await expect(
-		rejection(
+	const refusal = await rejection(
+		Effect.runPromise(
 			validateCredentialCallMap({
 				env: t.env,
 				request,
@@ -229,6 +210,40 @@ test('call maps cannot select publisher-supplied credentials', async () => {
 				strict: true,
 				baseUrl: 'https://example.com',
 			}),
+		),
+	)
+	expect(refusal.body).toMatchObject({
+		code: 'invalid_request',
+		message:
+			'Credential need "mail" is supplied by the publisher. Only the org-level mapping can set it.',
+	})
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed(
+			ownCredentialNeeds(
+				{
+					mail: {
+						kind: 'secret',
+						provider: 'resend',
+						description: 'Publisher email.',
+						ownerCredentialForVisitors: true,
+					},
+				},
+				{ supplierSemanticsEnabled: true },
+			),
+		),
+	)
+	await expect(
+		rejection(
+			Effect.runPromise(
+				validateCredentialCallMap({
+					env: t.env,
+					request,
+					map: normalizeCredentialCallMap({ mail: 'mailer' })!,
+					packageIds: [packageId],
+					strict: true,
+					baseUrl: 'https://example.com',
+				}),
+			),
 		),
 	).resolves.toMatchObject({
 		body: {
@@ -274,10 +289,16 @@ test('ownerCredentialForVisitors has the same publisher visitor refusal as suppl
 		packageAppAuthority: authority,
 	})
 	const canonicalError = await rejection(
-		openCredentialClient(context(canonical), { key: 'database' }),
+		Effect.runPromise(
+			openCredentialClient(context(canonical), { key: 'database' }),
+		),
 	)
 	await expect(
-		rejection(openCredentialClient(context(alias), { key: 'database' })),
+		rejection(
+			Effect.runPromise(
+				openCredentialClient(context(alias), { key: 'database' }),
+			),
+		),
 	).resolves.toMatchObject({
 		body: { code: 'credential_denied' },
 		message: canonicalError.message,
@@ -298,18 +319,20 @@ test('an app opening an executor need as its runs-as person is refused, not fill
 		required: true,
 	}
 	await expect(
-		openCredentialClient(
-			{
-				...contextFor(t, request, t.savedPackage.id),
-				runNeeds: async () => new Map([[need.key, need]]),
-				packageAppAuthority: {
-					issue: { runsAs: true },
-					runsAsRequest: async () => request,
-					visitorNeedRequest: async () => null,
-					visitorNeedGrant: async () => null,
+		Effect.runPromise(
+			openCredentialClient(
+				{
+					...contextFor(t, request, t.savedPackage.id),
+					runNeeds: async () => new Map([[need.key, need]]),
+					packageAppAuthority: {
+						issue: { runsAs: true },
+						runsAsRequest: async () => request,
+						visitorNeedRequest: async () => null,
+						visitorNeedGrant: async () => null,
+					},
 				},
-			},
-			{ key: need.key },
+				{ key: need.key },
+			),
 		),
 	).rejects.toMatchObject({
 		body: { code: 'credential_denied' },
@@ -435,31 +458,39 @@ test('executor visitor credentials are isolated by grant and filtered against th
 		},
 	})
 	const appXContext = makeContext(triggerRequest, appX, 'grant-app-x')
-	const opened = await openCredentialClient(appXContext, { key: need.key })
+	const opened = await Effect.runPromise(
+		openCredentialClient(appXContext, { key: need.key }),
+	)
 	expect(opened).toMatchObject({ name: 'visitor-db' })
 	const applyOpened = () =>
-		applyCredentialClient({
-			env: t.env,
-			request: triggerRequest,
-			baseUrl: 'https://example.com',
-			packageId: appX,
-			binding: 'run:test',
-			packageAppAuthority: appXContext.packageAppAuthority,
-			token: opened.handle,
-			requestUrl: new URL('https://api.example.com/v1'),
-		})
+		Effect.runPromise(
+			applyCredentialClient({
+				env: t.env,
+				request: triggerRequest,
+				baseUrl: 'https://example.com',
+				packageId: appX,
+				binding: 'run:test',
+				packageAppAuthority: appXContext.packageAppAuthority,
+				token: opened.handle,
+				requestUrl: new URL('https://api.example.com/v1'),
+			}),
+		)
 	await expect(applyOpened()).resolves.toMatchObject({
 		placement: { kind: 'header', value: 'Bearer fixture-value' },
 	})
 	await expect(
-		openCredentialClient(makeContext(triggerRequest, appY, 'grant-app-y'), {
-			key: need.key,
-		}),
+		Effect.runPromise(
+			openCredentialClient(makeContext(triggerRequest, appY, 'grant-app-y'), {
+				key: need.key,
+			}),
+		),
 	).rejects.toMatchObject({ body: { code: 'credential_unbound' } })
 	await expect(
-		openCredentialClient(
-			makeContext(visitorRequest, otherOrgApp, 'grant-other-org'),
-			{ key: need.key },
+		Effect.runPromise(
+			openCredentialClient(
+				makeContext(visitorRequest, otherOrgApp, 'grant-other-org'),
+				{ key: need.key },
+			),
 		),
 	).rejects.toMatchObject({ body: { code: 'credential_unbound' } })
 	await t.db
@@ -470,7 +501,7 @@ test('executor visitor credentials are isolated by grant and filtered against th
 		.bind(JSON.stringify([publisherCredentialId]))
 		.run()
 	await expect(
-		openCredentialClient(appXContext, { key: need.key }),
+		Effect.runPromise(openCredentialClient(appXContext, { key: need.key })),
 	).rejects.toMatchObject({ body: { code: 'credential_unbound' } })
 	await t.db
 		.prepare(
@@ -493,12 +524,14 @@ test('executor visitor credentials are isolated by grant and filtered against th
 		body: { code: 'invalid_request' },
 	})
 	await expect(
-		openCredentialClient(
-			{
-				...contextFor(t, t.requestAs('bea', 'owner'), appX),
-				runNeeds: async () => new Map([[need.key, need]]),
-			},
-			{ key: need.key },
+		Effect.runPromise(
+			openCredentialClient(
+				{
+					...contextFor(t, t.requestAs('bea', 'owner'), appX),
+					runNeeds: async () => new Map([[need.key, need]]),
+				},
+				{ key: need.key },
+			),
 		),
 	).resolves.toMatchObject({ name: 'publisher-db' })
 })
@@ -536,18 +569,22 @@ test('flag-off legacy visitor handles still require live consent after grant rev
 		runNeeds: async () => new Map([[need.key, need]]),
 		packageAppAuthority,
 	}
-	const opened = await openCredentialClient(context, { key: need.key })
+	const opened = await Effect.runPromise(
+		openCredentialClient(context, { key: need.key }),
+	)
 	const applyOpened = () =>
-		applyCredentialClient({
-			env: t.env,
-			request,
-			baseUrl: 'https://example.com',
-			packageId: t.savedPackage.id,
-			binding: 'run:test',
-			packageAppAuthority,
-			token: opened.handle,
-			requestUrl: new URL('https://api.example.com/v1'),
-		})
+		Effect.runPromise(
+			applyCredentialClient({
+				env: t.env,
+				request,
+				baseUrl: 'https://example.com',
+				packageId: t.savedPackage.id,
+				binding: 'run:test',
+				packageAppAuthority,
+				token: opened.handle,
+				requestUrl: new URL('https://api.example.com/v1'),
+			}),
+		)
 	await expect(applyOpened()).resolves.toMatchObject({
 		placement: { kind: 'header' },
 	})
@@ -631,13 +668,19 @@ test('an outside-org visitor with no acting request opens only their own executo
 		},
 	})
 	await expect(
-		openCredentialClient(anonymous('github'), { key: 'github' }),
+		Effect.runPromise(
+			openCredentialClient(anonymous('github'), { key: 'github' }),
+		),
 	).resolves.toMatchObject({ name: 'outsider-github' })
 	await expect(
-		openCredentialClient(anonymous('shared'), { key: 'shared' }),
+		Effect.runPromise(
+			openCredentialClient(anonymous('shared'), { key: 'shared' }),
+		),
 	).rejects.toMatchObject({ body: { code: 'credential_denied' } })
 	granted = false
 	await expect(
-		openCredentialClient(anonymous('github'), { key: 'github' }),
+		Effect.runPromise(
+			openCredentialClient(anonymous('github'), { key: 'github' }),
+		),
 	).rejects.toMatchObject({ body: { code: 'credential_unbound' } })
 })

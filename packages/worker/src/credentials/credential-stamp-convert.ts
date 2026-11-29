@@ -18,6 +18,10 @@
  * without creating new secrets; this codemod still will not rewrite those
  * placeholders automatically.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	applyCredentialStampSealPlan,
 	planCredentialStampSeal,
@@ -84,12 +88,15 @@ function readDeclaredDependencyNames(
 	manifestSource: string | undefined,
 ): Set<string> {
 	if (manifestSource == null) return new Set()
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(manifestSource)
-	} catch {
+
+	const completion1 = Result.try({
+		try: () => JSON.parse(manifestSource),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion1)) {
 		return new Set()
 	}
+	const parsed = completion1.success
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.dependencies)) {
 		return new Set()
 	}
@@ -101,15 +108,19 @@ function readDeclaredDependencyNames(
  * including side-effect imports (`import 'remix/setup'`). Only allowlisted
  * names are considered for auto-declaration.
  */
-export async function collectAllowlistedUndeclaredBareDeps(
+export const collectAllowlistedUndeclaredBareDeps = Effect.fn(
+	'credential-stamp-convert.collectAllowlistedUndeclaredBareDeps',
+)(function* (
 	files: Record<string, string>,
-): Promise<Array<string>> {
+): Effect.fn.Return<Array<string>, unknown> {
 	const declared = readDeclaredDependencyNames(files[packageManifestPath])
 	const found = new Set<string>()
-	for (const path of await listScannableModulePaths(files)) {
+	for (const path of yield* listScannableModulePaths(files)) {
 		const source = files[path]
 		if (source == null) continue
-		const specifiers = await collectBundlerResolvedSpecifiers(source)
+		const specifiers = yield* legacy('collectBundlerResolvedSpecifiers', () =>
+			collectBundlerResolvedSpecifiers(source),
+		)
 		if (specifiers == null) continue
 		for (const specifier of specifiers) {
 			if (!isBarePackageImportSpecifier(specifier)) continue
@@ -121,7 +132,7 @@ export async function collectAllowlistedUndeclaredBareDeps(
 		}
 	}
 	return [...found].sort((left, right) => left.localeCompare(right))
-}
+})
 
 function addAllowlistedDependencies(
 	files: Record<string, string>,
@@ -130,12 +141,15 @@ function addAllowlistedDependencies(
 	if (missing.length === 0) return { files, changed: false }
 	const source = files[packageManifestPath]
 	if (source == null) return { files, changed: false }
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(source)
-	} catch {
+
+	const completion2 = Result.try({
+		try: () => JSON.parse(source),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion2)) {
 		return { files, changed: false }
 	}
+	const parsed = completion2.success
 	if (!isPlainObject(parsed)) return { files, changed: false }
 	const dependencies = isPlainObject(parsed.dependencies)
 		? { ...parsed.dependencies }
@@ -168,10 +182,12 @@ function addAllowlistedDependencies(
  * plan. Never creates or changes credential values. Never strips `|scope=`
  * (that would widen secret resolution). Writes only when stamp-sealable.
  */
-export async function convertCredentialStampFiles(input: {
+export const convertCredentialStampFiles = Effect.fn(
+	'credential-stamp-convert.convertCredentialStampFiles',
+)(function* (input: {
 	files: Record<string, string>
 	packageName: string
-}): Promise<CredentialStampConvertResult> {
+}): Effect.fn.Return<CredentialStampConvertResult, unknown> {
 	if (isCredentialStampMigrateHoldout(input.packageName)) {
 		return {
 			files: { ...input.files },
@@ -189,7 +205,7 @@ export async function convertCredentialStampFiles(input: {
 	let files = { ...input.files }
 	const changedPaths = new Set<string>()
 
-	const missingDeps = await collectAllowlistedUndeclaredBareDeps(files)
+	const missingDeps = yield* collectAllowlistedUndeclaredBareDeps(files)
 	if (missingDeps.length > 0) {
 		const withDeps = addAllowlistedDependencies(files, missingDeps)
 		if (withDeps.changed) {
@@ -198,31 +214,45 @@ export async function convertCredentialStampFiles(input: {
 		}
 	}
 
-	try {
-		if (files[packageManifestPath] != null) {
-			parseAuthoredPackageJson({
-				content: files[packageManifestPath]!,
-				mode: 'published',
-			})
-		}
-	} catch {
-		return {
-			files: { ...input.files },
-			changed: false,
-			changedPaths: [],
-			needsManual: [
-				{
-					path: packageManifestPath,
-					message: credentialStampConvertMessages.invalidManifest,
-				},
-			],
-			sealReady: false,
-			blockingFailures: [],
-			skippedHoldout: false,
-		}
+	{
+		const completion3 = yield* Effect.sync(() => {
+			if (files[packageManifestPath] != null) {
+				parseAuthoredPackageJson({
+					content: files[packageManifestPath]!,
+					mode: 'published',
+				})
+			}
+
+			return { kind: 'fallthrough' as const }
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				() =>
+					Effect.sync(() => {
+						return {
+							kind: 'return' as const,
+							value: {
+								files: { ...input.files },
+								changed: false,
+								changedPaths: [],
+								needsManual: [
+									{
+										path: packageManifestPath,
+										message: credentialStampConvertMessages.invalidManifest,
+									},
+								],
+								sealReady: false,
+								blockingFailures: [],
+								skippedHoldout: false,
+							},
+						}
+					}),
+			),
+		)
+		if (completion3.kind === 'return') return completion3.value
 	}
 
-	const plan = await planCredentialStampSeal(files)
+	const plan = yield* planCredentialStampSeal(files)
 	const sealReady =
 		plan.blockingFailures.length === 0 && plan.uninferableKeys.length === 0
 
@@ -269,4 +299,4 @@ export async function convertCredentialStampFiles(input: {
 		blockingFailures: [],
 		skippedHoldout: false,
 	}
-}
+})

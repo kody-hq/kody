@@ -7,6 +7,8 @@
  * opt-ins by migration 0195), so nobody migrates anything by hand.
  * Remove when: every secret credential row has a stored placement (null placements backfilled).
  */
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { SecretPlacementError } from '#mcp/secrets/secret-placement.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
@@ -56,17 +58,19 @@ export function effectiveFillPlacement(
 	return hasPart ? effective : {}
 }
 
-export async function resolveEffectiveFillPlacement(input: {
+export const resolveEffectiveFillPlacement = Effect.fn(
+	'fill-placement-enforcement.resolveEffectiveFillPlacement',
+)(function* (input: {
 	db: D1Database
 	credentialId: string | null
 	stored: CredentialFillPlacement | null
-}): Promise<CredentialFillPlacement | null> {
+}): Effect.fn.Return<CredentialFillPlacement | null, unknown> {
 	if (!placementNeedsOptIn(input.stored)) return input.stored
 	const optIn = input.credentialId
-		? await readFillPlacementOptIn(input.db, input.credentialId)
+		? yield* readFillPlacementOptIn(input.db, input.credentialId)
 		: noFillPlacementOptIn
 	return effectiveFillPlacement(input.stored, optIn)
-}
+})
 
 /**
  * What a refusal can link to. Only the owner can approve a wider placement;
@@ -130,11 +134,20 @@ function partPhrase(site: CredentialFillSite) {
 }
 
 function safeLink(build: () => string) {
-	try {
-		return build()
-	} catch {
-		return null
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				return build()
+			},
+			catch: (error) => error,
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return null
+			},
+		},
+	)
 }
 
 function refusalHint(input: {

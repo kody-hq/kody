@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -114,13 +115,15 @@ function seedFleet() {
 
 async function scanFleet(env: Env) {
 	const scan = (runId?: string) =>
-		runCredentialInventoryScanStep({
-			env,
-			baseUrl: 'https://heykody.dev',
-			initiatedByUserId: 'admin-1',
-			runId,
-			limit: 2,
-		})
+		Effect.runPromise(
+			runCredentialInventoryScanStep({
+				env,
+				baseUrl: 'https://heykody.dev',
+				initiatedByUserId: 'admin-1',
+				runId,
+				limit: 2,
+			}),
+		)
 	const first = await scan()
 	expect(first).toEqual({
 		runId: expect.any(String),
@@ -128,7 +131,9 @@ async function scanFleet(env: Env) {
 		page: { scanned: 2, unpublished: 0, failed: 0 },
 	})
 	await expect(
-		runCredentialBackfill({ env, runId: first.runId, dryRun: true }),
+		Effect.runPromise(
+			runCredentialBackfill({ env, runId: first.runId, dryRun: true }),
+		),
 	).rejects.toThrow('still scanning')
 	expect((await scan(first.runId)).page).toEqual({
 		scanned: 0,
@@ -180,7 +185,9 @@ test('the inventory counts every placeholder and attributes it to credential ids
 	const { sqlite, env } = seedFleet()
 	const runId = await scanFleet(env)
 
-	const { report } = await getCredentialInventoryReport(env.APP_DB, runId)
+	const { report } = await Effect.runPromise(
+		getCredentialInventoryReport(env.APP_DB, runId),
+	)
 	expect(report).toEqual({
 		packages: {
 			scanned: 2,
@@ -264,31 +271,37 @@ test('the backfill fills only unset provider and inject columns from consistent 
 	const runId = await scanFleet(env)
 	const before = credentialFields(sqlite)
 
-	const withFailure = await runCredentialBackfill({
-		env,
-		runId,
-		dryRun: true,
-	})
+	const withFailure = await Effect.runPromise(
+		runCredentialBackfill({
+			env,
+			runId,
+			dryRun: true,
+		}),
+	)
 	expect(withFailure.counts.failedPackages).toBe(1)
 	await expect(
-		runCredentialBackfill({ env, runId, dryRun: false }),
+		Effect.runPromise(runCredentialBackfill({ env, runId, dryRun: false })),
 	).rejects.toThrow('failed to scan 1 package(s)')
 	expect(credentialFields(sqlite)).toEqual(before)
 
 	sources.set('source-pkg-4', { published: false, files: {} })
 	const cleanRunId = (
-		await runCredentialInventoryScanStep({
-			env,
-			baseUrl: 'https://heykody.dev',
-			initiatedByUserId: 'admin-1',
-			limit: 10,
-		})
+		await Effect.runPromise(
+			runCredentialInventoryScanStep({
+				env,
+				baseUrl: 'https://heykody.dev',
+				initiatedByUserId: 'admin-1',
+				limit: 10,
+			}),
+		)
 	).runId
-	const dryRun = await runCredentialBackfill({
-		env,
-		runId: cleanRunId,
-		dryRun: true,
-	})
+	const dryRun = await Effect.runPromise(
+		runCredentialBackfill({
+			env,
+			runId: cleanRunId,
+			dryRun: true,
+		}),
+	)
 	expect(dryRun).toEqual({
 		runId: cleanRunId,
 		dryRun: true,
@@ -318,11 +331,13 @@ test('the backfill fills only unset provider and inject columns from consistent 
 	})
 	expect(credentialFields(sqlite)).toEqual(before)
 
-	const applied = await runCredentialBackfill({
-		env,
-		runId: cleanRunId,
-		dryRun: false,
-	})
+	const applied = await Effect.runPromise(
+		runCredentialBackfill({
+			env,
+			runId: cleanRunId,
+			dryRun: false,
+		}),
+	)
 	expect(applied.counts).toEqual(dryRun.counts)
 	expect(applied.writtenRows).toBe(6)
 	const bearer = {
@@ -347,11 +362,13 @@ test('the backfill fills only unset provider and inject columns from consistent 
 		's-weather': { provider: null, inject: { kind: 'query', param: 'appid' } },
 	})
 
-	const again = await runCredentialBackfill({
-		env,
-		runId: cleanRunId,
-		dryRun: false,
-	})
+	const again = await Effect.runPromise(
+		runCredentialBackfill({
+			env,
+			runId: cleanRunId,
+			dryRun: false,
+		}),
+	)
 	expect(again.writtenRows).toBe(0)
 	expect(again.counts.provider).toMatchObject({ write: 0, alreadySet: 4 })
 	expect(again.counts.inject).toMatchObject({ write: 0, alreadySet: 3 })
@@ -376,22 +393,26 @@ test('an apply with failed packages proceeds only when it acknowledges exactly t
 		[...failed, 'some-other-package'],
 	]) {
 		await expect(
-			runCredentialBackfill({
-				env,
-				runId,
-				dryRun: false,
-				acknowledgedFailedPackageIds,
-			}),
+			Effect.runPromise(
+				runCredentialBackfill({
+					env,
+					runId,
+					dryRun: false,
+					acknowledgedFailedPackageIds,
+				}),
+			),
 		).rejects.toThrow('acknowledgedFailedPackageIds')
 	}
 	expect(credentialFields(sqlite)).toEqual(before)
 
-	const applied = await runCredentialBackfill({
-		env,
-		runId,
-		dryRun: false,
-		acknowledgedFailedPackageIds: failed,
-	})
+	const applied = await Effect.runPromise(
+		runCredentialBackfill({
+			env,
+			runId,
+			dryRun: false,
+			acknowledgedFailedPackageIds: failed,
+		}),
+	)
 	expect(applied.counts.failedPackages).toBe(1)
 	expect(applied.writtenRows).toBeGreaterThan(0)
 	expect(credentialFields(sqlite)).not.toEqual(before)

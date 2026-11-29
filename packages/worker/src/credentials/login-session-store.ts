@@ -14,6 +14,11 @@
  * retry-after instead of running the exchange again, and `invalid_grant`
  * stops the exchange until a new revision (a saved value) replaces it.
  */
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	decryptLoginCredentialSession,
@@ -117,29 +122,33 @@ function isFailureKind(value: unknown): value is LoginFailureKind {
 	)
 }
 
-async function readLoginFailure(
-	db: D1Database,
-	input: SessionKey,
-): Promise<LoginFailure | null> {
-	const row = await db
-		.prepare(
-			`SELECT failure_kind, failure_count, retry_after
+const readLoginFailure = Effect.fn('login-session-store.readLoginFailure')(
+	function* (
+		db: D1Database,
+		input: SessionKey,
+	): Effect.fn.Return<LoginFailure | null, unknown> {
+		const row = yield* d1('login-session-store.readLoginFailure.first', () =>
+			db
+				.prepare(
+					`SELECT failure_kind, failure_count, retry_after
 			FROM login_credential_sessions
 			WHERE credential_id = ? AND user_id = ? AND failure_revision = ?`,
-		)
-		.bind(input.credentialId, input.ownerId, input.revision)
-		.first<{
-			failure_kind: string | null
-			failure_count: number | null
-			retry_after: number | null
-		}>()
-	if (!row || !isFailureKind(row.failure_kind)) return null
-	return {
-		kind: row.failure_kind,
-		count: row.failure_count ?? 1,
-		retryAfter: row.retry_after,
-	}
-}
+				)
+				.bind(input.credentialId, input.ownerId, input.revision)
+				.first<{
+					failure_kind: string | null
+					failure_count: number | null
+					retry_after: number | null
+				}>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!row || !isFailureKind(row.failure_kind)) return null
+		return {
+			kind: row.failure_kind,
+			count: row.failure_count ?? 1,
+			retryAfter: row.retry_after,
+		}
+	},
+)
 
 /**
  * Throws when a recorded failure means this caller must not run the exchange
@@ -166,7 +175,9 @@ function refuseWhileCoolingDown(
  * and releases the lease. Returns the error callers see: needs-reconnect for
  * `invalid_grant`, otherwise the failure with its retry-after.
  */
-async function recordFailureUnderLease(
+const recordFailureUnderLease = Effect.fn(
+	'login-session-store.recordFailureUnderLease',
+)(function* (
 	input: SessionKey & {
 		db: D1Database
 		leaseId: string
@@ -186,25 +197,29 @@ async function recordFailureUnderLease(
 				)
 	const delayMs = Math.max(loginFailureBackoffMs(count), providerMs)
 	const needsReconnect = input.error.invalidGrant
-	const result = await input.db
-		.prepare(
-			`UPDATE login_credential_sessions
+	const result = yield* d1(
+		'login-session-store.recordFailureUnderLease.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE login_credential_sessions
 			SET failure_revision = ?, failure_kind = ?, failure_count = ?,
 				retry_after = ?, lease_id = NULL, lease_expires_at = NULL,
 				updated_at = ?
 			WHERE credential_id = ? AND user_id = ? AND lease_id = ?`,
-		)
-		.bind(
-			input.revision,
-			needsReconnect ? 'needs_reconnect' : 'exchange',
-			count,
-			needsReconnect ? null : input.now + delayMs,
-			new Date(input.now).toISOString(),
-			input.credentialId,
-			input.ownerId,
-			input.leaseId,
-		)
-		.run()
+				)
+				.bind(
+					input.revision,
+					needsReconnect ? 'needs_reconnect' : 'exchange',
+					count,
+					needsReconnect ? null : input.now + delayMs,
+					new Date(input.now).toISOString(),
+					input.credentialId,
+					input.ownerId,
+					input.leaseId,
+				)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		recorded: (result.meta.changes ?? 0) > 0,
 		error: needsReconnect
@@ -213,100 +228,126 @@ async function recordFailureUnderLease(
 					retryAfterSeconds: Math.ceil(delayMs / 1000),
 				}),
 	}
-}
+})
 
 /**
  * After the gateway retried a request with a freshly exchanged session:
  * another 401 records a `rejected` failure (with backoff) so the next 401
  * does not run the exchange again until it passes; success clears it.
  */
-export async function recordRetriedLoginSession(
+export const recordRetriedLoginSession = Effect.fn(
+	'login-session-store.recordRetriedLoginSession',
+)(function* (
 	env: Pick<SessionEnv, 'APP_DB'>,
 	input: { sessionId: string; rejected: boolean; now?: number },
 ) {
 	const db = env.APP_DB
 	if (!input.rejected) {
-		await db
-			.prepare(
-				`UPDATE login_credential_sessions
+		yield* d1('login-session-store.recordRetriedLoginSession.run', () =>
+			db
+				.prepare(
+					`UPDATE login_credential_sessions
 				SET failure_revision = NULL, failure_kind = NULL, failure_count = NULL,
 					retry_after = NULL
 				WHERE session_id = ? AND failure_kind = 'rejected'`,
-			)
-			.bind(input.sessionId)
-			.run()
+				)
+				.bind(input.sessionId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 		return
 	}
-	const row = await db
-		.prepare(
-			`SELECT revision, failure_revision, failure_kind, failure_count
+	const row = yield* d1(
+		'login-session-store.recordRetriedLoginSession.first',
+		() =>
+			db
+				.prepare(
+					`SELECT revision, failure_revision, failure_kind, failure_count
 			FROM login_credential_sessions WHERE session_id = ?`,
-		)
-		.bind(input.sessionId)
-		.first<{
-			revision: string | null
-			failure_revision: string | null
-			failure_kind: string | null
-			failure_count: number | null
-		}>()
+				)
+				.bind(input.sessionId)
+				.first<{
+					revision: string | null
+					failure_revision: string | null
+					failure_kind: string | null
+					failure_count: number | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row?.revision) return
-	const now = input.now ?? Date.now()
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const count =
 		row.failure_kind === 'rejected' && row.failure_revision === row.revision
 			? (row.failure_count ?? 0) + 1
 			: 1
-	await db
-		.prepare(
-			`UPDATE login_credential_sessions
+	yield* d1('login-session-store.recordRetriedLoginSession.run', () =>
+		db
+			.prepare(
+				`UPDATE login_credential_sessions
 			SET failure_revision = revision, failure_kind = 'rejected',
 				failure_count = ?, retry_after = ?, updated_at = ?
 			WHERE session_id = ?`,
-		)
-		.bind(
-			count,
-			now + loginFailureBackoffMs(count),
-			new Date(now).toISOString(),
-			input.sessionId,
-		)
-		.run()
-}
+			)
+			.bind(
+				count,
+				now + loginFailureBackoffMs(count),
+				new Date(now).toISOString(),
+				input.sessionId,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function readStoredLoginSession(
+export const readStoredLoginSession = Effect.fn(
+	'login-session-store.readStoredLoginSession',
+)(function* (
 	input: SessionKey & { env: SessionEnv; now?: number },
-): Promise<StoredLoginSession | null> {
-	const row = await input.env.APP_DB.prepare(
-		`SELECT revision, session_id, session_encrypted, expires_at
+): Effect.fn.Return<StoredLoginSession | null, unknown> {
+	const row = yield* d1(
+		'login-session-store.readStoredLoginSession.first',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT revision, session_id, session_encrypted, expires_at
 		FROM login_credential_sessions
 		WHERE credential_id = ? AND user_id = ?`,
-	)
-		.bind(input.credentialId, input.ownerId)
-		.first<{
-			revision: string | null
-			session_id: string | null
-			session_encrypted: string | null
-			expires_at: number | null
-		}>()
+			)
+				.bind(input.credentialId, input.ownerId)
+				.first<{
+					revision: string | null
+					session_id: string | null
+					session_encrypted: string | null
+					expires_at: number | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (
 		!row ||
 		row.revision !== input.revision ||
 		!row.session_id ||
 		!row.session_encrypted ||
 		row.expires_at === null ||
-		row.expires_at <= (input.now ?? Date.now())
+		row.expires_at <= (input.now ?? (yield* Clock.currentTimeMillis))
 	) {
 		return null
 	}
-	try {
-		const token = await decryptLoginCredentialSession(
-			input.env,
-			row.session_encrypted,
-			loginCredentialSessionContext(input),
+	const {
+		session_id: sessionId,
+		session_encrypted: encrypted,
+		expires_at: expiresAt,
+	} = row
+	return yield* Effect.gen(function* () {
+		const token = yield* legacy('decryptLoginCredentialSession', () =>
+			decryptLoginCredentialSession(
+				input.env,
+				encrypted,
+				loginCredentialSessionContext(input),
+			),
 		)
-		return { sessionId: row.session_id, token, expiresAt: row.expires_at }
-	} catch {
-		return null
-	}
-}
+		return { sessionId, token, expiresAt }
+	}).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			() => Effect.succeed(null),
+		),
+	)
+})
 
 /** The credential still exists, undeleted, under this owner. */
 const liveCredentialSql = `SELECT 1 FROM secret_entries AS e
@@ -314,15 +355,19 @@ const liveCredentialSql = `SELECT 1 FROM secret_entries AS e
 	WHERE e.id = ? AND b.user_id = ?
 		AND e.deleted_at IS NULL AND b.deleted_at IS NULL`
 
-async function credentialIsLive(db: D1Database, input: SessionKey) {
-	const row = await db
-		.prepare(liveCredentialSql)
-		.bind(input.credentialId, input.ownerId)
-		.first()
-	return row !== null
-}
+const credentialIsLive = Effect.fn('login-session-store.credentialIsLive')(
+	function* (db: D1Database, input: SessionKey) {
+		const row = yield* d1('login-session-store.credentialIsLive.first', () =>
+			db
+				.prepare(liveCredentialSql)
+				.bind(input.credentialId, input.ownerId)
+				.first(),
+		).pipe(Effect.mapError(outboundCause))
+		return row !== null
+	},
+)
 
-async function claimLease(
+const claimLease = Effect.fn('login-session-store.claimLease')(function* (
 	input: SessionKey & {
 		db: D1Database
 		leaseId: string
@@ -330,9 +375,10 @@ async function claimLease(
 		leaseMs: number
 	},
 ) {
-	const result = await input.db
-		.prepare(
-			`INSERT INTO login_credential_sessions
+	const result = yield* d1('login-session-store.claimLease.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO login_credential_sessions
 				(credential_id, user_id, lease_id, lease_expires_at, updated_at)
 			SELECT ?, ?, ?, ?, ?
 			WHERE EXISTS (${liveCredentialSql})
@@ -344,35 +390,38 @@ async function claimLease(
 			WHERE login_credential_sessions.lease_id IS NULL
 				OR login_credential_sessions.lease_expires_at IS NULL
 				OR login_credential_sessions.lease_expires_at <= ?`,
-		)
-		.bind(
-			input.credentialId,
-			input.ownerId,
-			input.leaseId,
-			input.now + input.leaseMs,
-			new Date(input.now).toISOString(),
-			input.credentialId,
-			input.ownerId,
-			input.now,
-		)
-		.run()
+			)
+			.bind(
+				input.credentialId,
+				input.ownerId,
+				input.leaseId,
+				input.now + input.leaseMs,
+				new Date(input.now).toISOString(),
+				input.credentialId,
+				input.ownerId,
+				input.now,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-async function releaseLease(
+const releaseLease = Effect.fn('login-session-store.releaseLease')(function* (
 	db: D1Database,
 	credentialId: string,
 	leaseId: string,
 ) {
-	await db
-		.prepare(
-			`UPDATE login_credential_sessions
+	yield* d1('login-session-store.releaseLease.run', () =>
+		db
+			.prepare(
+				`UPDATE login_credential_sessions
 			SET lease_id = NULL, lease_expires_at = NULL
 			WHERE credential_id = ? AND lease_id = ?`,
-		)
-		.bind(credentialId, leaseId)
-		.run()
-}
+			)
+			.bind(credentialId, leaseId)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /** A success clears exchange failures but keeps a `rejected` one's backoff. */
 const keepRejectedFailure = [
@@ -392,13 +441,18 @@ const keepRejectedFailure = [
  * replacement value, the value write and the session write run in one batch,
  * and the session lands only when the value write did.
  */
-async function writeSessionUnderLease(
+const writeSessionUnderLease = Effect.fn(
+	'login-session-store.writeSessionUnderLease',
+)(function* (
 	input: SessionKey & {
 		env: SessionEnv
 		leaseId: string
 		session: LoginSession
 	},
-): Promise<{ sessionId: string | null; valueReplaced: boolean }> {
+): Effect.fn.Return<
+	{ sessionId: string | null; valueReplaced: boolean },
+	unknown
+> {
 	const db = input.env.APP_DB
 	const { replacement, expiresAt } = input.session
 	const revision = replacement?.revision ?? input.revision
@@ -406,10 +460,12 @@ async function writeSessionUnderLease(
 	const encrypted =
 		expiresAt === null
 			? null
-			: await encryptLoginCredentialSession(
-					input.env,
-					input.session.token,
-					loginCredentialSessionContext({ ...input, revision }),
+			: yield* legacy('encryptLoginCredentialSession', () =>
+					encryptLoginCredentialSession(
+						input.env,
+						input.session.token,
+						loginCredentialSessionContext({ ...input, revision }),
+					),
 				)
 	const guard = replacement
 		? `AND EXISTS (SELECT 1 FROM secret_entries WHERE id = ? AND encrypted_value = ?)`
@@ -430,25 +486,28 @@ async function writeSessionUnderLease(
 			sessionId,
 			encrypted,
 			expiresAt,
-			new Date().toISOString(),
+			new Date(yield* Clock.currentTimeMillis).toISOString(),
 			input.credentialId,
 			input.ownerId,
 			input.leaseId,
 			...guardBindings,
 		)
 	if (!replacement) {
-		const result = await sessionWrite.run()
+		const result = yield* d1(
+			'login-session-store.writeSessionUnderLease.run',
+			() => sessionWrite.run(),
+		).pipe(Effect.mapError(outboundCause))
 		return {
 			sessionId: (result.meta.changes ?? 0) > 0 ? sessionId : null,
 			valueReplaced: false,
 		}
 	}
-	const [valueResult, sessionResult] = await db.batch([
-		replacement.valueStatement,
-		sessionWrite,
-	])
+	const [valueResult, sessionResult] = yield* d1(
+		'login-session-store.writeSessionUnderLease.batch',
+		() => db.batch([replacement.valueStatement, sessionWrite]),
+	).pipe(Effect.mapError(outboundCause))
 	const valueReplaced = (valueResult?.meta.changes ?? 0) > 0
-	if (!valueReplaced) await releaseLease(db, input.credentialId, input.leaseId)
+	if (!valueReplaced) yield* releaseLease(db, input.credentialId, input.leaseId)
 	return {
 		sessionId:
 			valueReplaced && (sessionResult?.meta.changes ?? 0) > 0
@@ -456,23 +515,23 @@ async function writeSessionUnderLease(
 				: null,
 		valueReplaced,
 	}
-}
+})
 
 /** Drops the stored session only if it is still the one a host rejected. */
-async function dropRejectedSession(
-	db: D1Database,
-	credentialId: string,
-	sessionId: string,
-) {
-	await db
-		.prepare(
-			`UPDATE login_credential_sessions
+const dropRejectedSession = Effect.fn(
+	'login-session-store.dropRejectedSession',
+)(function* (db: D1Database, credentialId: string, sessionId: string) {
+	yield* d1('login-session-store.dropRejectedSession.run', () =>
+		db
+			.prepare(
+				`UPDATE login_credential_sessions
 			SET session_id = NULL, session_encrypted = NULL, expires_at = NULL
 			WHERE credential_id = ? AND session_id = ?`,
-		)
-		.bind(credentialId, sessionId)
-		.run()
-}
+			)
+			.bind(credentialId, sessionId)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * The credential's live session: a stored one for this revision, or one
@@ -481,38 +540,40 @@ async function dropRejectedSession(
  * `rejectedSessionId` (a host answered 401 to it) is dropped first, unless
  * another caller already replaced it, in which case its session is reused.
  */
-export async function obtainLoginSession(
+export const obtainLoginSession = Effect.fn(
+	'login-session-store.obtainLoginSession',
+)(function* (
 	input: SessionKey & {
 		env: SessionEnv
-		exchange: () => Promise<LoginSession>
+		exchange: () => Effect.Effect<LoginSession, unknown>
 		/** A single-request exchange shares throttling, but never reads or saves a token. */
 		cacheSession?: false
 		/** Whether the credential still matches what the caller read. */
-		isCurrent?: () => Promise<boolean>
+		isCurrent?: () => Effect.Effect<boolean, unknown>
 		rejectedSessionId?: string | null
 		leaseMs?: number
 		pollMs?: number
 	},
-): Promise<ObtainedLoginSession> {
+): Effect.fn.Return<ObtainedLoginSession, unknown> {
 	const leaseMs = input.leaseMs ?? defaultLeaseMs
 	const pollMs = input.pollMs ?? defaultPollMs
-	const deadline = Date.now() + leaseMs * 2
+	const deadline = (yield* Clock.currentTimeMillis) + leaseMs * 2
 	const leaseId = crypto.randomUUID()
 	const rejected = Boolean(input.rejectedSessionId)
 	const cacheSession = input.cacheSession !== false
 	if (input.rejectedSessionId) {
-		refuseWhileCoolingDown(await readLoginFailure(input.env.APP_DB, input), {
-			now: Date.now(),
+		refuseWhileCoolingDown(yield* readLoginFailure(input.env.APP_DB, input), {
+			now: yield* Clock.currentTimeMillis,
 			rejected,
 		})
-		await dropRejectedSession(
+		yield* dropRejectedSession(
 			input.env.APP_DB,
 			input.credentialId,
 			input.rejectedSessionId,
 		)
 	}
 	for (;;) {
-		const stored = cacheSession ? await readStoredLoginSession(input) : null
+		const stored = cacheSession ? yield* readStoredLoginSession(input) : null
 		if (stored) {
 			return {
 				session: stored,
@@ -521,13 +582,13 @@ export async function obtainLoginSession(
 				valueReplaced: false,
 			}
 		}
-		refuseWhileCoolingDown(await readLoginFailure(input.env.APP_DB, input), {
-			now: Date.now(),
+		refuseWhileCoolingDown(yield* readLoginFailure(input.env.APP_DB, input), {
+			now: yield* Clock.currentTimeMillis,
 			rejected,
 		})
-		const now = Date.now()
+		const now = yield* Clock.currentTimeMillis
 		if (
-			await claimLease({
+			yield* claimLease({
 				...input,
 				db: input.env.APP_DB,
 				leaseId,
@@ -536,82 +597,104 @@ export async function obtainLoginSession(
 			})
 		) {
 			let leaseCleared = false
-			try {
-				// The holder may have published between the read and the claim.
-				const storedAfterClaim = cacheSession
-					? await readStoredLoginSession(input)
-					: null
-				if (storedAfterClaim) {
-					return {
-						session: storedAfterClaim,
-						source: 'stored',
-						sessionId: storedAfterClaim.sessionId,
-						valueReplaced: false,
+			{
+				const completion2 = yield* Effect.gen(function* () {
+					// The holder may have published between the read and the claim.
+					const storedAfterClaim = cacheSession
+						? yield* readStoredLoginSession(input)
+						: null
+					if (storedAfterClaim) {
+						return {
+							kind: 'return' as const,
+							value: {
+								session: storedAfterClaim,
+								source: 'stored' as const,
+								sessionId: storedAfterClaim.sessionId,
+								valueReplaced: false,
+							},
+						}
 					}
-				}
-				// A rotation may have committed after the caller read the credential.
-				const failure = await readLoginFailure(input.env.APP_DB, input)
-				refuseWhileCoolingDown(failure, { now: Date.now(), rejected })
-				if (input.isCurrent && !(await input.isCurrent())) {
-					throw new StaleLoginCredentialError()
-				}
-				let session: LoginSession
-				try {
-					session = await input.exchange()
-				} catch (error) {
-					if (!(error instanceof CredentialLoginFailedError)) throw error
-					const recorded = await recordFailureUnderLease({
-						...input,
-						db: input.env.APP_DB,
-						leaseId,
-						error,
-						previous: failure,
-						now: Date.now(),
+					// A rotation may have committed after the caller read the credential.
+					const failure = yield* readLoginFailure(input.env.APP_DB, input)
+					refuseWhileCoolingDown(failure, {
+						now: yield* Clock.currentTimeMillis,
+						rejected,
 					})
-					leaseCleared = recorded.recorded
-					throw recorded.error
-				}
-				if (!cacheSession) {
-					await input.env.APP_DB.prepare(
-						`DELETE FROM login_credential_sessions
-						WHERE credential_id = ? AND user_id = ? AND lease_id = ?`,
-					)
-						.bind(input.credentialId, input.ownerId, leaseId)
-						.run()
-					leaseCleared = true
-				}
-				if (
-					!cacheSession ||
-					(session.expiresAt === null && !session.replacement)
-				) {
-					return {
-						session,
-						source: 'new',
-						sessionId: null,
-						valueReplaced: false,
+					if (input.isCurrent && !(yield* input.isCurrent())) {
+						return yield* Effect.fail(new StaleLoginCredentialError())
 					}
-				}
-				const written = await writeSessionUnderLease({
-					...input,
-					leaseId,
-					session,
-				})
-				leaseCleared = true
-				return { session, source: 'new', ...written }
-			} finally {
-				if (!leaseCleared) {
-					await releaseLease(input.env.APP_DB, input.credentialId, leaseId)
-				}
+
+					const session = yield* Effect.suspend(input.exchange).pipe(
+						Effect.catch((error) =>
+							Effect.gen(function* () {
+								if (!(error instanceof CredentialLoginFailedError))
+									return yield* Effect.fail(error)
+								const recorded = yield* recordFailureUnderLease({
+									...input,
+									db: input.env.APP_DB,
+									leaseId,
+									error,
+									previous: failure,
+									now: yield* Clock.currentTimeMillis,
+								})
+								leaseCleared = recorded.recorded
+								return yield* Effect.fail(recorded.error)
+							}),
+						),
+					)
+					if (!cacheSession) {
+						yield* d1('login-session-store.obtainLoginSession.run', () =>
+							input.env.APP_DB.prepare(
+								`DELETE FROM login_credential_sessions
+						WHERE credential_id = ? AND user_id = ? AND lease_id = ?`,
+							)
+								.bind(input.credentialId, input.ownerId, leaseId)
+								.run(),
+						).pipe(Effect.mapError(outboundCause))
+						leaseCleared = true
+					}
+					if (
+						!cacheSession ||
+						(session.expiresAt === null && !session.replacement)
+					) {
+						return {
+							kind: 'return' as const,
+							value: {
+								session,
+								source: 'new' as const,
+								sessionId: null,
+								valueReplaced: false,
+							},
+						}
+					}
+					const written = yield* writeSessionUnderLease({
+						...input,
+						leaseId,
+						session,
+					})
+					leaseCleared = true
+					return {
+						kind: 'return' as const,
+						value: { session, source: 'new' as const, ...written },
+					}
+				}).pipe(
+					Effect.onExit(() =>
+						leaseCleared
+							? Effect.void
+							: releaseLease(input.env.APP_DB, input.credentialId, leaseId),
+					),
+				)
+				if (completion2.kind === 'return') return completion2.value
 			}
 		}
-		if (!(await credentialIsLive(input.env.APP_DB, input))) {
-			throw new CredentialLoginFailedError(null)
+		if (!(yield* credentialIsLive(input.env.APP_DB, input))) {
+			return yield* Effect.fail(new CredentialLoginFailedError(null))
 		}
-		if (Date.now() + pollMs > deadline)
-			throw new CredentialLoginFailedError(null)
-		await new Promise((resolve) => setTimeout(resolve, pollMs))
+		if ((yield* Clock.currentTimeMillis) + pollMs > deadline)
+			return yield* Effect.fail(new CredentialLoginFailedError(null))
+		yield* Effect.sleep(pollMs)
 	}
-}
+})
 
 /** Statement that deletes the sessions of the credentials `credentialIdSql` selects. */
 export function deleteLoginSessionsStatement(

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 const stored = vi.hoisted(() => ({
@@ -97,16 +98,18 @@ test('a package with more bundles than one call reads spans pages without losing
 	const env = makeEnv()
 	const seen: Record<string, { bundles: number; reads: number }> = {}
 	const pages: Array<
-		Awaited<ReturnType<typeof runListedPackageFetchBindingScan>>
+		Effect.Success<ReturnType<typeof runListedPackageFetchBindingScan>>
 	> = []
 	let cursor: string | null = null
 	do {
-		const page = await runListedPackageFetchBindingScan({
-			env,
-			cursor,
-			limit: 2,
-			bundlesPerCall: 3,
-		})
+		const page: (typeof pages)[number] = await Effect.runPromise(
+			runListedPackageFetchBindingScan({
+				env,
+				cursor,
+				limit: 2,
+				bundlesPerCall: 3,
+			}),
+		)
 		pages.push(page)
 		for (const entry of page.packages) {
 			const total = (seen[entry.packageId] ??= { bundles: 0, reads: 0 })
@@ -158,14 +161,18 @@ test('a package that fails ends the page so later packages are not read on the s
 	stored.rowsBySource = { 'source-b': ['b-1'], 'source-c': ['c-1'] }
 	stored.failingSourceId = 'source-a'
 	const env = makeEnv()
-	const first = await runListedPackageFetchBindingScan({ env, limit: 3 })
+	const first = await Effect.runPromise(
+		runListedPackageFetchBindingScan({ env, limit: 3 }),
+	)
 	expect(first.packages.map((entry) => entry.outcome)).toEqual(['failed'])
 	expect(first.nextCursor).toBe('a')
-	const second = await runListedPackageFetchBindingScan({
-		env,
-		cursor: first.nextCursor,
-		limit: 3,
-	})
+	const second = await Effect.runPromise(
+		runListedPackageFetchBindingScan({
+			env,
+			cursor: first.nextCursor,
+			limit: 3,
+		}),
+	)
 	expect(second.packages.map((entry) => entry.packageId)).toEqual(['b', 'c'])
 	expect(second.nextCursor).toBeNull()
 })

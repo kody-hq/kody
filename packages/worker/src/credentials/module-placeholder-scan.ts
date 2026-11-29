@@ -3,6 +3,12 @@
  * placeholder shapes, an AST walk, and the string constants a name can be
  * built from.
  */
+import * as Cause from 'effect/Cause'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { isInertExamplePlaceholder } from '#mcp/secrets/placeholders.ts'
 import {
 	parseModuleSourceAllowingTypeAssertions,
@@ -493,12 +499,15 @@ function normalizePackageEntryPath(value: string) {
  */
 function collectManifestEntryPaths(manifestSource: string | undefined) {
 	if (manifestSource == null) return [] as Array<string>
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(manifestSource)
-	} catch {
+
+	const completion1 = Result.try({
+		try: () => JSON.parse(manifestSource),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion1)) {
 		return []
 	}
+	const parsed = completion1.success
 	if (!isPlainObject(parsed)) return []
 	const entries: Array<string> = []
 	const addPath = (value: unknown) => {
@@ -568,12 +577,15 @@ export function readPackageAppAssetsDirectory(
 	manifestSource: string | undefined,
 ): string | null {
 	if (manifestSource == null) return null
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(manifestSource)
-	} catch {
+
+	const completion2 = Result.try({
+		try: () => JSON.parse(manifestSource),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(completion2)) {
 		return null
 	}
+	const parsed = completion2.success
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return null
 	if (!isPlainObject(parsed.kody.app)) return null
 	const assets = parsed.kody.app.assets
@@ -604,7 +616,9 @@ export function isPackageAppAssetPath(
  * never imported). An asset that a server/runtime entry actually imports
  * stays scannable so credential stamps and server_eval still cover it.
  */
-export async function listScannableModulePaths(files: Record<string, string>) {
+export const listScannableModulePaths = Effect.fn(
+	'module-placeholder-scan.listScannableModulePaths',
+)(function* (files: Record<string, string>) {
 	const assetsDirectory = readPackageAppAssetsDirectory(
 		files[packageManifestPath],
 	)
@@ -631,7 +645,9 @@ export async function listScannableModulePaths(files: Record<string, string>) {
 		const path = queue.pop()!
 		if (runtime.has(path)) continue
 		runtime.add(path)
-		const specifiers = await collectBundlerResolvedSpecifiers(files[path]!)
+		const specifiers = yield* legacy('collectBundlerResolvedSpecifiers', () =>
+			collectBundlerResolvedSpecifiers(files[path]!),
+		)
 		if (specifiers == null) continue
 		for (const specifier of specifiers) {
 			const target = resolveRelativeModulePath(path, specifier, modulePathSet)
@@ -644,7 +660,7 @@ export async function listScannableModulePaths(files: Record<string, string>) {
 		if (isPackageAppAssetPath(path, assetsDirectory)) return false
 		return true
 	})
-}
+})
 
 const packageManifestPath = 'package.json'
 
@@ -940,7 +956,9 @@ function indexStillMatches(
  * reused for the same unchanged file map, so the several credential scans of
  * one publish check parse each module for constants only once.
  */
-export async function scannableModuleIndex(
+export const scannableModuleIndex = Effect.fn(
+	'module-placeholder-scan.scannableModuleIndex',
+)(function* (
 	files: Record<string, string>,
 	options: {
 		/**
@@ -950,7 +968,7 @@ export async function scannableModuleIndex(
 		 */
 		maxAstNodes?: number
 	} = {},
-): Promise<ScannableModuleIndex> {
+): Effect.fn.Return<ScannableModuleIndex, unknown> {
 	const cached = scannableModuleIndexes.get(files)
 	const maxAstNodes = options.maxAstNodes ?? Number.POSITIVE_INFINITY
 	if (
@@ -960,21 +978,23 @@ export async function scannableModuleIndex(
 	) {
 		return cached
 	}
-	const modulePaths = await listScannableModulePaths(files)
+	const modulePaths = yield* listScannableModulePaths(files)
 	const modulePathSet = new Set(modulePaths)
 	const summaries = new Map<string, ModuleConstantsSummary>()
 	const moduleAstNodes: Array<{ path: string; astNodes: number }> = []
 	let astNodes = 0
 	for (const path of modulePaths) {
-		const parsed = await parseModule(files[path]!)
+		const parsed = yield* parseModule(files[path]!)
 		const count = countAstNodes(parsed)
 		astNodes += count
 		moduleAstNodes.push({ path, astNodes: count })
 		if (astNodes > maxAstNodes) {
-			throw new ScannableModuleAstLimitError(
-				maxAstNodes,
-				modulePaths.length,
-				moduleAstNodes,
+			return yield* Effect.fail(
+				new ScannableModuleAstLimitError(
+					maxAstNodes,
+					modulePaths.length,
+					moduleAstNodes,
+				),
 			)
 		}
 		summaries.set(path, readModuleConstantsSummary(path, parsed, modulePathSet))
@@ -988,14 +1008,16 @@ export async function scannableModuleIndex(
 	}
 	scannableModuleIndexes.set(files, index)
 	return index
-}
+})
 
 /** The plan for a walk that visits every scannable module of `files`. */
-export async function planScannableModules(
+export const planScannableModules = Effect.fn(
+	'module-placeholder-scan.planScannableModules',
+)(function* (
 	files: Record<string, string>,
 	options: { maxAstNodes?: number } = {},
-): Promise<ScannableModulePlan> {
-	const index = await scannableModuleIndex(files, options)
+): Effect.fn.Return<ScannableModulePlan, unknown> {
+	const index = yield* scannableModuleIndex(files, options)
 	return {
 		modulePaths: [...index.modulePaths],
 		visit: index.moduleAstNodes.map(({ path, astNodes }) => ({
@@ -1004,7 +1026,7 @@ export async function planScannableModules(
 			constants: [...index.readConstants(path)],
 		})),
 	}
-}
+})
 
 /**
  * Make walks of `files` follow `plan`: they visit only `plan.visit`, with the
@@ -1036,15 +1058,17 @@ export function adoptScannableModulePlan(
  * that also reads modules the walk does not list uses this to cover each one
  * exactly once when the modules are split across walks.
  */
-export async function scannableModuleWalk(files: Record<string, string>) {
-	const index = await scannableModuleIndex(files)
+export const scannableModuleWalk = Effect.fn(
+	'module-placeholder-scan.scannableModuleWalk',
+)(function* (files: Record<string, string>) {
+	const index = yield* scannableModuleIndex(files)
 	const listed = new Set(index.modulePaths)
 	const { visitPaths } = index
 	return {
 		listed,
 		visits: (path: string) => visitPaths?.has(path) ?? true,
 	}
-}
+})
 
 function visitedModulePaths(index: ScannableModuleIndex) {
 	const { visitPaths } = index
@@ -1057,14 +1081,20 @@ type ModuleVisit = (
 	path: string,
 	parsed: AstNode | null,
 	constants: ReadonlyMap<string, string>,
-) => void | Promise<void>
+) => void | Effect.Effect<void, unknown>
+
+const visitModule = (
+	visit: ModuleVisit,
+	path: string,
+	parsed: AstNode | null,
+	constants: ReadonlyMap<string, string>,
+) => Effect.suspend(() => visit(path, parsed, constants) ?? Effect.void)
 
 type SharedModulePassWaiter = {
 	visit: ModuleVisit
 	/** Set when this visitor threw; it sees no more modules. */
 	failure: { error: unknown } | null
-	resolve: () => void
-	reject: (error: unknown) => void
+	done: Deferred.Deferred<void, unknown>
 }
 
 type SharedModulePass = {
@@ -1078,54 +1108,76 @@ const sharedModulePasses = new WeakMap<
 	SharedModulePass
 >()
 
-async function visitModulesOnce(
-	files: Record<string, string>,
-	paths: ReadonlyArray<string>,
-	readConstants: (path: string) => ReadonlyMap<string, string>,
-	waiters: ReadonlyArray<SharedModulePassWaiter>,
-) {
-	for (const path of paths) {
-		const parsed = await parseModule(files[path]!)
-		const constants = readConstants(path)
-		for (const waiter of waiters) {
-			if (waiter.failure) continue
-			try {
-				await waiter.visit(path, parsed, constants)
-			} catch (error) {
-				waiter.failure = { error }
+const visitModulesOnce = Effect.fn('module-placeholder-scan.visitModulesOnce')(
+	function* (
+		files: Record<string, string>,
+		paths: ReadonlyArray<string>,
+		readConstants: (path: string) => ReadonlyMap<string, string>,
+		waiters: ReadonlyArray<SharedModulePassWaiter>,
+	) {
+		for (const path of paths) {
+			const parsed = yield* parseModule(files[path]!)
+			const constants = readConstants(path)
+			for (const waiter of waiters) {
+				if (waiter.failure) continue
+				{
+					yield* Effect.gen(function* () {
+						yield* visitModule(waiter.visit, path, parsed, constants)
+					}).pipe(
+						Effect.catchCauseIf(
+							(cause) => !Cause.hasInterruptsOnly(cause),
+							(cause) =>
+								Effect.sync(() => {
+									const error = Cause.squash(cause)
+
+									waiter.failure = { error }
+								}),
+						),
+					)
+				}
 			}
 		}
-	}
-}
+	},
+)
 
-async function runSharedModulePass(
-	files: Record<string, string>,
-	pass: SharedModulePass,
-) {
+const runSharedModulePass = Effect.fn(
+	'module-placeholder-scan.runSharedModulePass',
+)(function* (files: Record<string, string>, pass: SharedModulePass) {
 	while (pass.active === 0 && pass.waiters.length > 0) {
 		const waiters = pass.waiters
 		pass.waiters = []
 		// Hold the pass open while it walks, so nothing starts a second walk.
 		pass.active = 1
-		try {
-			const index = await scannableModuleIndex(files)
-			await visitModulesOnce(
-				files,
-				[...visitedModulePaths(index)].sort(),
-				index.readConstants,
-				waiters,
+		{
+			yield* Effect.gen(function* () {
+				const index = yield* scannableModuleIndex(files)
+				yield* visitModulesOnce(
+					files,
+					[...visitedModulePaths(index)].sort(),
+					index.readConstants,
+					waiters,
+				)
+			}).pipe(
+				Effect.catchCauseIf(
+					(cause) => !Cause.hasInterruptsOnly(cause),
+					(cause) =>
+						Effect.sync(() => {
+							const error = Cause.squash(cause)
+
+							for (const waiter of waiters) waiter.failure ??= { error }
+						}),
+				),
 			)
-		} catch (error) {
-			for (const waiter of waiters) waiter.failure ??= { error }
 		}
 		// Every parked scan resumes only now, so none can finish mid-walk.
 		pass.active = waiters.length
 		for (const waiter of waiters) {
-			if (waiter.failure) waiter.reject(waiter.failure.error)
-			else waiter.resolve()
+			if (waiter.failure)
+				yield* Deferred.fail(waiter.done, waiter.failure.error)
+			else yield* Deferred.succeed(waiter.done, undefined)
 		}
 	}
-}
+})
 
 /**
  * Run several scans of the same `files` map so their
@@ -1140,38 +1192,47 @@ async function runSharedModulePass(
  * the same map; its scans join the running pass. Results come back in
  * `scans` order.
  */
-export async function shareModulePasses<
-	const Scans extends ReadonlyArray<() => unknown>,
+export const shareModulePasses = Effect.fn(
+	'module-placeholder-scan.shareModulePasses',
+)(function* <
+	const Scans extends ReadonlyArray<() => Effect.Effect<unknown, unknown>>,
 >(
 	files: Record<string, string>,
 	scans: Scans,
-): Promise<{ [Index in keyof Scans]: Awaited<ReturnType<Scans[Index]>> }> {
+): Effect.fn.Return<
+	{ [Index in keyof Scans]: Effect.Success<ReturnType<Scans[Index]>> },
+	unknown
+> {
 	const joined = sharedModulePasses.get(files)
 	const pass = joined ?? { active: 0, waiters: [] }
 	if (!joined) sharedModulePasses.set(files, pass)
 	// A joining scan is blocked on its own scans until they all finish.
 	pass.active += scans.length - (joined ? 1 : 0)
-	const settled = await Promise.allSettled(
-		scans.map(async (scan) => {
-			try {
-				return await scan()
-			} finally {
-				pass.active -= 1
-				void runSharedModulePass(files, pass)
-			}
-		}),
+	const settled = yield* Effect.forEach(
+		scans,
+		(scan) =>
+			Effect.suspend(scan).pipe(
+				Effect.ensuring(
+					Effect.gen(function* () {
+						pass.active -= 1
+						yield* runSharedModulePass(files, pass).pipe(Effect.orDie)
+					}),
+				),
+				Effect.exit,
+			),
+		{ concurrency: 'unbounded' },
 	)
 	if (joined) pass.active += 1
 	else sharedModulePasses.delete(files)
 	const results: Array<unknown> = []
 	for (const result of settled) {
-		if (result.status === 'rejected') throw result.reason
+		if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause)
 		results.push(result.value)
 	}
 	return results as {
-		[Index in keyof Scans]: Awaited<ReturnType<Scans[Index]>>
+		[Index in keyof Scans]: Effect.Success<ReturnType<Scans[Index]>>
 	}
-}
+})
 
 /**
  * Visit every scannable module (in {@link listScannableModulePaths} order, or
@@ -1180,36 +1241,29 @@ export async function shareModulePasses<
  * from each visit, never the AST. Inside {@link shareModulePasses} the walk
  * is shared with the other scans of the same map and always sorted.
  */
-export async function forEachScannableModule(
+export const forEachScannableModule = Effect.fn(
+	'module-placeholder-scan.forEachScannableModule',
+)(function* (
 	files: Record<string, string>,
 	visit: ModuleVisit,
 	options: { sorted?: boolean } = {},
 ) {
 	const pass = sharedModulePasses.get(files)
 	if (pass) {
-		await new Promise<void>((resolve, reject) => {
-			pass.waiters.push({
-				visit,
-				failure: null,
-				resolve,
-				reject,
-			})
-			pass.active -= 1
-			void runSharedModulePass(files, pass)
-		})
-		return
+		const done = yield* Deferred.make<void, unknown>()
+		pass.waiters.push({ visit, failure: null, done })
+		pass.active -= 1
+		yield* runSharedModulePass(files, pass)
+		return yield* Deferred.await(done)
 	}
-	const index = await scannableModuleIndex(files)
+	const index = yield* scannableModuleIndex(files)
 	const visited = visitedModulePaths(index)
 	const paths = options.sorted ? [...visited].sort() : visited
 	for (const path of paths) {
-		await visit(
-			path,
-			await parseModule(files[path]!),
-			index.readConstants(path),
-		)
+		const parsed = yield* parseModule(files[path]!)
+		yield* visitModule(visit, path, parsed, index.readConstants(path))
 	}
-}
+})
 
 function mapsEqual(
 	left: ReadonlyMap<string, string>,
@@ -1286,22 +1340,42 @@ export function getCalleeObjectName(callee: AstNode | undefined) {
 	return null
 }
 
-export async function parseModule(source: string) {
-	try {
-		return (await parseModuleSourceAllowingTypeAssertions(
-			source,
-		)) as unknown as AstNode
-	} catch {
-		return null
-	}
-}
+export const parseModule = Effect.fn('module-placeholder-scan.parseModule')(
+	function* (source: string) {
+		return yield* Effect.gen(function* () {
+			return (yield* legacy('parseModuleSourceAllowingTypeAssertions', () =>
+				parseModuleSourceAllowingTypeAssertions(source),
+			)) as unknown as AstNode
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				() =>
+					Effect.sync(() => {
+						return null
+					}),
+			),
+		)
+	},
+)
 
 /** The parser's message for a module {@link parseModule} returns null for. */
-export async function readModuleParseError(source: string) {
-	try {
-		await parseModuleSourceAllowingTypeAssertions(source)
+export const readModuleParseError = Effect.fn(
+	'module-placeholder-scan.readModuleParseError',
+)(function* (source: string) {
+	return yield* Effect.gen(function* () {
+		yield* legacy('parseModuleSourceAllowingTypeAssertions', () =>
+			parseModuleSourceAllowingTypeAssertions(source),
+		)
 		return null
-	} catch (error) {
-		return error instanceof Error ? error.message : String(error)
-	}
-}
+	}).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			(cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+
+					return error instanceof Error ? error.message : String(error)
+				}),
+		),
+	)
+})

@@ -1,3 +1,6 @@
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
+import assert from 'node:assert/strict'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -43,7 +46,7 @@ import * as stampPresence from './credential-stamp-presence.ts'
 import { resolveCredential } from './resolve-credential.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: () => {},
 }))
 
@@ -214,15 +217,15 @@ function enforcement(enabled: boolean) {
 }
 
 function stamp(present: boolean) {
-	vi.spyOn(stampPresence, 'packageCarriesCredentialStamp').mockResolvedValue(
-		present,
+	vi.spyOn(stampPresence, 'packageCarriesCredentialStamp').mockReturnValue(
+		Effect.succeed(present),
 	)
 }
 
 function declare(stored: Array<CredentialNeed>, fresh = stored) {
 	return vi
 		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
-		.mockImplementation(async (input) => (input.fresh ? fresh : stored))
+		.mockImplementation((input) => Effect.succeed(input.fresh ? fresh : stored))
 }
 
 test('with the flag off a team package fills any placeholder, as today', async () => {
@@ -313,12 +316,14 @@ test('stamp presence follows a package owned by another org', async () => {
 		user_id: t.acmeId,
 	} as unknown as Awaited<ReturnType<typeof entitySources.getEntitySourceById>>)
 	await expect(
-		stampPresence.packageCarriesCredentialStamp({
-			env: t.env,
-			request: null,
-			orgId: t.personalId,
-			packageId,
-		}),
+		Effect.runPromise(
+			stampPresence.packageCarriesCredentialStamp({
+				env: t.env,
+				request: null,
+				orgId: t.personalId,
+				packageId,
+			}),
+		),
 	).resolves.toBe(true)
 })
 
@@ -523,9 +528,10 @@ test('credential(key) in a team package needs the key declared', async () => {
 	})
 	enforcement(true)
 	declare([])
-	const refused = await openCredentialClient(
-		t.clientContext(t.acmeId, packageId),
-		{ key: 'resend' },
+	const refused = await Effect.runPromise(
+		openCredentialClient(t.clientContext(t.acmeId, packageId), {
+			key: 'resend',
+		}),
 	).then(
 		() => {
 			throw new Error('Expected a rejection.')
@@ -537,14 +543,18 @@ test('credential(key) in a team package needs the key declared', async () => {
 	})
 
 	await expect(
-		openCredentialClient(t.clientContext(t.acmeId, null), { key: 'resend' }),
+		Effect.runPromise(
+			openCredentialClient(t.clientContext(t.acmeId, null), { key: 'resend' }),
+		),
 	).resolves.toMatchObject({ key: 'resend' })
 
 	declare([need('resend', { kind: undefined })])
 	await expect(
-		openCredentialClient(t.clientContext(t.acmeId, packageId), {
-			key: 'resend',
-		}),
+		Effect.runPromise(
+			openCredentialClient(t.clientContext(t.acmeId, packageId), {
+				key: 'resend',
+			}),
+		),
 	).resolves.toMatchObject({ key: 'resend' })
 })
 
@@ -558,38 +568,42 @@ test('credential(key) checks the calling package even when a sibling entry decla
 	enforcement(true)
 	declare([])
 	await expect(
-		openCredentialClient(
-			{
-				...t.clientContext(t.acmeId, packageId),
-				runNeeds: async () =>
-					new Map(
-						savedCredentialNeeds([need('resend')]).map((item) => [
-							item.key,
-							item,
-						]),
-					),
-			},
-			{ key: 'resend' },
+		Effect.runPromise(
+			openCredentialClient(
+				{
+					...t.clientContext(t.acmeId, packageId),
+					runNeeds: async () =>
+						new Map(
+							savedCredentialNeeds([need('resend')]).map((item) => [
+								item.key,
+								item,
+							]),
+						),
+				},
+				{ key: 'resend' },
+			),
 		),
 	).rejects.toMatchObject({ body: { code: 'credential_need_undeclared' } })
 	// Reading the entry package's mappings does not widen declared use.
 	await expect(
-		openCredentialClient(
-			{
-				...t.clientContext(t.acmeId, packageId),
-				runNeeds: async () =>
-					new Map(
-						savedCredentialNeeds([need('resend')]).map((item) => [
-							item.key,
-							item,
-						]),
-					),
-				runEntries: async () => ({
-					packageIds: ['entry-package'],
-					entryByKey: new Map([['resend', 'entry-package']]),
-				}),
-			},
-			{ key: 'resend' },
+		Effect.runPromise(
+			openCredentialClient(
+				{
+					...t.clientContext(t.acmeId, packageId),
+					runNeeds: async () =>
+						new Map(
+							savedCredentialNeeds([need('resend')]).map((item) => [
+								item.key,
+								item,
+							]),
+						),
+					runEntries: async () => ({
+						packageIds: ['entry-package'],
+						entryByKey: new Map([['resend', 'entry-package']]),
+					}),
+				},
+				{ key: 'resend' },
+			),
 		),
 	).rejects.toMatchObject({ body: { code: 'credential_need_undeclared' } })
 })
@@ -604,12 +618,14 @@ test('credential(key) resolves a key only the fresh closure declares as declared
 	enforcement(true)
 	declare([], [need('MAIL', { kind: 'secret', provider: 'resend' })])
 	await expect(
-		openCredentialClient(
-			{
-				...t.clientContext(t.acmeId, packageId),
-				runNeeds: async () => new Map(),
-			},
-			{ key: 'MAIL' },
+		Effect.runPromise(
+			openCredentialClient(
+				{
+					...t.clientContext(t.acmeId, packageId),
+					runNeeds: async () => new Map(),
+				},
+				{ key: 'MAIL' },
+			),
 		),
 	).resolves.toMatchObject({ key: 'MAIL', name: 'resend' })
 })
@@ -628,9 +644,11 @@ test('credential.named is refused in a personal package limited to its declarati
 		name: '@bea/mailer',
 	})
 	const openNamed = (packageId: string) =>
-		openCredentialClient(t.clientContext(t.personalId, packageId), {
-			name: 'RESEND',
-		})
+		Effect.runPromise(
+			openCredentialClient(t.clientContext(t.personalId, packageId), {
+				name: 'RESEND',
+			}),
+		)
 
 	enforcement(false)
 	stamp(false)
@@ -674,12 +692,14 @@ test('a package with no artifact binding is unstamped', async () => {
 		name: '@acme/mailer',
 	})
 	await expect(
-		stampPresence.packageCarriesCredentialStamp({
-			env: t.env,
-			request: null,
-			orgId: t.acmeId,
-			packageId,
-		}),
+		Effect.runPromise(
+			stampPresence.packageCarriesCredentialStamp({
+				env: t.env,
+				request: null,
+				orgId: t.acmeId,
+				packageId,
+			}),
+		),
 	).resolves.toBe(false)
 })
 
@@ -741,10 +761,11 @@ test('a declared slot counts only when its kind can fill the use', () => {
 		[{ use: 'key', key: 'k' }, [need('other')], false],
 	]
 	for (const [reference, needs, declared] of cases) {
-		expect(
+		assert.equal(
 			isCredentialReferenceDeclared(reference, needs),
+			declared,
 			JSON.stringify(reference),
-		).toBe(declared)
+		)
 	}
 })
 
@@ -786,10 +807,11 @@ test('a prefix slot covers its key and key-purpose names, and nothing wider', ()
 		[{ use: 'provider', provider: 'google-work' }, [google], false],
 	]
 	for (const [reference, needs, declared] of cases) {
-		expect(
+		assert.equal(
 			isCredentialReferenceDeclared(reference, needs),
+			declared,
 			JSON.stringify(reference),
-		).toBe(declared)
+		)
 	}
 	// An exact slot wins over a prefix, and the longest prefix wins.
 	const exact = need('google-work', { kind: 'oauth' })
@@ -939,8 +961,12 @@ test("a commit held for approval does not widen the running code's declarations"
 	heldSource(t.acmeId)
 	const loadNeeds = vi
 		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
-		.mockImplementation(async (input) =>
-			input.source?.published_commit === 'held-commit' ? [need('RESEND')] : [],
+		.mockImplementation((input) =>
+			Effect.succeed(
+				input.source?.published_commit === 'held-commit'
+					? [need('RESEND')]
+					: [],
+			),
 		)
 	await expect(
 		t.fill({ orgId: t.acmeId, packageId, header: 'Bearer {{secret:RESEND}}' }),
@@ -970,12 +996,14 @@ test('stamp presence reads the commit everyone runs while a newer one is held', 
 		)
 	heldSource(t.acmeId)
 	await expect(
-		stampPresence.packageCarriesCredentialStamp({
-			env: t.env,
-			request: null,
-			orgId: t.acmeId,
-			packageId,
-		}),
+		Effect.runPromise(
+			stampPresence.packageCarriesCredentialStamp({
+				env: t.env,
+				request: null,
+				orgId: t.acmeId,
+				packageId,
+			}),
+		),
 	).resolves.toBe(false)
 	expect(readStamp).toHaveBeenCalledWith(
 		expect.objectContaining({ publishedCommit: 'served-commit' }),

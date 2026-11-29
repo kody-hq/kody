@@ -3,6 +3,7 @@
  * token's local read scope, all-or-nothing reads, and the Local reads list.
  * The fixture value is synthetic; assertions check it never lands in a row.
  */
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -123,23 +124,27 @@ async function setup() {
 		token: ApiTokenRecord
 		names: Array<string>
 	}) =>
-		readSecretsLocally({
-			env,
-			baseUrl: 'https://kody.example',
-			request: input.request,
-			token: input.token,
-			names: input.names,
-			command: 'get',
-			ip: '203.0.113.7',
-		})
+		Effect.runPromise(
+			readSecretsLocally({
+				env,
+				baseUrl: 'https://kody.example',
+				request: input.request,
+				token: input.token,
+				names: input.names,
+				command: 'get',
+				ip: '203.0.113.7',
+			}),
+		)
 	const turnOn = async (name: string) =>
-		setLocalReadEnabled({
-			db,
-			credentialId: await idOf(name),
-			orgId,
-			enabled: true,
-			userId: ownerStableId,
-		})
+		Effect.runPromise(
+			setLocalReadEnabled({
+				db,
+				credentialId: await idOf(name),
+				orgId,
+				enabled: true,
+				userId: ownerStableId,
+			}),
+		)
 	const allEventRows = async () =>
 		JSON.stringify(
 			(await db.prepare(`SELECT * FROM credential_local_read_events`).all())
@@ -178,7 +183,9 @@ test('a secret with local reads off is refused with a link to turn them on, and 
 			}),
 		],
 	})
-	const events = await listLocalReadEvents({ db: t.db, credentialId })
+	const events = await Effect.runPromise(
+		listLocalReadEvents({ db: t.db, credentialId }),
+	)
 	expect(events).toEqual([
 		expect.objectContaining({
 			outcome: 'refused',
@@ -205,11 +212,14 @@ test('a kody login token reads a secret with local reads on; the read is listed 
 	expect(result.values.map((entry) => entry.name)).toEqual(['databaseUrl'])
 	expect(result.values[0]?.value === fixtureValue).toBe(true)
 	const credentialId = await t.idOf('databaseUrl')
-	const events = await listLocalReadEvents({ db: t.db, credentialId })
+	const events = await Effect.runPromise(
+		listLocalReadEvents({ db: t.db, credentialId }),
+	)
 	expect(events).toEqual([expect.objectContaining({ outcome: 'allowed' })])
 	expect(await t.allEventRows()).not.toContain(fixtureValue)
 	expect(
-		(await readLocalReadSetting(t.db, credentialId))?.lastReadAt,
+		(await Effect.runPromise(readLocalReadSetting(t.db, credentialId)))
+			?.lastReadAt,
 	).toBeTruthy()
 })
 
@@ -322,9 +332,10 @@ test('only a website session with write access turns local reads on', async () =
 		enabled: true,
 	})
 	expect(memberSession.status).toBe(403)
-	expect((await readLocalReadSetting(t.db, credentialId))?.enabled).not.toBe(
-		true,
-	)
+	expect(
+		(await Effect.runPromise(readLocalReadSetting(t.db, credentialId)))
+			?.enabled,
+	).not.toBe(true)
 	const ownerSession = await setCredentialLocalReads({
 		env: t.env,
 		user: user(t.request(t.ownerStableId, 'owner', 'owner', 'session')),
@@ -332,7 +343,10 @@ test('only a website session with write access turns local reads on', async () =
 		enabled: true,
 	})
 	expect(ownerSession.status).toBe(200)
-	expect((await readLocalReadSetting(t.db, credentialId))?.enabled).toBe(true)
+	expect(
+		(await Effect.runPromise(readLocalReadSetting(t.db, credentialId)))
+			?.enabled,
+	).toBe(true)
 })
 
 test('local-read list helpers tolerate nullish D1 results', async () => {
@@ -345,11 +359,11 @@ test('local-read list helpers tolerate nullish D1 results', async () => {
 		}),
 	} as unknown as D1Database
 	await expect(
-		listLocalReadEvents({ db, credentialId: 'cred-1' }),
+		Effect.runPromise(listLocalReadEvents({ db, credentialId: 'cred-1' })),
 	).resolves.toEqual([])
-	await expect(listLocalReadSettings(db, ['cred-1'])).resolves.toEqual(
-		new Map(),
-	)
+	await expect(
+		Effect.runPromise(listLocalReadSettings(db, ['cred-1'])),
+	).resolves.toEqual(new Map())
 })
 
 async function insertSecret(
@@ -490,7 +504,9 @@ test('a package secret is refused with the reason and no link, and its page offe
 		enabled: true,
 	})
 	expect(save.status).toBe(400)
-	expect(await readLocalReadSetting(t.db, 'pkg-secret')).toBeNull()
+	expect(
+		await Effect.runPromise(readLocalReadSetting(t.db, 'pkg-secret')),
+	).toBeNull()
 })
 
 test('a secret URL page says only Keys can be read locally', async () => {

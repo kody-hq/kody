@@ -1,3 +1,5 @@
+import type * as OrgsOrgAuditModule from '#worker/orgs/org-audit.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -33,7 +35,7 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 		mocks.readPublishedSourceSnapshot(...args),
 }))
 vi.mock('#worker/orgs/org-audit.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#worker/orgs/org-audit.ts')>()),
+	...(await importOriginal<typeof OrgsOrgAuditModule>()),
 	runAppDbBatchWithOrgAudit: async (input: {
 		statements: Array<{ run(): Promise<{ meta?: { changes?: number } }> }>
 		onlyIfChanged?: boolean
@@ -121,11 +123,13 @@ beforeEach(() => {
 
 test('dry run joins static names and log markers without changing lists', async () => {
 	const { sqlite, db } = setup()
-	const result = await runAllowedPackagesGrandfather({
-		env: { APP_DB: db } as Env,
-		audit: null,
-		logSince: '2026-10-23',
-	})
+	const result = await Effect.runPromise(
+		runAllowedPackagesGrandfather({
+			env: { APP_DB: db } as Env,
+			audit: null,
+			logSince: '2026-10-23',
+		}),
+	)
 	expect(result).toMatchObject({
 		dryRun: true,
 		pairs: 2,
@@ -163,24 +167,28 @@ test('unadopted forks are skipped and log pairs before the cutoff drop out', asy
 		async ({ savedPackage }: { savedPackage: { id: string } }) =>
 			savedPackage.id === 'pkg-static' ? null : 'adopted',
 	)
-	const result = await runAllowedPackagesGrandfather({
-		env: { APP_DB: db } as Env,
-		audit: null,
-		logSince: '2026-10-23',
-		logLastSeenAfter: '2026-10-25T00:00:00.000Z',
-	})
+	const result = await Effect.runPromise(
+		runAllowedPackagesGrandfather({
+			env: { APP_DB: db } as Env,
+			audit: null,
+			logSince: '2026-10-23',
+			logLastSeenAfter: '2026-10-25T00:00:00.000Z',
+		}),
+	)
 	expect(result).toMatchObject({ skippedUnadoptedFork: 1, pairs: 0 })
 })
 
 test('apply adds the package and audits the #4129 reason and source', async () => {
 	const { sqlite, db } = setup()
 	const audit = {} as never
-	const result = await runAllowedPackagesGrandfather({
-		env: { APP_DB: db } as Env,
-		audit,
-		dryRun: false,
-		logSince: '2026-10-23',
-	})
+	const result = await Effect.runPromise(
+		runAllowedPackagesGrandfather({
+			env: { APP_DB: db } as Env,
+			audit,
+			dryRun: false,
+			logSince: '2026-10-23',
+		}),
+	)
 	expect(result).toMatchObject({ granted: 2, wouldGrant: 0 })
 	expect(
 		sqlite
@@ -205,12 +213,14 @@ test('apply adds the package and audits the #4129 reason and source', async () =
 			}),
 		}),
 	)
-	const again = await runAllowedPackagesGrandfather({
-		env: { APP_DB: db } as Env,
-		audit,
-		dryRun: false,
-		logSince: '2026-10-23',
-	})
+	const again = await Effect.runPromise(
+		runAllowedPackagesGrandfather({
+			env: { APP_DB: db } as Env,
+			audit,
+			dryRun: false,
+			logSince: '2026-10-23',
+		}),
+	)
 	expect(again).toMatchObject({ granted: 0, pairs: 0, alreadyAllowed: 1 })
 })
 
@@ -224,10 +234,14 @@ test('grant never widens an empty list and skips missing credentials', async () 
 		source: 'static' as const,
 	}
 	await expect(
-		grantGrandfatheredPackageAccess({ ...base, credentialId: 'cred-open' }),
+		Effect.runPromise(
+			grantGrandfatheredPackageAccess({ ...base, credentialId: 'cred-open' }),
+		),
 	).resolves.toBe('already_allowed')
 	await expect(
-		grantGrandfatheredPackageAccess({ ...base, credentialId: 'nope' }),
+		Effect.runPromise(
+			grantGrandfatheredPackageAccess({ ...base, credentialId: 'nope' }),
+		),
 	).resolves.toBe('missing')
 })
 
@@ -237,11 +251,13 @@ test('log markers for unadopted forks never become log-only pairs', async () => 
 		async ({ savedPackage }: { savedPackage: { id: string } }) =>
 			savedPackage.id === 'pkg-dynamic' ? null : 'self_authored',
 	)
-	const result = await runAllowedPackagesGrandfather({
-		env: { APP_DB: db } as Env,
-		audit: null,
-		logSince: '2026-10-23',
-	})
+	const result = await Effect.runPromise(
+		runAllowedPackagesGrandfather({
+			env: { APP_DB: db } as Env,
+			audit: null,
+			logSince: '2026-10-23',
+		}),
+	)
 	expect(result).toMatchObject({
 		skippedUnadoptedFork: 1,
 		pairs: 1,
@@ -270,12 +286,14 @@ test('a full page of packages stays under the D1 bound-parameter limit', async (
 			},
 		}),
 	)
-	const result = await runAllowedPackagesGrandfather({
-		env: { APP_DB: db } as Env,
-		audit: null,
-		limit: 200,
-		logSince: '2026-10-23',
-	})
+	const result = await Effect.runPromise(
+		runAllowedPackagesGrandfather({
+			env: { APP_DB: db } as Env,
+			audit: null,
+			limit: 200,
+			logSince: '2026-10-23',
+		}),
+	)
 	expect(result).toMatchObject({
 		scannedPackages: 200,
 		pairs: 2,
@@ -291,11 +309,13 @@ test('an eligibility lookup failure keeps log markers from granting', async () =
 			return 'self_authored'
 		},
 	)
-	const result = await runAllowedPackagesGrandfather({
-		env: { APP_DB: db } as Env,
-		audit: null,
-		logSince: '2026-10-23',
-	})
+	const result = await Effect.runPromise(
+		runAllowedPackagesGrandfather({
+			env: { APP_DB: db } as Env,
+			audit: null,
+			logSince: '2026-10-23',
+		}),
+	)
 	expect(result).toMatchObject({
 		skippedEligibilityUnknown: 1,
 		unresolvedPackages: 1,

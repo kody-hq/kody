@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -63,23 +64,29 @@ test('would-block table stores ids and counts only, never values', () => {
 
 test('recordAllowedPackagesWouldBlock upserts one row per day, owner, credential, and package', async () => {
 	const { sqlite, db } = createDb()
-	await recordAllowedPackagesWouldBlock({
-		db,
-		marker,
-		firstSeenAt: '2026-10-23T12:00:00.000Z',
-	})
-	await recordAllowedPackagesWouldBlock({
-		db,
-		marker,
-		firstSeenAt: '2026-10-23T09:00:00.000Z',
-		lastSeenAt: '2026-10-23T15:00:00.000Z',
-		observations: 4,
-	})
-	await recordAllowedPackagesWouldBlock({
-		db,
-		marker,
-		firstSeenAt: '2026-10-24T01:00:00.000Z',
-	})
+	await Effect.runPromise(
+		recordAllowedPackagesWouldBlock({
+			db,
+			marker,
+			firstSeenAt: '2026-10-23T12:00:00.000Z',
+		}),
+	)
+	await Effect.runPromise(
+		recordAllowedPackagesWouldBlock({
+			db,
+			marker,
+			firstSeenAt: '2026-10-23T09:00:00.000Z',
+			lastSeenAt: '2026-10-23T15:00:00.000Z',
+			observations: 4,
+		}),
+	)
+	await Effect.runPromise(
+		recordAllowedPackagesWouldBlock({
+			db,
+			marker,
+			firstSeenAt: '2026-10-24T01:00:00.000Z',
+		}),
+	)
 	const rows = sqlite
 		.prepare(
 			`SELECT day, first_seen_at, last_seen_at, observations
@@ -209,17 +216,21 @@ test('buildAllowedPackagesWouldBlockReport returns distinct totals and per-owner
 		},
 	]
 	for (const row of rows) {
-		await recordAllowedPackagesWouldBlock({
-			db,
-			marker: row,
-			firstSeenAt: row.at,
-			observations: row.n,
-		})
+		await Effect.runPromise(
+			recordAllowedPackagesWouldBlock({
+				db,
+				marker: row,
+				firstSeenAt: row.at,
+				observations: row.n,
+			}),
+		)
 	}
-	const report = await buildAllowedPackagesWouldBlockReport({
-		db,
-		since: '2026-10-16',
-	})
+	const report = await Effect.runPromise(
+		buildAllowedPackagesWouldBlockReport({
+			db,
+			since: '2026-10-16',
+		}),
+	)
 	expect(report.totals).toEqual({
 		owners: 2,
 		credentials: 2,
@@ -250,19 +261,23 @@ test('buildAllowedPackagesWouldBlockReport returns distinct totals and per-owner
 		observations: 5,
 	})
 
-	const limited = await buildAllowedPackagesWouldBlockReport({
-		db,
-		since: '2026-10-16',
-		until: '2026-10-22',
-		ownerLimit: 1,
-	})
+	const limited = await Effect.runPromise(
+		buildAllowedPackagesWouldBlockReport({
+			db,
+			since: '2026-10-16',
+			until: '2026-10-22',
+			ownerLimit: 1,
+		}),
+	)
 	expect(limited.totals.owners).toBe(1)
 	expect(limited.ownersTruncated).toBe(false)
-	const capped = await buildAllowedPackagesWouldBlockReport({
-		db,
-		since: '2026-10-16',
-		ownerLimit: 1,
-	})
+	const capped = await Effect.runPromise(
+		buildAllowedPackagesWouldBlockReport({
+			db,
+			since: '2026-10-16',
+			ownerLimit: 1,
+		}),
+	)
 	expect(capped.ownersTruncated).toBe(true)
 	expect(capped.owners).toHaveLength(1)
 	expect(capped.totals.owners).toBe(2)

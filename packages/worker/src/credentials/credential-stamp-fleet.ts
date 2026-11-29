@@ -12,6 +12,13 @@
  * Each package is scanned in its own throwaway `RepoSession` isolate, so a
  * package too large to scan defers itself instead of resetting the caller.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	errorCauseChainIncludes,
 	getErrorMessage,
@@ -244,27 +251,34 @@ function matchesOptionalFilters(
 	return true
 }
 
-async function listCandidatePackages(input: {
+const listCandidatePackages = Effect.fn(
+	'credential-stamp-fleet.listCandidatePackages',
+)(function* (input: {
 	env: Env
 	afterId: string | null
 	limit: number
 	packageIds?: ReadonlySet<string>
 	ownerUserIds?: ReadonlySet<string>
 	sourceIds?: ReadonlySet<string>
-}): Promise<{
-	packages: Array<SavedPackageRecord>
-	nextCursor: string | null
-}> {
+}): Effect.fn.Return<
+	{
+		packages: Array<SavedPackageRecord>
+		nextCursor: string | null
+	},
+	unknown
+> {
 	const packages: Array<SavedPackageRecord> = []
 	let cursor = input.afterId
 	let pagesScanned = 0
 	const maxPages = 20
 	for (;;) {
 		pagesScanned += 1
-		const page = await listSavedPackagesPage(input.env.APP_DB, {
-			afterId: cursor,
-			limit: credentialStampFleetScanPageSize,
-		})
+		const page = yield* legacy('listSavedPackagesPage', () =>
+			listSavedPackagesPage(input.env.APP_DB, {
+				afterId: cursor,
+				limit: credentialStampFleetScanPageSize,
+			}),
+		)
 		if (page.length === 0) {
 			return { packages, nextCursor: null }
 		}
@@ -283,7 +297,7 @@ async function listCandidatePackages(input: {
 			return { packages, nextCursor: cursor }
 		}
 	}
-}
+})
 
 type CredentialStampFleetPackageIdentity = {
 	packageId: string
@@ -336,10 +350,12 @@ function failureOutcome(
  * reset the shared API isolate, and every other request in it, when the fleet
  * loop did this inline (2026-11-16).
  */
-export async function runIsolatedCredentialStampFleetPackage(
+export const runIsolatedCredentialStampFleetPackage = Effect.fn(
+	'credential-stamp-fleet.runIsolatedCredentialStampFleetPackage',
+)(function* (
 	env: Env,
 	request: IsolatedCredentialStampFleetPackageRequest,
-): Promise<IsolatedCredentialStampFleetPackageResult> {
+): Effect.fn.Return<IsolatedCredentialStampFleetPackageResult, unknown> {
 	const { dryRun, publishedCommit } = request
 	const base = {
 		packageId: request.packageId,
@@ -350,17 +366,24 @@ export async function runIsolatedCredentialStampFleetPackage(
 		publishedCommit,
 	}
 	let missingStamp = false
-	try {
-		const loaded = await loadPackageSourceBySourceId({
-			env,
-			baseUrl: request.baseUrl,
-			userId: request.ownerUserId,
-			sourceId: request.sourceId,
-		})
+	return yield* Effect.gen(function* (): Effect.fn.Return<
+		IsolatedCredentialStampFleetPackageResult,
+		unknown
+	> {
+		const loaded = yield* legacy('loadPackageSourceBySourceId', () =>
+			loadPackageSourceBySourceId({
+				env,
+				baseUrl: request.baseUrl,
+				userId: request.ownerUserId,
+				sourceId: request.sourceId,
+			}),
+		)
 		const loadedCommit = loaded.source.published_commit?.trim() || null
 		if (loadedCommit !== publishedCommit) {
-			throw new Error(
-				`Published commit changed from "${publishedCommit}" to "${loadedCommit ?? 'unpublished'}" while scanning; retry this package.`,
+			return yield* Effect.fail(
+				new Error(
+					`Published commit changed from "${publishedCommit}" to "${loadedCommit ?? 'unpublished'}" while scanning; retry this package.`,
+				),
 			)
 		}
 		// Nested packages arrive keyed from the repo root; scope like
@@ -369,7 +392,7 @@ export async function runIsolatedCredentialStampFleetPackage(
 			source: loaded.source,
 			files: loaded.files,
 		})
-		const plan = await planCredentialStampSeal(packageFiles)
+		const plan = yield* planCredentialStampSeal(packageFiles)
 		// Seal-plan scan size, not declared package.json slot count. A
 		// package can be outcome "stamped" with stampKeyCount 0 when the
 		// scan misses uses (e.g. cm.mcp?.['home'] before optional/bracket
@@ -395,20 +418,22 @@ export async function runIsolatedCredentialStampFleetPackage(
 				missingStamp,
 			}
 		}
-		const existing = await readPublishedCredentialStamp({
-			env,
-			sourceId: loaded.source.id,
-			publishedCommit,
-		})
+		const existing = yield* legacy('readPublishedCredentialStamp', () =>
+			readPublishedCredentialStamp({
+				env,
+				sourceId: loaded.source.id,
+				publishedCommit,
+			}),
+		)
 		const liveDepPins = isStoredCredentialStamp(existing)
-			? await resolvePublishedCredentialDepStamps({
+			? yield* resolvePublishedCredentialDepStamps({
 					env,
 					userId: request.ownerUserId,
 					packageName: request.packageName,
 					// Same oversized client omit as seal planning / loadDependencyStamps.
 					files: omitOversizedClientCredentialStampModules(
 						packageFiles,
-						await collectServerRuntimeModulePaths(packageFiles),
+						yield* collectServerRuntimeModulePaths(packageFiles),
 					),
 				})
 			: []
@@ -429,44 +454,60 @@ export async function runIsolatedCredentialStampFleetPackage(
 				missingStamp,
 			}
 		}
-		const sourceAgain = await loadPackageSourceRowForUser({
-			env,
-			userId: request.ownerUserId,
-			sourceId: request.sourceId,
-		})
+		const sourceAgain = yield* legacy('loadPackageSourceRowForUser', () =>
+			loadPackageSourceRowForUser({
+				env,
+				userId: request.ownerUserId,
+				sourceId: request.sourceId,
+			}),
+		)
 		const commitAgain = sourceAgain.published_commit?.trim() || null
 		if (commitAgain !== publishedCommit) {
-			throw new Error(
-				`Published commit changed from "${publishedCommit}" to "${commitAgain ?? 'unpublished'}" before restamp; retry this package.`,
+			return yield* Effect.fail(
+				new Error(
+					`Published commit changed from "${publishedCommit}" to "${commitAgain ?? 'unpublished'}" before restamp; retry this package.`,
+				),
 			)
 		}
-		const stored = await storePublishedCredentialStamp({
+		const stored = yield* storePublishedCredentialStamp({
 			env,
 			source: sourceAgain,
 			publishedCommit,
 			files: loaded.files,
 		})
 		if (stored == null) {
-			throw new Error(
-				`Failed to store credential stamp for source "${loaded.source.id}" at commit "${publishedCommit}".`,
+			return yield* Effect.fail(
+				new Error(
+					`Failed to store credential stamp for source "${loaded.source.id}" at commit "${publishedCommit}".`,
+				),
 			)
 		}
 		return {
 			outcome: { ...base, stampKeyCount, outcome: 'restamped' },
 			missingStamp,
 		}
-	} catch (error) {
-		// Error classes do not survive the RPC boundary; classify here.
-		return { outcome: failureOutcome(base, error), missingStamp }
-	}
-}
+	}).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			(cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+
+					// Error classes do not survive the RPC boundary; classify here.
+					return { outcome: failureOutcome(base, error), missingStamp }
+				}),
+		),
+	)
+})
 
 /**
  * Fleet scan/apply for published packages missing a complete credential stamp
  * at the current published commit. dryRun (default) reports only; apply
  * restamps seal-ready packages with no content change.
  */
-export async function runCredentialStampFleet(input: {
+export const runCredentialStampFleet = Effect.fn(
+	'credential-stamp-fleet.runCredentialStampFleet',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	dryRun?: boolean
@@ -475,7 +516,7 @@ export async function runCredentialStampFleet(input: {
 	packageIds?: ReadonlyArray<string>
 	ownerUserIds?: ReadonlyArray<string>
 	sourceIds?: ReadonlyArray<string>
-}): Promise<CredentialStampFleetResult> {
+}): Effect.fn.Return<CredentialStampFleetResult, unknown> {
 	const dryRun = input.dryRun !== false
 	const limit = Math.max(
 		1,
@@ -499,7 +540,7 @@ export async function runCredentialStampFleet(input: {
 		? new Set(input.sourceIds.map((id) => id.trim()).filter(Boolean))
 		: undefined
 
-	const { packages, nextCursor } = await listCandidatePackages({
+	const { packages, nextCursor } = yield* listCandidatePackages({
 		env: input.env,
 		afterId: input.afterId ?? null,
 		limit,
@@ -531,15 +572,17 @@ export async function runCredentialStampFleet(input: {
 			sourceId: savedPackage.sourceId,
 		}
 		let publishedCommit: string | null = null
-		let scanned: IsolatedCredentialStampFleetPackageResult
-		try {
-			const source = await loadPackageSourceRowForUser({
-				env: input.env,
-				userId: savedPackage.userId,
-				sourceId: savedPackage.sourceId,
-			})
-			publishedCommit = source.published_commit?.trim() || null
-			if (!publishedCommit) {
+		const scanned = yield* Effect.gen(function* () {
+			const source = yield* legacy('loadPackageSourceRowForUser', () =>
+				loadPackageSourceRowForUser({
+					env: input.env,
+					userId: savedPackage.userId,
+					sourceId: savedPackage.sourceId,
+				}),
+			)
+			const commit = source.published_commit?.trim() || null
+			publishedCommit = commit
+			if (!commit) {
 				skippedUnpublished += 1
 				outcomes.push({
 					...identity,
@@ -547,7 +590,7 @@ export async function runCredentialStampFleet(input: {
 					stampKeyCount: 0,
 					outcome: 'skipped_unpublished',
 				})
-				continue
+				return null
 			}
 			publishedPackages += 1
 			// A fresh id per package puts its scan in its own isolate, never
@@ -557,18 +600,31 @@ export async function runCredentialStampFleet(input: {
 					`isolated-credential-stamp-fleet-${savedPackage.id}-${crypto.randomUUID()}`,
 				),
 			) as unknown as IsolatedCredentialStampFleetStub
-			scanned = await stub.scanIsolatedCredentialStampFleetPackage({
-				...identity,
-				baseUrl: input.baseUrl,
-				publishedCommit,
-				dryRun,
-			})
-		} catch (error) {
-			scanned = {
-				outcome: failureOutcome({ ...identity, publishedCommit }, error),
-				missingStamp: false,
-			}
-		}
+			return yield* durableObject(
+				'stub.scanIsolatedCredentialStampFleetPackage',
+				() =>
+					stub.scanIsolatedCredentialStampFleetPackage({
+						...identity,
+						baseUrl: input.baseUrl,
+						publishedCommit: commit,
+						dryRun,
+					}),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				(cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						return {
+							outcome: failureOutcome({ ...identity, publishedCommit }, error),
+							missingStamp: false,
+						}
+					}),
+			),
+		)
+		if (!scanned) continue
 		const { outcome } = scanned
 		outcomes.push(outcome)
 		if (scanned.missingStamp) missingStampPackages += 1
@@ -616,4 +672,4 @@ export async function runCredentialStampFleet(input: {
 		outcomes,
 		unconvertibleFailureCodes: [...unconvertibleFailureCodes].sort(),
 	}
-}
+})

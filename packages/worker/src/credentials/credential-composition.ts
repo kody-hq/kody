@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { z } from 'zod'
 import {
@@ -174,10 +175,9 @@ function refuse(message: string): never {
 	throw new CredentialRequestRefusedError('invalid_request', message)
 }
 
-export async function prepareCredentialComposition(
-	profile: CredentialComposition,
-	request: Request,
-) {
+export const prepareCredentialComposition = Effect.fn(
+	'credential-composition.prepareCredentialComposition',
+)(function* (profile: CredentialComposition, request: Request) {
 	if (request.url !== profile.endpoint || request.method !== profile.method) {
 		refuse('This request does not match the approved credential composition.')
 	}
@@ -211,14 +211,14 @@ export async function prepareCredentialComposition(
 		fieldNames.add(name)
 	}
 	const applyBody = bodies.length
-		? await prepareBodyPlacements(
+		? yield* prepareBodyPlacements(
 				bodies.map(({ placement }) => placement),
 				request,
 			)
 		: null
 	const publicBody =
 		profile.publicBody && request.body !== null
-			? JSON.stringify(await readJsonPlacementBody(request))
+			? JSON.stringify(yield* readJsonPlacementBody(request))
 			: undefined
 	return (
 		values: ReadonlyMap<string, string>,
@@ -257,7 +257,10 @@ export async function prepareCredentialComposition(
 					const password = value(site.passwordId)
 					if (
 						username.includes(':') ||
-						/[\x00-\x1f\x7f]/.test(username + password)
+						Array.from(username + password).some((char) => {
+							const code = char.charCodeAt(0)
+							return code < 32 || code === 127
+						})
 					) {
 						refuse('An approved Basic credential is not valid.')
 					}
@@ -304,4 +307,4 @@ export async function prepareCredentialComposition(
 			shape: 'approved credential composition',
 		}
 	}
-}
+})

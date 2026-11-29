@@ -1,3 +1,7 @@
+// effect-edge: Cloudflare waitUntil schedules the audit write
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { waitUntil } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -111,33 +115,48 @@ export function scheduleCredentialResolutionAudit(input: {
 		result: outcome.result,
 	}
 	waitUntil(
-		(async () => {
-			if (!db) throw new Error('AUDIT_DB binding is not configured.')
-			await logOrgAuditEvent({
-				db,
-				...event,
-				actorUserId: request?.actor?.userId ?? null,
-				actorUsername: request?.actor?.username ?? null,
-				credentialKind: request?.credential.kind ?? null,
-				credentialId: request?.credential.id ?? null,
-				details: {
-					use: subject.use,
-					name: subject.name,
-					actorKind: actorKind(request),
-					ownerKind: 'org',
-					packageStampKind: input.packageStamp?.kind ?? 'none',
-					packageId: input.packageStamp?.packageId ?? null,
-					...(outcome.result === 'success' ? {} : { reason: outcome.reason }),
-					...input.details,
-					...subject.details,
-				},
-			})
-		})().catch((error: unknown) => {
-			reportOrgAuditWriteFailure(
-				'Failed to record credential resolution audit event:',
-				event,
-				error,
-			)
-		}),
+		runEdge(
+			Effect.fn(
+				'credential-resolution-audit.scheduleCredentialResolutionAudit',
+			)(function* () {
+				if (!db)
+					return yield* Effect.fail(
+						new Error('AUDIT_DB binding is not configured.'),
+					)
+				yield* legacy('logOrgAuditEvent', () =>
+					logOrgAuditEvent({
+						db,
+						...event,
+						actorUserId: request?.actor?.userId ?? null,
+						actorUsername: request?.actor?.username ?? null,
+						credentialKind: request?.credential.kind ?? null,
+						credentialId: request?.credential.id ?? null,
+						details: {
+							use: subject.use,
+							name: subject.name,
+							actorKind: actorKind(request),
+							ownerKind: 'org',
+							packageStampKind: input.packageStamp?.kind ?? 'none',
+							packageId: input.packageStamp?.packageId ?? null,
+							...(outcome.result === 'success'
+								? {}
+								: { reason: outcome.reason }),
+							...input.details,
+							...subject.details,
+						},
+					}),
+				)
+			})().pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						reportOrgAuditWriteFailure(
+							'Failed to record credential resolution audit event:',
+							event,
+							error,
+						)
+					}),
+				),
+			),
+		),
 	)
 }

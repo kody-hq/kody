@@ -4,6 +4,8 @@
  * References that name the credential (placeholders, code, name
  * picks) do not follow, and the result lists the ones Kody stores.
  */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -39,51 +41,62 @@ export type CredentialRenameResult = {
 	note: string
 }
 
-export async function renameOrgCredential(input: {
+export const renameOrgCredential = Effect.fn(
+	'credential-rename.renameOrgCredential',
+)(function* (input: {
 	env: Env
 	orgId: OwnerId
 	credential: OrgCredential
 	name: string
 	audit: OrgAuditWriter | null
-}): Promise<CredentialRenameResult> {
+}): Effect.fn.Return<CredentialRenameResult, unknown> {
 	const { credential } = input
 	const previousName = credential.name
 	const toName = input.name.trim()
-	if (!toName) throw new McpCallerError('Enter a new name.')
+	if (!toName)
+		return yield* Effect.fail(new McpCallerError('Enter a new name.'))
 	switch (credential.kind) {
 		case 'secret': {
-			const accountSecret = await findSecret({
-				env: input.env,
-				userId: input.orgId,
-				name: previousName,
-				scope: 'user',
-				includeExpired: true,
-			})
+			const accountSecret = yield* legacy('findSecret', () =>
+				findSecret({
+					env: input.env,
+					userId: input.orgId,
+					name: previousName,
+					scope: 'user',
+					includeExpired: true,
+				}),
+			)
 			if (accountSecret.credentialId !== credential.id) {
-				throw new McpCallerError(
-					'Only account secrets can be renamed with credentialUpdate. Rename a package secret from its page on the website.',
+				return yield* Effect.fail(
+					new McpCallerError(
+						'Only account secrets can be renamed with credentialUpdate. Rename a package secret from its page on the website.',
+					),
 				)
 			}
 			assertPlaceholderSecretName(toName)
-			const renamed = await renameSecret({
-				env: input.env,
-				userId: input.orgId,
-				scope: 'user',
-				fromName: previousName,
-				toName,
-				audit: input.audit,
-			})
+			const renamed = yield* legacy('renameSecret', () =>
+				renameSecret({
+					env: input.env,
+					userId: input.orgId,
+					scope: 'user',
+					fromName: previousName,
+					toName,
+					audit: input.audit,
+				}),
+			)
 			return {
 				name: renamed.name,
 				previousName,
 				knownReferences:
 					previousName === renamed.name
 						? []
-						: await listKnownSecretNameReferences({
-								db: input.env.APP_DB,
-								orgId: input.orgId,
-								name: previousName,
-							}),
+						: yield* legacy('listKnownSecretNameReferences', () =>
+								listKnownSecretNameReferences({
+									db: input.env.APP_DB,
+									orgId: input.orgId,
+									name: previousName,
+								}),
+							),
 				note: secretRenameNameReferencesNote,
 			}
 		}
@@ -91,26 +104,28 @@ export async function renameOrgCredential(input: {
 		case 'mcp-server': {
 			let name = toName
 			if (credential.kind === 'integration') {
-				await renameIntegrationConnection({
-					env: input.env,
-					userId: input.orgId,
-					credentialId: credential.id,
-					fromName: previousName,
-					toName,
-				})
+				yield* legacy('renameIntegrationConnection', () =>
+					renameIntegrationConnection({
+						env: input.env,
+						userId: input.orgId,
+						credentialId: credential.id,
+						fromName: previousName,
+						toName,
+					}),
+				)
 			} else {
-				name = (
-					await renameMcpServer({
+				name = (yield* legacy('renameMcpServer', () =>
+					renameMcpServer({
 						env: input.env,
 						userId: input.orgId,
 						id: credential.id,
 						name: toName,
-					})
-				).name
+					}),
+				)).name
 			}
 			if (name !== previousName) {
 				bumpUsableCredentialsGeneration(input.env.APP_DB)
-				await recordCredentialAudit(input.audit, {
+				yield* recordCredentialAudit(input.audit, {
 					orgId: input.orgId,
 					credential: { id: credential.id, kind: credential.kind, name },
 					action: credentialAuditActions.renamed,
@@ -128,10 +143,12 @@ export async function renameOrgCredential(input: {
 			}
 		}
 		case 'vault':
-			throw new McpCallerError(vaultBindingRenameRefusal)
+			return yield* Effect.fail(new McpCallerError(vaultBindingRenameRefusal))
 		default: {
 			const exhaustive: never = credential.kind
-			throw new Error(`Unhandled credential kind: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unhandled credential kind: ${String(exhaustive)}`),
+			)
 		}
 	}
-}
+})
