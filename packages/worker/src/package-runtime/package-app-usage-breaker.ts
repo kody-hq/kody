@@ -1,3 +1,13 @@
+// effect-edge: gatePackageAppUsage hands its post-response usage check to waitUntil as a Promise
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	kv,
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -76,6 +86,9 @@ const lastAsyncCheckAt = isolateCollection(new Map<string, number>())
 // cannot overwrite the newer state when it resolves.
 const scopeGeneration = isolateCollection(new Map<string, number>())
 
+const causeOf = (error: unknown) =>
+	error instanceof OutboundCallError ? outboundCause(error) : error
+
 function breakerScope(ownerId: OwnerId, actorId: string | null) {
 	return `${ownerId}:${actorId ?? '-'}`
 }
@@ -139,23 +152,25 @@ type CheckOutcome =
 	| { kind: 'trip'; denial: StoredDenial; error: unknown }
 	| { kind: 'error'; error: unknown }
 
-async function runCheck(
+const runCheck = Effect.fnUntraced(function* (
 	env: BreakerEnv,
 	check: () => Promise<void>,
-): Promise<CheckOutcome> {
-	try {
-		await check()
-		return { kind: 'allow' }
-	} catch (error) {
-		const denial = toStoredDenial(error)
-		if (!denial) return { kind: 'error', error }
-		const percent = usagePercent(denial)
-		if (percent !== null && percent < limitPercent(env)) {
-			return { kind: 'allow' }
-		}
-		return { kind: 'trip', denial, error }
-	}
-}
+): Effect.fn.Return<CheckOutcome, unknown> {
+	return yield* legacy('packageAppUsage.check', check).pipe(
+		Effect.as<CheckOutcome>({ kind: 'allow' }),
+		Effect.catch((error) =>
+			Effect.sync((): CheckOutcome => {
+				const denial = toStoredDenial(error)
+				if (!denial) return { kind: 'error', error }
+				const percent = usagePercent(denial)
+				if (percent !== null && percent < limitPercent(env)) {
+					return { kind: 'allow' }
+				}
+				return { kind: 'trip', denial, error }
+			}),
+		),
+	)
+})
 
 function isBreakerEntry(value: unknown): value is BreakerEntry {
 	if (!value || typeof value !== 'object') return false
@@ -179,13 +194,16 @@ function setLocalState(
 	rememberBounded(isolateState, scope, state)
 }
 
-async function readEntry(env: BreakerEnv, scope: string, now: number) {
+const readEntry = Effect.fnUntraced(function* (
+	env: BreakerEnv,
+	scope: string,
+	now: number,
+) {
 	const cached = isolateState.get(scope)
 	if (cached && cached.expiresAt > now) return cached.entry
 	const generation = scopeGeneration.get(scope) ?? 0
-	const stored = await env.BUNDLE_ARTIFACTS_KV.get(
-		`${breakerKeyPrefix}:${scope}`,
-		'json',
+	const stored = yield* kv('bundle_artifacts.get_usage_breaker', () =>
+		env.BUNDLE_ARTIFACTS_KV.get(`${breakerKeyPrefix}:${scope}`, 'json'),
 	)
 	const entry = isBreakerEntry(stored) ? stored : null
 	if ((scopeGeneration.get(scope) ?? 0) !== generation) {
@@ -197,7 +215,7 @@ async function readEntry(env: BreakerEnv, scope: string, now: number) {
 		expiresAt: now + isolateStateTtlMs,
 	})
 	return entry
-}
+})
 
 function newEntry(denial: StoredDenial, now: number): BreakerEntry {
 	return {
@@ -208,7 +226,7 @@ function newEntry(denial: StoredDenial, now: number): BreakerEntry {
 	}
 }
 
-async function openBreaker(input: {
+const openBreaker = Effect.fnUntraced(function* (input: {
 	env: BreakerEnv
 	scope: string
 	denial: StoredDenial
@@ -223,27 +241,35 @@ async function openBreaker(input: {
 		kind: input.denial.kind,
 		retryAt: new Date(entry.retryAt).toISOString(),
 	})
-	await input.env.BUNDLE_ARTIFACTS_KV.put(
-		`${breakerKeyPrefix}:${input.scope}`,
-		JSON.stringify(entry),
-		{ expirationTtl: breakerEntryTtlSeconds },
+	yield* kv('bundle_artifacts.put_usage_breaker', () =>
+		input.env.BUNDLE_ARTIFACTS_KV.put(
+			`${breakerKeyPrefix}:${input.scope}`,
+			JSON.stringify(entry),
+			{ expirationTtl: breakerEntryTtlSeconds },
+		),
 	)
-}
+})
 
-async function closeBreaker(env: BreakerEnv, scope: string, now: number) {
+const closeBreaker = Effect.fnUntraced(function* (
+	env: BreakerEnv,
+	scope: string,
+	now: number,
+) {
 	setLocalState(scope, { entry: null, expiresAt: now + isolateStateTtlMs })
 	console.info('package-app-usage-breaker-closed')
-	await env.BUNDLE_ARTIFACTS_KV.delete(`${breakerKeyPrefix}:${scope}`)
-}
+	yield* kv('bundle_artifacts.delete_usage_breaker', () =>
+		env.BUNDLE_ARTIFACTS_KV.delete(`${breakerKeyPrefix}:${scope}`),
+	)
+})
 
-async function checkAfterResponse(input: {
+const checkAfterResponse = Effect.fnUntraced(function* (input: {
 	env: BreakerEnv
 	scope: string
 	check: () => Promise<void>
-	clock: () => number
+	clock: Effect.Effect<number>
 }) {
-	const outcome = await runCheck(input.env, input.check)
-	const now = input.clock()
+	const outcome = yield* runCheck(input.env, input.check)
+	const now = yield* input.clock
 	switch (outcome.kind) {
 		case 'allow':
 			return
@@ -251,7 +277,7 @@ async function checkAfterResponse(input: {
 			// Another request in this isolate may have tripped it already.
 			const cached = isolateState.get(input.scope)?.entry
 			if (cached && now < cached.retryAt) return
-			await openBreaker({
+			yield* openBreaker({
 				env: input.env,
 				scope: input.scope,
 				denial: outcome.denial,
@@ -267,21 +293,26 @@ async function checkAfterResponse(input: {
 			throw new Error(`Unknown usage outcome: ${String(exhaustive)}`)
 		}
 	}
-}
+})
 
-async function probe(input: {
+const probe = Effect.fnUntraced(function* (input: {
 	env: BreakerEnv
 	scope: string
 	check: () => Promise<void>
 	now: number
 }) {
-	const outcome = await runCheck(input.env, input.check)
+	const outcome = yield* runCheck(input.env, input.check)
 	switch (outcome.kind) {
 		case 'allow':
-			await closeBreaker(input.env, input.scope, input.now).catch(
-				(error: unknown) => {
-					console.warn('package-app-usage-breaker-close-failed', error)
-				},
+			yield* closeBreaker(input.env, input.scope, input.now).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.warn(
+							'package-app-usage-breaker-close-failed',
+							causeOf(error),
+						)
+					}),
+				),
 			)
 			return
 		case 'trip': {
@@ -290,22 +321,24 @@ async function probe(input: {
 			// probes from hammering one key.
 			const entry = newEntry(outcome.denial, input.now)
 			setLocalState(input.scope, { entry, expiresAt: entry.retryAt })
-			throw outcome.error
+			return yield* Effect.fail(outcome.error)
 		}
 		case 'error':
-			throw outcome.error
+			return yield* Effect.fail(outcome.error)
 		default: {
 			const exhaustive: never = outcome
 			throw new Error(`Unknown usage outcome: ${String(exhaustive)}`)
 		}
 	}
-}
+})
 
 /**
  * Gate one package-app request on the org's usage. Resolves to serve; throws
  * the stored usage denial (or a storage error) to refuse.
  */
-export async function gatePackageAppUsage(input: {
+export const gatePackageAppUsage = Effect.fn(
+	'package-app-usage-breaker.gatePackageAppUsage',
+)(function* (input: {
 	env: BreakerEnv
 	ownerId: OwnerId
 	/** Visitor person id, or null for an anonymous visitor. */
@@ -314,43 +347,55 @@ export async function gatePackageAppUsage(input: {
 	check: () => Promise<void>
 	waitUntil: (promise: Promise<unknown>) => void
 	now?: number
-}): Promise<void> {
-	const clock = () => input.now ?? Date.now()
-	const now = clock()
+}): Effect.fn.Return<void, unknown> {
+	const clock =
+		input.now !== undefined
+			? Effect.succeed(input.now)
+			: Clock.currentTimeMillis
+	const now = yield* clock
 	const scope = breakerScope(input.ownerId, input.actorId)
-	let entry: BreakerEntry | null
-	try {
-		entry = await readEntry(input.env, scope, now)
-	} catch (error) {
-		console.warn('package-app-usage-breaker-read-failed', error)
-		const outcome = await runCheck(input.env, input.check)
+	const read = yield* readEntry(input.env, scope, now).pipe(
+		Effect.map((entry) => ({ ok: true as const, entry })),
+		Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+	)
+	if (!read.ok) {
+		console.warn('package-app-usage-breaker-read-failed', causeOf(read.error))
+		const outcome = yield* runCheck(input.env, input.check)
 		if (outcome.kind === 'allow') return
-		throw outcome.error
+		return yield* Effect.fail(outcome.error)
 	}
+	const entry = read.entry
 
 	if (!entry) {
 		const last = lastAsyncCheckAt.get(scope)
 		if (last !== undefined && now - last < asyncCheckIntervalMs) return
 		rememberBounded(lastAsyncCheckAt, scope, now)
 		input.waitUntil(
-			checkAfterResponse({
-				env: input.env,
-				scope,
-				check: input.check,
-				clock,
-			}).catch((error: unknown) => {
-				console.warn('package-app-usage-breaker-write-failed', error)
-			}),
+			runEdge(
+				checkAfterResponse({
+					env: input.env,
+					scope,
+					check: input.check,
+					clock,
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							console.warn(
+								'package-app-usage-breaker-write-failed',
+								causeOf(error),
+							)
+						}),
+					),
+				),
+			),
 		)
 		return
 	}
 	if (now < entry.retryAt || probesInFlight.has(scope)) {
-		throw denialError(entry.denial)
+		return yield* Effect.fail(denialError(entry.denial))
 	}
 	probesInFlight.add(scope)
-	try {
-		await probe({ env: input.env, scope, check: input.check, now })
-	} finally {
-		probesInFlight.delete(scope)
-	}
-}
+	yield* probe({ env: input.env, scope, check: input.check, now }).pipe(
+		Effect.ensuring(Effect.sync(() => probesInFlight.delete(scope))),
+	)
+})

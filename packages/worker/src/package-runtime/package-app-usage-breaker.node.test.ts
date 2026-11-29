@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -71,14 +72,16 @@ function setup(options: { limitPercent?: number | string } = {}) {
 			failReads = true
 		},
 		gate(input: { now: number; actorId?: string | null }) {
-			return gatePackageAppUsage({
-				env,
-				ownerId,
-				actorId: input.actorId === undefined ? 'person-1' : input.actorId,
-				check,
-				waitUntil: (promise) => deferred.push(promise),
-				now: input.now,
-			})
+			return runEdge(
+				gatePackageAppUsage({
+					env,
+					ownerId,
+					actorId: input.actorId === undefined ? 'person-1' : input.actorId,
+					check,
+					waitUntil: (promise) => deferred.push(promise),
+					now: input.now,
+				}),
+			)
 		},
 		async flush() {
 			await Promise.all(deferred.splice(0))
@@ -253,14 +256,16 @@ test('a KV read that started before the breaker opened does not erase the open s
 	} as unknown as Env
 	const deferred: Array<Promise<unknown>> = []
 	const gate = (now: number) =>
-		gatePackageAppUsage({
-			env,
-			ownerId,
-			actorId: 'person-1',
-			check: t.check,
-			waitUntil: (promise) => deferred.push(promise),
-			now,
-		})
+		runEdge(
+			gatePackageAppUsage({
+				env,
+				ownerId,
+				actorId: 'person-1',
+				check: t.check,
+				waitUntil: (promise) => deferred.push(promise),
+				now,
+			}),
+		)
 
 	// The first request reads null and its deferred check denies. A second
 	// request misses the isolate cache and its KV read stalls until after the
@@ -302,14 +307,16 @@ test('a KV read that overlaps a successful probe does not resurrect the closed b
 	const check = vi.fn<() => Promise<void>>()
 	const deferred: Array<Promise<unknown>> = []
 	const gate = (now: number) =>
-		gatePackageAppUsage({
-			env,
-			ownerId,
-			actorId: 'person-1',
-			check,
-			waitUntil: (promise) => deferred.push(promise),
-			now,
-		})
+		runEdge(
+			gatePackageAppUsage({
+				env,
+				ownerId,
+				actorId: 'person-1',
+				check,
+				waitUntil: (promise) => deferred.push(promise),
+				now,
+			}),
+		)
 
 	check.mockRejectedValueOnce(computeDenial())
 	await gate(start)
