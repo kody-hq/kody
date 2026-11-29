@@ -1,3 +1,7 @@
+import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { executeModuleEntryFile } from '@kody-internal/shared/execute-module.ts'
 import { resolvePackageAppRunLocations } from '#worker/package-app-public-url.ts'
 import {
@@ -558,13 +562,88 @@ export async function buildKodyToolContext(
 		{},
 		...runtimeHelperKodyToolSets.map(({ tools }) => tools),
 	) as AdditionalKodyTools
-	return {
-		tools: {
-			...capabilityKodyTools,
-			...runtimeHelperKodyTools,
-			...additionalTools,
-		},
-		mcpServers,
+	const tools: AdditionalKodyTools = {
+		...capabilityKodyTools,
+		...runtimeHelperKodyTools,
+		...additionalTools,
+	}
+	if (mcpServers.length > 0 && !(kodyMcpUnlistedToolDispatchName in tools)) {
+		tools[kodyMcpUnlistedToolDispatchName] = async (args: unknown) => {
+			const call = readUnlistedMcpToolCall(args)
+			const known = mcpServers.find((server) => server.name === call.server)
+			// The saved tool list can be older than the server (it restarted
+			// with new tools). Ask the server once before calling it unknown.
+			const fresh =
+				known && (await refreshMcpServerTools(env, callerContext, known))
+					? await buildKodyToolContext(env, callerContext, {
+							...options,
+							capabilityRegistry: undefined,
+						})
+					: { tools, mcpServers }
+			const server =
+				fresh.mcpServers.find((entry) => entry.name === call.server) ?? known
+			const capability = server?.capabilities.find(
+				(entry) => entry.name === call.tool,
+			)
+			const tool = capability ? fresh.tools[capability.dispatchName] : undefined
+			if (!server || !tool) {
+				throw new McpCallerError(
+					formatUnknownMcpToolMessage({
+						server: call.server,
+						tool: call.tool,
+						available: server?.capabilities.map((entry) => entry.name) ?? [],
+					}),
+				)
+			}
+			return await tool(call.args)
+		}
+	}
+	return { tools, mcpServers }
+}
+
+export function formatUnknownMcpToolMessage(input: {
+	server: string
+	tool: string
+	available: ReadonlyArray<string>
+}) {
+	const names =
+		input.available.length > 0
+			? input.available.map((name) => JSON.stringify(name)).join(', ')
+			: 'none'
+	return `Unknown MCP tool "${input.tool}" for MCP server "${input.server}". Available capabilities: ${names}.`
+}
+
+function readUnlistedMcpToolCall(args: unknown) {
+	const record =
+		args && typeof args === 'object' ? (args as Record<string, unknown>) : {}
+	if (typeof record.server !== 'string' || typeof record.tool !== 'string') {
+		throw new McpCallerError(
+			`${kodyMcpUnlistedToolDispatchName} needs { server, tool, args }. Call the tool as kody.mcp.SERVER.TOOL(args) instead.`,
+		)
+	}
+	return { server: record.server, tool: record.tool, args: record.args }
+}
+
+/**
+ * Re-reads one MCP server's tool list from the server. False when the
+ * server could not be asked, so the caller keeps the list it had.
+ */
+async function refreshMcpServerTools(
+	env: Env,
+	callerContext: McpCallerContext,
+	server: KodyMcpServerMetadata,
+) {
+	const userId = ownerIdFromCaller(callerContext)
+	if (!userId || !server.status.connected) return false
+	try {
+		const result = await createMcpClientHubClient({
+			env,
+			userId,
+		}).refreshServer({ serverId: server.serverId })
+		return result.state === 'ready'
+	} catch (error) {
+		reportHandledError('mcp.unknown_tool_refresh', error)
+		return false
 	}
 }
 

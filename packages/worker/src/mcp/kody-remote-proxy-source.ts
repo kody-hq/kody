@@ -1,3 +1,5 @@
+import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
+
 // Static factory source for dynamic execute modules. Do not serialize bundled
 // functions with Function.prototype.toString() here — production wrangler/esbuild
 // can rewrite named functions to use a bundle-scoped __name helper that does not
@@ -5,8 +7,6 @@
 export const kodyRemoteProxyFactorySource = [
 	'function createKodyRemoteProxy(input) {',
 	'  const entityLabel = input.entityLabel || "MCP server";',
-	'  const shortEntityLabel = input.shortEntityLabel || "MCP server";',
-	'  const capabilityLabel = input.capabilityLabel || "MCP tool";',
 	'  const entries = new Map(',
 	'    input.entries.map((entry) => [',
 	'      entry.name,',
@@ -68,21 +68,16 @@ export const kodyRemoteProxyFactorySource = [
 	'          if (!entry.status.connected || entry.status.toolCount === 0) {',
 	'            throw new Error(entry.status.unavailableMessage);',
 	'          }',
-	'          throw new Error(',
-	'            "Unknown " +',
-	'              capabilityLabel +',
-	'              " \\"" +',
-	'              capabilityName +',
-	'              "\\" for " +',
-	'              shortEntityLabel +',
-	'              " \\"" +',
-	'              entryName +',
-	'              "\\". Available capabilities: " +',
-	'              formatNames(',
-	'                entry.capabilities.map((capabilityEntry) => capabilityEntry.name),',
-	'              ) +',
-	'              ".",',
-	'          );',
+	'          // The saved tool list can be older than the server. Kody asks',
+	'          // the server once and calls the tool, or says it is unknown.',
+	'          return async (args) =>',
+	'            await input.callTool(' +
+		JSON.stringify(kodyMcpUnlistedToolDispatchName) +
+		', {',
+	'              server: entryName,',
+	'              tool: capabilityName,',
+	'              args,',
+	'            });',
 	'        }',
 	'        return async (args) => {',
 	'          if (!entry.status.connected || entry.status.toolCount === 0) {',

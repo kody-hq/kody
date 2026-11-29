@@ -93,8 +93,6 @@ export function createKodyProviderProxySource(input: { providerName: string }) {
     const __kodyMcp = __kodyCreateRemoteProxy({
       entries: Array.isArray(__invocation.mcpServers) ? __invocation.mcpServers : [],
       entityLabel: "MCP server",
-      shortEntityLabel: "MCP server",
-      capabilityLabel: "MCP tool",
       callTool: ${kodyCallDispatcherName},
     });
     const ${kodyProviderEvaluateBindingName} = new Proxy({}, {

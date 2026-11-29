@@ -1,3 +1,4 @@
+import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { createIntrinsicChangeDetectorSource } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
 import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
 import { createGatewayResponseUnwrapSource } from '#mcp/sandbox-rpc-outcome.ts'
@@ -595,12 +596,8 @@ export function createKodyRemoteProxy(input: {
 	>
 	callTool: (dispatchName: string, args: unknown) => Promise<unknown>
 	entityLabel?: string
-	shortEntityLabel?: string
-	capabilityLabel?: string
 }) {
 	const entityLabel = input.entityLabel ?? 'MCP server'
-	const shortEntityLabel = input.shortEntityLabel ?? 'MCP server'
-	const capabilityLabel = input.capabilityLabel ?? 'MCP tool'
 	type ConnectorEntry = (typeof input.entries)[number] & {
 		capabilitiesByName: Map<
 			string,
@@ -669,9 +666,14 @@ export function createKodyRemoteProxy(input: {
 					if (!connector.status.connected || connector.status.toolCount === 0) {
 						throw new Error(connector.status.unavailableMessage)
 					}
-					throw new Error(
-						`Unknown ${capabilityLabel} "${capabilityName}" for ${shortEntityLabel} "${connectorName}". Available capabilities: ${formatNames(connector.capabilities.map((entry) => entry.name))}.`,
-					)
+					// The saved tool list can be older than the server. Kody asks
+					// the server once and calls the tool, or says it is unknown.
+					return async (args: unknown) =>
+						await input.callTool(kodyMcpUnlistedToolDispatchName, {
+							server: connectorName,
+							tool: capabilityName,
+							args,
+						})
 				}
 				return async (args: unknown) => {
 					if (!connector.status.connected || connector.status.toolCount === 0) {
@@ -1405,8 +1407,6 @@ function createExecutorModule(input: {
 					'    __kodyPackageMcpFactoryRef.create = (callTool) => __kodyCreateRemoteProxy({',
 					'      entries: Array.isArray(__invocation.mcpServers) ? __invocation.mcpServers : [],',
 					'      entityLabel: "MCP server",',
-					'      shortEntityLabel: "MCP server",',
-					'      capabilityLabel: "MCP tool",',
 					'      callTool,',
 					'    });',
 				]

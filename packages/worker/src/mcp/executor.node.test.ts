@@ -240,8 +240,6 @@ function createMcpProxy(
 	return createKodyRemoteProxy({
 		entries,
 		entityLabel: 'MCP server',
-		shortEntityLabel: 'MCP server',
-		capabilityLabel: 'MCP tool',
 		callTool,
 	}) as Record<string, Record<string, (args: unknown) => Promise<unknown>>>
 }
@@ -270,9 +268,18 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 			`Unknown MCP server "${name}". Available MCP servers: "home", "lights".`,
 		)
 	}
-	expect(() => mcp['home']?.missing_tool).toThrow(
-		'Unknown MCP tool "missing_tool" for MCP server "home". Available capabilities: "set_pin".',
-	)
+	// A tool the saved list does not have goes to Kody, which asks the server
+	// for its current tools once before calling it or saying it is unknown.
+	calls.length = 0
+	await expect(mcp['home']?.new_tool?.({ volume: 3 })).resolves.toEqual({
+		ok: true,
+	})
+	expect(calls).toEqual([
+		{
+			dispatchName: 'mcpUnlistedToolCall',
+			args: { server: 'home', tool: 'new_tool', args: { volume: 3 } },
+		},
+	])
 	expect(() => mcp['lights']?.set_pin).toThrow(notConnected('lights'))
 
 	expect('home' in mcp).toBe(true)
@@ -281,12 +288,8 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 	if (!home) throw new Error('Expected home MCP server proxy')
 	await expect(home.set_pin?.({ pin: '9999' })).resolves.toEqual({ ok: true })
 	expect(Object.keys(home)).toEqual(['set_pin'])
-	expect(() => {
-		const { missing_tool } = home
-		return missing_tool
-	}).toThrow(
-		'Unknown MCP tool "missing_tool" for MCP server "home". Available capabilities: "set_pin".',
-	)
+	const { missing_tool } = home
+	expect(typeof missing_tool).toBe('function')
 
 	// Disconnected servers still enumerate advertised tools but never dispatch.
 	const disconnected = createMcpProxy(
