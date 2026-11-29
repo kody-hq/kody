@@ -806,33 +806,28 @@ export async function authenticateWebsite({
 		where: { email: normalizedEmail },
 	})
 	const liveUserRecord = userRecord?.deleted_at ? null : userRecord
-	let passwordValid = false
-	if (liveUserRecord) {
-		passwordValid = await verifyPassword(
-			normalizedPassword,
-			liveUserRecord.password_hash,
-		)
-	} else {
-		await verifyPassword(normalizedPassword, dummyPasswordHash)
-	}
-	if (userRecord?.deleted_at) {
+	// One derivation for every address, so timing does not tell a deleted
+	// account from an unknown one.
+	const passwordMatches = await verifyPassword(
+		normalizedPassword,
+		userRecord?.password_hash ?? dummyPasswordHash,
+	)
+	const passwordValid = Boolean(liveUserRecord) && passwordMatches
+	if (userRecord?.deleted_at && passwordMatches) {
 		// A correct password for a deleted account opens the restore page,
 		// never a session. A wrong one reads as any other failed sign-in.
 		const restorable = await findRestorableDeletedAccountByEmail(
 			env.APP_DB,
 			normalizedEmail,
 		)
-		if (
-			restorable &&
-			restorable.id === userRecord.id &&
-			(await verifyPassword(normalizedPassword, userRecord.password_hash))
-		) {
+		if (restorable && restorable.id === userRecord.id) {
 			const headers = new Headers()
 			for (const cookie of await startAccountRecovery({
 				env,
 				request,
 				account: restorable,
 				proof: 'password',
+				rememberMe,
 			})) {
 				headers.append('Set-Cookie', cookie)
 			}

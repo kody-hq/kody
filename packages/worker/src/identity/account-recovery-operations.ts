@@ -53,6 +53,7 @@ type RestorableAccount = {
 	username: string
 	deletedAt: string
 	deletionDate: string
+	emailVerified: boolean
 }
 
 type DeletedUserRow = {
@@ -62,9 +63,10 @@ type DeletedUserRow = {
 	username: string
 	deleted_at: string | null
 	deleting_at: string | null
+	email_verified_at: string | null
 }
 
-const deletedUserColumns = `id, stable_user_id, email, username, deleted_at, deleting_at`
+const deletedUserColumns = `id, stable_user_id, email, username, deleted_at, deleting_at, email_verified_at`
 
 /**
  * A deleted account its owner can still restore: inside the 30-day window,
@@ -86,6 +88,7 @@ function toRestorableAccount(
 		username: row.username,
 		deletedAt: row.deleted_at,
 		deletionDate,
+		emailVerified: Boolean(row.email_verified_at),
 	}
 }
 
@@ -129,6 +132,7 @@ export async function startAccountRecovery(input: {
 	request: Request
 	account: Pick<RestorableAccount, 'stableUserId' | 'deletedAt' | 'email'>
 	proof: AccountRecoveryProof
+	rememberMe?: boolean
 }) {
 	const secure = isSecureRequest(input.request)
 	void logAuditEvent({
@@ -148,6 +152,7 @@ export async function startAccountRecovery(input: {
 				stableUserId: input.account.stableUserId,
 				deletedAt: input.account.deletedAt,
 				proof: input.proof,
+				rememberMe: input.rememberMe === true,
 			},
 			secure,
 		),
@@ -260,6 +265,7 @@ export async function restoreDeletedAccount(input: {
 	const { account, session } = recovery
 	const requestIp = getRequestIp(request) ?? undefined
 	const path = new URL(request.url).pathname
+	let restored = true
 	try {
 		await restoreUserAccount({
 			env,
@@ -279,26 +285,38 @@ export async function restoreDeletedAccount(input: {
 			path,
 			reason: error instanceof Error ? error.message : 'unknown',
 		})
-		return authOperationResult(
-			{
-				ok: false as const,
-				code: 'restore_failed' as const,
-				error:
-					'This account can no longer be restored. Sign in again or contact support.',
-			},
-			{ status: 409, headers: { 'Set-Cookie': clearRecovery } },
+		// The person comes back before their orgs do. When an org fails (the
+		// free-org cap, say) the account is already live, so sign them in
+		// rather than strand them between a dead cookie and a live account.
+		const live = await env.APP_DB.prepare(
+			`SELECT 1 AS live FROM users WHERE id = ? AND deleted_at IS NULL`,
 		)
+			.bind(account.id)
+			.first<{ live: number }>()
+		if (!live)
+			return authOperationResult(
+				{
+					ok: false as const,
+					code: 'restore_failed' as const,
+					error:
+						'This account can no longer be restored. Sign in again or contact support.',
+				},
+				{ status: 409, headers: { 'Set-Cookie': clearRecovery } },
+			)
+		restored = false
 	}
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'auth',
-		action: 'account_restore',
-		result: 'success',
-		email: account.email,
-		ip: requestIp,
-		path,
-		reason: `proof=${session.proof}`,
-	})
+	if (restored) {
+		void logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'account_restore',
+			result: 'success',
+			email: account.email,
+			ip: requestIp,
+			path,
+			reason: `proof=${session.proof}`,
+		})
+	}
 
 	const headers = new Headers()
 	headers.append('Set-Cookie', clearRecovery)
@@ -311,7 +329,7 @@ export async function restoreDeletedAccount(input: {
 		headers.append(
 			'Set-Cookie',
 			await createVerifySessionCookie(
-				{ stableUserId, email: account.email, rememberMe: false },
+				{ stableUserId, email: account.email, rememberMe: session.rememberMe },
 				secure,
 			),
 		)
@@ -323,7 +341,7 @@ export async function restoreDeletedAccount(input: {
 	headers.append(
 		'Set-Cookie',
 		await createAuthCookie(
-			{ stableUserId, email: account.email, rememberMe: false },
+			{ stableUserId, email: account.email, rememberMe: session.rememberMe },
 			secure,
 		),
 	)

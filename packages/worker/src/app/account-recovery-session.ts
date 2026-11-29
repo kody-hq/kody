@@ -16,6 +16,8 @@ export type AccountRecoverySession = {
 	/** The `deleted_at` the proof was issued against; a new deletion voids it. */
 	deletedAt: string
 	proof: AccountRecoveryProof
+	/** "Keep me signed in" from the sign-in that proved the account. */
+	rememberMe: boolean
 	csrf: string
 	issuedAt: number
 }
@@ -55,6 +57,7 @@ function isStoredAccountRecoverySession(
 		(record.proof === 'password' ||
 			record.proof === 'provider' ||
 			record.proof === 'passkey') &&
+		typeof record.rememberMe === 'boolean' &&
 		typeof record.csrf === 'string' &&
 		record.csrf.length > 0 &&
 		typeof record.issuedAt === 'number' &&
@@ -68,6 +71,7 @@ export async function createAccountRecoveryCookie(
 		stableUserId: string
 		deletedAt: string
 		proof: AccountRecoveryProof
+		rememberMe: boolean
 	},
 	secure: boolean,
 	now: Date = new Date(),
@@ -77,6 +81,7 @@ export async function createAccountRecoveryCookie(
 		stableUserId: input.stableUserId,
 		deletedAt: input.deletedAt,
 		proof: input.proof,
+		rememberMe: input.rememberMe,
 		csrf: crypto.randomUUID(),
 		issuedAt: now.getTime(),
 	}
@@ -111,6 +116,7 @@ export async function readAccountRecoverySession(
 			stableUserId: parsed.stableUserId,
 			deletedAt: parsed.deletedAt,
 			proof: parsed.proof,
+			rememberMe: parsed.rememberMe,
 			csrf: parsed.csrf,
 			issuedAt: parsed.issuedAt,
 		}

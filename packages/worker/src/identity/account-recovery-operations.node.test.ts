@@ -366,3 +366,96 @@ test('a google proof can give up the deleted account and start a new one', async
 	const second = await googleSignIn(env)
 	expect(second.headers.get('Location')).toBe('/signup/choose-username')
 })
+
+test('restore with two-factor on issues the code challenge, not a session', async () => {
+	const { sqlite, env } = await seedDeletedAccount()
+	sqlite.exec(`
+		INSERT INTO verifications (target, type, secret, algorithm, digits, period, char_set)
+		VALUES ('7', '2fa', 'sealed', 'SHA-1', 6, 30, '0123456789');
+	`)
+	const { cookie, page } = await startPasswordRecovery(env)
+
+	const restored = await restoreDeletedAccount({
+		env,
+		request: recoveryRequest(cookie),
+		body: { csrf: page.csrf },
+	})
+
+	expect(restored.data).toEqual({ ok: true, redirectTo: '/verify' })
+	expect(deletedAtOf(sqlite)).toBeNull()
+	const pairs = cookiePairs(restored.headers)
+	expect(pairs.some((pair) => pair.startsWith('kody_session='))).toBe(false)
+	expect(
+		pairs.some(
+			(pair) => pair.startsWith('kody_verify=') && pair !== 'kody_verify=',
+		),
+	).toBe(true)
+})
+
+test('restore keeps the "Keep me signed in" choice from the sign-in', async () => {
+	const { env } = await seedDeletedAccount()
+	const login = await createAuthHandler(env)({
+		request: new Request('http://example.com/auth', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				email,
+				password: 'test-password',
+				mode: 'login',
+				rememberMe: true,
+			}),
+		}),
+	})
+	const cookie = recoveryCookieFrom(login.headers)
+	const page = await loadAccountRecoveryPage({
+		env,
+		request: recoveryRequest(cookie),
+	})
+	if (!page.ok) throw new Error('expected the restore page')
+
+	const restored = await restoreDeletedAccount({
+		env,
+		request: recoveryRequest(cookie),
+		body: { csrf: page.csrf },
+	})
+
+	const sessionCookie = restored.headers
+		.getSetCookie()
+		.find((value) => value.startsWith('kody_session='))
+	expect(sessionCookie).toContain(`Max-Age=${30 * 24 * 60 * 60}`)
+})
+
+test('a google sign-in that only matches a deleted unverified signup by email offers no restore', async () => {
+	const { sqlite, env } = await seedDeletedAccount()
+	sqlite.exec(`
+		DELETE FROM oauth_connections WHERE user_id = 7;
+		UPDATE users SET email_verified_at = NULL WHERE id = 7;
+	`)
+
+	const callback = await googleSignIn(env)
+
+	expect(callback.headers.get('Location')).not.toBe('/restore-account')
+	expect(recoveryCookieFrom(callback.headers)).toBe('')
+})
+
+test('a google identity linked to a live account signs in there, not into a deleted account with the same email', async () => {
+	const { sqlite, env } = await seedDeletedAccount()
+	await seedUser(sqlite, {
+		id: 8,
+		email: 'live@example.com',
+		username: 'live-person',
+		stableUserId: testStableUserIdFromEmail('live@example.com'),
+		emailVerified: true,
+	})
+	sqlite.exec(`UPDATE oauth_connections SET user_id = 8 WHERE user_id = 7;`)
+
+	const callback = await googleSignIn(env)
+
+	expect(callback.headers.get('Location')).not.toBe('/restore-account')
+	expect(recoveryCookieFrom(callback.headers)).toBe('')
+	expect(
+		cookiePairs(callback.headers).some(
+			(pair) => pair.startsWith('kody_session=') && pair !== 'kody_session=',
+		),
+	).toBe(true)
+})
