@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
@@ -88,7 +89,9 @@ test('fetch follows a public redirect and returns pinned bytes', async () => {
 		}),
 		new Response(wasmBytes),
 	)
-	expect(await fetchPackageWasmExternal(await external())).toEqual(wasmBytes)
+	expect(await runEdge(fetchPackageWasmExternal(await external()))).toEqual(
+		wasmBytes,
+	)
 	expect(fetchMock).toHaveBeenCalledTimes(2)
 	expect(fetchMock.mock.calls[1]![0]).toMatchObject({
 		href: 'https://mirror.example.net/engine.wasm',
@@ -102,16 +105,16 @@ test('fetch refuses a redirect to a private address', async () => {
 			headers: { location: 'https://127.0.0.1/engine.wasm' },
 		}),
 	)
-	await expect(fetchPackageWasmExternal(await external())).rejects.toThrow(
-		/private, loopback/,
-	)
+	await expect(
+		runEdge(fetchPackageWasmExternal(await external())),
+	).rejects.toThrow(/private, loopback/)
 })
 
 test('fetch refuses bytes that do not match the pin', async () => {
 	stubFetch(new Response(Uint8Array.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 1])))
-	await expect(fetchPackageWasmExternal(await external())).rejects.toThrow(
-		/not the pinned/,
-	)
+	await expect(
+		runEdge(fetchPackageWasmExternal(await external())),
+	).rejects.toThrow(/not the pinned/)
 })
 
 test('fetch stops reading past the per-module cap', async () => {
@@ -124,9 +127,9 @@ test('fetch stops reading past the per-module cap', async () => {
 		},
 	})
 	stubFetch(new Response(body))
-	await expect(fetchPackageWasmExternal(await external())).rejects.toThrow(
-		/byte limit per WebAssembly module/,
-	)
+	await expect(
+		runEdge(fetchPackageWasmExternal(await external())),
+	).rejects.toThrow(/byte limit per WebAssembly module/)
 	expect(sent).toBeLessThanOrEqual(
 		packageWasmModuleMaxBytes + 2 * chunk.byteLength,
 	)
@@ -141,10 +144,12 @@ test('store reuses an object already stored under the pinned hash', async () => 
 		put: vi.fn(),
 	}
 	const entry = await external()
-	const binaries = await storePackageWasmExternals({
-		env: { PACKAGE_WASM: bucket } as unknown as Env,
-		externals: [entry, { ...entry, path: 'again.wasm' }],
-	})
+	const binaries = await runEdge(
+		storePackageWasmExternals({
+			env: { PACKAGE_WASM: bucket } as unknown as Env,
+			externals: [entry, { ...entry, path: 'again.wasm' }],
+		}),
+	)
 	expect(binaries.get(entry.sha256)?.byteSize).toBe(wasmBytes.byteLength)
 	expect(bucket.get).toHaveBeenCalledTimes(1)
 	expect(fetchMock).not.toHaveBeenCalled()
@@ -155,10 +160,12 @@ test('store writes fetched bytes under the content address with the source url',
 	stubFetch(new Response(wasmBytes))
 	const bucket = { get: vi.fn(async () => null), put: vi.fn() }
 	const entry = await external()
-	const binaries = await storePackageWasmExternals({
-		env: { PACKAGE_WASM: bucket } as unknown as Env,
-		externals: [entry],
-	})
+	const binaries = await runEdge(
+		storePackageWasmExternals({
+			env: { PACKAGE_WASM: bucket } as unknown as Env,
+			externals: [entry],
+		}),
+	)
 	expect(binaries.get(entry.sha256)?.byteSize).toBe(wasmBytes.byteLength)
 	expect(bucket.put).toHaveBeenCalledWith(
 		`sha256/${entry.sha256.slice(0, 2)}/${entry.sha256}.wasm`,
