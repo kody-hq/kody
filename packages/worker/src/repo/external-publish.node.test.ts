@@ -945,12 +945,16 @@ test('finalize records who published a package before the new code serves', asyn
 
 	// The person the profile was built for is recorded, even if the
 	// requester noted for the commit changes while the profile reconciles.
+	mockModule.resolvePackageAppPublishingPerson.mockClear()
 	mockModule.resolvePackageAppPublishingPerson
-		.mockResolvedValueOnce('member-1')
+		.mockResolvedValueOnce('member-3')
 		.mockResolvedValueOnce('member-2')
+	mockModule.recordPackageAppPublisher.mockClear()
 	await finalize({ actorUserId: 'org-1' })
-	expect(mockModule.recordPackageAppPublisher).toHaveBeenLastCalledWith(
-		expect.objectContaining({ personId: 'member-1' }),
+	expect(mockModule.resolvePackageAppPublishingPerson).toHaveBeenCalledTimes(1)
+	expect(mockModule.recordPackageAppPublisher).toHaveBeenCalledTimes(1)
+	expect(mockModule.recordPackageAppPublisher).toHaveBeenCalledWith(
+		expect.objectContaining({ personId: 'member-3' }),
 	)
 
 	mockModule.recordPackageAppPublisher.mockRejectedValueOnce(
