@@ -50,6 +50,8 @@ sequenceDiagram
   DO-->>CLI: run.request
   CLI-->>DO: run.accept
   DO-->>CLI: run.commit (lease starts)
+  CLI-->>DO: run.ready
+  DO-->>CLI: run.start
   CLI->>API: CapabilityProxy call, Kody-ECP-Signature + Kody-ECP-Run
   API->>DO: authorizeRunCall, then fresh access check for the requester
   CLI-->>DO: run.result
@@ -550,6 +552,17 @@ preview (see the TEST ONLY rule below).
   away. Kody also applies finished results sent inline in `pendingResults`. A
   started run is never re-run. Daemons that omit `heldRuns` keep the deadline
   timer.
+- A daemon that advertises the `run-start-ack` feature starts a run only after
+  Kody confirms it: Kody sends `run.commit` with `startAck: true`, the daemon
+  answers `run.ready`, and Kody sends `run.start`. Until `run.start` the daemon
+  treats the run as uncommitted and discards it on a drop. A committed run with
+  no `run.ready` is `lost` when its socket closes, or 5s after the commit, and a
+  late `run.ready` gets `run.abort`. Such a run never started, so a caller still
+  waiting on it sends it to the next target its routing left (a later context in
+  the chain, or Kody cloud), and metadata lists the dropped context as a `lost`
+  attempt. With no later target the run ends `execution_context_lost`. A run
+  that may have started (the daemon said `run.ready`, or it is an older daemon
+  that starts on `run.commit`) is never sent anywhere else.
 - A daemon runs up to `--max-concurrent` runs at once (or
   `KODY_CONTEXT_MAX_CONCURRENT`; default 2, max 8), capped by the grant's
   `limits.maxConcurrent`. It advertises that number in `capabilities` and in

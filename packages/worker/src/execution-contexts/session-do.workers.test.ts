@@ -10,6 +10,8 @@ import {
 	ecpDefaultGrant,
 	ecpHttpSignaturePrefix,
 	ecpPingFrame,
+	ecpRunReadyWindowMs,
+	ecpRunStartAckFeature,
 	importEd25519PrivateKey,
 	parseEnvelope,
 	decodeEnvelopePayload,
@@ -1073,7 +1075,7 @@ test('a live session reports when it last heard from the daemon', async () => {
 test('a reconnecting daemon ends the committed runs it no longer holds at once', async () => {
 	const ecid = 'ec_reconnect'
 	const first = await connect(ecid, {
-		status: { acceptingRuns: true, running: 0, maxConcurrent: 5 },
+		status: { acceptingRuns: true, running: 0, maxConcurrent: 4 },
 	})
 	const commit = async (runId: string) => {
 		const dispatching = first.stub.dispatch({
@@ -1088,8 +1090,6 @@ test('a reconnecting daemon ends the committed runs it no longer holds at once',
 		await first.next('run.commit')
 	}
 	await commit('run_dropped')
-	await commit('run_dropped_after_logging')
-	await first.send('run.log', { runId: 'run_dropped_after_logging', lines: [] })
 	await commit('run_finished_offline')
 	await commit('run_still_held')
 	await commit('run_cancelled_offline')
@@ -1112,14 +1112,8 @@ test('a reconnecting daemon ends the committed runs it no longer holds at once',
 	})
 	expect(
 		await second.stub.awaitResult({ runId: 'run_dropped', waitMs: 0 }),
-	).toEqual({ state: 'lost', didWork: false })
-	// A run that logged had started work, so nothing may run it again.
-	expect(
-		await second.stub.awaitResult({
-			runId: 'run_dropped_after_logging',
-			waitMs: 0,
-		}),
-	).toEqual({ state: 'lost', didWork: true })
+		// This daemon starts on run.commit, so the run may have started.
+	).toEqual({ state: 'lost', mayHaveStarted: true })
 	expect(
 		await second.stub.awaitResult({ runId: 'run_finished_offline', waitMs: 0 }),
 	).toMatchObject({
@@ -1154,6 +1148,58 @@ test('a reconnecting daemon ends the committed runs it no longer holds at once',
 		await second.stub.awaitResult({ runId: 'run_still_held', waitMs: 1_000 }),
 	).toMatchObject({ state: 'succeeded' })
 	second.ws.close()
+}, 60_000)
+
+test('a daemon that confirms it is ready starts on run.start, and a run it never confirmed is lost unstarted', async () => {
+	const ecid = 'ec_start_ack'
+	const { stub, ws, next, send } = await connect(ecid, {
+		capabilities: { features: [ecpRunStartAckFeature] },
+		status: { acceptingRuns: true, running: 0, maxConcurrent: 4 },
+	})
+	const commit = async (runId: string) => {
+		const dispatching = stub.dispatch({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: null,
+			position: 1,
+		})
+		const request = await next('run.request')
+		await send('run.accept', { runId }, { re: request.seq })
+		expect((await dispatching).outcome).toBe('committed')
+		expect((await next('run.commit')).body).toEqual({ runId, startAck: true })
+	}
+	await commit('run_started')
+	await send('run.ready', { runId: 'run_started' })
+	expect((await next('run.start')).body).toEqual({ runId: 'run_started' })
+
+	// No run.ready within the window: lost, and the late run.ready is refused.
+	await commit('run_slow')
+	await runInDurableObject(stub, async (instance, state) => {
+		state.storage.sql.exec(
+			`UPDATE runs SET started_at = started_at - ? WHERE run_id = 'run_slow'`,
+			ecpRunReadyWindowMs,
+		)
+		await instance.alarm()
+	})
+	expect(await stub.awaitResult({ runId: 'run_slow', waitMs: 0 })).toEqual({
+		state: 'lost',
+		mayHaveStarted: false,
+	})
+	await send('run.ready', { runId: 'run_slow' })
+	expect((await next('run.abort')).body).toEqual({ runId: 'run_slow' })
+
+	// The socket drops before run.ready: the waiting caller hears at once.
+	await commit('run_unstarted')
+	const waiting = stub.awaitResult({ runId: 'run_unstarted', waitMs: 20_000 })
+	ws.close()
+	expect(await waiting).toEqual({ state: 'lost', mayHaveStarted: false })
+	expect(await stub.recordLostRun({ runId: 'run_unstarted' })).toEqual({
+		recorded: true,
+	})
+	// The confirmed run keeps running for the daemon's next connection.
+	expect(await stub.awaitResult({ runId: 'run_started', waitMs: 0 })).toEqual({
+		state: 'pending',
+	})
 }, 60_000)
 
 test('an older daemon that omits heldRuns leaves committed runs to the alarm', async () => {

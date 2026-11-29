@@ -562,7 +562,7 @@ test('publish builds skip a context whose daemon did not report git, and say how
 	expect(text).toContain('--context cloud')
 })
 
-test('a run lost before it did any work moves on only when routing left a later target', () => {
+test('a run its context never started moves on only when routing left a later target', () => {
 	const chain = planTargets({
 		named: null,
 		fallback: undefined,
@@ -571,11 +571,11 @@ test('a run lost before it did any work moves on only when routing left a later 
 		requires: [],
 	})
 	expect(
-		lostRunCanMoveOn({ didWork: false, laterTargets: chain.slice(1) }),
+		lostRunCanMoveOn({ mayHaveStarted: false, laterTargets: chain.slice(1) }),
 	).toBe(true)
-	// Work may have had effects, so it is never run a second time.
+	// A run that may have started is never run a second time.
 	expect(
-		lostRunCanMoveOn({ didWork: true, laterTargets: chain.slice(1) }),
+		lostRunCanMoveOn({ mayHaveStarted: true, laterTargets: chain.slice(1) }),
 	).toBe(false)
 	// A named context without fallback: "chain" has nowhere else to go.
 	const named = planTargets({
@@ -586,7 +586,7 @@ test('a run lost before it did any work moves on only when routing left a later 
 		requires: [],
 	})
 	expect(
-		lostRunCanMoveOn({ didWork: false, laterTargets: named.slice(1) }),
+		lostRunCanMoveOn({ mayHaveStarted: false, laterTargets: named.slice(1) }),
 	).toBe(false)
 	// requires: fs removes cloud, so the lost run stays lost.
 	const needsFs = planTargets({
@@ -597,11 +597,11 @@ test('a run lost before it did any work moves on only when routing left a later 
 		requires: ['fs'],
 	})
 	expect(
-		lostRunCanMoveOn({ didWork: false, laterTargets: needsFs.slice(1) }),
+		lostRunCanMoveOn({ mayHaveStarted: false, laterTargets: needsFs.slice(1) }),
 	).toBe(false)
 })
 
-test('a cloud fallback after a lost run says the context dropped before any work', () => {
+test('a cloud fallback after a lost run says the context dropped before it started the run', () => {
 	expect(
 		describeCloudFallback({
 			id: 'ec_box',
@@ -609,7 +609,5 @@ test('a cloud fallback after a lost run says the context dropped before any work
 			fellBackToCloud: true,
 			attempts: [{ target: 'ec_box', name: 'build-box', outcome: 'lost' }],
 		}),
-	).toBe(
-		'Ran on Kody cloud after build-box dropped before the run did any work.',
-	)
+	).toBe('Ran on Kody cloud after build-box dropped before it started the run.')
 })
