@@ -1,3 +1,7 @@
+// effect-edge: MCP capability handler must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
@@ -7,7 +11,6 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
-import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { assertPackageCanAccessResolvedSecret } from '#mcp/secrets/package-access.ts'
 import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'
@@ -139,155 +142,187 @@ export const secretSetCapability = defineDomainCapability(
 		// Zod (not z.toJSONSchema): wrapper parse_input → McpCallerError (KODY-8T).
 		inputSchema: secretSetInputSchema,
 		outputSchema: secretMetadataSchema,
-		async handler(parsed, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			const { authorityPackageId, storageContext: callerStorageContext } =
-				resolveCallerSecretAuthority({
-					storageContext: ctx.callerContext.storageContext,
-				})
-			if (
-				authorityPackageId &&
-				(parsed.sealed_token !== undefined ||
-					(parsed.value !== undefined && containsSealedToken(parsed.value)))
-			) {
-				throw new McpCallerError(packageSealedTokenRefusal)
-			}
-			if (parsed.sealed_token !== undefined && parsed.scope !== 'user') {
-				throw new McpCallerError(
-					'sealed_token saves a user-scope Key; set scope to "user".',
-				)
-			}
-			const storageContext = await resolvePackageScopedSecretWriteContext(ctx, {
-				scope: parsed.scope,
-				packageId: parsed.package_id,
-				authorityPackageId,
-				storageContext: callerStorageContext,
-			})
-			await authorizeSecretSet(ctx, {
-				name: parsed.name,
-				scope: parsed.scope,
-				storageContext,
-			})
-			if (parsed.sealed_token !== undefined) {
-				const { saved, report } = await saveSealedTokenSecret(ctx, {
-					name: parsed.name,
-					sealedToken: parsed.sealed_token,
-					loginExchange: parsed.login_exchange,
-					description: parsed.description,
-					expiresAt: parsed.expires_at,
-					userEmail: entitlementEmailForOwner(
-						ctx.callerContext,
-						ownerIdFromCaller(ctx.callerContext),
-					),
-					storageContext,
-				})
-				return { ...toSecretCapabilityOutput(saved), ...report }
-			}
-			const optIn = await planOptInCredentialFields(ctx, {
-				input: parsed,
-				authorityPackageId,
-			})
-			if (optIn.mode === 'fields-only') {
-				const report = await applyCredentialFieldsOnly(ctx, optIn)
-				const metadata = await readSecretMetadata({
-					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
-					scope: parsed.scope,
-					name: parsed.name,
-					storageContext,
-				})
-				return { ...toSecretCapabilityOutput(metadata), ...report }
-			}
-			let saved
-			if (parsed.scope === 'user' && authorityPackageId) {
-				if (parsed.expires_at !== undefined) {
-					throw new McpCallerError(
-						'Package runtimes cannot change user secret expiry. Set expires_at from the account page or secretSet outside a package.',
+		handler: (parsed, ctx) =>
+			runEdge(
+				Effect.fn('secret-set.secretSet')(function* () {
+					yield* Effect.try({
+						try: () => requireMcpUser(ctx.callerContext),
+						catch: (error) => error,
+					})
+					const { authorityPackageId, storageContext: callerStorageContext } =
+						resolveCallerSecretAuthority({
+							storageContext: ctx.callerContext.storageContext,
+						})
+					if (
+						authorityPackageId &&
+						(parsed.sealed_token !== undefined ||
+							(parsed.value !== undefined && containsSealedToken(parsed.value)))
+					) {
+						return yield* Effect.fail(
+							new McpCallerError(packageSealedTokenRefusal),
+						)
+					}
+					if (parsed.sealed_token !== undefined && parsed.scope !== 'user') {
+						return yield* Effect.fail(
+							new McpCallerError(
+								'sealed_token saves a user-scope Key; set scope to "user".',
+							),
+						)
+					}
+					const storageContext = yield* resolvePackageScopedSecretWriteContext(
+						ctx,
+						{
+							scope: parsed.scope,
+							packageId: parsed.package_id,
+							authorityPackageId,
+							storageContext: callerStorageContext,
+						},
 					)
-				}
-				if (typeof parsed.value !== 'string' || parsed.value.length === 0) {
-					throw new McpCallerError(
-						'Package runtimes must supply a secret value when updating a user secret.',
-					)
-				}
-				const existing = await findSecret({
-					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
-					name: parsed.name,
-					scope: 'user',
-					storageContext,
-				})
-				if (!existing.found) {
-					throw new McpCallerError(
-						'Package runtimes cannot create user-scoped secrets. Create the secret from the account page and approve the package first.',
-					)
-				}
-				await assertPackageCanAccessResolvedSecret({
-					env: ctx.env,
-					baseUrl: ctx.callerContext.baseUrl,
-					orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
-					userId: ownerIdFromCaller(ctx.callerContext),
-					storageContext,
-					authorityPackageId,
-					secretName: parsed.name,
-					resolved: existing,
-					intent: 'mutate',
-				})
-				saved = await updateUserSecretForPackage({
-					env: ctx.env,
-					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					userId: ownerIdFromCaller(ctx.callerContext),
-					userEmail: entitlementEmailForOwner(
-						ctx.callerContext,
-						ownerIdFromCaller(ctx.callerContext),
-					),
-					packageId: authorityPackageId,
-					name: parsed.name,
-					value: parsed.value,
-					description: parsed.description,
-				})
-			} else if (typeof parsed.value === 'string' && parsed.value.length > 0) {
-				saved = await saveSecret({
-					env: ctx.env,
-					audit:
-						parsed.scope === 'user'
-							? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
-							: null,
-					userId: ownerIdFromCaller(ctx.callerContext),
-					userEmail: entitlementEmailForOwner(
-						ctx.callerContext,
-						ownerIdFromCaller(ctx.callerContext),
-					),
-					scope: parsed.scope,
-					name: parsed.name,
-					value: parsed.value,
-					description: parsed.description ?? '',
-					expiresAt: parsed.expires_at,
-					storageContext,
-					baseUrl: ctx.callerContext.baseUrl,
-					...(optIn.mode === 'with-value'
-						? { credential: toSaveSecretCredential(ctx, optIn) }
-						: {}),
-				})
-			} else {
-				saved = await updateSecret({
-					env: ctx.env,
-					audit:
-						parsed.scope === 'user'
-							? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
-							: null,
-					userId: ownerIdFromCaller(ctx.callerContext),
-					scope: parsed.scope,
-					name: parsed.name,
-					description: parsed.description,
-					expiresAt: parsed.expires_at,
-					storageContext,
-				})
-			}
-			const output = toSecretCapabilityOutput(saved)
-			return optIn.mode === 'with-value'
-				? { ...output, ...optIn.report }
-				: output
-		},
+					yield* authorizeSecretSet(ctx, {
+						name: parsed.name,
+						scope: parsed.scope,
+						storageContext,
+					})
+					if (parsed.sealed_token !== undefined) {
+						const { saved, report } = yield* saveSealedTokenSecret(ctx, {
+							name: parsed.name,
+							sealedToken: parsed.sealed_token,
+							loginExchange: parsed.login_exchange,
+							description: parsed.description,
+							expiresAt: parsed.expires_at,
+							userEmail: entitlementEmailForOwner(
+								ctx.callerContext,
+								ownerIdFromCaller(ctx.callerContext),
+							),
+							storageContext,
+						})
+						return { ...toSecretCapabilityOutput(saved), ...report }
+					}
+					const optIn = yield* planOptInCredentialFields(ctx, {
+						input: parsed,
+						authorityPackageId,
+					})
+					if (optIn.mode === 'fields-only') {
+						const report = yield* applyCredentialFieldsOnly(ctx, optIn)
+						const metadata = yield* legacy('readSecretMetadata', () =>
+							readSecretMetadata({
+								env: ctx.env,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								scope: parsed.scope,
+								name: parsed.name,
+								storageContext,
+							}),
+						)
+						return { ...toSecretCapabilityOutput(metadata), ...report }
+					}
+					let saved
+					const value = parsed.value
+					if (parsed.scope === 'user' && authorityPackageId) {
+						if (parsed.expires_at !== undefined) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									'Package runtimes cannot change user secret expiry. Set expires_at from the account page or secretSet outside a package.',
+								),
+							)
+						}
+						if (typeof value !== 'string' || value.length === 0) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									'Package runtimes must supply a secret value when updating a user secret.',
+								),
+							)
+						}
+						const existing = yield* legacy('findSecret', () =>
+							findSecret({
+								env: ctx.env,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								name: parsed.name,
+								scope: 'user',
+								storageContext,
+							}),
+						)
+						if (!existing.found) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									'Package runtimes cannot create user-scoped secrets. Create the secret from the account page and approve the package first.',
+								),
+							)
+						}
+						yield* legacy('assertPackageCanAccessResolvedSecret', () =>
+							assertPackageCanAccessResolvedSecret({
+								env: ctx.env,
+								baseUrl: ctx.callerContext.baseUrl,
+								orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
+								userId: ownerIdFromCaller(ctx.callerContext),
+								storageContext,
+								authorityPackageId,
+								secretName: parsed.name,
+								resolved: existing,
+								intent: 'mutate',
+							}),
+						)
+						saved = yield* legacy('updateUserSecretForPackage', () =>
+							updateUserSecretForPackage({
+								env: ctx.env,
+								audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+								userId: ownerIdFromCaller(ctx.callerContext),
+								userEmail: entitlementEmailForOwner(
+									ctx.callerContext,
+									ownerIdFromCaller(ctx.callerContext),
+								),
+								packageId: authorityPackageId,
+								name: parsed.name,
+								value,
+								description: parsed.description,
+							}),
+						)
+					} else if (typeof value === 'string' && value.length > 0) {
+						saved = yield* legacy('saveSecret', () =>
+							saveSecret({
+								env: ctx.env,
+								audit:
+									parsed.scope === 'user'
+										? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
+										: null,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								userEmail: entitlementEmailForOwner(
+									ctx.callerContext,
+									ownerIdFromCaller(ctx.callerContext),
+								),
+								scope: parsed.scope,
+								name: parsed.name,
+								value,
+								description: parsed.description ?? '',
+								expiresAt: parsed.expires_at,
+								storageContext,
+								baseUrl: ctx.callerContext.baseUrl,
+								...(optIn.mode === 'with-value'
+									? { credential: toSaveSecretCredential(ctx, optIn) }
+									: {}),
+							}),
+						)
+					} else {
+						saved = yield* legacy('updateSecret', () =>
+							updateSecret({
+								env: ctx.env,
+								audit:
+									parsed.scope === 'user'
+										? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
+										: null,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								scope: parsed.scope,
+								name: parsed.name,
+								description: parsed.description,
+								expiresAt: parsed.expires_at,
+								storageContext,
+							}),
+						)
+					}
+					const output = toSecretCapabilityOutput(saved)
+					return optIn.mode === 'with-value'
+						? { ...output, ...optIn.report }
+						: output
+				})(),
+			),
 	},
 )

@@ -1,9 +1,12 @@
+// effect-edge: MCP capability handler must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { unbindSecretProvider } from '#mcp/secrets/secret-providers/service.ts'
 import { authorizeSecretOrgWide } from './authorize-secret.ts'
@@ -27,16 +30,24 @@ export const secretProviderUnbindCapability = defineDomainCapability(
 			provider: z.string(),
 			unbound: z.boolean(),
 		}),
-		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			await authorizeSecretOrgWide(ctx, 'secret:delete')
-			const result = await unbindSecretProvider({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				providerId: args.provider,
-				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-			})
-			return { provider: result.providerId, unbound: true }
-		},
+		handler: (args, ctx) =>
+			runEdge(
+				Effect.fn('secret-provider-unbind.secretProviderUnbind')(function* () {
+					yield* Effect.try({
+						try: () => requireMcpUser(ctx.callerContext),
+						catch: (error) => error,
+					})
+					yield* authorizeSecretOrgWide(ctx, 'secret:delete')
+					const result = yield* legacy('unbindSecretProvider', () =>
+						unbindSecretProvider({
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
+							providerId: args.provider,
+							audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+						}),
+					)
+					return { provider: result.providerId, unbound: true }
+				})(),
+			),
 	},
 )

@@ -1,3 +1,12 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import * as Schema from 'effect/Schema'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	base64ToBytes,
 	base64UrlToBytes,
@@ -30,6 +39,11 @@ export type JwtKeyEncoding = (typeof jwtKeyEncodings)[number]
 export type HmacJwtAlgorithm = (typeof hmacJwtAlgorithms)[number]
 export type AsymmetricJwtAlgorithm = Exclude<JwtAlgorithm, HmacJwtAlgorithm>
 
+const webCryptoTimeout = Duration.infinity
+const decodeSigningKeyJson = Schema.decodeUnknownResult(
+	Schema.fromJsonString(Schema.Unknown),
+)
+
 type SignJwtInput = {
 	header?: Record<string, unknown>
 	claims: Record<string, unknown>
@@ -50,23 +64,33 @@ export function isHmacJwtAlgorithm(
 	return (hmacJwtAlgorithms as ReadonlyArray<JwtAlgorithm>).includes(algorithm)
 }
 
-export async function signJwt(input: SignJwtInput) {
-	const header = buildJwtHeader(input.algorithm, input.header ?? {})
+export const signJwt = Effect.fn('jwt-signing.signJwt')(function* (
+	input: SignJwtInput,
+) {
+	const header = yield* Effect.try({
+		try: () => buildJwtHeader(input.algorithm, input.header ?? {}),
+		catch: (error) => error,
+	})
 	const signingInput = [
 		utf8ToBase64Url(JSON.stringify(header)),
 		utf8ToBase64Url(JSON.stringify(input.claims)),
 	].join('.')
 	const key =
 		'hmacKeyBytes' in input
-			? await importHmacKey(input.hmacKeyBytes, input.algorithm)
-			: await importPrivateKey(input.privateKeyPem, input.algorithm)
-	const signature = await crypto.subtle.sign(
-		getSignAlgorithm(input.algorithm),
-		key,
-		new TextEncoder().encode(signingInput),
-	)
+			? yield* importHmacKey(input.hmacKeyBytes, input.algorithm)
+			: yield* importPrivateKey(input.privateKeyPem, input.algorithm)
+	const signature = yield* outbound(
+		'jwt-signing.sign',
+		() =>
+			crypto.subtle.sign(
+				getSignAlgorithm(input.algorithm),
+				key,
+				new TextEncoder().encode(signingInput),
+			),
+		{ timeout: webCryptoTimeout },
+	).pipe(Effect.mapError(outboundCause))
 	return `${signingInput}.${bytesToBase64Url(new Uint8Array(signature))}`
-}
+})
 
 export type SignJwtWithSecretInput = {
 	algorithm: JwtAlgorithm
@@ -79,50 +103,57 @@ export type SignJwtWithSecretInput = {
 }
 
 /** Signs a JWT with key material read from a stored credential value. */
-export async function signJwtWithSecret(
-	secretValue: string,
-	input: SignJwtWithSecretInput,
-) {
-	const secretMaterial = extractSecretMaterial({
-		secretValue,
-		jsonField: input.jsonField,
-	})
-	if (isHmacJwtAlgorithm(input.algorithm)) {
-		return await signJwt({
-			algorithm: input.algorithm,
-			hmacKeyBytes: decodeHmacKeyMaterial({
-				secretValue: secretMaterial,
-				encoding: input.keyEncoding ?? 'base64',
-				algorithm: input.algorithm,
-			}),
+export const signJwtWithSecret = Effect.fn('jwt-signing.signJwtWithSecret')(
+	function* (secretValue: string, input: SignJwtWithSecretInput) {
+		const secretMaterial = yield* Effect.try({
+			try: () =>
+				extractSecretMaterial({ secretValue, jsonField: input.jsonField }),
+			catch: (error) => error,
+		})
+		const algorithm = input.algorithm
+		if (isHmacJwtAlgorithm(algorithm)) {
+			const hmacKeyBytes = yield* Effect.try({
+				try: () =>
+					decodeHmacKeyMaterial({
+						secretValue: secretMaterial,
+						encoding: input.keyEncoding ?? 'base64',
+						algorithm,
+					}),
+				catch: (error) => error,
+			})
+			return yield* signJwt({
+				algorithm,
+				hmacKeyBytes,
+				header: input.header,
+				claims: input.claims,
+			})
+		}
+		if (input.keyEncoding !== undefined) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					'key_encoding is only valid when algorithm is HS256, HS384, or HS512.',
+				),
+			)
+		}
+		return yield* signJwt({
+			algorithm,
+			privateKeyPem: secretMaterial,
 			header: input.header,
 			claims: input.claims,
 		})
-	}
-	if (input.keyEncoding !== undefined) {
-		throw new McpCallerError(
-			'key_encoding is only valid when algorithm is HS256, HS384, or HS512.',
-		)
-	}
-	return await signJwt({
-		algorithm: input.algorithm,
-		privateKeyPem: secretMaterial,
-		header: input.header,
-		claims: input.claims,
-	})
-}
+	},
+)
 
 export function extractSecretMaterial(input: {
 	secretValue: string
 	jsonField?: string | null
 }) {
 	if (!input.jsonField) return input.secretValue
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(input.secretValue)
-	} catch {
+	const decoded = decodeSigningKeyJson(input.secretValue)
+	if (Result.isFailure(decoded)) {
 		throw new McpCallerError('Signing key secret is not valid JSON.')
 	}
+	const parsed = decoded.success
 	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 		throw new McpCallerError('Signing key secret JSON must be an object.')
 	}
@@ -211,14 +242,13 @@ function decodeEncodedHmacKey(
 			'HMAC signing key secret must be a non-empty string.',
 		)
 	}
-	let bytes: Uint8Array
-	try {
-		bytes = decode(normalized)
-	} catch {
+	const decoded = Result.try(() => decode(normalized))
+	if (Result.isFailure(decoded)) {
 		throw new McpCallerError(
 			`HMAC signing key secret is not valid ${encoding}.`,
 		)
 	}
+	const bytes = decoded.success
 	if (bytes.byteLength === 0) {
 		throw new McpCallerError(
 			'HMAC signing key secret must be a non-empty string.',
@@ -243,37 +273,48 @@ function buildJwtHeader(
 	}
 }
 
-async function importHmacKey(
+const importHmacKey = Effect.fn('jwt-signing.importHmacKey')(function* (
 	hmacKeyBytes: Uint8Array,
 	algorithm: HmacJwtAlgorithm,
 ) {
-	assertHmacKeyLength(hmacKeyBytes, algorithm)
-	try {
-		return await crypto.subtle.importKey(
-			'raw',
-			hmacKeyBytes.buffer.slice(
-				hmacKeyBytes.byteOffset,
-				hmacKeyBytes.byteOffset + hmacKeyBytes.byteLength,
-			) as ArrayBuffer,
-			getImportAlgorithm(algorithm),
-			false,
-			['sign'],
-		)
-	} catch {
-		throw new McpCallerError('HMAC signing key secret could not be imported.')
-	}
-}
+	yield* Effect.try({
+		try: () => assertHmacKeyLength(hmacKeyBytes, algorithm),
+		catch: (error) => error,
+	})
+	return yield* outbound(
+		'jwt-signing.importHmacKey',
+		() =>
+			crypto.subtle.importKey(
+				'raw',
+				hmacKeyBytes.buffer.slice(
+					hmacKeyBytes.byteOffset,
+					hmacKeyBytes.byteOffset + hmacKeyBytes.byteLength,
+				) as ArrayBuffer,
+				getImportAlgorithm(algorithm),
+				false,
+				['sign'],
+			),
+		{ timeout: webCryptoTimeout },
+	).pipe(
+		Effect.mapError(
+			() =>
+				new McpCallerError('HMAC signing key secret could not be imported.'),
+		),
+	)
+})
 
-async function importPrivateKey(
+const importPrivateKey = Effect.fn('jwt-signing.importPrivateKey')(function* (
 	privateKeyPem: string,
 	algorithm: AsymmetricJwtAlgorithm,
 ) {
-	return await importPrivateKeyPem({
-		value: privateKeyPem,
-		algorithm: getImportAlgorithm(algorithm),
-		fits: `${algorithm}, which needs ${privateKeyKindFor(algorithm)}`,
-	})
-}
+	return yield* legacy('importPrivateKeyPem', () =>
+		importPrivateKeyPem({
+			value: privateKeyPem,
+			algorithm: getImportAlgorithm(algorithm),
+			fits: `${algorithm}, which needs ${privateKeyKindFor(algorithm)}`,
+		}),
+	)
+})
 
 function privateKeyKindFor(algorithm: AsymmetricJwtAlgorithm) {
 	switch (algorithm) {

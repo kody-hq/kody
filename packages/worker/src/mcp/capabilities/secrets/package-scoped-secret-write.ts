@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -33,7 +35,9 @@ export function assertPackageScopedSecretWriteAvailable(input: {
  * `secret:write` from `authorizeSecretSet`. Package code may only name its
  * own package.
  */
-export async function resolvePackageScopedSecretWriteContext(
+export const resolvePackageScopedSecretWriteContext = Effect.fn(
+	'package-scoped-secret-write.resolvePackageScopedSecretWriteContext',
+)(function* (
 	ctx: CapabilityContext,
 	input: {
 		scope: SecretScope
@@ -41,29 +45,36 @@ export async function resolvePackageScopedSecretWriteContext(
 		authorityPackageId: string | null
 		storageContext: StorageContext
 	},
-): Promise<StorageContext> {
-	if (input.packageId === undefined) {
-		assertPackageScopedSecretWriteAvailable(input)
+): Effect.fn.Return<StorageContext, unknown> {
+	const packageId = input.packageId
+	if (packageId === undefined) {
+		yield* Effect.try({
+			try: () => assertPackageScopedSecretWriteAvailable(input),
+			catch: (error) => error,
+		})
 		return input.storageContext
 	}
 	if (input.scope !== 'package') {
-		throw new McpCallerError('package_id needs scope "package".')
-	}
-	if (
-		input.authorityPackageId &&
-		input.authorityPackageId !== input.packageId
-	) {
-		throw new McpCallerError(
-			'Package code can only set package-scoped secrets for its own package.',
+		return yield* Effect.fail(
+			new McpCallerError('package_id needs scope "package".'),
 		)
 	}
-	const savedPackage = await getSavedPackageById(ctx.env.APP_DB, {
-		userId: ownerIdFromCaller(ctx.callerContext),
-		packageId: input.packageId,
-	})
+	if (input.authorityPackageId && input.authorityPackageId !== packageId) {
+		return yield* Effect.fail(
+			new McpCallerError(
+				'Package code can only set package-scoped secrets for its own package.',
+			),
+		)
+	}
+	const savedPackage = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(ctx.env.APP_DB, {
+			userId: ownerIdFromCaller(ctx.callerContext),
+			packageId,
+		}),
+	)
 	if (!savedPackage) {
-		throw new McpCallerError(
-			`Package "${input.packageId}" was not found in this org.`,
+		return yield* Effect.fail(
+			new McpCallerError(`Package "${packageId}" was not found in this org.`),
 		)
 	}
 	return {
@@ -72,4 +83,4 @@ export async function resolvePackageScopedSecretWriteContext(
 		packageId: savedPackage.id,
 		storageId: null,
 	}
-}
+})

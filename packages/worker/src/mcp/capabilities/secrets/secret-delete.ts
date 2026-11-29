@@ -1,8 +1,11 @@
+// effect-edge: MCP capability handler must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { assertPackageCanAccessResolvedSecret } from '#mcp/secrets/package-access.ts'
@@ -38,78 +41,96 @@ export const secretDeleteCapability = defineDomainCapability(
 		outputSchema: z.object({
 			deleted: z.boolean(),
 		}),
-		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			const { authorityPackageId, storageContext } =
-				resolveCallerSecretAuthority({
-					storageContext: ctx.callerContext.storageContext,
-				})
-			assertPackageScopedSecretWriteAvailable({
-				scope: args.scope,
-				storageContext,
-			})
-			// Package-runtime Disconnect historically called secretDelete on
-			// package-scope secrets. Map that to disconnect so placement survives.
-			const packageRuntimeDisconnect =
-				args.scope === 'package' && Boolean(authorityPackageId)
-			await authorizeSecret(
-				ctx,
-				packageRuntimeDisconnect ? 'secret:write' : 'secret:delete',
-				{
-					name: args.name,
-					scope: args.scope,
-					storageContext,
-				},
-			)
-			if (args.scope === 'user' && authorityPackageId) {
-				const existing = await findSecret({
-					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
-					name: args.name,
-					scope: 'user',
-					storageContext,
-				})
-				if (existing.found) {
-					await assertPackageCanAccessResolvedSecret({
-						env: ctx.env,
-						baseUrl: ctx.callerContext.baseUrl,
-						orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
-						userId: ownerIdFromCaller(ctx.callerContext),
-						storageContext,
-						authorityPackageId,
-						secretName: args.name,
-						resolved: existing,
-						intent: 'mutate',
+		handler: (args, ctx) =>
+			runEdge(
+				Effect.fn('secret-delete.secretDelete')(function* () {
+					yield* Effect.try({
+						try: () => requireMcpUser(ctx.callerContext),
+						catch: (error) => error,
 					})
-				}
-			}
-			if (packageRuntimeDisconnect) {
-				const disconnected = await disconnectSecret({
-					env: ctx.env,
-					audit:
-						args.scope === 'user'
-							? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
-							: null,
-					userId: ownerIdFromCaller(ctx.callerContext),
-					name: args.name,
-					scope: args.scope,
-					storageContext,
-				})
-				return { deleted: disconnected }
-			}
-			return {
-				deleted: await deleteSecret({
-					env: ctx.env,
-					audit:
-						args.scope === 'user'
-							? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
-							: null,
-					userId: ownerIdFromCaller(ctx.callerContext),
-					name: args.name,
-					scope: args.scope,
-					storageContext,
-				}),
-			}
-		},
+					const { authorityPackageId, storageContext } =
+						resolveCallerSecretAuthority({
+							storageContext: ctx.callerContext.storageContext,
+						})
+					yield* Effect.try({
+						try: () =>
+							assertPackageScopedSecretWriteAvailable({
+								scope: args.scope,
+								storageContext,
+							}),
+						catch: (error) => error,
+					})
+					// Package-runtime Disconnect historically called secretDelete on
+					// package-scope secrets. Map that to disconnect so placement survives.
+					const packageRuntimeDisconnect =
+						args.scope === 'package' && Boolean(authorityPackageId)
+					yield* authorizeSecret(
+						ctx,
+						packageRuntimeDisconnect ? 'secret:write' : 'secret:delete',
+						{
+							name: args.name,
+							scope: args.scope,
+							storageContext,
+						},
+					)
+					if (args.scope === 'user' && authorityPackageId) {
+						const existing = yield* legacy('findSecret', () =>
+							findSecret({
+								env: ctx.env,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								name: args.name,
+								scope: 'user',
+								storageContext,
+							}),
+						)
+						if (existing.found) {
+							yield* legacy('assertPackageCanAccessResolvedSecret', () =>
+								assertPackageCanAccessResolvedSecret({
+									env: ctx.env,
+									baseUrl: ctx.callerContext.baseUrl,
+									orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
+									userId: ownerIdFromCaller(ctx.callerContext),
+									storageContext,
+									authorityPackageId,
+									secretName: args.name,
+									resolved: existing,
+									intent: 'mutate',
+								}),
+							)
+						}
+					}
+					if (packageRuntimeDisconnect) {
+						const disconnected = yield* legacy('disconnectSecret', () =>
+							disconnectSecret({
+								env: ctx.env,
+								audit:
+									args.scope === 'user'
+										? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
+										: null,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								name: args.name,
+								scope: args.scope,
+								storageContext,
+							}),
+						)
+						return { deleted: disconnected }
+					}
+					return {
+						deleted: yield* legacy('deleteSecret', () =>
+							deleteSecret({
+								env: ctx.env,
+								audit:
+									args.scope === 'user'
+										? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
+										: null,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								name: args.name,
+								scope: args.scope,
+								storageContext,
+							}),
+						),
+					}
+				})(),
+			),
 	},
 )
