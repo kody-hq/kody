@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outboundCause, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { toJobView } from '@kody-internal/shared/jobs/schedule.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { invalidateCommunityPublicCache } from '#worker/app/data-cache.ts'
@@ -32,35 +36,49 @@ import { clearOwnerStorage } from './storage-copy.ts'
  * durable, so each step is best-effort: a failure becomes a warning naming
  * the step, never a rollback.
  */
-export async function runOrgTransferPostCommit(input: {
+export const runOrgTransferPostCommit = Effect.fn(
+	'org-transfer/post-commit.runOrgTransferPostCommit',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	plan: OrgTransferPlan
 	cleanupOrphans: boolean
-}): Promise<OrgTransferPostCommitResult> {
+}): Effect.fn.Return<OrgTransferPostCommitResult, unknown> {
 	const { env, plan } = input
 	const fromId = plan.from.id
 	const toId = plan.to.id
 	const warnings: Array<OrgTransferFinding> = []
-	const step = async (label: string, run: () => Promise<unknown>) => {
-		try {
-			await run()
-		} catch (error) {
-			warnings.push({
-				code: 'post_commit_step_failed',
-				message: `${label}: ${error instanceof Error ? error.message : String(error)}`,
-				subject: label,
-			})
-		}
-	}
+	const step = Effect.fn('org-transfer/post-commit.step')(function* (
+		label: string,
+		run: () => Effect.Effect<unknown, unknown>,
+	) {
+		yield* Effect.gen(function* () {
+			yield* Effect.suspend(run)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
 
-	let leftovers: Record<string, number> = {}
-	await step('leftover check', async () => {
-		leftovers = await countOrgTransferLeftovers({ db: env.APP_DB, plan })
+					warnings.push({
+						code: 'post_commit_step_failed',
+						message: `${label}: ${error instanceof Error ? error.message : String(error)}`,
+						subject: label,
+					})
+				}),
+			),
+		)
 	})
 
+	let leftovers: Record<string, number> = {}
+	yield* step(
+		'leftover check',
+		Effect.fnUntraced(function* () {
+			leftovers = yield* countOrgTransferLeftovers({ db: env.APP_DB, plan })
+		}),
+	)
+
 	for (const copy of plan.storageCopies) {
-		await step(`clear source storage ${copy.storageId}`, () =>
+		yield* step(`clear source storage ${copy.storageId}`, () =>
 			clearOwnerStorage({ env, userId: fromId, storageId: copy.storageId }),
 		)
 	}
@@ -73,14 +91,26 @@ export async function runOrgTransferPostCommit(input: {
 		const serverId = String(row['id'])
 		const name = String(row['name'])
 		let sourceRemoved = false
-		await step(`remove source MCP server ${name}`, async () => {
-			await sourceHub.removeServerForTransfer({ serverId })
-			sourceRemoved = true
-		})
+		yield* step(
+			`remove source MCP server ${name}`,
+			Effect.fnUntraced(function* () {
+				yield* legacy(
+					'org-transfer/post-commit.operation.removeServerForTransfer',
+					() => sourceHub.removeServerForTransfer({ serverId }),
+				)
+				sourceRemoved = true
+			}),
+		)
 		let result: McpHubConnectResult | null = null
-		await step(`connect MCP server ${name}`, async () => {
-			result = await targetHub.connectTransferredServer({ serverId })
-		})
+		yield* step(
+			`connect MCP server ${name}`,
+			Effect.fnUntraced(function* () {
+				result = yield* legacy(
+					'org-transfer/post-commit.operation.connectTransferredServer',
+					() => targetHub.connectTransferredServer({ serverId }),
+				)
+			}),
+		)
 		mcpConnections.push(
 			describeOrgTransferMcpConnection({
 				serverId,
@@ -93,35 +123,48 @@ export async function runOrgTransferPostCommit(input: {
 		)
 	}
 	for (const copy of plan.logoCopies) {
-		await step(`delete source logo ${copy.fromKey}`, () =>
-			env.COMMUNITY_ASSETS.delete(copy.fromKey),
+		yield* step(`delete source logo ${copy.fromKey}`, () =>
+			r2('org-transfer/post-commit.delete', () =>
+				env.COMMUNITY_ASSETS.delete(copy.fromKey),
+			).pipe(Effect.mapError(outboundCause)),
 		)
 	}
 	if (input.cleanupOrphans) {
 		for (const orphan of plan.orphans) {
 			switch (orphan.cleanup) {
 				case 'entity-source':
-					await step(`delete orphan source ${orphan.key}`, () =>
-						deleteEntitySourceWithArtifacts({
-							env,
-							userId: fromId,
-							source: orphan.row as unknown as EntitySourceRow,
-						}),
+					yield* step(`delete orphan source ${orphan.key}`, () =>
+						legacy(
+							'org-transfer/post-commit.deleteEntitySourceWithArtifacts',
+							() =>
+								deleteEntitySourceWithArtifacts({
+									env,
+									userId: fromId,
+									source: orphan.row as unknown as EntitySourceRow,
+								}),
+						),
 					)
 					break
 				case 'storage-bucket':
-					await step(`delete orphan storage ${orphan.key}`, async () => {
-						await clearOwnerStorage({
-							env,
-							userId: fromId,
-							storageId: orphan.key,
-						})
-						await deleteStorageBucketInventory({
-							db: env.APP_DB,
-							userId: fromId,
-							storageId: orphan.key,
-						})
-					})
+					yield* step(
+						`delete orphan storage ${orphan.key}`,
+						Effect.fnUntraced(function* () {
+							yield* clearOwnerStorage({
+								env,
+								userId: fromId,
+								storageId: orphan.key,
+							})
+							yield* legacy(
+								'org-transfer/post-commit.operation.deleteStorageBucketInventory',
+								() =>
+									deleteStorageBucketInventory({
+										db: env.APP_DB,
+										userId: fromId,
+										storageId: orphan.key,
+									}),
+							)
+						}),
+					)
 					break
 				// Already handled in the batch.
 				case 'soft-delete':
@@ -129,38 +172,56 @@ export async function runOrgTransferPostCommit(input: {
 					break
 				default: {
 					const exhaustive: never = orphan.cleanup
-					throw new Error(`Unknown orphan cleanup: ${String(exhaustive)}`)
+					return yield* Effect.fail(
+						new Error(`Unknown orphan cleanup: ${String(exhaustive)}`),
+					)
 				}
 			}
 		}
 	}
 	for (const source of plan.moves.entity_sources) {
-		await step(`discard repo sessions of source ${String(source['id'])}`, () =>
-			deleteRepoSessionsBySourceForUser(env, {
-				userId: fromId,
-				sourceId: String(source['id']),
-			}),
+		yield* step(`discard repo sessions of source ${String(source['id'])}`, () =>
+			legacy('org-transfer/post-commit.deleteRepoSessionsBySourceForUser', () =>
+				deleteRepoSessionsBySourceForUser(env, {
+					userId: fromId,
+					sourceId: String(source['id']),
+				}),
+			),
 		)
 	}
 
 	for (const row of plan.moves.saved_packages) {
 		const packageId = String(row['id'])
 		const sourceId = String(row['source_id'])
-		await step(`reindex package ${String(row['kody_id'])}`, async () => {
-			await deleteSavedPackageVector(env, packageId)
-			const loaded = await loadPackageManifestBySourceId({
-				env,
-				baseUrl: input.baseUrl,
-				userId: toId,
-				sourceId,
-			})
-			await scheduleSavedPackageSearchIndexUpsert({
-				env,
-				packageId,
-				userId: toId,
-				embedText: buildSavedPackageEmbedText(loaded.manifest),
-			})
-		})
+		yield* step(
+			`reindex package ${String(row['kody_id'])}`,
+			Effect.fnUntraced(function* () {
+				yield* legacy(
+					'org-transfer/post-commit.operation.deleteSavedPackageVector',
+					() => deleteSavedPackageVector(env, packageId),
+				)
+				const loaded = yield* legacy(
+					'org-transfer/post-commit.operation.loadPackageManifestBySourceId',
+					() =>
+						loadPackageManifestBySourceId({
+							env,
+							baseUrl: input.baseUrl,
+							userId: toId,
+							sourceId,
+						}),
+				)
+				yield* legacy(
+					'org-transfer/post-commit.operation.scheduleSavedPackageSearchIndexUpsert',
+					() =>
+						scheduleSavedPackageSearchIndexUpsert({
+							env,
+							packageId,
+							userId: toId,
+							embedText: buildSavedPackageEmbedText(loaded.manifest),
+						}),
+				)
+			}),
+		)
 		invalidateInvokeContractFreshness({
 			userId: fromId,
 			packageIdOrKodyIds: [
@@ -173,37 +234,56 @@ export async function runOrgTransferPostCommit(input: {
 		})
 	}
 	for (const job of plan.jobs) {
-		await step(`reindex job ${job.record.name}`, async () => {
-			const view = toJobView(job.record)
-			await deleteJobVector(env, job.id)
-			await upsertJobVector(env, {
-				jobId: job.id,
-				userId: toId,
-				embedText: buildJobEmbedText({
-					name: view.name,
-					scheduleSummary: view.scheduleSummary,
-					sourceId: view.sourceId,
-					publishedCommit: view.publishedCommit,
-				}),
-			})
-		})
-	}
-
-	await step('clear source skills index', () =>
-		deleteAllPackageSkillsIndexEntriesForUser({ env, userId: fromId }),
-	)
-	for (const ownerId of [fromId, toId] satisfies Array<OwnerId>) {
-		await step(`refresh subscription topics for ${ownerId}`, () =>
-			refreshPackageSubscriptionTopicMap({
-				env,
-				baseUrl: input.baseUrl,
-				userId: ownerId,
+		yield* step(
+			`reindex job ${job.record.name}`,
+			Effect.fnUntraced(function* () {
+				const view = toJobView(job.record)
+				yield* legacy(
+					'org-transfer/post-commit.operation.deleteJobVector',
+					() => deleteJobVector(env, job.id),
+				)
+				yield* legacy(
+					'org-transfer/post-commit.operation.upsertJobVector',
+					() =>
+						upsertJobVector(env, {
+							jobId: job.id,
+							userId: toId,
+							embedText: buildJobEmbedText({
+								name: view.name,
+								scheduleSummary: view.scheduleSummary,
+								sourceId: view.sourceId,
+								publishedCommit: view.publishedCommit,
+							}),
+						}),
+				)
 			}),
 		)
-		await step(`sync job alarm for ${ownerId}`, () =>
-			syncJobManagerAlarm({ env, userId: ownerId }),
+	}
+
+	yield* step('clear source skills index', () =>
+		legacy(
+			'org-transfer/post-commit.deleteAllPackageSkillsIndexEntriesForUser',
+			() => deleteAllPackageSkillsIndexEntriesForUser({ env, userId: fromId }),
+		),
+	)
+	for (const ownerId of [fromId, toId] satisfies Array<OwnerId>) {
+		yield* step(`refresh subscription topics for ${ownerId}`, () =>
+			legacy(
+				'org-transfer/post-commit.refreshPackageSubscriptionTopicMap',
+				() =>
+					refreshPackageSubscriptionTopicMap({
+						env,
+						baseUrl: input.baseUrl,
+						userId: ownerId,
+					}),
+			),
+		)
+		yield* step(`sync job alarm for ${ownerId}`, () =>
+			legacy('org-transfer/post-commit.syncJobManagerAlarm', () =>
+				syncJobManagerAlarm({ env, userId: ownerId }),
+			),
 		)
 	}
 	invalidateCommunityPublicCache()
 	return { leftovers, warnings, mcpConnections }
-}
+})

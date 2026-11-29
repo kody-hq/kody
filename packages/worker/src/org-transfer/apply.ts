@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
 import type {
@@ -42,51 +46,59 @@ export type OrgTransferAuditEvent = {
  * failures at each step.
  */
 export type OrgTransferEffects = {
-	withWriteLease<T>(ownerId: OwnerId, write: () => Promise<T>): Promise<T>
+	withWriteLease<T>(
+		ownerId: OwnerId,
+		write: () => Effect.Effect<T, unknown>,
+	): Effect.Effect<T, unknown>
 	loadSnapshot(input: {
 		from: OrgTransferOrg
 		to: OrgTransferOrg
-	}): Promise<OrgTransferSnapshot>
-	reseal(plan: OrgTransferPlan): Promise<OrgTransferSealedColumns>
+	}): Effect.Effect<OrgTransferSnapshot, unknown>
+	reseal(
+		plan: OrgTransferPlan,
+	): Effect.Effect<OrgTransferSealedColumns, unknown>
 	writeBackup(input: {
 		key: string
 		backup: ReturnType<typeof buildOrgTransferBackup>
-	}): Promise<void>
-	copyLogo(copy: OrgTransferLogoCopy): Promise<void>
-	deleteLogo(key: string): Promise<void>
+	}): Effect.Effect<void, unknown>
+	copyLogo(copy: OrgTransferLogoCopy): Effect.Effect<void, unknown>
+	deleteLogo(key: string): Effect.Effect<void, unknown>
 	isStorageEmpty(input: {
 		userId: OwnerId
 		storageId: string
-	}): Promise<boolean>
+	}): Effect.Effect<boolean, unknown>
 	/** Throws `OrgTransferStorageNotEmptyError` before writing to a full target. */
 	copyStorage(input: {
 		fromUserId: OwnerId
 		toUserId: OwnerId
 		storageId: string
-	}): Promise<StorageCopyResult>
-	clearStorage(input: { userId: OwnerId; storageId: string }): Promise<void>
+	}): Effect.Effect<StorageCopyResult, unknown>
+	clearStorage(input: {
+		userId: OwnerId
+		storageId: string
+	}): Effect.Effect<void, unknown>
 	exportMcpServer(input: {
 		userId: OwnerId
 		serverId: string
-	}): Promise<McpHubServerTransfer | null>
+	}): Effect.Effect<McpHubServerTransfer | null, unknown>
 	importMcpServer(input: {
 		userId: OwnerId
 		transfer: McpHubServerTransfer
-	}): Promise<McpHubServerImportResult>
+	}): Effect.Effect<McpHubServerImportResult, unknown>
 	discardMcpServerImport(input: {
 		userId: OwnerId
 		serverId: string
-	}): Promise<void>
+	}): Effect.Effect<void, unknown>
 	jobCallerContextJson(input: {
 		userId: OwnerId
 		packageId: string
-	}): Promise<string>
+	}): Effect.Effect<string, unknown>
 	transferJobs(input: {
 		fromUserId: OwnerId
 		toUserId: OwnerId
 		jobs: Array<{ jobId: string; callerContextJson: string }>
 		updatedAt: string
-	}): Promise<{ transferred: number }>
+	}): Effect.Effect<{ transferred: number }, unknown>
 	/**
 	 * Plans the wipe of members' personal connections pinned to the org's
 	 * moving OAuth apps: their grants are to this org, and the apps leave it
@@ -96,20 +108,26 @@ export type OrgTransferEffects = {
 	planPinnedMemberWipes(input: {
 		orgId: OwnerId
 		appSlugs: Array<string>
-	}): Promise<{
-		statements: Array<D1PreparedStatement>
-		afterCommit(): Promise<unknown>
-	}>
+	}): Effect.Effect<
+		{
+			statements: Array<D1PreparedStatement>
+			afterCommit(): Effect.Effect<unknown, unknown>
+		},
+		unknown
+	>
 	/** Org audit outbox rows for the batch, and delivery after commit. */
-	planAudit(events: Array<OrgTransferAuditEvent>): {
-		statements: Array<D1PreparedStatement>
-		deliver(): Promise<void>
-	}
+	planAudit(events: Array<OrgTransferAuditEvent>): Effect.Effect<
+		{
+			statements: Array<D1PreparedStatement>
+			deliver(): Effect.Effect<void, unknown>
+		},
+		unknown
+	>
 	/** Best-effort cleanup and reindex after commit; returns warnings. */
 	afterCommit(input: {
 		plan: OrgTransferPlan
 		cleanupOrphans: boolean
-	}): Promise<OrgTransferPostCommitResult>
+	}): Effect.Effect<OrgTransferPostCommitResult, unknown>
 }
 
 export type OrgTransferOutcome = 'planned' | 'refused' | 'failed' | 'applied'
@@ -163,91 +181,102 @@ export class OrgTransferRefusedError extends Error {
 	override readonly name = 'OrgTransferRefusedError'
 }
 
-type Compensation = { label: string; run: () => Promise<void> }
+type Compensation = { label: string; run: () => Effect.Effect<void, unknown> }
 
-async function resolveOrg(db: D1Database, orgId: string, role: string) {
-	const row = await db
-		.prepare(
-			`SELECT id, slug, suspended_at FROM orgs
+const resolveOrg = Effect.fn('org-transfer/apply.resolveOrg')(function* (
+	db: D1Database,
+	orgId: string,
+	role: string,
+) {
+	const row = yield* d1('org-transfer/apply.resolveOrg.first', () =>
+		db
+			.prepare(
+				`SELECT id, slug, suspended_at FROM orgs
 			 WHERE id = ? AND deleted_at IS NULL AND deleting_at IS NULL`,
-		)
-		.bind(orgId)
-		.first<{ id: string; slug: string; suspended_at: string | null }>()
+			)
+			.bind(orgId)
+			.first<{ id: string; slug: string; suspended_at: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) {
-		throw new OrgTransferRefusedError(`The ${role} org ${orgId} is not live.`)
+		return yield* Effect.fail(
+			new OrgTransferRefusedError(`The ${role} org ${orgId} is not live.`),
+		)
 	}
 	if (row.suspended_at) {
-		throw new OrgTransferRefusedError(
-			`The ${role} org @${row.slug} is suspended.`,
+		return yield* Effect.fail(
+			new OrgTransferRefusedError(`The ${role} org @${row.slug} is suspended.`),
 		)
 	}
 	return { id: row.id as OwnerId, slug: row.slug }
-}
+})
 
 /** Target StorageRunners that already hold data become clashes. */
-async function addStorageClashes(
-	effects: OrgTransferEffects,
-	plan: OrgTransferPlan,
-) {
-	const full = await Promise.all(
-		plan.storageCopies.map(async (copy) =>
-			(await effects.isStorageEmpty({
-				userId: plan.to.id,
-				storageId: copy.storageId,
-			}))
-				? null
-				: copy.storageId,
-		),
-	)
-	for (const storageId of full) {
-		if (storageId) {
-			plan.clashes.push({
-				code: 'target_storage_not_empty',
-				message: `storage: ${storageId} already holds data in @${plan.to.slug}`,
-				table: 'user_storage_buckets',
-				subject: storageId,
+const addStorageClashes = Effect.fn('org-transfer/apply.addStorageClashes')(
+	function* (effects: OrgTransferEffects, plan: OrgTransferPlan) {
+		const full = yield* Effect.forEach(
+			plan.storageCopies,
+			Effect.fnUntraced(function* (copy) {
+				return (yield* effects.isStorageEmpty({
+					userId: plan.to.id,
+					storageId: copy.storageId,
+				}))
+					? null
+					: copy.storageId
+			}),
+			{ concurrency: 'unbounded' },
+		)
+		for (const storageId of full) {
+			if (storageId) {
+				plan.clashes.push({
+					code: 'target_storage_not_empty',
+					message: `storage: ${storageId} already holds data in @${plan.to.slug}`,
+					table: 'user_storage_buckets',
+					subject: storageId,
+				})
+			}
+		}
+		return plan
+	},
+)
+
+const planWithFingerprint = Effect.fn('org-transfer/apply.planWithFingerprint')(
+	function* (input: {
+		effects: OrgTransferEffects
+		from: OrgTransferOrg
+		to: OrgTransferOrg
+		skipOrphans: boolean
+		expectedFingerprint: string | undefined
+	}) {
+		const plan = yield* addStorageClashes(
+			input.effects,
+			planOrgTransfer(
+				yield* input.effects.loadSnapshot({ from: input.from, to: input.to }),
+			),
+		)
+		const summary = summarizeOrgTransferPlan(plan)
+		const fingerprint = yield* fingerprintOrgTransferSummary(summary)
+		const refusals: Array<OrgTransferFinding> = [
+			...plan.clashes,
+			...plan.blockers,
+		]
+		if (plan.orphans.length > 0 && !input.skipOrphans) {
+			refusals.push({
+				code: 'orphans_present',
+				message: `${plan.orphans.length} orphaned row(s) found; pass skipOrphans to leave them out and clean them up.`,
 			})
 		}
-	}
-	return plan
-}
-
-async function planWithFingerprint(input: {
-	effects: OrgTransferEffects
-	from: OrgTransferOrg
-	to: OrgTransferOrg
-	skipOrphans: boolean
-	expectedFingerprint: string | undefined
-}) {
-	const plan = await addStorageClashes(
-		input.effects,
-		planOrgTransfer(
-			await input.effects.loadSnapshot({ from: input.from, to: input.to }),
-		),
-	)
-	const summary = summarizeOrgTransferPlan(plan)
-	const fingerprint = await fingerprintOrgTransferSummary(summary)
-	const refusals: Array<OrgTransferFinding> = [
-		...plan.clashes,
-		...plan.blockers,
-	]
-	if (plan.orphans.length > 0 && !input.skipOrphans) {
-		refusals.push({
-			code: 'orphans_present',
-			message: `${plan.orphans.length} orphaned row(s) found; pass skipOrphans to leave them out and clean them up.`,
-		})
-	}
-	if (
-		input.expectedFingerprint !== undefined &&
-		input.expectedFingerprint !== fingerprint
-	) {
-		refusals.push({
-			code: 'plan_drifted',
-			message: `The plan changed since expectedFingerprint ${input.expectedFingerprint} (now ${fingerprint}); dry-run again and review it.`,
-		})
-	}
-	return { plan, summary, fingerprint, refusals }
-}
+		if (
+			input.expectedFingerprint !== undefined &&
+			input.expectedFingerprint !== fingerprint
+		) {
+			refusals.push({
+				code: 'plan_drifted',
+				message: `The plan changed since expectedFingerprint ${input.expectedFingerprint} (now ${fingerprint}); dry-run again and review it.`,
+			})
+		}
+		return { plan, summary, fingerprint, refusals }
+	},
+)
 
 function notApplied(input: {
 	mode: OrgTransferMode
@@ -273,17 +302,25 @@ function notApplied(input: {
 	}
 }
 
-async function runCompensations(compensations: Array<Compensation>) {
-	const failures: Array<string> = []
-	for (const compensation of compensations.toReversed()) {
-		try {
-			await compensation.run()
-		} catch {
-			failures.push(compensation.label)
+const runCompensations = Effect.fn('org-transfer/apply.runCompensations')(
+	function* (compensations: Array<Compensation>) {
+		const failures: Array<string> = []
+		for (const compensation of compensations.toReversed()) {
+			yield* Effect.gen(function* () {
+				yield* compensation.run()
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						void cause
+
+						failures.push(compensation.label)
+					}),
+				),
+			)
 		}
-	}
-	return failures
-}
+		return failures
+	},
+)
 
 /**
  * Move every live resource of one org to another: dry-run reports the plan;
@@ -292,7 +329,9 @@ async function runCompensations(compensations: Array<Compensation>) {
  * batch commits undoes the side copies, so the source org stays whole, and
  * returns outcome `failed` instead of throwing.
  */
-export async function runOrgResourceTransfer(input: {
+export const runOrgResourceTransfer = Effect.fn(
+	'org-transfer/apply.runOrgResourceTransfer',
+)(function* (input: {
 	db: D1Database
 	effects: OrgTransferEffects
 	actorUserId: string
@@ -303,17 +342,21 @@ export async function runOrgResourceTransfer(input: {
 	/** Apply refuses unless the plan still hashes to this. */
 	expectedFingerprint?: string
 	now?: () => Date
-}): Promise<OrgTransferResult> {
+}): Effect.fn.Return<OrgTransferResult, unknown> {
 	const { db, effects } = input
-	const now = input.now ?? (() => new Date())
+	const now = input.now
+		? () => Effect.sync(input.now!)
+		: () => Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms))
 	if (input.fromOrgId === input.toOrgId) {
-		throw new OrgTransferRefusedError('Source and target org are the same.')
+		return yield* Effect.fail(
+			new OrgTransferRefusedError('Source and target org are the same.'),
+		)
 	}
-	const from = await resolveOrg(db, input.fromOrgId, 'source')
-	const to = await resolveOrg(db, input.toOrgId, 'target')
+	const from = yield* resolveOrg(db, input.fromOrgId, 'source')
+	const to = yield* resolveOrg(db, input.toOrgId, 'target')
 
 	if (input.mode === 'dry-run') {
-		const planned = await planWithFingerprint({
+		const planned = yield* planWithFingerprint({
 			effects,
 			from,
 			to,
@@ -325,7 +368,7 @@ export async function runOrgResourceTransfer(input: {
 
 	// A fixed lock order keeps two opposite transfers from deadlocking.
 	const [first, second] = [from.id, to.id].toSorted()
-	return await effects.withWriteLease(first!, () =>
+	return yield* effects.withWriteLease(first!, () =>
 		effects.withWriteLease(second!, () =>
 			applyUnderLease({
 				...input,
@@ -336,229 +379,278 @@ export async function runOrgResourceTransfer(input: {
 			}),
 		),
 	)
-}
+})
 
-async function applyUnderLease(input: {
-	db: D1Database
-	effects: OrgTransferEffects
-	from: OrgTransferOrg
-	to: OrgTransferOrg
-	actorUserId: string
-	skipOrphans: boolean
-	expectedFingerprint: string | undefined
-	now: () => Date
-}): Promise<OrgTransferResult> {
-	const { db, effects, from, to } = input
-	const { plan, summary, fingerprint, refusals } = await planWithFingerprint({
-		effects,
-		from,
-		to,
-		skipOrphans: input.skipOrphans,
-		expectedFingerprint: input.expectedFingerprint,
-	})
-	if (refusals.length > 0) {
-		return notApplied({
-			mode: 'apply',
-			outcome: 'refused',
-			summary,
-			fingerprint,
-			refusals,
-		})
-	}
-
-	let step: OrgTransferStep = 'reseal'
-	let backupKey: string | null = null
-	const compensations: Array<Compensation> = []
-	const storage: Array<StorageCopyResult> = []
-	try {
-		const sealed = await effects.reseal(plan)
-
-		step = 'backup'
-		const startedAt = input.now()
-		const key = orgTransferBackupKey({
-			fromOrgId: from.id,
-			toOrgId: to.id,
-			now: startedAt,
-		})
-		backupKey = key
-		await effects.writeBackup({
-			key,
-			backup: buildOrgTransferBackup({
-				plan,
-				actorUserId: input.actorUserId,
-				createdAt: startedAt.toISOString(),
-			}),
-		})
-
-		step = 'logo_copy'
-		for (const copy of plan.logoCopies) {
-			await effects.copyLogo(copy)
-			compensations.push({
-				label: `logo ${copy.toKey}`,
-				run: () => effects.deleteLogo(copy.toKey),
+const applyUnderLease = Effect.fn('org-transfer/apply.applyUnderLease')(
+	function* (input: {
+		db: D1Database
+		effects: OrgTransferEffects
+		from: OrgTransferOrg
+		to: OrgTransferOrg
+		actorUserId: string
+		skipOrphans: boolean
+		expectedFingerprint: string | undefined
+		now: () => Effect.Effect<Date>
+	}): Effect.fn.Return<OrgTransferResult, unknown> {
+		const { db, effects, from, to } = input
+		const { plan, summary, fingerprint, refusals } = yield* planWithFingerprint(
+			{
+				effects,
+				from,
+				to,
+				skipOrphans: input.skipOrphans,
+				expectedFingerprint: input.expectedFingerprint,
+			},
+		)
+		if (refusals.length > 0) {
+			return notApplied({
+				mode: 'apply',
+				outcome: 'refused',
+				summary,
+				fingerprint,
+				refusals,
 			})
 		}
-		step = 'storage_copy'
-		for (const copy of plan.storageCopies) {
-			const clearTarget: Compensation = {
-				label: `storage ${copy.storageId}`,
-				run: () =>
-					effects.clearStorage({ userId: to.id, storageId: copy.storageId }),
-			}
-			try {
-				storage.push(
-					await effects.copyStorage({
-						fromUserId: from.id,
-						toUserId: to.id,
-						storageId: copy.storageId,
+
+		let step: OrgTransferStep = 'reseal'
+		let backupKey: string | null = null
+		const compensations: Array<Compensation> = []
+		const storage: Array<StorageCopyResult> = []
+		{
+			const outcome2 = yield* Effect.gen(function* () {
+				const sealed = yield* effects.reseal(plan)
+
+				step = 'backup'
+				const startedAt = yield* input.now()
+				const key = orgTransferBackupKey({
+					fromOrgId: from.id,
+					toOrgId: to.id,
+					now: startedAt,
+				})
+				backupKey = key
+				yield* effects.writeBackup({
+					key,
+					backup: buildOrgTransferBackup({
+						plan,
+						actorUserId: input.actorUserId,
+						createdAt: startedAt.toISOString(),
 					}),
-				)
-			} catch (error) {
-				// A copy that fails half way leaves rows to clear; a refused full
-				// target was never written and must keep its data.
-				if (!(error instanceof OrgTransferStorageNotEmptyError)) {
+				})
+
+				step = 'logo_copy'
+				for (const copy of plan.logoCopies) {
+					yield* effects.copyLogo(copy)
+					compensations.push({
+						label: `logo ${copy.toKey}`,
+						run: () => effects.deleteLogo(copy.toKey),
+					})
+				}
+				step = 'storage_copy'
+				for (const copy of plan.storageCopies) {
+					const clearTarget: Compensation = {
+						label: `storage ${copy.storageId}`,
+						run: () =>
+							effects.clearStorage({
+								userId: to.id,
+								storageId: copy.storageId,
+							}),
+					}
+					yield* Effect.gen(function* () {
+						storage.push(
+							yield* effects.copyStorage({
+								fromUserId: from.id,
+								toUserId: to.id,
+								storageId: copy.storageId,
+							}),
+						)
+					}).pipe(
+						Effect.catchCause((cause) =>
+							Effect.gen(function* () {
+								const error = Cause.squash(cause)
+
+								// A copy that fails half way leaves rows to clear; a refused full
+								// target was never written and must keep its data.
+								if (!(error instanceof OrgTransferStorageNotEmptyError)) {
+									compensations.push(clearTarget)
+								}
+								return yield* Effect.fail(error)
+							}),
+						),
+					)
 					compensations.push(clearTarget)
 				}
-				throw error
-			}
-			compensations.push(clearTarget)
-		}
-		step = 'mcp_import'
-		for (const row of plan.moves.mcp_server_settings) {
-			const serverId = String(row['id'])
-			const transfer = await effects.exportMcpServer({
-				userId: from.id,
-				serverId,
-			})
-			if (!transfer) {
-				throw new Error(
-					`MCP server ${String(row['name'])} has no connection in @${from.slug}'s hub.`,
-				)
-			}
-			const imported = await effects.importMcpServer({
-				userId: to.id,
-				transfer,
-			})
-			if (!imported.ok) {
-				throw new Error(
-					`MCP server ${String(row['name'])} could not move: ${imported.reason}.`,
-				)
-			}
-			compensations.push({
-				label: `MCP server ${String(row['name'])}`,
-				run: () => effects.discardMcpServerImport({ userId: to.id, serverId }),
-			})
-		}
-		step = 'jobs_transfer'
-		if (plan.jobs.length > 0) {
-			const updatedAt = input.now().toISOString()
-			const jobs = await Promise.all(
-				plan.jobs.map(async (job) => ({
-					jobId: job.id,
-					callerContextJson: await effects.jobCallerContextJson({
-						userId: to.id,
-						packageId: requirePackageIdFromJobId(job.id),
-					}),
-				})),
-			)
-			await effects.transferJobs({
-				fromUserId: from.id,
-				toUserId: to.id,
-				jobs,
-				updatedAt,
-			})
-			compensations.push({
-				label: 'jobs',
-				run: async () => {
-					await effects.transferJobs({
-						fromUserId: to.id,
-						toUserId: from.id,
-						jobs: plan.jobs.map((job) => ({
-							jobId: job.id,
-							callerContextJson: job.callerContextJson,
-						})),
-						updatedAt: input.now().toISOString(),
+				step = 'mcp_import'
+				for (const row of plan.moves.mcp_server_settings) {
+					const serverId = String(row['id'])
+					const transfer = yield* effects.exportMcpServer({
+						userId: from.id,
+						serverId,
 					})
-				},
-			})
+					if (!transfer) {
+						return yield* Effect.fail(
+							new Error(
+								`MCP server ${String(row['name'])} has no connection in @${from.slug}'s hub.`,
+							),
+						)
+					}
+					const imported = yield* effects.importMcpServer({
+						userId: to.id,
+						transfer,
+					})
+					if (!imported.ok) {
+						return yield* Effect.fail(
+							new Error(
+								`MCP server ${String(row['name'])} could not move: ${imported.reason}.`,
+							),
+						)
+					}
+					compensations.push({
+						label: `MCP server ${String(row['name'])}`,
+						run: () =>
+							effects.discardMcpServerImport({ userId: to.id, serverId }),
+					})
+				}
+				step = 'jobs_transfer'
+				if (plan.jobs.length > 0) {
+					const updatedAt = (yield* input.now()).toISOString()
+					const jobs = yield* Effect.forEach(
+						plan.jobs,
+						Effect.fnUntraced(function* (job) {
+							return {
+								jobId: job.id,
+								callerContextJson: yield* effects.jobCallerContextJson({
+									userId: to.id,
+									packageId: requirePackageIdFromJobId(job.id),
+								}),
+							}
+						}),
+						{ concurrency: 'unbounded' },
+					)
+					yield* effects.transferJobs({
+						fromUserId: from.id,
+						toUserId: to.id,
+						jobs,
+						updatedAt,
+					})
+					compensations.push({
+						label: 'jobs',
+						run: Effect.fn('org-transfer/apply.run')(function* () {
+							yield* effects.transferJobs({
+								fromUserId: to.id,
+								toUserId: from.id,
+								jobs: plan.jobs.map((job) => ({
+									jobId: job.id,
+									callerContextJson: job.callerContextJson,
+								})),
+								updatedAt: (yield* input.now()).toISOString(),
+							})
+						}),
+					})
+				}
+
+				step = 'commit'
+				const pinnedWipes = yield* effects.planPinnedMemberWipes({
+					orgId: from.id,
+					appSlugs: plan.moves.user_oauth_apps.map((row) =>
+						String(row['slug']),
+					),
+				})
+				const details = {
+					from_org_id: from.id,
+					from_slug: from.slug,
+					to_org_id: to.id,
+					to_slug: to.slug,
+					backup_key: backupKey,
+					counts: summary.counts,
+					orphans_cleaned: plan.orphans.length,
+				}
+				const audit = yield* effects.planAudit([
+					{ orgId: from.id, action: 'org.resources_transferred_out', details },
+					{ orgId: to.id, action: 'org.resources_transferred_in', details },
+				])
+				yield* Effect.gen(function* () {
+					const outboundArg1 = yield* buildOrgTransferStatements({
+						db,
+						plan,
+						sealed,
+						cleanupOrphans: input.skipOrphans,
+						now: (yield* input.now()).toISOString(),
+						auditStatements: audit.statements,
+						pinnedWipeStatements: pinnedWipes.statements,
+					})
+					return yield* d1('org-transfer/apply.applyUnderLease.batch', () =>
+						db.batch(outboundArg1),
+					).pipe(Effect.mapError(outboundCause))
+				})
+				yield* Effect.catch(
+					audit.deliver(),
+					Effect.fnUntraced(function* () {}),
+				)
+				yield* Effect.catch(
+					pinnedWipes.afterCommit(),
+					Effect.fnUntraced(function* () {}),
+				)
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
+
+						const failedUndo = yield* runCompensations(compensations)
+						return {
+							kind: 'return' as const,
+							value: notApplied({
+								mode: 'apply',
+								outcome: 'failed',
+								summary,
+								fingerprint,
+								refusals: [],
+								failure: {
+									committed: false,
+									failed_step: step,
+									...(failedUndo.length > 0 ? { failed_undo: failedUndo } : {}),
+									backup_key: backupKey,
+									message:
+										error instanceof Error ? error.message : String(error),
+								},
+							}),
+						}
+					}),
+				),
+			)
+			if (outcome2?.kind === 'return') return outcome2.value
 		}
 
-		step = 'commit'
-		const pinnedWipes = await effects.planPinnedMemberWipes({
-			orgId: from.id,
-			appSlugs: plan.moves.user_oauth_apps.map((row) => String(row['slug'])),
-		})
-		const details = {
-			from_org_id: from.id,
-			from_slug: from.slug,
-			to_org_id: to.id,
-			to_slug: to.slug,
-			backup_key: backupKey,
-			counts: summary.counts,
-			orphans_cleaned: plan.orphans.length,
-		}
-		const audit = effects.planAudit([
-			{ orgId: from.id, action: 'org.resources_transferred_out', details },
-			{ orgId: to.id, action: 'org.resources_transferred_in', details },
-		])
-		await db.batch(
-			buildOrgTransferStatements({
-				db,
-				plan,
-				sealed,
-				cleanupOrphans: input.skipOrphans,
-				now: input.now().toISOString(),
-				auditStatements: audit.statements,
-				pinnedWipeStatements: pinnedWipes.statements,
+		// The move is durable now: an unexpected failure here must still return
+		// the committed result and backup key.
+		const after = yield* Effect.catch(
+			effects.afterCommit({ plan, cleanupOrphans: input.skipOrphans }),
+			Effect.fnUntraced(function* (error: unknown) {
+				return {
+					leftovers: {},
+					warnings: [
+						{
+							code: 'post_commit_step_failed' as const,
+							message: `post-commit: ${error instanceof Error ? error.message : String(error)}`,
+							subject: 'post-commit',
+						},
+					],
+					mcpConnections: [],
+				}
 			}),
 		)
-		await audit.deliver().catch(() => {})
-		await pinnedWipes.afterCommit().catch(() => {})
-	} catch (error) {
-		const failedUndo = await runCompensations(compensations)
-		return notApplied({
+		return {
 			mode: 'apply',
-			outcome: 'failed',
+			outcome: 'applied',
+			applied: true,
 			summary,
 			fingerprint,
 			refusals: [],
-			failure: {
-				committed: false,
-				failed_step: step,
-				...(failedUndo.length > 0 ? { failed_undo: failedUndo } : {}),
-				backup_key: backupKey,
-				message: error instanceof Error ? error.message : String(error),
-			},
-		})
-	}
-
-	// The move is durable now: an unexpected failure here must still return
-	// the committed result and backup key.
-	const after = await effects
-		.afterCommit({ plan, cleanupOrphans: input.skipOrphans })
-		.catch((error: unknown): OrgTransferPostCommitResult => ({
-			leftovers: {},
-			warnings: [
-				{
-					code: 'post_commit_step_failed',
-					message: `post-commit: ${error instanceof Error ? error.message : String(error)}`,
-					subject: 'post-commit',
-				},
-			],
-			mcpConnections: [],
-		}))
-	return {
-		mode: 'apply',
-		outcome: 'applied',
-		applied: true,
-		summary,
-		fingerprint,
-		refusals: [],
-		failure: null,
-		backupKey,
-		storage,
-		leftovers: after.leftovers,
-		postCommitWarnings: after.warnings,
-		mcpConnections: after.mcpConnections,
-	}
-}
+			failure: null,
+			backupKey,
+			storage,
+			leftovers: after.leftovers,
+			postCommitWarnings: after.warnings,
+			mcpConnections: after.mcpConnections,
+		}
+	},
+)

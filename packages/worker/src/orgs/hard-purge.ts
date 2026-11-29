@@ -1,3 +1,8 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 // soft-delete-read-filter: opt-out
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -9,7 +14,6 @@ import {
 	purgeOwnerOutOfBandSurfaces,
 } from '#app/account-deletion.ts'
 import { cancelKodySubscriptionsForSoftDelete } from '#worker/billing/soft-delete-billing.ts'
-import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { wipePinnedConnectionsForOrg } from '#worker/integrations/pinned-connections.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import {
@@ -71,88 +75,117 @@ export class PersonalOrgPurgesWithPersonError extends Error {
 	}
 }
 
-async function personalOrgHardPurgeRelation(
+const personalOrgHardPurgeRelation = Effect.fn(
+	'orgs/hard-purge.personalOrgHardPurgeRelation',
+)(function* (
 	db: D1Database,
 	orgId: OwnerId,
-): Promise<PersonalOrgHardPurgeRelation> {
-	const row = await runD1WithRetry(() =>
-		db
-			.prepare(
-				`SELECT deleted_at, deleting_at FROM users
+): Effect.fn.Return<PersonalOrgHardPurgeRelation, unknown> {
+	const row = yield* d1(
+		'orgs/hard-purge.personalOrgHardPurgeRelation.first',
+		() =>
+			db
+				.prepare(
+					`SELECT deleted_at, deleting_at FROM users
 				 WHERE (
 				 	(personal_org_id IS NOT NULL AND TRIM(personal_org_id) != '' AND personal_org_id = ?)
 				 	OR ((personal_org_id IS NULL OR TRIM(personal_org_id) = '') AND stable_user_id = ?)
 				 )
 				 LIMIT 1`,
-			)
-			.bind(orgId, orgId)
-			.first<{ deleted_at: string | null; deleting_at: string | null }>(),
-	)
+				)
+				.bind(orgId, orgId)
+				.first<{ deleted_at: string | null; deleting_at: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return 'none'
 	return row.deleted_at || row.deleting_at
 		? 'soft_deleted_person'
 		: 'live_person'
-}
+})
 
-export async function hardPurgeOrg(input: {
-	env: Env
-	orgId: OwnerId
-}): Promise<void> {
-	const relation = await personalOrgHardPurgeRelation(
-		input.env.APP_DB,
-		input.orgId,
-	)
-	if (relation === 'live_person') {
-		throw new PersonalOrgHardPurgeBlockedForLiveUserError(input.orgId)
-	}
-	if (relation === 'soft_deleted_person') {
-		throw new PersonalOrgPurgesWithPersonError(input.orgId)
-	}
-	const billing = await cancelKodySubscriptionsForSoftDelete({
-		env: input.env,
-		ownerId: input.orgId,
-	})
-	if (billing.failed > 0) {
-		throw new OrgPurgeBillingCancelFailedError(input.orgId)
-	}
-	await wipeOrgPinnedConnections(input.env, input.orgId)
-	// Team org: collect the same out-of-band keys account deletion collects
-	// for this owner id, delete those objects, then delete D1 rows (including
-	// owner-scoped inventory without deleted_at).
-	await purgeOwnerOutOfBandSurfaces({
-		env: input.env,
-		ownerId: input.orgId,
-	})
-	await deleteOrgRows({ env: input.env, orgId: input.orgId, mode: 'team' })
-}
-
-export async function hardPurgeOrgIfPresent(env: Env, orgId: OwnerId) {
-	try {
-		await hardPurgeOrg({ env, orgId })
-	} catch (error) {
-		if (
-			error instanceof Error &&
-			error.message.startsWith('org_purge_missing_row:')
-		) {
-			return
+export const hardPurgeOrg = Effect.fn('orgs/hard-purge.hardPurgeOrg')(
+	function* (input: {
+		env: Env
+		orgId: OwnerId
+	}): Effect.fn.Return<void, unknown> {
+		const relation = yield* personalOrgHardPurgeRelation(
+			input.env.APP_DB,
+			input.orgId,
+		)
+		if (relation === 'live_person') {
+			return yield* Effect.fail(
+				new PersonalOrgHardPurgeBlockedForLiveUserError(input.orgId),
+			)
 		}
-		throw error
-	}
-}
+		if (relation === 'soft_deleted_person') {
+			return yield* Effect.fail(
+				new PersonalOrgPurgesWithPersonError(input.orgId),
+			)
+		}
+		const billing = yield* legacy(
+			'orgs/hard-purge.hardPurgeOrg.cancelKodySubscriptionsForSoftDelete',
+			() =>
+				cancelKodySubscriptionsForSoftDelete({
+					env: input.env,
+					ownerId: input.orgId,
+				}),
+		)
+		if (billing.failed > 0) {
+			return yield* Effect.fail(
+				new OrgPurgeBillingCancelFailedError(input.orgId),
+			)
+		}
+		yield* wipeOrgPinnedConnections(input.env, input.orgId)
+		// Team org: collect the same out-of-band keys account deletion collects
+		// for this owner id, delete those objects, then delete D1 rows (including
+		// owner-scoped inventory without deleted_at).
+		yield* legacy(
+			'orgs/hard-purge.hardPurgeOrg.purgeOwnerOutOfBandSurfaces',
+			() =>
+				purgeOwnerOutOfBandSurfaces({
+					env: input.env,
+					ownerId: input.orgId,
+				}),
+		)
+		yield* deleteOrgRows({ env: input.env, orgId: input.orgId, mode: 'team' })
+	},
+)
+
+export const hardPurgeOrgIfPresent = Effect.fn(
+	'orgs/hard-purge.hardPurgeOrgIfPresent',
+)(function* (env: Env, orgId: OwnerId) {
+	return yield* Effect.gen(function* () {
+		yield* hardPurgeOrg({ env, orgId })
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				if (
+					error instanceof Error &&
+					error.message.startsWith('org_purge_missing_row:')
+				) {
+					return undefined
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 /**
  * Tombstoned organizations this person was the only Owner of, other than
  * their personal org. Nobody is left to restore them once the person is
  * hard-deleted, so the person's hard delete purges them.
  */
-export async function listTombstonedSoleOwnedOrgIds(
-	db: D1Database,
-	userId: string,
-	personalOrgId: string,
-) {
-	const rows = await db
-		.prepare(
-			`SELECT o.id AS id
+export const listTombstonedSoleOwnedOrgIds = Effect.fn(
+	'orgs/hard-purge.listTombstonedSoleOwnedOrgIds',
+)(function* (db: D1Database, userId: string, personalOrgId: string) {
+	const rows = yield* d1(
+		'orgs/hard-purge.listTombstonedSoleOwnedOrgIds.all',
+		() =>
+			db
+				.prepare(
+					`SELECT o.id AS id
 			 FROM orgs o
 			 INNER JOIN org_memberships m
 			   ON m.org_id = o.id AND m.user_id = ? AND m.role = 'owner'
@@ -164,11 +197,12 @@ export async function listTombstonedSoleOwnedOrgIds(
 			       AND other.role = 'owner'
 			       AND other.user_id != ?
 			   )`,
-		)
-		.bind(userId, personalOrgId, userId)
-		.all<{ id: string }>()
+				)
+				.bind(userId, personalOrgId, userId)
+				.all<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map((row) => row.id)
-}
+})
 
 /**
  * Team-org step of every hard delete of a person who was not soft-deleted
@@ -186,23 +220,25 @@ export async function listTombstonedSoleOwnedOrgIds(
  *
  * Safe to retry: an org tombstoned by a failed attempt is purged next time.
  */
-export async function purgeSoleMemberTeamOrgsForPersonHardDelete(input: {
+export const purgeSoleMemberTeamOrgsForPersonHardDelete = Effect.fn(
+	'orgs/hard-purge.purgeSoleMemberTeamOrgsForPersonHardDelete',
+)(function* (input: {
 	env: Env
 	personUserId: OwnerId
 	personalOrgId: OwnerId
-}): Promise<{ purgedOrgIds: Array<string> }> {
+}): Effect.fn.Return<{ purgedOrgIds: Array<string> }, unknown> {
 	const db = input.env.APP_DB
-	await assertUserDeleteNotBlockedAsSoleOwner({
+	yield* assertUserDeleteNotBlockedAsSoleOwner({
 		db,
 		userId: input.personUserId,
 	})
-	const liveOrgIds = await listLiveSoleMemberTeamOrgIds({
+	const liveOrgIds = yield* listLiveSoleMemberTeamOrgIds({
 		db,
 		userId: input.personUserId,
 		personalOrgId: input.personalOrgId,
 	})
 	for (const orgId of liveOrgIds) {
-		await softDeleteOrg({
+		yield* softDeleteOrg({
 			env: input.env,
 			orgId,
 			actorUserId: input.personUserId,
@@ -210,9 +246,12 @@ export async function purgeSoleMemberTeamOrgsForPersonHardDelete(input: {
 	}
 	// Orgs a failed attempt already tombstoned. An org that ever had another
 	// member keeps its restore window and is left to the org purge lane.
-	const tombstoned = await db
-		.prepare(
-			`SELECT o.id AS id
+	const tombstoned = yield* d1(
+		'orgs/hard-purge.purgeSoleMemberTeamOrgsForPersonHardDelete.all',
+		() =>
+			db
+				.prepare(
+					`SELECT o.id AS id
 			 FROM orgs o
 			 INNER JOIN org_memberships m ON m.org_id = o.id AND m.user_id = ?
 			 WHERE o.deleted_at IS NOT NULL
@@ -221,9 +260,10 @@ export async function purgeSoleMemberTeamOrgsForPersonHardDelete(input: {
 			     SELECT 1 FROM org_memberships other
 			     WHERE other.org_id = o.id AND other.user_id != ?
 			   )`,
-		)
-		.bind(input.personUserId, input.personalOrgId, input.personUserId)
-		.all<{ id: OwnerId }>()
+				)
+				.bind(input.personUserId, input.personalOrgId, input.personUserId)
+				.all<{ id: OwnerId }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const purgedOrgIds = [
 		...new Set([
 			...liveOrgIds,
@@ -231,57 +271,63 @@ export async function purgeSoleMemberTeamOrgsForPersonHardDelete(input: {
 		]),
 	]
 	for (const orgId of purgedOrgIds) {
-		await hardPurgeOrgIfPresent(input.env, orgId)
+		yield* hardPurgeOrgIfPresent(input.env, orgId)
 	}
 	return { purgedOrgIds }
-}
+})
 
-async function wipeOrgPinnedConnections(env: Env, orgId: OwnerId) {
+const wipeOrgPinnedConnections = Effect.fn(
+	'orgs/hard-purge.wipeOrgPinnedConnections',
+)(function* (env: Env, orgId: OwnerId) {
 	// Orgs soft-deleted before soft delete wiped pinned connections still have
 	// them. Wipe and revoke them while the app and its client secret exist;
 	// the inventory deletes any the wipe cannot see (tombstoned rows).
-	await wipePinnedConnectionsForOrg({
-		env,
-		orgId,
-		audit: optionalOrgAuditWriter(env, null),
-	})
-}
-
-async function deleteOrgRows(input: {
-	env: Env
-	orgId: OwnerId
-	mode: HardPurgeOrgMode
-}) {
-	const db = input.env.APP_DB
-	for (const target of hardPurgeOrgDataTargets(input.mode)) {
-		const match = buildUserScopedTargetMatch({
-			target,
-			mcpUserId: input.orgId,
-			dbUserId: -1,
-		})
-		const { sql, params } = buildUserScopedDeleteOrUpdateSql(match)
-		await runD1WithRetry(() =>
-			db
-				.prepare(sql)
-				.bind(...params)
-				.run(),
-		)
-	}
-	const orgDelete = await runD1WithRetry(() =>
-		db.prepare(`DELETE FROM orgs WHERE id = ?`).bind(input.orgId).run(),
+	yield* legacy(
+		'orgs/hard-purge.wipeOrgPinnedConnections.wipePinnedConnectionsForOrg',
+		() =>
+			wipePinnedConnectionsForOrg({
+				env,
+				orgId,
+				audit: optionalOrgAuditWriter(env, null),
+			}),
 	)
-	if ((orgDelete.meta.changes ?? 0) === 0) {
-		throw new Error(`org_purge_missing_row:${input.orgId}`)
-	}
-	await logOrgAuditEvent({
-		env: input.env,
-		orgId: input.orgId,
-		action: 'org.purged',
-		result: 'success',
-		resourceType: 'org',
-		resourceId: input.orgId,
-	})
-}
+})
+
+const deleteOrgRows = Effect.fn('orgs/hard-purge.deleteOrgRows')(
+	function* (input: { env: Env; orgId: OwnerId; mode: HardPurgeOrgMode }) {
+		const db = input.env.APP_DB
+		for (const target of hardPurgeOrgDataTargets(input.mode)) {
+			const match = buildUserScopedTargetMatch({
+				target,
+				mcpUserId: input.orgId,
+				dbUserId: -1,
+			})
+			const { sql, params } = buildUserScopedDeleteOrUpdateSql(match)
+			yield* d1('orgs/hard-purge.deleteOrgRows.run', () =>
+				db
+					.prepare(sql)
+					.bind(...params)
+					.run(),
+			).pipe(Effect.mapError(outboundCause))
+		}
+		const orgDelete = yield* d1('orgs/hard-purge.deleteOrgRows.run', () =>
+			db.prepare(`DELETE FROM orgs WHERE id = ?`).bind(input.orgId).run(),
+		).pipe(Effect.mapError(outboundCause))
+		if ((orgDelete.meta.changes ?? 0) === 0) {
+			return yield* Effect.fail(
+				new Error(`org_purge_missing_row:${input.orgId}`),
+			)
+		}
+		yield* logOrgAuditEvent({
+			env: input.env,
+			orgId: input.orgId,
+			action: 'org.purged',
+			result: 'success',
+			resourceType: 'org',
+			resourceId: input.orgId,
+		})
+	},
+)
 
 /**
  * Hard-delete a person account and then its personal org. Account deletion
@@ -289,7 +335,9 @@ async function deleteOrgRows(input: {
  * exist while it cancels subscriptions and deletes the customer. Pinned
  * connections are wiped first, while the owner's OAuth apps still exist.
  */
-async function purgePersonAndPersonalOrg(input: {
+const purgePersonAndPersonalOrg = Effect.fn(
+	'orgs/hard-purge.purgePersonAndPersonalOrg',
+)(function* (input: {
 	env: Env
 	dbUserId: number
 	stableUserId: OwnerId
@@ -299,28 +347,32 @@ async function purgePersonAndPersonalOrg(input: {
 	purgeSoftDeleted?: boolean
 }) {
 	if (input.personalOrgId) {
-		await wipeOrgPinnedConnections(input.env, input.personalOrgId)
+		yield* wipeOrgPinnedConnections(input.env, input.personalOrgId)
 	}
-	await redactOrgAuditActorIdsForDeletedUser({
+	yield* redactOrgAuditActorIdsForDeletedUser({
 		env: input.env,
 		userId: input.stableUserId,
 	})
-	const result = await deleteUserAccount({
-		env: input.env,
-		dbUserId: input.dbUserId,
-		mcpUserId: input.storageOwnerId,
-		personUserId: input.personUserId,
-		purgeSoftDeleted: input.purgeSoftDeleted,
-	})
+	const result = yield* legacy(
+		'orgs/hard-purge.purgePersonAndPersonalOrg.deleteUserAccount',
+		() =>
+			deleteUserAccount({
+				env: input.env,
+				dbUserId: input.dbUserId,
+				mcpUserId: input.storageOwnerId,
+				personUserId: input.personUserId,
+				purgeSoftDeleted: input.purgeSoftDeleted,
+			}),
+	)
 	if (input.personalOrgId) {
-		await deleteOrgRows({
+		yield* deleteOrgRows({
 			env: input.env,
 			orgId: input.personalOrgId,
 			mode: 'personal',
 		})
 	}
 	return result
-}
+})
 
 /**
  * Hard-delete a live (never soft-deleted) person with every org that would
@@ -332,7 +384,9 @@ async function purgePersonAndPersonalOrg(input: {
  * Throws `UserDeleteBlockedSoleOwnerError` before changing anything when the
  * person is the only Owner of a team org that still has other members.
  */
-export async function hardDeleteLivePersonWithOrgs(input: {
+export const hardDeleteLivePersonWithOrgs = Effect.fn(
+	'orgs/hard-purge.hardDeleteLivePersonWithOrgs',
+)(function* (input: {
 	env: Env
 	dbUserId: number
 	/** The person's `users.stable_user_id`. */
@@ -340,84 +394,97 @@ export async function hardDeleteLivePersonWithOrgs(input: {
 	personalOrgId: OwnerId
 	keepOAuthGrants?: boolean
 }) {
-	await purgeSoleMemberTeamOrgsForPersonHardDelete({
+	yield* purgeSoleMemberTeamOrgsForPersonHardDelete({
 		env: input.env,
 		personUserId: input.personUserId as OwnerId,
 		personalOrgId: input.personalOrgId,
 	})
-	const result = await deleteUserAccount({
-		env: input.env,
-		dbUserId: input.dbUserId,
-		mcpUserId: input.personalOrgId,
-		personUserId: input.personUserId,
-		keepOAuthGrants: input.keepOAuthGrants,
-	})
+	const result = yield* legacy(
+		'orgs/hard-purge.hardDeleteLivePersonWithOrgs.deleteUserAccount',
+		() =>
+			deleteUserAccount({
+				env: input.env,
+				dbUserId: input.dbUserId,
+				mcpUserId: input.personalOrgId,
+				personUserId: input.personUserId,
+				keepOAuthGrants: input.keepOAuthGrants,
+			}),
+	)
 	// Account deletion read the Stripe customer from this row, so it goes
 	// last. Tombstoned first: if the row delete fails, the org lane purges it.
 	const db = input.env.APP_DB
-	const tombstoned = await runD1WithRetry(() =>
-		db
-			.prepare(
-				`UPDATE orgs SET deleted_at = ?
+	const deletedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const tombstoned = yield* d1(
+		'orgs/hard-purge.hardDeleteLivePersonWithOrgs.run',
+		() =>
+			db
+				.prepare(
+					`UPDATE orgs SET deleted_at = ?
 				 WHERE id = ? AND deleted_at IS NULL
 				   AND NOT EXISTS (
 				     SELECT 1 FROM users u
 				     WHERE COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) = orgs.id
 				   )`,
-			)
-			.bind(new Date().toISOString(), input.personalOrgId)
-			.run(),
-	)
+				)
+				.bind(deletedAt, input.personalOrgId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	if ((tombstoned.meta.changes ?? 0) === 1) {
-		await deleteOrgRows({
+		yield* deleteOrgRows({
 			env: input.env,
 			orgId: input.personalOrgId,
 			mode: 'personal',
 		})
 	}
 	return result
-}
+})
 
-async function softDeletedOrgId(
-	db: D1Database,
-	orgId: OwnerId,
-): Promise<OwnerId | null> {
-	const row = await runD1WithRetry(() =>
-		db
-			.prepare(`SELECT id FROM orgs WHERE id = ? AND deleted_at IS NOT NULL`)
-			.bind(orgId)
-			.first<{ id: string }>(),
-	)
-	return row ? orgId : null
-}
+const softDeletedOrgId = Effect.fn('orgs/hard-purge.softDeletedOrgId')(
+	function* (
+		db: D1Database,
+		orgId: OwnerId,
+	): Effect.fn.Return<OwnerId | null, unknown> {
+		const row = yield* d1('orgs/hard-purge.softDeletedOrgId.first', () =>
+			db
+				.prepare(`SELECT id FROM orgs WHERE id = ? AND deleted_at IS NOT NULL`)
+				.bind(orgId)
+				.first<{ id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row ? orgId : null
+	},
+)
 
-export async function hardPurgeSoftDeletedUser(input: {
+export const hardPurgeSoftDeletedUser = Effect.fn(
+	'orgs/hard-purge.hardPurgeSoftDeletedUser',
+)(function* (input: {
 	env: Env
 	dbUserId: number
 	stableUserId: OwnerId
-}): Promise<void> {
-	const personalOrgRow = await runD1WithRetry(() =>
-		input.env.APP_DB.prepare(
-			`SELECT personal_org_id, stable_user_id FROM users WHERE id = ?`,
-		)
-			.bind(input.dbUserId)
-			.first<{ personal_org_id: string | null; stable_user_id: string }>(),
-	)
+}): Effect.fn.Return<void, unknown> {
+	const personalOrgRow = yield* d1(
+		'orgs/hard-purge.hardPurgeSoftDeletedUser.first',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT personal_org_id, stable_user_id FROM users WHERE id = ?`,
+			)
+				.bind(input.dbUserId)
+				.first<{ personal_org_id: string | null; stable_user_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const storageOwnerId = personalOrgRow
 		? personalOrgIdFromUserRow(personalOrgRow)
 		: input.stableUserId
 	const personUserId =
 		personalOrgRow?.stable_user_id?.trim() || input.stableUserId
-	await purgePersonAndPersonalOrg({
+	yield* purgePersonAndPersonalOrg({
 		env: input.env,
 		dbUserId: input.dbUserId,
 		stableUserId: input.stableUserId,
 		storageOwnerId,
 		personUserId,
-		personalOrgId: await softDeletedOrgId(input.env.APP_DB, storageOwnerId),
+		personalOrgId: yield* softDeletedOrgId(input.env.APP_DB, storageOwnerId),
 		purgeSoftDeleted: true,
 	})
-	await logOrgAuditEvent({
+	yield* logOrgAuditEvent({
 		env: input.env,
 		orgId: storageOwnerId,
 		action: 'user.purged',
@@ -426,7 +493,7 @@ export async function hardPurgeSoftDeletedUser(input: {
 		resourceId: input.stableUserId,
 		targetUserId: input.stableUserId,
 	})
-}
+})
 
 export class LegacyUserDeletionNotPendingError extends Error {
 	constructor(stableUserId: OwnerId, reason: string) {
@@ -458,12 +525,14 @@ export class LegacyUserDeletionNotPendingError extends Error {
  * Permanent: guest purge also uses this to retry a fenced guest deletion, so
  * it stays after the legacy backlog is gone.
  */
-export async function finishLegacyUserDeletion(input: {
+export const finishLegacyUserDeletion = Effect.fn(
+	'orgs/hard-purge.finishLegacyUserDeletion',
+)(function* (input: {
 	env: Env
 	dbUserId: number
 	stableUserId: OwnerId
-}): Promise<{ alreadyGone: boolean }> {
-	const row = await runD1WithRetry(() =>
+}): Effect.fn.Return<{ alreadyGone: boolean }, unknown> {
+	const row = yield* d1('orgs/hard-purge.finishLegacyUserDeletion.first', () =>
 		input.env.APP_DB.prepare(
 			`SELECT personal_org_id, stable_user_id, deleted_at, deleting_at
 			 FROM users WHERE id = ?`,
@@ -475,27 +544,27 @@ export async function finishLegacyUserDeletion(input: {
 				deleted_at: string | null
 				deleting_at: string | null
 			}>(),
-	)
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return { alreadyGone: true }
 	if (row.stable_user_id !== input.stableUserId) {
-		throw new LegacyUserDeletionNotPendingError(
-			input.stableUserId,
-			'id_mismatch',
+		return yield* Effect.fail(
+			new LegacyUserDeletionNotPendingError(input.stableUserId, 'id_mismatch'),
 		)
 	}
 	if (row.deleted_at) {
 		// Soft-deleted rows belong to the regular purge lane and its window.
-		throw new LegacyUserDeletionNotPendingError(
-			input.stableUserId,
-			'soft_deleted',
+		return yield* Effect.fail(
+			new LegacyUserDeletionNotPendingError(input.stableUserId, 'soft_deleted'),
 		)
 	}
 	if (!row.deleting_at) {
-		throw new LegacyUserDeletionNotPendingError(input.stableUserId, 'live')
+		return yield* Effect.fail(
+			new LegacyUserDeletionNotPendingError(input.stableUserId, 'live'),
+		)
 	}
 	const storageOwnerId = personalOrgIdFromUserRow(row)
 	const personUserId = row.stable_user_id.trim() || input.stableUserId
-	await purgeSoleMemberTeamOrgsForPersonHardDelete({
+	yield* purgeSoleMemberTeamOrgsForPersonHardDelete({
 		env: input.env,
 		personUserId: input.stableUserId,
 		personalOrgId: storageOwnerId,
@@ -503,34 +572,36 @@ export async function finishLegacyUserDeletion(input: {
 	// Tombstone a still-live personal org first: if this attempt removes the
 	// person and then fails on the org, the org lane can still purge it.
 	const deletingAt = row.deleting_at
-	await runD1WithRetry(() =>
+	yield* d1('orgs/hard-purge.finishLegacyUserDeletion.run', () =>
 		input.env.APP_DB.prepare(
 			`UPDATE orgs SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL`,
 		)
 			.bind(deletingAt, storageOwnerId)
 			.run(),
-	)
-	const result = await purgePersonAndPersonalOrg({
+	).pipe(Effect.mapError(outboundCause))
+	const result = yield* purgePersonAndPersonalOrg({
 		env: input.env,
 		dbUserId: input.dbUserId,
 		stableUserId: input.stableUserId,
 		storageOwnerId,
 		personUserId,
-		personalOrgId: await softDeletedOrgId(input.env.APP_DB, storageOwnerId),
+		personalOrgId: yield* softDeletedOrgId(input.env.APP_DB, storageOwnerId),
 	})
 	if ((result.deletedRowCounts.users ?? 0) === 0) {
-		const stillThere = await runD1WithRetry(() =>
-			input.env.APP_DB.prepare(`SELECT 1 AS present FROM users WHERE id = ?`)
-				.bind(input.dbUserId)
-				.first<{ present: number }>(),
-		)
+		const stillThere = yield* d1(
+			'orgs/hard-purge.finishLegacyUserDeletion.first',
+			() =>
+				input.env.APP_DB.prepare(`SELECT 1 AS present FROM users WHERE id = ?`)
+					.bind(input.dbUserId)
+					.first<{ present: number }>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (stillThere) {
-			throw new Error(
-				`legacy_user_deletion_row_not_removed:${input.stableUserId}`,
+			return yield* Effect.fail(
+				new Error(`legacy_user_deletion_row_not_removed:${input.stableUserId}`),
 			)
 		}
 	}
-	await logOrgAuditEvent({
+	yield* logOrgAuditEvent({
 		env: input.env,
 		orgId: storageOwnerId,
 		action: 'user.purged',
@@ -541,4 +612,4 @@ export async function finishLegacyUserDeletion(input: {
 		detailsJson: JSON.stringify({ lane: 'legacy_deletion_finish' }),
 	})
 	return { alreadyGone: false }
-}
+})

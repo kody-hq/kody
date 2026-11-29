@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { deleteOrgTransferBackupsForOwner } from './backup.ts'
 
@@ -38,7 +39,9 @@ test('owner deletion removes backups naming the owner on either side', async () 
 		'other/org-a/6.json',
 	])
 	expect(
-		await deleteOrgTransferBackupsForOwner({ bucket, ownerId: 'org-a' }),
+		await runEdge(
+			deleteOrgTransferBackupsForOwner({ bucket, ownerId: 'org-a' }),
+		),
 	).toBe(2)
 	expect([...stored].sort()).toEqual([
 		'org-resource-transfers/org-ab/org-c/5.json',

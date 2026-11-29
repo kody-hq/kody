@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { listGrants, type GrantView } from '#worker/orgs/access-writes.ts'
 
 export type ListedOutsideCollaborator = {
@@ -13,11 +15,13 @@ export type ListedOutsideCollaborator = {
  * membership — outside collaborators. Team-mediated access alone does not
  * list them here; those people still need a direct user grant or membership.
  */
-export async function listOutsideCollaborators(
+export const listOutsideCollaborators = Effect.fn(
+	'orgs/org-collaborators-list.listOutsideCollaborators',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<Array<ListedOutsideCollaborator>> {
-	const grants = await listGrants({
+): Effect.fn.Return<Array<ListedOutsideCollaborator>, unknown> {
+	const grants = yield* listGrants({
 		db,
 		orgId,
 		subjectType: 'user',
@@ -32,37 +36,45 @@ export async function listOutsideCollaborators(
 	}
 
 	const userIds = [...byUser.keys()]
-	const members = await db
-		.prepare(
-			`SELECT user_id FROM org_memberships
+	const members = yield* d1(
+		'orgs/org-collaborators-list.listOutsideCollaborators.all',
+		() =>
+			db
+				.prepare(
+					`SELECT user_id FROM org_memberships
 			 WHERE org_id = ?
 			   AND deleted_at IS NULL
 			   AND user_id IN (${userIds.map(() => '?').join(', ')})`,
-		)
-		.bind(orgId, ...userIds)
-		.all<{ user_id: string }>()
+				)
+				.bind(orgId, ...userIds)
+				.all<{ user_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const memberIds = new Set((members.results ?? []).map((row) => row.user_id))
 
 	const collaboratorIds = userIds.filter((id) => !memberIds.has(id))
 	if (collaboratorIds.length === 0) return []
 
-	const people = await db
-		.prepare(
-			`SELECT stable_user_id AS user_id,
+	const people = yield* d1(
+		'orgs/org-collaborators-list.listOutsideCollaborators.all',
+		() =>
+			db
+				.prepare(
+					`SELECT stable_user_id AS user_id,
 			        username,
 			        display_name,
 			        avatar_key
 			 FROM users
 			 WHERE deleted_at IS NULL
 			   AND stable_user_id IN (${collaboratorIds.map(() => '?').join(', ')})`,
-		)
-		.bind(...collaboratorIds)
-		.all<{
-			user_id: string
-			username: string | null
-			display_name: string | null
-			avatar_key: string | null
-		}>()
+				)
+				.bind(...collaboratorIds)
+				.all<{
+					user_id: string
+					username: string | null
+					display_name: string | null
+					avatar_key: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	const identity = new Map(
 		(people.results ?? []).map((row) => [row.user_id, row]),
 	)
@@ -83,4 +95,4 @@ export async function listOutsideCollaborators(
 			const rightKey = right.username ?? right.userId
 			return leftKey.localeCompare(rightKey)
 		})
-}
+})

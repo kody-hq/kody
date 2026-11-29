@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test } from 'vitest'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
@@ -22,7 +23,7 @@ let orgId = ''
 beforeEach(async () => {
 	const sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
 	const now = '2026-01-01T00:00:00.000Z'
 	for (const [username, person] of [
@@ -41,21 +42,21 @@ beforeEach(async () => {
 				person.personId,
 				username,
 			)
-		await provisionPersonalOrg(db, {
-			stableUserId: person.personId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.personId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: ada.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'zeta-co',
 			displayName: 'Zeta Co',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	orgId = (await db
@@ -70,24 +71,28 @@ beforeEach(async () => {
 })
 
 test('listTeams returns empty then teams with member counts', async () => {
-	expect(await listTeams(db, orgId)).toEqual([])
-	const team = await createTeam({
-		db,
-		orgId,
-		slug: 'platform',
-		name: 'Platform',
-		createdByUserId: ada.personId,
-		audit: createTestOrgAuditWriter(),
-	})
-	await addTeamMember({
-		db,
-		orgId,
-		teamId: team.id,
-		userId: bob.personId,
-		addedByUserId: ada.personId,
-		audit: createTestOrgAuditWriter(),
-	})
-	expect(await listTeams(db, orgId)).toEqual([
+	expect(await runEdge(listTeams(db, orgId))).toEqual([])
+	const team = await runEdge(
+		createTeam({
+			db,
+			orgId,
+			slug: 'platform',
+			name: 'Platform',
+			createdByUserId: ada.personId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
+	await runEdge(
+		addTeamMember({
+			db,
+			orgId,
+			teamId: team.id,
+			userId: bob.personId,
+			addedByUserId: ada.personId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
+	expect(await runEdge(listTeams(db, orgId))).toEqual([
 		{
 			id: team.id,
 			slug: 'platform',
@@ -96,7 +101,7 @@ test('listTeams returns empty then teams with member counts', async () => {
 			memberCount: 1,
 		},
 	])
-	expect(await listTeamMembers(db, orgId, team.id)).toEqual([
+	expect(await runEdge(listTeamMembers(db, orgId, team.id))).toEqual([
 		{
 			userId: bob.personId,
 			username: 'bob',
@@ -104,7 +109,7 @@ test('listTeams returns empty then teams with member counts', async () => {
 			avatarKey: null,
 		},
 	])
-	const withMembers = await listTeamsWithMembers(db, orgId)
+	const withMembers = await runEdge(listTeamsWithMembers(db, orgId))
 	expect(withMembers).toHaveLength(1)
 	expect(withMembers[0]?.members.map((member) => member.username)).toEqual([
 		'bob',

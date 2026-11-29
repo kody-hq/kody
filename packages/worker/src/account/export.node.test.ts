@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -29,12 +30,14 @@ import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const exportFor = (env: Env, dbUserId = 1, mcpUserId = 'user-aaa') =>
-	createAccountExport({
-		env,
-		dbUserId,
-		mcpUserId: ownerIdFromStored(mcpUserId),
-		generatedAt: '2026-07-05T00:00:00.000Z',
-	})
+	runEdge(
+		createAccountExport({
+			env,
+			dbUserId,
+			mcpUserId: ownerIdFromStored(mcpUserId),
+			generatedAt: '2026-07-05T00:00:00.000Z',
+		}),
+	)
 
 function d1Table(
 	accountExport: AccountExportFile,
@@ -488,15 +491,17 @@ test('createAccountExport records partial-failure warnings and section paginatio
 	)
 
 	const readMemories = (startAfter?: string) =>
-		readAccountExportSection({
-			env,
-			dbUserId: 1,
-			mcpUserId: ownerIdFromStored('user-aaa'),
-			section: 'd1_table',
-			table: 'mcp_memories',
-			pageSize: 1,
-			startAfter,
-		})
+		runEdge(
+			readAccountExportSection({
+				env,
+				dbUserId: 1,
+				mcpUserId: ownerIdFromStored('user-aaa'),
+				section: 'd1_table',
+				table: 'mcp_memories',
+				pageSize: 1,
+				startAfter,
+			}),
+		)
 	const page = await readMemories()
 	expect(page.items).toEqual([expect.objectContaining({ subject: 'first' })])
 	expect(page.truncated).toBe(true)
@@ -548,15 +553,17 @@ test('D1 export reads large tables in bounded keyset pages', async () => {
 	let startAfter: string | undefined
 	let pages = 0
 	while (true) {
-		const page = await readAccountExportSection({
-			env,
-			dbUserId: 1,
-			mcpUserId: ownerIdFromStored('user-aaa'),
-			section: 'd1_table',
-			table: 'mcp_memories',
-			pageSize: 500,
-			startAfter,
-		})
+		const page = await runEdge(
+			readAccountExportSection({
+				env,
+				dbUserId: 1,
+				mcpUserId: ownerIdFromStored('user-aaa'),
+				section: 'd1_table',
+				table: 'mcp_memories',
+				pageSize: 500,
+				startAfter,
+			}),
+		)
 		pages += 1
 		for (const item of page.items as Array<{ id: string }>) {
 			seenIds.add(item.id)
@@ -571,23 +578,25 @@ test('D1 export reads large tables in bounded keyset pages', async () => {
 	rowCounts.length = 0
 	queries.length = 0
 	let oauthPage = 0
-	const manifest = await createAccountExportManifest({
-		env: {
-			APP_DB: db,
-			MAILBOX: createMailboxBinding(),
-			OAUTH_PROVIDER: {
-				async listUserGrants() {
-					oauthPage += 1
-					return {
-						items: [{ id: `grant-${oauthPage}`, clientId: 'client' }],
-						cursor: oauthPage < 100 ? String(oauthPage) : undefined,
-					}
+	const manifest = await runEdge(
+		createAccountExportManifest({
+			env: {
+				APP_DB: db,
+				MAILBOX: createMailboxBinding(),
+				OAUTH_PROVIDER: {
+					async listUserGrants() {
+						oauthPage += 1
+						return {
+							items: [{ id: `grant-${oauthPage}`, clientId: 'client' }],
+							cursor: oauthPage < 100 ? String(oauthPage) : undefined,
+						}
+					},
 				},
-			},
-		} as unknown as Env,
-		dbUserId: 1,
-		mcpUserId: ownerIdFromStored('user-aaa'),
-	})
+			} as unknown as Env,
+			dbUserId: 1,
+			mcpUserId: ownerIdFromStored('user-aaa'),
+		}),
+	)
 	expect(manifest.sections['d1.mcp_memories']?.count).toBe(totalRows)
 	expect(manifest.sections).not.toHaveProperty('d1.email_messages')
 	expect(manifest.sections.oauth_grants?.count).toBe(100)
@@ -657,20 +666,24 @@ test('account export reads OAuth grant metadata from OAUTH_KV when the provider 
 		/ciphertext|refresh-secret|wrapped-key|auth-code-secret|challenge/,
 	)
 
-	const manifest = await createAccountExportManifest({
-		env,
-		dbUserId: 1,
-		mcpUserId: ownerIdFromStored('user-aaa'),
-	})
+	const manifest = await runEdge(
+		createAccountExportManifest({
+			env,
+			dbUserId: 1,
+			mcpUserId: ownerIdFromStored('user-aaa'),
+		}),
+	)
 	expect(manifest.sections.oauth_grants?.count).toBe(2)
 	expect(manifest.warnings).not.toEqual(oauthUnavailableWarning)
 
-	const section = await readAccountExportSection({
-		env,
-		dbUserId: 1,
-		mcpUserId: ownerIdFromStored('user-aaa'),
-		section: 'oauth_grants',
-	})
+	const section = await runEdge(
+		readAccountExportSection({
+			env,
+			dbUserId: 1,
+			mcpUserId: ownerIdFromStored('user-aaa'),
+			section: 'oauth_grants',
+		}),
+	)
 	expect(section.items).toEqual(expectedGrants)
 	expect(section.warnings).not.toEqual(oauthUnavailableWarning)
 
@@ -702,12 +715,14 @@ test('distinct personal org resolves export identity and splits oauth vs invento
 		)
 		.bind(email, personStable, ownerUserId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: personStable,
-		orgId: ownerUserId,
-		username: 'distinctexp',
-		createdAt: '2026-07-05T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: personStable,
+			orgId: ownerUserId,
+			username: 'distinctexp',
+			createdAt: '2026-07-05T00:00:00.000Z',
+		}),
+	)
 
 	await db
 		.prepare(
@@ -736,38 +751,46 @@ test('distinct personal org resolves export identity and splits oauth vs invento
 		},
 	} as unknown as Env
 
-	const dbUserId = await resolveAccountExportDbUserId({
-		env,
-		personUserId,
-		email,
-	})
-	expect(dbUserId).toBe(1)
-	await expect(
+	const dbUserId = await runEdge(
 		resolveAccountExportDbUserId({
 			env,
-			personUserId: personIdFromStored(ownerUserId as string),
+			personUserId,
 			email,
 		}),
+	)
+	expect(dbUserId).toBe(1)
+	await expect(
+		runEdge(
+			resolveAccountExportDbUserId({
+				env,
+				personUserId: personIdFromStored(ownerUserId as string),
+				email,
+			}),
+		),
 	).rejects.toThrow(/identity did not match/)
 
-	const manifest = await createAccountExportManifest({
-		env,
-		dbUserId,
-		ownerUserId,
-		personUserId,
-	})
+	const manifest = await runEdge(
+		createAccountExportManifest({
+			env,
+			dbUserId,
+			ownerUserId,
+			personUserId,
+		}),
+	)
 	expect(manifest.user.userId).toBe(ownerUserId)
 	expect(manifest.sections.oauth_grants?.count).toBe(1)
 	expect(manifest.sections.storage_runners?.count).toBe(1)
 	expect(listedGrantUserIds).toEqual([personStable])
 
-	const oauthSection = await readAccountExportSection({
-		env,
-		dbUserId,
-		ownerUserId,
-		personUserId,
-		section: 'oauth_grants',
-	})
+	const oauthSection = await runEdge(
+		readAccountExportSection({
+			env,
+			dbUserId,
+			ownerUserId,
+			personUserId,
+			section: 'oauth_grants',
+		}),
+	)
 	expect(oauthSection.items).toEqual([
 		{ id: 'grant-person-1', clientId: 'client' },
 	])

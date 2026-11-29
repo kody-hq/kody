@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { expect, test, vi } from 'vitest'
@@ -53,12 +54,14 @@ function guestEnv(db: D1Database) {
 }
 
 async function createGuest(db: D1Database, requestIp = '203.0.113.7') {
-	const result = await createGuestAccount({
-		env: guestEnv(db),
-		requestIp,
-		clientName: 'Test Agent',
-		now: start,
-	})
+	const result = await runEdge(
+		createGuestAccount({
+			env: guestEnv(db),
+			requestIp,
+			clientName: 'Test Agent',
+			now: start,
+		}),
+	)
 	if (!result.ok) throw new Error('guest was not created')
 	return result
 }
@@ -86,8 +89,10 @@ test('Try it out creates the guest person, personal org, guest row, and limits i
 	expect(Date.parse(user.guest_expires_at) - start.getTime()).toBe(
 		guestFullAccessMs,
 	)
-	const row = await readGuestAccountByPerson(db, guest.personId)
-	expect(await readGuestClaimCode(guestEnv(db), row!)).toBe(guest.claimCode)
+	const row = await runEdge(readGuestAccountByPerson(db, guest.personId))
+	expect(await runEdge(readGuestClaimCode(guestEnv(db), row!))).toBe(
+		guest.claimCode,
+	)
 	expect(Date.parse(row!.deleteAt) - start.getTime()).toBe(
 		guestFullAccessMs + guestHoldMs,
 	)
@@ -104,31 +109,39 @@ test('guest creation is rate limited per IP', async () => {
 	for (let index = 0; index < guestCreateIpRateLimit.maxRequests; index++) {
 		await createGuest(db)
 	}
-	const blocked = await createGuestAccount({
-		env: guestEnv(db),
-		requestIp: '203.0.113.7',
-		clientName: null,
-		now: start,
-	})
+	const blocked = await runEdge(
+		createGuestAccount({
+			env: guestEnv(db),
+			requestIp: '203.0.113.7',
+			clientName: null,
+			now: start,
+		}),
+	)
 	expect(blocked).toMatchObject({ ok: false, reason: 'rate_limited' })
 	await createGuest(db, '198.51.100.9')
 })
 
 test('full access ends after 24 hours, then the account is read-only', () => {
 	const expiresAt = new Date(start.getTime() + guestFullAccessMs).toISOString()
-	expect(guestPhase(expiresAt, new Date(start.getTime() + 1000))).toBe('active')
-	expect(guestPhase(expiresAt, new Date(Date.parse(expiresAt)))).toBe('hold')
+	expect(runEdge(guestPhase(expiresAt, new Date(start.getTime() + 1000)))).toBe(
+		'active',
+	)
+	expect(runEdge(guestPhase(expiresAt, new Date(Date.parse(expiresAt))))).toBe(
+		'hold',
+	)
 })
 
 test('guest result block shows time left and asks for a reminder with 2 hours left', async () => {
 	const { db } = createDb()
 	const guest = await createGuest(db)
 	const callerContext = guestCaller(guest.personId, guest.expiresAt)
-	const early = await buildGuestResultBlock({
-		env: guestEnv(db),
-		callerContext,
-		now: start,
-	})
+	const early = await runEdge(
+		buildGuestResultBlock({
+			env: guestEnv(db),
+			callerContext,
+			now: start,
+		}),
+	)
 	expect(early).toMatchObject({
 		status: 'active',
 		time_left: '24 hours',
@@ -136,17 +149,21 @@ test('guest result block shows time left and asks for a reminder with 2 hours le
 		claim_capability: guestClaimCapabilityName,
 		remind_now: false,
 	})
-	const late = await buildGuestResultBlock({
-		env: guestEnv(db),
-		callerContext,
-		now: new Date(start.getTime() + 22 * 60 * 60 * 1000),
-	})
+	const late = await runEdge(
+		buildGuestResultBlock({
+			env: guestEnv(db),
+			callerContext,
+			now: new Date(start.getTime() + 22 * 60 * 60 * 1000),
+		}),
+	)
 	expect(late).toMatchObject({ status: 'active', remind_now: true })
-	const held = await buildGuestResultBlock({
-		env: guestEnv(db),
-		callerContext,
-		now: new Date(start.getTime() + guestFullAccessMs + 1),
-	})
+	const held = await runEdge(
+		buildGuestResultBlock({
+			env: guestEnv(db),
+			callerContext,
+			now: new Date(start.getTime() + guestFullAccessMs + 1),
+		}),
+	)
 	expect(held).toMatchObject({ status: 'read_only', time_left: '0 minutes' })
 	expect(formatGuestResultText(early!)).toContain(
 		`full access for 24 hours more`,
@@ -176,15 +193,17 @@ test('guests are blocked from credentials, orgs, invites, and public packages', 
 
 	const { db } = createDb()
 	const guest = await createGuest(db)
-	const error = await assertGuestCapabilityAllowed({
-		env: guestEnv(db),
-		callerContext: guestCaller(
-			guest.personId,
-			new Date(Date.now() + guestFullAccessMs).toISOString(),
-		),
-		capabilityName: 'secretSet',
-		args: {},
-	}).catch((caught: unknown) => caught)
+	const error = await runEdge(
+		assertGuestCapabilityAllowed({
+			env: guestEnv(db),
+			callerContext: guestCaller(
+				guest.personId,
+				new Date(Date.now() + guestFullAccessMs).toISOString(),
+			),
+			capabilityName: 'secretSet',
+			args: {},
+		}),
+	).catch((caught: unknown) => caught)
 	expect(error).toMatchObject({
 		payload: {
 			error: 'guest_not_allowed',
@@ -203,31 +222,37 @@ test('during the hold, writes return guest_claim_required while reads and claimi
 		new Date(Date.now() - 1000).toISOString(),
 	)
 	await expect(
-		assertGuestCapabilityAllowed({
-			env: guestEnv(db),
-			callerContext,
-			capabilityName: 'memoryUpsert',
-			args: {},
-		}),
+		runEdge(
+			assertGuestCapabilityAllowed({
+				env: guestEnv(db),
+				callerContext,
+				capabilityName: 'memoryUpsert',
+				args: {},
+			}),
+		),
 	).rejects.toMatchObject({ payload: { error: 'guest_claim_required' } })
 	for (const capabilityName of [
 		guestClaimCapabilityName,
 		guestClaimFinishCapabilityName,
 	]) {
-		await assertGuestCapabilityAllowed({
+		await runEdge(
+			assertGuestCapabilityAllowed({
+				env: guestEnv(db),
+				callerContext,
+				capabilityName,
+				args: {},
+			}),
+		)
+	}
+	await runEdge(
+		assertGuestCapabilityAllowed({
 			env: guestEnv(db),
 			callerContext,
-			capabilityName,
+			capabilityName: 'memorySearch',
+			readOnly: true,
 			args: {},
-		})
-	}
-	await assertGuestCapabilityAllowed({
-		env: guestEnv(db),
-		callerContext,
-		capabilityName: 'memorySearch',
-		readOnly: true,
-		args: {},
-	})
+		}),
+	)
 })
 
 test('guest error payloads say what is blocked and how to claim', () => {
@@ -249,22 +274,26 @@ test('the purge deletes guests only after the seven-day hold, through account de
 	const { db } = createDb()
 	const guest = await createGuest(db)
 	const env = { APP_DB: db } as unknown as Env
-	const duringHold = await pruneExpiredGuestAccounts({
-		env,
-		now: new Date(start.getTime() + guestFullAccessMs + guestHoldMs - 1000),
-	})
+	const duringHold = await runEdge(
+		pruneExpiredGuestAccounts({
+			env,
+			now: new Date(start.getTime() + guestFullAccessMs + guestHoldMs - 1000),
+		}),
+	)
 	expect(duringHold.purged).toBe(0)
 	expect(deleteUserAccount).not.toHaveBeenCalled()
 	expect(scheduleUserDeletedEvent).not.toHaveBeenCalled()
-	const afterHold = await pruneExpiredGuestAccounts({
-		env,
-		now: new Date(start.getTime() + guestFullAccessMs + guestHoldMs),
-	})
+	const afterHold = await runEdge(
+		pruneExpiredGuestAccounts({
+			env,
+			now: new Date(start.getTime() + guestFullAccessMs + guestHoldMs),
+		}),
+	)
 	expect(afterHold.purged).toBe(1)
 	expect(deleteUserAccount).toHaveBeenCalledWith(
 		expect.objectContaining({ personUserId: guest.personId }),
 	)
-	expect(await readGuestAccountByPerson(db, guest.personId)).toBeNull()
+	expect(await runEdge(readGuestAccountByPerson(db, guest.personId))).toBeNull()
 	expect(scheduleUserDeletedEvent).toHaveBeenCalledOnce()
 	expect(scheduleUserDeletedEvent).toHaveBeenCalledWith({
 		env,
@@ -292,12 +321,15 @@ test('claim codes are stored only as a lookup hash plus a person-bound sealed co
 	expect(row.claim_code_encrypted).toMatch(/^v2\./)
 	expect(JSON.stringify(row)).not.toContain(guest.claimCode)
 	expect(
-		(await readGuestAccountByClaimCode(env, guest.claimCode))?.personId,
+		(await runEdge(readGuestAccountByClaimCode(env, guest.claimCode)))
+			?.personId,
 	).toBe(guest.personId)
 	expect(
-		await readGuestAccountByClaimCode(
-			env,
-			guest.claimCode.replace(/.$/, (last) => (last === 'x' ? 'y' : 'x')),
+		await runEdge(
+			readGuestAccountByClaimCode(
+				env,
+				guest.claimCode.replace(/.$/, (last) => (last === 'x' ? 'y' : 'x')),
+			),
 		),
 	).toBeNull()
 
@@ -308,8 +340,8 @@ test('claim codes are stored only as a lookup hash plus a person-bound sealed co
 			'UPDATE guest_accounts SET claim_code_encrypted = ? WHERE person_id = ?',
 		)
 		.run(row.claim_code_encrypted, other.personId)
-	const swapped = await readGuestAccountByPerson(db, other.personId)
-	expect(await readGuestClaimCode(env, swapped!)).toBeNull()
+	const swapped = await runEdge(readGuestAccountByPerson(db, other.personId))
+	expect(await runEdge(readGuestClaimCode(env, swapped!))).toBeNull()
 })
 
 test('plaintext claim rows fail closed', async () => {
@@ -325,7 +357,9 @@ test('plaintext claim rows fail closed', async () => {
 	legacyCode(first.personId, first.claimCode)
 	legacyCode(second.personId, second.claimCode)
 
-	expect(await readGuestAccountByClaimCode(env, first.claimCode)).toBeNull()
-	const legacyRow = await readGuestAccountByPerson(db, second.personId)
-	expect(await readGuestClaimCode(env, legacyRow!)).toBeNull()
+	expect(
+		await runEdge(readGuestAccountByClaimCode(env, first.claimCode)),
+	).toBeNull()
+	const legacyRow = await runEdge(readGuestAccountByPerson(db, second.personId))
+	expect(await runEdge(readGuestClaimCode(env, legacyRow!))).toBeNull()
 })

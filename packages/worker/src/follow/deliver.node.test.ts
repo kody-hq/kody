@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type { CommunityForkRecord } from '#worker/community/types.ts'
@@ -87,45 +89,52 @@ const pending: FollowPushPending = {
 
 async function seed() {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
-	await ensureFollowTables(db)
-	await insertFollow(db, {
-		id: 'follow-1',
-		followerOrgId,
-		creatorUserId: 'user-1',
-		creatorProfileId: null,
-		targetKind: 'package',
-		targetOwnerId: 'org-owner',
-		targetId: 'pkg-1',
-		targetName: '@ada/notes',
-		createdAt: '2026-10-15T00:00:00.000Z',
-	})
+	await runEdge(ensureFollowTables(db))
+	await runEdge(
+		insertFollow(db, {
+			id: 'follow-1',
+			followerOrgId,
+			creatorUserId: 'user-1',
+			creatorProfileId: null,
+			targetKind: 'package',
+			targetOwnerId: 'org-owner',
+			targetId: 'pkg-1',
+			targetName: '@ada/notes',
+			createdAt: '2026-10-15T00:00:00.000Z',
+		}),
+	)
 	return db
 }
 
 test('delivery pauses a follow when create-level access is gone', async () => {
 	const db = await seed()
 	const invoke = vi.fn()
-	await deliverFollowRecords({
-		env: { APP_DB: db } as Env,
-		follows: [follow()],
-		now,
-		published: {
-			previousCommit: 'old',
-			publishedCommit: 'new',
-			publishedAt: now.toISOString(),
-		},
-		hooks: {
-			loadTarget: async () => target,
-			resolveAccess: async () => ({ canCreate: false, canPush: false }),
-			invoke,
-		},
-	})
+	await runEdge(
+		deliverFollowRecords({
+			env: { APP_DB: db } as Env,
+			follows: [follow()],
+			now,
+			published: {
+				previousCommit: 'old',
+				publishedCommit: 'new',
+				publishedAt: now.toISOString(),
+			},
+			hooks: {
+				loadTarget: () => Effect.succeed(target),
+				resolveAccess: () =>
+					Effect.succeed({ canCreate: false, canPush: false }),
+				invoke,
+			},
+		}),
+	)
 	expect(invoke).not.toHaveBeenCalled()
-	const row = await getFollowByTarget(db, {
-		followerOrgId,
-		targetKind: 'package',
-		targetId: 'pkg-1',
-	})
+	const row = await runEdge(
+		getFollowByTarget(db, {
+			followerOrgId,
+			targetKind: 'package',
+			targetId: 'pkg-1',
+		}),
+	)
 	expect(row?.status).toBe('paused')
 	expect(row?.pausedAt).toBe(now.toISOString())
 	expect(row?.pausedReason).toBe('access_lost')
@@ -134,19 +143,23 @@ test('delivery pauses a follow when create-level access is gone', async () => {
 test('delivery pauses with target_missing when the target is gone', async () => {
 	const db = await seed()
 	const invoke = vi.fn()
-	await deliverFollowRecords({
-		env: { APP_DB: db } as Env,
-		follows: [follow()],
-		now,
-		pushed: pending,
-		hooks: { loadTarget: async () => null, invoke },
-	})
+	await runEdge(
+		deliverFollowRecords({
+			env: { APP_DB: db } as Env,
+			follows: [follow()],
+			now,
+			pushed: pending,
+			hooks: { loadTarget: () => Effect.succeed(null), invoke },
+		}),
+	)
 	expect(invoke).not.toHaveBeenCalled()
-	const row = await getFollowByTarget(db, {
-		followerOrgId,
-		targetKind: 'package',
-		targetId: 'pkg-1',
-	})
+	const row = await runEdge(
+		getFollowByTarget(db, {
+			followerOrgId,
+			targetKind: 'package',
+			targetId: 'pkg-1',
+		}),
+	)
 	expect(row?.status).toBe('paused')
 	expect(row?.pausedReason).toBe('target_missing')
 })
@@ -154,40 +167,48 @@ test('delivery pauses with target_missing when the target is gone', async () => 
 test('a follow only delivers the events it chose', async () => {
 	const db = await seed()
 	const loadSubscriptions = vi.fn(async () => [])
-	const loadTarget = vi.fn(async () => ({ ...target, isPrivate: false }))
+	const loadTarget = vi.fn(() =>
+		Effect.succeed({ ...target, isPrivate: false }),
+	)
 	const hooks = {
 		loadTarget,
-		resolveAccess: async () => ({ canCreate: true, canPush: true }),
+		resolveAccess: () => Effect.succeed({ canCreate: true, canPush: true }),
 		loadSubscriptions,
 	}
-	await deliverFollowRecords({
-		env: { APP_DB: db } as Env,
-		follows: [follow({ pushedEnabled: false })],
-		now,
-		pushed: pending,
-		hooks,
-	})
-	await deliverFollowRecords({
-		env: { APP_DB: db } as Env,
-		follows: [follow({ publishedEnabled: false })],
-		now,
-		published: {
-			previousCommit: 'old',
-			publishedCommit: 'new',
-			publishedAt: now.toISOString(),
-		},
-		hooks,
-	})
+	await runEdge(
+		deliverFollowRecords({
+			env: { APP_DB: db } as Env,
+			follows: [follow({ pushedEnabled: false })],
+			now,
+			pushed: pending,
+			hooks,
+		}),
+	)
+	await runEdge(
+		deliverFollowRecords({
+			env: { APP_DB: db } as Env,
+			follows: [follow({ publishedEnabled: false })],
+			now,
+			published: {
+				previousCommit: 'old',
+				publishedCommit: 'new',
+				publishedAt: now.toISOString(),
+			},
+			hooks,
+		}),
+	)
 	expect(loadTarget).not.toHaveBeenCalled()
 	expect(loadSubscriptions).not.toHaveBeenCalled()
 
-	await deliverFollowRecords({
-		env: { APP_DB: db } as Env,
-		follows: [follow({ publishedEnabled: false })],
-		now,
-		pushed: pending,
-		hooks,
-	})
+	await runEdge(
+		deliverFollowRecords({
+			env: { APP_DB: db } as Env,
+			follows: [follow({ publishedEnabled: false })],
+			now,
+			pushed: pending,
+			hooks,
+		}),
+	)
 	expect(loadSubscriptions).toHaveBeenCalledWith(
 		expect.objectContaining({ topic: 'follow.pushed' }),
 	)
@@ -196,23 +217,28 @@ test('a follow only delivers the events it chose', async () => {
 test('push delivery without package:read skips and does not pause', async () => {
 	const db = await seed()
 	const invoke = vi.fn()
-	await deliverFollowRecords({
-		env: { APP_DB: db } as Env,
-		follows: [follow()],
-		now,
-		pushed: pending,
-		hooks: {
-			loadTarget: async () => target,
-			resolveAccess: async () => ({ canCreate: true, canPush: false }),
-			invoke,
-		},
-	})
+	await runEdge(
+		deliverFollowRecords({
+			env: { APP_DB: db } as Env,
+			follows: [follow()],
+			now,
+			pushed: pending,
+			hooks: {
+				loadTarget: () => Effect.succeed(target),
+				resolveAccess: () =>
+					Effect.succeed({ canCreate: true, canPush: false }),
+				invoke,
+			},
+		}),
+	)
 	expect(invoke).not.toHaveBeenCalled()
-	const row = await getFollowByTarget(db, {
-		followerOrgId,
-		targetKind: 'package',
-		targetId: 'pkg-1',
-	})
+	const row = await runEdge(
+		getFollowByTarget(db, {
+			followerOrgId,
+			targetKind: 'package',
+			targetId: 'pkg-1',
+		}),
+	)
 	expect(row?.status).toBe('active')
 	expect(row?.pausedAt).toBeNull()
 })
@@ -224,9 +250,62 @@ test('a 429 invocation is stored on the follow and does not throw', async () => 
 		body: { error: { code: 'entitlement_limit_exceeded' } },
 	}))
 	await expect(
+		runEdge(
+			deliverFollowRecords({
+				env: { APP_DB: db } as Env,
+				follows: [follow()],
+				now,
+				published: {
+					previousCommit: 'old',
+					publishedCommit: 'new',
+					publishedAt: now.toISOString(),
+				},
+				hooks: {
+					loadTarget: () => Effect.succeed({ ...target, isPrivate: false }),
+					resolveAccess: () =>
+						Effect.succeed({ canCreate: true, canPush: true }),
+					loadSubscriptions: async () => [
+						{
+							savedPackage: { id: 'subscriber-1' } as SavedPackageRecord,
+							subscription: {
+								topic: 'follow.published',
+								handler: './src/on-follow.ts',
+								description: null,
+								filters: null,
+							},
+						},
+					],
+					invoke,
+				},
+			}),
+		),
+	).resolves.toBeUndefined()
+	expect(invoke).toHaveBeenCalledTimes(1)
+	const row = await runEdge(
+		getFollowByTarget(db, {
+			followerOrgId,
+			targetKind: 'package',
+			targetId: 'pkg-1',
+		}),
+	)
+	expect(row?.status).toBe('active')
+	expect(row?.lastDeliverySkipReason).toBe('zero_credits')
+	expect(row?.lastDeliverySkipAt).toBe(now.toISOString())
+})
+
+test('published event_id is opaque and idempotency keeps internal ids', async () => {
+	const db = await seed()
+	const followId = 'follow-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+	const invoke = vi.fn(async () => ({ status: 200, body: {} }))
+	await runEdge(
 		deliverFollowRecords({
 			env: { APP_DB: db } as Env,
-			follows: [follow()],
+			follows: [
+				follow({
+					id: followId,
+					targetId: opaquePackageId,
+				}),
+			],
 			now,
 			published: {
 				previousCommit: 'old',
@@ -234,8 +313,12 @@ test('a 429 invocation is stored on the follow and does not throw', async () => 
 				publishedAt: now.toISOString(),
 			},
 			hooks: {
-				loadTarget: async () => ({ ...target, isPrivate: false }),
-				resolveAccess: async () => ({ canCreate: true, canPush: true }),
+				loadTarget: () =>
+					Effect.succeed({
+						...target,
+						id: opaquePackageId,
+					}),
+				resolveAccess: () => Effect.succeed({ canCreate: true, canPush: true }),
 				loadSubscriptions: async () => [
 					{
 						savedPackage: { id: 'subscriber-1' } as SavedPackageRecord,
@@ -250,56 +333,7 @@ test('a 429 invocation is stored on the follow and does not throw', async () => 
 				invoke,
 			},
 		}),
-	).resolves.toBeUndefined()
-	expect(invoke).toHaveBeenCalledTimes(1)
-	const row = await getFollowByTarget(db, {
-		followerOrgId,
-		targetKind: 'package',
-		targetId: 'pkg-1',
-	})
-	expect(row?.status).toBe('active')
-	expect(row?.lastDeliverySkipReason).toBe('zero_credits')
-	expect(row?.lastDeliverySkipAt).toBe(now.toISOString())
-})
-
-test('published event_id is opaque and idempotency keeps internal ids', async () => {
-	const db = await seed()
-	const followId = 'follow-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
-	const invoke = vi.fn(async () => ({ status: 200, body: {} }))
-	await deliverFollowRecords({
-		env: { APP_DB: db } as Env,
-		follows: [
-			follow({
-				id: followId,
-				targetId: opaquePackageId,
-			}),
-		],
-		now,
-		published: {
-			previousCommit: 'old',
-			publishedCommit: 'new',
-			publishedAt: now.toISOString(),
-		},
-		hooks: {
-			loadTarget: async () => ({
-				...target,
-				id: opaquePackageId,
-			}),
-			resolveAccess: async () => ({ canCreate: true, canPush: true }),
-			loadSubscriptions: async () => [
-				{
-					savedPackage: { id: 'subscriber-1' } as SavedPackageRecord,
-					subscription: {
-						topic: 'follow.published',
-						handler: './src/on-follow.ts',
-						description: null,
-						filters: null,
-					},
-				},
-			],
-			invoke,
-		},
-	})
+	)
 	const calls = invoke.mock.calls as unknown as Array<
 		[{ idempotencyKey: string; params: { event_id: string } }]
 	>
@@ -367,16 +401,18 @@ test('a listing pin move aliases every fork still behind the pin', async () => {
 			forkedPackageId: 'pkg-b',
 		}),
 	])
-	await deliverListingForkAliases({
-		env: {
-			APP_DB: {} as D1Database,
-			APP_BASE_URL: 'https://kody.test',
-		} as Env,
-		listingId: 'listing-1',
-		previous: { pinnedCommit: 'old', packageVersion: '1.0.0' },
-		current: { pinnedCommit: 'new', packageVersion: '2.0.0' },
-		publishedAt: now.toISOString(),
-	})
+	await runEdge(
+		deliverListingForkAliases({
+			env: {
+				APP_DB: {} as D1Database,
+				APP_BASE_URL: 'https://kody.test',
+			} as Env,
+			listingId: 'listing-1',
+			previous: { pinnedCommit: 'old', packageVersion: '1.0.0' },
+			current: { pinnedCommit: 'new', packageVersion: '2.0.0' },
+			publishedAt: now.toISOString(),
+		}),
+	)
 	expect(
 		aliasMocks.deliverCommunityForkUpstreamUpdatedAlias,
 	).toHaveBeenCalledTimes(2)

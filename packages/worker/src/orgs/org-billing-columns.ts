@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Billing and entitlement column writes on `orgs`. Personal org id equals
  * the owner's stable user id. Team orgs use their own id. These columns are
@@ -44,7 +46,9 @@ export function preparePersonalOrgBillingUpdate(
 }
 
 /** Billing write on one org row. */
-export async function updateOrgBillingColumns(input: {
+export const updateOrgBillingColumns = Effect.fn(
+	'orgs/org-billing-columns.updateOrgBillingColumns',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	setClause: string
@@ -52,12 +56,14 @@ export async function updateOrgBillingColumns(input: {
 	orgWhereSuffix?: string
 	orgWhereValues?: ReadonlyArray<unknown>
 }) {
-	return await prepareOrgBillingUpdate(
-		input.db,
-		input.orgId,
-		input.setClause,
-		input.values,
-		input.orgWhereSuffix ?? '',
-		input.orgWhereValues ?? [],
-	).run()
-}
+	return yield* d1('orgs/org-billing-columns.updateOrgBillingColumns.run', () =>
+		prepareOrgBillingUpdate(
+			input.db,
+			input.orgId,
+			input.setClause,
+			input.values,
+			input.orgWhereSuffix ?? '',
+			input.orgWhereValues ?? [],
+		).run(),
+	).pipe(Effect.mapError(outboundCause))
+})

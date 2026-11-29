@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Members' personal connections pinned to a team org's OAuth apps (ADR 0068
  * amendment 2026-10-29) end with the org: soft delete wipes them and revokes
@@ -131,26 +132,26 @@ async function setup() {
 				ids[username],
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: ids[username],
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: ids[username],
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	const personalOf = (username: Person) =>
 		personalOrgId(personIdFromStored(ids[username]))
 	// Bea owns Acme, Cy owns Tidewater; Ann is a member of both. Both orgs
 	// have a GitHub app.
 	const team = async (slug: string, owner: Person) => {
-		const created = await createOrganization(
-			db,
-			{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-			{
+		const created = await runEdge(
+			createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 				personId: personIdFromStored(ids[owner]),
 				audit: createTestOrgAuditWriter(),
 				slug,
 				displayName: slug,
-			},
+			}),
 		)
 		if (!created.ok) throw new Error(created.error)
 		const row = await db
@@ -280,12 +281,14 @@ test('soft-deleting a team org wipes members’ connections pinned to it and rev
 	const annOther = await t.connect('ann', t.other)
 	const fetchMock = stubUpstream()
 
-	await softDeleteOrg({
-		env: t.env,
-		orgId: t.acme.id,
-		actorUserId: t.ids.bea,
-		now: new Date('2026-10-30T00:00:00.000Z'),
-	})
+	await runEdge(
+		softDeleteOrg({
+			env: t.env,
+			orgId: t.acme.id,
+			actorUserId: t.ids.bea,
+			now: new Date('2026-10-30T00:00:00.000Z'),
+		}),
+	)
 
 	expect(await t.pinnedCount(t.acme.id)).toBe(0)
 	// Grants that made the connections usable in Acme go with them.
@@ -372,7 +375,7 @@ test('hard purge removes pinned connections a soft delete left behind, then the 
 			.run()
 	}
 
-	await hardPurgeOrg({ env: t.env, orgId: t.acme.id })
+	await runEdge(hardPurgeOrg({ env: t.env, orgId: t.acme.id }))
 
 	for (const [table, column] of [
 		['follow_recent_updates', 'follower_org_id'],
@@ -425,12 +428,14 @@ test('a leftover pinned connection blocks deleting the org app; soft delete clea
 			.run(),
 	).rejects.toThrow(/FOREIGN KEY constraint failed/)
 
-	await softDeleteOrg({
-		env: t.env,
-		orgId: t.acme.id,
-		actorUserId: t.ids.bea,
-		now: new Date('2026-10-30T00:00:00.000Z'),
-	})
+	await runEdge(
+		softDeleteOrg({
+			env: t.env,
+			orgId: t.acme.id,
+			actorUserId: t.ids.bea,
+			now: new Date('2026-10-30T00:00:00.000Z'),
+		}),
+	)
 
 	const deleted = await t.db
 		.prepare(`DELETE FROM user_oauth_apps WHERE user_id = ?`)

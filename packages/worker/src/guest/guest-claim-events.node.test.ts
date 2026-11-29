@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -103,12 +104,14 @@ async function setup() {
 		COOKIE_SECRET: testCookieSecret,
 		SECRET_STORE_KEY: 'guest-test-secret-store-key-32-characters-ok',
 	} as unknown as Env
-	const created = await createGuestAccount({
-		env: env.current,
-		requestIp: '203.0.113.7',
-		clientName: 'Test Agent',
-		now: start,
-	})
+	const created = await runEdge(
+		createGuestAccount({
+			env: env.current,
+			requestIp: '203.0.113.7',
+			clientName: 'Test Agent',
+			now: start,
+		}),
+	)
 	if (!created.ok) throw new Error('guest was not created')
 	const org = created.personalOrgId
 	sqlite.exec(`
@@ -124,7 +127,7 @@ async function setup() {
 		INSERT INTO webhook_endpoints (id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at)
 		VALUES ('hook-1', '${org}', 'pkg-1', 'inbound', 'hash', '${start.toISOString()}', '${start.toISOString()}');
 	`)
-	const guest = await readGuestAccountByPerson(db, created.personId)
+	const guest = await runEdge(readGuestAccountByPerson(db, created.personId))
 	if (!guest) throw new Error('guest row missing')
 	return {
 		sqlite,

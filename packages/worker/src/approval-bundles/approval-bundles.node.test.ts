@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { readCredentialProposalId } from '#universal/credential-contracts.ts'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -239,10 +240,12 @@ test('an agent bundles pending approvals, and approving from the bundle applies 
 	)
 	expect(created.items).toHaveLength(2)
 
-	const loaded = await loadApprovalBundleView({
-		viewer: t.viewerFor('bea'),
-		bundleId: created.bundleId,
-	})
+	const loaded = await runEdge(
+		loadApprovalBundleView({
+			viewer: t.viewerFor('bea'),
+			bundleId: created.bundleId,
+		}),
+	)
 	if (!loaded.ok) throw new Error('bundle did not load')
 	expect(loaded.view.bundle.note).toBe('Approve the credential format updates.')
 	expect(loaded.view.bundle.createdVia).toBe('an MCP client')
@@ -305,10 +308,12 @@ test('Approve all runs one package one item at a time, publish last, each exactl
 	await t.db
 		.prepare(`UPDATE entity_sources SET published_commit = 'commit-2'`)
 		.run()
-	const loaded = await loadApprovalBundleView({
-		viewer: t.viewerFor('bea'),
-		bundleId: created.bundleId,
-	})
+	const loaded = await runEdge(
+		loadApprovalBundleView({
+			viewer: t.viewerFor('bea'),
+			bundleId: created.bundleId,
+		}),
+	)
 	if (!loaded.ok) throw new Error('bundle did not load')
 	const items = bundleItems(loaded.view)
 	const picks = items.find((item) => item.type === 'credential-picks')!
@@ -354,10 +359,12 @@ test('Approve all runs one package one item at a time, publish last, each exactl
 
 test('Approve all runs separate packages in parallel, up to its concurrency', async () => {
 	const t = await setup()
-	const created = await createApprovalBundle({
-		viewer: t.viewerFor('bea'),
-		items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
-	})
+	const created = await runEdge(
+		createApprovalBundle({
+			viewer: t.viewerFor('bea'),
+			items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
+		}),
+	)
 	const items = ['publish:gone-a', 'publish:gone-b'].map((item) => ({
 		item,
 		fingerprint: 'reviewed',
@@ -386,10 +393,12 @@ test('Approve all runs separate packages in parallel, up to its concurrency', as
 
 test('Approve all starts at most four packages at once', async () => {
 	const t = await setup()
-	const created = await createApprovalBundle({
-		viewer: t.viewerFor('bea'),
-		items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
-	})
+	const created = await runEdge(
+		createApprovalBundle({
+			viewer: t.viewerFor('bea'),
+			items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
+		}),
+	)
 	const { events } = await t.approveAll({
 		bundleId: created.bundle.id,
 		items: ['a', 'b', 'c', 'd', 'e'].map((id) => ({
@@ -438,10 +447,12 @@ test('Approve all runs a package after a package it imports', async () => {
 				now,
 			),
 	])
-	const created = await createApprovalBundle({
-		viewer: t.viewerFor('bea'),
-		items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
-	})
+	const created = await runEdge(
+		createApprovalBundle({
+			viewer: t.viewerFor('bea'),
+			items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
+		}),
+	)
 	const digest = `capabilities:${t.savedPackage.id}`
 	const mailer = `capabilities:${mailerId}`
 	const { events } = await t.approveAll({
@@ -460,10 +471,12 @@ test('denying a paused publish drops it and records the denial', async () => {
 	const t = await setup()
 	const request = await t.pausePublish()
 	await t.pausePublish()
-	const created = await createApprovalBundle({
-		viewer: t.viewerFor('bea'),
-		items: [{ type: 'publish', requestId: request.id }],
-	})
+	const created = await runEdge(
+		createApprovalBundle({
+			viewer: t.viewerFor('bea'),
+			items: [{ type: 'publish', requestId: request.id }],
+		}),
+	)
 	const [item] = created.items
 	const stale = await t.decide({
 		bundleId: created.bundle.id,
@@ -496,22 +509,26 @@ test('denying a paused publish drops it and records the denial', async () => {
 
 test('write-only members see went_public but cannot deny it', async () => {
 	const t = await setup()
-	await upsertGrant({
-		db: t.db,
-		orgId: t.acmeId,
-		resourceType: 'package',
-		resourceId: t.savedPackage.id,
-		family: 'package',
-		subject: { type: 'user', id: t.people.ann.stableUserId },
-		preset: null,
-		permissions: ['package:read', 'package:write'],
-		createdByUserId: t.people.bea.stableUserId,
-		audit: createTestOrgAuditWriter(),
-	})
-	const capabilities = await loadApprovalItemView(t.viewerFor('bea'), {
-		type: 'capabilities',
-		packageId: t.savedPackage.id,
-	})
+	await runEdge(
+		upsertGrant({
+			db: t.db,
+			orgId: t.acmeId,
+			resourceType: 'package',
+			resourceId: t.savedPackage.id,
+			family: 'package',
+			subject: { type: 'user', id: t.people.ann.stableUserId },
+			preset: null,
+			permissions: ['package:read', 'package:write'],
+			createdByUserId: t.people.bea.stableUserId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
+	const capabilities = await runEdge(
+		loadApprovalItemView(t.viewerFor('bea'), {
+			type: 'capabilities',
+			packageId: t.savedPackage.id,
+		}),
+	)
 	const request = await enqueueWentPublicApproval({
 		env: t.env,
 		ownerUserId: t.acmeId,
@@ -531,15 +548,19 @@ test('write-only members see went_public but cannot deny it', async () => {
 			statusMessage: expect.stringContaining('package:publish'),
 		}),
 	])
-	const view = await loadApprovalItemView(t.viewerFor('ann'), {
-		type: 'publish',
-		requestId: request.id,
-	})
+	const view = await runEdge(
+		loadApprovalItemView(t.viewerFor('ann'), {
+			type: 'publish',
+			requestId: request.id,
+		}),
+	)
 	expect(view).toMatchObject({ canApprove: false, canDeny: false })
-	const created = await createApprovalBundle({
-		viewer: t.viewerFor('ann'),
-		items: [{ type: 'publish', requestId: request.id }],
-	})
+	const created = await runEdge(
+		createApprovalBundle({
+			viewer: t.viewerFor('ann'),
+			items: [{ type: 'publish', requestId: request.id }],
+		}),
+	)
 	const [item] = created.items
 	expect(item).toMatchObject({ canApprove: false, canDeny: false })
 	const denied = await t.decide({
@@ -560,10 +581,12 @@ test('write-only members see went_public but cannot deny it', async () => {
 test('concurrent approve and deny on one item: only the winning decision acts', async () => {
 	const t = await setup()
 	await t.proposeDailyChat()
-	const created = await createApprovalBundle({
-		viewer: t.viewerFor('bea'),
-		filter: { types: ['credential-picks'] },
-	})
+	const created = await runEdge(
+		createApprovalBundle({
+			viewer: t.viewerFor('bea'),
+			filter: { types: ['credential-picks'] },
+		}),
+	)
 	const [item] = created.items
 	const [approve, deny] = await Promise.all([
 		t.decide({
@@ -589,10 +612,12 @@ test('concurrent approve and deny on one item: only the winning decision acts', 
 		)
 		.first<{ credential_ids_json: string }>()
 	expect(mapping !== null).toBe(approve.ok)
-	const loaded = await loadApprovalBundleView({
-		viewer: t.viewerFor('bea'),
-		bundleId: created.bundle.id,
-	})
+	const loaded = await runEdge(
+		loadApprovalBundleView({
+			viewer: t.viewerFor('bea'),
+			bundleId: created.bundle.id,
+		}),
+	)
 	if (!loaded.ok) throw new Error('bundle did not load')
 	expect(bundleItems(loaded.view)[0]?.status).toBe(
 		approve.ok ? 'approved' : 'denied',
@@ -610,10 +635,12 @@ test('concurrent approve and deny on one item: only the winning decision acts', 
 test('a failed approve gives the item back so it can still be decided', async () => {
 	const t = await setup()
 	await t.proposeDailyChat()
-	const created = await createApprovalBundle({
-		viewer: t.viewerFor('bea'),
-		filter: { types: ['credential-picks'] },
-	})
+	const created = await runEdge(
+		createApprovalBundle({
+			viewer: t.viewerFor('bea'),
+			filter: { types: ['credential-picks'] },
+		}),
+	)
 	const [item] = created.items
 	await t.db
 		.prepare(`DELETE FROM secret_entries WHERE name = 'team-slack'`)
@@ -637,10 +664,12 @@ test('a failed approve gives the item back so it can still be decided', async ()
 test('a decided item stays decided in its bundle', async () => {
 	const t = await setup()
 	const request = await t.pausePublish()
-	const created = await createApprovalBundle({
-		viewer: t.viewerFor('bea'),
-		items: [{ type: 'publish', requestId: request.id }],
-	})
+	const created = await runEdge(
+		createApprovalBundle({
+			viewer: t.viewerFor('bea'),
+			items: [{ type: 'publish', requestId: request.id }],
+		}),
+	)
 	const [item] = created.items
 	await t.db
 		.prepare(
@@ -657,10 +686,12 @@ test('a decided item stays decided in its bundle', async () => {
 			'2026-10-13T00:00:01.000Z',
 		)
 		.run()
-	const loaded = await loadApprovalBundleView({
-		viewer: t.viewerFor('bea'),
-		bundleId: created.bundle.id,
-	})
+	const loaded = await runEdge(
+		loadApprovalBundleView({
+			viewer: t.viewerFor('bea'),
+			bundleId: created.bundle.id,
+		}),
+	)
 	if (!loaded.ok) throw new Error('bundle did not load')
 	expect(bundleItems(loaded.view)[0]).toMatchObject({
 		status: 'approved',
@@ -673,10 +704,12 @@ test('a decided item stays decided in its bundle', async () => {
 test('an in-flight claim blocks others until its lease runs out, and never reads as decided', async () => {
 	const t = await setup()
 	const request = await t.pausePublish()
-	const created = await createApprovalBundle({
-		viewer: t.viewerFor('bea'),
-		items: [{ type: 'publish', requestId: request.id }],
-	})
+	const created = await runEdge(
+		createApprovalBundle({
+			viewer: t.viewerFor('bea'),
+			items: [{ type: 'publish', requestId: request.id }],
+		}),
+	)
 	const [item] = created.items
 	const claim = (decidedAt: string) =>
 		t.db
@@ -696,10 +729,12 @@ test('an in-flight claim blocks others until its lease runs out, and never reads
 		})
 
 	await claim(new Date().toISOString())
-	const loaded = await loadApprovalBundleView({
-		viewer: t.viewerFor('bea'),
-		bundleId: created.bundle.id,
-	})
+	const loaded = await runEdge(
+		loadApprovalBundleView({
+			viewer: t.viewerFor('bea'),
+			bundleId: created.bundle.id,
+		}),
+	)
 	if (!loaded.ok) throw new Error('bundle did not load')
 	expect(bundleItems(loaded.view)[0]).toMatchObject({
 		status: 'pending',
@@ -725,14 +760,18 @@ test('a live claim in one bundle blocks the same item in another bundle', async 
 	const t = await setup()
 	const request = await t.pausePublish()
 	const items = [{ type: 'publish' as const, requestId: request.id }]
-	const first = await createApprovalBundle({
-		viewer: t.viewerFor('bea'),
-		items,
-	})
-	const second = await createApprovalBundle({
-		viewer: t.viewerFor('bea'),
-		items,
-	})
+	const first = await runEdge(
+		createApprovalBundle({
+			viewer: t.viewerFor('bea'),
+			items,
+		}),
+	)
+	const second = await runEdge(
+		createApprovalBundle({
+			viewer: t.viewerFor('bea'),
+			items,
+		}),
+	)
 	const [item] = second.items
 	await t.db
 		.prepare(
@@ -840,12 +879,16 @@ test('equal proposals from two agents both wait for approval', async () => {
 test('only the person a bundle was made for can open or decide it', async () => {
 	const t = await setup()
 	await t.pausePublish()
-	const created = await createApprovalBundle({ viewer: t.viewerFor('bea') })
+	const created = await runEdge(
+		createApprovalBundle({ viewer: t.viewerFor('bea') }),
+	)
 	expect(
-		await loadApprovalBundleView({
-			viewer: t.viewerFor('ann'),
-			bundleId: created.bundle.id,
-		}),
+		await runEdge(
+			loadApprovalBundleView({
+				viewer: t.viewerFor('ann'),
+				bundleId: created.bundle.id,
+			}),
+		),
 	).toEqual({ ok: false, reason: 'unavailable' })
 	const [item] = created.items
 	expect(
@@ -867,10 +910,12 @@ test('an approval link with a live credential proposal id sends the person it wa
 	expect(proposalId).toBeTruthy()
 
 	expect(
-		await loadApprovalBundleView({
-			viewer: t.viewerFor('bea'),
-			bundleId: proposalId,
-		}),
+		await runEdge(
+			loadApprovalBundleView({
+				viewer: t.viewerFor('bea'),
+				bundleId: proposalId,
+			}),
+		),
 	).toEqual({
 		ok: false,
 		reason: 'proposal',
@@ -885,19 +930,25 @@ test('an approval link with a live credential proposal id sends the person it wa
 		['bea', 'not-a-real-id'],
 	] as const) {
 		expect(
-			await loadApprovalBundleView({
-				viewer: t.viewerFor(person),
-				bundleId: id,
-			}),
+			await runEdge(
+				loadApprovalBundleView({
+					viewer: t.viewerFor(person),
+					bundleId: id,
+				}),
+			),
 		).toEqual({ ok: false, reason: 'unavailable' })
 	}
 
 	// Bundle ids from approvalBundleCreate still open the bundle.
-	const created = await createApprovalBundle({ viewer: t.viewerFor('bea') })
-	const bundle = await loadApprovalBundleView({
-		viewer: t.viewerFor('bea'),
-		bundleId: created.bundle.id,
-	})
+	const created = await runEdge(
+		createApprovalBundle({ viewer: t.viewerFor('bea') }),
+	)
+	const bundle = await runEdge(
+		loadApprovalBundleView({
+			viewer: t.viewerFor('bea'),
+			bundleId: created.bundle.id,
+		}),
+	)
 	expect(bundle).toMatchObject({ ok: true })
 })
 
@@ -907,7 +958,9 @@ test('a credential proposal id already approved is no longer a redirect', async 
 	const proposalId = readCredentialProposalId(
 		new URL(proposed.approvalUrl).searchParams,
 	)!
-	const created = await createApprovalBundle({ viewer: t.viewerFor('bea') })
+	const created = await runEdge(
+		createApprovalBundle({ viewer: t.viewerFor('bea') }),
+	)
 	const picks = created.items.find((item) => item.type === 'credential-picks')!
 	expect(
 		await t.decide({
@@ -918,10 +971,12 @@ test('a credential proposal id already approved is no longer a redirect', async 
 		}),
 	).toMatchObject({ ok: true })
 	expect(
-		await loadApprovalBundleView({
-			viewer: t.viewerFor('bea'),
-			bundleId: proposalId,
-		}),
+		await runEdge(
+			loadApprovalBundleView({
+				viewer: t.viewerFor('bea'),
+				bundleId: proposalId,
+			}),
+		),
 	).toEqual({ ok: false, reason: 'unavailable' })
 })
 
@@ -955,24 +1010,32 @@ test('package code cannot create approval bundles', async () => {
 test('bundles expire after 30 days and leave with the member', async () => {
 	const t = await setup()
 	await t.pausePublish()
-	const created = await createApprovalBundle({ viewer: t.viewerFor('bea') })
+	const created = await runEdge(
+		createApprovalBundle({ viewer: t.viewerFor('bea') }),
+	)
 	expect(
-		await loadApprovalBundleView({
-			viewer: t.viewerFor('bea'),
-			bundleId: created.bundle.id,
-			now: new Date(Date.parse(created.bundle.createdAt) + 31 * 86_400_000),
-		}),
+		await runEdge(
+			loadApprovalBundleView({
+				viewer: t.viewerFor('bea'),
+				bundleId: created.bundle.id,
+				now: new Date(Date.parse(created.bundle.createdAt) + 31 * 86_400_000),
+			}),
+		),
 	).toEqual({ ok: false, reason: 'expired' })
-	await deleteApprovalBundlesForMember({
-		db: t.db,
-		orgId: t.acmeId,
-		personId: t.people.bea.stableUserId,
-	})
-	expect(
-		await loadApprovalBundleView({
-			viewer: t.viewerFor('bea'),
-			bundleId: created.bundle.id,
+	await runEdge(
+		deleteApprovalBundlesForMember({
+			db: t.db,
+			orgId: t.acmeId,
+			personId: t.people.bea.stableUserId,
 		}),
+	)
+	expect(
+		await runEdge(
+			loadApprovalBundleView({
+				viewer: t.viewerFor('bea'),
+				bundleId: created.bundle.id,
+			}),
+		),
 	).toEqual({ ok: false, reason: 'unavailable' })
 })
 
@@ -1004,7 +1067,7 @@ test('a capabilities item shows the security audit for the current version only'
 	const t = await setup()
 	const ref = { type: 'capabilities' as const, packageId: t.savedPackage.id }
 
-	const before = await loadApprovalItemView(t.viewerFor('bea'), ref)
+	const before = await runEdge(loadApprovalItemView(t.viewerFor('bea'), ref))
 	expect(before.securityAudit).toEqual({ status: 'not_audited' })
 	expect(before.fingerprint).toEqual(expect.any(String))
 
@@ -1020,7 +1083,7 @@ test('a capabilities item shows the security audit for the current version only'
 		recordedByUserId: t.people.bea.personId,
 		recordedAt: '2026-10-14T15:30:00.000Z',
 	})
-	const after = await loadApprovalItemView(t.viewerFor('bea'), ref)
+	const after = await runEdge(loadApprovalItemView(t.viewerFor('bea'), ref))
 	expect(after.securityAudit).toEqual({
 		status: 'audited',
 		verdict: 'concerns',
@@ -1033,10 +1096,12 @@ test('a capabilities item shows the security audit for the current version only'
 test('a went-public item waits for the capability set, which the package page approves with it', async () => {
 	const t = await setup()
 	const viewer = t.viewerFor('bea')
-	const capabilities = await loadApprovalItemView(viewer, {
-		type: 'capabilities',
-		packageId: t.savedPackage.id,
-	})
+	const capabilities = await runEdge(
+		loadApprovalItemView(viewer, {
+			type: 'capabilities',
+			packageId: t.savedPackage.id,
+		}),
+	)
 	const request = await enqueueWentPublicApproval({
 		env: t.env,
 		ownerUserId: t.acmeId,
@@ -1047,7 +1112,7 @@ test('a went-public item waits for the capability set, which the package page ap
 	})
 	const ref = { type: 'publish' as const, requestId: request.id }
 
-	const waiting = await loadApprovalItemView(viewer, ref)
+	const waiting = await runEdge(loadApprovalItemView(viewer, ref))
 	expect(waiting).toMatchObject({
 		title: 'Serve on the public internet',
 		status: 'pending',
@@ -1070,7 +1135,7 @@ test('a went-public item waits for the capability set, which the package page ap
 		expectedFingerprint: capabilities.fingerprint!,
 	})
 	expect(approved.wentPublicRequest?.id).toBe(request.id)
-	expect(await loadApprovalItemView(viewer, ref)).toMatchObject({
+	expect(await runEdge(loadApprovalItemView(viewer, ref))).toMatchObject({
 		status: 'pending',
 		canApprove: true,
 		statusMessage: null,

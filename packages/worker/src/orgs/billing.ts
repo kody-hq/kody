@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /** Teams P6 org billing helpers (seats, free-org cap, budgets). */
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
@@ -44,18 +46,22 @@ export function effectiveFreeOrgSql(alias: string): string {
 }
 
 /** Stripe customer for org-scoped checkout (team org row, else personal user). */
-export async function readOrgStripeCustomerId(
+export const readOrgStripeCustomerId = Effect.fn(
+	'orgs/billing.readOrgStripeCustomerId',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<string | null> {
-	const org = await db
-		.prepare(
-			`SELECT stripe_customer_id FROM orgs WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(orgId)
-		.first<{ stripe_customer_id: string | null }>()
+): Effect.fn.Return<string | null, unknown> {
+	const org = yield* d1('orgs/billing.readOrgStripeCustomerId.first', () =>
+		db
+			.prepare(
+				`SELECT stripe_customer_id FROM orgs WHERE id = ? AND deleted_at IS NULL`,
+			)
+			.bind(orgId)
+			.first<{ stripe_customer_id: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return org?.stripe_customer_id?.trim() || null
-}
+})
 
 export class FreeOrgLimitError extends Error {
 	override name = 'FreeOrgLimitError'
@@ -72,13 +78,12 @@ export const FREE_ORG_LIMIT_MESSAGE =
  * Count live owner/member memberships (seats). Billing-only and deleted rows
  * are excluded.
  */
-export async function countLiveSeats(
-	db: D1Database,
-	orgId: string,
-): Promise<number> {
-	const row = await db
-		.prepare(
-			`SELECT COUNT(*) AS count
+export const countLiveSeats = Effect.fn('orgs/billing.countLiveSeats')(
+	function* (db: D1Database, orgId: string): Effect.fn.Return<number, unknown> {
+		const row = yield* d1('orgs/billing.countLiveSeats.first', () =>
+			db
+				.prepare(
+					`SELECT COUNT(*) AS count
 			 FROM org_memberships m
 			 INNER JOIN users u
 			   ON u.stable_user_id = m.user_id
@@ -86,11 +91,13 @@ export async function countLiveSeats(
 			 WHERE m.org_id = ?
 			   AND m.role IN ('owner', 'admin', 'member')
 			   AND m.deleted_at IS NULL`,
-		)
-		.bind(orgId)
-		.first<{ count: number }>()
-	return row?.count ?? 0
-}
+				)
+				.bind(orgId)
+				.first<{ count: number }>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row?.count ?? 0
+	},
+)
 
 /**
  * Admin seat comp (`orgs.comped_seats`). A manual paid plan grant with a
@@ -136,73 +143,91 @@ export function compedSeatCapFullSql(alias: string): string {
 }
 
 /** The org's comped seat cap when it is full, else null. */
-export async function readFullCompedSeatCap(
+export const readFullCompedSeatCap = Effect.fn(
+	'orgs/billing.readFullCompedSeatCap',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<number | null> {
-	const row = await db
-		.prepare(
-			`SELECT o.comped_seats AS comped_seats
+): Effect.fn.Return<number | null, unknown> {
+	const row = yield* d1('orgs/billing.readFullCompedSeatCap.first', () =>
+		db
+			.prepare(
+				`SELECT o.comped_seats AS comped_seats
 			 FROM orgs o
 			 WHERE o.id = ? AND o.deleted_at IS NULL AND ${compedSeatCapFullSql('o')}`,
-		)
-		.bind(orgId)
-		.first<{ comped_seats: number }>()
+			)
+			.bind(orgId)
+			.first<{ comped_seats: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? row.comped_seats : null
-}
+})
 
 /**
  * Refuse a new seat (invite or join) when the comp is full. A person who is
  * already a live member keeps their row as is, so they take no new seat.
  */
-export async function assertCompedSeatAvailable(
+export const assertCompedSeatAvailable = Effect.fn(
+	'orgs/billing.assertCompedSeatAvailable',
+)(function* (
 	db: D1Database,
 	orgId: string,
 	joiningUserId?: string,
-): Promise<void> {
+): Effect.fn.Return<void, unknown> {
 	if (joiningUserId) {
-		const live = await db
-			.prepare(
-				`SELECT 1 AS ok FROM org_memberships
+		const live = yield* d1('orgs/billing.assertCompedSeatAvailable.first', () =>
+			db
+				.prepare(
+					`SELECT 1 AS ok FROM org_memberships
 				 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-			)
-			.bind(orgId, joiningUserId)
-			.first<{ ok: number }>()
-		if (live) return
+				)
+				.bind(orgId, joiningUserId)
+				.first<{ ok: number }>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (live) return undefined
 	}
-	const cap = await readFullCompedSeatCap(db, orgId)
-	if (cap !== null) throw new CompedSeatLimitError(cap)
-}
+	const cap = yield* readFullCompedSeatCap(db, orgId)
+	if (cap !== null) return yield* Effect.fail(new CompedSeatLimitError(cap))
+})
 
 /** User ids for live owners and billing-role members (invoice recipients). */
-export async function listOrgBillingRecipientUserIds(
+export const listOrgBillingRecipientUserIds = Effect.fn(
+	'orgs/billing.listOrgBillingRecipientUserIds',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<Array<string>> {
-	const { results } = await db
-		.prepare(
-			`SELECT user_id
+): Effect.fn.Return<Array<string>, unknown> {
+	const { results } = yield* d1(
+		'orgs/billing.listOrgBillingRecipientUserIds.all',
+		() =>
+			db
+				.prepare(
+					`SELECT user_id
 			 FROM org_memberships
 			 WHERE org_id = ?
 			   AND role IN ('owner', 'billing')
 			   AND deleted_at IS NULL`,
-		)
-		.bind(orgId)
-		.all<{ user_id: string }>()
+				)
+				.bind(orgId)
+				.all<{ user_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return results.map((row) => row.user_id)
-}
+})
 
 /** Free orgs this user owns (live owner membership, org not deleted). */
-export async function countLiveFreeOwnedOrgs(
+export const countLiveFreeOwnedOrgs = Effect.fn(
+	'orgs/billing.countLiveFreeOwnedOrgs',
+)(function* (
 	db: D1Database,
 	userId: string,
-): Promise<number> {
-	const row = await db
-		.prepare(`SELECT (${liveFreeOwnedOrgCountSql}) AS count`)
-		.bind(userId)
-		.first<{ count: number }>()
+): Effect.fn.Return<number, unknown> {
+	const row = yield* d1('orgs/billing.countLiveFreeOwnedOrgs.first', () =>
+		db
+			.prepare(`SELECT (${liveFreeOwnedOrgCountSql}) AS count`)
+			.bind(userId)
+			.first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row?.count ?? 0
-}
+})
 
 /**
  * Scalar subquery: free orgs the bound user (one `?`) owns live. Shared by
@@ -219,46 +244,55 @@ export const liveFreeOwnedOrgCountSql = `SELECT COUNT(*)
 	 WHERE ${effectiveFreeOrgSql('o')}
 	   AND o.deleted_at IS NULL`
 
-export async function assertCanOwnAnotherFreeOrg(
-	db: D1Database,
-	userId: string,
-): Promise<void> {
-	const count = await countLiveFreeOwnedOrgs(db, userId)
+export const assertCanOwnAnotherFreeOrg = Effect.fn(
+	'orgs/billing.assertCanOwnAnotherFreeOrg',
+)(function* (db: D1Database, userId: string): Effect.fn.Return<void, unknown> {
+	const count = yield* countLiveFreeOwnedOrgs(db, userId)
 	if (count >= MAX_FREE_ORGS_PER_USER) {
-		throw new FreeOrgLimitError(FREE_ORG_LIMIT_MESSAGE)
+		return yield* Effect.fail(new FreeOrgLimitError(FREE_ORG_LIMIT_MESSAGE))
 	}
-}
+})
 
 /**
  * Before granting live Owner on a free org, enforce the two-free-org cap.
  * Skips when the org is paid or the user already owns it.
  */
-export async function assertCanAcceptFreeOrgOwnership(input: {
+export const assertCanAcceptFreeOrgOwnership = Effect.fn(
+	'orgs/billing.assertCanAcceptFreeOrgOwnership',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	userId: string
-}): Promise<void> {
-	const org = await input.db
-		.prepare(
-			`SELECT plan, stripe_plan FROM orgs WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.orgId)
-		.first<{ plan: string; stripe_plan: string | null }>()
+}): Effect.fn.Return<void, unknown> {
+	const org = yield* d1(
+		'orgs/billing.assertCanAcceptFreeOrgOwnership.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT plan, stripe_plan FROM orgs WHERE id = ? AND deleted_at IS NULL`,
+				)
+				.bind(input.orgId)
+				.first<{ plan: string; stripe_plan: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!org || isPaidOrgBilling(org)) {
-		return
+		return undefined
 	}
-	const existingOwner = await input.db
-		.prepare(
-			`SELECT 1 AS ok FROM org_memberships
+	const existingOwner = yield* d1(
+		'orgs/billing.assertCanAcceptFreeOrgOwnership.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT 1 AS ok FROM org_memberships
 			 WHERE org_id = ? AND user_id = ? AND role = 'owner' AND deleted_at IS NULL`,
-		)
-		.bind(input.orgId, input.userId)
-		.first<{ ok: number }>()
+				)
+				.bind(input.orgId, input.userId)
+				.first<{ ok: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (existingOwner) {
-		return
+		return undefined
 	}
-	await assertCanOwnAnotherFreeOrg(input.db, input.userId)
-}
+	yield* assertCanOwnAnotherFreeOrg(input.db, input.userId)
+})
 
 export function resolveEffectiveUserBudgetMicroUsd(input: {
 	individualBudget: number | null | undefined
@@ -273,44 +307,55 @@ export function resolveEffectiveUserBudgetMicroUsd(input: {
 	return null
 }
 
-export async function readOrgBudgetSettings(
+export const readOrgBudgetSettings = Effect.fn(
+	'orgs/billing.readOrgBudgetSettings',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<{
-	defaultUserBudgetMicroUsd: number | null
-	automationBudgetMicroUsd: number | null
-}> {
-	const row = await db
-		.prepare(
-			`SELECT default_user_budget_micro_usd, automation_budget_micro_usd
+): Effect.fn.Return<
+	{
+		defaultUserBudgetMicroUsd: number | null
+		automationBudgetMicroUsd: number | null
+	},
+	unknown
+> {
+	const row = yield* d1('orgs/billing.readOrgBudgetSettings.first', () =>
+		db
+			.prepare(
+				`SELECT default_user_budget_micro_usd, automation_budget_micro_usd
 			 FROM orgs
 			 WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(orgId)
-		.first<{
-			default_user_budget_micro_usd: number | null
-			automation_budget_micro_usd: number | null
-		}>()
+			)
+			.bind(orgId)
+			.first<{
+				default_user_budget_micro_usd: number | null
+				automation_budget_micro_usd: number | null
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		defaultUserBudgetMicroUsd: row?.default_user_budget_micro_usd ?? null,
 		automationBudgetMicroUsd: row?.automation_budget_micro_usd ?? null,
 	}
-}
+})
 
-export async function readUserBudgetMicroUsd(
+export const readUserBudgetMicroUsd = Effect.fn(
+	'orgs/billing.readUserBudgetMicroUsd',
+)(function* (
 	db: D1Database,
 	orgId: string,
 	userId: string,
-): Promise<number | null> {
-	const row = await db
-		.prepare(
-			`SELECT monthly_budget_micro_usd
+): Effect.fn.Return<number | null, unknown> {
+	const row = yield* d1('orgs/billing.readUserBudgetMicroUsd.first', () =>
+		db
+			.prepare(
+				`SELECT monthly_budget_micro_usd
 			 FROM org_user_budgets
 			 WHERE org_id = ?
 			   AND user_id = ?
 			   AND deleted_at IS NULL`,
-		)
-		.bind(orgId, userId)
-		.first<{ monthly_budget_micro_usd: number }>()
+			)
+			.bind(orgId, userId)
+			.first<{ monthly_budget_micro_usd: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row?.monthly_budget_micro_usd ?? null
-}
+})

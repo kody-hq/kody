@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -156,7 +157,9 @@ test('a transferred target loads by id under the live owner and name', async () 
 		targetName: '@source/notes',
 	}
 	expect(
-		await loadFollowTargetSnapshot(db, { ...stored, targetKind: 'package' }),
+		await runEdge(
+			loadFollowTargetSnapshot(db, { ...stored, targetKind: 'package' }),
+		),
 	).toEqual({
 		kind: 'package',
 		ownerId: 'org-dest',
@@ -165,12 +168,14 @@ test('a transferred target loads by id under the live owner and name', async () 
 		isPrivate: false,
 	})
 	expect(
-		await loadFollowTargetSnapshot(db, {
-			targetKind: 'repo',
-			targetOwnerId: 'org-source',
-			targetId: 'repo-1',
-			targetName: '@source/notes',
-		}),
+		await runEdge(
+			loadFollowTargetSnapshot(db, {
+				targetKind: 'repo',
+				targetOwnerId: 'org-source',
+				targetId: 'repo-1',
+				targetName: '@source/notes',
+			}),
+		),
 	).toEqual({
 		kind: 'repo',
 		ownerId: 'org-dest',
@@ -183,6 +188,8 @@ test('a transferred target loads by id under the live owner and name', async () 
 		.prepare(`UPDATE saved_packages SET deleted_at = ? WHERE id = ?`)
 		.run('2026-10-15T01:00:00.000Z', 'pkg-1')
 	expect(
-		await loadFollowTargetSnapshot(db, { ...stored, targetKind: 'package' }),
+		await runEdge(
+			loadFollowTargetSnapshot(db, { ...stored, targetKind: 'package' }),
+		),
 	).toBeNull()
 })

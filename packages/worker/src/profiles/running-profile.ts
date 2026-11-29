@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { loadProfileChain } from './store.ts'
 
@@ -12,13 +13,15 @@ export type RunningProfile = {
 	ancestors: Array<{ id: string; name: string }>
 }
 
-export async function loadRunningProfile(
+export const loadRunningProfile = Effect.fn(
+	'profiles/running-profile.loadRunningProfile',
+)(function* (
 	db: D1Database,
 	request: RequestContext,
-): Promise<RunningProfile | null> {
+): Effect.fn.Return<RunningProfile | null, unknown> {
 	const profileId = request.credential.profileId
 	if (!profileId) return null
-	const rows = await loadProfileChain(db, {
+	const rows = yield* loadProfileChain(db, {
 		orgId: request.credential.profileOrgId ?? request.org.id,
 		profileId,
 	})
@@ -29,4 +32,4 @@ export async function loadRunningProfile(
 		name: tip.name,
 		ancestors: rows.slice(0, -1).map((row) => ({ id: row.id, name: row.name })),
 	}
-}
+})

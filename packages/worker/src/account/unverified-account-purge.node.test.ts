@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 vi.unmock('#worker/audit-log.ts')
 
 import { createHash } from 'node:crypto'
@@ -130,7 +132,7 @@ function createHarness() {
 		env,
 		envFor,
 		run(input: { batchSize?: number; timeBudgetMs?: number } = {}) {
-			return pruneUnverifiedAccounts({ env, now, ...input })
+			return runEdge(pruneUnverifiedAccounts({ env, now, ...input }))
 		},
 		async seed(
 			username: string,
@@ -289,7 +291,7 @@ test('soft-deleted unverified accounts are left to the soft-delete purge and nev
 	const live = await h.seed('live-unverified', 8)
 
 	expect(
-		await listUnverifiedAccountPurgeCandidates({ env: h.env, now }),
+		await runEdge(listUnverifiedAccountPurgeCandidates({ env: h.env, now })),
 	).toEqual({
 		scanned: 1,
 		candidates: [
@@ -312,10 +314,12 @@ test('soft-deleted unverified accounts are left to the soft-delete purge and nev
 	expect(h.deletingAt('soft-deleted-stale-fence')).toBe(daysAgo(1))
 	expect(h.auditRows()).toEqual([purgedAudit(live)])
 
-	const softDeletePurge = await listSoftDeletePurgeCandidates({
-		env: h.env,
-		now,
-	})
+	const softDeletePurge = await runEdge(
+		listSoftDeletePurgeCandidates({
+			env: h.env,
+			now,
+		}),
+	)
 	expect(
 		softDeletePurge.candidates.map((candidate) => ({
 			id: candidate.id,
@@ -503,9 +507,9 @@ test('a failed fence release is logged and does not stop the rest of the batch',
 	deleteUserAccount.mockImplementationOnce(async () => {
 		throw new AccountDeletionInventoryError(['simulated inventory'])
 	})
-	abortAccountDeleting.mockImplementationOnce(async () => {
-		throw new Error('simulated release failure')
-	})
+	abortAccountDeleting.mockImplementationOnce(() =>
+		Effect.fail(new Error('simulated release failure')),
+	)
 
 	expect(await h.run()).toEqual(
 		runResult({ scanned: 2, purged: 1, failed: 1 }, [
@@ -633,7 +637,7 @@ test('a claim that loses the race to verification keeps the account and writes n
 		withVerifyAfterUnverifiedAccountSelect(h.db, now.toISOString()),
 	)
 
-	expect(await pruneUnverifiedAccounts({ env, now })).toEqual(
+	expect(await runEdge(pruneUnverifiedAccounts({ env, now }))).toEqual(
 		runResult({ scanned: 1, purged: 0, failed: 0 }, [
 			{
 				stableUserId: raced.stableUserId,
@@ -705,7 +709,9 @@ test('listUnverifiedAccountPurgeCandidates previews the claim page without claim
 	await h.seed('preview-young', 2)
 	await h.seed('preview-recent-fence', 20, { deletingAt: minutesAgo(5) })
 	const preview = (batchSize?: number) =>
-		listUnverifiedAccountPurgeCandidates({ env: h.env, now, batchSize })
+		runEdge(
+			listUnverifiedAccountPurgeCandidates({ env: h.env, now, batchSize }),
+		)
 
 	const page = await preview()
 	expect(page).toEqual({

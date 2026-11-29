@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -244,7 +245,7 @@ test('hardPurgeOrg deletes org-owned children and the org graph from one invento
 	const env = createSuccessfulDeletionEnv(appDb, {
 		AUDIT_DB: auditDb,
 	})
-	await hardPurgeOrg({ env, orgId })
+	await runEdge(hardPurgeOrg({ env, orgId }))
 
 	for (const [sql, label] of [
 		[`SELECT COUNT(*) AS n FROM orgs WHERE id = ?`, 'orgs'],
@@ -344,7 +345,7 @@ test('hardPurgeOrg keeps a team org whose subscription cancel failed, and purges
 			AUDIT_DB: createAuditDb(),
 			STRIPE_SECRET_KEY: 'sk_test_secret',
 		})
-		await expect(hardPurgeOrg({ env, orgId })).rejects.toBeInstanceOf(
+		await expect(runEdge(hardPurgeOrg({ env, orgId }))).rejects.toBeInstanceOf(
 			OrgPurgeBillingCancelFailedError,
 		)
 		expect(
@@ -354,7 +355,7 @@ test('hardPurgeOrg keeps a team org whose subscription cancel failed, and purges
 				orgId,
 			),
 		).toBe(1)
-		await hardPurgeOrg({ env, orgId })
+		await runEdge(hardPurgeOrg({ env, orgId }))
 		expect(cancelSubscription).toHaveBeenCalledTimes(2)
 		expect(
 			await countRows(
@@ -413,7 +414,7 @@ test('hardPurgeOrg removes team-org published_bundle_artifacts and their KV keys
 		AUDIT_DB: auditDb,
 		BUNDLE_ARTIFACTS_KV: kv,
 	})
-	await hardPurgeOrg({ env, orgId })
+	await runEdge(hardPurgeOrg({ env, orgId }))
 
 	const artifactCount = await appDb
 		.prepare(
@@ -524,9 +525,9 @@ test('hardPurgeOrg leaves a soft-deleted person personal org for the person purg
 		BUNDLE_ARTIFACTS_KV: kv,
 	})
 
-	await expect(hardPurgeOrg({ env, orgId: personId })).rejects.toBeInstanceOf(
-		PersonalOrgPurgesWithPersonError,
-	)
+	await expect(
+		runEdge(hardPurgeOrg({ env, orgId: personId })),
+	).rejects.toBeInstanceOf(PersonalOrgPurgesWithPersonError)
 
 	const org = await appDb
 		.prepare(`SELECT stripe_customer_id FROM orgs WHERE id = ?`)
@@ -563,11 +564,13 @@ test('scheduled purge of a personal org and its person in one pass still cancels
 			SOFT_DELETE_PURGE_ENABLED: 'true',
 		})
 
-		const result = await pruneSoftDeleted({
-			env,
-			now: new Date('2026-03-01T00:00:00.000Z'),
-			dryRun: false,
-		})
+		const result = await runEdge(
+			pruneSoftDeleted({
+				env,
+				now: new Date('2026-03-01T00:00:00.000Z'),
+				dryRun: false,
+			}),
+		)
 
 		expect(result.failed, JSON.stringify(result.outcomes)).toBe(0)
 		expect(result.outcomes).toEqual([
@@ -689,9 +692,9 @@ test('hardPurgeOrg blocks when the personal-org person is still live', async () 
 		AUDIT_DB: auditDb,
 		BUNDLE_ARTIFACTS_KV: kv,
 	})
-	await expect(hardPurgeOrg({ env, orgId: personId })).rejects.toBeInstanceOf(
-		PersonalOrgHardPurgeBlockedForLiveUserError,
-	)
+	await expect(
+		runEdge(hardPurgeOrg({ env, orgId: personId })),
+	).rejects.toBeInstanceOf(PersonalOrgHardPurgeBlockedForLiveUserError)
 
 	expect(
 		(
@@ -765,7 +768,7 @@ test('hardPurgeOrg sweeps team org-avatars from COMMUNITY_ASSETS', async () => {
 			},
 		},
 	})
-	await hardPurgeOrg({ env, orgId })
+	await runEdge(hardPurgeOrg({ env, orgId }))
 	expect(assets.has(avatarKey)).toBe(false)
 	expect(assets.has(`user-avatars/${orgId}/face.png`)).toBe(false)
 	expect(assets.has(otherKey)).toBe(true)
@@ -847,11 +850,13 @@ test('finishLegacyUserDeletion finishes a fenced pre-soft-delete deletion and to
 		BUNDLE_ARTIFACTS_KV: kv,
 	}) as unknown as Env
 
-	const first = await finishLegacyUserDeletion({
-		env,
-		dbUserId: 7,
-		stableUserId: personId,
-	})
+	const first = await runEdge(
+		finishLegacyUserDeletion({
+			env,
+			dbUserId: 7,
+			stableUserId: personId,
+		}),
+	)
 	expect(first.alreadyGone).toBe(false)
 	for (const [table, column] of [
 		['users', 'stable_user_id'],
@@ -878,11 +883,13 @@ test('finishLegacyUserDeletion finishes a fenced pre-soft-delete deletion and to
 	expect(audit?.details_json).toContain('legacy_deletion_finish')
 
 	// A retry after success is a no-op.
-	const second = await finishLegacyUserDeletion({
-		env,
-		dbUserId: 7,
-		stableUserId: personId,
-	})
+	const second = await runEdge(
+		finishLegacyUserDeletion({
+			env,
+			dbUserId: 7,
+			stableUserId: personId,
+		}),
+	)
 	expect(second.alreadyGone).toBe(true)
 })
 
@@ -912,21 +919,25 @@ test('finishLegacyUserDeletion leaves a failed personal org purge to the org lan
 	}) as unknown as Env
 
 	await expect(
-		finishLegacyUserDeletion({ env, dbUserId: 7, stableUserId: personId }),
+		runEdge(
+			finishLegacyUserDeletion({ env, dbUserId: 7, stableUserId: personId }),
+		),
 	).rejects.toThrow('org_delete_unavailable')
 
 	expect(
 		await countRows(appDb, `SELECT COUNT(*) AS n FROM users WHERE id = ?`, '7'),
 	).toBe(0)
-	const preview = await listSoftDeletePurgeCandidates({
-		env,
-		now: new Date('2026-11-01T00:00:00.000Z'),
-	})
+	const preview = await runEdge(
+		listSoftDeletePurgeCandidates({
+			env,
+			now: new Date('2026-11-01T00:00:00.000Z'),
+		}),
+	)
 	expect(
 		preview.candidates.filter((candidate) => candidate.kind === 'org'),
 	).toEqual([expect.objectContaining({ id: personId })])
 	failOrgDelete = false
-	await hardPurgeOrg({ env, orgId: personId })
+	await runEdge(hardPurgeOrg({ env, orgId: personId }))
 	expect(
 		await countRows(
 			appDb,
@@ -954,7 +965,9 @@ test('finishLegacyUserDeletion refuses live and soft-deleted rows', async () => 
 			AUDIT_DB: createAuditDb(),
 		}) as unknown as Env
 		await expect(
-			finishLegacyUserDeletion({ env, dbUserId: 7, stableUserId: personId }),
+			runEdge(
+				finishLegacyUserDeletion({ env, dbUserId: 7, stableUserId: personId }),
+			),
 		).rejects.toBeInstanceOf(LegacyUserDeletionNotPendingError)
 		const stillThere = await appDb
 			.prepare(`SELECT COUNT(*) AS n FROM users WHERE id = 7`)
@@ -1044,11 +1057,13 @@ test('finishLegacyUserDeletion cleans up an orphaned package and source after th
 		},
 	}) as unknown as Env
 
-	const first = await finishLegacyUserDeletion({
-		env,
-		dbUserId: 7,
-		stableUserId: personId,
-	})
+	const first = await runEdge(
+		finishLegacyUserDeletion({
+			env,
+			dbUserId: 7,
+			stableUserId: personId,
+		}),
+	)
 	expect(first.alreadyGone).toBe(false)
 	expect(deletedRepos).toEqual(['repo-orphan-1'])
 	for (const [table, column] of [
@@ -1066,11 +1081,13 @@ test('finishLegacyUserDeletion cleans up an orphaned package and source after th
 	}
 	expect(store.has('bundle-artifact:v1:orphan-main')).toBe(false)
 
-	const second = await finishLegacyUserDeletion({
-		env,
-		dbUserId: 7,
-		stableUserId: personId,
-	})
+	const second = await runEdge(
+		finishLegacyUserDeletion({
+			env,
+			dbUserId: 7,
+			stableUserId: personId,
+		}),
+	)
 	expect(second.alreadyGone).toBe(true)
 })
 
@@ -1157,11 +1174,13 @@ test('finishLegacyUserDeletion finishes when an MCP agent session DO was already
 		},
 	}) as unknown as Env
 
-	const result = await finishLegacyUserDeletion({
-		env,
-		dbUserId: 7,
-		stableUserId: personId,
-	})
+	const result = await runEdge(
+		finishLegacyUserDeletion({
+			env,
+			dbUserId: 7,
+			stableUserId: personId,
+		}),
+	)
 	expect(result.alreadyGone).toBe(false)
 	expect(mcpPurgeCalls).toBe(1)
 	for (const [table, column] of [

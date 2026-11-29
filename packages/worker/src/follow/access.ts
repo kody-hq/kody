@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	checkOrgWide,
@@ -97,16 +99,21 @@ function orgWidePackageReadAllowed(access: EffectivePermissions | null) {
  * not the denormalized owner, so an org transfer does not make the target
  * look missing. Access checks use the live owner and live name.
  */
-export async function loadFollowTargetSnapshot(
+export const loadFollowTargetSnapshot = Effect.fn(
+	'follow/access.loadFollowTargetSnapshot',
+)(function* (
 	db: D1Database,
 	follow: Pick<
 		FollowRecord,
 		'targetKind' | 'targetOwnerId' | 'targetId' | 'targetName'
 	>,
-): Promise<FollowTargetSnapshot | null> {
+): Effect.fn.Return<FollowTargetSnapshot | null, unknown> {
 	switch (follow.targetKind) {
 		case 'package': {
-			const saved = await getSavedPackageByIdInAnyOrg(db, follow.targetId)
+			const saved = yield* legacy(
+				'follow/access.loadFollowTargetSnapshot.getSavedPackageByIdInAnyOrg',
+				() => getSavedPackageByIdInAnyOrg(db, follow.targetId),
+			)
 			if (!saved) return null
 			return {
 				kind: 'package',
@@ -117,9 +124,12 @@ export async function loadFollowTargetSnapshot(
 			}
 		}
 		case 'repo': {
-			const repo = await getUserRepoByIdInAnyOrg(db, follow.targetId)
+			const repo = yield* legacy(
+				'follow/access.loadFollowTargetSnapshot.getUserRepoByIdInAnyOrg',
+				() => getUserRepoByIdInAnyOrg(db, follow.targetId),
+			)
 			if (!repo) return null
-			const org = await getOrgById(db, repo.userId)
+			const org = yield* getOrgById(db, repo.userId)
 			return {
 				kind: 'repo',
 				ownerId: repo.userId,
@@ -130,30 +140,34 @@ export async function loadFollowTargetSnapshot(
 		}
 		default: {
 			const exhaustive: never = follow.targetKind
-			throw new Error(`Unsupported follow target kind: ${exhaustive}`)
+			return yield* Effect.fail(
+				new Error(`Unsupported follow target kind: ${exhaustive}`),
+			)
 		}
 	}
-}
+})
 
 /**
  * Permissions of `creatorUserId` inside the target owner's org. No binding
  * means no grant and no membership. Delivery uses this rather than the
  * token that created the follow.
  */
-export async function loadFollowTargetPermissions(input: {
+export const loadFollowTargetPermissions = Effect.fn(
+	'follow/access.loadFollowTargetPermissions',
+)(function* (input: {
 	env: Env
 	creatorUserId: string
 	/** Profile (ADR 0092) that created the follow; null is the person. */
 	creatorProfileId?: string | null
 	ownerId: string
-}): Promise<EffectivePermissions | null> {
-	const binding = await loadOrgBindingForOrg(
+}): Effect.fn.Return<EffectivePermissions | null, unknown> {
+	const binding = yield* loadOrgBindingForOrg(
 		input.env.APP_DB,
 		input.creatorUserId,
 		input.ownerId,
 	)
 	if (!binding) return null
-	return await computeEffectivePermissions({
+	return yield* computeEffectivePermissions({
 		env: input.env,
 		request: deriveRequestContext({
 			user: {
@@ -165,23 +179,28 @@ export async function loadFollowTargetPermissions(input: {
 			profileId: input.creatorProfileId ?? null,
 		}),
 	})
-}
+})
 
-export async function resolveFollowDeliveryAccess(input: {
+export const resolveFollowDeliveryAccess = Effect.fn(
+	'follow/access.resolveFollowDeliveryAccess',
+)(function* (input: {
 	env: Env
 	creatorUserId: string
 	creatorProfileId?: string | null
 	target: FollowTargetSnapshot
-}): Promise<FollowPermissionDecision> {
-	const access = await loadFollowTargetPermissions({
-		env: input.env,
-		creatorUserId: input.creatorUserId,
-		creatorProfileId: input.creatorProfileId ?? null,
-		ownerId: input.target.ownerId,
-	}).catch((error: unknown) => {
-		console.error('follow-access-lookup-failed', error)
-		return null
-	})
+}): Effect.fn.Return<FollowPermissionDecision, unknown> {
+	const access = yield* Effect.catch(
+		loadFollowTargetPermissions({
+			env: input.env,
+			creatorUserId: input.creatorUserId,
+			creatorProfileId: input.creatorProfileId ?? null,
+			ownerId: input.target.ownerId,
+		}),
+		Effect.fnUntraced(function* (error: unknown) {
+			console.error('follow-access-lookup-failed', error)
+			return null
+		}),
+	)
 	return followAccessFromPermissions({
 		targetKind: input.target.kind,
 		isPrivate: input.target.isPrivate,
@@ -189,4 +208,4 @@ export async function resolveFollowDeliveryAccess(input: {
 		packageId: input.target.kind === 'package' ? input.target.id : null,
 		ownerId: input.target.ownerId,
 	})
-}
+})

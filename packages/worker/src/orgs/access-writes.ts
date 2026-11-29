@@ -1,3 +1,8 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	IllegalStateTransitionError,
 	sqlSourcesOf,
@@ -49,19 +54,21 @@ export type { InviteStatus } from './invite-state.ts'
 
 const inviteDecisionGuard = sqlSourcesOf(inviteState, 'ACCEPT', ['pending'])
 
-async function runAccessBatchWithAudit(input: {
+const runAccessBatchWithAudit = Effect.fn(
+	'orgs/access-writes.runAccessBatchWithAudit',
+)(function* (input: {
 	db: D1Database
 	audit: OrgAuditWriter
 	statements: Array<{ run(): Promise<unknown> }>
 	event: OrgAuditOutboxEvent
 }) {
-	await runAppDbBatchWithOrgAudit({
+	yield* runAppDbBatchWithOrgAudit({
 		appDb: input.db,
 		audit: input.audit,
 		statements: input.statements,
 		event: input.event,
 	})
-}
+})
 
 /**
  * Who a grant applies to. `org` is everyone in the grant's own org (any live
@@ -113,19 +120,23 @@ export function assertGrantSubjectInOrg(input: {
 	}
 }
 
-async function runBatch(
+const runBatch = Effect.fn('orgs/access-writes.runBatch')(function* (
 	db: D1Database,
 	statements: Array<{ run(): Promise<unknown> }>,
 ) {
 	if (typeof db.batch === 'function') {
-		return await db.batch(statements as Array<D1PreparedStatement>)
+		return yield* d1('orgs/access-writes.runBatch.batch', () =>
+			db.batch(statements as Array<D1PreparedStatement>),
+		).pipe(Effect.mapError(outboundCause))
 	}
 	const results: Array<unknown> = []
 	for (const statement of statements) {
-		results.push(await statement.run())
+		results.push(
+			yield* legacy('orgs/access-writes.runBatch.run', () => statement.run()),
+		)
 	}
 	return results
-}
+})
 
 function changesOf(result: unknown) {
 	if (
@@ -191,143 +202,167 @@ function isGrantPreset(value: string): value is GrantPreset {
 	return (grantPresets as ReadonlyArray<string>).includes(value)
 }
 
-export async function createTeam(input: {
-	db: D1Database
-	orgId: string
-	slug: string
-	name: string
-	description?: string | null
-	createdByUserId: string
-	audit: OrgAuditWriter
-}) {
-	const slug = normalizeUsername(input.slug)?.toLowerCase()
-	if (!slug) throw new Error('Team slug is required.')
-	const id = crypto.randomUUID()
-	const now = new Date().toISOString()
-	await runAccessBatchWithAudit({
-		db: input.db,
-		audit: input.audit,
-		statements: [
-			input.db
-				.prepare(
-					`INSERT INTO teams (
+export const createTeam = Effect.fn('orgs/access-writes.createTeam')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		slug: string
+		name: string
+		description?: string | null
+		createdByUserId: string
+		audit: OrgAuditWriter
+	}) {
+		const slug = normalizeUsername(input.slug)?.toLowerCase()
+		if (!slug) return yield* Effect.fail(new Error('Team slug is required.'))
+		const id = crypto.randomUUID()
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		yield* runAccessBatchWithAudit({
+			db: input.db,
+			audit: input.audit,
+			statements: [
+				input.db
+					.prepare(
+						`INSERT INTO teams (
 					id, org_id, slug, name, description, parent_team_id,
 					created_by_user_id, created_at, updated_at
 				) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
-				)
-				.bind(
-					id,
-					input.orgId,
-					slug,
-					input.name.trim() || slug,
-					input.description?.trim() || null,
-					input.createdByUserId,
-					now,
-					now,
-				),
-			bumpAccessEpochStatement(input.db, input.orgId),
-		],
-		event: {
-			orgId: input.orgId,
-			action: 'team.created',
-			resourceType: 'team',
-			resourceId: id,
-			details: { slug },
-		},
-	})
-	return { id, slug }
-}
+					)
+					.bind(
+						id,
+						input.orgId,
+						slug,
+						input.name.trim() || slug,
+						input.description?.trim() || null,
+						input.createdByUserId,
+						now,
+						now,
+					),
+				yield* bumpAccessEpochStatement(input.db, input.orgId),
+			],
+			event: {
+				orgId: input.orgId,
+				action: 'team.created',
+				resourceType: 'team',
+				resourceId: id,
+				details: { slug },
+			},
+		})
+		return { id, slug }
+	},
+)
 
-export async function addTeamMember(input: {
-	db: D1Database
-	orgId: string
-	teamId: string
-	userId: string
-	addedByUserId: string
-	audit: OrgAuditWriter
-}) {
-	const membership = await input.db
-		.prepare(
-			`SELECT user_id FROM org_memberships
+export const addTeamMember = Effect.fn('orgs/access-writes.addTeamMember')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		teamId: string
+		userId: string
+		addedByUserId: string
+		audit: OrgAuditWriter
+	}) {
+		const membership = yield* d1('orgs/access-writes.addTeamMember.first', () =>
+			input.db
+				.prepare(
+					`SELECT user_id FROM org_memberships
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.orgId, input.userId)
-		.first<{ user_id: string }>()
-	if (!membership) {
-		throw new Error('Team members must be live members of the org.')
-	}
-	const team = await input.db
-		.prepare(
-			`SELECT id FROM teams
+				)
+				.bind(input.orgId, input.userId)
+				.first<{ user_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!membership) {
+			return yield* Effect.fail(
+				new Error('Team members must be live members of the org.'),
+			)
+		}
+		const team = yield* d1('orgs/access-writes.addTeamMember.first', () =>
+			input.db
+				.prepare(
+					`SELECT id FROM teams
 			 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.teamId, input.orgId)
-		.first<{ id: string }>()
-	if (!team) throw new Error('Team was not found in this org.')
-	const alreadyLive = await input.db
-		.prepare(
-			`SELECT 1 AS ok FROM team_members
+				)
+				.bind(input.teamId, input.orgId)
+				.first<{ id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!team)
+			return yield* Effect.fail(new Error('Team was not found in this org.'))
+		const alreadyLive = yield* d1(
+			'orgs/access-writes.addTeamMember.first',
+			() =>
+				input.db
+					.prepare(
+						`SELECT 1 AS ok FROM team_members
 			 WHERE team_id = ? AND user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.teamId, input.userId)
-		.first<{ ok: number }>()
-	const now = new Date().toISOString()
-	const memberStatements = [
-		input.db
-			.prepare(
-				`INSERT INTO team_members (team_id, user_id, added_by_user_id, created_at)
+					)
+					.bind(input.teamId, input.userId)
+					.first<{ ok: number }>(),
+		).pipe(Effect.mapError(outboundCause))
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const memberStatements = [
+			input.db
+				.prepare(
+					`INSERT INTO team_members (team_id, user_id, added_by_user_id, created_at)
 				 VALUES (?, ?, ?, ?)
 				 ON CONFLICT(team_id, user_id) DO UPDATE SET
 				   deleted_at = NULL,
 				   added_by_user_id = excluded.added_by_user_id,
 				   created_at = excluded.created_at`,
-			)
-			.bind(input.teamId, input.userId, input.addedByUserId, now),
-		bumpAccessEpochStatement(input.db, input.orgId),
-	]
-	if (alreadyLive) {
-		await runBatch(input.db, memberStatements)
-		return
-	}
-	await runAccessBatchWithAudit({
-		db: input.db,
-		audit: input.audit,
-		statements: memberStatements,
-		event: {
-			orgId: input.orgId,
-			action: 'team.member_added',
-			resourceType: 'team',
-			resourceId: input.teamId,
-			targetUserId: input.userId,
-		},
-	})
-}
+				)
+				.bind(input.teamId, input.userId, input.addedByUserId, now),
+			yield* bumpAccessEpochStatement(input.db, input.orgId),
+		]
+		if (alreadyLive) {
+			yield* runBatch(input.db, memberStatements)
+			return undefined
+		}
+		yield* runAccessBatchWithAudit({
+			db: input.db,
+			audit: input.audit,
+			statements: memberStatements,
+			event: {
+				orgId: input.orgId,
+				action: 'team.member_added',
+				resourceType: 'team',
+				resourceId: input.teamId,
+				targetUserId: input.userId,
+			},
+		})
+	},
+)
 
-export async function removeTeamMember(input: {
+export const removeTeamMember = Effect.fn(
+	'orgs/access-writes.removeTeamMember',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	teamId: string
 	userId: string
 	audit: OrgAuditWriter
 }) {
-	const team = await input.db
-		.prepare(
-			`SELECT id FROM teams
+	const team = yield* d1('orgs/access-writes.removeTeamMember.first', () =>
+		input.db
+			.prepare(
+				`SELECT id FROM teams
 			 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.teamId, input.orgId)
-		.first<{ id: string }>()
-	if (!team) throw new Error('Team was not found in this org.')
-	const liveMember = await input.db
-		.prepare(
-			`SELECT 1 AS ok FROM team_members
+			)
+			.bind(input.teamId, input.orgId)
+			.first<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (!team)
+		return yield* Effect.fail(new Error('Team was not found in this org.'))
+	const liveMember = yield* d1(
+		'orgs/access-writes.removeTeamMember.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT 1 AS ok FROM team_members
 			 WHERE team_id = ? AND user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.teamId, input.userId)
-		.first<{ ok: number }>()
-	if (!liveMember) return
-	const now = new Date().toISOString()
-	await runAccessBatchWithAudit({
+				)
+				.bind(input.teamId, input.userId)
+				.first<{ ok: number }>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (!liveMember) return undefined
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
 		statements: [
@@ -338,7 +373,7 @@ export async function removeTeamMember(input: {
 					 WHERE team_id = ? AND user_id = ? AND deleted_at IS NULL`,
 				)
 				.bind(now, input.teamId, input.userId),
-			bumpAccessEpochStatement(input.db, input.orgId),
+			yield* bumpAccessEpochStatement(input.db, input.orgId),
 		],
 		event: {
 			orgId: input.orgId,
@@ -348,59 +383,66 @@ export async function removeTeamMember(input: {
 			targetUserId: input.userId,
 		},
 	})
-}
+})
 
 /**
  * Soft-deletes a team. Its grant rows and seats stay for history; every access
  * lookup joins live teams only, so they stop granting at once. Returns the
  * people who held a live seat so callers can end their leases.
  */
-export async function deleteTeam(input: {
-	db: D1Database
-	orgId: string
-	teamId: string
-	audit: OrgAuditWriter
-}) {
-	const team = await input.db
-		.prepare(
-			`SELECT id, slug FROM teams
-			 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.teamId, input.orgId)
-		.first<{ id: string; slug: string }>()
-	if (!team) throw new Error('Team was not found in this org.')
-	const seats = await input.db
-		.prepare(
-			`SELECT user_id FROM team_members
-			 WHERE team_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(team.id)
-		.all<{ user_id: string }>()
-	const memberUserIds = (seats.results ?? []).map((row) => row.user_id)
-	const now = new Date().toISOString()
-	await runAccessBatchWithAudit({
-		db: input.db,
-		audit: input.audit,
-		statements: [
+export const deleteTeam = Effect.fn('orgs/access-writes.deleteTeam')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		teamId: string
+		audit: OrgAuditWriter
+	}) {
+		const team = yield* d1('orgs/access-writes.deleteTeam.first', () =>
 			input.db
 				.prepare(
-					`UPDATE teams
+					`SELECT id, slug FROM teams
+			 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
+				)
+				.bind(input.teamId, input.orgId)
+				.first<{ id: string; slug: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!team)
+			return yield* Effect.fail(new Error('Team was not found in this org.'))
+		const seats = yield* d1('orgs/access-writes.deleteTeam.all', () =>
+			input.db
+				.prepare(
+					`SELECT user_id FROM team_members
+			 WHERE team_id = ? AND deleted_at IS NULL`,
+				)
+				.bind(team.id)
+				.all<{ user_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		const memberUserIds = (seats.results ?? []).map((row) => row.user_id)
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		yield* runAccessBatchWithAudit({
+			db: input.db,
+			audit: input.audit,
+			statements: [
+				input.db
+					.prepare(
+						`UPDATE teams
 					 SET deleted_at = ?, updated_at = ?
 					 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
-				)
-				.bind(now, now, team.id, input.orgId),
-			bumpAccessEpochStatement(input.db, input.orgId),
-		],
-		event: {
-			orgId: input.orgId,
-			action: 'team.deleted',
-			resourceType: 'team',
-			resourceId: team.id,
-			details: { slug: team.slug, member_count: memberUserIds.length },
-		},
-	})
-	return { id: team.id, slug: team.slug, memberUserIds }
-}
+					)
+					.bind(now, now, team.id, input.orgId),
+				yield* bumpAccessEpochStatement(input.db, input.orgId),
+			],
+			event: {
+				orgId: input.orgId,
+				action: 'team.deleted',
+				resourceType: 'team',
+				resourceId: team.id,
+				details: { slug: team.slug, member_count: memberUserIds.length },
+			},
+		})
+		return { id: team.id, slug: team.slug, memberUserIds }
+	},
+)
 
 function grantFamilyOf(
 	resourceType: GrantResourceType,
@@ -411,240 +453,254 @@ function grantFamilyOf(
 	return resourceType
 }
 
-export async function upsertGrant(input: {
-	db: D1Database
-	orgId: string
-	resourceType: GrantResourceType
-	resourceId: string
-	/**
-	 * The permission family presets and checklists resolve against. Required
-	 * for a credential (its kind decides `secret` or `integration`); every
-	 * other resource type is its own family.
-	 */
-	family?: OrgResourceType | 'org'
-	subject: GrantSubject
-	preset: GrantPreset | null
-	permissions: ReadonlyArray<OrgPermission> | null
-	/**
-	 * Permissions added on top of a preset (e.g. `execution_context:command`,
-	 * which no preset carries). Each must be grantable on the family.
-	 */
-	extraPermissions?: ReadonlyArray<OrgPermission>
-	createdByUserId: string
-	/** Defaults to `manual`; a manual write over a `created` grant claims it. */
-	origin?: GrantOrigin
-	/**
-	 * When the grant stops counting (ISO). Null never expires. Omitted keeps
-	 * an existing grant's unexpired expiry; rewriting an expired grant starts
-	 * it fresh with none.
-	 */
-	expiresAt?: string | null
-	/**
-	 * Lets this person or team change or publish the package even while it
-	 * has unmappable credentials. Omitted keeps an existing grant's choice.
-	 */
-	allowUnmappableCredentialChanges?: boolean
-	audit: OrgAuditWriter
-}) {
-	assertGrantSubjectInOrg(input)
-	const origin = input.origin ?? 'manual'
-	const family = input.family ?? grantFamilyOf(input.resourceType)
-	const permissions = [
-		...new Set([
-			...resolveGrantPermissions({
-				family,
-				preset: input.preset,
-				permissions: input.permissions,
-			}),
-			...resolveGrantPermissions({
-				family,
-				preset: null,
-				permissions: input.extraPermissions ?? [],
-			}),
-		]),
-	]
-	if (permissions.length === 0) {
-		throw new Error('A grant needs at least one permission.')
-	}
-	const now = new Date().toISOString()
-	const existing = await input.db
-		.prepare(
-			`SELECT id, expires_at FROM grants
+export const upsertGrant = Effect.fn('orgs/access-writes.upsertGrant')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		resourceType: GrantResourceType
+		resourceId: string
+		/**
+		 * The permission family presets and checklists resolve against. Required
+		 * for a credential (its kind decides `secret` or `integration`); every
+		 * other resource type is its own family.
+		 */
+		family?: OrgResourceType | 'org'
+		subject: GrantSubject
+		preset: GrantPreset | null
+		permissions: ReadonlyArray<OrgPermission> | null
+		/**
+		 * Permissions added on top of a preset (e.g. `execution_context:command`,
+		 * which no preset carries). Each must be grantable on the family.
+		 */
+		extraPermissions?: ReadonlyArray<OrgPermission>
+		createdByUserId: string
+		/** Defaults to `manual`; a manual write over a `created` grant claims it. */
+		origin?: GrantOrigin
+		/**
+		 * When the grant stops counting (ISO). Null never expires. Omitted keeps
+		 * an existing grant's unexpired expiry; rewriting an expired grant starts
+		 * it fresh with none.
+		 */
+		expiresAt?: string | null
+		/**
+		 * Lets this person or team change or publish the package even while it
+		 * has unmappable credentials. Omitted keeps an existing grant's choice.
+		 */
+		allowUnmappableCredentialChanges?: boolean
+		audit: OrgAuditWriter
+	}) {
+		assertGrantSubjectInOrg(input)
+		const origin = input.origin ?? 'manual'
+		const family = input.family ?? grantFamilyOf(input.resourceType)
+		const permissions = [
+			...new Set([
+				...resolveGrantPermissions({
+					family,
+					preset: input.preset,
+					permissions: input.permissions,
+				}),
+				...resolveGrantPermissions({
+					family,
+					preset: null,
+					permissions: input.extraPermissions ?? [],
+				}),
+			]),
+		]
+		if (permissions.length === 0) {
+			return yield* Effect.fail(
+				new Error('A grant needs at least one permission.'),
+			)
+		}
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const existing = yield* d1('orgs/access-writes.upsertGrant.first', () =>
+			input.db
+				.prepare(
+					`SELECT id, expires_at FROM grants
 			 WHERE org_id = ?
 			   AND resource_type = ?
 			   AND resource_id = ?
 			   AND subject_type = ?
 			   AND subject_id = ?
 			   AND deleted_at IS NULL`,
-		)
-		.bind(
-			input.orgId,
-			input.resourceType,
-			input.resourceId,
-			input.subject.type,
-			input.subject.id,
-		)
-		.first<{ id: string; expires_at: string | null }>()
-	const grantId = existing?.id ?? crypto.randomUUID()
-	const keptExpiry =
-		existing?.expires_at && existing.expires_at > now
-			? existing.expires_at
-			: null
-	const expiresAt = input.expiresAt === undefined ? keptExpiry : input.expiresAt
-	const statements: Array<{ run(): Promise<unknown> }> = []
-	if (existing) {
-		statements.push(
-			input.db
-				.prepare(
-					`UPDATE grants
-					 SET preset = ?, updated_at = ?, created_by_user_id = ?, origin = ?,
-					     expires_at = ?
-					 WHERE id = ? AND org_id = ?${andLiveDeletedAtSql()}`,
 				)
 				.bind(
-					input.preset,
-					now,
-					input.createdByUserId,
-					origin,
-					expiresAt,
-					grantId,
-					input.orgId,
-				),
-			input.db
-				.prepare(`DELETE FROM grant_permissions WHERE grant_id = ?`)
-				.bind(grantId),
-		)
-	} else {
-		statements.push(
-			input.db
-				.prepare(
-					`INSERT INTO grants (
-						id, org_id, resource_type, resource_id, subject_type, subject_id,
-						preset, created_by_user_id, created_at, updated_at, origin, expires_at
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				)
-				.bind(
-					grantId,
 					input.orgId,
 					input.resourceType,
 					input.resourceId,
 					input.subject.type,
 					input.subject.id,
-					input.preset,
-					input.createdByUserId,
-					now,
-					now,
+				)
+				.first<{ id: string; expires_at: string | null }>(),
+		).pipe(Effect.mapError(outboundCause))
+		const grantId = existing?.id ?? crypto.randomUUID()
+		const keptExpiry =
+			existing?.expires_at && existing.expires_at > now
+				? existing.expires_at
+				: null
+		const expiresAt =
+			input.expiresAt === undefined ? keptExpiry : input.expiresAt
+		const statements: Array<{ run(): Promise<unknown> }> = []
+		if (existing) {
+			statements.push(
+				input.db
+					.prepare(
+						`UPDATE grants
+					 SET preset = ?, updated_at = ?, created_by_user_id = ?, origin = ?,
+					     expires_at = ?
+					 WHERE id = ? AND org_id = ?${andLiveDeletedAtSql()}`,
+					)
+					.bind(
+						input.preset,
+						now,
+						input.createdByUserId,
+						origin,
+						expiresAt,
+						grantId,
+						input.orgId,
+					),
+				input.db
+					.prepare(`DELETE FROM grant_permissions WHERE grant_id = ?`)
+					.bind(grantId),
+			)
+		} else {
+			statements.push(
+				input.db
+					.prepare(
+						`INSERT INTO grants (
+						id, org_id, resource_type, resource_id, subject_type, subject_id,
+						preset, created_by_user_id, created_at, updated_at, origin, expires_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					)
+					.bind(
+						grantId,
+						input.orgId,
+						input.resourceType,
+						input.resourceId,
+						input.subject.type,
+						input.subject.id,
+						input.preset,
+						input.createdByUserId,
+						now,
+						now,
+						origin,
+						expiresAt,
+					),
+			)
+		}
+		if (input.allowUnmappableCredentialChanges !== undefined) {
+			statements.push(
+				input.db
+					.prepare(
+						`UPDATE grants SET allow_unmappable_credential_changes = ?
+					 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
+					)
+					.bind(
+						input.allowUnmappableCredentialChanges ? 1 : 0,
+						grantId,
+						input.orgId,
+					),
+			)
+		}
+		for (const permission of permissions) {
+			statements.push(
+				input.db
+					.prepare(
+						`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
+					)
+					.bind(grantId, permission),
+			)
+		}
+		statements.push(yield* bumpAccessEpochStatement(input.db, input.orgId))
+		yield* runAccessBatchWithAudit({
+			db: input.db,
+			audit: input.audit,
+			statements,
+			event: {
+				orgId: input.orgId,
+				action: existing ? 'grant.updated' : 'grant.created',
+				resourceType: input.resourceType,
+				resourceId: input.resourceId,
+				targetUserId: input.subject.type === 'user' ? input.subject.id : null,
+				details: {
+					grantId,
+					subjectType: input.subject.type,
+					subjectId: input.subject.id,
+					preset: input.preset,
+					permissions,
 					origin,
 					expiresAt,
-				),
-		)
-	}
-	if (input.allowUnmappableCredentialChanges !== undefined) {
-		statements.push(
-			input.db
-				.prepare(
-					`UPDATE grants SET allow_unmappable_credential_changes = ?
-					 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
-				)
-				.bind(
-					input.allowUnmappableCredentialChanges ? 1 : 0,
-					grantId,
-					input.orgId,
-				),
-		)
-	}
-	for (const permission of permissions) {
-		statements.push(
-			input.db
-				.prepare(
-					`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
-				)
-				.bind(grantId, permission),
-		)
-	}
-	statements.push(bumpAccessEpochStatement(input.db, input.orgId))
-	await runAccessBatchWithAudit({
-		db: input.db,
-		audit: input.audit,
-		statements,
-		event: {
-			orgId: input.orgId,
-			action: existing ? 'grant.updated' : 'grant.created',
-			resourceType: input.resourceType,
-			resourceId: input.resourceId,
-			targetUserId: input.subject.type === 'user' ? input.subject.id : null,
-			details: {
-				grantId,
-				subjectType: input.subject.type,
-				subjectId: input.subject.id,
-				preset: input.preset,
-				permissions,
-				origin,
-				expiresAt,
-				...(input.allowUnmappableCredentialChanges === undefined
-					? {}
-					: {
-							allowUnmappableCredentialChanges:
-								input.allowUnmappableCredentialChanges,
-						}),
+					...(input.allowUnmappableCredentialChanges === undefined
+						? {}
+						: {
+								allowUnmappableCredentialChanges:
+									input.allowUnmappableCredentialChanges,
+							}),
+				},
 			},
-		},
-	})
-	return { id: grantId, permissions, expiresAt }
-}
+		})
+		return { id: grantId, permissions, expiresAt }
+	},
+)
 
-export async function softDeleteGrant(input: {
-	db: D1Database
-	orgId: string
-	grantId: string
-	audit: OrgAuditWriter
-}) {
-	const now = new Date().toISOString()
-	const existing = await input.db
-		.prepare(
-			`SELECT id, resource_type, resource_id, subject_type, subject_id
+export const softDeleteGrant = Effect.fn('orgs/access-writes.softDeleteGrant')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		grantId: string
+		audit: OrgAuditWriter
+	}) {
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const existing = yield* d1('orgs/access-writes.softDeleteGrant.first', () =>
+			input.db
+				.prepare(
+					`SELECT id, resource_type, resource_id, subject_type, subject_id
 			 FROM grants
 			 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.grantId, input.orgId)
-		.first<{
-			id: string
-			resource_type: string
-			resource_id: string
-			subject_type: string
-			subject_id: string
-		}>()
-	if (!existing) throw new Error('Grant was not found in this org.')
-	await runAccessBatchWithAudit({
-		db: input.db,
-		audit: input.audit,
-		statements: [
-			input.db
-				.prepare(
-					`UPDATE grants
+				)
+				.bind(input.grantId, input.orgId)
+				.first<{
+					id: string
+					resource_type: string
+					resource_id: string
+					subject_type: string
+					subject_id: string
+				}>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!existing)
+			return yield* Effect.fail(new Error('Grant was not found in this org.'))
+		yield* runAccessBatchWithAudit({
+			db: input.db,
+			audit: input.audit,
+			statements: [
+				input.db
+					.prepare(
+						`UPDATE grants
 				 SET deleted_at = ?, updated_at = ?
 				 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
-				)
-				.bind(now, now, input.grantId, input.orgId),
-			bumpAccessEpochStatement(input.db, input.orgId),
-		],
-		event: {
-			orgId: input.orgId,
-			action: 'grant.revoked',
-			resourceType: existing.resource_type,
-			resourceId: existing.resource_id,
-			targetUserId:
-				existing.subject_type === 'user' ? existing.subject_id : null,
-			details: {
-				grantId: input.grantId,
-				subjectType: existing.subject_type,
-				subjectId: existing.subject_id,
+					)
+					.bind(now, now, input.grantId, input.orgId),
+				yield* bumpAccessEpochStatement(input.db, input.orgId),
+			],
+			event: {
+				orgId: input.orgId,
+				action: 'grant.revoked',
+				resourceType: existing.resource_type,
+				resourceId: existing.resource_id,
+				targetUserId:
+					existing.subject_type === 'user' ? existing.subject_id : null,
+				details: {
+					grantId: input.grantId,
+					subjectType: existing.subject_type,
+					subjectId: existing.subject_id,
+				},
 			},
-		},
-	})
-}
+		})
+	},
+)
 
-export async function updateOrgMemberRole(input: {
+export const updateOrgMemberRole = Effect.fn(
+	'orgs/access-writes.updateOrgMemberRole',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	userId: string
@@ -656,13 +712,15 @@ export async function updateOrgMemberRole(input: {
 	protectLastOwner?: boolean
 	audit: OrgAuditWriter
 }) {
-	const before = await input.db
-		.prepare(
-			`SELECT role FROM org_memberships
+	const before = yield* d1('orgs/access-writes.updateOrgMemberRole.first', () =>
+		input.db
+			.prepare(
+				`SELECT role FROM org_memberships
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.orgId, input.userId)
-		.first<{ role: OrgRole }>()
+			)
+			.bind(input.orgId, input.userId)
+			.first<{ role: OrgRole }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const guardSeat = isSeatRole(input.role)
 	const statement = input.protectLastOwner
 		? input.db
@@ -689,37 +747,43 @@ export async function updateOrgMemberRole(input: {
 					input.userId,
 					...(guardSeat ? [input.orgId] : []),
 				)
-	const results = await runBatch(input.db, [
+	const results = yield* runBatch(input.db, [
 		statement,
-		bumpAccessEpochStatement(input.db, input.orgId),
+		yield* bumpAccessEpochStatement(input.db, input.orgId),
 	])
 	if (!changesOf(results[0])) {
 		if (guardSeat && !input.protectLastOwner) {
-			const current = await input.db
-				.prepare(
-					`SELECT role FROM org_memberships
+			const current = yield* d1(
+				'orgs/access-writes.updateOrgMemberRole.first',
+				() =>
+					input.db
+						.prepare(
+							`SELECT role FROM org_memberships
 					 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-				)
-				.bind(input.orgId, input.userId)
-				.first<{ role: OrgRole }>()
+						)
+						.bind(input.orgId, input.userId)
+						.first<{ role: OrgRole }>(),
+			).pipe(Effect.mapError(outboundCause))
 			if (current && !isSeatRole(current.role)) {
-				await throwIfCompedSeatCapFull(input.db, input.orgId)
+				yield* throwIfCompedSeatCapFull(input.db, input.orgId)
 			}
 		}
-		throw new Error(
-			input.protectLastOwner
-				? 'The last Owner cannot be demoted.'
-				: 'That person is not a member of this organization.',
+		return yield* Effect.fail(
+			new Error(
+				input.protectLastOwner
+					? 'The last Owner cannot be demoted.'
+					: 'That person is not a member of this organization.',
+			),
 		)
 	}
-	if (before?.role === input.role) return
-	await recordOrgAuditEvent(input.audit, {
+	if (before?.role === input.role) return undefined
+	yield* recordOrgAuditEvent(input.audit, {
 		orgId: input.orgId,
 		action: 'member.role_changed',
 		targetUserId: input.userId,
 		details: { role: input.role, previousRole: before?.role ?? null },
 	})
-}
+})
 
 /**
  * The slug failed format, reserved-name, or shared-namespace claim validation;
@@ -727,29 +791,31 @@ export async function updateOrgMemberRole(input: {
  */
 export class OrgSlugValidationError extends Error {}
 
-export async function createOrg(input: {
-	db: D1Database
-	env: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>
-	slug: string
-	displayName?: string | null
-	/** Who sees `/@slug`. Team orgs default to public. */
-	profileVisibility?: OrgProfileVisibility
-	createdByUserId: string
-	audit: OrgAuditWriter
-}) {
-	const slug = normalizeUsername(input.slug)
-	const profileVisibility = input.profileVisibility ?? 'public'
-	const slugError = await getOrgHandleClaimError(slug, input.db, input.env)
-	if (slugError) throw new OrgSlugValidationError(slugError)
-	const orgId = mintPersonId()
-	const now = new Date().toISOString()
-	// New orgs start free. The two-free-org cap is checked inside the insert
-	// itself so two concurrent creates cannot both pass a separate precheck;
-	// the dependent rows only insert when the org row did.
-	const results = await runBatch(input.db, [
-		input.db
-			.prepare(
-				`INSERT INTO orgs (
+export const createOrg = Effect.fn('orgs/access-writes.createOrg')(
+	function* (input: {
+		db: D1Database
+		env: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>
+		slug: string
+		displayName?: string | null
+		/** Who sees `/@slug`. Team orgs default to public. */
+		profileVisibility?: OrgProfileVisibility
+		createdByUserId: string
+		audit: OrgAuditWriter
+	}) {
+		const slug = normalizeUsername(input.slug)
+		const profileVisibility = input.profileVisibility ?? 'public'
+		const slugError = yield* getOrgHandleClaimError(slug, input.db, input.env)
+		if (slugError)
+			return yield* Effect.fail(new OrgSlugValidationError(slugError))
+		const orgId = mintPersonId()
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		// New orgs start free. The two-free-org cap is checked inside the insert
+		// itself so two concurrent creates cannot both pass a separate precheck;
+		// the dependent rows only insert when the org row did.
+		const results = yield* runBatch(input.db, [
+			input.db
+				.prepare(
+					`INSERT INTO orgs (
 					id, slug, display_name, profile_visibility, plan, entitlement_ladder,
 					stripe_credits_eligible, admin_credits_eligible,
 					signup_welcome_credits_pending, access_epoch,
@@ -757,123 +823,130 @@ export async function createOrg(input: {
 				)
 				SELECT ?, ?, ?, ?, 'free', 'public', 0, 0, 0, 0, ?, ?, ?
 				WHERE (${liveFreeOwnedOrgCountSql}) < ?`,
-			)
-			.bind(
-				orgId,
-				slug,
-				input.displayName?.trim() || slug,
-				profileVisibility,
-				input.createdByUserId,
-				now,
-				now,
-				input.createdByUserId,
-				MAX_FREE_ORGS_PER_USER,
-			),
-		input.db
-			.prepare(
-				`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+				)
+				.bind(
+					orgId,
+					slug,
+					input.displayName?.trim() || slug,
+					profileVisibility,
+					input.createdByUserId,
+					now,
+					now,
+					input.createdByUserId,
+					MAX_FREE_ORGS_PER_USER,
+				),
+			input.db
+				.prepare(
+					`INSERT INTO org_memberships (org_id, user_id, role, created_at)
 				 SELECT ?, ?, 'owner', ?
 				 WHERE EXISTS (SELECT 1 FROM orgs WHERE id = ?)`,
-			)
-			.bind(orgId, input.createdByUserId, now, orgId),
-		input.db
-			.prepare(
-				`INSERT INTO handles (handle, user_id, org_id, created_at)
+				)
+				.bind(orgId, input.createdByUserId, now, orgId),
+			input.db
+				.prepare(
+					`INSERT INTO handles (handle, user_id, org_id, created_at)
 				 SELECT ?, NULL, ?, ?
 				 WHERE EXISTS (SELECT 1 FROM orgs WHERE id = ?)`,
-			)
-			.bind(slug, orgId, now, orgId),
-	])
-	if (changesOf(results[0]) === 0) {
-		throw new FreeOrgLimitError(FREE_ORG_LIMIT_MESSAGE)
-	}
-	await recordOrgAuditEvent(input.audit, {
-		orgId,
-		action: 'org.created',
-		details: { slug, profile_visibility: profileVisibility },
-	})
-	return { id: orgId, slug, profileVisibility }
-}
+				)
+				.bind(slug, orgId, now, orgId),
+		])
+		if (changesOf(results[0]) === 0) {
+			return yield* Effect.fail(new FreeOrgLimitError(FREE_ORG_LIMIT_MESSAGE))
+		}
+		yield* recordOrgAuditEvent(input.audit, {
+			orgId,
+			action: 'org.created',
+			details: { slug, profile_visibility: profileVisibility },
+		})
+		return { id: orgId, slug, profileVisibility }
+	},
+)
 
 export type InviteKind = 'membership' | 'grant'
 
-export async function createInvite(input: {
-	db: D1Database
-	orgId: string
-	kind: InviteKind
-	role?: OrgRole | null
-	teamIds?: ReadonlyArray<string> | null
-	resourceType?: GrantResourceType | null
-	resourceId?: string | null
-	preset?: GrantPreset | null
-	permissions?: ReadonlyArray<OrgPermission> | null
-	inviteeEmail?: string | null
-	inviteeUsername?: string | null
-	invitedByUserId: string
-	expiresAt?: string
-	tokenHash: string
-	audit: OrgAuditWriter
-}) {
-	if (!input.inviteeEmail && !input.inviteeUsername) {
-		throw new Error('An invite needs an invitee email or username.')
-	}
-	if (input.kind === 'membership' && isSeatRole(input.role ?? 'member')) {
-		await throwIfCompedSeatCapFull(input.db, input.orgId)
-	}
-	const id = crypto.randomUUID()
-	const now = new Date().toISOString()
-	const expiresAt =
-		input.expiresAt ??
-		new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
-	await runAccessBatchWithAudit({
-		db: input.db,
-		audit: input.audit,
-		statements: [
-			input.db
-				.prepare(
-					`INSERT INTO invites (
+export const createInvite = Effect.fn('orgs/access-writes.createInvite')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		kind: InviteKind
+		role?: OrgRole | null
+		teamIds?: ReadonlyArray<string> | null
+		resourceType?: GrantResourceType | null
+		resourceId?: string | null
+		preset?: GrantPreset | null
+		permissions?: ReadonlyArray<OrgPermission> | null
+		inviteeEmail?: string | null
+		inviteeUsername?: string | null
+		invitedByUserId: string
+		expiresAt?: string
+		tokenHash: string
+		audit: OrgAuditWriter
+	}) {
+		if (!input.inviteeEmail && !input.inviteeUsername) {
+			return yield* Effect.fail(
+				new Error('An invite needs an invitee email or username.'),
+			)
+		}
+		if (input.kind === 'membership' && isSeatRole(input.role ?? 'member')) {
+			yield* throwIfCompedSeatCapFull(input.db, input.orgId)
+		}
+		const id = crypto.randomUUID()
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const expiresAt =
+			input.expiresAt ??
+			new Date(
+				(yield* Clock.currentTimeMillis) + 7 * 24 * 60 * 60 * 1000,
+			).toISOString()
+		yield* runAccessBatchWithAudit({
+			db: input.db,
+			audit: input.audit,
+			statements: [
+				input.db
+					.prepare(
+						`INSERT INTO invites (
 					id, org_id, kind, role, team_ids_json,
 					resource_type, resource_id, permissions_json, preset,
 					invitee_email, invitee_username, token_hash, status,
 					invited_by_user_id, expires_at, created_at
 				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
-				)
-				.bind(
-					id,
-					input.orgId,
-					input.kind,
-					input.role ?? null,
-					input.teamIds ? JSON.stringify(input.teamIds) : null,
-					input.resourceType ?? null,
-					input.resourceId ?? null,
-					input.permissions ? JSON.stringify(input.permissions) : null,
-					input.preset ?? null,
-					input.inviteeEmail?.trim().toLowerCase() || null,
-					input.inviteeUsername
-						? normalizeUsername(input.inviteeUsername)?.toLowerCase() || null
-						: null,
-					input.tokenHash,
-					input.invitedByUserId,
+					)
+					.bind(
+						id,
+						input.orgId,
+						input.kind,
+						input.role ?? null,
+						input.teamIds ? JSON.stringify(input.teamIds) : null,
+						input.resourceType ?? null,
+						input.resourceId ?? null,
+						input.permissions ? JSON.stringify(input.permissions) : null,
+						input.preset ?? null,
+						input.inviteeEmail?.trim().toLowerCase() || null,
+						input.inviteeUsername
+							? normalizeUsername(input.inviteeUsername)?.toLowerCase() || null
+							: null,
+						input.tokenHash,
+						input.invitedByUserId,
+						expiresAt,
+						now,
+					),
+			],
+			event: {
+				orgId: input.orgId,
+				action: 'invite.created',
+				resourceType: 'invite',
+				resourceId: id,
+				details: {
+					kind: input.kind,
+					role: input.role ?? null,
+					resourceType: input.resourceType ?? null,
+					resourceId: input.resourceId ?? null,
 					expiresAt,
-					now,
-				),
-		],
-		event: {
-			orgId: input.orgId,
-			action: 'invite.created',
-			resourceType: 'invite',
-			resourceId: id,
-			details: {
-				kind: input.kind,
-				role: input.role ?? null,
-				resourceType: input.resourceType ?? null,
-				resourceId: input.resourceId ?? null,
-				expiresAt,
+				},
 			},
-		},
-	})
-	return { id, expiresAt }
-}
+		})
+		return { id, expiresAt }
+	},
+)
 
 export type GrantView = {
 	id: string
@@ -946,44 +1019,46 @@ function groupGrantRows(rows: ReadonlyArray<GrantJoinRow>): Array<GrantView> {
 	return [...byId.values()]
 }
 
-export async function listGrants(input: {
-	db: D1Database
-	orgId: string
-	grantId?: string | null
-	resourceType?: string | null
-	resourceId?: string | null
-	subjectType?: GrantSubjectType | null
-	subjectId?: string | null
-}): Promise<Array<GrantView>> {
-	// Profile grants (subject_type 'profile') are not listed with person grants.
-	const where = [
-		'g.org_id = ?',
-		`g.subject_type IN (${grantSubjectTypes.map((type) => `'${type}'`).join(', ')})`,
-	]
-	const params: Array<string> = [input.orgId]
-	if (input.grantId) {
-		where.push('g.id = ?')
-		params.push(input.grantId)
-	}
-	if (input.resourceType) {
-		where.push('g.resource_type = ?')
-		params.push(input.resourceType)
-	}
-	if (input.resourceId) {
-		where.push('g.resource_id = ?')
-		params.push(input.resourceId)
-	}
-	if (input.subjectType) {
-		where.push('g.subject_type = ?')
-		params.push(input.subjectType)
-	}
-	if (input.subjectId) {
-		where.push('g.subject_id = ?')
-		params.push(input.subjectId)
-	}
-	const result = await input.db
-		.prepare(
-			`SELECT g.id AS id,
+export const listGrants = Effect.fn('orgs/access-writes.listGrants')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		grantId?: string | null
+		resourceType?: string | null
+		resourceId?: string | null
+		subjectType?: GrantSubjectType | null
+		subjectId?: string | null
+	}): Effect.fn.Return<Array<GrantView>, unknown> {
+		// Profile grants (subject_type 'profile') are not listed with person grants.
+		const where = [
+			'g.org_id = ?',
+			`g.subject_type IN (${grantSubjectTypes.map((type) => `'${type}'`).join(', ')})`,
+		]
+		const params: Array<string> = [input.orgId]
+		if (input.grantId) {
+			where.push('g.id = ?')
+			params.push(input.grantId)
+		}
+		if (input.resourceType) {
+			where.push('g.resource_type = ?')
+			params.push(input.resourceType)
+		}
+		if (input.resourceId) {
+			where.push('g.resource_id = ?')
+			params.push(input.resourceId)
+		}
+		if (input.subjectType) {
+			where.push('g.subject_type = ?')
+			params.push(input.subjectType)
+		}
+		if (input.subjectId) {
+			where.push('g.subject_id = ?')
+			params.push(input.subjectId)
+		}
+		const result = yield* d1('orgs/access-writes.listGrants.all', () =>
+			input.db
+				.prepare(
+					`SELECT g.id AS id,
 			        g.org_id AS org_id,
 			        g.resource_type AS resource_type,
 			        g.resource_id AS resource_id,
@@ -1000,47 +1075,50 @@ export async function listGrants(input: {
 			 LEFT JOIN grant_permissions gp ON gp.grant_id = g.id
 			 WHERE ${where.join(' AND ')}${andLiveDeletedAtSql('g')}
 			 ORDER BY g.created_at ASC, g.id ASC, gp.permission ASC`,
-		)
-		.bind(...params)
-		.all<GrantJoinRow>()
-	return groupGrantRows(result.results ?? [])
-}
+				)
+				.bind(...params)
+				.all<GrantJoinRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		return groupGrantRows(result.results ?? [])
+	},
+)
 
-export async function getGrantById(input: {
-	db: D1Database
-	orgId: string
-	grantId: string
-}) {
-	const grants = await listGrants({
-		db: input.db,
-		orgId: input.orgId,
-		grantId: input.grantId,
-	})
-	return grants[0] ?? null
-}
+export const getGrantById = Effect.fn('orgs/access-writes.getGrantById')(
+	function* (input: { db: D1Database; orgId: string; grantId: string }) {
+		const grants = yield* listGrants({
+			db: input.db,
+			orgId: input.orgId,
+			grantId: input.grantId,
+		})
+		return grants[0] ?? null
+	},
+)
 
-export async function addOrgMember(input: {
-	db: D1Database
-	orgId: string
-	userId: string
-	role: OrgRole
-	invitedByUserId: string
-	audit: OrgAuditWriter
-}) {
-	const alreadyLive = await input.db
-		.prepare(
-			`SELECT 1 AS ok FROM org_memberships
+export const addOrgMember = Effect.fn('orgs/access-writes.addOrgMember')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		userId: string
+		role: OrgRole
+		invitedByUserId: string
+		audit: OrgAuditWriter
+	}) {
+		const alreadyLive = yield* d1('orgs/access-writes.addOrgMember.first', () =>
+			input.db
+				.prepare(
+					`SELECT 1 AS ok FROM org_memberships
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.orgId, input.userId)
-		.first<{ ok: number }>()
-	const now = new Date().toISOString()
-	const guardSeat = !alreadyLive && isSeatRole(input.role)
-	const membershipStatements = [
-		bumpAccessEpochStatement(input.db, input.orgId),
-		input.db
-			.prepare(
-				`INSERT INTO org_memberships (
+				)
+				.bind(input.orgId, input.userId)
+				.first<{ ok: number }>(),
+		).pipe(Effect.mapError(outboundCause))
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const guardSeat = !alreadyLive && isSeatRole(input.role)
+		const membershipStatements = [
+			yield* bumpAccessEpochStatement(input.db, input.orgId),
+			input.db
+				.prepare(
+					`INSERT INTO org_memberships (
 					org_id, user_id, role, invited_by_user_id, created_at
 				) SELECT ?, ?, ?, ?, ?
 				WHERE 1${guardSeat ? compedSeatAvailableSql : ''}
@@ -1051,37 +1129,40 @@ export async function addOrgMember(input: {
 						WHEN org_memberships.deleted_at IS NULL THEN org_memberships.role
 						ELSE excluded.role
 					END`,
+				)
+				.bind(
+					input.orgId,
+					input.userId,
+					input.role,
+					input.invitedByUserId,
+					now,
+					...(guardSeat ? [input.orgId] : []),
+				),
+		]
+		if (alreadyLive) {
+			yield* runBatch(input.db, membershipStatements)
+			return undefined
+		}
+		const result = yield* runAppDbBatchWithOrgAudit({
+			appDb: input.db,
+			audit: input.audit,
+			statements: membershipStatements,
+			onlyIfChanged: true,
+			event: {
+				orgId: input.orgId,
+				action: 'member.added',
+				targetUserId: input.userId,
+				details: { role: input.role },
+			},
+		})
+		if (!result.changed) {
+			yield* throwIfCompedSeatCapFull(input.db, input.orgId)
+			return yield* Effect.fail(
+				new Error('That person could not be added to this organization.'),
 			)
-			.bind(
-				input.orgId,
-				input.userId,
-				input.role,
-				input.invitedByUserId,
-				now,
-				...(guardSeat ? [input.orgId] : []),
-			),
-	]
-	if (alreadyLive) {
-		await runBatch(input.db, membershipStatements)
-		return
-	}
-	const result = await runAppDbBatchWithOrgAudit({
-		appDb: input.db,
-		audit: input.audit,
-		statements: membershipStatements,
-		onlyIfChanged: true,
-		event: {
-			orgId: input.orgId,
-			action: 'member.added',
-			targetUserId: input.userId,
-			details: { role: input.role },
-		},
-	})
-	if (!result.changed) {
-		await throwIfCompedSeatCapFull(input.db, input.orgId)
-		throw new Error('That person could not be added to this organization.')
-	}
-}
+		}
+	},
+)
 
 /** `AND NOT` the comped seat cap is full; binds the org id once. */
 const compedSeatCapNotFullSql = `NOT EXISTS (
@@ -1096,10 +1177,12 @@ const compedSeatAvailableSql = `
 const seatRoleOrCompedSeatAvailableSql = `
 	AND (role IN ('owner', 'admin', 'member') OR ${compedSeatCapNotFullSql})`
 
-async function throwIfCompedSeatCapFull(db: D1Database, orgId: string) {
-	const cap = await readFullCompedSeatCap(db, orgId)
-	if (cap !== null) throw new CompedSeatLimitError(cap)
-}
+const throwIfCompedSeatCapFull = Effect.fn(
+	'orgs/access-writes.throwIfCompedSeatCapFull',
+)(function* (db: D1Database, orgId: string) {
+	const cap = yield* readFullCompedSeatCap(db, orgId)
+	if (cap !== null) return yield* Effect.fail(new CompedSeatLimitError(cap))
+})
 
 export type StoredInvite = {
 	id: string
@@ -1139,181 +1222,238 @@ type InviteRow = {
 	created_at: string
 }
 
-function parseJsonStringList(value: string | null, label: string) {
-	if (!value) return []
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(value)
-	} catch (error) {
-		throw new Error(`${label} is not valid JSON.`, { cause: error })
-	}
-	if (
-		!Array.isArray(parsed) ||
-		parsed.some((entry) => typeof entry !== 'string')
-	) {
-		throw new Error(`${label} must be a list of strings.`)
-	}
-	return parsed as Array<string>
-}
+const parseJsonStringList = Effect.fn('orgs/access-writes.parseJsonStringList')(
+	function* (value: string | null, label: string) {
+		if (!value) return []
+		let parsed: unknown
+		yield* Effect.gen(function* () {
+			parsed = JSON.parse(value)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
 
-function parseStoredInvite(row: InviteRow): StoredInvite {
-	if (row.kind !== 'membership' && row.kind !== 'grant') {
-		throw new Error(`Invite ${row.id} has kind ${row.kind}.`)
-	}
-	const status = parseState(inviteState, row.status)
-	const role = row.role
-	if (role !== null && !isOrgRole(role)) {
-		throw new Error(`Invite ${row.id} has role ${role}.`)
-	}
-	const preset = row.preset
-	if (preset !== null && !isGrantPreset(preset)) {
-		throw new Error(`Invite ${row.id} has preset ${preset}.`)
-	}
-	const resourceType = row.resource_type
-	if (resourceType !== null && !isGrantResourceType(resourceType)) {
-		throw new Error(`Invite ${row.id} has resource type ${resourceType}.`)
-	}
-	const permissionValues = row.permissions_json
-		? parseJsonStringList(row.permissions_json, `Invite ${row.id} permissions`)
-		: null
-	const permissions = permissionValues
-		? withoutRetiredOrgPermissions(permissionValues).map((permission) => {
-				if (!isOrgPermission(permission)) {
-					throw new Error(`Invite ${row.id} has permission ${permission}.`)
-				}
-				return permission
-			})
-		: null
-	return {
-		id: row.id,
-		orgId: row.org_id,
-		kind: row.kind,
-		role,
-		teamIds: parseJsonStringList(row.team_ids_json, `Invite ${row.id} teams`),
-		resourceType,
-		resourceId: row.resource_id,
-		permissions,
-		preset,
-		inviteeEmail: row.invitee_email,
-		inviteeUsername: row.invitee_username,
-		tokenHash: row.token_hash,
-		status,
-		invitedByUserId: row.invited_by_user_id,
-		expiresAt: row.expires_at,
-		createdAt: row.created_at,
-	}
-}
+					return yield* Effect.fail(
+						new Error(`${label} is not valid JSON.`, { cause: error }),
+					)
+				}),
+			),
+		)
+		if (
+			!Array.isArray(parsed) ||
+			parsed.some((entry) => typeof entry !== 'string')
+		) {
+			return yield* Effect.fail(
+				new Error(`${label} must be a list of strings.`),
+			)
+		}
+		return parsed as Array<string>
+	},
+)
+
+const parseStoredInvite = Effect.fn('orgs/access-writes.parseStoredInvite')(
+	function* (row: InviteRow): Effect.fn.Return<StoredInvite, unknown> {
+		if (row.kind !== 'membership' && row.kind !== 'grant') {
+			return yield* Effect.fail(
+				new Error(`Invite ${row.id} has kind ${row.kind}.`),
+			)
+		}
+		const status = parseState(inviteState, row.status)
+		const role = row.role
+		if (role !== null && !isOrgRole(role)) {
+			return yield* Effect.fail(new Error(`Invite ${row.id} has role ${role}.`))
+		}
+		const preset = row.preset
+		if (preset !== null && !isGrantPreset(preset)) {
+			return yield* Effect.fail(
+				new Error(`Invite ${row.id} has preset ${preset}.`),
+			)
+		}
+		const resourceType = row.resource_type
+		if (resourceType !== null && !isGrantResourceType(resourceType)) {
+			return yield* Effect.fail(
+				new Error(`Invite ${row.id} has resource type ${resourceType}.`),
+			)
+		}
+		const permissionValues = row.permissions_json
+			? yield* parseJsonStringList(
+					row.permissions_json,
+					`Invite ${row.id} permissions`,
+				)
+			: null
+		const permissions = permissionValues
+			? withoutRetiredOrgPermissions(permissionValues).map((permission) => {
+					if (!isOrgPermission(permission)) {
+						throw new Error(`Invite ${row.id} has permission ${permission}.`)
+					}
+					return permission
+				})
+			: null
+		return {
+			id: row.id,
+			orgId: row.org_id,
+			kind: row.kind,
+			role,
+			teamIds: yield* parseJsonStringList(
+				row.team_ids_json,
+				`Invite ${row.id} teams`,
+			),
+			resourceType,
+			resourceId: row.resource_id,
+			permissions,
+			preset,
+			inviteeEmail: row.invitee_email,
+			inviteeUsername: row.invitee_username,
+			tokenHash: row.token_hash,
+			status,
+			invitedByUserId: row.invited_by_user_id,
+			expiresAt: row.expires_at,
+			createdAt: row.created_at,
+		}
+	},
+)
 
 const inviteSelect = `SELECT id, org_id, kind, role, team_ids_json, resource_type,
 	resource_id, permissions_json, preset, invitee_email, invitee_username,
 	token_hash, status, invited_by_user_id, expires_at, created_at
 	FROM invites`
 
-export async function getInviteByTokenHash(db: D1Database, tokenHash: string) {
-	const row = await db
-		.prepare(`${inviteSelect} WHERE token_hash = ?`)
-		.bind(tokenHash)
-		.first<InviteRow>()
-	return row ? parseStoredInvite(row) : null
-}
+export const getInviteByTokenHash = Effect.fn(
+	'orgs/access-writes.getInviteByTokenHash',
+)(function* (db: D1Database, tokenHash: string) {
+	const row = yield* d1('orgs/access-writes.getInviteByTokenHash.first', () =>
+		db
+			.prepare(`${inviteSelect} WHERE token_hash = ?`)
+			.bind(tokenHash)
+			.first<InviteRow>(),
+	).pipe(Effect.mapError(outboundCause))
+	return row ? yield* parseStoredInvite(row) : null
+})
 
-export async function getInviteById(input: {
-	db: D1Database
-	orgId: string
-	inviteId: string
-}) {
-	const row = await input.db
-		.prepare(`${inviteSelect} WHERE id = ? AND org_id = ?`)
-		.bind(input.inviteId, input.orgId)
-		.first<InviteRow>()
-	return row ? parseStoredInvite(row) : null
-}
+export const getInviteById = Effect.fn('orgs/access-writes.getInviteById')(
+	function* (input: { db: D1Database; orgId: string; inviteId: string }) {
+		const row = yield* d1('orgs/access-writes.getInviteById.first', () =>
+			input.db
+				.prepare(`${inviteSelect} WHERE id = ? AND org_id = ?`)
+				.bind(input.inviteId, input.orgId)
+				.first<InviteRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row ? yield* parseStoredInvite(row) : null
+	},
+)
 
 /** Any org's invite by id, for the recipient's own accept or decline. */
-export async function getInviteByIdAnyOrg(db: D1Database, inviteId: string) {
-	const row = await db
-		.prepare(`${inviteSelect} WHERE id = ?`)
-		.bind(inviteId)
-		.first<InviteRow>()
-	return row ? parseStoredInvite(row) : null
-}
+export const getInviteByIdAnyOrg = Effect.fn(
+	'orgs/access-writes.getInviteByIdAnyOrg',
+)(function* (db: D1Database, inviteId: string) {
+	const row = yield* d1('orgs/access-writes.getInviteByIdAnyOrg.first', () =>
+		db
+			.prepare(`${inviteSelect} WHERE id = ?`)
+			.bind(inviteId)
+			.first<InviteRow>(),
+	).pipe(Effect.mapError(outboundCause))
+	return row ? yield* parseStoredInvite(row) : null
+})
 
-async function setInviteStatus(input: {
-	db: D1Database
-	inviteId: string
-	from: InviteStatus
-	to: InviteStatus
-	acceptedByUserId?: string | null
-}) {
-	nextState(inviteState, input.from, {
-		type: (() => {
-			switch (input.to as string) {
-				case 'accepted':
-					return 'ACCEPT' as const
-				case 'revoked':
-					return 'REVOKE' as const
-				case 'expired':
-					return 'EXPIRE' as const
-				default:
-					throw new IllegalStateTransitionError(inviteState.id, input.from, {
-						type: String(input.to),
-					})
-			}
-		})(),
-	})
-	const now = new Date().toISOString()
-	const result =
-		input.to === 'accepted'
-			? await input.db
-					.prepare(
-						`UPDATE invites
+const setInviteStatus = Effect.fn('orgs/access-writes.setInviteStatus')(
+	function* (input: {
+		db: D1Database
+		inviteId: string
+		from: InviteStatus
+		to: InviteStatus
+		acceptedByUserId?: string | null
+	}) {
+		nextState(inviteState, input.from, {
+			type: (() => {
+				switch (input.to as string) {
+					case 'accepted':
+						return 'ACCEPT' as const
+					case 'revoked':
+						return 'REVOKE' as const
+					case 'expired':
+						return 'EXPIRE' as const
+					default:
+						throw new IllegalStateTransitionError(inviteState.id, input.from, {
+							type: String(input.to),
+						})
+				}
+			})(),
+		})
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const result =
+			input.to === 'accepted'
+				? yield* d1('orgs/access-writes.setInviteStatus.run', () =>
+						input.db
+							.prepare(
+								`UPDATE invites
 						 SET status = 'accepted', accepted_by_user_id = ?, accepted_at = ?
 						 WHERE id = ? AND status = ? AND status IN ${inviteDecisionGuard}`,
-					)
-					.bind(input.acceptedByUserId ?? null, now, input.inviteId, input.from)
-					.run()
-			: await input.db
-					.prepare(
-						`UPDATE invites
+							)
+							.bind(
+								input.acceptedByUserId ?? null,
+								now,
+								input.inviteId,
+								input.from,
+							)
+							.run(),
+					).pipe(Effect.mapError(outboundCause))
+				: yield* d1('orgs/access-writes.setInviteStatus.run', () =>
+						input.db
+							.prepare(
+								`UPDATE invites
 						 SET status = ?
 						 WHERE id = ? AND status = ? AND status IN ${inviteDecisionGuard}`,
-					)
-					.bind(input.to, input.inviteId, input.from)
-					.run()
-	return changesOf(result)
-}
+							)
+							.bind(input.to, input.inviteId, input.from)
+							.run(),
+					).pipe(Effect.mapError(outboundCause))
+		return changesOf(result)
+	},
+)
 
 /**
  * Claims the pending invite. The `invite.accepted` audit event is recorded by
  * the caller once the membership, teams, or grant have been applied.
  */
-export async function markInviteAccepted(input: {
+export const markInviteAccepted = Effect.fn(
+	'orgs/access-writes.markInviteAccepted',
+)(function* (input: {
 	db: D1Database
 	inviteId: string
 	acceptedByUserId: string
 }) {
-	const changes = await setInviteStatus({
+	const changes = yield* setInviteStatus({
 		db: input.db,
 		inviteId: input.inviteId,
 		from: 'pending',
 		to: 'accepted',
 		acceptedByUserId: input.acceptedByUserId,
 	})
-	if (!changes) throw new Error('Invite could not be accepted.')
-}
+	if (!changes)
+		return yield* Effect.fail(new Error('Invite could not be accepted.'))
+})
 
-export async function markInviteRevoked(input: {
+export const markInviteRevoked = Effect.fn(
+	'orgs/access-writes.markInviteRevoked',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	inviteId: string
 	audit: OrgAuditWriter
 }) {
-	const pending = await input.db
-		.prepare(`SELECT 1 AS ok FROM invites WHERE id = ? AND status = 'pending'`)
-		.bind(input.inviteId)
-		.first<{ ok: number }>()
-	if (!pending) throw new Error('Only a pending invite can be revoked.')
-	await runAccessBatchWithAudit({
+	const pending = yield* d1('orgs/access-writes.markInviteRevoked.first', () =>
+		input.db
+			.prepare(
+				`SELECT 1 AS ok FROM invites WHERE id = ? AND status = 'pending'`,
+			)
+			.bind(input.inviteId)
+			.first<{ ok: number }>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (!pending)
+		return yield* Effect.fail(
+			new Error('Only a pending invite can be revoked.'),
+		)
+	yield* runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
 		statements: [
@@ -1332,25 +1472,34 @@ export async function markInviteRevoked(input: {
 			resourceId: input.inviteId,
 		},
 	})
-}
+})
 
 /**
  * The recipient declined. An invite has exactly one recipient, so it closes
  * like a revoke; the audit event says who turned it down.
  */
-export async function markInviteDeclined(input: {
+export const markInviteDeclined = Effect.fn(
+	'orgs/access-writes.markInviteDeclined',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	inviteId: string
 	declinedByUserId: string
 	audit: OrgAuditWriter
 }) {
-	const pending = await input.db
-		.prepare(`SELECT 1 AS ok FROM invites WHERE id = ? AND status = 'pending'`)
-		.bind(input.inviteId)
-		.first<{ ok: number }>()
-	if (!pending) throw new Error('Only a pending invite can be declined.')
-	await runAccessBatchWithAudit({
+	const pending = yield* d1('orgs/access-writes.markInviteDeclined.first', () =>
+		input.db
+			.prepare(
+				`SELECT 1 AS ok FROM invites WHERE id = ? AND status = 'pending'`,
+			)
+			.bind(input.inviteId)
+			.first<{ ok: number }>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (!pending)
+		return yield* Effect.fail(
+			new Error('Only a pending invite can be declined.'),
+		)
+	yield* runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
 		statements: [
@@ -1370,16 +1519,15 @@ export async function markInviteDeclined(input: {
 			targetUserId: input.declinedByUserId,
 		},
 	})
-}
+})
 
-export async function markInviteExpired(input: {
-	db: D1Database
-	inviteId: string
-}) {
-	await setInviteStatus({
+export const markInviteExpired = Effect.fn(
+	'orgs/access-writes.markInviteExpired',
+)(function* (input: { db: D1Database; inviteId: string }) {
+	yield* setInviteStatus({
 		db: input.db,
 		inviteId: input.inviteId,
 		from: 'pending',
 		to: 'expired',
 	})
-}
+})

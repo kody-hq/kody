@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -9,7 +10,7 @@ import { provisionPersonalOrg } from './provision.ts'
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	return db
 }
 
@@ -17,46 +18,58 @@ test('loadOrgBindingFromGrantProps uses stamped orgId and fails closed without i
 	const db = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
 	const gus = testStableUserIdFromEmail('gus@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: gus,
-		username: 'gus',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: gus,
+			username: 'gus',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 
 	expect(
-		await loadOrgBindingFromGrantProps({
-			db,
-			personId: ada,
-			grantProps: { orgId: ada, userId: ada },
-		}),
+		await runEdge(
+			loadOrgBindingFromGrantProps({
+				db,
+				personId: ada,
+				grantProps: { orgId: ada, userId: ada },
+			}),
+		),
 	).toEqual({
 		org: { id: ada, slug: 'ada' },
 		role: 'owner',
 	})
 	expect(
-		await loadOrgBindingFromGrantProps({
-			db,
-			personId: ada,
-			grantProps: { userId: ada },
-		}),
+		await runEdge(
+			loadOrgBindingFromGrantProps({
+				db,
+				personId: ada,
+				grantProps: { userId: ada },
+			}),
+		),
 	).toBeNull()
 	expect(
-		await loadOrgBindingFromGrantProps({
-			db,
-			personId: ada,
-			grantProps: { orgId: gus, userId: ada },
-		}),
+		await runEdge(
+			loadOrgBindingFromGrantProps({
+				db,
+				personId: ada,
+				grantProps: { orgId: gus, userId: ada },
+			}),
+		),
 	).toBeNull()
 	expect(
-		await loadOrgBindingFromGrantProps({
-			db,
-			personId: ada,
-			grantProps: { userId: gus },
-		}),
+		await runEdge(
+			loadOrgBindingFromGrantProps({
+				db,
+				personId: ada,
+				grantProps: { userId: gus },
+			}),
+		),
 	).toBeNull()
 })

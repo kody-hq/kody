@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -22,17 +23,19 @@ import {
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	return db
 }
 
 async function seedOwner(db: D1Database, email: string) {
 	const userId = testStableUserIdFromEmail(email)
 	const username = `u${userId.slice(0, 8)}`
-	await provisionPersonalOrg(db, {
-		stableUserId: userId,
-		username,
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: userId,
+			username,
+		}),
+	)
 	return { userId, username }
 }
 
@@ -50,7 +53,7 @@ test('owner compile returns every permission without reading grants', async () =
 			role: 'owner',
 		},
 	})
-	const compiled = await compileAccessForRequest({ db, request })
+	const compiled = await runEdge(compileAccessForRequest({ db, request }))
 	expect(compiled.isOwner).toBe(true)
 	expect(compiled.orgPermissions.has('package:write')).toBe(true)
 	expect(compiled.resourcePermissions.size).toBe(0)
@@ -97,7 +100,7 @@ test('a Use grant on a package plus the ad-hoc rule grants org:execute', async (
 			role: 'member',
 		},
 	})
-	const compiled = await compileAccessForRequest({ db, request })
+	const compiled = await runEdge(compileAccessForRequest({ db, request }))
 	expect(compiled.isOwner).toBe(false)
 	expect(compiled.orgPermissions.has('org:execute')).toBe(true)
 	expect(
@@ -131,10 +134,10 @@ test('bumping access_epoch invalidates the cache on the next compile', async () 
 			role: 'member',
 		},
 	})
-	const first = await compileAccessForRequest({ db, request })
+	const first = await runEdge(compileAccessForRequest({ db, request }))
 	expect(first.epoch).toBe(0)
-	await bumpAccessEpochStatement(db, userId).run()
-	const second = await compileAccessForRequest({ db, request })
+	await (await runEdge(bumpAccessEpochStatement(db, userId))).run()
+	const second = await runEdge(compileAccessForRequest({ db, request }))
 	expect(second.epoch).toBe(1)
 })
 
@@ -166,10 +169,12 @@ async function seedMember(db: D1Database, ownerEmail: string) {
 test('Members can create credentials but not packages by default', async () => {
 	const db = await createDb()
 	const { requestFor } = await seedMember(db, 'defaults@example.com')
-	const member = await compileAccessForRequest({
-		db,
-		request: requestFor('member'),
-	})
+	const member = await runEdge(
+		compileAccessForRequest({
+			db,
+			request: requestFor('member'),
+		}),
+	)
 	expect(member.orgPermissions.has('secret:create')).toBe(true)
 	expect(member.orgPermissions.has('integration:create')).toBe(true)
 	expect(member.orgPermissions.has('package:create')).toBe(false)
@@ -184,43 +189,54 @@ test('member settings change what every Member compiles, never Owners', async ()
 	const { orgId, requestFor } = await seedMember(db, 'settings@example.com')
 	const audit = createTestOrgAuditWriter({ appDb: db })
 
-	const enabled = await updateOrgMemberCreation(db, {
-		orgId,
-		packages: true,
-		credentials: false,
-		audit,
-	})
+	const enabled = await runEdge(
+		updateOrgMemberCreation(db, {
+			orgId,
+			packages: true,
+			credentials: false,
+			audit,
+		}),
+	)
 	expect(enabled).toMatchObject({
 		ok: true,
 		changed: true,
 		settings: { packages: true, credentials: false },
 	})
-	expect(await loadOrgMemberCreation(db, orgId)).toEqual({
+	expect(await runEdge(loadOrgMemberCreation(db, orgId))).toEqual({
 		packages: true,
 		credentials: false,
 	})
-	const member = await compileAccessForRequest({
-		db,
-		request: requestFor('member'),
-	})
+	const member = await runEdge(
+		compileAccessForRequest({
+			db,
+			request: requestFor('member'),
+		}),
+	)
 	expect(member.epoch).toBe(1)
 	expect(member.orgPermissions.has('package:create')).toBe(true)
 	expect(member.orgPermissions.has('secret:create')).toBe(false)
 	expect(member.orgPermissions.has('integration:create')).toBe(false)
 
-	const owner = await compileAccessForRequest({
-		db,
-		request: requestFor('owner'),
-	})
+	const owner = await runEdge(
+		compileAccessForRequest({
+			db,
+			request: requestFor('owner'),
+		}),
+	)
 	expect(owner.orgPermissions.has('secret:create')).toBe(true)
 	expect(owner.orgPermissions.has('package:create')).toBe(true)
 
 	// Saving the same values writes nothing and keeps the cache.
 	expect(
-		await updateOrgMemberCreation(db, { orgId, packages: true, audit }),
+		await runEdge(
+			updateOrgMemberCreation(db, { orgId, packages: true, audit }),
+		),
 	).toMatchObject({ ok: true, changed: false })
 	expect(
-		(await compileAccessForRequest({ db, request: requestFor('member') }))
-			.epoch,
+		(
+			await runEdge(
+				compileAccessForRequest({ db, request: requestFor('member') }),
+			)
+		).epoch,
 	).toBe(1)
 })

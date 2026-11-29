@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	memberCreationFromRow,
 	type MemberCreationRow,
@@ -7,19 +10,25 @@ import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.t
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { runAppDbBatchWithOrgAudit, type OrgAuditWriter } from './org-audit.ts'
 
-export async function loadOrgMemberCreation(
+export const loadOrgMemberCreation = Effect.fn(
+	'orgs/member-creation.loadOrgMemberCreation',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<OrgMemberCreation> {
-	const row = await db
-		.prepare(
-			`SELECT members_can_create_packages, members_can_create_credentials
+): Effect.fn.Return<OrgMemberCreation, unknown> {
+	const row = yield* d1(
+		'orgs/member-creation.loadOrgMemberCreation.first',
+		() =>
+			db
+				.prepare(
+					`SELECT members_can_create_packages, members_can_create_credentials
 			 FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(orgId)
-		.first<MemberCreationRow>()
+				)
+				.bind(orgId)
+				.first<MemberCreationRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return memberCreationFromRow(row)
-}
+})
 
 export type UpdateOrgMemberCreationResult =
 	| { ok: true; settings: OrgMemberCreation; changed: boolean }
@@ -32,7 +41,9 @@ export type UpdateOrgMemberCreationResult =
  * only over the values it read, so a stale request cannot undo a concurrent
  * change. Callers check `org:write` and that the org is a team org.
  */
-export async function updateOrgMemberCreation(
+export const updateOrgMemberCreation = Effect.fn(
+	'orgs/member-creation.updateOrgMemberCreation',
+)(function* (
 	db: D1Database,
 	input: {
 		orgId: string
@@ -40,11 +51,15 @@ export async function updateOrgMemberCreation(
 		credentials?: boolean
 		audit: OrgAuditWriter
 	},
-): Promise<UpdateOrgMemberCreationResult> {
-	const exists = await db
-		.prepare(`SELECT id FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`)
-		.bind(input.orgId)
-		.first<{ id: string }>()
+): Effect.fn.Return<UpdateOrgMemberCreationResult, unknown> {
+	const exists = yield* d1(
+		'orgs/member-creation.updateOrgMemberCreation.first',
+		() =>
+			db
+				.prepare(`SELECT id FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`)
+				.bind(input.orgId)
+				.first<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!exists) {
 		return {
 			ok: false,
@@ -52,7 +67,7 @@ export async function updateOrgMemberCreation(
 			code: 'not_found',
 		}
 	}
-	const previous = await loadOrgMemberCreation(db, input.orgId)
+	const previous = yield* loadOrgMemberCreation(db, input.orgId)
 	const next: OrgMemberCreation = {
 		packages: input.packages ?? previous.packages,
 		credentials: input.credentials ?? previous.credentials,
@@ -76,17 +91,17 @@ export async function updateOrgMemberCreation(
 		.bind(
 			next.packages ? 1 : 0,
 			next.credentials ? 1 : 0,
-			new Date().toISOString(),
+			new Date(yield* Clock.currentTimeMillis).toISOString(),
 			input.orgId,
 			previous.packages ? 1 : 0,
 			previous.credentials ? 1 : 0,
 		)
-	const { changed } = await runAppDbBatchWithOrgAudit({
+	const { changed } = yield* runAppDbBatchWithOrgAudit({
 		appDb: db,
 		audit: input.audit,
 		statements: [
 			update,
-			bumpAccessEpochStatement(db, input.orgId, {
+			yield* bumpAccessEpochStatement(db, input.orgId, {
 				onlyIfPreviousChanged: true,
 			}),
 		],
@@ -111,4 +126,4 @@ export async function updateOrgMemberCreation(
 		}
 	}
 	return { ok: true, settings: next, changed: true }
-}
+})

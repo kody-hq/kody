@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -34,32 +35,36 @@ async function createDb() {
 test('createOrg and upsertGrant are visible when access is compiled', async () => {
 	const db = await createDb()
 	const creatorId = testStableUserIdFromEmail('creator@example.com')
-	const org = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'Rocket-Co',
-		displayName: 'Rocket Co',
-		createdByUserId: creatorId,
-		audit: createTestOrgAuditWriter(),
-	})
+	const org = await runEdge(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'Rocket-Co',
+			displayName: 'Rocket Co',
+			createdByUserId: creatorId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	expect(org.slug).toBe('rocket-co')
 	expect(org.id).toMatch(/^[a-f0-9]{64}$/)
 	expect(org.id).not.toBe(creatorId)
 
 	const memberId = testStableUserIdFromEmail('member@example.com')
 	const packageId = crypto.randomUUID()
-	const grant = await upsertGrant({
-		db,
-		orgId: org.id,
-		resourceType: 'package',
-		resourceId: packageId,
-		family: 'package',
-		subject: { type: 'user', id: memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: creatorId,
-		audit: createTestOrgAuditWriter(),
-	})
+	const grant = await runEdge(
+		upsertGrant({
+			db,
+			orgId: org.id,
+			resourceType: 'package',
+			resourceId: packageId,
+			family: 'package',
+			subject: { type: 'user', id: memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: creatorId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	expect(grant.permissions).toEqual(['package:read', 'package:execute'])
 
 	const orgId: string = org.id
@@ -74,7 +79,7 @@ test('createOrg and upsertGrant are visible when access is compiled', async () =
 			role: 'member',
 		},
 	})
-	const compiled = await compileAccessForRequest({ db, request })
+	const compiled = await runEdge(compileAccessForRequest({ db, request }))
 	const packagePermissions = compiled.resourcePermissions.get(
 		`package:${packageId}`,
 	)
@@ -87,31 +92,37 @@ test('createOrg and upsertGrant are visible when access is compiled', async () =
 test('protectLastOwner blocks demotion and removal when only one owner remains', async () => {
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('solo-owner@example.com')
-	const org = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'solo',
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
-	await expect(
-		updateOrgMemberRole({
+	const org = await runEdge(
+		createOrg({
 			db,
-			orgId: org.id,
-			userId: ownerId,
-			role: 'member',
-			protectLastOwner: true,
+			env: {} as Env,
+			slug: 'solo',
+			createdByUserId: ownerId,
 			audit: createTestOrgAuditWriter(),
 		}),
+	)
+	await expect(
+		runEdge(
+			updateOrgMemberRole({
+				db,
+				orgId: org.id,
+				userId: ownerId,
+				role: 'member',
+				protectLastOwner: true,
+				audit: createTestOrgAuditWriter(),
+			}),
+		),
 	).rejects.toThrow(/last Owner cannot be demoted/)
 	await expect(
-		offboardOrgMember({
-			appDb: db,
-			env: { APP_DB: db } as Env,
-			orgId: personalOrgId(org.id),
-			memberUserId: ownerId,
-			memberLeftVoluntarily: true,
-		}),
+		runEdge(
+			offboardOrgMember({
+				appDb: db,
+				env: { APP_DB: db } as Env,
+				orgId: personalOrgId(org.id),
+				memberUserId: ownerId,
+				memberLeftVoluntarily: true,
+			}),
+		),
 	).rejects.toThrow('cannot_remove_last_owner')
 	const stillOwner = await db
 		.prepare(
@@ -127,41 +138,49 @@ test('removing a member soft-deletes their direct user grants', async () => {
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('grant-owner@example.com')
 	const memberId = testStableUserIdFromEmail('grant-member@example.com')
-	const org = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'grants',
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
-	await addOrgMember({
-		db,
-		orgId: org.id,
-		userId: memberId,
-		role: 'member',
-		invitedByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
+	const org = await runEdge(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'grants',
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
+	await runEdge(
+		addOrgMember({
+			db,
+			orgId: org.id,
+			userId: memberId,
+			role: 'member',
+			invitedByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	const packageId = crypto.randomUUID()
-	const grant = await upsertGrant({
-		db,
-		orgId: org.id,
-		resourceType: 'package',
-		resourceId: packageId,
-		family: 'package',
-		subject: { type: 'user', id: memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
-	await offboardOrgMember({
-		appDb: db,
-		env: { APP_DB: db } as Env,
-		orgId: personalOrgId(org.id),
-		memberUserId: memberId,
-		memberLeftVoluntarily: true,
-	})
+	const grant = await runEdge(
+		upsertGrant({
+			db,
+			orgId: org.id,
+			resourceType: 'package',
+			resourceId: packageId,
+			family: 'package',
+			subject: { type: 'user', id: memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
+	await runEdge(
+		offboardOrgMember({
+			appDb: db,
+			env: { APP_DB: db } as Env,
+			orgId: personalOrgId(org.id),
+			memberUserId: memberId,
+			memberLeftVoluntarily: true,
+		}),
+	)
 	const membership = await db
 		.prepare(
 			`SELECT deleted_at FROM org_memberships
@@ -187,56 +206,68 @@ test('write helpers record org audit events for the acting person', async () => 
 		appDb: db,
 		actorUserId: ownerId,
 	})
-	const org = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'auditco',
-		createdByUserId: ownerId,
-		audit,
-	})
-	await addOrgMember({
-		db,
-		orgId: org.id,
-		userId: memberId,
-		role: 'member',
-		invitedByUserId: ownerId,
-		audit,
-	})
-	await updateOrgMemberRole({
-		db,
-		orgId: org.id,
-		userId: memberId,
-		role: 'billing',
-		audit,
-	})
+	const org = await runEdge(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'auditco',
+			createdByUserId: ownerId,
+			audit,
+		}),
+	)
+	await runEdge(
+		addOrgMember({
+			db,
+			orgId: org.id,
+			userId: memberId,
+			role: 'member',
+			invitedByUserId: ownerId,
+			audit,
+		}),
+	)
+	await runEdge(
+		updateOrgMemberRole({
+			db,
+			orgId: org.id,
+			userId: memberId,
+			role: 'billing',
+			audit,
+		}),
+	)
 	// Re-adding a live member and re-applying the same role are no-ops.
-	await addOrgMember({
-		db,
-		orgId: org.id,
-		userId: memberId,
-		role: 'owner',
-		invitedByUserId: ownerId,
-		audit,
-	})
-	await updateOrgMemberRole({
-		db,
-		orgId: org.id,
-		userId: memberId,
-		role: 'billing',
-		audit,
-	})
-	const grant = await upsertGrant({
-		db,
-		orgId: org.id,
-		resourceType: 'package',
-		resourceId: 'pkg-1',
-		family: 'package',
-		subject: { type: 'user', id: memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: ownerId,
-		audit,
-	})
+	await runEdge(
+		addOrgMember({
+			db,
+			orgId: org.id,
+			userId: memberId,
+			role: 'owner',
+			invitedByUserId: ownerId,
+			audit,
+		}),
+	)
+	await runEdge(
+		updateOrgMemberRole({
+			db,
+			orgId: org.id,
+			userId: memberId,
+			role: 'billing',
+			audit,
+		}),
+	)
+	const grant = await runEdge(
+		upsertGrant({
+			db,
+			orgId: org.id,
+			resourceType: 'package',
+			resourceId: 'pkg-1',
+			family: 'package',
+			subject: { type: 'user', id: memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit,
+		}),
+	)
 
 	const rows = await auditDb
 		.prepare(
@@ -288,30 +319,34 @@ test('an audit write failure is reported without undoing the access change', asy
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
 	const memberId = testStableUserIdFromEmail('member@example.com')
-	const org = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'auditco',
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
+	const org = await runEdge(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'auditco',
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	const failingAuditDb = {
 		prepare() {
 			throw new Error('AUDIT_DB is unavailable')
 		},
 	} as unknown as D1Database
-	await addOrgMember({
-		db,
-		orgId: org.id,
-		userId: memberId,
-		role: 'member',
-		invitedByUserId: ownerId,
-		audit: createTestOrgAuditWriter({
-			db: failingAuditDb,
-			appDb: db,
-			actorUserId: ownerId,
+	await runEdge(
+		addOrgMember({
+			db,
+			orgId: org.id,
+			userId: memberId,
+			role: 'member',
+			invitedByUserId: ownerId,
+			audit: createTestOrgAuditWriter({
+				db: failingAuditDb,
+				appDb: db,
+				actorUserId: ownerId,
+			}),
 		}),
-	})
+	)
 	const outbox = await db
 		.prepare(`SELECT id, org_id, payload_json FROM org_audit_outbox`)
 		.all<{ id: string; org_id: string; payload_json: string }>()
@@ -335,50 +370,60 @@ test('createOrg rejects reserved and claimed handles via the shared claim helper
 	const db = await createDb()
 	const creatorId = testStableUserIdFromEmail('claimer@example.com')
 	await expect(
-		createOrg({
-			db,
-			env: {} as Env,
-			slug: 'admin',
-			createdByUserId: creatorId,
-			audit: createTestOrgAuditWriter(),
-		}),
-	).rejects.toBeInstanceOf(OrgSlugValidationError)
-	await expect(
-		createOrg({
-			db,
-			env: {} as Env,
-			slug: 'admin',
-			createdByUserId: creatorId,
-			audit: createTestOrgAuditWriter(),
-		}),
-	).rejects.toThrow('This username is reserved.')
-	for (const slug of ['me', 'ME']) {
-		await expect(
+		runEdge(
 			createOrg({
 				db,
 				env: {} as Env,
-				slug,
+				slug: 'admin',
 				createdByUserId: creatorId,
 				audit: createTestOrgAuditWriter(),
 			}),
+		),
+	).rejects.toBeInstanceOf(OrgSlugValidationError)
+	await expect(
+		runEdge(
+			createOrg({
+				db,
+				env: {} as Env,
+				slug: 'admin',
+				createdByUserId: creatorId,
+				audit: createTestOrgAuditWriter(),
+			}),
+		),
+	).rejects.toThrow('This username is reserved.')
+	for (const slug of ['me', 'ME']) {
+		await expect(
+			runEdge(
+				createOrg({
+					db,
+					env: {} as Env,
+					slug,
+					createdByUserId: creatorId,
+					audit: createTestOrgAuditWriter(),
+				}),
+			),
 		).rejects.toThrow('This username is reserved.')
 	}
 
-	const taken = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'already-taken',
-		createdByUserId: creatorId,
-		audit: createTestOrgAuditWriter(),
-	})
-	await expect(
+	const taken = await runEdge(
 		createOrg({
 			db,
 			env: {} as Env,
-			slug: taken.slug,
-			createdByUserId: testStableUserIdFromEmail('other@example.com'),
+			slug: 'already-taken',
+			createdByUserId: creatorId,
 			audit: createTestOrgAuditWriter(),
 		}),
+	)
+	await expect(
+		runEdge(
+			createOrg({
+				db,
+				env: {} as Env,
+				slug: taken.slug,
+				createdByUserId: testStableUserIdFromEmail('other@example.com'),
+				audit: createTestOrgAuditWriter(),
+			}),
+		),
 	).rejects.toThrow('That name is taken.')
 })
 
@@ -386,23 +431,27 @@ test('createOrg refuses a third free org inside the insert and leaves no partial
 	const db = await createDb()
 	const creatorId = testStableUserIdFromEmail('capped@example.com')
 	for (const slug of ['capped-one', 'capped-two']) {
-		await createOrg({
-			db,
-			env: {} as Env,
-			slug,
-			createdByUserId: creatorId,
-			audit: createTestOrgAuditWriter(),
-		})
+		await runEdge(
+			createOrg({
+				db,
+				env: {} as Env,
+				slug,
+				createdByUserId: creatorId,
+				audit: createTestOrgAuditWriter(),
+			}),
+		)
 	}
 
 	await expect(
-		createOrg({
-			db,
-			env: {} as Env,
-			slug: 'capped-three',
-			createdByUserId: creatorId,
-			audit: createTestOrgAuditWriter(),
-		}),
+		runEdge(
+			createOrg({
+				db,
+				env: {} as Env,
+				slug: 'capped-three',
+				createdByUserId: creatorId,
+				audit: createTestOrgAuditWriter(),
+			}),
+		),
 	).rejects.toBeInstanceOf(FreeOrgLimitError)
 
 	const org = await db

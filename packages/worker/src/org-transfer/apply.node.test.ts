@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { buildPackageJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
 import type { JobRow } from '@kody-internal/shared/jobs/repo.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -325,10 +327,11 @@ function createEffects(input: {
 		credentialId: null,
 	}
 	return {
-		withWriteLease: async (ownerId, write) => {
-			calls.push(`lease:${ownerId}`)
-			return await write()
-		},
+		withWriteLease: (ownerId, write) =>
+			Effect.suspend(() => {
+				calls.push(`lease:${ownerId}`)
+				return write()
+			}),
 		loadSnapshot: ({ from, to }) =>
 			loadOrgTransferSnapshot({
 				env: { APP_DB: db } as Env,
@@ -336,86 +339,131 @@ function createEffects(input: {
 				to,
 			}),
 		reseal: (plan) => resealOrgTransferSecrets({ env, plan }),
-		writeBackup: async ({ key, backup }) => {
-			calls.push(`backup:${key}`)
-			input.backups.push(JSON.stringify(backup))
-		},
-		copyLogo: async (copy) => {
-			calls.push(`copyLogo:${copy.toKey}`)
-		},
-		deleteLogo: async (key) => {
-			calls.push(`deleteLogo:${key}`)
-		},
-		isStorageEmpty: async () => true,
-		copyStorage: async ({ storageId }) => {
-			calls.push(`copyStorage:${storageId}`)
-			return { storageId, kvEntries: 2, sqlRows: { notes: 3 } }
-		},
-		clearStorage: async ({ userId, storageId }) => {
-			calls.push(`clearStorage:${userId}:${storageId}`)
-		},
-		exportMcpServer: async ({ serverId }) => {
-			calls.push(`exportMcp:${serverId}`)
-			return {
-				row: {
-					id: serverId,
-					name: 'linear',
-					server_url: 'https://mcp.example.com',
-					client_id: null,
-					auth_url: null,
-					callback_url: 'https://heykody.dev/callback',
-					server_options: null,
+		writeBackup: ({ key, backup }) =>
+			Effect.try({
+				try: () => {
+					calls.push(`backup:${key}`)
+					input.backups.push(JSON.stringify(backup))
 				},
-				entries: [],
-			}
-		},
-		importMcpServer: async ({ userId, transfer }) => {
-			calls.push(`importMcp:${userId}:${transfer.row.id}`)
-			return { ok: true }
-		},
-		discardMcpServerImport: async ({ userId, serverId }) => {
-			calls.push(`discardMcp:${userId}:${serverId}`)
-		},
-		planPinnedMemberWipes: async () => ({
-			statements: [],
-			afterCommit: async () => [],
-		}),
-		jobCallerContextJson: async ({ userId, packageId }) =>
-			JSON.stringify({ userId, packageId }),
-		transferJobs: async ({ fromUserId, toUserId, jobs }) => {
-			calls.push(`transferJobs:${fromUserId}->${toUserId}:${jobs.length}`)
-			return { transferred: jobs.length }
-		},
-		planAudit: (events) => {
-			const plans = events.map((event) =>
-				planOrgAuditOutbox(writer, {
-					orgId: event.orgId,
-					action: event.action,
-					details: event.details,
-				}),
+				catch: (error) => error,
+			}),
+		copyLogo: (copy) =>
+			Effect.try({
+				try: () => {
+					calls.push(`copyLogo:${copy.toKey}`)
+				},
+				catch: (error) => error,
+			}),
+		deleteLogo: (key) =>
+			Effect.try({
+				try: () => {
+					calls.push(`deleteLogo:${key}`)
+				},
+				catch: (error) => error,
+			}),
+		isStorageEmpty: () => Effect.sync(() => true),
+		copyStorage: ({ storageId }) =>
+			Effect.try({
+				try: () => {
+					calls.push(`copyStorage:${storageId}`)
+					return { storageId, kvEntries: 2, sqlRows: { notes: 3 } }
+				},
+				catch: (error) => error,
+			}),
+		clearStorage: ({ userId, storageId }) =>
+			Effect.try({
+				try: () => {
+					calls.push(`clearStorage:${userId}:${storageId}`)
+				},
+				catch: (error) => error,
+			}),
+		exportMcpServer: ({ serverId }) =>
+			Effect.try({
+				try: () => {
+					calls.push(`exportMcp:${serverId}`)
+					return {
+						row: {
+							id: serverId,
+							name: 'linear',
+							server_url: 'https://mcp.example.com',
+							client_id: null,
+							auth_url: null,
+							callback_url: 'https://heykody.dev/callback',
+							server_options: null,
+						},
+						entries: [],
+					}
+				},
+				catch: (error) => error,
+			}),
+		importMcpServer: ({ userId, transfer }) =>
+			Effect.try({
+				try: () => {
+					calls.push(`importMcp:${userId}:${transfer.row.id}`)
+					return { ok: true as const }
+				},
+				catch: (error) => error,
+			}),
+		discardMcpServerImport: ({ userId, serverId }) =>
+			Effect.try({
+				try: () => {
+					calls.push(`discardMcp:${userId}:${serverId}`)
+				},
+				catch: (error) => error,
+			}),
+		planPinnedMemberWipes: () =>
+			Effect.sync(() => ({
+				statements: [],
+				afterCommit: () => Effect.succeed([]),
+			})),
+		jobCallerContextJson: ({ userId, packageId }) =>
+			Effect.sync(() => JSON.stringify({ userId, packageId })),
+		transferJobs: ({ fromUserId, toUserId, jobs }) =>
+			Effect.try({
+				try: () => {
+					calls.push(`transferJobs:${fromUserId}->${toUserId}:${jobs.length}`)
+					return { transferred: jobs.length }
+				},
+				catch: (error) => error,
+			}),
+		planAudit: Effect.fnUntraced(function* (events) {
+			const plans = yield* Effect.forEach(
+				events,
+				(event) =>
+					planOrgAuditOutbox(writer, {
+						orgId: event.orgId,
+						action: event.action,
+						details: event.details,
+					}),
+				{ concurrency: 1 },
 			)
 			return {
 				statements: plans.map((plan) =>
 					orgAuditOutboxInsertStatement(db, plan),
 				),
-				deliver: async () => {
-					calls.push('deliverAudit')
-				},
+				deliver: () =>
+					Effect.sync(() => {
+						calls.push('deliverAudit')
+					}),
 			}
-		},
-		afterCommit: async ({ plan, cleanupOrphans }) => {
-			calls.push(
-				`afterCommit:${cleanupOrphans}:${plan.orphans
-					.filter(
-						(orphan) =>
-							orphan.cleanup === 'entity-source' ||
-							orphan.cleanup === 'storage-bucket',
+		}),
+		afterCommit: ({ plan, cleanupOrphans }) =>
+			Effect.try({
+				try: () => {
+					calls.push(
+						`afterCommit:${cleanupOrphans}:${plan.orphans
+							.filter(
+								(orphan) =>
+									orphan.cleanup === 'entity-source' ||
+									orphan.cleanup === 'storage-bucket',
+							)
+							.map((orphan) => orphan.key)
+							.join(',')}`,
 					)
-					.map((orphan) => orphan.key)
-					.join(',')}`,
-			)
-			return { leftovers: {}, warnings: [], mcpConnections: [] }
-		},
+					return { leftovers: {}, warnings: [], mcpConnections: [] }
+				},
+				catch: (error) => error,
+			}),
 		...input.overrides,
 	}
 }
@@ -464,15 +512,17 @@ test('dry-run reports the plan as counts and names and writes nothing', async ()
 	insertEnablement(sqlite, { id: 'enablement-1', enabler: 'person-brad' })
 	const calls: Calls = []
 	const before = dumpOwnedRows(sqlite)
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls, backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'dry-run',
-		skipOrphans: false,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls, backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'dry-run',
+			skipOrphans: false,
+		}),
+	)
 	expect(dumpOwnedRows(sqlite)).toEqual(before)
 	expect(calls).toEqual([])
 	expect(result.outcome).toBe('planned')
@@ -576,15 +626,17 @@ test('apply refuses clashes in the target and touches nothing', async () => {
 		.run()
 	const calls: Calls = []
 	const before = dumpOwnedRows(sqlite)
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls, backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls, backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+		}),
+	)
 	expect(result.outcome).toBe('refused')
 	expect(result.applied).toBe(false)
 	expect(result.backupKey).toBeNull()
@@ -616,15 +668,17 @@ test('apply refuses clashes in the target and touches nothing', async () => {
 test('apply refuses orphans unless skipOrphans', async () => {
 	const { sqlite, db } = await seed()
 	const before = dumpOwnedRows(sqlite)
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: false,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: false,
+		}),
+	)
 	expect(result.outcome).toBe('refused')
 	expect(result.refusals).toEqual([
 		{
@@ -682,15 +736,17 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 	const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
 		(method) => vi.spyOn(console, method).mockImplementation(record),
 	)
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls, backups }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls, backups }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+		}),
+	)
 	for (const spy of spies) spy.mockRestore()
 
 	expect(result.outcome).toBe('applied')
@@ -986,18 +1042,20 @@ test('apply leaves personal-org memories, suppressions, and memory vectors with 
 			) VALUES (?, ?, 'mem-hash', ?), (?, ?, 'pkg-hash', ?)`,
 		)
 		.run(src, memoryVectorId, now, src, packageVectorId, now)
-	expect(await isPersonalOrg(db, src)).toBe(true)
-	expect(await isPersonalOrg(db, dst)).toBe(false)
+	expect(await runEdge(isPersonalOrg(db, src))).toBe(true)
+	expect(await runEdge(isPersonalOrg(db, dst))).toBe(false)
 
-	const dryRun = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'dry-run',
-		skipOrphans: true,
-	})
+	const dryRun = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'dry-run',
+			skipOrphans: true,
+		}),
+	)
 	expect(dryRun.outcome).toBe('planned')
 	expect(dryRun.summary.kept).toEqual({
 		memories: { count: 1, note: orgTransferMemoriesStayNote },
@@ -1009,43 +1067,51 @@ test('apply leaves personal-org memories, suppressions, and memory vectors with 
 	).toBe(false)
 
 	const backups: Array<string> = []
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({
+	const result = await runEdge(
+		runOrgResourceTransfer({
 			db,
-			calls: [],
-			backups,
-			overrides: {
-				afterCommit: async ({ plan, cleanupOrphans }) => {
-					expect(plan.moves).not.toHaveProperty('mcp_memories')
-					expect(plan.moves).not.toHaveProperty(
-						'mcp_memory_conversation_suppressions',
-					)
-					expect(
-						plan.orphans.some((orphan) =>
-							orphan.table.startsWith('mcp_memory'),
-						),
-					).toBe(false)
-					expect(
-						plan.derivedDeletes.vector_embed_fingerprints.map(
-							(row) => row['vector_id'],
-						),
-					).toEqual([packageVectorId])
-					return runOrgTransferPostCommit({
-						env: { APP_DB: db } as Env,
-						baseUrl: 'https://heykody.dev',
-						plan,
-						cleanupOrphans,
-					})
+			effects: createEffects({
+				db,
+				calls: [],
+				backups,
+				overrides: {
+					afterCommit: ({ plan, cleanupOrphans }) =>
+						Effect.tryPromise({
+							try: async () => {
+								expect(plan.moves).not.toHaveProperty('mcp_memories')
+								expect(plan.moves).not.toHaveProperty(
+									'mcp_memory_conversation_suppressions',
+								)
+								expect(
+									plan.orphans.some((orphan) =>
+										orphan.table.startsWith('mcp_memory'),
+									),
+								).toBe(false)
+								expect(
+									plan.derivedDeletes.vector_embed_fingerprints.map(
+										(row) => row['vector_id'],
+									),
+								).toEqual([packageVectorId])
+								return runEdge(
+									runOrgTransferPostCommit({
+										env: { APP_DB: db } as Env,
+										baseUrl: 'https://heykody.dev',
+										plan,
+										cleanupOrphans,
+									}),
+								)
+							},
+							catch: (error) => error,
+						}),
 				},
-			},
+			}),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
 		}),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	)
 
 	expect(result.outcome).toBe('applied')
 	expect(result.summary.kept).toEqual({
@@ -1109,22 +1175,25 @@ test('a failure before commit undoes side copies and leaves APP_DB unchanged', a
 		calls,
 		backups: [],
 		overrides: {
-			planAudit: () => ({
-				// Fails inside the batch, after every side copy is done.
-				statements: [db.prepare(`INSERT INTO no_such_table VALUES (1)`)],
-				deliver: async () => {},
-			}),
+			planAudit: () =>
+				Effect.sync(() => ({
+					// Fails inside the batch, after every side copy is done.
+					statements: [db.prepare(`INSERT INTO no_such_table VALUES (1)`)],
+					deliver: () => Effect.void,
+				})),
 		},
 	})
-	const result = await runOrgResourceTransfer({
-		db,
-		effects,
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects,
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+		}),
+	)
 	expect(result.outcome).toBe('failed')
 	expect(result.applied).toBe(false)
 	expect(result.failure).toEqual({
@@ -1152,24 +1221,30 @@ test('a failure before commit undoes side copies and leaves APP_DB unchanged', a
 test('a failed backup write still names the backup key it tried', async () => {
 	const { db } = await seed()
 	const calls: Calls = []
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({
+	const result = await runEdge(
+		runOrgResourceTransfer({
 			db,
-			calls,
-			backups: [],
-			overrides: {
-				writeBackup: async () => {
-					throw new Error('Org transfer backup did not verify.')
+			effects: createEffects({
+				db,
+				calls,
+				backups: [],
+				overrides: {
+					writeBackup: () =>
+						Effect.try({
+							try: () => {
+								throw new Error('Org transfer backup did not verify.')
+							},
+							catch: (error) => error,
+						}),
 				},
-			},
+			}),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
 		}),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	)
 	expect(result.failure).toEqual({
 		committed: false,
 		failed_step: 'backup',
@@ -1183,30 +1258,37 @@ test('a failed backup write still names the backup key it tried', async () => {
 
 test('a compensation that fails is reported as failed_undo', async () => {
 	const { db } = await seed()
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({
+	const result = await runEdge(
+		runOrgResourceTransfer({
 			db,
-			calls: [],
-			backups: [],
-			overrides: {
-				importMcpServer: async () => ({
-					ok: false,
-					reason: 'already_registered',
-				}),
-				clearStorage: async ({ storageId }) => {
-					if (storageId === `package:${pkgB}`) {
-						throw new Error('storage runner unavailable')
-					}
+			effects: createEffects({
+				db,
+				calls: [],
+				backups: [],
+				overrides: {
+					importMcpServer: () =>
+						Effect.sync(() => ({
+							ok: false,
+							reason: 'already_registered',
+						})),
+					clearStorage: ({ storageId }) =>
+						Effect.try({
+							try: () => {
+								if (storageId === `package:${pkgB}`) {
+									throw new Error('storage runner unavailable')
+								}
+							},
+							catch: (error) => error,
+						}),
 				},
-			},
+			}),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
 		}),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	)
 	expect(result.outcome).toBe('failed')
 	expect(result.failure).toEqual({
 		committed: false,
@@ -1221,24 +1303,30 @@ test('a storage copy failure part way stops before any later step', async () => 
 	const { sqlite, db } = await seed()
 	const calls: Calls = []
 	const before = dumpOwnedRows(sqlite)
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({
+	const result = await runEdge(
+		runOrgResourceTransfer({
 			db,
-			calls,
-			backups: [],
-			overrides: {
-				copyStorage: async () => {
-					throw new Error('Storage package:x copy did not verify.')
+			effects: createEffects({
+				db,
+				calls,
+				backups: [],
+				overrides: {
+					copyStorage: () =>
+						Effect.try({
+							try: () => {
+								throw new Error('Storage package:x copy did not verify.')
+							},
+							catch: (error) => error,
+						}),
 				},
-			},
+			}),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
 		}),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	)
 	expect(result.failure).toMatchObject({
 		committed: false,
 		failed_step: 'storage_copy',
@@ -1254,23 +1342,25 @@ test('a storage copy failure part way stops before any later step', async () => 
 test('a target storage that already holds data is a clash and is never cleared', async () => {
 	const { db } = await seed()
 	const fullTarget = `package:${pkgB}`
-	const isStorageEmpty = async ({ storageId }: { storageId: string }) =>
-		storageId !== fullTarget
+	const isStorageEmpty = ({ storageId }: { storageId: string }) =>
+		Effect.succeed(storageId !== fullTarget)
 
-	const dryRun = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({
+	const dryRun = await runEdge(
+		runOrgResourceTransfer({
 			db,
-			calls: [],
-			backups: [],
-			overrides: { isStorageEmpty },
+			effects: createEffects({
+				db,
+				calls: [],
+				backups: [],
+				overrides: { isStorageEmpty },
+			}),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'dry-run',
+			skipOrphans: true,
 		}),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'dry-run',
-		skipOrphans: true,
-	})
+	)
 	expect(dryRun.summary.clashes).toEqual([
 		{
 			code: 'target_storage_not_empty',
@@ -1281,20 +1371,22 @@ test('a target storage that already holds data is a clash and is never cleared',
 	])
 
 	const calls: Calls = []
-	const refused = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({
+	const refused = await runEdge(
+		runOrgResourceTransfer({
 			db,
-			calls,
-			backups: [],
-			overrides: { isStorageEmpty },
+			effects: createEffects({
+				db,
+				calls,
+				backups: [],
+				overrides: { isStorageEmpty },
+			}),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
 		}),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	)
 	expect(refused.outcome).toBe('refused')
 	expect(refused.refusals.map((finding) => finding.code)).toEqual([
 		'target_storage_not_empty',
@@ -1304,30 +1396,36 @@ test('a target storage that already holds data is a clash and is never cleared',
 	// Filled between the check and the copy: the copy refuses before writing,
 	// so only the copies that did write are undone.
 	const raceCalls: Calls = []
-	const raced = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({
+	const raced = await runEdge(
+		runOrgResourceTransfer({
 			db,
-			calls: raceCalls,
-			backups: [],
-			overrides: {
-				copyStorage: async ({ storageId }) => {
-					raceCalls.push(`copyStorage:${storageId}`)
-					if (storageId === fullTarget) {
-						throw new OrgTransferStorageNotEmptyError(
-							`Target storage ${storageId} is not empty.`,
-						)
-					}
-					return { storageId, kvEntries: 0, sqlRows: {} }
+			effects: createEffects({
+				db,
+				calls: raceCalls,
+				backups: [],
+				overrides: {
+					copyStorage: ({ storageId }) =>
+						Effect.try({
+							try: () => {
+								raceCalls.push(`copyStorage:${storageId}`)
+								if (storageId === fullTarget) {
+									throw new OrgTransferStorageNotEmptyError(
+										`Target storage ${storageId} is not empty.`,
+									)
+								}
+								return { storageId, kvEntries: 0, sqlRows: {} }
+							},
+							catch: (error) => error,
+						}),
 				},
-			},
+			}),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
 		}),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	)
 	expect(raced.failure).toMatchObject({
 		failed_step: 'storage_copy',
 		message: `Target storage ${fullTarget} is not empty.`,
@@ -1339,15 +1437,17 @@ test('a target storage that already holds data is a clash and is never cleared',
 test('MCP servers missing from the source hub block and ids taken in the target hub clash', async () => {
 	const { db } = await seed()
 	hubMock.serverIds = { [dst]: ['server-1'] }
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'dry-run',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'dry-run',
+			skipOrphans: true,
+		}),
+	)
 	expect(result.summary.blockers).toContainEqual({
 		code: 'source_hub_missing_mcp_server',
 		message:
@@ -1366,24 +1466,30 @@ test('MCP servers missing from the source hub block and ids taken in the target 
 
 test('a post-commit failure still returns the committed result and backup key', async () => {
 	const { sqlite, db } = await seed()
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({
+	const result = await runEdge(
+		runOrgResourceTransfer({
 			db,
-			calls: [],
-			backups: [],
-			overrides: {
-				afterCommit: async () => {
-					throw new Error('hub stub exploded')
+			effects: createEffects({
+				db,
+				calls: [],
+				backups: [],
+				overrides: {
+					afterCommit: () =>
+						Effect.try({
+							try: () => {
+								throw new Error('hub stub exploded')
+							},
+							catch: (error) => error,
+						}),
 				},
-			},
+			}),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
 		}),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	)
 	expect(result.applied).toBe(true)
 	expect(result.backupKey).not.toBeNull()
 	expect(result.outcome).toBe('applied')
@@ -1410,15 +1516,17 @@ test('apply clears search-index debt only for the packages it moves', async () =
 			)
 			.run(packageId, src, now, now)
 	}
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+		}),
+	)
 	expect(result.applied).toBe(true)
 	expect(
 		sqlite
@@ -1444,15 +1552,17 @@ test('a ciphertext that does not open fails with a generic message before any wr
 		)
 	const calls: Calls = []
 	const before = dumpOwnedRows(sqlite)
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls, backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls, backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+		}),
+	)
 	expect(result.failure).toEqual({
 		committed: false,
 		failed_step: 'reseal',
@@ -1475,14 +1585,16 @@ test('transfer refuses the same org, a missing org, and a suspended org', async 
 		skipOrphans: false,
 	}
 	await expect(
-		runOrgResourceTransfer({ ...base, fromOrgId: src, toOrgId: src }),
+		runEdge(runOrgResourceTransfer({ ...base, fromOrgId: src, toOrgId: src })),
 	).rejects.toThrow('Source and target org are the same.')
 	await expect(
-		runOrgResourceTransfer({ ...base, fromOrgId: src, toOrgId: 'nope' }),
+		runEdge(
+			runOrgResourceTransfer({ ...base, fromOrgId: src, toOrgId: 'nope' }),
+		),
 	).rejects.toThrow('The target org nope is not live.')
 	sqlite.prepare(`UPDATE orgs SET suspended_at = ? WHERE id = ?`).run(now, dst)
 	await expect(
-		runOrgResourceTransfer({ ...base, fromOrgId: src, toOrgId: dst }),
+		runEdge(runOrgResourceTransfer({ ...base, fromOrgId: src, toOrgId: dst })),
 	).rejects.toThrow('The target org @haveman is suspended.')
 })
 
@@ -1495,16 +1607,20 @@ test('apply refuses with plan_drifted when the plan changed since the reviewed d
 		toOrgId: dst,
 		skipOrphans: true,
 	}
-	const first = await runOrgResourceTransfer({
-		...base,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		mode: 'dry-run',
-	})
-	const again = await runOrgResourceTransfer({
-		...base,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		mode: 'dry-run',
-	})
+	const first = await runEdge(
+		runOrgResourceTransfer({
+			...base,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			mode: 'dry-run',
+		}),
+	)
+	const again = await runEdge(
+		runOrgResourceTransfer({
+			...base,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			mode: 'dry-run',
+		}),
+	)
 	expect(again.fingerprint).toBe(first.fingerprint)
 
 	sqlite
@@ -1516,12 +1632,14 @@ test('apply refuses with plan_drifted when the plan changed since the reviewed d
 		)
 	const before = dumpOwnedRows(sqlite)
 	const calls: Calls = []
-	const drifted = await runOrgResourceTransfer({
-		...base,
-		effects: createEffects({ db, calls, backups: [] }),
-		mode: 'apply',
-		expectedFingerprint: first.fingerprint,
-	})
+	const drifted = await runEdge(
+		runOrgResourceTransfer({
+			...base,
+			effects: createEffects({ db, calls, backups: [] }),
+			mode: 'apply',
+			expectedFingerprint: first.fingerprint,
+		}),
+	)
 	expect(drifted.outcome).toBe('refused')
 	expect(drifted.fingerprint).not.toBe(first.fingerprint)
 	expect(drifted.refusals).toEqual([
@@ -1533,12 +1651,14 @@ test('apply refuses with plan_drifted when the plan changed since the reviewed d
 	expect(calls.filter((call) => !call.startsWith('lease:'))).toEqual([])
 	expect(dumpOwnedRows(sqlite)).toEqual(before)
 
-	const applied = await runOrgResourceTransfer({
-		...base,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		mode: 'apply',
-		expectedFingerprint: drifted.fingerprint,
-	})
+	const applied = await runEdge(
+		runOrgResourceTransfer({
+			...base,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			mode: 'apply',
+			expectedFingerprint: drifted.fingerprint,
+		}),
+	)
 	expect(applied.outcome).toBe('applied')
 	expect(applied.fingerprint).toBe(drifted.fingerprint)
 })
@@ -1546,15 +1666,17 @@ test('apply refuses with plan_drifted when the plan changed since the reviewed d
 test('an enabler outside the target org blocks with a coded finding', async () => {
 	const { sqlite, db } = await seed()
 	insertEnablement(sqlite, { id: 'enablement-1', enabler: 'person-outsider' })
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'dry-run',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'dry-run',
+			skipOrphans: true,
+		}),
+	)
 	expect(result.summary.enablements).toEqual([
 		expect.objectContaining({
 			enabler_user_id: 'person-outsider',
@@ -1582,15 +1704,17 @@ test('a source credential granted to another org as a personal credential blocks
 			`INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at) VALUES (?, ?, ?, ?)`,
 		)
 		.run(entry.id, src, 'org-elsewhere', now)
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'dry-run',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'dry-run',
+			skipOrphans: true,
+		}),
+	)
 	expect(result.refusals).toEqual([
 		{
 			code: 'personal_credential_granted_to_org',
@@ -1642,15 +1766,17 @@ test('a manually made package grant still blocks the transfer', async () => {
 		subjectId: 'person-brad',
 		origin: 'manual',
 	})
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'dry-run',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'dry-run',
+			skipOrphans: true,
+		}),
+	)
 	expect(result.refusals).toEqual([
 		expect.objectContaining({
 			code: 'grant_names_source_subjects',
@@ -1673,15 +1799,17 @@ test('creator grants never block: kept for target members, dropped otherwise', a
 		subjectId: 'person-outsider',
 		origin: 'created',
 	})
-	const dryRun = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'dry-run',
-		skipOrphans: true,
-	})
+	const dryRun = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'dry-run',
+			skipOrphans: true,
+		}),
+	)
 	expect(dryRun.refusals).toEqual([])
 	expect(dryRun.summary.warnings).toContainEqual(
 		expect.objectContaining({
@@ -1689,15 +1817,17 @@ test('creator grants never block: kept for target members, dropped otherwise', a
 			subject: 'grant-creator-outsider',
 		}),
 	)
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+		}),
+	)
 	expect(result.outcome).toBe('applied')
 	const rows = sqlite
 		.prepare(
@@ -1727,15 +1857,17 @@ test('profile grants are dropped on moved resources and kept on ones that stay',
 		subjectType: 'profile',
 		origin: 'manual',
 	})
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'apply',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+		}),
+	)
 	expect(result.outcome).toBe('applied')
 	const rows = sqlite
 		.prepare(
@@ -1769,15 +1901,17 @@ test('a package app whose host label would exceed 63 characters blocks the trans
 				hasApp,
 			)
 	}
-	const result = await runOrgResourceTransfer({
-		db,
-		effects: createEffects({ db, calls: [], backups: [] }),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		mode: 'dry-run',
-		skipOrphans: true,
-	})
+	const result = await runEdge(
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'dry-run',
+			skipOrphans: true,
+		}),
+	)
 	expect(
 		result.summary.blockers.filter(
 			(blocker) => blocker.code === 'package_app_host_label_too_long',

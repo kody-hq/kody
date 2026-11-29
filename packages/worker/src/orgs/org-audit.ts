@@ -1,7 +1,11 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
 import {
 	commitOrgAuditOutbox,
@@ -58,43 +62,45 @@ export function auditDatabaseFromEnvOrThrow(env: Env): D1Database {
 	return resolveAuditDb({ env, orgId: '', action: '', result: 'success' })
 }
 
-export async function logOrgAuditEvent(input: LogOrgAuditEventInput) {
-	const db = resolveAuditDb(input)
-	const createdAt = input.createdAt ?? new Date().toISOString()
-	await runD1WithRetry(() =>
-		db
-			.prepare(
-				`INSERT INTO org_audit_events (
+export const logOrgAuditEvent = Effect.fn('orgs/org-audit.logOrgAuditEvent')(
+	function* (input: LogOrgAuditEventInput) {
+		const db = resolveAuditDb(input)
+		const createdAt =
+			input.createdAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+		yield* d1('orgs/org-audit.logOrgAuditEvent.run', () =>
+			db
+				.prepare(
+					`INSERT INTO org_audit_events (
 					id, org_id, actor_user_id, actor_username, credential_kind,
 					credential_id, action, resource_type, resource_id, target_user_id,
 					result, details_json, ip_hash, created_at
 				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				input.id ?? crypto.randomUUID(),
-				input.orgId,
-				input.actorUserId ?? null,
-				input.actorUsername ?? null,
-				input.credentialKind ?? null,
-				input.credentialId ?? null,
-				input.action,
-				input.resourceType ?? null,
-				input.resourceId ?? null,
-				input.targetUserId ?? null,
-				input.result,
-				serializeDetails(input),
-				input.ipHash ?? null,
-				createdAt,
-			)
-			.run(),
-	)
-}
+				)
+				.bind(
+					input.id ?? crypto.randomUUID(),
+					input.orgId,
+					input.actorUserId ?? null,
+					input.actorUsername ?? null,
+					input.credentialKind ?? null,
+					input.credentialId ?? null,
+					input.action,
+					input.resourceType ?? null,
+					input.resourceId ?? null,
+					input.targetUserId ?? null,
+					input.result,
+					serializeDetails(input),
+					input.ipHash ?? null,
+					createdAt,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
-async function redactOrgAuditEventsActorIds(
-	auditDb: D1Database,
-	userId: string,
-) {
-	await runD1WithRetry(() =>
+const redactOrgAuditEventsActorIds = Effect.fn(
+	'orgs/org-audit.redactOrgAuditEventsActorIds',
+)(function* (auditDb: D1Database, userId: string) {
+	yield* d1('orgs/org-audit.redactOrgAuditEventsActorIds.run', () =>
 		auditDb
 			.prepare(
 				`UPDATE org_audit_events
@@ -103,23 +109,22 @@ async function redactOrgAuditEventsActorIds(
 			)
 			.bind(userId)
 			.run(),
-	)
-}
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function redactOrgAuditActorIdsForDeletedUser(input: {
-	env: Env
-	userId: string
-}) {
+export const redactOrgAuditActorIdsForDeletedUser = Effect.fn(
+	'orgs/org-audit.redactOrgAuditActorIdsForDeletedUser',
+)(function* (input: { env: Env; userId: string }) {
 	const db = auditDatabaseFromEnvOrThrow(input.env)
 	// Outbox first so a concurrent drain re-read picks up deleted-user.
-	await redactOrgAuditOutboxActorIdsForDeletedUser({
+	yield* redactOrgAuditOutboxActorIdsForDeletedUser({
 		appDb: input.env.APP_DB,
 		userId: input.userId,
 	})
-	await redactOrgAuditEventsActorIds(db, input.userId)
+	yield* redactOrgAuditEventsActorIds(db, input.userId)
 	// Catch a drain that delivered a pre-redaction payload mid-purge.
-	await redactOrgAuditEventsActorIds(db, input.userId)
-}
+	yield* redactOrgAuditEventsActorIds(db, input.userId)
+})
 
 export type { OrgAuditCause, OrgAuditWriter } from './org-audit-outbox.ts'
 
@@ -225,19 +230,27 @@ export function optionalOrgAuditWriter(
  * {@link recordOrgAuditEvent} for a change that already committed: a failed
  * audit write is logged and reported, never thrown. No writer records nothing.
  */
-export async function recordCommittedOrgAuditEvent(
+export const recordCommittedOrgAuditEvent = Effect.fn(
+	'orgs/org-audit.recordCommittedOrgAuditEvent',
+)(function* (
 	writer: OrgAuditWriter | null,
 	event: OrgAuditOutboxEvent,
-): Promise<boolean> {
+): Effect.fn.Return<boolean, unknown> {
 	if (!writer) return false
-	try {
-		await recordOrgAuditEvent(writer, event)
+	return yield* Effect.gen(function* () {
+		yield* recordOrgAuditEvent(writer, event)
 		return true
-	} catch {
-		// recordOrgAuditEvent already logged and reported the failure.
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				void cause
+
+				// recordOrgAuditEvent already logged and reported the failure.
+				return false
+			}),
+		),
+	)
+})
 
 export function orgAuditWriterForPerson(
 	env: Env,
@@ -262,27 +275,35 @@ export function orgAuditWriterForPerson(
  * changed a row, decided inside the batch so concurrent no-op writes never
  * audit. Returns whether the last statement changed a row.
  */
-export async function runAppDbBatchWithOrgAudit(input: {
+export const runAppDbBatchWithOrgAudit = Effect.fn(
+	'orgs/org-audit.runAppDbBatchWithOrgAudit',
+)(function* (input: {
 	appDb: D1Database
 	audit: OrgAuditWriter
 	statements: Array<{ run(): Promise<unknown> }>
 	event: OrgAuditOutboxEvent
 	onlyIfChanged?: boolean
-}): Promise<{ changed: boolean }> {
-	const plan = planOrgAuditOutbox(input.audit, input.event)
+}): Effect.fn.Return<{ changed: boolean }, unknown> {
+	const plan = yield* planOrgAuditOutbox(input.audit, input.event)
 	const outbox = orgAuditOutboxInsertStatement(input.appDb, plan, {
 		onlyIfChanged: input.onlyIfChanged,
 	})
 	let results: Array<unknown>
 	if (typeof input.appDb.batch === 'function') {
-		results = await input.appDb.batch([
-			...input.statements,
-			outbox,
-		] as Array<D1PreparedStatement>)
+		results = yield* d1('orgs/org-audit.runAppDbBatchWithOrgAudit.batch', () =>
+			input.appDb.batch([
+				...input.statements,
+				outbox,
+			] as Array<D1PreparedStatement>),
+		).pipe(Effect.mapError(outboundCause))
 	} else {
 		results = []
 		for (const statement of [...input.statements, outbox]) {
-			results.push(await statement.run())
+			results.push(
+				yield* legacy('orgs/org-audit.runAppDbBatchWithOrgAudit.run', () =>
+					statement.run(),
+				),
+			)
 		}
 	}
 	const last = results[input.statements.length - 1] as
@@ -291,9 +312,9 @@ export async function runAppDbBatchWithOrgAudit(input: {
 	const changed = (last?.meta?.changes ?? 0) > 0
 	if (input.onlyIfChanged && !changed) return { changed }
 	// Deliver against the same APP_DB the outbox row was written to.
-	await commitOrgAuditOutbox({ ...input.audit, appDb: input.appDb }, plan)
+	yield* commitOrgAuditOutbox({ ...input.audit, appDb: input.appDb }, plan)
 	return { changed }
-}
+})
 
 /**
  * Transitional: records audit after APP_DB already committed (member
@@ -311,31 +332,36 @@ export {
 	commitOrgAuditOutbox,
 } from './org-audit-outbox.ts'
 
-export async function recordOrgAuditEvent(
-	writer: OrgAuditWriter,
-	event: OrgAuditOutboxEvent,
-) {
-	try {
-		const plan = await enqueueOrgAuditOutbox(writer, event)
-		await commitOrgAuditOutbox(writer, plan)
-	} catch (error) {
-		console.error('Failed to enqueue org audit outbox row:', {
-			orgId: event.orgId,
-			action: event.action,
-			resourceType: event.resourceType ?? null,
-			resourceId: event.resourceId ?? null,
-			error,
-		})
-		Sentry.withScope((scope) => {
-			scope.setTag('org_audit.action', event.action)
-			scope.setContext('org_audit', {
-				orgId: event.orgId,
-				action: event.action,
-				resourceType: event.resourceType ?? null,
-				resourceId: event.resourceId ?? null,
-			})
-			Sentry.captureException(error)
-		})
-		throw error
-	}
-}
+export const recordOrgAuditEvent = Effect.fn(
+	'orgs/org-audit.recordOrgAuditEvent',
+)(function* (writer: OrgAuditWriter, event: OrgAuditOutboxEvent) {
+	yield* Effect.gen(function* () {
+		const plan = yield* enqueueOrgAuditOutbox(writer, event)
+		yield* commitOrgAuditOutbox(writer, plan)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				console.error('Failed to enqueue org audit outbox row:', {
+					orgId: event.orgId,
+					action: event.action,
+					resourceType: event.resourceType ?? null,
+					resourceId: event.resourceId ?? null,
+					error,
+				})
+				Sentry.withScope((scope) => {
+					scope.setTag('org_audit.action', event.action)
+					scope.setContext('org_audit', {
+						orgId: event.orgId,
+						action: event.action,
+						resourceType: event.resourceType ?? null,
+						resourceId: event.resourceId ?? null,
+					})
+					Sentry.captureException(error)
+				})
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

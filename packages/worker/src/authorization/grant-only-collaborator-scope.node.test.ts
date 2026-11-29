@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import type { OrgGrantResourceType } from '@kody-internal/shared/org-permissions.ts'
@@ -169,10 +170,12 @@ async function seedGrant(input: {
  */
 async function setup() {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
 	const ownerSlug = `u${ownerId.slice(0, 8)}`
-	await provisionPersonalOrg(db, { stableUserId: ownerId, username: ownerSlug })
+	await runEdge(
+		provisionPersonalOrg(db, { stableUserId: ownerId, username: ownerSlug }),
+	)
 	const collaboratorId = testStableUserIdFromEmail('guest@example.com')
 	await seedGrant({
 		db,
@@ -322,10 +325,12 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 	// Collaborator needs a live personal org so authorize against personal works.
 	const collaboratorPersonId = collaborator.callerContext.user!.userId
 	const ownerPersonId = owner.callerContext.user!.userId
-	await provisionPersonalOrg(collaborator.env.APP_DB, {
-		stableUserId: collaboratorPersonId,
-		username: `g${collaboratorPersonId.slice(0, 7)}`,
-	})
+	await runEdge(
+		provisionPersonalOrg(collaborator.env.APP_DB, {
+			stableUserId: collaboratorPersonId,
+			username: `g${collaboratorPersonId.slice(0, 7)}`,
+		}),
+	)
 	mocks.searchMemoryRecords.mockResolvedValue({
 		query: 'q',
 		matches: [],

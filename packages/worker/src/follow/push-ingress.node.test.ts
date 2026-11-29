@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import type { CloudflareArtifactsRepoEvent } from '#worker/repo/artifacts-events.ts'
@@ -125,47 +126,55 @@ function missFirstPendingCas(db: D1Database): D1Database {
 test('a compare-and-swap miss re-reads and keeps the concurrent commits', async () => {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureFollowTables(db)
-	await insertFollow(db, {
-		id: 'follow-1',
-		followerOrgId: 'org-follower',
-		creatorUserId: 'person-1',
-		targetKind: 'package',
-		targetOwnerId: 'org-owner',
-		targetId: 'pkg-1',
-		targetName: '@ada/notes',
-		createdAt: '2026-10-15T00:00:00.000Z',
-	})
-	await upsertFollowPushPending(
-		db,
-		{
+	await runEdge(ensureFollowTables(db))
+	await runEdge(
+		insertFollow(db, {
+			id: 'follow-1',
+			followerOrgId: 'org-follower',
+			creatorUserId: 'person-1',
+			targetKind: 'package',
+			targetOwnerId: 'org-owner',
+			targetId: 'pkg-1',
+			targetName: '@ada/notes',
+			createdAt: '2026-10-15T00:00:00.000Z',
+		}),
+	)
+	await runEdge(
+		upsertFollowPushPending(
+			db,
+			{
+				targetKind: 'package',
+				targetId: 'pkg-1',
+				windowStartedAt: '2026-10-15T00:00:00.000Z',
+				beforeCommit: 'before-1',
+				afterCommit: 'after-1',
+				ref: 'refs/heads/main',
+				commits: [commit('c1')],
+				totalCommitsCount: 1,
+				updatedAt: '2026-10-15T00:00:00.000Z',
+				revision: 0,
+				generation: '',
+			},
+			null,
+		),
+	)
+	await runEdge(
+		recordFollowDefaultBranchPush({
+			env: { APP_DB: missFirstPendingCas(db) } as Env,
+			source: {
+				entity_kind: 'package',
+				entity_id: 'pkg-1',
+			} as EntitySourceRow,
+			event: pushedEvent('2026-10-15T00:01:00.000Z'),
+			now: new Date('2026-10-15T00:01:00.000Z'),
+		}),
+	)
+	const pending = await runEdge(
+		getFollowPushPending(db, {
 			targetKind: 'package',
 			targetId: 'pkg-1',
-			windowStartedAt: '2026-10-15T00:00:00.000Z',
-			beforeCommit: 'before-1',
-			afterCommit: 'after-1',
-			ref: 'refs/heads/main',
-			commits: [commit('c1')],
-			totalCommitsCount: 1,
-			updatedAt: '2026-10-15T00:00:00.000Z',
-			revision: 0,
-			generation: '',
-		},
-		null,
+		}),
 	)
-	await recordFollowDefaultBranchPush({
-		env: { APP_DB: missFirstPendingCas(db) } as Env,
-		source: {
-			entity_kind: 'package',
-			entity_id: 'pkg-1',
-		} as EntitySourceRow,
-		event: pushedEvent('2026-10-15T00:01:00.000Z'),
-		now: new Date('2026-10-15T00:01:00.000Z'),
-	})
-	const pending = await getFollowPushPending(db, {
-		targetKind: 'package',
-		targetId: 'pkg-1',
-	})
 	expect(pending?.beforeCommit).toBe('before-1')
 	expect(pending?.afterCommit).toBe('after-2')
 	expect(pending?.commits.map((entry) => entry.id)).toEqual(['c-race', 'c2'])
@@ -175,49 +184,57 @@ test('a compare-and-swap miss re-reads and keeps the concurrent commits', async 
 test('same event timestamp contention still keeps both pushes', async () => {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureFollowTables(db)
-	await insertFollow(db, {
-		id: 'follow-1',
-		followerOrgId: 'org-follower',
-		creatorUserId: 'person-1',
-		targetKind: 'package',
-		targetOwnerId: 'org-owner',
-		targetId: 'pkg-1',
-		targetName: '@ada/notes',
-		createdAt: '2026-10-15T00:00:00.000Z',
-	})
+	await runEdge(ensureFollowTables(db))
+	await runEdge(
+		insertFollow(db, {
+			id: 'follow-1',
+			followerOrgId: 'org-follower',
+			creatorUserId: 'person-1',
+			targetKind: 'package',
+			targetOwnerId: 'org-owner',
+			targetId: 'pkg-1',
+			targetName: '@ada/notes',
+			createdAt: '2026-10-15T00:00:00.000Z',
+		}),
+	)
 	const at = '2026-10-15T00:00:00.000Z'
-	await upsertFollowPushPending(
-		db,
-		{
+	await runEdge(
+		upsertFollowPushPending(
+			db,
+			{
+				targetKind: 'package',
+				targetId: 'pkg-1',
+				windowStartedAt: at,
+				beforeCommit: 'before-1',
+				afterCommit: 'after-1',
+				ref: 'refs/heads/main',
+				commits: [commit('c1')],
+				totalCommitsCount: 1,
+				updatedAt: at,
+				revision: 0,
+				generation: '',
+			},
+			null,
+		),
+	)
+	await runEdge(
+		recordFollowDefaultBranchPush({
+			env: { APP_DB: missFirstPendingCas(db) } as Env,
+			source: {
+				entity_kind: 'package',
+				entity_id: 'pkg-1',
+			} as EntitySourceRow,
+			// Same timestamp as the seeded window tip: updated_at alone would not CAS.
+			event: pushedEvent(at),
+			now: new Date('2026-10-15T00:01:00.000Z'),
+		}),
+	)
+	const pending = await runEdge(
+		getFollowPushPending(db, {
 			targetKind: 'package',
 			targetId: 'pkg-1',
-			windowStartedAt: at,
-			beforeCommit: 'before-1',
-			afterCommit: 'after-1',
-			ref: 'refs/heads/main',
-			commits: [commit('c1')],
-			totalCommitsCount: 1,
-			updatedAt: at,
-			revision: 0,
-			generation: '',
-		},
-		null,
+		}),
 	)
-	await recordFollowDefaultBranchPush({
-		env: { APP_DB: missFirstPendingCas(db) } as Env,
-		source: {
-			entity_kind: 'package',
-			entity_id: 'pkg-1',
-		} as EntitySourceRow,
-		// Same timestamp as the seeded window tip: updated_at alone would not CAS.
-		event: pushedEvent(at),
-		now: new Date('2026-10-15T00:01:00.000Z'),
-	})
-	const pending = await getFollowPushPending(db, {
-		targetKind: 'package',
-		targetId: 'pkg-1',
-	})
 	expect(pending?.updatedAt).toBe(at)
 	expect(pending?.commits.map((entry) => entry.id)).toEqual(['c-race', 'c2'])
 	expect(pending?.totalCommitsCount).toBe(2)

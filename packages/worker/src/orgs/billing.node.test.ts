@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -20,7 +21,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await db
 		.prepare(
 			`CREATE TABLE users (
@@ -142,7 +143,7 @@ test('countLiveSeats counts live owners and members but not billing or deleted p
 	// A membership left behind on a deleted account must not bill a seat.
 	await insertMembership(db, { orgId, userId: tombstoned, role: 'member' })
 
-	expect(await countLiveSeats(db, orgId)).toBe(2)
+	expect(await runEdge(countLiveSeats(db, orgId))).toBe(2)
 })
 
 test('listOrgBillingRecipientUserIds returns owners and billing role', async () => {
@@ -156,7 +157,7 @@ test('listOrgBillingRecipientUserIds returns owners and billing role', async () 
 	await insertMembership(db, { orgId, userId: billing, role: 'billing' })
 	await insertMembership(db, { orgId, userId: member, role: 'member' })
 
-	const ids = await listOrgBillingRecipientUserIds(db, orgId)
+	const ids = await runEdge(listOrgBillingRecipientUserIds(db, orgId))
 	expect(ids.sort()).toEqual([billing, owner].sort())
 })
 
@@ -178,11 +179,13 @@ test('assertCanAcceptFreeOrgOwnership enforces cap before new owner on free org'
 	await insertOrg(db, { id: 'free-3', slug: 'free-three' })
 
 	await expect(
-		assertCanAcceptFreeOrgOwnership({
-			db,
-			orgId: ownerIdFromStored('free-3'),
-			userId,
-		}),
+		runEdge(
+			assertCanAcceptFreeOrgOwnership({
+				db,
+				orgId: ownerIdFromStored('free-3'),
+				userId,
+			}),
+		),
 	).rejects.toBeInstanceOf(FreeOrgLimitError)
 
 	await insertOrg(db, {
@@ -191,17 +194,21 @@ test('assertCanAcceptFreeOrgOwnership enforces cap before new owner on free org'
 		plan: 'free',
 		stripePlan: 'pro',
 	})
-	await assertCanAcceptFreeOrgOwnership({
-		db,
-		orgId: ownerIdFromStored('paid-invite'),
-		userId,
-	})
+	await runEdge(
+		assertCanAcceptFreeOrgOwnership({
+			db,
+			orgId: ownerIdFromStored('paid-invite'),
+			userId,
+		}),
+	)
 
-	await assertCanAcceptFreeOrgOwnership({
-		db,
-		orgId: ownerIdFromStored('free-1'),
-		userId,
-	})
+	await runEdge(
+		assertCanAcceptFreeOrgOwnership({
+			db,
+			orgId: ownerIdFromStored('free-1'),
+			userId,
+		}),
+	)
 })
 
 test('countLiveFreeOwnedOrgs excludes Stripe-paid organizations', async () => {
@@ -226,7 +233,7 @@ test('countLiveFreeOwnedOrgs excludes Stripe-paid organizations', async () => {
 		role: 'owner',
 	})
 
-	expect(await countLiveFreeOwnedOrgs(db, userId)).toBe(1)
+	expect(await runEdge(countLiveFreeOwnedOrgs(db, userId))).toBe(1)
 })
 
 test('another free organization is allowed when an owned org is Stripe-paid', async () => {
@@ -251,7 +258,9 @@ test('another free organization is allowed when an owned org is Stripe-paid', as
 		role: 'owner',
 	})
 
-	await expect(assertCanOwnAnotherFreeOrg(db, userId)).resolves.toBeUndefined()
+	await expect(
+		runEdge(assertCanOwnAnotherFreeOrg(db, userId)),
+	).resolves.toBeUndefined()
 })
 
 test('assertCanOwnAnotherFreeOrg enforces MAX_FREE_ORGS_PER_USER', async () => {
@@ -270,12 +279,12 @@ test('assertCanOwnAnotherFreeOrg enforces MAX_FREE_ORGS_PER_USER', async () => {
 		role: 'owner',
 	})
 
-	expect(await countLiveFreeOwnedOrgs(db, userId)).toBe(2)
+	expect(await runEdge(countLiveFreeOwnedOrgs(db, userId))).toBe(2)
 
-	await expect(assertCanOwnAnotherFreeOrg(db, userId)).rejects.toBeInstanceOf(
-		FreeOrgLimitError,
-	)
-	await expect(assertCanOwnAnotherFreeOrg(db, userId)).rejects.toThrow(
+	await expect(
+		runEdge(assertCanOwnAnotherFreeOrg(db, userId)),
+	).rejects.toBeInstanceOf(FreeOrgLimitError)
+	await expect(runEdge(assertCanOwnAnotherFreeOrg(db, userId))).rejects.toThrow(
 		/2 free organizations/,
 	)
 
@@ -285,14 +294,16 @@ test('assertCanOwnAnotherFreeOrg enforces MAX_FREE_ORGS_PER_USER', async () => {
 		userId,
 		role: 'owner',
 	})
-	expect(await countLiveFreeOwnedOrgs(db, userId)).toBe(2)
-	await expect(assertCanOwnAnotherFreeOrg(db, userId)).rejects.toThrow()
+	expect(await runEdge(countLiveFreeOwnedOrgs(db, userId))).toBe(2)
+	await expect(
+		runEdge(assertCanOwnAnotherFreeOrg(db, userId)),
+	).rejects.toThrow()
 
 	await db
 		.prepare(`UPDATE orgs SET deleted_at = ? WHERE id = ?`)
 		.bind(now, 'free-1')
 		.run()
-	await assertCanOwnAnotherFreeOrg(db, userId)
+	await runEdge(assertCanOwnAnotherFreeOrg(db, userId))
 })
 
 test('resolveEffectiveUserBudgetMicroUsd prefers individual over org default', () => {
@@ -327,7 +338,7 @@ test('readOrgBudgetSettings and readUserBudgetMicroUsd read D1 rows', async () =
 		automationBudgetMicroUsd: 1_000_000,
 	})
 
-	expect(await readOrgBudgetSettings(db, orgId)).toEqual({
+	expect(await runEdge(readOrgBudgetSettings(db, orgId))).toEqual({
 		defaultUserBudgetMicroUsd: 5_000_000,
 		automationBudgetMicroUsd: 1_000_000,
 	})
@@ -341,12 +352,16 @@ test('readOrgBudgetSettings and readUserBudgetMicroUsd read D1 rows', async () =
 		.bind(orgId, userId, 2_500_000, userId, now)
 		.run()
 
-	expect(await readUserBudgetMicroUsd(db, orgId, userId)).toBe(2_500_000)
+	expect(await runEdge(readUserBudgetMicroUsd(db, orgId, userId))).toBe(
+		2_500_000,
+	)
 
-	const settings = await readOrgBudgetSettings(db, orgId)
+	const settings = await runEdge(readOrgBudgetSettings(db, orgId))
 	expect(
 		resolveEffectiveUserBudgetMicroUsd({
-			individualBudget: await readUserBudgetMicroUsd(db, orgId, userId),
+			individualBudget: await runEdge(
+				readUserBudgetMicroUsd(db, orgId, userId),
+			),
 			orgDefaultBudget: settings.defaultUserBudgetMicroUsd,
 		}),
 	).toBe(2_500_000)

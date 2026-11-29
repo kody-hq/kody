@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personalOrgId,
@@ -157,14 +158,16 @@ async function seedEqualIdPerson(
 			now,
 		)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: personId,
-		username: input.username,
-		createdAt: now,
-		displayName: input.displayName ?? input.username,
-		avatarKey: input.avatarKey ?? null,
-		plan: 'free',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: personId,
+			username: input.username,
+			createdAt: now,
+			displayName: input.displayName ?? input.username,
+			avatarKey: input.avatarKey ?? null,
+			plan: 'free',
+		}),
+	)
 	return personIdFromStored(personId)
 }
 
@@ -286,12 +289,14 @@ test('convertPersonalOrg demotes equal-id personal org and moves person surfaces
 		.bind(now, now)
 		.run()
 
-	const result = await convertPersonalOrg({
-		env,
-		personId,
-		newHandle: 'ada-codes',
-		now: new Date(now),
-	})
+	const result = await runEdge(
+		convertPersonalOrg({
+			env,
+			personId,
+			newHandle: 'ada-codes',
+			now: new Date(now),
+		}),
+	)
 
 	expect(result.convertedSlug).toBe('ada')
 	expect(result.newUsername).toBe('ada-codes')
@@ -320,8 +325,8 @@ test('convertPersonalOrg demotes equal-id personal org and moves person surfaces
 		display_name: 'Ada Lovelace',
 		avatar_key: 'avatars/ada.png',
 	})
-	expect(await isPersonalOrg(db, convertedOrgId)).toBe(false)
-	expect(await isPersonalOrg(db, result.newPersonalOrgId)).toBe(true)
+	expect(await runEdge(isPersonalOrg(db, convertedOrgId))).toBe(false)
+	expect(await runEdge(isPersonalOrg(db, result.newPersonalOrgId))).toBe(true)
 
 	const convertedOrg = await db
 		.prepare(
@@ -471,12 +476,14 @@ test('convertPersonalOrg refuses while personal credentials are granted into oth
 		.run()
 
 	await expect(
-		convertPersonalOrg({
-			env,
-			personId,
-			newHandle: 'granted-new',
-			now: new Date(now),
-		}),
+		runEdge(
+			convertPersonalOrg({
+				env,
+				personId,
+				newHandle: 'granted-new',
+				now: new Date(now),
+			}),
+		),
 	).rejects.toMatchObject({
 		name: 'ConvertPersonalOrgError',
 		code: 'credential_grants',
@@ -498,12 +505,14 @@ test('convertPersonalOrg surfaces the same reserved error as username signup', a
 	})
 	for (const newHandle of ['admin', 'me', 'ME', 'kody']) {
 		await expect(
-			convertPersonalOrg({
-				env,
-				personId,
-				newHandle,
-				now: new Date(now),
-			}),
+			runEdge(
+				convertPersonalOrg({
+					env,
+					personId,
+					newHandle,
+					now: new Date(now),
+				}),
+			),
 		).rejects.toMatchObject({
 			name: 'ConvertPersonalOrgError',
 			code: 'invalid_handle',
@@ -552,12 +561,14 @@ test('convertPersonalOrg stages MCP hub transfers before identity rewrite and di
 	})
 
 	await expect(
-		convertPersonalOrg({
-			env,
-			personId,
-			newHandle: 'mcp-new',
-			now: new Date(now),
-		}),
+		runEdge(
+			convertPersonalOrg({
+				env,
+				personId,
+				newHandle: 'mcp-new',
+				now: new Date(now),
+			}),
+		),
 	).rejects.toMatchObject({
 		name: 'ConvertPersonalOrgError',
 		code: 'failed',
@@ -571,7 +582,7 @@ test('convertPersonalOrg stages MCP hub transfers before identity rewrite and di
 			.bind(personId)
 			.first(),
 	).toEqual({ username: 'mcp-user' })
-	expect(await isPersonalOrg(db, convertedOrgId)).toBe(true)
+	expect(await runEdge(isPersonalOrg(db, convertedOrgId))).toBe(true)
 	expect(
 		await db
 			.prepare(`SELECT id, user_id FROM mcp_server_settings ORDER BY id`)
@@ -612,12 +623,14 @@ test('convertPersonalOrg preserves import error when staged discard fails', asyn
 	hubMock.throwOnDiscard('srv-keep')
 
 	await expect(
-		convertPersonalOrg({
-			env,
-			personId,
-			newHandle: 'mcp-discard-new',
-			now: new Date(now),
-		}),
+		runEdge(
+			convertPersonalOrg({
+				env,
+				personId,
+				newHandle: 'mcp-discard-new',
+				now: new Date(now),
+			}),
+		),
 	).rejects.toMatchObject({
 		name: 'ConvertPersonalOrgError',
 		code: 'failed',
@@ -654,12 +667,14 @@ test('convertPersonalOrg finalizes MCP remove/connect only after identity rewrit
 		return row?.username ?? null
 	})
 
-	const result = await convertPersonalOrg({
-		env,
-		personId,
-		newHandle: 'mcp-ok-new',
-		now: new Date(now),
-	})
+	const result = await runEdge(
+		convertPersonalOrg({
+			env,
+			personId,
+			newHandle: 'mcp-ok-new',
+			now: new Date(now),
+		}),
+	)
 
 	expect(result.moved.mcpServers).toBe(1)
 	expect(hubMock.usernameAtFirstImport()).toBe('mcp-ok')
@@ -694,12 +709,14 @@ test('convertPersonalOrg reports mcp_servers follow-up when finalize fails after
 	hubMock.throwOnConnect('srv-flaky')
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-	const result = await convertPersonalOrg({
-		env,
-		personId,
-		newHandle: 'mcp-finalize-new',
-		now: new Date(now),
-	})
+	const result = await runEdge(
+		convertPersonalOrg({
+			env,
+			personId,
+			newHandle: 'mcp-finalize-new',
+			now: new Date(now),
+		}),
+	)
 	warn.mockRestore()
 
 	expect(result.followUpFailures).toContain('mcp_servers')
@@ -733,12 +750,14 @@ test('convertPersonalOrg refuses when minting the new free personal org would ex
 		.run()
 
 	await expect(
-		convertPersonalOrg({
-			env,
-			personId,
-			newHandle: 'capped-new',
-			now: new Date(now),
-		}),
+		runEdge(
+			convertPersonalOrg({
+				env,
+				personId,
+				newHandle: 'capped-new',
+				now: new Date(now),
+			}),
+		),
 	).rejects.toMatchObject({
 		name: 'ConvertPersonalOrgError',
 		code: 'free_org_cap',
@@ -761,14 +780,16 @@ test('convertPersonalOrg retargets follows when personal org id differs from per
 		)
 		.bind(personId, personalOrgId, now, now)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: personId,
-		orgId: personalOrgId,
-		username: 'distinct',
-		createdAt: now,
-		displayName: 'Distinct',
-		plan: 'free',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: personId,
+			orgId: personalOrgId,
+			username: 'distinct',
+			createdAt: now,
+			displayName: 'Distinct',
+			plan: 'free',
+		}),
+	)
 	await db
 		.prepare(
 			`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
@@ -790,12 +811,14 @@ test('convertPersonalOrg retargets follows when personal org id differs from per
 		.bind(personId, personId, now, now)
 		.run()
 
-	const result = await convertPersonalOrg({
-		env,
-		personId: personIdFromStored(personId),
-		newHandle: 'distinct-new',
-		now: new Date(now),
-	})
+	const result = await runEdge(
+		convertPersonalOrg({
+			env,
+			personId: personIdFromStored(personId),
+			newHandle: 'distinct-new',
+			now: new Date(now),
+		}),
+	)
 
 	expect(result.convertedOrgId).toBe(personalOrgId)
 	expect(result.moved.followsRetargeted).toBe(1)
@@ -842,12 +865,14 @@ test('credential preparation failure leaves identity, ownership, and earlier cip
 	)
 	const before = conversionSnapshot(sqlite)
 	await expect(
-		convertPersonalOrg({
-			env,
-			personId,
-			newHandle: 'prepare-new',
-			now: new Date(now),
-		}),
+		runEdge(
+			convertPersonalOrg({
+				env,
+				personId,
+				newHandle: 'prepare-new',
+				now: new Date(now),
+			}),
+		),
 	).rejects.toThrow(/./)
 	expect(conversionSnapshot(sqlite)).toEqual(before)
 	expect(hubMock.calls).toEqual([])
@@ -873,12 +898,14 @@ test('a late D1 failure rolls back identity, ciphertext, resource owners and sta
 	)
 	const before = conversionSnapshot(sqlite)
 	await expect(
-		convertPersonalOrg({
-			env,
-			personId,
-			newHandle: 'batch-new',
-			now: new Date(now),
-		}),
+		runEdge(
+			convertPersonalOrg({
+				env,
+				personId,
+				newHandle: 'batch-new',
+				now: new Date(now),
+			}),
+		),
 	).rejects.toThrow('token owner write failed')
 	expect(conversionSnapshot(sqlite)).toEqual(before)
 	expect(hubMock.calls.some((call) => call.startsWith('import:'))).toBe(true)
@@ -911,12 +938,14 @@ test('a failed email followup reports committed conversion instead of offering a
 	sqlite.exec(
 		`CREATE TRIGGER fail_conversion_inbox BEFORE INSERT ON email_inboxes BEGIN SELECT RAISE(ABORT, 'inbox unavailable'); END`,
 	)
-	const result = await convertPersonalOrg({
-		env,
-		personId,
-		newHandle: 'followup-new',
-		now: new Date(now),
-	})
+	const result = await runEdge(
+		convertPersonalOrg({
+			env,
+			personId,
+			newHandle: 'followup-new',
+			now: new Date(now),
+		}),
+	)
 	expect(result.followUpFailures).toContain('email_inbox')
 	expect(
 		await db
@@ -929,6 +958,6 @@ test('a failed email followup reports committed conversion instead of offering a
 		username: 'followup-new',
 		personal_org_id: result.newPersonalOrgId,
 	})
-	expect(await isPersonalOrg(db, result.convertedOrgId)).toBe(false)
-	expect(await isPersonalOrg(db, result.newPersonalOrgId)).toBe(true)
+	expect(await runEdge(isPersonalOrg(db, result.convertedOrgId))).toBe(false)
+	expect(await runEdge(isPersonalOrg(db, result.newPersonalOrgId))).toBe(true)
 })

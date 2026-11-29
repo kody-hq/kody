@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { sqlSourcesOf, isState } from '@kody-internal/shared/state-machine.ts'
 import { followState } from './follow-state.ts'
 import {
@@ -80,7 +82,7 @@ function nullableString(value: unknown) {
 	return text === '' ? null : text
 }
 
-export async function insertFollow(
+export const insertFollow = Effect.fn('follow/repo.insertFollow')(function* (
 	db: D1Database,
 	row: {
 		id: string
@@ -96,78 +98,91 @@ export async function insertFollow(
 		publishedEnabled?: boolean
 		pushedEnabled?: boolean
 	},
-): Promise<void> {
-	await db
-		.prepare(
-			`INSERT INTO follows (
+): Effect.fn.Return<void, unknown> {
+	yield* d1('follow/repo.insertFollow.run', () =>
+		db
+			.prepare(
+				`INSERT INTO follows (
 				id, follower_org_id, creator_user_id, creator_profile_id, target_kind,
 				target_owner_id, target_id, target_name, status, published_enabled,
 				pushed_enabled, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
-		)
-		.bind(
-			row.id,
-			row.followerOrgId,
-			row.creatorUserId,
-			row.creatorProfileId ?? null,
-			row.targetKind,
-			row.targetOwnerId,
-			row.targetId,
-			row.targetName,
-			row.publishedEnabled === false ? 0 : 1,
-			row.pushedEnabled === false ? 0 : 1,
-			row.createdAt,
-			row.createdAt,
-		)
-		.run()
-}
+			)
+			.bind(
+				row.id,
+				row.followerOrgId,
+				row.creatorUserId,
+				row.creatorProfileId ?? null,
+				row.targetKind,
+				row.targetOwnerId,
+				row.targetId,
+				row.targetName,
+				row.publishedEnabled === false ? 0 : 1,
+				row.pushedEnabled === false ? 0 : 1,
+				row.createdAt,
+				row.createdAt,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function getFollowByTarget(
-	db: D1Database,
-	input: {
-		followerOrgId: string
-		targetKind: FollowTargetKind
-		targetId: string
-	},
-): Promise<FollowRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${followColumns}
+export const getFollowByTarget = Effect.fn('follow/repo.getFollowByTarget')(
+	function* (
+		db: D1Database,
+		input: {
+			followerOrgId: string
+			targetKind: FollowTargetKind
+			targetId: string
+		},
+	): Effect.fn.Return<FollowRecord | null, unknown> {
+		const row = yield* d1('follow/repo.getFollowByTarget.first', () =>
+			db
+				.prepare(
+					`SELECT ${followColumns}
 			FROM follows
 			WHERE follower_org_id = ? AND target_kind = ? AND target_id = ?`,
-		)
-		.bind(input.followerOrgId, input.targetKind, input.targetId)
-		.first<Record<string, unknown>>()
-	return row ? mapFollow(row) : null
-}
+				)
+				.bind(input.followerOrgId, input.targetKind, input.targetId)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row ? mapFollow(row) : null
+	},
+)
 
-export async function listFollowsByFollower(
+export const listFollowsByFollower = Effect.fn(
+	'follow/repo.listFollowsByFollower',
+)(function* (
 	db: D1Database,
 	followerOrgId: string,
-): Promise<Array<FollowRecord>> {
-	const result = await db
-		.prepare(
-			`SELECT ${followColumns}
+): Effect.fn.Return<Array<FollowRecord>, unknown> {
+	const result = yield* d1('follow/repo.listFollowsByFollower.all', () =>
+		db
+			.prepare(
+				`SELECT ${followColumns}
 			FROM follows
 			WHERE follower_org_id = ?
 			ORDER BY created_at DESC, id ASC`,
-		)
-		.bind(followerOrgId)
-		.all<Record<string, unknown>>()
+			)
+			.bind(followerOrgId)
+			.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(mapFollow)
-}
+})
 
 /**
  * True when any org the person is a live member of follows the target,
  * active or paused.
  */
-export async function viewerOrgsFollowTarget(
+export const viewerOrgsFollowTarget = Effect.fn(
+	'follow/repo.viewerOrgsFollowTarget',
+)(function* (
 	db: D1Database,
 	input: { personId: string; targetKind: FollowTargetKind; targetId: string },
-): Promise<boolean> {
-	const row = await db
-		.prepare(
-			`SELECT 1 AS ok
+): Effect.fn.Return<boolean, unknown> {
+	const row = yield* d1('follow/repo.viewerOrgsFollowTarget.first', () =>
+		db
+			.prepare(
+				`SELECT 1 AS ok
 			FROM follows f
 			INNER JOIN org_memberships m
 				ON m.org_id = f.follower_org_id
@@ -175,46 +190,53 @@ export async function viewerOrgsFollowTarget(
 				AND m.deleted_at IS NULL
 			WHERE f.target_kind = ? AND f.target_id = ?
 			LIMIT 1`,
-		)
-		.bind(input.personId, input.targetKind, input.targetId)
-		.first<{ ok: number }>()
+			)
+			.bind(input.personId, input.targetKind, input.targetId)
+			.first<{ ok: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row != null
-}
+})
 
-export async function listActiveFollowsByTarget(
+export const listActiveFollowsByTarget = Effect.fn(
+	'follow/repo.listActiveFollowsByTarget',
+)(function* (
 	db: D1Database,
 	input: { targetKind: FollowTargetKind; targetId: string },
-): Promise<Array<FollowRecord>> {
-	const result = await db
-		.prepare(
-			`SELECT ${followColumns}
+): Effect.fn.Return<Array<FollowRecord>, unknown> {
+	const result = yield* d1('follow/repo.listActiveFollowsByTarget.all', () =>
+		db
+			.prepare(
+				`SELECT ${followColumns}
 			FROM follows
 			WHERE target_kind = ? AND target_id = ? AND status = 'active'`,
-		)
-		.bind(input.targetKind, input.targetId)
-		.all<Record<string, unknown>>()
+			)
+			.bind(input.targetKind, input.targetId)
+			.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(mapFollow)
-}
+})
 
-export async function pauseFollow(
+export const pauseFollow = Effect.fn('follow/repo.pauseFollow')(function* (
 	db: D1Database,
 	input: { id: string; pausedAt: string; reason: FollowPauseReason },
-): Promise<void> {
-	await db
-		.prepare(
-			`UPDATE follows
+): Effect.fn.Return<void, unknown> {
+	yield* d1('follow/repo.pauseFollow.run', () =>
+		db
+			.prepare(
+				`UPDATE follows
 			SET status = 'paused', paused_at = ?, paused_reason = ?, updated_at = ?
 			WHERE id = ? AND status IN ${pauseGuard}`,
-		)
-		.bind(input.pausedAt, input.reason, input.pausedAt, input.id)
-		.run()
-}
+			)
+			.bind(input.pausedAt, input.reason, input.pausedAt, input.id)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Resume a paused follow for the given creator. Returns false when the row is
  * no longer paused (another caller resumed it, or it was deleted).
  */
-export async function resumeFollow(
+export const resumeFollow = Effect.fn('follow/repo.resumeFollow')(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -222,30 +244,34 @@ export async function resumeFollow(
 		creatorUserId: string
 		creatorProfileId?: string | null
 	},
-): Promise<boolean> {
-	const result = await db
-		.prepare(
-			`UPDATE follows
+): Effect.fn.Return<boolean, unknown> {
+	const result = yield* d1('follow/repo.resumeFollow.run', () =>
+		db
+			.prepare(
+				`UPDATE follows
 			SET status = 'active', paused_at = NULL, paused_reason = NULL,
 				creator_user_id = ?, creator_profile_id = ?, updated_at = ?
 			WHERE id = ? AND status IN ${resumeGuard}`,
-		)
-		.bind(
-			input.creatorUserId,
-			input.creatorProfileId ?? null,
-			input.updatedAt,
-			input.id,
-		)
-		.run()
+			)
+			.bind(
+				input.creatorUserId,
+				input.creatorProfileId ?? null,
+				input.updatedAt,
+				input.id,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 /**
  * Active followAdd retargets delivery access to the caller who just passed
  * create checks. Returns false when the row is no longer active (for example
  * delivery paused it between the read and this write).
  */
-export async function retargetFollowCreator(
+export const retargetFollowCreator = Effect.fn(
+	'follow/repo.retargetFollowCreator',
+)(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -253,79 +279,95 @@ export async function retargetFollowCreator(
 		creatorUserId: string
 		creatorProfileId?: string | null
 	},
-): Promise<boolean> {
-	const result = await db
-		.prepare(
-			`UPDATE follows
+): Effect.fn.Return<boolean, unknown> {
+	const result = yield* d1('follow/repo.retargetFollowCreator.run', () =>
+		db
+			.prepare(
+				`UPDATE follows
 			SET creator_user_id = ?, creator_profile_id = ?, updated_at = ?
 			WHERE id = ? AND status = 'active'`,
-		)
-		.bind(
-			input.creatorUserId,
-			input.creatorProfileId ?? null,
-			input.updatedAt,
-			input.id,
-		)
-		.run()
+			)
+			.bind(
+				input.creatorUserId,
+				input.creatorProfileId ?? null,
+				input.updatedAt,
+				input.id,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function setFollowEvents(
-	db: D1Database,
-	input: {
-		id: string
-		publishedEnabled: boolean
-		pushedEnabled: boolean
-		updatedAt: string
-	},
-): Promise<void> {
-	await db
-		.prepare(
-			`UPDATE follows
+export const setFollowEvents = Effect.fn('follow/repo.setFollowEvents')(
+	function* (
+		db: D1Database,
+		input: {
+			id: string
+			publishedEnabled: boolean
+			pushedEnabled: boolean
+			updatedAt: string
+		},
+	): Effect.fn.Return<void, unknown> {
+		yield* d1('follow/repo.setFollowEvents.run', () =>
+			db
+				.prepare(
+					`UPDATE follows
 			SET published_enabled = ?, pushed_enabled = ?, updated_at = ?
 			WHERE id = ?`,
-		)
-		.bind(
-			input.publishedEnabled ? 1 : 0,
-			input.pushedEnabled ? 1 : 0,
-			input.updatedAt,
-			input.id,
-		)
-		.run()
-}
+				)
+				.bind(
+					input.publishedEnabled ? 1 : 0,
+					input.pushedEnabled ? 1 : 0,
+					input.updatedAt,
+					input.id,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
-export async function getFollowForOrg(
-	db: D1Database,
-	input: { followerOrgId: string; id: string },
-): Promise<FollowRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${followColumns}
+export const getFollowForOrg = Effect.fn('follow/repo.getFollowForOrg')(
+	function* (
+		db: D1Database,
+		input: { followerOrgId: string; id: string },
+	): Effect.fn.Return<FollowRecord | null, unknown> {
+		const row = yield* d1('follow/repo.getFollowForOrg.first', () =>
+			db
+				.prepare(
+					`SELECT ${followColumns}
 			FROM follows
 			WHERE follower_org_id = ? AND id = ?`,
-		)
-		.bind(input.followerOrgId, input.id)
-		.first<Record<string, unknown>>()
-	return row ? mapFollow(row) : null
-}
+				)
+				.bind(input.followerOrgId, input.id)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row ? mapFollow(row) : null
+	},
+)
 
 /** Deletes one follow owned by `followerOrgId`. False when it was not there. */
-export async function deleteFollowForOrg(
-	db: D1Database,
-	input: { followerOrgId: string; id: string },
-): Promise<boolean> {
-	const result = await db
-		.prepare(`DELETE FROM follows WHERE follower_org_id = ? AND id = ?`)
-		.bind(input.followerOrgId, input.id)
-		.run()
-	await db
-		.prepare(
-			`DELETE FROM follow_recent_updates WHERE follower_org_id = ? AND follow_id = ?`,
-		)
-		.bind(input.followerOrgId, input.id)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
+export const deleteFollowForOrg = Effect.fn('follow/repo.deleteFollowForOrg')(
+	function* (
+		db: D1Database,
+		input: { followerOrgId: string; id: string },
+	): Effect.fn.Return<boolean, unknown> {
+		const result = yield* d1('follow/repo.deleteFollowForOrg.run', () =>
+			db
+				.prepare(`DELETE FROM follows WHERE follower_org_id = ? AND id = ?`)
+				.bind(input.followerOrgId, input.id)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		yield* d1('follow/repo.deleteFollowForOrg.run', () =>
+			db
+				.prepare(
+					`DELETE FROM follow_recent_updates WHERE follower_org_id = ? AND follow_id = ?`,
+				)
+				.bind(input.followerOrgId, input.id)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
 /**
  * Store one unhandled follow event for the follow's own org. A retried
@@ -333,7 +375,9 @@ export async function deleteFollowForOrg(
  * belongs to another org stores nothing, and only the newest
  * {@link followRecentUpdatesPerFollow} rows per follow are kept.
  */
-export async function insertFollowRecentUpdate(
+export const insertFollowRecentUpdate = Effect.fn(
+	'follow/repo.insertFollowRecentUpdate',
+)(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -344,10 +388,11 @@ export async function insertFollowRecentUpdate(
 		occurredAt: string
 		createdAt: string
 	},
-): Promise<boolean> {
-	const inserted = await db
-		.prepare(
-			`INSERT OR IGNORE INTO follow_recent_updates (
+): Effect.fn.Return<boolean, unknown> {
+	const inserted = yield* d1('follow/repo.insertFollowRecentUpdate.run', () =>
+		db
+			.prepare(
+				`INSERT OR IGNORE INTO follow_recent_updates (
 				id, follower_org_id, follow_id, event, dedupe_key, detail_json,
 				occurred_at, created_at
 			)
@@ -355,44 +400,50 @@ export async function insertFollowRecentUpdate(
 			WHERE EXISTS (
 				SELECT 1 FROM follows WHERE id = ? AND follower_org_id = ?
 			)`,
-		)
-		.bind(
-			input.id,
-			input.followerOrgId,
-			input.followId,
-			input.detail.event,
-			input.dedupeKey,
-			JSON.stringify(input.detail),
-			input.occurredAt,
-			input.createdAt,
-			input.followId,
-			input.followerOrgId,
-		)
-		.run()
-	await db
-		.prepare(
-			`DELETE FROM follow_recent_updates
+			)
+			.bind(
+				input.id,
+				input.followerOrgId,
+				input.followId,
+				input.detail.event,
+				input.dedupeKey,
+				JSON.stringify(input.detail),
+				input.occurredAt,
+				input.createdAt,
+				input.followId,
+				input.followerOrgId,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('follow/repo.insertFollowRecentUpdate.run', () =>
+		db
+			.prepare(
+				`DELETE FROM follow_recent_updates
 			WHERE follow_id = ? AND id NOT IN (
 				SELECT id FROM follow_recent_updates
 				WHERE follow_id = ?
 				ORDER BY occurred_at DESC, created_at DESC, id DESC
 				LIMIT ?
 			)`,
-		)
-		.bind(input.followId, input.followId, followRecentUpdatesPerFollow)
-		.run()
+			)
+			.bind(input.followId, input.followId, followRecentUpdatesPerFollow)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (inserted.meta.changes ?? 0) > 0
-}
+})
 
 /** Newest first. Only rows whose follow still belongs to the same org. */
-export async function listFollowRecentUpdates(
+export const listFollowRecentUpdates = Effect.fn(
+	'follow/repo.listFollowRecentUpdates',
+)(function* (
 	db: D1Database,
 	input: { followerOrgId: string; followId?: string; limit: number },
-): Promise<Array<FollowRecentUpdateRecord>> {
+): Effect.fn.Return<Array<FollowRecentUpdateRecord>, unknown> {
 	const byFollow = input.followId !== undefined
-	const result = await db
-		.prepare(
-			`SELECT u.id, u.follow_id, u.detail_json, u.occurred_at,
+	const result = yield* d1('follow/repo.listFollowRecentUpdates.all', () =>
+		db
+			.prepare(
+				`SELECT u.id, u.follow_id, u.detail_json, u.occurred_at,
 				f.target_name, f.target_kind
 			FROM follow_recent_updates u
 			JOIN follows f
@@ -400,17 +451,18 @@ export async function listFollowRecentUpdates(
 			WHERE u.follower_org_id = ?${byFollow ? ' AND u.follow_id = ?' : ''}
 			ORDER BY u.occurred_at DESC, u.created_at DESC, u.id DESC
 			LIMIT ?`,
-		)
-		.bind(
-			input.followerOrgId,
-			...(byFollow ? [input.followId] : []),
-			input.limit,
-		)
-		.all<Record<string, unknown>>()
+			)
+			.bind(
+				input.followerOrgId,
+				...(byFollow ? [input.followId] : []),
+				input.limit,
+			)
+			.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	const records: Array<FollowRecentUpdateRecord> = []
 	for (const row of result.results ?? []) {
 		const kind = String(row['target_kind'])
-		const detail = parseRecentUpdateDetail(row['detail_json'])
+		const detail = yield* parseRecentUpdateDetail(row['detail_json'])
 		if (!isFollowTargetKind(kind) || !detail) continue
 		records.push({
 			id: String(row['id']),
@@ -422,73 +474,99 @@ export async function listFollowRecentUpdates(
 		})
 	}
 	return records
-}
+})
 
-function parseRecentUpdateDetail(
+const parseRecentUpdateDetail = Effect.fn(
+	'follow/repo.parseRecentUpdateDetail',
+)(function* (
 	value: unknown,
-): FollowRecentUpdateDetail | null {
-	try {
+): Effect.fn.Return<FollowRecentUpdateDetail | null, unknown> {
+	return yield* Effect.gen(function* () {
 		const parsed = JSON.parse(String(value)) as FollowRecentUpdateDetail
 		return parsed.event === 'published' || parsed.event === 'pushed'
 			? parsed
 			: null
-	} catch {
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				void cause
+
+				return null
+			}),
+		),
+	)
+})
 
 /** Drop rows stored before the cutoff and rows whose follow is gone. */
-export async function deleteStaleFollowRecentUpdates(
+export const deleteStaleFollowRecentUpdates = Effect.fn(
+	'follow/repo.deleteStaleFollowRecentUpdates',
+)(function* (
 	db: D1Database,
 	cutoffIso: string,
-): Promise<number> {
-	const result = await db
-		.prepare(
-			`DELETE FROM follow_recent_updates
+): Effect.fn.Return<number, unknown> {
+	const result = yield* d1(
+		'follow/repo.deleteStaleFollowRecentUpdates.run',
+		() =>
+			db
+				.prepare(
+					`DELETE FROM follow_recent_updates
 			WHERE created_at <= ?
 				OR NOT EXISTS (
 					SELECT 1 FROM follows f
 					WHERE f.id = follow_recent_updates.follow_id
 						AND f.follower_org_id = follow_recent_updates.follower_org_id
 				)`,
-		)
-		.bind(cutoffIso)
-		.run()
+				)
+				.bind(cutoffIso)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.meta.changes ?? 0
-}
+})
 
-export async function markFollowDeliverySkip(
+export const markFollowDeliverySkip = Effect.fn(
+	'follow/repo.markFollowDeliverySkip',
+)(function* (
 	db: D1Database,
 	input: { id: string; reason: string; skippedAt: string },
-): Promise<void> {
-	await db
-		.prepare(
-			`UPDATE follows
+): Effect.fn.Return<void, unknown> {
+	yield* d1('follow/repo.markFollowDeliverySkip.run', () =>
+		db
+			.prepare(
+				`UPDATE follows
 			SET last_delivery_skip_reason = ?, last_delivery_skip_at = ?, updated_at = ?
 			WHERE id = ?`,
-		)
-		.bind(input.reason, input.skippedAt, input.skippedAt, input.id)
-		.run()
-}
+			)
+			.bind(input.reason, input.skippedAt, input.skippedAt, input.id)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function deletePausedFollowsBefore(
+export const deletePausedFollowsBefore = Effect.fn(
+	'follow/repo.deletePausedFollowsBefore',
+)(function* (
 	db: D1Database,
 	cutoffIso: string,
-): Promise<number> {
-	const result = await db
-		.prepare(
-			`DELETE FROM follows
+): Effect.fn.Return<number, unknown> {
+	const result = yield* d1('follow/repo.deletePausedFollowsBefore.run', () =>
+		db
+			.prepare(
+				`DELETE FROM follows
 			WHERE status = 'paused' AND paused_at IS NOT NULL AND paused_at <= ?`,
-		)
-		.bind(cutoffIso)
-		.run()
+			)
+			.bind(cutoffIso)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.meta.changes ?? 0
-}
+})
 
-function mapPending(row: Record<string, unknown>): FollowPushPending {
+const mapPending = Effect.fn('follow/repo.mapPending')(function* (
+	row: Record<string, unknown>,
+): Effect.fn.Return<FollowPushPending, unknown> {
 	const kind = String(row['target_kind'])
 	if (!isFollowTargetKind(kind)) {
-		throw new Error(`Invalid follow push target kind: ${kind}`)
+		return yield* Effect.fail(
+			new Error(`Invalid follow push target kind: ${kind}`),
+		)
 	}
 	return {
 		targetKind: kind,
@@ -497,24 +575,32 @@ function mapPending(row: Record<string, unknown>): FollowPushPending {
 		beforeCommit: nullableString(row['before_commit']),
 		afterCommit: nullableString(row['after_commit']),
 		ref: String(row['ref']),
-		commits: parseCommits(row['commits_json']),
+		commits: yield* parseCommits(row['commits_json']),
 		totalCommitsCount: Number(row['total_commits_count'] ?? 0),
 		updatedAt: String(row['updated_at']),
 		revision: Number(row['revision'] ?? 0),
 		generation: String(row['generation'] ?? ''),
 	}
-}
+})
 
-function parseCommits(value: unknown): Array<FollowPushCommit> {
+const parseCommits = Effect.fn('follow/repo.parseCommits')(function* (
+	value: unknown,
+): Effect.fn.Return<Array<FollowPushCommit>, unknown> {
 	if (typeof value !== 'string' || !value) return []
-	try {
+	return yield* Effect.gen(function* () {
 		const parsed = JSON.parse(value) as unknown
 		if (!Array.isArray(parsed)) return []
 		return parsed.filter(isFollowPushCommit)
-	} catch {
-		return []
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				void cause
+
+				return []
+			}),
+		),
+	)
+})
 
 function isFollowPushCommit(value: unknown): value is FollowPushCommit {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -522,22 +608,26 @@ function isFollowPushCommit(value: unknown): value is FollowPushCommit {
 	return typeof record['id'] === 'string'
 }
 
-export async function getFollowPushPending(
+export const getFollowPushPending = Effect.fn(
+	'follow/repo.getFollowPushPending',
+)(function* (
 	db: D1Database,
 	input: { targetKind: FollowTargetKind; targetId: string },
-): Promise<FollowPushPending | null> {
-	const row = await db
-		.prepare(
-			`SELECT target_kind, target_id, window_started_at, before_commit,
+): Effect.fn.Return<FollowPushPending | null, unknown> {
+	const row = yield* d1('follow/repo.getFollowPushPending.first', () =>
+		db
+			.prepare(
+				`SELECT target_kind, target_id, window_started_at, before_commit,
 				after_commit, ref, commits_json, total_commits_count, updated_at,
 				revision, generation
 			FROM follow_push_pending
 			WHERE target_kind = ? AND target_id = ?`,
-		)
-		.bind(input.targetKind, input.targetId)
-		.first<Record<string, unknown>>()
-	return row ? mapPending(row) : null
-}
+			)
+			.bind(input.targetKind, input.targetId)
+			.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
+	return row ? yield* mapPending(row) : null
+})
 
 /**
  * Write the open window with compare-and-swap. `expected === null` means the
@@ -549,11 +639,13 @@ export async function getFollowPushPending(
  * means a concurrent writer won; the caller re-reads and merges. `updated_at`
  * stays webhook event time for tip ordering and may not change on a write.
  */
-export async function upsertFollowPushPending(
+export const upsertFollowPushPending = Effect.fn(
+	'follow/repo.upsertFollowPushPending',
+)(function* (
 	db: D1Database,
 	row: FollowPushPending,
 	expected: Pick<FollowPushPending, 'revision' | 'generation'> | null,
-): Promise<boolean> {
+): Effect.fn.Return<boolean, unknown> {
 	const values = [
 		row.windowStartedAt,
 		row.beforeCommit,
@@ -565,20 +657,23 @@ export async function upsertFollowPushPending(
 	]
 	const result =
 		expected === null
-			? await db
-					.prepare(
-						`INSERT INTO follow_push_pending (
+			? yield* d1('follow/repo.upsertFollowPushPending.run', () =>
+					db
+						.prepare(
+							`INSERT INTO follow_push_pending (
 							target_kind, target_id, window_started_at, before_commit,
 							after_commit, ref, commits_json, total_commits_count, updated_at,
 							revision, generation
 						) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
 						ON CONFLICT (target_kind, target_id) DO NOTHING`,
-					)
-					.bind(row.targetKind, row.targetId, ...values, crypto.randomUUID())
-					.run()
-			: await db
-					.prepare(
-						`UPDATE follow_push_pending SET
+						)
+						.bind(row.targetKind, row.targetId, ...values, crypto.randomUUID())
+						.run(),
+				).pipe(Effect.mapError(outboundCause))
+			: yield* d1('follow/repo.upsertFollowPushPending.run', () =>
+					db
+						.prepare(
+							`UPDATE follow_push_pending SET
 							window_started_at = ?,
 							before_commit = ?,
 							after_commit = ?,
@@ -589,57 +684,71 @@ export async function upsertFollowPushPending(
 							revision = revision + 1
 						WHERE target_kind = ? AND target_id = ?
 							AND revision = ? AND generation = ?`,
-					)
-					.bind(
-						...values,
-						row.targetKind,
-						row.targetId,
-						expected.revision,
-						expected.generation,
-					)
-					.run()
+						)
+						.bind(
+							...values,
+							row.targetKind,
+							row.targetId,
+							expected.revision,
+							expected.generation,
+						)
+						.run(),
+				).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function listDueFollowPushPending(
+export const listDueFollowPushPending = Effect.fn(
+	'follow/repo.listDueFollowPushPending',
+)(function* (
 	db: D1Database,
 	cutoffIso: string,
-): Promise<Array<FollowPushPending>> {
-	const result = await db
-		.prepare(
-			`SELECT target_kind, target_id, window_started_at, before_commit,
+): Effect.fn.Return<Array<FollowPushPending>, unknown> {
+	const result = yield* d1('follow/repo.listDueFollowPushPending.all', () =>
+		db
+			.prepare(
+				`SELECT target_kind, target_id, window_started_at, before_commit,
 				after_commit, ref, commits_json, total_commits_count, updated_at,
 				revision, generation
 			FROM follow_push_pending
 			WHERE window_started_at <= ?`,
-		)
-		.bind(cutoffIso)
-		.all<Record<string, unknown>>()
-	return (result.results ?? []).map(mapPending)
-}
+			)
+			.bind(cutoffIso)
+			.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
+	return yield* Effect.forEach(result.results ?? [], mapPending, {
+		concurrency: 1,
+	})
+})
 
 /** Deletes the flushed snapshot only when no newer write replaced it. */
-export async function deleteFollowPushPendingIfUnchanged(
+export const deleteFollowPushPendingIfUnchanged = Effect.fn(
+	'follow/repo.deleteFollowPushPendingIfUnchanged',
+)(function* (
 	db: D1Database,
 	row: Pick<
 		FollowPushPending,
 		'targetKind' | 'targetId' | 'revision' | 'generation'
 	>,
-): Promise<boolean> {
-	const result = await db
-		.prepare(
-			`DELETE FROM follow_push_pending
+): Effect.fn.Return<boolean, unknown> {
+	const result = yield* d1(
+		'follow/repo.deleteFollowPushPendingIfUnchanged.run',
+		() =>
+			db
+				.prepare(
+					`DELETE FROM follow_push_pending
 			WHERE target_kind = ? AND target_id = ? AND revision = ?
 				AND generation = ?`,
-		)
-		.bind(row.targetKind, row.targetId, row.revision, row.generation)
-		.run()
+				)
+				.bind(row.targetKind, row.targetId, row.revision, row.generation)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function ensureFollowTables(db: D1Database) {
-	const statements = [
-		`CREATE TABLE IF NOT EXISTS follows (
+export const ensureFollowTables = Effect.fn('follow/repo.ensureFollowTables')(
+	function* (db: D1Database) {
+		const statements = [
+			`CREATE TABLE IF NOT EXISTS follows (
 			id TEXT PRIMARY KEY NOT NULL,
 			follower_org_id TEXT NOT NULL,
 			creator_user_id TEXT NOT NULL,
@@ -659,13 +768,13 @@ export async function ensureFollowTables(db: D1Database) {
 			updated_at TEXT NOT NULL,
 			UNIQUE (follower_org_id, target_kind, target_id)
 		)`,
-		`CREATE INDEX IF NOT EXISTS follows_target_idx
+			`CREATE INDEX IF NOT EXISTS follows_target_idx
 			ON follows (target_kind, target_id, status)`,
-		`CREATE INDEX IF NOT EXISTS follows_paused_idx
+			`CREATE INDEX IF NOT EXISTS follows_paused_idx
 			ON follows (status, paused_at)`,
-		`CREATE INDEX IF NOT EXISTS follows_follower_idx
+			`CREATE INDEX IF NOT EXISTS follows_follower_idx
 			ON follows (follower_org_id, created_at)`,
-		`CREATE TABLE IF NOT EXISTS follow_push_pending (
+			`CREATE TABLE IF NOT EXISTS follow_push_pending (
 			target_kind TEXT NOT NULL CHECK (target_kind IN ('package', 'repo')),
 			target_id TEXT NOT NULL,
 			window_started_at TEXT NOT NULL,
@@ -679,7 +788,7 @@ export async function ensureFollowTables(db: D1Database) {
 			generation TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (target_kind, target_id)
 		)`,
-		`CREATE TABLE IF NOT EXISTS follow_recent_updates (
+			`CREATE TABLE IF NOT EXISTS follow_recent_updates (
 			id TEXT PRIMARY KEY NOT NULL,
 			follower_org_id TEXT NOT NULL,
 			follow_id TEXT NOT NULL,
@@ -690,14 +799,17 @@ export async function ensureFollowTables(db: D1Database) {
 			created_at TEXT NOT NULL,
 			UNIQUE (follow_id, dedupe_key)
 		)`,
-		`CREATE INDEX IF NOT EXISTS follow_recent_updates_org_idx
+			`CREATE INDEX IF NOT EXISTS follow_recent_updates_org_idx
 			ON follow_recent_updates (follower_org_id, occurred_at)`,
-		`CREATE INDEX IF NOT EXISTS follow_recent_updates_follow_idx
+			`CREATE INDEX IF NOT EXISTS follow_recent_updates_follow_idx
 			ON follow_recent_updates (follow_id, occurred_at)`,
-		`CREATE INDEX IF NOT EXISTS follow_recent_updates_created_idx
+			`CREATE INDEX IF NOT EXISTS follow_recent_updates_created_idx
 			ON follow_recent_updates (created_at)`,
-	]
-	for (const statement of statements) {
-		await db.prepare(statement).run()
-	}
-}
+		]
+		for (const statement of statements) {
+			yield* d1('follow/repo.ensureFollowTables.run', () =>
+				db.prepare(statement).run(),
+			).pipe(Effect.mapError(outboundCause))
+		}
+	},
+)

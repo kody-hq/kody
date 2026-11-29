@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -41,14 +42,16 @@ async function seed() {
 	const db = withAccessEpochWriteGuard(createD1FromSqlite(sqlite))
 	const creatorId = testStableUserIdFromEmail('creator@example.com')
 	const memberId = testStableUserIdFromEmail('member@example.com')
-	const org = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'expiry-co',
-		displayName: 'Expiry Co',
-		createdByUserId: creatorId,
-		audit: createTestOrgAuditWriter(),
-	})
+	const org = await runEdge(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'expiry-co',
+			displayName: 'Expiry Co',
+			createdByUserId: creatorId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	sqlite
 		.prepare(
 			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
@@ -72,26 +75,30 @@ async function seed() {
 		resourceId: string,
 		expiresAt?: string | null,
 	) =>
-		upsertGrant({
-			db,
-			orgId: org.id,
-			resourceType: 'package',
-			resourceId,
-			family: 'package',
-			subject,
-			preset: 'use',
-			permissions: null,
-			createdByUserId: creatorId,
-			...(expiresAt === undefined ? {} : { expiresAt }),
-			audit: createTestOrgAuditWriter(),
-		})
+		runEdge(
+			upsertGrant({
+				db,
+				orgId: org.id,
+				resourceType: 'package',
+				resourceId,
+				family: 'package',
+				subject,
+				preset: 'use',
+				permissions: null,
+				createdByUserId: creatorId,
+				...(expiresAt === undefined ? {} : { expiresAt }),
+				audit: createTestOrgAuditWriter(),
+			}),
+		)
 	const compile = () =>
-		compileAccessForActor({
-			db,
-			orgId: ownerIdFromStored(String(org.id)),
-			userId: memberId,
-			role: 'member',
-		})
+		runEdge(
+			compileAccessForActor({
+				db,
+				orgId: ownerIdFromStored(String(org.id)),
+				userId: memberId,
+				role: 'member',
+			}),
+		)
 	return { sqlite, db, org, memberId, grant, compile }
 }
 
@@ -158,7 +165,9 @@ test('a request context recompiles its permissions once a grant expires', async 
 		credential: { profileId: null },
 	} as unknown as AuthRequestContext
 	const canRead = async () =>
-		(await computeEffectivePermissions({ env, request })).resourcePermissions
+		(
+			await runEdge(computeEffectivePermissions({ env, request }))
+		).resourcePermissions
 			.get('package:p-ctx')
 			?.has('package:read') ?? false
 	expect(await canRead()).toBe(true)
@@ -195,7 +204,7 @@ test('profile subject rows never reach a person and are not listed', async () =>
 		)
 		.run()
 	expect(readable(await compile(), 'p-profile')).toBe(false)
-	expect(await listGrants({ db, orgId: org.id })).toEqual([])
+	expect(await runEdge(listGrants({ db, orgId: org.id }))).toEqual([])
 })
 
 test('rewriting a grant keeps a live expiry, clears on null, and restarts an expired one', async () => {
@@ -208,7 +217,7 @@ test('rewriting a grant keeps a live expiry, clears on null, and restarts an exp
 	await grant(subject, 'p-edit', later)
 	vi.setSystemTime(new Date(later))
 	expect((await grant(subject, 'p-edit')).expiresAt).toBeNull()
-	const [listed] = await listGrants({ db, orgId: org.id })
+	const [listed] = await runEdge(listGrants({ db, orgId: org.id }))
 	expect(listed?.expiresAt).toBeNull()
 })
 

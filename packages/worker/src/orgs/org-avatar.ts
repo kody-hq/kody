@@ -1,3 +1,12 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import {
+	d1,
+	outbound,
+	outboundCause,
+	r2,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { routes } from '#universal/routes.ts'
@@ -68,114 +77,164 @@ export function buildOrgAvatarUrl(input: {
 	})
 }
 
-async function sha256Hex(bytes: Uint8Array) {
+const sha256Hex = Effect.fn('orgs/org-avatar.sha256Hex')(function* (
+	bytes: Uint8Array,
+) {
 	const copy = new Uint8Array(bytes.byteLength)
 	copy.set(bytes)
-	const digest = await crypto.subtle.digest('SHA-256', copy)
+	const digest = yield* outbound(
+		'orgs/org-avatar.sha256Hex.digest',
+		() => crypto.subtle.digest('SHA-256', copy),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
 	return toHex(new Uint8Array(digest))
-}
+})
 
-export async function saveOrgAvatar(input: {
-	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS'>
-	orgId: string
-	bytes: Uint8Array
-	contentType: UserAvatarOutputContentType
-}): Promise<string> {
-	const contentHash = await sha256Hex(input.bytes)
-	const r2Key = buildOrgAvatarR2Key({
-		orgId: input.orgId,
-		contentHash,
-		contentType: input.contentType,
-	})
-	const existing = await input.env.APP_DB.prepare(
-		`SELECT avatar_key FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(input.orgId)
-		.first<{ avatar_key: string | null }>()
-	if (!existing) {
-		throw new Error('Organization was not found.')
-	}
-	const previousKey =
-		existing.avatar_key == null ? null : String(existing.avatar_key)
-
-	await input.env.COMMUNITY_ASSETS.put(r2Key, input.bytes, {
-		httpMetadata: {
-			contentType: input.contentType,
-			cacheControl: orgAvatarCacheControl,
-		},
-		customMetadata: {
+export const saveOrgAvatar = Effect.fn('orgs/org-avatar.saveOrgAvatar')(
+	function* (input: {
+		env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS'>
+		orgId: string
+		bytes: Uint8Array
+		contentType: UserAvatarOutputContentType
+	}): Effect.fn.Return<string, unknown> {
+		const contentHash = yield* sha256Hex(input.bytes)
+		const r2Key = buildOrgAvatarR2Key({
 			orgId: input.orgId,
 			contentHash,
-		},
-	})
+			contentType: input.contentType,
+		})
+		const existing = yield* d1('orgs/org-avatar.saveOrgAvatar.first', () =>
+			input.env.APP_DB.prepare(
+				`SELECT avatar_key FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
+			)
+				.bind(input.orgId)
+				.first<{ avatar_key: string | null }>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!existing) {
+			return yield* Effect.fail(new Error('Organization was not found.'))
+		}
+		const previousKey =
+			existing.avatar_key == null ? null : String(existing.avatar_key)
 
-	const update = await input.env.APP_DB.prepare(
-		`UPDATE orgs
+		yield* r2('orgs/org-avatar.saveOrgAvatar.put', () =>
+			input.env.COMMUNITY_ASSETS.put(r2Key, input.bytes, {
+				httpMetadata: {
+					contentType: input.contentType,
+					cacheControl: orgAvatarCacheControl,
+				},
+				customMetadata: {
+					orgId: input.orgId,
+					contentHash,
+				},
+			}),
+		).pipe(Effect.mapError(outboundCause))
+
+		const update = yield* d1('orgs/org-avatar.saveOrgAvatar.run', () =>
+			input.env.APP_DB.prepare(
+				`UPDATE orgs
 		 SET avatar_key = ?, updated_at = ?
 		 WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-	)
-		.bind(r2Key, utcSqliteTimestamp(), input.orgId)
-		.run()
-	if ((update.meta.changes ?? 0) !== 1) {
-		await input.env.COMMUNITY_ASSETS.delete(r2Key)
-		throw new Error(
-			'Avatar write was rejected because organization state changed.',
-		)
-	}
-
-	if (previousKey && previousKey !== r2Key) {
-		try {
-			await input.env.COMMUNITY_ASSETS.delete(previousKey)
-		} catch (error) {
-			console.error('org-avatar-previous-delete-failed', previousKey, error)
+			)
+				.bind(r2Key, utcSqliteTimestamp(), input.orgId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		if ((update.meta.changes ?? 0) !== 1) {
+			yield* r2('orgs/org-avatar.saveOrgAvatar.delete', () =>
+				input.env.COMMUNITY_ASSETS.delete(r2Key),
+			).pipe(Effect.mapError(outboundCause))
+			return yield* Effect.fail(
+				new Error(
+					'Avatar write was rejected because organization state changed.',
+				),
+			)
 		}
-	}
 
-	return r2Key
-}
+		if (previousKey && previousKey !== r2Key) {
+			yield* Effect.gen(function* () {
+				yield* r2('orgs/org-avatar.saveOrgAvatar.delete', () =>
+					input.env.COMMUNITY_ASSETS.delete(previousKey),
+				).pipe(Effect.mapError(outboundCause))
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
 
-export async function deleteOrgAvatar(input: {
-	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS'>
-	orgId: string
-}): Promise<void> {
-	const existing = await input.env.APP_DB.prepare(
-		`SELECT avatar_key FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(input.orgId)
-		.first<{ avatar_key: string | null }>()
-	if (!existing) {
-		throw new Error('Organization was not found.')
-	}
-	const previousKey =
-		existing.avatar_key == null ? null : String(existing.avatar_key)
+						console.error(
+							'org-avatar-previous-delete-failed',
+							previousKey,
+							error,
+						)
+					}),
+				),
+			)
+		}
 
-	const update = await input.env.APP_DB.prepare(
-		`UPDATE orgs
+		return r2Key
+	},
+)
+
+export const deleteOrgAvatar = Effect.fn('orgs/org-avatar.deleteOrgAvatar')(
+	function* (input: {
+		env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS'>
+		orgId: string
+	}): Effect.fn.Return<void, unknown> {
+		const existing = yield* d1('orgs/org-avatar.deleteOrgAvatar.first', () =>
+			input.env.APP_DB.prepare(
+				`SELECT avatar_key FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
+			)
+				.bind(input.orgId)
+				.first<{ avatar_key: string | null }>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!existing) {
+			return yield* Effect.fail(new Error('Organization was not found.'))
+		}
+		const previousKey =
+			existing.avatar_key == null ? null : String(existing.avatar_key)
+
+		const update = yield* d1('orgs/org-avatar.deleteOrgAvatar.run', () =>
+			input.env.APP_DB.prepare(
+				`UPDATE orgs
 		 SET avatar_key = NULL, updated_at = ?
 		 WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-	)
-		.bind(utcSqliteTimestamp(), input.orgId)
-		.run()
-	if ((update.meta.changes ?? 0) !== 1) {
-		throw new Error(
-			'Avatar delete was rejected because organization state changed.',
+			)
+				.bind(utcSqliteTimestamp(), input.orgId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		if ((update.meta.changes ?? 0) !== 1) {
+			return yield* Effect.fail(
+				new Error(
+					'Avatar delete was rejected because organization state changed.',
+				),
+			)
+		}
+
+		if (!previousKey) return undefined
+		yield* Effect.gen(function* () {
+			yield* r2('orgs/org-avatar.deleteOrgAvatar.delete', () =>
+				input.env.COMMUNITY_ASSETS.delete(previousKey),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
+
+					console.error('org-avatar-delete-failed', previousKey, error)
+				}),
+			),
 		)
-	}
+	},
+)
 
-	if (!previousKey) return
-	try {
-		await input.env.COMMUNITY_ASSETS.delete(previousKey)
-	} catch (error) {
-		console.error('org-avatar-delete-failed', previousKey, error)
-	}
-}
-
-export async function getOrgAvatarObject(input: {
+export const getOrgAvatarObject = Effect.fn(
+	'orgs/org-avatar.getOrgAvatarObject',
+)(function* (input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	avatarKey: string
-}): Promise<R2ObjectBody | null> {
+}): Effect.fn.Return<R2ObjectBody | null, unknown> {
 	if (!input.avatarKey.startsWith(orgAvatarR2KeyPrefix)) {
 		return null
 	}
-	return await input.env.COMMUNITY_ASSETS.get(input.avatarKey)
-}
+	return yield* r2('orgs/org-avatar.getOrgAvatarObject.get', () =>
+		input.env.COMMUNITY_ASSETS.get(input.avatarKey),
+	).pipe(Effect.mapError(outboundCause))
+})

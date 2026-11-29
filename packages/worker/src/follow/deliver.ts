@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseListingOwnerUsername } from '#universal/community-links.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { deliverCommunityForkUpstreamUpdatedAlias } from '#worker/community/fork-upstream-updated-package-subscriptions.ts'
@@ -71,21 +74,23 @@ export type FollowDeliveryHooks = {
  * does not throw. An event no enabled package subscription handles is stored
  * as a Recent update for the follow (no credits), after the access recheck.
  */
-export async function deliverFollowRecords(input: {
+export const deliverFollowRecords = Effect.fn(
+	'follow/deliver.deliverFollowRecords',
+)(function* (input: {
 	env: Env
 	follows: ReadonlyArray<FollowRecord>
 	now: Date
 	published?: FollowPublishedDelivery
 	pushed?: FollowPushPending
 	hooks?: FollowDeliveryHooks
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const mode = input.published ? 'published' : input.pushed ? 'pushed' : null
-	if (!mode) return
+	if (!mode) return undefined
 	const nowIso = input.now.toISOString()
 	for (const follow of input.follows) {
 		if (follow.status !== 'active') continue
-		try {
-			await deliverOneFollow({
+		yield* Effect.gen(function* () {
+			yield* deliverOneFollow({
 				env: input.env,
 				follow,
 				nowIso,
@@ -93,149 +98,165 @@ export async function deliverFollowRecords(input: {
 				pushed: input.pushed,
 				hooks: input.hooks,
 			})
-		} catch (error) {
-			console.error('follow-delivery-failed', {
-				followId: follow.id,
-				error,
-			})
-		}
-	}
-}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
 
-async function deliverOneFollow(input: {
-	env: Env
-	follow: FollowRecord
-	nowIso: string
-	published?: FollowPublishedDelivery
-	pushed?: FollowPushPending
-	hooks?: FollowDeliveryHooks
-}) {
-	const loadTarget = input.hooks?.loadTarget ?? loadFollowTargetSnapshot
-	const resolveAccess =
-		input.hooks?.resolveAccess ?? resolveFollowDeliveryAccess
-	if (input.pushed && !input.follow.pushedEnabled) return
-	if (input.published && !input.follow.publishedEnabled) return
-	const target = await loadTarget(input.env.APP_DB, input.follow)
-	if (!target) {
-		await pauseFollow(input.env.APP_DB, {
-			id: input.follow.id,
-			pausedAt: input.nowIso,
-			reason: 'target_missing',
-		})
-		return
+					console.error('follow-delivery-failed', {
+						followId: follow.id,
+						error,
+					})
+				}),
+			),
+		)
 	}
-	const access = await resolveAccess({
-		env: input.env,
-		creatorUserId: input.follow.creatorUserId,
-		creatorProfileId: input.follow.creatorProfileId,
-		target,
-	})
-	if (!access.canCreate) {
-		await pauseFollow(input.env.APP_DB, {
-			id: input.follow.id,
-			pausedAt: input.nowIso,
-			reason: 'access_lost',
-		})
-		return
-	}
-	if (input.pushed) {
-		if (!access.canPush) return
-		const eventId = followPushedEventId()
-		const payload = buildFollowPushedEvent({
-			eventId,
-			target,
-			pending: input.pushed,
-		})
-		const pushed = input.pushed
-		const result = await invokeFollowTopic({
+})
+
+const deliverOneFollow = Effect.fn('follow/deliver.deliverOneFollow')(
+	function* (input: {
+		env: Env
+		follow: FollowRecord
+		nowIso: string
+		published?: FollowPublishedDelivery
+		pushed?: FollowPushPending
+		hooks?: FollowDeliveryHooks
+	}) {
+		const loadTarget = input.hooks?.loadTarget ?? loadFollowTargetSnapshot
+		const resolveAccess =
+			input.hooks?.resolveAccess ?? resolveFollowDeliveryAccess
+		if (input.pushed && !input.follow.pushedEnabled) return undefined
+		if (input.published && !input.follow.publishedEnabled) return undefined
+		const target = yield* loadTarget(input.env.APP_DB, input.follow)
+		if (!target) {
+			yield* pauseFollow(input.env.APP_DB, {
+				id: input.follow.id,
+				pausedAt: input.nowIso,
+				reason: 'target_missing',
+			})
+			return undefined
+		}
+		const access = yield* resolveAccess({
 			env: input.env,
-			follow: input.follow,
-			nowIso: input.nowIso,
-			topic: followPushedTopic,
-			payload,
-			hooks: input.hooks,
-			idempotencyKey: (packageId) =>
-				`follow-pushed:${input.follow.id}:${pushed.windowStartedAt}:${pushed.afterCommit}:${packageId}`,
+			creatorUserId: input.follow.creatorUserId,
+			creatorProfileId: input.follow.creatorProfileId,
+			target,
 		})
-		if (result === 'unhandled') {
-			await recordRecentUpdate({
+		if (!access.canCreate) {
+			yield* pauseFollow(input.env.APP_DB, {
+				id: input.follow.id,
+				pausedAt: input.nowIso,
+				reason: 'access_lost',
+			})
+			return undefined
+		}
+		if (input.pushed) {
+			if (!access.canPush) return undefined
+			const eventId = followPushedEventId()
+			const payload = buildFollowPushedEvent({
+				eventId,
+				target,
+				pending: input.pushed,
+			})
+			const pushed = input.pushed
+			const result = yield* invokeFollowTopic({
 				env: input.env,
 				follow: input.follow,
 				nowIso: input.nowIso,
-				dedupeKey: `pushed:${pushed.windowStartedAt}:${pushed.afterCommit}`,
-				occurredAt: pushed.updatedAt,
-				detail: {
-					event: 'pushed',
-					ref: pushed.ref,
-					afterCommit: pushed.afterCommit,
-					totalCommits: pushed.totalCommitsCount,
-					latestMessage: pushed.commits.at(-1)?.message ?? null,
-				},
+				topic: followPushedTopic,
+				payload,
+				hooks: input.hooks,
+				idempotencyKey: (packageId) =>
+					`follow-pushed:${input.follow.id}:${pushed.windowStartedAt}:${pushed.afterCommit}:${packageId}`,
 			})
+			if (result === 'unhandled') {
+				yield* recordRecentUpdate({
+					env: input.env,
+					follow: input.follow,
+					nowIso: input.nowIso,
+					dedupeKey: `pushed:${pushed.windowStartedAt}:${pushed.afterCommit}`,
+					occurredAt: pushed.updatedAt,
+					detail: {
+						event: 'pushed',
+						ref: pushed.ref,
+						afterCommit: pushed.afterCommit,
+						totalCommits: pushed.totalCommitsCount,
+						latestMessage: pushed.commits.at(-1)?.message ?? null,
+					},
+				})
+			}
+			return undefined
 		}
-		return
-	}
-	if (!input.published) return
-	const eventId = followPublishedEventId()
-	const payload = buildFollowPublishedEvent({
-		eventId,
-		targetName: target.name,
-		previousCommit: input.published.previousCommit,
-		publishedCommit: input.published.publishedCommit,
-		publishedAt: input.published.publishedAt,
-	})
-	const published = input.published
-	const result = await invokeFollowTopic({
-		env: input.env,
-		follow: input.follow,
-		nowIso: input.nowIso,
-		topic: followPublishedTopic,
-		payload,
-		hooks: input.hooks,
-		idempotencyKey: (packageId) =>
-			`follow-published:${input.follow.id}:${published.publishedCommit}:${packageId}`,
-	})
-	if (result === 'unhandled') {
-		await recordRecentUpdate({
+		if (!input.published) return undefined
+		const eventId = followPublishedEventId()
+		const payload = buildFollowPublishedEvent({
+			eventId,
+			targetName: target.name,
+			previousCommit: input.published.previousCommit,
+			publishedCommit: input.published.publishedCommit,
+			publishedAt: input.published.publishedAt,
+		})
+		const published = input.published
+		const result = yield* invokeFollowTopic({
 			env: input.env,
 			follow: input.follow,
 			nowIso: input.nowIso,
-			dedupeKey: `published:${published.publishedCommit}`,
-			occurredAt: published.publishedAt,
-			detail: {
-				event: 'published',
-				publishedCommit: published.publishedCommit,
-				previousCommit: published.previousCommit,
-			},
+			topic: followPublishedTopic,
+			payload,
+			hooks: input.hooks,
+			idempotencyKey: (packageId) =>
+				`follow-published:${input.follow.id}:${published.publishedCommit}:${packageId}`,
 		})
-	}
-}
+		if (result === 'unhandled') {
+			yield* recordRecentUpdate({
+				env: input.env,
+				follow: input.follow,
+				nowIso: input.nowIso,
+				dedupeKey: `published:${published.publishedCommit}`,
+				occurredAt: published.publishedAt,
+				detail: {
+					event: 'published',
+					publishedCommit: published.publishedCommit,
+					previousCommit: published.previousCommit,
+				},
+			})
+		}
+	},
+)
 
-async function recordRecentUpdate(input: {
-	env: Env
-	follow: FollowRecord
-	nowIso: string
-	dedupeKey: string
-	occurredAt: string
-	detail: FollowRecentUpdateDetail
-}) {
-	try {
-		await insertFollowRecentUpdate(input.env.APP_DB, {
-			id: crypto.randomUUID(),
-			followerOrgId: input.follow.followerOrgId,
-			followId: input.follow.id,
-			dedupeKey: input.dedupeKey,
-			detail: input.detail,
-			occurredAt: input.occurredAt,
-			createdAt: input.nowIso,
-		})
-	} catch (error) {
-		console.error('follow-recent-update-failed', {
-			followId: input.follow.id,
-			error,
-		})
-	}
-}
+const recordRecentUpdate = Effect.fn('follow/deliver.recordRecentUpdate')(
+	function* (input: {
+		env: Env
+		follow: FollowRecord
+		nowIso: string
+		dedupeKey: string
+		occurredAt: string
+		detail: FollowRecentUpdateDetail
+	}) {
+		yield* Effect.gen(function* () {
+			yield* insertFollowRecentUpdate(input.env.APP_DB, {
+				id: crypto.randomUUID(),
+				followerOrgId: input.follow.followerOrgId,
+				followId: input.follow.id,
+				dedupeKey: input.dedupeKey,
+				detail: input.detail,
+				occurredAt: input.occurredAt,
+				createdAt: input.nowIso,
+			})
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
+
+					console.error('follow-recent-update-failed', {
+						followId: input.follow.id,
+						error,
+					})
+				}),
+			),
+		)
+	},
+)
 
 /** A declared subscription with no live enablement ran no handler. */
 function subscriptionRanNoHandler(response: { status: number; body: unknown }) {
@@ -251,168 +272,232 @@ function subscriptionRanNoHandler(response: { status: number; body: unknown }) {
  * dispatcher. A 429 stays inside the alias helper and does not throw.
  * Remove when: no package subscription listens for the fork upstream-updated alias.
  */
-export async function deliverListingForkAliases(input: {
+export const deliverListingForkAliases = Effect.fn(
+	'follow/deliver.deliverListingForkAliases',
+)(function* (input: {
 	env: Env
 	listingId: string
 	previous: CommunityListingRelease
 	current: CommunityListingRelease
 	publishedAt: string
-}): Promise<void> {
-	if (input.previous.pinnedCommit === input.current.pinnedCommit) return
-	try {
-		const projection = await loadListingProjection(input.env, input.listingId)
-		if (!projection) return
-		const forks = await listCommunityForksByListingId(input.env.APP_DB, {
-			listingId: input.listingId,
-		})
+}): Effect.fn.Return<void, unknown> {
+	if (input.previous.pinnedCommit === input.current.pinnedCommit)
+		return undefined
+	return yield* Effect.gen(function* () {
+		const projection = yield* loadListingProjection(input.env, input.listingId)
+		if (!projection) return undefined
+		const forks = yield* legacy(
+			'follow/deliver.deliverListingForkAliases.listCommunityForksByListingId',
+			() =>
+				listCommunityForksByListingId(input.env.APP_DB, {
+					listingId: input.listingId,
+				}),
+		)
 		for (const fork of forks) {
 			if (fork.originCommit === input.current.pinnedCommit) continue
-			try {
-				await deliverCommunityForkUpstreamUpdatedAlias({
-					env: input.env,
-					alias: {
-						eventId: crypto.randomUUID(),
-						listing: projection,
-						fork,
-						previous: input.previous,
-						current: input.current,
-						publishedAt: input.publishedAt,
-					},
-				})
-			} catch (error) {
-				console.error('follow-fork-alias-failed', {
-					forkId: fork.id,
-					error,
-				})
-			}
-		}
-	} catch (error) {
-		console.error('follow-fork-alias-failed', input.listingId, error)
-	}
-}
+			yield* Effect.gen(function* () {
+				yield* legacy(
+					'follow/deliver.deliverListingForkAliases.deliverCommunityForkUpstreamUpdatedAlias',
+					() =>
+						deliverCommunityForkUpstreamUpdatedAlias({
+							env: input.env,
+							alias: {
+								eventId: crypto.randomUUID(),
+								listing: projection,
+								fork,
+								previous: input.previous,
+								current: input.current,
+								publishedAt: input.publishedAt,
+							},
+						}),
+				)
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
 
-async function loadListingProjection(env: Env, listingId: string) {
-	const loaded = await getActiveCommunityListingWithPublisherUsername(
-		env.APP_DB,
-		{ listingId },
-	)
-	if (!loaded) return null
-	const publisherUsername =
-		loaded.publisherUsername ?? parseListingOwnerUsername(loaded.listing.name)
-	const kodyId = loaded.listing.kodyId
-	if (!publisherUsername || !kodyId) return null
-	const description = loaded.listing.description.trim()
-	return {
-		id: loaded.listing.id,
-		name: loaded.listing.name,
-		kodyId,
-		description: description.length > 0 ? description : null,
-		publisherUsername,
-		publishedAt: loaded.listing.publishedAt,
-		publicUrl: `${getAppBaseUrl({ env })}${getCommunityPackageHref({
-			username: publisherUsername,
-			kodyId,
-		})}`,
-	}
-}
-
-async function invokeFollowTopic(input: {
-	env: Env
-	follow: FollowRecord
-	nowIso: string
-	topic: string
-	payload: object
-	hooks?: FollowDeliveryHooks
-	idempotencyKey: (packageId: string) => string
-}): Promise<
-	'delivered' | 'zero_credits' | 'filtered' | 'unhandled' | 'failed'
-> {
-	const baseUrl = getAppBaseUrl({ env: input.env })
-	const payload = input.payload as Record<string, unknown>
-	const invoke = input.hooks?.invoke ?? invokePackageSubscription
-	let subscriptions: Array<LoadedPackageSubscription> = []
-	let filteredOut = false
-	let discoveryIncomplete = false
-	try {
-		const loaded = input.hooks?.loadSubscriptions
-			? await input.hooks.loadSubscriptions({
-					env: input.env,
-					userId: input.follow.followerOrgId,
-					topic: input.topic,
-					payload,
-				})
-			: await loadMatchingPackageSubscriptions({
-					env: input.env,
-					baseUrl,
-					userId: input.follow.followerOrgId,
-					topic: input.topic,
-				})
-		const declared = Array.isArray(loaded) ? loaded : loaded.subscriptions
-		const discoveryErrors = Array.isArray(loaded) ? [] : loaded.discoveryErrors
-		if (discoveryErrors.length > 0) {
-			discoveryIncomplete = true
-			console.error('follow-subscription-discovery-incomplete', {
-				followId: input.follow.id,
-				topic: input.topic,
-				errors: discoveryErrors.length,
-			})
+						console.error('follow-fork-alias-failed', {
+							forkId: fork.id,
+							error,
+						})
+					}),
+				),
+			)
 		}
-		subscriptions = declared.filter((entry) =>
-			packageEventFiltersMatchPayload({
-				filters: entry.subscription.filters,
-				payload,
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				console.error('follow-fork-alias-failed', input.listingId, error)
 			}),
+		),
+	)
+})
+
+const loadListingProjection = Effect.fn('follow/deliver.loadListingProjection')(
+	function* (env: Env, listingId: string) {
+		const loaded = yield* legacy(
+			'follow/deliver.loadListingProjection.getActiveCommunityListingWithPublisherUsername',
+			() =>
+				getActiveCommunityListingWithPublisherUsername(env.APP_DB, {
+					listingId,
+				}),
 		)
-		filteredOut = subscriptions.length < declared.length
-	} catch (error) {
-		console.error('follow-subscription-discovery-failed', {
-			followId: input.follow.id,
-			topic: input.topic,
-			error,
-		})
-		return 'failed'
-	}
-	let delivered = false
-	let zeroCredits = false
-	let invokeFailed = false
-	for (const { savedPackage } of subscriptions) {
-		try {
-			const response = await invoke({
-				env: input.env,
-				baseUrl,
-				savedPackage,
-				topic: input.topic,
-				params: payload,
-				idempotencyKey: input.idempotencyKey(savedPackage.id),
-				source: 'follow',
-				request: { kind: 'platform-event', sourceId: 'follow' },
-				actorTokenId: followSubscriptionActorTokenId,
-			})
-			if (response.status === 429) {
-				zeroCredits = true
-				continue
-			}
-			if (subscriptionRanNoHandler(response)) continue
-			delivered = true
-		} catch (error) {
-			invokeFailed = true
-			console.error('follow-subscription-invoke-failed', {
-				followId: input.follow.id,
-				packageId: savedPackage.id,
-				topic: input.topic,
-				error,
-			})
+		if (!loaded) return null
+		const publisherUsername =
+			loaded.publisherUsername ?? parseListingOwnerUsername(loaded.listing.name)
+		const kodyId = loaded.listing.kodyId
+		if (!publisherUsername || !kodyId) return null
+		const description = loaded.listing.description.trim()
+		return {
+			id: loaded.listing.id,
+			name: loaded.listing.name,
+			kodyId,
+			description: description.length > 0 ? description : null,
+			publisherUsername,
+			publishedAt: loaded.listing.publishedAt,
+			publicUrl: `${getAppBaseUrl({ env })}${getCommunityPackageHref({
+				username: publisherUsername,
+				kodyId,
+			})}`,
 		}
-	}
-	if (zeroCredits) {
-		await markFollowDeliverySkip(input.env.APP_DB, {
-			id: input.follow.id,
-			reason: followZeroCreditsSkipReason,
-			skippedAt: input.nowIso,
-		})
-		return 'zero_credits'
-	}
-	if (delivered) return 'delivered'
-	if (invokeFailed || discoveryIncomplete) return 'failed'
-	return filteredOut ? 'filtered' : 'unhandled'
-}
+	},
+)
+
+const invokeFollowTopic = Effect.fn('follow/deliver.invokeFollowTopic')(
+	function* (input: {
+		env: Env
+		follow: FollowRecord
+		nowIso: string
+		topic: string
+		payload: object
+		hooks?: FollowDeliveryHooks
+		idempotencyKey: (packageId: string) => string
+	}): Effect.fn.Return<
+		'delivered' | 'zero_credits' | 'filtered' | 'unhandled' | 'failed',
+		unknown
+	> {
+		const baseUrl = getAppBaseUrl({ env: input.env })
+		const payload = input.payload as Record<string, unknown>
+		const invoke = input.hooks?.invoke ?? invokePackageSubscription
+		let subscriptions: Array<LoadedPackageSubscription> = []
+		let filteredOut = false
+		let discoveryIncomplete = false
+		{
+			const outcome2 = yield* Effect.gen(function* () {
+				const loaded = input.hooks?.loadSubscriptions
+					? yield* legacy(
+							'follow/deliver.invokeFollowTopic.loadSubscriptions',
+							() =>
+								input.hooks!.loadSubscriptions!({
+									env: input.env,
+									userId: input.follow.followerOrgId,
+									topic: input.topic,
+									payload,
+								}),
+						)
+					: yield* legacy(
+							'follow/deliver.invokeFollowTopic.loadMatchingPackageSubscriptions',
+							() =>
+								loadMatchingPackageSubscriptions({
+									env: input.env,
+									baseUrl,
+									userId: input.follow.followerOrgId,
+									topic: input.topic,
+								}),
+						)
+				const declared = Array.isArray(loaded) ? loaded : loaded.subscriptions
+				const discoveryErrors = Array.isArray(loaded)
+					? []
+					: loaded.discoveryErrors
+				if (discoveryErrors.length > 0) {
+					discoveryIncomplete = true
+					console.error('follow-subscription-discovery-incomplete', {
+						followId: input.follow.id,
+						topic: input.topic,
+						errors: discoveryErrors.length,
+					})
+				}
+				subscriptions = declared.filter((entry) =>
+					packageEventFiltersMatchPayload({
+						filters: entry.subscription.filters,
+						payload,
+					}),
+				)
+				filteredOut = subscriptions.length < declared.length
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
+
+						console.error('follow-subscription-discovery-failed', {
+							followId: input.follow.id,
+							topic: input.topic,
+							error,
+						})
+						return { kind: 'return' as const, value: 'failed' as const }
+					}),
+				),
+			)
+			if (outcome2?.kind === 'return') return outcome2.value
+		}
+		let delivered = false
+		let zeroCredits = false
+		let invokeFailed = false
+		for (const { savedPackage } of subscriptions) {
+			{
+				const outcome3 = yield* Effect.gen(function* () {
+					const response = yield* legacy(
+						'follow/deliver.invokeFollowTopic.invoke',
+						() =>
+							invoke({
+								env: input.env,
+								baseUrl,
+								savedPackage,
+								topic: input.topic,
+								params: payload,
+								idempotencyKey: input.idempotencyKey(savedPackage.id),
+								source: 'follow',
+								request: { kind: 'platform-event', sourceId: 'follow' },
+								actorTokenId: followSubscriptionActorTokenId,
+							}),
+					)
+					if (response.status === 429) {
+						zeroCredits = true
+						return { kind: 'continue' as const }
+					}
+					if (subscriptionRanNoHandler(response))
+						return { kind: 'continue' as const }
+					delivered = true
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							const error = Cause.squash(cause)
+
+							invokeFailed = true
+							console.error('follow-subscription-invoke-failed', {
+								followId: input.follow.id,
+								packageId: savedPackage.id,
+								topic: input.topic,
+								error,
+							})
+						}),
+					),
+				)
+				if (outcome3?.kind === 'continue') continue
+			}
+		}
+		if (zeroCredits) {
+			yield* markFollowDeliverySkip(input.env.APP_DB, {
+				id: input.follow.id,
+				reason: followZeroCreditsSkipReason,
+				skippedAt: input.nowIso,
+			})
+			return 'zero_credits'
+		}
+		if (delivered) return 'delivered'
+		if (invokeFailed || discoveryIncomplete) return 'failed'
+		return filteredOut ? 'filtered' : 'unhandled'
+	},
+)

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -11,7 +12,7 @@ import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.t
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
 	return { db, sqlite }
 }
@@ -43,12 +44,14 @@ async function seedFreeOwnedOrg(
 test('createOrganization inserts org, membership, and handle together', async () => {
 	const { db } = await createDb()
 	const personId = testStableUserIdFromEmail('ada@example.com')
-	const result = await createOrganization(db, env, {
-		personId,
-		audit: createTestOrgAuditWriter(),
-		slug: 'zeta-co',
-		displayName: 'Zeta Co',
-	})
+	const result = await runEdge(
+		createOrganization(db, env, {
+			personId,
+			audit: createTestOrgAuditWriter(),
+			slug: 'zeta-co',
+			displayName: 'Zeta Co',
+		}),
+	)
 	expect(result).toEqual({ ok: true, slug: 'zeta-co' })
 	const org = await db
 		.prepare(`SELECT id, slug, plan FROM orgs WHERE slug = ?`)
@@ -83,12 +86,14 @@ test('createOrganization enforces the same free-org cap as MCP orgCreate', async
 		ownerId: personId,
 	})
 
-	const result = await createOrganization(db, env, {
-		personId,
-		audit: createTestOrgAuditWriter(),
-		slug: 'free-three',
-		displayName: 'Free Three',
-	})
+	const result = await runEdge(
+		createOrganization(db, env, {
+			personId,
+			audit: createTestOrgAuditWriter(),
+			slug: 'free-three',
+			displayName: 'Free Three',
+		}),
+	)
 	expect(result.ok).toBe(false)
 	if (result.ok) throw new Error('expected free-org cap')
 	expect(result.error).toMatch(/2 free organizations/)
@@ -104,12 +109,14 @@ test('createOrganization surfaces the same reserved error as username signup', a
 	const { db } = await createDb()
 	const personId = testStableUserIdFromEmail('ada@example.com')
 	for (const slug of ['admin', 'me', 'ME', 'kody']) {
-		const result = await createOrganization(db, env, {
-			personId,
-			audit: createTestOrgAuditWriter(),
-			slug,
-			displayName: 'Reserved Co',
-		})
+		const result = await runEdge(
+			createOrganization(db, env, {
+				personId,
+				audit: createTestOrgAuditWriter(),
+				slug,
+				displayName: 'Reserved Co',
+			}),
+		)
 		expect(result).toEqual({
 			ok: false,
 			error: 'This username is reserved.',
@@ -132,12 +139,14 @@ test('createOrganization rejects a handle claimed only on users.username', async
 		)
 		.bind(personId)
 		.run()
-	const result = await createOrganization(db, env, {
-		personId,
-		audit: createTestOrgAuditWriter(),
-		slug: 'only-user',
-		displayName: 'Collision Co',
-	})
+	const result = await runEdge(
+		createOrganization(db, env, {
+			personId,
+			audit: createTestOrgAuditWriter(),
+			slug: 'only-user',
+			displayName: 'Collision Co',
+		}),
+	)
 	expect(result).toEqual({ ok: false, error: 'That name is taken.' })
 })
 
@@ -170,24 +179,28 @@ test('createOrganization offers restore when the actor owned the soft-deleted ha
 		.bind(now)
 		.run()
 
-	const ownerAttempt = await createOrganization(db, env, {
-		personId,
-		audit: createTestOrgAuditWriter(),
-		slug: 'gone-co',
-		displayName: 'Gone Again',
-	})
+	const ownerAttempt = await runEdge(
+		createOrganization(db, env, {
+			personId,
+			audit: createTestOrgAuditWriter(),
+			slug: 'gone-co',
+			displayName: 'Gone Again',
+		}),
+	)
 	expect(ownerAttempt).toEqual({
 		ok: false,
 		error: orgHandleRestorableError('gone-co'),
 		restorableSlug: 'gone-co',
 	})
 
-	const otherAttempt = await createOrganization(db, env, {
-		personId: otherId,
-		audit: createTestOrgAuditWriter(),
-		slug: 'gone-co',
-		displayName: 'Taken Co',
-	})
+	const otherAttempt = await runEdge(
+		createOrganization(db, env, {
+			personId: otherId,
+			audit: createTestOrgAuditWriter(),
+			slug: 'gone-co',
+			displayName: 'Taken Co',
+		}),
+	)
 	expect(otherAttempt).toEqual({ ok: false, error: 'That name is taken.' })
 })
 
@@ -202,12 +215,14 @@ test('createOrganization rejects a handle already present in handles', async () 
 		.bind(personId)
 		.run()
 
-	const result = await createOrganization(db, env, {
-		personId,
-		audit: createTestOrgAuditWriter(),
-		slug: 'zeta-co',
-		displayName: 'Zeta Co',
-	})
+	const result = await runEdge(
+		createOrganization(db, env, {
+			personId,
+			audit: createTestOrgAuditWriter(),
+			slug: 'zeta-co',
+			displayName: 'Zeta Co',
+		}),
+	)
 	expect(result).toEqual({ ok: false, error: 'That name is taken.' })
 	expect(
 		await db

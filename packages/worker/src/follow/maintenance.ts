@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { flushPendingWindow } from './push-ingress.ts'
 import {
 	deleteFollowPushPendingIfUnchanged,
@@ -17,25 +18,27 @@ import {
  * delete follows paused longer than 30 days, then drop Recent updates older
  * than 30 days or whose follow is gone.
  */
-export async function runFollowMaintenance(input: {
-	env: Env
-	now: Date
-}): Promise<{
-	flushed: number
-	pausedDeleted: number
-	recentUpdatesDeleted: number
-}> {
+export const runFollowMaintenance = Effect.fn(
+	'follow/maintenance.runFollowMaintenance',
+)(function* (input: { env: Env; now: Date }): Effect.fn.Return<
+	{
+		flushed: number
+		pausedDeleted: number
+		recentUpdatesDeleted: number
+	},
+	unknown
+> {
 	if (!hasAppDb(input.env.APP_DB))
 		return { flushed: 0, pausedDeleted: 0, recentUpdatesDeleted: 0 }
 	const cutoff = new Date(
 		input.now.getTime() - followPushWindowMs,
 	).toISOString()
-	const due = await listDueFollowPushPending(input.env.APP_DB, cutoff)
+	const due = yield* listDueFollowPushPending(input.env.APP_DB, cutoff)
 	let flushed = 0
 	for (const pending of due) {
-		const ok = await flushPendingWindow({ env: input.env, pending })
+		const ok = yield* flushPendingWindow({ env: input.env, pending })
 		if (!ok) continue
-		const deleted = await deleteFollowPushPendingIfUnchanged(
+		const deleted = yield* deleteFollowPushPendingIfUnchanged(
 			input.env.APP_DB,
 			pending,
 		)
@@ -44,15 +47,15 @@ export async function runFollowMaintenance(input: {
 	const pauseCutoff = new Date(
 		input.now.getTime() - followPauseRetentionMs,
 	).toISOString()
-	const pausedDeleted = await deletePausedFollowsBefore(
+	const pausedDeleted = yield* deletePausedFollowsBefore(
 		input.env.APP_DB,
 		pauseCutoff,
 	)
-	const recentUpdatesDeleted = await deleteStaleFollowRecentUpdates(
+	const recentUpdatesDeleted = yield* deleteStaleFollowRecentUpdates(
 		input.env.APP_DB,
 		new Date(
 			input.now.getTime() - followRecentUpdatesRetentionMs,
 		).toISOString(),
 	)
 	return { flushed, pausedDeleted, recentUpdatesDeleted }
-}
+})

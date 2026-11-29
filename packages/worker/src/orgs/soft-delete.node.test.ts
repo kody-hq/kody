@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -94,12 +96,14 @@ test('soft delete and restore org within the restore window', async () => {
 	const { env, appDb, auditDb } = await createHarness()
 	const orgId = ownerIdFromStored('org-team-alpha')
 	await seedOrg(appDb, orgId, 'team-alpha')
-	const deleted = await softDeleteOrg({
-		env,
-		orgId,
-		actorUserId: 'actor-1',
-		now,
-	})
+	const deleted = await runEdge(
+		softDeleteOrg({
+			env,
+			orgId,
+			actorUserId: 'actor-1',
+			now,
+		}),
+	)
 	expect(deleted.deletedAt).toBeTruthy()
 	const tombstoned = await appDb
 		.prepare(`SELECT deleted_at FROM orgs WHERE id = ?`)
@@ -107,12 +111,14 @@ test('soft delete and restore org within the restore window', async () => {
 		.first<{ deleted_at: string | null }>()
 	expect(tombstoned?.deleted_at).toBe(deleted.deletedAt)
 	const restoreNow = new Date(now.getTime() + 60_000)
-	await restoreOrg({
-		env,
-		orgId,
-		actorUserId: 'actor-1',
-		now: restoreNow,
-	})
+	await runEdge(
+		restoreOrg({
+			env,
+			orgId,
+			actorUserId: 'actor-1',
+			now: restoreNow,
+		}),
+	)
 	const live = await appDb
 		.prepare(`SELECT deleted_at FROM orgs WHERE id = ?`)
 		.bind(orgId)
@@ -144,31 +150,39 @@ test('only a deletion-generation owner can restore a soft-deleted org', async ()
 		)
 		.bind(orgId, ownerId, ts, orgId, memberId, ts)
 		.run()
-	await softDeleteOrg({
-		env,
-		orgId,
-		actorUserId: ownerId,
-		now,
-	})
-	await expect(
-		assertActorCanRestoreSoftDeletedOrg({
-			db: appDb,
+	await runEdge(
+		softDeleteOrg({
+			env,
 			orgId,
-			actorUserId: memberId,
-		}),
-	).rejects.toThrow('org_restore_forbidden')
-	const allowed = await assertActorCanRestoreSoftDeletedOrg({
-		db: appDb,
-		orgId,
-		actorUserId: ownerId,
-	})
-	expect(allowed.deletedAt).toBeTruthy()
-	expect(
-		await listRestorableOrganizationsForPerson({
-			db: appDb,
 			actorUserId: ownerId,
 			now,
 		}),
+	)
+	await expect(
+		runEdge(
+			assertActorCanRestoreSoftDeletedOrg({
+				db: appDb,
+				orgId,
+				actorUserId: memberId,
+			}),
+		),
+	).rejects.toThrow('org_restore_forbidden')
+	const allowed = await runEdge(
+		assertActorCanRestoreSoftDeletedOrg({
+			db: appDb,
+			orgId,
+			actorUserId: ownerId,
+		}),
+	)
+	expect(allowed.deletedAt).toBeTruthy()
+	expect(
+		await runEdge(
+			listRestorableOrganizationsForPerson({
+				db: appDb,
+				actorUserId: ownerId,
+				now,
+			}),
+		),
 	).toEqual([
 		expect.objectContaining({
 			orgId,
@@ -177,27 +191,33 @@ test('only a deletion-generation owner can restore a soft-deleted org', async ()
 		}),
 	])
 	expect(
-		await listRestorableOrganizationsForPerson({
-			db: appDb,
-			actorUserId: memberId,
-			now,
-		}),
+		await runEdge(
+			listRestorableOrganizationsForPerson({
+				db: appDb,
+				actorUserId: memberId,
+				now,
+			}),
+		),
 	).toEqual([])
 	expect(
-		await loadRestorableOrganizationBySlugForPerson({
-			db: appDb,
-			actorUserId: ownerId,
-			slug: 'restore-auth',
-			now,
-		}),
+		await runEdge(
+			loadRestorableOrganizationBySlugForPerson({
+				db: appDb,
+				actorUserId: ownerId,
+				slug: 'restore-auth',
+				now,
+			}),
+		),
 	).toMatchObject({ orgId, slug: 'restore-auth' })
 	expect(
-		await loadRestorableOrganizationBySlugForPerson({
-			db: appDb,
-			actorUserId: memberId,
-			slug: 'restore-auth',
-			now,
-		}),
+		await runEdge(
+			loadRestorableOrganizationBySlugForPerson({
+				db: appDb,
+				actorUserId: memberId,
+				slug: 'restore-auth',
+				now,
+			}),
+		),
 	).toBeNull()
 })
 
@@ -221,18 +241,22 @@ test('interrupted soft-delete still lists and restores for a live Owner', async 
 		.prepare(`UPDATE orgs SET deleted_at = ?, updated_at = ? WHERE id = ?`)
 		.bind(deletedAt, deletedAt, orgId)
 		.run()
-	const allowed = await assertActorCanRestoreSoftDeletedOrg({
-		db: appDb,
-		orgId,
-		actorUserId: ownerId,
-	})
+	const allowed = await runEdge(
+		assertActorCanRestoreSoftDeletedOrg({
+			db: appDb,
+			orgId,
+			actorUserId: ownerId,
+		}),
+	)
 	expect(allowed.deletedAt).toBe(deletedAt)
 	expect(
-		await listRestorableOrganizationsForPerson({
-			db: appDb,
-			actorUserId: ownerId,
-			now,
-		}),
+		await runEdge(
+			listRestorableOrganizationsForPerson({
+				db: appDb,
+				actorUserId: ownerId,
+				now,
+			}),
+		),
 	).toEqual([
 		expect.objectContaining({
 			orgId,
@@ -241,19 +265,23 @@ test('interrupted soft-delete still lists and restores for a live Owner', async 
 		}),
 	])
 	expect(
-		await loadRestorableOrganizationBySlugForPerson({
-			db: appDb,
-			actorUserId: ownerId,
-			slug: 'restore-interrupted',
-			now,
-		}),
+		await runEdge(
+			loadRestorableOrganizationBySlugForPerson({
+				db: appDb,
+				actorUserId: ownerId,
+				slug: 'restore-interrupted',
+				now,
+			}),
+		),
 	).toMatchObject({ orgId, slug: 'restore-interrupted' })
-	await restoreOrg({
-		env,
-		orgId,
-		actorUserId: ownerId,
-		now: new Date(now.getTime() + 60_000),
-	})
+	await runEdge(
+		restoreOrg({
+			env,
+			orgId,
+			actorUserId: ownerId,
+			now: new Date(now.getTime() + 60_000),
+		}),
+	)
 	const live = await appDb
 		.prepare(
 			`SELECT o.deleted_at AS org_deleted_at, m.deleted_at AS membership_deleted_at
@@ -297,7 +325,7 @@ test('soft-delete tombstones memberships with the org even when a later step fai
 		},
 	})
 	await expect(
-		softDeleteOrg({ env: { ...env, APP_DB: failingDb }, orgId, now }),
+		runEdge(softDeleteOrg({ env: { ...env, APP_DB: failingDb }, orgId, now })),
 	).rejects.toThrow('injected failure after the org stamp')
 	const row = await appDb
 		.prepare(
@@ -360,12 +388,14 @@ test('org soft delete revokes team-bound API tokens and bootstrap codes', async 
 		.bind(memberId, orgId, ts, ts)
 		.run()
 
-	const deleted = await softDeleteOrg({
-		env,
-		orgId,
-		actorUserId: 'actor-1',
-		now,
-	})
+	const deleted = await runEdge(
+		softDeleteOrg({
+			env,
+			orgId,
+			actorUserId: 'actor-1',
+			now,
+		}),
+	)
 	const teamToken = await appDb
 		.prepare(
 			`SELECT revoked_at, deleted_at FROM api_tokens WHERE id = 'token-team'`,
@@ -430,12 +460,14 @@ test('org soft delete tombstones bucket child rows and inbox addresses', async (
 		.bind(orgId, ts, ts)
 		.run()
 
-	const deleted = await softDeleteOrg({
-		env,
-		orgId,
-		actorUserId: 'actor-1',
-		now,
-	})
+	const deleted = await runEdge(
+		softDeleteOrg({
+			env,
+			orgId,
+			actorUserId: 'actor-1',
+			now,
+		}),
+	)
 	const secret = await appDb
 		.prepare(
 			`SELECT deleted_at FROM secret_entries WHERE bucket_id = 'sec-bucket' AND name = 'api-key'`,
@@ -447,12 +479,14 @@ test('org soft delete tombstones bucket child rows and inbox addresses', async (
 		.first<{ deleted_at: string | null }>()
 	expect(address?.deleted_at).toBe(deleted.deletedAt)
 
-	await restoreOrg({
-		env,
-		orgId,
-		actorUserId: 'actor-1',
-		now: new Date(now.getTime() + 60_000),
-	})
+	await runEdge(
+		restoreOrg({
+			env,
+			orgId,
+			actorUserId: 'actor-1',
+			now: new Date(now.getTime() + 60_000),
+		}),
+	)
 	const restoredSecret = await appDb
 		.prepare(
 			`SELECT deleted_at FROM secret_entries WHERE bucket_id = 'sec-bucket' AND name = 'api-key'`,
@@ -478,23 +512,27 @@ test('resourceRestore clears one org-owned row while the org is still soft-delet
 		)
 		.bind(orgId, ts, ts)
 		.run()
-	const deleted = await softDeleteOrg({
-		env,
-		orgId,
-		actorUserId: 'actor-1',
-		now,
-	})
+	const deleted = await runEdge(
+		softDeleteOrg({
+			env,
+			orgId,
+			actorUserId: 'actor-1',
+			now,
+		}),
+	)
 	const before = await appDb
 		.prepare(`SELECT deleted_at FROM mcp_memories WHERE id = 'mem-1'`)
 		.first<{ deleted_at: string | null }>()
 	expect(before?.deleted_at).toBe(deleted.deletedAt)
-	const result = await restoreResourceRow({
-		env,
-		orgId,
-		resourceType: 'memory',
-		resourceId: 'mem-1',
-		now: new Date(now.getTime() + 60_000),
-	})
+	const result = await runEdge(
+		restoreResourceRow({
+			env,
+			orgId,
+			resourceType: 'memory',
+			resourceId: 'mem-1',
+			now: new Date(now.getTime() + 60_000),
+		}),
+	)
 	expect(result.restored).toBe(true)
 	const after = await appDb
 		.prepare(`SELECT deleted_at FROM mcp_memories WHERE id = 'mem-1'`)
@@ -535,18 +573,22 @@ test('org restore does not revive memberships for soft-deleted users', async () 
 		)
 		.bind(orgId, liveMember, ts, orgId, deletedMember, ts)
 		.run()
-	const deleted = await softDeleteOrg({
-		env,
-		orgId,
-		actorUserId: 'actor-1',
-		now,
-	})
-	await restoreOrg({
-		env,
-		orgId,
-		actorUserId: 'actor-1',
-		now: new Date(now.getTime() + 60_000),
-	})
+	const deleted = await runEdge(
+		softDeleteOrg({
+			env,
+			orgId,
+			actorUserId: 'actor-1',
+			now,
+		}),
+	)
+	await runEdge(
+		restoreOrg({
+			env,
+			orgId,
+			actorUserId: 'actor-1',
+			now: new Date(now.getTime() + 60_000),
+		}),
+	)
 	const live = await appDb
 		.prepare(
 			`SELECT deleted_at FROM org_memberships WHERE org_id = ? AND user_id = ?`,
@@ -583,9 +625,11 @@ test('restore refuses to revive members when no Owner survives', async () => {
 		)
 		.bind(orgId, ts, orgId, ts)
 		.run()
-	await softDeleteOrg({ env, orgId, actorUserId: 'purged-owner-1', now })
+	await runEdge(
+		softDeleteOrg({ env, orgId, actorUserId: 'purged-owner-1', now }),
+	)
 	await expect(
-		restoreOrg({ env, orgId, now: new Date(now.getTime() + 60_000) }),
+		runEdge(restoreOrg({ env, orgId, now: new Date(now.getTime() + 60_000) })),
 	).rejects.toBeInstanceOf(OrgRestoreNoOwnerError)
 	const org = await appDb
 		.prepare(`SELECT deleted_at FROM orgs WHERE id = ?`)
@@ -604,7 +648,9 @@ test('restore outside the 30-day window fails', async () => {
 		.bind(oldDeletedAt, oldDeletedAt, orgId)
 		.run()
 	await expect(
-		restoreOrg({ env, orgId, now: new Date('2026-10-01T00:00:00.000Z') }),
+		runEdge(
+			restoreOrg({ env, orgId, now: new Date('2026-10-01T00:00:00.000Z') }),
+		),
 	).rejects.toBeInstanceOf(OrgRestoreWindowExpiredError)
 })
 
@@ -623,10 +669,12 @@ test('user delete blocked when sole owner of multi-member org', async () => {
 		.bind(orgId, ownerId, ts, orgId, memberId, ts)
 		.run()
 	await expect(
-		assertUserDeleteNotBlockedAsSoleOwner({
-			db: appDb,
-			userId: ownerIdFromStored(ownerId),
-		}),
+		runEdge(
+			assertUserDeleteNotBlockedAsSoleOwner({
+				db: appDb,
+				userId: ownerIdFromStored(ownerId),
+			}),
+		),
 	).rejects.toBeInstanceOf(UserDeleteBlockedSoleOwnerError)
 })
 
@@ -642,26 +690,32 @@ test('softDeleteOrg refuses a live personal org; account deletion soft-deletes i
 		)
 		.bind(ts, ts, stableUserId)
 		.run()
-	await provisionPersonalOrg(appDb, {
-		stableUserId,
-		username: 'solo',
-		createdAt: ts,
-		plan: 'free',
-	})
-	await expect(
-		softDeleteOrg({
-			env,
-			orgId: ownerIdFromStored(stableUserId),
-			actorUserId: stableUserId,
-			now,
+	await runEdge(
+		provisionPersonalOrg(appDb, {
+			stableUserId,
+			username: 'solo',
+			createdAt: ts,
+			plan: 'free',
 		}),
+	)
+	await expect(
+		runEdge(
+			softDeleteOrg({
+				env,
+				orgId: ownerIdFromStored(stableUserId),
+				actorUserId: stableUserId,
+				now,
+			}),
+		),
 	).rejects.toBeInstanceOf(PersonalOrgDeleteRequiresAccountDeletionError)
 
-	const deleted = await softDeleteUserAccount({
-		env,
-		userId: ownerIdFromStored(stableUserId),
-		now,
-	})
+	const deleted = await runEdge(
+		softDeleteUserAccount({
+			env,
+			userId: ownerIdFromStored(stableUserId),
+			now,
+		}),
+	)
 	expect(deleted.deletedOrgIds).toEqual([stableUserId])
 	const orgAudit = await auditDb
 		.prepare(
@@ -691,12 +745,14 @@ test('softDeleteUserAccount resumes after a sole-member org lease refusal', asyn
 		)
 		.bind(ts, ts, stableUserId)
 		.run()
-	await provisionPersonalOrg(appDb, {
-		stableUserId,
-		username: 'leasebusy',
-		createdAt: ts,
-		plan: 'free',
-	})
+	await runEdge(
+		provisionPersonalOrg(appDb, {
+			stableUserId,
+			username: 'leasebusy',
+			createdAt: ts,
+			plan: 'free',
+		}),
+	)
 
 	let releaseLease!: () => void
 	const hold = new Promise<void>((resolve) => {
@@ -706,25 +762,30 @@ test('softDeleteUserAccount resumes after a sole-member org lease refusal', asyn
 	const acquired = new Promise<void>((resolve) => {
 		leaseAcquired = resolve
 	})
-	const writePromise = withAccountWriteLease({
-		db: appDb,
-		stableUserId: ownerIdFromStored(stableUserId),
-		env,
-		holder: 'packageSave',
-		write: async () => {
-			leaseAcquired()
-			await hold
-			return 'saved'
-		},
-	})
+	const writePromise = runEdge(
+		withAccountWriteLease({
+			db: appDb,
+			stableUserId: ownerIdFromStored(stableUserId),
+			env,
+			holder: 'packageSave',
+			write: () =>
+				Effect.promise(async () => {
+					leaseAcquired()
+					await hold
+					return 'saved'
+				}),
+		}),
+	)
 	await acquired
 
 	await expect(
-		softDeleteUserAccount({
-			env,
-			userId: ownerIdFromStored(stableUserId),
-			now,
-		}),
+		runEdge(
+			softDeleteUserAccount({
+				env,
+				userId: ownerIdFromStored(stableUserId),
+				now,
+			}),
+		),
 	).rejects.toBeInstanceOf(AccountDeletionWritersActiveError)
 
 	const personAfterRefuse = await appDb
@@ -743,11 +804,13 @@ test('softDeleteUserAccount resumes after a sole-member org lease refusal', asyn
 	await expect(writePromise).resolves.toBe('saved')
 
 	await expect(
-		softDeleteUserAccount({
-			env,
-			userId: ownerIdFromStored(stableUserId),
-			now,
-		}),
+		runEdge(
+			softDeleteUserAccount({
+				env,
+				userId: ownerIdFromStored(stableUserId),
+				now,
+			}),
+		),
 	).resolves.toMatchObject({
 		userId: stableUserId,
 		deletedAt: now.toISOString(),
@@ -781,26 +844,31 @@ test('softDeleteOrg refuses while an org OwnerId write lease is held', async () 
 	const acquired = new Promise<void>((resolve) => {
 		leaseAcquired = resolve
 	})
-	const writePromise = withAccountWriteLease({
-		db: appDb,
-		stableUserId: orgId,
-		env,
-		holder: 'packageSave',
-		write: async () => {
-			leaseAcquired()
-			await hold
-			return 'saved'
-		},
-	})
+	const writePromise = runEdge(
+		withAccountWriteLease({
+			db: appDb,
+			stableUserId: orgId,
+			env,
+			holder: 'packageSave',
+			write: () =>
+				Effect.promise(async () => {
+					leaseAcquired()
+					await hold
+					return 'saved'
+				}),
+		}),
+	)
 	await acquired
 
 	await expect(
-		softDeleteOrg({
-			env,
-			orgId,
-			actorUserId: 'actor-1',
-			now,
-		}),
+		runEdge(
+			softDeleteOrg({
+				env,
+				orgId,
+				actorUserId: 'actor-1',
+				now,
+			}),
+		),
 	).rejects.toBeInstanceOf(AccountDeletionWritersActiveError)
 
 	const stillLive = await appDb
@@ -814,12 +882,14 @@ test('softDeleteOrg refuses while an org OwnerId write lease is held', async () 
 	await expect(writePromise).resolves.toBe('saved')
 
 	await expect(
-		softDeleteOrg({
-			env,
-			orgId,
-			actorUserId: 'actor-1',
-			now,
-		}),
+		runEdge(
+			softDeleteOrg({
+				env,
+				orgId,
+				actorUserId: 'actor-1',
+				now,
+			}),
+		),
 	).resolves.toMatchObject({ orgId })
 })
 
@@ -844,12 +914,14 @@ test('retrying an org soft-delete finishes the same generation', async () => {
 		)
 		.bind(ts, ts)
 		.run()
-	const deleted = await softDeleteOrg({
-		env,
-		orgId,
-		actorUserId: 'actor-1',
-		now,
-	})
+	const deleted = await runEdge(
+		softDeleteOrg({
+			env,
+			orgId,
+			actorUserId: 'actor-1',
+			now,
+		}),
+	)
 	expect(deleted.resumed).toBe(false)
 	await appDb
 		.prepare(
@@ -863,12 +935,14 @@ test('retrying an org soft-delete finishes the same generation', async () => {
 		)
 		.run()
 	const later = new Date(now.getTime() + 60_000)
-	const resumed = await softDeleteOrg({
-		env,
-		orgId,
-		actorUserId: 'actor-1',
-		now: later,
-	})
+	const resumed = await runEdge(
+		softDeleteOrg({
+			env,
+			orgId,
+			actorUserId: 'actor-1',
+			now: later,
+		}),
+	)
 	expect(resumed.resumed).toBe(true)
 	expect(resumed.deletedAt).toBe(deleted.deletedAt)
 	expect(resumed.deletedAt).not.toBe(later.toISOString())
@@ -919,11 +993,13 @@ test('retrying a user soft-delete finishes sole-org rows from the same generatio
 		)
 		.bind(orgId, ts, ts)
 		.run()
-	const deleted = await softDeleteUserAccount({
-		env,
-		userId: ownerIdFromStored(userId),
-		now,
-	})
+	const deleted = await runEdge(
+		softDeleteUserAccount({
+			env,
+			userId: ownerIdFromStored(userId),
+			now,
+		}),
+	)
 	expect(deleted.resumed).toBe(false)
 	expect(deleted.deletedOrgIds).toEqual([orgId])
 	await appDb
@@ -932,11 +1008,13 @@ test('retrying a user soft-delete finishes sole-org rows from the same generatio
 		)
 		.run()
 	const later = new Date(now.getTime() + 60_000)
-	const resumed = await softDeleteUserAccount({
-		env,
-		userId: ownerIdFromStored(userId),
-		now: later,
-	})
+	const resumed = await runEdge(
+		softDeleteUserAccount({
+			env,
+			userId: ownerIdFromStored(userId),
+			now: later,
+		}),
+	)
 	expect(resumed.resumed).toBe(true)
 	expect(resumed.deletedAt).toBe(deleted.deletedAt)
 	const user = await appDb
@@ -991,11 +1069,13 @@ test('retrying a user soft-delete revokes org credentials left by a partial offb
 		)
 		.bind(userId, orgId, ts, ts, ts, ts)
 		.run()
-	const resumed = await softDeleteUserAccount({
-		env,
-		userId: ownerIdFromStored(userId),
-		now: new Date(now.getTime() + 60_000),
-	})
+	const resumed = await runEdge(
+		softDeleteUserAccount({
+			env,
+			userId: ownerIdFromStored(userId),
+			now: new Date(now.getTime() + 60_000),
+		}),
+	)
 	expect(resumed.resumed).toBe(true)
 	expect(resumed.deletedAt).toBe(deletedAt)
 	const token = await appDb
@@ -1039,11 +1119,13 @@ test('a user-delete retry does not soft-delete a shared org after the other memb
 		.bind(orgId, ts, ts)
 		.run()
 
-	const resumed = await softDeleteUserAccount({
-		env,
-		userId: ownerIdFromStored(userId),
-		now: new Date(now.getTime() + 60_000),
-	})
+	const resumed = await runEdge(
+		softDeleteUserAccount({
+			env,
+			userId: ownerIdFromStored(userId),
+			now: new Date(now.getTime() + 60_000),
+		}),
+	)
 	expect(resumed.deletedOrgIds).toEqual([])
 	const org = await appDb
 		.prepare(`SELECT deleted_at FROM orgs WHERE id = ?`)
@@ -1089,20 +1171,24 @@ test('restoring a free org refuses when an Owner is already at the free-org cap'
 		)
 		.bind(ts, ts, ownerId)
 		.run()
-	await softDeleteOrg({
-		env,
-		orgId: ownerIdFromStored('org-cap-a'),
-		actorUserId: ownerId,
-		now,
-	})
-	const restoreNow = new Date(now.getTime() + 60_000)
-	await expect(
-		restoreOrg({
+	await runEdge(
+		softDeleteOrg({
 			env,
 			orgId: ownerIdFromStored('org-cap-a'),
 			actorUserId: ownerId,
-			now: restoreNow,
+			now,
 		}),
+	)
+	const restoreNow = new Date(now.getTime() + 60_000)
+	await expect(
+		runEdge(
+			restoreOrg({
+				env,
+				orgId: ownerIdFromStored('org-cap-a'),
+				actorUserId: ownerId,
+				now: restoreNow,
+			}),
+		),
 	).rejects.toThrow(
 		'Restoring this organization would give @capowner more than 2 free organizations.',
 	)
@@ -1117,30 +1203,36 @@ test('restoring a free org refuses when an Owner is already at the free-org cap'
 		.prepare(`UPDATE orgs SET plan = 'pro' WHERE id = ?`)
 		.bind('org-cap-a')
 		.run()
-	await restoreOrg({
-		env,
-		orgId: ownerIdFromStored('org-cap-a'),
-		actorUserId: ownerId,
-		now: restoreNow,
-	})
+	await runEdge(
+		restoreOrg({
+			env,
+			orgId: ownerIdFromStored('org-cap-a'),
+			actorUserId: ownerId,
+			now: restoreNow,
+		}),
+	)
 
 	// Under the cap, a free org restores.
-	await softDeleteOrg({
-		env,
-		orgId: ownerIdFromStored('org-cap-b'),
-		actorUserId: ownerId,
-		now,
-	})
+	await runEdge(
+		softDeleteOrg({
+			env,
+			orgId: ownerIdFromStored('org-cap-b'),
+			actorUserId: ownerId,
+			now,
+		}),
+	)
 	await appDb
 		.prepare(`UPDATE orgs SET plan = 'pro' WHERE id = ?`)
 		.bind('org-cap-c')
 		.run()
-	await restoreOrg({
-		env,
-		orgId: ownerIdFromStored('org-cap-b'),
-		actorUserId: ownerId,
-		now: restoreNow,
-	})
+	await runEdge(
+		restoreOrg({
+			env,
+			orgId: ownerIdFromStored('org-cap-b'),
+			actorUserId: ownerId,
+			now: restoreNow,
+		}),
+	)
 	const live = await appDb
 		.prepare(`SELECT deleted_at FROM orgs WHERE id = ?`)
 		.bind('org-cap-b')
@@ -1153,7 +1245,7 @@ test('restoring a free org refuses when an Owner is already at the free-org cap'
 		.bind('org-cap-b', ownerId)
 		.first<{ deleted_at: string | null }>()
 	expect(membership?.deleted_at).toBeNull()
-	expect(await countLiveFreeOwnedOrgs(appDb, ownerId)).toBe(1)
+	expect(await runEdge(countLiveFreeOwnedOrgs(appDb, ownerId))).toBe(1)
 })
 
 test('restoring a tombstoned org with a stale Stripe plan still enforces the free-org cap', async () => {
@@ -1185,31 +1277,35 @@ test('restoring a tombstoned org with a stale Stripe plan still enforces the fre
 		.prepare(`UPDATE orgs SET stripe_plan = 'pro' WHERE id = ?`)
 		.bind('org-stripe-cap-paid')
 		.run()
-	await softDeleteOrg({
-		env,
-		orgId: ownerIdFromStored('org-stripe-cap-paid'),
-		actorUserId: ownerId,
-		now,
-	})
+	await runEdge(
+		softDeleteOrg({
+			env,
+			orgId: ownerIdFromStored('org-stripe-cap-paid'),
+			actorUserId: ownerId,
+			now,
+		}),
+	)
 	await appDb
 		.prepare(`UPDATE orgs SET stripe_plan = 'pro' WHERE id = ?`)
 		.bind('org-stripe-cap-paid')
 		.run()
 
 	await expect(
-		restoreOrg({
-			env,
-			orgId: ownerIdFromStored('org-stripe-cap-paid'),
-			actorUserId: ownerId,
-			now: new Date(now.getTime() + 60_000),
-		}),
+		runEdge(
+			restoreOrg({
+				env,
+				orgId: ownerIdFromStored('org-stripe-cap-paid'),
+				actorUserId: ownerId,
+				now: new Date(now.getTime() + 60_000),
+			}),
+		),
 	).rejects.toBeInstanceOf(FreeOrgLimitError)
 	const restored = await appDb
 		.prepare(`SELECT deleted_at FROM orgs WHERE id = ?`)
 		.bind('org-stripe-cap-paid')
 		.first<{ deleted_at: string | null }>()
 	expect(restored?.deleted_at).toBeTruthy()
-	expect(await countLiveFreeOwnedOrgs(appDb, ownerId)).toBe(2)
+	expect(await runEdge(countLiveFreeOwnedOrgs(appDb, ownerId))).toBe(2)
 })
 
 test('restoring a manual-free org counts other live orgs by effective plan', async () => {
@@ -1243,29 +1339,33 @@ test('restoring a manual-free org counts other live orgs by effective plan', asy
 		.prepare(`UPDATE orgs SET stripe_plan = 'pro' WHERE id = ?`)
 		.bind('org-restore-live-paid')
 		.run()
-	await softDeleteOrg({
-		env,
-		orgId: ownerIdFromStored('org-restore-manual-free'),
-		actorUserId: ownerId,
-		now,
-	})
-
-	await expect(
-		restoreOrg({
+	await runEdge(
+		softDeleteOrg({
 			env,
 			orgId: ownerIdFromStored('org-restore-manual-free'),
 			actorUserId: ownerId,
-			now: new Date(now.getTime() + 60_000),
+			now,
 		}),
+	)
+
+	await expect(
+		runEdge(
+			restoreOrg({
+				env,
+				orgId: ownerIdFromStored('org-restore-manual-free'),
+				actorUserId: ownerId,
+				now: new Date(now.getTime() + 60_000),
+			}),
+		),
 	).resolves.toBeDefined()
-	expect(await countLiveFreeOwnedOrgs(appDb, ownerId)).toBe(2)
+	expect(await runEdge(countLiveFreeOwnedOrgs(appDb, ownerId))).toBe(2)
 })
 
 test('restore refreshes a linked Stripe customer and clears a canceled subscription plan', async () => {
 	const { env, appDb } = await createHarness()
 	const orgId = ownerIdFromStored('org-restore-stripe-refresh')
 	await seedOrg(appDb, orgId, 'restore-stripe-refresh')
-	await softDeleteOrg({ env, orgId, now })
+	await runEdge(softDeleteOrg({ env, orgId, now }))
 	await appDb
 		.prepare(
 			`UPDATE orgs
@@ -1283,11 +1383,13 @@ test('restore refreshes a linked Stripe customer and clears a canceled subscript
 	)
 	vi.stubGlobal('fetch', fetchMock)
 	try {
-		await restoreOrg({
-			env,
-			orgId,
-			now: new Date(now.getTime() + 60_000),
-		})
+		await runEdge(
+			restoreOrg({
+				env,
+				orgId,
+				now: new Date(now.getTime() + 60_000),
+			}),
+		)
 		expect(fetchMock).toHaveBeenCalledTimes(1)
 		expect(
 			await appDb
@@ -1304,7 +1406,7 @@ test('a failed Stripe refresh does not fail an org restore', async () => {
 	const { env, appDb } = await createHarness()
 	const orgId = ownerIdFromStored('org-restore-stripe-failure')
 	await seedOrg(appDb, orgId, 'restore-stripe-failure')
-	await softDeleteOrg({ env, orgId, now })
+	await runEdge(softDeleteOrg({ env, orgId, now }))
 	await appDb
 		.prepare(
 			`UPDATE orgs
@@ -1321,11 +1423,13 @@ test('a failed Stripe refresh does not fail an org restore', async () => {
 	vi.stubGlobal('fetch', fetchMock)
 	try {
 		await expect(
-			restoreOrg({
-				env,
-				orgId,
-				now: new Date(now.getTime() + 60_000),
-			}),
+			runEdge(
+				restoreOrg({
+					env,
+					orgId,
+					now: new Date(now.getTime() + 60_000),
+				}),
+			),
 		).resolves.toBeDefined()
 		expect(fetchMock).toHaveBeenCalledTimes(1)
 		expect(warn).toHaveBeenCalledWith('org-restore-stripe-refresh-failed', {
@@ -1369,37 +1473,45 @@ test('the restore UPDATE refuses when a concurrent restore filled the free-org c
 			.bind(orgId, ownerId, ts)
 			.run()
 	}
-	await softDeleteOrg({
-		env,
-		orgId: ownerIdFromStored('org-race-a'),
-		actorUserId: ownerId,
-		now,
-	})
-	await softDeleteOrg({
-		env,
-		orgId: ownerIdFromStored('org-race-b'),
-		actorUserId: ownerId,
-		now,
-	})
-	const restoreNow = new Date(now.getTime() + 60_000)
-	await restoreOrg({
-		env,
-		orgId: ownerIdFromStored('org-race-a'),
-		actorUserId: ownerId,
-		now: restoreNow,
-	})
-	expect(await countLiveFreeOwnedOrgs(appDb, ownerId)).toBe(2)
-
-	// Stand in for a restore whose pre-check read the cap before org-race-a
-	// went live: the pre-check passes, the guarded UPDATE must still refuse.
-	vi.mocked(countLiveFreeOwnedOrgs).mockResolvedValueOnce(1)
-	await expect(
-		restoreOrg({
+	await runEdge(
+		softDeleteOrg({
+			env,
+			orgId: ownerIdFromStored('org-race-a'),
+			actorUserId: ownerId,
+			now,
+		}),
+	)
+	await runEdge(
+		softDeleteOrg({
 			env,
 			orgId: ownerIdFromStored('org-race-b'),
 			actorUserId: ownerId,
+			now,
+		}),
+	)
+	const restoreNow = new Date(now.getTime() + 60_000)
+	await runEdge(
+		restoreOrg({
+			env,
+			orgId: ownerIdFromStored('org-race-a'),
+			actorUserId: ownerId,
 			now: restoreNow,
 		}),
+	)
+	expect(await runEdge(countLiveFreeOwnedOrgs(appDb, ownerId))).toBe(2)
+
+	// Stand in for a restore whose pre-check read the cap before org-race-a
+	// went live: the pre-check passes, the guarded UPDATE must still refuse.
+	vi.mocked(countLiveFreeOwnedOrgs).mockReturnValueOnce(Effect.succeed(1))
+	await expect(
+		runEdge(
+			restoreOrg({
+				env,
+				orgId: ownerIdFromStored('org-race-b'),
+				actorUserId: ownerId,
+				now: restoreNow,
+			}),
+		),
 	).rejects.toBeInstanceOf(FreeOrgLimitError)
 	const rows = await appDb
 		.prepare(
@@ -1413,7 +1525,7 @@ test('the restore UPDATE refuses when a concurrent restore filled the free-org c
 		}>()
 	expect(rows?.org_deleted_at).toBeTruthy()
 	expect(rows?.membership_deleted_at).toBeTruthy()
-	expect(await countLiveFreeOwnedOrgs(appDb, ownerId)).toBe(2)
+	expect(await runEdge(countLiveFreeOwnedOrgs(appDb, ownerId))).toBe(2)
 })
 
 test('a deleted co-Owner does not count against the free-org cap on restore', async () => {
@@ -1452,22 +1564,26 @@ test('a deleted co-Owner does not count against the free-org cap on restore', as
 			.bind(orgId, gone, ts)
 			.run()
 	}
-	await softDeleteOrg({
-		env,
-		orgId: ownerIdFromStored('org-shared-co'),
-		actorUserId: live,
-		now,
-	})
+	await runEdge(
+		softDeleteOrg({
+			env,
+			orgId: ownerIdFromStored('org-shared-co'),
+			actorUserId: live,
+			now,
+		}),
+	)
 	await appDb
 		.prepare(`UPDATE users SET deleted_at = ? WHERE stable_user_id = ?`)
 		.bind(now.toISOString(), gone)
 		.run()
-	await restoreOrg({
-		env,
-		orgId: ownerIdFromStored('org-shared-co'),
-		actorUserId: live,
-		now: new Date(now.getTime() + 60_000),
-	})
+	await runEdge(
+		restoreOrg({
+			env,
+			orgId: ownerIdFromStored('org-shared-co'),
+			actorUserId: live,
+			now: new Date(now.getTime() + 60_000),
+		}),
+	)
 	const rows = await appDb
 		.prepare(
 			`SELECT user_id, deleted_at FROM org_memberships WHERE org_id = 'org-shared-co' ORDER BY user_id`,

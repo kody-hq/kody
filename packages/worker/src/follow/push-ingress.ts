@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import type { CloudflareArtifactsRepoEvent } from '#worker/repo/artifacts-events.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { mergeFollowPushWindow, type FollowPushIngress } from './coalesce.ts'
@@ -19,7 +22,9 @@ const followPushCoalesceAttempts = 5
  * row so the maintenance lane can retry. A compare-and-swap miss re-reads
  * and merges so a concurrent push is not overwritten.
  */
-export async function recordFollowDefaultBranchPush(input: {
+export const recordFollowDefaultBranchPush = Effect.fn(
+	'follow/push-ingress.recordFollowDefaultBranchPush',
+)(function* (input: {
 	env: Env
 	source: EntitySourceRow
 	event: Extract<
@@ -28,38 +33,40 @@ export async function recordFollowDefaultBranchPush(input: {
 	>
 	/** Wall clock for window open/close. Tests may pin this. */
 	now?: Date
-}): Promise<void> {
-	if (!hasAppDb(input.env.APP_DB)) return
+}): Effect.fn.Return<void, unknown> {
+	if (!hasAppDb(input.env.APP_DB)) return undefined
 	const targetKind = followTargetKindForEntity(input.source.entity_kind)
-	if (!targetKind) return
-	const follows = await listActiveFollowsByTarget(input.env.APP_DB, {
+	if (!targetKind) return undefined
+	const follows = yield* listActiveFollowsByTarget(input.env.APP_DB, {
 		targetKind,
 		targetId: input.source.entity_id,
 	})
-	if (follows.length === 0) return
+	if (follows.length === 0) return undefined
 	const incoming = ingressFromEvent(input.event)
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	for (let attempt = 0; attempt < followPushCoalesceAttempts; attempt += 1) {
-		const wrote = await coalesceOneFollowPush({
+		const wrote = yield* coalesceOneFollowPush({
 			env: input.env,
 			targetKind,
 			targetId: input.source.entity_id,
 			incoming,
 			now,
 		})
-		if (wrote) return
+		if (wrote) return undefined
 	}
 	console.error('follow-push-coalesce-contended', input.source.entity_id)
-}
+})
 
-async function coalesceOneFollowPush(input: {
+const coalesceOneFollowPush = Effect.fn(
+	'follow/push-ingress.coalesceOneFollowPush',
+)(function* (input: {
 	env: Env
 	targetKind: FollowTargetKind
 	targetId: string
 	incoming: ReturnType<typeof ingressFromEvent>
 	now: Date
-}): Promise<boolean> {
-	const existing = await getFollowPushPending(input.env.APP_DB, {
+}): Effect.fn.Return<boolean, unknown> {
+	const existing = yield* getFollowPushPending(input.env.APP_DB, {
 		targetKind: input.targetKind,
 		targetId: input.targetId,
 	})
@@ -78,13 +85,13 @@ async function coalesceOneFollowPush(input: {
 		case 'unchanged':
 			return true
 		case 'merge':
-			return await upsertFollowPushPending(
+			return yield* upsertFollowPushPending(
 				input.env.APP_DB,
 				merged.pending,
 				expected,
 			)
 		case 'replace': {
-			const flushed = await flushPendingWindow({
+			const flushed = yield* flushPendingWindow({
 				env: input.env,
 				pending: merged.expired,
 			})
@@ -96,13 +103,13 @@ async function coalesceOneFollowPush(input: {
 					incoming: input.incoming,
 					now: new Date(merged.expired.windowStartedAt),
 				})
-				return await upsertFollowPushPending(
+				return yield* upsertFollowPushPending(
 					input.env.APP_DB,
 					kept.pending,
 					expected,
 				)
 			}
-			return await upsertFollowPushPending(
+			return yield* upsertFollowPushPending(
 				input.env.APP_DB,
 				merged.pending,
 				expected,
@@ -110,12 +117,16 @@ async function coalesceOneFollowPush(input: {
 		}
 		default: {
 			const exhaustive: never = merged
-			throw new Error(`Unhandled follow push merge: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unhandled follow push merge: ${String(exhaustive)}`),
+			)
 		}
 	}
-}
+})
 
-export async function flushPendingWindow(input: {
+export const flushPendingWindow = Effect.fn(
+	'follow/push-ingress.flushPendingWindow',
+)(function* (input: {
 	env: Env
 	pending: {
 		targetKind: FollowTargetKind
@@ -130,24 +141,30 @@ export async function flushPendingWindow(input: {
 		revision: number
 		generation: string
 	}
-}): Promise<boolean> {
-	try {
-		const follows = await listActiveFollowsByTarget(input.env.APP_DB, {
+}): Effect.fn.Return<boolean, unknown> {
+	return yield* Effect.gen(function* () {
+		const follows = yield* listActiveFollowsByTarget(input.env.APP_DB, {
 			targetKind: input.pending.targetKind,
 			targetId: input.pending.targetId,
 		})
-		await deliverFollowRecords({
+		yield* deliverFollowRecords({
 			env: input.env,
 			follows,
-			now: new Date(),
+			now: new Date(yield* Clock.currentTimeMillis),
 			pushed: input.pending,
 		})
 		return true
-	} catch (error) {
-		console.error('follow-push-flush-failed', input.pending.targetId, error)
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				console.error('follow-push-flush-failed', input.pending.targetId, error)
+				return false
+			}),
+		),
+	)
+})
 
 function followTargetKindForEntity(
 	kind: EntitySourceRow['entity_kind'],

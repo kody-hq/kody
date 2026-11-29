@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	credentialKinds,
 	credentialPermissionFamily,
@@ -61,7 +64,9 @@ type Creation = {
  * resources, and any person whose grant on the resource was ever revoked are
  * skipped, so a rerun or an Owner's earlier revoke is never undone.
  */
-export async function runCreatorAccessBackfill(input: {
+export const runCreatorAccessBackfill = Effect.fn(
+	'orgs/creator-access-backfill.runCreatorAccessBackfill',
+)(function* (input: {
 	env: Env
 	dryRun: boolean
 	audit: OrgAuditWriter | null
@@ -75,7 +80,7 @@ export async function runCreatorAccessBackfill(input: {
 	)
 	const orgIds = input.orgIds
 		? [...input.orgIds].sort()
-		: await listOrgsWithNonOwnerMembers(input.env.APP_DB, {
+		: yield* listOrgsWithNonOwnerMembers(input.env.APP_DB, {
 				afterOrgId: input.afterOrgId,
 				limit,
 			})
@@ -85,8 +90,8 @@ export async function runCreatorAccessBackfill(input: {
 	) as Record<CreatorAccessBackfillOutcome, number>
 	const details: Array<CreatorAccessBackfillDetail> = []
 	for (const orgId of orgIds) {
-		for (const creation of await listCreations(auditDb, orgId)) {
-			for (const item of await classifyCreation(input, orgId, creation)) {
+		for (const creation of yield* listCreations(auditDb, orgId)) {
+			for (const item of yield* classifyCreation(input, orgId, creation)) {
 				counts[item.outcome] += 1
 				details.push(item)
 			}
@@ -101,14 +106,16 @@ export async function runCreatorAccessBackfill(input: {
 		nextCursor,
 		details,
 	}
-}
+})
 
-async function classifyCreation(
+const classifyCreation = Effect.fn(
+	'orgs/creator-access-backfill.classifyCreation',
+)(function* (
 	input: { env: Env; dryRun: boolean; audit: OrgAuditWriter | null },
 	orgId: string,
 	creation: Creation,
-): Promise<Array<CreatorAccessBackfillDetail>> {
-	const resources = await liveResources(input.env.APP_DB, orgId, creation)
+): Effect.fn.Return<Array<CreatorAccessBackfillDetail>, unknown> {
+	const resources = yield* liveResources(input.env.APP_DB, orgId, creation)
 	const base = { orgId, creatorUserId: creation.creatorUserId }
 	if (resources == null) {
 		return [
@@ -120,7 +127,7 @@ async function classifyCreation(
 			},
 		]
 	}
-	const role = await findMemberRole(input.env.APP_DB, {
+	const role = yield* findMemberRole(input.env.APP_DB, {
 		orgId,
 		userId: creation.creatorUserId,
 	})
@@ -140,7 +147,7 @@ async function classifyCreation(
 			out.push({ ...detail, outcome: 'creator_is_owner' })
 			continue
 		}
-		const state = await findUserGrantState(input.env.APP_DB, {
+		const state = yield* findUserGrantState(input.env.APP_DB, {
 			orgId,
 			resource,
 			userId: creation.creatorUserId,
@@ -156,7 +163,7 @@ async function classifyCreation(
 			out.push({ ...detail, outcome: 'would_grant' })
 			continue
 		}
-		const { granted } = await grantCreatorAccess({
+		const { granted } = yield* grantCreatorAccess({
 			env: input.env,
 			orgId,
 			creatorUserId: creation.creatorUserId,
@@ -170,74 +177,95 @@ async function classifyCreation(
 		})
 	}
 	return out
-}
+})
 
-async function liveResources(
-	db: D1Database,
-	orgId: string,
-	creation: Creation,
-): Promise<Array<CreatedResource> | null> {
-	if (creation.kind === 'package') {
-		const row = await db
-			.prepare(
-				`SELECT 1 AS ok FROM saved_packages
+const liveResources = Effect.fn('orgs/creator-access-backfill.liveResources')(
+	function* (
+		db: D1Database,
+		orgId: string,
+		creation: Creation,
+	): Effect.fn.Return<Array<CreatedResource> | null, unknown> {
+		if (creation.kind === 'package') {
+			const row = yield* d1(
+				'orgs/creator-access-backfill.liveResources.first',
+				() =>
+					db
+						.prepare(
+							`SELECT 1 AS ok FROM saved_packages
 				 WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
-			)
-			.bind(creation.resourceId, orgId)
-			.first<{ ok: number }>()
-		return row ? createdPackageResources(creation.resourceId) : null
-	}
-	const credential = await getOrgCredential(db, orgId, creation.resourceId)
-	if (!credential?.live || credential.kind !== creation.credentialKind) {
-		return null
-	}
-	return [
-		{
-			resourceType: 'credential',
-			resourceId: credential.id,
-			family: credentialPermissionFamily(credential.kind),
-		},
-	]
-}
+						)
+						.bind(creation.resourceId, orgId)
+						.first<{ ok: number }>(),
+			).pipe(Effect.mapError(outboundCause))
+			return row ? createdPackageResources(creation.resourceId) : null
+		}
+		const credential = yield* legacy(
+			'orgs/creator-access-backfill.liveResources.getOrgCredential',
+			() => getOrgCredential(db, orgId, creation.resourceId),
+		)
+		if (!credential?.live || credential.kind !== creation.credentialKind) {
+			return null
+		}
+		return [
+			{
+				resourceType: 'credential',
+				resourceId: credential.id,
+				family: credentialPermissionFamily(credential.kind),
+			},
+		]
+	},
+)
 
-async function listOrgsWithNonOwnerMembers(
+const listOrgsWithNonOwnerMembers = Effect.fn(
+	'orgs/creator-access-backfill.listOrgsWithNonOwnerMembers',
+)(function* (
 	db: D1Database,
 	input: { afterOrgId: string | null; limit: number },
 ) {
-	const { results } = await db
-		.prepare(
-			`SELECT DISTINCT org_id FROM org_memberships
+	const { results } = yield* d1(
+		'orgs/creator-access-backfill.listOrgsWithNonOwnerMembers.all',
+		() =>
+			db
+				.prepare(
+					`SELECT DISTINCT org_id FROM org_memberships
 			 WHERE deleted_at IS NULL AND role != 'owner' AND org_id > ?
 			 ORDER BY org_id LIMIT ?`,
-		)
-		.bind(input.afterOrgId ?? '', input.limit)
-		.all<{ org_id: string }>()
+				)
+				.bind(input.afterOrgId ?? '', input.limit)
+				.all<{ org_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return results.map((row) => row.org_id)
-}
+})
 
 /** The earliest create row per resource; later rows never change the creator. */
-async function listCreations(auditDb: D1Database, orgId: string) {
-	const { results } = await auditDb
-		.prepare(
-			`SELECT actor_user_id, action, resource_id, details_json
+const listCreations = Effect.fn('orgs/creator-access-backfill.listCreations')(
+	function* (auditDb: D1Database, orgId: string) {
+		const { results } = yield* d1(
+			'orgs/creator-access-backfill.listCreations.all',
+			() =>
+				auditDb
+					.prepare(
+						`SELECT actor_user_id, action, resource_id, details_json
 			 FROM org_audit_events
 			 WHERE org_id = ? AND result = 'success' AND actor_user_id IS NOT NULL
 			   AND action IN ('package.published', 'credential.created')
 			 ORDER BY created_at, id`,
-		)
-		.bind(orgId)
-		.all<AuditRow>()
-	const seen = new Map<string, Creation>()
-	for (const row of results) {
-		if (!row.resource_id) continue
-		const details = parseDetails(row.details_json)
-		const creation = creationFromRow(row, row.resource_id, details)
-		if (!creation) continue
-		const key = `${creation.kind}:${creation.resourceId}`
-		if (!seen.has(key)) seen.set(key, creation)
-	}
-	return [...seen.values()]
-}
+					)
+					.bind(orgId)
+					.all<AuditRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		const seen = new Map<string, Creation>()
+		for (const row of results) {
+			if (!row.resource_id) continue
+			const details = yield* parseDetails(row.details_json)
+			const creation = creationFromRow(row, row.resource_id, details)
+			if (!creation) continue
+			const key = `${creation.kind}:${creation.resourceId}`
+			if (!seen.has(key)) seen.set(key, creation)
+		}
+		return [...seen.values()]
+	},
+)
 
 function creationFromRow(
 	row: AuditRow,
@@ -269,14 +297,24 @@ function creationFromRow(
 	}
 }
 
-function parseDetails(json: string | null): Record<string, unknown> {
-	if (!json) return {}
-	try {
-		const value: unknown = JSON.parse(json)
-		return value && typeof value === 'object'
-			? (value as Record<string, unknown>)
-			: {}
-	} catch {
-		return {}
-	}
-}
+const parseDetails = Effect.fn('orgs/creator-access-backfill.parseDetails')(
+	function* (
+		json: string | null,
+	): Effect.fn.Return<Record<string, unknown>, unknown> {
+		if (!json) return {}
+		return yield* Effect.gen(function* () {
+			const value: unknown = JSON.parse(json)
+			return value && typeof value === 'object'
+				? (value as Record<string, unknown>)
+				: {}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					void cause
+
+					return {}
+				}),
+			),
+		)
+	},
+)

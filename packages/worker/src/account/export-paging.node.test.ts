@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import * as packageRegistrySource from '#worker/package-registry/source.ts'
@@ -25,22 +26,26 @@ function sectionReader(env: Env, mcpUserId = 'user-aaa') {
 			startAfter?: string | null
 		} = {},
 	) =>
-		readAccountExportSection({
-			env,
-			dbUserId: 1,
-			mcpUserId: ownerIdFromStored(mcpUserId),
-			section,
-			...input,
-			startAfter: input.startAfter ?? undefined,
-		})
+		runEdge(
+			readAccountExportSection({
+				env,
+				dbUserId: 1,
+				mcpUserId: ownerIdFromStored(mcpUserId),
+				section,
+				...input,
+				startAfter: input.startAfter ?? undefined,
+			}),
+		)
 }
 
 const exportUserA = (env: Env) =>
-	createAccountExport({
-		env,
-		dbUserId: 1,
-		mcpUserId: ownerIdFromStored('user-aaa'),
-	})
+	runEdge(
+		createAccountExport({
+			env,
+			dbUserId: 1,
+			mcpUserId: ownerIdFromStored('user-aaa'),
+		}),
+	)
 
 async function readAllStorageRunnerIds(
 	read: ReturnType<typeof sectionReader>,
@@ -662,11 +667,13 @@ test('storage_runners count matches ids enumerable by discovery paging, includin
 			],
 		}),
 	} as unknown as Env
-	const manifest = await createAccountExportManifest({
-		env,
-		dbUserId: 1,
-		mcpUserId: ownerIdFromStored('user-aaa'),
-	})
+	const manifest = await runEdge(
+		createAccountExportManifest({
+			env,
+			dbUserId: 1,
+			mcpUserId: ownerIdFromStored('user-aaa'),
+		}),
+	)
 	const expectedCount = manifest.sections.storage_runners?.count
 	expect(expectedCount).toBeGreaterThan(0)
 
@@ -690,11 +697,13 @@ test('storage_runner section exports a RunLog-only storage id', async () => {
 		}),
 	} as unknown as Env
 
-	const manifest = await createAccountExportManifest({
-		env,
-		dbUserId: 1,
-		mcpUserId: ownerIdFromStored('user-aaa'),
-	})
+	const manifest = await runEdge(
+		createAccountExportManifest({
+			env,
+			dbUserId: 1,
+			mcpUserId: ownerIdFromStored('user-aaa'),
+		}),
+	)
 	expect(manifest.sections.storage_runners?.count).toBe(1)
 
 	const section = await sectionReader(env)('storage_runner', {

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -53,7 +54,7 @@ async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	const ts = '2026-01-01T00:00:00.000Z'
 	await db
 		.prepare(
@@ -100,27 +101,31 @@ async function createDb() {
 
 test('preview lists member jobs and own-login integrations', async () => {
 	const db = await createDb()
-	const preview = await previewMemberOffboarding({
-		appDb: db,
-		env: { APP_DB: db } as Env,
-		orgId: ownerIdFromStored('org-1'),
-		memberUserId: 'member-1',
-	})
+	const preview = await runEdge(
+		previewMemberOffboarding({
+			appDb: db,
+			env: { APP_DB: db } as Env,
+			orgId: ownerIdFromStored('org-1'),
+			memberUserId: 'member-1',
+		}),
+	)
 	expect(preview.jobs).toEqual([{ id: 'job-1', name: 'Nightly' }])
 	expect(preview.ownLoginIntegrations).toEqual(['github'])
 })
 
 test('offboarding soft-deletes membership, disconnects integrations, applies job cancel', async () => {
 	const db = await createDb()
-	const result = await offboardOrgMember({
-		appDb: db,
-		env: { APP_DB: db } as Env,
-		orgId: ownerIdFromStored('org-1'),
-		memberUserId: 'member-1',
-		memberLeftVoluntarily: false,
-		jobChoices: [{ jobId: 'job-1', disposition: 'cancel' }],
-		now: new Date('2026-10-01T12:00:00.000Z'),
-	})
+	const result = await runEdge(
+		offboardOrgMember({
+			appDb: db,
+			env: { APP_DB: db } as Env,
+			orgId: ownerIdFromStored('org-1'),
+			memberUserId: 'member-1',
+			memberLeftVoluntarily: false,
+			jobChoices: [{ jobId: 'job-1', disposition: 'cancel' }],
+			now: new Date('2026-10-01T12:00:00.000Z'),
+		}),
+	)
 	expect(result.membershipSoftDeleted).toBe(true)
 	expect(result.disconnectedIntegrations).toEqual(['github'])
 	expect(result.jobDispositions).toEqual([
@@ -151,13 +156,15 @@ test('offboarding soft-deletes membership, disconnects integrations, applies job
 test('cannot remove the last live owner', async () => {
 	const db = await createDb()
 	await expect(
-		offboardOrgMember({
-			appDb: db,
-			env: { APP_DB: db } as Env,
-			orgId: ownerIdFromStored('org-1'),
-			memberUserId: 'owner-1',
-			memberLeftVoluntarily: false,
-		}),
+		runEdge(
+			offboardOrgMember({
+				appDb: db,
+				env: { APP_DB: db } as Env,
+				orgId: ownerIdFromStored('org-1'),
+				memberUserId: 'owner-1',
+				memberLeftVoluntarily: false,
+			}),
+		),
 	).rejects.toThrow('cannot_remove_last_owner')
 })
 
@@ -203,15 +210,17 @@ test('offboarding revokes team-bound API tokens and bootstrap codes', async () =
 		.bind(ts, ts)
 		.run()
 
-	const result = await offboardOrgMember({
-		appDb: db,
-		env: { APP_DB: db } as Env,
-		orgId: ownerIdFromStored('org-1'),
-		memberUserId: 'member-1',
-		memberLeftVoluntarily: false,
-		jobChoices: [{ jobId: 'job-1', disposition: 'keep_running' }],
-		now: new Date('2026-10-01T12:00:00.000Z'),
-	})
+	const result = await runEdge(
+		offboardOrgMember({
+			appDb: db,
+			env: { APP_DB: db } as Env,
+			orgId: ownerIdFromStored('org-1'),
+			memberUserId: 'member-1',
+			memberLeftVoluntarily: false,
+			jobChoices: [{ jobId: 'job-1', disposition: 'keep_running' }],
+			now: new Date('2026-10-01T12:00:00.000Z'),
+		}),
+	)
 	expect(result.revokedApiTokens).toBe(1)
 	expect(result.revokedCliBootstrapCodes).toBe(1)
 	const teamToken = await db
@@ -252,20 +261,24 @@ test('revokeOAuthGrantsForOrg matches metadata.orgId only', async () => {
 		}),
 		revokeGrant,
 	}
-	const revoked = await revokeOAuthGrantsForOrg({
-		helpers,
-		memberUserId: 'member-1',
-		orgId: ownerIdFromStored('org-1'),
-	})
+	const revoked = await runEdge(
+		revokeOAuthGrantsForOrg({
+			helpers,
+			memberUserId: 'member-1',
+			orgId: ownerIdFromStored('org-1'),
+		}),
+	)
 	expect(revoked).toBe(1)
 	expect(revokeGrant).toHaveBeenCalledWith('g1', 'member-1')
 
 	revokeGrant.mockClear()
-	const revokedUnstamped = await revokeOAuthGrantsForOrg({
-		helpers,
-		memberUserId: 'member-1',
-		orgId: ownerIdFromStored('member-1'),
-	})
+	const revokedUnstamped = await runEdge(
+		revokeOAuthGrantsForOrg({
+			helpers,
+			memberUserId: 'member-1',
+			orgId: ownerIdFromStored('member-1'),
+		}),
+	)
 	expect(revokedUnstamped).toBe(0)
 	expect(revokeGrant).not.toHaveBeenCalled()
 })
@@ -279,14 +292,16 @@ test('offboarding hard-deletes the member’s personal credential grants to the 
 		)
 		.bind('2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')
 		.run()
-	await offboardOrgMember({
-		appDb: db,
-		env: { APP_DB: db } as Env,
-		orgId: ownerIdFromStored('org-1'),
-		memberUserId: 'member-1',
-		memberLeftVoluntarily: true,
-		now: new Date('2026-10-01T12:00:00.000Z'),
-	})
+	await runEdge(
+		offboardOrgMember({
+			appDb: db,
+			env: { APP_DB: db } as Env,
+			orgId: ownerIdFromStored('org-1'),
+			memberUserId: 'member-1',
+			memberLeftVoluntarily: true,
+			now: new Date('2026-10-01T12:00:00.000Z'),
+		}),
+	)
 	const rows = await db
 		.prepare(
 			`SELECT credential_id FROM credential_org_grants ORDER BY credential_id`,

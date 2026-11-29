@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { buildUserAvatarUrl } from '#worker/community/public-urls.ts'
 import { listGrants } from '#worker/orgs/access-writes.ts'
 import { listPackageProfileGrants } from '#worker/profiles/package-grants.ts'
@@ -61,30 +64,42 @@ const kindOrder: Record<PackageCollaboratorKind, number> = {
 
 export const everyoneInOrgLabel = 'Everyone in this organization'
 
-async function loadUsers(db: D1Database, userIds: ReadonlyArray<string>) {
+const loadUsers = Effect.fn('orgs/package-collaborators.loadUsers')(function* (
+	db: D1Database,
+	userIds: ReadonlyArray<string>,
+) {
 	if (userIds.length === 0) return new Map<string, UserRow>()
-	const rows = await db
-		.prepare(
-			`SELECT stable_user_id AS user_id, username, display_name, avatar_key
+	const rows = yield* d1('orgs/package-collaborators.loadUsers.all', () =>
+		db
+			.prepare(
+				`SELECT stable_user_id AS user_id, username, display_name, avatar_key
 			 FROM users
 			 WHERE deleted_at IS NULL
 			   AND stable_user_id IN (${userIds.map(() => '?').join(', ')})`,
-		)
-		.bind(...userIds)
-		.all<UserRow>()
+			)
+			.bind(...userIds)
+			.all<UserRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return new Map((rows.results ?? []).map((row) => [row.user_id, row]))
-}
+})
 
 /** Pending, unexpired grant invites on one package. Callers authorize first. */
-export async function listPendingPackageInvites(input: {
+export const listPendingPackageInvites = Effect.fn(
+	'orgs/package-collaborators.listPendingPackageInvites',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	now?: string
-}): Promise<Array<PackageCollaboratorInviteView>> {
-	const rows = await input.db
-		.prepare(
-			`SELECT id, preset, invitee_email, invitee_username, expires_at, created_at
+}): Effect.fn.Return<Array<PackageCollaboratorInviteView>, unknown> {
+	const rows = yield* Effect.gen(function* () {
+		const outboundArg1 = yield* Clock.currentTimeMillis
+		return yield* d1(
+			'orgs/package-collaborators.listPendingPackageInvites.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT id, preset, invitee_email, invitee_username, expires_at, created_at
 			 FROM invites
 			 WHERE org_id = ?
 			   AND kind = 'grant'
@@ -93,16 +108,22 @@ export async function listPendingPackageInvites(input: {
 			   AND status = 'pending'
 			   AND expires_at > ?
 			 ORDER BY created_at DESC, id ASC`,
-		)
-		.bind(input.orgId, input.packageId, input.now ?? new Date().toISOString())
-		.all<{
-			id: string
-			preset: string | null
-			invitee_email: string | null
-			invitee_username: string | null
-			expires_at: string
-			created_at: string
-		}>()
+					)
+					.bind(
+						input.orgId,
+						input.packageId,
+						input.now ?? new Date(outboundArg1).toISOString(),
+					)
+					.all<{
+						id: string
+						preset: string | null
+						invitee_email: string | null
+						invitee_username: string | null
+						expires_at: string
+						created_at: string
+					}>(),
+		).pipe(Effect.mapError(outboundCause))
+	})
 	return (rows.results ?? []).map((row) => ({
 		id: row.id,
 		inviteeEmail: row.invitee_email,
@@ -111,24 +132,26 @@ export async function listPendingPackageInvites(input: {
 		expiresAt: row.expires_at,
 		createdAt: row.created_at,
 	}))
-}
+})
 
 /**
  * Everyone who holds a live grant on one package in its owning org (everyone
  * in the org, teams, members, and outside collaborators) and the subjects a
  * manager can still add. Callers authorize first.
  */
-export async function listPackageCollaborators(input: {
+export const listPackageCollaborators = Effect.fn(
+	'orgs/package-collaborators.listPackageCollaborators',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
-}): Promise<PackageCollaborators> {
-	return listResourceCollaborators({
+}): Effect.fn.Return<PackageCollaborators, unknown> {
+	return yield* listResourceCollaborators({
 		...input,
 		resourceType: 'package',
 		resourceId: input.packageId,
 	})
-}
+})
 
 /**
  * Shared subject projection for package and file access panels: everyone who
@@ -137,24 +160,29 @@ export async function listPackageCollaborators(input: {
  * Owners and admins are omitted from add-member options because they already
  * hold every permission. Callers authorize first.
  */
-export async function listResourceCollaborators(input: {
+export const listResourceCollaborators = Effect.fn(
+	'orgs/package-collaborators.listResourceCollaborators',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	resourceType: 'package' | 'file'
 	resourceId: string
-}): Promise<PackageCollaborators> {
+}): Effect.fn.Return<PackageCollaborators, unknown> {
 	const { db, orgId, resourceType, resourceId } = input
-	const [grants, members, teams, profileGrants] = await Promise.all([
-		listGrants({ db, orgId, resourceType, resourceId }),
-		listOrgMembers(db, orgId),
-		listTeams(db, orgId),
-		resourceType === 'package'
-			? listPackageProfileGrants({ db, orgId, packageId: resourceId })
-			: Promise.resolve([]),
-	])
+	const [grants, members, teams, profileGrants] = yield* Effect.all(
+		[
+			listGrants({ db, orgId, resourceType, resourceId }),
+			listOrgMembers(db, orgId),
+			listTeams(db, orgId),
+			resourceType === 'package'
+				? listPackageProfileGrants({ db, orgId, packageId: resourceId })
+				: Effect.sync(() => []),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const memberIds = new Set(members.map((member) => member.userId))
 	const teamsById = new Map(teams.map((team) => [team.id, team]))
-	const users = await loadUsers(db, [
+	const users = yield* loadUsers(db, [
 		...new Set(
 			grants
 				.filter((grant) => grant.subjectType === 'user')
@@ -297,4 +325,4 @@ export async function listResourceCollaborators(input: {
 				})),
 		},
 	}
-}
+})

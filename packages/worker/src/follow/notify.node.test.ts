@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -31,15 +32,17 @@ test('a pin move aliases forks even when no follow is active', async () => {
 	mocks.deliverFollowRecords.mockClear()
 	mocks.deliverListingForkAliases.mockClear()
 	mocks.listActiveFollowsByTarget.mockResolvedValueOnce([])
-	await notifyFollowsOfPublishedPackage({
-		env: { APP_DB: {} } as Env,
-		ownerId: 'org-owner',
-		packageId: 'pkg-1',
-		previousCommit: 'old',
-		publishedCommit: 'new',
-		publishedAt,
-		listing,
-	})
+	await runEdge(
+		notifyFollowsOfPublishedPackage({
+			env: { APP_DB: {} } as Env,
+			ownerId: 'org-owner',
+			packageId: 'pkg-1',
+			previousCommit: 'old',
+			publishedCommit: 'new',
+			publishedAt,
+			listing,
+		}),
+	)
 	expect(mocks.deliverListingForkAliases).toHaveBeenCalledTimes(1)
 	expect(mocks.deliverListingForkAliases).toHaveBeenCalledWith({
 		env: expect.anything(),
@@ -57,18 +60,20 @@ test('an unchanged listing pin does not emit the fork alias', async () => {
 	mocks.listActiveFollowsByTarget.mockResolvedValueOnce([
 		{ id: 'follow-1', status: 'active' },
 	])
-	await notifyFollowsOfPublishedPackage({
-		env: { APP_DB: {} } as Env,
-		ownerId: 'org-owner',
-		packageId: 'pkg-1',
-		previousCommit: 'old',
-		publishedCommit: 'new',
-		publishedAt,
-		listing: {
-			...listing,
-			current: { pinnedCommit: 'old', packageVersion: '1.0.0' },
-		},
-	})
+	await runEdge(
+		notifyFollowsOfPublishedPackage({
+			env: { APP_DB: {} } as Env,
+			ownerId: 'org-owner',
+			packageId: 'pkg-1',
+			previousCommit: 'old',
+			publishedCommit: 'new',
+			publishedAt,
+			listing: {
+				...listing,
+				current: { pinnedCommit: 'old', packageVersion: '1.0.0' },
+			},
+		}),
+	)
 	expect(mocks.deliverListingForkAliases).not.toHaveBeenCalled()
 	expect(mocks.deliverFollowRecords).toHaveBeenCalledTimes(1)
 })

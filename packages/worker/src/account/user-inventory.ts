@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { listRunRecordStorageIds } from '#worker/run-records/service.ts'
@@ -21,17 +23,35 @@ function uniqueStrings(values: Iterable<string | null | undefined>) {
  * Unions authoritative entity tables, the user storage-bucket registry, and
  * current RunLog ids.
  */
-export async function listAccountUserStorageIds(input: {
+export const listAccountUserStorageIds = Effect.fn(
+	'account/user-inventory.listAccountUserStorageIds',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
-}): Promise<Array<string>> {
-	const [jobStorageIds, bucketIds, runRecordStorageIds] = await Promise.all([
-		jobsData(input.env).listJobStorageIdsForUser({ userId: input.userId }),
-		listUserStorageBucketIds({
-			env: input.env,
-			userId: input.userId,
-		}),
-		listRunRecordStorageIds({ env: input.env, userId: input.userId }),
-	])
+}): Effect.fn.Return<Array<string>, unknown> {
+	const [jobStorageIds, bucketIds, runRecordStorageIds] = yield* Effect.all(
+		[
+			legacy(
+				'account/user-inventory.listAccountUserStorageIds.listJobStorageIdsForUser',
+				() =>
+					jobsData(input.env).listJobStorageIdsForUser({
+						userId: input.userId,
+					}),
+			),
+			legacy(
+				'account/user-inventory.listAccountUserStorageIds.listUserStorageBucketIds',
+				() =>
+					listUserStorageBucketIds({
+						env: input.env,
+						userId: input.userId,
+					}),
+			),
+			legacy(
+				'account/user-inventory.listAccountUserStorageIds.listRunRecordStorageIds',
+				() => listRunRecordStorageIds({ env: input.env, userId: input.userId }),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return uniqueStrings([...jobStorageIds, ...bucketIds, ...runRecordStorageIds])
-}
+})

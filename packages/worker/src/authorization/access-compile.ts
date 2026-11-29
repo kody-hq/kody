@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Compile effective org permissions for a person from roles and grants.
  *
@@ -31,7 +35,7 @@ import {
 	memberCreationGrants,
 	type OrgMemberCreation,
 } from '#worker/authorization/member-creation-permissions.ts'
-import { memoizePerRequest } from '#worker/request-context.ts'
+import { memoizeOrgRequest } from '#worker/orgs/request-memo.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 const allOrgPermissions: ReadonlySet<OrgPermission> = new Set(orgPermissions)
@@ -96,12 +100,13 @@ export type CompiledAccess = {
 }
 
 /** True once `compiled` has passed its `validUntil`. */
-export function compiledAccessExpired(
-	compiled: Pick<CompiledAccess, 'validUntil'>,
-	now: string = new Date().toISOString(),
-) {
+export const compiledAccessExpired = Effect.fn(
+	'authorization/access-compile.compiledAccessExpired',
+)(function* (compiled: Pick<CompiledAccess, 'validUntil'>, now?: string) {
+	now ??= new Date(yield* Clock.currentTimeMillis).toISOString()
+
 	return compiled.validUntil !== null && compiled.validUntil <= now
-}
+})
 
 export function resourceGrantKey(
 	resourceType: OrgGrantResourceType | 'org',
@@ -131,14 +136,28 @@ type AccessCacheRow = {
  */
 const compiledCacheFormat = 2
 
-function parseCompiledJson(
+const parseCompiledJson = Effect.fn(
+	'authorization/access-compile.parseCompiledJson',
+)(function* (
 	json: string,
-): Omit<CompiledAccess, 'orgId' | 'epoch' | 'validUntil'> | null {
+): Effect.fn.Return<
+	Omit<CompiledAccess, 'orgId' | 'epoch' | 'validUntil'> | null,
+	unknown
+> {
 	let parsed: unknown
-	try {
-		parsed = JSON.parse(json)
-	} catch {
-		return null
+	{
+		const outcome1 = yield* Effect.gen(function* () {
+			parsed = JSON.parse(json)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					void cause
+
+					return { kind: 'return' as const, value: null }
+				}),
+			),
+		)
+		if (outcome1?.kind === 'return') return outcome1.value
 	}
 	if (!parsed || typeof parsed !== 'object') return null
 	const record = parsed as {
@@ -184,7 +203,7 @@ function parseCompiledJson(
 		resourcePermissions,
 		unmappableChangesAllowed,
 	}
-}
+})
 
 function serializeCompiled(
 	compiled: Omit<CompiledAccess, 'orgId' | 'epoch' | 'validUntil'>,
@@ -261,23 +280,28 @@ export const liveGrantRowSubjects = {
 } as const satisfies GrantSubjectChoices
 
 /** Live grant rows reaching `userId` in each of `orgIds`, keyed by org id. */
-async function loadLiveGrantRows(
+const loadLiveGrantRows = Effect.fn(
+	'authorization/access-compile.loadLiveGrantRows',
+)(function* (
 	db: D1Database,
 	orgIds: ReadonlyArray<string>,
 	userId: string,
 	now: string,
-): Promise<Map<string, Array<GrantRow>>> {
+): Effect.fn.Return<Map<string, Array<GrantRow>>, unknown> {
 	const rowsByOrg = new Map<string, Array<GrantRow>>()
-	const subjectMatch = grantSubjectMatchSql({
+	const subjectMatch = yield* grantSubjectMatchSql({
 		subjects: liveGrantRowSubjects,
 		personId: userId,
 		now,
 	})
 	const chunkSize = maxD1BoundParameters - subjectMatch.binds.length
 	for (const chunk of chunkArray(orgIds, chunkSize)) {
-		const result = await db
-			.prepare(
-				`SELECT g.org_id AS org_id,
+		const result = yield* d1(
+			'authorization/access-compile.loadLiveGrantRows.all',
+			() =>
+				db
+					.prepare(
+						`SELECT g.org_id AS org_id,
 				        g.resource_type AS resource_type,
 				        g.resource_id AS resource_id,
 				        gp.permission AS permission,
@@ -288,15 +312,16 @@ async function loadLiveGrantRows(
 				 WHERE g.org_id IN (${chunk.map(() => '?').join(', ')})
 				   AND g.deleted_at IS NULL
 				   AND ${subjectMatch.sql}`,
-			)
-			.bind(...chunk, ...subjectMatch.binds)
-			.all<GrantRow & { org_id: string }>()
+					)
+					.bind(...chunk, ...subjectMatch.binds)
+					.all<GrantRow & { org_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const { org_id, ...row } of result.results ?? []) {
 			pushRow(rowsByOrg, org_id, row)
 		}
 	}
 	return rowsByOrg
-}
+})
 
 function pushRow<Row>(map: Map<string, Array<Row>>, key: string, row: Row) {
 	const rows = map.get(key)
@@ -317,51 +342,66 @@ const allMembersContextPermissions = permissionsForGrantPreset(
  * `:execute` on those contexts like any other Use share. Only live members:
  * callers skip it for outside collaborators.
  */
-async function loadAllMembersContextGrantRows(
+const loadAllMembersContextGrantRows = Effect.fn(
+	'authorization/access-compile.loadAllMembersContextGrantRows',
+)(function* (
 	db: D1Database,
 	orgIds: ReadonlyArray<string>,
-): Promise<Map<string, Array<GrantRow>>> {
+): Effect.fn.Return<Map<string, Array<GrantRow>>, unknown> {
 	const rowsByOrg = new Map<string, Array<GrantRow>>()
-	try {
-		for (const chunk of chunkArray(
-			orgIds,
-			Math.floor(maxD1BoundParameters / 2),
-		)) {
-			const placeholders = chunk.map(() => '?').join(', ')
-			const result = await db
-				.prepare(
-					`SELECT org_id, id AS context_id FROM execution_contexts
+	{
+		const outcome2 = yield* Effect.gen(function* () {
+			for (const chunk of chunkArray(
+				orgIds,
+				Math.floor(maxD1BoundParameters / 2),
+			)) {
+				const placeholders = chunk.map(() => '?').join(', ')
+				const result = yield* d1(
+					'authorization/access-compile.loadAllMembersContextGrantRows.all',
+					() =>
+						db
+							.prepare(
+								`SELECT org_id, id AS context_id FROM execution_contexts
 					 WHERE org_id IN (${placeholders}) AND all_members = 1
 					 UNION
 					 SELECT org_id, context_id FROM execution_context_org_attachments
 					 WHERE org_id IN (${placeholders}) AND all_members = 1`,
-				)
-				.bind(...chunk, ...chunk)
-				.all<{ org_id: string; context_id: string }>()
-			for (const row of result.results ?? []) {
-				for (const permission of allMembersContextPermissions) {
-					pushRow(rowsByOrg, row.org_id, {
-						resource_type: 'execution_context',
-						resource_id: row.context_id,
-						permission,
-						expires_at: null,
-					})
+							)
+							.bind(...chunk, ...chunk)
+							.all<{ org_id: string; context_id: string }>(),
+				).pipe(Effect.mapError(outboundCause))
+				for (const row of result.results ?? []) {
+					for (const permission of allMembersContextPermissions) {
+						pushRow(rowsByOrg, row.org_id, {
+							resource_type: 'execution_context',
+							resource_id: row.context_id,
+							permission,
+							expires_at: null,
+						})
+					}
 				}
 			}
-		}
-	} catch (error) {
-		// Incomplete test DBs may lack the execution context tables (0189);
-		// production always has them.
-		if (
-			error instanceof Error &&
-			/no such table:\s*execution_context/i.test(error.message)
-		) {
-			return new Map()
-		}
-		throw error
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
+
+					// Incomplete test DBs may lack the execution context tables (0189);
+					// production always has them.
+					if (
+						error instanceof Error &&
+						/no such table:\s*execution_context/i.test(error.message)
+					) {
+						return { kind: 'return' as const, value: new Map() }
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+		if (outcome2?.kind === 'return') return outcome2.value
 	}
 	return rowsByOrg
-}
+})
 
 function dbCanPrepare(db: D1Database) {
 	return typeof db?.prepare === 'function'
@@ -373,79 +413,102 @@ type OrgAccessRow = {
 }
 
 /** Epoch and member-creation settings for each live org in `orgIds`. */
-async function readOrgEpochs(
-	db: D1Database,
-	orgIds: ReadonlyArray<string>,
-): Promise<Map<string, OrgAccessRow>> {
-	if (!dbCanPrepare(db)) {
-		throw new Error(
-			`APP_DB cannot prepare statements while compiling access for org ${orgIds.join(', ')}.`,
-		)
-	}
-	const rows = new Map<string, OrgAccessRow>()
-	try {
-		for (const chunk of chunkArray(orgIds, maxD1BoundParameters)) {
-			const result = await db
-				.prepare(
-					`SELECT id, access_epoch, members_can_create_packages,
+const readOrgEpochs = Effect.fn('authorization/access-compile.readOrgEpochs')(
+	function* (
+		db: D1Database,
+		orgIds: ReadonlyArray<string>,
+	): Effect.fn.Return<Map<string, OrgAccessRow>, unknown> {
+		if (!dbCanPrepare(db)) {
+			return yield* Effect.fail(
+				new Error(
+					`APP_DB cannot prepare statements while compiling access for org ${orgIds.join(', ')}.`,
+				),
+			)
+		}
+		const rows = new Map<string, OrgAccessRow>()
+		{
+			const outcome3 = yield* Effect.gen(function* () {
+				for (const chunk of chunkArray(orgIds, maxD1BoundParameters)) {
+					const result = yield* d1(
+						'authorization/access-compile.readOrgEpochs.all',
+						() =>
+							db
+								.prepare(
+									`SELECT id, access_epoch, members_can_create_packages,
 					        members_can_create_credentials
 					 FROM orgs
 					 WHERE id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
-				)
-				.bind(...chunk)
-				.all<{
-					id: string
-					access_epoch: number
-					members_can_create_packages: number | null
-					members_can_create_credentials: number | null
-				}>()
-			for (const row of result.results ?? []) {
-				rows.set(row.id, {
-					epoch: Number(row.access_epoch) || 0,
-					memberCreation: memberCreationFromRow(row),
-				})
-			}
+								)
+								.bind(...chunk)
+								.all<{
+									id: string
+									access_epoch: number
+									members_can_create_packages: number | null
+									members_can_create_credentials: number | null
+								}>(),
+					).pipe(Effect.mapError(outboundCause))
+					for (const row of result.results ?? []) {
+						rows.set(row.id, {
+							epoch: Number(row.access_epoch) || 0,
+							memberCreation: memberCreationFromRow(row),
+						})
+					}
+				}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
+
+						// Incomplete test DBs may lack the orgs table; production always has it
+						// after P3. Surface the error for non-owner callers instead.
+						if (
+							error instanceof Error &&
+							/no such table:\s*orgs/i.test(error.message)
+						) {
+							return { kind: 'return' as const, value: rows }
+						}
+						return yield* Effect.fail(error)
+					}),
+				),
+			)
+			if (outcome3?.kind === 'return') return outcome3.value
 		}
-	} catch (error) {
-		// Incomplete test DBs may lack the orgs table; production always has it
-		// after P3. Surface the error for non-owner callers instead.
-		if (
-			error instanceof Error &&
-			/no such table:\s*orgs/i.test(error.message)
-		) {
-			return rows
-		}
-		throw error
-	}
-	return rows
-}
+		return rows
+	},
+)
 
 /** Fresh access_cache rows for `userId` at each org's current epoch. */
-async function readAccessCaches(
+const readAccessCaches = Effect.fn(
+	'authorization/access-compile.readAccessCaches',
+)(function* (
 	db: D1Database,
 	userId: string,
 	epochs: ReadonlyMap<string, number>,
 	now: string,
-): Promise<Map<string, CompiledAccess>> {
+): Effect.fn.Return<Map<string, CompiledAccess>, unknown> {
 	const cached = new Map<string, CompiledAccess>()
 	for (const chunk of chunkArray(
 		[...epochs.keys()],
 		maxD1BoundParameters - 1,
 	)) {
-		const result = await db
-			.prepare(
-				`SELECT org_id, epoch, compiled_json, valid_until
+		const result = yield* d1(
+			'authorization/access-compile.readAccessCaches.all',
+			() =>
+				db
+					.prepare(
+						`SELECT org_id, epoch, compiled_json, valid_until
 				 FROM access_cache
 				 WHERE user_id = ? AND org_id IN (${chunk.map(() => '?').join(', ')})`,
-			)
-			.bind(userId, ...chunk)
-			.all<AccessCacheRow & { org_id: string }>()
+					)
+					.bind(userId, ...chunk)
+					.all<AccessCacheRow & { org_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of result.results ?? []) {
 			const epoch = epochs.get(row.org_id)
 			if (epoch === undefined || Number(row.epoch) !== epoch) continue
 			const validUntil = row.valid_until ?? null
-			if (compiledAccessExpired({ validUntil }, now)) continue
-			const parsed = parseCompiledJson(row.compiled_json)
+			if (yield* compiledAccessExpired({ validUntil }, now)) continue
+			const parsed = yield* parseCompiledJson(row.compiled_json)
 			if (!parsed) continue
 			cached.set(row.org_id, {
 				orgId: row.org_id as OwnerId,
@@ -456,42 +519,46 @@ async function readAccessCaches(
 		}
 	}
 	return cached
-}
+})
 
-async function writeAccessCaches(
+const writeAccessCaches = Effect.fn(
+	'authorization/access-compile.writeAccessCaches',
+)(function* (
 	db: D1Database,
 	compiled: ReadonlyArray<CompiledAccess>,
 	userId: string,
 ) {
-	const computedAt = new Date().toISOString()
+	const computedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const columnsPerRow = 6
 	for (const chunk of chunkArray(
 		compiled,
 		Math.floor(maxD1BoundParameters / columnsPerRow),
 	)) {
-		await db
-			.prepare(
-				`INSERT INTO access_cache (org_id, user_id, epoch, compiled_json, computed_at, valid_until)
+		yield* d1('authorization/access-compile.writeAccessCaches.run', () =>
+			db
+				.prepare(
+					`INSERT INTO access_cache (org_id, user_id, epoch, compiled_json, computed_at, valid_until)
 				 VALUES ${chunk.map(() => '(?, ?, ?, ?, ?, ?)').join(', ')}
 				 ON CONFLICT(org_id, user_id) DO UPDATE SET
 				   epoch = excluded.epoch,
 				   compiled_json = excluded.compiled_json,
 				   computed_at = excluded.computed_at,
 				   valid_until = excluded.valid_until`,
-			)
-			.bind(
-				...chunk.flatMap((entry) => [
-					entry.orgId,
-					userId,
-					entry.epoch,
-					serializeCompiled(entry),
-					computedAt,
-					entry.validUntil,
-				]),
-			)
-			.run()
+				)
+				.bind(
+					...chunk.flatMap((entry) => [
+						entry.orgId,
+						userId,
+						entry.epoch,
+						serializeCompiled(entry),
+						computedAt,
+						entry.validUntil,
+					]),
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 	}
-}
+})
 
 function compileFromRoleAndGrants(input: {
 	orgId: OwnerId
@@ -600,17 +667,22 @@ function ownerCompiledAccess(orgId: OwnerId, epoch: number): CompiledAccess {
  * collaborator paths load grants and require a real APP_DB. A request with no person holds nothing:
  * every run acts as a real person (a trigger as its enabler).
  */
-export async function compileAccessForRequest(input: {
+export const compileAccessForRequest = Effect.fn(
+	'authorization/access-compile.compileAccessForRequest',
+)(function* (input: {
 	db: D1Database
 	request: RequestContext
-}): Promise<CompiledAccess> {
-	const [compiled] = await compileAccessForRequests({
+}): Effect.fn.Return<CompiledAccess, unknown> {
+	const [compiled] = yield* compileAccessForRequests({
 		db: input.db,
 		requests: [input.request],
 	})
-	if (!compiled) throw new Error(`No compile for org ${input.request.org.id}.`)
+	if (!compiled)
+		return yield* Effect.fail(
+			new Error(`No compile for org ${input.request.org.id}.`),
+		)
 	return compiled
-}
+})
 
 /**
  * {@link compileAccessForRequest} for many requests, in input order, with
@@ -618,10 +690,12 @@ export async function compileAccessForRequest(input: {
  * that checks one person in each of their orgs calls this first, so the
  * per-org `computeEffectivePermissions` calls after it reuse the memo.
  */
-export async function compileAccessForRequests(input: {
+export const compileAccessForRequests = Effect.fn(
+	'authorization/access-compile.compileAccessForRequests',
+)(function* (input: {
 	db: D1Database
 	requests: ReadonlyArray<RequestContext>
-}): Promise<Array<CompiledAccess>> {
+}): Effect.fn.Return<Array<CompiledAccess>, unknown> {
 	const results: Array<CompiledAccess | undefined> = input.requests.map(
 		(request) => (request.actor ? undefined : noCompiledAccess(request.org.id)),
 	)
@@ -640,9 +714,10 @@ export async function compileAccessForRequests(input: {
 		if (entries) entries.push(entry)
 		else byActor.set(request.actor.userId, [entry])
 	})
-	await Promise.all(
-		[...byActor].map(async ([userId, entries]) => {
-			const compiled = await compileAccessForActorInOrgs({
+	yield* Effect.forEach(
+		[...byActor],
+		Effect.fnUntraced(function* ([userId, entries]) {
+			const compiled = yield* compileAccessForActorInOrgs({
 				db: input.db,
 				userId,
 				orgs: entries,
@@ -651,6 +726,7 @@ export async function compileAccessForRequests(input: {
 				results[entry.index] = compiled[position]
 			})
 		}),
+		{ concurrency: 'unbounded' },
 	)
 	return results.map((compiled, index) => {
 		if (!compiled) {
@@ -660,7 +736,7 @@ export async function compileAccessForRequests(input: {
 		}
 		return compiled
 	})
-}
+})
 
 /**
  * Same compile as {@link compileAccessForRequest} for a person who is not
@@ -668,20 +744,23 @@ export async function compileAccessForRequests(input: {
  * share). `role` is their live membership role, or null for an outside
  * collaborator.
  */
-export async function compileAccessForActor(input: {
+export const compileAccessForActor = Effect.fn(
+	'authorization/access-compile.compileAccessForActor',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	userId: string
 	role: OrgRole | null
-}): Promise<CompiledAccess> {
-	const [compiled] = await compileAccessForActorInOrgs({
+}): Effect.fn.Return<CompiledAccess, unknown> {
+	const [compiled] = yield* compileAccessForActorInOrgs({
 		db: input.db,
 		userId: input.userId,
 		orgs: [{ orgId: input.orgId, role: input.role }],
 	})
-	if (!compiled) throw new Error(`No compile for org ${input.orgId}.`)
+	if (!compiled)
+		return yield* Effect.fail(new Error(`No compile for org ${input.orgId}.`))
 	return compiled
-}
+})
 
 /**
  * {@link compileAccessForActor} for one person in many orgs, in input order.
@@ -689,56 +768,71 @@ export async function compileAccessForActor(input: {
  * them per org, and every result joins the per-request memo, so a later
  * `computeEffectivePermissions` in one of these orgs reads nothing.
  */
-export async function compileAccessForActorInOrgs(input: {
+export const compileAccessForActorInOrgs = Effect.fn(
+	'authorization/access-compile.compileAccessForActorInOrgs',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	orgs: ReadonlyArray<{ orgId: OwnerId; role: OrgRole | null }>
-}): Promise<Array<CompiledAccess>> {
+}): Effect.fn.Return<Array<CompiledAccess>, unknown> {
 	const { db, userId } = input
 	let queued: Array<{ orgId: OwnerId; role: OrgRole | null }> = []
-	let batch: Promise<Map<string, CompiledAccess | Error>> | null = null
-	const load = async (org: { orgId: OwnerId; role: OrgRole | null }) => {
+	let batch:
+		| Effect.Effect<Map<string, CompiledAccess | Error>, unknown>
+		| undefined
+	const load = Effect.fn('authorization/access-compile.load')(function* (org: {
+		orgId: OwnerId
+		role: OrgRole | null
+	}) {
 		queued.push(org)
-		// Every memo miss in this call queues before the microtask runs, so
-		// they compile together. A reload after a stale value starts a new one.
-		batch ??= Promise.resolve().then(() => {
-			const orgs = queued
-			queued = []
-			batch = null
-			return compileUncached(db, userId, orgs)
-		})
-		const result = (await batch).get(org.orgId)
-		if (!result) throw new Error(`No compile for org ${org.orgId}.`)
-		if (result instanceof Error) throw result
+		batch ??= yield* Effect.cached(
+			Effect.gen(function* () {
+				yield* Effect.yieldNow
+				const orgs = queued
+				queued = []
+				batch = undefined
+				return yield* compileUncached(db, userId, orgs)
+			}),
+		)
+		const result = (yield* batch).get(org.orgId)
+		if (!result)
+			return yield* Effect.fail(new Error(`No compile for org ${org.orgId}.`))
+		if (result instanceof Error) return yield* Effect.fail(result)
 		return result
-	}
+	})
+
 	// One HTTP request can derive many request contexts for the same person
 	// (a page checking several package permissions), so share the compile
 	// across the request. Every new request still reads access_epoch, and a
 	// long run recompiles once a grant it used expires.
-	return await Promise.all(
-		input.orgs.map(async (org) => {
+	return yield* Effect.forEach(
+		input.orgs,
+		Effect.fnUntraced(function* (org) {
 			if (org.role === 'owner') return ownerCompiledAccess(org.orgId, 0)
 			if (org.role === 'admin') return adminCompiledAccess(org.orgId, 0)
-			return await memoizePerRequest({
+			return yield* memoizeOrgRequest({
 				key: `compiled-access:${org.orgId}:${userId}:${org.role ?? 'none'}`,
 				load: () => load(org),
-				isFresh: (compiled) => !compiledAccessExpired(compiled),
+				isFresh: (compiled) =>
+					Effect.map(compiledAccessExpired(compiled), (expired) => !expired),
 			})
 		}),
+		{ concurrency: 'unbounded' },
 	)
-}
+})
 
 /** Compile each org for `userId`, or the error that org's compile hit. */
-async function compileUncached(
+const compileUncached = Effect.fn(
+	'authorization/access-compile.compileUncached',
+)(function* (
 	db: D1Database,
 	userId: string,
 	orgs: ReadonlyArray<{ orgId: OwnerId; role: OrgRole | null }>,
-): Promise<Map<string, CompiledAccess | Error>> {
+): Effect.fn.Return<Map<string, CompiledAccess | Error>, unknown> {
 	const roles = new Map(orgs.map((org) => [org.orgId, org.role]))
 	const orgIds = [...roles.keys()]
 	const results = new Map<string, CompiledAccess | Error>()
-	const orgRows = await readOrgEpochs(db, orgIds)
+	const orgRows = yield* readOrgEpochs(db, orgIds)
 	for (const orgId of orgIds) {
 		if (!orgRows.has(orgId)) {
 			results.set(
@@ -749,19 +843,22 @@ async function compileUncached(
 	}
 	const epochs = new Map([...orgRows].map(([orgId, row]) => [orgId, row.epoch]))
 	if (epochs.size === 0) return results
-	const now = new Date().toISOString()
-	const cached = await readAccessCaches(db, userId, epochs, now)
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const cached = yield* readAccessCaches(db, userId, epochs, now)
 	for (const [orgId, compiled] of cached) results.set(orgId, compiled)
 	const misses = [...epochs.keys()].filter((orgId) => !cached.has(orgId))
 	if (misses.length === 0) return results
 
-	const [liveGrantRows, allMembersRows] = await Promise.all([
-		loadLiveGrantRows(db, misses, userId, now),
-		loadAllMembersContextGrantRows(
-			db,
-			misses.filter((orgId) => roles.get(orgId as OwnerId)),
-		),
-	])
+	const [liveGrantRows, allMembersRows] = yield* Effect.all(
+		[
+			loadLiveGrantRows(db, misses, userId, now),
+			loadAllMembersContextGrantRows(
+				db,
+				misses.filter((orgId) => roles.get(orgId as OwnerId)),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const compiled = misses.map((orgId) =>
 		compileFromRoleAndGrants({
 			orgId: orgId as OwnerId,
@@ -775,13 +872,19 @@ async function compileUncached(
 		}),
 	)
 	for (const entry of compiled) results.set(entry.orgId, entry)
-	try {
-		await writeAccessCaches(db, compiled, userId)
-	} catch {
-		// Cache is derived; a write failure must not block the request.
-	}
+	yield* Effect.gen(function* () {
+		yield* writeAccessCaches(db, compiled, userId)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				void cause
+
+				// Cache is derived; a write failure must not block the request.
+			}),
+		),
+	)
 	return results
-}
+})
 
 /**
  * Bump access_epoch so the next request recompiles. Same-batch with writers.
@@ -789,7 +892,9 @@ async function compileUncached(
  * in the batch changed no row (SQLite `changes()`), so a no-op write keeps the
  * org's cached access decisions.
  */
-export function bumpAccessEpochStatement(
+export const bumpAccessEpochStatement = Effect.fn(
+	'authorization/access-compile.bumpAccessEpochStatement',
+)(function* (
 	db: D1Database,
 	orgId: string,
 	options: { onlyIfPreviousChanged?: boolean } = {},
@@ -804,7 +909,7 @@ export function bumpAccessEpochStatement(
 			     updated_at = ?
 			 WHERE id = ?${andLiveDeletedAtSql()}${previousChangedSql}`,
 		)
-		.bind(new Date().toISOString(), orgId)
-}
+		.bind(new Date(yield* Clock.currentTimeMillis).toISOString(), orgId)
+})
 
 export { allOrgPermissions }

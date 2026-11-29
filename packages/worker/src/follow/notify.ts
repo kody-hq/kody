@@ -1,3 +1,5 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
 import type { CommunityListingRelease } from '#worker/community/fork-upstream-updated-subscription-event.ts'
 import { deliverFollowRecords, deliverListingForkAliases } from './deliver.ts'
 import { hasAppDb, listActiveFollowsByTarget } from './repo.ts'
@@ -9,7 +11,9 @@ import { hasAppDb, listActiveFollowsByTarget } from './repo.ts'
  * including forks whose follow is paused or absent.
  * Best-effort: a failure here must not unwind publish.
  */
-export async function notifyFollowsOfPublishedPackage(input: {
+export const notifyFollowsOfPublishedPackage = Effect.fn(
+	'follow/notify.notifyFollowsOfPublishedPackage',
+)(function* (input: {
 	env: Env
 	ownerId: string
 	packageId: string
@@ -21,33 +25,39 @@ export async function notifyFollowsOfPublishedPackage(input: {
 		previous: CommunityListingRelease
 		current: CommunityListingRelease
 	} | null
-}): Promise<void> {
-	if (!hasAppDb(input.env.APP_DB)) return
-	if (input.previousCommit === input.publishedCommit) return
+}): Effect.fn.Return<void, unknown> {
+	if (!hasAppDb(input.env.APP_DB)) return undefined
+	if (input.previousCommit === input.publishedCommit) return undefined
 	const listing = input.listing
 	if (
 		listing &&
 		listing.previous.pinnedCommit !== listing.current.pinnedCommit
 	) {
-		try {
-			await deliverListingForkAliases({
+		yield* Effect.gen(function* () {
+			yield* deliverListingForkAliases({
 				env: input.env,
 				listingId: listing.listingId,
 				previous: listing.previous,
 				current: listing.current,
 				publishedAt: input.publishedAt,
 			})
-		} catch (error) {
-			console.error('follow-fork-alias-failed', input.packageId, error)
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
+
+					console.error('follow-fork-alias-failed', input.packageId, error)
+				}),
+			),
+		)
 	}
-	try {
-		const follows = await listActiveFollowsByTarget(input.env.APP_DB, {
+	return yield* Effect.gen(function* () {
+		const follows = yield* listActiveFollowsByTarget(input.env.APP_DB, {
 			targetKind: 'package',
 			targetId: input.packageId,
 		})
-		if (follows.length === 0) return
-		await deliverFollowRecords({
+		if (follows.length === 0) return undefined
+		yield* deliverFollowRecords({
 			env: input.env,
 			follows,
 			now: new Date(input.publishedAt),
@@ -57,7 +67,13 @@ export async function notifyFollowsOfPublishedPackage(input: {
 				publishedAt: input.publishedAt,
 			},
 		})
-	} catch (error) {
-		console.error('follow-published-notify-failed', input.packageId, error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				console.error('follow-published-notify-failed', input.packageId, error)
+			}),
+		),
+	)
+})

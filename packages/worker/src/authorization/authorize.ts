@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
 	isGrantablePermission,
@@ -152,16 +156,21 @@ export type AuthorizationDecision =
  * profile-bound credential; unprofiled requests pay nothing. A chain that does
  * not belong to the actor fails closed as revoked.
  */
-async function loadProfileChainAccess(
+const loadProfileChainAccess = Effect.fn(
+	'authorization/authorize.loadProfileChainAccess',
+)(function* (
 	env: Env,
 	request: RequestContext,
-): Promise<{ chain: ProfileChainAccess; validUntil: string | null } | null> {
+): Effect.fn.Return<
+	{ chain: ProfileChainAccess; validUntil: string | null } | null,
+	unknown
+> {
 	const profileId = request.credential.profileId
 	if (!profileId) return null
 	// The chain is read in the profile's own org; its grants below are read in
 	// the request's org, so a visit to an app shared from another org counts
 	// only the grants written against that app's org.
-	const rows = await loadProfileChain(env.APP_DB, {
+	const rows = yield* loadProfileChain(env.APP_DB, {
 		orgId: request.credential.profileOrgId ?? request.org.id,
 		profileId,
 	})
@@ -184,14 +193,14 @@ async function loadProfileChainAccess(
 			validUntil: null,
 		}
 	}
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const nearestFirst = [...rows].reverse()
 	const inactiveRow = nearestFirst.find(
 		(row) =>
 			row.revoked_at !== null ||
 			(row.expires_at !== null && row.expires_at <= now),
 	)
-	const grants = await loadProfileSnapshotGrants(env.APP_DB, {
+	const grants = yield* loadProfileSnapshotGrants(env.APP_DB, {
 		orgId: request.org.id,
 		profileIds: rows.map((row) => row.id),
 	})
@@ -233,7 +242,7 @@ async function loadProfileChainAccess(
 		},
 		validUntil: chainExpiry(rows),
 	}
-}
+})
 
 function earliest(a: string | null | undefined, b: string | null | undefined) {
 	if (!a) return b ?? null
@@ -286,11 +295,16 @@ function toEffective(
  * org-wide `package:write` or `package:publish` grant reaches every live
  * package in the org, so every one of them is checked.
  */
-async function loadUnmappableCredentialLocks(
+const loadUnmappableCredentialLocks = Effect.fn(
+	'authorization/authorize.loadUnmappableCredentialLocks',
+)(function* (
 	env: Env,
 	compiled: CompiledAccess,
 	request: RequestContext,
-): Promise<Map<string, ReadonlyArray<UnmappableCredential>> | null> {
+): Effect.fn.Return<
+	Map<string, ReadonlyArray<UnmappableCredential>> | null,
+	unknown
+> {
 	if (hasOwnerAuthority(compiled)) return null
 	const packageIds = new Set<string>()
 	for (const [key, granted] of compiled.resourcePermissions) {
@@ -309,7 +323,10 @@ async function loadUnmappableCredentialLocks(
 			compiled.orgPermissions.has(permission),
 		)
 	) {
-		for (const id of await listLiveOrgPackageIds(env.APP_DB, compiled.orgId)) {
+		for (const id of yield* legacy(
+			'authorization/authorize.loadUnmappableCredentialLocks.listLiveOrgPackageIds',
+			() => listLiveOrgPackageIds(env.APP_DB, compiled.orgId),
+		)) {
 			packageIds.add(id)
 		}
 	}
@@ -321,19 +338,23 @@ async function loadUnmappableCredentialLocks(
 		}
 	}
 	if (packageIds.size === 0) return null
-	const locks = await loadPackageUnmappableCredentials({
-		env,
-		orgId: compiled.orgId,
-		packageIds: [...packageIds],
-		request,
-	})
+	const locks = yield* legacy(
+		'authorization/authorize.loadUnmappableCredentialLocks.loadPackageUnmappableCredentials',
+		() =>
+			loadPackageUnmappableCredentials({
+				env,
+				orgId: compiled.orgId,
+				packageIds: [...packageIds],
+				request,
+			}),
+	)
 	return new Map(
 		[...locks].map(([id, credentials]) => [
 			resourceGrantKey('package', id),
 			credentials,
 		]),
 	)
-}
+})
 
 function unmappableCredentialLock(
 	access: EffectivePermissions,
@@ -362,7 +383,7 @@ function unmappableCredentialDenialMessage(
 
 const effectivePermissionsByRequest = new WeakMap<
 	RequestContext,
-	Promise<EffectivePermissions>
+	Effect.Effect<EffectivePermissions, unknown>
 >()
 
 /**
@@ -370,43 +391,61 @@ const effectivePermissionsByRequest = new WeakMap<
  * request that checks many permissions loads its grants once, until a grant
  * the compile used expires.
  */
-export function computeEffectivePermissions(input: {
+export const computeEffectivePermissions = Effect.fn(
+	'authorization/authorize.computeEffectivePermissions',
+)(function* (input: {
 	env: Env
 	request: RequestContext
-}): Promise<EffectivePermissions> {
+}): Effect.fn.Return<EffectivePermissions, unknown> {
 	const cached = effectivePermissionsByRequest.get(input.request)
-	if (!cached) return loadEffectivePermissions(input)
-	return cached.then((effective) =>
-		compiledAccessExpired({ validUntil: effective.validUntil ?? null })
-			? loadEffectivePermissions(input)
-			: effective,
-	)
-}
+	if (cached) {
+		const effective = yield* cached
+		if (
+			!(yield* compiledAccessExpired({
+				validUntil: effective.validUntil ?? null,
+			}))
+		) {
+			return effective
+		}
+	}
+	const pending: Effect.Effect<EffectivePermissions, unknown> =
+		yield* Effect.cached(
+			loadEffectivePermissions(input).pipe(
+				Effect.onExit((exit) =>
+					Effect.sync(() => {
+						if (
+							exit._tag === 'Failure' &&
+							effectivePermissionsByRequest.get(input.request) === pending
+						) {
+							effectivePermissionsByRequest.delete(input.request)
+						}
+					}),
+				),
+			),
+		)
+	effectivePermissionsByRequest.set(input.request, pending)
+	return yield* pending
+})
 
-function loadEffectivePermissions(input: {
+const loadEffectivePermissions = Effect.fn(
+	'authorization/authorize.loadEffectivePermissions',
+)(function* (input: {
 	env: Env
 	request: RequestContext
-}): Promise<EffectivePermissions> {
-	const promise = (async () => {
-		const compiled = await compileAccessForRequest({
-			db: input.env.APP_DB,
-			request: input.request,
-		})
-		const [profile, locks] = await Promise.all([
+}): Effect.fn.Return<EffectivePermissions, unknown> {
+	const compiled = yield* compileAccessForRequest({
+		db: input.env.APP_DB,
+		request: input.request,
+	})
+	const [profile, locks] = yield* Effect.all(
+		[
 			loadProfileChainAccess(input.env, input.request),
 			loadUnmappableCredentialLocks(input.env, compiled, input.request),
-		])
-		const effective = toEffective(compiled, input.request, profile, locks)
-		return effective
-	})()
-	effectivePermissionsByRequest.set(input.request, promise)
-	promise.catch(() => {
-		if (effectivePermissionsByRequest.get(input.request) === promise) {
-			effectivePermissionsByRequest.delete(input.request)
-		}
-	})
-	return promise
-}
+		],
+		{ concurrency: 'unbounded' },
+	)
+	return toEffective(compiled, input.request, profile, locks)
+})
 
 function describeResource(resource: OrgResource, permission: OrgPermission) {
 	// A credential is keyed by id, but people name it by family and name.
@@ -833,29 +872,33 @@ function requireRequest(
 	})
 }
 
-export async function loadResourceListScope(
+export const loadResourceListScope = Effect.fn(
+	'authorization/authorize.loadResourceListScope',
+)(function* (
 	ctx: { env: Env; request: RequestContext | null },
 	permission: OrgPermission,
 	resourceType: OrgGrantResourceType,
-): Promise<ResourceListScope> {
+): Effect.fn.Return<ResourceListScope, unknown> {
 	const request = requireRequest(ctx, permission)
-	const access = await computeEffectivePermissions({ env: ctx.env, request })
+	const access = yield* computeEffectivePermissions({ env: ctx.env, request })
 	return resourceListScope(access, permission, resourceType)
-}
+})
 
 /**
  * For surfaces that read or change org-wide state of a resource type (run
  * history, workflow runs, bulk triage): a grant on one resource is not enough.
  */
-export async function authorizeOrgWide(
+export const authorizeOrgWide = Effect.fn(
+	'authorization/authorize.authorizeOrgWide',
+)(function* (
 	ctx: { env: Env; request: RequestContext | null },
 	permission: OrgPermission,
-): Promise<void> {
+): Effect.fn.Return<void, unknown> {
 	const request = requireRequest(ctx, permission)
-	const access = await computeEffectivePermissions({ env: ctx.env, request })
+	const access = yield* computeEffectivePermissions({ env: ctx.env, request })
 	const decision = checkOrgWide(access, permission)
-	if (!decision.allowed) throw decision.error
-}
+	if (!decision.allowed) return yield* Effect.fail(decision.error)
+})
 
 /**
  * The pure decision behind `authorizeOrgWide`. Only a credential whose actor
@@ -946,16 +989,18 @@ export function packageResource(input: {
  * `package:delete`, or `package:publish`). Call it once the package row is
  * known, before the mutation.
  */
-export async function authorizePackageWrite(
+export const authorizePackageWrite = Effect.fn(
+	'authorization/authorize.authorizePackageWrite',
+)(function* (
 	ctx: { env: Env; request: RequestContext | null },
 	pkg: { id: string; userId: string; label?: string },
 	permission:
 		| 'package:write'
 		| 'package:delete'
 		| 'package:publish' = 'package:write',
-): Promise<void> {
-	await authorize(ctx, permission, packageResource(pkg))
-}
+): Effect.fn.Return<void, unknown> {
+	yield* authorize(ctx, permission, packageResource(pkg))
+})
 
 /**
  * The one check for creating a saved package (`packageSave` and
@@ -964,12 +1009,14 @@ export async function authorizePackageWrite(
  * org-wide `package:write`, which no org grant can hold. Writes to existing
  * packages stay on `authorizePackageWrite`.
  */
-export async function authorizePackageCreate(ctx: {
+export const authorizePackageCreate = Effect.fn(
+	'authorization/authorize.authorizePackageCreate',
+)(function* (ctx: {
 	env: Env
 	request: RequestContext | null
-}): Promise<void> {
-	await authorize(ctx, 'package:create')
-}
+}): Effect.fn.Return<void, unknown> {
+	yield* authorize(ctx, 'package:create')
+})
 
 const requestPermissionsStorage = new AsyncLocalStorage<EffectivePermissions>()
 
@@ -977,29 +1024,47 @@ const requestPermissionsStorage = new AsyncLocalStorage<EffectivePermissions>()
  * Bind the request's permissions for deep call sites that do not carry a
  * caller context (package import resolution). No request binds nothing.
  */
-export async function runWithRequestPermissions<T>(
+export const runWithRequestPermissions = Effect.fn(
+	'authorization/authorize.runWithRequestPermissions',
+)(function* <T>(
 	ctx: { env: Env; request: RequestContext | null },
 	run: () => Promise<T>,
-): Promise<T> {
-	if (!ctx.request) return await run()
-	const access = await computeEffectivePermissions({
+): Effect.fn.Return<T, unknown> {
+	if (!ctx.request)
+		return yield* legacy(
+			'authorization/authorize.runWithRequestPermissions.run',
+			() => run(),
+		)
+	const access = yield* computeEffectivePermissions({
 		env: ctx.env,
 		request: ctx.request,
 	})
-	return await requestPermissionsStorage.run(access, run)
-}
+	return yield* legacy(
+		'authorization/authorize.runWithRequestPermissions.run',
+		() => requestPermissionsStorage.run(access, run),
+	)
+})
 
 /**
  * Bind permissions that were computed elsewhere, so work handed to another
  * isolate runs under the binding its caller had. Undefined binds nothing.
  */
-export async function runWithBoundPermissions<T>(
+export const runWithBoundPermissions = Effect.fn(
+	'authorization/authorize.runWithBoundPermissions',
+)(function* <T>(
 	access: EffectivePermissions | undefined,
 	run: () => Promise<T>,
-): Promise<T> {
-	if (!access) return await run()
-	return await requestPermissionsStorage.run(access, run)
-}
+): Effect.fn.Return<T, unknown> {
+	if (!access)
+		return yield* legacy(
+			'authorization/authorize.runWithBoundPermissions.run',
+			() => run(),
+		)
+	return yield* legacy(
+		'authorization/authorize.runWithBoundPermissions.run',
+		() => requestPermissionsStorage.run(access, run),
+	)
+})
 
 /** The permissions bound by `runWithRequestPermissions`, if any. */
 export function getRequestPermissions(): EffectivePermissions | undefined {
@@ -1011,27 +1076,31 @@ export function getRequestPermissions(): EffectivePermissions | undefined {
  * Without `resource` it checks an org-level permission. Throws
  * `AuthorizationError` on denial. Site-admin checks are separate.
  */
-export async function authorize(
-	ctx: { env: Env; request: RequestContext | null },
-	permission: OrgPermission,
-	resource?: OrgResource,
-): Promise<void> {
-	if (!ctx.request) {
-		throw new AuthorizationError({
-			code: 'unauthenticated',
-			permission,
-			orgId: null,
-			resource: resource ?? null,
-			message: denialMessage('unauthenticated', permission, resource),
+export const authorize = Effect.fn('authorization/authorize.authorize')(
+	function* (
+		ctx: { env: Env; request: RequestContext | null },
+		permission: OrgPermission,
+		resource?: OrgResource,
+	): Effect.fn.Return<void, unknown> {
+		if (!ctx.request) {
+			return yield* Effect.fail(
+				new AuthorizationError({
+					code: 'unauthenticated',
+					permission,
+					orgId: null,
+					resource: resource ?? null,
+					message: denialMessage('unauthenticated', permission, resource),
+				}),
+			)
+		}
+		const access = yield* computeEffectivePermissions({
+			env: ctx.env,
+			request: ctx.request,
 		})
-	}
-	const access = await computeEffectivePermissions({
-		env: ctx.env,
-		request: ctx.request,
-	})
-	const decision = checkPermission(access, permission, resource)
-	if (!decision.allowed) throw decision.error
-}
+		const decision = checkPermission(access, permission, resource)
+		if (!decision.allowed) return yield* Effect.fail(decision.error)
+	},
+)
 
 /**
  * Checks only what the request credential allows, for a write the actor makes
@@ -1196,29 +1265,43 @@ export function assertLivePerson(
  * permission (or one from a list) must be held in the org; handlers then call `authorize` with
  * the concrete resource.
  */
-export async function authorizeSurface(
+export const authorizeSurface = Effect.fn(
+	'authorization/authorize.authorizeSurface',
+)(function* (
 	ctx: { env: Env; request: RequestContext | null },
 	permission: SurfacePermission,
-): Promise<void> {
+): Effect.fn.Return<void, unknown> {
 	const [first, ...rest] = surfacePermissionList(permission)
-	if (!first) return
-	try {
-		await authorize(ctx, first)
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		for (const alternative of rest) {
-			const allowed = await authorize(ctx, alternative).then(
-				() => true,
-				(caught: unknown) => {
-					if (caught instanceof AuthorizationError) return false
-					throw caught
-				},
-			)
-			if (allowed) return
-		}
-		throw error
-	}
-}
+	if (!first) return undefined
+	return yield* Effect.gen(function* () {
+		yield* authorize(ctx, first)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				if (!(error instanceof AuthorizationError))
+					return yield* Effect.fail(error)
+				for (const alternative of rest) {
+					const allowed = yield* Effect.matchEffect(
+						authorize(ctx, alternative),
+						{
+							onSuccess: Effect.fnUntraced(function* () {
+								return true
+							}),
+							onFailure: Effect.fnUntraced(function* (caught: unknown) {
+								if (caught instanceof AuthorizationError) return false
+								return yield* Effect.fail(caught)
+							}),
+						},
+					)
+					if (allowed) return undefined
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 // Re-export so callers that only need the vocabulary keep one import path.
 export { orgPermissions }

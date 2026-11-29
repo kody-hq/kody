@@ -1,3 +1,5 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import {
@@ -36,12 +38,14 @@ function slugValidationMessage(message: string) {
 	return 'Use 3 to 32 letters, numbers, and single hyphens. Start and end with a letter or number.'
 }
 
-async function restorableCreateConflict(
+const restorableCreateConflict = Effect.fn(
+	'orgs/create-organization.restorableCreateConflict',
+)(function* (
 	db: D1Database,
 	personId: string,
 	slug: string,
-): Promise<CreateOrganizationResult | null> {
-	const restorable = await loadRestorableOrganizationBySlugForPerson({
+): Effect.fn.Return<CreateOrganizationResult | null, unknown> {
+	const restorable = yield* loadRestorableOrganizationBySlugForPerson({
 		db,
 		actorUserId: personId,
 		slug,
@@ -52,7 +56,7 @@ async function restorableCreateConflict(
 		error: orgHandleRestorableError(restorable.slug),
 		restorableSlug: restorable.slug,
 	}
-}
+})
 
 /**
  * Web-facing create organization. Validates the display name, then calls the
@@ -61,26 +65,28 @@ async function restorableCreateConflict(
  * handle matches a soft-deleted org this person can restore, returns a
  * restore offer instead of a plain "taken" error.
  */
-export async function createOrganization(
+export const createOrganization = Effect.fn(
+	'orgs/create-organization.createOrganization',
+)(function* (
 	db: D1Database,
 	env: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
 	input: CreateOrganizationInput,
-): Promise<CreateOrganizationResult> {
+): Effect.fn.Return<CreateOrganizationResult, unknown> {
 	const slug = normalizeUsername(input.slug)
 	const displayName = input.displayName.trim()
 	if (!displayName || displayName.length > 80) {
-		return { ok: false, error: 'Enter a name up to 80 characters.' }
+		return { ok: false as const, error: 'Enter a name up to 80 characters.' }
 	}
 
-	const earlyRestorable = await restorableCreateConflict(
+	const earlyRestorable = yield* restorableCreateConflict(
 		db,
 		input.personId,
 		slug,
 	)
 	if (earlyRestorable) return earlyRestorable
 
-	try {
-		const created = await createOrg({
+	return yield* Effect.gen(function* () {
+		const created = yield* createOrg({
 			db,
 			env,
 			slug,
@@ -89,33 +95,39 @@ export async function createOrganization(
 			createdByUserId: input.personId,
 			audit: input.audit,
 		})
-		return { ok: true, slug: created.slug }
-	} catch (error) {
-		if (error instanceof OrgSlugValidationError) {
-			const message = slugValidationMessage(error.message)
-			if (message === orgHandleTakenError) {
-				const restorable = await restorableCreateConflict(
-					db,
-					input.personId,
-					slug,
-				)
-				if (restorable) return restorable
-			}
-			return { ok: false, error: message }
-		}
-		if (error instanceof FreeOrgLimitError) {
-			return { ok: false, error: error.message }
-		}
-		const field = getUniqueConstraintField(error)
-		if (field) {
-			const restorable = await restorableCreateConflict(
-				db,
-				input.personId,
-				slug,
-			)
-			if (restorable) return restorable
-			return { ok: false, error: orgHandleTakenError }
-		}
-		throw error
-	}
-}
+		return { ok: true as const, slug: created.slug }
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				if (error instanceof OrgSlugValidationError) {
+					const message = slugValidationMessage(error.message)
+					if (message === orgHandleTakenError) {
+						const restorable = yield* restorableCreateConflict(
+							db,
+							input.personId,
+							slug,
+						)
+						if (restorable) return restorable
+					}
+					return { ok: false as const, error: message }
+				}
+				if (error instanceof FreeOrgLimitError) {
+					return { ok: false as const, error: error.message }
+				}
+				const field = getUniqueConstraintField(error)
+				if (field) {
+					const restorable = yield* restorableCreateConflict(
+						db,
+						input.personId,
+						slug,
+					)
+					if (restorable) return restorable
+					return { ok: false as const, error: orgHandleTakenError }
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

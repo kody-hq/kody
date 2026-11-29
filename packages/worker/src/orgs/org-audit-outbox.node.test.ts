@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
@@ -46,20 +47,24 @@ test('drain delivers outbox rows to AUDIT_DB and clears the queue', async () => 
 		credentialKind: null,
 		credentialId: null,
 	}
-	const plan = await enqueueOrgAuditOutbox(writer, {
-		orgId: 'org-1',
-		action: 'member.added',
-		targetUserId: 'user-2',
-		details: { role: 'member' },
-	})
+	const plan = await runEdge(
+		enqueueOrgAuditOutbox(writer, {
+			orgId: 'org-1',
+			action: 'member.added',
+			targetUserId: 'user-2',
+			details: { role: 'member' },
+		}),
+	)
 	const pending = await appDb
 		.prepare(`SELECT COUNT(*) AS count FROM org_audit_outbox`)
 		.first<{ count: number }>()
 	expect(pending?.count).toBe(1)
 
-	const result = await drainOrgAuditOutbox({
-		env: { APP_DB: appDb, AUDIT_DB: auditDb } as Env,
-	})
+	const result = await runEdge(
+		drainOrgAuditOutbox({
+			env: { APP_DB: appDb, AUDIT_DB: auditDb } as Env,
+		}),
+	)
 	expect(result).toMatchObject({ status: 'ok', delivered: 1, remaining: 0 })
 
 	const auditRow = await auditDb
@@ -80,14 +85,16 @@ test('delivery clears outbox when AUDIT_DB row already exists', async () => {
 		credentialKind: null,
 		credentialId: null,
 	}
-	const plan = await enqueueOrgAuditOutbox(writer, {
-		orgId: 'org-1',
-		action: 'team.created',
-		resourceType: 'team',
-		resourceId: 'team-1',
-	})
-	await deliverOrgAuditOutboxPayload(auditDb, plan.payload)
-	const redeliver = await tryDeliverOrgAuditOutboxPlan(writer, plan)
+	const plan = await runEdge(
+		enqueueOrgAuditOutbox(writer, {
+			orgId: 'org-1',
+			action: 'team.created',
+			resourceType: 'team',
+			resourceId: 'team-1',
+		}),
+	)
+	await runEdge(deliverOrgAuditOutboxPayload(auditDb, plan.payload))
+	const redeliver = await runEdge(tryDeliverOrgAuditOutboxPlan(writer, plan))
 	expect(redeliver).toBe(true)
 	const pending = await appDb
 		.prepare(`SELECT COUNT(*) AS count FROM org_audit_outbox`)
@@ -114,20 +121,24 @@ test('drain advances past invalid rows to deliver later events', async () => {
 		)
 		.bind('bad-1', 'org-1', '{not-json', '2026-01-01T00:00:00.000Z')
 		.run()
-	const plan = await enqueueOrgAuditOutbox(writer, {
-		orgId: 'org-1',
-		action: 'member.added',
-		targetUserId: 'user-2',
-	})
+	const plan = await runEdge(
+		enqueueOrgAuditOutbox(writer, {
+			orgId: 'org-1',
+			action: 'member.added',
+			targetUserId: 'user-2',
+		}),
+	)
 	await appDb
 		.prepare(`UPDATE org_audit_outbox SET created_at = ? WHERE id = ?`)
 		.bind('2026-01-01T00:00:01.000Z', plan.outboxId)
 		.run()
 
-	const result = await drainOrgAuditOutbox({
-		env: { APP_DB: appDb, AUDIT_DB: auditDb } as Env,
-		limit: 1,
-	})
+	const result = await runEdge(
+		drainOrgAuditOutbox({
+			env: { APP_DB: appDb, AUDIT_DB: auditDb } as Env,
+			limit: 1,
+		}),
+	)
 	expect(result).toMatchObject({ status: 'ok', delivered: 1, errors: 1 })
 	const auditRow = await auditDb
 		.prepare(`SELECT id FROM org_audit_events WHERE id = ?`)
@@ -153,15 +164,19 @@ test('user purge redacts pending outbox actor ids', async () => {
 		credentialKind: null,
 		credentialId: null,
 	}
-	await enqueueOrgAuditOutbox(writer, {
-		orgId: 'org-1',
-		action: 'member.added',
-		targetUserId: 'other',
-	})
-	await redactOrgAuditActorIdsForDeletedUser({
-		env: { APP_DB: appDb, AUDIT_DB: auditDb } as Env,
-		userId,
-	})
+	await runEdge(
+		enqueueOrgAuditOutbox(writer, {
+			orgId: 'org-1',
+			action: 'member.added',
+			targetUserId: 'other',
+		}),
+	)
+	await runEdge(
+		redactOrgAuditActorIdsForDeletedUser({
+			env: { APP_DB: appDb, AUDIT_DB: auditDb } as Env,
+			userId,
+		}),
+	)
 	const row = await appDb
 		.prepare(`SELECT payload_json FROM org_audit_outbox LIMIT 1`)
 		.first<{ payload_json: string }>()
@@ -185,13 +200,15 @@ test('only the delivery that inserts a successful row emits its event', async ()
 		env: { APP_DB: appDb, AUDIT_DB: auditDb } as Env,
 	}
 	resourceEvents.dispatch.mockClear()
-	const plan = await enqueueOrgAuditOutbox(writer, {
-		orgId: 'org-1',
-		action: 'job.created',
-		resourceType: 'job',
-		resourceId: 'job-1',
-	})
-	expect(await tryDeliverOrgAuditOutboxPlan(writer, plan)).toBe(true)
+	const plan = await runEdge(
+		enqueueOrgAuditOutbox(writer, {
+			orgId: 'org-1',
+			action: 'job.created',
+			resourceType: 'job',
+			resourceId: 'job-1',
+		}),
+	)
+	expect(await runEdge(tryDeliverOrgAuditOutboxPlan(writer, plan))).toBe(true)
 	await Promise.all(resourceEvents.pending)
 	expect(resourceEvents.dispatch).toHaveBeenCalledTimes(1)
 	expect(resourceEvents.dispatch.mock.calls[0]![0]).toMatchObject({
@@ -202,7 +219,7 @@ test('only the delivery that inserts a successful row emits its event', async ()
 	})
 
 	// A redelivery finds the row already there and stays quiet.
-	await tryDeliverOrgAuditOutboxPlan(writer, plan)
+	await runEdge(tryDeliverOrgAuditOutboxPlan(writer, plan))
 	await Promise.all(resourceEvents.pending)
 	expect(resourceEvents.dispatch).toHaveBeenCalledTimes(1)
 })
@@ -247,14 +264,16 @@ test('a failed outbox delete after insert still emits the resource change event 
 	}
 	resourceEvents.dispatch.mockClear()
 	resourceEvents.pending.length = 0
-	const plan = await enqueueOrgAuditOutbox(writer, {
-		orgId: 'org-1',
-		action: 'job.created',
-		resourceType: 'job',
-		resourceId: 'job-1',
-	})
-	expect(await tryDeliverOrgAuditOutboxPlan(writer, plan)).toBe(false)
-	expect(await tryDeliverOrgAuditOutboxPlan(writer, plan)).toBe(true)
+	const plan = await runEdge(
+		enqueueOrgAuditOutbox(writer, {
+			orgId: 'org-1',
+			action: 'job.created',
+			resourceType: 'job',
+			resourceId: 'job-1',
+		}),
+	)
+	expect(await runEdge(tryDeliverOrgAuditOutboxPlan(writer, plan))).toBe(false)
+	expect(await runEdge(tryDeliverOrgAuditOutboxPlan(writer, plan))).toBe(true)
 	await Promise.all(resourceEvents.pending)
 	expect(resourceEvents.dispatch).toHaveBeenCalledTimes(1)
 })

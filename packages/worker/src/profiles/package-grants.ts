@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	type GrantPreset,
@@ -31,14 +34,16 @@ export type PackageProfileGrant = {
 	active: boolean
 }
 
-export async function grantPackageToProfile(input: {
+export const grantPackageToProfile = Effect.fn(
+	'profiles/package-grants.grantPackageToProfile',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	request: RequestContext
 	packageId: string
 	profileId: string
 	preset: GrantPreset
-}): Promise<{ grantId: string }> {
-	return await grantResourceToProfile({
+}): Effect.fn.Return<{ grantId: string }, unknown> {
+	return yield* grantResourceToProfile({
 		env: input.env,
 		request: input.request,
 		profileId: input.profileId,
@@ -47,7 +52,7 @@ export async function grantPackageToProfile(input: {
 		permissions: [...permissionsForGrantPreset('package', input.preset)],
 		ifParentLacks: 'Give the parent access first, or pick a smaller preset.',
 	})
-}
+})
 
 /**
  * Gives one of the caller's own active profiles a grant on one resource,
@@ -55,7 +60,9 @@ export async function grantPackageToProfile(input: {
  * hold each permission, and a caller acting as a profile reaches only its
  * sub-profiles. Whether the person holds them is the caller's check.
  */
-export async function grantResourceToProfile(input: {
+export const grantResourceToProfile = Effect.fn(
+	'profiles/package-grants.grantResourceToProfile',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	request: RequestContext
 	profileId: string
@@ -72,35 +79,43 @@ export async function grantResourceToProfile(input: {
 	preset: GrantPreset | null
 	permissions: ReadonlyArray<OrgPermission>
 	ifParentLacks: string
-}): Promise<{ grantId: string; profileName: string }> {
+}): Effect.fn.Return<{ grantId: string; profileName: string }, unknown> {
 	const { env, request, resource } = input
 	const permissions = [...new Set(input.permissions)]
 	const db = env.APP_DB
 	const orgId = request.org.id
 	if (
 		!request.actor ||
-		!(await isProfilesEnabledFor(db, request.actor.userId, orgId))
+		!(yield* isProfilesEnabledFor(db, request.actor.userId, orgId))
 	) {
-		throw new McpCallerError(experimentOffMessage('profiles'))
+		return yield* Effect.fail(
+			new McpCallerError(experimentOffMessage('profiles')),
+		)
 	}
-	const chain = await loadProfileChain(db, {
+	const chain = yield* loadProfileChain(db, {
 		orgId,
 		profileId: input.profileId,
 	})
 	const self = chain.at(-1)
 	// A package app's hidden profile gets access only from publish.
 	if (!self || self.id !== input.profileId || self.package_app_id) {
-		throw new McpCallerError('No profile with that id in this organization.')
-	}
-	if (self.acting_user_id !== request.actor.userId) {
-		throw new McpCallerError(
-			'You can only give access to your own profiles. Ask the person who owns this profile to add it.',
+		return yield* Effect.fail(
+			new McpCallerError('No profile with that id in this organization.'),
 		)
 	}
-	const now = new Date().toISOString()
+	if (self.acting_user_id !== request.actor.userId) {
+		return yield* Effect.fail(
+			new McpCallerError(
+				'You can only give access to your own profiles. Ask the person who owns this profile to add it.',
+			),
+		)
+	}
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	if (profileStatus(chain, now) !== 'active') {
-		throw new McpCallerError(
-			`Profile "${self.name}" is no longer active, so it cannot be given access.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Profile "${self.name}" is no longer active, so it cannot be given access.`,
+			),
 		)
 	}
 	const key = `${resource.type}:${resource.id}`
@@ -109,11 +124,13 @@ export async function grantResourceToProfile(input: {
 	// a profile outside its sub-profiles, would get what its creator withheld.
 	const actingAs = request.credential.profileId
 	if (actingAs && !ancestors.some((ancestor) => ancestor.id === actingAs)) {
-		throw new McpCallerError(
-			`A profile can only give access to its own sub-profiles, and "${self.name}" is not one of them. The person this profile acts for can do it signed in as themselves.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`A profile can only give access to its own sub-profiles, and "${self.name}" is not one of them. The person this profile acts for can do it signed in as themselves.`,
+			),
 		)
 	}
-	const grants = await loadProfileGrants(db, {
+	const grants = yield* loadProfileGrants(db, {
 		orgId: null,
 		profileIds: chain.map((row) => row.id),
 	})
@@ -126,8 +143,10 @@ export async function grantResourceToProfile(input: {
 		)
 		const missing = permissions.find((permission) => !held.has(permission))
 		if (missing) {
-			throw new McpCallerError(
-				`Parent profile "${ancestor.name}" does not hold ${missing} on ${resource.label}, so "${self.name}" cannot get it. ${input.ifParentLacks}`,
+			return yield* Effect.fail(
+				new McpCallerError(
+					`Parent profile "${ancestor.name}" does not hold ${missing} on ${resource.label}, so "${self.name}" cannot get it. ${input.ifParentLacks}`,
+				),
 			)
 		}
 	}
@@ -135,8 +154,10 @@ export async function grantResourceToProfile(input: {
 		(grant) => `${grant.resourceType}:${grant.resourceId}` !== key,
 	)
 	if (others.length >= maxGrantsPerProfile) {
-		throw new McpCallerError(
-			`Profile "${self.name}" already has ${maxGrantsPerProfile} grants, the most a profile can hold.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Profile "${self.name}" already has ${maxGrantsPerProfile} grants, the most a profile can hold.`,
+			),
 		)
 	}
 	const grantId = `grant_${crypto.randomUUID()}`
@@ -175,57 +196,76 @@ export async function grantResourceToProfile(input: {
 				.bind(grantId, permission),
 		),
 	]
-	await db.batch(statements)
+	yield* d1('profiles/package-grants.grantResourceToProfile.batch', () =>
+		db.batch(statements),
+	).pipe(Effect.mapError(outboundCause))
 	return { grantId, profileName: self.name }
-}
+})
 
 /** Soft-deletes one live profile grant by id; false when none matched. */
-export async function removeProfileGrant(input: {
+export const removeProfileGrant = Effect.fn(
+	'profiles/package-grants.removeProfileGrant',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	grantId: string
-}): Promise<boolean> {
-	const now = new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE grants SET deleted_at = ?, updated_at = ?
+}): Effect.fn.Return<boolean, unknown> {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1(
+		'profiles/package-grants.removeProfileGrant.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE grants SET deleted_at = ?, updated_at = ?
 			 WHERE id = ? AND org_id = ? AND subject_type = 'profile'
 			   AND deleted_at IS NULL`,
-		)
-		.bind(now, now, input.grantId, input.orgId)
-		.run()
+				)
+				.bind(now, now, input.grantId, input.orgId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 /** Soft-deletes one profile grant on the package; false when none matched. */
-export async function removePackageProfileGrant(input: {
+export const removePackageProfileGrant = Effect.fn(
+	'profiles/package-grants.removePackageProfileGrant',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	grantId: string
-}): Promise<boolean> {
-	const now = new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE grants SET deleted_at = ?, updated_at = ?
+}): Effect.fn.Return<boolean, unknown> {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1(
+		'profiles/package-grants.removePackageProfileGrant.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE grants SET deleted_at = ?, updated_at = ?
 			 WHERE id = ? AND org_id = ? AND subject_type = 'profile'
 			   AND resource_type = 'package' AND resource_id = ?
 			   AND deleted_at IS NULL`,
-		)
-		.bind(now, now, input.grantId, input.orgId, input.packageId)
-		.run()
+				)
+				.bind(now, now, input.grantId, input.orgId, input.packageId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function listPackageProfileGrants(input: {
+export const listPackageProfileGrants = Effect.fn(
+	'profiles/package-grants.listPackageProfileGrants',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
-}): Promise<Array<PackageProfileGrant>> {
-	const now = new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`SELECT g.id AS grant_id, g.created_at, p.id AS profile_id, p.name,
+}): Effect.fn.Return<Array<PackageProfileGrant>, unknown> {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1(
+		'profiles/package-grants.listPackageProfileGrants.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT g.id AS grant_id, g.created_at, p.id AS profile_id, p.name,
 				p.depth, p.acting_user_id, p.revoked_at, p.expires_at, gp.permission
 			 FROM grants g
 			 JOIN profiles p ON p.id = g.subject_id AND p.org_id = g.org_id
@@ -235,19 +275,20 @@ export async function listPackageProfileGrants(input: {
 			   AND g.resource_type = 'package' AND g.resource_id = ?
 			   AND g.deleted_at IS NULL
 			 ORDER BY p.name ASC, g.id ASC, gp.permission ASC`,
-		)
-		.bind(input.orgId, input.packageId)
-		.all<{
-			grant_id: string
-			created_at: string
-			profile_id: string
-			name: string
-			depth: number
-			acting_user_id: string
-			revoked_at: string | null
-			expires_at: string | null
-			permission: OrgPermission
-		}>()
+				)
+				.bind(input.orgId, input.packageId)
+				.all<{
+					grant_id: string
+					created_at: string
+					profile_id: string
+					name: string
+					depth: number
+					acting_user_id: string
+					revoked_at: string | null
+					expires_at: string | null
+					permission: OrgPermission
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	const byGrant = new Map<string, PackageProfileGrant>()
 	for (const row of result.results) {
 		let grant = byGrant.get(row.grant_id)
@@ -269,7 +310,7 @@ export async function listPackageProfileGrants(input: {
 		grant.permissions.push(row.permission)
 	}
 	const grants = [...byGrant.values()]
-	const inactive = await inactiveProfileChains(input.db, {
+	const inactive = yield* inactiveProfileChains(input.db, {
 		orgId: input.orgId,
 		profileIds: grants.filter((g) => g.active).map((g) => g.profileId),
 		now,
@@ -278,20 +319,25 @@ export async function listPackageProfileGrants(input: {
 		if (inactive.has(grant.profileId)) grant.active = false
 	}
 	return grants
-}
+})
 
 /**
  * The given profiles whose chain holds a revoked or expired row, in one
  * recursive query however many profiles are passed.
  */
-async function inactiveProfileChains(
+const inactiveProfileChains = Effect.fn(
+	'profiles/package-grants.inactiveProfileChains',
+)(function* (
 	db: D1Database,
 	input: { orgId: string; profileIds: Array<string>; now: string },
-): Promise<Set<string>> {
+): Effect.fn.Return<Set<string>, unknown> {
 	if (input.profileIds.length === 0) return new Set()
-	const result = await db
-		.prepare(
-			`WITH RECURSIVE walk(start_id, parent_profile_id, revoked_at, expires_at) AS (
+	const result = yield* d1(
+		'profiles/package-grants.inactiveProfileChains.all',
+		() =>
+			db
+				.prepare(
+					`WITH RECURSIVE walk(start_id, parent_profile_id, revoked_at, expires_at) AS (
 			   SELECT id, parent_profile_id, revoked_at, expires_at FROM profiles
 			   WHERE org_id = ? AND id IN (SELECT value FROM json_each(?))
 			   UNION ALL
@@ -302,33 +348,48 @@ async function inactiveProfileChains(
 			 SELECT DISTINCT start_id FROM walk
 			 WHERE revoked_at IS NOT NULL
 			    OR (expires_at IS NOT NULL AND expires_at <= ?)`,
-		)
-		.bind(input.orgId, JSON.stringify(input.profileIds), input.orgId, input.now)
-		.all<{ start_id: string }>()
+				)
+				.bind(
+					input.orgId,
+					JSON.stringify(input.profileIds),
+					input.orgId,
+					input.now,
+				)
+				.all<{ start_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return new Set(result.results.map((row) => row.start_id))
-}
+})
 
 /** The viewer's own active profiles in the org, for the "Add a profile" picker. */
-export async function listGrantableProfiles(input: {
+export const listGrantableProfiles = Effect.fn(
+	'profiles/package-grants.listGrantableProfiles',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	actingUserId: string
-}): Promise<Array<{ id: string; name: string; depth: number }>> {
-	const now = new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`SELECT id, name, depth FROM profiles
+}): Effect.fn.Return<
+	Array<{ id: string; name: string; depth: number }>,
+	unknown
+> {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1(
+		'profiles/package-grants.listGrantableProfiles.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, name, depth FROM profiles
 			 WHERE org_id = ? AND acting_user_id = ? AND revoked_at IS NULL
 			   AND package_app_id IS NULL
 			   AND (expires_at IS NULL OR expires_at > ?)
 			 ORDER BY depth ASC, name ASC`,
-		)
-		.bind(input.orgId, input.actingUserId, now)
-		.all<{ id: string; name: string; depth: number }>()
-	const inactive = await inactiveProfileChains(input.db, {
+				)
+				.bind(input.orgId, input.actingUserId, now)
+				.all<{ id: string; name: string; depth: number }>(),
+	).pipe(Effect.mapError(outboundCause))
+	const inactive = yield* inactiveProfileChains(input.db, {
 		orgId: input.orgId,
 		profileIds: result.results.map((row) => row.id),
 		now,
 	})
 	return result.results.filter((row) => !inactive.has(row.id))
-}
+})

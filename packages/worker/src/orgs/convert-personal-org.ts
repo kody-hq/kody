@@ -1,3 +1,8 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Convert a person's personal (signup) org into a general-purpose team org and
  * mint a new free personal org + username. Split migration: packages/plan/
@@ -106,10 +111,15 @@ export type ConvertPersonalOrgResult = {
 
 type CryptoEnv = Pick<Env, 'SECRET_STORE_KEY'>
 
-async function listLiveCredentialIdsForOwner(db: D1Database, ownerId: string) {
-	const { results } = await db
-		.prepare(
-			`SELECT e.id AS id FROM secret_entries e
+const listLiveCredentialIdsForOwner = Effect.fn(
+	'orgs/convert-personal-org.listLiveCredentialIdsForOwner',
+)(function* (db: D1Database, ownerId: string) {
+	const { results } = yield* d1(
+		'orgs/convert-personal-org.listLiveCredentialIdsForOwner.all',
+		() =>
+			db
+				.prepare(
+					`SELECT e.id AS id FROM secret_entries e
 			 INNER JOIN secret_buckets b ON b.id = e.bucket_id
 			 WHERE b.user_id = ? AND b.scope = 'user'
 			   AND e.deleted_at IS NULL AND b.deleted_at IS NULL
@@ -122,64 +132,81 @@ async function listLiveCredentialIdsForOwner(db: D1Database, ownerId: string) {
 			 SELECT m.id AS id FROM mcp_server_settings m
 			 WHERE m.user_id = ? AND m.deleted_at IS NULL
 			   AND m.id IS NOT NULL AND TRIM(m.id) != ''`,
-		)
-		.bind(ownerId, ownerId, ownerId)
-		.all<{ id: string }>()
+				)
+				.bind(ownerId, ownerId, ownerId)
+				.all<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (results ?? []).map((row) => row.id)
-}
+})
 
-async function listCredentialOrgGrantNames(db: D1Database, personId: string) {
-	const { results } = await db
-		.prepare(
-			`SELECT DISTINCT c.name AS name
+const listCredentialOrgGrantNames = Effect.fn(
+	'orgs/convert-personal-org.listCredentialOrgGrantNames',
+)(function* (db: D1Database, personId: string) {
+	const { results } = yield* d1(
+		'orgs/convert-personal-org.listCredentialOrgGrantNames.all',
+		() =>
+			db
+				.prepare(
+					`SELECT DISTINCT c.name AS name
 			 FROM credential_org_grants g
 			 LEFT JOIN secret_entries c
 			   ON c.id = g.credential_id AND c.deleted_at IS NULL
 			 WHERE g.user_id = ?
 			 ORDER BY c.name ASC`,
-		)
-		.bind(personId)
-		.all<{ name: string | null }>()
+				)
+				.bind(personId)
+				.all<{ name: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (results ?? [])
 		.map((row) => row.name?.trim() || '(unnamed credential)')
 		.filter(Boolean)
-}
+})
 
-async function prepareUserSecretEntries(input: {
+const prepareUserSecretEntries = Effect.fn(
+	'orgs/convert-personal-org.prepareUserSecretEntries',
+)(function* (input: {
 	env: CryptoEnv
 	db: D1Database
 	fromId: OwnerId
 	toId: OwnerId
 }) {
-	const { results } = await input.db
-		.prepare(
-			`SELECT e.rowid AS rowid, e.id AS id, e.name AS name,
+	const { results } = yield* d1(
+		'orgs/convert-personal-org.prepareUserSecretEntries.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT e.rowid AS rowid, e.id AS id, e.name AS name,
 			        e.encrypted_value AS encrypted_value
 			 FROM secret_entries e
 			 INNER JOIN secret_buckets b ON b.id = e.bucket_id
 			 WHERE b.user_id = ? AND b.scope = 'user'
 			   AND e.deleted_at IS NULL AND b.deleted_at IS NULL`,
-		)
-		.bind(input.fromId)
-		.all<{
-			rowid: number
-			id: string
-			name: string
-			encrypted_value: string
-		}>()
+				)
+				.bind(input.fromId)
+				.all<{
+					rowid: number
+					id: string
+					name: string
+					encrypted_value: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	const statements: Array<D1PreparedStatement> = []
 	let moved = 0
 	for (const row of results ?? []) {
 		if (!row.encrypted_value) continue
-		const plaintext = await decryptSecretValue(
-			input.env,
-			row.encrypted_value,
-			userSecretContext(input.fromId),
+		const plaintext = yield* legacy(
+			'orgs/convert-personal-org.prepareUserSecretEntries.decryptSecretValue',
+			() =>
+				decryptSecretValue(
+					input.env,
+					row.encrypted_value,
+					userSecretContext(input.fromId),
+				),
 		)
-		const ciphertext = await encryptSecretValue(
-			input.env,
-			plaintext,
-			userSecretContext(input.toId),
+		const ciphertext = yield* legacy(
+			'orgs/convert-personal-org.prepareUserSecretEntries.encryptSecretValue',
+			() =>
+				encryptSecretValue(input.env, plaintext, userSecretContext(input.toId)),
 		)
 		statements.push(
 			input.db
@@ -197,44 +224,54 @@ async function prepareUserSecretEntries(input: {
 			.bind(input.toId, input.fromId),
 	)
 	return { statements, moved }
-}
+})
 
 /**
  * Move BYO OAuth apps and integrations together. They share a composite FK, so
  * the re-points run in one deferred-FK batch after ciphertext is resealed.
  */
-async function prepareOauthAppsAndIntegrations(input: {
+const prepareOauthAppsAndIntegrations = Effect.fn(
+	'orgs/convert-personal-org.prepareOauthAppsAndIntegrations',
+)(function* (input: {
 	env: CryptoEnv
 	db: D1Database
 	fromId: OwnerId
 	toId: OwnerId
 }) {
-	const apps = await input.db
-		.prepare(
-			`SELECT rowid, slug, client_secret_encrypted
+	const apps = yield* d1(
+		'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT rowid, slug, client_secret_encrypted
 			 FROM user_oauth_apps
 			 WHERE user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.fromId)
-		.all<{
-			rowid: number
-			slug: string
-			client_secret_encrypted: string | null
-		}>()
-	const integrations = await input.db
-		.prepare(
-			`SELECT rowid, id, name, access_token_encrypted, refresh_token_encrypted
+				)
+				.bind(input.fromId)
+				.all<{
+					rowid: number
+					slug: string
+					client_secret_encrypted: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
+	const integrations = yield* d1(
+		'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT rowid, id, name, access_token_encrypted, refresh_token_encrypted
 			 FROM user_integrations
 			 WHERE user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.fromId)
-		.all<{
-			rowid: number
-			id: string
-			name: string
-			access_token_encrypted: string | null
-			refresh_token_encrypted: string | null
-		}>()
+				)
+				.bind(input.fromId)
+				.all<{
+					rowid: number
+					id: string
+					name: string
+					access_token_encrypted: string | null
+					refresh_token_encrypted: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 
 	const statements: Array<D1PreparedStatement> = []
 
@@ -242,17 +279,25 @@ async function prepareOauthAppsAndIntegrations(input: {
 		const updates: Array<string> = []
 		const binds: Array<string | number> = []
 		if (row.client_secret_encrypted) {
-			const plain = await decryptUserOauthClientSecret(
-				input.env,
-				row.client_secret_encrypted,
-				userOauthAppCredentialContext(input.fromId, row.slug),
+			const plain = yield* legacy(
+				'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.decryptUserOauthClientSecret',
+				() =>
+					decryptUserOauthClientSecret(
+						input.env,
+						row.client_secret_encrypted!,
+						userOauthAppCredentialContext(input.fromId, row.slug),
+					),
 			)
 			updates.push('client_secret_encrypted = ?')
 			binds.push(
-				await encryptUserOauthClientSecret(
-					input.env,
-					plain,
-					userOauthAppCredentialContext(input.toId, row.slug),
+				yield* legacy(
+					'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.encryptUserOauthClientSecret',
+					() =>
+						encryptUserOauthClientSecret(
+							input.env,
+							plain,
+							userOauthAppCredentialContext(input.toId, row.slug),
+						),
 				),
 			)
 		}
@@ -274,32 +319,48 @@ async function prepareOauthAppsAndIntegrations(input: {
 		const updates: Array<string> = []
 		const binds: Array<string | number> = []
 		if (row.access_token_encrypted) {
-			const plain = await decryptUserOauthAccessToken(
-				input.env,
-				row.access_token_encrypted,
-				userIntegrationCredentialContext(input.fromId, row.name),
+			const plain = yield* legacy(
+				'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.decryptUserOauthAccessToken',
+				() =>
+					decryptUserOauthAccessToken(
+						input.env,
+						row.access_token_encrypted!,
+						userIntegrationCredentialContext(input.fromId, row.name),
+					),
 			)
 			updates.push('access_token_encrypted = ?')
 			binds.push(
-				await encryptUserOauthAccessToken(
-					input.env,
-					plain,
-					userIntegrationCredentialContext(input.toId, row.name),
+				yield* legacy(
+					'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.encryptUserOauthAccessToken',
+					() =>
+						encryptUserOauthAccessToken(
+							input.env,
+							plain,
+							userIntegrationCredentialContext(input.toId, row.name),
+						),
 				),
 			)
 		}
 		if (row.refresh_token_encrypted) {
-			const plain = await decryptUserOauthRefreshToken(
-				input.env,
-				row.refresh_token_encrypted,
-				userIntegrationCredentialContext(input.fromId, row.name),
+			const plain = yield* legacy(
+				'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.decryptUserOauthRefreshToken',
+				() =>
+					decryptUserOauthRefreshToken(
+						input.env,
+						row.refresh_token_encrypted!,
+						userIntegrationCredentialContext(input.fromId, row.name),
+					),
 			)
 			updates.push('refresh_token_encrypted = ?')
 			binds.push(
-				await encryptUserOauthRefreshToken(
-					input.env,
-					plain,
-					userIntegrationCredentialContext(input.toId, row.name),
+				yield* legacy(
+					'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.encryptUserOauthRefreshToken',
+					() =>
+						encryptUserOauthRefreshToken(
+							input.env,
+							plain,
+							userIntegrationCredentialContext(input.toId, row.name),
+						),
 				),
 			)
 		}
@@ -321,7 +382,7 @@ async function prepareOauthAppsAndIntegrations(input: {
 	}
 
 	return { statements, moved: (integrations.results ?? []).length }
-}
+})
 
 type ConvertMcpServerRow = { id: string; name: string }
 
@@ -330,25 +391,33 @@ type ConvertMcpServerRow = { id: string; name: string }
  * identity writes. Mirrors org-transfer: export + import only (no source
  * remove / target connect). On failure, discard already-staged imports.
  */
-async function stageMcpServerTransfers(input: {
+const stageMcpServerTransfers = Effect.fn(
+	'orgs/convert-personal-org.stageMcpServerTransfers',
+)(function* (input: {
 	env: Env
 	db: D1Database
 	fromId: OwnerId
 	toId: OwnerId
-}): Promise<Array<ConvertMcpServerRow>> {
-	const { results } = await input.db
-		.prepare(
-			`SELECT id, name FROM mcp_server_settings
+}): Effect.fn.Return<Array<ConvertMcpServerRow>, unknown> {
+	const { results } = yield* d1(
+		'orgs/convert-personal-org.stageMcpServerTransfers.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, name FROM mcp_server_settings
 			 WHERE user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.fromId)
-		.all<ConvertMcpServerRow>()
+				)
+				.bind(input.fromId)
+				.all<ConvertMcpServerRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	const rows = results ?? []
 	if (rows.length === 0) return []
 	if (!input.env.MCP_CLIENT_HUB) {
-		throw new ConvertPersonalOrgError(
-			'Unable to move MCP server connections during conversion.',
-			'failed',
+		return yield* Effect.fail(
+			new ConvertPersonalOrgError(
+				'Unable to move MCP server connections during conversion.',
+				'failed',
+			),
 		)
 	}
 	const sourceHub = mcpClientHubTransferStub({
@@ -360,58 +429,95 @@ async function stageMcpServerTransfers(input: {
 		userId: input.toId,
 	})
 	const staged: Array<ConvertMcpServerRow> = []
-	try {
+	yield* Effect.gen(function* () {
 		for (const row of rows) {
-			const transfer = await sourceHub.exportServerForTransfer({
-				serverId: row.id,
-			})
+			const transfer = yield* legacy(
+				'orgs/convert-personal-org.stageMcpServerTransfers.exportServerForTransfer',
+				() =>
+					sourceHub.exportServerForTransfer({
+						serverId: row.id,
+					}),
+			)
 			if (!transfer) {
-				throw new ConvertPersonalOrgError(
-					`Unable to move MCP server "${row.name}" during conversion.`,
-					'failed',
+				return yield* Effect.fail(
+					new ConvertPersonalOrgError(
+						`Unable to move MCP server "${row.name}" during conversion.`,
+						'failed',
+					),
 				)
 			}
-			const imported = await targetHub.importServerForTransfer(transfer)
+			const imported = yield* legacy(
+				'orgs/convert-personal-org.stageMcpServerTransfers.importServerForTransfer',
+				() => targetHub.importServerForTransfer(transfer),
+			)
 			if (!imported.ok) {
-				throw new ConvertPersonalOrgError(
-					`Unable to import MCP server "${row.name}" during conversion.`,
-					'failed',
+				return yield* Effect.fail(
+					new ConvertPersonalOrgError(
+						`Unable to import MCP server "${row.name}" during conversion.`,
+						'failed',
+					),
 				)
 			}
 			staged.push(row)
 		}
-	} catch (error) {
-		for (const row of staged) {
-			try {
-				await targetHub.discardTransferredServer({ serverId: row.id })
-			} catch {
-				// Keep discarding remaining staged servers; preserve the
-				// original convert/import error for the caller.
-			}
-		}
-		throw error
-	}
-	return rows
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
 
-async function discardStagedMcpServerTransfers(input: {
+				for (const row of staged) {
+					yield* Effect.gen(function* () {
+						yield* legacy(
+							'orgs/convert-personal-org.stageMcpServerTransfers.discardTransferredServer',
+							() => targetHub.discardTransferredServer({ serverId: row.id }),
+						)
+					}).pipe(
+						Effect.catchCause((cause) =>
+							Effect.gen(function* () {
+								void cause
+
+								// Keep discarding remaining staged servers; preserve the
+								// original convert/import error for the caller.
+							}),
+						),
+					)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	return rows
+})
+
+const discardStagedMcpServerTransfers = Effect.fn(
+	'orgs/convert-personal-org.discardStagedMcpServerTransfers',
+)(function* (input: {
 	env: Env
 	toId: OwnerId
 	servers: Array<ConvertMcpServerRow>
 }) {
-	if (input.servers.length === 0 || !input.env.MCP_CLIENT_HUB) return
+	if (input.servers.length === 0 || !input.env.MCP_CLIENT_HUB) return undefined
 	const targetHub = mcpClientHubTransferStub({
 		env: input.env,
 		userId: input.toId,
 	})
 	for (const row of input.servers) {
-		try {
-			await targetHub.discardTransferredServer({ serverId: row.id })
-		} catch {
-			// Best-effort cleanup; never replace the original convert error.
-		}
+		yield* Effect.gen(function* () {
+			yield* legacy(
+				'orgs/convert-personal-org.discardStagedMcpServerTransfers.discardTransferredServer',
+				() => targetHub.discardTransferredServer({ serverId: row.id }),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					void cause
+
+					// Best-effort cleanup; never replace the original convert error.
+				}),
+			),
+		)
 	}
-}
+})
 
 function mcpServerOwnershipStatements(input: {
 	db: D1Database
@@ -440,7 +546,9 @@ function mcpServerOwnershipStatements(input: {
  * back; it returns false so the caller reports `mcp_servers` as follow-up work.
  * Staged hub state plus rewritten `mcp_server_settings` is the recovery path.
  */
-async function finalizeMcpServerTransfers(input: {
+const finalizeMcpServerTransfers = Effect.fn(
+	'orgs/convert-personal-org.finalizeMcpServerTransfers',
+)(function* (input: {
 	env: Env
 	fromId: OwnerId
 	toId: OwnerId
@@ -457,30 +565,50 @@ async function finalizeMcpServerTransfers(input: {
 	})
 	let finalized = true
 	for (const row of input.servers) {
-		try {
-			await sourceHub.removeServerForTransfer({ serverId: row.id })
-			await targetHub.connectTransferredServer({ serverId: row.id })
-		} catch (error) {
-			finalized = false
-			console.warn('convert-personal-org: MCP server finalize failed', {
-				serverId: row.id,
-				error: error instanceof Error ? error.message : String(error),
-			})
-		}
+		yield* Effect.gen(function* () {
+			yield* legacy(
+				'orgs/convert-personal-org.finalizeMcpServerTransfers.removeServerForTransfer',
+				() => sourceHub.removeServerForTransfer({ serverId: row.id }),
+			)
+			yield* legacy(
+				'orgs/convert-personal-org.finalizeMcpServerTransfers.connectTransferredServer',
+				() => targetHub.connectTransferredServer({ serverId: row.id }),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
+
+					finalized = false
+					console.warn('convert-personal-org: MCP server finalize failed', {
+						serverId: row.id,
+						error: error instanceof Error ? error.message : String(error),
+					})
+				}),
+			),
+		)
 	}
 	return finalized
-}
+})
 
-async function retargetOauthGrantMetadata(input: {
+const retargetOauthGrantMetadata = Effect.fn(
+	'orgs/convert-personal-org.retargetOauthGrantMetadata',
+)(function* (input: {
 	env: Env
 	personId: string
 	fromOrgId: OwnerId
 	toOrgId: OwnerId
 }) {
 	if (!input.env.OAUTH_KV) return 0
-	const helpers = await resolveOAuthHelpers(input.env)
+	const helpers = yield* legacy(
+		'orgs/convert-personal-org.retargetOauthGrantMetadata.resolveOAuthHelpers',
+		() => resolveOAuthHelpers(input.env),
+	)
 	if (!helpers || !('listUserGrants' in helpers)) return 0
-	const grants = await listUserOAuthGrants(helpers, input.personId)
+	const grants = yield* legacy(
+		'orgs/convert-personal-org.retargetOauthGrantMetadata.listUserOAuthGrants',
+		() => listUserOAuthGrants(helpers, input.personId),
+	)
 	let updated = 0
 	for (const grant of grants) {
 		if (
@@ -497,148 +625,200 @@ async function retargetOauthGrantMetadata(input: {
 		// resolve to the converted equal-id org. Stamp the new personal org.
 		if (stamped && stamped !== input.fromOrgId) continue
 		const key = `grant:${input.personId}:${grant.id}`
-		const stored = await input.env.OAUTH_KV.get(key, { type: 'json' })
+		const stored = yield* kv(
+			'orgs/convert-personal-org.retargetOauthGrantMetadata.get',
+			() => input.env.OAUTH_KV.get(key, { type: 'json' }),
+		).pipe(Effect.mapError(outboundCause))
 		if (!stored || typeof stored !== 'object') continue
 		const record = stored as { metadata?: Record<string, unknown> }
 		const metadata =
 			record.metadata && typeof record.metadata === 'object'
 				? { ...record.metadata, orgId: input.toOrgId }
 				: { orgId: input.toOrgId }
-		await input.env.OAUTH_KV.put(key, JSON.stringify({ ...record, metadata }))
+		yield* kv('orgs/convert-personal-org.retargetOauthGrantMetadata.put', () =>
+			input.env.OAUTH_KV.put(key, JSON.stringify({ ...record, metadata })),
+		).pipe(Effect.mapError(outboundCause))
 		updated += 1
 	}
 	return updated
-}
+})
 
-async function reindexMovedMemories(input: {
-	env: Env
-	db: D1Database
-	toId: OwnerId
-}) {
-	const { results } = await input.db
-		.prepare(
-			`SELECT * FROM mcp_memories
+const reindexMovedMemories = Effect.fn(
+	'orgs/convert-personal-org.reindexMovedMemories',
+)(function* (input: { env: Env; db: D1Database; toId: OwnerId }) {
+	const { results } = yield* d1(
+		'orgs/convert-personal-org.reindexMovedMemories.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT * FROM mcp_memories
 			 WHERE user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.toId)
-		.all<McpMemoryRow & { user_id: string }>()
+				)
+				.bind(input.toId)
+				.all<McpMemoryRow & { user_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	let failed = false
 	for (const row of results ?? []) {
-		try {
-			await deleteMemoryVector(input.env, row.id)
-			await upsertMemoryVector(input.env, {
-				memoryId: row.id,
-				userId: input.toId,
-				category: row.category,
-				status: row.status,
-				embedText: buildMemoryEmbedTextFromRow(row),
-			})
-		} catch {
-			// D1 already moved. Report incomplete indexing without retrying conversion.
-			failed = true
-		}
+		yield* Effect.gen(function* () {
+			yield* legacy(
+				'orgs/convert-personal-org.reindexMovedMemories.deleteMemoryVector',
+				() => deleteMemoryVector(input.env, row.id),
+			)
+			yield* legacy(
+				'orgs/convert-personal-org.reindexMovedMemories.upsertMemoryVector',
+				() =>
+					upsertMemoryVector(input.env, {
+						memoryId: row.id,
+						userId: input.toId,
+						category: row.category,
+						status: row.status,
+						embedText: buildMemoryEmbedTextFromRow(row),
+					}),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					void cause
+
+					// D1 already moved. Report incomplete indexing without retrying conversion.
+					failed = true
+				}),
+			),
+		)
 	}
 	return !failed
-}
+})
 
 /**
  * Convert the caller's personal org into a team org keeping `@oldHandle`, and
  * mint `@newHandle` as the new personal org + username.
  */
-export async function convertPersonalOrg(input: {
+export const convertPersonalOrg = Effect.fn(
+	'orgs/convert-personal-org.convertPersonalOrg',
+)(function* (input: {
 	env: Env
 	personId: PersonId
 	newHandle: string
 	now?: Date
-}): Promise<ConvertPersonalOrgResult> {
-	const now = (input.now ?? new Date()).toISOString()
+}): Effect.fn.Return<ConvertPersonalOrgResult, unknown> {
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
 	const db = input.env.APP_DB
 	const newUsername = normalizeUsername(input.newHandle)
 	if (!newUsername) {
-		throw new ConvertPersonalOrgError(
-			'Enter a valid handle for your new personal account.',
-			'invalid_handle',
+		return yield* Effect.fail(
+			new ConvertPersonalOrgError(
+				'Enter a valid handle for your new personal account.',
+				'invalid_handle',
+			),
 		)
 	}
-	const usernameError = await getEffectiveUsernameValidationError(
-		newUsername,
-		input.env,
+	const usernameError = yield* legacy(
+		'orgs/convert-personal-org.convertPersonalOrg.getEffectiveUsernameValidationError',
+		() => getEffectiveUsernameValidationError(newUsername, input.env),
 	)
 	if (usernameError) {
-		throw new ConvertPersonalOrgError(usernameError, 'invalid_handle')
+		return yield* Effect.fail(
+			new ConvertPersonalOrgError(usernameError, 'invalid_handle'),
+		)
 	}
 
-	const person = await db
-		.prepare(
-			`SELECT stable_user_id, username, personal_org_id, display_name, avatar_key
+	const person = yield* d1(
+		'orgs/convert-personal-org.convertPersonalOrg.first',
+		() =>
+			db
+				.prepare(
+					`SELECT stable_user_id, username, personal_org_id, display_name, avatar_key
 			 FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.personId)
-		.first<{
-			stable_user_id: string
-			username: string
-			personal_org_id: string | null
-			display_name: string | null
-			avatar_key: string | null
-		}>()
+				)
+				.bind(input.personId)
+				.first<{
+					stable_user_id: string
+					username: string
+					personal_org_id: string | null
+					display_name: string | null
+					avatar_key: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!person) {
-		throw new ConvertPersonalOrgError('Account not found.', 'failed')
-	}
-	const convertedOrgId = await loadPersonalOrgIdForPerson(db, input.personId)
-	if (!(await isPersonalOrg(db, convertedOrgId))) {
-		throw new ConvertPersonalOrgError(
-			'Only a personal organization can be converted.',
-			'not_personal',
+		return yield* Effect.fail(
+			new ConvertPersonalOrgError('Account not found.', 'failed'),
 		)
 	}
-	const convertedOrg = await db
-		.prepare(
-			`SELECT id, slug, plan, display_name, avatar_key
+	const convertedOrgId = yield* loadPersonalOrgIdForPerson(db, input.personId)
+	if (!(yield* isPersonalOrg(db, convertedOrgId))) {
+		return yield* Effect.fail(
+			new ConvertPersonalOrgError(
+				'Only a personal organization can be converted.',
+				'not_personal',
+			),
+		)
+	}
+	const convertedOrg = yield* d1(
+		'orgs/convert-personal-org.convertPersonalOrg.first',
+		() =>
+			db
+				.prepare(
+					`SELECT id, slug, plan, display_name, avatar_key
 			 FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(convertedOrgId)
-		.first<{
-			id: string
-			slug: string
-			plan: string
-			display_name: string | null
-			avatar_key: string | null
-		}>()
+				)
+				.bind(convertedOrgId)
+				.first<{
+					id: string
+					slug: string
+					plan: string
+					display_name: string | null
+					avatar_key: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!convertedOrg) {
-		throw new ConvertPersonalOrgError(
-			'Personal organization not found.',
-			'failed',
+		return yield* Effect.fail(
+			new ConvertPersonalOrgError('Personal organization not found.', 'failed'),
 		)
 	}
 	if (newUsername === convertedOrg.slug || newUsername === person.username) {
-		throw new ConvertPersonalOrgError(
-			'Choose a new handle different from your current one.',
-			'invalid_handle',
+		return yield* Effect.fail(
+			new ConvertPersonalOrgError(
+				'Choose a new handle different from your current one.',
+				'invalid_handle',
+			),
 		)
 	}
-	if (await isUsernameClaimedInIdentity(db, newUsername)) {
-		throw new ConvertPersonalOrgError(
-			`@${newUsername} is already taken.`,
-			'handle_taken',
+	if (
+		yield* legacy(
+			'orgs/convert-personal-org.convertPersonalOrg.isUsernameClaimedInIdentity',
+			() => isUsernameClaimedInIdentity(db, newUsername),
+		)
+	) {
+		return yield* Effect.fail(
+			new ConvertPersonalOrgError(
+				`@${newUsername} is already taken.`,
+				'handle_taken',
+			),
 		)
 	}
 
-	const grantNames = await listCredentialOrgGrantNames(db, input.personId)
+	const grantNames = yield* listCredentialOrgGrantNames(db, input.personId)
 	if (grantNames.length > 0) {
-		throw new ConvertPersonalOrgError(
-			`Revoke personal credentials granted into other organizations before converting: ${grantNames.join(', ')}.`,
-			'credential_grants',
+		return yield* Effect.fail(
+			new ConvertPersonalOrgError(
+				`Revoke personal credentials granted into other organizations before converting: ${grantNames.join(', ')}.`,
+				'credential_grants',
+			),
 		)
 	}
 
 	if (convertPersonalOrgEnforceFreeOrgCap) {
-		const freeCount = await countLiveFreeOwnedOrgs(db, input.personId)
+		const freeCount = yield* countLiveFreeOwnedOrgs(db, input.personId)
 		// Minting a free personal org increases free ownership by one while the
 		// converted org still counts when it is free.
 		if (freeCount >= MAX_FREE_ORGS_PER_USER) {
-			throw new ConvertPersonalOrgError(
-				`Converting would give you more than ${String(MAX_FREE_ORGS_PER_USER)} free organizations. Make one paid or delete one before converting.`,
-				'free_org_cap',
+			return yield* Effect.fail(
+				new ConvertPersonalOrgError(
+					`Converting would give you more than ${String(MAX_FREE_ORGS_PER_USER)} free organizations. Make one paid or delete one before converting.`,
+					'free_org_cap',
+				),
 			)
 		}
 	}
@@ -648,23 +828,31 @@ export async function convertPersonalOrg(input: {
 	if (convertPersonalOrgKeepEmailOnConvertedOrg) {
 		emailDomain = getPlatformEmailDomain(input.env)
 		if (!emailDomain) {
-			throw new ConvertPersonalOrgError(
-				'Outbound email is unavailable because no platform email domain is configured.',
-				'failed',
+			return yield* Effect.fail(
+				new ConvertPersonalOrgError(
+					'Outbound email is unavailable because no platform email domain is configured.',
+					'failed',
+				),
 			)
 		}
 	}
-	const mcpServerCount = await db
-		.prepare(
-			`SELECT COUNT(*) AS count FROM mcp_server_settings
+	const mcpServerCount = yield* d1(
+		'orgs/convert-personal-org.convertPersonalOrg.first',
+		() =>
+			db
+				.prepare(
+					`SELECT COUNT(*) AS count FROM mcp_server_settings
 			 WHERE user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(convertedOrgId)
-		.first<{ count: number }>()
+				)
+				.bind(convertedOrgId)
+				.first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if ((mcpServerCount?.count ?? 0) > 0 && !input.env.MCP_CLIENT_HUB) {
-		throw new ConvertPersonalOrgError(
-			'Unable to move MCP server connections during conversion.',
-			'failed',
+		return yield* Effect.fail(
+			new ConvertPersonalOrgError(
+				'Unable to move MCP server connections during conversion.',
+				'failed',
+			),
 		)
 	}
 
@@ -673,33 +861,33 @@ export async function convertPersonalOrg(input: {
 	const avatarKey = person.avatar_key ?? convertedOrg.avatar_key
 
 	// Prepare every ciphertext before provisioning or changing any D1 ownership.
-	const userSecrets = await prepareUserSecretEntries({
+	const userSecrets = yield* prepareUserSecretEntries({
 		env: input.env,
 		db,
 		fromId: convertedOrgId,
 		toId: newPersonalOrgId,
 	})
-	const integrations = await prepareOauthAppsAndIntegrations({
+	const integrations = yield* prepareOauthAppsAndIntegrations({
 		env: input.env,
 		db,
 		fromId: convertedOrgId,
 		toId: newPersonalOrgId,
 	})
-	const movedCredentialIds = await listLiveCredentialIdsForOwner(
+	const movedCredentialIds = yield* listLiveCredentialIdsForOwner(
 		db,
 		convertedOrgId,
 	)
-	const stagedMcpServers = await stageMcpServerTransfers({
+	const stagedMcpServers = yield* stageMcpServerTransfers({
 		env: input.env,
 		db,
 		fromId: convertedOrgId,
 		toId: newPersonalOrgId,
 	})
 	let committed = false
-	try {
+	return yield* Effect.gen(function* () {
 		const statements = [
 			db.prepare('PRAGMA defer_foreign_keys = ON'),
-			...personalOrgProvisionStatements(db, {
+			...(yield* personalOrgProvisionStatements(db, {
 				stableUserId: input.personId,
 				orgId: newPersonalOrgId,
 				username: newUsername,
@@ -707,7 +895,7 @@ export async function convertPersonalOrg(input: {
 				displayName,
 				avatarKey,
 				plan: 'free',
-			}),
+			})),
 			db
 				.prepare(
 					`UPDATE handles SET user_id = NULL WHERE handle = ? AND org_id = ?`,
@@ -755,16 +943,19 @@ export async function convertPersonalOrg(input: {
 					`UPDATE follows SET target_owner_id = ?, updated_at = ? WHERE target_owner_id = ? AND target_owner_id != ?`,
 				)
 				.bind(convertedOrgId, now, input.personId, convertedOrgId),
-			bumpAccessEpochStatement(db, convertedOrgId),
-			bumpAccessEpochStatement(db, newPersonalOrgId),
+			yield* bumpAccessEpochStatement(db, convertedOrgId),
+			yield* bumpAccessEpochStatement(db, newPersonalOrgId),
 		]
 		// The variable-length reseal plan precedes these fixed trailing writes.
 		const tokenResultIndex = statements.length - 5
 		const followsResultIndex = statements.length - 3
-		const results = await db.batch(statements)
+		const results = yield* d1(
+			'orgs/convert-personal-org.convertPersonalOrg.batch',
+			() => db.batch(statements),
+		).pipe(Effect.mapError(outboundCause))
 		committed = true
 		forgetPersonalOrgIdForPerson(db, input.personId)
-		const mcpServersFinalized = await finalizeMcpServerTransfers({
+		const mcpServersFinalized = yield* finalizeMcpServerTransfers({
 			env: input.env,
 			fromId: convertedOrgId,
 			toId: newPersonalOrgId,
@@ -773,42 +964,64 @@ export async function convertPersonalOrg(input: {
 		const followUpFailures: ConvertPersonalOrgResult['followUpFailures'] =
 			mcpServersFinalized ? [] : ['mcp_servers']
 		let oauthGrants = 0
-		try {
-			oauthGrants = await retargetOauthGrantMetadata({
+		yield* Effect.gen(function* () {
+			oauthGrants = yield* retargetOauthGrantMetadata({
 				env: input.env,
 				personId: input.personId,
 				fromOrgId: convertedOrgId,
 				toOrgId: newPersonalOrgId,
 			})
-		} catch {
-			followUpFailures.push('oauth_grants')
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					void cause
+
+					followUpFailures.push('oauth_grants')
+				}),
+			),
+		)
 
 		if (convertPersonalOrgKeepEmailOnConvertedOrg && emailDomain) {
-			try {
-				const inbox = await ensureDefaultEmailInbox({
-					db,
-					userId: newPersonalOrgId,
-					actorPersonId: input.personId,
-					username: newUsername,
-					domain: emailDomain,
-				})
+			yield* Effect.gen(function* () {
+				const inbox = yield* legacy(
+					'orgs/convert-personal-org.convertPersonalOrg.ensureDefaultEmailInbox',
+					() =>
+						ensureDefaultEmailInbox({
+							db,
+							userId: newPersonalOrgId,
+							actorPersonId: input.personId,
+							username: newUsername,
+							domain: emailDomain,
+						}),
+				)
 				if (!inbox) followUpFailures.push('email_inbox')
-			} catch {
-				followUpFailures.push('email_inbox')
-			}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						void cause
+
+						followUpFailures.push('email_inbox')
+					}),
+				),
+			)
 		}
 
-		try {
-			const indexed = await reindexMovedMemories({
+		yield* Effect.gen(function* () {
+			const indexed = yield* reindexMovedMemories({
 				env: input.env,
 				db,
 				toId: newPersonalOrgId,
 			})
 			if (!indexed) followUpFailures.push('memory_index')
-		} catch {
-			followUpFailures.push('memory_index')
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					void cause
+
+					followUpFailures.push('memory_index')
+				}),
+			),
+		)
 
 		return {
 			convertedOrgId,
@@ -826,14 +1039,20 @@ export async function convertPersonalOrg(input: {
 				followsRetargeted: results[followsResultIndex]!.meta.changes ?? 0,
 			},
 		}
-	} catch (error) {
-		if (!committed) {
-			await discardStagedMcpServerTransfers({
-				env: input.env,
-				toId: newPersonalOrgId,
-				servers: stagedMcpServers,
-			})
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				if (!committed) {
+					yield* discardStagedMcpServerTransfers({
+						env: input.env,
+						toId: newPersonalOrgId,
+						servers: stagedMcpServers,
+					})
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

@@ -1,3 +1,14 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
+import * as Schedule from 'effect/Schedule'
+import {
+	d1,
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -5,7 +16,6 @@
  * is never mistaken for a team org OwnerId (personal orgs reuse stable_user_id).
  */
 
-import { AsyncLocalStorage } from 'node:async_hooks'
 import * as Sentry from '@sentry/cloudflare'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import {
@@ -25,7 +35,10 @@ import {
 	staleBlockingAccountWriteLeaseMs,
 	writeLeaseTtlMs,
 } from './write-lease-timing.ts'
-import { runWithTransientDurableObjectResetRetry } from '#worker/durable-object-reset-retry.ts'
+import {
+	durableObjectResetRetryDelaysMs,
+	isTransientDurableObjectResetError,
+} from '#worker/durable-object-reset-retry.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 export class AccountDeletionInProgressError extends Error {
@@ -69,7 +82,7 @@ export class AccountDeletionWritersActiveError extends McpCallerError {
 	constructor(
 		activeWriteCount: number,
 		blockingLeases: ReadonlyArray<BlockingAccountWriteLease> = [],
-		nowMs = Date.now(),
+		nowMs = Number.NaN,
 	) {
 		const named = blockingLeases
 			.map((lease) => describeBlockingAccountWriteLease(lease, nowMs))
@@ -93,13 +106,17 @@ export class AccountDeletionWritersActiveError extends McpCallerError {
  * wait is routine; a lease that is still renewing after minutes is a writer
  * that will not finish, which operators need to hear about.
  */
-export function accountDeletionWritersActive(
+export const accountDeletionWritersActive = Effect.fn(
+	'account/deletion-state.accountDeletionWritersActive',
+)(function* (
 	marked: {
 		leaseCount: number
 		blockingLeases?: ReadonlyArray<BlockingAccountWriteLease>
 	},
-	nowMs = Date.now(),
+	nowMs?: number,
 ) {
+	nowMs ??= yield* Clock.currentTimeMillis
+
 	const error = new AccountDeletionWritersActiveError(
 		marked.leaseCount,
 		marked.blockingLeases ?? [],
@@ -122,7 +139,7 @@ export function accountDeletionWritersActive(
 		})
 	}
 	return error
-}
+})
 
 export class AccountWriteLeaseLostError extends Error {
 	constructor() {
@@ -151,23 +168,32 @@ function requireUserMeterEnv(env: UserMeterEnv) {
 	return env
 }
 
-async function runUserMeterRpc<T>(input: {
-	env: UserMeterEnv
-	stableUserId: OwnerId
-	operation: (meter: UserMeterRpc) => Promise<T>
-}) {
-	return await runWithTransientDurableObjectResetRetry({
-		operation: async () =>
-			await input.operation(
-				userMeterRpc({
-					env: input.env,
-					userId: input.stableUserId,
-				}),
+const runUserMeterRpc = Effect.fn('account/deletion-state.runUserMeterRpc')(
+	function* <T>(input: {
+		env: UserMeterEnv
+		stableUserId: OwnerId
+		operation: (meter: UserMeterRpc) => Effect.Effect<T, unknown>
+	}) {
+		return yield* Effect.suspend(() =>
+			input.operation(
+				userMeterRpc({ env: input.env, userId: input.stableUserId }),
 			),
-	})
-}
+		).pipe(
+			Effect.retry({
+				schedule: Schedule.recurs(durableObjectResetRetryDelaysMs.length).pipe(
+					Schedule.modifyDelay(({ attempt }) =>
+						Effect.succeed(durableObjectResetRetryDelaysMs[attempt - 1] ?? 0),
+					),
+				),
+				while: isTransientDurableObjectResetError,
+			}),
+		)
+	},
+)
 
-async function insertOrVerifyDoRepairAudit(input: {
+const insertOrVerifyDoRepairAudit = Effect.fn(
+	'account/deletion-state.insertOrVerifyDoRepairAudit',
+)(function* (input: {
 	db: D1Database
 	repairId: string
 	stableUserId: OwnerId
@@ -178,42 +204,50 @@ async function insertOrVerifyDoRepairAudit(input: {
 	reason: string
 	now: string
 }) {
-	const inserted = await input.db
-		.prepare(
-			`INSERT OR IGNORE INTO account_write_lease_repairs (
+	const inserted = yield* d1(
+		'account/deletion-state.insertOrVerifyDoRepairAudit.run',
+		() =>
+			input.db
+				.prepare(
+					`INSERT OR IGNORE INTO account_write_lease_repairs (
 				id, target_user_id, lease_token, lease_holder,
 				lease_acquired_at, repaired_by_user_id, reason, created_at
 			)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			input.repairId,
-			input.stableUserId,
-			input.token,
-			input.holder,
-			input.acquiredAt,
-			input.repairedByUserId,
-			input.reason,
-			input.now,
-		)
-		.run()
-	if ((inserted.meta.changes ?? 0) === 1) return
-	const existing = await input.db
-		.prepare(
-			`SELECT target_user_id, lease_token, lease_holder, lease_acquired_at,
+				)
+				.bind(
+					input.repairId,
+					input.stableUserId,
+					input.token,
+					input.holder,
+					input.acquiredAt,
+					input.repairedByUserId,
+					input.reason,
+					input.now,
+				)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+	if ((inserted.meta.changes ?? 0) === 1) return undefined
+	const existing = yield* d1(
+		'account/deletion-state.insertOrVerifyDoRepairAudit.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT target_user_id, lease_token, lease_holder, lease_acquired_at,
 				repaired_by_user_id, reason
 			FROM account_write_lease_repairs
 			WHERE id = ?`,
-		)
-		.bind(input.repairId)
-		.first<{
-			target_user_id: string
-			lease_token: string
-			lease_holder: string
-			lease_acquired_at: string
-			repaired_by_user_id: string
-			reason: string
-		}>()
+				)
+				.bind(input.repairId)
+				.first<{
+					target_user_id: string
+					lease_token: string
+					lease_holder: string
+					lease_acquired_at: string
+					repaired_by_user_id: string
+					reason: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (
 		!existing ||
 		existing.target_user_id !== input.stableUserId ||
@@ -223,11 +257,15 @@ async function insertOrVerifyDoRepairAudit(input: {
 		existing.repaired_by_user_id !== input.repairedByUserId ||
 		existing.reason !== input.reason
 	) {
-		throw new Error('Active account write lease did not match repair request.')
+		return yield* Effect.fail(
+			new Error('Active account write lease did not match repair request.'),
+		)
 	}
-}
+})
 
-async function findMatchingRepairAudit(input: {
+const findMatchingRepairAudit = Effect.fn(
+	'account/deletion-state.findMatchingRepairAudit',
+)(function* (input: {
 	db: D1Database
 	stableUserId: OwnerId
 	token: string
@@ -235,9 +273,10 @@ async function findMatchingRepairAudit(input: {
 	repairedByUserId: string
 	reason: string
 }) {
-	return await input.db
-		.prepare(
-			`SELECT id
+	return yield* d1('account/deletion-state.findMatchingRepairAudit.first', () =>
+		input.db
+			.prepare(
+				`SELECT id
 			FROM account_write_lease_repairs
 			WHERE target_user_id = ?
 				AND lease_token = ?
@@ -246,16 +285,17 @@ async function findMatchingRepairAudit(input: {
 				AND reason = ?
 			ORDER BY created_at DESC, id DESC
 			LIMIT 1`,
-		)
-		.bind(
-			input.stableUserId,
-			input.token,
-			input.expectedAcquiredAt,
-			input.repairedByUserId,
-			input.reason,
-		)
-		.first<{ id: string }>()
-}
+			)
+			.bind(
+				input.stableUserId,
+				input.token,
+				input.expectedAcquiredAt,
+				input.repairedByUserId,
+				input.reason,
+			)
+			.first<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 export type MarkAccountDeletingResult = {
 	leaseCount: number
@@ -265,49 +305,70 @@ export type MarkAccountDeletingResult = {
 	deletingAt: string
 }
 
-export async function markAccountDeleting(input: {
+export const markAccountDeleting = Effect.fn(
+	'account/deletion-state.markAccountDeleting',
+)(function* (input: {
 	db: D1Database
 	dbUserId: number
 	now?: Date
 	env: UserMeterEnv
-}): Promise<MarkAccountDeletingResult> {
+}): Effect.fn.Return<MarkAccountDeletingResult, unknown> {
 	// D1 deleting_at is set first: it is the permanent point gate and must be
 	// written before any UserMeter call so the gate is never missed even if
 	// the DO call subsequently fails. Only roll back a tombstone this
 	// invocation created (`WHERE deleting_at IS NULL`) so a concurrent or
 	// retrying delete cannot wipe another attempt's fence.
-	const now = utcSqliteTimestamp(input.now ?? new Date())
-	const createResult = await input.db
-		.prepare(
-			`UPDATE users
+	const now = utcSqliteTimestamp(
+		input.now ?? new Date(yield* Clock.currentTimeMillis),
+	)
+	const createResult = yield* d1(
+		'account/deletion-state.markAccountDeleting.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE users
 			SET deleting_at = ?, updated_at = ?
 			WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(now, now, input.dbUserId)
-		.run()
+				)
+				.bind(now, now, input.dbUserId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	const created = (createResult.meta.changes ?? 0) === 1
-	const userRow = await input.db
-		.prepare(
-			`SELECT stable_user_id, deleting_at
+	const userRow = yield* d1(
+		'account/deletion-state.markAccountDeleting.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT stable_user_id, deleting_at
 			FROM users
 			WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.dbUserId)
-		.first<{ stable_user_id: OwnerId; deleting_at: string | null }>()
+				)
+				.bind(input.dbUserId)
+				.first<{ stable_user_id: OwnerId; deleting_at: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const stableUserId = userRow?.stable_user_id
 	const deletingAt = userRow?.deleting_at
 	if (!stableUserId || !deletingAt) {
-		throw new Error('Account could not be marked for deletion.')
+		return yield* Effect.fail(
+			new Error('Account could not be marked for deletion.'),
+		)
 	}
 	// Invalidate before the UserMeter RPC so same-isolate package-app serve
 	// cannot keep using the pre-fence cached row for the duration of that call.
 	invalidatePackageAppOwnerCache({ stableUserId })
-	try {
+	return yield* Effect.gen(function* () {
 		const env = requireUserMeterEnv(input.env)
-		const marked = await runUserMeterRpc({
+		const marked = yield* runUserMeterRpc({
 			env,
 			stableUserId,
-			operation: async (meter) => await meter.markDeleting({ deletingAt }),
+			operation: Effect.fn('account/deletion-state.operation')(
+				function* (meter) {
+					return yield* durableObject(
+						'account/deletion-state.operation.markDeleting',
+						() => meter.markDeleting({ deletingAt }),
+					).pipe(Effect.mapError(outboundCause))
+				},
+			),
 		})
 		return {
 			leaseCount: marked.leaseCount,
@@ -315,21 +376,29 @@ export async function markAccountDeleting(input: {
 			created,
 			deletingAt,
 		}
-	} catch (error) {
-		if (created) {
-			await input.db
-				.prepare(
-					`UPDATE users
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				if (created) {
+					yield* d1('account/deletion-state.markAccountDeleting.run', () =>
+						input.db
+							.prepare(
+								`UPDATE users
 					SET deleting_at = NULL, updated_at = ?
 					WHERE id = ? AND deleting_at = ?${andLiveDeletedAtSql()}`,
-				)
-				.bind(now, input.dbUserId, now)
-				.run()
-			invalidatePackageAppOwnerCache({ stableUserId })
-		}
-		throw error
-	}
-}
+							)
+							.bind(now, input.dbUserId, now)
+							.run(),
+					).pipe(Effect.mapError(outboundCause))
+					invalidatePackageAppOwnerCache({ stableUserId })
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 /**
  * Undo {@link markAccountDeleting} when deletion aborts before cleanup.
@@ -337,7 +406,9 @@ export async function markAccountDeleting(input: {
  * tombstone. Pass `expectedDeletingAt` so a concurrent/retry fence is left
  * alone. A later write may still fail closed if the DO clear is delayed.
  */
-export async function abortAccountDeleting(input: {
+export const abortAccountDeleting = Effect.fn(
+	'account/deletion-state.abortAccountDeleting',
+)(function* (input: {
 	db: D1Database
 	dbUserId: number
 	now?: Date
@@ -348,52 +419,71 @@ export async function abortAccountDeleting(input: {
 	 */
 	expectedDeletingAt?: string
 }) {
-	const userRow = await input.db
-		.prepare(
-			`SELECT stable_user_id
+	const userRow = yield* d1(
+		'account/deletion-state.abortAccountDeleting.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT stable_user_id
 			FROM users
 			WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.dbUserId)
-		.first<{ stable_user_id: OwnerId }>()
-	const now = utcSqliteTimestamp(input.now ?? new Date())
+				)
+				.bind(input.dbUserId)
+				.first<{ stable_user_id: OwnerId }>(),
+	).pipe(Effect.mapError(outboundCause))
+	const now = utcSqliteTimestamp(
+		input.now ?? new Date(yield* Clock.currentTimeMillis),
+	)
 	const result = input.expectedDeletingAt
-		? await input.db
-				.prepare(
-					`UPDATE users
+		? yield* d1('account/deletion-state.abortAccountDeleting.run', () =>
+				input.db
+					.prepare(
+						`UPDATE users
 					SET deleting_at = NULL, updated_at = ?
 					WHERE id = ? AND deleting_at = ?${andLiveDeletedAtSql()}`,
-				)
-				.bind(now, input.dbUserId, input.expectedDeletingAt)
-				.run()
-		: await input.db
-				.prepare(
-					`UPDATE users
+					)
+					.bind(now, input.dbUserId, input.expectedDeletingAt)
+					.run(),
+			).pipe(Effect.mapError(outboundCause))
+		: yield* d1('account/deletion-state.abortAccountDeleting.run', () =>
+				input.db
+					.prepare(
+						`UPDATE users
 					SET deleting_at = NULL, updated_at = ?
 					WHERE id = ?${andLiveDeletedAtSql()}`,
-				)
-				.bind(now, input.dbUserId)
-				.run()
+					)
+					.bind(now, input.dbUserId)
+					.run(),
+			).pipe(Effect.mapError(outboundCause))
 	if (!input.expectedDeletingAt && (result.meta.changes ?? 0) !== 1) {
-		throw new Error('Account deletion fence could not be cleared.')
+		return yield* Effect.fail(
+			new Error('Account deletion fence could not be cleared.'),
+		)
 	}
 	const stableUserId = userRow?.stable_user_id
 	if (!stableUserId) {
-		throw new Error('Account deletion fence could not be cleared.')
+		return yield* Effect.fail(
+			new Error('Account deletion fence could not be cleared.'),
+		)
 	}
 	const env = requireUserMeterEnv(input.env)
-	await runUserMeterRpc({
+	yield* runUserMeterRpc({
 		env,
 		stableUserId,
-		operation: async (meter) =>
-			await meter.clearDeleting(
-				input.expectedDeletingAt
-					? { expectedDeletingAt: input.expectedDeletingAt }
-					: undefined,
-			),
+		operation: Effect.fn('account/deletion-state.operation')(function* (meter) {
+			return yield* durableObject(
+				'account/deletion-state.operation.clearDeleting',
+				() =>
+					meter.clearDeleting(
+						input.expectedDeletingAt
+							? { expectedDeletingAt: input.expectedDeletingAt }
+							: undefined,
+					),
+			).pipe(Effect.mapError(outboundCause))
+		}),
 	})
 	invalidatePackageAppOwnerCache({ stableUserId })
-}
+})
 
 /**
  * Drop a UserMeter deletion tombstone without touching D1 `users.deleting_at`.
@@ -402,48 +492,61 @@ export async function abortAccountDeleting(input: {
  * restores the tombstone so in-flight cleanup stays fenced. This clear runs
  * after the user row is gone so the purged object holds no state.
  */
-export async function clearUserMeterDeletionTombstone(input: {
+export const clearUserMeterDeletionTombstone = Effect.fn(
+	'account/deletion-state.clearUserMeterDeletionTombstone',
+)(function* (input: {
 	env: UserMeterEnv
 	stableUserId: OwnerId
-}): Promise<{ cleared: boolean }> {
+}): Effect.fn.Return<{ cleared: boolean }, unknown> {
 	if (!userMeterNamespace(input.env)) {
 		return { cleared: false }
 	}
-	return await runUserMeterRpc({
+	return yield* runUserMeterRpc({
 		env: input.env,
 		stableUserId: input.stableUserId,
-		operation: async (meter) => await meter.clearDeleting(),
+		operation: Effect.fn('account/deletion-state.operation')(function* (meter) {
+			return yield* durableObject(
+				'account/deletion-state.operation.clearDeleting',
+				() => meter.clearDeleting(),
+			).pipe(Effect.mapError(outboundCause))
+		}),
 	})
-}
+})
 
 /**
  * Operator entry for {@link abortAccountDeleting}. Resolves `users.id` from
  * `stable_user_id` so admin tools never take the numeric D1 join key.
  */
-export async function abortAccountDeletingByStableUserId(input: {
+export const abortAccountDeletingByStableUserId = Effect.fn(
+	'account/deletion-state.abortAccountDeletingByStableUserId',
+)(function* (input: {
 	db: D1Database
 	stableUserId: OwnerId
 	now?: Date
 	env: UserMeterEnv
 }) {
-	const userRow = await input.db
-		.prepare(
-			`SELECT id
+	const userRow = yield* d1(
+		'account/deletion-state.abortAccountDeletingByStableUserId.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id
 			FROM users
 			WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.stableUserId)
-		.first<{ id: number }>()
+				)
+				.bind(input.stableUserId)
+				.first<{ id: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!userRow) {
-		throw new Error('User not found.')
+		return yield* Effect.fail(new Error('User not found.'))
 	}
-	await abortAccountDeleting({
+	yield* abortAccountDeleting({
 		db: input.db,
 		dbUserId: userRow.id,
 		now: input.now,
 		env: input.env,
 	})
-}
+})
 
 export type MarkOrgDeletingResult = {
 	leaseCount: number
@@ -460,42 +563,61 @@ export type MarkOrgDeletingResult = {
  * non-writable even when a live personal-user row shares the same id, so
  * leftover-tombstone heal cannot clear this fence while the org is fenced.
  */
-export async function markOrgDeleting(input: {
+export const markOrgDeleting = Effect.fn(
+	'account/deletion-state.markOrgDeleting',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	now?: Date
 	env: UserMeterEnv
-}): Promise<MarkOrgDeletingResult> {
-	const now = utcSqliteTimestamp(input.now ?? new Date())
-	const createResult = await input.db
-		.prepare(
-			`UPDATE orgs
+}): Effect.fn.Return<MarkOrgDeletingResult, unknown> {
+	const now = utcSqliteTimestamp(
+		input.now ?? new Date(yield* Clock.currentTimeMillis),
+	)
+	const createResult = yield* d1(
+		'account/deletion-state.markOrgDeleting.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE orgs
 			SET deleting_at = ?, updated_at = ?
 			WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(now, now, input.orgId)
-		.run()
+				)
+				.bind(now, now, input.orgId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	const created = (createResult.meta.changes ?? 0) === 1
-	const orgRow = await input.db
-		.prepare(
-			`SELECT deleting_at
+	const orgRow = yield* d1('account/deletion-state.markOrgDeleting.first', () =>
+		input.db
+			.prepare(
+				`SELECT deleting_at
 			FROM orgs
 			WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.orgId)
-		.first<{ deleting_at: string | null }>()
+			)
+			.bind(input.orgId)
+			.first<{ deleting_at: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const deletingAt = orgRow?.deleting_at
 	if (!deletingAt) {
-		throw new Error('Organization could not be marked for deletion.')
+		return yield* Effect.fail(
+			new Error('Organization could not be marked for deletion.'),
+		)
 	}
 
 	invalidatePackageAppOwnerCache({ stableUserId: input.orgId })
-	try {
+	return yield* Effect.gen(function* () {
 		const env = requireUserMeterEnv(input.env)
-		const marked = await runUserMeterRpc({
+		const marked = yield* runUserMeterRpc({
 			env,
 			stableUserId: input.orgId,
-			operation: async (meter) => await meter.markDeleting({ deletingAt }),
+			operation: Effect.fn('account/deletion-state.operation')(
+				function* (meter) {
+					return yield* durableObject(
+						'account/deletion-state.operation.markDeleting',
+						() => meter.markDeleting({ deletingAt }),
+					).pipe(Effect.mapError(outboundCause))
+				},
+			),
 		})
 		return {
 			leaseCount: marked.leaseCount,
@@ -503,65 +625,86 @@ export async function markOrgDeleting(input: {
 			created,
 			deletingAt,
 		}
-	} catch (error) {
-		if (created) {
-			await input.db
-				.prepare(
-					`UPDATE orgs
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				if (created) {
+					yield* d1('account/deletion-state.markOrgDeleting.run', () =>
+						input.db
+							.prepare(
+								`UPDATE orgs
 					SET deleting_at = NULL, updated_at = ?
 					WHERE id = ? AND deleting_at = ?${andLiveDeletedAtSql()}`,
-				)
-				.bind(now, input.orgId, deletingAt)
-				.run()
-			invalidatePackageAppOwnerCache({ stableUserId: input.orgId })
-		}
-		throw error
-	}
-}
+							)
+							.bind(now, input.orgId, deletingAt)
+							.run(),
+					).pipe(Effect.mapError(outboundCause))
+					invalidatePackageAppOwnerCache({ stableUserId: input.orgId })
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 /**
  * Undo {@link markOrgDeleting} when org soft-delete aborts before cleanup.
  */
-export async function abortOrgDeleting(input: {
+export const abortOrgDeleting = Effect.fn(
+	'account/deletion-state.abortOrgDeleting',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	now?: Date
 	env: UserMeterEnv
 	expectedDeletingAt?: string
 }) {
-	const now = utcSqliteTimestamp(input.now ?? new Date())
+	const now = utcSqliteTimestamp(
+		input.now ?? new Date(yield* Clock.currentTimeMillis),
+	)
 	if (input.expectedDeletingAt) {
-		await input.db
-			.prepare(
-				`UPDATE orgs
+		yield* d1('account/deletion-state.abortOrgDeleting.run', () =>
+			input.db
+				.prepare(
+					`UPDATE orgs
 				SET deleting_at = NULL, updated_at = ?
 				WHERE id = ? AND deleting_at = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(now, input.orgId, input.expectedDeletingAt)
-			.run()
+				)
+				.bind(now, input.orgId, input.expectedDeletingAt)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 	} else {
-		await input.db
-			.prepare(
-				`UPDATE orgs
+		yield* d1('account/deletion-state.abortOrgDeleting.run', () =>
+			input.db
+				.prepare(
+					`UPDATE orgs
 				SET deleting_at = NULL, updated_at = ?
 				WHERE id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(now, input.orgId)
-			.run()
+				)
+				.bind(now, input.orgId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 	}
 	const env = requireUserMeterEnv(input.env)
-	await runUserMeterRpc({
+	yield* runUserMeterRpc({
 		env,
 		stableUserId: input.orgId,
-		operation: async (meter) =>
-			await meter.clearDeleting(
-				input.expectedDeletingAt
-					? { expectedDeletingAt: input.expectedDeletingAt }
-					: undefined,
-			),
+		operation: Effect.fn('account/deletion-state.operation')(function* (meter) {
+			return yield* durableObject(
+				'account/deletion-state.operation.clearDeleting',
+				() =>
+					meter.clearDeleting(
+						input.expectedDeletingAt
+							? { expectedDeletingAt: input.expectedDeletingAt }
+							: undefined,
+					),
+			).pipe(Effect.mapError(outboundCause))
+		}),
 	})
 	invalidatePackageAppOwnerCache({ stableUserId: input.orgId })
-}
+})
 
 /**
  * OwnerIds may be a personal org (same id as `users.stable_user_id`) or a
@@ -573,10 +716,9 @@ export async function abortOrgDeleting(input: {
  * UserMeter heal. Only OwnerIds with no users row at all use the live org
  * check alone (team orgs).
  */
-export async function assertAccountWritableDb(
-	db: D1Database,
-	stableUserId: OwnerId,
-) {
+export const assertAccountWritableDb = Effect.fn(
+	'account/deletion-state.assertAccountWritableDb',
+)(function* (db: D1Database, stableUserId: OwnerId) {
 	// `stableUserId` is an OwnerId: a personal org id, a team org id, or (legacy
 	// equal-id shape) a person id. Resolve the person by stable_user_id or
 	// personal_org_id, and the org by id (or the person's personal_org_id).
@@ -602,59 +744,79 @@ export async function assertAccountWritableDb(
 		.prepare(`SELECT deleting_at, deleted_at FROM orgs WHERE id = ?`)
 		.bind(stableUserId)
 
-	const [row, orgOutcome] = await Promise.all([
-		userStatement.first<{
-			deleting_at: string | null
-			stable_user_id: string
-			personal_org_id: string | null
-		}>(),
-		orgStatement
-			.first<{ deleting_at: string | null; deleted_at: string | null }>()
-			.then(
-				(org) => ({ org, orgsTableMissing: false }),
-				(error: unknown) => {
-					if (
-						error instanceof Error &&
-						/no such table:\s*orgs/i.test(error.message)
-					) {
-						return { org: null, orgsTableMissing: true }
-					}
-					throw error
+	const [row, orgOutcome] = yield* Effect.all(
+		[
+			d1('account/deletion-state.assertAccountWritableDb.first', () =>
+				userStatement.first<{
+					deleting_at: string | null
+					stable_user_id: string
+					personal_org_id: string | null
+				}>(),
+			).pipe(Effect.mapError(outboundCause)),
+			Effect.matchEffect(
+				d1('account/deletion-state.assertAccountWritableDb.first', () =>
+					orgStatement.first<{
+						deleting_at: string | null
+						deleted_at: string | null
+					}>(),
+				).pipe(Effect.mapError(outboundCause)),
+				{
+					onSuccess: Effect.fnUntraced(function* (org) {
+						return { org, orgsTableMissing: false }
+					}),
+					onFailure: Effect.fnUntraced(function* (error: unknown) {
+						if (
+							error instanceof Error &&
+							/no such table:\s*orgs/i.test(error.message)
+						) {
+							return { org: null, orgsTableMissing: true }
+						}
+						return yield* Effect.fail(error)
+					}),
 				},
 			),
-	])
+		],
+		{ concurrency: 'unbounded' },
+	)
 	let { org, orgsTableMissing } = orgOutcome
 
 	if (row) {
-		if (row.deleting_at) throw new AccountDeletionInProgressError()
+		if (row.deleting_at)
+			return yield* Effect.fail(new AccountDeletionInProgressError())
 		const personalOrgId = row.personal_org_id?.trim() || row.stable_user_id
 		if (!org && personalOrgId !== stableUserId && !orgsTableMissing) {
 			org =
-				(await db
-					.prepare(`SELECT deleting_at, deleted_at FROM orgs WHERE id = ?`)
-					.bind(personalOrgId)
-					.first<{
-						deleting_at: string | null
-						deleted_at: string | null
-					}>()) ?? null
+				(yield* d1('account/deletion-state.assertAccountWritableDb.first', () =>
+					db
+						.prepare(`SELECT deleting_at, deleted_at FROM orgs WHERE id = ?`)
+						.bind(personalOrgId)
+						.first<{
+							deleting_at: string | null
+							deleted_at: string | null
+						}>(),
+				).pipe(Effect.mapError(outboundCause))) ?? null
 		}
 		if (org && (org.deleted_at || org.deleting_at)) {
-			throw new AccountDeletionInProgressError()
+			return yield* Effect.fail(new AccountDeletionInProgressError())
 		}
-		return
+		return undefined
 	}
 	// Soft-deleted persons still have a users row; do not treat them as team
 	// orgs via the live-org fallback below.
-	const softDeletedPerson = await softDeletedPersonStatement.first<{
-		present: number
-	}>()
+	const softDeletedPerson = yield* d1(
+		'account/deletion-state.assertAccountWritableDb.first',
+		() =>
+			softDeletedPersonStatement.first<{
+				present: number
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (softDeletedPerson) {
-		throw new AccountDeletionInProgressError()
+		return yield* Effect.fail(new AccountDeletionInProgressError())
 	}
 	if (orgsTableMissing || !org || org.deleted_at || org.deleting_at) {
-		throw new AccountDeletionInProgressError()
+		return yield* Effect.fail(new AccountDeletionInProgressError())
 	}
-}
+})
 
 /**
  * After dropping a leftover UserMeter tombstone, re-read D1. A deletion that
@@ -663,44 +825,59 @@ export async function assertAccountWritableDb(
  * re-run {@link assertAccountWritableDb} (team orgs, soft-deleted persons,
  * personal-org fences).
  */
-async function assertAccountWritableAfterLeftoverTombstoneClear(input: {
+const assertAccountWritableAfterLeftoverTombstoneClear = Effect.fn(
+	'account/deletion-state.assertAccountWritableAfterLeftoverTombstoneClear',
+)(function* (input: {
 	db: D1Database
 	env: UserMeterEnv
 	stableUserId: OwnerId
 }) {
 	// Lease / meter keys are OwnerIds (personal org id). Resolve the person by
 	// stable_user_id or personal_org_id so distinct signup orgs restore the fence.
-	const row = await input.db
-		.prepare(
-			`SELECT deleting_at, personal_org_id, stable_user_id
+	const row = yield* d1(
+		'account/deletion-state.assertAccountWritableAfterLeftoverTombstoneClear.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT deleting_at, personal_org_id, stable_user_id
 			 FROM users
 			 WHERE (stable_user_id = ? OR personal_org_id = ?)
 			   ${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.stableUserId, input.stableUserId)
-		.first<{
-			deleting_at: string | null
-			personal_org_id: string | null
-			stable_user_id: string
-		}>()
+				)
+				.bind(input.stableUserId, input.stableUserId)
+				.first<{
+					deleting_at: string | null
+					personal_org_id: string | null
+					stable_user_id: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	const deletingAt = row?.deleting_at
 	if (deletingAt) {
 		const meterOwnerId = ownerIdFromStored(
 			row.personal_org_id?.trim() || row.stable_user_id,
 		)
-		await runUserMeterRpc({
+		yield* runUserMeterRpc({
 			env: input.env,
 			stableUserId: meterOwnerId,
-			operation: async (meter) => await meter.markDeleting({ deletingAt }),
+			operation: Effect.fn('account/deletion-state.operation')(
+				function* (meter) {
+					return yield* durableObject(
+						'account/deletion-state.operation.markDeleting',
+						() => meter.markDeleting({ deletingAt }),
+					).pipe(Effect.mapError(outboundCause))
+				},
+			),
 		})
-		throw new AccountDeletionInProgressError()
+		return yield* Effect.fail(new AccountDeletionInProgressError())
 	}
-	await assertAccountWritableDb(input.db, input.stableUserId)
-}
+	yield* assertAccountWritableDb(input.db, input.stableUserId)
+})
 
-export async function assertAccountWritable(env: Env, stableUserId: OwnerId) {
-	await assertAccountWritableDb(env.APP_DB, stableUserId)
-}
+export const assertAccountWritable = Effect.fn(
+	'account/deletion-state.assertAccountWritable',
+)(function* (env: Env, stableUserId: OwnerId) {
+	yield* assertAccountWritableDb(env.APP_DB, stableUserId)
+})
 
 /**
  * Live lease frames keyed by stable user id, propagated down the current
@@ -718,66 +895,77 @@ export async function assertAccountWritable(env: Env, stableUserId: OwnerId) {
  * after the lease row was already released.
  */
 type AccountWriteLeaseFrame = { active: boolean }
-const heldAccountWriteLeaseStorage = new AsyncLocalStorage<
+const HeldAccountWriteLeases = Context.Reference<
 	ReadonlyMap<string, AccountWriteLeaseFrame>
->()
+>('account/held-write-leases', { defaultValue: () => new Map() })
 
-export async function withAccountWriteLease<T>(input: {
+export const withAccountWriteLease = Effect.fn(
+	'account/deletion-state.withAccountWriteLease',
+)(function* <T>(input: {
 	db: D1Database
 	stableUserId: OwnerId
 	holder?: string
 	env: UserMeterEnv
-	write: () => Promise<T>
+	write: () => Effect.Effect<T, unknown>
 }) {
-	const heldLeases = heldAccountWriteLeaseStorage.getStore()
-	if (heldLeases?.get(input.stableUserId)?.active) {
-		return await input.write()
+	const heldLeases = yield* HeldAccountWriteLeases
+	if (heldLeases.get(input.stableUserId)?.active) {
+		return yield* Effect.suspend(input.write)
 	}
 	const frame: AccountWriteLeaseFrame = { active: true }
 	const nextHeldLeases = new Map(heldLeases)
 	nextHeldLeases.set(input.stableUserId, frame)
-	try {
-		return await heldAccountWriteLeaseStorage.run(
-			nextHeldLeases,
-			async () =>
-				await acquireDoAccountWriteLeaseAndWrite({
-					...input,
-					env: requireUserMeterEnv(input.env),
-					frame,
-				}),
-		)
-	} finally {
-		frame.active = false
-	}
-}
+	return yield* acquireDoAccountWriteLeaseAndWrite({
+		...input,
+		env: requireUserMeterEnv(input.env),
+		frame,
+	}).pipe(
+		Effect.provideService(HeldAccountWriteLeases, nextHeldLeases),
+		Effect.ensuring(
+			Effect.sync(() => {
+				frame.active = false
+			}),
+		),
+	)
+})
 
-async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
+const acquireDoAccountWriteLeaseAndWrite = Effect.fn(
+	'account/deletion-state.acquireDoAccountWriteLeaseAndWrite',
+)(function* <T>(input: {
 	db: D1Database
 	stableUserId: OwnerId
 	holder?: string
 	env: UserMeterEnv
 	frame: AccountWriteLeaseFrame
-	write: () => Promise<T>
+	write: () => Effect.Effect<T, unknown>
 }) {
-	await assertAccountWritableDb(input.db, input.stableUserId)
+	yield* assertAccountWritableDb(input.db, input.stableUserId)
 	const lease: AccountWriteLease = {
 		token: crypto.randomUUID(),
 		stableUserId: input.stableUserId,
 		holder: input.holder ?? 'unspecified',
-		acquiredAt: utcSqliteTimestamp(),
+		acquiredAt: utcSqliteTimestamp(new Date(yield* Clock.currentTimeMillis)),
 	}
-	const acquire = async () =>
-		await runUserMeterRpc({
+	const acquire = Effect.fn('account/deletion-state.acquire')(function* () {
+		return yield* runUserMeterRpc({
 			env: input.env,
 			stableUserId: lease.stableUserId,
-			operation: async (meter) =>
-				await meter.acquireWriteLease({
-					token: lease.token,
-					holder: lease.holder,
-					acquiredAt: lease.acquiredAt,
-				}),
+			operation: Effect.fn('account/deletion-state.operation')(
+				function* (meter) {
+					return yield* durableObject(
+						'account/deletion-state.operation.acquireWriteLease',
+						() =>
+							meter.acquireWriteLease({
+								token: lease.token,
+								holder: lease.holder,
+								acquiredAt: lease.acquiredAt,
+							}),
+					).pipe(Effect.mapError(outboundCause))
+				},
+			),
 		})
-	let acquired = await acquire()
+	})
+	let acquired = yield* acquire()
 	if (!acquired.acquired) {
 		// Live D1 + meter tombstone is a leftover fence (completed deletion
 		// restored the tombstone; before random ids, the same email signed up
@@ -785,81 +973,103 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 		// before clearing so a deletion that started after the first acquire
 		// keeps its tombstone, then re-check after the clear so a deletion that
 		// landed in that window cannot acquire a write lease.
-		await assertAccountWritableDb(input.db, input.stableUserId)
-		await clearUserMeterDeletionTombstone({
+		yield* assertAccountWritableDb(input.db, input.stableUserId)
+		yield* clearUserMeterDeletionTombstone({
 			env: input.env,
 			stableUserId: lease.stableUserId,
 		})
-		await assertAccountWritableAfterLeftoverTombstoneClear({
+		yield* assertAccountWritableAfterLeftoverTombstoneClear({
 			db: input.db,
 			env: input.env,
 			stableUserId: lease.stableUserId,
 		})
-		acquired = await acquire()
+		acquired = yield* acquire()
 	}
 	if (!acquired.acquired) {
-		throw new AccountDeletionInProgressError()
+		return yield* Effect.fail(new AccountDeletionInProgressError())
 	}
 	// Releasing reports whether the lease row was still there, so one DO round
 	// trip both proves the lease was held for the whole write and releases it.
-	const release = async () =>
-		await runUserMeterRpc({
+	const release = Effect.fn('account/deletion-state.release')(function* () {
+		return yield* runUserMeterRpc({
 			env: input.env,
 			stableUserId: lease.stableUserId,
-			operation: async (meter) =>
-				await meter.releaseWriteLease({ token: lease.token }),
+			operation: Effect.fn('account/deletion-state.operation')(
+				function* (meter) {
+					return yield* durableObject(
+						'account/deletion-state.operation.releaseWriteLease',
+						() => meter.releaseWriteLease({ token: lease.token }),
+					).pipe(Effect.mapError(outboundCause))
+				},
+			),
 		})
+	})
 	// Without renewal the lease lapses, which is how a killed writer stops
 	// blocking deletion. A failed renewal is retried on the next beat.
-	const heartbeat = setInterval(() => {
-		void runUserMeterRpc({
-			env: input.env,
-			stableUserId: lease.stableUserId,
-			operation: async (meter) =>
-				await meter.renewWriteLease({ token: lease.token }),
-		}).then(
-			(renewed) => {
-				if (renewed.renewed) return
-				// A deletion dropped the lease. The write in flight fails at
-				// release; nested writes must not ride on a lease that is gone.
-				clearInterval(heartbeat)
-				input.frame.active = false
-			},
-			() => {},
-		)
-	}, accountWriteLeaseHeartbeatMs)
-	let result: T
-	try {
-		result = await input.write()
-	} catch (error) {
-		clearInterval(heartbeat)
-		input.frame.active = false
-		await release()
-		throw error
-	}
-	clearInterval(heartbeat)
-	input.frame.active = false
-	const released = await release()
-	if (!released.released) throw new AccountWriteLeaseLostError()
-	return result
-}
+	const renew = runUserMeterRpc({
+		env: input.env,
+		stableUserId: lease.stableUserId,
+		operation: (meter) =>
+			durableObject('account/deletion-state.renewWriteLease', () =>
+				meter.renewWriteLease({ token: lease.token }),
+			).pipe(Effect.mapError(outboundCause)),
+	}).pipe(
+		Effect.catch(() => Effect.succeed({ renewed: true })),
+		Effect.tap((renewed) =>
+			Effect.sync(() => {
+				if (!renewed.renewed) input.frame.active = false
+			}),
+		),
+	)
+	return yield* Effect.uninterruptibleMask((restore) =>
+		Effect.gen(function* () {
+			const heartbeat = yield* Effect.forkChild(
+				Effect.sleep(accountWriteLeaseHeartbeatMs).pipe(
+					Effect.andThen(renew),
+					Effect.repeat({
+						schedule: Schedule.fixed(accountWriteLeaseHeartbeatMs),
+						while: (value) => value.renewed,
+					}),
+				),
+			)
+			const written = yield* Effect.exit(restore(Effect.suspend(input.write)))
+			yield* Fiber.interrupt(heartbeat)
+			input.frame.active = false
+			const released = yield* release()
+			if (written._tag === 'Failure')
+				return yield* Effect.failCause(written.cause)
+			if (!released.released)
+				return yield* Effect.fail(new AccountWriteLeaseLostError())
+			return written.value
+		}),
+	)
+})
 
-export async function listActiveAccountWriteLeases(
+export const listActiveAccountWriteLeases = Effect.fn(
+	'account/deletion-state.listActiveAccountWriteLeases',
+)(function* (
 	env: UserMeterEnv,
 	stableUserId: OwnerId,
-): Promise<Array<ListedAccountWriteLease>> {
+): Effect.fn.Return<Array<ListedAccountWriteLease>, unknown> {
 	const requiredEnv = requireUserMeterEnv(env)
 	const leases: Array<ListedAccountWriteLease> = []
 	let startAfter: string | null = null
 	for (;;) {
-		const page = await runUserMeterRpc({
+		const page = yield* runUserMeterRpc({
 			env: requiredEnv,
 			stableUserId,
-			operation: async (meter) =>
-				await meter.listWriteLeases({
-					pageSize: 500,
-					startAfter,
-				}),
+			operation: Effect.fn('account/deletion-state.operation')(
+				function* (meter) {
+					return yield* durableObject(
+						'account/deletion-state.operation.listWriteLeases',
+						() =>
+							meter.listWriteLeases({
+								pageSize: 500,
+								startAfter,
+							}),
+					).pipe(Effect.mapError(outboundCause))
+				},
+			),
 		})
 		for (const lease of page.leases) {
 			leases.push({
@@ -872,9 +1082,11 @@ export async function listActiveAccountWriteLeases(
 		startAfter = page.nextStartAfter
 	}
 	return leases
-}
+})
 
-export async function repairAccountWriteLease(input: {
+export const repairAccountWriteLease = Effect.fn(
+	'account/deletion-state.repairAccountWriteLease',
+)(function* (input: {
 	db: D1Database
 	stableUserId: OwnerId
 	token: string
@@ -884,22 +1096,29 @@ export async function repairAccountWriteLease(input: {
 	env: UserMeterEnv
 }) {
 	if (input.reason.trim().length < 10) {
-		throw new Error('Lease repair requires a detailed audit reason.')
+		return yield* Effect.fail(
+			new Error('Lease repair requires a detailed audit reason.'),
+		)
 	}
 	const reason = input.reason.trim()
 	const env = requireUserMeterEnv(input.env)
-	const prepared = await runUserMeterRpc({
+	const prepared = yield* runUserMeterRpc({
 		env,
 		stableUserId: input.stableUserId,
-		operation: async (meter) =>
-			await meter.prepareWriteLeaseRepair({
-				token: input.token,
-				expectedAcquiredAt: input.expectedAcquiredAt,
-			}),
+		operation: Effect.fn('account/deletion-state.operation')(function* (meter) {
+			return yield* durableObject(
+				'account/deletion-state.operation.prepareWriteLeaseRepair',
+				() =>
+					meter.prepareWriteLeaseRepair({
+						token: input.token,
+						expectedAcquiredAt: input.expectedAcquiredAt,
+					}),
+			).pipe(Effect.mapError(outboundCause))
+		}),
 	})
 	if (prepared.prepared) {
 		const now = utcSqliteTimestamp()
-		await insertOrVerifyDoRepairAudit({
+		yield* insertOrVerifyDoRepairAudit({
 			db: input.db,
 			repairId: prepared.repairId,
 			stableUserId: input.stableUserId,
@@ -911,20 +1130,27 @@ export async function repairAccountWriteLease(input: {
 			now,
 		})
 		// Finalize DO lease; fail closed on transport errors (audit row persists for retry).
-		await runUserMeterRpc({
+		yield* runUserMeterRpc({
 			env,
 			stableUserId: input.stableUserId,
-			operation: async (meter) =>
-				await meter.finalizeWriteLeaseRepair({
-					token: prepared.token,
-					repairId: prepared.repairId,
-					expectedAcquiredAt: prepared.acquiredAt,
-				}),
+			operation: Effect.fn('account/deletion-state.operation')(
+				function* (meter) {
+					return yield* durableObject(
+						'account/deletion-state.operation.finalizeWriteLeaseRepair',
+						() =>
+							meter.finalizeWriteLeaseRepair({
+								token: prepared.token,
+								repairId: prepared.repairId,
+								expectedAcquiredAt: prepared.acquiredAt,
+							}),
+					).pipe(Effect.mapError(outboundCause))
+				},
+			),
 		})
 		return { repaired: true as const, repairId: prepared.repairId }
 	}
 	// Lost-finalize retry: matching audit + absent DO lease → already repaired.
-	const existingAudit = await findMatchingRepairAudit({
+	const existingAudit = yield* findMatchingRepairAudit({
 		db: input.db,
 		stableUserId: input.stableUserId,
 		token: input.token,
@@ -933,18 +1159,29 @@ export async function repairAccountWriteLease(input: {
 		reason,
 	})
 	if (existingAudit) {
-		const stillHeld = await runUserMeterRpc({
+		const stillHeld = yield* runUserMeterRpc({
 			env,
 			stableUserId: input.stableUserId,
-			operation: async (meter) =>
-				await meter.assertWriteLeaseHeld({
-					token: input.token,
-				}),
+			operation: Effect.fn('account/deletion-state.operation')(
+				function* (meter) {
+					return yield* durableObject(
+						'account/deletion-state.operation.assertWriteLeaseHeld',
+						() =>
+							meter.assertWriteLeaseHeld({
+								token: input.token,
+							}),
+					).pipe(Effect.mapError(outboundCause))
+				},
+			),
 		})
 		if (!stillHeld.held) {
 			return { repaired: true as const, repairId: existingAudit.id }
 		}
-		throw new Error('Active account write lease did not match repair request.')
+		return yield* Effect.fail(
+			new Error('Active account write lease did not match repair request.'),
+		)
 	}
-	throw new Error('Active account write lease did not match repair request.')
-}
+	return yield* Effect.fail(
+		new Error('Active account write lease did not match repair request.'),
+	)
+})

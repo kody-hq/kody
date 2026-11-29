@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { MailboxEnv } from '#worker/email/mailbox-client.ts'
 import { listInternalUserEmailBlobReferences } from '#worker/email/mailbox-internal-read.ts'
@@ -56,7 +58,9 @@ function cursorAfterMailboxBlobReference(
 	return `${mailboxBlobRefAttachmentCursorPrefix}${reference.attachmentId}`
 }
 
-function assertMailboxBlobReferenceCursorAdvanced(input: {
+const assertMailboxBlobReferenceCursorAdvanced = Effect.fn(
+	'account/mailbox-r2-references.assertMailboxBlobReferenceCursorAdvanced',
+)(function* (input: {
 	startAfter: string | null
 	nextStartAfter: string | null
 	seenCursors?: Set<string>
@@ -67,9 +71,9 @@ function assertMailboxBlobReferenceCursorAdvanced(input: {
 		nextStartAfter === input.startAfter ||
 		input.seenCursors?.has(nextStartAfter)
 	) {
-		throw new Error(mailboxBlobReferencePaginationError)
+		return yield* Effect.fail(new Error(mailboxBlobReferencePaginationError))
 	}
-	try {
+	yield* Effect.gen(function* () {
 		const current = parseMailboxBlobRefCursor(input.startAfter)
 		const next = parseMailboxBlobRefCursor(nextStartAfter)
 		const currentPhase = current.phase === 'raw_mime' ? 0 : 1
@@ -78,38 +82,56 @@ function assertMailboxBlobReferenceCursorAdvanced(input: {
 			nextPhase < currentPhase ||
 			(nextPhase === currentPhase && next.startAfterId <= current.startAfterId)
 		) {
-			throw new Error(mailboxBlobReferencePaginationError)
+			return yield* Effect.fail(new Error(mailboxBlobReferencePaginationError))
 		}
-	} catch {
-		throw new Error(mailboxBlobReferencePaginationError)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				void cause
 
-function assertMailboxBlobReferencePageAdvanced(input: {
+				return yield* Effect.fail(
+					new Error(mailboxBlobReferencePaginationError),
+				)
+			}),
+		),
+	)
+})
+
+const assertMailboxBlobReferencePageAdvanced = Effect.fn(
+	'account/mailbox-r2-references.assertMailboxBlobReferencePageAdvanced',
+)(function* (input: {
 	startAfter: string | null
 	page: MailboxBlobReferencePage
 	seenCursors?: Set<string>
 }) {
-	if (!input.page.truncated) return
-	assertMailboxBlobReferenceCursorAdvanced({
+	if (!input.page.truncated) return undefined
+	yield* assertMailboxBlobReferenceCursorAdvanced({
 		startAfter: input.startAfter,
 		nextStartAfter: input.page.nextStartAfter,
 		seenCursors: input.seenCursors,
 	})
-}
+})
 
-export async function listMailboxEmailObjectRefPage(input: {
+export const listMailboxEmailObjectRefPage = Effect.fn(
+	'account/mailbox-r2-references.listMailboxEmailObjectRefPage',
+)(function* (input: {
 	env: MailboxEnv
 	ownerId: OwnerId
 	pageSize: number
 	startAfter: string | null
-}): Promise<{
-	references: Array<StableAccountMailboxEmailObjectRef>
-	nextStartAfter: string | null
-	truncated: boolean
-}> {
-	const page = await listInternalUserEmailBlobReferences(input)
-	assertMailboxBlobReferencePageAdvanced({
+}): Effect.fn.Return<
+	{
+		references: Array<StableAccountMailboxEmailObjectRef>
+		nextStartAfter: string | null
+		truncated: boolean
+	},
+	unknown
+> {
+	const page = yield* legacy(
+		'account/mailbox-r2-references.listMailboxEmailObjectRefPage.listInternalUserEmailBlobReferences',
+		() => listInternalUserEmailBlobReferences(input),
+	)
+	yield* assertMailboxBlobReferencePageAdvanced({
 		startAfter: input.startAfter,
 		page,
 	})
@@ -135,9 +157,11 @@ export async function listMailboxEmailObjectRefPage(input: {
 		nextStartAfter: page.nextStartAfter,
 		truncated: page.truncated,
 	}
-}
+})
 
-async function visitMailboxBlobReferencePages(input: {
+const visitMailboxBlobReferencePages = Effect.fn(
+	'account/mailbox-r2-references.visitMailboxBlobReferencePages',
+)(function* (input: {
 	env: MailboxEnv
 	ownerId: OwnerId
 	visit: (page: MailboxBlobReferencePage) => void
@@ -145,33 +169,39 @@ async function visitMailboxBlobReferencePages(input: {
 	let startAfter: string | null = null
 	const seenCursors = new Set<string>()
 	while (true) {
-		const page = await listInternalUserEmailBlobReferences({
-			env: input.env,
-			ownerId: input.ownerId,
-			pageSize: 500,
-			startAfter,
-		})
+		const page = yield* legacy(
+			'account/mailbox-r2-references.visitMailboxBlobReferencePages.listInternalUserEmailBlobReferences',
+			() =>
+				listInternalUserEmailBlobReferences({
+					env: input.env,
+					ownerId: input.ownerId,
+					pageSize: 500,
+					startAfter,
+				}),
+		)
 		input.visit(page)
-		if (!page.truncated) return
-		assertMailboxBlobReferencePageAdvanced({
+		if (!page.truncated) return undefined
+		yield* assertMailboxBlobReferencePageAdvanced({
 			startAfter,
 			page,
 			seenCursors,
 		})
 		if (page.nextStartAfter == null) {
-			throw new Error(mailboxBlobReferencePaginationError)
+			return yield* Effect.fail(new Error(mailboxBlobReferencePaginationError))
 		}
 		seenCursors.add(page.nextStartAfter)
 		startAfter = page.nextStartAfter
 	}
-}
+})
 
-export async function listAllMailboxEmailObjectRefs(input: {
+export const listAllMailboxEmailObjectRefs = Effect.fn(
+	'account/mailbox-r2-references.listAllMailboxEmailObjectRefs',
+)(function* (input: {
 	env: MailboxEnv
 	ownerId: OwnerId
-}): Promise<Array<AccountMailboxEmailObjectRef>> {
+}): Effect.fn.Return<Array<AccountMailboxEmailObjectRef>, unknown> {
 	const references: Array<AccountMailboxEmailObjectRef> = []
-	await visitMailboxBlobReferencePages({
+	yield* visitMailboxBlobReferencePages({
 		...input,
 		visit: (page) => {
 			references.push(
@@ -180,29 +210,33 @@ export async function listAllMailboxEmailObjectRefs(input: {
 		},
 	})
 	return references
-}
+})
 
-export async function countMailboxEmailObjectRefs(input: {
+export const countMailboxEmailObjectRefs = Effect.fn(
+	'account/mailbox-r2-references.countMailboxEmailObjectRefs',
+)(function* (input: {
 	env: MailboxEnv
 	ownerId: OwnerId
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	let count = 0
-	await visitMailboxBlobReferencePages({
+	yield* visitMailboxBlobReferencePages({
 		...input,
 		visit: (page) => {
 			count += page.references.length
 		},
 	})
 	return count
-}
+})
 
-export async function resolveMailboxEmailObjectRef(input: {
+export const resolveMailboxEmailObjectRef = Effect.fn(
+	'account/mailbox-r2-references.resolveMailboxEmailObjectRef',
+)(function* (input: {
 	env: MailboxEnv
 	ownerId: OwnerId
 	source: AccountMailboxEmailObjectSource
 	expectedKey: string
-}): Promise<AccountMailboxEmailObjectRef | null> {
-	const page = await listMailboxEmailObjectRefPage({
+}): Effect.fn.Return<AccountMailboxEmailObjectRef | null, unknown> {
+	const page = yield* listMailboxEmailObjectRefPage({
 		env: input.env,
 		ownerId: input.ownerId,
 		pageSize: 1,
@@ -219,4 +253,4 @@ export async function resolveMailboxEmailObjectRef(input: {
 		current.key === input.expectedKey
 		? current
 		: null
-}
+})
