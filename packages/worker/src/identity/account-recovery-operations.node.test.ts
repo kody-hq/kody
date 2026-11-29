@@ -34,6 +34,14 @@ vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsService: () => null,
 }))
 
+const startRequest = vi.hoisted(() => ({ env: null as Env | null }))
+vi.mock('../../start/server/request-env.ts', () => ({
+	getStartRequestEnv: () => {
+		if (!startRequest.env) throw new Error('no Start request env in this test')
+		return startRequest.env
+	},
+}))
+
 vi.spyOn(JobManager, 'syncJobManagerAlarm').mockResolvedValue({
 	ok: true,
 	userId: ownerIdFromStored('mock'),
@@ -46,6 +54,9 @@ const { createAuthProviderCallbackHandler } =
 const { readLiveAuthSession } = await import('#app/request-auth-cache.ts')
 const { leaveAccountRecovery, loadAccountRecoveryPage, restoreDeletedAccount } =
 	await import('./account-recovery-operations.ts')
+
+const { restoreAccountDocumentPost } =
+	await import('../../start/server/auth-document-protocol.ts')
 
 const msw = createMswNodeServer()
 const email = 'returning@example.com'
@@ -365,6 +376,39 @@ test('a google proof can give up the deleted account and start a new one', async
 	// The next Google sign-in is a plain new signup.
 	const second = await googleSignIn(env)
 	expect(second.headers.get('Location')).toBe('/signup/choose-username')
+})
+
+test('the plain form post gives up the deleted account and clears the recovery cookie', async () => {
+	const { sqlite, env } = await seedDeletedAccount()
+	const first = await googleSignIn(env)
+	const cookie = recoveryCookieFrom(first.headers)
+	const page = await loadAccountRecoveryPage({
+		env,
+		request: recoveryRequest(cookie),
+	})
+	if (!page.ok) throw new Error('expected the restore page')
+	startRequest.env = env
+
+	const response = await restoreAccountDocumentPost({
+		request: new Request('https://kody.test/restore-account', {
+			method: 'POST',
+			headers: {
+				Cookie: cookie,
+				Origin: 'https://kody.test',
+				'Content-Type': 'application/x-www-form-urlencoded',
+			},
+			body: new URLSearchParams({ csrf: page.csrf, intent: 'new-account' }),
+		}),
+	})
+
+	expect(response.status).toBe(303)
+	expect(response.headers.get('Location')).toBe('/signup')
+	expect(cookiePairs(response.headers)).toContain('kody_account_recovery=')
+	const tombstone = sqlite
+		.prepare(`SELECT email, deleted_at FROM users WHERE id = 7`)
+		.get() as { email: string; deleted_at: string | null }
+	expect(tombstone.deleted_at).not.toBeNull()
+	expect(tombstone.email).not.toBe(email)
 })
 
 test('restore with two-factor on issues the code challenge, not a session', async () => {
