@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -353,14 +354,16 @@ test('gateway warns on 4xx when a path fill encoded routing characters from a cr
 		seen.push(outbound)
 		return new Response('not found', { status: 404 })
 	})
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request(
-			'https://hooks.example.com/services/{{secret:webhookPath}}',
-		),
-		globalFetch: globalFetch as unknown as typeof fetch,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request(
+				'https://hooks.example.com/services/{{secret:webhookPath}}',
+			),
+			globalFetch: globalFetch as unknown as typeof fetch,
+		}),
+	)
 	expect(response.status).toBe(404)
 	expect(seen[0]?.url).toBe(
 		'https://hooks.example.com/services/T000%2FB000%2Fxxx',
@@ -374,27 +377,31 @@ test('gateway warns on 4xx when a path fill encoded routing characters from a cr
 
 	// A 200 does not warn, even when path encoding happened.
 	globalFetch.mockResolvedValueOnce(new Response('ok', { status: 200 }))
-	const ok = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request(
-			'https://hooks.example.com/services/{{secret:webhookPath}}',
-		),
-		globalFetch: globalFetch as unknown as typeof fetch,
-	})
+	const ok = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request(
+				'https://hooks.example.com/services/{{secret:webhookPath}}',
+			),
+			globalFetch: globalFetch as unknown as typeof fetch,
+		}),
+	)
 	expect(ok.status).toBe(200)
 	expect(ok.headers.get(pathSegmentEncodingWarningHeaderName)).toBeNull()
 
 	// A one-segment secret on a 4xx does not warn.
 	globalFetch.mockResolvedValueOnce(new Response('gone', { status: 404 }))
-	const plain = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request(
-			'https://hooks.example.com/services/{{secret:plainToken}}',
-		),
-		globalFetch: globalFetch as unknown as typeof fetch,
-	})
+	const plain = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request(
+				'https://hooks.example.com/services/{{secret:plainToken}}',
+			),
+			globalFetch: globalFetch as unknown as typeof fetch,
+		}),
+	)
 	expect(plain.status).toBe(404)
 	expect(plain.headers.get(pathSegmentEncodingWarningHeaderName)).toBeNull()
 })
@@ -1342,15 +1349,17 @@ test('gateway fetch records outbound_fetch usage metering', async () => {
 		url: string,
 		extra: Partial<Parameters<typeof executeGatewayFetch>[0]> = {},
 	) => {
-		const response = await executeGatewayFetch({
-			env,
-			props,
-			request: url.startsWith('/')
-				? createPathOnlyRequest(url)
-				: new Request(url),
-			globalFetch: fetchStub,
-			...extra,
-		})
+		const response = await runEdge(
+			executeGatewayFetch({
+				env,
+				props,
+				request: url.startsWith('/')
+					? createPathOnlyRequest(url)
+					: new Request(url),
+				globalFetch: fetchStub,
+				...extra,
+			}),
+		)
 		await response.arrayBuffer()
 		return response
 	}
@@ -1514,14 +1523,16 @@ test('leak: a substituted secret the remote echoes back is redacted before the c
 		)
 	})
 	const fetchWith = (authorization: string) =>
-		executeGatewayFetch({
-			env,
-			props,
-			request: new Request('https://api.example.com/echo', {
-				headers: { Authorization: authorization },
+		runEdge(
+			executeGatewayFetch({
+				env,
+				props,
+				request: new Request('https://api.example.com/echo', {
+					headers: { Authorization: authorization },
+				}),
+				globalFetch: echoFetch as unknown as typeof fetch,
 			}),
-			globalFetch: echoFetch as unknown as typeof fetch,
-		})
+		)
 
 	const bearer = await fetchWith('Bearer {{secret:apiToken}}')
 	expect(echoFetch.mock.calls[0]?.[0]?.headers.get('authorization')).toBe(
@@ -1546,12 +1557,14 @@ test('leak: a substituted secret the remote echoes back is redacted before the c
 
 	// Without a substituted secret the response passes through untouched.
 	const plainResponse = new Response('sk_live_echo_123456')
-	const plain = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.com/echo'),
-		globalFetch: (async () => plainResponse) as unknown as typeof fetch,
-	})
+	const plain = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/echo'),
+			globalFetch: (async () => plainResponse) as unknown as typeof fetch,
+		}),
+	)
 	expect(await plain.text()).toBe('sk_live_echo_123456')
 })
 
@@ -1570,12 +1583,14 @@ test('leak: a secret filled into the body or URL is redacted from echoes in ever
 		})
 	})
 	const send = (request: Request) =>
-		executeGatewayFetch({
-			env,
-			props,
-			request,
-			globalFetch: echoFetch as unknown as typeof fetch,
-		})
+		runEdge(
+			executeGatewayFetch({
+				env,
+				props,
+				request,
+				globalFetch: echoFetch as unknown as typeof fetch,
+			}),
+		)
 
 	const json = await send(
 		new Request('https://api.example.com/session', {
@@ -1619,16 +1634,18 @@ test('leak: a secret filled into the body or URL is redacted from echoes in ever
 		'https://api.example.com/v1/[REDACTED SECRET]/me',
 	)
 
-	const failing = executeGatewayFetch({
-		env,
-		props,
-		request: new Request(
-			'https://api.example.com/q?key={{secret:appPassword}}',
-		),
-		globalFetch: (async (request: Request) => {
-			throw new TypeError(`fetch failed for ${request.url}`)
-		}) as unknown as typeof fetch,
-	})
+	const failing = runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request(
+				'https://api.example.com/q?key={{secret:appPassword}}',
+			),
+			globalFetch: (async (request: Request) => {
+				throw new TypeError(`fetch failed for ${request.url}`)
+			}) as unknown as typeof fetch,
+		}),
+	)
 	const error = await failing.catch((caught: unknown) => caught)
 	expect(error).toBeInstanceOf(Error)
 	expect((error as Error).name).toBe('TypeError')
@@ -1655,13 +1672,15 @@ test('fetch gateway aborts a hung outbound fetch before headers at the overall d
 	)
 	const startedAtMs = Date.now()
 	await expect(
-		executeGatewayFetch({
-			env,
-			props,
-			request: new Request('https://example.com/slow'),
-			globalFetch: hungFetch as unknown as typeof fetch,
-			timeoutMs: 40,
-		}),
+		runEdge(
+			executeGatewayFetch({
+				env,
+				props,
+				request: new Request('https://example.com/slow'),
+				globalFetch: hungFetch as unknown as typeof fetch,
+				timeoutMs: 40,
+			}),
+		),
 	).rejects.toMatchObject({
 		name: 'TimeoutError',
 		message: 'Outbound fetch exceeded its 40ms overall deadline.',
@@ -1706,14 +1725,16 @@ test('fetch gateway idle deadline resets on every body chunk', async () => {
 	const { fetchStub } = createTimedBodyFetch(
 		Array.from({ length: 6 }, () => ({ afterMs: 30 })),
 	)
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.com/stream'),
-		globalFetch: fetchStub as unknown as typeof fetch,
-		timeoutMs: 5_000,
-		idleTimeoutMs: 100,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/stream'),
+			globalFetch: fetchStub as unknown as typeof fetch,
+			timeoutMs: 5_000,
+			idleTimeoutMs: 100,
+		}),
+	)
 	expect(await response.text()).toBe(
 		'chunk-1;chunk-2;chunk-3;chunk-4;chunk-5;chunk-6;',
 	)
@@ -1733,14 +1754,16 @@ test('fetch gateway aborts a silent hang after headers at the idle deadline', as
 		forever,
 	])
 	const startedAtMs = Date.now()
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.com/hang'),
-		globalFetch: fetchStub as unknown as typeof fetch,
-		timeoutMs: 5_000,
-		idleTimeoutMs: 60,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/hang'),
+			globalFetch: fetchStub as unknown as typeof fetch,
+			timeoutMs: 5_000,
+			idleTimeoutMs: 60,
+		}),
+	)
 	expect(response.status).toBe(200)
 	const error = await response.text().then(
 		() => null,
@@ -1768,14 +1791,16 @@ test('fetch gateway stops a slow drip at the overall deadline', async () => {
 		Array.from({ length: 100 }, () => ({ afterMs: 20 })),
 	)
 	const startedAtMs = Date.now()
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.com/drip'),
-		globalFetch: fetchStub as unknown as typeof fetch,
-		timeoutMs: 150,
-		idleTimeoutMs: 100,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/drip'),
+			globalFetch: fetchStub as unknown as typeof fetch,
+			timeoutMs: 150,
+			idleTimeoutMs: 100,
+		}),
+	)
 	const reader = response.body!.getReader()
 	const decoder = new TextDecoder()
 	let received = ''
@@ -1812,12 +1837,14 @@ test('fetch gateway default deadlines let steady chunks stream past a minute and
 		const { fetchStub, upstreamCancel } = createTimedBodyFetch(
 			Array.from({ length: 20 }, () => ({ afterMs: 30_000 })),
 		)
-		const response = await executeGatewayFetch({
-			env,
-			props,
-			request: new Request('https://api.example.com/ai-stream'),
-			globalFetch: fetchStub as unknown as typeof fetch,
-		})
+		const response = await runEdge(
+			executeGatewayFetch({
+				env,
+				props,
+				request: new Request('https://api.example.com/ai-stream'),
+				globalFetch: fetchStub as unknown as typeof fetch,
+			}),
+		)
 		const reader = response.body!.getReader()
 		const decoder = new TextDecoder()
 		let received = ''
@@ -1854,14 +1881,16 @@ test('fetch gateway meters an abandoned body once, at the overall deadline', asy
 		{ afterMs: 0 },
 		forever,
 	])
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.com/status-only'),
-		globalFetch: fetchStub as unknown as typeof fetch,
-		timeoutMs: 80,
-		idleTimeoutMs: 20,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/status-only'),
+			globalFetch: fetchStub as unknown as typeof fetch,
+			timeoutMs: 80,
+			idleTimeoutMs: 20,
+		}),
+	)
 	expect(response.status).toBe(200)
 	await vi.waitFor(() => expect(recordUsageSpy).toHaveBeenCalledTimes(1))
 	const usage = recordUsageSpy.mock.calls[0]?.[1]
@@ -1874,15 +1903,17 @@ test('fetch gateway forwards a caller abort after headers', async () => {
 	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
 	const { fetchStub } = createTimedBodyFetch([{ afterMs: 0 }, forever])
 	const caller = new AbortController()
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.com/caller-abort', {
-			signal: caller.signal,
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/caller-abort', {
+				signal: caller.signal,
+			}),
+			globalFetch: fetchStub as unknown as typeof fetch,
+			timeoutMs: 5_000,
 		}),
-		globalFetch: fetchStub as unknown as typeof fetch,
-		timeoutMs: 5_000,
-	})
+	)
 	expect(response.status).toBe(200)
 	const outboundSignal = (
 		fetchStub.mock.calls as unknown as Array<[Request]>
@@ -1895,14 +1926,16 @@ test('fetch gateway forwards a caller abort after headers', async () => {
 test('fetch gateway idle deadline ignores time the consumer spends not reading', async () => {
 	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
 	const { fetchStub } = createTimedBodyFetch([{ afterMs: 0 }, { afterMs: 0 }])
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.com/buffered'),
-		globalFetch: fetchStub as unknown as typeof fetch,
-		timeoutMs: 5_000,
-		idleTimeoutMs: 40,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/buffered'),
+			globalFetch: fetchStub as unknown as typeof fetch,
+			timeoutMs: 5_000,
+			idleTimeoutMs: 40,
+		}),
+	)
 	await new Promise((resolve) => setTimeout(resolve, 120))
 	expect(await response.text()).toBe('chunk-1;chunk-2;')
 })
@@ -1965,18 +1998,20 @@ test('gateway fetch meters a cross-org package-app visit to the visiting org', a
 		.mockResolvedValue(undefined)
 	const fetchStub = vi.fn(async () => new Response('ok', { status: 200 }))
 	try {
-		const response = await executeGatewayFetch({
-			env,
-			props: {
-				...props,
-				request: {
-					...props.request,
-					billing: { orgId: ownerIdFromStored('org-visitor') },
+		const response = await runEdge(
+			executeGatewayFetch({
+				env,
+				props: {
+					...props,
+					request: {
+						...props.request,
+						billing: { orgId: ownerIdFromStored('org-visitor') },
+					},
 				},
-			},
-			request: new Request('https://api.example.com/data'),
-			globalFetch: fetchStub,
-		})
+				request: new Request('https://api.example.com/data'),
+				globalFetch: fetchStub,
+			}),
+		)
 		await response.arrayBuffer()
 		await vi.waitFor(() => expect(recordUsageSpy).toHaveBeenCalled())
 		expect(recordUsageSpy.mock.calls[0]?.[1]).toMatchObject({

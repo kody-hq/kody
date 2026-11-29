@@ -1667,8 +1667,10 @@ test('execute returns runId when the transport budget hits and keeps the sandbox
 		}),
 	)
 	const controller = new AbortController()
-	const response = await runWithInboundRequestSignal(controller.signal, () =>
-		handler({ code: okCode, conversationId: 'conv-follow-budget' }),
+	const response = await runEdge(
+		runWithInboundRequestSignal(controller.signal, () =>
+			handler({ code: okCode, conversationId: 'conv-follow-budget' }),
+		),
 	)
 	expect(response.isError).toBe(false)
 	expect(response.structuredContent).toMatchObject({
@@ -1924,8 +1926,10 @@ test('execute returns the run id when the caller cancels after the transport bud
 	mockModule.runModuleWithRegistry.mockReturnValueOnce(new Promise(() => {}))
 	const controller = new AbortController()
 	controller.abort(new DOMException('The operation was aborted', 'AbortError'))
-	const response = await runWithInboundRequestSignal(controller.signal, () =>
-		handler({ code: okCode, conversationId: 'conv-cancelled' }),
+	const response = await runEdge(
+		runWithInboundRequestSignal(controller.signal, () =>
+			handler({ code: okCode, conversationId: 'conv-cancelled' }),
+		),
 	)
 	expect(response.isError).toBe(false)
 	expect(response.structuredContent).toMatchObject({

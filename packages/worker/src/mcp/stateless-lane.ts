@@ -1,5 +1,4 @@
 // effect-edge: stateless MCP SDK server factory callback
-// effect-migration: blocked request dispatch still uses the Promise-based inbound async context
 /**
  * Stateless `/mcp` lane for protocol revision 2026-07-28.
  *
@@ -44,7 +43,9 @@ import { detachedExecuteWorkLimitMs } from './execute-transport-budget.ts'
  * authenticated the bearer token and built the caller context; this handler
  * performs no token verification of its own.
  */
-export async function handleStatelessMcpRequest(input: {
+export const handleStatelessMcpRequest = Effect.fn(
+	'mcp.handleStatelessMcpRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	ctx: ExecutionContext
@@ -53,7 +54,7 @@ export async function handleStatelessMcpRequest(input: {
 	parsedBody?: unknown
 	/** OAuth client the bearer grant was issued to (MCP Events principal). */
 	oauthClientId?: string | null
-}): Promise<Response> {
+}) {
 	const { request, env, ctx, callerContext } = input
 	const handler = createMcpHandler(
 		() =>
@@ -108,18 +109,17 @@ export async function handleStatelessMcpRequest(input: {
 			onerror: (error) => console.warn('mcp-stateless-lane-error', error),
 		},
 	)
-	return runWithInboundRequestSignal(request.signal, () =>
-		runWithDynamicWorkerEvaluationBudget(
-			async () =>
-				await handler.fetch(
-					request,
-					input.parsedBody === undefined
-						? undefined
-						: { parsedBody: input.parsedBody },
-				),
+	return yield* runWithInboundRequestSignal(request.signal, () =>
+		runWithDynamicWorkerEvaluationBudget(() =>
+			handler.fetch(
+				request,
+				input.parsedBody === undefined
+					? undefined
+					: { parsedBody: input.parsedBody },
+			),
 		),
 	)
-}
+})
 
 /**
  * Per-request registration agent for the stateless lane. Unlike the Durable

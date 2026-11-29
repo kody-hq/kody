@@ -5,7 +5,11 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
-import { d1LockRetryBaseDelayMs } from '#worker/d1-retry.ts'
+import {
+	d1LockRetryBaseDelayMs,
+	d1LockRetryMaxAttempts,
+	readD1RetryAttempts,
+} from '#worker/d1-retry.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	listMcpAgentSessionsForUser,
@@ -103,6 +107,26 @@ test('registerMcpAgentSession retries a transient D1 internal error with an unde
 		await vi.advanceTimersByTimeAsync(d1LockRetryBaseDelayMs)
 		await expect(resultPromise).resolves.toBeUndefined()
 		expect(attempts).toBe(2)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('registerMcpAgentSession preserves D1 retry metadata on the original exhausted error', async () => {
+	const error = new Error('D1_ERROR: Network connection lost.')
+	const run = vi.fn().mockRejectedValue(error)
+	const db = {
+		prepare: () => ({ bind: () => ({ run }) }),
+	} as unknown as D1Database
+	vi.useFakeTimers()
+	try {
+		const result = runEdge(
+			registerMcpAgentSession({ db, userId: 'user-a', doId: 'do-a' }),
+		).catch((failure: unknown) => failure)
+		await vi.runAllTimersAsync()
+		expect(await result).toBe(error)
+		expect(run).toHaveBeenCalledTimes(d1LockRetryMaxAttempts)
+		expect(readD1RetryAttempts(error)).toBe(d1LockRetryMaxAttempts)
 	} finally {
 		vi.useRealTimers()
 	}

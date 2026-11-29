@@ -1,13 +1,6 @@
-import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import * as Random from 'effect/Random'
-import * as Schedule from 'effect/Schedule'
-import {
-	d1LockRetryBaseDelayMs,
-	d1LockRetryMaxAttempts,
-	classifyRetryableD1Error,
-	isRetryableD1LockError,
-} from '@kody-internal/shared/d1-retry.ts'
+import { runD1WithRetry } from '@kody-internal/shared/d1-retry.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -27,53 +20,33 @@ export const registerMcpAgentSession = Effect.fn('mcp.registerMcpAgentSession')(
 		doId: string
 	}) {
 		const orgId = input.orgId?.trim() || input.userId
-		yield* Effect.gen(function* () {
-			yield* outbound(
-				'mcp.sessionRegistry.insert',
-				() =>
-					input.db
-						.prepare(
-							`INSERT INTO mcp_agent_sessions (do_id, user_id, org_id)
+		yield* legacy('runD1WithRetry.registerMcpAgentSession', () =>
+			runD1WithRetry(() =>
+				input.db
+					.prepare(
+						`INSERT INTO mcp_agent_sessions (do_id, user_id, org_id)
 				VALUES (?, ?, ?)
 				ON CONFLICT(do_id) DO NOTHING`,
-						)
-						.bind(input.doId, input.userId, orgId)
-						.run(),
-				{ timeout: 'Infinity' },
-			).pipe(Effect.mapError(outboundCause))
-			const owned = yield* outbound(
-				'mcp.sessionRegistry.checkOwner',
-				() =>
-					input.db
-						.prepare(
-							`SELECT 1 AS owned FROM mcp_agent_sessions
+					)
+					.bind(input.doId, input.userId, orgId)
+					.run()
+					.then(() =>
+						input.db
+							.prepare(
+								`SELECT 1 AS owned FROM mcp_agent_sessions
 				WHERE do_id = ? AND user_id = ?`,
-						)
-						.bind(input.doId, input.userId)
-						.first<{ owned: number }>(),
-				{ timeout: 'Infinity' },
-			).pipe(Effect.mapError(outboundCause))
-			if (owned?.owned !== 1) {
-				return yield* Effect.fail(
-					new Error('MCP agent session Durable Object ownership conflict.'),
-				)
-			}
-		}).pipe(
-			Effect.retry({
-				schedule: Schedule.exponential(
-					Duration.millis(d1LockRetryBaseDelayMs),
-				).pipe(
-					Schedule.modifyDelay(({ duration, input: error }) =>
-						classifyRetryableD1Error(error) === 'overloaded'
-							? Effect.map(Random.next, (random) =>
-									Duration.times(duration, 0.5 + random / 2),
-								)
-							: Effect.succeed(duration),
-					),
-				),
-				times: d1LockRetryMaxAttempts - 1,
-				while: isRetryableD1LockError,
-			}),
+							)
+							.bind(input.doId, input.userId)
+							.first<{ owned: number }>(),
+					)
+					.then((owned) => {
+						if (owned?.owned !== 1) {
+							throw new Error(
+								'MCP agent session Durable Object ownership conflict.',
+							)
+						}
+					}),
+			),
 		)
 	},
 )

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -65,13 +66,15 @@ test('gateway fetches consume the daily outbound-fetch entitlement and deny over
 		new Response('ok')) as unknown as typeof fetch
 	const drain = createWaitUntilDrain()
 
-	const allowed = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.net/data'),
-		globalFetch,
-		waitUntil: drain.waitUntil,
-	})
+	const allowed = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.net/data'),
+			globalFetch,
+			waitUntil: drain.waitUntil,
+		}),
+	)
 	expect(await allowed.text()).toBe('ok')
 	await drain.drain()
 	expect(
@@ -86,36 +89,42 @@ test('gateway fetches consume the daily outbound-fetch entitlement and deny over
 		userId,
 		planLimits.free.maxOutboundFetchesPerDay,
 	)
-	const denied = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.net/data'),
-		globalFetch,
-		waitUntil: drain.waitUntil,
-	}).catch((error: unknown) => error)
+	const denied = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.net/data'),
+			globalFetch,
+			waitUntil: drain.waitUntil,
+		}),
+	).catch((error: unknown) => error)
 	expect(isEntitlementLimitError(denied)).toBe(true)
 
 	// Callers that carry no email (MCP provider requests, package
 	// runtime) still bind to the org's real plan instead of failing open
 	// to the `max` quota.
-	const deniedWithoutEmail = await executeGatewayFetch({
-		env,
-		props: { ...props, email: null },
-		request: new Request('https://api.example.net/data'),
-		globalFetch,
-		waitUntil: drain.waitUntil,
-	}).catch((error: unknown) => error)
+	const deniedWithoutEmail = await runEdge(
+		executeGatewayFetch({
+			env,
+			props: { ...props, email: null },
+			request: new Request('https://api.example.net/data'),
+			globalFetch,
+			waitUntil: drain.waitUntil,
+		}),
+	).catch((error: unknown) => error)
 	expect(isEntitlementLimitError(deniedWithoutEmail)).toBe(true)
 
 	// Contextless fetches (no userId) are not metered against a user and
 	// pass through without consuming any counter.
-	const contextless = await executeGatewayFetch({
-		env,
-		props: { ...props, userId: null, email: null },
-		request: new Request('https://api.example.net/data'),
-		globalFetch,
-		waitUntil: drain.waitUntil,
-	})
+	const contextless = await runEdge(
+		executeGatewayFetch({
+			env,
+			props: { ...props, userId: null, email: null },
+			request: new Request('https://api.example.net/data'),
+			globalFetch,
+			waitUntil: drain.waitUntil,
+		}),
+	)
 	expect(await contextless.text()).toBe('ok')
 	await drain.drain()
 }, 30_000)
@@ -153,19 +162,21 @@ test('gateway fetches for a converted org bill the org plan, not the founder per
 		planLimits.free.maxOutboundFetchesPerDay,
 	)
 	const drain = createWaitUntilDrain()
-	const response = await executeGatewayFetch({
-		env,
-		props: {
-			baseUrl: 'https://kody.example.com',
-			userId: ownerIdFromStored(orgId),
-			email: null,
-			request: null,
-			storageContext: null,
-		},
-		request: new Request('https://api.example.net/data'),
-		globalFetch: (async () => new Response('ok')) as unknown as typeof fetch,
-		waitUntil: drain.waitUntil,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props: {
+				baseUrl: 'https://kody.example.com',
+				userId: ownerIdFromStored(orgId),
+				email: null,
+				request: null,
+				storageContext: null,
+			},
+			request: new Request('https://api.example.net/data'),
+			globalFetch: (async () => new Response('ok')) as unknown as typeof fetch,
+			waitUntil: drain.waitUntil,
+		}),
+	)
 	expect(await response.text()).toBe('ok')
 	await drain.drain()
 }, 30_000)
@@ -203,26 +214,30 @@ test('workerd: gateway streams a progressing body and aborts a stalled one at th
 		storageContext: null,
 	}
 
-	const progressing = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.net/stream'),
-		globalFetch: streamingFetch([30, 30, 30, 30, 30]),
-		timeoutMs: 5_000,
-		idleTimeoutMs: 80,
-	})
+	const progressing = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.net/stream'),
+			globalFetch: streamingFetch([30, 30, 30, 30, 30]),
+			timeoutMs: 5_000,
+			idleTimeoutMs: 80,
+		}),
+	)
 	expect(progressing.url).toBe('https://api.example.net/stream')
 	expect(progressing.headers.get('content-type')).toBe('text/event-stream')
 	expect(await progressing.text()).toBe('1;2;3;4;5;')
 
-	const stalled = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.net/stall'),
-		globalFetch: streamingFetch([0, Infinity]),
-		timeoutMs: 5_000,
-		idleTimeoutMs: 80,
-	})
+	const stalled = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.net/stall'),
+			globalFetch: streamingFetch([0, Infinity]),
+			timeoutMs: 5_000,
+			idleTimeoutMs: 80,
+		}),
+	)
 	await expect(stalled.text()).rejects.toThrow(
 		'Outbound fetch response stalled: no bytes for 80ms.',
 	)
@@ -238,22 +253,24 @@ test('workerd: gateway preserves the WebSocket upgrade when stripping upstream w
 			'x-kody-path-segment-warning': 'forged',
 		},
 	})
-	const response = await executeGatewayFetch({
-		env,
-		props: {
-			baseUrl: 'https://kody.example.com',
-			userId: null,
-			email: null,
-			request: null,
-			storageContext: null,
-		},
-		request: new Request('https://api.example.net/socket', {
-			headers: { Upgrade: 'websocket' },
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props: {
+				baseUrl: 'https://kody.example.com',
+				userId: null,
+				email: null,
+				request: null,
+				storageContext: null,
+			},
+			request: new Request('https://api.example.net/socket', {
+				headers: { Upgrade: 'websocket' },
+			}),
+			globalFetch: (async () => upgrade) as unknown as typeof fetch,
+			timeoutMs: 5_000,
+			idleTimeoutMs: 80,
 		}),
-		globalFetch: (async () => upgrade) as unknown as typeof fetch,
-		timeoutMs: 5_000,
-		idleTimeoutMs: 80,
-	})
+	)
 	expect(response.status).toBe(101)
 	expect(response.webSocket).toBe(pair[0])
 	expect(response.headers.has('x-kody-legacy-credential-warning')).toBe(false)

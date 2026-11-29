@@ -1,3 +1,12 @@
+// effect-edge: Web Streams and abort event callbacks
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { withLanding } from '#mcp/secrets/echo-redaction.ts'
 
 /**
@@ -22,27 +31,25 @@ export type OutboundFetchDeadline = {
 	 * Resolves once the body ended, errored, was cancelled, or timed out. A
 	 * bodyless or upgrade response resolves at headers.
 	 */
-	done: Promise<void>
+	done: Effect.Effect<void>
 }
 
 /**
  * One deadline for one gateway fetch: `totalMs` from start until the body
  * ends (headers included) plus an `idleMs` gap between body chunks.
  */
-export function createOutboundFetchDeadline(input: {
+export const createOutboundFetchDeadline = Effect.fn(
+	'mcp.createOutboundFetchDeadline',
+)(function* (input: {
 	totalMs: number
 	idleMs: number
 	callerSignal: AbortSignal | null
-}): OutboundFetchDeadline {
+}): Effect.fn.Return<OutboundFetchDeadline> {
 	const controller = new AbortController()
 	const { signal } = controller
-	let resolveDone: () => void = () => {}
-	const done = new Promise<void>((resolve) => {
-		resolveDone = resolve
-	})
+	const completed = yield* Deferred.make<void>()
+	const done = Deferred.await(completed)
 	let settled = false
-	let totalTimer: ReturnType<typeof setTimeout> | undefined
-	let idleTimer: ReturnType<typeof setTimeout> | undefined
 	const abortWithTimeout = (message: string) => {
 		controller.abort(new DOMException(message, 'TimeoutError'))
 	}
@@ -50,9 +57,7 @@ export function createOutboundFetchDeadline(input: {
 	const finish = () => {
 		if (settled) return
 		settled = true
-		clearTimeout(totalTimer)
-		clearTimeout(idleTimer)
-		resolveDone()
+		Deferred.doneUnsafe(completed, Effect.void)
 	}
 
 	// Stays attached after `done`: an untracked upgrade response still uses
@@ -65,12 +70,20 @@ export function createOutboundFetchDeadline(input: {
 		})
 	}
 	const { totalMs } = input
-	totalTimer = setTimeout(
-		() =>
-			abortWithTimeout(
-				`Outbound fetch exceeded its ${formatSeconds(totalMs)} overall deadline.`,
+	yield* Effect.forkDetach(
+		Effect.raceFirst(
+			done,
+			Effect.sleep(Math.max(1, totalMs)).pipe(
+				Effect.andThen(
+					Effect.sync(() =>
+						abortWithTimeout(
+							`Outbound fetch exceeded its ${formatSeconds(totalMs)} overall deadline.`,
+						),
+					),
+				),
 			),
-		Math.max(1, totalMs),
+		),
+		{ startImmediately: true },
 	)
 
 	return {
@@ -87,13 +100,14 @@ export function createOutboundFetchDeadline(input: {
 			let bodyController: ReadableStreamDefaultController<Uint8Array> | null =
 				null
 			const onAbort = () => {
-				clearTimeout(idleTimer)
-				try {
-					bodyController?.error(signal.reason)
-				} catch {
-					// Already closed or errored.
-				}
-				reader.cancel(signal.reason).catch(() => {})
+				Result.try(() => bodyController?.error(signal.reason))
+				void runEdge(
+					outbound(
+						'mcp.outboundFetch.abortBody',
+						() => reader.cancel(signal.reason),
+						{ timeout: 'Infinity' },
+					).pipe(Effect.ignore),
+				)
 				finish()
 			}
 			const body = new ReadableStream<Uint8Array>({
@@ -102,39 +116,55 @@ export function createOutboundFetchDeadline(input: {
 					if (signal.aborted) onAbort()
 					else signal.addEventListener('abort', onAbort, { once: true })
 				},
-				async pull(streamController) {
-					idleTimer = setTimeout(
-						() =>
-							abortWithTimeout(
-								`Outbound fetch response stalled: no bytes for ${formatSeconds(input.idleMs)}.`,
-							),
-						Math.max(1, input.idleMs),
+				pull(streamController) {
+					return runEdge(
+						outbound('mcp.outboundFetch.readBody', () => reader.read(), {
+							timeout: 'Infinity',
+						}).pipe(
+							Effect.mapError(outboundCause),
+							Effect.timeoutOrElse({
+								duration: Math.max(1, input.idleMs),
+								orElse: () =>
+									Effect.sync(() => {
+										abortWithTimeout(
+											`Outbound fetch response stalled: no bytes for ${formatSeconds(input.idleMs)}.`,
+										)
+										return null
+									}),
+							}),
+							Effect.matchEffect({
+								onFailure: (error) =>
+									Effect.sync(() => {
+										if (!signal.aborted) {
+											streamController.error(error)
+											finish()
+										}
+									}),
+								onSuccess: (chunk) =>
+									Effect.sync(() => {
+										if (!chunk || signal.aborted) return
+										if (chunk.done) {
+											streamController.close()
+											signal.removeEventListener('abort', onAbort)
+											finish()
+											return
+										}
+										streamController.enqueue(chunk.value)
+									}),
+							}),
+						),
 					)
-					let chunk: ReadableStreamReadResult<Uint8Array>
-					try {
-						chunk = await reader.read()
-					} catch (error) {
-						clearTimeout(idleTimer)
-						if (!signal.aborted) {
-							streamController.error(error)
-							finish()
-						}
-						return
-					}
-					clearTimeout(idleTimer)
-					if (signal.aborted) return
-					if (chunk.done) {
-						streamController.close()
-						signal.removeEventListener('abort', onAbort)
-						finish()
-						return
-					}
-					streamController.enqueue(chunk.value)
 				},
 				cancel(reason) {
 					signal.removeEventListener('abort', onAbort)
 					finish()
-					return reader.cancel(reason)
+					return runEdge(
+						outbound(
+							'mcp.outboundFetch.cancelBody',
+							() => reader.cancel(reason),
+							{ timeout: 'Infinity' },
+						),
+					)
 				},
 			})
 			return withLanding(
@@ -148,7 +178,7 @@ export function createOutboundFetchDeadline(input: {
 			)
 		},
 	}
-}
+})
 
 function formatSeconds(ms: number) {
 	return ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`

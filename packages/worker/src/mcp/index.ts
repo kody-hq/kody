@@ -56,11 +56,14 @@ class MCPBase extends McpAgent<Env, State, Props> {
 		},
 	}
 	declare server: McpServer
-	async init() {
-		const caller = this.getCallerContext()
-		const userId = caller.user?.userId ?? null
-		const [, instructions] = await runEdge(
-			Effect.all(
+	init() {
+		return runEdge(this.initializeServer())
+	}
+	private initializeServer() {
+		return Effect.gen({ self: this }, function* () {
+			const caller = this.getCallerContext()
+			const userId = caller.user?.userId ?? null
+			const [, instructions] = yield* Effect.all(
 				[
 					userId === null
 						? Effect.void
@@ -76,50 +79,50 @@ class MCPBase extends McpAgent<Env, State, Props> {
 					}),
 				],
 				{ concurrency: 'unbounded' },
-			),
-		)
-		if (userId !== null) {
-			this.ctx.waitUntil(
-				runEdge(
-					Effect.gen({ self: this }, function* () {
-						const before = yield* outbound(
-							'mcp.firstMcpConnected',
-							() =>
-								this.env.APP_DB.prepare(
-									`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-								)
-									.bind(userId)
-									.first<{ first_mcp_connected_at: string | null }>(),
-							{ timeout: 'Infinity' },
-						).pipe(Effect.mapError(outboundCause))
-						yield* legacy('stampFirstMcpConnected', () =>
-							stampFirstMcpConnected(this.env.APP_DB, {
-								stableUserId: userId,
-							}),
-						)
-						if (!before?.first_mcp_connected_at) {
-							scheduleKitSubscriberSync({
-								env: this.env,
-								stableUserId: userId,
-								email: caller.user?.email,
-							})
-						}
-					}).pipe(
-						Effect.catch((error) =>
-							Effect.logWarning('mcp-first-connected-kit-sync-failed', error),
+			)
+			if (userId !== null) {
+				this.ctx.waitUntil(
+					runEdge(
+						Effect.gen({ self: this }, function* () {
+							const before = yield* outbound(
+								'mcp.firstMcpConnected',
+								() =>
+									this.env.APP_DB.prepare(
+										`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+									)
+										.bind(userId)
+										.first<{ first_mcp_connected_at: string | null }>(),
+								{ timeout: 'Infinity' },
+							).pipe(Effect.mapError(outboundCause))
+							yield* legacy('stampFirstMcpConnected', () =>
+								stampFirstMcpConnected(this.env.APP_DB, {
+									stableUserId: userId,
+								}),
+							)
+							if (!before?.first_mcp_connected_at) {
+								scheduleKitSubscriberSync({
+									env: this.env,
+									stableUserId: userId,
+									email: caller.user?.email,
+								})
+							}
+						}).pipe(
+							Effect.catch((error) =>
+								Effect.logWarning('mcp-first-connected-kit-sync-failed', error),
+							),
 						),
 					),
-				),
+				)
+			}
+			this.server = createKodyMcpServer(
+				{
+					instructions,
+					jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
+				},
+				buildKodyMcpServerInfo(),
 			)
-		}
-		this.server = createKodyMcpServer(
-			{
-				instructions,
-				jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
-			},
-			buildKodyMcpServerInfo(),
-		)
-		await runEdge(registerTools(this.getRegistrationAgent()))
+			yield* registerTools(this.getRegistrationAgent())
+		})
 	}
 	/**
 	 * Registration surface shared with the stateless lane (see
@@ -176,10 +179,10 @@ class MCPBase extends McpAgent<Env, State, Props> {
 	waitUntil(promise: Promise<unknown>) {
 		this.ctx.waitUntil(promise)
 	}
-	override async fetch(request: Request): Promise<Response> {
-		return runWithInboundRequestSignal(request.signal, async () =>
-			runWithDynamicWorkerEvaluationBudget(
-				async () => await super.fetch(request),
+	override fetch(request: Request): Promise<Response> {
+		return runEdge(
+			runWithInboundRequestSignal(request.signal, () =>
+				runWithDynamicWorkerEvaluationBudget(() => super.fetch(request)),
 			),
 		)
 	}
@@ -191,8 +194,8 @@ class MCPBase extends McpAgent<Env, State, Props> {
 		)
 		return baseUrl
 	}
-	async purgeForAccountDeletion(input: { userId: string }) {
-		await runEdge(
+	purgeForAccountDeletion(input: { userId: string }) {
+		return runEdge(
 			purgePersistedMcpAgentSession({
 				storage: this.ctx.storage,
 				doId: this.ctx.id.toString(),

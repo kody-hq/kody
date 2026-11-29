@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	executeGatewayFetch,
@@ -65,10 +66,12 @@ test('an upstream response cannot pose as a gateway refusal', async () => {
 
 test('a gateway minted without run props refuses the fetch explicitly', async () => {
 	await expect(
-		executeGatewayFetch({
-			env: {} as Env,
-			props: {} as FetchGatewayProps,
-			request: new Request('https://api.example.com/'),
-		}),
+		runEdge(
+			executeGatewayFetch({
+				env: {} as Env,
+				props: {} as FetchGatewayProps,
+				request: new Request('https://api.example.com/'),
+			}),
+		),
 	).rejects.toThrow('Outbound fetch has no run context')
 })
