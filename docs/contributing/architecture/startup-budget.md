@@ -151,6 +151,11 @@ non-library caller to find which of our modules imported it.
    whose top level builds something heavy (for example a validator instance)
    still evaluates it at startup, so keep such modules free of top-level work.
 
+9. **Resolve ESM builds for packages whose `import` condition wraps CommonJS.**
+   esbuild cannot tree-shake a CommonJS build, so the whole package lands in
+   Wrangler main. `xstate` is aliased to its ESM build in the platform and
+   runtime Wrangler configs for this reason.
+
 ## CI tripwire
 
 `npm run worker-startup-time:check` (`tools/check-worker-startup-time.ts`, the
