@@ -19,6 +19,7 @@ import type * as Checks from './checks.ts'
 import type * as PublishGitNotes from './publish-git-notes.ts'
 import type * as RepoSessions from './repo-sessions.ts'
 import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { recordPackageAppPublisherUnknown } from '#worker/package-runtime/package-app-authority.ts'
 import type * as PublishedBundleArtifactsModule from '#worker/package-runtime/published-bundle-artifacts.ts'
 import type * as CredentialNeedsApproval from '#worker/credentials/credential-needs-approval.ts'
 import type * as StorageBuckets from '#worker/storage-buckets/service.ts'
@@ -795,6 +796,7 @@ test('repoRunChecks stages only what .kodyignore keeps, while the tree hash stil
 test('packagePublishExternalPush clones, checks, and finalizes a large package on throwaway isolates only', async () => {
 	consoleWarn.mockImplementation(() => {})
 	setCommonSessionFixtures()
+	vi.mocked(recordPackageAppPublisherUnknown).mockReturnValue(Effect.void)
 	recordHeavyMocks()
 	const files = largePackageFiles()
 	const isAncestorCommit = vi.fn(async () => true)

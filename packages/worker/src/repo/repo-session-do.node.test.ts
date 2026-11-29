@@ -17,6 +17,7 @@ import type * as CloudflareWorkers from 'cloudflare:workers'
 import type * as Artifacts from './artifacts.ts'
 import type * as RepoSessions from './repo-sessions.ts'
 import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { packageAppProfileIsCurrent } from '#worker/package-runtime/package-app-authority.ts'
 import type {
 	PublishedSourceManifestSnapshot,
 	PublishedSourceSnapshot,
@@ -1738,6 +1739,7 @@ test('already_published external publish refreshes the snapshot from the in-memo
 	] as const
 	for (const [stored, forceRebuild, invalidate] of cases) {
 		setCommonSessionFixtures()
+		vi.mocked(packageAppProfileIsCurrent).mockReturnValue(Effect.succeed(true))
 		mockModule.getEntitySourceById.mockResolvedValue(
 			sourceRow({ repo_id: 'source-repo', published_commit: 'commit-new' }),
 		)
