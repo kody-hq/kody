@@ -84,9 +84,11 @@ import {
 	type PublishedPackageArtifactBuilders,
 } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
+	deletePublishedSourceSnapshot,
 	hasPublishedRuntimeArtifacts,
 	loadPublishedSourceManifestSnapshot,
 	loadPublishedSourceSnapshot,
+	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { planRepoSessionContentEdits } from './plan-repo-session-content-edits.ts'
 import { searchRepoWorkspace } from './repo-session-search.ts'
@@ -2245,14 +2247,44 @@ class RepoSessionBase extends DurableObject<Env> {
 				scope: 'repo.bootstrapSource.publish-git-note',
 			}),
 		)
-		await pushServerTiming(serverTiming, 'bootstrap-published-commit', () =>
-			updateEntitySource(this.env.APP_DB, {
-				id: source.id,
-				userId: source.user_id,
-				publishedCommit,
-				manifestPath: source.manifest_path,
-				sourceRoot: source.source_root,
+		// The snapshot is stored before `published_commit` names the commit. A
+		// caller that dies after this call returns then leaves a source whose
+		// published commit can be read, never a pointer to a missing snapshot.
+		await pushServerTiming(serverTiming, 'bootstrap-published-snapshot', () =>
+			writePublishedSourceSnapshot({
+				env: this.env,
+				source: { ...source, published_commit: publishedCommit },
+				files: snapshotFiles,
 			}),
+		)
+		await pushServerTiming(
+			serverTiming,
+			'bootstrap-published-commit',
+			async () => {
+				try {
+					await updateEntitySource(this.env.APP_DB, {
+						id: source.id,
+						userId: source.user_id,
+						publishedCommit,
+						manifestPath: source.manifest_path,
+						sourceRoot: source.source_root,
+					})
+				} catch (error) {
+					await deletePublishedSourceSnapshot({
+						env: this.env,
+						sourceId: source.id,
+						publishedCommit,
+					}).catch((cleanupError) => {
+						console.error(
+							'repo-bootstrap-source-snapshot-cleanup-failed',
+							source.id,
+							publishedCommit,
+							cleanupError,
+						)
+					})
+					throw error
+				}
+			},
 		)
 		return {
 			sessionId: input.sessionId,
@@ -4398,10 +4430,15 @@ class RepoSessionBase extends DurableObject<Env> {
 			source.published_commit != null &&
 			source.published_commit !== sessionRow.base_commit &&
 			source.published_commit === (await this.getHeadCommit())
-		if (
-			!resumingPublishedHead &&
-			(source.published_commit ?? '') !== sessionRow.base_commit
-		) {
+		// A source that has never published has no pointer to compare: its
+		// base is the live head of its repo. The pointer is first written by
+		// finalize, after the snapshot, so it never names a commit without one.
+		const publishBase =
+			source.published_commit ??
+			(sessionRow.base_commit
+				? await resolveLiveSourceHeadCommit(this.env, source)
+				: '')
+		if (!resumingPublishedHead && publishBase !== sessionRow.base_commit) {
 			return {
 				status: 'base_moved',
 				sessionId: input.sessionId,
