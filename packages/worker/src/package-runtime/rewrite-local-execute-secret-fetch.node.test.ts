@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import path from 'node:path'
 import { expect, test } from 'vitest'
 import {
@@ -30,7 +31,9 @@ export async function request() {
     headers: { authorization: 'Bearer ' + token },
   })
 }`
-	const rewritten = await rewriteLocalExecuteSecretPlaceholderLiterals(source)
+	const rewritten = await runEdge(
+		rewriteLocalExecuteSecretPlaceholderLiterals(source),
+	)
 	expect(rewritten.rewritten).toBe(true)
 	expect(rewritten.source).not.toContain('{{secret:demoToken|scope=user}}')
 	expect(rewritten.source).toMatch(
@@ -43,7 +46,9 @@ test('rewriteLocalExecuteSecretPlaceholderLiterals leaves non-computed object ke
 	const source = `const map = { '{{secret:demoToken|scope=user}}': true }
 const value = '{{secret:demoToken|scope=user}}'
 `
-	const rewritten = await rewriteLocalExecuteSecretPlaceholderLiterals(source)
+	const rewritten = await runEdge(
+		rewriteLocalExecuteSecretPlaceholderLiterals(source),
+	)
 	expect(rewritten.rewritten).toBe(true)
 	expect(rewritten.source).toContain(
 		"{ '{{secret:demoToken|scope=user}}': true }",
@@ -61,12 +66,14 @@ export async function listSites() {
 	const modulePath =
 		'.__kody_packages__/demo/.__published_bundle__/artifact/dist/index.js'
 	const primaryRuntimePath = '.__kody_virtual__/runtime.js'
-	const rewritten = await rewriteLocalExecuteModuleForSecretAwareFetch({
-		modulePath,
-		source,
-		primaryRuntimePath,
-		packageId: 'pkg-demo',
-	})
+	const rewritten = await runEdge(
+		rewriteLocalExecuteModuleForSecretAwareFetch({
+			modulePath,
+			source,
+			primaryRuntimePath,
+			packageId: 'pkg-demo',
+		}),
+	)
 	expect(rewritten.rewritten).toBe(true)
 	expect(rewritten.source).not.toContain('{{secret:demoToken|scope=user}}')
 	expect(rewritten.source).toContain('__kodySecretRef("demoToken", "user")')
@@ -92,14 +99,17 @@ const SECRET = '{{secret:demoToken|scope=user}}';
 	const modulePath =
 		'.__kody_packages__/demo/.__published_bundle__/artifact/dist/index.js'
 	const primaryRuntimePath = '.__kody_virtual__/runtime.js'
-	const placeholders =
-		await rewriteLocalExecuteSecretPlaceholderLiterals(source)
-	const injected = await injectLocalExecuteGatewayFetchBinding({
-		modulePath,
-		source: placeholders.source,
-		primaryRuntimePath,
-		packageId: 'pkg-demo',
-	})
+	const placeholders = await runEdge(
+		rewriteLocalExecuteSecretPlaceholderLiterals(source),
+	)
+	const injected = await runEdge(
+		injectLocalExecuteGatewayFetchBinding({
+			modulePath,
+			source: placeholders.source,
+			primaryRuntimePath,
+			packageId: 'pkg-demo',
+		}),
+	)
 	expect(injected.source).toContain('__kodySecretRef("demoToken", "user")')
 	expect(
 		resolvedNamedImport(injected.source, modulePath, '__kodySecretRef'),
@@ -120,11 +130,13 @@ export default async function advance() { return editMessage }
 	const modulePath =
 		'.__kody_packages__/demo/.__published_bundle__/artifact/dist/index.js'
 	const primaryRuntimePath = '.__kody_virtual__/runtime.js'
-	const merged = await ensureLocalExecuteMeterStaticPackageExportImport({
-		modulePath,
-		source: mergeSource,
-		primaryRuntimePath,
-	})
+	const merged = await runEdge(
+		ensureLocalExecuteMeterStaticPackageExportImport({
+			modulePath,
+			source: mergeSource,
+			primaryRuntimePath,
+		}),
+	)
 	expect(merged.rewritten).toBe(true)
 	expect(
 		resolvedNamedImport(
@@ -140,24 +152,28 @@ export default async function advance() { return editMessage }
 
 	const noMeter = `export default async function main() { return 1 }`
 	expect(
-		await ensureLocalExecuteMeterStaticPackageExportImport({
-			modulePath:
-				'.__kody_packages__/demo/.__published_bundle__/artifact/dist/index.js',
-			source: noMeter,
-			primaryRuntimePath: '.__kody_virtual__/runtime.js',
-		}),
+		await runEdge(
+			ensureLocalExecuteMeterStaticPackageExportImport({
+				modulePath:
+					'.__kody_packages__/demo/.__published_bundle__/artifact/dist/index.js',
+				source: noMeter,
+				primaryRuntimePath: '.__kody_virtual__/runtime.js',
+			}),
+		),
 	).toEqual({ source: noMeter, rewritten: false })
 
 	const aliased = `import { __kodyMeterStaticPackageExport as meter } from "../../../../../.__kody_virtual__/runtime.js";
 var editMessage = __kodyMeterStaticPackageExport("pkg-discord", rawEdit);
 export default editMessage;
 `
-	const besideAlias = await ensureLocalExecuteMeterStaticPackageExportImport({
-		modulePath:
-			'.__kody_packages__/demo/.__published_bundle__/artifact/dist/index.js',
-		source: aliased,
-		primaryRuntimePath: '.__kody_virtual__/runtime.js',
-	})
+	const besideAlias = await runEdge(
+		ensureLocalExecuteMeterStaticPackageExportImport({
+			modulePath:
+				'.__kody_packages__/demo/.__published_bundle__/artifact/dist/index.js',
+			source: aliased,
+			primaryRuntimePath: '.__kody_virtual__/runtime.js',
+		}),
+	)
 	expect(besideAlias.rewritten).toBe(true)
 	expect(besideAlias.source).toContain(
 		'__kodyMeterStaticPackageExport as meter',
@@ -171,11 +187,13 @@ var editMessage = __kodyMeterStaticPackageExport("pkg-discord", rawEdit);
 export default editMessage;
 `
 	expect(
-		await ensureLocalExecuteMeterStaticPackageExportImport({
-			modulePath:
-				'.__kody_packages__/demo/.__published_bundle__/artifact/dist/index.js',
-			source: alreadyBound,
-			primaryRuntimePath: '.__kody_virtual__/runtime.js',
-		}),
+		await runEdge(
+			ensureLocalExecuteMeterStaticPackageExportImport({
+				modulePath:
+					'.__kody_packages__/demo/.__published_bundle__/artifact/dist/index.js',
+				source: alreadyBound,
+				primaryRuntimePath: '.__kody_virtual__/runtime.js',
+			}),
+		),
 	).toEqual({ source: alreadyBound, rewritten: false })
 })

@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import { resolveModuleBindings } from './module-scope-bindings.ts'
 import {
@@ -28,29 +31,48 @@ const meterStaticPackageExportName = '__kodyMeterStaticPackageExport'
 const meterStaticPackageExportCallPattern =
 	/\b__kodyMeterStaticPackageExport\s*\(/
 
-export async function moduleSourceHasSecretPlaceholderLiterals(source: string) {
-	try {
-		const literals = await collectExactSecretPlaceholderStringLiterals(source)
-		return literals.length > 0
-	} catch {
-		return secretPlaceholderExactPattern.test(source)
-	}
+function recoverWith<A, B>(
+	effect: Effect.Effect<A, unknown>,
+	fallback: () => B,
+): Effect.Effect<A | B> {
+	return effect.pipe(
+		Effect.catch(() => Effect.sync(fallback)),
+		Effect.catchDefect(() => Effect.sync(fallback)),
+	)
 }
+
+const parseModuleAst = (source: string) =>
+	legacy('parseModuleSource', () => parseModuleSource(source)).pipe(
+		Effect.map((parsed) => parsed as unknown as ModuleAstNode),
+	)
+
+export const moduleSourceHasSecretPlaceholderLiterals = Effect.fn(
+	'rewrite-local-execute-secret-fetch.moduleSourceHasSecretPlaceholderLiterals',
+)(function* (source: string) {
+	return yield* recoverWith(
+		collectExactSecretPlaceholderStringLiterals(source).pipe(
+			Effect.map((literals) => literals.length > 0),
+		),
+		() => secretPlaceholderExactPattern.test(source),
+	)
+})
 
 /**
  * Replace whole-module string literals that are exactly
  * `{{secret:name}}` / `{{secret:name|scope=…}}` with `__kodySecretRef(...)`.
  * Template literal text, comments, and regexes are left alone.
  */
-export async function rewriteLocalExecuteSecretPlaceholderLiterals(
-	source: string,
-) {
-	let literals: Array<SecretPlaceholderLiteral>
-	try {
-		literals = await collectExactSecretPlaceholderStringLiterals(source)
-	} catch {
-		return { source, rewritten: false }
-	}
+export const rewriteLocalExecuteSecretPlaceholderLiterals = Effect.fn(
+	'rewrite-local-execute-secret-fetch.rewriteLocalExecuteSecretPlaceholderLiterals',
+)(function* (source: string) {
+	const collected = yield* recoverWith(
+		collectExactSecretPlaceholderStringLiterals(source).pipe(
+			Effect.map(Option.some),
+		),
+		() => Option.none<Array<SecretPlaceholderLiteral>>(),
+	)
+	if (Option.isNone(collected)) return { source, rewritten: false }
+	const literals = collected.value
 	if (literals.length === 0) return { source, rewritten: false }
 
 	let next = source
@@ -64,7 +86,7 @@ export async function rewriteLocalExecuteSecretPlaceholderLiterals(
 		source: next,
 		rewritten: next !== source,
 	}
-}
+})
 
 export function moduleSourceHasLocalExecuteGatewayFetchBinding(source: string) {
 	return (
@@ -77,76 +99,77 @@ export function moduleSourceHasLocalExecuteGatewayFetchBinding(source: string) {
  * Top-level bindings that would collide with an injected `fetch` name.
  * Returns null when the source cannot be parsed (caller skips injection).
  */
-export async function collectTopLevelFetchCollisionNames(
-	source: string,
-): Promise<Set<string> | null> {
-	if (!source.trim()) return new Set()
-	try {
-		const parsed = (await parseModuleSource(source)) as unknown as ModuleAstNode
-		const program = parsed.program as
-			| { body?: Array<ModuleAstNode> }
-			| undefined
-		const body =
-			program?.body ?? (parsed.body as Array<ModuleAstNode> | undefined)
-		if (!Array.isArray(body)) return new Set()
-		const names = new Set<string>()
-		for (const statement of body) {
-			if (!statement || typeof statement !== 'object') continue
-			const node = statement as ModuleAstNode & {
-				declaration?: ModuleAstNode | null
-				specifiers?: Array<ModuleAstNode>
-				id?: unknown
-				declarations?: Array<{ id?: unknown }>
-			}
-			if (node.type === 'ImportDeclaration') {
-				for (const specifier of node.specifiers ?? []) {
-					const local = getBindingIdentifierName(
-						(specifier as { local?: unknown }).local,
-					)
-					if (local) names.add(local)
+export const collectTopLevelFetchCollisionNames = Effect.fn(
+	'rewrite-local-execute-secret-fetch.collectTopLevelFetchCollisionNames',
+)(function* (source: string): Effect.fn.Return<Set<string> | null, unknown> {
+	if (!source.trim()) return new Set<string>()
+	return yield* recoverWith(
+		Effect.gen(function* () {
+			const parsed = yield* parseModuleAst(source)
+			const program = parsed.program as
+				| { body?: Array<ModuleAstNode> }
+				| undefined
+			const body =
+				program?.body ?? (parsed.body as Array<ModuleAstNode> | undefined)
+			if (!Array.isArray(body)) return new Set()
+			const names = new Set<string>()
+			for (const statement of body) {
+				if (!statement || typeof statement !== 'object') continue
+				const node = statement as ModuleAstNode & {
+					declaration?: ModuleAstNode | null
+					specifiers?: Array<ModuleAstNode>
+					id?: unknown
+					declarations?: Array<{ id?: unknown }>
 				}
-				continue
-			}
-			if (
-				node.type === 'FunctionDeclaration' ||
-				node.type === 'ClassDeclaration'
-			) {
-				const name = getBindingIdentifierName(node.id)
-				if (name) names.add(name)
-				continue
-			}
-			if (node.type === 'VariableDeclaration') {
-				for (const declarator of node.declarations ?? []) {
-					collectPatternBoundNames(declarator.id, names)
+				if (node.type === 'ImportDeclaration') {
+					for (const specifier of node.specifiers ?? []) {
+						const local = getBindingIdentifierName(
+							(specifier as { local?: unknown }).local,
+						)
+						if (local) names.add(local)
+					}
+					continue
 				}
-				continue
-			}
-			if (node.type === 'ExportNamedDeclaration' && node.declaration) {
-				const declaration = node.declaration
 				if (
-					declaration.type === 'FunctionDeclaration' ||
-					declaration.type === 'ClassDeclaration'
+					node.type === 'FunctionDeclaration' ||
+					node.type === 'ClassDeclaration'
 				) {
-					const name = getBindingIdentifierName(
-						(declaration as { id?: unknown }).id,
-					)
+					const name = getBindingIdentifierName(node.id)
 					if (name) names.add(name)
 					continue
 				}
-				if (declaration.type === 'VariableDeclaration') {
-					for (const declarator of (
-						declaration as { declarations?: Array<{ id?: unknown }> }
-					).declarations ?? []) {
+				if (node.type === 'VariableDeclaration') {
+					for (const declarator of node.declarations ?? []) {
 						collectPatternBoundNames(declarator.id, names)
+					}
+					continue
+				}
+				if (node.type === 'ExportNamedDeclaration' && node.declaration) {
+					const declaration = node.declaration
+					if (
+						declaration.type === 'FunctionDeclaration' ||
+						declaration.type === 'ClassDeclaration'
+					) {
+						const name = getBindingIdentifierName(
+							(declaration as { id?: unknown }).id,
+						)
+						if (name) names.add(name)
+						continue
+					}
+					if (declaration.type === 'VariableDeclaration') {
+						for (const declarator of (
+							declaration as { declarations?: Array<{ id?: unknown }> }
+						).declarations ?? []) {
+							collectPatternBoundNames(declarator.id, names)
+						}
 					}
 				}
 			}
-		}
-		return names
-	} catch {
-		return null
-	}
-}
+			return names
+		}),
+		() => null,
+	)
+})
 
 const globalObjectNames = new Set(['globalThis', 'self'])
 
@@ -164,35 +187,41 @@ export function sourceMayReadFetchThroughGlobalObject(source: string) {
  * read through another name for the global object. Returns the source
  * unchanged when it does not parse.
  */
-export async function rewriteGlobalObjectFetchReads(
+export const rewriteGlobalObjectFetchReads = Effect.fn(
+	'rewrite-local-execute-secret-fetch.rewriteGlobalObjectFetchReads',
+)(function* (
 	source: string,
 	replacement: string,
-): Promise<string> {
-	const found = await collectGlobalObjectFetchReads(source)
+): Effect.fn.Return<string, unknown> {
+	const found = yield* collectGlobalObjectFetchReads(source)
 	if (!found) return source
 	let next = source
 	for (const read of found.reads.sort((a, b) => b.start - a.start)) {
 		next = `${next.slice(0, read.start)}${replacement}${next.slice(read.end)}`
 	}
 	return next
-}
+})
 
 /**
  * True when the source has a read of `fetch` off the global object that
  * {@link rewriteGlobalObjectFetchReads} would replace.
  */
-export async function sourceReadsFetchThroughGlobalObject(source: string) {
-	return ((await collectGlobalObjectFetchReads(source))?.reads.length ?? 0) > 0
-}
+export const sourceReadsFetchThroughGlobalObject = Effect.fn(
+	'rewrite-local-execute-secret-fetch.sourceReadsFetchThroughGlobalObject',
+)(function* (source: string) {
+	return ((yield* collectGlobalObjectFetchReads(source))?.reads.length ?? 0) > 0
+})
 
-async function collectGlobalObjectFetchReads(source: string) {
+const collectGlobalObjectFetchReads = Effect.fnUntraced(function* (
+	source: string,
+) {
 	if (!sourceMayReadFetchThroughGlobalObject(source)) return null
-	let parsed: ModuleAstNode
-	try {
-		parsed = (await parseModuleSource(source)) as unknown as ModuleAstNode
-	} catch {
-		return null
-	}
+	const parsedOption = yield* parseModuleAst(source).pipe(
+		Effect.map(Option.some),
+		Effect.catch(() => Effect.succeed(Option.none<ModuleAstNode>())),
+	)
+	if (Option.isNone(parsedOption)) return null
+	const parsed = parsedOption.value
 	const bindings = resolveModuleBindings(parsed)
 	const reads: Array<{ start: number; end: number }> = []
 	walkAst(parsed, (node, parent) => {
@@ -233,7 +262,7 @@ async function collectGlobalObjectFetchReads(source: string) {
 	})
 	const writes = collectMemberWriteStarts(parsed)
 	return { reads: reads.filter((read) => !writes.has(read.start)) }
-}
+})
 
 /**
  * Starts of every node inside an assignment target: the left side of an
@@ -273,14 +302,16 @@ export function collectMemberWriteStarts(parsed: ModuleAstNode) {
  * name is free. No-op when the hop is already present or `fetch` is already
  * bound (avoids duplicate-declaration SyntaxError under --local).
  */
-export async function injectLocalExecuteGatewayFetchBinding(input: {
+export const injectLocalExecuteGatewayFetchBinding = Effect.fn(
+	'rewrite-local-execute-secret-fetch.injectLocalExecuteGatewayFetchBinding',
+)(function* (input: {
 	modulePath: string
 	source: string
 	primaryRuntimePath: string
 	packageId: string | null
 	/** Optional precomputed author bindings (inlined rewrite already has them). */
 	authorBindings?: ReadonlySet<string> | null
-}): Promise<{ source: string; rewritten: boolean }> {
+}): Effect.fn.Return<{ source: string; rewritten: boolean }, unknown> {
 	const needsSecretRef = input.source.includes(secretRefMarker)
 	const hasFetchBinding = moduleSourceHasLocalExecuteGatewayFetchBinding(
 		input.source,
@@ -306,7 +337,7 @@ ${input.source}`,
 
 	const authorBindings =
 		input.authorBindings === undefined
-			? await collectTopLevelFetchCollisionNames(input.source)
+			? yield* collectTopLevelFetchCollisionNames(input.source)
 			: input.authorBindings
 	if (authorBindings == null) {
 		// Unparseable module — refuse to inject a colliding binding.
@@ -360,7 +391,7 @@ const fetch = __kodyCreatePackageBoundGatewayFetch(${JSON.stringify(input.packag
 		source: `${preamble}${input.source}`,
 		rewritten: true,
 	}
-}
+})
 
 /**
  * Cloud execute exposes `__kodyMeterStaticPackageExport` as a free binding via
@@ -372,17 +403,19 @@ const fetch = __kodyCreatePackageBoundGatewayFetch(${JSON.stringify(input.packag
  * Prefer merging into an existing named import from the primary runtime shim
  * (secret-aware fetch / inlined-runtime rewrites often already added one).
  */
-export async function ensureLocalExecuteMeterStaticPackageExportImport(input: {
+export const ensureLocalExecuteMeterStaticPackageExportImport = Effect.fn(
+	'rewrite-local-execute-secret-fetch.ensureLocalExecuteMeterStaticPackageExportImport',
+)(function* (input: {
 	modulePath: string
 	source: string
 	primaryRuntimePath: string
-}): Promise<{ source: string; rewritten: boolean }> {
+}): Effect.fn.Return<{ source: string; rewritten: boolean }, unknown> {
 	if (!meterStaticPackageExportCallPattern.test(input.source)) {
 		return { source: input.source, rewritten: false }
 	}
 	// Require a local binding named exactly `__kodyMeterStaticPackageExport`.
 	// An aliased import (`… as meter`) does not bind the free call site.
-	const localBindings = await collectTopLevelFetchCollisionNames(input.source)
+	const localBindings = yield* collectTopLevelFetchCollisionNames(input.source)
 	if (localBindings?.has(meterStaticPackageExportName)) {
 		return { source: input.source, rewritten: false }
 	}
@@ -415,28 +448,30 @@ export async function ensureLocalExecuteMeterStaticPackageExportImport(input: {
 ${input.source}`,
 		rewritten: true,
 	}
-}
+})
 
 /**
  * Apply placeholder literal rewrite + gateway fetch binding for one
  * published package module returned by package-graph.
  */
-export async function rewriteLocalExecuteModuleForSecretAwareFetch(input: {
+export const rewriteLocalExecuteModuleForSecretAwareFetch = Effect.fn(
+	'rewrite-local-execute-secret-fetch.rewriteLocalExecuteModuleForSecretAwareFetch',
+)(function* (input: {
 	modulePath: string
 	source: string
 	primaryRuntimePath: string
 	packageId: string | null
-}): Promise<{ source: string; rewritten: boolean }> {
-	const placeholders = await rewriteLocalExecuteSecretPlaceholderLiterals(
+}): Effect.fn.Return<{ source: string; rewritten: boolean }, unknown> {
+	const placeholders = yield* rewriteLocalExecuteSecretPlaceholderLiterals(
 		input.source,
 	)
-	const withFetch = await injectLocalExecuteGatewayFetchBinding({
+	const withFetch = yield* injectLocalExecuteGatewayFetchBinding({
 		modulePath: input.modulePath,
 		source: placeholders.source,
 		primaryRuntimePath: input.primaryRuntimePath,
 		packageId: input.packageId,
 	})
-	const withMeter = await ensureLocalExecuteMeterStaticPackageExportImport({
+	const withMeter = yield* ensureLocalExecuteMeterStaticPackageExportImport({
 		modulePath: input.modulePath,
 		source: withFetch.source,
 		primaryRuntimePath: input.primaryRuntimePath,
@@ -446,7 +481,7 @@ export async function rewriteLocalExecuteModuleForSecretAwareFetch(input: {
 		rewritten:
 			placeholders.rewritten || withFetch.rewritten || withMeter.rewritten,
 	}
-}
+})
 
 function escapeRegExp(value: string) {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -459,38 +494,40 @@ type SecretPlaceholderLiteral = {
 	scope: 'session' | 'package' | 'user' | null
 }
 
-async function collectExactSecretPlaceholderStringLiterals(source: string) {
-	const parsed = (await parseModuleSource(source)) as unknown as ModuleAstNode
-	const literals: Array<SecretPlaceholderLiteral> = []
-	walkAst(parsed, (node, parent) => {
-		if (
-			parent &&
-			parent.key === node &&
-			(parent as { computed?: boolean }).computed === false
-		) {
-			return
-		}
-		if (node.type !== 'StringLiteral' && node.type !== 'Literal') return
-		const value = node.value
-		if (typeof value !== 'string') return
-		const match = secretPlaceholderExactPattern.exec(value)
-		if (!match) return
-		const start = typeof node.start === 'number' ? node.start : null
-		const end = typeof node.end === 'number' ? node.end : null
-		if (start == null || end == null) return
-		const scope = match[2]
-		literals.push({
-			start,
-			end,
-			name: match[1] ?? '',
-			scope:
-				scope === 'package' || scope === 'session' || scope === 'user'
-					? scope
-					: null,
+const collectExactSecretPlaceholderStringLiterals = Effect.fnUntraced(
+	function* (source: string) {
+		const parsed = yield* parseModuleAst(source)
+		const literals: Array<SecretPlaceholderLiteral> = []
+		walkAst(parsed, (node, parent) => {
+			if (
+				parent &&
+				parent.key === node &&
+				(parent as { computed?: boolean }).computed === false
+			) {
+				return
+			}
+			if (node.type !== 'StringLiteral' && node.type !== 'Literal') return
+			const value = node.value
+			if (typeof value !== 'string') return
+			const match = secretPlaceholderExactPattern.exec(value)
+			if (!match) return
+			const start = typeof node.start === 'number' ? node.start : null
+			const end = typeof node.end === 'number' ? node.end : null
+			if (start == null || end == null) return
+			const scope = match[2]
+			literals.push({
+				start,
+				end,
+				name: match[1] ?? '',
+				scope:
+					scope === 'package' || scope === 'session' || scope === 'user'
+						? scope
+						: null,
+			})
 		})
-	})
-	return literals.filter((literal) => literal.name.length > 0)
-}
+		return literals.filter((literal) => literal.name.length > 0)
+	},
+)
 
 function walkAst(
 	node: unknown,
