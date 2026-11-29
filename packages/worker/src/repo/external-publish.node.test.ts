@@ -61,6 +61,10 @@ vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 		mockModule.recordPackageAppPublish(input),
 	recordPackageAppPublisherUnknown: (input: unknown) =>
 		mockModule.recordPackageAppPublisherUnknown(input),
+	packageAppProfileIsCurrent: async () => true,
+	resolvePackageAppPublishingPerson: async (input: {
+		personId: string | null
+	}) => input.personId,
 }))
 
 vi.mock(

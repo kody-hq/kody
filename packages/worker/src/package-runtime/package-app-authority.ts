@@ -27,6 +27,7 @@ import { packageAppVisitorNeedScope } from '#app/package-app-oauth-scopes.ts'
 import type { PackageAppCredentialAuthority } from '#worker/credentials/credential-client.ts'
 import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
 	loadOrgBindingForOrg,
 	loadOrgBindingForPerson,
@@ -161,6 +162,8 @@ type Candidate = {
 	source: PackageAppRunsAsSource
 	/** Set when the app acts as its hidden profile (ADR 0104). */
 	profiled?: true
+	/** The last publisher, whose flag decides whether the app has a profile. */
+	publisherId?: string
 }
 
 async function resolveCandidate(
@@ -185,11 +188,19 @@ async function resolveCandidate(
 		return { personId: publisher, source: 'publisher', profiled: true }
 	}
 	const explicit = row?.runs_as_person_id?.trim()
-	if (explicit) return { personId: explicit, source: 'explicit' }
+	if (explicit) {
+		return {
+			personId: explicit,
+			source: 'explicit',
+			...(publisher ? { publisherId: publisher } : {}),
+		}
+	}
 	// An unknown publisher clears `published_by_person_id`, so a personal org
 	// still falls through to its owner (its only person) and a team org fails
 	// closed.
-	if (publisher) return { personId: publisher, source: 'publisher' }
+	if (publisher) {
+		return { personId: publisher, source: 'publisher', publisherId: publisher }
+	}
 	const personal = await db
 		.prepare(
 			`SELECT stable_user_id FROM users
@@ -220,7 +231,11 @@ async function resolveRunsAs(
 	// as, and never falls back to a chosen person or a personal-org owner.
 	if (
 		!candidate.profiled &&
-		(await isProfilesEnabledFor(db, candidate.personId, scope.orgId))
+		(await isProfilesEnabledFor(
+			db,
+			candidate.publisherId ?? candidate.personId,
+			scope.orgId,
+		))
 	) {
 		return {
 			status: 'unavailable',
@@ -440,7 +455,7 @@ export async function recordPackageAppPublish(input: {
 	personId: string | null
 	commit?: string | null
 }) {
-	const personId = await resolvePublishingPerson(input)
+	const personId = await resolvePackageAppPublishingPerson(input)
 	if (personId === null) {
 		await recordPackageAppPublisherUnknown({
 			db: input.db,
@@ -557,7 +572,7 @@ export async function findPackageAppPusher(input: {
 	return bound.find((minter) => !minter.role)?.personId ?? null
 }
 
-async function resolvePublishingPerson(input: {
+export async function resolvePackageAppPublishingPerson(input: {
 	db: D1Database
 	scope: PackageAppAuthorityScope
 	personId: string | null
@@ -573,6 +588,38 @@ async function resolvePublishingPerson(input: {
 		scope: input.scope,
 		commit: input.commit,
 	})
+}
+
+/**
+ * False when publishing `commit` again must reconcile the app's profile:
+ * profiles are on for the person behind the publish and the app has no ready
+ * profile for them.
+ */
+export async function packageAppProfileIsCurrent(input: {
+	db: D1Database
+	scope: PackageAppAuthorityScope
+	personId: string | null
+	commit: string
+}) {
+	const publisherId = await resolvePackageAppPublishingPerson(input)
+	if (
+		!publisherId ||
+		!(await isProfilesEnabledFor(input.db, publisherId, input.scope.orgId))
+	) {
+		return true
+	}
+	const saved = await getSavedPackageById(input.db, {
+		userId: input.scope.orgId,
+		packageId: input.scope.packageId,
+	})
+	if (!saved?.hasApp) return true
+	const profile = await loadPackageAppProfile({
+		db: input.db,
+		orgId: input.scope.orgId,
+		packageId: input.scope.packageId,
+		publisherId,
+	})
+	return profile.status === 'ready'
 }
 
 /** Choose who an app runs as; null goes back to the publisher. */

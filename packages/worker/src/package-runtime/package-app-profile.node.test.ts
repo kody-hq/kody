@@ -1,9 +1,14 @@
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import type { SurfacePermission } from '#worker/authorization/authorize.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import {
+	grantPackageToProfile,
+	listPackageProfileGrants,
+} from '#worker/profiles/package-grants.ts'
 import { getProfile, type ProfilesCaller } from '#worker/profiles/service.ts'
 import { loadProfileGrants, revokeProfileRow } from '#worker/profiles/store.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -25,10 +30,11 @@ import {
 } from './package-app-profile.ts'
 import { scanPackageAppForProfile } from './package-app-profile-publish.ts'
 
-const flag = vi.hoisted(() => ({ enabled: true }))
+const flag = vi.hoisted(() => ({ enabled: true, off: new Set<string>() }))
 
 vi.mock('#worker/profiles/flag.ts', () => ({
-	isProfilesEnabledFor: async () => flag.enabled,
+	isProfilesEnabledFor: async (_db: unknown, personId: string) =>
+		flag.enabled && !flag.off.has(personId),
 }))
 
 vi.mock(
@@ -43,6 +49,7 @@ const now = '2026-11-28T08:00:00.000Z'
 
 async function setup() {
 	flag.enabled = true
+	flag.off.clear()
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
@@ -116,6 +123,20 @@ test('a clean scan names the declared capabilities the app calls', async () => {
 			sourceFiles: {
 				'src/index.ts':
 					"import { kody } from 'kody:runtime'\nexport default async () => { await kody.secretList({}); await kody.metaGetCurrentUser({}) }\n",
+			},
+			appPackageId: 'pkg-1',
+			loadPackage: noPackages,
+		}),
+	).toEqual({ status: 'clean', capabilities: ['secretList'] })
+})
+
+test('runtime host functions need no declaration and keep the scan clean', async () => {
+	expect(
+		await scanPackageAppForProfile({
+			manifest: appManifest(['secretList']),
+			sourceFiles: {
+				'src/index.ts':
+					"import { kody } from 'kody:runtime'\nexport default async () => { await kody.appPublisherGet(); await kody.appSpendGet(); await kody.appRateLimit({ key: 'k' }); await kody.secretList({}) }\n",
 			},
 			appPackageId: 'pkg-1',
 			loadPackage: noPackages,
@@ -201,6 +222,29 @@ test('no profile, or a revoked one, fails closed instead of running as the publi
 	expect(await t.runsAs()).toEqual(unavailable)
 })
 
+test("the publisher's flag decides, not the chosen person's", async () => {
+	const t = await setup()
+	await recordPackageAppPublisher({
+		db: t.db,
+		scope: t.scope,
+		personId: t.member,
+	})
+	await setPackageAppRunsAsPerson({
+		db: t.db,
+		scope: t.scope,
+		personId: t.owner,
+	})
+	flag.off.add(t.member)
+	const runsAs = await t.runsAs()
+	expect(runsAs).toMatchObject({
+		status: 'ready',
+		personId: t.owner,
+		source: 'explicit',
+	})
+	if (runsAs.status !== 'ready') throw new Error('expected ready')
+	expect(runsAs.request.credential.profileId ?? null).toBeNull()
+})
+
 test('with no known publisher the app fails closed instead of running as a chosen person', async () => {
 	const t = await setup()
 	await setPackageAppRunsAsPerson({
@@ -253,6 +297,41 @@ test('the app profile is hidden from profile surfaces', async () => {
 	await expect(getProfile(caller, profileId)).rejects.toMatchObject({
 		status: 404,
 	})
+	const request = {
+		org: { id: t.orgId },
+		actor: { userId: t.owner },
+		credential: { profileId: null },
+	} as unknown as RequestContext
+	await expect(
+		grantPackageToProfile({
+			env: t.env,
+			request,
+			packageId: t.scope.packageId,
+			profileId,
+			preset: 'read',
+		}),
+	).rejects.toThrow('No profile with that id in this organization.')
+	await replacePackageAppProfileGrants({
+		db: t.db,
+		orgId: t.orgId,
+		profileId,
+		publisherId: t.owner,
+		grants: [
+			{
+				resourceType: 'package',
+				resourceId: t.scope.packageId,
+				permissions: ['package:read'],
+			},
+		],
+		now: new Date().toISOString(),
+	})
+	expect(
+		await listPackageProfileGrants({
+			db: t.db,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+		}),
+	).toEqual([])
 })
 
 test('grants come only from what the publisher holds live, and a gap names what is missing', async () => {
