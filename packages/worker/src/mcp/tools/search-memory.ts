@@ -1,3 +1,4 @@
+import { readMonotonicTimeMs } from './tool-timing.ts'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import type { z } from 'zod'
@@ -48,7 +49,7 @@ export const launchSearchMemoryEnrichment = Effect.fn(
 		memoryContext: input.memoryContext,
 	})
 	if (!userId || !buildMemoryRetrievalQuery(memoryContext)) return null
-	const launchedAtMs = performance.now()
+	const launchedAtMs = readMonotonicTimeMs()
 	const work = yield* Effect.forkDetach(
 		loadRelevantMemoriesForTool({
 			env: input.env,
@@ -70,7 +71,7 @@ export const settleSearchMemoryEnrichment = Effect.fn(
 	launchedAtMs?: number
 	budgetMs?: number
 }): Effect.fn.Return<SearchMemoryEnrichmentSettlement> {
-	const waitStartedAt = performance.now()
+	const waitStartedAt = readMonotonicTimeMs()
 	const launchedAtMs = input.launchedAtMs ?? waitStartedAt
 	const budgetMs = input.budgetMs ?? SEARCH_MEMORY_ENRICHMENT_BUDGET_MS
 	const settlement = yield* settleWithBudget(

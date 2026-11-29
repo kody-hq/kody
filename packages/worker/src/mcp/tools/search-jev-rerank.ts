@@ -1,3 +1,4 @@
+import { readMonotonicTimeMs } from './tool-timing.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import {
@@ -805,7 +806,7 @@ export const rerankSearchCandidatesWithJev = Effect.fn(
 	/** Caller search deadline; aborting it also aborts in-flight Score calls. */
 	signal?: AbortSignal
 }): Effect.fn.Return<JevSearchRerankResult> {
-	const startedAt = performance.now()
+	const startedAt = readMonotonicTimeMs()
 	const hybridCandidates = input.candidates
 	const candidatesBefore = hybridCandidates.length
 
@@ -821,7 +822,7 @@ export const rerankSearchCandidatesWithJev = Effect.fn(
 	): JevSearchRerankResult => ({
 		candidates: hybridCandidates.slice(0, Math.max(1, input.limit)),
 		outcome,
-		durationMs: performance.now() - startedAt,
+		durationMs: readMonotonicTimeMs() - startedAt,
 		candidatesBefore,
 		candidatesAfter: Math.min(candidatesBefore, Math.max(0, input.limit)),
 		droppedCount: 0,
@@ -868,7 +869,10 @@ export const rerankSearchCandidatesWithJev = Effect.fn(
 			aiCallCount: tally.aiCallCount,
 			usage: { inputTokens: null, outputTokens: null },
 		})
-	return yield* Effect.gen(function* () {
+	return yield* Effect.gen(function* (): Effect.fn.Return<
+		JevSearchRerankResult,
+		unknown
+	> {
 		const state = {
 			query: input.query,
 			intent: {
@@ -982,7 +986,7 @@ export const rerankSearchCandidatesWithJev = Effect.fn(
 				return {
 					candidates: identityKept,
 					outcome: 'applied',
-					durationMs: performance.now() - startedAt,
+					durationMs: readMonotonicTimeMs() - startedAt,
 					candidatesBefore,
 					candidatesAfter: identityKept.length,
 					droppedCount: pool.filter((candidate) => !keptIds.has(candidate.id))
@@ -998,7 +1002,7 @@ export const rerankSearchCandidatesWithJev = Effect.fn(
 			return {
 				candidates: [],
 				outcome: 'fallback-empty-after-drop',
-				durationMs: performance.now() - startedAt,
+				durationMs: readMonotonicTimeMs() - startedAt,
 				candidatesBefore,
 				candidatesAfter: 0,
 				droppedCount: pool.length,
@@ -1016,7 +1020,7 @@ export const rerankSearchCandidatesWithJev = Effect.fn(
 		return {
 			candidates,
 			outcome: 'applied',
-			durationMs: performance.now() - startedAt,
+			durationMs: readMonotonicTimeMs() - startedAt,
 			candidatesBefore,
 			candidatesAfter: candidates.length,
 			droppedCount: Math.max(0, pool.length - kept.length),

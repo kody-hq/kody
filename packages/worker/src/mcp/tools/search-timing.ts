@@ -1,3 +1,4 @@
+import { readMonotonicTimeMs } from './tool-timing.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -7,7 +8,7 @@ import { SEARCH_DEADLINE_MS } from './search-constants.ts'
 import type { SearchPhaseTimings, SearchTelemetry } from './search-types.ts'
 
 export function elapsedMs(startedAt: number): number {
-	return Math.max(0, Math.round(performance.now() - startedAt))
+	return Math.max(0, Math.round(readMonotonicTimeMs() - startedAt))
 }
 
 /**
@@ -143,7 +144,7 @@ export const settleWithBudget = Effect.fn('mcp.settleWithBudget')(function* <
 >(
 	promise: Effect.Effect<T, E>,
 	budgetMs: number,
-	launchedAtMs: number = performance.now(),
+	launchedAtMs: number = readMonotonicTimeMs(),
 ): Effect.fn.Return<
 	| { ok: true; value: T; durationMs: number; timedOut: false; failed: false }
 	| {
@@ -162,7 +163,10 @@ export const settleWithBudget = Effect.fn('mcp.settleWithBudget')(function* <
 			error: unknown
 	  }
 > {
-	const remainingMs = Math.max(0, budgetMs - (performance.now() - launchedAtMs))
+	const remainingMs = Math.max(
+		0,
+		budgetMs - (readMonotonicTimeMs() - launchedAtMs),
+	)
 	const raced = yield* Effect.raceFirst(
 		Effect.exit(promise),
 		Effect.sleep(remainingMs).pipe(Effect.as(null)),

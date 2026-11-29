@@ -98,7 +98,11 @@ import {
 	formatSurfacedMemoriesMarkdown,
 	surfaceToolMemories,
 } from './memory-tool-context.ts'
-import { finishToolTiming, startToolTiming } from './tool-timing.ts'
+import {
+	finishToolTiming,
+	readMonotonicTimeMs,
+	startToolTiming,
+} from './tool-timing.ts'
 import { prependToolMetadataContent } from './tool-response-content.ts'
 import { buildKodyToolIcons } from './tool-icons.ts'
 import {
@@ -528,7 +532,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 		const deadline = Effect.sleep(limitMs).pipe(
 			Effect.andThen(
 				Effect.sync(() => {
-					const elapsedMs = performance.now() - timingStart.startedAtMs
+					const elapsedMs = readMonotonicTimeMs() - timingStart.startedAtMs
 					const error = new Error(
 						createExecutorSandboxTimeoutMessage(
 							Math.max(1, Math.round(elapsedMs / 1000)) * 1000,
@@ -1402,7 +1406,9 @@ const runExecuteToolCallUnobserved = Effect.fn(
 			const result = spanned
 			const timing = {
 				...finishToolTiming(timingStart),
-				...(result.serverTiming && result.serverTiming.length > 0
+				...('serverTiming' in result &&
+				result.serverTiming &&
+				result.serverTiming.length > 0
 					? { serverTiming: result.serverTiming }
 					: {}),
 			}

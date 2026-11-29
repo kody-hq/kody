@@ -174,9 +174,17 @@ function mockExecutor(
 		(input) =>
 			({
 				execute(source: unknown, providers: Providers, invocation?: unknown) {
-					return Effect.promise(() => {
-						calls.push({ source: String(source), providers, invocation, input })
-						return respond(providers)
+					return Effect.tryPromise({
+						try: () => {
+							calls.push({
+								source: String(source),
+								providers,
+								invocation,
+								input,
+							})
+							return Promise.resolve(respond(providers))
+						},
+						catch: (error) => error,
 					})
 				},
 			}) as never,
@@ -460,13 +468,15 @@ test('package workflow tools create instances from package context and honor cal
 		packageContext,
 	})
 
-	const result = await workflowTools?.create({
-		workflowName: 'shade-event',
-		exportName: './run-event',
-		runAt: '2026-05-03T12:00:00.000Z',
-		idempotencyKey: 'event-key',
-		params: { eventId: 'event-1' },
-	})
+	const result = await runEdge(
+		workflowTools.create({
+			workflowName: 'shade-event',
+			exportName: './run-event',
+			runAt: '2026-05-03T12:00:00.000Z',
+			idempotencyKey: 'event-key',
+			params: { eventId: 'event-1' },
+		}),
+	)
 	expect(result).toMatchObject({
 		ok: true,
 		workflow_name: 'shade-event',
@@ -486,7 +496,7 @@ test('package workflow tools create instances from package context and honor cal
 	)
 
 	const customWorkflowTools = {
-		create: vi.fn(async () => ({ ok: true, id: 'custom-workflow' })),
+		create: vi.fn(() => Effect.succeed({ ok: true, id: 'custom-workflow' })),
 	}
 	const executor = mockExecutor()
 	await runEdge(

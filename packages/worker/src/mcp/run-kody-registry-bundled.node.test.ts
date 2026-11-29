@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -103,10 +104,15 @@ function mockExecutor(
 	const spy = vi.spyOn(mcpExecutor, 'createExecuteExecutor').mockImplementation(
 		(input) =>
 			({
-				async execute(source: unknown, providers: Providers) {
-					input.onWorkerId?.('kody-testworkerid00000000000000000000000000')
-					calls.push({ source: String(source), providers, input })
-					return await respond(providers)
+				execute(source: unknown, providers: Providers) {
+					return Effect.try({
+						try: () => {
+							input.onWorkerId?.('kody-testworkerid00000000000000000000000000')
+							calls.push({ source: String(source), providers, input })
+							return respond(providers)
+						},
+						catch: (error) => error,
+					})
 				},
 			}) as never,
 	)
@@ -218,7 +224,7 @@ test('runBundledModuleWithRegistry passes params and injects runtime helpers', a
 
 	const workflowResult = await runOk({
 		skipCapabilityRegistry: false,
-		workflowTools: { create: async (input) => ({ ok: true, input }) },
+		workflowTools: { create: (input) => Effect.succeed({ ok: true, input }) },
 	})
 	expect(workflowResult.result).toBe('ok')
 	await expect(
@@ -662,12 +668,14 @@ test('runBundledModuleWithRegistry retries transient Durable Object isolate rese
 	})
 	const execute = vi
 		.fn()
-		.mockResolvedValueOnce(resetResult(0))
-		.mockResolvedValueOnce({
-			result: { scanned: 2 },
-			logs: ['recovered'],
-			hostMediatedSideEffects: { dispatcherAttempts: 0, fetchAttempts: 0 },
-		})
+		.mockReturnValueOnce(Effect.succeed(resetResult(0)))
+		.mockReturnValueOnce(
+			Effect.succeed({
+				result: { scanned: 2 },
+				logs: ['recovered'],
+				hostMediatedSideEffects: { dispatcherAttempts: 0, fetchAttempts: 0 },
+			}),
+		)
 	vi.spyOn(mcpExecutor, 'createExecuteExecutor').mockReturnValue({
 		execute,
 	} as never)
@@ -701,7 +709,7 @@ test('runBundledModuleWithRegistry retries transient Durable Object isolate rese
 
 		execute.mockReset()
 		finishSpy.mockClear()
-		execute.mockResolvedValue(resetResult(0))
+		execute.mockReturnValue(Effect.succeed(resetResult(0)))
 		const exhaustedPending = runScan()
 		await vi.runAllTimersAsync()
 		expect((await exhaustedPending).error).toBe(resetMessage)
@@ -716,7 +724,7 @@ test('runBundledModuleWithRegistry retries transient Durable Object isolate rese
 		// Host-mediated side effects make the reset unsafe to retry.
 		execute.mockReset()
 		consoleWarn.mockClear()
-		execute.mockResolvedValue(resetResult(1))
+		execute.mockReturnValue(Effect.succeed(resetResult(1)))
 		expect((await runScan()).error).toBe(resetMessage)
 		expect(execute).toHaveBeenCalledTimes(1)
 		expect(consoleWarn).not.toHaveBeenCalledWith(resetWarning)

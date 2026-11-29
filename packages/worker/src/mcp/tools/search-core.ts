@@ -1,3 +1,4 @@
+import { readMonotonicTimeMs } from './tool-timing.ts'
 import * as Effect from 'effect/Effect'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -49,7 +50,7 @@ export function buildExactPackageSearchResult(input: {
 	query: string
 	match: Extract<SearchMatch, { type: 'package' }> | null
 }): SearchUnifiedResult {
-	const queryUnderstandingStart = performance.now()
+	const queryUnderstandingStart = readMonotonicTimeMs()
 	const intent = understandSearchQuery({
 		query: input.query,
 		entities: [],
@@ -127,7 +128,7 @@ function buildDomainBrowseResult(input: {
 	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
 	limit: number
 }): SearchUnifiedResult {
-	const queryUnderstandingStart = performance.now()
+	const queryUnderstandingStart = readMonotonicTimeMs()
 	const intent = understandSearchQuery({ query: '', entities: [] })
 	const queryUnderstandingMs = elapsedMs(queryUnderstandingStart)
 	const domainSpecs = Object.values(input.registry.capabilitySpecs)
@@ -227,7 +228,7 @@ export const searchUnified = Effect.fn('mcp.searchUnified')(function* (input: {
 				limit: input.limit,
 			})
 		}
-		const queryUnderstandingStart = performance.now()
+		const queryUnderstandingStart = readMonotonicTimeMs()
 		const emptyIntent = understandSearchQuery({
 			query,
 			entities: [],
@@ -266,7 +267,7 @@ export const searchUnified = Effect.fn('mcp.searchUnified')(function* (input: {
 		...(domainFilter ? { domain: domainFilter } : {}),
 		...(input.includeAdminGuides ? { includeAdminGuides: true } : {}),
 	})
-	const queryUnderstandingStart = performance.now()
+	const queryUnderstandingStart = readMonotonicTimeMs()
 	const intent = understandSearchQuery({
 		query,
 		entities: entityDescriptors,
@@ -306,9 +307,9 @@ export const searchUnified = Effect.fn('mcp.searchUnified')(function* (input: {
 			}
 		}
 	}
-	const candidateGenerationStart = performance.now()
+	const candidateGenerationStart = readMonotonicTimeMs()
 	const embedding = yield* Effect.gen(function* () {
-		const queryEmbeddingStart = performance.now()
+		const queryEmbeddingStart = readMonotonicTimeMs()
 		const queryEmbedding = deterministicEmbedding(intent.normalizedQuery)
 		const sharedQueryVector = offline
 			? queryEmbedding
@@ -328,7 +329,7 @@ export const searchUnified = Effect.fn('mcp.searchUnified')(function* (input: {
 	const candidateResults = yield* Effect.forEach(
 		searchEntityPlugins,
 		Effect.fnUntraced(function* (plugin) {
-			const startedAt = performance.now()
+			const startedAt = readMonotonicTimeMs()
 			const built =
 				'buildCandidates' in plugin && plugin.buildCandidates
 					? plugin.buildCandidates({
@@ -379,7 +380,7 @@ export const searchUnified = Effect.fn('mcp.searchUnified')(function* (input: {
 	}
 	const candidateGenerationMs = elapsedMs(candidateGenerationStart)
 	if (input.signal?.aborted) return yield* Effect.fail(input.signal.reason)
-	const rerankingStart = performance.now()
+	const rerankingStart = readMonotonicTimeMs()
 	const hybridReranked = rerankCandidates({
 		candidates,
 		intent,

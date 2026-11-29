@@ -982,7 +982,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 							sideEffects,
 						)
 					}
-					return yield* evaluation
+					return yield* Effect.failCause(evaluation.cause)
 				}
 				const response = evaluation.value
 				noteSandboxFetchRecordFailures(
@@ -1062,15 +1062,13 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 								'dynamic-worker-invoke-record-failed',
 							)
 						}
-						if (
-							input.recordExecuteUsage !== false &&
-							input.gatewayProps.userId
-						) {
+						const usageUserId = input.gatewayProps.userId
+						if (input.recordExecuteUsage !== false && usageUserId) {
 							yield* legacy('recordUsage.dynamicWorkerExecute', () =>
 								recordUsage(
 									input.usageEnv,
 									{
-										userId: input.gatewayProps.userId,
+										userId: usageUserId,
 										eventType: 'execute',
 										durationMs,
 										outcome,

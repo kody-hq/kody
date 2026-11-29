@@ -1,4 +1,7 @@
+// effect-edge: codemode provider execute callbacks
 import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	resolveProvider,
 	type ResolvedProvider,
@@ -47,6 +50,11 @@ export type AdditionalKodyTools = Record<
 	(args: unknown) => Promise<unknown>
 >
 
+export type RuntimeHelperKodyTools = Record<
+	string,
+	(args: unknown) => Effect.Effect<unknown, unknown>
+>
+
 export type PackageStorageToolOptions = {
 	/**
 	 * Saved-package UUIDs whose buckets `packageStorage()` may reach in this
@@ -67,8 +75,14 @@ export type PackageSecretToolOptions = {
 	 * Opaque `{{secret:…}}` placeholder after mount + grant checks. Never
 	 * decrypted plaintext — only platform use sites resolve it.
 	 */
-	get: (alias: string, packageId?: string | null) => Promise<string>
-	has: (alias: string, packageId?: string | null) => Promise<boolean>
+	get: (
+		alias: string,
+		packageId?: string | null,
+	) => Effect.Effect<string, unknown>
+	has: (
+		alias: string,
+		packageId?: string | null,
+	) => Effect.Effect<boolean, unknown>
 	/**
 	 * Run package id for the unstamped `packageSecrets` binding. Null on
 	 * ad hoc execute so unstamped entry code stays unbound while stamped
@@ -185,7 +199,13 @@ export type RunPackageEventTools = {
 }
 
 export type PackageWorkflowTools = {
-	create: (input: PackageWorkflowCreateInput) => Promise<unknown>
+	create: (input: PackageWorkflowCreateInput) => Effect.Effect<unknown, unknown>
+}
+
+export type RuntimePackageEventTools = {
+	dispatch: (
+		...args: Parameters<RunPackageEventTools['dispatch']>
+	) => Effect.Effect<unknown, unknown>
 }
 
 type RuntimeHelperAbsentValue = 'undefined' | 'null'
@@ -206,7 +226,7 @@ export type RuntimeHelperManifestContext = {
 	credentialClientTools?: CredentialClientToolOptions | undefined
 	emailTools?: EmailToolOptions | undefined
 	workflowTools?: PackageWorkflowTools | undefined
-	packageEventTools?: RunPackageEventTools | undefined
+	packageEventTools?: RuntimePackageEventTools | undefined
 	computedPackageImportTools?: ComputedPackageImportTools | undefined
 	staticCallMeterTools?: PackageStaticCallMeterTools | undefined
 }
@@ -226,7 +246,7 @@ type RuntimeHelperManifestEntry = {
 	createPrelude?: (context: RuntimeHelperManifestContext) => string
 	createKodyTools?: (
 		context: RuntimeHelperManifestContext,
-	) => AdditionalKodyTools
+	) => RuntimeHelperKodyTools
 	extraProviders?: (
 		context: RuntimeHelperManifestContext,
 	) => Array<ResolvedProvider>
@@ -234,7 +254,7 @@ type RuntimeHelperManifestEntry = {
 
 export type RuntimeHelperKodyToolSet = {
 	runtimeName: string
-	tools: AdditionalKodyTools
+	tools: RuntimeHelperKodyTools
 }
 
 function createPackageSecretsFactoryPrelude() {
@@ -413,43 +433,45 @@ function readPackageSecretToolInput(args: unknown) {
 
 function createPackageSecretKodyTools(
 	packageSecretTools: PackageSecretToolOptions,
-): AdditionalKodyTools {
+): RuntimeHelperKodyTools {
 	return {
-		packageSecretGet: async (args: unknown) => {
+		packageSecretGet: Effect.fnUntraced(function* (args: unknown) {
 			const { alias, requestedPackageId } = readPackageSecretToolInput(args)
 			return {
-				value: await packageSecretTools.get(alias, requestedPackageId),
+				value: yield* packageSecretTools.get(alias, requestedPackageId),
 			}
-		},
-		packageSecretHas: async (args: unknown) => {
+		}),
+		packageSecretHas: Effect.fnUntraced(function* (args: unknown) {
 			const { alias, requestedPackageId } = readPackageSecretToolInput(args)
 			return {
-				has: await packageSecretTools.has(alias, requestedPackageId),
+				has: yield* packageSecretTools.has(alias, requestedPackageId),
 			}
-		},
+		}),
 	}
 }
 
 function createEmailKodyTools(
 	context: RuntimeHelperManifestContext,
 	emailTools: EmailToolOptions,
-): AdditionalKodyTools {
+): RuntimeHelperKodyTools {
 	return {
 		...(context.capabilityMap.emailMessageGet
 			? {}
 			: {
-					emailMessageGet: async (args: unknown) => {
+					emailMessageGet: (args: unknown) => {
 						const messageId =
 							typeof args === 'object' && args !== null && 'message_id' in args
 								? String((args as { message_id: unknown }).message_id ?? '')
 								: ''
-						return await emailTools.getMessage(messageId)
+						return legacy('emailTools.getMessage', () =>
+							emailTools.getMessage(messageId),
+						)
 					},
 				}),
 		...(context.capabilityMap.emailAttachmentGet
 			? {}
 			: {
-					emailAttachmentGet: async (args: unknown) => {
+					emailAttachmentGet: (args: unknown) => {
 						const attachmentId =
 							typeof args === 'object' &&
 							args !== null &&
@@ -458,7 +480,9 @@ function createEmailKodyTools(
 										(args as { attachment_id: unknown }).attachment_id ?? '',
 									)
 								: ''
-						return await emailTools.getAttachment(attachmentId)
+						return legacy('emailTools.getAttachment', () =>
+							emailTools.getAttachment(attachmentId),
+						)
 					},
 				}),
 	}
@@ -466,10 +490,10 @@ function createEmailKodyTools(
 
 function createWorkflowKodyTools(
 	workflowTools: PackageWorkflowTools,
-): AdditionalKodyTools {
+): RuntimeHelperKodyTools {
 	return {
-		packageWorkflowCreate: async (args: unknown) =>
-			await workflowTools.create(args as PackageWorkflowCreateInput),
+		packageWorkflowCreate: (args: unknown) =>
+			workflowTools.create(args as PackageWorkflowCreateInput),
 	}
 }
 
@@ -477,13 +501,15 @@ function createWorkflowKodyTools(
 // dispatcher (GHSA-5fv3) emits as its package; the run's shared dispatcher
 // emits as the run's package.
 function createPackageEventKodyTools(
-	packageEventTools: RunPackageEventTools,
-): AdditionalKodyTools {
+	packageEventTools: RuntimePackageEventTools,
+): RuntimeHelperKodyTools {
 	return {
-		packageEventDispatch: async (args: unknown) =>
-			await packageEventTools.dispatch(
-				(args ?? {}) as PackageEventDispatchInput,
-				getSecretAuthorityScope()?.currentPackageId?.trim() || null,
+		packageEventDispatch: (args: unknown) =>
+			Effect.suspend(() =>
+				packageEventTools.dispatch(
+					(args ?? {}) as PackageEventDispatchInput,
+					getSecretAuthorityScope()?.currentPackageId?.trim() || null,
+				),
 			),
 	}
 }
@@ -495,9 +521,13 @@ function createStaticCallMeterRuntimeBridgeProvider(
 		name: staticCallMeterRuntimeBridgeProviderName,
 		tools: {
 			record: {
-				execute: async (args: unknown) =>
-					await staticCallMeterTools.record(
-						(args ?? {}) as PackageStaticCallMeterInput,
+				execute: (args: unknown) =>
+					runEdge(
+						legacy('staticCallMeterTools.record', () =>
+							staticCallMeterTools.record(
+								(args ?? {}) as PackageStaticCallMeterInput,
+							),
+						),
 					),
 			},
 		},
@@ -512,12 +542,16 @@ function createComputedPackageImportRuntimeBridgeProvider(
 		name: computedPackageImportRuntimeBridgeProviderName,
 		tools: {
 			callDefault: {
-				execute: async (args: unknown) =>
-					await computedPackageImportTools.callDefault(
-						(args ?? {}) as {
-							specifier: string
-							params?: Record<string, unknown>
-						},
+				execute: (args: unknown) =>
+					runEdge(
+						legacy('computedPackageImportTools.callDefault', () =>
+							computedPackageImportTools.callDefault(
+								(args ?? {}) as {
+									specifier: string
+									params?: Record<string, unknown>
+								},
+							),
+						),
 					),
 			},
 		},
@@ -547,22 +581,24 @@ const runtimeHelperManifest: Array<RuntimeHelperManifestEntry> = [
 				? providerExposesExecuteHelperCapabilities(context.provider)
 				: 'integrationGet' in context.capabilityMap,
 		createPrelude: () => createExecuteHelperPrelude(),
-		createKodyTools: (context): AdditionalKodyTools => {
+		createKodyTools: (context): RuntimeHelperKodyTools => {
 			const integrationGet = context.capabilityMap.integrationGet as
 				| Capability
 				| undefined
 			if (!integrationGet) return {}
 			return {
 				[INTEGRATION_RUNTIME_CONFIG_TOOL_NAME]: (args) =>
-					readIntegrationRuntimeConfig({
-						env: context.env,
-						callerContext: context.callerContext,
-						integrationGet,
-						packageStamp: attestedPackageStampFromCaller({
-							storageContext: context.callerContext.storageContext,
-						}).packageStamp,
-						args,
-					}),
+					legacy('readIntegrationRuntimeConfig', () =>
+						readIntegrationRuntimeConfig({
+							env: context.env,
+							callerContext: context.callerContext,
+							integrationGet,
+							packageStamp: attestedPackageStampFromCaller({
+								storageContext: context.callerContext.storageContext,
+							}).packageStamp,
+							args,
+						}),
+					),
 			}
 		},
 	},
@@ -581,13 +617,19 @@ const runtimeHelperManifest: Array<RuntimeHelperManifestEntry> = [
 			const packageStorageTools = context.packageStorageTools
 			const ownerId = ownerIdFromCaller(context.callerContext)
 			if (!packageStorageTools || !ownerId) return {}
-			return createPackageStorageKodyTools({
+			const tools = createPackageStorageKodyTools({
 				env: context.env,
 				userId: ownerId,
 				email: entitlementEmailForOwner(context.callerContext, ownerId),
 				grantedPackageIds: packageStorageTools.grantedPackageIds,
 				runPackageId: packageStorageTools.runPackageId ?? null,
 			})
+			return Object.fromEntries(
+				Object.entries(tools).map(([name, execute]) => [
+					name,
+					(args: unknown) => legacy<unknown>(name, () => execute(args)),
+				]),
+			)
 		},
 	},
 	{

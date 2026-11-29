@@ -82,7 +82,7 @@ import {
 	type CredentialClientToolOptions,
 	type EmailToolOptions,
 	type PackageSecretToolOptions,
-	type RunPackageEventTools,
+	type RuntimePackageEventTools,
 	type PackageStorageToolOptions,
 	type PackageWorkflowTools,
 } from '#mcp/runtime-helper-manifest.ts'
@@ -267,13 +267,13 @@ function scheduleAgentPackageConversationUses(
 export type {
 	PackageEventDispatchInput,
 	PackageEventTools,
-	RunPackageEventTools,
 	PackageInvokeCheckResult,
 	PackageInvokeContract,
 	PackageInvokeInput,
 	PackageInvokeNormalizedInput,
 	PackageInvokeOptions,
 	PackageWorkflowTools,
+	RunPackageEventTools,
 } from '#mcp/runtime-helper-manifest.ts'
 
 export type PackageContextOptions = {
@@ -372,39 +372,33 @@ function createPackageSecretTools(input: {
 	return {
 		runPackageId: input.runPackageId,
 		get: (alias: string, requestedPackageId?: string | null) =>
-			runEdge(
-				Effect.gen(function* () {
-					const resolved = yield* resolveMount(alias, requestedPackageId)
-					if (
-						resolved.scope === 'package' &&
-						input.packageSecretRefKey &&
-						resolved.packageId
-					) {
-						const issued = yield* legacy('issuePackageSecretRef', () =>
-							issuePackageSecretRef({
-								refKey: input.packageSecretRefKey,
-								packageId: resolved.packageId,
-								alias: resolved.alias ?? alias,
-							}),
-						)
-						return buildSecretPlaceholder({
-							name: resolved.name,
-							scope: 'package',
-							ref: issued,
-						})
-					}
-					return resolved.ref
-				}),
-			),
+			Effect.gen(function* () {
+				const resolved = yield* resolveMount(alias, requestedPackageId)
+				const { packageId } = resolved
+				const refKey = input.packageSecretRefKey
+				if (resolved.scope === 'package' && refKey && packageId) {
+					const issued = yield* legacy('issuePackageSecretRef', () =>
+						issuePackageSecretRef({
+							refKey,
+							packageId,
+							alias: resolved.alias ?? alias,
+						}),
+					)
+					return buildSecretPlaceholder({
+						name: resolved.name,
+						scope: 'package',
+						ref: issued,
+					})
+				}
+				return resolved.ref
+			}),
 		has: (alias: string, requestedPackageId?: string | null) =>
-			runEdge(
-				resolveMount(alias, requestedPackageId, 'presence').pipe(
-					Effect.as(true),
-					Effect.catch((error) =>
-						isPackageSecretAvailabilityError(error)
-							? Effect.succeed(false)
-							: Effect.fail(error),
-					),
+			resolveMount(alias, requestedPackageId, 'presence').pipe(
+				Effect.as(true),
+				Effect.catch((error) =>
+					isPackageSecretAvailabilityError(error)
+						? Effect.succeed(false)
+						: Effect.fail(error),
 				),
 			),
 	}
@@ -418,31 +412,29 @@ export function createWorkflowTools(input: {
 	const packageContext = input.packageContext
 	return {
 		create: (body) =>
-			runEdge(
-				Effect.gen(function* () {
-					const request = input.callerContext.request
-					if (!input.callerContext.user || !request) {
-						return yield* Effect.fail(
-							new Error('workflows.create requires an authenticated user.'),
-						)
-					}
-					// Same owner as workflowRunList, runList, and package lookup. Branding
-					// the person id here keyed workflows to an org that is not the
-					// caller's when the signup personal org id differs from the person
-					// id, or when the request acts in a team org.
-					const userId = ownerIdFromCaller(input.callerContext)
-					return yield* legacy('createDynamicCallableWorkflow', () =>
-						createDynamicCallableWorkflow({
-							env: input.env,
-							userId,
-							userEmail: entitlementEmailForOwner(input.callerContext, userId),
-							packageContext,
-							body,
-							lineage: requestLineage(request),
-						}),
+			Effect.gen(function* () {
+				const request = input.callerContext.request
+				if (!input.callerContext.user || !request) {
+					return yield* Effect.fail(
+						new Error('workflows.create requires an authenticated user.'),
 					)
-				}),
-			),
+				}
+				// Same owner as workflowRunList, runList, and package lookup. Branding
+				// the person id here keyed workflows to an org that is not the
+				// caller's when the signup personal org id differs from the person
+				// id, or when the request acts in a team org.
+				const userId = ownerIdFromCaller(input.callerContext)
+				return yield* legacy('createDynamicCallableWorkflow', () =>
+					createDynamicCallableWorkflow({
+						env: input.env,
+						userId,
+						userEmail: entitlementEmailForOwner(input.callerContext, userId),
+						packageContext,
+						body,
+						lineage: requestLineage(request),
+					}),
+				)
+			}),
 	}
 }
 
@@ -480,7 +472,7 @@ const assembleKodyToolContext = Effect.fnUntraced(function* (
 		credentialClientTools?: CredentialClientToolOptions
 		emailTools?: EmailToolOptions
 		workflowTools?: PackageWorkflowTools
-		packageEventTools?: RunPackageEventTools
+		packageEventTools?: RuntimePackageEventTools
 		skipCapabilityRegistry?: boolean
 		capabilityRegistry?: BuiltCapabilityRegistry
 		reportProgress?: McpReportProgress
@@ -609,7 +601,14 @@ const assembleKodyToolContext = Effect.fnUntraced(function* (
 	}
 	const runtimeHelperKodyTools = Object.assign(
 		{},
-		...runtimeHelperKodyToolSets.map(({ tools }) => tools),
+		...runtimeHelperKodyToolSets.map(({ tools }) =>
+			Object.fromEntries(
+				Object.entries(tools).map(([name, execute]) => [
+					name,
+					(args: unknown) => runEdge(execute(args)),
+				]),
+			),
+		),
 	) as AdditionalKodyTools
 	const tools: AdditionalKodyTools = {
 		...capabilityKodyTools,
@@ -739,7 +738,7 @@ const refreshMcpServerTools = Effect.fnUntraced(function* (
 
 function assertNoCapabilityCollisions(
 	capabilityMap: Record<string, unknown>,
-	tools: AdditionalKodyTools,
+	tools: Record<string, unknown>,
 ) {
 	for (const name of Object.keys(tools)) {
 		if (capabilityMap[name]) {
@@ -847,7 +846,7 @@ export const buildKodyProvider = Effect.fn('mcp.buildKodyProvider')(function* (
 		credentialClientTools?: CredentialClientToolOptions
 		emailTools?: EmailToolOptions
 		workflowTools?: PackageWorkflowTools
-		packageEventTools?: RunPackageEventTools
+		packageEventTools?: RuntimePackageEventTools
 		skipCapabilityRegistry?: boolean
 		capabilityRegistry?: BuiltCapabilityRegistry
 		reportProgress?: McpReportProgress
@@ -1095,23 +1094,21 @@ export const runModuleWithRegistry = Effect.fn('mcp.runModuleWithRegistry')(
  */
 function createLazyRunPackageEventTools(
 	input: Parameters<typeof createRunPackageEventToolsType>[0],
-): RunPackageEventTools {
+): RuntimePackageEventTools {
 	return {
 		dispatch: (rawInput, emittingPackageId) =>
-			runEdge(
-				Effect.gen(function* () {
-					const { createRunPackageEventTools } = yield* legacy(
-						'import.packageInvocations',
-						() => import('#worker/package-invocations/service.ts'),
-					)
-					return yield* legacy('packageEvent.dispatch', () =>
-						createRunPackageEventTools(input).dispatch(
-							rawInput,
-							emittingPackageId,
-						),
-					)
-				}),
-			),
+			Effect.gen(function* () {
+				const { createRunPackageEventTools } = yield* legacy(
+					'import.packageInvocations',
+					() => import('#worker/package-invocations/service.ts'),
+				)
+				return yield* legacy('packageEvent.dispatch', () =>
+					createRunPackageEventTools(input).dispatch(
+						rawInput,
+						emittingPackageId,
+					),
+				)
+			}),
 	}
 }
 
@@ -1517,7 +1514,8 @@ export const runBundledModuleWithRegistry = Effect.fn(
 		usageRecorded = true
 		if (options?.skipPackageExportUsage) return
 		const userId = ownerIdFromCaller(callerContext)
-		if (!options?.packageContext || !userId) return
+		const packageId = options?.packageContext?.packageId
+		if (packageId == null || !userId) return
 		const errorName =
 			outcome === 'error' ? usageErrorNameFromUnknown(error) : ''
 		const now = yield* Clock.currentTimeMillis
@@ -1525,7 +1523,7 @@ export const runBundledModuleWithRegistry = Effect.fn(
 			recordUsage(env, {
 				userId: billedOrgIdOf(callerContext.request, userId),
 				eventType: 'package_export',
-				entityId: options.packageContext.packageId,
+				entityId: packageId,
 				durationMs: now - usageStartedAtMs,
 				outcome,
 				...(errorName ? { errorName } : {}),

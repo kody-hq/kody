@@ -1,3 +1,4 @@
+import { readMonotonicTimeMs } from './tools/tool-timing.ts'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
@@ -40,7 +41,7 @@ export function remainingTransportBudgetMs(input: {
 	budgetMs?: number
 }) {
 	const budget = input.budgetMs ?? hostedExecuteTransportBudgetMs
-	const elapsed = (input.nowMs ?? performance.now()) - input.startedAtMs
+	const elapsed = (input.nowMs ?? readMonotonicTimeMs()) - input.startedAtMs
 	if (!Number.isFinite(elapsed)) return budget
 	return Math.max(0, budget - elapsed)
 }

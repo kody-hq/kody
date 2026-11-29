@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createRuntimeHelperPreludes } from './runtime-helper-manifest.ts'
 
@@ -8,8 +9,8 @@ test('packageSecrets prelude reads the run package id from evaluate invocation',
 		callerContext: { user: { userId: ownerIdFromStored('user-1') } } as never,
 		capabilityMap: {},
 		packageSecretTools: {
-			get: async () => '',
-			has: async () => false,
+			get: () => Effect.succeed(''),
+			has: () => Effect.succeed(false),
 			runPackageId: 'pkg-a',
 		},
 	}).join('\n')
@@ -18,8 +19,8 @@ test('packageSecrets prelude reads the run package id from evaluate invocation',
 		callerContext: { user: { userId: ownerIdFromStored('user-1') } } as never,
 		capabilityMap: {},
 		packageSecretTools: {
-			get: async () => '',
-			has: async () => false,
+			get: () => Effect.succeed(''),
+			has: () => Effect.succeed(false),
 			runPackageId: 'pkg-b',
 		},
 	}).join('\n')

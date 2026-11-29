@@ -1,3 +1,4 @@
+import { readMonotonicTimeMs } from './tool-timing.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import {
@@ -657,7 +658,7 @@ test('settleWithBudget uses an absolute launch deadline and degrades safely', as
 		})
 
 		const overdue = runEdge(
-			settleWithBudget(Effect.never, 1_000, performance.now() - 2_000),
+			settleWithBudget(Effect.never, 1_000, readMonotonicTimeMs() - 2_000),
 		)
 		await vi.advanceTimersByTimeAsync(0)
 		await expect(overdue).resolves.toMatchObject({ ok: false, timedOut: true })

@@ -3,6 +3,7 @@ import {
 	personIdFromStored,
 	personalOrgId,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { listWorkflowRunsForUser } from '#worker/package-runtime/package-workflows.ts'
@@ -122,12 +123,14 @@ test('workflows.create keys runs and package lookup to the stamped personal org 
 		packageContext: null as never,
 	})
 
-	const fromPackage = (await workflowTools.create({
-		workflowName: 'factory-descriptor',
-		packageId: 'pkg-signup',
-		exportName: '.',
-		idempotencyKey: 'descriptor-key',
-	})) as { id: string }
+	const fromPackage = (await runEdge(
+		workflowTools.create({
+			workflowName: 'factory-descriptor',
+			packageId: 'pkg-signup',
+			exportName: '.',
+			idempotencyKey: 'descriptor-key',
+		}),
+	)) as { id: string }
 	expect(fromPackage).toMatchObject({ ok: true, package_id: 'pkg-signup' })
 	expect(created[0]?.params).toEqual(
 		expect.objectContaining({
@@ -149,12 +152,14 @@ test('workflows.create keys runs and package lookup to the stamped personal org 
 	expect(underDerivedId).toEqual([])
 
 	// Replay with the same key returns the same workflow under the same owner.
-	const replay = (await workflowTools.create({
-		workflowName: 'factory-descriptor',
-		packageId: 'pkg-signup',
-		exportName: '.',
-		idempotencyKey: 'descriptor-key',
-	})) as { id: string }
+	const replay = (await runEdge(
+		workflowTools.create({
+			workflowName: 'factory-descriptor',
+			packageId: 'pkg-signup',
+			exportName: '.',
+			idempotencyKey: 'descriptor-key',
+		}),
+	)) as { id: string }
 	expect(replay.id).toBe(fromPackage.id)
 	expect(created).toHaveLength(1)
 })
@@ -186,12 +191,14 @@ test('workflows.create in a team org keys to that org and stays invisible to oth
 		callerContext: teamCaller,
 		packageContext: null as never,
 	})
-	const teamRun = (await teamTools.create({
-		workflowName: 'team-flow',
-		packageId: 'pkg-team',
-		exportName: '.',
-		idempotencyKey: 'shared-key',
-	})) as { id: string }
+	const teamRun = (await runEdge(
+		teamTools.create({
+			workflowName: 'team-flow',
+			packageId: 'pkg-team',
+			exportName: '.',
+			idempotencyKey: 'shared-key',
+		}),
+	)) as { id: string }
 	expect(created[0]?.params).toEqual(
 		expect.objectContaining({ userId: 'org-team-1', packageId: 'pkg-team' }),
 	)
@@ -216,18 +223,22 @@ test('workflows.create in a team org keys to that org and stays invisible to oth
 		packageContext: null as never,
 	})
 	await expect(
-		personalTools.create({
-			workflowName: 'team-flow',
-			packageId: 'pkg-team',
-			exportName: '.',
-			idempotencyKey: 'other-key',
-		}),
+		runEdge(
+			personalTools.create({
+				workflowName: 'team-flow',
+				packageId: 'pkg-team',
+				exportName: '.',
+				idempotencyKey: 'other-key',
+			}),
+		),
 	).rejects.toThrow('was not found or is not owned by the current user')
-	const personalRun = (await personalTools.create({
-		workflowName: 'inline-probe',
-		code: 'export default async function main() { return { ok: true } }',
-		idempotencyKey: 'shared-key',
-	})) as { id: string }
+	const personalRun = (await runEdge(
+		personalTools.create({
+			workflowName: 'inline-probe',
+			code: 'export default async function main() { return { ok: true } }',
+			idempotencyKey: 'shared-key',
+		}),
+	)) as { id: string }
 	expect(personalRun.id).not.toBe(teamRun.id)
 	expect(
 		(

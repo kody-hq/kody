@@ -1,6 +1,14 @@
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 
+export function readMonotonicTimeMs(): number {
+	return (
+		Number(
+			Context.get(Context.empty(), Clock.Clock).monotonicTimeNanosUnsafe(),
+		) / 1_000_000
+	)
+}
+
 export type ToolTiming = {
 	startedAt: string
 	endedAt: string
@@ -17,14 +25,14 @@ export function startToolTiming(): ToolTimingStart {
 		startedAt: new Date(
 			Context.get(Context.empty(), Clock.Clock).currentTimeMillisUnsafe(),
 		).toISOString(),
-		startedAtMs: performance.now(),
+		startedAtMs: readMonotonicTimeMs(),
 	}
 }
 
 export function finishToolTiming(start: ToolTimingStart): ToolTiming {
 	const durationMs = Math.max(
 		0,
-		Math.round(performance.now() - start.startedAtMs),
+		Math.round(readMonotonicTimeMs() - start.startedAtMs),
 	)
 	return {
 		startedAt: start.startedAt,

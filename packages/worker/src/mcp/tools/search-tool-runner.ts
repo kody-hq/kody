@@ -78,7 +78,11 @@ import type { SearchToolArgs } from './search-tool-definition.ts'
 import { buildOnboardingSearchNotice } from './search-onboarding-notice.ts'
 import { resolveConversationId } from './tool-call-context.ts'
 import { prependToolMetadataContent } from './tool-response-content.ts'
-import { finishToolTiming, startToolTiming } from './tool-timing.ts'
+import {
+	finishToolTiming,
+	readMonotonicTimeMs,
+	startToolTiming,
+} from './tool-timing.ts'
 import { deriveWaitingItemsForStableUser } from '#mcp/waiting/derive-waiting.ts'
 import {
 	formatSearchWaitingMarkdown,
@@ -285,11 +289,11 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 			warnings = execution.warnings
 			Object.assign(endToEndPhaseTimings, execution.phaseTimings)
 			if (signal.aborted) return yield* Effect.fail(signal.reason)
-			const stampStart = performance.now()
+			const stampStart = readMonotonicTimeMs()
 			yield* stampFirstSearchIfAuthenticated(env, personOwnerId)
 			endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
 			const structuredWarnings = [...warnings]
-			const onboardingStart = performance.now()
+			const onboardingStart = readMonotonicTimeMs()
 			const onboardingNoticeConversationIds = Array.isArray(
 				statefulAgent.state?.onboardingNoticeConversationIds,
 			)
@@ -344,11 +348,11 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 				trimmedQuery.length > 0 &&
 				!domainFilter &&
 				!returnsDomainIndex
-			const waitingStart = performance.now()
+			const waitingStart = readMonotonicTimeMs()
 			let waitingMarkdown: string | null = null
 			let waitingStructured: ReturnType<typeof toSearchWaitingStructured> = null
 			if (shouldInjectWaiting && callerUserId) {
-				yield* Effect.gen(function* () {
+				const waitingContent = yield* Effect.gen(function* () {
 					const waiting = yield* settleWithBudget(
 						legacy('deriveWaitingItemsForStableUser.search', () =>
 							deriveWaitingItemsForStableUser({
@@ -363,29 +367,27 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 					if (waiting.timedOut) endToEndPhaseTimings.waitingItemsTimedOut = true
 					if (waiting.ok) {
 						const origin = baseUrl.replace(/\/+$/, '')
-						waitingMarkdown = formatSearchWaitingMarkdown({
-							items: waiting.value,
-							origin,
-						})
-						waitingStructured = toSearchWaitingStructured({
-							items: waiting.value,
-							origin,
-						})
+						return {
+							markdown: formatSearchWaitingMarkdown({
+								items: waiting.value,
+								origin,
+							}),
+							structured: toSearchWaitingStructured({
+								items: waiting.value,
+								origin,
+							}),
+						}
 					}
-				}).pipe(
-					Effect.catchCause(() =>
-						Effect.sync(() => {
-							waitingMarkdown = null
-							waitingStructured = null
-						}),
-					),
-				)
+					return null
+				}).pipe(Effect.catchCause(() => Effect.succeed(null)))
+				waitingMarkdown = waitingContent?.markdown ?? null
+				waitingStructured = waitingContent?.structured ?? null
 			}
 			endToEndPhaseTimings.waitingItemsMs = elapsedMs(waitingStart)
 			let appStartersMarkdown: string | null = null
 			let appStartersStructured: SearchAppStartersStructured | null = null
 			if (!domainFilter && isAppCreationSearchQuery(trimmedQuery)) {
-				const appStartersStart = performance.now()
+				const appStartersStart = readMonotonicTimeMs()
 				const recommended = yield* legacy(
 					'listRecommendedAppStarters.search',
 					() =>
@@ -416,7 +418,7 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 				appStartersStructured,
 			}
 		}
-		const usernameStart = performance.now()
+		const usernameStart = readMonotonicTimeMs()
 		const boundOrgSlug = callerContext.request?.org.slug?.trim() || null
 		const boundToTeamOrg =
 			Boolean(boundOrgSlug) &&
@@ -432,7 +434,7 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 					}),
 				)
 		endToEndPhaseTimings.usernameLookupMs = elapsedMs(usernameStart)
-		const rowAndRegistryLoadStart = performance.now()
+		const rowAndRegistryLoadStart = readMonotonicTimeMs()
 		const searchRows = yield* loadSearchRowsAndRegistry({
 			env: env,
 			callerContext,
@@ -446,7 +448,7 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 		if (signal.aborted) return yield* Effect.fail(signal.reason)
 
 		if (Array.isArray(args.entity)) {
-			const entityResolveStart = performance.now()
+			const entityResolveStart = readMonotonicTimeMs()
 			const batchResults = yield* Effect.forEach(
 				args.entity,
 				(entityRef) =>
@@ -482,7 +484,7 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 			endToEndPhaseTimings.entityResolveMs = elapsedMs(entityResolveStart)
 			if (signal.aborted) return yield* Effect.fail(signal.reason)
 			if (batchResults.some((entry) => entry.ok)) {
-				const stampStart = performance.now()
+				const stampStart = readMonotonicTimeMs()
 				yield* stampFirstSearchIfAuthenticated(env, personOwnerId)
 				endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
 			}
@@ -491,7 +493,7 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 				results: batchResults,
 			}
 		}
-		const entityResolveStart = performance.now()
+		const entityResolveStart = readMonotonicTimeMs()
 		const detail = yield* resolveEntityDetail({
 			agent: agent as McpRegistrationAgent,
 			callerContext,
@@ -502,7 +504,7 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 		})
 		endToEndPhaseTimings.entityResolveMs = elapsedMs(entityResolveStart)
 		if (signal.aborted) return yield* Effect.fail(signal.reason)
-		const stampStart = performance.now()
+		const stampStart = readMonotonicTimeMs()
 		yield* stampFirstSearchIfAuthenticated(env, personOwnerId)
 		endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
 		return {
@@ -702,7 +704,7 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 		}, 0)
 		const reservedWaitingChars =
 			(waitingMarkdown?.length ?? 0) + (appStartersMarkdown?.length ?? 0)
-		const formattingStartMs = performance.now()
+		const formattingStartMs = readMonotonicTimeMs()
 		const { payload: trimmedPayload, serialized } = applyMaxResponseSize(
 			payload,
 			maxResponseSize,

@@ -1,3 +1,4 @@
+import { readMonotonicTimeMs } from './tool-timing.ts'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
@@ -93,7 +94,7 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 	const jevPlanFiber = yield* Effect.forkDetach(jevPlan, {
 		startImmediately: true,
 	})
-	const rateLimitStart = performance.now()
+	const rateLimitStart = readMonotonicTimeMs()
 	// Abuse ceiling only (not an entitlement): reject before embeddings / Jev.
 	yield* legacy('consumeSearchRateLimit', () =>
 		consumeSearchRateLimit({
@@ -104,7 +105,7 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 	)
 	phaseTimings.rateLimitMs = elapsedMs(rateLimitStart)
 	const domainFilter = input.domain?.trim() || undefined
-	const usernameStart = performance.now()
+	const usernameStart = readMonotonicTimeMs()
 	// Team-bound search must label packages with the org slug, not the actor
 	// person handle (otherwise exact URLs and hosted app links go to /@actor/…).
 	const boundOrg = input.callerContext.request?.org
@@ -125,7 +126,7 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 	phaseTimings.usernameLookupMs = elapsedMs(usernameStart)
 	// Domain-scoped searches rank capabilities only; exact package identity
 	// resolution does not apply.
-	const identityStart = performance.now()
+	const identityStart = readMonotonicTimeMs()
 	const identityResolution =
 		input.query && !domainFilter
 			? yield* resolvePackageIdentitySearch({
@@ -172,7 +173,7 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 	)
 	const embeddingCache = createTextEmbeddingCache(input.env)
 	const normalizedQuery = normalizeSearchText(input.query).trim()
-	const loadAndRankStart = willRankSearch ? performance.now() : null
+	const loadAndRankStart = willRankSearch ? readMonotonicTimeMs() : null
 	if (
 		willRankSearch &&
 		searchQueryUsesRankingEmbedding({
@@ -225,7 +226,7 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 		}
 	}
 
-	const rowAndRegistryLoadStart = performance.now()
+	const rowAndRegistryLoadStart = readMonotonicTimeMs()
 	const rows = (
 		preloadedSearchRows
 			? Effect.succeed(preloadedSearchRows)
@@ -248,7 +249,7 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 	if (input.signal?.aborted) return yield* Effect.fail(input.signal.reason)
 	warnings = searchRows.warnings
 	const jevRerankPlanEligible = isPaidPlan(plan)
-	const searchUnifiedStart = performance.now()
+	const searchUnifiedStart = readMonotonicTimeMs()
 	result = yield* searchUnified({
 		env: input.env,
 		query: input.query,
