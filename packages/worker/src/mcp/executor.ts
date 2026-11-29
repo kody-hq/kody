@@ -663,7 +663,7 @@ export function createKodyRemoteProxy(input: {
 			(capabilityName) => {
 				const capability = connector.capabilitiesByName.get(capabilityName)
 				if (!capability) {
-					if (!connector.status.connected || connector.status.toolCount === 0) {
+					if (!connector.status.connected) {
 						throw new Error(connector.status.unavailableMessage)
 					}
 					// The saved tool list can be older than the server. Kody asks

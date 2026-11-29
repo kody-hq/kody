@@ -368,7 +368,7 @@ async function callKodyPath(input: {
 				}.`,
 			)
 		}
-		if (!server.status.connected || server.status.toolCount === 0) {
+		if (!server.status.connected) {
 			throw invalidRequest(server.status.unavailableMessage)
 		}
 		// tools map is keyed by raw capability.name (`mcp:server:tool`). Cloud

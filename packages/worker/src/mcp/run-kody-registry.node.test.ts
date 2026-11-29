@@ -285,7 +285,7 @@ test('a kody.mcp call for a tool the saved list lacks refreshes the server once,
 	silenceIncidentalRuntimeWarnings()
 	const homeTool = (toolName: string) =>
 		defineDomainCapability('meta', {
-			name: `mcp_home_${toolName}`,
+			name: `mcp:home:${toolName}`,
 			orgPermission: 'none',
 			contextRuns: 'allow',
 			description: `Home ${toolName}`,
@@ -346,6 +346,13 @@ test('a kody.mcp call for a tool the saved list lacks refreshes the server once,
 	expect(refreshes).toEqual(['server-home'])
 	expect(reads).toHaveBeenCalledTimes(1)
 
+	// The run's list is still the old one, so the next call lands here too.
+	// It reuses what the refresh found.
+	await expect(
+		unlisted({ server: 'home', tool: 'new_tool', args: {} }),
+	).resolves.toEqual({ toolName: 'new_tool', args: {} })
+	expect(refreshes).toEqual(['server-home'])
+
 	// Still unknown after one refresh: one error naming the fresh list.
 	await expect(
 		unlisted({ server: 'home', tool: 'nope', args: {} }),
@@ -354,11 +361,11 @@ test('a kody.mcp call for a tool the saved list lacks refreshes the server once,
 	)
 	expect(refreshes).toEqual(['server-home', 'server-home'])
 
-	// A server that cannot be refreshed keeps the list the run started with.
+	// A server that cannot be refreshed keeps the list Kody had.
 	refreshState = 'error'
 	await expect(
-		unlisted({ server: 'home', tool: 'new_tool', args: {} }),
-	).rejects.toThrow('Available capabilities: "set_pin".')
+		unlisted({ server: 'home', tool: 'later_tool', args: {} }),
+	).rejects.toThrow('Available capabilities: "new_tool", "set_pin".')
 	expect(reads).toHaveBeenCalledTimes(2)
 
 	// An unknown server is never refreshed.

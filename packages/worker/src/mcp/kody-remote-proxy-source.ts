@@ -65,7 +65,7 @@ export const kodyRemoteProxyFactorySource = [
 	'      (capabilityName) => {',
 	'        const capability = entry.capabilitiesByName.get(capabilityName);',
 	'        if (!capability) {',
-	'          if (!entry.status.connected || entry.status.toolCount === 0) {',
+	'          if (!entry.status.connected) {',
 	'            throw new Error(entry.status.unavailableMessage);',
 	'          }',
 	'          // The saved tool list can be older than the server. Kody asks',

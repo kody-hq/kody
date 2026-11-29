@@ -568,30 +568,49 @@ export async function buildKodyToolContext(
 		...additionalTools,
 	}
 	if (mcpServers.length > 0 && !(kodyMcpUnlistedToolDispatchName in tools)) {
+		type ToolContext = {
+			tools: AdditionalKodyTools
+			mcpServers: typeof mcpServers
+		}
+		// The tools map is keyed by capability name (`mcp:server:tool`), not
+		// by the sanitized name the sandbox dispatches listed tools with.
+		const findTool = (context: ToolContext, server: string, tool: string) =>
+			context.mcpServers
+				.find((entry) => entry.name === server)
+				?.capabilities.some((entry) => entry.name === tool)
+				? context.tools[`mcp:${server}:${tool}`]
+				: undefined
+		// The sandbox keeps the list the run started with, so later calls to
+		// a tool found by a refresh arrive here too. They reuse what it found.
+		let latest: ToolContext = { tools, mcpServers }
 		tools[kodyMcpUnlistedToolDispatchName] = async (args: unknown) => {
 			const call = readUnlistedMcpToolCall(args)
-			const known = mcpServers.find((server) => server.name === call.server)
+			let tool = findTool(latest, call.server, call.tool)
+			const known = latest.mcpServers.find(
+				(server) => server.name === call.server,
+			)
 			// The saved tool list can be older than the server (it restarted
 			// with new tools). Ask the server once before calling it unknown.
-			const fresh =
-				known && (await refreshMcpServerTools(env, callerContext, known))
-					? await buildKodyToolContext(env, callerContext, {
-							...options,
-							capabilityRegistry: undefined,
-						})
-					: { tools, mcpServers }
-			const server =
-				fresh.mcpServers.find((entry) => entry.name === call.server) ?? known
-			const capability = server?.capabilities.find(
-				(entry) => entry.name === call.tool,
-			)
-			const tool = capability ? fresh.tools[capability.dispatchName] : undefined
-			if (!server || !tool) {
+			if (
+				!tool &&
+				known &&
+				(await refreshMcpServerTools(env, callerContext, known))
+			) {
+				latest = await buildKodyToolContext(env, callerContext, {
+					...options,
+					capabilityRegistry: undefined,
+				})
+				tool = findTool(latest, call.server, call.tool)
+			}
+			if (!tool) {
 				throw new McpCallerError(
 					formatUnknownMcpToolMessage({
 						server: call.server,
 						tool: call.tool,
-						available: server?.capabilities.map((entry) => entry.name) ?? [],
+						available:
+							latest.mcpServers
+								.find((server) => server.name === call.server)
+								?.capabilities.map((entry) => entry.name) ?? [],
 					}),
 				)
 			}
