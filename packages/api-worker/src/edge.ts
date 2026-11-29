@@ -1,3 +1,11 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import {
+	outbound,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	parseApiToken,
 	readBearerApiToken,
@@ -182,7 +190,10 @@ function buildForwardHeaders(
 	return forwarded
 }
 
-async function readCappedBody(request: Request, maxBytes: number) {
+const readCappedBody = Effect.fn('apiEdge.readCappedBody')(function* (
+	request: Request,
+	maxBytes: number,
+) {
 	const declared = Number(request.headers.get('Content-Length') ?? '0')
 	if (declared > maxBytes) return null
 	if (!request.body) return new Uint8Array(0)
@@ -190,11 +201,17 @@ async function readCappedBody(request: Request, maxBytes: number) {
 	const chunks: Array<Uint8Array> = []
 	let total = 0
 	for (;;) {
-		const { done, value } = await reader.read()
+		const { done, value } = yield* outbound(
+			'apiEdge.readRequestChunk',
+			() => reader.read(),
+			{ timeout: Duration.infinity },
+		)
 		if (done) break
 		total += value.byteLength
 		if (total > maxBytes) {
-			await reader.cancel()
+			yield* outbound('apiEdge.cancelRequestBody', () => reader.cancel(), {
+				timeout: Duration.infinity,
+			})
 			return null
 		}
 		chunks.push(value)
@@ -206,48 +223,60 @@ async function readCappedBody(request: Request, maxBytes: number) {
 		offset += chunk.byteLength
 	}
 	return body
-}
+})
 
-async function isRateLimited(limiter: RateLimit | undefined, key: string) {
+const isRateLimited = Effect.fn('apiEdge.isRateLimited')(function* (
+	limiter: RateLimit | undefined,
+	key: string,
+) {
 	if (!limiter) return false
-	try {
-		const { success } = await limiter.limit({ key })
-		return !success
-	} catch (error) {
-		console.warn('api-worker-rate-limit-failed', error)
-		return false
-	}
-}
+	return yield* outbound('apiEdge.rateLimit', () => limiter.limit({ key }), {
+		timeout: Duration.infinity,
+	}).pipe(
+		Effect.map(({ success }) => !success),
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('api-worker-rate-limit-failed', outboundCause(error))
+				return false
+			}),
+		),
+	)
+})
 
 /**
  * Per-credential rate-limit key. `kody_at_` tokens use the public id (never
  * the secret). Opaque bearers (CLI MCP OAuth) are hashed so the limiter can
  * still key per credential without storing the token value.
  */
-async function credentialRateLimitKey(authorization: string | null) {
-	const bearer = readBearerApiToken(authorization)
-	if (!bearer) return null
-	const parsed = parseApiToken(bearer)
-	if (parsed) return `token:${parsed.tokenId}`
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(bearer),
-	)
-	const hex = Array.from(new Uint8Array(digest), (byte) =>
-		byte.toString(16).padStart(2, '0'),
-	)
-		.join('')
-		.slice(0, 32)
-	return `bearer:${hex}`
-}
+const credentialRateLimitKey = Effect.fn('apiEdge.credentialRateLimitKey')(
+	function* (authorization: string | null) {
+		const bearer = readBearerApiToken(authorization)
+		if (!bearer) return null
+		const parsed = parseApiToken(bearer)
+		if (parsed) return `token:${parsed.tokenId}`
+		const digest = yield* outbound(
+			'apiEdge.digestBearer',
+			() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(bearer)),
+			{ timeout: Duration.infinity },
+		)
+		const hex = Array.from(new Uint8Array(digest), (byte) =>
+			byte.toString(16).padStart(2, '0'),
+		)
+			.join('')
+			.slice(0, 32)
+		return `bearer:${hex}`
+	},
+)
 
-async function rateLimitKeys(request: Request) {
+const rateLimitKeys = Effect.fn('apiEdge.rateLimitKeys')(function* (
+	request: Request,
+) {
 	const ip = request.headers.get('CF-Connecting-IP')
 	return {
 		ip: ip ? `ip:${ip}` : null,
-		token: await credentialRateLimitKey(request.headers.get('Authorization')),
+		token: yield* credentialRateLimitKey(request.headers.get('Authorization')),
 	}
-}
+})
 
 /**
  * Cloudflare's ray id when present (it also keys the Workers logs for this
@@ -282,103 +311,120 @@ function packageCheckUpgradeRequiredResponse() {
  * reserves a staging key (it gets no body), then the request body streams
  * from the client into R2. Nothing here or in origin parses or buffers it.
  */
-async function stagePackageCheckUpload(input: {
-	request: Request
-	env: ApiWorkerEnv
-	url: URL
-	requestId: string
-}) {
-	const { request, env, url, requestId } = input
-	const bucket = env.REPO_SESSION_BLOBS
-	if (!bucket) {
-		return errorResponse(
-			503,
-			'internal_error',
-			'Package check uploads are not configured on this deployment.',
+const stagePackageCheckUpload = Effect.fn('apiEdge.stagePackageCheckUpload')(
+	function* (input: {
+		request: Request
+		env: ApiWorkerEnv
+		url: URL
+		requestId: string
+	}) {
+		const { request, env, url, requestId } = input
+		const bucket = env.REPO_SESSION_BLOBS
+		if (!bucket) {
+			return errorResponse(
+				503,
+				'internal_error',
+				'Package check uploads are not configured on this deployment.',
+			)
+		}
+		const lengthHeader = request.headers.get('Content-Length')
+		const length = lengthHeader === null ? Number.NaN : Number(lengthHeader)
+		if (!request.body || !Number.isInteger(length) || length <= 0) {
+			return errorResponse(
+				411,
+				'invalid_request',
+				'Send the package tree as the request body with a Content-Length header.',
+			)
+		}
+		if (length > maxPackageCheckUploadBytes) {
+			return errorResponse(
+				413,
+				'payload_too_large',
+				`Package check upload exceeds ${maxPackageCheckUploadBytes} bytes.`,
+			)
+		}
+		const headers = buildForwardHeaders(request.headers)
+		headers.set('Content-Type', 'application/json')
+		const reserved = yield* fetchOrigin(
+			env,
+			new Request(url.toString(), { method: 'POST', headers, body: '{}' }),
+			requestId,
 		)
-	}
-	const lengthHeader = request.headers.get('Content-Length')
-	const length = lengthHeader === null ? Number.NaN : Number(lengthHeader)
-	if (!request.body || !Number.isInteger(length) || length <= 0) {
-		return errorResponse(
-			411,
-			'invalid_request',
-			'Send the package tree as the request body with a Content-Length header.',
+		if (!reserved.ok) return reserved
+		const reservation = (yield* outbound(
+			'apiEdge.readUploadReservation',
+			() => reserved.json(),
+			{ timeout: Duration.infinity },
+		)) as {
+			upload_id?: unknown
+			object_key?: unknown
+		}
+		if (
+			typeof reservation.upload_id !== 'string' ||
+			typeof reservation.object_key !== 'string'
+		) {
+			return errorResponse(
+				502,
+				'internal_error',
+				'The Kody API did not reserve a package check upload.',
+			)
+		}
+		// The incoming body has a declared length, which is what R2 needs to
+		// accept a stream. It goes from the client to the bucket as it arrives.
+		const { object_key: objectKey } = reservation
+		const body = request.body
+		const uploaded = yield* Effect.result(
+			outbound(
+				'apiEdge.stagePackageCheckUpload',
+				() =>
+					bucket.put(objectKey, body, {
+						httpMetadata: { contentType: 'application/json' },
+					}),
+				{ timeout: Duration.infinity },
+			),
 		)
-	}
-	if (length > maxPackageCheckUploadBytes) {
-		return errorResponse(
-			413,
-			'payload_too_large',
-			`Package check upload exceeds ${maxPackageCheckUploadBytes} bytes.`,
+		if (Result.isFailure(uploaded)) {
+			console.error(
+				'api-worker-check-upload-failed',
+				outboundCause(uploaded.failure),
+				{ requestId },
+			)
+			return errorResponse(
+				400,
+				'invalid_request',
+				'The package check upload did not arrive in full. Send it again.',
+			)
+		}
+		return withEdgeHeaders(
+			Response.json(
+				{ upload_id: reservation.upload_id },
+				{ status: 201, headers: { 'Cache-Control': 'no-store' } },
+			),
 		)
-	}
-	const headers = buildForwardHeaders(request.headers)
-	headers.set('Content-Type', 'application/json')
-	const reserved = await fetchOrigin(
-		env,
-		new Request(url.toString(), { method: 'POST', headers, body: '{}' }),
-		requestId,
-	)
-	if (!reserved.ok) return reserved
-	const reservation = (await reserved.json()) as {
-		upload_id?: unknown
-		object_key?: unknown
-	}
-	if (
-		typeof reservation.upload_id !== 'string' ||
-		typeof reservation.object_key !== 'string'
-	) {
-		return errorResponse(
-			502,
-			'internal_error',
-			'The Kody API did not reserve a package check upload.',
-		)
-	}
-	// The incoming body has a declared length, which is what R2 needs to
-	// accept a stream. It goes from the client to the bucket as it arrives.
-	try {
-		await bucket.put(reservation.object_key, request.body, {
-			httpMetadata: { contentType: 'application/json' },
-		})
-	} catch (error) {
-		console.error('api-worker-check-upload-failed', error, { requestId })
-		return errorResponse(
-			400,
-			'invalid_request',
-			'The package check upload did not arrive in full. Send it again.',
-		)
-	}
-	return withEdgeHeaders(
-		Response.json(
-			{ upload_id: reservation.upload_id },
-			{ status: 201, headers: { 'Cache-Control': 'no-store' } },
-		),
-	)
-}
+	},
+)
 
 /**
  * Public `fetch` for this worker: health, CORS, rate limits, body caps, then
  * origin. JSON routes buffer at {@link maxApiRequestBodyBytes}; gateway-fetch
  * streams and uses {@link maxGatewayFetchUploadBytes}.
  */
-export async function handleApiEdgeRequest(
-	request: Request,
-	env: ApiWorkerEnv,
-): Promise<Response> {
-	const requestId = readRequestId(request)
-	const response = await routeApiEdgeRequest(request, env, requestId)
-	// A 101 WebSocket upgrade from origin passes through untouched.
-	if (response.status === 101) return response
-	response.headers.set(apiRequestIdHeader, requestId)
-	return response
-}
+export const handleApiEdgeRequest = Effect.fn('apiEdge.handleApiEdgeRequest')(
+	function* (request: Request, env: ApiWorkerEnv) {
+		const requestId = readRequestId(request)
+		const response = yield* routeApiEdgeRequest(request, env, requestId)
+		// A 101 WebSocket upgrade from origin passes through untouched.
+		if (response.status === 101) return response
+		response.headers.set(apiRequestIdHeader, requestId)
+		return response
+	},
+)
 
-async function routeApiEdgeRequest(
+const routeApiEdgeRequest = Effect.fn('apiEdge.routeApiEdgeRequest')(function* (
 	request: Request,
 	env: ApiWorkerEnv,
 	requestId: string,
-): Promise<Response> {
+) {
 	const url = new URL(request.url)
 	if (url.pathname === '/health') {
 		return withEdgeHeaders(
@@ -408,14 +454,19 @@ async function routeApiEdgeRequest(
 	}
 
 	if (isExecutionContextConnectRequest(request, url.pathname)) {
-		return forwardExecutionContextConnect({ request, env, url, requestId })
+		return yield* forwardExecutionContextConnect({
+			request,
+			env,
+			url,
+			requestId,
+		})
 	}
 
-	const keys = await rateLimitKeys(request)
+	const keys = yield* rateLimitKeys(request)
 	if (
-		(keys.ip && (await isRateLimited(env.API_IP_RATE_LIMITER, keys.ip))) ||
+		(keys.ip && (yield* isRateLimited(env.API_IP_RATE_LIMITER, keys.ip))) ||
 		(keys.token &&
-			(await isRateLimited(env.API_TOKEN_RATE_LIMITER, keys.token)))
+			(yield* isRateLimited(env.API_TOKEN_RATE_LIMITER, keys.token)))
 	) {
 		return errorResponse(
 			429,
@@ -447,11 +498,15 @@ async function routeApiEdgeRequest(
 			requestInit.body = request.body
 			requestInit.duplex = 'half'
 		}
-		return fetchOrigin(env, new Request(url.toString(), requestInit), requestId)
+		return yield* fetchOrigin(
+			env,
+			new Request(url.toString(), requestInit),
+			requestId,
+		)
 	}
 
 	if (request.method === 'POST' && url.pathname === packageCheckUploadPath) {
-		return stagePackageCheckUpload({ request, env, url, requestId })
+		return yield* stagePackageCheckUpload({ request, env, url, requestId })
 	}
 	if (
 		request.method === 'POST' &&
@@ -467,7 +522,7 @@ async function routeApiEdgeRequest(
 			request.method === 'POST' && url.pathname === packageCheckPath
 				? maxPackageCheckRequestBodyBytes
 				: maxApiRequestBodyBytes
-		const capped = await readCappedBody(request, maxBytes)
+		const capped = yield* readCappedBody(request, maxBytes)
 		if (!capped) {
 			if (maxBytes === maxPackageCheckRequestBodyBytes) {
 				return packageCheckUpgradeRequiredResponse()
@@ -486,8 +541,8 @@ async function routeApiEdgeRequest(
 		headers: buildForwardHeaders(request.headers),
 		...(body && body.byteLength > 0 ? { body } : {}),
 	})
-	return fetchOrigin(env, forwarded, requestId)
-}
+	return yield* fetchOrigin(env, forwarded, requestId)
+})
 
 /**
  * Cloudflare rejects the origin call with one of these when the origin
@@ -562,7 +617,9 @@ function isExecutionContextConnectRequest(request: Request, pathname: string) {
  * response as is. Rate limited per context and IP. The `ticket` query
  * param is a bearer secret, so it is never logged here.
  */
-async function forwardExecutionContextConnect(input: {
+const forwardExecutionContextConnect = Effect.fn(
+	'apiEdge.forwardExecutionContextConnect',
+)(function* (input: {
 	request: Request
 	env: ApiWorkerEnv
 	url: URL
@@ -572,7 +629,7 @@ async function forwardExecutionContextConnect(input: {
 	const ecid = (url.searchParams.get('ticket') ?? '').split('.')[0] ?? ''
 	const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown'
 	if (
-		await isRateLimited(env.API_IP_RATE_LIMITER, `ecp-connect:${ecid}:${ip}`)
+		yield* isRateLimited(env.API_IP_RATE_LIMITER, `ecp-connect:${ecid}:${ip}`)
 	) {
 		return errorResponse(
 			429,
@@ -588,22 +645,32 @@ async function forwardExecutionContextConnect(input: {
 			executionContextConnectHeaderNames,
 		),
 	})
-	try {
-		return await env.KODY_API.fetch(forwarded)
-	} catch (error) {
-		console.error('api-worker-ecp-connect-failed', error, {
-			requestId,
-			path: url.pathname,
-		})
-		return errorResponse(
-			503,
-			'internal_error',
-			'Kody could not reach its API origin. Retry in a few seconds.',
-			{ 'Retry-After': '5' },
-		)
-	}
-}
+	return yield* outbound(
+		'apiEdge.connectOrigin',
+		() => env.KODY_API.fetch(forwarded),
+		{
+			timeout: originForwardTimeout,
+		},
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.error('api-worker-ecp-connect-failed', outboundCause(error), {
+					requestId,
+					path: url.pathname,
+				})
+				return errorResponse(
+					503,
+					'internal_error',
+					'Kody could not reach its API origin. Retry in a few seconds.',
+					{ 'Retry-After': '5' },
+				)
+			}),
+		),
+	)
+})
 
+// Origin owns the execution deadline, including long-running and streaming routes.
+const originForwardTimeout = Duration.infinity
 const originProgressReadTimeoutMs = 3_000
 
 /**
@@ -611,71 +678,76 @@ const originProgressReadTimeoutMs = 3_000
  * older deploy has no `readRequestProgress`, and the step only sharpens the
  * message.
  */
-async function readOriginRequestProgress(
-	env: ApiWorkerEnv,
-	requestId: string,
-): Promise<ApiRequestProgress | null> {
+const readOriginRequestProgress = Effect.fn(
+	'apiEdge.readOriginRequestProgress',
+)(function* (env: ApiWorkerEnv, requestId: string) {
 	const read = env.KODY_API.readRequestProgress
 	if (typeof read !== 'function') return null
-	let timer: ReturnType<typeof setTimeout> | undefined
-	try {
-		return parseApiRequestProgress(
-			await Promise.race([
-				read.call(env.KODY_API, requestId),
-				new Promise<null>((resolve) => {
-					timer = setTimeout(() => resolve(null), originProgressReadTimeoutMs)
-				}),
-			]),
-		)
-	} catch {
-		return null
-	} finally {
-		clearTimeout(timer)
-	}
-}
+	return yield* outbound(
+		'apiEdge.readOriginRequestProgress',
+		() => read.call(env.KODY_API, requestId),
+		{ timeout: originProgressReadTimeoutMs },
+	).pipe(
+		Effect.map(parseApiRequestProgress),
+		Effect.catch(() => Effect.succeed(null)),
+	)
+})
 
-async function fetchOrigin(
+const fetchOrigin = Effect.fn('apiEdge.fetchOrigin')(function* (
 	env: ApiWorkerEnv,
 	forwarded: Request,
 	requestId: string,
 ) {
 	forwarded.headers.set(apiRequestIdHeader, requestId)
-	try {
-		return withEdgeHeaders(await env.KODY_API.fetch(forwarded))
-	} catch (error) {
-		const progress = await readOriginRequestProgress(env, requestId)
-		const failure = describeOriginForwardFailure(error, requestId, progress)
-		console.error('api-worker-forward-failed', error, {
-			requestId,
-			reason: failure.reason,
-			path: new URL(forwarded.url).pathname,
-			...(progress ? { step: progress.step } : {}),
-		})
-		return withEdgeHeaders(
-			Response.json(
-				{
-					error: {
-						code: 'internal_error',
-						message: failure.message,
-						details: {
-							reason: failure.reason,
-							request_id: requestId,
-							...(progress ? progressDetails(progress) : {}),
-						},
-					},
-				},
-				{
-					status: 503,
-					// A resource-limit failure can repeat, so do not invite a blind
-					// automatic retry; callers that know the operation decide.
-					headers: {
-						'Cache-Control': 'no-store',
-						...(failure.reason === 'origin_unreachable' && !progress
-							? { 'Retry-After': '5' }
-							: {}),
-					},
-				},
+	const response = yield* Effect.result(
+		outbound('apiEdge.forwardToOrigin', () => env.KODY_API.fetch(forwarded), {
+			timeout: originForwardTimeout,
+		}).pipe(
+			Effect.flatMap((response) =>
+				Effect.try({
+					try: () => withEdgeHeaders(response),
+					catch: (error) => error,
+				}),
 			),
-		)
-	}
-}
+		),
+	)
+	if (Result.isSuccess(response)) return response.success
+	const error =
+		response.failure instanceof OutboundCallError
+			? outboundCause(response.failure)
+			: response.failure
+	const progress = yield* readOriginRequestProgress(env, requestId)
+	const failure = describeOriginForwardFailure(error, requestId, progress)
+	console.error('api-worker-forward-failed', error, {
+		requestId,
+		reason: failure.reason,
+		path: new URL(forwarded.url).pathname,
+		...(progress ? { step: progress.step } : {}),
+	})
+	return withEdgeHeaders(
+		Response.json(
+			{
+				error: {
+					code: 'internal_error',
+					message: failure.message,
+					details: {
+						reason: failure.reason,
+						request_id: requestId,
+						...(progress ? progressDetails(progress) : {}),
+					},
+				},
+			},
+			{
+				status: 503,
+				// A resource-limit failure can repeat, so do not invite a blind
+				// automatic retry; callers that know the operation decide.
+				headers: {
+					'Cache-Control': 'no-store',
+					...(failure.reason === 'origin_unreachable' && !progress
+						? { 'Retry-After': '5' }
+						: {}),
+				},
+			},
+		),
+	)
+})

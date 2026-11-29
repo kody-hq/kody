@@ -1,7 +1,17 @@
+// effect-edge: Web Stream pull and receive-pack library callbacks return Promises
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Deferred from 'effect/Deferred'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	artifactsReceivePackBodyLimitBytes,
 	artifactsReceivePackBusyBackoffMs,
-	defaultReceivePackSleep,
 	isArtifactsGitReceivePackBusyResponse,
 	readCappedResponseText,
 	waitOutReceivePackBusy,
@@ -41,11 +51,18 @@ import {
  * clears leftovers on start instead.
  */
 export type RepoPushQueueStore = {
-	putChunk(entryId: string, index: number, bytes: Uint8Array): Promise<void>
-	getChunk(entryId: string, index: number): Promise<Uint8Array | undefined>
-	deleteEntry(entryId: string, chunkCount: number): Promise<void>
+	putChunk(
+		entryId: string,
+		index: number,
+		bytes: Uint8Array,
+	): Effect.Effect<void, unknown>
+	getChunk(
+		entryId: string,
+		index: number,
+	): Effect.Effect<Uint8Array | undefined, unknown>
+	deleteEntry(entryId: string, chunkCount: number): Effect.Effect<void, unknown>
 	/** Resolves once earlier writes are durable. */
-	sync(): Promise<void>
+	sync(): Effect.Effect<void, unknown>
 }
 
 export type RepoPushQueueLimits = {
@@ -115,7 +132,7 @@ type QueueEntry = {
 	landedAt: number
 	deadlineMs: number
 	position: number
-	settle: (response: Response) => void
+	response: Deferred.Deferred<Response>
 }
 
 type ExchangeStats = { attempts: number; firstSendAt: number | null }
@@ -173,8 +190,8 @@ class BodyTimeoutError extends Error {}
 export class RepoPushQueue {
 	readonly #store: RepoPushQueueStore
 	readonly #fetch: RepoPushQueueDeps['fetch']
-	readonly #now: () => number
-	readonly #sleep: (ms: number) => Promise<void>
+	readonly #now: RepoPushQueueDeps['now']
+	readonly #sleep: RepoPushQueueDeps['sleep']
 	readonly #random: () => number
 	readonly #createId: () => string
 	readonly #limits: RepoPushQueueLimits
@@ -196,13 +213,17 @@ export class RepoPushQueue {
 	constructor(deps: RepoPushQueueDeps) {
 		this.#store = deps.store
 		this.#fetch = deps.fetch
-		this.#now = deps.now ?? Date.now
-		this.#sleep = deps.sleep ?? defaultReceivePackSleep
+		this.#now = deps.now
+		this.#sleep = deps.sleep
 		this.#random = deps.random ?? Math.random
 		this.#createId = deps.createId ?? (() => crypto.randomUUID())
 		this.#limits = { ...defaultRepoPushQueueLimits, ...deps.limits }
 		this.#log = deps.log ?? (() => {})
 		this.#upstreamHostSuffix = deps.upstreamHostSuffix
+	}
+
+	#readTime() {
+		return this.#now ? Effect.sync(this.#now) : Clock.currentTimeMillis
 	}
 
 	/** Pushes landing, waiting, or running. */
@@ -215,69 +236,74 @@ export class RepoPushQueue {
 	 * push saw on arrival and its Durable Object wall time, so origin can
 	 * record per-push queue cost without a second round trip.
 	 */
-	async handle(request: Request): Promise<Response> {
-		const arrivedAt = this.#now()
-		const upstream = request.headers.get(repoPushQueueUpstreamHeader)
-		if (
-			!upstream ||
-			!isRepoPushQueueUpstreamUrl(upstream, this.#upstreamHostSuffix)
-		) {
-			return textResponse(400, 'Invalid push queue upstream.')
-		}
-		const depthOnArrival = this.depth
-		const response = await this.#handleAccepted(request, upstream, arrivedAt)
-		response.headers.set(repoPushQueueDepthHeader, String(depthOnArrival))
-		response.headers.set(
-			repoPushQueueWallMsHeader,
-			String(Math.max(0, this.#now() - arrivedAt)),
-		)
-		return response
+	handle(request: Request) {
+		return Effect.gen({ self: this }, function* () {
+			const arrivedAt = yield* this.#readTime()
+			const upstream = request.headers.get(repoPushQueueUpstreamHeader)
+			if (
+				!upstream ||
+				!isRepoPushQueueUpstreamUrl(upstream, this.#upstreamHostSuffix)
+			) {
+				return textResponse(400, 'Invalid push queue upstream.')
+			}
+			const depthOnArrival = this.depth
+			const response = yield* this.#handleAccepted(request, upstream, arrivedAt)
+			response.headers.set(repoPushQueueDepthHeader, String(depthOnArrival))
+			response.headers.set(
+				repoPushQueueWallMsHeader,
+				String(Math.max(0, (yield* this.#readTime()) - arrivedAt)),
+			)
+			return response
+		})
 	}
 
-	async #handleAccepted(
-		request: Request,
-		upstream: string,
-		arrivedAt: number,
-	): Promise<Response> {
-		const deadlineMs = arrivedAt + this.#limits.budgetMs
-		if (this.depth >= this.#limits.maxEntries) {
-			return this.#reject('full', { waitMs: 0 })
-		}
+	#handleAccepted(request: Request, upstream: string, arrivedAt: number) {
+		return Effect.gen({ self: this }, function* () {
+			const deadlineMs = arrivedAt + this.#limits.budgetMs
+			if (this.depth >= this.#limits.maxEntries) {
+				return yield* this.#reject('full', { waitMs: 0 })
+			}
 
-		const id = this.#createId()
-		this.#landingCount += 1
-		let landed: { bytes: number; chunkCount: number }
-		try {
-			landed = await this.#land(id, request.body, deadlineMs)
-		} catch (error) {
-			if (error instanceof BodyLimitError) {
-				this.#log({ event: 'rejected', entryId: id, outcome: 'too_large' })
-				return textResponse(
-					413,
-					`receive-pack body exceeds ${this.#limits.bodyLimitBytes} byte limit`,
-				)
+			const id = this.#createId()
+			this.#landingCount += 1
+			const landing = yield* Effect.exit(
+				this.#land(id, request.body, deadlineMs),
+			).pipe(
+				Effect.ensuring(
+					Effect.sync(() => {
+						this.#landingCount -= 1
+					}),
+				),
+			)
+			if (Exit.isFailure(landing)) {
+				const error = Cause.squash(landing.cause)
+				if (error instanceof BodyLimitError) {
+					this.#log({ event: 'rejected', entryId: id, outcome: 'too_large' })
+					return textResponse(
+						413,
+						`receive-pack body exceeds ${this.#limits.bodyLimitBytes} byte limit`,
+					)
+				}
+				if (error instanceof BodyTimeoutError) {
+					this.#log({ event: 'rejected', entryId: id, outcome: 'body_timeout' })
+					return textResponse(408, 'receive-pack body read timed out')
+				}
+				if (error instanceof QueueFullError) {
+					return yield* this.#reject('full', { waitMs: 0 })
+				}
+				return yield* this.#reject('unavailable', { waitMs: 0 })
 			}
-			if (error instanceof BodyTimeoutError) {
-				this.#log({ event: 'rejected', entryId: id, outcome: 'body_timeout' })
-				return textResponse(408, 'receive-pack body read timed out')
-			}
-			if (error instanceof QueueFullError) {
-				return this.#reject('full', { waitMs: 0 })
-			}
-			return this.#reject('unavailable', { waitMs: 0 })
-		} finally {
-			this.#landingCount -= 1
-		}
+			const landed = landing.value
 
-		const headers = new Headers()
-		for (const name of forwardedRequestHeaders) {
-			const value = request.headers.get(name)
-			if (value) headers.set(name, value)
-		}
-		const position = this.#waiting.length + (this.#running ? 1 : 0)
-		const landedAt = this.#now()
-		this.#log({ event: 'landed', entryId: id, bytes: landed.bytes, position })
-		return new Promise<Response>((resolve) => {
+			const headers = new Headers()
+			for (const name of forwardedRequestHeaders) {
+				const value = request.headers.get(name)
+				if (value) headers.set(name, value)
+			}
+			const position = this.#waiting.length + (this.#running ? 1 : 0)
+			const landedAt = yield* this.#readTime()
+			this.#log({ event: 'landed', entryId: id, bytes: landed.bytes, position })
+			const response = yield* Deferred.make<Response>()
 			this.#waiting.push({
 				id,
 				upstream,
@@ -287,386 +313,464 @@ export class RepoPushQueue {
 				landedAt,
 				deadlineMs,
 				position,
-				settle: resolve,
+				response,
 			})
-			this.#pump()
+			yield* this.#startDrain()
+			return yield* Deferred.await(response)
 		})
 	}
 
-	async #land(
+	#land(
 		id: string,
 		body: ReadableStream<Uint8Array> | null,
 		deadlineMs: number,
-	): Promise<{ bytes: number; chunkCount: number }> {
-		const chunkBytes = this.#limits.chunkBytes
-		let total = 0
-		let reserved = 0
-		let chunkCount = 0
-		let pending = new Uint8Array(chunkBytes)
-		let pendingLength = 0
-		// A timed-out race does not cancel the storage write; cleanup waits for
-		// it so a late write cannot leave an orphaned chunk.
-		let inFlight: Promise<unknown> | null = null
-		const track = <T>(operation: Promise<T>) => {
-			inFlight = operation
-			return Promise.race([operation, timedOut])
-		}
-		const flush = async (bytes: Uint8Array) => {
-			await this.#store.putChunk(id, chunkCount, bytes)
-			chunkCount += 1
-		}
-		const reader = body?.getReader() ?? null
-		let timer: ReturnType<typeof setTimeout> | undefined
-		const timedOut = new Promise<never>((_, reject) => {
-			timer = setTimeout(
-				() => reject(new BodyTimeoutError()),
-				Math.max(0, deadlineMs - this.#now()),
-			)
-		})
-		try {
-			while (reader) {
-				const { done, value } = await Promise.race([reader.read(), timedOut])
-				if (done) break
-				total += value.byteLength
-				if (total > this.#limits.bodyLimitBytes) throw new BodyLimitError()
-				if (
-					this.#reservedBytes + value.byteLength >
-					this.#limits.maxQueuedBytes
-				) {
-					throw new QueueFullError()
-				}
-				this.#reservedBytes += value.byteLength
-				reserved += value.byteLength
-				let offset = 0
-				while (offset < value.byteLength) {
-					const take = Math.min(
-						chunkBytes - pendingLength,
-						value.byteLength - offset,
+	) {
+		return Effect.gen({ self: this }, function* () {
+			const chunkBytes = this.#limits.chunkBytes
+			let total = 0
+			let reserved = 0
+			let chunkCount = 0
+			let pending = new Uint8Array(chunkBytes)
+			let pendingLength = 0
+			// A timed-out landing doesn't cancel a storage write. Wait for it
+			// before deleting chunks so a late write cannot leave an orphan.
+			let inFlight: Fiber.Fiber<void, unknown> | undefined
+			const track = Effect.fn('repoPushQueue.trackLandingWrite')(function* (
+				operation: Effect.Effect<void, unknown>,
+			) {
+				const fiber = yield* Effect.forkDetach(operation, {
+					startImmediately: true,
+				})
+				inFlight = fiber
+				yield* Fiber.join(fiber)
+			})
+			const flush = (bytes: Uint8Array) =>
+				this.#store.putChunk(id, chunkCount, bytes).pipe(
+					Effect.tap(() =>
+						Effect.sync(() => {
+							chunkCount += 1
+						}),
+					),
+				)
+			const reader = body?.getReader() ?? null
+			const remaining = Math.max(0, deadlineMs - (yield* this.#readTime()))
+			return yield* Effect.gen({ self: this }, function* () {
+				while (reader) {
+					const { done, value } = yield* outbound(
+						'repoPushQueue.readUploadChunk',
+						() => reader.read(),
+						{
+							timeout: Duration.infinity,
+						},
 					)
-					pending.set(value.subarray(offset, offset + take), pendingLength)
-					pendingLength += take
-					offset += take
-					if (pendingLength === chunkBytes) {
-						await track(flush(pending))
-						pending = new Uint8Array(chunkBytes)
-						pendingLength = 0
+					if (done) break
+					total += value.byteLength
+					if (total > this.#limits.bodyLimitBytes)
+						return yield* Effect.fail(new BodyLimitError())
+					if (
+						this.#reservedBytes + value.byteLength >
+						this.#limits.maxQueuedBytes
+					) {
+						return yield* Effect.fail(new QueueFullError())
+					}
+					this.#reservedBytes += value.byteLength
+					reserved += value.byteLength
+					let offset = 0
+					while (offset < value.byteLength) {
+						const take = Math.min(
+							chunkBytes - pendingLength,
+							value.byteLength - offset,
+						)
+						pending.set(value.subarray(offset, offset + take), pendingLength)
+						pendingLength += take
+						offset += take
+						if (pendingLength === chunkBytes) {
+							yield* track(flush(pending))
+							pending = new Uint8Array(chunkBytes)
+							pendingLength = 0
+						}
 					}
 				}
-			}
-			if (pendingLength > 0) {
-				await track(flush(pending.slice(0, pendingLength)))
-			}
-			await track(this.#store.sync())
-			return { bytes: total, chunkCount }
-		} catch (error) {
-			this.#reservedBytes -= Math.min(reserved, this.#reservedBytes)
-			if (inFlight) {
-				await (inFlight as Promise<unknown>).catch(() => {})
-			}
-			if (reader) {
-				try {
-					await reader.cancel()
-				} catch {
-					// already errored or closed
+				if (pendingLength > 0) {
+					yield* track(flush(pending.slice(0, pendingLength)))
 				}
-			}
-			await this.#deleteQuietly(id, chunkCount + 1)
-			throw error
-		} finally {
-			clearTimeout(timer)
-		}
-	}
-
-	#pump() {
-		if (this.#running) return
-		const next = this.#waiting.shift()
-		if (!next) return
-		this.#running = next
-		void this.#process(next)
-			.catch(() => this.#reject('unavailable', { entry: next }))
-			.then(async (response) => {
-				next.settle(response)
-				await this.#deleteQuietly(next.id, next.chunkCount)
-				this.#reservedBytes -= Math.min(next.bytes, this.#reservedBytes)
-				this.#running = null
-				this.#pump()
-			})
-	}
-
-	async #process(entry: QueueEntry): Promise<Response> {
-		if (this.#now() >= entry.deadlineMs) {
-			return this.#reject('timeout', { entry })
-		}
-		let loaded: Array<Uint8Array> | null = null
-		if (entry.bytes <= this.#limits.inMemorySendBytes) {
-			try {
-				loaded = await this.#loadChunks(entry)
-			} catch {
-				return this.#reject('unavailable', { entry })
-			}
-		}
-		const parsed = await this.#peekCommands(entry, loaded)
-		// Only synthesize report-status when the client asked for it; otherwise
-		// fall through so a no-status client cannot mistake HTTP 200 for success.
-		if (
-			parsed?.reportStatus &&
-			allReceivePackCommandsKnownStale(parsed.commands, this.#landedRefs)
-		) {
-			return this.#rejectStale(entry, parsed.commands, parsed.sideband)
-		}
-		const stats: ExchangeStats = { attempts: 0, firstSendAt: null }
-		const exchange = new AbortController()
-		const exchangeTimer = setTimeout(
-			() => exchange.abort(),
-			Math.max(0, entry.deadlineMs - this.#now()) +
-				this.#limits.responseGraceMs,
-		)
-		try {
-			return await this.#exchange(
-				entry,
-				loaded,
-				exchange.signal,
-				stats,
-				parsed?.commands ?? null,
+				yield* track(this.#store.sync())
+				return { bytes: total, chunkCount }
+			}).pipe(
+				Effect.timeoutOrElse({
+					duration: remaining,
+					orElse: () => Effect.fail(new BodyTimeoutError()),
+				}),
+				Effect.onError(() =>
+					Effect.gen({ self: this }, function* () {
+						this.#reservedBytes -= Math.min(reserved, this.#reservedBytes)
+						if (inFlight) yield* Fiber.await(inFlight)
+						if (reader) {
+							yield* outbound(
+								'repoPushQueue.cancelUpload',
+								() => reader.cancel(),
+								{
+									timeout: Duration.infinity,
+								},
+							).pipe(Effect.ignore)
+						}
+						yield* this.#deleteQuietly(id, chunkCount + 1)
+					}),
+				),
 			)
-		} catch {
-			return this.#reject('unavailable', {
+		})
+	}
+
+	#startDrain() {
+		return Effect.gen({ self: this }, function* () {
+			if (this.#running) return
+			const first = this.#waiting.shift()
+			if (!first) return
+			this.#running = first
+			yield* Effect.forkDetach(this.#drain(first), { startImmediately: true })
+		})
+	}
+
+	#drain(first: QueueEntry) {
+		return Effect.gen({ self: this }, function* () {
+			let next: QueueEntry | undefined = first
+			while (next) {
+				const entry = next
+				const response = yield* this.#process(entry).pipe(
+					Effect.catchCause(() => this.#reject('unavailable', { entry })),
+				)
+				yield* Deferred.succeed(entry.response, response)
+				yield* this.#deleteQuietly(entry.id, entry.chunkCount)
+				this.#reservedBytes -= Math.min(entry.bytes, this.#reservedBytes)
+				next = this.#waiting.shift()
+				this.#running = next ?? null
+			}
+		})
+	}
+
+	#process(entry: QueueEntry) {
+		return Effect.gen({ self: this }, function* () {
+			if ((yield* this.#readTime()) >= entry.deadlineMs) {
+				return yield* this.#reject('timeout', { entry })
+			}
+			let loaded: Array<Uint8Array> | null = null
+			if (entry.bytes <= this.#limits.inMemorySendBytes) {
+				const chunks = yield* Effect.exit(this.#loadChunks(entry))
+				if (Exit.isFailure(chunks))
+					return yield* this.#reject('unavailable', { entry })
+				loaded = chunks.value
+			}
+			const parsed = yield* this.#peekCommands(entry, loaded)
+			// Only synthesize report-status when the client asked for it; otherwise
+			// fall through so a no-status client cannot mistake HTTP 200 for success.
+			if (
+				parsed?.reportStatus &&
+				allReceivePackCommandsKnownStale(parsed.commands, this.#landedRefs)
+			) {
+				return yield* this.#rejectStale(entry, parsed.commands, parsed.sideband)
+			}
+			const stats: ExchangeStats = { attempts: 0, firstSendAt: null }
+			const exchange = new AbortController()
+			const remaining =
+				Math.max(0, entry.deadlineMs - (yield* this.#readTime())) +
+				this.#limits.responseGraceMs
+			const timer = yield* Effect.forkChild(
+				Effect.sleep(remaining).pipe(
+					Effect.andThen(Effect.sync(() => exchange.abort())),
+				),
+				{ startImmediately: true },
+			)
+			const response = yield* Effect.exit(
+				this.#exchange(
+					entry,
+					loaded,
+					exchange.signal,
+					stats,
+					parsed?.commands ?? null,
+				).pipe(Effect.ensuring(Fiber.interrupt(timer))),
+			)
+			if (Exit.isSuccess(response)) return response.value
+			const failedAt = stats.firstSendAt ?? (yield* this.#readTime())
+			return yield* this.#reject('unavailable', {
 				entry,
-				waitMs: (stats.firstSendAt ?? this.#now()) - entry.landedAt,
+				waitMs: failedAt - entry.landedAt,
 				attempts: stats.attempts,
 			})
-		} finally {
-			clearTimeout(exchangeTimer)
-		}
+		})
 	}
 
-	async #peekCommands(
-		entry: QueueEntry,
-		loaded: Array<Uint8Array> | null,
-	): Promise<{
-		commands: Array<ReceivePackCommand>
-		sideband: boolean
-		reportStatus: boolean
-	} | null> {
-		try {
-			const prefix = await this.#loadCommandPrefix(entry, loaded)
+	#peekCommands(entry: QueueEntry, loaded: Array<Uint8Array> | null) {
+		return Effect.gen({ self: this }, function* () {
+			const prefix = yield* this.#loadCommandPrefix(entry, loaded).pipe(
+				Effect.catchCause(() => Effect.succeed(null)),
+			)
 			if (!prefix) return null
-			return parseReceivePackCommands(prefix)
-		} catch {
-			return null
-		}
+			return yield* Effect.try({
+				try: () => parseReceivePackCommands(prefix),
+				catch: () => undefined,
+			}).pipe(Effect.catch(() => Effect.succeed(null)))
+		})
 	}
 
-	async #loadCommandPrefix(
-		entry: QueueEntry,
-		loaded: Array<Uint8Array> | null,
-	): Promise<Uint8Array | null> {
-		const limit = Math.min(entry.bytes, receivePackCommandPrefixLimitBytes)
-		if (limit === 0) return null
-		if (loaded) {
-			const prefix = new Uint8Array(limit)
-			let offset = 0
-			for (const chunk of loaded) {
-				if (offset >= limit) break
-				const take = Math.min(chunk.byteLength, limit - offset)
-				prefix.set(chunk.subarray(0, take), offset)
-				offset += take
+	#loadCommandPrefix(entry: QueueEntry, loaded: Array<Uint8Array> | null) {
+		return Effect.gen({ self: this }, function* () {
+			const limit = Math.min(entry.bytes, receivePackCommandPrefixLimitBytes)
+			if (limit === 0) return null
+			if (loaded) {
+				const prefix = new Uint8Array(limit)
+				let offset = 0
+				for (const chunk of loaded) {
+					if (offset >= limit) break
+					const take = Math.min(chunk.byteLength, limit - offset)
+					prefix.set(chunk.subarray(0, take), offset)
+					offset += take
+				}
+				return offset === 0 ? null : prefix.subarray(0, offset)
 			}
-			return offset === 0 ? null : prefix.subarray(0, offset)
-		}
-		const chunks: Array<Uint8Array> = []
-		let total = 0
-		for (let index = 0; index < entry.chunkCount && total < limit; index += 1) {
-			const chunk = await this.#store.getChunk(entry.id, index)
-			if (!chunk) throw new Error(`missing push queue chunk ${index}`)
-			const take = Math.min(chunk.byteLength, limit - total)
-			chunks.push(take === chunk.byteLength ? chunk : chunk.subarray(0, take))
-			total += take
-		}
-		if (total === 0) return null
-		if (chunks.length === 1) return chunks[0]!
-		const prefix = new Uint8Array(total)
-		let offset = 0
-		for (const chunk of chunks) {
-			prefix.set(chunk, offset)
-			offset += chunk.byteLength
-		}
-		return prefix
+			const chunks: Array<Uint8Array> = []
+			let total = 0
+			for (
+				let index = 0;
+				index < entry.chunkCount && total < limit;
+				index += 1
+			) {
+				const chunk = yield* this.#store.getChunk(entry.id, index)
+				if (!chunk)
+					return yield* Effect.fail(
+						new Error(`missing push queue chunk ${index}`),
+					)
+				const take = Math.min(chunk.byteLength, limit - total)
+				chunks.push(take === chunk.byteLength ? chunk : chunk.subarray(0, take))
+				total += take
+			}
+			if (total === 0) return null
+			if (chunks.length === 1) return chunks[0]!
+			const prefix = new Uint8Array(total)
+			let offset = 0
+			for (const chunk of chunks) {
+				prefix.set(chunk, offset)
+				offset += chunk.byteLength
+			}
+			return prefix
+		})
 	}
 
 	#rejectStale(
 		entry: QueueEntry,
 		commands: Array<ReceivePackCommand>,
 		sideband: boolean,
-	): Response {
-		const waitMs = this.#now() - entry.landedAt
-		this.#log({
-			event: 'stale',
-			entryId: entry.id,
-			bytes: entry.bytes,
-			position: entry.position,
-			waitMs,
-			attempts: 0,
-			outcome: 'fetch_first',
-			status: 200,
+	) {
+		return Effect.gen({ self: this }, function* () {
+			const waitMs = (yield* this.#readTime()) - entry.landedAt
+			this.#log({
+				event: 'stale',
+				entryId: entry.id,
+				bytes: entry.bytes,
+				position: entry.position,
+				waitMs,
+				attempts: 0,
+				outcome: 'fetch_first',
+				status: 200,
+			})
+			const headers = new Headers({
+				'Content-Type': 'application/x-git-receive-pack-result',
+			})
+			setQueueHeaders(headers, {
+				position: entry.position,
+				waitMs,
+				attempts: 0,
+			})
+			const body = buildStaleFetchFirstReportStatus(commands, { sideband })
+			return new Response(Uint8Array.from(body), { status: 200, headers })
 		})
-		const headers = new Headers({
-			'Content-Type': 'application/x-git-receive-pack-result',
-		})
-		setQueueHeaders(headers, {
-			position: entry.position,
-			waitMs,
-			attempts: 0,
-		})
-		const body = buildStaleFetchFirstReportStatus(commands, { sideband })
-		return new Response(Uint8Array.from(body), { status: 200, headers })
 	}
 
-	async #exchange(
+	#exchange(
 		entry: QueueEntry,
 		loaded: Array<Uint8Array> | null,
 		signal: AbortSignal,
 		stats: ExchangeStats,
 		commands: Array<ReceivePackCommand> | null,
-	): Promise<Response> {
-		const waited = await waitOutReceivePackBusy({
-			deadlineMs: entry.deadlineMs,
-			backoffMs: this.#limits.busyBackoffMs,
-			sleep: this.#sleep,
-			now: this.#now,
-			random: this.#random,
-			send: async (_attempt, attemptSignal) => {
-				stats.attempts += 1
-				stats.firstSendAt ??= this.#now()
-				return this.#send(
-					entry,
-					loaded,
-					AbortSignal.any([signal, attemptSignal]),
-				)
-			},
-			isBusy: (response, bodyText) =>
-				isArtifactsGitReceivePackBusyResponse({
-					status: response.status,
-					bodyText,
+	) {
+		return Effect.gen({ self: this }, function* () {
+			const clock = yield* Clock.Clock
+			const now = this.#now ?? (() => clock.currentTimeMillisUnsafe())
+			const sleep = this.#sleep ?? ((ms) => runEdge(Effect.sleep(ms)))
+			const waited = yield* legacy('waitOutReceivePackBusy', () =>
+				waitOutReceivePackBusy({
+					deadlineMs: entry.deadlineMs,
+					backoffMs: this.#limits.busyBackoffMs,
+					sleep,
+					now,
+					random: this.#random,
+					send: (_attempt, attemptSignal) => {
+						stats.attempts += 1
+						stats.firstSendAt ??= now()
+						return runEdge(
+							this.#send(
+								entry,
+								loaded,
+								AbortSignal.any([signal, attemptSignal]),
+							),
+						)
+					},
+					isBusy: (response, bodyText) =>
+						isArtifactsGitReceivePackBusyResponse({
+							status: response.status,
+							bodyText,
+						}),
+					readBusyBody: (response) =>
+						runEdge(
+							legacy('readCappedResponseText', () =>
+								readCappedResponseText(response),
+							),
+						),
 				}),
-			readBusyBody: readCappedResponseText,
-		})
-		const waitMs = (stats.firstSendAt ?? this.#now()) - entry.landedAt
-		const attempts = stats.attempts
-		if (waited.kind === 'timeout') {
-			return this.#reject('timeout', { entry, waitMs, attempts })
-		}
-		const upstream = waited.response
-		// Drain the report-status body before the next push is sent so the
-		// Artifacts lock is released in queue order.
-		const body = await upstream.arrayBuffer()
-		if (commands && upstream.status >= 200 && upstream.status < 300) {
-			applyReportStatusToLandedRefs(
-				this.#landedRefs,
-				commands,
-				new Uint8Array(body),
 			)
-		}
-		this.#log({
-			event: 'sent',
-			entryId: entry.id,
-			bytes: entry.bytes,
-			position: entry.position,
-			waitMs,
-			attempts,
-			status: upstream.status,
-		})
-		const headers = new Headers()
-		upstream.headers.forEach((value, key) => {
-			if (droppedResponseHeaders.has(key.toLowerCase())) return
-			headers.set(key, value)
-		})
-		setQueueHeaders(headers, { position: entry.position, waitMs, attempts })
-		return new Response(body, {
-			status: upstream.status,
-			statusText: upstream.statusText,
-			headers,
+			const waitMs = (stats.firstSendAt ?? now()) - entry.landedAt
+			const attempts = stats.attempts
+			if (waited.kind === 'timeout') {
+				return yield* this.#reject('timeout', { entry, waitMs, attempts })
+			}
+			const upstream = waited.response
+			// Drain the report-status body before the next push is sent so the
+			// Artifacts lock is released in queue order.
+			const body = yield* outbound(
+				'repoPushQueue.readUpstreamReportStatus',
+				() => upstream.arrayBuffer(),
+				{
+					// The exchange's abort signal controls the body as well as the upload.
+					timeout: Duration.infinity,
+				},
+			)
+			if (commands && upstream.status >= 200 && upstream.status < 300) {
+				applyReportStatusToLandedRefs(
+					this.#landedRefs,
+					commands,
+					new Uint8Array(body),
+				)
+			}
+			this.#log({
+				event: 'sent',
+				entryId: entry.id,
+				bytes: entry.bytes,
+				position: entry.position,
+				waitMs,
+				attempts,
+				status: upstream.status,
+			})
+			const headers = new Headers()
+			upstream.headers.forEach((value, key) => {
+				if (droppedResponseHeaders.has(key.toLowerCase())) return
+				headers.set(key, value)
+			})
+			setQueueHeaders(headers, { position: entry.position, waitMs, attempts })
+			return new Response(body, {
+				status: upstream.status,
+				statusText: upstream.statusText,
+				headers,
+			})
 		})
 	}
 
-	async #loadChunks(entry: QueueEntry) {
-		const chunks: Array<Uint8Array> = []
-		for (let index = 0; index < entry.chunkCount; index += 1) {
-			const chunk = await this.#store.getChunk(entry.id, index)
-			if (!chunk) throw new Error(`missing push queue chunk ${index}`)
-			chunks.push(chunk)
-		}
-		return chunks
+	#loadChunks(entry: QueueEntry) {
+		return Effect.gen({ self: this }, function* () {
+			const chunks: Array<Uint8Array> = []
+			for (let index = 0; index < entry.chunkCount; index += 1) {
+				const chunk = yield* this.#store.getChunk(entry.id, index)
+				if (!chunk)
+					return yield* Effect.fail(
+						new Error(`missing push queue chunk ${index}`),
+					)
+				chunks.push(chunk)
+			}
+			return chunks
+		})
 	}
 
-	async #send(
+	#send(
 		entry: QueueEntry,
 		loaded: Array<Uint8Array> | null,
 		signal: AbortSignal,
-	): Promise<Response> {
-		const store = this.#store
-		let index = 0
-		const body = new ReadableStream<Uint8Array>({
-			async pull(controller) {
-				if (index >= entry.chunkCount) {
-					controller.close()
-					return
-				}
-				const chunk = loaded
-					? loaded[index]
-					: await store.getChunk(entry.id, index)
-				if (!chunk) {
-					controller.error(new Error(`missing push queue chunk ${index}`))
-					return
-				}
-				index += 1
-				controller.enqueue(chunk)
-			},
+	) {
+		return Effect.gen({ self: this }, function* () {
+			const store = this.#store
+			let index = 0
+			const body = new ReadableStream<Uint8Array>({
+				pull(controller) {
+					return runEdge(
+						Effect.gen(function* () {
+							if (index >= entry.chunkCount) {
+								controller.close()
+								return
+							}
+							const chunk = loaded
+								? loaded[index]
+								: yield* store.getChunk(entry.id, index)
+							if (!chunk) {
+								controller.error(new Error(`missing push queue chunk ${index}`))
+								return
+							}
+							index += 1
+							controller.enqueue(chunk)
+						}),
+					)
+				},
+			})
+			return yield* outbound(
+				'repoPushQueue.sendUpstream',
+				() =>
+					this.#fetch(entry.upstream, {
+						method: 'POST',
+						headers: entry.headers,
+						body,
+						signal,
+						// The validated upstream is the only host that may see the token.
+						redirect: 'manual',
+						duplex: 'half',
+					} as RequestInit),
+				{ timeout: Duration.infinity },
+			)
 		})
-		return this.#fetch(entry.upstream, {
-			method: 'POST',
-			headers: entry.headers,
-			body,
-			signal,
-			// The validated upstream is the only host that may see the token.
-			redirect: 'manual',
-			duplex: 'half',
-		} as RequestInit)
 	}
 
-	async #deleteQuietly(id: string, chunkCount: number) {
-		try {
-			await this.#store.deleteEntry(id, chunkCount)
-		} catch {
-			// A fenced (replaced) instance cannot delete; the new instance
-			// clears leftovers when it starts.
-			this.#log({ event: 'abandoned-cleanup-failed', entryId: id })
-		}
+	#deleteQuietly(id: string, chunkCount: number) {
+		return this.#store.deleteEntry(id, chunkCount).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					// A fenced instance cannot delete. The replacement clears leftovers.
+					this.#log({ event: 'abandoned-cleanup-failed', entryId: id })
+				}),
+			),
+		)
 	}
 
 	#reject(
 		outcome: RejectOutcome,
 		input: { entry?: QueueEntry; waitMs?: number; attempts?: number },
-	): Response {
-		const waitMs =
-			input.waitMs ?? (input.entry ? this.#now() - input.entry.landedAt : 0)
-		const event =
-			outcome === 'timeout'
-				? 'timeout'
-				: outcome === 'unavailable'
-					? 'unavailable'
-					: 'rejected'
-		this.#log({
-			event,
-			entryId: input.entry?.id,
-			waitMs,
-			attempts: input.attempts ?? 0,
-			outcome,
-		})
-		return repoPushQueueRetryResponse(outcome, {
-			position: input.entry?.position ?? null,
-			waitMs,
-			attempts: input.attempts ?? 0,
+	) {
+		return Effect.gen({ self: this }, function* () {
+			const waitMs =
+				input.waitMs ??
+				(input.entry ? (yield* this.#readTime()) - input.entry.landedAt : 0)
+			const event =
+				outcome === 'timeout'
+					? 'timeout'
+					: outcome === 'unavailable'
+						? 'unavailable'
+						: 'rejected'
+			this.#log({
+				event,
+				entryId: input.entry?.id,
+				waitMs,
+				attempts: input.attempts ?? 0,
+				outcome,
+			})
+			return repoPushQueueRetryResponse(outcome, {
+				position: input.entry?.position ?? null,
+				waitMs,
+				attempts: input.attempts ?? 0,
+			})
 		})
 	}
 }

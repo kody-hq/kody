@@ -23,9 +23,10 @@ const skip =
 
 const host = `
 import { startDevRuntime } from ${JSON.stringify(entry)}
-const kody = await startDevRuntime({ stateDir: process.argv[1], username: 'signals' })
+import * as Effect from 'effect/Effect'
+const kody = await Effect.runPromise(startDevRuntime({ stateDir: process.argv[1], username: 'signals' }))
 const stop = async () => {
-	await kody.close()
+	await Effect.runPromise(kody.close())
 	process.exit(0)
 }
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, stop)

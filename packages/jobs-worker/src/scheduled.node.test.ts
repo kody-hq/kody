@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import * as Sentry from '@sentry/cloudflare'
 import {
@@ -20,16 +22,18 @@ import {
 } from './scheduled.ts'
 
 vi.mock('./watchdog.ts', () => ({
-	runJobScheduleWatchdogTick: vi.fn().mockResolvedValue({
-		overdueJobCount: 0,
-		stuckSkippedJobCount: 0,
-		repairedStuckJobCount: 0,
-		usersSynced: 0,
-		usersFailedSync: 0,
-		usersSkippedCap: 0,
-		scanTruncated: false,
-		alerted: false,
-	}),
+	runJobScheduleWatchdogTick: vi.fn(() =>
+		Effect.succeed({
+			overdueJobCount: 0,
+			stuckSkippedJobCount: 0,
+			repairedStuckJobCount: 0,
+			usersSynced: 0,
+			usersFailedSync: 0,
+			usersSkippedCap: 0,
+			scanTruncated: false,
+			alerted: false,
+		}),
+	),
 }))
 
 const { runJobScheduleWatchdogTick } = await import('./watchdog.ts')
@@ -53,10 +57,12 @@ function message(
 }
 
 function dispatch(env: JobsWorkerEnv, scheduledTime: number) {
-	return dispatchScheduledLanes({
-		controller: { scheduledTime, cron: '*/5 * * * *' } as ScheduledController,
-		env,
-	})
+	return runEdge(
+		dispatchScheduledLanes({
+			controller: { scheduledTime, cron: '*/5 * * * *' } as ScheduledController,
+			env,
+		}),
+	)
 }
 
 function queueMessage(input: {
@@ -77,10 +83,12 @@ test('lane routing forwards platform work to HOST, runs watchdog locally, and ac
 	vi.mocked(runJobScheduleWatchdogTick).mockClear()
 	const env = createEnv()
 	await expect(
-		runScheduledLaneWithFailureIsolation({
-			env,
-			message: message('oauth_purge_expired'),
-		}),
+		runEdge(
+			runScheduledLaneWithFailureIsolation({
+				env,
+				message: message('oauth_purge_expired'),
+			}),
+		),
 	).resolves.toBe('completed')
 	expect(env.HOST.runScheduledLane).toHaveBeenCalledWith(
 		message('oauth_purge_expired'),
@@ -90,10 +98,12 @@ test('lane routing forwards platform work to HOST, runs watchdog locally, and ac
 	vi.mocked(runJobScheduleWatchdogTick).mockClear()
 	vi.mocked(env.HOST.runScheduledLane).mockClear()
 	await expect(
-		runScheduledLaneWithFailureIsolation({
-			env,
-			message: message('job_schedule_watchdog'),
-		}),
+		runEdge(
+			runScheduledLaneWithFailureIsolation({
+				env,
+				message: message('job_schedule_watchdog'),
+			}),
+		),
 	).resolves.toBe('completed')
 	expect(runJobScheduleWatchdogTick).toHaveBeenCalledOnce()
 	expect(env.HOST.runScheduledLane).not.toHaveBeenCalled()
@@ -102,18 +112,20 @@ test('lane routing forwards platform work to HOST, runs watchdog locally, and ac
 	const invalidAck = vi.fn()
 	const validAck = vi.fn()
 	vi.mocked(env.HOST.runScheduledLane).mockClear()
-	await handleScheduledDispatchQueue(
-		{
-			messages: [
-				{ id: 'bad', body: { lane: 'nope' }, ack: invalidAck },
-				{
-					id: 'good',
-					body: message('repo_session_cleanup'),
-					ack: validAck,
-				},
-			],
-		} as unknown as MessageBatch<unknown>,
-		env,
+	await runEdge(
+		handleScheduledDispatchQueue(
+			{
+				messages: [
+					{ id: 'bad', body: { lane: 'nope' }, ack: invalidAck },
+					{
+						id: 'good',
+						body: message('repo_session_cleanup'),
+						ack: validAck,
+					},
+				],
+			} as unknown as MessageBatch<unknown>,
+			env,
+		),
 	)
 	expect(invalidAck).toHaveBeenCalledOnce()
 	expect(validAck).toHaveBeenCalledOnce()
@@ -167,10 +179,12 @@ test('retryable D1 lock contention is distinguished from ordinary failures', asy
 			HOST: { runScheduledLane: vi.fn().mockRejectedValue(new Error(error)) },
 		})
 		await expect(
-			runScheduledLaneWithFailureIsolation({
-				env,
-				message: message('retention'),
-			}),
+			runEdge(
+				runScheduledLaneWithFailureIsolation({
+					env,
+					message: message('retention'),
+				}),
+			),
 		).resolves.toBe(outcome)
 	}
 })
@@ -205,10 +219,12 @@ test('drill lane platform OOM gets the drill fingerprint with source and phase f
 		},
 	})
 	await expect(
-		runScheduledLaneWithFailureIsolation({
-			env,
-			message: message('dr_d1_paced_restore_drill'),
-		}),
+		runEdge(
+			runScheduledLaneWithFailureIsolation({
+				env,
+				message: message('dr_d1_paced_restore_drill'),
+			}),
+		),
 	).resolves.toBe('failed')
 	expect(readD1PacedRestoreDrillCheckpoint).toHaveBeenCalledOnce()
 	expect(scope.setFingerprint).toHaveBeenCalledWith([
@@ -225,12 +241,16 @@ test('drill lane platform OOM gets the drill fingerprint with source and phase f
 	expect(captureException).toHaveBeenCalledOnce()
 
 	scope.setFingerprint.mockClear()
-	await runScheduledLaneWithFailureIsolation({
-		env: createEnv({
-			HOST: { runScheduledLane: vi.fn().mockRejectedValue(new Error('boom')) },
+	await runEdge(
+		runScheduledLaneWithFailureIsolation({
+			env: createEnv({
+				HOST: {
+					runScheduledLane: vi.fn().mockRejectedValue(new Error('boom')),
+				},
+			}),
+			message: message('retention'),
 		}),
-		message: message('retention'),
-	})
+	)
 	expect(scope.setFingerprint).not.toHaveBeenCalled()
 	withScope.mockRestore()
 	captureException.mockRestore()
@@ -270,11 +290,13 @@ test('queue consumer acks completed and terminal work, retries lock contention w
 		attempts: scheduledDispatchMaxRetries + 1,
 	})
 
-	await handleScheduledDispatchQueue(
-		{
-			messages: [completed, lock, failed, invalid, exhausted],
-		} as unknown as MessageBatch<unknown>,
-		env,
+	await runEdge(
+		handleScheduledDispatchQueue(
+			{
+				messages: [completed, lock, failed, invalid, exhausted],
+			} as unknown as MessageBatch<unknown>,
+			env,
+		),
 	)
 
 	expect(completed.ack).toHaveBeenCalledOnce()
@@ -326,9 +348,11 @@ test('queue consumer acks completed and terminal work, retries lock contention w
 		attempts: 2,
 	})
 	host.mockResolvedValueOnce('d1_lock_contention')
-	await handleScheduledDispatchQueue(
-		{ messages: [laterLock] } as unknown as MessageBatch<unknown>,
-		env,
+	await runEdge(
+		handleScheduledDispatchQueue(
+			{ messages: [laterLock] } as unknown as MessageBatch<unknown>,
+			env,
+		),
 	)
 	expect(laterLock.retry).toHaveBeenCalledWith({ delaySeconds: 30 })
 	expect(laterLock.ack).not.toHaveBeenCalled()

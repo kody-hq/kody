@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import * as Duration from 'effect/Duration'
+import * as Result from 'effect/Result'
+import * as Cause from 'effect/Cause'
+import * as Exit from 'effect/Exit'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	applyPacedRestoreDrillSentryScope,
@@ -12,7 +21,6 @@ import {
 	parseScheduledLaneMessage,
 	resolveScheduledLaneQueueAction,
 	type ScheduledLaneMessage,
-	type ScheduledLaneOutcome,
 } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 import type { JobsWorkerEnv } from './env.ts'
 import { runJobScheduleWatchdogTick } from './watchdog.ts'
@@ -23,68 +31,81 @@ import { runJobScheduleWatchdogTick } from './watchdog.ts'
  * lanes welded to the main worker's subsystems) is forwarded to
  * `JobsHost.runScheduledLane`, which applies its own failure isolation.
  */
-export async function runScheduledLaneWithFailureIsolation(input: {
-	env: JobsWorkerEnv
-	message: ScheduledLaneMessage
-}): Promise<ScheduledLaneOutcome> {
+export const runScheduledLaneWithFailureIsolation = Effect.fn(
+	'jobsSchedule.runScheduledLaneWithFailureIsolation',
+)(function* (input: { env: JobsWorkerEnv; message: ScheduledLaneMessage }) {
 	const scheduledAt = new Date(input.message.scheduledTime)
-	try {
-		if (isJobsWorkerLocalLane(input.message.lane)) {
-			await runJobScheduleWatchdogTick({
-				env: input.env,
-				now: scheduledAt,
-			})
-			return 'completed'
-		}
-		return await input.env.HOST.runScheduledLane(input.message)
-	} catch (error) {
-		if (isRetryableD1LockError(error)) {
-			console.warn(
-				`scheduled_lane_d1_lock_contention lane=${input.message.lane}`,
-				error,
+	const lane = isJobsWorkerLocalLane(input.message.lane)
+		? runJobScheduleWatchdogTick({ env: input.env, now: scheduledAt }).pipe(
+				Effect.as('completed' as const),
 			)
-			return 'd1_lock_contention'
-		}
-		console.error(`scheduled_lane_failed lane=${input.message.lane}`, error)
-		// The main worker reports drill errors itself; anything reaching here is
-		// a platform reset (OOM / CPU / wall) of the RPC, so look up where the
-		// drill was and give it the drill fingerprint instead of the generic one.
-		const drillCheckpoint =
-			input.message.lane === pacedRestoreDrillLane
-				? await readDrillCheckpoint(input.env)
-				: undefined
-		Sentry.withScope((scope) => {
-			scope.setTag('scheduled.lane', input.message.lane)
-			scope.setContext('scheduled', {
-				lane: input.message.lane,
-				scheduledTime: scheduledAt.toISOString(),
-				cron: input.message.cron,
-			})
-			if (drillCheckpoint !== undefined) {
-				applyPacedRestoreDrillSentryScope(scope, {
-					kind: classifyPacedRestoreDrillFailure(error),
-					checkpoint: drillCheckpoint,
-				})
-			}
-			Sentry.captureException(error)
+		: outbound(
+				'jobsSchedule.runHostLane',
+				() => input.env.HOST.runScheduledLane(input.message),
+				{
+					// The host lane owns its own runtime budget, including workflows.
+					timeout: Duration.infinity,
+				},
+			).pipe(Effect.mapError(outboundCause))
+	const outcome = yield* Effect.exit(lane)
+	if (Exit.isSuccess(outcome)) return outcome.value
+	const error = Cause.squash(outcome.cause)
+	if (isRetryableD1LockError(error)) {
+		console.warn(
+			`scheduled_lane_d1_lock_contention lane=${input.message.lane}`,
+			error,
+		)
+		return 'd1_lock_contention' as const
+	}
+	console.error(`scheduled_lane_failed lane=${input.message.lane}`, error)
+	// The main worker reports drill errors itself; anything reaching here is
+	// a platform reset (OOM / CPU / wall) of the RPC, so look up where the
+	// drill was and give it the drill fingerprint instead of the generic one.
+	const drillCheckpoint =
+		input.message.lane === pacedRestoreDrillLane
+			? yield* readDrillCheckpoint(input.env)
+			: undefined
+	Sentry.withScope((scope) => {
+		scope.setTag('scheduled.lane', input.message.lane)
+		scope.setContext('scheduled', {
+			lane: input.message.lane,
+			scheduledTime: scheduledAt.toISOString(),
+			cron: input.message.cron,
 		})
-		return 'failed'
-	}
-}
+		if (drillCheckpoint !== undefined) {
+			applyPacedRestoreDrillSentryScope(scope, {
+				kind: classifyPacedRestoreDrillFailure(error),
+				checkpoint: drillCheckpoint,
+			})
+		}
+		Sentry.captureException(error)
+	})
+	return 'failed' as const
+})
 
-async function readDrillCheckpoint(env: JobsWorkerEnv) {
-	try {
-		return await env.HOST.readD1PacedRestoreDrillCheckpoint()
-	} catch (error) {
-		console.warn('dr_d1_paced_restore_drill_checkpoint_read_failed', error)
-		return null
-	}
-}
+const readDrillCheckpoint = Effect.fn('jobsSchedule.readDrillCheckpoint')(
+	function* (env: JobsWorkerEnv) {
+		return yield* outbound(
+			'jobsSchedule.readDrillCheckpoint',
+			() => env.HOST.readD1PacedRestoreDrillCheckpoint(),
+			{ timeout: Duration.infinity },
+		).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn(
+						'dr_d1_paced_restore_drill_checkpoint_read_failed',
+						outboundCause(error),
+					)
+					return null
+				}),
+			),
+		)
+	},
+)
 
-export async function dispatchScheduledLanes(input: {
-	controller: ScheduledController
-	env: JobsWorkerEnv
-}) {
+export const dispatchScheduledLanes = Effect.fn(
+	'jobsSchedule.dispatchScheduledLanes',
+)(function* (input: { controller: ScheduledController; env: JobsWorkerEnv }) {
 	const scheduledAt = new Date(input.controller.scheduledTime)
 	const lanes = getScheduledLaneCadence(scheduledAt)
 	const queue = input.env.SCHEDULED_DISPATCH_QUEUE
@@ -98,7 +119,7 @@ export async function dispatchScheduledLanes(input: {
 	// run for a minute, and that wait must not postpone the dead-letter check
 	// during the outage the check exists to see.
 	for (const lane of inlineLanes) {
-		await runInlineScheduledLane({
+		yield* runInlineScheduledLane({
 			env: input.env,
 			message: {
 				lane,
@@ -108,17 +129,22 @@ export async function dispatchScheduledLanes(input: {
 		})
 	}
 	if (queue) {
-		const failedMessages = await Promise.all(
-			queuedLanes.map(async (lane) => {
-				const message = {
-					lane,
-					scheduledTime: input.controller.scheduledTime,
-					cron: input.controller.cron,
-				} satisfies ScheduledLaneMessage
-				try {
-					await queue.send(message)
-					return null
-				} catch (error) {
+		const failedMessages = yield* Effect.forEach(
+			queuedLanes,
+			(lane) =>
+				Effect.gen(function* () {
+					const message = {
+						lane,
+						scheduledTime: input.controller.scheduledTime,
+						cron: input.controller.cron,
+					} satisfies ScheduledLaneMessage
+					const sent = yield* Effect.result(
+						outbound('jobsSchedule.dispatchLane', () => queue.send(message), {
+							timeout: Duration.infinity,
+						}),
+					)
+					if (Result.isSuccess(sent)) return null
+					const error = outboundCause(sent.failure)
 					console.error(`scheduled_lane_dispatch_failed lane=${lane}`, error)
 					Sentry.withScope((scope) => {
 						scope.setTag('scheduled.lane', lane)
@@ -130,37 +156,35 @@ export async function dispatchScheduledLanes(input: {
 						Sentry.captureException(error)
 					})
 					return message
-				}
-			}),
+				}),
+			{ concurrency: 'unbounded' },
 		)
 		for (const message of failedMessages) {
 			if (!message) continue
-			await runInlineScheduledLane({
+			yield* runInlineScheduledLane({
 				env: input.env,
 				message,
 			})
 		}
 	}
-}
+})
 
-async function runInlineScheduledLane(input: {
-	env: JobsWorkerEnv
-	message: ScheduledLaneMessage
-}) {
-	const outcome = await runScheduledLaneWithFailureIsolation(input)
-	if (outcome === 'completed') return
-	console.error(`scheduled_lane_inline_${outcome}`, {
-		lane: input.message.lane,
-		scheduledTime: input.message.scheduledTime,
-		cron: input.message.cron,
-		outcome,
-	})
-}
+const runInlineScheduledLane = Effect.fn('jobsSchedule.runInlineScheduledLane')(
+	function* (input: { env: JobsWorkerEnv; message: ScheduledLaneMessage }) {
+		const outcome = yield* runScheduledLaneWithFailureIsolation(input)
+		if (outcome === 'completed') return
+		console.error(`scheduled_lane_inline_${outcome}`, {
+			lane: input.message.lane,
+			scheduledTime: input.message.scheduledTime,
+			cron: input.message.cron,
+			outcome,
+		})
+	},
+)
 
-export async function handleScheduledDispatchQueue(
-	batch: MessageBatch<unknown>,
-	env: JobsWorkerEnv,
-) {
+export const handleScheduledDispatchQueue = Effect.fn(
+	'jobsSchedule.handleScheduledDispatchQueue',
+)(function* (batch: MessageBatch<unknown>, env: JobsWorkerEnv) {
 	for (const queueMessage of batch.messages) {
 		const message = parseScheduledLaneMessage(queueMessage.body)
 		if (!message) {
@@ -170,7 +194,7 @@ export async function handleScheduledDispatchQueue(
 			queueMessage.ack()
 			continue
 		}
-		const outcome = await runScheduledLaneWithFailureIsolation({
+		const outcome = yield* runScheduledLaneWithFailureIsolation({
 			env,
 			message,
 		})
@@ -216,4 +240,4 @@ export async function handleScheduledDispatchQueue(
 		}
 		queueMessage.ack()
 	}
-}
+})

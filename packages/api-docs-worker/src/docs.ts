@@ -1,3 +1,7 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { outbound, outboundCause } from '../../shared/src/effect/outbound.ts'
 import { renderApiDocsPage } from './page.ts'
 
 export const defaultOpenApiSpecUrl = 'https://api.kody.codes/openapi.json'
@@ -60,23 +64,31 @@ function copyOpenApiProxyHeaders(upstream: Response) {
 	return headers
 }
 
-async function proxyOpenApiSpec(
+const proxyOpenApiSpec = Effect.fn('apiDocs.proxyOpenApiSpec')(function* (
 	request: Request,
 	specUrl: string,
-): Promise<Response> {
+) {
 	const upstreamHeaders = new Headers({ Accept: 'application/json' })
 	const ifNoneMatch = request.headers.get('If-None-Match')
 	if (ifNoneMatch) upstreamHeaders.set('If-None-Match', ifNoneMatch)
 
-	let upstream: Response
-	try {
-		upstream = await fetch(specUrl, {
-			method: 'GET',
-			headers: upstreamHeaders,
-			redirect: 'follow',
-		})
-	} catch (error) {
-		console.error('api-docs-openapi-fetch-failed', error)
+	const fetched = yield* Effect.result(
+		outbound(
+			'apiDocs.fetchOpenApi',
+			() =>
+				fetch(specUrl, {
+					method: 'GET',
+					headers: upstreamHeaders,
+					redirect: 'follow',
+				}),
+			{ timeout: Duration.infinity },
+		),
+	)
+	if (Result.isFailure(fetched)) {
+		console.error(
+			'api-docs-openapi-fetch-failed',
+			outboundCause(fetched.failure),
+		)
 		return withSecurityHeaders(
 			Response.json(
 				{
@@ -89,6 +101,7 @@ async function proxyOpenApiSpec(
 			),
 		)
 	}
+	const upstream = fetched.success
 
 	if (upstream.status === 304) {
 		return withSecurityHeaders(
@@ -114,14 +127,19 @@ async function proxyOpenApiSpec(
 		)
 	}
 
-	const body = request.method === 'HEAD' ? null : await upstream.arrayBuffer()
+	const body =
+		request.method === 'HEAD'
+			? null
+			: yield* outbound('apiDocs.readOpenApi', () => upstream.arrayBuffer(), {
+					timeout: Duration.infinity,
+				})
 	return withSecurityHeaders(
 		new Response(body, {
 			status: upstream.status,
 			headers: copyOpenApiProxyHeaders(upstream),
 		}),
 	)
-}
+})
 
 function docsHtmlResponse(method: string, specUrl: string) {
 	const html = renderApiDocsPage({
@@ -145,40 +163,41 @@ function docsHtmlResponse(method: string, specUrl: string) {
  * Public docs surface for `api-docs.kody.codes`. Answers `/health`, serves the
  * Scalar shell at `/`, and proxies `/openapi.json` from the configured API.
  */
-export async function handleApiDocsRequest(
-	request: Request,
-	env: ApiDocsWorkerEnv,
-): Promise<Response> {
-	const url = new URL(request.url)
-	if (url.pathname === '/health') {
-		if (request.method !== 'GET' && request.method !== 'HEAD') {
+export const handleApiDocsRequest = Effect.fn('apiDocs.handleApiDocsRequest')(
+	function* (request: Request, env: ApiDocsWorkerEnv) {
+		const url = new URL(request.url)
+		if (url.pathname === '/health') {
+			if (request.method !== 'GET' && request.method !== 'HEAD') {
+				return methodNotAllowed()
+			}
+			return withSecurityHeaders(
+				Response.json(
+					{ ok: true, commit: env.APP_COMMIT_SHA ?? null },
+					{ headers: { 'Cache-Control': 'no-store' } },
+				),
+			)
+		}
+
+		if (
+			!allowedMethods.includes(
+				request.method as (typeof allowedMethods)[number],
+			)
+		) {
 			return methodNotAllowed()
 		}
-		return withSecurityHeaders(
-			Response.json(
-				{ ok: true, commit: env.APP_COMMIT_SHA ?? null },
-				{ headers: { 'Cache-Control': 'no-store' } },
-			),
-		)
-	}
 
-	if (
-		!allowedMethods.includes(request.method as (typeof allowedMethods)[number])
-	) {
-		return methodNotAllowed()
-	}
+		if (url.pathname === openApiProxyPath) {
+			const specUrl = env.OPENAPI_SPEC_URL?.trim() || defaultOpenApiSpecUrl
+			return yield* proxyOpenApiSpec(request, specUrl)
+		}
 
-	if (url.pathname === openApiProxyPath) {
-		const specUrl = env.OPENAPI_SPEC_URL?.trim() || defaultOpenApiSpecUrl
-		return proxyOpenApiSpec(request, specUrl)
-	}
+		if (url.pathname === '/' || url.pathname === '') {
+			return docsHtmlResponse(
+				request.method,
+				env.OPENAPI_SPEC_URL?.trim() || defaultOpenApiSpecUrl,
+			)
+		}
 
-	if (url.pathname === '/' || url.pathname === '') {
-		return docsHtmlResponse(
-			request.method,
-			env.OPENAPI_SPEC_URL?.trim() || defaultOpenApiSpecUrl,
-		)
-	}
-
-	return notFound()
-}
+		return notFound()
+	},
+)

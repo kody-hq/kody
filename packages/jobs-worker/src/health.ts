@@ -1,4 +1,15 @@
-import { runD1WithRetry } from '@kody-internal/shared/d1-retry.ts'
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Result from 'effect/Result'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import {
+	D1AttemptTimeoutError,
+	isRetryableD1LockError,
+} from '@kody-internal/shared/d1-retry.ts'
+import { jobsD1RetrySchedule } from './d1-retry.ts'
 
 /**
  * Liveness and JOBS_DB checks for the jobs worker. The public status page
@@ -34,39 +45,39 @@ type JobsHealthEnv = {
 	APP_COMMIT_SHA?: string
 }
 
-async function checkJobsDb(
+const checkJobsDb = Effect.fn('jobsHealth.checkJobsDb')(function* (
 	db: D1Database | undefined,
-): Promise<JobsHealthComponentResult> {
-	const startedAt = Date.now()
+): Effect.fn.Return<JobsHealthComponentResult> {
+	const startedAt = yield* Clock.currentTimeMillis
 	if (!db) {
 		return { id: 'jobs_db', ok: false, latencyMs: 0, error: 'unavailable' }
 	}
-	let timeoutHandle: ReturnType<typeof setTimeout> | undefined
-	const timeout = new Promise<'timeout'>((resolve) => {
-		timeoutHandle = setTimeout(
-			() => resolve('timeout'),
-			componentCheckTimeoutMs,
-		)
-	})
-	try {
-		const outcome = await Promise.race([
-			runD1WithRetry(
-				() => db.prepare('SELECT 1').first(),
-				d1CheckRetryOptions,
-			).then(() => 'ok' as const),
-			timeout,
-		])
-		const latencyMs = Date.now() - startedAt
-		if (outcome === 'timeout') {
-			console.warn(
-				'jobs-health-component-timeout',
-				JSON.stringify({ id: 'jobs_db' }),
-			)
-			return { id: 'jobs_db', ok: false, latencyMs, error: 'timeout' }
-		}
-		return { id: 'jobs_db', ok: true, latencyMs }
-	} catch (error) {
-		const latencyMs = Date.now() - startedAt
+	const outcome = yield* Effect.result(
+		outbound('jobsHealth.probeD1', () => db.prepare('SELECT 1').first(), {
+			timeout: d1CheckRetryOptions.attemptTimeoutMs,
+		}).pipe(
+			Effect.mapError((error) =>
+				error.reason === 'timeout'
+					? new D1AttemptTimeoutError(d1CheckRetryOptions.attemptTimeoutMs)
+					: outboundCause(error),
+			),
+			Effect.retry({
+				schedule: jobsD1RetrySchedule,
+				times: d1CheckRetryOptions.maxAttempts - 1,
+				while: (error) =>
+					error instanceof D1AttemptTimeoutError ||
+					isRetryableD1LockError(error),
+			}),
+			Effect.as('ok' as const),
+			Effect.timeoutOrElse({
+				duration: componentCheckTimeoutMs,
+				orElse: () => Effect.succeed('timeout' as const),
+			}),
+		),
+	)
+	const latencyMs = (yield* Clock.currentTimeMillis) - startedAt
+	if (Result.isFailure(outcome)) {
+		const error = outcome.failure
 		console.warn(
 			'jobs-health-component-failed',
 			JSON.stringify({
@@ -75,27 +86,32 @@ async function checkJobsDb(
 			}),
 		)
 		return { id: 'jobs_db', ok: false, latencyMs, error: 'error' }
-	} finally {
-		clearTimeout(timeoutHandle)
 	}
-}
+	if (outcome.success === 'timeout') {
+		console.warn(
+			'jobs-health-component-timeout',
+			JSON.stringify({ id: 'jobs_db' }),
+		)
+		return { id: 'jobs_db', ok: false, latencyMs, error: 'timeout' }
+	}
+	return { id: 'jobs_db', ok: true, latencyMs }
+})
 
-export async function collectJobsHealthComponents(
-	env: JobsHealthEnv,
-): Promise<JobsHealthComponentsReport> {
-	const jobsDb = await checkJobsDb(env.JOBS_DB)
+export const collectJobsHealthComponents = Effect.fn(
+	'jobsHealth.collectJobsHealthComponents',
+)(function* (env: JobsHealthEnv): Effect.fn.Return<JobsHealthComponentsReport> {
+	const jobsDb = yield* checkJobsDb(env.JOBS_DB)
 	return {
 		ok: jobsDb.ok,
 		commit: env.APP_COMMIT_SHA ?? null,
-		checkedAt: new Date().toISOString(),
+		checkedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 		components: [jobsDb],
 	}
-}
+})
 
-export async function handleJobsHealthRequest(
-	request: Request,
-	env: JobsHealthEnv,
-): Promise<Response | null> {
+export const handleJobsHealthRequest = Effect.fn(
+	'jobsHealth.handleJobsHealthRequest',
+)(function* (request: Request, env: JobsHealthEnv) {
 	const url = new URL(request.url)
 	if (url.pathname === '/health') {
 		return Response.json(
@@ -104,11 +120,11 @@ export async function handleJobsHealthRequest(
 		)
 	}
 	if (url.pathname === '/health/components') {
-		const report = await collectJobsHealthComponents(env)
+		const report = yield* collectJobsHealthComponents(env)
 		return Response.json(report, {
 			status: report.ok ? 200 : 503,
 			headers: noStoreHeaders,
 		})
 	}
 	return null
-}
+})

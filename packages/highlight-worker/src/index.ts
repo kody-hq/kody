@@ -1,3 +1,13 @@
+// effect-edge: Worker fetch handler
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '../../shared/src/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+	OutboundCallError,
+} from '../../shared/src/effect/outbound.ts'
 import {
 	highlightCacheHeaderName,
 	highlightServiceOrigin,
@@ -46,83 +56,110 @@ function parseSnippets(
 	return body.snippets
 }
 
-async function highlightTokenCache() {
-	return caches.open(highlightCacheName)
-}
+const highlightTokenCache = () =>
+	outbound('highlight.openTokenCache', () => caches.open(highlightCacheName), {
+		timeout: Duration.infinity,
+	})
 
-async function readCachedResults(
-	snippets: Array<HighlightSnippet>,
-): Promise<Array<HighlightedCode> | null> {
-	try {
-		const cache = await highlightTokenCache()
-		const cached = await cache.match(await highlightCacheRequest(snippets))
-		if (!cached?.ok) return null
-		const body = (await cached.json()) as { results?: unknown }
-		if (!Array.isArray(body.results)) return null
-		return body.results as Array<HighlightedCode>
-	} catch {
-		return null
-	}
-}
-
-async function writeCachedResults(
-	snippets: Array<HighlightSnippet>,
-	results: Array<HighlightedCode>,
-) {
-	try {
-		const cache = await highlightTokenCache()
-		await cache.put(
-			await highlightCacheRequest(snippets),
-			new Response(JSON.stringify({ results }), {
-				headers: {
-					'content-type': 'application/json',
-					'cache-control': 'public, max-age=86400',
-				},
-			}),
+const readCachedResults = Effect.fn('highlight.readCachedResults')(
+	function* (snippets: Array<HighlightSnippet>) {
+		const cache = yield* highlightTokenCache()
+		const key = yield* highlightCacheRequest(snippets)
+		const cached = yield* outbound(
+			'highlight.matchTokenCache',
+			() => cache.match(key),
+			{
+				timeout: Duration.infinity,
+			},
 		)
-	} catch (error) {
-		console.debug('highlight-worker-cache-write-failed', error)
+		if (!cached?.ok) return null
+		const body = (yield* outbound(
+			'highlight.readTokenCache',
+			() => cached.json(),
+			{
+				timeout: Duration.infinity,
+			},
+		)) as { results?: unknown }
+		if (!Array.isArray(body?.results)) return null
+		return body.results as Array<HighlightedCode>
+	},
+	Effect.catch(() => Effect.succeed(null)),
+)
+
+const writeCachedResults = Effect.fn('highlight.writeCachedResults')(
+	function* (
+		snippets: Array<HighlightSnippet>,
+		results: Array<HighlightedCode>,
+	) {
+		const cache = yield* highlightTokenCache()
+		const key = yield* highlightCacheRequest(snippets)
+		const response = new Response(JSON.stringify({ results }), {
+			headers: {
+				'content-type': 'application/json',
+				'cache-control': 'public, max-age=86400',
+			},
+		})
+		yield* outbound('highlight.putTokenCache', () => cache.put(key, response), {
+			timeout: Duration.infinity,
+		})
+	},
+	Effect.catch((error) =>
+		Effect.sync(() => {
+			console.debug(
+				'highlight-worker-cache-write-failed',
+				error instanceof OutboundCallError ? outboundCause(error) : error,
+			)
+		}),
+	),
+)
+
+const fetchHighlight = Effect.fn('highlight.fetch')(function* (
+	request: Request,
+	env: HighlightWorkerEnv,
+) {
+	const health = handleHighlightHealthRequest(request, env)
+	if (health) return health
+
+	const url = new URL(request.url)
+	if (request.method !== 'POST' || url.pathname !== '/highlight') {
+		return new Response('Not found', { status: 404 })
 	}
-}
+	// Only the HIGHLIGHT service binding (which addresses the internal
+	// origin) may tokenize; the public workers.dev URL serves /health only.
+	if (url.hostname !== serviceHostname) {
+		return new Response('Not found', { status: 404 })
+	}
+
+	const parsed = yield* Effect.result(
+		outbound('highlight.readRequest', () => request.json(), {
+			timeout: Duration.infinity,
+		}),
+	)
+	if (Result.isFailure(parsed)) {
+		return Response.json({ error: 'Invalid JSON.' }, { status: 400 })
+	}
+	const snippets = parseSnippets(parsed.success)
+	if (!snippets) {
+		return Response.json({ error: 'Expected { snippets }.' }, { status: 400 })
+	}
+	if (snippets === 'too_large') {
+		return Response.json(
+			{ error: 'Too many snippets or characters.' },
+			{ status: 413 },
+		)
+	}
+
+	const cached = yield* readCachedResults(snippets)
+	if (cached) return highlightJsonResponse(cached, 'hit')
+
+	const results = tokenizeSnippets(snippets)
+	yield* writeCachedResults(snippets, results)
+	return highlightJsonResponse(results, 'miss')
+})
 
 const handler = {
-	async fetch(request: Request, env: HighlightWorkerEnv) {
-		const health = handleHighlightHealthRequest(request, env)
-		if (health) return health
-
-		const url = new URL(request.url)
-		if (request.method !== 'POST' || url.pathname !== '/highlight') {
-			return new Response('Not found', { status: 404 })
-		}
-		// Only the HIGHLIGHT service binding (which addresses the internal
-		// origin) may tokenize; the public workers.dev URL serves /health only.
-		if (url.hostname !== serviceHostname) {
-			return new Response('Not found', { status: 404 })
-		}
-
-		let parsed: unknown
-		try {
-			parsed = await request.json()
-		} catch {
-			return Response.json({ error: 'Invalid JSON.' }, { status: 400 })
-		}
-		const snippets = parseSnippets(parsed)
-		if (!snippets) {
-			return Response.json({ error: 'Expected { snippets }.' }, { status: 400 })
-		}
-		if (snippets === 'too_large') {
-			return Response.json(
-				{ error: 'Too many snippets or characters.' },
-				{ status: 413 },
-			)
-		}
-
-		const cached = await readCachedResults(snippets)
-		if (cached) return highlightJsonResponse(cached, 'hit')
-
-		const results = tokenizeSnippets(snippets)
-		await writeCachedResults(snippets, results)
-		return highlightJsonResponse(results, 'miss')
+	fetch(request: Request, env: HighlightWorkerEnv) {
+		return runEdge(fetchHighlight(request, env))
 	},
 } satisfies ExportedHandler<HighlightWorkerEnv>
 

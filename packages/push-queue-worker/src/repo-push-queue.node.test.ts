@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
@@ -74,24 +76,32 @@ function createMemoryStore() {
 		if (state.fenced) throw new Error('Durable Object storage fenced')
 	}
 	const store: RepoPushQueueStore = {
-		async putChunk(entryId, index, bytes) {
-			assertLive()
-			state.puts += 1
-			state.maxChunkBytes = Math.max(state.maxChunkBytes, bytes.byteLength)
-			chunks.set(`${entryId}:${index}`, bytes.slice())
+		putChunk(entryId, index, bytes) {
+			return Effect.sync(() => {
+				assertLive()
+				state.puts += 1
+				state.maxChunkBytes = Math.max(state.maxChunkBytes, bytes.byteLength)
+				chunks.set(`${entryId}:${index}`, bytes.slice())
+			})
 		},
-		async getChunk(entryId, index) {
-			assertLive()
-			return chunks.get(`${entryId}:${index}`)
+		getChunk(entryId, index) {
+			return Effect.sync(() => {
+				assertLive()
+				return chunks.get(`${entryId}:${index}`)
+			})
 		},
-		async deleteEntry(entryId, chunkCount) {
-			assertLive()
-			for (let index = 0; index < chunkCount; index += 1) {
-				chunks.delete(`${entryId}:${index}`)
-			}
+		deleteEntry(entryId, chunkCount) {
+			return Effect.sync(() => {
+				assertLive()
+				for (let index = 0; index < chunkCount; index += 1) {
+					chunks.delete(`${entryId}:${index}`)
+				}
+			})
 		},
-		async sync() {
-			assertLive()
+		sync() {
+			return Effect.sync(() => {
+				assertLive()
+			})
 		},
 	}
 	return { store, chunks, state }
@@ -161,14 +171,22 @@ test('pushes from separate isolates share one FIFO and reach Artifacts one at a 
 	// Every origin isolate resolves the same Durable Object by source id.
 	const namespace = {
 		idFromName: (name: string) => name,
-		get: () => ({ fetch: (request: Request) => queue.handle(request) }),
+		get: () => ({
+			fetch: (request: Request) => runEdge(queue.handle(request)),
+		}),
 	} as unknown as DurableObjectNamespace
 
-	const isolateA = routeToRepoPushQueue(pushRequest('push-1'), namespace)
+	const isolateA = runEdge(
+		routeToRepoPushQueue(pushRequest('push-1'), namespace),
+	)
 	await settle()
-	const isolateB = routeToRepoPushQueue(pushRequest('push-2'), namespace)
+	const isolateB = runEdge(
+		routeToRepoPushQueue(pushRequest('push-2'), namespace),
+	)
 	await settle()
-	const isolateC = routeToRepoPushQueue(pushRequest('push-3'), namespace)
+	const isolateC = runEdge(
+		routeToRepoPushQueue(pushRequest('push-3'), namespace),
+	)
 	await settle()
 
 	expect(sent).toEqual(['push-1'])
@@ -216,13 +234,13 @@ test('every accepted response reports queue depth on arrival and Durable Object 
 		},
 	})
 
-	const first = queue.handle(pushRequest('push-1'))
+	const first = runEdge(queue.handle(pushRequest('push-1')))
 	await settle()
 	clock += 100
-	const second = queue.handle(pushRequest('push-2'))
+	const second = runEdge(queue.handle(pushRequest('push-2')))
 	await settle()
 	clock += 50
-	const full = await queue.handle(pushRequest('push-3'))
+	const full = await runEdge(queue.handle(pushRequest('push-3')))
 	expect(full.status).toBe(503)
 	expect(full.headers.get(repoPushQueueOutcomeHeader)).toBe('full')
 	expect(full.headers.get(repoPushQueueDepthHeader)).toBe('2')
@@ -239,8 +257,12 @@ test('every accepted response reports queue depth on arrival and Durable Object 
 	expect(secondResponse.headers.get(repoPushQueueDepthHeader)).toBe('1')
 	expect(secondResponse.headers.get(repoPushQueueWallMsHeader)).toBe('1550')
 
-	const invalid = await queue.handle(
-		pushRequest('x', { [repoPushQueueUpstreamHeader]: 'https://evil.test/x' }),
+	const invalid = await runEdge(
+		queue.handle(
+			pushRequest('x', {
+				[repoPushQueueUpstreamHeader]: 'https://evil.test/x',
+			}),
+		),
 	)
 	expect(invalid.status).toBe(400)
 	expect(invalid.headers.get(repoPushQueueDepthHeader)).toBeNull()
@@ -257,12 +279,12 @@ test('a push joins the queue only after its pack has fully landed', async () => 
 		},
 	})
 	const slow = manualStream()
-	const slowPush = queue.handle(pushRequest(slow.stream))
+	const slowPush = runEdge(queue.handle(pushRequest(slow.stream)))
 	slow.controller.enqueue(new TextEncoder().encode('slow-'))
 	await settle()
 	expect(chunks.size).toBe(0)
 
-	const fast = await queue.handle(pushRequest('fast'))
+	const fast = await runEdge(queue.handle(pushRequest('fast')))
 	expect(fast.status).toBe(200)
 	expect(sent).toEqual(['fast'])
 
@@ -286,10 +308,10 @@ test('a landed push keeps its spot when the caller goes away', async () => {
 			return new Response('ok', { status: 200 })
 		},
 	})
-	const firstPush = queue.handle(pushRequest('first'))
+	const firstPush = runEdge(queue.handle(pushRequest('first')))
 	await settle()
 	// Origin isolate dies after the handoff: nobody awaits this response.
-	void queue.handle(pushRequest('abandoned'))
+	void runEdge(queue.handle(pushRequest('abandoned')))
 	await settle()
 	first.resolve()
 	await firstPush
@@ -310,7 +332,7 @@ test('a handoff that dies before landing is never enqueued and leaves no chunks'
 		},
 	})
 	const broken = manualStream()
-	const pending = queue.handle(pushRequest(broken.stream))
+	const pending = runEdge(queue.handle(pushRequest(broken.stream)))
 	broken.controller.enqueue(new TextEncoder().encode('partial-pack'))
 	await settle()
 	broken.controller.error(new Error('client disconnected'))
@@ -339,7 +361,7 @@ test('busy Artifacts is retried inside the queue and never surfaces raw', async 
 			return new Response('0000unpack ok\n', { status: 200 })
 		},
 	})
-	const response = await queue.handle(pushRequest('pack'))
+	const response = await runEdge(queue.handle(pushRequest('pack')))
 	expect(response.status).toBe(200)
 	expect(await response.text()).toBe('0000unpack ok\n')
 	expect(response.headers.get(repoPushQueueAttemptsHeader)).toBe('3')
@@ -368,7 +390,7 @@ test('in-band HTTP 200 busy (sideband fatal pkt-line) is retried inside the queu
 			return new Response('000eunpack ok\n0000', { status: 200 })
 		},
 	})
-	const response = await queue.handle(pushRequest('pack'))
+	const response = await runEdge(queue.handle(pushRequest('pack')))
 	expect(response.status).toBe(200)
 	const text = await response.text()
 	expect(text).toBe('000eunpack ok\n0000')
@@ -388,7 +410,7 @@ test('non-fast-forward and other upstream rejections pass through unchanged', as
 				},
 			}),
 	})
-	const response = await queue.handle(pushRequest('pack'))
+	const response = await runEdge(queue.handle(pushRequest('pack')))
 	expect(response.status).toBe(200)
 	expect(await response.text()).toBe(reportStatus)
 	expect(response.headers.get('Content-Type')).toBe(
@@ -399,7 +421,7 @@ test('non-fast-forward and other upstream rejections pass through unchanged', as
 		store,
 		fetch: async () => new Response('forbidden', { status: 403 }),
 	})
-	const deniedResponse = await denied.handle(pushRequest('pack'))
+	const deniedResponse = await runEdge(denied.handle(pushRequest('pack')))
 	expect(deniedResponse.status).toBe(403)
 	expect(await deniedResponse.text()).toBe('forbidden')
 })
@@ -421,8 +443,8 @@ test('the 90s budget returns a clean 503 and is checked before every send', asyn
 			return new Response(busyBody, { status: 409 })
 		},
 	})
-	const first = queue.handle(pushRequest('first'))
-	const second = queue.handle(pushRequest('second'))
+	const first = runEdge(queue.handle(pushRequest('first')))
+	const second = runEdge(queue.handle(pushRequest('second')))
 	const [firstResponse, secondResponse] = await Promise.all([first, second])
 
 	expect(clock).toBeGreaterThanOrEqual(90_000)
@@ -454,14 +476,14 @@ test('drain: the in-flight push finishes after a new version fences storage; que
 			return new Response(`ok ${text}`, { status: 200 })
 		},
 	})
-	const running = queue.handle(pushRequest('in-flight'))
+	const running = runEdge(queue.handle(pushRequest('in-flight')))
 	await settle()
-	const queued = queue.handle(pushRequest('queued'))
+	const queued = runEdge(queue.handle(pushRequest('queued')))
 	await settle()
 
 	// New version takes over: this instance loses storage access.
 	state.fenced = true
-	const late = await queue.handle(pushRequest('late'))
+	const late = await runEdge(queue.handle(pushRequest('late')))
 	expect(late.status).toBe(503)
 	expect(late.headers.get(repoPushQueueOutcomeHeader)).toBe('unavailable')
 
@@ -509,7 +531,7 @@ test('packs are chunked under the per-value storage cap and deleted after the pu
 		},
 	})
 	const pack = new Uint8Array(2_560).fill(7)
-	const response = await queue.handle(pushRequest(pack))
+	const response = await runEdge(queue.handle(pushRequest(pack)))
 	expect(response.status).toBe(200)
 	expect(received).toBe(2_560)
 	expect(state.puts).toBe(3)
@@ -524,14 +546,14 @@ test('oversized packs get 413 and a full queue gets a retryable 503', async () =
 		limits: { bodyLimitBytes: 8, chunkBytes: 4, maxEntries: 1 },
 		fetch: async () => new Response('ok'),
 	})
-	const tooLarge = await queue.handle(pushRequest('0123456789'))
+	const tooLarge = await runEdge(queue.handle(pushRequest('0123456789')))
 	expect(tooLarge.status).toBe(413)
 	expect(chunks.size).toBe(0)
 
 	const hold = manualStream()
-	const holding = queue.handle(pushRequest(hold.stream))
+	const holding = runEdge(queue.handle(pushRequest(hold.stream)))
 	await settle()
-	const full = await queue.handle(pushRequest('next'))
+	const full = await runEdge(queue.handle(pushRequest('next')))
 	expect(full.status).toBe(503)
 	expect(full.headers.get(repoPushQueueOutcomeHeader)).toBe('full')
 	hold.controller.close()
@@ -551,7 +573,7 @@ test('Artifacts sends never follow redirects and busy attempts are aborted befor
 				: new Response('000eunpack ok\n0000')
 		},
 	})
-	const response = await queue.handle(pushRequest('pack'))
+	const response = await runEdge(queue.handle(pushRequest('pack')))
 	expect(response.status).toBe(200)
 	expect(inits.map((init) => init.redirect)).toEqual(['manual', 'manual'])
 	expect(inits.map((init) => init.signal?.aborted)).toEqual([true, false])
@@ -573,13 +595,15 @@ test('the token is only forwarded to the Artifacts host', async () => {
 		'http://acct.artifacts.cloudflare.net/git/repo.git/git-receive-pack',
 		'https://user:pw@acct.artifacts.cloudflare.net/git/repo.git/git-receive-pack',
 	]) {
-		const response = await queue.handle(
-			pushRequest('pack', { [repoPushQueueUpstreamHeader]: foreign }),
+		const response = await runEdge(
+			queue.handle(
+				pushRequest('pack', { [repoPushQueueUpstreamHeader]: foreign }),
+			),
 		)
 		expect(response.status).toBe(400)
 	}
 	expect(calls).toBe(0)
-	expect((await queue.handle(pushRequest('pack'))).status).toBe(200)
+	expect((await runEdge(queue.handle(pushRequest('pack')))).status).toBe(200)
 	expect(calls).toBe(1)
 })
 
@@ -604,11 +628,11 @@ test('a stalled report-status body is aborted and the queue moves on', async () 
 			return new Response(body, { status: 200 })
 		},
 	})
-	const stalled = queue.handle(pushRequest('first'))
+	const stalled = runEdge(queue.handle(pushRequest('first')))
 	// The first push's deadline is 10ms away when it is sent; the second
 	// arrives with a fresh budget.
 	clock = 990
-	const next = queue.handle(pushRequest('second'))
+	const next = runEdge(queue.handle(pushRequest('second')))
 	const stalledResponse = await stalled
 	expect(stalledResponse.status).toBe(503)
 	expect(stalledResponse.headers.get(repoPushQueueOutcomeHeader)).toBe(
@@ -632,21 +656,21 @@ test('a rejected landing releases only the bytes it reserved', async () => {
 		fetch: async () => new Response('ok'),
 	})
 	const holder = manualStream()
-	const holding = queue.handle(pushRequest(holder.stream))
+	const holding = runEdge(queue.handle(pushRequest(holder.stream)))
 	holder.controller.enqueue(new TextEncoder().encode('123456'))
 	await settle()
 
-	const oversized = await queue.handle(pushRequest('0123456789AB'))
+	const oversized = await runEdge(queue.handle(pushRequest('0123456789AB')))
 	expect(oversized.status).toBe(413)
 
 	// The holder still reserves 6 of 8 bytes, so another 6 must not fit.
-	const overCap = await queue.handle(pushRequest('abcdef'))
+	const overCap = await runEdge(queue.handle(pushRequest('abcdef')))
 	expect(overCap.status).toBe(503)
 	expect(overCap.headers.get(repoPushQueueOutcomeHeader)).toBe('full')
 
 	holder.controller.close()
 	expect((await holding).status).toBe(200)
-	expect((await queue.handle(pushRequest('abcdef'))).status).toBe(200)
+	expect((await runEdge(queue.handle(pushRequest('abcdef')))).status).toBe(200)
 })
 
 test('a landing that times out mid-write waits for the write before cleanup', async () => {
@@ -654,9 +678,11 @@ test('a landing that times out mid-write waits for the write before cleanup', as
 	const gate = deferred()
 	const store: RepoPushQueueStore = {
 		...memory.store,
-		async putChunk(entryId, index, bytes) {
-			await gate.promise
-			await memory.store.putChunk(entryId, index, bytes)
+		putChunk(entryId, index, bytes) {
+			return Effect.gen(function* () {
+				yield* Effect.promise(() => gate.promise)
+				yield* memory.store.putChunk(entryId, index, bytes)
+			})
 		},
 	}
 	const queue = new RepoPushQueue({
@@ -664,7 +690,7 @@ test('a landing that times out mid-write waits for the write before cleanup', as
 		limits: { budgetMs: 5, chunkBytes: 4 },
 		fetch: async () => new Response('ok'),
 	})
-	const landing = queue.handle(pushRequest('abcd'))
+	const landing = runEdge(queue.handle(pushRequest('abcd')))
 	await new Promise((resolve) => setTimeout(resolve, 30))
 	gate.resolve()
 	const response = await landing
@@ -683,12 +709,14 @@ test('gateway rejects malformed handoffs and maps a dead Durable Object to a ret
 			},
 		}),
 	} as unknown as DurableObjectNamespace
-	const badSource = await routeToRepoPushQueue(
-		pushRequest('x', { [repoPushQueueSourceIdHeader]: 'nope' }),
-		throwing,
+	const badSource = await runEdge(
+		routeToRepoPushQueue(
+			pushRequest('x', { [repoPushQueueSourceIdHeader]: 'nope' }),
+			throwing,
+		),
 	)
 	expect(badSource.status).toBe(400)
-	const dead = await routeToRepoPushQueue(pushRequest('x'), throwing)
+	const dead = await runEdge(routeToRepoPushQueue(pushRequest('x'), throwing))
 	expect(dead.status).toBe(503)
 	expect(dead.headers.get('Retry-After')).toBe('2')
 	expect(dead.headers.get(repoPushQueueOutcomeHeader)).toBe('unavailable')
@@ -714,21 +742,25 @@ test('stale old-sha is rejected locally with report-status and never reaches Art
 			})
 		},
 	})
-	const first = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
-			]),
+	const first = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(first.status).toBe(200)
 	expect(calls).toBe(1)
 
-	const stale = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' },
-			]),
+	const stale = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(stale.status).toBe(200)
@@ -755,18 +787,22 @@ test('fresh push after a landed tip is still sent to Artifacts', async () => {
 			})
 		},
 	})
-	await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
-			]),
+	await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
-	const fresh = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidB, newOid: oidC, ref: 'refs/heads/main' },
-			]),
+	const fresh = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidB, newOid: oidC, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(fresh.status).toBe(200)
@@ -787,22 +823,26 @@ test('mixed multi-ref: all known-stale rejects locally; any cache-miss falls thr
 			)
 		},
 	})
-	await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/feature' },
-			]),
+	await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
+					{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/feature' },
+				]),
+			),
 		),
 	)
 	expect(calls).toBe(1)
 
-	const bothStale = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' },
-				{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/feature' },
-			]),
+	const bothStale = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' },
+					{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/feature' },
+				]),
+			),
 		),
 	)
 	expect(calls).toBe(1)
@@ -810,12 +850,14 @@ test('mixed multi-ref: all known-stale rejects locally; any cache-miss falls thr
 	expect(bothStaleBody).toContain('ng refs/heads/main fetch first\n')
 	expect(bothStaleBody).toContain('ng refs/heads/feature fetch first\n')
 
-	const mixed = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' },
-				{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/other' },
-			]),
+	const mixed = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' },
+					{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/other' },
+				]),
+			),
 		),
 	)
 	expect(mixed.status).toBe(200)
@@ -834,19 +876,23 @@ test('known-stale without report-status falls through instead of synthesizing st
 			})
 		},
 	})
-	await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
-			]),
+	await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(calls).toBe(1)
-	const noStatus = await queue.handle(
-		pushRequest(
-			receivePackRequestBody(
-				[{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' }],
-				'side-band-64k',
+	const noStatus = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody(
+					[{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' }],
+					'side-band-64k',
+				),
 			),
 		),
 	)
@@ -866,19 +912,23 @@ test('a no-op land does not wedge later pushes from that tip', async () => {
 			})
 		},
 	})
-	await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidA, ref: 'refs/heads/main' },
-			]),
+	await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidA, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(calls).toBe(1)
-	const next = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
-			]),
+	const next = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(next.status).toBe(200)
@@ -897,27 +947,33 @@ test('a force-push rewind to a historical tip falls through to Artifacts', async
 			})
 		},
 	})
-	await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
-			]),
+	await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
-	await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidB, newOid: oidC, ref: 'refs/heads/main' },
-			]),
+	await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidB, newOid: oidC, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(calls).toBe(2)
 	// Outside force-push reset main back to oidA; client fetched and pushes on.
-	const rewind = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidD, ref: 'refs/heads/main' },
-			]),
+	const rewind = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidD, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(rewind.status).toBe(200)
@@ -942,20 +998,24 @@ test('an outside-writer tip does not wedge the cache after the client fetches', 
 			})
 		},
 	})
-	await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
-			]),
+	await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(calls).toBe(1)
 	// Outside writer moved main to oidC. Client fetched oidC and pushes onward.
-	const afterOutside = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidC, newOid: oidD, ref: 'refs/heads/main' },
-			]),
+	const afterOutside = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidC, newOid: oidD, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(afterOutside.status).toBe(200)
@@ -989,30 +1049,36 @@ test('Artifacts ng clears the landed tip so a later fetch-based push can send', 
 			})
 		},
 	})
-	await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
-			]),
+	await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	// Cache tip is oidB; client still thinks tip is oidB but Artifacts moved.
-	const rejected = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidB, newOid: oidC, ref: 'refs/heads/main' },
-			]),
+	const rejected = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidB, newOid: oidC, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(rejected.status).toBe(200)
 	expect(await rejected.text()).toContain('ng refs/heads/main non-fast-forward')
 	expect(calls).toBe(2)
 	// After ng cleared the cache, a push based on the real tip falls through.
-	const recovered = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidD, newOid: oidA, ref: 'refs/heads/main' },
-			]),
+	const recovered = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidD, newOid: oidA, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(recovered.status).toBe(200)
@@ -1031,26 +1097,32 @@ test('unknown or unparseable command section falls through to a normal Artifacts
 			})
 		},
 	})
-	await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
-			]),
+	await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
+				]),
+			),
 		),
 	)
 	expect(calls).toBe(1)
 
-	const uncachedRef = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/topic' },
-			]),
+	const uncachedRef = await runEdge(
+		queue.handle(
+			pushRequest(
+				receivePackRequestBody([
+					{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/topic' },
+				]),
+			),
 		),
 	)
 	expect(uncachedRef.status).toBe(200)
 	expect(calls).toBe(2)
 
-	const opaque = await queue.handle(pushRequest('not-a-receive-pack-body'))
+	const opaque = await runEdge(
+		queue.handle(pushRequest('not-a-receive-pack-body')),
+	)
 	expect(opaque.status).toBe(200)
 	expect(calls).toBe(3)
 })
@@ -1072,10 +1144,10 @@ test('Durable Object store chunks keys and deletes in batches', async () => {
 	} as unknown as DurableObjectStorage
 	const store = createDurableObjectPushQueueStore(storage)
 	for (let index = 0; index < 130; index += 1) {
-		await store.putChunk('entry', index, new Uint8Array([index % 255]))
+		await runEdge(store.putChunk('entry', index, new Uint8Array([index % 255])))
 	}
-	expect((await store.getChunk('entry', 129))?.[0]).toBe(129)
-	await store.deleteEntry('entry', 130)
+	expect((await runEdge(store.getChunk('entry', 129)))?.[0]).toBe(129)
+	await runEdge(store.deleteEntry('entry', 130))
 	expect(stored.size).toBe(0)
 	expect(deleteCalls).toEqual([128, 2])
 })

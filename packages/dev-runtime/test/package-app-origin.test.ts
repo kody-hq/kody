@@ -1,3 +1,5 @@
+import type * as Effect from 'effect/Effect'
+import { runEdge } from '../../shared/src/effect/edge.ts'
 /**
  * Local Kody serves a package app at the root of its own origin,
  * `http://{leaf}--{handle}.localhost:<port>`, routed by Host exactly like the
@@ -71,7 +73,7 @@ type Runtime = {
 	origin: string
 	apiToken: string
 	sessionCookie: string
-	close: () => Promise<void>
+	close: () => Effect.Effect<void, unknown>
 }
 
 let runtime: Runtime | null = null
@@ -87,9 +89,11 @@ before(async () => {
 			stateDir: string
 			username: string
 			packageAppPort: number
-		}) => Promise<Runtime>
+		}) => Effect.Effect<Runtime, unknown>
 	}
-	runtime = await mod.startDevRuntime({ stateDir, username, packageAppPort })
+	runtime = await runEdge(
+		mod.startDevRuntime({ stateDir, username, packageAppPort }),
+	)
 	// A loaded runner can answer 503 "storage briefly unavailable"; it asks
 	// for a retry.
 	let saved: Response | null = null
@@ -109,7 +113,7 @@ before(async () => {
 })
 
 after(async () => {
-	await runtime?.close()
+	if (runtime) await runEdge(runtime.close())
 	if (stateDir) await rm(stateDir, { recursive: true, force: true })
 })
 

@@ -1,3 +1,11 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Result from 'effect/Result'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { isRetryableD1LockError } from '@kody-internal/shared/d1-retry.ts'
 import {
 	logJobSchedulerEvent,
@@ -29,7 +37,9 @@ export const jobAccountDeletionDeferralMs = 15 * 60_000
  * that scheduled a nearer wake), keep that earlier time instead of pushing it
  * out to the D1 backoff.
  */
-export async function tryRearmAlarmForRetryableD1Failure(input: {
+export const tryRearmAlarmForRetryableD1Failure = Effect.fn(
+	'jobManager.tryRearmAlarmForRetryableD1Failure',
+)(function* (input: {
 	setAlarm: (atMs: number) => Promise<void>
 	getAlarm?: () => Promise<number | null>
 	userId: string
@@ -38,18 +48,28 @@ export async function tryRearmAlarmForRetryableD1Failure(input: {
 	retryCount?: number
 	isRetry?: boolean
 	nowMs?: number
-}): Promise<boolean> {
+}) {
 	if (!isRetryableD1LockError(input.error)) {
 		return false
 	}
 	const proposedAtMs =
-		(input.nowMs ?? Date.now()) + jobD1UnavailableRearmDelayMs
-	const currentAlarmAt = input.getAlarm ? await input.getAlarm() : null
+		(input.nowMs ?? (yield* Clock.currentTimeMillis)) +
+		jobD1UnavailableRearmDelayMs
+	const getAlarm = input.getAlarm
+	const currentAlarmAt = getAlarm
+		? yield* outbound('jobManager.getAlarmForRearm', getAlarm, {
+				timeout: Duration.infinity,
+			})
+		: null
 	const alarmAtMs =
 		currentAlarmAt != null && currentAlarmAt < proposedAtMs
 			? currentAlarmAt
 			: proposedAtMs
-	await input.setAlarm(alarmAtMs)
+	yield* outbound(
+		'jobManager.setAlarmForRearm',
+		() => input.setAlarm(alarmAtMs),
+		{ timeout: Duration.infinity },
+	)
 	logJobSchedulerEvent({
 		event: 'alarm_deferred_d1_unavailable',
 		userId: input.userId,
@@ -62,14 +82,16 @@ export async function tryRearmAlarmForRetryableD1Failure(input: {
 		...schedulerErrorFields(input.error),
 	})
 	return true
-}
+})
 
 /**
  * When HOST.runDueJobsForUser was canceled as a hung Workers request, settle
  * claimed jobs on a fresh HOST RPC and return true so the alarm can syncAlarm
  * and complete without rethrowing (CF alarm retries would re-hang).
  */
-export async function trySettleHungRunDueJobsFailure(input: {
+export const trySettleHungRunDueJobsFailure = Effect.fn(
+	'jobManager.trySettleHungRunDueJobsFailure',
+)(function* (input: {
 	settleHungDueJobsForUser: (args: {
 		userId: string
 	}) => Promise<{ settledCount: number }>
@@ -77,32 +99,36 @@ export async function trySettleHungRunDueJobsFailure(input: {
 	error: unknown
 	retryCount?: number
 	isRetry?: boolean
-}): Promise<boolean> {
+}) {
 	if (!isWorkersHungRequestCanceledError(input.error)) {
 		return false
 	}
-	try {
-		const settled = await input.settleHungDueJobsForUser({
-			userId: input.userId,
-		})
+	const settled = yield* Effect.result(
+		outbound(
+			'jobManager.settleHungDueJobsForUser',
+			() => input.settleHungDueJobsForUser({ userId: input.userId }),
+			{ timeout: Duration.infinity },
+		),
+	)
+	if (Result.isSuccess(settled)) {
 		logJobSchedulerEvent({
 			event: 'alarm_hung_request_settled',
 			userId: input.userId,
 			retryCount: input.retryCount,
 			isRetry: input.isRetry,
-			errorCount: settled.settledCount,
+			errorCount: settled.success.settledCount,
 			reason: 'workers_hung_request',
 			...schedulerErrorFields(input.error),
 		})
-	} catch (settleError) {
+	} else {
 		logJobSchedulerEvent({
 			event: 'alarm_hung_request_settle_failed',
 			userId: input.userId,
 			retryCount: input.retryCount,
 			isRetry: input.isRetry,
 			reason: 'workers_hung_request',
-			...schedulerErrorFields(settleError),
+			...schedulerErrorFields(outboundCause(settled.failure)),
 		})
 	}
 	return true
-}
+})

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { JobRow } from '@kody-internal/shared/jobs/repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -36,9 +38,15 @@ vi.mock('./store.ts', async (importOriginal) => {
 	return {
 		...actual,
 		getWorkerStateValue: (...args: Array<unknown>) =>
-			mocks.getWorkerStateValue(...args),
+			Effect.tryPromise({
+				try: () => mocks.getWorkerStateValue(...args),
+				catch: (error) => error,
+			}),
 		putWorkerStateValue: (...args: Array<unknown>) =>
-			mocks.putWorkerStateValue(...args),
+			Effect.tryPromise({
+				try: () => mocks.putWorkerStateValue(...args),
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -93,13 +101,15 @@ test('overdue users are synced once each and the first overdue tick alerts and s
 	])
 	const synced: Array<string> = []
 
-	const result = await runJobScheduleWatchdogTick({
-		env: envWithManagers(async (userId) => {
-			synced.push(userId)
-			return { ok: true }
+	const result = await runEdge(
+		runJobScheduleWatchdogTick({
+			env: envWithManagers(async (userId) => {
+				synced.push(userId)
+				return { ok: true }
+			}),
+			now,
 		}),
-		now,
-	})
+	)
 
 	expect(synced).toEqual(['user-a', 'user-b'])
 	expect(result).toEqual({
@@ -127,10 +137,12 @@ test('an overdue set inside the alert cooldown is re-synced but not re-alerted',
 		String(now.getTime() - 60 * 60_000),
 	)
 
-	const result = await runJobScheduleWatchdogTick({
-		env: envWithManagers(async () => ({ ok: true })),
-		now,
-	})
+	const result = await runEdge(
+		runJobScheduleWatchdogTick({
+			env: envWithManagers(async () => ({ ok: true })),
+			now,
+		}),
+	)
 
 	expect(result).toMatchObject({ usersSynced: 1, alerted: false })
 	expect(mocks.putWorkerStateValue).not.toHaveBeenCalled()
@@ -146,14 +158,16 @@ test('a JobManager sync that never settles fails that user after a deadline, and
 			overdueRow('job-2', 'user-b'),
 		])
 		const synced: Array<string> = []
-		const tick = runJobScheduleWatchdogTick({
-			env: envWithManagers((userId) => {
-				if (userId === 'user-a') return new Promise(() => {})
-				synced.push(userId)
-				return Promise.resolve({ ok: true })
+		const tick = runEdge(
+			runJobScheduleWatchdogTick({
+				env: envWithManagers((userId) => {
+					if (userId === 'user-a') return new Promise(() => {})
+					synced.push(userId)
+					return Promise.resolve({ ok: true })
+				}),
+				now,
 			}),
-			now,
-		})
+		)
 		let settled = false
 		void tick.finally(() => {
 			settled = true
@@ -183,10 +197,12 @@ test('a failed alert cooldown read still alerts instead of failing the tick', as
 		new Error('cooldown read failed'),
 	)
 
-	const result = await runJobScheduleWatchdogTick({
-		env: envWithManagers(async () => ({ ok: true })),
-		now,
-	})
+	const result = await runEdge(
+		runJobScheduleWatchdogTick({
+			env: envWithManagers(async () => ({ ok: true })),
+			now,
+		}),
+	)
 
 	expect(result).toMatchObject({ usersSynced: 1, alerted: true })
 	expect(mocks.captureMessage).toHaveBeenCalledTimes(1)
@@ -203,13 +219,15 @@ test('past the per-tick user cap, the stalest owners are synced instead of the s
 	mocks.listOverdue.mockResolvedValueOnce([...fresh, ...stale])
 	const synced: Array<string> = []
 
-	const result = await runJobScheduleWatchdogTick({
-		env: envWithManagers(async (userId) => {
-			synced.push(userId)
-			return { ok: true }
+	const result = await runEdge(
+		runJobScheduleWatchdogTick({
+			env: envWithManagers(async (userId) => {
+				synced.push(userId)
+				return { ok: true }
+			}),
+			now,
 		}),
-		now,
-	})
+	)
 
 	expect(synced).toHaveLength(50)
 	expect(new Set(synced).size).toBe(50)
@@ -231,10 +249,12 @@ test('hung JobManager syncs run a few at a time, so the tick reaches the alert l
 				overdueRow(`job-${index}`, `user-${index}`),
 			),
 		)
-		const tick = runJobScheduleWatchdogTick({
-			env: envWithManagers(() => new Promise(() => {})),
-			now,
-		})
+		const tick = runEdge(
+			runJobScheduleWatchdogTick({
+				env: envWithManagers(() => new Promise(() => {})),
+				now,
+			}),
+		)
 		let settled = false
 		void tick.finally(() => {
 			settled = true
@@ -260,10 +280,12 @@ test('a failed alert cooldown write still alerts instead of failing the tick', a
 		new Error('cooldown write failed'),
 	)
 
-	const result = await runJobScheduleWatchdogTick({
-		env: envWithManagers(async () => ({ ok: true })),
-		now,
-	})
+	const result = await runEdge(
+		runJobScheduleWatchdogTick({
+			env: envWithManagers(async () => ({ ok: true })),
+			now,
+		}),
+	)
 
 	expect(result).toMatchObject({ usersSynced: 1, alerted: true })
 	expect(mocks.captureMessage).toHaveBeenCalledTimes(1)

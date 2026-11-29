@@ -1,8 +1,8 @@
+import worker from './index.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
 	defaultOpenApiSpecUrl,
-	handleApiDocsRequest,
 	openApiProxyPath,
 	type ApiDocsWorkerEnv,
 } from './docs.ts'
@@ -18,7 +18,7 @@ function createEnv(
 }
 
 test('root serves Scalar HTML pointing at the proxied OpenAPI path', async () => {
-	const response = await handleApiDocsRequest(
+	const response = await worker.fetch(
 		new Request('https://api-docs.kody.codes/'),
 		createEnv(),
 	)
@@ -40,7 +40,7 @@ test('root serves Scalar HTML pointing at the proxied OpenAPI path', async () =>
 })
 
 test('docs CSP connects to the configured spec origin and is only set on HTML', async () => {
-	const root = await handleApiDocsRequest(
+	const root = await worker.fetch(
 		new Request('https://api-docs.kody.codes/'),
 		createEnv({ OPENAPI_SPEC_URL: 'https://api.example.test/v2/openapi.json' }),
 	)
@@ -48,7 +48,7 @@ test('docs CSP connects to the configured spec origin and is only set on HTML', 
 		"connect-src 'self' https://api.example.test;",
 	)
 
-	const health = await handleApiDocsRequest(
+	const health = await worker.fetch(
 		new Request('https://api-docs.kody.codes/health'),
 		createEnv(),
 	)
@@ -68,7 +68,7 @@ test('openapi proxy forwards the upstream document', async () => {
 		),
 	)
 
-	const response = await handleApiDocsRequest(
+	const response = await worker.fetch(
 		new Request(`https://api-docs.kody.codes${openApiProxyPath}`),
 		createEnv({ OPENAPI_SPEC_URL: 'https://api.example.test/openapi.json' }),
 	)
@@ -98,7 +98,7 @@ test('openapi proxy revalidates with If-None-Match and returns upstream 304', as
 		}),
 	)
 
-	const response = await handleApiDocsRequest(
+	const response = await worker.fetch(
 		new Request(`https://api-docs.kody.codes${openApiProxyPath}`, {
 			headers: { 'If-None-Match': '"abc"' },
 		}),
@@ -126,7 +126,7 @@ test('openapi proxy returns 502 when upstream fails', async () => {
 		.spyOn(globalThis, 'fetch')
 		.mockResolvedValue(new Response('nope', { status: 503 }))
 
-	const response = await handleApiDocsRequest(
+	const response = await worker.fetch(
 		new Request(`https://api-docs.kody.codes${openApiProxyPath}`),
 		createEnv(),
 	)
@@ -139,14 +139,14 @@ test('openapi proxy returns 502 when upstream fails', async () => {
 })
 
 test('rejects non-GET methods and unknown paths', async () => {
-	const post = await handleApiDocsRequest(
+	const post = await worker.fetch(
 		new Request('https://api-docs.kody.codes/', { method: 'POST' }),
 		createEnv(),
 	)
 	expect(post.status).toBe(405)
 	expect(post.headers.get('Allow')).toBe('GET, HEAD')
 
-	const missing = await handleApiDocsRequest(
+	const missing = await worker.fetch(
 		new Request('https://api-docs.kody.codes/nope'),
 		createEnv(),
 	)

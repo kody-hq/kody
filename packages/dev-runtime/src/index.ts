@@ -7,6 +7,15 @@
  * Artifacts repos, and every key the worker needs is generated per state dir.
  * Nothing here reaches hosted Kody or reads a real secret.
  */
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto'
 import {
@@ -106,8 +115,8 @@ export type DevRuntime = {
 	/** Mock Cloudflare worker origin (email outbox, Artifacts). */
 	mockCloudflareOrigin: string
 	mockCloudflareToken: string
-	listOutbox: () => Promise<unknown>
-	close: () => Promise<void>
+	listOutbox: () => Effect.Effect<unknown, unknown>
+	close: () => Effect.Effect<void, unknown>
 }
 
 type LocalState = {
@@ -170,16 +179,24 @@ function writeLocalState(stateDir: string, state: LocalState) {
 
 const handedOutPorts = new Set<number>()
 
-function listenOnce(port: number, host: string): Promise<number> {
-	return new Promise((resolvePort, reject) => {
+function listenOnce(port: number, host: string) {
+	return Effect.callback<number, NodeJS.ErrnoException>((resume) => {
 		const server = createServer()
-		server.once('error', reject)
+		const onError = (error: NodeJS.ErrnoException) => resume(Effect.fail(error))
+		server.once('error', onError)
 		server.listen(port, host, () => {
 			const address = server.address()
 			const bound = typeof address === 'object' && address ? address.port : 0
-			server.close(() => resolvePort(bound))
+			server.close(() => resume(Effect.succeed(bound)))
+		})
+		return Effect.sync(() => {
+			server.close()
 		})
 	})
+}
+
+function attempt<A>(operation: () => A) {
+	return Effect.try({ try: operation, catch: (error) => error })
 }
 
 const portClaimDir = join(
@@ -188,25 +205,31 @@ const portClaimDir = join(
 )
 
 function isLiveProcess(pid: number) {
-	try {
-		process.kill(pid, 0)
-		return true
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === 'EPERM'
-	}
+	const result = Result.try({
+		try: () => process.kill(pid, 0),
+		catch: (error) => error,
+	})
+	return (
+		Result.isSuccess(result) ||
+		(result.failure as NodeJS.ErrnoException).code === 'EPERM'
+	)
 }
 
 /** Write this pid to `target` atomically: create (`link`) or replace (`rename`). */
-function publishClaim(target: string, replace: boolean) {
+const publishClaim = Effect.fn('devRuntime.publishClaim')(function* (
+	target: string,
+	replace: boolean,
+) {
 	const temp = `${target}.${process.pid}.tmp`
-	writeFileSync(temp, String(process.pid))
-	try {
-		if (replace) renameSync(temp, target)
-		else linkSync(temp, target)
-	} finally {
-		if (!replace) unlinkSync(temp)
+	yield* attempt(() => writeFileSync(temp, String(process.pid)))
+	if (replace) {
+		yield* attempt(() => renameSync(temp, target))
+	} else {
+		yield* attempt(() => linkSync(temp, target)).pipe(
+			Effect.ensuring(Effect.sync(() => unlinkSync(temp))),
+		)
 	}
-}
+})
 
 function claimOwnerIsLive(file: string) {
 	const owner = Number.parseInt(readFileSync(file, 'utf8'), 10)
@@ -220,61 +243,63 @@ function claimOwnerIsLive(file: string) {
  * answer this origin's `/health`. A claim of an exited process is taken over
  * under a `.lock` directory, rechecking the owner inside it.
  */
-function claimPort(port: number) {
-	mkdirSync(portClaimDir, { recursive: true })
+const claimPort = Effect.fn('devRuntime.claimPort')(function* (port: number) {
+	yield* attempt(() => mkdirSync(portClaimDir, { recursive: true }))
 	const file = join(portClaimDir, String(port))
-	try {
-		publishClaim(file, false)
-		return true
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+	const published = yield* Effect.result(publishClaim(file, false))
+	if (Result.isSuccess(published)) return true
+	if ((published.failure as NodeJS.ErrnoException).code !== 'EEXIST') {
+		return yield* Effect.fail(published.failure)
 	}
-	if (claimOwnerIsLive(file)) return false
+	if (yield* attempt(() => claimOwnerIsLive(file))) return false
 	const lock = `${file}.lock`
-	try {
-		mkdirSync(lock)
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
-		throw error
+	const locked = yield* Effect.result(attempt(() => mkdirSync(lock)))
+	if (Result.isFailure(locked)) {
+		if ((locked.failure as NodeJS.ErrnoException).code === 'EEXIST')
+			return false
+		return yield* Effect.fail(locked.failure)
 	}
-	try {
-		if (claimOwnerIsLive(file)) return false
-		publishClaim(file, true)
+	return yield* Effect.gen(function* () {
+		if (yield* attempt(() => claimOwnerIsLive(file))) return false
+		yield* publishClaim(file, true)
 		return true
-	} finally {
-		rmdirSync(lock)
-	}
-}
+	}).pipe(Effect.ensuring(Effect.sync(() => rmdirSync(lock))))
+})
 
 /**
  * A port free on both loopbacks and not already handed out to any live local
  * runtime. `localhost` can resolve to `::1` first, so a port that is only free
  * on 127.0.0.1 can be answered by a different server (#5267).
  */
-export async function getFreePort(): Promise<number> {
+export const getFreePort = Effect.fn('devRuntime.getFreePort')(function* () {
 	for (let attempt = 0; attempt < 20; attempt++) {
-		const port = await listenOnce(0, '127.0.0.1')
+		const port = yield* listenOnce(0, '127.0.0.1')
 		if (handedOutPorts.has(port)) continue
-		const ipv6Free = await listenOnce(port, '::1').then(
-			() => true,
-			(error: NodeJS.ErrnoException) => {
+		const ipv6 = yield* Effect.result(listenOnce(port, '::1'))
+		if (Result.isFailure(ipv6)) {
+			switch (ipv6.failure.code) {
 				// Windows reports EACCES for excluded or exclusively bound ports.
-				if (error.code === 'EADDRINUSE' || error.code === 'EACCES') return false
+				case 'EADDRINUSE':
+				case 'EACCES':
+					continue
 				// Hosts without an IPv6 loopback reject ::1 with these codes.
-				if (error.code === 'EADDRNOTAVAIL' || error.code === 'EAFNOSUPPORT') {
-					return true
-				}
-				throw error
-			},
-		)
-		if (!ipv6Free || handedOutPorts.has(port) || !claimPort(port)) continue
+				case 'EADDRNOTAVAIL':
+				case 'EAFNOSUPPORT':
+					break
+				default:
+					return yield* Effect.fail(ipv6.failure)
+			}
+		}
+		if (handedOutPorts.has(port) || !(yield* claimPort(port))) continue
 		handedOutPorts.add(port)
 		return port
 	}
-	throw new Error(
-		'Could not find a local port free on both 127.0.0.1 and ::1 after 20 tries.',
+	return yield* Effect.fail(
+		new Error(
+			'Could not find a local port free on both 127.0.0.1 and ::1 after 20 tries.',
+		),
 	)
-}
+})
 
 function wranglerBin() {
 	const require = createRequire(import.meta.url)
@@ -379,11 +404,7 @@ function spawnWrangler(input: {
 		child.once('exit', () => {
 			// Survivors of a dead leader are orphans holding ports; reap them first.
 			if (process.platform !== 'win32') {
-				try {
-					process.kill(-pid, 'SIGKILL')
-				} catch {
-					// Group already gone.
-				}
+				Result.try(() => process.kill(-pid, 'SIGKILL'))
 			}
 			input.onExit?.(pid)
 		})
@@ -391,7 +412,7 @@ function spawnWrangler(input: {
 	return child
 }
 
-async function runWrangler(input: {
+const runWrangler = Effect.fn('devRuntime.runWrangler')(function* (input: {
 	args: Array<string>
 	cwd: string
 	onLog?: StartDevRuntimeInput['onLog']
@@ -399,55 +420,76 @@ async function runWrangler(input: {
 	onExit?: StartDevRuntimeInput['onExit']
 }) {
 	const lines: Array<string> = []
-	const child = spawnWrangler({
-		...input,
-		source: 'wrangler',
-		onLog: (line) => {
-			lines.push(line.line)
-			input.onLog?.(line)
-		},
-	})
-	const code = await new Promise<number | null>((done) =>
-		child.once('exit', done),
+	const child = yield* attempt(() =>
+		spawnWrangler({
+			...input,
+			source: 'wrangler',
+			onLog: (line) => {
+				lines.push(line.line)
+				input.onLog?.(line)
+			},
+		}),
 	)
+	const code = yield* Effect.callback<number | null>((resume) => {
+		const onExit = (code: number | null) => resume(Effect.succeed(code))
+		child.once('exit', onExit)
+		return Effect.sync(() => {
+			child.off('exit', onExit)
+		})
+	}).pipe(Effect.onInterrupt(() => stopChild(child)))
 	if (code !== 0) {
-		throw new Error(
-			`wrangler ${input.args.slice(0, 3).join(' ')} failed (${code}):\n${lines.slice(-20).join('\n')}`,
+		return yield* Effect.fail(
+			new Error(
+				`wrangler ${input.args.slice(0, 3).join(' ')} failed (${code}):\n${lines.slice(-20).join('\n')}`,
+			),
 		)
 	}
-}
+})
 
-function stopChild(child: ChildProcess) {
-	return new Promise<void>((done) => {
-		if (child.exitCode !== null || child.signalCode !== null) return done()
-		const kill = (signal: NodeJS.Signals) => {
-			try {
-				if (process.platform !== 'win32' && child.pid) {
-					process.kill(-child.pid, signal)
-				} else child.kill(signal)
-			} catch {
-				// Already gone.
-			}
-		}
-		const timer = setTimeout(() => kill('SIGKILL'), 5_000)
-		timer.unref()
-		child.once('exit', () => {
-			clearTimeout(timer)
-			// Descendants that outlive the wrangler leader still hold ports.
-			kill('SIGKILL')
-			done()
+const stopChild = Effect.fn('devRuntime.stopChild')(function* (
+	child: ChildProcess,
+) {
+	const kill = (signal: NodeJS.Signals) => {
+		// The process group may already be gone.
+		Result.try(() => {
+			if (process.platform !== 'win32' && child.pid) {
+				process.kill(-child.pid, signal)
+			} else child.kill(signal)
 		})
-		kill('SIGTERM')
-	})
-}
+	}
 
-async function waitForOk(
+	const exited = Effect.callback<void>((resume) => {
+		if (child.exitCode !== null || child.signalCode !== null) {
+			resume(Effect.void)
+			return
+		}
+		const onExit = () => resume(Effect.void)
+		child.once('exit', onExit)
+		// Attempt termination only after observing the exit event.
+		kill('SIGTERM')
+		return Effect.sync(() => {
+			child.off('exit', onExit)
+		})
+	})
+	if (child.exitCode !== null || child.signalCode !== null) return
+	yield* Effect.raceFirst(
+		exited,
+		Effect.sleep(Duration.millis(5_000)).pipe(
+			Effect.andThen(Effect.sync(() => kill('SIGKILL'))),
+			Effect.andThen(Effect.never),
+		),
+	)
+	// Descendants that outlive the wrangler leader still hold ports.
+	kill('SIGKILL')
+})
+
+const waitForOk = Effect.fn('devRuntime.waitForOk')(function* (
 	url: string,
 	timeoutMs: number,
 	child: ChildProcess,
 	recentLogs: () => Array<string> = () => [],
 ) {
-	const started = Date.now()
+	const started = yield* Clock.currentTimeMillis
 	let lastError = ''
 	const logTail = () => {
 		const lines = recentLogs()
@@ -455,36 +497,44 @@ async function waitForOk(
 			? `\nLast wrangler output:\n${lines.join('\n')}`
 			: ''
 	}
-	while (Date.now() - started < timeoutMs) {
+	while ((yield* Clock.currentTimeMillis) - started < timeoutMs) {
 		if (child.exitCode !== null) {
-			throw new Error(`Local Kody stopped before ${url} was ready.${logTail()}`)
+			return yield* Effect.fail(
+				new Error(`Local Kody stopped before ${url} was ready.${logTail()}`),
+			)
 		}
-		try {
-			const response = await fetch(url)
-			if (response.ok) return
-			lastError = `HTTP ${response.status}`
-		} catch (error) {
+		const response = yield* Effect.result(
+			outbound('devRuntime.probeReadiness', () => fetch(url), {
+				timeout: Duration.infinity,
+			}),
+		)
+		if (Result.isSuccess(response)) {
+			if (response.success.ok) return
+			lastError = `HTTP ${response.success.status}`
+		} else {
+			const error = outboundCause(response.failure)
 			lastError = error instanceof Error ? error.message : String(error)
 		}
-		await new Promise((done) => setTimeout(done, 250))
+		yield* Effect.sleep(250)
 	}
-	throw new Error(`Timed out waiting for ${url} (${lastError}).${logTail()}`)
-}
+	return yield* Effect.fail(
+		new Error(`Timed out waiting for ${url} (${lastError}).${logTail()}`),
+	)
+})
 
 function sqlString(value: string) {
 	return `'${value.replaceAll("'", "''")}'`
 }
 
 /** Local API token row for the seeded account, with every org permission. */
-export function buildLocalApiTokenSql(input: { userId: string; now?: Date }): {
-	token: string
-	sql: string
-} {
+export const buildLocalApiTokenSql = Effect.fn(
+	'devRuntime.buildLocalApiTokenSql',
+)(function* (input: { userId: string; now?: Date }) {
 	const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789'
 	const id = Array.from(randomBytes(20), (b) => alphabet[b % 36]).join('')
 	const secret = randomBytes(32).toString('base64url')
 	const hash = createHash('sha256').update(secret).digest('hex')
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const expires = new Date(now.getTime() + 365 * 86_400_000).toISOString()
 	const created = now.toISOString()
 	const sql = `INSERT INTO api_tokens (id, user_id, org_id, name, token_hash, scopes_json, idle_ttl_seconds, expires_at, max_expires_at, created_via, created_at, updated_at, org_binding) VALUES (${[
@@ -500,31 +550,41 @@ export function buildLocalApiTokenSql(input: { userId: string; now?: Date }): {
 			', ',
 		)}, 31536000, ${sqlString(expires)}, ${sqlString(expires)}, 'cli-login', ${sqlString(created)}, ${sqlString(created)}, 'org');`
 	return { token: `kody_at_${id}_${secret}`, sql }
-}
+})
 
-async function login(origin: string, state: LocalState) {
-	const response = await fetch(`${origin}/auth`, {
-		method: 'POST',
-		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify({
-			email: state.email,
-			password: state.password,
-			mode: 'login',
-		}),
-	})
+const login = Effect.fn('devRuntime.login')(function* (
+	origin: string,
+	state: LocalState,
+) {
+	const response = yield* outbound(
+		'devRuntime.loginRequest',
+		() =>
+			fetch(`${origin}/auth`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					email: state.email,
+					password: state.password,
+					mode: 'login',
+				}),
+			}),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	const cookies = response.headers
 		.getSetCookie()
 		.map((cookie) => cookie.split(';')[0])
 		.filter(Boolean)
 	if (!response.ok || cookies.length === 0) {
-		throw new Error(`Local sign-in failed (HTTP ${response.status}).`)
+		return yield* Effect.fail(
+			new Error(`Local sign-in failed (HTTP ${response.status}).`),
+		)
 	}
 	return cookies.join('; ')
-}
+})
 
-export async function startDevRuntime(
+export const startDevRuntime = Effect.fn('devRuntime.start')(function* (
 	input: StartDevRuntimeInput,
-): Promise<DevRuntime> {
+) {
 	const distDir = input.distDir ?? defaultDistDir()
 	const stateDir = resolve(input.stateDir)
 	const persistDir = join(stateDir, 'wrangler')
@@ -532,29 +592,44 @@ export async function startDevRuntime(
 	const state = readOrCreateState(stateDir, input.username)
 	if (!state.ports || (input.port && input.port !== state.ports.origin)) {
 		state.ports = {
-			origin: input.port ?? (await getFreePort()),
-			mockCloudflare: await getFreePort(),
-			git: await getFreePort(),
+			origin: input.port ?? (yield* getFreePort()),
+			mockCloudflare: yield* getFreePort(),
+			git: yield* getFreePort(),
 		}
 		writeLocalState(stateDir, state)
 	}
 	// Saved ports keep their numbers (the origin is persisted); claiming them
 	// stops another runtime's getFreePort from handing them out while we run.
-	for (const saved of Object.values(state.ports)) claimPort(saved)
+	for (const saved of Object.values(state.ports)) yield* claimPort(saved)
 	const port = state.ports.origin
 	const mockPort = state.ports.mockCloudflare
+	const gitPort = state.ports.git
 	const origin = `http://localhost:${port}`
 	const mockCloudflareOrigin = `http://127.0.0.1:${mockPort}`
 	const children: Array<ChildProcess> = []
-	const git = await startMockArtifactsGitServer({
-		root: join(stateDir, 'artifacts-git'),
-		port: state.ports.git,
+	const git = yield* outbound(
+		'devRuntime.startMockArtifactsGitServer',
+		() =>
+			startMockArtifactsGitServer({
+				root: join(stateDir, 'artifacts-git'),
+				port: gitPort,
+			}),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
+	const close = Effect.fn('devRuntime.close')(function* () {
+		yield* Effect.forEach(children, stopChild, {
+			concurrency: 'unbounded',
+			discard: true,
+		})
+		yield* outbound(
+			'devRuntime.closeMockArtifactsGitServer',
+			() => git.close(),
+			{
+				timeout: Duration.infinity,
+			},
+		).pipe(Effect.mapError(outboundCause))
 	})
-	const close = async () => {
-		await Promise.all(children.map(stopChild))
-		await git.close()
-	}
-	try {
+	return yield* Effect.gen(function* () {
 		const configs = writeStateConfigs({
 			distDir,
 			configDir: join(stateDir, 'config'),
@@ -589,7 +664,7 @@ export async function startDevRuntime(
 			['AUDIT_DB', configs.origin],
 			['JOBS_DB', configs.jobs],
 		] as const) {
-			await runWrangler({
+			yield* runWrangler({
 				args: ['d1', 'migrations', 'apply', binding, ...persist, '-c', config],
 				cwd: stateDir,
 				onLog: input.onLog,
@@ -599,18 +674,20 @@ export async function startDevRuntime(
 		}
 		if (!state.apiToken) {
 			const userId = seedStableUserIdFromEmail(state.email)
-			const token = buildLocalApiTokenSql({ userId })
+			const token = yield* buildLocalApiTokenSql({ userId })
 			const seedPath = join(stateDir, 'seed.sql')
 			writeFileSync(
 				seedPath,
 				`${buildSeedUserSql({
 					email: state.email,
 					username: state.username,
-					passwordHash: await createPasswordHash(state.password),
+					passwordHash: yield* legacy('createPasswordHash', () =>
+						createPasswordHash(state.password),
+					),
 				})}\n${token.sql}\n`,
 				{ mode: 0o600 },
 			)
-			await runWrangler({
+			yield* runWrangler({
 				args: [
 					'd1',
 					'execute',
@@ -641,7 +718,7 @@ export async function startDevRuntime(
 				'--ip',
 				'127.0.0.1',
 				'--inspector-port',
-				String(await getFreePort()),
+				String(yield* getFreePort()),
 				'--show-interactive-dev-session=false',
 			],
 			cwd: stateDir,
@@ -662,7 +739,7 @@ export async function startDevRuntime(
 				'--ip',
 				'127.0.0.1',
 				'--inspector-port',
-				String(await getFreePort()),
+				String(yield* getFreePort()),
 				'--show-interactive-dev-session=false',
 			],
 			cwd: stateDir,
@@ -677,13 +754,13 @@ export async function startDevRuntime(
 		})
 		children.push(kody)
 		const timeout = input.readyTimeoutMs ?? 120_000
-		await waitForOk(
+		yield* waitForOk(
 			`${mockCloudflareOrigin}/__mocks/meta?token=${encodeURIComponent(state.mockCloudflareToken)}`,
 			timeout,
 			mock,
-		).catch(() => {})
-		await waitForOk(`${origin}/health`, timeout, kody, () => kodyLogTail)
-		const sessionCookie = await login(origin, state)
+		).pipe(Effect.ignore)
+		yield* waitForOk(`${origin}/health`, timeout, kody, () => kodyLogTail)
+		const sessionCookie = yield* login(origin, state)
 		return {
 			origin,
 			username: state.username,
@@ -692,19 +769,24 @@ export async function startDevRuntime(
 			sessionCookie,
 			mockCloudflareOrigin,
 			mockCloudflareToken: state.mockCloudflareToken,
-			listOutbox: async () => {
-				const response = await fetch(
-					`${mockCloudflareOrigin}/__mocks/messages`,
+			listOutbox: Effect.fn('devRuntime.listOutbox')(function* () {
+				const response = yield* outbound(
+					'devRuntime.fetchOutbox',
+					() =>
+						fetch(`${mockCloudflareOrigin}/__mocks/messages`, {
+							headers: { authorization: `Bearer ${state.mockCloudflareToken}` },
+						}),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
+				return yield* outbound(
+					'devRuntime.parseOutbox',
+					() => response.json(),
 					{
-						headers: { authorization: `Bearer ${state.mockCloudflareToken}` },
+						timeout: Duration.infinity,
 					},
-				)
-				return await response.json()
-			},
+				).pipe(Effect.mapError(outboundCause))
+			}),
 			close,
-		}
-	} catch (error) {
-		await close()
-		throw error
-	}
-}
+		} satisfies DevRuntime
+	}).pipe(Effect.onError(() => close().pipe(Effect.orDie)))
+})
