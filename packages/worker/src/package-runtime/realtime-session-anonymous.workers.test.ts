@@ -48,6 +48,7 @@ type TestInstance = {
 		sessions: Record<string, { connectedAt: string; topics: Array<string> }>
 	}
 	alarm: () => Promise<void>
+	broadcastBucket: { tokens: number; updatedAt: number }
 	checkVisitSession: () => Promise<'live' | 'expired' | 'revoked'>
 }
 
@@ -397,6 +398,13 @@ test('broadcast and emit payloads over 64 KiB and broadcasts over the soft rate 
 		reason: 'payload_too_large',
 	})
 
+	// Empty the bucket with refill paused, so a slow runner cannot refill it
+	// between broadcasts and leave nothing limited.
+	await runInDurableObject(getStub(binding), async (instance) => {
+		const bucket = (instance as unknown as TestInstance).broadcastBucket
+		bucket.tokens = 0
+		bucket.updatedAt = Date.now() + 60_000
+	})
 	let limited = 0
 	for (let i = 0; i < anonymousRealtimeLimits.broadcastsPerSecond + 5; i += 1) {
 		const result = await rpc.broadcast({ data: { i } })

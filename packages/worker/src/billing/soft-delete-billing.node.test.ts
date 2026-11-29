@@ -57,7 +57,11 @@ test('cancelKodySubscriptionsForSoftDelete finds customer on soft-deleted org', 
 		ownerId: orgId,
 	})
 
-	expect(result).toEqual({ canceled: 1, customerId: 'cus_soft_billing' })
+	expect(result).toEqual({
+		canceled: 1,
+		failed: 0,
+		customerId: 'cus_soft_billing',
+	})
 	expect(listSubscriptions).toHaveBeenCalledWith(
 		expect.anything(),
 		'cus_soft_billing',

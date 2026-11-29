@@ -90,15 +90,22 @@ before(async () => {
 		}) => Promise<Runtime>
 	}
 	runtime = await mod.startDevRuntime({ stateDir, username, packageAppPort })
-	const saved = await fetch(`${runtime.origin}/v1/packages`, {
-		method: 'POST',
-		headers: {
-			authorization: `Bearer ${runtime.apiToken}`,
-			'content-type': 'application/json',
-		},
-		body: JSON.stringify({ files }),
-	})
-	assert.equal(saved.status, 200, await saved.clone().text())
+	// A loaded runner can answer 503 "storage briefly unavailable"; it asks
+	// for a retry.
+	let saved: Response | null = null
+	for (let attempt = 0; attempt < 5; attempt += 1) {
+		if (attempt > 0) await new Promise((r) => setTimeout(r, 2_000))
+		saved = await fetch(`${runtime.origin}/v1/packages`, {
+			method: 'POST',
+			headers: {
+				authorization: `Bearer ${runtime.apiToken}`,
+				'content-type': 'application/json',
+			},
+			body: JSON.stringify({ files }),
+		})
+		if (saved.status !== 503) break
+	}
+	assert.equal(saved?.status, 200, await saved?.clone().text())
 })
 
 after(async () => {

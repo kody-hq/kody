@@ -69,6 +69,14 @@ export class OrgRestoreWindowExpiredError extends Error {
  * deletion ({@link softDeleteUserAccount}), which tombstones the person first
  * so hard purge can defer owner inventory to the following user purge.
  */
+/** Restore would revive members with no Owner, and only an Owner can grant ownership. */
+export class OrgRestoreNoOwnerError extends Error {
+	constructor() {
+		super('org_restore_no_owner')
+		this.name = 'OrgRestoreNoOwnerError'
+	}
+}
+
 export class PersonalOrgDeleteRequiresAccountDeletionError extends Error {
 	constructor() {
 		super('personal_org_delete_requires_account_deletion')
@@ -711,6 +719,22 @@ export async function restoreOrg(input: {
 			deletedAt,
 		})
 	if (freeOrg) await assertUnderCap()
+	const survivors = await appDb
+		.prepare(
+			`SELECT COUNT(*) AS members,
+			        COALESCE(SUM(CASE WHEN m.role = 'owner' THEN 1 ELSE 0 END), 0) AS owners
+			 FROM org_memberships m
+			 INNER JOIN users u ON u.stable_user_id = m.user_id AND u.deleted_at IS NULL
+			 WHERE m.org_id = ? AND (m.deleted_at = ? OR m.deleted_at IS NULL)`,
+		)
+		.bind(input.orgId, deletedAt)
+		.first<{ members: number; owners: number }>()
+	if (
+		Number(survivors?.members ?? 0) > 0 &&
+		Number(survivors?.owners ?? 0) === 0
+	) {
+		throw new OrgRestoreNoOwnerError()
+	}
 	const restoredAt = now.toISOString()
 
 	// The org row and its Owner memberships go live in one atomic batch so the
