@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -44,9 +43,7 @@ const requirePerson = Effect.fn('meta.experiments.requirePerson')(function* (
 			),
 		)
 	}
-	const userId = yield* legacy('readUserIdForPerson', () =>
-		readUserIdForPerson(ctx.env.APP_DB, actor.userId),
-	)
+	const userId = yield* readUserIdForPerson(ctx.env.APP_DB, actor.userId)
 	if (userId === null) {
 		return yield* Effect.fail(
 			new McpCallerError('No Kody account for this person.'),
@@ -61,9 +58,7 @@ const listFor = Effect.fn('meta.experiments.listFor')(function* (
 	orgId: string,
 ) {
 	const base = ctx.callerContext.baseUrl
-	return (yield* legacy('listSelfServeExperimentsForUser', () =>
-		listSelfServeExperimentsForUser(ctx.env.APP_DB, userId, orgId),
-	)).map((experiment) => ({
+	return (yield* listSelfServeExperimentsForUser(ctx.env.APP_DB, userId, orgId)).map((experiment) => ({
 		id: experiment.id,
 		title: experiment.title,
 		summary: experiment.summary,
@@ -144,13 +139,11 @@ export const experimentSetCapability = defineDomainCapability(
 		handler(args, ctx: CapabilityContext) {
 			return Effect.gen(function* () {
 				const { request, userId } = yield* requirePerson(ctx)
-				const definition = yield* legacy('setSelfServeExperimentForUser', () =>
-					setSelfServeExperimentForUser(ctx.env.APP_DB, {
+				const definition = yield* setSelfServeExperimentForUser(ctx.env.APP_DB, {
 						userId,
 						id: args.experiment,
 						enabled: args.enabled,
-					}),
-				)
+					})
 				void logAuditEvent({
 					db: auditDatabaseFromEnv(ctx.env),
 					category: 'account',

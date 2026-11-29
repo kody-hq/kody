@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import {
 	OutboundCallError,
@@ -90,8 +89,7 @@ export const deliverSessionCategoryMerged = Effect.fn(
 	event: SessionCategoryMergedEvent
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	return yield* legacy('dispatchAdminPackageSubscriptionEvent', () =>
-		dispatchAdminPackageSubscriptionEvent({
+	return yield* dispatchAdminPackageSubscriptionEvent({
 			env: input.env,
 			baseUrl: getAppBaseUrl({ env: input.env }),
 			topic: sessionCategoryMergedTopic,
@@ -103,8 +101,7 @@ export const deliverSessionCategoryMerged = Effect.fn(
 			retryDiscoveryFailures: true,
 			retryInvocationInfrastructureFailures: true,
 			waitUntil: input.waitUntil,
-		}),
-	)
+		})
 })
 
 /**

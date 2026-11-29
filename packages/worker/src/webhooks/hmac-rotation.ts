@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -73,13 +72,11 @@ export const encryptWebhookVerificationSnapshot = Effect.fn(
 	endpointId: string
 	plaintext: string
 }): Effect.fn.Return<string, unknown> {
-	return yield* legacy('secrets.encryptWebhookHmacSecret', () =>
-		encryptWebhookHmacSecret(
+	return yield* encryptWebhookHmacSecret(
 			input.env,
 			input.plaintext,
 			userWebhookHmacSecretContext(input.userId, input.endpointId),
-		),
-	)
+		)
 })
 
 export const decryptWebhookVerificationSnapshot = Effect.fn(
@@ -90,13 +87,11 @@ export const decryptWebhookVerificationSnapshot = Effect.fn(
 	endpointId: string
 	encrypted: string
 }): Effect.fn.Return<string, unknown> {
-	return yield* legacy('secrets.decryptWebhookHmacSecret', () =>
-		decryptWebhookHmacSecret(
+	return yield* decryptWebhookHmacSecret(
 			input.env,
 			input.encrypted,
 			userWebhookHmacSecretContext(input.userId, input.endpointId),
-		),
-	)
+		)
 })
 
 /**

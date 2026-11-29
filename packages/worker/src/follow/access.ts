@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	checkOrgWide,
@@ -110,10 +109,7 @@ export const loadFollowTargetSnapshot = Effect.fn(
 ): Effect.fn.Return<FollowTargetSnapshot | null, unknown> {
 	switch (follow.targetKind) {
 		case 'package': {
-			const saved = yield* legacy(
-				'follow/access.loadFollowTargetSnapshot.getSavedPackageByIdInAnyOrg',
-				() => getSavedPackageByIdInAnyOrg(db, follow.targetId),
-			)
+			const saved = yield* getSavedPackageByIdInAnyOrg(db, follow.targetId)
 			if (!saved) return null
 			return {
 				kind: 'package',
@@ -124,10 +120,7 @@ export const loadFollowTargetSnapshot = Effect.fn(
 			}
 		}
 		case 'repo': {
-			const repo = yield* legacy(
-				'follow/access.loadFollowTargetSnapshot.getUserRepoByIdInAnyOrg',
-				() => getUserRepoByIdInAnyOrg(db, follow.targetId),
-			)
+			const repo = yield* getUserRepoByIdInAnyOrg(db, follow.targetId)
 			if (!repo) return null
 			const org = yield* getOrgById(db, repo.userId)
 			return {

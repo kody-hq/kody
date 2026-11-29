@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	identityIconNotFound,
@@ -22,31 +21,20 @@ export function createAccountRepoIconHandler(env: Env) {
 	}) =>
 		runEdge(
 			Effect.gen(function* () {
-				const user = yield* legacy(
-					'account-repo-icon.createAccountRepoIconHandler.readAuthenticatedAppUser',
-					() => readAuthenticatedAppUser(request, env),
-				)
+				const user = yield* readAuthenticatedAppUser(request, env)
 				if (!user) return identityIconNotFound()
 
-				const repo = yield* legacy(
-					'account-repo-icon.createAccountRepoIconHandler.getUserRepoById',
-					() =>
-						getUserRepoById(env.APP_DB, {
+				const repo = yield* getUserRepoById(env.APP_DB, {
 							userId: user.mcpUser.userId,
 							repoId: params.repoId,
-						}),
-				)
+						})
 				if (!repo) return identityIconNotFound()
 
-				const source = yield* legacy(
-					'account-repo-icon.createAccountRepoIconHandler.getEntitySourceByEntity',
-					() =>
-						getEntitySourceByEntity(env.APP_DB, {
+				const source = yield* getEntitySourceByEntity(env.APP_DB, {
 							userId: repo.userId,
 							entityKind: 'repo',
 							entityId: repo.id,
-						}),
-				)
+						})
 				if (!source) return identityIconNotFound()
 
 				const iconCommit = identityIconCommitForSource(source)
@@ -65,15 +53,11 @@ export function createAccountRepoIconHandler(env: Env) {
 					isServableCommit: () =>
 						runEdge(
 							Effect.gen(function* () {
-								const current = yield* legacy(
-									'account-repo-icon.createAccountRepoIconHandler.getEntitySourceByEntity',
-									() =>
-										getEntitySourceByEntity(env.APP_DB, {
+								const current = yield* getEntitySourceByEntity(env.APP_DB, {
 											userId: repo.userId,
 											entityKind: 'repo',
 											entityId: repo.id,
-										}),
-								)
+										})
 								return (
 									current != null &&
 									identityIconCommitForSource(current) === params.iconCommit

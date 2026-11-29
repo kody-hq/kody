@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { runD1WithRetry } from '@kody-internal/shared/d1-retry.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -20,8 +19,7 @@ export const registerMcpAgentSession = Effect.fn('mcp.registerMcpAgentSession')(
 		doId: string
 	}) {
 		const orgId = input.orgId?.trim() || input.userId
-		yield* legacy('runD1WithRetry.registerMcpAgentSession', () =>
-			runD1WithRetry(() =>
+		yield* runD1WithRetry(() =>
 				input.db
 					.prepare(
 						`INSERT INTO mcp_agent_sessions (do_id, user_id, org_id)
@@ -46,8 +44,7 @@ export const registerMcpAgentSession = Effect.fn('mcp.registerMcpAgentSession')(
 							)
 						}
 					}),
-			),
-		)
+			)
 	},
 )
 

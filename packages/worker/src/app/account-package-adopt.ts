@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { viewerIsSavedPackageOrgOwner } from '#app/package-viewer-access.ts'
@@ -31,19 +30,14 @@ export const adoptAccountPackageFork = Effect.fn(
 			400,
 		)
 	}
-	const savedPackage = yield* legacy(
-		'account-package-adopt.getSavedPackageByIdInAnyOrg',
-		() => getSavedPackageByIdInAnyOrg(input.env.APP_DB, packageId),
-	)
+	const savedPackage = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, packageId)
 	if (
 		!savedPackage ||
-		!(yield* legacy('account-package-adopt.viewerIsSavedPackageOrgOwner', () =>
-			viewerIsSavedPackageOrgOwner({
+		!(yield* viewerIsSavedPackageOrgOwner({
 				env: input.env,
 				viewer: input.user.mcpUser,
 				ownerId: savedPackage.userId,
-			}),
-		))
+			}))
 	) {
 		return packageMutationResult(
 			{ ok: false, error: 'Package not found.' },
@@ -52,14 +46,12 @@ export const adoptAccountPackageFork = Effect.fn(
 	}
 	const ownerUserId = savedPackage.userId
 	const attempt = yield* Effect.gen(function* () {
-		yield* legacy('account-package-adopt.adoptCommunityFork', () =>
-			adoptCommunityFork({
+		yield* adoptCommunityFork({
 				env: input.env,
 				userId: ownerUserId,
 				packageId,
 				reviewSummary: input.reviewNote.trim(),
-			}),
-		)
+			})
 
 		return { kind: 'continue' } as const
 	}).pipe(

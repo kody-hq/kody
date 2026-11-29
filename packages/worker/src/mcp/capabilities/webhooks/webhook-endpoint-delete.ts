@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { z } from 'zod'
@@ -80,10 +79,7 @@ export const webhookEndpointDeleteCapability = defineDomainCapability(
 				{
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
-							const removed = yield* legacy(
-								'deleteOrphanedWebhookEndpointForUser',
-								() =>
-									deleteOrphanedWebhookEndpointForUser({
+							const removed = yield* deleteOrphanedWebhookEndpointForUser({
 										env: ctx.env,
 										request: requireMcpRequest(ctx.callerContext),
 										baseUrl: ctx.callerContext.baseUrl,
@@ -91,15 +87,12 @@ export const webhookEndpointDeleteCapability = defineDomainCapability(
 										packageId: args.packageId,
 										kodyId: args.kodyId,
 										endpointId: args.endpointId,
-									}),
-							)
-							yield* legacy('audit', () =>
-								audit(
+									})
+							yield* audit(
 									'success',
 									removed.packageKodyId,
 									`webhook=${removed.name}`,
-								),
-							)
+								)
 							return {
 								deleted: true as const,
 								package_kody_id: removed.packageKodyId,
@@ -113,13 +106,11 @@ export const webhookEndpointDeleteCapability = defineDomainCapability(
 							return yield* Effect.failCause(tryExit.cause)
 						const error = Cause.squash(tryExit.cause)
 
-						yield* legacy('audit', () =>
-							audit(
+						yield* audit(
 								'failure',
 								args.kodyId ?? args.packageId ?? '',
 								error instanceof Error ? error.message : undefined,
-							),
-						)
+							)
 						return yield* Effect.fail(error)
 					} else {
 						return tryExit.value

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	auditDatabaseFromEnv,
@@ -28,10 +27,7 @@ export const featureWebsiteCommunityPackage = Effect.fn(
 
 	let actor!: Awaited<ReturnType<typeof requireUserWithRole>>
 	const outcome1 = yield* Effect.gen(function* () {
-		actor = yield* legacy(
-			'community-feature.featureWebsiteCommunityPackage.requireUserWithRole',
-			() => requireUserWithRole(request, env, 'admin'),
-		)
+		actor = yield* requireUserWithRole(request, env, 'admin')
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -60,20 +56,13 @@ export const featureWebsiteCommunityPackage = Effect.fn(
 	}
 
 	return yield* Effect.gen(function* () {
-		const listing = yield* legacy(
-			'community-feature.featureWebsiteCommunityPackage.setCommunityListingFeatured',
-			() =>
-				setCommunityListingFeatured({
+		const listing = yield* setCommunityListingFeatured({
 					env,
 					listingId: listingId,
 					featured: parsed.data.featured,
-				}),
-		)
+				})
 		yield* Effect.forkDetach(
-			legacy(
-				'community-feature.featureWebsiteCommunityPackage.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'admin',
 						action: 'community_listing_feature',
@@ -83,7 +72,6 @@ export const featureWebsiteCommunityPackage = Effect.fn(
 						path: new URL(request.url).pathname,
 						reason: `listing_id=${listing.id};featured=${parsed.data.featured}`,
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return operationResult({ ok: true as const, featured: listing.featured })

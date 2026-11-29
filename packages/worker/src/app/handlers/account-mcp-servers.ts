@@ -2,7 +2,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -71,33 +70,23 @@ const callbackRequestForServer = Effect.fn(
 		input.url.searchParams.get('state'),
 	)
 	if (!serverId) return fallback
-	const ownerId = yield* legacy(
-		'account-mcp-servers.callbackRequestForServer.getMcpServerOwnerId',
-		() =>
-			getMcpServerOwnerId({
+	const ownerId = yield* getMcpServerOwnerId({
 				db: input.env.APP_DB,
 				id: serverId,
-			}),
-	)
+			})
 	if (!ownerId || ownerId === fallback.org.id) return fallback
-	const orgBinding = yield* legacy(
-		'account-mcp-servers.callbackRequestForServer.loadOrgBindingForOrg',
-		() =>
-			loadOrgBindingForOrg(
+	const orgBinding = yield* loadOrgBindingForOrg(
 				input.env.APP_DB,
 				input.user.mcpUser.userId,
 				ownerId,
-			),
-	)
+			)
 	if (!orgBinding) return fallback
 	const request = deriveRequestContext({
 		user: input.user.mcpUser,
 		source: { kind: 'session' },
 		orgBinding,
 	})
-	yield* legacy('account-mcp-servers.callbackRequestForServer.authorize', () =>
-		authorize({ env: input.env, request }, 'integration:write'),
-	)
+	yield* authorize({ env: input.env, request }, 'integration:write')
 	return request
 })
 
@@ -114,10 +103,7 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 					return new Response(null, { status: 200 as const })
 				}
 
-				const user = yield* legacy(
-					'account-mcp-servers.createAccountMcpServersOauthCallbackHandler.requireAuthenticatedPageUser',
-					() => requireAuthenticatedPageUser(request, env),
-				)
+				const user = yield* requireAuthenticatedPageUser(request, env)
 				if (user instanceof Response) {
 					return user
 				}
@@ -147,18 +133,14 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 					serverId,
 					authorizationNeeded,
 					lastError,
-				} = yield* legacy(
-					'account-mcp-servers.createAccountMcpServersOauthCallbackHandler.handleOAuthCallback',
-					() =>
-						hub.handleOAuthCallback({
+				} = yield* hub.handleOAuthCallback({
 							url: request.url,
 							callbackUrl: oauth.callbackUrl,
 							actor: mcpOAuthAttemptActorFromIds({
 								ownerOrgId: ownerId,
 								personId: user.mcpUser.userId,
 							}),
-						}),
-				).pipe(
+						}).pipe(
 					Effect.catch((error) =>
 						Effect.succeed({
 							authSuccess: false,
@@ -175,29 +157,21 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 					: authError
 
 				if (serverId && authSuccess && !lastError) {
-					yield* legacy(
-						'account-mcp-servers.createAccountMcpServersOauthCallbackHandler.setMcpServerLastError',
-						() =>
-							setMcpServerLastError({
+					yield* setMcpServerLastError({
 								env,
 								userId: ownerId,
 								id: serverId,
 								lastError: null,
-							}),
-					).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
+							}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
 				} else if (serverId && lastError) {
-					yield* legacy(
-						'account-mcp-servers.createAccountMcpServersOauthCallbackHandler.setMcpServerLastError',
-						() =>
-							setMcpServerLastError({
+					yield* setMcpServerLastError({
 								env,
 								userId: ownerId,
 								id: serverId,
 								lastError: enrichedAuthError
 									? { ...lastError, message: enrichedAuthError }
 									: lastError,
-							}),
-					).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
+							}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
 				}
 
 				const returnToOnboarding =
@@ -252,15 +226,11 @@ const handleAddAction = Effect.fn('account-mcp-servers.handleAddAction')(
 		request: Request
 	}) {
 		const bearerToken = input.bearerToken?.trim()
-		const added = yield* legacy(
-			'account-mcp-servers.handleAddAction.callCapabilityAsWebsite',
-			() =>
-				callCapabilityAsWebsite(input, mcpServerAddCapability, {
+		const added = yield* callCapabilityAsWebsite(input, mcpServerAddCapability, {
 					name: input.name.trim(),
 					url: input.url.trim(),
 					...(bearerToken ? { bearerToken } : {}),
-				}),
-		)
+				})
 		return operationResult({
 			ok: true as const,
 			selectedServerId: added.id,
@@ -283,13 +253,9 @@ const handleConnectionAction = Effect.fn(
 	kind: 'reconnect' | 'refresh'
 }) {
 	if (input.kind === 'reconnect') {
-		const result = yield* legacy(
-			'account-mcp-servers.handleConnectionAction.callCapabilityAsWebsite',
-			() =>
-				callCapabilityAsWebsite(input, mcpServerReconnectCapability, {
+		const result = yield* callCapabilityAsWebsite(input, mcpServerReconnectCapability, {
 					server: input.id,
-				}),
-		)
+				})
 		return operationResult({
 			ok: true as const,
 			selectedServerId: result.id,
@@ -310,15 +276,9 @@ const handleConnectionAction = Effect.fn(
 		userId: ownerOrgId,
 		waitUntil,
 	})
-	const result = yield* legacy(
-		'account-mcp-servers.handleConnectionAction.refreshServer',
-		() => hub.refreshServer({ serverId: setting.id }),
-	)
+	const result = yield* hub.refreshServer({ serverId: setting.id })
 	if (result.state === 'ready') {
-		yield* legacy(
-			'account-mcp-servers.handleConnectionAction.setMcpServerLastError',
-			() =>
-				setMcpServerLastError({
+		yield* setMcpServerLastError({
 					env: input.env,
 					userId: ownerIdFromCaller({
 						request: input.user.request,
@@ -326,13 +286,9 @@ const handleConnectionAction = Effect.fn(
 					}),
 					id: setting.id,
 					lastError: null,
-				}),
-		).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
+				}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
 	} else if (result.lastError) {
-		yield* legacy(
-			'account-mcp-servers.handleConnectionAction.setMcpServerLastError',
-			() =>
-				setMcpServerLastError({
+		yield* setMcpServerLastError({
 					env: input.env,
 					userId: ownerIdFromCaller({
 						request: input.user.request,
@@ -340,8 +296,7 @@ const handleConnectionAction = Effect.fn(
 					}),
 					id: setting.id,
 					lastError: result.lastError!,
-				}),
-		).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
+				}).pipe(Effect.catch(Effect.fnUntraced(function* () {})))
 	}
 	return operationResult(connectionOutcome(input, setting, result))
 })
@@ -355,14 +310,10 @@ const handleSetEnabledAction = Effect.fn(
 	enabled: boolean
 	request: Request
 }) {
-	const updated = yield* legacy(
-		'account-mcp-servers.handleSetEnabledAction.callCapabilityAsWebsite',
-		() =>
-			callCapabilityAsWebsite(input, mcpServerSetEnabledCapability, {
+	const updated = yield* callCapabilityAsWebsite(input, mcpServerSetEnabledCapability, {
 				server: input.id,
 				enabled: input.enabled,
-			}),
-	)
+			})
 	return operationResult({ ok: true as const, selectedServerId: updated.id })
 })
 
@@ -383,10 +334,7 @@ const handleSetUsageAction = Effect.fn(
 	}
 	const allowedPackageIds =
 		usageMode === 'packages' ? input.allowedPackageIds : []
-	const updated = yield* legacy(
-		'account-mcp-servers.handleSetUsageAction.setMcpServerUsage',
-		() =>
-			setMcpServerUsage({
+	const updated = yield* setMcpServerUsage({
 				env: input.env,
 				userId: ownerIdFromCaller({
 					request: input.user.request,
@@ -396,8 +344,7 @@ const handleSetUsageAction = Effect.fn(
 				usageMode,
 				allowedPackageIds,
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			}),
-	)
+			})
 	return operationResult({ ok: true as const, selectedServerId: updated.id })
 })
 
@@ -408,13 +355,9 @@ const handleDeleteAction = Effect.fn('account-mcp-servers.handleDeleteAction')(
 		id: string
 		request: Request
 	}) {
-		const deleted = yield* legacy(
-			'account-mcp-servers.handleDeleteAction.callCapabilityAsWebsite',
-			() =>
-				callCapabilityAsWebsite(input, mcpServerRemoveCapability, {
+		const deleted = yield* callCapabilityAsWebsite(input, mcpServerRemoveCapability, {
 					server: input.id,
-				}),
-		)
+				})
 		if (!deleted.removed) {
 			return operationResult(
 				{ ok: false as const, error: 'MCP server not found.' as const },
@@ -441,12 +384,10 @@ const handleOAuthClientAction = Effect.fn(
 	request: Request
 	kind: 'set' | 'remove'
 }) {
-	yield* legacy('account-mcp-servers.handleOAuthClientAction.authorize', () =>
-		authorize(
+	yield* authorize(
 			{ env: input.env, request: input.user.request },
 			'integration:write',
-		),
-	)
+		)
 	const setting = yield* requireSetting(input)
 	let client: { clientId: string; clientSecret: string } | null = null
 	if (input.kind === 'set') {
@@ -459,10 +400,7 @@ const handleOAuthClientAction = Effect.fn(
 		}
 		client = { clientId: parsed.clientId, clientSecret: parsed.clientSecret }
 	}
-	const change = yield* legacy(
-		'account-mcp-servers.handleOAuthClientAction.setMcpServerPreRegisteredOAuthClient',
-		() =>
-			setMcpServerPreRegisteredOAuthClient({
+	const change = yield* setMcpServerPreRegisteredOAuthClient({
 				env: input.env,
 				userId: ownerIdFromCaller({
 					request: input.user.request,
@@ -475,8 +413,7 @@ const handleOAuthClientAction = Effect.fn(
 					requestUrl: input.request.url,
 				}).callbackUrl,
 				client,
-			}),
-	)
+			})
 	if (!change.changed) {
 		return operationResult(
 			{
@@ -486,10 +423,7 @@ const handleOAuthClientAction = Effect.fn(
 			400,
 		)
 	}
-	yield* legacy(
-		'account-mcp-servers.handleOAuthClientAction.recordOrgAuditEvent',
-		() =>
-			recordOrgAuditEvent(
+	yield* recordOrgAuditEvent(
 				orgAuditWriterFromRequest(input.env, input.user.request),
 				{
 					orgId: input.user.request.org.id,
@@ -505,8 +439,7 @@ const handleOAuthClientAction = Effect.fn(
 						clientId: client?.clientId ?? change.previousClientId,
 					},
 				},
-			),
-	)
+			)
 	return operationResult({
 		...connectionOutcome(input, setting, change.connection),
 		oauthClientId: client?.clientId ?? null,
@@ -519,18 +452,14 @@ const requireSetting = Effect.fn('account-mcp-servers.requireSetting')(
 		if (!id) {
 			return yield* Effect.fail(new Error('MCP server id is required.'))
 		}
-		const setting = yield* legacy(
-			'account-mcp-servers.requireSetting.getMcpServerSettingById',
-			() =>
-				getMcpServerSettingById({
+		const setting = yield* getMcpServerSettingById({
 					env: input.env,
 					userId: ownerIdFromCaller({
 						request: input.user.request,
 						user: input.user.mcpUser,
 					}),
 					id,
-				}),
-		)
+				})
 		if (!setting) {
 			return yield* Effect.fail(new Error('MCP server not found.'))
 		}

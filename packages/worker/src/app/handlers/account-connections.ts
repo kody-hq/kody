@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -41,20 +40,15 @@ export const syncAccountDiscordRole = Effect.fn(
 			404,
 		)
 	}
-	const summary = yield* legacy(
-		'account-connections.syncAccountDiscordRole.maybeSyncDiscordGuildRolesForUser',
-		() =>
-			maybeSyncDiscordGuildRolesForUser({
+	const summary = yield* maybeSyncDiscordGuildRolesForUser({
 				env,
 				userId: user.userId,
 				discordUserId: connection.provider_id,
-			}),
-	)
+			})
 	const result =
 		'status' in summary ? summary : summarizeDiscordGuildRoleSync(summary)
 	yield* Effect.forkDetach(
-		legacy('account-connections.syncAccountDiscordRole.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'discord_member_role_sync',
@@ -64,7 +58,6 @@ export const syncAccountDiscordRole = Effect.fn(
 				path: new URL(request.url).pathname,
 				reason: `status=${result.status}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return operationResult({
@@ -140,19 +133,14 @@ export const disconnectAccountProvider = Effect.fn(
 	}
 
 	if (provider === 'discord') {
-		yield* legacy(
-			'account-connections.disconnectAccountProvider.maybeRemoveDiscordGuildRoles',
-			() =>
-				maybeRemoveDiscordGuildRoles({
+		yield* maybeRemoveDiscordGuildRoles({
 					env,
 					discordUserId: existing.provider_id,
-				}),
-		)
+				})
 	}
 
 	yield* Effect.forkDetach(
-		legacy('account-connections.disconnectAccountProvider.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'oauth_connection_removed',
@@ -162,7 +150,6 @@ export const disconnectAccountProvider = Effect.fn(
 				path: new URL(request.url).pathname,
 				reason: `provider=${provider}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return operationResult({ ok: true as const })

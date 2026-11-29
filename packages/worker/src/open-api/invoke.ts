@@ -143,12 +143,10 @@ const dispatch = Effect.fn('open-api.dispatch')(function* (input: {
 	const { operation, params, ctx } = input
 	switch (operation.kind) {
 		case 'native': {
-			yield* legacy('open-api.authorizeSurface', () =>
-				authorizeSurface(
+			yield* authorizeSurface(
 					{ env: ctx.env, request: ctx.callerContext.request },
 					operation.permission,
-				),
-			)
+				)
 			const definition = nativeApiOperationDefinitions[operation.operationId]
 			const result = yield* definition.handler(params, ctx)
 			if (shouldCheckNativeOutput(ctx.env)) {
@@ -238,8 +236,7 @@ export const invokeApiOperation = Effect.fn('open-api.invokeApiOperation')(
 				})
 			: baseEntityId
 		const durationMs = (yield* Clock.currentTimeMillis) - startedAt
-		const usage = legacy('open-api.recordUsage', () =>
-			recordUsage(
+		const usage = recordUsage(
 				input.ctx.env,
 				{
 					userId: input.ctx.callerContext.user.userId,
@@ -250,8 +247,7 @@ export const invokeApiOperation = Effect.fn('open-api.invokeApiOperation')(
 					...usageAttributionFieldsFromRequest(input.ctx.callerContext.request),
 				},
 				input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : undefined,
-			),
-		)
+			)
 		if (input.ctx.waitUntil) input.ctx.waitUntil(runEdge(usage))
 		else yield* usage
 		if (apiError) return yield* Effect.fail(apiError)

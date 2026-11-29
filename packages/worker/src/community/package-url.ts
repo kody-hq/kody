@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { routes } from '#universal/routes.ts'
@@ -73,14 +72,12 @@ function normalizeSlug(value: string) {
 const findSavedPackageForSlug = Effect.fn(
 	'community.package-url.findSavedPackageForSlug',
 )(function* (input: { db: D1Database; ownerUserId: string; slug: string }) {
-	const savedPackage = yield* legacy('resolveSavedPackageRef', () =>
-		resolveSavedPackageRef(input.db, {
+	const savedPackage = yield* resolveSavedPackageRef(input.db, {
 			userId: input.ownerUserId,
 			ref: input.slug,
 			match: 'slug',
 			followRedirects: true,
-		}),
-	)
+		})
 	if (!savedPackage) return null
 	return {
 		savedPackage,
@@ -143,12 +140,10 @@ export const resolveCommunityPackageUrl = Effect.fn(
 	const moved = username !== requestedUsername || slug !== requestedSlug
 
 	{
-		const identity = yield* legacy('findPublicOwnerIdentityByHandle', () =>
-			findPublicOwnerIdentityByHandle({
+		const identity = yield* findPublicOwnerIdentityByHandle({
 				db: input.db,
 				handle: username,
-			}),
-		)
+			})
 		if (identity) {
 			const { listingAtSlug, found } = yield* findListingAndSavedPackageForSlug(
 				{
@@ -197,12 +192,10 @@ export const resolvePackagePageUrl = Effect.fn(
 	const moved = username !== requestedUsername || slug !== requestedSlug
 
 	{
-		const identity = yield* legacy('findPublicOwnerIdentityByHandle', () =>
-			findPublicOwnerIdentityByHandle({
+		const identity = yield* findPublicOwnerIdentityByHandle({
 				db: input.db,
 				handle: username,
-			}),
-		)
+			})
 		if (identity) {
 			const ownerUserId = identity.ownerId
 			const { listingAtSlug, found } = yield* findListingAndSavedPackageForSlug(
@@ -225,12 +218,10 @@ export const resolvePackagePageUrl = Effect.fn(
 						})
 					: null)
 			if (!savedPackage && listing) {
-				savedPackage = yield* legacy('getSavedPackageById', () =>
-					getSavedPackageById(input.db, {
+				savedPackage = yield* getSavedPackageById(input.db, {
 						userId: ownerUserId,
 						packageId: listing.packageId,
-					}),
-				)
+					})
 			}
 			const packageId = savedPackage?.id ?? listing?.packageId
 			if (packageId) {

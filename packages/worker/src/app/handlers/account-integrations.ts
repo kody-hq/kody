@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { toOauthAppPublic } from '#mcp/capabilities/integrations/oauth-app-shared.ts'
@@ -42,10 +41,7 @@ export const setAccountIntegrationUsage = Effect.fn(
 	})
 	const allowedPackageIds =
 		input.usageMode === 'packages' ? (input.allowedPackageIds ?? []) : []
-	const updated = yield* legacy(
-		'account-integrations.setAccountIntegrationUsage.setIntegrationUsage',
-		() =>
-			setIntegrationUsage({
+	const updated = yield* setIntegrationUsage({
 				env: input.env,
 				userId: ownerIdFromCaller({
 					request: input.user.request,
@@ -55,8 +51,7 @@ export const setAccountIntegrationUsage = Effect.fn(
 				usageMode: input.usageMode,
 				allowedPackageIds,
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			}),
-	)
+			})
 	if (!updated) {
 		return operationResult(
 			{ ok: false as const, error: 'Connection not found.' as const },
@@ -89,13 +84,9 @@ export const approveAccountIntegrationPackage = Effect.fn(
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const savedPackage = (yield* legacy(
-		'account-integrations.approveAccountIntegrationPackage.listSavedPackagesByUserId',
-		() =>
-			listSavedPackagesByUserId(input.env.APP_DB, {
+	const savedPackage = (yield* listSavedPackagesByUserId(input.env.APP_DB, {
 				userId,
-			}),
-	)).find((entry) => entry.id === input.packageId)
+			})).find((entry) => entry.id === input.packageId)
 	if (!savedPackage) {
 		return operationResult(
 			{
@@ -105,17 +96,13 @@ export const approveAccountIntegrationPackage = Effect.fn(
 			400,
 		)
 	}
-	const updated = yield* legacy(
-		'account-integrations.approveAccountIntegrationPackage.grantIntegrationPackage',
-		() =>
-			grantIntegrationPackage({
+	const updated = yield* grantIntegrationPackage({
 				env: input.env,
 				userId,
 				name: input.name,
 				packageId: input.packageId,
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			}),
-	)
+			})
 	if (!updated) {
 		return operationResult(
 			{ ok: false as const, error: 'Connection not found.' as const },
@@ -146,10 +133,7 @@ export const disconnectAccountIntegration = Effect.fn(
 		action: 'disconnect connections',
 		connectionName: input.name,
 	})
-	const deleted = yield* legacy(
-		'account-integrations.disconnectAccountIntegration.deleteIntegration',
-		() =>
-			deleteIntegration({
+	const deleted = yield* deleteIntegration({
 				env: input.env,
 				userId: ownerIdFromCaller({
 					request: input.user.request,
@@ -157,8 +141,7 @@ export const disconnectAccountIntegration = Effect.fn(
 				}),
 				name: input.name,
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			}),
-	)
+			})
 	if (!deleted) {
 		return operationResult(
 			{ ok: false as const, error: 'Connection not found.' as const },
@@ -185,31 +168,23 @@ export const deleteAccountOauthApp = Effect.fn(
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const existing = yield* legacy(
-		'account-integrations.deleteAccountOauthApp.getOauthApp',
-		() =>
-			getOauthApp({
+	const existing = yield* getOauthApp({
 				env: input.env,
 				userId,
 				slug: input.appSlug,
-			}),
-	)
+			})
 	if (!existing) {
 		return operationResult(
 			{ ok: false as const, error: 'OAuth app not found.' as const },
 			404,
 		)
 	}
-	const result = yield* legacy(
-		'account-integrations.deleteAccountOauthApp.deleteOauthAppWithConnections',
-		() =>
-			deleteOauthAppWithConnections({
+	const result = yield* deleteOauthAppWithConnections({
 				env: input.env,
 				userId,
 				slug: existing.slug,
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			}),
-	)
+			})
 	if (!result.deleted) {
 		return operationResult(
 			{ ok: false as const, error: 'OAuth app not found.' as const },
@@ -241,15 +216,11 @@ export const rotateAccountOauthAppCredentials = Effect.fn(
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const existing = yield* legacy(
-		'account-integrations.rotateAccountOauthAppCredentials.getOauthApp',
-		() =>
-			getOauthApp({
+	const existing = yield* getOauthApp({
 				env: input.env,
 				userId,
 				slug: input.appSlug,
-			}),
-	)
+			})
 	if (!existing) {
 		return operationResult(
 			{ ok: false as const, error: 'OAuth app not found.' as const },
@@ -262,20 +233,13 @@ export const rotateAccountOauthAppCredentials = Effect.fn(
 	return yield* Effect.gen(function* () {
 		// One write: a new client id drops the old secret unless a new one comes with it.
 		const rotated = yield* Effect.gen(function* () {
-			const argument1 = yield* legacy(
-				'account-integrations.rotateAccountOauthAppCredentials.encryptUserOauthAppClientSecret',
-				() =>
-					encryptUserOauthAppClientSecret({
+			const argument1 = yield* encryptUserOauthAppClientSecret({
 						env: input.env,
 						userId,
 						slug: existing.slug,
 						value: input.clientSecret!,
-					}),
-			)
-			return yield* legacy(
-				'account-integrations.rotateAccountOauthAppCredentials.rotateOauthAppClientCredentials',
-				() =>
-					rotateOauthAppClientCredentials({
+					})
+			return yield* rotateOauthAppClientCredentials({
 						env: input.env,
 						userId,
 						slug: existing.slug,
@@ -285,17 +249,12 @@ export const rotateAccountOauthAppCredentials = Effect.fn(
 									clientSecretEncrypted: argument1,
 								}
 							: {}),
-					}),
-			)
+					})
 		})
-		const joined = yield* legacy(
-			'account-integrations.rotateAccountOauthAppCredentials.listJoinedIntegrations',
-			() =>
-				listJoinedIntegrations({
+		const joined = yield* listJoinedIntegrations({
 					env: input.env,
 					userId,
-				}),
-		)
+				})
 		const connections = joined
 			.filter((entry) => entry.app.slug === rotated.slug)
 			.map(({ connection }) => ({

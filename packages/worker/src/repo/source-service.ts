@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -99,19 +98,15 @@ export const ensureEntitySource = Effect.fn(
 			now: DateTime.formatIso(yield* DateTime.now),
 		})
 	}
-	const existing = yield* legacy('getEntitySourceByEntity', () =>
-		getEntitySourceByEntity(input.db, {
+	const existing = yield* getEntitySourceByEntity(input.db, {
 			userId: input.userId,
 			entityKind: input.entityKind,
 			entityId: input.entityId,
-		}),
-	)
+		})
 	if (existing) {
-		const repoReady = yield* legacy('ensureArtifactRepoReady', () =>
-			pushServerTiming(input.serverTiming, 'artifacts-repo-ready', () =>
+		const repoReady = yield* pushServerTiming(input.serverTiming, 'artifacts-repo-ready', () =>
 				ensureArtifactRepoReady(input.env, existing.repo_id),
-			),
-		)
+			)
 		const source = repoReady.recreated
 			? {
 					...existing,
@@ -121,14 +116,12 @@ export const ensureEntitySource = Effect.fn(
 				}
 			: existing
 		if (repoReady.recreated) {
-			yield* legacy('updateEntitySource', () =>
-				updateEntitySource(input.db, {
+			yield* updateEntitySource(input.db, {
 					id: existing.id,
 					userId: existing.user_id,
 					publishedCommit: null,
 					indexedCommit: null,
-				}),
-			)
+				})
 		}
 		return source
 	}
@@ -142,16 +135,12 @@ export const ensureEntitySource = Effect.fn(
 		sourceRoot: input.sourceRoot,
 		now: DateTime.formatIso(yield* DateTime.now),
 	})
-	const repoReady = yield* legacy('ensureArtifactRepoReady', () =>
-		pushServerTiming(input.serverTiming, 'artifacts-repo-ready', () =>
+	const repoReady = yield* pushServerTiming(input.serverTiming, 'artifacts-repo-ready', () =>
 			ensureArtifactRepoReady(input.env, row.repo_id),
-		),
-	)
-	yield* legacy('insertEntitySource', () =>
-		pushServerTiming(input.serverTiming, 'entity-source-insert', () =>
+		)
+	yield* pushServerTiming(input.serverTiming, 'entity-source-insert', () =>
 			insertEntitySource(input.db, row),
-		),
-	)
+		)
 	return {
 		...row,
 		bootstrapAccess: repoReady.recreated ? repoReady.bootstrapAccess : null,

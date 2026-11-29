@@ -1,6 +1,5 @@
 // effect-edge: dynamic worker evaluation budget requires a Promise callback
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -105,12 +104,10 @@ const resolveRepoSubscriptionEntity = Effect.fn(
 			break
 		}
 		case 'package': {
-			const savedPackage = yield* legacy('getSavedPackageById', () =>
-				getSavedPackageById(input.env.APP_DB, {
+			const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 					userId: input.source.user_id,
 					packageId: input.source.entity_id,
-				}),
-			)
+				})
 			name = savedPackage?.name ?? null
 			kodyId = savedPackage?.kodyId ?? null
 			break
@@ -221,9 +218,7 @@ const loadMatchingRepoSubscriptions = Effect.fn(
 	userId: string
 	topic: RepoSubscriptionTopic
 }) {
-	return yield* legacy('loadMatchingPackageSubscriptions', () =>
-		loadMatchingPackageSubscriptions(input),
-	).pipe(
+	return yield* loadMatchingPackageSubscriptions(input).pipe(
 		Effect.catch((error) =>
 			Effect.succeed({
 				subscriptions: [],
@@ -297,15 +292,13 @@ export const dispatchRepoSubscriptionEvents = Effect.fn(
 			topic,
 		})
 
-	const settled = yield* legacy('runQueueableDynamicWorkerWork', () =>
-		runQueueableDynamicWorkerWork(() =>
+	const settled = yield* runQueueableDynamicWorkerWork(() =>
 			runEdge(
 				Effect.forEach(
 					subscriptions,
 					({ savedPackage }) =>
 						Effect.gen(function* () {
-							const response = yield* legacy('invokePackageSubscription', () =>
-								invokePackageSubscription({
+							const response = yield* invokePackageSubscription({
 									env: input.env,
 									baseUrl,
 									savedPackage,
@@ -320,8 +313,7 @@ export const dispatchRepoSubscriptionEvents = Effect.fn(
 									source: 'repo',
 									request: { kind: 'platform-event', sourceId: 'repo' },
 									waitUntil: input.waitUntil,
-								}),
-							)
+								})
 							const retryableCode =
 								readPreExecutionPackageInvocationInfrastructureCode(response)
 							if (retryableCode) {
@@ -336,8 +328,7 @@ export const dispatchRepoSubscriptionEvents = Effect.fn(
 					{ concurrency: 'unbounded' },
 				),
 			),
-		),
-	)
+		)
 
 	for (const result of settled) {
 		if (Result.isFailure(result)) {
@@ -411,19 +402,15 @@ export const processCloudflareArtifactsRepoEvent = Effect.fn(
 
 	if (providerEvent.type === 'cf.artifacts.repo.pushed') {
 		const event = providerEvent
-		yield* legacy('applyArtifactSourcePushToHeadCache', () =>
-			applyArtifactSourcePushToHeadCache({
+		yield* applyArtifactSourcePushToHeadCache({
 				env: input.env,
 				repoId: providerEvent.source.repoName,
 				ref: event.payload.ref,
 				after: event.payload.after,
-			}),
-		)
+			})
 	}
 
-	const source = yield* legacy('getEntitySourceByRepoId', () =>
-		getEntitySourceByRepoId(input.env.APP_DB, providerEvent.source.repoName),
-	)
+	const source = yield* getEntitySourceByRepoId(input.env.APP_DB, providerEvent.source.repoName)
 	if (!source) {
 		return { outcome: 'unmatched', providerEvent }
 	}
@@ -436,9 +423,7 @@ export const processCloudflareArtifactsRepoEvent = Effect.fn(
 		let headResolved = false
 		// Live HEAD, not the KV cache: applyArtifactSourcePushToHeadCache
 		// already wrote payload.after into that entry for viewed repos.
-		const liveHead = yield* legacy('resolveArtifactSourceHead', () =>
-			resolveArtifactSourceHead(input.env, source.repo_id),
-		).pipe(Effect.result)
+		const liveHead = yield* resolveArtifactSourceHead(input.env, source.repo_id).pipe(Effect.result)
 		if (Result.isSuccess(liveHead)) {
 			const head = liveHead.success
 			headResolved = true
@@ -451,9 +436,7 @@ export const processCloudflareArtifactsRepoEvent = Effect.fn(
 				source.repo_id,
 				liveHead.failure,
 			)
-			defaultBranch = yield* legacy('readCachedArtifactSourceBranch', () =>
-				readCachedArtifactSourceBranch(input.env, source.repo_id),
-			).pipe(
+			defaultBranch = yield* readCachedArtifactSourceBranch(input.env, source.repo_id).pipe(
 				Effect.catch((fallbackError) =>
 					Effect.sync(() => {
 						console.error(
@@ -479,14 +462,12 @@ export const processCloudflareArtifactsRepoEvent = Effect.fn(
 		const onDefaultBranchTip =
 			onDefaultBranch && headResolved && headCommit === after
 		if (onDefaultBranchTip && source.entity_kind === 'repo') {
-			yield* legacy('refreshIdentityIconForSource', () =>
-				refreshIdentityIconForSource({
+			yield* refreshIdentityIconForSource({
 					env: input.env,
 					source,
 					iconCommit: after,
 					indexLiveHead: true,
-				}),
-			).pipe(
+				}).pipe(
 				Effect.catch((error) =>
 					Effect.sync(() => {
 						console.error(
@@ -503,13 +484,11 @@ export const processCloudflareArtifactsRepoEvent = Effect.fn(
 		// Icon refresh stays tip-only and its failure does not skip recording.
 		if (onDefaultBranch) {
 			const event = providerEvent
-			yield* legacy('recordFollowDefaultBranchPush', () =>
-				recordFollowDefaultBranchPush({
+			yield* recordFollowDefaultBranchPush({
 					env: input.env,
 					source,
 					event,
-				}),
-			).pipe(
+				}).pipe(
 				Effect.catch((error) =>
 					Effect.sync(() => {
 						console.error('follow-push-ingress-failed', source.repo_id, error)

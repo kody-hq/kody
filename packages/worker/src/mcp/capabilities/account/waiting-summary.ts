@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -60,15 +59,13 @@ export const waitingSummaryCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
 				const origin = ctx.callerContext.baseUrl.replace(/\/+$/, '')
-				const items = yield* legacy('deriveWaitingItemsForStableUser', () =>
-					deriveWaitingItemsForStableUser({
+				const items = yield* deriveWaitingItemsForStableUser({
 						env: ctx.env,
 						personId: user.userId,
 						orgId: ctx.callerContext.request?.org.id ?? null,
 						email: user.email,
 						waitUntil: ctx.waitUntil,
-					}),
-				)
+					})
 				const orgSlug =
 					ctx.callerContext.request?.org.slug?.trim() ||
 					user.username?.trim() ||

@@ -38,7 +38,6 @@
  * next run continues past the last wallet this one reached.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outboundCause,
 	OutboundCallError,
@@ -347,17 +346,13 @@ const debitOneWallet = Effect.fn('credit-debits.debitOneWallet')(
 					Effect.fn('credit-debits.sendOne')(function* (
 						recipient: typeof target,
 					) {
-						yield* legacy(
-							'credit-debits.sendOne.sendCreditLowBalanceEmail',
-							() =>
-								sendCreditLowBalanceEmail({
+						yield* sendCreditLowBalanceEmail({
 									env: input.env,
 									email: recipient.email,
 									userId: recipient.userId,
 									balanceMicroUsd: nextBalance,
 									now: input.now,
-								}),
-						)
+								})
 					})(target),
 			}).pipe(
 				Effect.catch((failure) =>

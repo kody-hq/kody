@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -66,8 +65,7 @@ export const metaMemorySearchCapability = defineDomainCapability(
 		handler(args, ctx: CapabilityContext) {
 			return Effect.gen(function* () {
 				const { auth, scope } = yield* personalMemoryReadScope(ctx)
-				const result = yield* legacy('searchMemoryRecords', () =>
-					searchMemoryRecords({
+				const result = yield* searchMemoryRecords({
 						env: ctx.env,
 						userId: auth.userId,
 						scope,
@@ -75,8 +73,7 @@ export const metaMemorySearchCapability = defineDomainCapability(
 						category: args.category ?? null,
 						limit: args.limit,
 						includeDeleted: args.include_deleted ?? false,
-					}),
-				)
+					})
 				return {
 					query: args.query,
 					matches: result.matches.map((match) => ({

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { StorageContext } from '#mcp/storage.ts'
 import type { z } from 'zod'
 import {
@@ -78,22 +77,18 @@ export const saveSealedTokenSecret = Effect.fn(
 		)
 	}
 	const orgId = ownerIdFromCaller(ctx.callerContext)
-	const opened = yield* legacy('openSealedTokenForSave', () =>
-		openSealedTokenForSave({
+	const opened = yield* openSealedTokenForSave({
 			env: ctx.env,
 			name: sealedName,
 			org: orgId,
 			binding: ctx.credentialClientBinding ?? null,
-		}),
-	)
+		})
 	const name = input.name.trim()
-	const existing = yield* legacy('readStoredCredentialPlacement', () =>
-		readStoredCredentialPlacement({
+	const existing = yield* readStoredCredentialPlacement({
 			db: ctx.env.APP_DB,
 			orgId,
 			name,
-		}),
-	)
+		})
 	if (input.loginExchange) {
 		return yield* saveSealedRefreshTokenLogin(ctx, {
 			...input,
@@ -132,8 +127,7 @@ export const saveSealedTokenSecret = Effect.fn(
 			),
 		)
 	}
-	const saved = yield* legacy('saveSecret', () =>
-		saveSecret({
+	const saved = yield* saveSecret({
 			env: ctx.env,
 			audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
 			userId: orgId,
@@ -187,8 +181,7 @@ export const saveSealedTokenSecret = Effect.fn(
 						},
 						fillPlacementOptInSource: 'sealed_token' as const,
 					}),
-		}),
-	)
+		})
 	return {
 		saved,
 		report: {
@@ -264,8 +257,7 @@ const saveSealedRefreshTokenLogin = Effect.fn(
 	const placement = existing
 		? existing.placement
 		: defaultNewCredentialFillPlacement
-	const saved = yield* legacy('saveSecret', () =>
-		saveSecret({
+	const saved = yield* saveSecret({
 			env: ctx.env,
 			audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
 			userId: orgId,
@@ -311,8 +303,7 @@ const saveSealedRefreshTokenLogin = Effect.fn(
 					}),
 				},
 			},
-		}),
-	)
+		})
 	return {
 		saved,
 		report: {

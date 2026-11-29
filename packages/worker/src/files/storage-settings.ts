@@ -1,6 +1,5 @@
 // effect-edge: account write lease callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -28,11 +27,7 @@ const scope = Effect.fn('files.storageSettings.scope')(function* (
 	const { actor } = request
 	if (!actor)
 		return yield* Effect.fail(new McpCallerError('Sign in to manage storage.'))
-	const binding = yield* legacy(
-		'files.storageSettings.loadLiveOrgBindingForOrg',
-		() =>
-			loadLiveOrgBindingForOrg(ctx.env.APP_DB, actor.userId, request.org.id),
-	)
+	const binding = yield* loadLiveOrgBindingForOrg(ctx.env.APP_DB, actor.userId, request.org.id)
 	const fresh = {
 		...request,
 		membership: binding?.role ? { role: binding.role } : null,
@@ -56,13 +51,11 @@ const storageCredentials = Effect.fn('files.storageCredentials')(function* (
 	env: Env,
 	s: Effect.Success<ReturnType<typeof scope>>,
 ) {
-	const secrets = yield* legacy('files.storageCredentials.listSecrets', () =>
-		listSecrets({
+	const secrets = yield* listSecrets({
 			env,
 			userId: s.request.org.id,
 			scope: 'user',
-		}),
-	)
+		})
 	const now = yield* Clock.currentTimeMillis
 	return secrets.filter(
 		(secret) =>
@@ -117,10 +110,7 @@ export const configureFileStorage = Effect.fn('files.configureFileStorage')(
 				authorizedBy: s.request.actor!.userId,
 			}
 		}
-		return yield* legacy(
-			'files.configureFileStorage.withAccountWriteLease',
-			() =>
-				withAccountWriteLease({
+		return yield* withAccountWriteLease({
 					db: ctx.env.APP_DB,
 					env: ctx.env,
 					stableUserId: s.request.org.id,
@@ -131,7 +121,6 @@ export const configureFileStorage = Effect.fn('files.configureFileStorage')(
 								s.store.configureStorage(s.request.org.id, config),
 							).pipe(Effect.mapError(outboundCause)),
 						),
-				}),
-		)
+				})
 	},
 )

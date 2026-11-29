@@ -1,7 +1,6 @@
 // effect-edge: admin audit callback returns a Promise. Remove when: admin audit callback accepts Effect.
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { setCommunityListingFeatured } from '#worker/community/service.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -52,22 +51,17 @@ export const communitySetFeaturedCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
-				return yield* legacy('auditAdminCapabilityInvocation', () =>
-					auditAdminCapabilityInvocation(
+				return yield* auditAdminCapabilityInvocation(
 						ctx,
 						'communitySetFeatured',
 						() =>
 							runEdge(
 								Effect.gen(function* () {
-									const listing = yield* legacy(
-										'setCommunityListingFeatured',
-										() =>
-											setCommunityListingFeatured({
+									const listing = yield* setCommunityListingFeatured({
 												env: ctx.env,
 												listingId: args.listing_id,
 												featured: args.featured,
-											}),
-									)
+											})
 									return {
 										listing_id: listing.id,
 										name: listing.name,
@@ -81,8 +75,7 @@ export const communitySetFeaturedCapability = defineDomainCapability(
 							successReason: (result) =>
 								`listing_id=${result.listing_id};featured=${result.featured}`,
 						},
-					),
-				)
+					)
 			})
 		},
 	},

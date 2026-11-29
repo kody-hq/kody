@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { readArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
 import { plainRepoPackageShapedNotice } from '#worker/repo/user-repos.ts'
 
@@ -8,14 +7,12 @@ export const isPlainRepoPackageShapedAtCommit = Effect.fn(
 )(function* (input: { env: Env; repoId: string; commit: string | null }) {
 	const { commit } = input
 	if (!commit) return false
-	const bytes = yield* legacy('readArtifactFileAtCommit', () =>
-		readArtifactFileAtCommit({
+	const bytes = yield* readArtifactFileAtCommit({
 			env: input.env,
 			repoId: input.repoId,
 			commit,
 			filePath: 'package.json',
-		}),
-	)
+		})
 	return bytes != null
 })
 

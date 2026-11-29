@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -35,16 +34,12 @@ export const emailDestinationListCapability = defineDomainCapability(
 		handler(_args, ctx) {
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
-				const destinations = yield* legacy(
-					'listEmailNotificationDestinations',
-					() =>
-						listEmailNotificationDestinations({
+				const destinations = yield* listEmailNotificationDestinations({
 							db: ctx.env.APP_DB,
 							stableUserId: user.userId,
 							accountEmail: user.email,
 							accountEmailVerified: true,
-						}),
-				)
+						})
 				const additionalCount = destinations.filter(
 					(destination) => destination.kind === 'additional',
 				).length

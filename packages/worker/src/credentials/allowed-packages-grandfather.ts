@@ -17,7 +17,6 @@
  */
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { scanPackageCredentials } from '#worker/credentials/credential-inventory-scan.ts'
 import {
@@ -159,23 +158,17 @@ export const scanPackageUserCredentialNames = Effect.fn(
 	savedPackage: SavedPackageRecord
 }): Effect.fn.Return<StaticPackageScan, unknown> {
 	const eligibility = yield* Effect.gen(function* () {
-		const accessKind = yield* legacy(
-			'savedPackageImplicitUserSecretReadAccessKind',
-			() =>
-				savedPackageImplicitUserSecretReadAccessKind({
+		const accessKind = yield* savedPackageImplicitUserSecretReadAccessKind({
 					db: input.env.APP_DB,
 					userId: input.savedPackage.userId,
 					savedPackage: input.savedPackage,
-				}),
-		)
+				})
 		if (!accessKind) return { status: 'unadopted_fork' as const }
-		const source = yield* legacy('loadPackageSourceRowForUser', () =>
-			loadPackageSourceRowForUser({
+		const source = yield* loadPackageSourceRowForUser({
 				env: input.env,
 				userId: input.savedPackage.userId,
 				sourceId: input.savedPackage.sourceId,
-			}),
-		)
+			})
 
 		return { status: 'eligible' as const, accessKind, source }
 	}).pipe(
@@ -189,13 +182,11 @@ export const scanPackageUserCredentialNames = Effect.fn(
 	const { source, accessKind } = eligibility
 	const publishedCommit = source.published_commit?.trim() || null
 	if (!publishedCommit) return { status: 'unpublished' }
-	const snapshot = yield* legacy('readPublishedSourceSnapshot', () =>
-		readPublishedSourceSnapshot({
+	const snapshot = yield* readPublishedSourceSnapshot({
 			env: input.env,
 			sourceId: source.id,
 			publishedCommit,
-		}),
-	)
+		})
 	if (!snapshot) return { status: 'no_snapshot' }
 	const files = packageSourceFiles({ source, files: snapshot.files }).files
 	const scan = yield* scanPackageCredentials({
@@ -293,15 +284,13 @@ export const runAllowedPackagesGrandfather = Effect.fn(
 		values?.length
 			? new Set(values.map((value) => value.trim()).filter(Boolean))
 			: undefined
-	const { packages, nextCursor } = yield* legacy('listCandidatePackages', () =>
-		listCandidatePackages({
+	const { packages, nextCursor } = yield* listCandidatePackages({
 			env: input.env,
 			afterId: input.afterId ?? null,
 			limit,
 			packageIds: toSet(input.packageIds),
 			ownerUserIds: toSet(input.ownerUserIds),
-		}),
-	)
+		})
 	const result: AllowedPackagesGrandfatherResult = {
 		dryRun,
 		scannedPackages: packages.length,

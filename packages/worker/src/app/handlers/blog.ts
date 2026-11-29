@@ -117,10 +117,7 @@ export function createBlogPostOgImageHandler(env: Env) {
 					request,
 					post,
 				})
-				const png = yield* legacy(
-					'blog.createBlogPostOgImageHandler.renderBlogPostOgImage',
-					() =>
-						renderBlogPostOgImage({
+				const png = yield* renderBlogPostOgImage({
 							title: post.title,
 							description: post.description,
 							date: post.date,
@@ -128,8 +125,7 @@ export function createBlogPostOgImageHandler(env: Env) {
 							theme,
 							assets: env.ASSETS,
 							...(imageDataUri ? { imageDataUri } : {}),
-						}),
-				)
+						})
 
 				return new Response(png, {
 					status: 200 as const,

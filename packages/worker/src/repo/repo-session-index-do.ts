@@ -1,6 +1,5 @@
 // effect-edge: Cloudflare Durable Object RPC, alarm and concurrency callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -379,11 +378,9 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 	}): Promise<{ bookmark: string }> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
-				return yield* legacy('getRecoveryBookmark', () =>
-					getRecoveryBookmark(this.ctx, input, {
+				return yield* getRecoveryBookmark(this.ctx, input, {
 						environment: this.env,
-					}),
-				)
+					})
 			}).pipe(Effect.withSpan('RepoSessionIndex.getRecoveryBookmark')),
 		)
 	}
@@ -393,12 +390,10 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 	}): Promise<{ undoBookmark: string }> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
-				return yield* legacy('restoreToBookmark', () =>
-					restoreToBookmark(this.ctx, input, {
+				return yield* restoreToBookmark(this.ctx, input, {
 						objectKind: 'repo_session_index',
 						environment: this.env,
-					}),
-				)
+					})
 			}).pipe(Effect.withSpan('RepoSessionIndex.restoreToBookmark')),
 		)
 	}

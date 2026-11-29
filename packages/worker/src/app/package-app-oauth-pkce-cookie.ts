@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -46,9 +45,7 @@ const getCookies = Effect.fn('package-app-oauth-pkce-cookie.getCookies')(
 			)
 		}
 		if (cookies.current?.sourceSecret === secret) return cookies.current
-		const derived = yield* legacy('sha256.sha256Base64Url', () =>
-			sha256Base64Url(`${pkceSecretPurpose}:${secret}`),
-		)
+		const derived = yield* sha256Base64Url(`${pkceSecretPurpose}:${secret}`)
 		const shared = {
 			httpOnly: true,
 			sameSite: 'Lax' as const,
@@ -168,7 +165,5 @@ export const readPackageAppOauthPkceState = Effect.fn(
 export const createS256CodeChallenge = Effect.fn(
 	'package-app-oauth-pkce-cookie.createS256CodeChallenge',
 )(function* (verifier: string) {
-	return yield* legacy('sha256.sha256Base64Url', () =>
-		sha256Base64Url(verifier),
-	)
+	return yield* sha256Base64Url(verifier)
 })

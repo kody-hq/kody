@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	OwnerId,
@@ -48,9 +47,7 @@ export const needsPackageAppRunConsentForPerson = Effect.fn(
 	personId: PersonId
 }) {
 	const { db, packageId, ownerId, personId } = input
-	const binding = yield* legacy('repo.loadOrgBindingForOrg', () =>
-		loadOrgBindingForOrg(db, personId, ownerId),
-	)
+	const binding = yield* loadOrgBindingForOrg(db, personId, ownerId)
 	if (!packageId) return !binding?.role
 	return yield* needsPackageAppRunConsent({
 		db,

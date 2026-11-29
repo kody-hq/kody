@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
@@ -43,10 +42,7 @@ export const purgeJobManagerForUser = Effect.fn(
 	if (!jobs) {
 		// No jobs worker: still clear the fallback store's rows so account
 		// deletion leaves no job data behind; only the DO purge is skipped.
-		yield* legacy(
-			'manager-client.purgeJobManagerForUser.purgeUserJobsData',
-			() => jobsData(input.env).purgeUserJobsData({ userId: input.userId }),
-		)
+		yield* jobsData(input.env).purgeUserJobsData({ userId: input.userId })
 		return {
 			ok: true as const,
 			userId: input.userId,

@@ -118,9 +118,7 @@ const loadFreshPersistablePackageSource = Effect.fnUntraced(function* (input: {
 	userId: string
 	sourceId: string
 }) {
-	const source = yield* legacy('getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, input.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) {
 		return yield* Effect.fail(
 			new Error(`Saved package source "${input.sourceId}" was not found.`),
@@ -223,13 +221,11 @@ const resolvePackageAppClientArtifactUncached = Effect.fnUntraced(
 				}),
 			catch: (error) => error,
 		})
-		const compiled = yield* legacy('buildKodyAppClientBundle', () =>
-			buildKodyAppClientBundle({
+		const compiled = yield* buildKodyAppClientBundle({
 				env: input.env,
 				sourceFiles,
 				entryPoint: rebuildEntry,
-			}),
-		)
+			})
 		if (input.savedPackage.publishedCommit) {
 			const persistableSource = yield* loadFreshPersistablePackageSource({
 				env: input.env,
@@ -290,12 +286,10 @@ export const resolvePackageAppClientArtifact = Effect.fn(
 		clientEntry,
 	})
 	if (!cacheKey) return yield* uncached
-	return yield* legacy('packageAppClientArtifactCache.getOrCreate', () =>
-		packageAppClientArtifactCache.getOrCreate({
+	return yield* packageAppClientArtifactCache.getOrCreate({
 			cacheKey,
 			create: () => runEdge(uncached),
-		}),
-	)
+		})
 })
 
 function methodNotAllowed() {

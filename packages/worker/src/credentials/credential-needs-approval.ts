@@ -12,7 +12,6 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { isCredentialKind } from '#universal/credential-contracts.ts'
@@ -279,12 +278,10 @@ export const requireCredentialNeedsApproval = Effect.fn(
 	if (input.source.entity_kind !== 'package') return null
 	if (!input.source.published_commit) return null
 	if (input.source.published_commit === input.pendingCommit) return null
-	const savedPackage = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 			userId: input.source.user_id as OwnerId,
 			packageId: input.source.entity_id,
-		}),
-	)
+		})
 	if (!savedPackage) return null
 	// Private packages: owner publish proceeds without this pause. Credential
 	// needs still surface when the package becomes internet-visible
@@ -305,8 +302,7 @@ export const requireCredentialNeedsApproval = Effect.fn(
 	if (!needs) return null
 	const changes = diffCredentialNeeds(needs.before, needs.after)
 	if (changes.length === 0) return null
-	const request = yield* legacy('enqueuePackageApprovalRequest', () =>
-		enqueuePackageApprovalRequest(input.env.APP_DB, {
+	const request = yield* enqueuePackageApprovalRequest(input.env.APP_DB, {
 			packageId: savedPackage.id,
 			ownerUserId: input.source.user_id,
 			reason: 'credential_needs_changed',
@@ -322,8 +318,7 @@ export const requireCredentialNeedsApproval = Effect.fn(
 			requestedByUserId: input.requestedByUserId ?? null,
 			replaceSameCommitDetails:
 				input.pausedExternalPublish?.uploadedBuildId != null,
-		}),
-	)
+		})
 	return {
 		requestId: request.id,
 		packageId: savedPackage.id,

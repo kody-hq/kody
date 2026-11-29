@@ -3,7 +3,6 @@ import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
@@ -131,10 +130,7 @@ export function parseCliBootstrapCode(
 const hashBootstrapCode = Effect.fn(
 	'cli-credential-bootstrap.hashBootstrapCode',
 )(function* (code: string) {
-	return yield* legacy(
-		'cli-credential-bootstrap.hashBootstrapCode.sha256Hex',
-		() => sha256Hex(code.trim()),
-	)
+	return yield* sha256Hex(code.trim())
 })
 
 function readTokenName(name: string) {
@@ -558,10 +554,7 @@ export const redeemCliCredentialBootstrap = Effect.fn(
 
 	if (
 		!row ||
-		!(yield* legacy(
-			'cli-credential-bootstrap.redeemCliCredentialBootstrap.timingSafeEqualString',
-			() => timingSafeEqualString(row.code_hash, codeHash),
-		))
+		!(yield* timingSafeEqualString(row.code_hash, codeHash))
 	) {
 		return yield* Effect.fail(new McpCallerError('Invalid CLI bootstrap code.'))
 	}
@@ -694,14 +687,8 @@ export const redeemCliCredentialBootstrap = Effect.fn(
 		// Personal orgs may have no `orgs` row; their slug is the username.
 		// Without a slug the CLI parks the token as pending behind the older login.
 		const loginOrgSlug =
-			(yield* legacy(
-				'cli-credential-bootstrap.redeemCliCredentialBootstrap.burnAndMint.loadOrgSlug',
-				() => loadOrgSlug(input.db, orgId),
-			).pipe(Effect.catch(() => Effect.sync(() => (() => null)())))) ??
-			(yield* legacy(
-				'cli-credential-bootstrap.redeemCliCredentialBootstrap.burnAndMint.loadOrgUsernameFallback',
-				() => loadOrgUsernameFallback(input.db, orgId),
-			).pipe(Effect.catch(() => Effect.sync(() => (() => null)()))))
+			(yield* loadOrgSlug(input.db, orgId).pipe(Effect.catch(() => Effect.sync(() => (() => null)())))) ??
+			(yield* loadOrgUsernameFallback(input.db, orgId).pipe(Effect.catch(() => Effect.sync(() => (() => null)()))))
 		return {
 			token,
 			userId: row.user_id,
@@ -711,17 +698,13 @@ export const redeemCliCredentialBootstrap = Effect.fn(
 
 	const env = input.env
 	if (env) {
-		return yield* legacy(
-			'cli-credential-bootstrap.redeemCliCredentialBootstrap.withAccountWriteLease',
-			() =>
-				withAccountWriteLease({
+		return yield* withAccountWriteLease({
 					db: input.db,
 					stableUserId: row.user_id,
 					holder: 'api:cliCredentialBootstrapRedeem',
 					env,
 					write: () => runEdge(burnAndMint()),
-				}),
-		)
+				})
 	}
 	return yield* burnAndMint()
 })

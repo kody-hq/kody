@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -50,12 +49,10 @@ export const resolveYoutubeWatchAllowedVideoIds = Effect.fn(
 					})
 				: Effect.succeed([]),
 			loadPlaylists
-				? legacy('landing-hero-videos.loadLandingHeroVideos', () =>
-						loadLandingHeroVideos({
+				? loadLandingHeroVideos({
 							env: input.env,
 							playlistId: landingHeroSourcePlaylistId,
-						}),
-					)
+						})
 				: Effect.succeed([]),
 		],
 		{ concurrency: 'unbounded' },

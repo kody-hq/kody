@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { orgSectionRestPath } from '#universal/org-section-hrefs.ts'
@@ -119,9 +118,7 @@ export const assertCanUseMcpServer = Effect.fn(
 	if (packageId && row.allowedPackageIds.includes(packageId)) return
 	const orgSlug =
 		input.orgSlug?.trim() ||
-		(yield* legacy('orgs.readSignupOrgSlug', () =>
-			readSignupOrgSlug(input.env.APP_DB, input.userId),
-		))
+		(yield* readSignupOrgSlug(input.env.APP_DB, input.userId))
 	const usageUrl = buildMcpServerUsageUrl({
 		baseUrl: input.baseUrl,
 		orgSlug,

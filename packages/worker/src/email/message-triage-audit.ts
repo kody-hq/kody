@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import type { EmailClassification } from './types.ts'
 
@@ -36,8 +35,7 @@ export const auditUserEmailMessageTriage = Effect.fn(
 	change: EmailMessageTriageChange
 	outcome?: 'not_found'
 }) {
-	yield* legacy('logAuditEvent', () =>
-		logAuditEvent({
+	yield* logAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'account',
 			action: 'emailMessageClassify',
@@ -46,6 +44,5 @@ export const auditUserEmailMessageTriage = Effect.fn(
 			ip: input.ip ?? undefined,
 			path: input.path,
 			reason: emailMessageTriageAuditReason(input.change, input.outcome),
-		}),
-	)
+		})
 })

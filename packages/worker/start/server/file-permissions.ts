@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -63,15 +62,11 @@ export const readFilePermissions = createServerFn({ method: 'GET' })
 					{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
 					({ env, user }) =>
 						Effect.gen(function* () {
-							const { request, access } = yield* legacy(
-								'fileCollaborationAccess',
-								() => fileCollaborationAccess(env, user.request, data.fileId),
-							)
+							const { request, access } = yield* fileCollaborationAccess(env, user.request, data.fileId)
 							if (!access.read)
 								return yield* Effect.fail(new Error('File not found.'))
 							const store = fileStoreRpc(env, request.org.id)
-							const chain = yield* legacy('loadFileAncestors', () =>
-								loadFileAncestors(
+							const chain = yield* loadFileAncestors(
 									(id) =>
 										runEdge(
 											outbound(
@@ -81,18 +76,15 @@ export const readFilePermissions = createServerFn({ method: 'GET' })
 											),
 										),
 									data.fileId,
-								),
-							)
+								)
 							const file = chain.get(data.fileId)!
 							const direct = access.manage
-								? yield* legacy('listResourceCollaborators', () =>
-										listResourceCollaborators({
+								? yield* listResourceCollaborators({
 											db: env.APP_DB,
 											orgId: request.org.id,
 											resourceType: 'file',
 											resourceId: file.id,
-										}),
-									)
+										})
 								: null
 							const ancestors = access.manage
 								? yield* Effect.forEach(
@@ -103,16 +95,12 @@ export const readFilePermissions = createServerFn({ method: 'GET' })
 													id: item.id,
 													name: item.name,
 													restricted: item.accessMode === 'restricted',
-													grants: (yield* legacy(
-														'listResourceCollaborators',
-														() =>
-															listResourceCollaborators({
+													grants: (yield* listResourceCollaborators({
 																db: env.APP_DB,
 																orgId: request.org.id,
 																resourceType: 'file',
 																resourceId: item.id,
-															}),
-													)).collaborators,
+															})).collaborators,
 												}
 											}),
 										{ concurrency: 'unbounded' },
@@ -172,9 +160,7 @@ export const readFilePermissions = createServerFn({ method: 'GET' })
 								direct,
 								ancestors,
 								invites: invites?.results ?? [],
-								personal: yield* legacy('isPersonalOrg', () =>
-									isPersonalOrg(env.APP_DB, request.org.id),
-								),
+								personal: yield* isPersonalOrg(env.APP_DB, request.org.id),
 								publicVia,
 								publicLink: access.manage
 									? yield* Effect.gen(function* () {
@@ -182,14 +168,12 @@ export const readFilePermissions = createServerFn({ method: 'GET' })
 												'../../src/files/public-links.ts',
 												() => import('../../src/files/public-links.ts'),
 											)
-											return yield* legacy('readManagedPublicLink', () =>
-												effectValue2.readManagedPublicLink(
+											return yield* effectValue2.readManagedPublicLink(
 													env,
 													request.org.id,
 													data.orgSlug,
 													file.id,
-												),
-											)
+												)
 										})
 									: null,
 								assetSettings: access.manage
@@ -280,9 +264,7 @@ export const changeFileCollaborator = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							const request = context.user.request
 							if (
-								!(yield* legacy('fileCollaborationAccess', () =>
-									fileCollaborationAccess(context.env, request, data.fileId),
-								)).access.manage
+								!(yield* fileCollaborationAccess(context.env, request, data.fileId)).access.manage
 							)
 								return yield* Effect.fail(
 									new Error('File access management is required.'),
@@ -293,13 +275,11 @@ export const changeFileCollaborator = createServerFn({ method: 'POST' })
 									return yield* Effect.fail(
 										new Error('Choose a grant to remove.'),
 									)
-								const grant = yield* legacy('getGrantById', () =>
-									getGrantById({
+								const grant = yield* getGrantById({
 										db: context.env.APP_DB,
 										orgId: request.org.id,
 										grantId,
-									}),
-								)
+									})
 								if (
 									grant?.resourceType !== 'file' ||
 									grant.resourceId !== data.fileId
@@ -308,11 +288,8 @@ export const changeFileCollaborator = createServerFn({ method: 'POST' })
 										new Error('Grant not found on this file.'),
 									)
 							}
-							const registry = yield* legacy('getStaticRegistry', () =>
-								getStaticRegistry(),
-							)
-							yield* legacy('callCapabilityAsWebsite', () =>
-								callCapabilityAsWebsite(
+							const registry = yield* getStaticRegistry()
+							yield* callCapabilityAsWebsite(
 									context,
 									registry.capabilityMap[
 										data.remove ? 'accessRevoke' : 'accessGrant'
@@ -328,8 +305,7 @@ export const changeFileCollaborator = createServerFn({ method: 'POST' })
 													? { permissions: data.permissions }
 													: { preset: data.preset }),
 											},
-								),
-							)
+								)
 							return { ok: true as const }
 						}),
 				)
@@ -373,13 +349,11 @@ export const revokeFileInvitation = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							if (
-								!(yield* legacy('fileCollaborationAccess', () =>
-									fileCollaborationAccess(
+								!(yield* fileCollaborationAccess(
 										context.env,
 										context.user.request,
 										data.fileId,
-									),
-								)).access.manage
+									)).access.manage
 							)
 								return yield* Effect.fail(
 									new Error('File access management is required.'),
@@ -406,16 +380,12 @@ export const revokeFileInvitation = createServerFn({ method: 'POST' })
 									new Error('Invitation not found on this file.'),
 								)
 							yield* Effect.gen(function* () {
-								const effectValue3 = yield* legacy('getStaticRegistry', () =>
-									getStaticRegistry(),
-								)
-								return yield* legacy('callCapabilityAsWebsite', () =>
-									callCapabilityAsWebsite(
+								const effectValue3 = yield* getStaticRegistry()
+								return yield* callCapabilityAsWebsite(
 										context,
 										effectValue3.capabilityMap.inviteRevoke!,
 										{ invite_id: data.inviteId },
-									),
-								)
+									)
 							})
 							return { ok: true as const }
 						}),
@@ -450,16 +420,14 @@ export const configureFileAsset = createServerFn({ method: 'POST' })
 					{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
 					(context) =>
 						Effect.gen(function* () {
-							return yield* legacy('setFileAssetSettings', () =>
-								setFileAssetSettings(
+							return yield* setFileAssetSettings(
 									websiteCapabilityContext(context),
 									data.fileId,
 									{
 										cacheControl: data.cacheControl,
 										disposition: data.disposition,
 									},
-								),
-							)
+								)
 						}),
 				)
 			}),
@@ -487,13 +455,11 @@ export const createSignedFileAsset = createServerFn({ method: 'POST' })
 					{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
 					(context) =>
 						Effect.gen(function* () {
-							return yield* legacy('mintFileAssetUrl', () =>
-								mintFileAssetUrl(
+							return yield* mintFileAssetUrl(
 									websiteCapabilityContext(context),
 									data.fileId,
 									data.minutes,
-								),
-							)
+								)
 						}),
 				)
 			}),

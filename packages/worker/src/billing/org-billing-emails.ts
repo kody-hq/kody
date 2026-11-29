@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
@@ -22,10 +21,7 @@ const resolveBillingRecipientUserIds = Effect.fn(
 	db: D1Database,
 	orgId: string,
 ): Effect.fn.Return<Array<string>, unknown> {
-	const userIds = yield* legacy(
-		'org-billing-emails.resolveBillingRecipientUserIds.listOrgBillingRecipientUserIds',
-		() => listOrgBillingRecipientUserIds(db, orgId),
-	)
+	const userIds = yield* listOrgBillingRecipientUserIds(db, orgId)
 	if (userIds.length > 0) return userIds
 	// Personal orgs: membership may be omitted in tests / pre-membership rows.
 	// Match equal-id (stable_user_id) or distinct personal_org_id; return the
@@ -135,10 +131,7 @@ export const sendSeatChangeEmail = Effect.fn(
 			Effect.fn('org-billing-emails.sendOne')(function* (
 				recipient: typeof target,
 			) {
-				const sendResult = yield* legacy(
-					'org-billing-emails.sendOne.sendGatedTransactionalEmail',
-					() =>
-						sendGatedTransactionalEmail({
+				const sendResult = yield* sendGatedTransactionalEmail({
 							db: input.db,
 							config: {
 								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -154,8 +147,7 @@ export const sendSeatChangeEmail = Effect.fn(
 								html,
 								text,
 							},
-						}),
-				)
+						})
 				if (!sendResult.ok) {
 					console.warn('org-seat-change-email-skipped', {
 						orgId: input.orgId,

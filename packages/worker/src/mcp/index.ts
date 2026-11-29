@@ -8,7 +8,6 @@ import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validatio
 import { McpAgent } from 'agents/mcp'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -94,11 +93,9 @@ class MCPBase extends McpAgent<Env, State, Props> {
 										.first<{ first_mcp_connected_at: string | null }>(),
 								{ timeout: 'Infinity' },
 							).pipe(Effect.mapError(outboundCause))
-							yield* legacy('stampFirstMcpConnected', () =>
-								stampFirstMcpConnected(this.env.APP_DB, {
+							yield* stampFirstMcpConnected(this.env.APP_DB, {
 									stableUserId: userId,
-								}),
-							)
+								})
 							if (!before?.first_mcp_connected_at) {
 								scheduleKitSubscriberSync({
 									env: this.env,

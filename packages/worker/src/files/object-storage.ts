@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	durableObject,
@@ -101,9 +100,7 @@ export const providerObjectStore = Effect.fn('files.providerObjectStore')(
 		})
 		const { credentialId, authorizedBy, bucket } = config
 		const credential = credentialId
-			? yield* legacy('files.objectStorage.getOrgCredential', () =>
-					getOrgCredential(env.APP_DB, ownerId, credentialId),
-				)
+			? yield* getOrgCredential(env.APP_DB, ownerId, credentialId)
 			: null
 		const person = authorizedBy
 			? yield* d1('files.objectStorage.authorizingUser', () =>
@@ -119,9 +116,7 @@ export const providerObjectStore = Effect.fn('files.providerObjectStore')(
 				).pipe(Effect.mapError(outboundCause))
 			: null
 		const binding = person
-			? yield* legacy('files.objectStorage.loadLiveOrgBindingForOrg', () =>
-					loadLiveOrgBindingForOrg(env.APP_DB, person.stable_user_id, ownerId),
-				)
+			? yield* loadLiveOrgBindingForOrg(env.APP_DB, person.stable_user_id, ownerId)
 			: null
 		if (
 			!person ||
@@ -144,10 +139,7 @@ export const providerObjectStore = Effect.fn('files.providerObjectStore')(
 			source: { kind: 'file-storage', connectionId: config.id },
 			scopes: ['secret:use'],
 		})
-		const resolved = yield* legacy(
-			'files.objectStorage.resolveCredential',
-			() =>
-				resolveCredential({
+		const resolved = yield* resolveCredential({
 					env,
 					orgId: ownerId,
 					actor,
@@ -161,8 +153,7 @@ export const providerObjectStore = Effect.fn('files.providerObjectStore')(
 						storageContext: { sessionId: null, appId: null },
 						requestHost: endpoint.host,
 					},
-				}),
-		)
+				})
 		if (
 			!resolved.found ||
 			resolved.credentialId !== config.credentialId ||

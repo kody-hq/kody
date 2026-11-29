@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import {
 	d1 as callD1,
@@ -85,20 +84,14 @@ export const applyPasswordChange = Effect.fn(
 	const revoke = Effect.fn('apply-password-change.revoke')(
 		function* (): Effect.fn.Return<string | null, unknown> {
 			return yield* Effect.gen(function* () {
-				yield* legacy('apply-password-change.revokeAllOAuthGrantsForUser', () =>
-					revokeAllOAuthGrantsForUser({
+				yield* revokeAllOAuthGrantsForUser({
 						helpers,
 						userId: input.stableUserId,
-					}),
-				)
-				yield* legacy(
-					'apply-password-change.deleteMcpEventSubscriptionsForUser',
-					() =>
-						deleteMcpEventSubscriptionsForUser({
+					})
+				yield* deleteMcpEventSubscriptionsForUser({
 							db: input.d1,
 							userId: input.stableUserId,
-						}),
-				)
+						})
 				return null
 			}).pipe(
 				Effect.catchCause((caughtCause) =>
@@ -233,7 +226,5 @@ const resolvePasswordHash = Effect.fn(
 	if (input.unusablePasswordHash !== undefined) {
 		return input.unusablePasswordHash
 	}
-	return yield* legacy('apply-password-change.createPasswordHash', () =>
-		createPasswordHash(input.password),
-	)
+	return yield* createPasswordHash(input.password)
 })

@@ -1,5 +1,4 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -96,36 +95,27 @@ export const dispatchContextPublishBuild = Effect.fn(
 		timeoutMs: outboundTimeoutMs.durableObject,
 		clock,
 	})
-	const clone = yield* legacy('outbound.catchDeadline.clone', () =>
-		catchDeadline(() =>
+	const clone = yield* catchDeadline(() =>
 			runEdge(
 				Effect.gen(function* () {
-					const repo = yield* legacy('artifacts.resolve_repo', () =>
-						withDeadline(artifacts('artifacts.resolve_repo'), () =>
+					const repo = yield* withDeadline(artifacts('artifacts.resolve_repo'), () =>
 							resolveArtifactSourceRepo(input.env, input.repoId),
-						),
-					)
-					const info = yield* legacy('artifacts.repo_info', () =>
-						withDeadline(artifacts('artifacts.repo_info'), () => repo.info()),
-					)
+						)
+					const info = yield* withDeadline(artifacts('artifacts.repo_info'), () => repo.info())
 					if (!info) return null
-					const token = yield* legacy('artifacts.clone_token', () =>
-						withDeadline(artifacts('artifacts.clone_token'), () =>
+					const token = yield* withDeadline(artifacts('artifacts.clone_token'), () =>
 							repo.createToken('read', publishBuildCloneTokenTtlSeconds),
-						),
-					)
+						)
 					return { info, token }
 				}),
 			),
-		),
-	)
+		)
 	if (clone === null) {
 		return { kind: 'no_git_repo', packageName: input.packageName }
 	}
 	if ('kind' in clone) return clone
 	const { info, token } = clone
-	const routed = yield* legacy('execution-contexts.routePublishBuild', () =>
-		routePublishBuild({
+	const routed = yield* routePublishBuild({
 			env: input.env,
 			request: input.request,
 			apiUrl: input.callerContext.baseUrl,
@@ -153,8 +143,7 @@ export const dispatchContextPublishBuild = Effect.fn(
 			runDeadlineMs: publishBuildContextRunDeadlineMs,
 			...(input.fallbackToCloud ? { fallbackToCloud: true } : {}),
 			clock,
-		}),
-	)
+		})
 	if (routed.kind !== 'context') return routed
 	if (routed.result.isError) {
 		const text = routed.result.content
@@ -171,10 +160,7 @@ export const dispatchContextPublishBuild = Effect.fn(
 			details: text,
 		}
 	}
-	const recorded = yield* legacy(
-		'outbound.catchDeadline.recordContextName',
-		() =>
-			catchDeadline(() =>
+	const recorded = yield* catchDeadline(() =>
 				runEdge(
 					Effect.gen(function* () {
 						const row = yield* getPublishBuild(
@@ -183,8 +169,7 @@ export const dispatchContextPublishBuild = Effect.fn(
 							clock,
 						)
 						if (row?.status !== 'sealed') return false
-						yield* legacy('publish_builds.context_name', () =>
-							withDeadline(
+						yield* withDeadline(
 								{
 									label: 'publish_builds.context_name',
 									timeoutMs: outboundTimeoutMs.d1,
@@ -196,13 +181,11 @@ export const dispatchContextPublishBuild = Effect.fn(
 									)
 										.bind(routed.contextName, input.buildId)
 										.run(),
-							),
-						)
+							)
 						return true
 					}),
 				),
-			),
-	)
+			)
 	if (recorded === false) {
 		return { kind: 'not_sealed', contextName: routed.contextName }
 	}

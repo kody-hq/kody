@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	buildPlatformConnectOauthHref,
 	selectConnectablePlatformApps,
@@ -64,17 +63,11 @@ export const loadPlatformIntegrationCatalog = Effect.fn(
 	return yield* Effect.gen(function* () {
 		const [platformApps, joined, marks] = yield* Effect.all(
 			[
-				legacy('service.listAvailablePlatformApps', () =>
-					listAvailablePlatformApps({ env: input.env }),
-				),
+				listAvailablePlatformApps({ env: input.env }),
 				input.userId
-					? legacy('service.listJoinedIntegrations', () =>
-							listJoinedIntegrations({ env: input.env, userId: input.userId! }),
-						)
+					? listJoinedIntegrations({ env: input.env, userId: input.userId! })
 					: Effect.succeed([]),
-				legacy('provider-marks.listPlatformProviderMarks', () =>
-					listPlatformProviderMarks({ db: input.env.APP_DB }),
-				),
+				listPlatformProviderMarks({ db: input.env.APP_DB }),
 			],
 			{ concurrency: 'unbounded' },
 		)

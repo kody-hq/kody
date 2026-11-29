@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -50,26 +49,20 @@ export const adminPlatformOauthAppDeleteCapability = defineDomainCapability(
 					ctx,
 					'adminPlatformOauthAppDelete',
 					Effect.gen(function* () {
-						const existing = yield* legacy('getPlatformOauthAppBySlug', () =>
-							getPlatformOauthAppBySlug({
+						const existing = yield* getPlatformOauthAppBySlug({
 								db: ctx.env.APP_DB,
 								slug: args.slug,
 								includeDisabled: true,
-							}),
-						)
-						const deleted = yield* legacy('deletePlatformOauthApp', () =>
-							deletePlatformOauthApp({
+							})
+						const deleted = yield* deletePlatformOauthApp({
 								db: ctx.env.APP_DB,
 								slug: args.slug,
-							}),
-						)
+							})
 						if (deleted) {
-							yield* legacy('deletePlatformOauthAppLogoAsset', () =>
-								deletePlatformOauthAppLogoAsset({
+							yield* deletePlatformOauthAppLogoAsset({
 									env: ctx.env,
 									logoKey: existing?.logoKey ?? null,
-								}),
-							)
+								})
 						}
 						return { deleted }
 					}),

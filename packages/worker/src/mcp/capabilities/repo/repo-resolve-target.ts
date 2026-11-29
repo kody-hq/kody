@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -28,12 +27,10 @@ const requireOwnedEntitySource = Effect.fn(
 	userId: OwnerId
 	sourceId: string
 }): Effect.fn.Return<EntitySourceRow, unknown> {
-	const source = yield* legacy('getEntitySourceByIdForUser', () =>
-		getEntitySourceByIdForUser(input.db, {
+	const source = yield* getEntitySourceByIdForUser(input.db, {
 			id: input.sourceId,
 			userId: input.userId,
-		}),
-	)
+		})
 	if (!source) {
 		return yield* Effect.fail(
 			new McpCallerError('Repo source was not found for this user.'),
@@ -96,18 +93,14 @@ const requirePlainRepoTarget = Effect.fn(
 	const { target } = input
 	const userRepo =
 		'repo_id' in target
-			? yield* legacy('getUserRepoById', () =>
-					getUserRepoById(input.db, {
+			? yield* getUserRepoById(input.db, {
 						userId: input.userId,
 						repoId: target.repo_id,
-					}),
-				)
-			: yield* legacy('getUserRepoByName', () =>
-					getUserRepoByName(input.db, {
+					})
+			: yield* getUserRepoByName(input.db, {
 						userId: input.userId,
 						name: target.name,
-					}),
-				)
+					})
 	if (!userRepo) {
 		const missingId =
 			'repo_id' in input.target ? input.target.repo_id : input.target.name
@@ -115,13 +108,11 @@ const requirePlainRepoTarget = Effect.fn(
 			new McpCallerError(`Plain repo "${missingId}" was not found.`),
 		)
 	}
-	const source = yield* legacy('getEntitySourceByEntity', () =>
-		getEntitySourceByEntity(input.db, {
+	const source = yield* getEntitySourceByEntity(input.db, {
 			userId: input.userId,
 			entityKind: 'repo',
 			entityId: userRepo.id,
-		}),
-	)
+		})
 	if (!source) {
 		return yield* Effect.fail(
 			new McpCallerError('Repo source was not found for this user.'),
@@ -206,12 +197,10 @@ export const resolveRepoTargetFromSource = Effect.fn(
 	})
 	switch (source.entity_kind) {
 		case 'package': {
-			const savedPackage = yield* legacy('getSavedPackageById', () =>
-				getSavedPackageById(input.db, {
+			const savedPackage = yield* getSavedPackageById(input.db, {
 					userId: input.userId,
 					packageId: source.entity_id,
-				}),
-			)
+				})
 			if (!savedPackage) {
 				return toResolvedSourceTarget(source)
 			}
@@ -224,12 +213,10 @@ export const resolveRepoTargetFromSource = Effect.fn(
 			}
 		}
 		case 'repo': {
-			const userRepo = yield* legacy('getUserRepoById', () =>
-				getUserRepoById(input.db, {
+			const userRepo = yield* getUserRepoById(input.db, {
 					userId: input.userId,
 					repoId: source.entity_id,
-				}),
-			)
+				})
 			if (!userRepo) {
 				return toResolvedSourceTarget(source)
 			}

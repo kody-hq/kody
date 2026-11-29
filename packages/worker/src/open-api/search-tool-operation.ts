@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { z } from 'zod'
 import { runSearchTool } from '#mcp/tools/search-tool-runner.ts'
@@ -33,13 +32,11 @@ export const searchToolOperationDefinition: NativeApiOperationDefinition = {
 		ctx: ApiInvocationContext,
 	) {
 		const args = parseNativeInput(searchToolHttpInputSchema, params)
-		const result = yield* legacy('open-api.runSearchTool', () =>
-			runSearchTool({
+		const result = yield* runSearchTool({
 				env: ctx.env,
 				callerContext: ctx.callerContext,
 				args,
-			}),
-		)
+			})
 		return { ...result, isError: result.isError ?? false }
 	}),
 }

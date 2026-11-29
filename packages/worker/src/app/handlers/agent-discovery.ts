@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { jsonResponse } from '#worker/json-response.ts'
 import {
@@ -97,10 +96,7 @@ export function createAgentSkillsIndexHandler(env: Env) {
 			Effect.gen(function* () {
 				const origin = discoveryOrigin(env, request)
 				return jsonResponse(
-					yield* legacy(
-						'agent-discovery.createAgentSkillsIndexHandler.buildAgentSkillsIndex',
-						() => buildAgentSkillsIndex(origin),
-					),
+					yield* buildAgentSkillsIndex(origin),
 					{
 						headers: discoveryDocumentHeaders(
 							'application/json; charset=utf-8',

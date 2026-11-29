@@ -323,10 +323,7 @@ const loadUnmappableCredentialLocks = Effect.fn(
 			compiled.orgPermissions.has(permission),
 		)
 	) {
-		for (const id of yield* legacy(
-			'authorization/authorize.loadUnmappableCredentialLocks.listLiveOrgPackageIds',
-			() => listLiveOrgPackageIds(env.APP_DB, compiled.orgId),
-		)) {
+		for (const id of yield* listLiveOrgPackageIds(env.APP_DB, compiled.orgId)) {
 			packageIds.add(id)
 		}
 	}
@@ -338,16 +335,12 @@ const loadUnmappableCredentialLocks = Effect.fn(
 		}
 	}
 	if (packageIds.size === 0) return null
-	const locks = yield* legacy(
-		'authorization/authorize.loadUnmappableCredentialLocks.loadPackageUnmappableCredentials',
-		() =>
-			loadPackageUnmappableCredentials({
+	const locks = yield* loadPackageUnmappableCredentials({
 				env,
 				orgId: compiled.orgId,
 				packageIds: [...packageIds],
 				request,
-			}),
-	)
+			})
 	return new Map(
 		[...locks].map(([id, credentials]) => [
 			resourceGrantKey('package', id),

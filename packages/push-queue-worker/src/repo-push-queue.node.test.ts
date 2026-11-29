@@ -351,9 +351,10 @@ test('busy Artifacts is retried inside the queue and never surfaces raw', async 
 	const queue = new RepoPushQueue({
 		store,
 		now: () => clock,
-		sleep: async (ms) => {
-			clock += ms
-		},
+		sleep: (ms) =>
+			Effect.sync(() => {
+				clock += ms
+			}),
 		random: () => 0.5,
 		fetch: async () => {
 			calls += 1
@@ -375,9 +376,10 @@ test('in-band HTTP 200 busy (sideband fatal pkt-line) is retried inside the queu
 	const queue = new RepoPushQueue({
 		store,
 		now: () => clock,
-		sleep: async (ms) => {
-			clock += ms
-		},
+		sleep: (ms) =>
+			Effect.sync(() => {
+				clock += ms
+			}),
 		random: () => 0.5,
 		fetch: async () => {
 			calls += 1
@@ -433,9 +435,10 @@ test('the 90s budget returns a clean 503 and is checked before every send', asyn
 	const queue = new RepoPushQueue({
 		store,
 		now: () => clock,
-		sleep: async (ms) => {
-			clock += ms
-		},
+		sleep: (ms) =>
+			Effect.sync(() => {
+				clock += ms
+			}),
 		random: () => 0.999,
 		fetch: async (_url, init) => {
 			sends.push(await new Response(init.body).text())
@@ -565,7 +568,7 @@ test('Artifacts sends never follow redirects and busy attempts are aborted befor
 	const inits: Array<RequestInit> = []
 	const queue = new RepoPushQueue({
 		store,
-		sleep: async () => {},
+		sleep: () => Effect.void,
 		fetch: async (_url, init) => {
 			inits.push(init)
 			return inits.length === 1

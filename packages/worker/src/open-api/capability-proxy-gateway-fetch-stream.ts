@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseJsonText } from '#worker/outbound/typed-failure.ts'
 import {
 	executeGatewayFetch,
@@ -195,8 +194,7 @@ export const runCapabilityProxyGatewayFetchStream = Effect.fn(
 		outboundInit.body = input.request.body
 		outboundInit.duplex = 'half'
 	}
-	return yield* legacy('open-api.executeGatewayFetch', () =>
-		executeGatewayFetch({
+	return yield* executeGatewayFetch({
 			env: input.ctx.env,
 			props: {
 				baseUrl: input.ctx.callerContext.baseUrl,
@@ -214,6 +212,5 @@ export const runCapabilityProxyGatewayFetchStream = Effect.fn(
 			},
 			request: new Request(call.url, outboundInit),
 			...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
-		}),
-	)
+		})
 })

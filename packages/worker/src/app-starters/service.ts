@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -90,9 +89,7 @@ const missingFieldDetail = 'Missing from the kody.starter key in package.json.'
 
 const loadStarterOrg = Effect.fn('app-starters.service.loadStarterOrg')(
 	function* (env: Env) {
-		const org = yield* legacy('orgs.getOrgBySlug', () =>
-			getOrgBySlug(env.APP_DB, appStarterOrgSlug),
-		)
+		const org = yield* getOrgBySlug(env.APP_DB, appStarterOrgSlug)
 		if (!org) {
 			return yield* Effect.fail(
 				new AppStarterError(
@@ -211,13 +208,11 @@ const inspectStarterPackage = Effect.fn(
 	options: { checkFiles: boolean } = { checkFiles: true },
 ) {
 	const { files, packageJson } = yield* Effect.gen(function* () {
-		const published = yield* legacy('repo.loadPublishedEntitySource', () =>
-			loadPublishedEntitySource({
+		const published = yield* loadPublishedEntitySource({
 				env,
 				userId: savedPackage.userId,
 				sourceId: savedPackage.sourceId,
-			}),
-		)
+			})
 		const parsed = yield* Effect.try({
 			try: () =>
 				JSON.parse(published.files['package.json'] ?? 'null') as unknown,
@@ -286,14 +281,10 @@ const inspectStarterPackage = Effect.fn(
 			themeCheck.detail = `${themeCheck.detail} does not use the shared CSS custom property names.`
 		}
 	}
-	const listing = yield* legacy(
-		'community.getCommunityListingByOwnerAndPackage',
-		() =>
-			getCommunityListingByOwnerAndPackage(env.APP_DB, {
+	const listing = yield* getCommunityListingByOwnerAndPackage(env.APP_DB, {
 				ownerUserId: savedPackage.userId,
 				packageId: savedPackage.id,
-			}),
-	)
+			})
 	const listingId = listing?.status === 'active' ? listing.id : null
 	checks.push({
 		id: 'listing',
@@ -324,14 +315,10 @@ const loadEntries = Effect.fn('app-starters.service.loadEntries')(function* (
 ) {
 	if (rows.length === 0) return [] as Array<AppStarterEntry>
 	const org = yield* loadStarterOrg(env)
-	const packages = yield* legacy(
-		'package-registry.listSavedPackagesByIds',
-		() =>
-			listSavedPackagesByIds(env.APP_DB, {
+	const packages = yield* listSavedPackagesByIds(env.APP_DB, {
 				userId: org.id,
 				packageIds: rows.map((row) => row.packageId),
-			}),
-	)
+			})
 	const packagesById = new Map(packages.map((pkg) => [pkg.id, pkg]))
 	return yield* Effect.forEach(
 		rows,
@@ -433,9 +420,7 @@ export const listAppStarterCandidates = Effect.fn(
 	const org = yield* loadStarterOrg(env)
 	const [packages, rows] = yield* Effect.all(
 		[
-			legacy('package-registry.listSavedPackagesByUserId', () =>
-				listSavedPackagesByUserId(env.APP_DB, { userId: org.id }),
-			),
+			listSavedPackagesByUserId(env.APP_DB, { userId: org.id }),
 			listAppStarterRows(env.APP_DB),
 		],
 		{ concurrency: 'unbounded' },
@@ -450,14 +435,10 @@ const findStarterPackage = Effect.fn('app-starters.service.findStarterPackage')(
 	function* (env: Env, packageRef: string) {
 		const packageName = yield* parseStarterPackageName(packageRef)
 		const org = yield* loadStarterOrg(env)
-		const savedPackage = yield* legacy(
-			'package-registry.getSavedPackageByName',
-			() =>
-				getSavedPackageByName(env.APP_DB, {
+		const savedPackage = yield* getSavedPackageByName(env.APP_DB, {
 					userId: org.id,
 					name: packageName,
-				}),
-		)
+				})
 		if (!savedPackage) {
 			return yield* Effect.fail(
 				new AppStarterError(`${packageName} was not found.`, 404),

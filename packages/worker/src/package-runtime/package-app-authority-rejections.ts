@@ -15,7 +15,6 @@ import * as DateTime from 'effect/DateTime'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	OutboundCallError,
@@ -120,9 +119,7 @@ export const hashPackageAppVisitorId = Effect.fn(
 	'package-app-authority-rejections.hashPackageAppVisitorId',
 )(function* (visitorId: string | null) {
 	if (!visitorId) return 'anonymous'
-	const digest = yield* legacy('sha256Hex', () =>
-		sha256Hex(`package-app-authority-fallback:${visitorId}`),
-	)
+	const digest = yield* sha256Hex(`package-app-authority-fallback:${visitorId}`)
 	return digest.slice(0, 24)
 })
 

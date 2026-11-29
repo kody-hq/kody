@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -48,14 +47,12 @@ export const integrationDeleteCapability = defineDomainCapability(
 					'integration:delete',
 					canonicalIntegrationName(args.name),
 				)
-				const deleted = yield* legacy('deleteIntegration', () =>
-					deleteIntegration({
+				const deleted = yield* deleteIntegration({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						name: args.name,
 						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					}),
-				)
+					})
 				return { deleted }
 			})
 		},

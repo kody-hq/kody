@@ -1,6 +1,5 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -99,16 +98,14 @@ export const adminPersonalOrgRepairCapability = defineDomainCapability(
 						ctx,
 						'adminPersonalOrgRepair',
 						Effect.gen(function* () {
-							return yield* legacy('runPersonalOrgRepair', () =>
-								runPersonalOrgRepair({
+							return yield* runPersonalOrgRepair({
 									env: ctx.env,
 									dryRun,
 									actorEmail: ctx.callerContext.user?.email ?? null,
 									stableUserId: args.stableUserId,
 									limit: args.limit,
 									cursor: args.cursor ?? null,
-								}),
-							)
+								})
 						}),
 						{
 							resultOf: (r) => (r.counts.failed > 0 ? 'failure' : 'success'),

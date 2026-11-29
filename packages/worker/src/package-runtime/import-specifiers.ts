@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import {
 	describeModuleSourceParseError,
@@ -211,11 +210,9 @@ export const collectModuleImportNodes = Effect.fn(
 	}
 
 	// A parser that fails to load is a broken build, not unparseable source.
-	yield* legacy('loadModuleSourceParser', () => loadModuleSourceParser())
+	yield* loadModuleSourceParser()
 	const visited = yield* Effect.result(
-		legacy('parseModuleSource', () =>
-			parseModuleSource(source, { filePath: options?.filePath }),
-		).pipe(
+		parseModuleSource(source, { filePath: options?.filePath }).pipe(
 			Effect.flatMap((program) =>
 				Effect.try({ try: () => visit(program), catch: (error) => error }),
 			),
@@ -324,11 +321,9 @@ export const collectBundlerResolvedSpecifiers = Effect.fn(
 export const parseBundlerResolvedSpecifiers = Effect.fn(
 	'import-specifiers.parseBundlerResolvedSpecifiers',
 )(function* (source: string, options?: { filePath?: string | null }) {
-	yield* legacy('loadModuleSourceParser', () => loadModuleSourceParser())
+	yield* loadModuleSourceParser()
 	const program = yield* Effect.result(
-		legacy('parseModuleSource', () =>
-			parseModuleSource(source, { filePath: options?.filePath }),
-		),
+		parseModuleSource(source, { filePath: options?.filePath }),
 	)
 	if (program._tag === 'Failure') {
 		return {

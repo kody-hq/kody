@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -47,9 +46,7 @@ export const updateAccountAvatar = Effect.fn(
 	const stableUserId = personalOrgId(user.mcpUser.userId)
 	let avatarKey: string | null = null
 	if (avatar === null)
-		yield* legacy('account-avatar.updateAccountAvatar.deleteUserAvatar', () =>
-			deleteUserAvatar({ env, numericUserId: user.userId, stableUserId }),
-		)
+		yield* deleteUserAvatar({ env, numericUserId: user.userId, stableUserId })
 	else {
 		if (avatar.size === 0)
 			return yield* Effect.fail(new Error('Avatar file is required.'))
@@ -57,21 +54,16 @@ export const updateAccountAvatar = Effect.fn(
 			contentType: avatar.type || 'application/octet-stream',
 			sourceBytes: yield* readFileBytes(avatar),
 		})
-		avatarKey = yield* legacy(
-			'account-avatar.updateAccountAvatar.saveUserAvatar',
-			() =>
-				saveUserAvatar({
+		avatarKey = yield* saveUserAvatar({
 					env,
 					numericUserId: user.userId,
 					stableUserId,
 					bytes: processed.bytes,
 					contentType: processed.contentType,
-				}),
-		)
+				})
 	}
 	yield* Effect.forkDetach(
-		legacy('account-avatar.updateAccountAvatar.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'account',
 				action: avatar === null ? 'delete_avatar' : 'upload_avatar',
@@ -80,7 +72,6 @@ export const updateAccountAvatar = Effect.fn(
 				ip: getRequestIp(request) ?? undefined,
 				path: '/account',
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return {

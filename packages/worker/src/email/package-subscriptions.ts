@@ -1,6 +1,5 @@
 // effect-edge: email integrations retain Promise callbacks
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -145,10 +144,7 @@ const loadMatchingEmailSubscriptions = Effect.fn(
 	userId: OwnerId
 	topic: string
 }) {
-	return yield* legacy(
-		'package-subscriptions.loadMatchingEmailSubscriptions.loadMatchingPackageSubscriptions',
-		() => loadMatchingPackageSubscriptions(input),
-	)
+	return yield* loadMatchingPackageSubscriptions(input)
 })
 
 /**
@@ -172,28 +168,18 @@ const subscriptionsRunnableBySender = Effect.fn(
 			return input.subscriptions satisfies Array<T>
 		case 'member': {
 			const personId = sender.actor.userId
-			const orgBinding = yield* legacy(
-				'package-subscriptions.subscriptionsRunnableBySender.loadOrgBindingForOrg',
-				() => loadOrgBindingForOrg(input.env.APP_DB, personId, input.orgId),
-			)
+			const orgBinding = yield* loadOrgBindingForOrg(input.env.APP_DB, personId, input.orgId)
 			// Classified as a member, then lost the mailbox org before dispatch.
 			if (!orgBinding) return [] satisfies Array<T>
 			const request = deriveRequestContext({
-				user: yield* legacy(
-					'package-subscriptions.subscriptionsRunnableBySender.resolveBackgroundMcpUser',
-					() => resolveBackgroundMcpUser(input.env.APP_DB, personId),
-				),
+				user: yield* resolveBackgroundMcpUser(input.env.APP_DB, personId),
 				source: input.request,
 				orgBinding,
 			})
-			const access = yield* legacy(
-				'package-subscriptions.subscriptionsRunnableBySender.computeEffectivePermissions',
-				() =>
-					computeEffectivePermissions({
+			const access = yield* computeEffectivePermissions({
 						env: input.env as Env,
 						request,
-					}),
-			)
+					})
 			return input.subscriptions.filter(
 				({ savedPackage }) =>
 					checkPermission(
@@ -224,15 +210,11 @@ export const dispatchInboundEmailSubscriptionEvents = Effect.fn(
 	message: EmailMessageRecord
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const sender = yield* legacy(
-		'package-subscriptions.dispatchInboundEmailSubscriptionEvents.classifyInboundEmailSender',
-		() =>
-			classifyInboundEmailSender({
+	const sender = yield* classifyInboundEmailSender({
 				db: input.env.APP_DB,
 				orgId: input.userId,
 				message: input.message,
-			}),
-	)
+			})
 	if (sender.kind === 'unverified') {
 		console.warn('inbound-email-sender-unverified', {
 			orgId: input.userId,
@@ -251,15 +233,11 @@ export const dispatchInboundEmailSubscriptionEvents = Effect.fn(
 	const baseUrl = getAppBaseUrl({
 		env: input.env,
 	})
-	const attachments = yield* legacy(
-		'package-subscriptions.dispatchInboundEmailSubscriptionEvents.listInternalEmailAttachmentsForMessage',
-		() =>
-			listInternalEmailAttachmentsForMessage({
+	const attachments = yield* listInternalEmailAttachmentsForMessage({
 				env: input.env,
 				ownerId: input.userId,
 				messageId: input.message.id,
-			}),
-	)
+			})
 	const topic =
 		input.message.classification === 'quarantined'
 			? inboundEmailQuarantinedTopic
@@ -292,10 +270,7 @@ export const dispatchInboundEmailSubscriptionEvents = Effect.fn(
 		message: input.message,
 		attachments,
 	})
-	const settled = yield* legacy(
-		'package-subscriptions.dispatchInboundEmailSubscriptionEvents.runQueueableDynamicWorkerWork',
-		() =>
-			runQueueableDynamicWorkerWork(() =>
+	const settled = yield* runQueueableDynamicWorkerWork(() =>
 				runEdge(
 					Effect.gen(function* () {
 						return yield* Effect.forEach(
@@ -303,10 +278,7 @@ export const dispatchInboundEmailSubscriptionEvents = Effect.fn(
 							({ savedPackage }) =>
 								Effect.match(
 									Effect.gen(function* () {
-										const response = yield* legacy(
-											'package-subscriptions.package-subscriptions.invokePackageSubscription',
-											() =>
-												invokePackageSubscription({
+										const response = yield* invokePackageSubscription({
 													env: input.env as Env,
 													baseUrl,
 													savedPackage,
@@ -322,8 +294,7 @@ export const dispatchInboundEmailSubscriptionEvents = Effect.fn(
 													inboundFromAddress: input.message.fromAddress,
 													inboundFromAuthenticated,
 													waitUntil: input.waitUntil,
-												}),
-										)
+												})
 										const retryableCode =
 											readPreExecutionPackageInvocationInfrastructureCode(
 												response,
@@ -348,8 +319,7 @@ export const dispatchInboundEmailSubscriptionEvents = Effect.fn(
 						)
 					}),
 				),
-			),
-	)
+			)
 	const invocationError = settled.find(
 		(result): result is PromiseRejectedResult => result.status === 'rejected',
 	)
@@ -411,20 +381,14 @@ export const dispatchEmailDeliverySubscriptionEvents = Effect.fn(
 			occurred_at: input.providerEvent.metadata.eventTimestamp,
 		},
 	}
-	const results = yield* legacy(
-		'package-subscriptions.dispatchEmailDeliverySubscriptionEvents.runQueueableDynamicWorkerWork',
-		() =>
-			runQueueableDynamicWorkerWork(() =>
+	const results = yield* runQueueableDynamicWorkerWork(() =>
 				runEdge(
 					Effect.gen(function* () {
 						return yield* Effect.forEach(
 							subscriptions,
 							({ savedPackage }) =>
 								Effect.gen(function* () {
-									const response = yield* legacy(
-										'package-subscriptions.package-subscriptions.invokePackageSubscription',
-										() =>
-											invokePackageSubscription({
+									const response = yield* invokePackageSubscription({
 												env: input.env as Env,
 												baseUrl,
 												savedPackage,
@@ -434,8 +398,7 @@ export const dispatchEmailDeliverySubscriptionEvents = Effect.fn(
 												source: 'email',
 												request: { kind: 'platform-event', sourceId: 'email' },
 												waitUntil: input.waitUntil,
-											}),
-									)
+											})
 									return {
 										response,
 										retryableCode:
@@ -448,8 +411,7 @@ export const dispatchEmailDeliverySubscriptionEvents = Effect.fn(
 						)
 					}),
 				),
-			),
-	)
+			)
 	const retryableResult = results.find((result) => result.retryableCode)
 	if (discoveryErrors.length > 0 || retryableResult) {
 		return yield* Effect.fail(
@@ -485,10 +447,7 @@ export const dispatchSystemInboundEmailSubscriptionEvents = Effect.fn(
 	const baseUrl = getAppBaseUrl({
 		env: input.env,
 	})
-	return yield* legacy(
-		'package-subscriptions.dispatchSystemInboundEmailSubscriptionEvents.dispatchAdminPackageSubscriptionEvent',
-		() =>
-			dispatchAdminPackageSubscriptionEvent({
+	return yield* dispatchAdminPackageSubscriptionEvent({
 				env: input.env,
 				baseUrl,
 				topic: systemInboundEmailReceiptTopic,
@@ -525,6 +484,5 @@ export const dispatchSystemInboundEmailSubscriptionEvents = Effect.fn(
 						topic: systemInboundEmailReceiptTopic,
 					}),
 				waitUntil: input.waitUntil,
-			}),
-	)
+			})
 })

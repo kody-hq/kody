@@ -4,7 +4,6 @@ import {
 	OutboundCallError,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	loadMatchingPackageSubscriptions,
@@ -58,14 +57,12 @@ export const deliverCommunityForkUpstreamUpdatedAlias = Effect.fn(
 	const params = communityForkUpstreamUpdatedAliasParams(input.alias)
 	let subscriptions: Array<LoadedPackageSubscription> = []
 	const attempt53 = yield* Effect.gen(function* () {
-		const loaded = yield* legacy('loadMatchingPackageSubscriptions', () =>
-			loadMatchingPackageSubscriptions({
+		const loaded = yield* loadMatchingPackageSubscriptions({
 				env: input.env,
 				baseUrl,
 				userId: input.alias.fork.forkerUserId,
 				topic: communityForkUpstreamUpdatedTopic,
-			}),
-		)
+			})
 		if (loaded.discoveryErrors.length > 0) {
 			console.error('community-fork-upstream-updated-discovery-failed', {
 				forkId: input.alias.fork.id,
@@ -101,8 +98,7 @@ export const deliverCommunityForkUpstreamUpdatedAlias = Effect.fn(
 	let failed = false
 	for (const { savedPackage } of subscriptions) {
 		yield* Effect.gen(function* () {
-			const response = yield* legacy('invokePackageSubscription', () =>
-				invokePackageSubscription({
+			const response = yield* invokePackageSubscription({
 					env: input.env,
 					baseUrl,
 					savedPackage,
@@ -118,8 +114,7 @@ export const deliverCommunityForkUpstreamUpdatedAlias = Effect.fn(
 					audience: {
 						resource: { type: 'package', id: input.alias.fork.forkedPackageId },
 					},
-				}),
-			)
+				})
 			if (response.status === 429) {
 				zeroCredits = true
 				return

@@ -6,7 +6,6 @@ import type {
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	ApprovalBundleError,
@@ -72,14 +71,12 @@ const approvalBundleCreateEffect = Effect.fn(
 ) {
 	const viewer = approvalViewerForCaller(ctx, 'create approval bundles')
 	return yield* Effect.gen(function* () {
-		const created = yield* legacy('createApprovalBundle', () =>
-			createApprovalBundle({
+		const created = yield* createApprovalBundle({
 				viewer,
 				items: args.items ? readItemKeys(args.items) : undefined,
 				filter: { types: args.types, packages: args.packages },
 				note: args.note ?? null,
-			}),
-		)
+			})
 		return {
 			bundleId: created.bundle.id,
 			url: created.url,

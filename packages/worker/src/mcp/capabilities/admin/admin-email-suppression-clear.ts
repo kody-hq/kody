@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { redactEmailRecipient } from '#worker/audit-log.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -63,12 +62,10 @@ export const adminEmailSuppressionClearCapability = defineDomainCapability(
 								),
 							)
 						}
-						const previous = yield* legacy('loadRecipientSuppression', () =>
-							loadRecipientSuppression({
+						const previous = yield* loadRecipientSuppression({
 								db: ctx.env.APP_DB,
 								recipient: args.recipient,
-							}),
-						)
+							})
 						if (!previous) {
 							return yield* Effect.fail(
 								new McpCallerError(
@@ -76,12 +73,10 @@ export const adminEmailSuppressionClearCapability = defineDomainCapability(
 								),
 							)
 						}
-						yield* legacy('clearRecipientSuppression', () =>
-							clearRecipientSuppression({
+						yield* clearRecipientSuppression({
 								db: ctx.env.APP_DB,
 								recipient: previous.recipient,
-							}),
-						)
+							})
 						return {
 							cleared: true as const,
 							previous: toEmailSuppression(previous),

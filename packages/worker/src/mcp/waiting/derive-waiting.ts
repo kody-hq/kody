@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	listNoticesForViewer,
@@ -119,12 +118,8 @@ export const deriveWaitingItemsForStableUser = Effect.fn(
 		const actorStableUserId = personalOrgId(input.personId)
 		const orgId =
 			input.orgId ??
-			(yield* legacy('orgs.loadPersonalOrgIdForPerson', () =>
-				loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId),
-			))
-		const orgSlug = yield* legacy('orgs.getOrgById', () =>
-			getOrgById(input.env.APP_DB, orgId),
-		).pipe(
+			(yield* loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId))
+		const orgSlug = yield* getOrgById(input.env.APP_DB, orgId).pipe(
 			Effect.map((org) => org?.slug?.trim() || userRow.username?.trim() || ''),
 			// Test doubles that do not model orgs keep the username slug.
 			Effect.catch(() => Effect.succeed(userRow.username?.trim() ?? '')),
@@ -159,20 +154,16 @@ export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
 
 		const packagesAndDependents = Effect.gen(function* () {
 			const packagesProbe = yield* probe(
-				legacy('package-registry.listSavedPackagesByUserId', () =>
-					listSavedPackagesByUserId(env.APP_DB, {
+				listSavedPackagesByUserId(env.APP_DB, {
 						userId: user.stableUserId,
 					}),
-				),
 			)
 			const pkgs = packagesProbe.ok ? packagesProbe.value : []
 			const [heldPublishesProbe, appsWithoutRunsAsProbe, appCallsDeniedProbe] =
 				yield* Effect.all(
 					[
 						probe(
-							legacy('package-capabilities.listHeldForApprovalPackages', () =>
-								listHeldForApprovalPackages(env.APP_DB, pkgs),
-							),
+							listHeldForApprovalPackages(env.APP_DB, pkgs),
 						),
 						probe(
 							appsWithoutRunsAs(env, user.stableUserId, user.personId, pkgs),
@@ -216,18 +207,14 @@ export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
 			sessionAnalyticsChoice,
 		] = yield* Effect.all(
 			[
-				legacy('onboarding.readOnboardingChecklistDismissed', () =>
-					readOnboardingChecklistDismissed({
+				readOnboardingChecklistDismissed({
 						env,
 						personId: user.actorStableUserId ?? user.stableUserId,
-					}),
-				).pipe(Effect.catch(() => Effect.succeed(true))),
+					}).pipe(Effect.catch(() => Effect.succeed(true))),
 				userHasMcpOAuthGrants(env, user.actorStableUserId ?? user.stableUserId),
 				collectMcpServerSignals(env, user.stableUserId, input.waitUntil),
 				probe(
-					legacy('integrations.listJoinedIntegrations', () =>
-						listJoinedIntegrations({ env, userId: user.stableUserId }),
-					),
+					listJoinedIntegrations({ env, userId: user.stableUserId }),
 				),
 				probe(
 					listSecrets({
@@ -246,29 +233,23 @@ export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
 				),
 				probeHasMemory(env.APP_DB, user.stableUserId),
 				probeHasJob(env, user.stableUserId),
-				legacy('discord.readOfficialDiscordMembershipForUser', () =>
-					readOfficialDiscordMembershipForUser({
+				readOfficialDiscordMembershipForUser({
 						env,
 						userId: user.userId,
 					}),
-				),
 				// The viewer's own enablements in this org, never another member's.
 				probe(
-					legacy('enablements.listEnablementsForOrg', () =>
-						listEnablementsForOrg({
+					listEnablementsForOrg({
 							db: env.APP_DB,
 							orgId: user.stableUserId,
 							enablerUserId: user.actorStableUserId ?? user.stableUserId,
 						}),
-					),
 				),
 				probe(
-					legacy('execution-contexts.listNoticesForViewer', () =>
-						listNoticesForViewer(env.APP_DB, {
+					listNoticesForViewer(env.APP_DB, {
 							userId: user.actorStableUserId ?? user.stableUserId,
 							orgId: user.stableUserId,
 						}),
-					),
 				),
 				collectSessionAnalyticsChoice(env.APP_DB, user),
 			],
@@ -284,10 +265,7 @@ export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
 
 		// A failed package probe leaves both inputs unknown so the checklist
 		// re-derives them itself.
-		const checklist = yield* legacy(
-			'onboarding.deriveOnboardingChecklist',
-			() =>
-				deriveOnboardingChecklist({
+		const checklist = yield* deriveOnboardingChecklist({
 					env,
 					personId: user.actorStableUserId ?? user.stableUserId,
 					userId: user.stableUserId,
@@ -303,8 +281,7 @@ export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
 						savedPackageCount: packagesProbe.value.length,
 					}),
 					now,
-				}),
-		).pipe(
+				}).pipe(
 			Effect.catch(() =>
 				Effect.succeed({
 					items: [] as Awaited<
@@ -448,14 +425,9 @@ function combineFirstPackage(
 const userHasMcpOAuthGrants = Effect.fn('waiting.userHasMcpOAuthGrants')(
 	function* (env: WaitingEnv, stableUserId: OwnerId) {
 		return yield* Effect.gen(function* () {
-			const helpers = yield* legacy('oauth.resolveOAuthHelpers', () =>
-				resolveOAuthHelpers<OAuthGrantListHelpers>(env),
-			)
+			const helpers = yield* resolveOAuthHelpers<OAuthGrantListHelpers>(env)
 			if (!helpers) return false
-			const inbound = yield* legacy(
-				'connected-mcp-agents.loadInboundMcpConnectionState',
-				() => loadInboundMcpConnectionState(helpers, stableUserId),
-			)
+			const inbound = yield* loadInboundMcpConnectionState(helpers, stableUserId)
 			return inbound.uniqueClientCount > 0
 		}).pipe(Effect.catch(() => Effect.succeed(false)))
 	},
@@ -467,9 +439,7 @@ const collectMcpServerSignals = Effect.fn('waiting.collectMcpServerSignals')(
 		userId: OwnerId,
 		waitUntil?: (promise: Promise<unknown>) => void,
 	) {
-		const settings = yield* legacy('mcp-client.listMcpServerSettings', () =>
-			listMcpServerSettings({ env, userId }),
-		).pipe(
+		const settings = yield* listMcpServerSettings({ env, userId }).pipe(
 			Effect.catch(() =>
 				Effect.succeed([] as Awaited<ReturnType<typeof listMcpServerSettings>>),
 			),
@@ -477,15 +447,11 @@ const collectMcpServerSignals = Effect.fn('waiting.collectMcpServerSignals')(
 		const enabled = settings.filter((server) => server.enabled)
 		if (enabled.length === 0) return [] as Array<WaitingMcpServerSignal>
 
-		const snapshot = yield* legacy(
-			'mcp-client.getCachedMcpClientHubServers',
-			() =>
-				getCachedMcpClientHubServers({
+		const snapshot = yield* getCachedMcpClientHubServers({
 					env,
 					userId,
 					waitUntil,
-				}),
-		).pipe(
+				}).pipe(
 			Effect.map((s): Pick<McpClientHubSnapshot, 'servers'> | null => s),
 			// A hub blip must not invent reconnect cards for every enabled server.
 			Effect.catch(() => Effect.succeed(null)),
@@ -570,9 +536,7 @@ const appsWithoutRunsAs = Effect.fn('waiting.appsWithoutRunsAs')(function* (
 ) {
 	const apps = packages.filter((pkg) => pkg.hasApp)
 	if (apps.length === 0) return []
-	const binding = yield* legacy('orgs.loadOrgBindingForOrg', () =>
-		loadOrgBindingForOrg(env.APP_DB, personId, orgId),
-	).pipe(
+	const binding = yield* loadOrgBindingForOrg(env.APP_DB, personId, orgId).pipe(
 		Effect.catch((error) => {
 			console.warn(
 				'waiting: could not read the org role, so app-runs-as items are omitted',
@@ -585,12 +549,10 @@ const appsWithoutRunsAs = Effect.fn('waiting.appsWithoutRunsAs')(function* (
 	const resolved = yield* Effect.forEach(
 		apps,
 		(pkg) =>
-			legacy('package-runtime.loadPackageAppRunsAs', () =>
-				loadPackageAppRunsAs({
+			loadPackageAppRunsAs({
 					env,
 					scope: { orgId: ownerIdFromStored(orgId), packageId: pkg.id },
-				}),
-			).pipe(
+				}).pipe(
 				Effect.catch((error) => {
 					console.warn(
 						'waiting: could not read who an app runs as, so its app-runs-as item is omitted',
@@ -626,9 +588,7 @@ const appCallsDenied = Effect.fn('waiting.appCallsDenied')(function* (
 		packages.filter((pkg) => pkg.hasApp).map((pkg) => [pkg.id, pkg]),
 	)
 	if (apps.size === 0) return []
-	const binding = yield* legacy('orgs.loadOrgBindingForOrg', () =>
-		loadOrgBindingForOrg(env.APP_DB, personId, orgId),
-	)
+	const binding = yield* loadOrgBindingForOrg(env.APP_DB, personId, orgId)
 	if (binding?.role !== 'owner') return []
 	const since = new Date(now - appCallDeniedWindowDays * 86_400_000)
 		.toISOString()
@@ -721,9 +681,7 @@ const probeHasJob = Effect.fn('waiting.probeHasJob')(function* (
 	env: WaitingEnv,
 	userId: OwnerId,
 ) {
-	return yield* legacy('jobs.countJobsForUser', () =>
-		jobsData(env).countJobsForUser({ userId }),
-	).pipe(
+	return yield* jobsData(env).countJobsForUser({ userId }).pipe(
 		Effect.map((count) => count > 0),
 		Effect.catch(() => Effect.succeed(null)),
 	)
@@ -762,15 +720,13 @@ const collectErrorRate = Effect.fn('waiting.collectErrorRate')(function* (
 	// Count open (untriaged) Activity errors in the same 7-day window as
 	// `/account/activity`. Monthly usage_rollups never drop when the user
 	// ignores or resolves a run, so they cannot be the Waiting gate.
-	return yield* legacy('run-records.summarizeRunRecords', () =>
-		summarizeRunRecords({
+	return yield* summarizeRunRecords({
 			env,
 			userId,
 			since: new Date(
 				now.getTime() - accountActivitySummaryWindowMs,
 			).toISOString(),
-		}),
-	).pipe(
+		}).pipe(
 		Effect.map((summary) => ({
 			errorCount: summary.errors,
 			eventCount: summary.total,
@@ -782,24 +738,18 @@ const collectErrorRate = Effect.fn('waiting.collectErrorRate')(function* (
 const collectEntitlementCaps = Effect.fn('waiting.collectEntitlementCaps')(
 	function* (env: Env, user: DeriveWaitingUser, now: Date) {
 		return yield* Effect.gen(function* () {
-			const entitlement = yield* legacy('entitlements.getUserEntitlement', () =>
-				getUserEntitlement(env.APP_DB, {
+			const entitlement = yield* getUserEntitlement(env.APP_DB, {
 					userId: user.stableUserId,
 					// stableUserId is always an org id, so the plan resolves from its row.
 					email: null,
-				}),
-			)
-			const snapshot = yield* legacy(
-				'entitlements.readEntitlementUsageSnapshot',
-				() =>
-					readEntitlementUsageSnapshot({
+				})
+			const snapshot = yield* readEntitlementUsageSnapshot({
 						db: env.APP_DB,
 						env,
 						usageUserId: user.stableUserId,
 						entitlement,
 						now,
-					}),
-			)
+					})
 			return snapshot.resources
 				.filter(
 					(row) =>

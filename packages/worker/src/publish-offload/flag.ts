@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { publishOffloadFlagKey } from '#universal/feature-flags/registry.ts'
 import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
@@ -19,8 +18,7 @@ export const isPublishOffloadEnabledFor = Effect.fn(
 	orgId: string | null,
 ): Effect.fn.Return<boolean, never> {
 	return yield* Effect.gen(function* () {
-		const row = yield* legacy('users.publish_offload_flag', () =>
-			withDeadline(
+		const row = yield* withDeadline(
 				{
 					label: 'users.publish_offload_flag',
 					timeoutMs: outboundTimeoutMs.d1,
@@ -32,11 +30,9 @@ export const isPublishOffloadEnabledFor = Effect.fn(
 						)
 						.bind(personId)
 						.first<{ id: number }>(),
-			),
-		)
+			)
 		if (!row) return false
-		return yield* legacy('feature_flags.publish_offload', () =>
-			withDeadline(
+		return yield* withDeadline(
 				{
 					label: 'feature_flags.publish_offload',
 					timeoutMs: outboundTimeoutMs.d1,
@@ -48,8 +44,7 @@ export const isPublishOffloadEnabledFor = Effect.fn(
 						row.id,
 						orgId ? { orgId } : null,
 					),
-			),
-		)
+			)
 	}).pipe(
 		Effect.catch((error) => {
 			reportHandledError('publish_offload_flag', error)

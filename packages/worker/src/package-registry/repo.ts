@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	OwnerId,
@@ -222,16 +221,14 @@ export const insertSavedPackage = Effect.fn('repo.insertSavedPackage')(
 				.run(),
 		).pipe(Effect.mapError(outboundCause))
 		if (options?.stamp === false) return false
-		return yield* legacy('stampFirstSavedPackage', () =>
-			stampFirstSavedPackage(
+		return yield* stampFirstSavedPackage(
 				db,
 				{
 					stableUserId: options?.actorUserId ?? row.user_id,
 					at: row.created_at ?? now,
 				},
 				telemetry,
-			),
-		)
+			)
 	},
 )
 

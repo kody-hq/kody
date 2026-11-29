@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from './effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import { outbound } from './effect/outbound.ts'
 import { isolateStateRegistry } from './isolate-state.ts'
 
 /** Start the next case as if it ran on a fresh isolate. */
@@ -15,7 +16,10 @@ export const settleIsolateState = Effect.fn('isolate-state.settleIsolateState')(
 		])
 		yield* Effect.forEach(
 			pending,
-			(work) => legacy('isolate-state.pending', () => work),
+			(work) =>
+				outbound('isolate-state.pending', () => work, {
+					timeout: Duration.infinity,
+				}),
 			{ concurrency: 'unbounded', discard: true },
 		)
 	},

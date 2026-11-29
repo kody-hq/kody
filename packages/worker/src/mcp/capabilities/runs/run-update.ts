@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -67,22 +66,18 @@ export const runUpdateCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
-				yield* legacy('authorizeOrgWide', () =>
-					authorizeOrgWide(
+				yield* authorizeOrgWide(
 						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 						'job:write',
-					),
-				)
+					)
 				const errorTriage = args.triage === 'open' ? null : args.triage
-				const outcome = yield* legacy('updateRunErrorTriage', () =>
-					updateRunErrorTriage({
+				const outcome = yield* updateRunErrorTriage({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						runId: args.run_id,
 						errorTriage,
 						triageNote: args.note,
-					}),
-				)
+					})
 				if (!outcome.ok) {
 					switch (outcome.reason) {
 						case 'not_found':

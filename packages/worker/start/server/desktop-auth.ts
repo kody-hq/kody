@@ -2,7 +2,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -42,9 +41,7 @@ export const loadDesktopLogin = createServerFn({ method: 'GET' })
 				const request = getRequest()
 				setAuthSessionSecret(env.COOKIE_SECRET)
 				if (
-					!(yield* legacy('readAuthenticatedAppUser', () =>
-						readAuthenticatedAppUser(request, env),
-					))
+					!(yield* readAuthenticatedAppUser(request, env))
 				) {
 					const returnTo = `/desktop/login?${new URLSearchParams(data)}`
 					return yield* Effect.fail(
@@ -85,9 +82,7 @@ export const approveDesktopLogin = createServerFn({ method: 'POST' })
 									'Your browser account changed. Please refresh this page and try again.',
 								),
 							)
-						const parsed = yield* legacy('readParsedAuthSession', () =>
-							readParsedAuthSession(request),
-						)
+						const parsed = yield* readParsedAuthSession(request)
 						if (!parsed?.issuedAt)
 							return yield* Effect.fail(new Error('Please sign in again.'))
 						const code = desktopAuthSecret()
@@ -106,9 +101,7 @@ export const approveDesktopLogin = createServerFn({ method: 'POST' })
 							outboundCause,
 						)
 						yield* Effect.gen(function* () {
-							const effectValue1 = yield* legacy('desktopAuthHash', () =>
-								desktopAuthHash(code),
-							)
+							const effectValue1 = yield* desktopAuthHash(code)
 							return yield* Effect.mapError(
 								outbound(
 									'desktop-auth.insertGrant',
@@ -174,12 +167,8 @@ export const desktopSessionHttp = Effect.fn('desktop-auth.desktopSessionHttp')(
 		)
 			return reject()
 		const now = yield* Clock.currentTimeMillis
-		const codeHash = yield* legacy('desktopAuthHash', () =>
-			desktopAuthHash(code),
-		)
-		const challenge = yield* legacy('desktopAuthHash', () =>
-			desktopAuthHash(verifier),
-		)
+		const codeHash = yield* desktopAuthHash(code)
+		const challenge = yield* desktopAuthHash(verifier)
 		const grant = yield* Effect.mapError(
 			outbound(
 				'desktop-auth.consumeGrant',
@@ -221,18 +210,15 @@ export const desktopSessionHttp = Effect.fn('desktop-auth.desktopSessionHttp')(
 		)
 			return reject()
 		setAuthSessionSecret(env.COOKIE_SECRET)
-		const cookie = yield* legacy('createAuthCookie', () =>
-			createAuthCookie(
+		const cookie = yield* createAuthCookie(
 				{
 					stableUserId: grant.person_id,
 					email: user.email,
 					rememberMe: grant.remember_me === 1,
 				},
 				isSecureRequest(request),
-			),
-		)
-		yield* legacy('logAuditEvent', () =>
-			logAuditEvent({
+			)
+		yield* logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'login',
@@ -240,8 +226,7 @@ export const desktopSessionHttp = Effect.fn('desktop-auth.desktopSessionHttp')(
 				email: user.email,
 				ip: getRequestIp(request) ?? undefined,
 				path: '/desktop/session',
-			}),
-		)
+			})
 		return new Response(null, {
 			status: 204,
 			headers: { ...headers, 'Set-Cookie': cookie },

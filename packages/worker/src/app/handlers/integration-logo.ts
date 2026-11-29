@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	loadFittedPlatformOauthAppLogo,
@@ -28,57 +27,38 @@ export function createIntegrationLogoHandler(env: Env) {
 			Effect.gen(function* () {
 				// Disabled apps keep serving their logo: existing connections still
 				// render on account pages after an operator disables new connects.
-				const platformApp = yield* legacy(
-					'integration-logo.createIntegrationLogoHandler.getPlatformOauthAppBySlug',
-					() =>
-						getPlatformOauthAppBySlug({
+				const platformApp = yield* getPlatformOauthAppBySlug({
 							db: env.APP_DB,
 							slug: params.integrationSlug,
 							includeDisabled: true,
-						}),
-				)
+						})
 				if (platformApp?.logoKey) {
-					const logo = yield* legacy(
-						'integration-logo.createIntegrationLogoHandler.loadFittedPlatformOauthAppLogo',
-						() =>
-							loadFittedPlatformOauthAppLogo({
+					const logo = yield* loadFittedPlatformOauthAppLogo({
 								db: env.APP_DB,
 								env,
 								app: platformApp,
-							}),
-					)
+							})
 					if (logo) return logoResponse(logo)
 				}
 
-				const user = yield* legacy(
-					'integration-logo.createIntegrationLogoHandler.readAuthenticatedAppUser',
-					() => readAuthenticatedAppUser(request, env),
-				)
+				const user = yield* readAuthenticatedAppUser(request, env)
 				if (!user) {
 					return new Response('Not found', { status: 404 as const })
 				}
-				const app = yield* legacy(
-					'integration-logo.createIntegrationLogoHandler.getOauthApp',
-					() =>
-						getOauthApp({
+				const app = yield* getOauthApp({
 							env,
 							userId: user.mcpUser.userId,
 							slug: params.integrationSlug,
-						}),
-				)
+						})
 				if (!app?.logoKey) {
 					return new Response('Not found', { status: 404 as const })
 				}
-				const logo = yield* legacy(
-					'integration-logo.createIntegrationLogoHandler.loadFittedUserOauthAppLogo',
-					() =>
-						loadFittedUserOauthAppLogo({
+				const logo = yield* loadFittedUserOauthAppLogo({
 							db: env.APP_DB,
 							env,
 							userId: user.mcpUser.userId,
 							app,
-						}),
-				)
+						})
 				if (!logo) {
 					return new Response('Not found', { status: 404 as const })
 				}

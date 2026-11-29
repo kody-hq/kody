@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	optionalOrgAuditWriter,
 	orgAuditCauseFromCaller,
@@ -110,8 +109,7 @@ export const metaMemoryUpsertCapability = defineDomainCapability(
 				const auth = args.memory_id
 					? yield* authorizePersonalMemory(ctx, 'memory:write', args.memory_id)
 					: yield* authorizePersonalMemory(ctx, 'memory:create')
-				const result = yield* legacy('upsertMemory', () =>
-					upsertMemory({
+				const result = yield* upsertMemory({
 						env: ctx.env,
 						userId: auth.userId,
 						userEmail: auth.email,
@@ -130,8 +128,7 @@ export const metaMemoryUpsertCapability = defineDomainCapability(
 							ctx.callerContext.request ?? null,
 							orgAuditCauseFromCaller(ctx.callerContext),
 						),
-					}),
-				)
+					})
 				return {
 					mode: result.mode,
 					memory: {

@@ -431,15 +431,11 @@ class McpClientHubBase extends DurableObject<Env> {
 			Effect.gen(function* () {
 				const sealed = yield* self.readSealedPreRegisteredOAuthClient(serverId)
 				if (!sealed) return null
-				const clientSecret = yield* legacy(
-					'secrets.decryptMcpServerOAuthClientSecret',
-					() =>
-						decryptMcpServerOAuthClientSecret(
+				const clientSecret = yield* decryptMcpServerOAuthClientSecret(
 							self.env,
 							sealed.sealedClientSecret,
 							mcpServerOAuthClientSecretContext(serverId),
-						),
-				)
+						)
 				return {
 					client_id: sealed.clientId,
 					client_secret: clientSecret,

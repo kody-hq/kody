@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	buildDefaultPasskeyName,
@@ -33,10 +32,7 @@ export const loadPasskeysPayload = Effect.fn(
 	db: D1Database,
 	userId: number,
 ): Effect.fn.Return<AccountPasskeysLoaderData, unknown> {
-	const passkeys = yield* legacy(
-		'account-passkeys.loadPasskeysPayload.listPasskeysForUser',
-		() => listPasskeysForUser(db, userId),
-	)
+	const passkeys = yield* listPasskeysForUser(db, userId)
 	return {
 		ok: true as const,
 		passkeys: passkeys.map((passkey) => ({
@@ -64,10 +60,7 @@ export const deleteAccountPasskey = Effect.fn(
 	passkeyId: string
 }) {
 	const requestIp = getRequestIp(request) ?? undefined
-	const deleted = yield* legacy(
-		'account-passkeys.deleteAccountPasskey.deletePasskeyForUser',
-		() => deletePasskeyForUser(env.APP_DB, passkeyId, user.userId),
-	)
+	const deleted = yield* deletePasskeyForUser(env.APP_DB, passkeyId, user.userId)
 	if (!deleted) {
 		return {
 			ok: false as const,
@@ -77,8 +70,7 @@ export const deleteAccountPasskey = Effect.fn(
 	}
 
 	yield* Effect.forkDetach(
-		legacy('account-passkeys.deleteAccountPasskey.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'account',
 				action: 'passkey_delete',
@@ -87,7 +79,6 @@ export const deleteAccountPasskey = Effect.fn(
 				ip: requestIp,
 				path: '/account/passkeys',
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return { ok: true as const }
@@ -113,11 +104,7 @@ export const renameAccountPasskey = Effect.fn(
 		return { ok: false as const, error: validated.error }
 	}
 
-	const renamed = yield* legacy(
-		'account-passkeys.renameAccountPasskey.renamePasskeyForUser',
-		() =>
-			renamePasskeyForUser(env.APP_DB, passkeyId, user.userId, validated.name),
-	)
+	const renamed = yield* renamePasskeyForUser(env.APP_DB, passkeyId, user.userId, validated.name)
 	if (!renamed) {
 		return {
 			ok: false as const,
@@ -127,8 +114,7 @@ export const renameAccountPasskey = Effect.fn(
 	}
 
 	yield* Effect.forkDetach(
-		legacy('account-passkeys.renameAccountPasskey.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'account',
 				action: 'passkey_rename',
@@ -137,7 +123,6 @@ export const renameAccountPasskey = Effect.fn(
 				ip: requestIp,
 				path: '/account/passkeys',
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return { ok: true as const }

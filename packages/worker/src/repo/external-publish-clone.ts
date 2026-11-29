@@ -1,6 +1,5 @@
 // effect-edge: RepoPublishWorkspace methods return Promise for the Workspace interface
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -280,9 +279,7 @@ export const cloneExternalPublishWorkspace = Effect.fn(
 		token: input.token,
 	})
 	const dir = externalPublishWorkspaceDir
-	const { git, http } = yield* legacy('repo.loadIsomorphicGit', () =>
-		loadIsomorphicGit(),
-	)
+	const { git, http } = yield* loadIsomorphicGit()
 
 	const workspace = yield* runArtifactsGitWithRetry(() =>
 		Effect.gen(function* () {

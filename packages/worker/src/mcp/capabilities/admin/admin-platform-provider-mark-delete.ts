@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -52,32 +51,24 @@ export const adminPlatformProviderMarkDeleteCapability = defineDomainCapability(
 					ctx,
 					'adminPlatformProviderMarkDelete',
 					Effect.gen(function* () {
-						const existing = yield* legacy(
-							'getPlatformProviderMarkBySlug',
-							() =>
-								getPlatformProviderMarkBySlug({
+						const existing = yield* getPlatformProviderMarkBySlug({
 									db: ctx.env.APP_DB,
 									slug: args.slug,
-								}),
-						)
+								})
 						if (existing?.logoKey && !ctx.env.COMMUNITY_ASSETS) {
 							return yield* Effect.fail(
 								new McpCallerError('Logo storage is not configured.'),
 							)
 						}
-						const deleted = yield* legacy('deletePlatformProviderMark', () =>
-							deletePlatformProviderMark({
+						const deleted = yield* deletePlatformProviderMark({
 								db: ctx.env.APP_DB,
 								slug: args.slug,
-							}),
-						)
+							})
 						if (deleted && ctx.env.COMMUNITY_ASSETS) {
-							yield* legacy('deletePlatformProviderMarkLogoAsset', () =>
-								deletePlatformProviderMarkLogoAsset({
+							yield* deletePlatformProviderMarkLogoAsset({
 									env: { COMMUNITY_ASSETS: ctx.env.COMMUNITY_ASSETS },
 									logoKey: existing?.logoKey ?? null,
-								}),
-							)
+								})
 						}
 						return { deleted }
 					}),

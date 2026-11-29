@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
 
@@ -43,12 +42,10 @@ export const loadRestoreAccountPage = createServerFn({ method: 'GET' }).handler(
 				)
 				const appEnv = getEnv(env)
 				setAuthSessionSecret(appEnv.COOKIE_SECRET)
-				const result = yield* legacy('loadAccountRecoveryPage', () =>
-					loadAccountRecoveryPage({
+				const result = yield* loadAccountRecoveryPage({
 						env: appEnv,
 						request: getRequest(),
-					}),
-				)
+					})
 				if (!result.ok) {
 					setResponseHeader('Set-Cookie', result.clearCookie)
 					return yield* Effect.fail(

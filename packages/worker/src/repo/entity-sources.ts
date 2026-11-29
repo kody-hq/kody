@@ -293,8 +293,7 @@ export const updateEntitySource = Effect.fn('repo.updateEntitySource')(
 			add('external_check_failed_at', input.externalCheckFailedAt)
 		}
 		add('updated_at', DateTime.formatIso(yield* DateTime.now))
-		const result = yield* legacy('d1-retry.runD1WithRetry', () =>
-			runD1WithRetry(() =>
+		const result = yield* runD1WithRetry(() =>
 				db
 					.prepare(
 						`UPDATE entity_sources
@@ -303,8 +302,7 @@ export const updateEntitySource = Effect.fn('repo.updateEntitySource')(
 					)
 					.bind(...values, input.id, input.userId)
 					.run(),
-			),
-		)
+			)
 		return (result.meta.changes ?? 0) > 0
 	},
 )
@@ -324,8 +322,7 @@ export const revertEntitySourcePublishedCommitTo = Effect.fn(
 	},
 ) {
 	const updatedAt = DateTime.formatIso(yield* DateTime.now)
-	const result = yield* legacy('d1-retry.runD1WithRetry', () =>
-		runD1WithRetry(() =>
+	const result = yield* runD1WithRetry(() =>
 			db
 				.prepare(
 					`UPDATE entity_sources
@@ -344,8 +341,7 @@ export const revertEntitySourcePublishedCommitTo = Effect.fn(
 					input.failedCommit,
 				)
 				.run(),
-		),
-	)
+		)
 	return (result.meta.changes ?? 0) > 0
 })
 
@@ -365,8 +361,7 @@ export const revertEntitySourcePublishedCommit = Effect.fn(
 	},
 ) {
 	const updatedAt = DateTime.formatIso(yield* DateTime.now)
-	const row = yield* legacy('d1-retry.runD1WithRetry', () =>
-		runD1WithRetry(() =>
+	const row = yield* runD1WithRetry(() =>
 			db
 				.prepare(
 					`UPDATE entity_sources
@@ -379,8 +374,7 @@ export const revertEntitySourcePublishedCommit = Effect.fn(
 				)
 				.bind(updatedAt, input.id, input.userId, input.failedCommit)
 				.first<{ published_commit: string }>(),
-		),
-	)
+		)
 	return row?.published_commit ?? null
 })
 
@@ -413,14 +407,10 @@ export const advanceEntitySourceServingCommit = Effect.fn(
 		)
 		.bind(input.commit, null, updatedAt, input.id, input.userId, input.commit)
 	if (alsoWrite.length === 0 && thenWrite.length === 0) {
-		const result = yield* legacy('d1-retry.runD1WithRetry', () =>
-			runD1WithRetry(() => advance.run()),
-		)
+		const result = yield* runD1WithRetry(() => advance.run())
 		return (result.meta.changes ?? 0) > 0
 	}
-	const results = yield* legacy('d1-retry.runD1WithRetry', () =>
-		runD1WithRetry(() => db.batch([...alsoWrite, advance, ...thenWrite])),
-	)
+	const results = yield* runD1WithRetry(() => db.batch([...alsoWrite, advance, ...thenWrite]))
 	return (results[alsoWrite.length]?.meta.changes ?? 0) > 0
 })
 
@@ -436,8 +426,7 @@ export const holdEntitySourceCommit = Effect.fn('repo.holdEntitySourceCommit')(
 		const updatedAt = DateTime.formatIso(yield* DateTime.now)
 		// The guard re-checks what the hold decision read, so an approval or a
 		// visibility change that lands while the decision runs is never lost.
-		const result = yield* legacy('d1-retry.runD1WithRetry', () =>
-			runD1WithRetry(() =>
+		const result = yield* runD1WithRetry(() =>
 				db
 					.prepare(
 						`UPDATE entity_sources
@@ -459,8 +448,7 @@ export const holdEntitySourceCommit = Effect.fn('repo.holdEntitySourceCommit')(
 					)
 					.bind(input.commit, updatedAt, input.id, input.userId, input.commit)
 					.run(),
-			),
-		)
+			)
 		return (result.meta.changes ?? 0) > 0
 	},
 )
@@ -504,8 +492,7 @@ export const markEntitySourcePendingExternalReconcile = Effect.fn(
 		new Date(input.tokenExpiresAt).getTime() + externalReconcileGraceMs,
 	).toISOString()
 	const updatedAt = DateTime.formatIso(yield* DateTime.now)
-	const result = yield* legacy('d1-retry.runD1WithRetry', () =>
-		runD1WithRetry(() =>
+	const result = yield* runD1WithRetry(() =>
 			db
 				.prepare(
 					`UPDATE entity_sources
@@ -519,8 +506,7 @@ export const markEntitySourcePendingExternalReconcile = Effect.fn(
 				)
 				.bind(checkUntil, checkUntil, updatedAt, input.id, input.userId)
 				.run(),
-		),
-	)
+		)
 	return (result.meta.changes ?? 0) > 0
 })
 
@@ -613,12 +599,10 @@ export const deleteEntitySource = Effect.fn('repo.deleteEntitySource')(
 		},
 	) {
 		if (repoSessionIndexNamespace(env as RepoSessionIndexEnv)) {
-			yield* legacy('repo.deleteRepoSessionsBySourceForUser', () =>
-				deleteRepoSessionsBySourceForUser(env as RepoSessionIndexEnv, {
+			yield* deleteRepoSessionsBySourceForUser(env as RepoSessionIndexEnv, {
 					userId: input.userId,
 					sourceId: input.id,
-				}),
-			)
+				})
 		}
 		const result = yield* d1('repo.entitySources.delete', () =>
 			env.APP_DB.prepare(

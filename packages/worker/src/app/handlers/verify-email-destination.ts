@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
@@ -39,24 +38,17 @@ export const executeVerifyEmailDestination = Effect.fn(
 	env: Env
 	token: string | null
 }): Effect.fn.Return<EmailVerificationResult, unknown> {
-	const result = yield* legacy(
-		'verify-email-destination.executeVerifyEmailDestination.verifyEmailDestinationToken',
-		() =>
-			verifyEmailDestinationToken({
+	const result = yield* verifyEmailDestinationToken({
 				db: env.APP_DB,
 				token: token,
 				consume: true,
-			}),
-	)
+			})
 
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
 		yield* Effect.forkDetach(
-			legacy(
-				'verify-email-destination.executeVerifyEmailDestination.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'account',
 						action: 'email_destination_verify',
@@ -65,7 +57,6 @@ export const executeVerifyEmailDestination = Effect.fn(
 						path: '/verify-email-destination',
 						reason: result.reason,
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return {
@@ -81,10 +72,7 @@ export const executeVerifyEmailDestination = Effect.fn(
 	}
 
 	yield* Effect.forkDetach(
-		legacy(
-			'verify-email-destination.executeVerifyEmailDestination.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'email_destination_verify',
@@ -93,7 +81,6 @@ export const executeVerifyEmailDestination = Effect.fn(
 					ip: requestIp,
 					path: '/verify-email-destination',
 				}),
-		),
 		{ startImmediately: true },
 	)
 	return {

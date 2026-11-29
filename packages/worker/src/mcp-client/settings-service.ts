@@ -1,10 +1,7 @@
-// effect-edge: PromiseLruCache create callback expects a Promise-returning thunk
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
@@ -188,17 +185,13 @@ export const listEnabledMcpServerRefsCached = Effect.fn(
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 }): Effect.fn.Return<ReadonlyArray<EnabledMcpServerRef>, unknown> {
-	return yield* legacy('mcp-client.enabledRefsCache.getOrCreate', () =>
-		enabledMcpServerRefsCache.getOrCreate({
+		return yield* enabledMcpServerRefsCache.getOrCreate({
 			cacheKey: input.userId,
 			create: () =>
-				runEdge(
-					listEnabledMcpServerRefs(input).pipe(
-						Effect.map((refs) => Object.freeze(refs)),
-					),
+				listEnabledMcpServerRefs(input).pipe(
+					Effect.map((refs) => Object.freeze(refs)),
 				),
-		}),
-	)
+		})
 })
 
 export const listVisibleEnabledMcpServerRefsCached = Effect.fn(
@@ -343,14 +336,12 @@ export const addMcpServer = Effect.fn(
 		return yield* Effect.fail(Cause.squash(insertExit.cause))
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
-	yield* legacy('credentials.recordCredentialAudit', () =>
-		recordCredentialAudit(input.audit, {
+	yield* recordCredentialAudit(input.audit, {
 			orgId: input.userId,
 			credential: { id: row.id, kind: 'mcp-server', name },
 			action: credentialAuditActions.created,
 			details: { fields: [] },
-		}),
-	)
+		})
 	const lastErrorJson = connection.lastError
 		? stringifyMcpServerLastError(connection.lastError)
 		: null
@@ -414,8 +405,7 @@ export const setMcpServerEnabled = Effect.fn(
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	if (Boolean(existing.enabled) !== input.enabled) {
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(input.audit, {
+		yield* recordCredentialAudit(input.audit, {
 				orgId: input.userId,
 				credential: {
 					id: existing.id,
@@ -427,8 +417,7 @@ export const setMcpServerEnabled = Effect.fn(
 					enabled: { before: Boolean(existing.enabled), after: input.enabled },
 					fields: ['enabled'],
 				},
-			}),
-		)
+			})
 	}
 	return toMetadata(row)
 })
@@ -538,8 +527,7 @@ export const deleteMcpServer = Effect.fn(
 	})
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	if (deleted) {
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(input.audit, {
+		yield* recordCredentialAudit(input.audit, {
 				orgId: input.userId,
 				credential: {
 					id: existing.id,
@@ -548,8 +536,7 @@ export const deleteMcpServer = Effect.fn(
 				},
 				action: credentialAuditActions.deleted,
 				details: { fields: [] },
-			}),
-		)
+			})
 	}
 	return deleted
 })
@@ -586,15 +573,11 @@ export const setMcpServerPreRegisteredOAuthClient = Effect.fn(
 	const sealed = input.client
 		? {
 				clientId: input.client.clientId,
-				sealedClientSecret: yield* legacy(
-					'secrets.encryptMcpServerOAuthClientSecret',
-					() =>
-						encryptMcpServerOAuthClientSecret(
+				sealedClientSecret: yield* encryptMcpServerOAuthClientSecret(
 							input.env,
 							input.client!.clientSecret,
 							mcpServerOAuthClientSecretContext(existing.id),
 						),
-				),
 			}
 		: null
 	const hub = createMcpClientHubClient({
@@ -695,9 +678,7 @@ export const setMcpServerUsage = Effect.fn(
 		after: { usageMode, allowedPackageIds },
 	})
 	if (usageChange) {
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(input.audit, usageChange),
-		)
+		yield* recordCredentialAudit(input.audit, usageChange)
 	}
 	return toMetadata({
 		...existing,
@@ -742,14 +723,10 @@ export const lockMcpServerToPackage = Effect.fn(
 			new McpCallerError(mcpServerSettingNotFoundMessage),
 		)
 	}
-	const savedPackage = yield* legacy(
-		'package-registry.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.userId,
 				packageId,
-			}),
-	)
+			})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError('Saved package not found for this user.'),

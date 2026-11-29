@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 export type ServerTimingEntry = {
 	name: string
 	durationMs: number
@@ -23,11 +22,11 @@ export const pushServerTiming = Effect.fn('serverTiming.pushServerTiming')(
 	function* <T>(
 		timings: Array<ServerTimingEntry> | undefined,
 		name: string,
-		run: () => Promise<T>,
+		run: () => Effect.Effect<T, unknown>,
 	): Effect.fn.Return<T, unknown> {
-		if (!timings) return yield* legacy('pushServerTiming.callback', run)
+		if (!timings) return yield* run()
 		const startedAt = yield* Clock.currentTimeMillis
-		return yield* legacy('pushServerTiming.callback', run).pipe(
+		return yield* run().pipe(
 			Effect.ensuring(
 				Effect.gen(function* () {
 					recordServerTimingPhase(timings, {

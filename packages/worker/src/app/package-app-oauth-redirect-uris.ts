@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl, getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	lookupVerifiedAppCustomHostnameForPackage,
@@ -109,28 +108,20 @@ export const listAllowedPackageAppOauthRedirectUris = Effect.fn(
 		)
 	}
 
-	const appMapping = yield* legacy(
-		'lookup.lookupVerifiedAppCustomHostnameForPackage',
-		() =>
-			lookupVerifiedAppCustomHostnameForPackage({
+	const appMapping = yield* lookupVerifiedAppCustomHostnameForPackage({
 				db: input.env.APP_DB,
 				username: input.client.username,
 				kodyId: input.client.kodyId,
-			}),
-	)
+			})
 	if (appMapping) {
 		pushCallbackUrls(allowed, `https://${appMapping.hostname}`)
 	}
 
-	const orgMapping = yield* legacy(
-		'lookup.lookupVerifiedOrgCustomHostnameForPackage',
-		() =>
-			lookupVerifiedOrgCustomHostnameForPackage({
+	const orgMapping = yield* lookupVerifiedOrgCustomHostnameForPackage({
 				db: input.env.APP_DB,
 				username: input.client.username,
 				kodyId: input.client.kodyId,
-			}),
-	)
+			})
 	if (orgMapping) {
 		pushCallbackUrls(allowed, `https://${orgMapping.hostname}`)
 	}

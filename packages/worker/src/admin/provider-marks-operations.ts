@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { requireUserWithRole } from '#app/permissions-server.ts'
 import type { ProviderMarkSaveInput } from '#universal/admin-provider-mutations.ts'
@@ -29,9 +28,7 @@ export const saveAdminProviderMark = Effect.fn(
 	request: Request
 	data: ProviderMarkSaveInput
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	const record = input.data
 	const slug = record.slug.trim()
 	if (!slug) {
@@ -78,30 +75,25 @@ export const saveAdminProviderMark = Effect.fn(
 		}
 	}
 	const tried2 = yield* Effect.gen(function* () {
-		let mark = yield* legacy('upsertPlatformProviderMark', () =>
-			upsertPlatformProviderMark({
+		let mark = yield* upsertPlatformProviderMark({
 				db: input.env.APP_DB,
 				slug,
 				...(label ? { label } : {}),
 				...(aliases ? { aliases } : {}),
-			}),
-		)
+			})
 		const sourceBytes = logoBytes
 		const markEnv = logoEnv
 		if (sourceBytes !== undefined && markEnv) {
 			const markSlug = mark.slug
-			mark = yield* legacy('setPlatformProviderMarkLogo', () =>
-				setPlatformProviderMarkLogo({
+			mark = yield* setPlatformProviderMarkLogo({
 					db: input.env.APP_DB,
 					env: markEnv,
 					slug: markSlug,
 					sourceBytes,
-				}),
-			)
+				})
 		}
 		yield* Effect.forkDetach(
-			legacy('logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(input.env),
 					category: 'admin',
 					action: 'platform_provider_mark_admin_save',
@@ -111,7 +103,6 @@ export const saveAdminProviderMark = Effect.fn(
 					path: '/admin/provider-marks',
 					reason: `platform_provider_mark=${mark.slug}`,
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return {
@@ -140,9 +131,7 @@ export const saveAdminProviderMark = Effect.fn(
 export const deleteAdminProviderMark = Effect.fn(
 	'provider-marks-operations.deleteAdminProviderMark',
 )(function* (input: { env: Env; request: Request; slug: string }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	const slug = input.slug.trim()
 	if (!slug) {
 		return yield* adminOperationFailure(
@@ -150,35 +139,28 @@ export const deleteAdminProviderMark = Effect.fn(
 			400,
 		)
 	}
-	const existing = yield* legacy('getPlatformProviderMarkBySlug', () =>
-		getPlatformProviderMarkBySlug({
+	const existing = yield* getPlatformProviderMarkBySlug({
 			db: input.env.APP_DB,
 			slug,
-		}),
-	)
+		})
 	if (existing?.logoKey && !input.env.COMMUNITY_ASSETS) {
 		return yield* adminOperationFailure(
 			{ ok: false, error: 'Logo storage is not configured.' },
 			503,
 		)
 	}
-	const deleted = yield* legacy('deletePlatformProviderMark', () =>
-		deletePlatformProviderMark({
+	const deleted = yield* deletePlatformProviderMark({
 			db: input.env.APP_DB,
 			slug,
-		}),
-	)
+		})
 	if (deleted && input.env.COMMUNITY_ASSETS) {
-		yield* legacy('deletePlatformProviderMarkLogoAsset', () =>
-			deletePlatformProviderMarkLogoAsset({
+		yield* deletePlatformProviderMarkLogoAsset({
 				env: { COMMUNITY_ASSETS: input.env.COMMUNITY_ASSETS },
 				logoKey: existing?.logoKey ?? null,
-			}),
-		)
+			})
 	}
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'platform_provider_mark_admin_delete',
@@ -188,7 +170,6 @@ export const deleteAdminProviderMark = Effect.fn(
 				path: '/admin/provider-marks',
 				reason: `platform_provider_mark=${slug}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return adminOperationResult({ ok: true as const })

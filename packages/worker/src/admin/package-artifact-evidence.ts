@@ -425,9 +425,7 @@ const inspectPayload = Effect.fn('package-artifact-evidence.inspectPayload')(
 		// Linked dependency modules are stored apart from the payload; evidence
 		// describes the modules the artifact serves.
 		const tried3 = yield* Effect.gen(function* () {
-			stored = yield* legacy('restoreLinkedArtifactGroups', () =>
-				restoreLinkedArtifactGroups({ kv, stored }),
-			)
+			stored = yield* restoreLinkedArtifactGroups({ kv, stored })
 			return { done: false as const }
 		}).pipe(
 			recoverThrown(() =>
@@ -655,21 +653,17 @@ const inspectAppTemplate = Effect.fn(
 	let runtimeClient: { mainModule: string } | null | undefined = undefined
 	if (input.kv && hasPublishedRuntimeArtifacts(input.env)) {
 		yield* Effect.gen(function* () {
-			const parts = yield* legacy('readPackageAppWorkerTemplate', () =>
-				readPackageAppWorkerTemplate({
+			const parts = yield* readPackageAppWorkerTemplate({
 					env: input.env,
 					sourceId: input.sourceId,
 					publishedCommit: servingCommit,
 					appEntry,
 					clientEntry: input.clientEntry,
-				}),
-			)
+				})
 			const app = parts.app
 			servesApp =
 				app != null &&
-				!(yield* legacy('isUnrepairablePreBindingArtifact', () =>
-					isUnrepairablePreBindingArtifact(app),
-				))
+				!(yield* isUnrepairablePreBindingArtifact(app))
 			runtimeClient = parts.client
 		}).pipe(
 			recoverThrown(() =>
@@ -762,15 +756,11 @@ const planTargets = Effect.fn('package-artifact-evidence.planTargets')(
 		const servingCommit = input.servingCommit
 		if (servingCommit) {
 			yield* Effect.gen(function* () {
-				const snapshot = yield* legacy(
-					'readPublishedSourceManifestSnapshot',
-					() =>
-						readPublishedSourceManifestSnapshot({
+				const snapshot = yield* readPublishedSourceManifestSnapshot({
 							env: input.env,
 							sourceId: input.sourceId,
 							publishedCommit: servingCommit,
-						}),
-				)
+						})
 				const declared = snapshot
 					? collectPublishedPackageArtifactTargets(
 							parseAuthoredPackageJson({
@@ -1008,15 +998,9 @@ export const loadPackageArtifactEvidence = Effect.fn(
 	const ownerId = pkg.userId
 	const [source, rows, jobRows] = yield* Effect.all(
 		[
-			legacy('getEntitySourceById', () =>
-				getEntitySourceById(db, pkg.sourceId),
-			),
-			legacy('listPublishedBundleArtifactsBySourceId', () =>
-				listPublishedBundleArtifactsBySourceId(db, ownerId, pkg.sourceId),
-			),
-			legacy('listJobsForUser', () =>
-				jobsData(input.env).listJobsForUser({ userId: ownerId }),
-			),
+			getEntitySourceById(db, pkg.sourceId),
+			listPublishedBundleArtifactsBySourceId(db, ownerId, pkg.sourceId),
+			jobsData(input.env).listJobsForUser({ userId: ownerId }),
 		],
 		{ concurrency: 'unbounded' },
 	)

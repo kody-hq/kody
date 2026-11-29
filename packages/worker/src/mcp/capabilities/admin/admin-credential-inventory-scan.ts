@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -174,19 +173,15 @@ export const adminCredentialInventoryScanCapability = defineDomainCapability(
 						ctx,
 						'adminCredentialInventoryScan',
 						Effect.gen(function* () {
-							const step = yield* legacy('runCredentialInventoryScanStep', () =>
-								runCredentialInventoryScanStep({
+							const step = yield* runCredentialInventoryScanStep({
 									env: ctx.env,
 									baseUrl: ctx.callerContext.baseUrl,
 									initiatedByUserId: admin.stableUserId,
 									runId: args.runId,
 									limit: args.limit,
-								}),
-							)
+								})
 							const report = step.complete
-								? (yield* legacy('getCredentialInventoryReport', () =>
-										getCredentialInventoryReport(ctx.env.APP_DB, step.runId),
-									)).report
+								? (yield* getCredentialInventoryReport(ctx.env.APP_DB, step.runId)).report
 								: null
 							return { ...step, report }
 						}),

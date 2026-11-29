@@ -896,14 +896,12 @@ export const collectServerRuntimeModulePaths = Effect.fn(
 	// About 100 entries share most modules; parse each module once.
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	for (const entry of serverEntries) {
-		for (const path of yield* legacy('collectReachableSourceFilePaths', () =>
-			collectReachableSourceFilePaths({
+		for (const path of yield* collectReachableSourceFilePaths({
 				files,
 				entryPoint: entry,
 				rootPackage,
 				importNodesCache,
-			}),
-		)) {
+			})) {
 			if (scannableModuleFilePattern.test(path)) {
 				serverReachable.add(path)
 			}
@@ -1002,10 +1000,7 @@ const scanServerEvalFailures = Effect.fn(
 				foundEval = true
 			}
 		})
-		const dynamicImports = yield* legacy(
-			'collectDynamicImportExpressionNodes',
-			() => collectDynamicImportExpressionNodes(source),
-		)
+		const dynamicImports = yield* collectDynamicImportExpressionNodes(source)
 		const hasNonLiteralImport = dynamicImports.some(
 			(node) => node.literalSpecifier == null,
 		)
@@ -1881,8 +1876,7 @@ export const collectCredentialStampPasses = Effect.fn(
 					sites: true,
 				}),
 			() =>
-				legacy('scanModuleCredentialReferences', () =>
-					scanModuleCredentialReferences(files, (_path) => ({
+				scanModuleCredentialReferences(files, (_path) => ({
 						add: () => {},
 						named: (name, kind) => {
 							if (packageCredentialSlotNamePattern.test(name)) {
@@ -1897,7 +1891,6 @@ export const collectCredentialStampPasses = Effect.fn(
 						// (status example/help fields) are not credential uses.
 						unnamed: () => {},
 					})),
-				),
 			() =>
 				forEachScannableModule(
 					files,
@@ -2533,9 +2526,7 @@ export const computeCredentialStampHash = Effect.fn(
 			}))
 			.sort((left, right) => left.packageId.localeCompare(right.packageId)),
 	}
-	return yield* legacy('sha256Hex', () =>
-		sha256Hex(canonicalJsonStringify(payload)),
-	)
+	return yield* sha256Hex(canonicalJsonStringify(payload))
 })
 
 export const buildCredentialStamp = Effect.fn(

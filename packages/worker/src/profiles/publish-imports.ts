@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	AuthorizationError,
@@ -33,14 +32,10 @@ export const assertProfileCanPublishImports = Effect.fn(
 	if (names.length === 0) return undefined
 	const access = yield* computeEffectivePermissions({ env: input.env, request })
 	for (const name of names) {
-		const row = yield* legacy(
-			'profiles/publish-imports.assertProfileCanPublishImports.getSavedPackageByName',
-			() =>
-				getSavedPackageByName(input.env.APP_DB, {
+		const row = yield* getSavedPackageByName(input.env.APP_DB, {
 					userId: input.ownerUserId,
 					name,
-				}),
-		)
+				})
 		// A missing import is not a profile question: saves already accept it and
 		// the run fails with SavedPackageNotFoundError, for profiles and people alike.
 		if (!row) continue

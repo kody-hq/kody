@@ -2,7 +2,6 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	durableObject,
@@ -199,14 +198,12 @@ export const loadOrgCreditsLedgerPage = Effect.fn(
 	{ balanceMicroUsd: number; page: OrgCreditsLedgerPage },
 	unknown
 > {
-	const page = yield* legacy('credit-wallet.listCreditLedgerPage', () =>
-		listCreditLedgerPage({
+	const page = yield* listCreditLedgerPage({
 			db: input.db,
 			userId: input.orgId,
 			limit: input.limit ?? orgCreditsLedgerPageSize,
 			before: input.before,
-		}),
-	)
+		})
 	let balanceAfter = page.balanceMicroUsd - page.newerAmountMicroUsd
 	const entries = page.entries.map((entry): OrgCreditsLedgerEntry => {
 		const row: OrgCreditsLedgerEntry = {
@@ -282,16 +279,12 @@ const loadOrgCreditsBudgets = Effect.fn(
 	const month = utcMonthKey(input.now)
 	const [settings, individual] = yield* Effect.all(
 		[
-			legacy('billing.readOrgBudgetSettings', () =>
-				readOrgBudgetSettings(input.env.APP_DB, input.orgId),
-			),
-			legacy('billing.readUserBudgetMicroUsd', () =>
-				readUserBudgetMicroUsd(
+			readOrgBudgetSettings(input.env.APP_DB, input.orgId),
+			readUserBudgetMicroUsd(
 					input.env.APP_DB,
 					input.orgId,
 					input.viewerUserId,
 				),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -393,9 +386,7 @@ export const loadOrgCreditsData = Effect.fn(
 	const [row, wallet, ledger] = yield* Effect.all(
 		[
 			readOrgEntitlementRow(db, orgId),
-			legacy('credit-wallet.readCreditWallet', () =>
-				readCreditWallet(db, orgId),
-			),
+			readCreditWallet(db, orgId),
 			loadOrgCreditsLedgerPage({ db, orgId, before: input.before }),
 		],
 		{ concurrency: 'unbounded' },

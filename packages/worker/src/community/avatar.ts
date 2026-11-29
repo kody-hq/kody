@@ -8,7 +8,6 @@ import {
 	outboundCause,
 	r2,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -172,17 +171,14 @@ export const saveUserAvatar = Effect.fn('community.avatar.saveUserAvatar')(
 		bytes: Uint8Array
 		contentType: UserAvatarContentType
 	}) {
-		return yield* legacy('withAccountWriteLease', () =>
-			withAccountWriteLease({
+		return yield* withAccountWriteLease({
 				db: input.env.APP_DB,
 				stableUserId: input.stableUserId,
 				env: input.env,
 				write: () =>
 					runEdge(
 						Effect.gen(function* () {
-							yield* legacy('assertAccountWritableDb', () =>
-								assertAccountWritableDb(input.env.APP_DB, input.stableUserId),
-							)
+							yield* assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
 							const contentHash = yield* sha256Hex(input.bytes)
 							const r2Key = buildUserAvatarR2Key({
 								stableUserId: input.stableUserId,
@@ -215,9 +211,7 @@ export const saveUserAvatar = Effect.fn('community.avatar.saveUserAvatar')(
 								}),
 							)
 							yield* Effect.gen(function* () {
-								yield* legacy('assertAccountWritableDb', () =>
-									assertAccountWritableDb(input.env.APP_DB, input.stableUserId),
-								)
+								yield* assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
 							}).pipe(
 								Effect.catchCause((cause) =>
 									Effect.gen(function* () {
@@ -285,8 +279,7 @@ export const saveUserAvatar = Effect.fn('community.avatar.saveUserAvatar')(
 							return r2Key
 						}),
 					),
-			}),
-		)
+			})
 	},
 )
 
@@ -296,17 +289,14 @@ export const deleteUserAvatar = Effect.fn('community.avatar.deleteUserAvatar')(
 		numericUserId: number
 		stableUserId: OwnerId
 	}) {
-		yield* legacy('withAccountWriteLease', () =>
-			withAccountWriteLease({
+		yield* withAccountWriteLease({
 				db: input.env.APP_DB,
 				stableUserId: input.stableUserId,
 				env: input.env,
 				write: () =>
 					runEdge(
 						Effect.gen(function* () {
-							yield* legacy('assertAccountWritableDb', () =>
-								assertAccountWritableDb(input.env.APP_DB, input.stableUserId),
-							)
+							yield* assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
 							const existing = yield* d1('community.avatar.write.first', () =>
 								input.env.APP_DB.prepare(
 									`SELECT avatar_key FROM users WHERE id = ? AND stable_user_id = ?${andLiveDeletedAtSql()}`,
@@ -363,8 +353,7 @@ export const deleteUserAvatar = Effect.fn('community.avatar.deleteUserAvatar')(
 							)
 						}),
 					),
-			}),
-		)
+			})
 	},
 )
 

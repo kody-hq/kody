@@ -3,7 +3,6 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
@@ -236,8 +235,7 @@ const selectIds = Effect.fn('retention.selectIds')(function* (input: {
 	column?: string
 }): Effect.fn.Return<Array<IdValue>, unknown> {
 	const column = input.column ?? 'id'
-	const { results } = yield* legacy('d1-retry.runD1WithRetry', () =>
-		runD1WithRetry(() =>
+	const { results } = yield* runD1WithRetry(() =>
 			runEdge(
 				d1('retention.selectIds.all', () =>
 					input.db
@@ -246,8 +244,7 @@ const selectIds = Effect.fn('retention.selectIds')(function* (input: {
 						.all<Record<string, unknown>>(),
 				).pipe(Effect.mapError(outboundCause)),
 			),
-		),
-	)
+		)
 	return (results ?? []).map((row) => row[column] as IdValue)
 })
 
@@ -290,8 +287,7 @@ const deleteByIds = Effect.fn('retention.deleteByIds')(function* (input: {
 		index += retentionDeleteIdsMaxParameters
 	) {
 		const ids = input.ids.slice(index, index + retentionDeleteIdsMaxParameters)
-		const result = yield* legacy('d1-retry.runD1WithRetry', () =>
-			runD1WithRetry(() =>
+		const result = yield* runD1WithRetry(() =>
 				runEdge(
 					d1('retention.deleteByIds.run', () =>
 						input.db
@@ -303,8 +299,7 @@ const deleteByIds = Effect.fn('retention.deleteByIds')(function* (input: {
 							.run(),
 					).pipe(Effect.mapError(outboundCause)),
 				),
-			),
-		)
+			)
 		deleted += result.meta.changes ?? 0
 	}
 	return deleted
@@ -321,17 +316,14 @@ const deletePublishedBundleArtifactRowIfStillStale = Effect.fn(
 	sourceId: string
 }) {
 	if (
-		yield* legacy('repo-sessions.hasActiveRepoSessionForSource', () =>
-			hasActiveRepoSessionForSource(input.env, {
+		yield* hasActiveRepoSessionForSource(input.env, {
 				userId: input.userId,
 				sourceId: input.sourceId,
-			}),
-		)
+			})
 	) {
 		return 0
 	}
-	const result = yield* legacy('d1-retry.runD1WithRetry', () =>
-		runD1WithRetry(() =>
+	const result = yield* runD1WithRetry(() =>
 			runEdge(
 				d1('retention.deletePublishedBundleArtifactRowIfStillStale.run', () =>
 					input.env.APP_DB.prepare(
@@ -361,8 +353,7 @@ const deletePublishedBundleArtifactRowIfStillStale = Effect.fn(
 						.run(),
 				).pipe(Effect.mapError(outboundCause)),
 			),
-		),
-	)
+		)
 	return result.meta.changes ?? 0
 })
 
@@ -411,8 +402,7 @@ export const prunePlatformFeedbackForRetention = Effect.fn(
 	const chunkSize = retentionDeleteIdsMaxParameters - 1
 	for (let index = 0; index < ids.length; index += chunkSize) {
 		const chunk = ids.slice(index, index + chunkSize)
-		const result = yield* legacy('d1-retry.runD1WithRetry', () =>
-			runD1WithRetry(() =>
+		const result = yield* runD1WithRetry(() =>
 				runEdge(
 					d1('retention.prunePlatformFeedbackForRetention.run', () =>
 						input.db
@@ -426,8 +416,7 @@ export const prunePlatformFeedbackForRetention = Effect.fn(
 							.run(),
 					).pipe(Effect.mapError(outboundCause)),
 				),
-			),
-		)
+			)
 		deleted += result.meta.changes ?? 0
 	}
 	return { selected: ids.length, deleted }
@@ -447,8 +436,7 @@ export const prunePublishedBundleArtifactsForRetention = Effect.fn(
 	)
 	const batchSize = input.batchSize ?? publishedBundleArtifactRetentionBatchSize
 	const after = input.after
-	const { results } = yield* legacy('d1-retry.runD1WithRetry', () =>
-		runD1WithRetry(() =>
+	const { results } = yield* runD1WithRetry(() =>
 			runEdge(
 				d1('retention.prunePublishedBundleArtifactsForRetention.all', () =>
 					input.env.APP_DB.prepare(
@@ -490,8 +478,7 @@ export const prunePublishedBundleArtifactsForRetention = Effect.fn(
 						}>(),
 				).pipe(Effect.mapError(outboundCause)),
 			),
-		),
-	)
+		)
 	const rows = results ?? []
 	let deletedRows = 0
 	let deletedKvKeys = 0
@@ -545,8 +532,7 @@ export const prunePublishedBundleArtifactsForRetention = Effect.fn(
 		yield* Effect.gen(function* () {
 			// A newer artifact of this commit may remain and still reads its
 			// linked modules, so they go only with the commit's last artifact.
-			const remaining = yield* legacy('d1-retry.runD1WithRetry', () =>
-				runD1WithRetry(() =>
+			const remaining = yield* runD1WithRetry(() =>
 					runEdge(
 						d1(
 							'retention.prunePublishedBundleArtifactsForRetention.first',
@@ -559,17 +545,12 @@ export const prunePublishedBundleArtifactsForRetention = Effect.fn(
 									.first(),
 						).pipe(Effect.mapError(outboundCause)),
 					),
-				),
-			)
+				)
 			if (!remaining) {
-				deletedSnapshotKvKeys += yield* legacy(
-					'linked-artifact-store.deleteLinkedArtifactGroups',
-					() =>
-						deleteLinkedArtifactGroups({
+				deletedSnapshotKvKeys += yield* deleteLinkedArtifactGroups({
 							kv: input.env.BUNDLE_ARTIFACTS_KV,
 							prefix: linkedArtifactCommitKvPrefix(pair),
-						}),
-				)
+						})
 			}
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -841,15 +822,11 @@ export const pruneRetention = Effect.fn('retention.pruneRetention')(
 				'credential_local_read_events',
 				() =>
 					Effect.gen(function* () {
-						const deleted = yield* legacy(
-							'local-read-store.pruneLocalReadEvents',
-							() =>
-								pruneLocalReadEvents({
+						const deleted = yield* pruneLocalReadEvents({
 									db,
 									now,
 									batchSize: retentionDefaultBatchSize,
-								}),
-						)
+								})
 						return { selected: deleted, deleted }
 					}),
 				(count) => {
@@ -860,15 +837,11 @@ export const pruneRetention = Effect.fn('retention.pruneRetention')(
 				'credential_raw_signing_events',
 				() =>
 					Effect.gen(function* () {
-						const deleted = yield* legacy(
-							'raw-signing-store.pruneRawSigningEvents',
-							() =>
-								pruneRawSigningEvents({
+						const deleted = yield* pruneRawSigningEvents({
 									db,
 									now,
 									batchSize: retentionDefaultBatchSize,
-								}),
-						)
+								})
 						return { selected: deleted, deleted }
 					}),
 				(count) => {
@@ -901,9 +874,7 @@ export const pruneRetention = Effect.fn('retention.pruneRetention')(
 				done: false,
 				run: () =>
 					Effect.gen(function* () {
-						const purged = yield* legacy('store.purgeProfiles', () =>
-							purgeProfiles(db, { now }),
-						)
+						const purged = yield* purgeProfiles(db, { now })
 						result.profiles += purged.profiles
 						return false
 					}),

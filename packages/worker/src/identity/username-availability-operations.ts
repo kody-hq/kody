@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import {
 	checkUsernameAvailability,
@@ -27,15 +26,11 @@ export const checkWebsiteUsernameAvailability = Effect.fn(
 	body: Record<string, unknown>
 }) {
 	const requestIp = getRequestIp(request) ?? 'unknown'
-	const rateLimit = yield* legacy(
-		'username-availability-operations.checkWebsiteUsernameAvailability.checkRateLimit',
-		() =>
-			checkRateLimit(
+	const rateLimit = yield* checkRateLimit(
 				env.APP_DB,
 				`username-availability:${requestIp}`,
 				usernameAvailabilityRateLimitConfig,
-			),
-	)
+			)
 	if (!rateLimit.allowed) {
 		return authOperationResult(
 			{

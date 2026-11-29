@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -65,15 +64,13 @@ export const metaPlatformFeedbackListCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
-				const result = yield* legacy('listPlatformFeedbackForSubmitter', () =>
-					listPlatformFeedbackForSubmitter({
+				const result = yield* listPlatformFeedbackForSubmitter({
 						db: ctx.env.APP_DB,
 						submitterUserId: user.userId,
 						page: args.page,
 						pageSize: args.page_size,
 						status: args.status,
-					}),
-				)
+					})
 				return {
 					total: result.total,
 					page: result.page,

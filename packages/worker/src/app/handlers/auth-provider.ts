@@ -216,24 +216,16 @@ export function createAuthProviderCallbackHandler(env: Env) {
 		accessToken: string | null
 	}) {
 		if (input.provider !== 'discord') return
-		yield* legacy(
-			'auth-provider.completeDiscordGuildLogin.maybeJoinOfficialDiscordGuild',
-			() =>
-				maybeJoinOfficialDiscordGuild({
+		yield* maybeJoinOfficialDiscordGuild({
 					env,
 					discordUserId: input.discordUserId,
 					accessToken: input.accessToken,
-				}),
-		)
-		yield* legacy(
-			'auth-provider.completeDiscordGuildLogin.maybeSyncDiscordGuildRolesForUser',
-			() =>
-				maybeSyncDiscordGuildRolesForUser({
+				})
+		yield* maybeSyncDiscordGuildRolesForUser({
 					env,
 					userId: input.userId,
 					discordUserId: input.discordUserId,
-				}),
-		)
+				})
 	})
 
 	return ({
@@ -249,32 +241,20 @@ export function createAuthProviderCallbackHandler(env: Env) {
 
 				setOauthLoginStateSecret(env.COOKIE_SECRET)
 				const secure = isSecureRequest(request)
-				const clearStateCookie = yield* legacy(
-					'auth-provider.createAuthProviderCallbackHandler.destroyOauthLoginStateCookie',
-					() => destroyOauthLoginStateCookie(secure),
-				)
+				const clearStateCookie = yield* destroyOauthLoginStateCookie(secure)
 				const requestIp = getRequestIp(request) ?? undefined
-				const loginState = yield* legacy(
-					'auth-provider.createAuthProviderCallbackHandler.readOauthLoginState',
-					() => readOauthLoginState(request),
-				)
+				const loginState = yield* readOauthLoginState(request)
 				const redirectTo = normalizeRedirectTo(loginState?.redirectTo ?? null)
 				// Signed in means a live session: an expired or password-revoked cookie
 				// must not link a provider to the account it names.
-				const session = (yield* legacy(
-					'auth-provider.createAuthProviderCallbackHandler.readLiveAuthSession',
-					() => readLiveAuthSession(request, env),
-				)).parsed?.session
+				const session = (yield* readLiveAuthSession(request, env)).parsed?.session
 
 				const fail = Effect.fnUntraced(function* (
 					code: OauthLoginErrorCode,
 					reason: string,
 				) {
 					yield* Effect.forkDetach(
-						legacy(
-							'auth-provider.createAuthProviderCallbackHandler.logAuditEvent',
-							() =>
-								logAuditEvent({
+						logAuditEvent({
 									db: auditDatabaseFromEnv(env),
 									category: 'auth',
 									action: 'oauth_login',
@@ -283,7 +263,6 @@ export function createAuthProviderCallbackHandler(env: Env) {
 									path: url.pathname,
 									reason,
 								}),
-						),
 						{ startImmediately: true },
 					)
 					// A signed-in user is connecting a provider from their account
@@ -326,17 +305,13 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				let profile!: OauthProfile
 				let accessToken: string | null = null
 				const outcome1 = yield* Effect.gen(function* () {
-					;({ profile, accessToken } = yield* legacy(
-						'auth-provider.createAuthProviderCallbackHandler.resolveOauthProfile',
-						() =>
-							resolveOauthProfile({
+					;({ profile, accessToken } = yield* resolveOauthProfile({
 								env,
 								provider,
 								code,
 								codeVerifier: loginState.codeVerifier,
 								redirectUri: getCallbackRedirectUri(env, url, provider),
-							}),
-					))
+							}))
 				}).pipe(
 					Effect.catchCause((cause) =>
 						Effect.gen(function* () {
@@ -392,22 +367,15 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					// password and passkey logins; the session cookie is only
 					// issued once the TOTP code passes.
 					if (
-						yield* legacy('auth-provider.issueLogin.isTwoFactorEnabled', () =>
-							isTwoFactorEnabled(env.APP_DB, user.id),
-						)
+						yield* isTwoFactorEnabled(env.APP_DB, user.id)
 					) {
 						setVerifySessionSecret(env.COOKIE_SECRET)
-						const verifyCookie = yield* legacy(
-							'auth-provider.issueLogin.createVerifySessionCookie',
-							() =>
-								createVerifySessionCookie(
+						const verifyCookie = yield* createVerifySessionCookie(
 									{ stableUserId, email: user.email, rememberMe: false },
 									secure,
-								),
-						)
+								)
 						yield* Effect.forkDetach(
-							legacy('auth-provider.issueLogin.logAuditEvent', () =>
-								logAuditEvent({
+							logAuditEvent({
 									db: auditDatabaseFromEnv(env),
 									category: 'auth',
 									action: 'oauth_login_2fa_challenge',
@@ -417,7 +385,6 @@ export function createAuthProviderCallbackHandler(env: Env) {
 									path: url.pathname,
 									reason: `provider=${provider}`,
 								}),
-							),
 							{ startImmediately: true },
 						)
 						const verifyPath = redirectTo
@@ -425,9 +392,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 							: '/verify'
 						const cookies = [
 							verifyCookie,
-							yield* legacy('auth-provider.issueLogin.destroyAuthCookie', () =>
-								destroyAuthCookie(secure),
-							),
+							yield* destroyAuthCookie(secure),
 							clearStateCookie,
 						]
 						if (options.clearReferralCookie) {
@@ -438,40 +403,25 @@ export function createAuthProviderCallbackHandler(env: Env) {
 
 					const sessionCookie = yield* Effect.gen(function* () {
 						const argument1 = yield* Clock.currentTimeMillis
-						return yield* legacy(
-							'auth-provider.issueLogin.createAuthCookie',
-							() =>
-								createAuthCookie(
+						return yield* createAuthCookie(
 									{ stableUserId, email: user.email, rememberMe: false },
 									secure,
 									options.issuedAt ?? argument1,
-								),
-						)
+								)
 					})
-					yield* legacy('auth-provider.issueLogin.touchLastActiveAt', () =>
-						touchLastActiveAt(env.APP_DB, { stableUserId }),
-					)
+					yield* touchLastActiveAt(env.APP_DB, { stableUserId })
 					yield* Effect.gen(function* () {
-						const argument1 = yield* legacy(
-							'auth-provider.issueLogin.loadPersonalOrgIdForPerson',
-							() =>
-								loadPersonalOrgIdForPerson(
+						const argument1 = yield* loadPersonalOrgIdForPerson(
 									env.APP_DB,
 									personIdFromStored(user.stable_user_id),
-								),
-						)
-						return yield* legacy(
-							'auth-provider.issueLogin.reconcileSignupWelcomeCreditsIfPending',
-							() =>
-								reconcileSignupWelcomeCreditsIfPending({
+								)
+						return yield* reconcileSignupWelcomeCreditsIfPending({
 									db: env.APP_DB,
 									userId: argument1,
-								}),
-						)
+								})
 					})
 					yield* Effect.forkDetach(
-						legacy('auth-provider.issueLogin.logAuditEvent', () =>
-							logAuditEvent({
+						logAuditEvent({
 								db: auditDatabaseFromEnv(env),
 								category: 'auth',
 								action: 'oauth_login',
@@ -481,7 +431,6 @@ export function createAuthProviderCallbackHandler(env: Env) {
 								path: url.pathname,
 								reason: `provider=${provider}`,
 							}),
-						),
 						{ startImmediately: true },
 					)
 					const cookies = [sessionCookie, clearStateCookie]
@@ -502,10 +451,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						redirect(`${claimPath}?error=${encodeURIComponent(error)}`, [
 							clearStateCookie,
 						])
-					const guest = yield* legacy(
-						'auth-provider.completeGuestClaim.readGuestAccountByClaimCode',
-						() => readGuestAccountByClaimCode(env, claim.code),
-					)
+					const guest = yield* readGuestAccountByClaimCode(env, claim.code)
 					if (!guest || guest.claimedAt) {
 						return redirect(claimPath, [clearStateCookie])
 					}
@@ -514,25 +460,15 @@ export function createAuthProviderCallbackHandler(env: Env) {
 							? normalizeEmail(profile.email)
 							: null
 					return yield* Effect.gen(function* () {
-						const comesWith = yield* legacy(
-							'auth-provider.completeGuestClaim.guestComesWithCounts',
-							() => guestComesWithCounts(env, guest),
-						)
+						const comesWith = yield* guestComesWithCounts(env, guest)
 						let target = existingConnection
-							? yield* legacy(
-									'auth-provider.completeGuestClaim.findClaimTargetByDbId',
-									() =>
-										findClaimTargetByDbId(
+							? yield* findClaimTargetByDbId(
 											env.APP_DB,
 											existingConnection.user_id,
-										),
-								)
+										)
 							: null
 						if (!target && !existingConnection && email) {
-							target = yield* legacy(
-								'auth-provider.completeGuestClaim.findClaimTargetByEmail',
-								() => findClaimTargetByEmail(env.APP_DB, email),
-							)
+							target = yield* findClaimTargetByEmail(env.APP_DB, email)
 						}
 						if (existingConnection && !target)
 							return back('account_unavailable')
@@ -564,19 +500,12 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						if (!email) return back('no_verified_email')
 						const username =
 							claim.username ??
-							(yield* legacy(
-								'auth-provider.completeGuestClaim.getAvailableUsernameFromBase',
-								() =>
-									getAvailableUsernameFromBase(
+							(yield* getAvailableUsernameFromBase(
 										env.APP_DB,
 										profile.username ?? usernameFromEmail(email),
 										env,
-									),
-							))
-						yield* legacy(
-							'auth-provider.completeGuestClaim.convertGuestInPlace',
-							() =>
-								convertGuestInPlace({
+									))
+						yield* convertGuestInPlace({
 									env,
 									guest,
 									email,
@@ -584,8 +513,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 									displayName: profile.displayName,
 									method: 'social',
 									provider,
-								}),
-						)
+								})
 						const user = yield* legacy(
 							'auth-provider.completeGuestClaim.findOne',
 							() =>
@@ -631,50 +559,34 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				// Signed-in linking never supersedes (it stays a connection conflict).
 				const supersededAccount =
 					connection && !session
-						? yield* legacy(
-								'auth-provider.createAuthProviderCallbackHandler.findSoftDeletedAccountById',
-								() =>
-									findSoftDeletedAccountById(env.APP_DB, connection!.user_id),
-							)
+						? yield* findSoftDeletedAccountById(env.APP_DB, connection!.user_id)
 						: null
 				const releasedUsernames: Array<string> = []
 				// Inside the restore window the person chooses on the restore page:
 				// restore the account, or release it and start a new one.
 				if (!session && !loginState.guestClaim) {
 					const restorable = supersededAccount
-						? yield* legacy(
-								'auth-provider.createAuthProviderCallbackHandler.findRestorableDeletedAccountById',
-								() =>
-									findRestorableDeletedAccountById(
+						? yield* findRestorableDeletedAccountById(
 										env.APP_DB,
 										supersededAccount.id,
-									),
-							)
+									)
 						: // An identity linked to a live account signs in to that account.
 							// An unverified deleted signup may be someone else's; it takes
 							// the supersede path below instead of coming back to life.
 							!connection && profile.email && profile.emailVerified
-							? yield* legacy(
-									'auth-provider.createAuthProviderCallbackHandler.findRestorableDeletedAccountByEmail',
-									() =>
-										findRestorableDeletedAccountByEmail(
+							? yield* findRestorableDeletedAccountByEmail(
 											env.APP_DB,
 											normalizeEmail(profile.email!),
-										),
-								)
+										)
 							: null
 					if (restorable && (supersededAccount || restorable.emailVerified)) {
 						return redirect(routes.restoreAccount.href(), [
-							...(yield* legacy(
-								'auth-provider.createAuthProviderCallbackHandler.startAccountRecovery',
-								() =>
-									startAccountRecovery({
+							...(yield* startAccountRecovery({
 										env,
 										request,
 										account: restorable,
 										proof: 'provider',
-									}),
-							)),
+									})),
 							clearStateCookie,
 						])
 					}
@@ -763,10 +675,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						accessToken,
 					})
 					yield* Effect.forkDetach(
-						legacy(
-							'auth-provider.createAuthProviderCallbackHandler.logAuditEvent',
-							() =>
-								logAuditEvent({
+						logAuditEvent({
 									db: auditDatabaseFromEnv(env),
 									category: 'auth',
 									action: 'oauth_connection_linked',
@@ -776,7 +685,6 @@ export function createAuthProviderCallbackHandler(env: Env) {
 									path: url.pathname,
 									reason: `provider=${provider}`,
 								}),
-						),
 						{ startImmediately: true },
 					)
 					return redirect(
@@ -813,16 +721,10 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				}
 				const email = normalizeEmail(profile.email)
 				if (supersededAccount) {
-					const released = yield* legacy(
-						'auth-provider.createAuthProviderCallbackHandler.releaseSoftDeletedAccounts',
-						() => releaseSoftDeletedAccounts(env.APP_DB, [supersededAccount]),
-					)
+					const released = yield* releaseSoftDeletedAccounts(env.APP_DB, [supersededAccount])
 					releasedUsernames.push(...released.releasedUsernames)
 				}
-				const releasedForEmail = yield* legacy(
-					'auth-provider.createAuthProviderCallbackHandler.releaseSoftDeletedAccountsForEmail',
-					() => releaseSoftDeletedAccountsForEmail(env.APP_DB, email),
-				)
+				const releasedForEmail = yield* releaseSoftDeletedAccountsForEmail(env.APP_DB, email)
 				releasedUsernames.push(...releasedForEmail.releasedUsernames)
 
 				// 3. A provider-verified email matching an existing account links
@@ -835,16 +737,12 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				)
 				if (existingUser && !existingUser.deleted_at) {
 					const outcome4 = yield* Effect.gen(function* () {
-						yield* legacy(
-							'auth-provider.createAuthProviderCallbackHandler.assertAccountWritableDb',
-							() =>
-								assertAccountWritableDb(
+						yield* assertAccountWritableDb(
 									env.APP_DB,
 									personalOrgId(
 										personIdFromStored(existingUser.stable_user_id),
 									),
-								),
-						)
+								)
 					}).pipe(
 						Effect.catchCause((cause) =>
 							Effect.gen(function* () {
@@ -867,10 +765,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 							env as Env & { OAUTH_PROVIDER?: OAuthGrantHelpers }
 						).OAUTH_PROVIDER
 						const outcome5 = yield* Effect.gen(function* () {
-							const reclaim = yield* legacy(
-								'auth-provider.createAuthProviderCallbackHandler.applyPasswordChange',
-								() =>
-									applyPasswordChange({
+							const reclaim = yield* applyPasswordChange({
 										db,
 										d1: env.APP_DB,
 										helpers,
@@ -882,8 +777,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 											unusablePasswordHash.reclaimedUnverified,
 										clearSecondFactorsAndConnections: true,
 										requireWritableAccount: true,
-									}),
-							)
+									})
 							if (!reclaim.ok) {
 								return {
 									value: yield* fail(
@@ -896,10 +790,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 							}
 							sessionIssuedAt = reclaim.changedAtMs + 1
 							yield* Effect.forkDetach(
-								legacy(
-									'auth-provider.createAuthProviderCallbackHandler.logAuditEvent',
-									() =>
-										logAuditEvent({
+								logAuditEvent({
 											db: auditDatabaseFromEnv(env),
 											category: 'auth',
 											action: 'social_link_reclaimed_unverified_account',
@@ -909,7 +800,6 @@ export function createAuthProviderCallbackHandler(env: Env) {
 											path: url.pathname,
 											reason: `provider=${provider};${clearedFactorsAuditReason(reclaim.cleared ?? { twoFactorRows: 0, passkeys: 0, oauthConnections: 0 })}`,
 										}),
-								),
 								{ startImmediately: true },
 							)
 						}).pipe(
@@ -986,14 +876,10 @@ export function createAuthProviderCallbackHandler(env: Env) {
 									personIdFromStored(existingUser.stable_user_id),
 								),
 							})
-							yield* legacy(
-								'auth-provider.createAuthProviderCallbackHandler.onEmailVerified',
-								() =>
-									onEmailVerified({
+							yield* onEmailVerified({
 										env,
 										stableUserId: existingUser.stable_user_id,
-									}),
-							)
+									})
 						}
 						if ((stamped.meta.changes ?? 0) !== 1) {
 							yield* d1(
@@ -1023,13 +909,9 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				// 4. New account. Reject addresses we would not store, then park the
 				// verified provider identity so the person chooses a permanent
 				// username before any user row is written.
-				const emailDecision = yield* legacy(
-					'auth-provider.createAuthProviderCallbackHandler.assessAccountEmail',
-					() =>
-						assessAccountEmail(email, {
+				const emailDecision = yield* assessAccountEmail(email, {
 							allowExampleDomain: isNonProductionRuntime(env),
-						}),
-				)
+						})
 				if (!emailDecision.ok) {
 					return yield* fail(
 						oauthCodeForAccountEmail(emailDecision.code),
@@ -1039,32 +921,22 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				// Former-email claims block new accounts; fail before parking pending
 				// so the person never reaches the username chooser for a dead end.
 				if (
-					yield* legacy(
-						'auth-provider.createAuthProviderCallbackHandler.findActiveEmailClaim',
-						() => findActiveEmailClaim(env.APP_DB, email),
-					)
+					yield* findActiveEmailClaim(env.APP_DB, email)
 				) {
 					return yield* fail('email-claimed', 'former_email_claimed')
 				}
 
-				const suggestedUsername = yield* legacy(
-					'auth-provider.createAuthProviderCallbackHandler.getAvailableUsernameFromBase',
-					() =>
-						getAvailableUsernameFromBase(
+				const suggestedUsername = yield* getAvailableUsernameFromBase(
 							env.APP_DB,
 							releasedUsernames[0] ??
 								profile.username ??
 								usernameFromEmail(email),
 							env,
-						),
-				)
+						)
 				setOauthPendingSignupSecret(env.COOKIE_SECRET)
 				const pendingCookie = yield* Effect.gen(function* () {
 					const argument1 = yield* Clock.currentTimeMillis
-					return yield* legacy(
-						'auth-provider.createAuthProviderCallbackHandler.createOauthPendingSignupCookie',
-						() =>
-							createOauthPendingSignupCookie(
+					return yield* createOauthPendingSignupCookie(
 								{
 									provider,
 									providerUserId: profile.providerUserId,
@@ -1078,14 +950,10 @@ export function createAuthProviderCallbackHandler(env: Env) {
 									issuedAt: argument1,
 								},
 								secure,
-							),
-					)
+							)
 				})
 				yield* Effect.forkDetach(
-					legacy(
-						'auth-provider.createAuthProviderCallbackHandler.logAuditEvent',
-						() =>
-							logAuditEvent({
+					logAuditEvent({
 								db: auditDatabaseFromEnv(env),
 								category: 'auth',
 								action: 'oauth_signup_pending',
@@ -1095,7 +963,6 @@ export function createAuthProviderCallbackHandler(env: Env) {
 								path: url.pathname,
 								reason: `provider=${provider}`,
 							}),
-					),
 					{ startImmediately: true },
 				)
 				// The query copy only rebuilds a restart link if the cookie expires;

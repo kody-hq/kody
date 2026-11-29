@@ -6,7 +6,6 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -64,9 +63,7 @@ export const resolveAdminOrgTarget = Effect.fn(
 		target.orgId !== undefined
 			? yield* loadOrgById(db, target.orgId)
 			: target.org !== undefined
-				? yield* legacy('getOrgBySlug', () =>
-						getOrgBySlug(db, orgSlug.trim().replace(/^@/, '')),
-					)
+				? yield* getOrgBySlug(db, orgSlug.trim().replace(/^@/, ''))
 				: null
 	if (!org) throw new AdminOrgLimitOverrideError(404, 'Org not found.')
 	return org
@@ -77,7 +74,7 @@ const loadOrgById = Effect.fn('org-limit-overrides.loadOrgById')(function* (
 	orgId: string,
 ) {
 	const id = parseOwnerId(orgId)
-	return id ? yield* legacy('getOrgById', () => getOrgById(db, id)) : null
+	return id ? yield* getOrgById(db, id) : null
 })
 
 function withoutKey({
@@ -98,12 +95,8 @@ export const loadAdminOrgLimits = Effect.fn(
 	const org = yield* resolveAdminOrgTarget(input.db, input.target)
 	const [entitlement, records] = yield* Effect.all(
 		[
-			legacy('getUserEntitlement', () =>
-				getUserEntitlement(input.db, { userId: org.id, email: null }),
-			),
-			legacy('listOrgLimitOverrides', () =>
-				listOrgLimitOverrides(input.db, org.id, now),
-			),
+			getUserEntitlement(input.db, { userId: org.id, email: null }),
+			listOrgLimitOverrides(input.db, org.id, now),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -250,9 +243,7 @@ export const applyAdminOrgLimitOverrideChanges = Effect.fn(
 
 	const org = yield* resolveAdminOrgTarget(input.db, input.target)
 	const existing = new Map(
-		(yield* legacy('listOrgLimitOverrides', () =>
-			listOrgLimitOverrides(input.db, org.id, now),
-		)).map((record) => [record.key, record]),
+		(yield* listOrgLimitOverrides(input.db, org.id, now)).map((record) => [record.key, record]),
 	)
 	const changedKeys: Array<LimitOverrideKey> = []
 	for (const change of normalized) {

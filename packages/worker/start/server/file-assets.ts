@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
 import { getRequest } from '@tanstack/react-start/server'
 import { fileIdSchema } from '#universal/files.ts'
@@ -32,9 +31,7 @@ export const fileAssetHttp = Effect.fn('file-assets.fileAssetHttp')(function* ({
 				(context) =>
 					Effect.gen(function* () {
 						if (
-							!(yield* legacy('fileCollaborationEnabled', () =>
-								fileCollaborationEnabled(context.env, context.user.request),
-							))
+							!(yield* fileCollaborationEnabled(context.env, context.user.request))
 						)
 							return new Response('File unavailable', {
 								status: 404,
@@ -47,15 +44,13 @@ export const fileAssetHttp = Effect.fn('file-assets.fileAssetHttp')(function* ({
 							revision: current,
 							range,
 							object,
-						} = yield* legacy('getFileAsset', () =>
-							getFileAsset(
+						} = yield* getFileAsset(
 								ctx,
 								id.data,
 								revision.data,
 								request.headers.get('Range'),
 								request.method === 'HEAD',
-							),
-						)
+							)
 						const type = detectFileMediaType(file.name, file.mediaType)
 
 						const headers = new Headers({

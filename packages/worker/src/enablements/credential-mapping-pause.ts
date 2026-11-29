@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
@@ -85,27 +84,21 @@ export const checkEnablementMappedCredentials = Effect.fn(
 }): Effect.fn.Return<EnablementPauseInput | null, unknown> {
 	const { packageId } = input.enablement
 	const picks = yield* loadTriggerPicks(input.env.APP_DB, input.enablement)
-	const suppliersEnabled = yield* legacy(
-		'enablements.isPackageCredentialSuppliersEnabled',
-		() =>
-			isPackageCredentialSuppliersEnabled({
+	const suppliersEnabled = yield* isPackageCredentialSuppliersEnabled({
 				db: input.env.APP_DB,
 				orgId: input.request.org.id,
 				request: input.request,
-			}),
-	)
+			})
 	if (!suppliersEnabled && !picks.some((pick) => pick.ids.length > 0)) {
 		return null
 	}
 	const needs = new Map(
-		(yield* legacy('enablements.loadPackageNeeds', () =>
-			loadPackageNeeds({
+		(yield* loadPackageNeeds({
 				env: input.env,
 				orgId: input.request.org.id,
 				packageId,
 				request: input.request,
-			}),
-		)).map((need) => [need.key, need]),
+			})).map((need) => [need.key, need]),
 	)
 	const requiredExecutorNeeds = suppliersEnabled
 		? [...needs.values()].filter(
@@ -119,18 +112,15 @@ export const checkEnablementMappedCredentials = Effect.fn(
 	if (declared.length === 0 && requiredExecutorNeeds.length === 0) return null
 	const usable = new Map(
 		liveUsableCredentials(
-			yield* legacy('enablements.listUsableCredentials', () =>
-				listUsableCredentials({
+			yield* listUsableCredentials({
 					...input,
 					packageId,
 				}),
-			),
 		).map((credential) => [credential.id, credential]),
 	)
 	const usableCredentials = [...usable.values()]
 	if (requiredExecutorNeeds.length > 0) {
-		const mappings = yield* legacy('enablements.loadCredentialMappings', () =>
-			loadCredentialMappings({
+		const mappings = yield* loadCredentialMappings({
 				db: input.env.APP_DB,
 				orgId: input.request.org.id,
 				packageId,
@@ -138,8 +128,7 @@ export const checkEnablementMappedCredentials = Effect.fn(
 				enablementIds: [input.enablement.id],
 				needKey: undefined,
 				request: input.request,
-			}),
-		)
+			})
 		for (const need of requiredExecutorNeeds) {
 			const rows = mappings.filter((row) => row.needKey === need.key)
 			const mapped = (target: 'enablement' | 'mine') =>

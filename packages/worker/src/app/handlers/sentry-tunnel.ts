@@ -2,7 +2,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	http,
 	outbound,
@@ -68,14 +67,10 @@ export function createSentryTunnelHandler(appEnv: SentryTunnelEnv) {
 					return new Response('Payload Too Large', { status: 413 as const })
 				}
 
-				const rateLimit = yield* legacy(
-					'sentry-tunnel.createSentryTunnelHandler.checkSentryTunnelRateLimit',
-					() =>
-						checkSentryTunnelRateLimit(
+				const rateLimit = yield* checkSentryTunnelRateLimit(
 							appEnv,
 							`sentry-tunnel:ip:${getRequestIp(request) ?? 'unknown'}`,
-						),
-				)
+						)
 				if (!rateLimit.allowed) {
 					return new Response('Too Many Requests', {
 						status: 429 as const,

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import {
@@ -25,10 +24,7 @@ export const dispatchUserEmailVerificationStalledSubscriptionEvent = Effect.fn(
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	return yield* legacy(
-		'email-verification-stalled-package-subscriptions.dispatchUserEmailVerificationStalledSubscriptionEvent.dispatchAdminPackageSubscriptionEvent',
-		() =>
-			dispatchAdminPackageSubscriptionEvent({
+	return yield* dispatchAdminPackageSubscriptionEvent({
 				env: input.env,
 				baseUrl,
 				topic: input.event.event,
@@ -41,6 +37,5 @@ export const dispatchUserEmailVerificationStalledSubscriptionEvent = Effect.fn(
 					}),
 				actorTokenId: userEmailVerificationStalledSubscriptionActorTokenId,
 				waitUntil: input.waitUntil,
-			}),
-	)
+			})
 })

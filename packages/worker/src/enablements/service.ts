@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
@@ -119,13 +118,11 @@ const resolveOrgPackage = Effect.fn('enablements.resolveOrgPackage')(
 			return yield* Effect.fail(
 				new McpCallerError('packageId or kodyId is required.'),
 			)
-		const savedPackage = yield* legacy('enablements.resolveSavedPackage', () =>
-			resolveSavedPackage({
+		const savedPackage = yield* resolveSavedPackage({
 				db: input.db,
 				userId: input.request.org.id,
 				packageIdOrKodyId: ref,
-			}),
-		)
+			})
 		if (!savedPackage) {
 			return yield* Effect.fail(
 				new McpCallerError(`Saved package "${ref}" was not found.`),
@@ -158,16 +155,12 @@ const resolveDeclaredTrigger = Effect.fn('enablements.resolveDeclaredTrigger')(
 		const name = input.name.trim()
 		if (!name)
 			return yield* Effect.fail(new McpCallerError('trigger name is required.'))
-		const { manifest } = yield* legacy(
-			'enablements.loadPackageManifestBySourceId',
-			() =>
-				loadPackageManifestBySourceId({
+		const { manifest } = yield* loadPackageManifestBySourceId({
 					env: input.env,
 					baseUrl: input.baseUrl,
 					userId: savedPackage.userId,
 					sourceId: savedPackage.sourceId,
-				}),
-		)
+				})
 		const notDeclared = (where: string) =>
 			new TriggerEnablementError(
 				'trigger_unknown',
@@ -197,21 +190,17 @@ const resolveDeclaredTrigger = Effect.fn('enablements.resolveDeclaredTrigger')(
 				if (!declared) return yield* Effect.fail(notDeclared('webhooks'))
 				const endpointId = input.endpointId
 				const endpoint = endpointId
-					? yield* legacy('enablements.getWebhookEndpointByIdForUser', () =>
-							getWebhookEndpointByIdForUser({
+					? yield* getWebhookEndpointByIdForUser({
 								db: input.env.APP_DB,
 								userId: savedPackage.userId,
 								endpointId,
-							}),
-						)
-					: yield* legacy('enablements.getWebhookEndpointByKey', () =>
-							getWebhookEndpointByKey({
+							})
+					: yield* getWebhookEndpointByKey({
 								db: input.env.APP_DB,
 								userId: savedPackage.userId,
 								packageId: savedPackage.id,
 								webhookName: name,
-							}),
-						)
+							})
 				if (
 					!endpoint ||
 					endpoint.packageId !== savedPackage.id ||
@@ -271,16 +260,12 @@ export const listDeclaredTriggers = Effect.fn(
 	const { savedPackage } = input
 	const db = input.env.APP_DB
 	const orgId = savedPackage.userId
-	const { manifest } = yield* legacy(
-		'enablements.loadPackageManifestBySourceId',
-		() =>
-			loadPackageManifestBySourceId({
+	const { manifest } = yield* loadPackageManifestBySourceId({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: savedPackage.userId,
 				sourceId: savedPackage.sourceId,
-			}),
-	)
+			})
 	const declared: Array<Omit<DeclaredTrigger, 'enablements'>> = [
 		...Object.keys(manifest.kody.jobs ?? {}).map((name) => ({
 			kind: 'cron' as const,
@@ -299,16 +284,12 @@ export const listDeclaredTriggers = Effect.fn(
 			) {
 				// One DeclaredTrigger per minted URL so Approve and credential
 				// mapping can target a specific endpoint. Unminted → one row.
-				const endpoints = yield* legacy(
-					'enablements.listWebhookEndpointsByName',
-					() =>
-						listWebhookEndpointsByName({
+				const endpoints = yield* listWebhookEndpointsByName({
 							db,
 							userId: orgId,
 							packageId: savedPackage.id,
 							webhookName: webhook.name,
-						}),
-				)
+						})
 				if (endpoints.length === 0) {
 					return [
 						{
@@ -625,15 +606,11 @@ export const planTriggerEnablementForCaller = Effect.fn(
 		function* () {
 			const endpointId = trigger.unsignedWebhookEndpointId
 			if (!endpointId) return []
-			const { encrypted } = yield* legacy(
-				'enablements.mintPackageOwnedWebhookHmacCiphertext',
-				() =>
-					mintPackageOwnedWebhookHmacCiphertext({
+			const { encrypted } = yield* mintPackageOwnedWebhookHmacCiphertext({
 						env: input.env,
 						userId: orgId,
 						endpointId,
-					}),
-			)
+					})
 			return [
 				buildSetWebhookEndpointHmacSecretStatement({
 					db,
@@ -881,8 +858,7 @@ export const enableTriggerWithJobForCaller = Effect.fn(
 		request: input.request,
 		packageIdOrKodyId: input.packageIdOrKodyId,
 	})
-	yield* legacy('enablements.authorize', () =>
-		authorize(
+	yield* authorize(
 			{ env: input.env, request: input.request },
 			'package:execute',
 			packageResource({
@@ -890,8 +866,7 @@ export const enableTriggerWithJobForCaller = Effect.fn(
 				userId: savedPackage.userId,
 				label: savedPackage.kodyId,
 			}),
-		),
-	)
+		)
 	const topic = input.name.trim()
 	if (input.kind === 'subscription' && isInboundEmailApprovalTopic(topic)) {
 		return yield* Effect.fail(
@@ -960,9 +935,7 @@ export const enableTriggerWithJobForCaller = Effect.fn(
 		plans: [plan],
 		after: plannedEnablementToggleStatements(toggle),
 	})
-	yield* legacy('enablements.deliverPlannedEnablementToggle', () =>
-		deliverPlannedEnablementToggle(toggle),
-	)
+	yield* deliverPlannedEnablementToggle(toggle)
 	const created = yield* getEnablementById({
 		db: input.env.APP_DB,
 		orgId: savedPackage.userId,
@@ -989,14 +962,10 @@ const armCronJobWithOutcome = Effect.fn('enablements.armCronJobWithOutcome')(
 		const result = yield* armCronJobForCallerEnablement(input)
 		if (result === 'not_applicable') return null
 		const jobId = input.enablement.instanceId
-		const row = yield* legacy(
-			'enablements.jobsData(input.env).getJobById',
-			() =>
-				jobsData(input.env).getJobById({
+		const row = yield* jobsData(input.env).getJobById({
 					userId: input.enablement.orgId,
 					jobId,
-				}),
-		)
+				})
 		if (result === 'not_permitted') {
 			// The job:write gate stays. Only explain it when the job is actually off.
 			if (!row)
@@ -1042,23 +1011,19 @@ export const armCronJobForCallerEnablement = Effect.fn(
 	if (enablement.triggerKind !== 'cron' || enablement.state !== 'on') {
 		return 'not_applicable'
 	}
-	const access = yield* legacy('enablements.computeEffectivePermissions', () =>
-		computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 			env: input.env,
 			request: input.request,
-		}),
-	)
+		})
 	if (!checkPermission(access, 'job:write').allowed) return 'not_permitted'
-	return yield* legacy('enablements.armJobForEnablement', () =>
-		armJobForEnablement({
+	return yield* armJobForEnablement({
 			env: input.env,
 			orgId: enablement.orgId,
 			jobId: enablement.instanceId,
 			actor: toggleActorFromRequest(input.request),
 			enablementId: enablement.id,
 			cause: input.cause ?? null,
-		}),
-	)
+		})
 })
 
 /** {@link armCronJobForCallerEnablement} for enablements written by id. */
@@ -1118,14 +1083,10 @@ export const disableEnablementForCaller = Effect.fn(
 	)
 	if (!enablement) return yield* Effect.fail(notFound)
 	if (String(enablement.enablerUserId) !== String(actor.userId)) {
-		const access = yield* legacy(
-			'enablements.computeEffectivePermissions',
-			() =>
-				computeEffectivePermissions({
+		const access = yield* computeEffectivePermissions({
 					env: input.env,
 					request: input.request,
-				}),
-		)
+				})
 		// Someone else's enablement is invisible to non-Owners.
 		if (!hasOwnerAuthority(access)) return yield* Effect.fail(notFound)
 	}
@@ -1146,9 +1107,7 @@ export const disableEnablementForCaller = Effect.fn(
 			...plannedEnablementToggleStatements(toggle, { onlyIfChanged: true }),
 		]),
 	).pipe(Effect.mapError(outboundCause))
-	yield* legacy('enablements.deliverPlannedEnablementToggle', () =>
-		deliverPlannedEnablementToggle(toggle),
-	)
+	yield* deliverPlannedEnablementToggle(toggle)
 	const updated = yield* getEnablementById({ db, orgId, id: enablement.id })
 	if (!updated) return yield* Effect.fail(notFound)
 	return updated
@@ -1271,14 +1230,10 @@ export const listEnablementsForCaller = Effect.fn(
 }): Effect.fn.Return<Array<EnablementRecord>, unknown> {
 	const actor = yield* requireActor(input.request)
 	if (input.scope === 'org') {
-		const access = yield* legacy(
-			'enablements.computeEffectivePermissions',
-			() =>
-				computeEffectivePermissions({
+		const access = yield* computeEffectivePermissions({
 					env: input.env,
 					request: input.request,
-				}),
-		)
+				})
 		if (!hasOwnerAuthority(access)) {
 			return yield* Effect.fail(
 				new McpCallerError(

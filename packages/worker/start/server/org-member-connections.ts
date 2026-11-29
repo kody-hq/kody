@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -32,12 +31,10 @@ export const loadOrgAppMemberConnectionsFn = createServerFn({ method: 'GET' })
 					{ scope: { orgSlug: data.orgSlug } },
 					(context) =>
 						Effect.gen(function* () {
-							return yield* legacy('loadOrgAppMemberConnections', () =>
-								loadOrgAppMemberConnections({
+							return yield* loadOrgAppMemberConnections({
 									...context,
 									appSlug: data.appSlug,
-								}),
-							)
+								})
 						}),
 				)
 			}),
@@ -77,12 +74,10 @@ export const revokeOrgAppMemberConnectionFn = createServerFn({
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('revokeOrgAppMemberConnection', () =>
-									revokeOrgAppMemberConnection({
+								yield* revokeOrgAppMemberConnection({
 										...context,
 										credentialId: data.credentialId,
 									}),
-								),
 							)
 						}),
 				)

@@ -66,9 +66,7 @@ export const verifySession = createServerFn({ method: 'GET' })
 				)
 				setAuthSessionSecret(getEnv(env).COOKIE_SECRET)
 				const original = getRequest()
-				const { user } = yield* legacy('loadResolvedRequestAuth', () =>
-					loadResolvedRequestAuth(original, env),
-				)
+				const { user } = yield* loadResolvedRequestAuth(original, env)
 				if (data && user && !user.accountSuspended && !user.accountDeleting) {
 					const [{ loadOrgBindingForSlug }, { orgSectionDenial }] =
 						yield* Effect.all(
@@ -84,13 +82,11 @@ export const verifySession = createServerFn({ method: 'GET' })
 							],
 							{ concurrency: 'unbounded' },
 						)
-					const binding = yield* legacy('loadOrgBindingForSlug', () =>
-						loadOrgBindingForSlug(
+					const binding = yield* loadOrgBindingForSlug(
 							env.APP_DB,
 							user.mcpUser.userId,
 							data.orgSlug,
-						),
-					)
+						)
 					if (
 						!binding ||
 						(data.section && orgSectionDenial(binding, data.section))
@@ -190,26 +186,20 @@ export const loadShell = createServerFn({ method: 'GET' })
 				const request = getRequest()
 				const [{ session, setCookie }, resolvedAuth] = yield* Effect.all(
 					[
-						legacy('recordServerTiming', () =>
-							recordServerTiming(
+						recordServerTiming(
 								'session',
 								() => loadSessionInfo(request, env, data.pathname),
 								request,
 							),
-						),
-						legacy('loadResolvedRequestAuth', () =>
-							loadResolvedRequestAuth(request, env),
-						),
+						loadResolvedRequestAuth(request, env),
 					],
 					{ concurrency: 'unbounded' },
 				)
 				if (setCookie) setResponseHeader('Set-Cookie', setCookie)
-				const youtubeWatch = yield* legacy('loadYoutubeWatchLoaderData', () =>
-					loadYoutubeWatchLoaderData({
+				const youtubeWatch = yield* loadYoutubeWatchLoaderData({
 						env,
 						loadPlaylists: parseYoutubeWatchSearch(data.search) !== null,
-					}),
-				)
+					})
 				return {
 					actorKey:
 						session && resolvedAuth.user

@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -62,10 +61,7 @@ export const adminSystemEmailClassifyCapability = defineDomainCapability(
 						ctx,
 						'adminSystemEmailClassify',
 						Effect.gen(function* () {
-							const updated = yield* legacy(
-								'setEmailMessageClassification',
-								() =>
-									setEmailMessageClassification({
+							const updated = yield* setEmailMessageClassification({
 										env: ctx.env,
 										db: ctx.env.APP_DB,
 										userId: systemEmailOwnerId,
@@ -79,8 +75,7 @@ export const adminSystemEmailClassifyCapability = defineDomainCapability(
 													),
 												}),
 										archived: args.archived,
-									}),
-							)
+									})
 							if (!updated) {
 								return yield* Effect.fail(
 									new McpCallerError(

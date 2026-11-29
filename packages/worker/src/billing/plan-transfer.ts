@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -333,10 +332,7 @@ const checkFreeOrgCap = Effect.fn('plan-transfer.checkFreeOrgCap')(
 		let actorOwnedAfter = 0
 		let ok = true
 		for (const ownerId of ownerIds) {
-			const owned = yield* legacy(
-				'plan-transfer.checkFreeOrgCap.countLiveFreeOwnedOrgs',
-				() => countLiveFreeOwnedOrgs(input.db, ownerId),
-			)
+			const owned = yield* countLiveFreeOwnedOrgs(input.db, ownerId)
 			const targetRelief =
 				isEffectivelyFree(input.target) &&
 				(yield* isLiveOwner(input.db, input.target.id, ownerId))
@@ -676,12 +672,8 @@ export const previewPlanTransfer = Effect.fn(
 	}
 	const [sourceSeats, targetSeats, wallet] = yield* Effect.all(
 		[
-			legacy('plan-transfer.previewPlanTransfer.countLiveSeats', () =>
-				countLiveSeats(input.env.APP_DB, source.id),
-			),
-			legacy('plan-transfer.previewPlanTransfer.countLiveSeats', () =>
-				countLiveSeats(input.env.APP_DB, target.id),
-			),
+			countLiveSeats(input.env.APP_DB, source.id),
+			countLiveSeats(input.env.APP_DB, target.id),
 			readCreditWallet(input.env.APP_DB, source.id),
 		],
 		{ concurrency: 'unbounded' },
@@ -886,9 +878,7 @@ export const startPlanTransfer = Effect.fn('plan-transfer.startPlanTransfer')(
 		}
 		const seats = Math.max(
 			1,
-			yield* legacy('plan-transfer.startPlanTransfer.countLiveSeats', () =>
-				countLiveSeats(db, target.id),
-			),
+			yield* countLiveSeats(db, target.id),
 		)
 		const expiresAtUnix =
 			Math.floor(now.valueOf() / 1000) + checkoutLifetimeSeconds
@@ -1489,8 +1479,7 @@ const auditTransfer = Effect.fn('plan-transfer.auditTransfer')(function* (
 		{
 			const attempt = yield* Effect.result(
 				Effect.gen(function* () {
-					yield* legacy('plan-transfer.auditTransfer.logOrgAuditEvent', () =>
-						logOrgAuditEvent({
+					yield* logOrgAuditEvent({
 							env,
 							orgId,
 							action: input.action,
@@ -1504,8 +1493,7 @@ const auditTransfer = Effect.fn('plan-transfer.auditTransfer')(function* (
 								targetOrgId: input.targetOrgId,
 								...input.details,
 							},
-						}),
-					)
+						})
 				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 			)
 			if (attempt._tag === 'Failure') {

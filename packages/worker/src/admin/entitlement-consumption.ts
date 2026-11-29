@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import {
 	entitlementResourceLabels,
@@ -58,15 +57,13 @@ export const readAdminEntitlementConsumption = Effect.fn(
 	return yield* Effect.forEach(
 		adminEntitlementResources,
 		Effect.fnUntraced(function* (resource) {
-			const current = yield* legacy('readCurrentEntitlementResourceUsage', () =>
-				readCurrentEntitlementResourceUsage({
+			const current = yield* readCurrentEntitlementResourceUsage({
 					db: input.env.APP_DB,
 					env: input.env,
 					userId: input.usageUserId,
 					resource,
 					now: input.now,
-				}),
-			)
+				})
 			const limitEntitlement =
 				resource === 'email_receives_per_day' && input.inboundReceive
 					? input.inboundReceive

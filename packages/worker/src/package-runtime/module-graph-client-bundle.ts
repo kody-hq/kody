@@ -313,14 +313,12 @@ function createClientWasmExternalReader(input: {
 					)
 				}
 				const env = input.env
-				const files = yield* legacy('loadPackageWasmExternalFiles', () =>
-					loadPackageWasmExternalFiles({
+				const files = yield* loadPackageWasmExternalFiles({
 						env,
 						externals: [external],
 						scope,
 						side: 'client',
-					}),
-				)
+					})
 				const content = files[external.path]
 				return content == null
 					? undefined
@@ -430,9 +428,7 @@ export const buildKodyAppClientBundle = Effect.fn(
 		externals,
 		sourceFiles: input.sourceFiles,
 	})
-	const hash = (yield* legacy('sha256Base64Url', () =>
-		sha256Base64Url(source),
-	)).slice(0, clientModuleHashLength)
+	const hash = (yield* sha256Base64Url(source)).slice(0, clientModuleHashLength)
 	const mainModule = buildPackageAppClientModuleName(hash)
 	const clientModules: WorkerLoaderModules = { [mainModule]: source }
 	// Same content-addressed paths as server Wasm, so artifact storage and

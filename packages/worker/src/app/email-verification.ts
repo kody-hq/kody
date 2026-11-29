@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
@@ -75,14 +74,10 @@ export const createEmailVerification = Effect.fn(
 	requestUrl: string | URL
 	redirectTo?: string | null
 }) {
-	const reservation = yield* legacy(
-		'email-verification.reserveVerificationEmailSend',
-		() =>
-			reserveVerificationEmailSend({
+	const reservation = yield* reserveVerificationEmailSend({
 				db: input.env.APP_DB,
 				email: input.email,
-			}),
-	)
+			})
 	if (!reservation.ok) {
 		return yield* Effect.fail(new VerificationEmailRefusedError(reservation))
 	}
@@ -93,9 +88,7 @@ export const createEmailVerification = Effect.fn(
 			if (!unsentCapEmail) return
 			const email = unsentCapEmail
 			unsentCapEmail = null
-			yield* legacy('email-verification.releaseVerificationEmailSend', () =>
-				releaseVerificationEmailSend(input.env.APP_DB, email),
-			).pipe(
+			yield* releaseVerificationEmailSend(input.env.APP_DB, email).pipe(
 				Effect.catch((error) =>
 					Effect.sync(() => {
 						console.warn('verification-email-cap-release-failed', error)
@@ -109,14 +102,10 @@ export const createEmailVerification = Effect.fn(
 	{
 		const attempt = yield* Effect.exit(
 			Effect.gen(function* () {
-				return yield* legacy(
-					'email-verification.insertEmailVerificationToken',
-					() =>
-						insertEmailVerificationToken({
+				return yield* insertEmailVerificationToken({
 							db: input.env.APP_DB,
 							userId: input.userId,
-						}),
-				)
+						})
 			}),
 		)
 		if (Exit.isFailure(attempt)) {
@@ -130,9 +119,7 @@ export const createEmailVerification = Effect.fn(
 	}
 	const discardNewToken = Effect.fn('email-verification.discardNewToken')(
 		function* () {
-			yield* legacy('email-verification.discardEmailVerificationToken', () =>
-				discardEmailVerificationToken(input.env.APP_DB, minted.tokenHash),
-			)
+			yield* discardEmailVerificationToken(input.env.APP_DB, minted.tokenHash)
 		},
 	)
 
@@ -154,10 +141,7 @@ export const createEmailVerification = Effect.fn(
 	{
 		const attempt2 = yield* Effect.exit(
 			Effect.gen(function* () {
-				return yield* legacy(
-					'email-verification.sendGatedTransactionalEmail',
-					() =>
-						sendGatedTransactionalEmail({
+				return yield* sendGatedTransactionalEmail({
 							db: input.env.APP_DB,
 							config: {
 								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -173,8 +157,7 @@ export const createEmailVerification = Effect.fn(
 								html: email.html,
 								text: email.text,
 							},
-						}),
-				)
+						})
 			}),
 		)
 		if (Exit.isFailure(attempt2)) {
@@ -216,14 +199,12 @@ export const createEmailVerification = Effect.fn(
 	}
 
 	if (sendResult.ok && sendResult.messageId) {
-		yield* legacy('email-verification.registerTransactionalEmailDelivery', () =>
-			registerTransactionalEmailDelivery({
+		yield* registerTransactionalEmailDelivery({
 				db: input.env.APP_DB,
 				providerMessageId: sendResult.messageId,
 				userId: input.userId,
 				recipient: input.email,
-			}),
-		).pipe(
+			}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.warn('email-verification-delivery-index-failed', error)
@@ -232,15 +213,13 @@ export const createEmailVerification = Effect.fn(
 		)
 	}
 	if (sendResult.ok || sendResult.skipped) {
-		yield* legacy('email-verification.setUserEmailVerificationDelivery', () =>
-			setUserEmailVerificationDelivery({
+		yield* setUserEmailVerificationDelivery({
 				db: input.env.APP_DB,
 				userId: input.userId,
 				status: 'accepted',
 				class: null,
 				detail: null,
-			}),
-		).pipe(
+			}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.warn('email-verification-delivery-status-failed', error)
@@ -255,13 +234,11 @@ export const createEmailVerification = Effect.fn(
 	// up and make callers (signup rollback) treat the send as failed —
 	// stale tokens expire on their own and are purged when any token
 	// verifies.
-	yield* legacy('email-verification.retireOtherEmailVerificationTokens', () =>
-		retireOtherEmailVerificationTokens(
+	yield* retireOtherEmailVerificationTokens(
 			input.env.APP_DB,
 			input.userId,
 			minted.tokenHash,
-		),
-	)
+		)
 })
 
 export type VerifyEmailResult =
@@ -284,10 +261,7 @@ export const verifyEmailToken = Effect.fn(
 	const token = typeof input.token === 'string' ? input.token.trim() : ''
 	if (!token) return { ok: false, reason: 'missing_token' }
 
-	const tokenHash = yield* legacy(
-		'email-verification.hashVerificationToken',
-		() => hashVerificationToken(token),
-	)
+	const tokenHash = yield* hashVerificationToken(token)
 	const record = yield* d1('email-verification.first', () =>
 		input.db
 			.prepare(
@@ -321,9 +295,7 @@ export const verifyEmailToken = Effect.fn(
 	}
 
 	const attempt3 = yield* Effect.gen(function* () {
-		yield* legacy('email-verification.assertAccountWritableDb', () =>
-			assertAccountWritableDb(input.db, record.stable_user_id),
-		)
+		yield* assertAccountWritableDb(input.db, record.stable_user_id)
 
 		return { kind: 'continue' } as const
 	}).pipe(
@@ -359,9 +331,7 @@ export const verifyEmailToken = Effect.fn(
 	if ((stamped.meta.changes ?? 0) !== 1) {
 		return { ok: false, reason: 'invalid_token' }
 	}
-	yield* legacy('email-verification.clearUserEmailVerificationDelivery', () =>
-		clearUserEmailVerificationDelivery(input.db, record.user_id),
-	).pipe(Effect.catch(() => Effect.sync(() => undefined)))
+	yield* clearUserEmailVerificationDelivery(input.db, record.user_id).pipe(Effect.catch(() => Effect.sync(() => undefined)))
 	yield* d1('email-verification.run', () =>
 		input.db
 			.prepare(`DELETE FROM email_verifications WHERE user_id = ?`)

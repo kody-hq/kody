@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import {
 	isLoginExchangeBodyPlacement,
@@ -281,11 +280,9 @@ const credentialScanTextEncoder = new TextEncoder()
 const credentialScanSizeLimitFailure = Effect.fn(
 	'repo.credentialScanSizeLimitFailure',
 )(function* (sourceFiles: Record<string, string>) {
-	return yield* legacy('credentials.scannableModuleIndex', () =>
-		scannableModuleIndex(sourceFiles, {
+	return yield* scannableModuleIndex(sourceFiles, {
 			maxAstNodes: credentialScanMaxAstNodes,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.as(null as string | null),
 		Effect.catch((error) => {
 			if (!(error instanceof ScannableModuleAstLimitError)) {
@@ -377,9 +374,7 @@ const planCredentialTreeView = Effect.fn('repo.planCredentialTreeView')(
 		serverPaths: ReadonlyArray<string>,
 		maxChunkAstNodes: number,
 	): Effect.fn.Return<CredentialTreeViewPlan, unknown> {
-		const plan = yield* legacy('credentials.planScannableModules', () =>
-			planScannableModules(files),
-		)
+		const plan = yield* planScannableModules(files)
 		const listed = new Set(plan.modulePaths)
 		const units = [
 			...plan.visit,
@@ -428,10 +423,7 @@ export const planCredentialTreeScan = Effect.fn('repo.planCredentialTreeScan')(
 	): Effect.fn.Return<CredentialTreeScanPlan, unknown> {
 		const sizeLimitMessage = yield* credentialScanSizeLimitFailure(files)
 		if (sizeLimitMessage) return { sizeLimitMessage }
-		const serverPaths = yield* legacy(
-			'credentials.collectServerRuntimeModulePaths',
-			() => collectServerRuntimeModulePaths(files),
-		)
+		const serverPaths = yield* collectServerRuntimeModulePaths(files)
 		const stampFiles = omitOversizedClientCredentialStampModules(
 			files,
 			serverPaths,
@@ -505,17 +497,12 @@ const scanCredentialTreeChunkView = Effect.fn(
 	}
 	if (request.view === 'stamp') {
 		return {
-			stamp: yield* legacy('credentials.collectCredentialStampPasses', () =>
-				collectCredentialStampPasses(viewFiles, new Set(request.serverPaths)),
-			),
+			stamp: yield* collectCredentialStampPasses(viewFiles, new Set(request.serverPaths)),
 			full: null,
 			fetchBodyHits,
 		}
 	}
-	const [inventory, legacyFindings] = yield* legacy(
-		'credentials.shareModulePasses',
-		() =>
-			shareModulePasses(viewFiles, [
+	const [inventory, legacyFindings] = yield* shareModulePasses(viewFiles, [
 				() =>
 					scanPackageCredentials({
 						files: viewFiles,
@@ -526,8 +513,7 @@ const scanCredentialTreeChunkView = Effect.fn(
 					detectLegacyCredentialPatternsCodemod.detect(viewFiles, {
 						packageName: readPackageName(viewFiles),
 					}),
-			]),
-	)
+			])
 	return { stamp: null, full: { inventory, legacyFindings }, fetchBodyHits }
 })
 

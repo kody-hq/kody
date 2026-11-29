@@ -1,6 +1,5 @@
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -45,21 +44,17 @@ export const upsertMemoryVector = Effect.fn(
 		...(input.category ? { category: input.category } : {}),
 	}
 	if (
-		yield* legacy('vectorize.shouldSkipVectorEmbed', () =>
-			shouldSkipVectorEmbed({
+		yield* shouldSkipVectorEmbed({
 				env,
 				userId: namespace,
 				vectorId,
 				text: input.embedText,
 				metadata,
-			}),
-		)
+			})
 	) {
 		return
 	}
-	const values = yield* legacy('vectorize.embedTextForVectorize', () =>
-		embedTextForVectorize(env, input.embedText),
-	)
+	const values = yield* embedTextForVectorize(env, input.embedText)
 	yield* outbound(
 		'memory-vectorize.upsert',
 		() =>
@@ -73,24 +68,20 @@ export const upsertMemoryVector = Effect.fn(
 			]),
 		{ timeout: Duration.millis(outboundTimeoutMs.http) },
 	)
-	yield* legacy('vectorize.recordVectorEmbedFingerprint', () =>
-		recordVectorEmbedFingerprint({
+	yield* recordVectorEmbedFingerprint({
 			env,
 			userId: namespace,
 			vectorId,
 			text: input.embedText,
 			metadata,
-		}),
-	)
+		})
 })
 
 export const deleteMemoryVector = Effect.fn(
 	'memory-vectorize.deleteMemoryVector',
 )(function* (env: Env, memoryId: string) {
 	const vectorId = memoryVectorId(memoryId)
-	yield* legacy('vectorize.tryDeleteVectorEmbedFingerprint', () =>
-		tryDeleteVectorEmbedFingerprint({ env, vectorId }),
-	)
+	yield* tryDeleteVectorEmbedFingerprint({ env, vectorId })
 	const index = getCapabilityVectorIndex(env)
 	if (!index || isCapabilitySearchOffline(env)) return
 	yield* outbound(

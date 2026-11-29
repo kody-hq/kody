@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 
@@ -26,16 +25,12 @@ export const isExecutionContextsEnabledFor = Effect.fn(
 						.first<{ id: number }>(),
 				).pipe(Effect.mapError(outboundCause))
 				if (!row) return false
-				return yield* legacy(
-					'flag.isExecutionContextsEnabledFor.isFeatureEnabled',
-					() =>
-						isFeatureEnabled(
+				return yield* isFeatureEnabled(
 							db,
 							executionContextsFlagKey,
 							row.id,
 							orgId ? { orgId } : null,
-						),
-				)
+						)
 			}),
 		)
 		if (Exit.isFailure(attempt1)) {

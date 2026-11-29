@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
@@ -409,14 +408,12 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 		})
 	}
 	if (existingEntry == null) {
-		yield* legacy('entitlements.assertWithinEntitlement', () =>
-			assertWithinEntitlement({
+		yield* assertWithinEntitlement({
 				db: input.env.APP_DB,
 				userId: input.userId,
 				email: input.userEmail,
 				resource: 'secrets',
-			}),
-		)
+			})
 	}
 	const encryptedValue = yield* encryptSecretValue(
 		input.env,
@@ -426,8 +423,7 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 	const allowedHostsJson = credential?.allowedHosts
 		? JSON.stringify(credential.allowedHosts)
 		: (existingEntry?.allowed_hosts ?? '[]')
-	yield* legacy('entitlements.assertWithinStorageBytesEntitlement', () =>
-		assertWithinStorageBytesEntitlement({
+	yield* assertWithinStorageBytesEntitlement({
 			db: input.env.APP_DB,
 			env: input.env,
 			userId: input.userId,
@@ -454,8 +450,7 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 						}
 					: null,
 			}),
-		}),
-	)
+		})
 	// Audit rows land after HMAC rotation so an audit failure cannot skip it.
 	const pendingAudits: Array<{
 		writer: OrgAuditWriter | null
@@ -503,8 +498,7 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 	let placementOriginAfter: CredentialPlacementOrigin | null
 	if (credential) {
 		const credentialId = existingEntry?.id ?? crypto.randomUUID()
-		yield* legacy('orgs.runAppDbBatchWithOrgAudit', () =>
-			runAppDbBatchWithOrgAudit({
+		yield* runAppDbBatchWithOrgAudit({
 				appDb: input.env.APP_DB,
 				audit: credential.audit.writer,
 				statements: [
@@ -535,8 +529,7 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 						: []),
 				],
 				event: credential.audit.event(credentialId),
-			}),
-		)
+			})
 		// The opt-in batch audits the credential fields it changed; what
 		// happened to the value itself is its own row.
 		const valueChange = userSecretWriteAuditChange({
@@ -565,17 +558,13 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 			input.baseUrl
 		) {
 			const baseUrl = input.baseUrl
-			const resolved = yield* legacy(
-				'credentials.resolvePackageSecretPlacement',
-				() =>
-					resolvePackageSecretPlacement({
+			const resolved = yield* resolvePackageSecretPlacement({
 						env: input.env as Env,
 						userId: input.userId,
 						baseUrl,
 						packageId: bucket.binding_key,
 						secretName: name,
-					}),
-			)
+					})
 			placementOnInsert = resolved.placement
 			placementOriginOnInsert = resolved.origin
 			if (resolved.declarationStatus === 'unread') {
@@ -691,8 +680,7 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 		(input.scope === 'user' || input.scope === 'package')
 	) {
 		const prev = previousPlaintext
-		yield* legacy('webhooks.rotateWebhookHmacSecretsForSecretValueChange', () =>
-			rotateWebhookHmacSecretsForSecretValueChange({
+		yield* rotateWebhookHmacSecretsForSecretValueChange({
 				env: input.env,
 				userId: input.userId,
 				secretName: name,
@@ -701,22 +689,17 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 				nextPlaintext: value,
 				now,
 				...(input.scope === 'package' ? { packageId: bucket.binding_key } : {}),
-			}),
-		)
+			})
 	}
 	for (const pending of pendingAudits) {
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(pending.writer, pending.change),
-		)
+		yield* recordCredentialAudit(pending.writer, pending.change)
 	}
 	if (existingEntry == null && input.scope === 'user') {
-		yield* legacy('identity.stampFirstSecret', () =>
-			stampFirstSecret(
+		yield* stampFirstSecret(
 				input.env.APP_DB,
 				{ stableUserId: input.userId, at: now },
 				input.env,
-			),
-		)
+			)
 	}
 	bumpUsableCredentialsGeneration(input.env.APP_DB)
 	return toSecretMetadata({
@@ -747,8 +730,7 @@ const auditPlacementDeclarationUnread = Effect.fn(
 }) {
 	const auditDb = auditDatabaseFromEnv(input.env)
 	if (!auditDb) return
-	yield* legacy('orgs.logOrgAuditEvent', () =>
-		logOrgAuditEvent({
+	yield* logOrgAuditEvent({
 			db: auditDb,
 			orgId: input.userId,
 			action: 'credential.placement_declaration_unread',
@@ -759,8 +741,7 @@ const auditPlacementDeclarationUnread = Effect.fn(
 				name: input.secretName,
 				reason: input.reason,
 			},
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.warn('credential-placement-audit-failed', {
@@ -785,17 +766,13 @@ const resolveManifestPlacementRepair = Effect.fn(
 	packageId: string
 	secretName: string
 }) {
-	const resolved = yield* legacy(
-		'credentials.resolvePackageSecretPlacement',
-		() =>
-			resolvePackageSecretPlacement({
+	const resolved = yield* resolvePackageSecretPlacement({
 				env: input.env as Env,
 				userId: input.userId,
 				baseUrl: input.baseUrl,
 				packageId: input.packageId,
 				secretName: input.secretName,
-			}),
-	)
+			})
 	return resolved.declarationStatus === 'applied'
 		? { placement: resolved.placement }
 		: null
@@ -812,8 +789,7 @@ const auditPlacementDeclarationRepaired = Effect.fn(
 }) {
 	const auditDb = auditDatabaseFromEnv(input.env)
 	if (!auditDb) return
-	yield* legacy('orgs.logOrgAuditEvent', () =>
-		logOrgAuditEvent({
+	yield* logOrgAuditEvent({
 			db: auditDb,
 			orgId: input.userId,
 			action: 'credential.placement_declaration_repaired',
@@ -824,8 +800,7 @@ const auditPlacementDeclarationRepaired = Effect.fn(
 				packageId: input.packageId,
 				name: input.secretName,
 			},
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.warn('credential-placement-audit-failed', {
@@ -1104,15 +1079,13 @@ export const updateUserSecretsForPackageAtomically = Effect.fn(
 		})
 	}
 
-	yield* legacy('entitlements.assertWithinStorageBytesEntitlement', () =>
-		assertWithinStorageBytesEntitlement({
+	yield* assertWithinStorageBytesEntitlement({
 			db: input.env.APP_DB,
 			env: input.env,
 			userId: input.userId,
 			email: input.userEmail,
 			requested: requestedStorageBytes,
-		}),
-	)
+		})
 
 	yield* updateApprovedUserSecretEntriesForPackageAtomically({
 		db: input.env.APP_DB,
@@ -1148,8 +1121,7 @@ export const updateUserSecretsForPackageAtomically = Effect.fn(
 			(secret) => secret.name.trim() === entry.name,
 		)?.value
 		if (!nextValue || previousPlaintext === nextValue.trim()) continue
-		yield* legacy('webhooks.rotateWebhookHmacSecretsForSecretValueChange', () =>
-			rotateWebhookHmacSecretsForSecretValueChange({
+		yield* rotateWebhookHmacSecretsForSecretValueChange({
 				env: input.env,
 				userId: input.userId,
 				secretName: entry.name,
@@ -1157,11 +1129,9 @@ export const updateUserSecretsForPackageAtomically = Effect.fn(
 				previousPlaintext,
 				nextPlaintext: nextValue.trim(),
 				now,
-			}),
-		)
+			})
 	}
-	yield* legacy('credentials.recordCredentialAudit', () =>
-		recordCredentialAudit(
+	yield* recordCredentialAudit(
 			input.audit,
 			prepared.flatMap((entry) => {
 				const change = userSecretWriteAuditChange({
@@ -1177,8 +1147,7 @@ export const updateUserSecretsForPackageAtomically = Effect.fn(
 				})
 				return change ? [change] : []
 			}),
-		),
-	)
+		)
 
 	bumpUsableCredentialsGeneration(input.env.APP_DB)
 	return prepared.map((entry) =>
@@ -1315,17 +1284,13 @@ const saveSecretsAtomically = Effect.fn(
 		let placementOriginOnInsert: CredentialPlacementOrigin | undefined
 		if (existingEntry == null && packageIdForPlacement && input.baseUrl) {
 			const baseUrl = input.baseUrl
-			const resolved = yield* legacy(
-				'credentials.resolvePackageSecretPlacement',
-				() =>
-					resolvePackageSecretPlacement({
+			const resolved = yield* resolvePackageSecretPlacement({
 						env: input.env as Env,
 						userId: input.userId,
 						baseUrl,
 						packageId: packageIdForPlacement,
 						secretName: name,
-					}),
-			)
+					})
 			placementOnInsert = resolved.placement
 			placementOriginOnInsert = resolved.origin
 			if (resolved.declarationStatus === 'unread') {
@@ -1370,25 +1335,21 @@ const saveSecretsAtomically = Effect.fn(
 	}
 
 	if (newSecretCount > 0) {
-		yield* legacy('entitlements.assertWithinEntitlement', () =>
-			assertWithinEntitlement({
+		yield* assertWithinEntitlement({
 				db: input.env.APP_DB,
 				userId: input.userId,
 				email: input.userEmail,
 				resource: 'secrets',
 				requested: newSecretCount,
-			}),
-		)
+			})
 	}
-	yield* legacy('entitlements.assertWithinStorageBytesEntitlement', () =>
-		assertWithinStorageBytesEntitlement({
+	yield* assertWithinStorageBytesEntitlement({
 			db: input.env.APP_DB,
 			env: input.env,
 			userId: input.userId,
 			email: input.userEmail,
 			requested: requestedStorageBytes,
-		}),
-	)
+		})
 
 	const placementRepairs: Array<D1PreparedStatement> = []
 	for (const entry of prepared) {
@@ -1504,10 +1465,7 @@ const saveSecretsAtomically = Effect.fn(
 			const trimmedNext = nextValue.trim()
 			if (previousPlaintext === trimmedNext) continue
 			const credentialId = entry.existingEntry.id
-			yield* legacy(
-				'webhooks.rotateWebhookHmacSecretsForSecretValueChange',
-				() =>
-					rotateWebhookHmacSecretsForSecretValueChange({
+			yield* rotateWebhookHmacSecretsForSecretValueChange({
 						env: input.env,
 						userId: input.userId,
 						secretName: entry.name,
@@ -1518,22 +1476,17 @@ const saveSecretsAtomically = Effect.fn(
 						...(input.scope === 'package'
 							? { packageId: bucket.binding_key }
 							: {}),
-					}),
-			)
+					})
 		}
 	}
 	// After HMAC rotation, so an audit failure cannot skip it.
-	yield* legacy('credentials.recordCredentialAudit', () =>
-		recordCredentialAudit(input.audit, auditChanges),
-	)
+	yield* recordCredentialAudit(input.audit, auditChanges)
 	if (input.scope === 'user' && newSecretCount > 0) {
-		yield* legacy('identity.stampFirstSecret', () =>
-			stampFirstSecret(
+		yield* stampFirstSecret(
 				input.env.APP_DB,
 				{ stableUserId: input.userId, at: now },
 				input.env,
-			),
-		)
+			)
 	}
 
 	bumpUsableCredentialsGeneration(input.env.APP_DB)
@@ -1761,16 +1714,14 @@ export type StoredCredentialRevisionFields = {
 export const storedCredentialRevision = Effect.fn(
 	'secrets-service.storedCredentialRevision',
 )(function* (fields: StoredCredentialRevisionFields) {
-	return yield* legacy('shared.sha256Hex', () =>
-		sha256Hex(
+	return yield* sha256Hex(
 			JSON.stringify([
 				fields.encryptedValue,
 				fields.configJson,
 				fields.allowedHostsJson,
 				fields.injectJson,
 			]),
-		),
-	)
+		)
 })
 
 export type StoredCredential = {
@@ -1923,14 +1874,12 @@ export const deleteSecret = Effect.fn('secrets-service.deleteSecret')(
 			name: input.name,
 		})
 		if (deleted && existing) {
-			yield* legacy('credentials.recordCredentialAudit', () =>
-				recordCredentialAudit(input.audit, {
+			yield* recordCredentialAudit(input.audit, {
 					orgId: input.userId,
 					credential: { id: existing.id, kind: 'secret', name: existing.name },
 					action: credentialAuditActions.deleted,
 					details: { fields: [] },
-				}),
-			)
+				})
 		}
 		if (deleted) bumpUsableCredentialsGeneration(input.env.APP_DB)
 		return deleted
@@ -1971,14 +1920,12 @@ export const disconnectSecret = Effect.fn('secrets-service.disconnectSecret')(
 			updatedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 		})
 		if (cleared && input.scope === 'user') {
-			yield* legacy('credentials.recordCredentialAudit', () =>
-				recordCredentialAudit(input.audit, {
+			yield* recordCredentialAudit(input.audit, {
 					orgId: input.userId,
 					credential: { id: existing.id, kind: 'secret', name: existing.name },
 					action: credentialAuditActions.disconnected,
 					details: { fields: ['connected'] },
-				}),
-			)
+				})
 		}
 		if (cleared) bumpUsableCredentialsGeneration(input.env.APP_DB)
 		return cleared
@@ -2084,14 +2031,12 @@ export const renameSecret = Effect.fn('secrets-service.renameSecret')(
 			)
 		}
 		if (input.scope === 'user') {
-			yield* legacy('credentials.recordCredentialAudit', () =>
-				recordCredentialAudit(input.audit, {
+			yield* recordCredentialAudit(input.audit, {
 					orgId: input.userId,
 					credential: { id: updated.id, kind: 'secret', name: toName },
 					action: credentialAuditActions.renamed,
 					details: { previousName: fromName, fields: ['name'] },
-				}),
-			)
+				})
 		}
 		bumpUsableCredentialsGeneration(input.env.APP_DB)
 		return toSecretMetadata({
@@ -2272,10 +2217,7 @@ export const updateSecret = Effect.fn('secrets-service.updateSecret')(
 			(input.scope === 'user' || input.scope === 'package')
 		) {
 			const prev = previousPlaintext
-			yield* legacy(
-				'webhooks.rotateWebhookHmacSecretsForSecretValueChange',
-				() =>
-					rotateWebhookHmacSecretsForSecretValueChange({
+			yield* rotateWebhookHmacSecretsForSecretValueChange({
 						env: input.env,
 						userId: input.userId,
 						secretName: name,
@@ -2286,15 +2228,12 @@ export const updateSecret = Effect.fn('secrets-service.updateSecret')(
 						...(input.scope === 'package'
 							? { packageId: bucket.binding_key }
 							: {}),
-					}),
-			)
+					})
 		}
 		// After HMAC rotation, so an audit failure cannot skip it.
 		if (updateAudit) {
 			const auditChange = updateAudit
-			yield* legacy('credentials.recordCredentialAudit', () =>
-				recordCredentialAudit(input.audit, auditChange),
-			)
+			yield* recordCredentialAudit(input.audit, auditChange)
 		}
 		bumpUsableCredentialsGeneration(input.env.APP_DB)
 		return toSecretMetadata({
@@ -2640,9 +2579,7 @@ export const setSecretsAllowedHosts = Effect.fn(
 		}
 	}
 	if (auditChanges.length > 0) {
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(input.audit, auditChanges),
-		)
+		yield* recordCredentialAudit(input.audit, auditChanges)
 	}
 
 	return prepared.map((entry) =>
@@ -2816,9 +2753,7 @@ export const setSecretsAllowedPackages = Effect.fn(
 		}
 	}
 	if (auditChanges.length > 0) {
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(input.audit, auditChanges),
-		)
+		yield* recordCredentialAudit(input.audit, auditChanges)
 	}
 
 	return prepared.map((entry) =>
@@ -2896,14 +2831,10 @@ export const inspectUserSecretPackageGrant = Effect.fn(
 	if (!packageId) {
 		return yield* Effect.fail(new McpCallerError('Package id is required.'))
 	}
-	const savedPackage = yield* legacy(
-		'package-registry.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.userId,
 				packageId,
-			}),
-	)
+			})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError('Saved package not found for this user.'),

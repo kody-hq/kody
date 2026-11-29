@@ -6,7 +6,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -143,8 +142,7 @@ export const adminPackageAppHostMigrationOwnerNoticeCapability =
 						'adminPackageAppHostMigrationOwnerNotice',
 						Effect.gen(function* () {
 							return yield* Effect.gen(function* () {
-								return yield* legacy('runPackageAppHostMigrationNotice', () =>
-									runPackageAppHostMigrationNotice({
+								return yield* runPackageAppHostMigrationNotice({
 										env: ctx.env,
 										runId: args.runId,
 										noticeId: args.noticeId,
@@ -154,8 +152,7 @@ export const adminPackageAppHostMigrationOwnerNoticeCapability =
 										dryRun: args.dryRun,
 										cursor: args.cursor ?? null,
 										limit: args.limit,
-									}),
-								)
+									})
 							}).pipe(
 								catchThrown((error) =>
 									Effect.gen(function* () {

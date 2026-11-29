@@ -4,7 +4,6 @@ import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { waitUntil } from 'cloudflare:workers'
 import {
 	buildFounderWelcomeEmail,
@@ -64,10 +63,7 @@ export const sendFounderWelcomeEmail = Effect.fn(
 	})
 	let failure: unknown = null
 	const attempt = yield* Effect.gen(function* () {
-		const result = yield* legacy(
-			'founder-welcome-email.sendGatedTransactionalEmail',
-			() =>
-				sendGatedTransactionalEmail({
+		const result = yield* sendGatedTransactionalEmail({
 					db,
 					config: {
 						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -85,8 +81,7 @@ export const sendFounderWelcomeEmail = Effect.fn(
 						html: email.html,
 						text: email.text,
 					},
-				}),
-		)
+				})
 		if (result.ok) return { kind: 'return', value: true } as const
 		failure = result.error ?? 'unconfigured'
 

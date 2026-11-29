@@ -34,7 +34,6 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import {
 	outboundCause,
@@ -505,18 +504,14 @@ export const recordUsage = Effect.fn('record-usage.recordUsage')(function* (
 					event.outcome === 'success' &&
 					db
 				) {
-					const stamp = legacy(
-						'record-usage.recordUsage.stampFirstExecute',
-						() =>
-							stampFirstExecute(
+					const stamp = stampFirstExecute(
 								db,
 								{
 									stableUserId: event.userId,
 									at: timestamp,
 								},
 								env,
-							),
-					).pipe(
+							).pipe(
 						Effect.catch((error) =>
 							Effect.sync(() => {
 								console.warn('activation-stamp-execute-failed', error)

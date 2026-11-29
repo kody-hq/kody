@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -81,20 +80,16 @@ export const loadSavedPackageViewerAccess = Effect.fn(
 	ownerId: string
 }): Effect.fn.Return<SavedPackageViewerAccess | null, unknown> {
 	if (!input.viewer) return null
-	const binding = yield* legacy('repo.loadOrgBindingForOrg', () =>
-		loadOrgBindingForOrg(input.env.APP_DB, input.viewer!.userId, input.ownerId),
-	)
+	const binding = yield* loadOrgBindingForOrg(input.env.APP_DB, input.viewer!.userId, input.ownerId)
 	if (!binding) return null
-	const access = yield* legacy('authorize.computeEffectivePermissions', () =>
-		computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 			env: input.env,
 			request: deriveRequestContext({
 				user: input.viewer!,
 				source: { kind: 'session' },
 				orgBinding: binding,
 			}),
-		}),
-	)
+		})
 	return { access, binding }
 })
 
@@ -213,14 +208,12 @@ export const viewerCanExecutePackageApp = Effect.fn(
 	credential?: AppVisitSessionCredential | null
 }): Effect.fn.Return<boolean, unknown> {
 	if (!input.viewer) return false
-	const access = yield* legacy('authorize.checkAppVisitAccess', () =>
-		checkAppVisitAccess({
+	const access = yield* checkAppVisitAccess({
 			env: input.env,
 			callerRequest: visitSessionRequestFor(input.viewer!, input.credential),
 			ownerId: input.ownerId,
 			appId: input.appId,
-		}),
-	)
+		})
 	return access.allowed
 })
 
@@ -275,12 +268,10 @@ export const packageAppSessionCredentialIsLive = Effect.fn(
 }) {
 	const { credential } = input
 	if (credential.kind !== 'api-token' || !credential.id) return true
-	const record = yield* legacy('service.getApiTokenRecord', () =>
-		getApiTokenRecord({
+	const record = yield* getApiTokenRecord({
 			db: input.env.APP_DB,
 			userId: input.stableUserId,
 			tokenId: credential.id!,
-		}),
-	)
+		})
 	return record !== null && getApiTokenStatus(record) === 'active'
 })

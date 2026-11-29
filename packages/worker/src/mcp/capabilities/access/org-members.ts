@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import {
@@ -119,8 +118,7 @@ export const orgCreateCapability = defineDomainCapability(
 								ctx,
 								'org:write',
 							)
-							const created = yield* legacy('createOrg', () =>
-								createOrg({
+							const created = yield* createOrg({
 									db,
 									env: ctx.env,
 									slug: args.slug,
@@ -128,8 +126,7 @@ export const orgCreateCapability = defineDomainCapability(
 									profileVisibility: args.profile_visibility,
 									createdByUserId: user.userId,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 							const org = yield* requireLiveOrg(db, created.id)
 							return {
 								org: {
@@ -189,9 +186,7 @@ export const orgMemberListCapability = defineDomainCapability(
 								ctx,
 								'member:read',
 							)
-							const members = yield* legacy('listOrgMembers', () =>
-								listOrgMembers(db, request.org.id),
-							)
+							const members = yield* listOrgMembers(db, request.org.id)
 							return {
 								members: members.map((member) => ({
 									user_id: member.userId,
@@ -271,9 +266,7 @@ export const orgMemberUpdateCapability = defineDomainCapability(
 								)
 							}
 							const roleDenial = roleChangeDenial({
-								actor: yield* legacy('computeEffectivePermissions', () =>
-									computeEffectivePermissions({ env: ctx.env, request }),
-								),
+								actor: yield* computeEffectivePermissions({ env: ctx.env, request }),
 								currentRole: membership.role,
 								nextRole: args.role,
 							})
@@ -290,32 +283,26 @@ export const orgMemberUpdateCapability = defineDomainCapability(
 								}
 							}
 							if (args.role === 'owner' && membership.role !== 'owner') {
-								yield* legacy('assertCanAcceptFreeOrgOwnership', () =>
-									assertCanAcceptFreeOrgOwnership({
+								yield* assertCanAcceptFreeOrgOwnership({
 										db,
 										orgId: request.org.id,
 										userId,
-									}),
-								)
+									})
 							}
-							yield* legacy('updateOrgMemberRole', () =>
-								updateOrgMemberRole({
+							yield* updateOrgMemberRole({
 									db,
 									orgId: request.org.id,
 									userId,
 									role: args.role,
 									protectLastOwner: demotingOwner,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 							if (seatRole(membership.role) !== seatRole(args.role)) {
-								yield* legacy('syncSeatsAfterMembershipChange', () =>
-									syncSeatsAfterMembershipChange({
+								yield* syncSeatsAfterMembershipChange({
 										db,
 										env: ctx.env,
 										orgId: request.org.id,
-									}),
-								)
+									})
 							}
 							return { user_id: userId, role: args.role }
 						}),
@@ -375,15 +362,11 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 								userId,
 							)
 							if (!membership) {
-								const tombstone = yield* legacy(
-									'readTombstonedOrgMembership',
-									() =>
-										readTombstonedOrgMembership({
+								const tombstone = yield* readTombstonedOrgMembership({
 											db,
 											orgId: request.org.id,
 											userId,
-										}),
-								)
+										})
 								if (!tombstone) {
 									return yield* Effect.fail(
 										new McpCallerError(
@@ -392,38 +375,30 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 									)
 								}
 								const tombstoneDenial = removalDenial({
-									actor: yield* legacy('computeEffectivePermissions', () =>
-										computeEffectivePermissions({ env: ctx.env, request }),
-									),
+									actor: yield* computeEffectivePermissions({ env: ctx.env, request }),
 									targetRole: tombstone.role,
 								})
 								if (tombstoneDenial)
 									return yield* Effect.fail(new McpCallerError(tombstoneDenial))
-								yield* legacy('onMemberSoftRemoved', () =>
-									onMemberSoftRemoved({
+								yield* onMemberSoftRemoved({
 										env: ctx.env,
 										orgId: request.org.id,
 										userId,
 										deletedAt: tombstone.deletedAt,
 										resume: true,
 										audit: orgAuditWriterFromRequest(ctx.env, request),
-									}),
-								)
+									})
 								if (seatRole(tombstone.role)) {
-									yield* legacy('syncSeatsAfterMembershipChange', () =>
-										syncSeatsAfterMembershipChange({
+									yield* syncSeatsAfterMembershipChange({
 											db,
 											env: ctx.env,
 											orgId: request.org.id,
-										}),
-									)
+										})
 								}
 								return { user_id: userId, removed: true as const }
 							}
 							const removeDenial = removalDenial({
-								actor: yield* legacy('computeEffectivePermissions', () =>
-									computeEffectivePermissions({ env: ctx.env, request }),
-								),
+								actor: yield* computeEffectivePermissions({ env: ctx.env, request }),
 								targetRole: membership.role,
 							})
 							if (removeDenial)
@@ -440,23 +415,19 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 							const deletedAt = new Date(
 								yield* Clock.currentTimeMillis,
 							).toISOString()
-							yield* legacy('onMemberSoftRemoved', () =>
-								onMemberSoftRemoved({
+							yield* onMemberSoftRemoved({
 									env: ctx.env,
 									orgId: request.org.id,
 									userId,
 									deletedAt,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 							if (seatRole(membership.role)) {
-								yield* legacy('syncSeatsAfterMembershipChange', () =>
-									syncSeatsAfterMembershipChange({
+								yield* syncSeatsAfterMembershipChange({
 										db,
 										env: ctx.env,
 										orgId: request.org.id,
-									}),
-								)
+									})
 							}
 							return { user_id: userId, removed: true as const }
 						}),

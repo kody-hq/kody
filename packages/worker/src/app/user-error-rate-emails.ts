@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	kv as callKv,
@@ -156,8 +155,7 @@ const loadFailingRuns = Effect.fn('user-error-rate-emails.loadFailingRuns')(
 		let runs!: Array<RunRecord>
 		{
 			const outcome1 = yield* Effect.gen(function* () {
-				const page = yield* legacy('service.listRunRecords', () =>
-					listRunRecords({
+				const page = yield* listRunRecords({
 						env: input.env,
 						userId: ownerIdFromStored(input.userId),
 						filter: {
@@ -166,8 +164,7 @@ const loadFailingRuns = Effect.fn('user-error-rate-emails.loadFailingRuns')(
 							errorTriage: 'open',
 						},
 						limit: userErrorRateEmailRunScanLimit,
-					}),
-				)
+					})
 				runs = page.runs
 			}).pipe(
 				Effect.catchCause((cause) =>
@@ -217,9 +214,7 @@ const failingRunLabel = Effect.fn('user-error-rate-emails.failingRunLabel')(
 		if (input.run.packageId) {
 			{
 				const outcome2 = yield* Effect.gen(function* () {
-					const saved = yield* legacy('repo.getSavedPackageByIdInAnyOrg', () =>
-						getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.run.packageId!),
-					)
+					const saved = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.run.packageId!)
 					if (saved) {
 						const part = packageRunPart(input.run)
 						return [
@@ -328,10 +323,7 @@ const sendOneUserErrorRateEmail = Effect.fn(
 	let sendResult!: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
 	{
 		const outcome3 = yield* Effect.gen(function* () {
-			sendResult = yield* legacy(
-				'transactional-send-policy.sendGatedTransactionalEmail',
-				() =>
-					sendGatedTransactionalEmail({
+			sendResult = yield* sendGatedTransactionalEmail({
 						db: input.env.APP_DB,
 						config: {
 							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -347,8 +339,7 @@ const sendOneUserErrorRateEmail = Effect.fn(
 							html: email.html,
 							text: email.text,
 						},
-					}),
-			)
+					})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {

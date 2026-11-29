@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	IllegalStateTransitionError,
@@ -377,14 +376,12 @@ const scanOnePackage = Effect.fn('credential-inventory.scanOnePackage')(
 		unknown
 	> {
 		return yield* Effect.gen(function* () {
-			const loaded = yield* legacy('loadPackageSourceBySourceId', () =>
-				loadPackageSourceBySourceId({
+			const loaded = yield* loadPackageSourceBySourceId({
 					env: input.env,
 					baseUrl: input.baseUrl,
 					userId: input.savedPackage.userId,
 					sourceId: input.savedPackage.sourceId,
-				}),
-			)
+				})
 			if (loaded.source.published_commit == null) {
 				return { status: 'unpublished' as const, result: null }
 			}
@@ -461,12 +458,10 @@ export const runCredentialInventoryScanStep = Effect.fn(
 	if (run.status === 'complete') {
 		return { runId: run.id, complete: true, page: statuses }
 	}
-	const packages = yield* legacy('listSavedPackagesPage', () =>
-		listSavedPackagesPage(db, {
+	const packages = yield* listSavedPackagesPage(db, {
 			afterId: run.cursor,
 			limit,
-		}),
-	)
+		})
 	const statements: Array<D1PreparedStatement> = []
 	for (const savedPackage of packages) {
 		const item = yield* scanOnePackage({

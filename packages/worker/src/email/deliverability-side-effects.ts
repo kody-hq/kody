@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Shared side effects after a Cloudflare Email Sending lifecycle event:
@@ -285,13 +284,11 @@ export const applyDeliverabilitySideEffectsOnce = Effect.fn(
 			now,
 			onlyIf,
 		}
-		const cooldown = prepareEmailRecipientCooldownUpsert(failure)
-		const providers = yield* legacy('prepareRejectingProviderUpserts', () =>
-			prepareRejectingProviderUpserts({
+		const cooldown = yield* prepareEmailRecipientCooldownUpsert(failure)
+		const providers = yield* prepareRejectingProviderUpserts({
 				...failure,
 				fetchImpl: input.fetchImpl,
-			}),
-		)
+			})
 		yield* d1(
 			'deliverability-side-effects.applyDeliverabilitySideEffectsOnce.batch',
 			() =>
@@ -371,21 +368,17 @@ export const applyDeliverabilitySideEffects = Effect.fn(
 		(confirmCursor
 			? {
 					ownsEvent: () =>
-						legacy('transactionalDeliveryCursorMatches', () =>
-							transactionalDeliveryCursorMatches({
+						transactionalDeliveryCursorMatches({
 								db: input.db,
 								providerMessageId: confirmCursor.providerMessageId,
 								status: confirmCursor.status,
 								at: confirmCursor.at,
 							}),
-						),
 					deliveredWon: () =>
-						legacy('transactionalDeliveryCursorIsDelivered', () =>
-							transactionalDeliveryCursorIsDelivered({
+						transactionalDeliveryCursorIsDelivered({
 								db: input.db,
 								providerMessageId: confirmCursor.providerMessageId,
 							}),
-						),
 				}
 			: undefined)
 	const cursorStillOwnsEvent = Effect.fn(
@@ -398,41 +391,32 @@ export const applyDeliverabilitySideEffects = Effect.fn(
 		if (!(yield* cursorStillOwnsEvent())) return
 
 		if (input.deliveryStatus === 'delivered') {
-			yield* legacy('clearEmailRecipientCooldown', () =>
-				clearEmailRecipientCooldown({
+			yield* clearEmailRecipientCooldown({
 					db: input.db,
 					recipient: input.recipient,
-				}),
-			)
-			yield* legacy('clearRejectingProvidersForRecipient', () =>
-				clearRejectingProvidersForRecipient({
+				})
+			yield* clearRejectingProvidersForRecipient({
 					db: input.db,
 					recipient: input.recipient,
 					now,
 					fetchImpl: input.fetchImpl,
-				}),
-			)
-			yield* legacy('clearRecipientSuppression', () =>
-				clearRecipientSuppression({
+				})
+			yield* clearRecipientSuppression({
 					db: input.db,
 					recipient: input.recipient,
-				}),
-			)
+				})
 			return
 		}
 
-		yield* legacy('recordEmailRecipientCooldown', () =>
-			recordEmailRecipientCooldown({
+		yield* recordEmailRecipientCooldown({
 				db: input.db,
 				recipient: input.recipient,
 				status: input.deliveryStatus,
 				smtpResponse: input.smtpResponse,
 				smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
 				now,
-			}),
-		)
-		yield* legacy('recordRejectingProvidersForRecipient', () =>
-			recordRejectingProvidersForRecipient({
+			})
+		yield* recordRejectingProvidersForRecipient({
 				db: input.db,
 				recipient: input.recipient,
 				status: input.deliveryStatus,
@@ -440,11 +424,9 @@ export const applyDeliverabilitySideEffects = Effect.fn(
 				smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
 				now,
 				fetchImpl: input.fetchImpl,
-			}),
-		)
+			})
 		if (input.recordVerificationSuppression) {
-			yield* legacy('recordVerificationRecipientHardBounce', () =>
-				recordVerificationRecipientHardBounce({
+			yield* recordVerificationRecipientHardBounce({
 					db: input.db,
 					recipient: input.recipient,
 					status: input.deliveryStatus,
@@ -452,8 +434,7 @@ export const applyDeliverabilitySideEffects = Effect.fn(
 					smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
 					smtpStatusCode: input.smtpStatusCode,
 					now,
-				}),
-			)
+				})
 		}
 
 		// A newer delivered event may have claimed the cursor while we were
@@ -464,26 +445,20 @@ export const applyDeliverabilitySideEffects = Effect.fn(
 			!(yield* cursorStillOwnsEvent()) &&
 			(yield* guard.deliveredWon())
 		) {
-			yield* legacy('clearEmailRecipientCooldown', () =>
-				clearEmailRecipientCooldown({
+			yield* clearEmailRecipientCooldown({
 					db: input.db,
 					recipient: input.recipient,
-				}),
-			)
-			yield* legacy('clearRejectingProvidersForRecipient', () =>
-				clearRejectingProvidersForRecipient({
+				})
+			yield* clearRejectingProvidersForRecipient({
 					db: input.db,
 					recipient: input.recipient,
 					now,
 					fetchImpl: input.fetchImpl,
-				}),
-			)
-			yield* legacy('clearRecipientSuppression', () =>
-				clearRecipientSuppression({
+				})
+			yield* clearRecipientSuppression({
 					db: input.db,
 					recipient: input.recipient,
-				}),
-			)
+				})
 		}
 	}).pipe(
 		Effect.catchCause((cause) =>

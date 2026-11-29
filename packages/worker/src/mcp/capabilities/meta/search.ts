@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -221,8 +220,7 @@ export const searchCapability = defineDomainCapability(
 					() => import('#mcp/tools/search-execution.ts'),
 					{ timeout: Duration.infinity },
 				).pipe(Effect.mapError(outboundCause))
-				const execution = yield* legacy('runWithSearchDeadline', () =>
-					runWithSearchDeadline((signal) =>
+				const execution = yield* runWithSearchDeadline((signal) =>
 						executeSearchList({
 							signal,
 							env: ctx.env,
@@ -239,8 +237,7 @@ export const searchCapability = defineDomainCapability(
 							memoryContext: args.memoryContext,
 							...(domainFilter ? { domain: domainFilter } : {}),
 						}),
-					),
-				)
+					)
 				const contextNotices = yield* searchContextNotices(ctx)
 				const jevRerank = execution.result.telemetry.jevRerank
 				const jevRerankMs = execution.result.phaseTimings.jevRerankMs
@@ -312,13 +309,11 @@ const searchContextNotices = Effect.fn('meta.search.searchContextNotices')(
 						() => import('#universal/org-pages.ts'),
 						{ timeout: Duration.infinity },
 					).pipe(Effect.mapError(outboundCause))
-					const notices = yield* legacy('takeUndeliveredNotices', () =>
-						takeUndeliveredNotices(ctx.env.APP_DB, {
+					const notices = yield* takeUndeliveredNotices(ctx.env.APP_DB, {
 							userId,
 							orgId: org.id,
 							surface: 'search',
-						}),
-					)
+						})
 					return notices.map((notice) =>
 						noticePayload(
 							notice,

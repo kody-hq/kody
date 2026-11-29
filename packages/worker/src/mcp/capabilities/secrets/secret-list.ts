@@ -1,7 +1,6 @@
 // effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { listScopeIncludes } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -56,14 +55,12 @@ export const secretListCapability = defineDomainCapability(
 						})
 					const packageId = authorityPackageId?.trim() || null
 					const listScope = yield* loadSecretListScope(ctx, 'secret:use')
-					const listed = yield* legacy('listSecrets', () =>
-						listSecrets({
+					const listed = yield* listSecrets({
 							env: ctx.env,
 							userId: ownerIdFromCaller(ctx.callerContext),
 							scope: args.scope ?? null,
 							storageContext,
-						}),
-					)
+						})
 					const secrets = listed.filter((secret) =>
 						listScopeIncludes(listScope, secret.credentialId),
 					)
@@ -99,13 +96,11 @@ const filterSecretsForPackage = Effect.fn(
 }) {
 	const onList = (secret: ListedSecret) =>
 		secret.scope !== 'user' || secret.allowedPackages.includes(input.packageId)
-	const implicit = yield* legacy('packageHasImplicitUserSecretReadAccess', () =>
-		packageHasImplicitUserSecretReadAccess({
+	const implicit = yield* packageHasImplicitUserSecretReadAccess({
 			env: input.env,
 			userId: input.userId,
 			packageId: input.packageId,
-		}),
-	)
+		})
 	if (!implicit) return input.secrets.filter(onList)
 	const locked = (secret: ListedSecret) =>
 		!onList(secret) && secret.allowedPackages.length > 0
@@ -113,9 +108,7 @@ const filterSecretsForPackage = Effect.fn(
 	// Safety window (#4129): nothing is refused while it is open, so locked
 	// secrets stay listed.
 	if (
-		yield* legacy('isAllowedPackagesSafetyWindowActive', () =>
-			isAllowedPackagesSafetyWindowActive({ db: input.env.APP_DB }),
-		)
+		yield* isAllowedPackagesSafetyWindowActive({ db: input.env.APP_DB })
 	) {
 		return input.secrets
 	}

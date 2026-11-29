@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	buildConnectOauthChooserOptions,
 	type ConnectOauthChooserOption,
@@ -40,15 +39,9 @@ export const loadConnectOauthChooser = Effect.fn(
 }): Effect.fn.Return<{ options: Array<ConnectOauthChooserOption> }, unknown> {
 	const [saved, platformApps, marks] = yield* Effect.all(
 		[
-			legacy('connect-oauth-chooser.listJoinedIntegrations', () =>
-				listJoinedIntegrations({ env: input.env, userId: input.userId }),
-			),
-			legacy('connect-oauth-chooser.listAvailablePlatformApps', () =>
-				listAvailablePlatformApps({ env: input.env }),
-			),
-			legacy('connect-oauth-chooser.listPlatformProviderMarks', () =>
-				listPlatformProviderMarks({ db: input.env.APP_DB }),
-			),
+			listJoinedIntegrations({ env: input.env, userId: input.userId }),
+			listAvailablePlatformApps({ env: input.env }),
+			listPlatformProviderMarks({ db: input.env.APP_DB }),
 		],
 		{ concurrency: 'unbounded' },
 	)

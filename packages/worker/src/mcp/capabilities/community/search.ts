@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { communityListingCategories } from '#universal/community-categories.ts'
 import {
@@ -73,15 +72,13 @@ export const communitySearchCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
-				const listings = yield* legacy('searchCommunityListings', () =>
-					searchCommunityListings({
+				const listings = yield* searchCommunityListings({
 						env: ctx.env,
 						query: args.query,
 						limit: args.limit ?? 10,
 						sort: args.sort ?? defaultCommunityListingSort,
 						category: args.category,
-					}),
-				)
+					})
 				const noMatches = Boolean(args.query.trim()) && listings.length === 0
 				return {
 					outcome: noMatches ? ('no_matches' as const) : ('matches' as const),

@@ -6,7 +6,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import * as Sentry from '@sentry/cloudflare'
@@ -228,12 +227,10 @@ const loadPackageNeeds = Effect.fn('credential-detail.loadPackageNeeds')(
 		let sourcesById: Map<string, EntitySourceRow>
 		{
 			const completion4 = yield* Effect.gen(function* () {
-				const rows = yield* legacy('listEntitySourcesByIds', () =>
-					listEntitySourcesByIds(
+				const rows = yield* listEntitySourcesByIds(
 						input.env.APP_DB,
 						input.packages.map((pkg) => pkg.sourceId),
-					),
-				)
+					)
 				sourcesById = new Map(rows.map((row) => [row.id, row]))
 
 				return { kind: 'fallthrough' as const }

@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	OutboundCallError,
@@ -272,8 +271,7 @@ export const auditAdminCapabilityInvocation = Effect.fn(
 ) {
 	const actorEmail = yield* resolveAuditActorEmail(ctx)
 	const logAudit = (input: { result: 'success' | 'failure'; reason: string }) =>
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(ctx.env),
 				category: 'admin',
 				action: capabilityName,
@@ -281,8 +279,7 @@ export const auditAdminCapabilityInvocation = Effect.fn(
 				email: actorEmail,
 				path: '/mcp',
 				reason: input.reason,
-			}),
-		)
+			})
 	return yield* Effect.gen(function* () {
 		const result = yield* run
 		if (!options.skipSuccessAudit?.(result)) {

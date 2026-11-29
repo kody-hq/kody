@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	kv,
 	outboundCause,
@@ -172,10 +171,7 @@ export const sendBudgetHitEmail = Effect.fn(
 						Effect.fn('org-budget-hit-emails.sendOne')(function* (
 							recipient: typeof target,
 						) {
-							const sendResult = yield* legacy(
-								'org-budget-hit-emails.sendOne.sendGatedTransactionalEmail',
-								() =>
-									sendGatedTransactionalEmail({
+							const sendResult = yield* sendGatedTransactionalEmail({
 										db: input.db,
 										config: {
 											accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -191,8 +187,7 @@ export const sendBudgetHitEmail = Effect.fn(
 											html,
 											text,
 										},
-									}),
-							)
+									})
 							if (!sendResult.ok) {
 								console.warn('org-budget-hit-email-skipped', {
 									orgId: input.orgId,

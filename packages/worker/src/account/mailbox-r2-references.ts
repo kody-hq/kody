@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { MailboxEnv } from '#worker/email/mailbox-client.ts'
 import { listInternalUserEmailBlobReferences } from '#worker/email/mailbox-internal-read.ts'
@@ -127,10 +126,7 @@ export const listMailboxEmailObjectRefPage = Effect.fn(
 	},
 	unknown
 > {
-	const page = yield* legacy(
-		'account/mailbox-r2-references.listMailboxEmailObjectRefPage.listInternalUserEmailBlobReferences',
-		() => listInternalUserEmailBlobReferences(input),
-	)
+	const page = yield* listInternalUserEmailBlobReferences(input)
 	yield* assertMailboxBlobReferencePageAdvanced({
 		startAfter: input.startAfter,
 		page,
@@ -169,16 +165,12 @@ const visitMailboxBlobReferencePages = Effect.fn(
 	let startAfter: string | null = null
 	const seenCursors = new Set<string>()
 	while (true) {
-		const page = yield* legacy(
-			'account/mailbox-r2-references.visitMailboxBlobReferencePages.listInternalUserEmailBlobReferences',
-			() =>
-				listInternalUserEmailBlobReferences({
+		const page = yield* listInternalUserEmailBlobReferences({
 					env: input.env,
 					ownerId: input.ownerId,
 					pageSize: 500,
 					startAfter,
-				}),
-		)
+				})
 		input.visit(page)
 		if (!page.truncated) return undefined
 		yield* assertMailboxBlobReferencePageAdvanced({

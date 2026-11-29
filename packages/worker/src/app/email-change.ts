@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import {
 	d1,
@@ -69,9 +68,7 @@ export const createEmailChangeVerification = Effect.fn(
 }) {
 	const db = createDb(input.env.APP_DB)
 	const token = generateEmailChangeToken()
-	const tokenHash = yield* legacy('email-change.hashVerificationToken', () =>
-		hashVerificationToken(token),
-	)
+	const tokenHash = yield* hashVerificationToken(token)
 	const expiresAt = (yield* Clock.currentTimeMillis) + emailChangeTokenExpiryMs
 
 	yield* d1('email-change.run', () =>
@@ -128,8 +125,7 @@ export const createEmailChangeVerification = Effect.fn(
 	{
 		const attempt = yield* Effect.exit(
 			Effect.gen(function* () {
-				return yield* legacy('email-change.sendGatedTransactionalEmail', () =>
-					sendGatedTransactionalEmail({
+				return yield* sendGatedTransactionalEmail({
 						db: input.env.APP_DB,
 						config: {
 							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -145,8 +141,7 @@ export const createEmailChangeVerification = Effect.fn(
 							html: email.html,
 							text: email.text,
 						},
-					}),
-				)
+					})
 			}),
 		)
 		if (Exit.isFailure(attempt)) {
@@ -218,9 +213,7 @@ export const verifyEmailChangeToken = Effect.fn(
 	const token = typeof input.token === 'string' ? input.token.trim() : ''
 	if (!token) return { ok: false, reason: 'missing_token' }
 
-	const tokenHash = yield* legacy('email-change.hashVerificationToken', () =>
-		hashVerificationToken(token),
-	)
+	const tokenHash = yield* hashVerificationToken(token)
 	const record = yield* d1('email-change.first', () =>
 		input.db
 			.prepare(
@@ -263,17 +256,13 @@ export const verifyEmailChangeToken = Effect.fn(
 	).pipe(Effect.mapError(outboundCause))
 	if (existing) return { ok: false, reason: 'email_conflict' }
 	if (
-		yield* legacy('email-change.isEmailReservedForOtherAccount', () =>
-			isEmailReservedForOtherAccount(input.db, newEmail, record.user_id),
-		)
+		yield* isEmailReservedForOtherAccount(input.db, newEmail, record.user_id)
 	) {
 		return { ok: false, reason: 'email_conflict' }
 	}
-	const emailDecision = yield* legacy('email-change.assessAccountEmail', () =>
-		assessAccountEmail(newEmail, {
+	const emailDecision = yield* assessAccountEmail(newEmail, {
 			allowExampleDomain: input.allowExampleDomain,
-		}),
-	)
+		})
 	if (!emailDecision.ok) {
 		return {
 			ok: false,
@@ -337,29 +326,21 @@ export const verifyEmailChangeToken = Effect.fn(
 			.run(),
 	).pipe(Effect.mapError(outboundCause))
 
-	yield* legacy('email-change.claimAccountEmail', () =>
-		claimAccountEmail(input.db, {
+	yield* claimAccountEmail(input.db, {
 			userId: record.user_id,
 			email: record.email,
 			now,
-		}),
-	)
-	yield* legacy('email-change.claimAccountEmail', () =>
-		claimAccountEmail(input.db, {
+		})
+	yield* claimAccountEmail(input.db, {
 			userId: record.user_id,
 			email: newEmail,
 			now,
-		}),
-	)
-	yield* legacy(
-		'email-change.reconcileDestinationsAfterIdentityEmailChange',
-		() =>
-			reconcileDestinationsAfterIdentityEmailChange({
+		})
+	yield* reconcileDestinationsAfterIdentityEmailChange({
 				db: input.db,
 				userId: record.user_id,
 				newEmail,
-			}),
-	)
+			})
 
 	return {
 		ok: true,
@@ -418,10 +399,7 @@ export const notifyFormerAddressOfEmailChange = Effect.fn(
 	})
 
 	yield* Effect.gen(function* () {
-		const sendResult = yield* legacy(
-			'email-change.sendGatedTransactionalEmail',
-			() =>
-				sendGatedTransactionalEmail({
+		const sendResult = yield* sendGatedTransactionalEmail({
 					db: input.env.APP_DB,
 					config: {
 						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -437,8 +415,7 @@ export const notifyFormerAddressOfEmailChange = Effect.fn(
 						html: email.html,
 						text: email.text,
 					},
-				}),
-		)
+				})
 		if (!sendResult.ok) {
 			console.warn(
 				'email-changed-security-notice-skipped',

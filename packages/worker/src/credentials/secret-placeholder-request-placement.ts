@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Publish check for credential placeholders a fetch sends in a request body,
  * URL path, URL query, or whole URL. The fetch gateway fills those parts only
@@ -78,9 +77,7 @@ export const findSecretPlaceholderRequestPlacements = Effect.fn(
 	files: Record<string, string>,
 ): Effect.fn.Return<Array<SecretPlaceholderRequestPlacementHit>, unknown> {
 	return secretPlaceholderRequestPlacementsOf(
-		yield* legacy('scanPackageCredentials', () =>
-			scanPackageCredentials({ files, slots: undefined, sites: true }),
-		),
+		yield* scanPackageCredentials({ files, slots: undefined, sites: true }),
 	)
 })
 

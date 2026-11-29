@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -47,13 +46,11 @@ export const orgDeleteCapability = defineDomainCapability(
 						),
 					)
 				}
-				return yield* legacy('softDeleteOrg', () =>
-					softDeleteOrg({
+				return yield* softDeleteOrg({
 						env: ctx.env,
 						orgId: request.org.id,
 						actorUserId: user.userId,
-					}),
-				)
+					})
 			})
 		},
 	},

@@ -1,6 +1,5 @@
 // effect-edge: Promise callback for a framework or external API
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as DateTime from 'effect/DateTime'
@@ -246,25 +245,17 @@ const loadPackageExportsAndPublishedVersion = Effect.fn(
 > {
 	void input.requestUrl
 	return yield* Effect.gen(function* () {
-		const source = yield* legacy(
-			'account-packages-data.loadPackageSourceRowForUser',
-			() =>
-				loadPackageSourceRowForUser({
+		const source = yield* loadPackageSourceRowForUser({
 					env: input.env,
 					userId: input.userId,
 					sourceId: input.sourceId,
-				}),
-		)
-		const published = yield* legacy(
-			'account-packages-data.loadPublishedEntityManifest',
-			() =>
-				loadPublishedEntityManifest({
+				})
+		const published = yield* loadPublishedEntityManifest({
 					env: input.env,
 					userId: input.userId,
 					sourceId: input.sourceId,
 					source,
-				}),
-		)
+				})
 		const manifest = parseAuthoredPackageJson({
 			content: published.content,
 			manifestPath: source.manifest_path,
@@ -296,10 +287,7 @@ const resolveOwnerPendingCommit = Effect.fn(
 	}
 	if (!source.repo_id) return { commit: null, known: true }
 	return yield* Effect.gen(function* () {
-		const head = yield* legacy(
-			'account-packages-data.resolveFreshArtifactSourceHead',
-			() => resolveFreshArtifactSourceHead(input.env, source.repo_id),
-		)
+		const head = yield* resolveFreshArtifactSourceHead(input.env, source.repo_id)
 		return { commit: head.commit, known: true }
 	}).pipe(
 		Effect.catchCause(() =>
@@ -329,9 +317,7 @@ const toDetail = Effect.fn('account-packages-data.toDetail')(function* (input: {
 					userId: input.userId,
 					sourceId: input.record.sourceId,
 				}),
-				legacy('account-packages-data.getEntitySourceById', () =>
-					getEntitySourceById(input.env.APP_DB, input.record.sourceId),
-				).pipe(
+				getEntitySourceById(input.env.APP_DB, input.record.sourceId).pipe(
 					Effect.flatMap(
 						Effect.fnUntraced(function* (source: EntitySourceRow | null) {
 							const ownedSource =
@@ -351,14 +337,10 @@ const toDetail = Effect.fn('account-packages-data.toDetail')(function* (input: {
 				),
 				input.record.sourceListingId == null
 					? Effect.succeed(null)
-					: legacy(
-							'account-packages-data.getCommunityForkByForkedPackageId',
-							() =>
-								getCommunityForkByForkedPackageId(input.env.APP_DB, {
+					: getCommunityForkByForkedPackageId(input.env.APP_DB, {
 									forkerUserId: input.userId,
 									forkedPackageId: input.record.id,
 								}),
-						),
 				loadPackageCreditAttributionRow({
 					env: input.env,
 					stableUserId: input.userId,
@@ -442,15 +424,13 @@ const loadUnpublishedPackageCommits = Effect.fn(
 		return null
 	}
 	return yield* Effect.gen(function* () {
-		return yield* legacy('account-packages-data.listArtifactCommitsAfter', () =>
-			listArtifactCommitsAfter({
+		return yield* listArtifactCommitsAfter({
 				env: input.env,
 				repoId: sourceRepoId,
 				head: pendingCommit,
 				after: input.publishedCommit,
 				limit: unpublishedCommitPickerLimit,
-			}),
-		)
+			})
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.sync(() => {
@@ -503,10 +483,7 @@ const countUnpublishedPackageChanges = Effect.fn(
 			{ concurrency: 'unbounded' },
 		)
 		if (!publishedFiles.resolved || !pendingFiles.resolved) return null
-		const diff = yield* legacy(
-			'account-packages-data.buildPublishCommitDiff',
-			() => buildPublishCommitDiff(publishedFiles.files, pendingFiles.files),
-		)
+		const diff = yield* buildPublishCommitDiff(publishedFiles.files, pendingFiles.files)
 		return diff.files.length + diff.omittedCount
 	}).pipe(Effect.catchCause(() => Effect.succeed(null)))
 })
@@ -525,32 +502,24 @@ const loadPublishCompareTreeForCount = Effect.fn(
 > {
 	const { commit, sourceRepoId } = input
 	if (!commit) return { files: {}, resolved: false }
-	const publicTree = yield* legacy(
-		'account-packages-data.loadPublicTreeFiles',
-		() =>
-			loadPublicTreeFiles({
+	const publicTree = yield* loadPublicTreeFiles({
 				env: input.env,
 				request: new Request(input.requestUrl),
 				sourceId: input.sourceId,
 				sourceRepoId: input.sourceRepoId,
 				commit,
 				pinnedCommit: commit,
-			}),
-	)
+			})
 	if (Object.keys(publicTree.files).length > 0) {
 		return { files: publicTree.files, resolved: true }
 	}
 	if (!sourceRepoId) return { files: {}, resolved: false }
 	return yield* Effect.gen(function* () {
-		const files = yield* legacy(
-			'account-packages-data.readArtifactTreeAtCommit',
-			() =>
-				readArtifactTreeAtCommit({
+		const files = yield* readArtifactTreeAtCommit({
 					env: input.env,
 					repoId: sourceRepoId,
 					commit,
-				}),
-		)
+				})
 		if (files == null) return { files: {}, resolved: false }
 		return { files, resolved: true }
 	}).pipe(
@@ -584,20 +553,13 @@ const loadPackageCreditAttributionRow = Effect.fn(
 		).pipe(Effect.mapError(outboundCause))
 		if (!userRow) return null
 		const now = yield* DateTime.nowAsDate
-		const entitlement = yield* legacy(
-			'account-packages-data.resolveUserEntitlementFromRow',
-			() =>
-				resolveUserEntitlementFromRow({
+		const entitlement = yield* resolveUserEntitlementFromRow({
 					db: input.env.APP_DB,
 					stableUserId: input.stableUserId,
 					row: userRow,
 					now,
-				}),
-		)
-		const computeOverage = yield* legacy(
-			'account-packages-data.readAccountComputeOverage',
-			() =>
-				readAccountComputeOverage({
+				})
+		const computeOverage = yield* readAccountComputeOverage({
 					db: input.env.APP_DB,
 					stableUserId: input.stableUserId,
 					plan: entitlement.plan,
@@ -605,19 +567,14 @@ const loadPackageCreditAttributionRow = Effect.fn(
 					creditWallet: entitlement.creditWallet,
 					limitOverrides: entitlement.limitOverrides,
 					now,
-				}),
-		)
-		const breakdown = yield* legacy(
-			'account-packages-data.loadCreditAttributionBreakdown',
-			() =>
-				loadCreditAttributionBreakdown({
+				})
+		const breakdown = yield* loadCreditAttributionBreakdown({
 					db: input.env.APP_DB,
 					stableUserId: input.stableUserId,
 					username: input.username,
 					computeOverage,
 					now,
-				}),
-		)
+				})
 		const attribution = creditAttributionForPackage(breakdown, input.packageId)
 		if (!attribution) return null
 		if (
@@ -660,14 +617,10 @@ const loadActiveCommunityListingState = Effect.fn(
 	packageId: string
 	publishedCommit: string | null | undefined
 }) {
-	const listing = yield* legacy(
-		'account-packages-data.getCommunityListingByOwnerAndPackage',
-		() =>
-			getCommunityListingByOwnerAndPackage(input.db, {
+	const listing = yield* getCommunityListingByOwnerAndPackage(input.db, {
 				ownerUserId: input.userId,
 				packageId: input.packageId,
-			}),
-	)
+			})
 	const hasCommunityListing = listing?.status === 'active'
 	return {
 		hasCommunityListing,
@@ -696,37 +649,24 @@ export const loadAccountPackageDetail = Effect.fn(
 }): Effect.fn.Return<AccountPackageDetail | null, unknown> {
 	const { kodyId, packageId } = input
 	const record = kodyId
-		? yield* legacy(
-				'account-packages-data.resolveSavedPackageRefWithCommunityProvenance',
-				() =>
-					resolveSavedPackageRefWithCommunityProvenance(input.env.APP_DB, {
+		? yield* resolveSavedPackageRefWithCommunityProvenance(input.env.APP_DB, {
 						userId: input.userId,
 						ref: kodyId,
 						match: 'slug',
-					}),
-			)
+					})
 		: packageId
-			? yield* legacy(
-					'account-packages-data.getSavedPackageWithCommunityProvenanceById',
-					() =>
-						getSavedPackageWithCommunityProvenanceById(input.env.APP_DB, {
+			? yield* getSavedPackageWithCommunityProvenanceById(input.env.APP_DB, {
 							userId: input.userId,
 							packageId,
-						}),
-				)
+						})
 			: null
 	if (!record) return null
-	const [enriched] = yield* legacy(
-		'account-packages-data.applySavedPackageForkListingAncestry',
-		() =>
-			applySavedPackageForkListingAncestry({
+	const [enriched] = yield* applySavedPackageForkListingAncestry({
 				env: input.env,
 				records: [record],
-			}),
-	)
+			})
 	if (!enriched) return null
-	return yield* legacy('account-packages-data.recordServerTiming', () =>
-		recordServerTiming('owner-package', () => {
+	return yield* recordServerTiming('owner-package', () => {
 			return runEdge(
 				Effect.gen(function* () {
 					return yield* toDetailWithListingState({
@@ -738,8 +678,7 @@ export const loadAccountPackageDetail = Effect.fn(
 					})
 				}),
 			)
-		}),
-	)
+		})
 })
 
 /**
@@ -783,15 +722,11 @@ const toDetailWithListingState = Effect.fn(
 				ownerUsername: input.username,
 			}),
 			input.username
-				? legacy(
-						'account-packages-data.loadOnePackageUnmappableCredentials',
-						() =>
-							loadOnePackageUnmappableCredentials({
+				? loadOnePackageUnmappableCredentials({
 								env: input.env,
 								orgId: input.userId,
 								packageId: input.record.id,
-							}),
-					).pipe(Effect.map(knownUnmappableCredentials))
+							}).pipe(Effect.map(knownUnmappableCredentials))
 				: Effect.succeed([]),
 		],
 		{ concurrency: 'unbounded' },
@@ -864,9 +799,7 @@ const loadHeldForApprovalForOwner = Effect.fn(
 	ownerUserId: string
 }): Effect.fn.Return<HeldForApproval | null, unknown> {
 	return yield* Effect.gen(function* () {
-		return yield* legacy('account-packages-data.loadHeldForApproval', () =>
-			loadHeldForApproval(input),
-		)
+		return yield* loadHeldForApproval(input)
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.sync(() => {
@@ -888,14 +821,10 @@ export const loadPackageCapabilityAllowanceForOwner = Effect.fn(
 }): Effect.fn.Return<Array<string> | undefined, unknown> {
 	if (typeof input.env.APP_DB?.prepare !== 'function') return undefined
 	return yield* Effect.gen(function* () {
-		return yield* legacy(
-			'account-packages-data.loadPackageAppCapabilityAllowance',
-			() =>
-				loadPackageAppCapabilityAllowance(input.env.APP_DB, {
+		return yield* loadPackageAppCapabilityAllowance(input.env.APP_DB, {
 					packageId: input.packageId,
 					publishedCommit: input.publishedCommit,
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.sync(() => {
@@ -922,15 +851,11 @@ export const loadPackageCookieWarningsForOwner = Effect.fn(
 		return undefined
 	}
 	return yield* Effect.gen(function* () {
-		return yield* legacy(
-			'account-packages-data.listPackageAppCookieWarnings',
-			() =>
-				listPackageAppCookieWarnings({
+		return yield* listPackageAppCookieWarnings({
 					db: input.env.APP_DB,
 					packageId: input.packageId,
 					now: input.now,
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.sync(() => {
@@ -950,10 +875,7 @@ const loadPackageCustomDomains = Effect.fn(
 )(function* (env: Env, packageId: string) {
 	if (typeof env.APP_DB?.prepare !== 'function') return undefined
 	return yield* Effect.gen(function* () {
-		return yield* legacy(
-			'account-packages-data.listPackageAppCustomDomainViewsForPackage',
-			() => listPackageAppCustomDomainViewsForPackage({ env, packageId }),
-		)
+		return yield* listPackageAppCustomDomainViewsForPackage({ env, packageId })
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.sync(() => {
@@ -974,9 +896,7 @@ const resolveOwnerIsPersonal = Effect.fn(
 )(function* (db: D1Database, userId: string) {
 	if (typeof db?.prepare !== 'function') return true
 	return yield* Effect.gen(function* () {
-		return yield* legacy('account-packages-data.isPersonalOrg', () =>
-			isPersonalOrg(db, userId),
-		)
+		return yield* isPersonalOrg(db, userId)
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.sync(() => {
@@ -1022,8 +942,7 @@ export const loadAccountPackagesData = Effect.fn(
 
 	const [{ items, total }, selectedRecord] = yield* Effect.all(
 		[
-			legacy('account-packages-data.searchSavedPackagesByUserId', () =>
-				searchSavedPackagesByUserId(input.env.APP_DB, {
+			searchSavedPackagesByUserId(input.env.APP_DB, {
 					userId,
 					query,
 					hasApp: appFilterToHasApp(appFilter),
@@ -1031,47 +950,30 @@ export const loadAccountPackagesData = Effect.fn(
 					limit: pageSize,
 					offset,
 				}),
-			),
 			selectedPackageId
-				? legacy(
-						'account-packages-data.getSavedPackageWithCommunityProvenanceById',
-						() =>
-							getSavedPackageWithCommunityProvenanceById(input.env.APP_DB, {
+				? getSavedPackageWithCommunityProvenanceById(input.env.APP_DB, {
 								userId: selectedOwnerUserId,
 								packageId: selectedPackageId,
-							}),
-					)
+							})
 				: Effect.succeed(null),
 		],
 		{ concurrency: 'unbounded' },
 	)
 	const [provenanceRecords, selectedPackage] = yield* Effect.all(
 		[
-			legacy(
-				'account-packages-data.listSavedPackageCommunityProvenanceByIds',
-				() =>
-					listSavedPackageCommunityProvenanceByIds(input.env.APP_DB, {
+			listSavedPackageCommunityProvenanceByIds(input.env.APP_DB, {
 						userId,
 						packageIds: items.map((item) => item.id),
-					}),
-			).pipe(
+					}).pipe(
 				Effect.flatMap((records) =>
-					legacy(
-						'account-packages-data.applySavedPackageForkListingAncestry',
-						() =>
-							applySavedPackageForkListingAncestry({ env: input.env, records }),
-					),
+					applySavedPackageForkListingAncestry({ env: input.env, records }),
 				),
 			),
 			selectedRecord
-				? legacy(
-						'account-packages-data.applySavedPackageForkListingAncestry',
-						() =>
-							applySavedPackageForkListingAncestry({
+				? applySavedPackageForkListingAncestry({
 								env: input.env,
 								records: [selectedRecord],
-							}),
-					).pipe(
+							}).pipe(
 						Effect.flatMap(([enrichedSelected]) =>
 							enrichedSelected
 								? toDetailWithListingState({

@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -127,16 +126,14 @@ export const adminPackageJobAttributionRepairCapability =
 						ctx,
 						'adminPackageJobAttributionRepair',
 						Effect.gen(function* () {
-							const result = yield* legacy('repairPackageJobAttribution', () =>
-								repairPackageJobAttribution({
+							const result = yield* repairPackageJobAttribution({
 									env: ctx.env,
 									target,
 									jobId: args.jobId,
 									expectedRecordedCommit: args.expectedRecordedCommit,
 									expectedServingCommit: args.expectedServingCommit,
 									apply: args.apply === true,
-								}),
-							).pipe(
+								}).pipe(
 								Effect.mapError(
 									(error: unknown) =>
 										new Error(`${targetReason} job_attribution_repair_failed`, {

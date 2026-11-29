@@ -5,7 +5,6 @@
  * picks) do not follow, and the result lists the ones Kody stores.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -57,15 +56,13 @@ export const renameOrgCredential = Effect.fn(
 		return yield* Effect.fail(new McpCallerError('Enter a new name.'))
 	switch (credential.kind) {
 		case 'secret': {
-			const accountSecret = yield* legacy('findSecret', () =>
-				findSecret({
+			const accountSecret = yield* findSecret({
 					env: input.env,
 					userId: input.orgId,
 					name: previousName,
 					scope: 'user',
 					includeExpired: true,
-				}),
-			)
+				})
 			if (accountSecret.credentialId !== credential.id) {
 				return yield* Effect.fail(
 					new McpCallerError(
@@ -74,29 +71,25 @@ export const renameOrgCredential = Effect.fn(
 				)
 			}
 			assertPlaceholderSecretName(toName)
-			const renamed = yield* legacy('renameSecret', () =>
-				renameSecret({
+			const renamed = yield* renameSecret({
 					env: input.env,
 					userId: input.orgId,
 					scope: 'user',
 					fromName: previousName,
 					toName,
 					audit: input.audit,
-				}),
-			)
+				})
 			return {
 				name: renamed.name,
 				previousName,
 				knownReferences:
 					previousName === renamed.name
 						? []
-						: yield* legacy('listKnownSecretNameReferences', () =>
-								listKnownSecretNameReferences({
+						: yield* listKnownSecretNameReferences({
 									db: input.env.APP_DB,
 									orgId: input.orgId,
 									name: previousName,
 								}),
-							),
 				note: secretRenameNameReferencesNote,
 			}
 		}
@@ -104,24 +97,20 @@ export const renameOrgCredential = Effect.fn(
 		case 'mcp-server': {
 			let name = toName
 			if (credential.kind === 'integration') {
-				yield* legacy('renameIntegrationConnection', () =>
-					renameIntegrationConnection({
+				yield* renameIntegrationConnection({
 						env: input.env,
 						userId: input.orgId,
 						credentialId: credential.id,
 						fromName: previousName,
 						toName,
-					}),
-				)
+					})
 			} else {
-				name = (yield* legacy('renameMcpServer', () =>
-					renameMcpServer({
+				name = (yield* renameMcpServer({
 						env: input.env,
 						userId: input.orgId,
 						id: credential.id,
 						name: toName,
-					}),
-				)).name
+					})).name
 			}
 			if (name !== previousName) {
 				bumpUsableCredentialsGeneration(input.env.APP_DB)

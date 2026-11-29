@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	runAppDbBatchWithOrgAudit,
 	type OrgAuditWriter,
@@ -112,8 +111,7 @@ export const updateOrgSessionAnalytics = Effect.fn(
 		: deleteOrgSessionAnalyticsStatements(db, input.orgId, {
 				onlyWhenState: previous,
 			})
-	const { changed } = yield* legacy('runAppDbBatchWithOrgAudit', () =>
-		runAppDbBatchWithOrgAudit({
+	const { changed } = yield* runAppDbBatchWithOrgAudit({
 			appDb: db,
 			audit: input.audit,
 			statements: [...deletes, update],
@@ -126,8 +124,7 @@ export const updateOrgSessionAnalytics = Effect.fn(
 					previous_session_analytics: previous,
 				},
 			},
-		}),
-	)
+		})
 	if (!changed) {
 		return {
 			ok: false,

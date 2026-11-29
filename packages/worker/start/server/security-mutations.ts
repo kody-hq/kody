@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -21,9 +20,7 @@ export const deletePasskey = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('deleteAccountPasskey', () =>
-							deleteAccountPasskey({ ...context, ...data }),
-						)
+						const result = yield* deleteAccountPasskey({ ...context, ...data })
 						if ('error' in result)
 							return yield* Effect.fail(new Error(result.error))
 						return result
@@ -47,9 +44,7 @@ export const renamePasskey = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('renameAccountPasskey', () =>
-							renameAccountPasskey({ ...context, ...data }),
-						)
+						const result = yield* renameAccountPasskey({ ...context, ...data })
 						if ('error' in result)
 							return yield* Effect.fail(new Error(result.error))
 						return result
@@ -73,9 +68,7 @@ export const startTwoFactorSetup = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('startAccountTwoFactorSetup', () =>
-							startAccountTwoFactorSetup({ ...context, ...data }),
-						)
+						const result = yield* startAccountTwoFactorSetup({ ...context, ...data })
 						if ('retryAfter' in result) {
 							const { setResponseHeader } = yield* loadServerModule(
 								'@tanstack/react-start/server',
@@ -104,9 +97,7 @@ export const confirmTwoFactorSetup = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('confirmAccountTwoFactorSetup', () =>
-							confirmAccountTwoFactorSetup({ ...context, ...data }),
-						)
+						const result = yield* confirmAccountTwoFactorSetup({ ...context, ...data })
 						if ('retryAfter' in result) {
 							const { setResponseHeader } = yield* loadServerModule(
 								'@tanstack/react-start/server',
@@ -135,9 +126,7 @@ export const cancelTwoFactorSetup = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('cancelAccountTwoFactorSetup', () =>
-							cancelAccountTwoFactorSetup({ ...context, ...data }),
-						)
+						const result = yield* cancelAccountTwoFactorSetup({ ...context, ...data })
 						if ('retryAfter' in result) {
 							const { setResponseHeader } = yield* loadServerModule(
 								'@tanstack/react-start/server',
@@ -166,9 +155,7 @@ export const disableTwoFactor = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('disableAccountTwoFactor', () =>
-							disableAccountTwoFactor({ ...context, ...data }),
-						)
+						const result = yield* disableAccountTwoFactor({ ...context, ...data })
 						if ('retryAfter' in result) {
 							const { setResponseHeader } = yield* loadServerModule(
 								'@tanstack/react-start/server',
@@ -206,9 +193,7 @@ export const changePassword = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('changeAccountPassword', () =>
-							changeAccountPassword({ ...context, body: data }),
-						)
+						const result = yield* changeAccountPassword({ ...context, body: data })
 						if (result.sessionCookie)
 							setResponseHeader('Set-Cookie', result.sessionCookie)
 						if (result.retryAfter)
@@ -249,19 +234,15 @@ export const deleteOwnAccount = createServerFn({ method: 'POST' })
 				)
 				const request = getRequest()
 				const bindings = getEnv(env)
-				const user = yield* legacy('readAuthenticatedAppUserForDeletion', () =>
-					readAuthenticatedAppUserForDeletion(request, bindings),
-				)
+				const user = yield* readAuthenticatedAppUserForDeletion(request, bindings)
 				if (!user) return yield* Effect.fail(new Error('Please sign in again.'))
 				// Deletion acquires its exclusive lifecycle lock itself, never a normal write lease.
-				const result = yield* legacy('deleteAccount', () =>
-					deleteAccount({
+				const result = yield* deleteAccount({
 						env: bindings,
 						request,
 						user,
 						body: data,
-					}),
-				)
+					})
 				if ('sessionCookie' in result && result.sessionCookie)
 					setResponseHeader('Set-Cookie', result.sessionCookie)
 				return result.payload
@@ -292,9 +273,7 @@ export const signOut = createServerFn({ method: 'POST' }).handler(() =>
 			setAuthSessionSecret(getEnv(env).COOKIE_SECRET)
 			setResponseHeader(
 				'Set-Cookie',
-				yield* legacy('destroyAuthCookie', () =>
-					destroyAuthCookie(isSecureRequest(getRequest())),
-				),
+				yield* destroyAuthCookie(isSecureRequest(getRequest())),
 			)
 			return { ok: true }
 		}),

@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { recordRawSkillRead } from '#app/package-skill-reads.ts'
 import { anonymousPersonalizedJsonCacheHeaders } from '#app/anonymous-html-cache.ts'
 import {
@@ -131,17 +130,11 @@ export function createCommunityPackageRawHandler(env: Env) {
 				}
 				const selectedPath = readRawSelectedPath(params.relativePath)
 				if (selectedPath == null) return rawNotFound()
-				const viewer = yield* legacy(
-					'package-files-raw.createCommunityPackageRawHandler.resolvePackageFileRawViewer',
-					() => resolvePackageFileRawViewer({ env, request }),
-				)
+				const viewer = yield* resolvePackageFileRawViewer({ env, request })
 				if (viewer.kind === 'invalid') {
 					return rawInvalidCredentials(viewer.error)
 				}
-				const result = yield* legacy(
-					'package-files-raw.createCommunityPackageRawHandler.loadAccessiblePackageFileRaw',
-					() =>
-						loadAccessiblePackageFileRaw({
+				const result = yield* loadAccessiblePackageFileRaw({
 							env,
 							request,
 							username: params.username,
@@ -151,13 +144,9 @@ export function createCommunityPackageRawHandler(env: Env) {
 							...(viewer.kind === 'token'
 								? { viewer: viewer.user, viewerOrgId: viewer.orgId }
 								: {}),
-						}),
-				)
+						})
 				if (result.kind === 'ok')
-					yield* legacy(
-						'package-files-raw.createCommunityPackageRawHandler.recordRawSkillRead',
-						() =>
-							recordRawSkillRead({
+					yield* recordRawSkillRead({
 								env,
 								request,
 								resource: result.skillReadResource,
@@ -167,8 +156,7 @@ export function createCommunityPackageRawHandler(env: Env) {
 									viewer.kind === 'token' && viewer.user
 										? viewer.callerContext
 										: undefined,
-							}),
-					).pipe(
+							}).pipe(
 						Effect.catch((error: unknown) =>
 							Effect.sync(() => {
 								// Analytics only: never fail a read the caller is authorized for.
@@ -196,16 +184,12 @@ export function createCommunityDetailRawHandler(env: Env) {
 				}
 				const selectedPath = readRawSelectedPath(params.relativePath)
 				if (selectedPath == null) return rawNotFound()
-				const result = yield* legacy(
-					'package-files-raw.createCommunityDetailRawHandler.loadCommunityPackageFileRaw',
-					() =>
-						loadCommunityPackageFileRaw({
+				const result = yield* loadCommunityPackageFileRaw({
 							env,
 							request,
 							listingId: params.listingId,
 							selectedPath,
-						}),
-				)
+						})
 				return respondRaw({ request, result })
 			}),
 		)

@@ -3,7 +3,6 @@ import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -33,10 +32,7 @@ export function createYoutubeThumbHandler(env: Env) {
 				if (!isYoutubeVideoId(videoId)) {
 					return notFound()
 				}
-				const allowed = yield* legacy(
-					'youtube-thumb.createYoutubeThumbHandler.resolveYoutubeWatchAllowedVideoIds',
-					() => resolveYoutubeWatchAllowedVideoIds({ env }),
-				)
+				const allowed = yield* resolveYoutubeWatchAllowedVideoIds({ env })
 				if (!allowed.includes(videoId)) {
 					return notFound()
 				}

@@ -166,9 +166,7 @@ const verifyRequestHmac = Effect.fn('webhooks.challenge.verifyRequestHmac')(
 			encoding: input.prove.encoding,
 			prefix: input.prove.prefix,
 		})
-		return yield* legacy('shared.timingSafeEqualString', () =>
-			timingSafeEqualString(expected, provided.trim()),
-		)
+		return yield* timingSafeEqualString(expected, provided.trim())
 	},
 )
 
@@ -335,9 +333,7 @@ const handleNormalizedSubscriptionChallenge = Effect.fn(
 				resolveSecret: input.resolveSecret,
 			})
 			if (!secret.ok) return { kind: 'respond', response: secret.response }
-			const equal = yield* legacy('shared.timingSafeEqualString', () =>
-				timingSafeEqualString(provided, secret.value),
-			)
+			const equal = yield* timingSafeEqualString(provided, secret.value)
 			if (!equal) {
 				return {
 					kind: 'respond',

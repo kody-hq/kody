@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -141,14 +140,12 @@ export const scanWebhookVerification = Effect.fn(
 	yield* Effect.forEach(
 		[...manifestKeys.entries()],
 		([key, source]) =>
-			legacy('package-registry.loadPackageManifestBySourceId', () =>
-				loadPackageManifestBySourceId({
+			loadPackageManifestBySourceId({
 					env: input.env,
 					baseUrl,
 					userId: source.userId,
 					sourceId: source.sourceId,
-				}),
-			).pipe(
+				}).pipe(
 				Effect.tap((loaded) =>
 					Effect.sync(() => {
 						manifests.set(key, listPackageWebhooks(loaded.manifest))

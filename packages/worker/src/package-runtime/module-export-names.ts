@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
@@ -145,7 +144,7 @@ function collectTypeOnlyLocalNames(body: Array<unknown>) {
 const collectOwnExports = Effect.fn('module-export-names.collectOwnExports')(
 	function* (source: string) {
 		const parsed = yield* Effect.result(
-			legacy('parseModuleSource', () => parseModuleSource(source)),
+			parseModuleSource(source),
 		)
 		if (parsed._tag === 'Failure') return null
 		const program: unknown = parsed.success

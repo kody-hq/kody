@@ -1,6 +1,5 @@
 import type { EffectCredentialResolver } from './resolve-credential.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Resolvers for OAuth integrations. Use, the package's usage mode, and the
  * integration's hosts are checked before the token is read, so a refused
@@ -54,9 +53,7 @@ export const authorizePersonalIntegrationLookup = Effect.fn(
 	credentialId: string | null
 	name: string
 }) {
-	yield* legacy('authorizeActorPersonalUse', () =>
-		authorizeActorPersonalUse({ ...input, permission: 'integration:use' }),
-	)
+	yield* authorizeActorPersonalUse({ ...input, permission: 'integration:use' })
 })
 
 const authorizeIntegrationUse = Effect.fn(
@@ -70,9 +67,7 @@ const authorizeIntegrationUse = Effect.fn(
 	const { input, credential } = call
 	switch (lookup.owner) {
 		case 'org':
-			yield* legacy('authorizeActorUse', () =>
-				authorizeActorUse(call, lookup.credentialId),
-			)
+			yield* authorizeActorUse(call, lookup.credentialId)
 			break
 		case 'personal':
 			call.subject.credentialId = lookup.credentialId
@@ -91,8 +86,7 @@ const authorizeIntegrationUse = Effect.fn(
 			)
 		}
 	}
-	yield* legacy('assertCanUseIntegration', () =>
-		assertCanUseIntegration({
+	yield* assertCanUseIntegration({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			// Package allowlists live on the credential's owning org (run org or
@@ -101,8 +95,7 @@ const authorizeIntegrationUse = Effect.fn(
 			name: credential.name,
 			packageId: input.packageStamp?.packageId ?? null,
 			packageKodyId: credential.packageKodyId,
-		}),
-	)
+		})
 })
 
 /**
@@ -118,13 +111,11 @@ const assertIntegrationUnchanged = Effect.fn(
 	>,
 	lookup: IntegrationNameLookup,
 ) {
-	const current = yield* legacy('findIntegrationCredentialId', () =>
-		findIntegrationCredentialId({
+	const current = yield* findIntegrationCredentialId({
 			env: call.input.env,
 			userId: lookup.ownerId,
 			name: call.credential.name,
-		}),
-	)
+		})
 	if (current !== lookup.credentialId) {
 		return yield* Effect.fail(
 			new Error(
@@ -162,13 +153,11 @@ export const findIntegrationLookupByName = Effect.fn(
 	actor: RequestContext | null | undefined
 	name: string
 }): Effect.fn.Return<IntegrationNameLookup, unknown> {
-	const orgCredentialId = yield* legacy('findIntegrationCredentialId', () =>
-		findIntegrationCredentialId({
+	const orgCredentialId = yield* findIntegrationCredentialId({
 			env: input.env,
 			userId: input.orgId,
 			name: input.name,
-		}),
-	)
+		})
 	// A personal connection pinned to another org's app is never an org
 	// credential of its own (personal) org; the personal path decides.
 	if (
@@ -181,16 +170,12 @@ export const findIntegrationLookupByName = Effect.fn(
 	if (!person) {
 		return { owner: 'org', ownerId: input.orgId, credentialId: null }
 	}
-	const personalOwner = yield* legacy('loadPersonalOrgIdForPerson', () =>
-		loadPersonalOrgIdForPerson(input.env.APP_DB, person),
-	)
-	const personalId = yield* legacy('findIntegrationCredentialId', () =>
-		findIntegrationCredentialId({
+	const personalOwner = yield* loadPersonalOrgIdForPerson(input.env.APP_DB, person)
+	const personalId = yield* findIntegrationCredentialId({
 			env: input.env,
 			userId: personalOwner,
 			name: input.name,
-		}),
-	)
+		})
 	if (personalId) {
 		return {
 			owner: 'personal',
@@ -223,17 +208,13 @@ export const integrationTokenResolver: EffectCredentialResolver<'integration-tok
 							const placementInput = {
 								db: input.env.APP_DB,
 								credentialId: lookup.credentialId,
-								stored: yield* legacy('getIntegrationFillPlacement', () =>
-									getIntegrationFillPlacement({
+								stored: yield* getIntegrationFillPlacement({
 										db: input.env.APP_DB,
 										userId: lookup.ownerId,
 										name: credential.name,
 									}),
-								),
 							}
-							return yield* legacy('resolveEffectiveFillPlacement', () =>
-								resolveEffectiveFillPlacement(placementInput),
-							)
+							return yield* resolveEffectiveFillPlacement(placementInput)
 						})
 						const refusalLinks: FillPlacementRefusalLinks | null =
 							lookup.owner === 'org'
@@ -266,13 +247,11 @@ export const integrationTokenResolver: EffectCredentialResolver<'integration-tok
 						})
 					}
 					if (!credential.requestHost) return
-					const joined = yield* legacy('getJoinedIntegration', () =>
-						getJoinedIntegration({
+					const joined = yield* getJoinedIntegration({
 							env: input.env,
 							userId: lookup.ownerId,
 							name: credential.name,
-						}),
-					)
+						})
 					if (!joined) {
 						return yield* Effect.fail(
 							new Error(
@@ -290,13 +269,11 @@ export const integrationTokenResolver: EffectCredentialResolver<'integration-tok
 					)
 				}),
 				apply: Effect.fn('oauth-resolvers.apply')(function* () {
-					const resolved = yield* legacy('resolveIntegrationAccessToken', () =>
-						resolveIntegrationAccessToken({
+					const resolved = yield* resolveIntegrationAccessToken({
 							env: input.env,
 							userId: lookup.ownerId,
 							name: credential.name,
-						}),
-					)
+						})
 					yield* assertIntegrationUnchanged(call, lookup)
 					return resolved?.accessToken ?? null
 				}),
@@ -326,15 +303,13 @@ export const integrationRefreshResolver: EffectCredentialResolver<'integration-r
 					// after keeps it from being told a replacement swapped in
 					// mid-refresh was refreshed for it.
 					yield* assertIntegrationUnchanged(call, lookup)
-					const result = yield* legacy('refreshIntegrationTokens', () =>
-						refreshIntegrationTokens({
+					const result = yield* refreshIntegrationTokens({
 							env: input.env,
 							userId: lookup.ownerId,
 							userEmail: credential.userEmail,
 							name: credential.name,
 							waitUntil: credential.waitUntil,
-						}),
-					)
+						})
 					yield* assertIntegrationUnchanged(call, lookup)
 					return result
 				}),

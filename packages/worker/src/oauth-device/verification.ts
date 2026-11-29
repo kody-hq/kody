@@ -2,7 +2,6 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { waitUntil } from 'cloudflare:workers'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -128,26 +127,16 @@ const findPendingForPerson = Effect.fn('verification.findPendingForPerson')(
 		const userCode = normalizeUserCode(input.userCode)
 		if (!userCode) return { kind: 'invalid_code' }
 		const keys = rateLimitKeys(input.request, input.user)
-		const person = yield* legacy(
-			'verification.findPendingForPerson.checkRateLimit',
-			() =>
-				checkRateLimit(input.env.APP_DB, keys.person, deviceUserCodeRateLimit),
-		)
+		const person = yield* checkRateLimit(input.env.APP_DB, keys.person, deviceUserCodeRateLimit)
 		if (!person.allowed) {
 			return {
 				kind: 'rate_limited',
 				retryAfterSeconds: person.retryAfterSeconds ?? 60,
 			}
 		}
-		const ip = yield* legacy(
-			'verification.findPendingForPerson.checkRateLimit',
-			() =>
-				checkRateLimit(input.env.APP_DB, keys.ip, deviceUserCodeIpRateLimit),
-		)
+		const ip = yield* checkRateLimit(input.env.APP_DB, keys.ip, deviceUserCodeIpRateLimit)
 		if (!ip.allowed) {
-			yield* legacy('verification.findPendingForPerson.releaseRateLimit', () =>
-				releaseRateLimit(input.env.APP_DB, keys.person),
-			)
+			yield* releaseRateLimit(input.env.APP_DB, keys.person)
 			return {
 				kind: 'rate_limited',
 				retryAfterSeconds: ip.retryAfterSeconds ?? 60,
@@ -168,8 +157,7 @@ const findPendingForPerson = Effect.fn('verification.findPendingForPerson')(
 				deviceGrantClientIds(appOrigin).includes(row.client_id))
 		if (!row || !admitted) {
 			yield* Effect.forkDetach(
-				legacy('verification.findPendingForPerson.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(input.env),
 						category: 'oauth',
 						action: 'device_verify',
@@ -178,17 +166,12 @@ const findPendingForPerson = Effect.fn('verification.findPendingForPerson')(
 						ip: getRequestIp(input.request) ?? undefined,
 						reason: 'user_code_not_found',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return { kind: 'not_found' }
 		}
-		yield* legacy('verification.findPendingForPerson.releaseRateLimit', () =>
-			releaseRateLimit(input.env.APP_DB, keys.person),
-		)
-		yield* legacy('verification.findPendingForPerson.releaseRateLimit', () =>
-			releaseRateLimit(input.env.APP_DB, keys.ip),
-		)
+		yield* releaseRateLimit(input.env.APP_DB, keys.person)
+		yield* releaseRateLimit(input.env.APP_DB, keys.ip)
 		return { kind: 'found', row }
 	},
 )
@@ -228,10 +211,7 @@ export const lookupDeviceAuthorization = Effect.fn(
 		env: input.env,
 		requestUrl: input.request.url,
 	})
-	const accessible = yield* legacy(
-		'verification.lookupDeviceAuthorization.listOrgsForPerson',
-		() => listOrgsForPerson(input.env.APP_DB, input.user.personId),
-	)
+	const accessible = yield* listOrgsForPerson(input.env.APP_DB, input.user.personId)
 	const requestedOrgUnavailable = Boolean(
 		row.requested_org_slug &&
 		!accessible.some((org) => org.slug === row.requested_org_slug),
@@ -288,10 +268,7 @@ export const decideDeviceAuthorizationForPerson = Effect.fn(
 			userId: personId,
 		})
 		yield* Effect.forkDetach(
-			legacy(
-				'verification.decideDeviceAuthorizationForPerson.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(input.env),
 						category: 'oauth',
 						action: 'device_verify',
@@ -301,7 +278,6 @@ export const decideDeviceAuthorizationForPerson = Effect.fn(
 						clientId: row.client_id,
 						reason: 'denied',
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return denied ? { kind: 'denied' } : { kind: 'not_found' }
@@ -328,20 +304,13 @@ export const decideDeviceAuthorizationForPerson = Effect.fn(
 					},
 				} as const
 			}
-			orgId = (yield* legacy(
-				'verification.decideDeviceAuthorizationForPerson.resolveAccessibleOrgBySlug',
-				() =>
-					resolveAccessibleOrgBySlug({
+			orgId = (yield* resolveAccessibleOrgBySlug({
 						db: input.env.APP_DB,
 						userId: personId,
 						slug: requested,
-					}),
-			)).orgId
+					})).orgId
 		} else {
-			const orgs = yield* legacy(
-				'verification.decideDeviceAuthorizationForPerson.listOrgsForPerson',
-				() => listOrgsForPerson(input.env.APP_DB, personId),
-			)
+			const orgs = yield* listOrgsForPerson(input.env.APP_DB, personId)
 			const sole = orgs.length === 1 ? orgs[0] : null
 			if (!sole) {
 				return {
@@ -376,10 +345,7 @@ export const decideDeviceAuthorizationForPerson = Effect.fn(
 		orgId,
 	})
 	yield* Effect.forkDetach(
-		legacy(
-			'verification.decideDeviceAuthorizationForPerson.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(input.env),
 					category: 'oauth',
 					action: 'device_verify',
@@ -389,7 +355,6 @@ export const decideDeviceAuthorizationForPerson = Effect.fn(
 					clientId: row.client_id,
 					...(approved ? {} : { reason: 'not_pending' }),
 				}),
-		),
 		{ startImmediately: true },
 	)
 	return approved ? { kind: 'approved' } : { kind: 'not_found' }
@@ -439,15 +404,11 @@ const decideAccountDeviceSignIn = Effect.fn(
 		stableUserId: personId,
 	})
 	if (!verified) return { kind: 'email_unverified' }
-	const limit = yield* legacy(
-		'verification.decideAccountDeviceSignIn.checkRateLimit',
-		() =>
-			checkRateLimit(
+	const limit = yield* checkRateLimit(
 				env.APP_DB,
 				`oauth-device:account-approve:person:${personId}`,
 				accountDeviceApproveRateLimit,
-			),
-	)
+			)
 	if (!limit.allowed) {
 		audit('failure', 'rate_limited')
 		return {
@@ -464,16 +425,12 @@ const decideAccountDeviceSignIn = Effect.fn(
 	if (!approved) return { kind: 'not_found' }
 	waitUntil(
 		runEdge(
-			legacy(
-				'verification.decideAccountDeviceSignIn.notifyAccountDeviceSignInApproved',
-				() =>
-					notifyAccountDeviceSignInApproved({
+			notifyAccountDeviceSignInApproved({
 						env,
 						requestUrl: input.request.url,
 						email: input.user.email,
 						row,
 					}),
-			),
 		),
 	)
 	return { kind: 'approved', account: true }

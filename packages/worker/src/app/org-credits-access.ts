@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -27,9 +26,7 @@ export const loadAuthorizedOrgCredits = Effect.fn(
 }) {
 	let canReadBilling = true
 	yield* Effect.gen(function* () {
-		yield* legacy('authorize.authorize', () =>
-			authorize({ env, request: user.request }, 'billing:read'),
-		)
+		yield* authorize({ env, request: user.request }, 'billing:read')
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -41,9 +38,7 @@ export const loadAuthorizedOrgCredits = Effect.fn(
 			}),
 		),
 	)
-	const record = yield* legacy('repo.getOrgById', () =>
-		getOrgById(env.APP_DB, user.request.org.id),
-	)
+	const record = yield* getOrgById(env.APP_DB, user.request.org.id)
 	if (!record) return null
 	return yield* loadOrgCreditsData({
 		env,

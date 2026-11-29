@@ -1,7 +1,6 @@
 // effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -74,18 +73,15 @@ export const secretDeleteCapability = defineDomainCapability(
 						},
 					)
 					if (args.scope === 'user' && authorityPackageId) {
-						const existing = yield* legacy('findSecret', () =>
-							findSecret({
+						const existing = yield* findSecret({
 								env: ctx.env,
 								userId: ownerIdFromCaller(ctx.callerContext),
 								name: args.name,
 								scope: 'user',
 								storageContext,
-							}),
-						)
+							})
 						if (existing.found) {
-							yield* legacy('assertPackageCanAccessResolvedSecret', () =>
-								assertPackageCanAccessResolvedSecret({
+							yield* assertPackageCanAccessResolvedSecret({
 									env: ctx.env,
 									baseUrl: ctx.callerContext.baseUrl,
 									orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
@@ -95,13 +91,11 @@ export const secretDeleteCapability = defineDomainCapability(
 									secretName: args.name,
 									resolved: existing,
 									intent: 'mutate',
-								}),
-							)
+								})
 						}
 					}
 					if (packageRuntimeDisconnect) {
-						const disconnected = yield* legacy('disconnectSecret', () =>
-							disconnectSecret({
+						const disconnected = yield* disconnectSecret({
 								env: ctx.env,
 								audit:
 									args.scope === 'user'
@@ -111,13 +105,11 @@ export const secretDeleteCapability = defineDomainCapability(
 								name: args.name,
 								scope: args.scope,
 								storageContext,
-							}),
-						)
+							})
 						return { deleted: disconnected }
 					}
 					return {
-						deleted: yield* legacy('deleteSecret', () =>
-							deleteSecret({
+						deleted: yield* deleteSecret({
 								env: ctx.env,
 								audit:
 									args.scope === 'user'
@@ -128,7 +120,6 @@ export const secretDeleteCapability = defineDomainCapability(
 								scope: args.scope,
 								storageContext,
 							}),
-						),
 					}
 				})(),
 			),

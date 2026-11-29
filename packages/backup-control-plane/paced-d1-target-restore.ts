@@ -1,3 +1,4 @@
+// effect-edge: Workflow steps and package handlers require Promises
 /**
  * Replay a sealed paced D1 chain into one D1 database through the import API,
  * one workflow step per restore unit, then verify the target against the
@@ -5,6 +6,10 @@
  * isolated drill and graduated production restore.
  */
 import { createHash } from 'node:crypto'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 
 import {
 	pacedD1TargetPageSql,
@@ -79,26 +84,41 @@ export async function planPacedTargetRestore(input: {
 	missingCode: string
 }): Promise<PacedTargetPlan> {
 	const { reader, source, day } = input
-	return input.step.do(`plan:${source.id}`, async () => {
-		const chain = await loadVerifiedPacedD1NightChain({ reader, source, day })
+	return input.step.do(`plan:${source.id}`, () =>
+		runEdge(
+			Effect.gen(function* () {
+				const chain = yield* loadVerifiedPacedD1NightChain({
+					reader,
+					source,
+					day,
+				})
 		if (chain.length === 0) {
-			throw new BackupError(
-				input.missingCode,
-				`no sealed paced manifest for ${source.name} on ${day}`,
-			)
+					return yield* Effect.fail(
+						new BackupError(
+							input.missingCode,
+							`no sealed paced manifest for ${source.name} on ${day}`,
+						),
+					)
 		}
 		const tip = chain[chain.length - 1]!.manifest
 		return {
 			chainDays: chain.map((night) => night.manifest.day),
-			units: await planPacedD1Restore({ reader, source, chain, partsPerUnit }),
+					units: yield* planPacedD1Restore({
+						reader,
+						source,
+						chain,
+						partsPerUnit,
+					}),
 			tables: Object.entries(tip.tables).map(([table, manifest]) => ({
 				table,
 				cols: manifest.cols,
 				manifestCount: manifest.count,
 				manifestChecksum: manifest.checksum,
 			})),
-		}
-	})
+				}
+			}),
+		),
+	)
 }
 
 export async function importPacedTargetUnits(input: {
@@ -114,24 +134,37 @@ export async function importPacedTargetUnits(input: {
 	for (const [unitIndex, unit] of input.plan.units.entries()) {
 		const result: PacedD1RestoreUnitResult = await input.step.do(
 			`unit:${source.id}:${unitIndex}`,
-			async () =>
-				runPacedD1RestoreUnit({
-					reader,
-					source,
-					chain: await loadVerifiedPacedD1NightChain({ reader, source, day }),
-					unit,
-					maxChunkBytes,
-					importChunk: async (sql) => {
-						await importSqlIntoD1({
-							accountId: target.accountId,
-							databaseId: target.databaseId,
-							token: target.token,
+			() =>
+				runEdge(
+					Effect.gen(function* () {
+						const chain = yield* loadVerifiedPacedD1NightChain({
+							reader,
+							source,
+							day,
+						})
+						return yield* runPacedD1RestoreUnit({
+							reader,
+							source,
+							chain,
+							unit,
+							maxChunkBytes,
+							importChunk: (sql) =>
+								outbound(
+									'backupControlPlane.importPacedTargetUnit',
+									() =>
+										importSqlIntoD1({
+								accountId: target.accountId,
+								databaseId: target.databaseId,
+								token: target.token,
 							sourceMd5Etag: md5Hex(sql),
 							loadSqlBody: async () => sql,
-							options: target.options,
+								options: target.options,
+										}),
+									{ timeout: Duration.millis(300_000) },
+								),
 						})
-					},
-				}),
+					}),
+				),
 		)
 		await input.onUnit(unitIndex, result)
 	}
@@ -150,16 +183,25 @@ export async function preflightPacedTargetUnits(input: {
 }): Promise<void> {
 	const { reader, source, day } = input
 	for (const [unitIndex, unit] of input.plan.units.entries()) {
-		await input.step.do(`preflight:${source.id}:${unitIndex}`, async () => {
-			await runPacedD1RestoreUnit({
-				reader,
-				source,
-				chain: await loadVerifiedPacedD1NightChain({ reader, source, day }),
-				unit,
-				maxChunkBytes,
-				importChunk: async () => undefined,
-			})
-		})
+		await input.step.do(`preflight:${source.id}:${unitIndex}`, () =>
+			runEdge(
+				Effect.gen(function* () {
+					const chain = yield* loadVerifiedPacedD1NightChain({
+						reader,
+						source,
+						day,
+					})
+					yield* runPacedD1RestoreUnit({
+						reader,
+						source,
+						chain,
+						unit,
+						maxChunkBytes,
+						importChunk: () => Effect.void,
+					})
+				}),
+			),
+		)
 	}
 }
 
@@ -203,9 +245,10 @@ export async function scanPacedTargetTable(input: {
 			async () => {
 				let next = from
 				for (let page = 0; page < verifyPagesPerStep && !next.done; page += 1) {
-					next = await scanPacedD1TargetPage({
-						cols: table.cols,
-						rows: await queryD1Database({
+					next = await runEdge(
+						scanPacedD1TargetPage({
+							cols: table.cols,
+							rows: await queryD1Database({
 							accountId: target.accountId,
 							databaseId: target.databaseId,
 							token: target.token,
@@ -216,10 +259,11 @@ export async function scanPacedTargetTable(input: {
 								limit: verifyPageRows,
 							}),
 							options: target.options,
+							}),
+							limit: verifyPageRows,
+							scan: next,
 						}),
-						limit: verifyPageRows,
-						scan: next,
-					})
+					)
 				}
 				return next
 			},

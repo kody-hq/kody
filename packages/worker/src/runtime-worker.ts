@@ -1,6 +1,5 @@
 // effect-edge: Cloudflare Worker and WorkerEntrypoint handlers
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import * as Clock from 'effect/Clock'
@@ -83,8 +82,7 @@ class RuntimeWorkerServiceEntrypoint
 	servePackageApp(input: RuntimePackageAppServeInput): Promise<Response> {
 		return runEdge(
 			runWithDynamicWorkerEvaluationBudget(() =>
-				legacy('servePackageAppRequest', () =>
-					servePackageAppRequest({
+				servePackageAppRequest({
 						request: input.request,
 						env: this.env,
 						owner: input.owner,
@@ -96,7 +94,6 @@ class RuntimeWorkerServiceEntrypoint
 						packagePath: input.packagePath,
 						dispatch: input.dispatch,
 					}),
-				),
 			),
 		)
 	}
@@ -160,29 +157,20 @@ const fetchRuntimeWorkerRequest = Effect.fn('runtimeWorker.fetchRequest')(
 		if (nonCanonicalHost) {
 			// Customer custom hostnames are not in the sync allowlist. Let a
 			// verified app binding through; everything else keeps the 404.
-			const customHostname = yield* legacy(
-				'resolveVerifiedCustomHostnameIfEnabled',
-				() => resolveVerifiedCustomHostnameIfEnabled(request, env),
-			)
+			const customHostname = yield* resolveVerifiedCustomHostnameIfEnabled(request, env)
 			if (!customHostname) return nonCanonicalHost
 		}
 
-		const packageAppOriginResponse = yield* legacy(
-			'handlePackageAppOriginRequest',
-			() =>
-				handlePackageAppOriginRequest(
+		const packageAppOriginResponse = yield* handlePackageAppOriginRequest(
 					request,
 					env,
 					ctx,
 					receivedAt === undefined ? undefined : { receivedAt },
-				),
-		)
+				)
 		if (packageAppOriginResponse) return packageAppOriginResponse
 
 		if (isPackageAppRequestPath(url.pathname)) {
-			return yield* legacy('handlePackageAppRequest', () =>
-				handlePackageAppRequest(request, env),
-			)
+			return yield* handlePackageAppRequest(request, env)
 		}
 
 		return new Response('Not Found', { status: 404 })

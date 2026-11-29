@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -53,9 +52,7 @@ export const adminPackageWasmDenylistCapability = defineDomainCapability(
 					'adminPackageWasmDenylist',
 					Effect.gen(function* () {
 						return {
-							denylist: yield* legacy('listPackageWasmDenylist', () =>
-								listPackageWasmDenylist(ctx.env),
-							),
+							denylist: yield* listPackageWasmDenylist(ctx.env),
 						}
 					}),
 					{ successReason: ({ denylist }) => `entries=${denylist.length}` },
@@ -91,19 +88,15 @@ export const adminPackageWasmDenyCapability = defineDomainCapability(
 					'adminPackageWasmDeny',
 					Effect.gen(function* () {
 						const admin = yield* resolveActingAdminPerson(ctx)
-						const { added } = yield* legacy('denyPackageWasmSha256s', () =>
-							denyPackageWasmSha256s({
+						const { added } = yield* denyPackageWasmSha256s({
 								env: ctx.env,
 								sha256s: args.sha256s,
 								reason: args.reason,
 								deniedBy: admin.stableUserId,
-							}),
-						)
+							})
 						return {
 							added,
-							denylist: yield* legacy('listPackageWasmDenylist', () =>
-								listPackageWasmDenylist(ctx.env),
-							),
+							denylist: yield* listPackageWasmDenylist(ctx.env),
 						}
 					}),
 					{
@@ -137,18 +130,14 @@ export const adminPackageWasmAllowCapability = defineDomainCapability(
 					'adminPackageWasmAllow',
 					Effect.gen(function* () {
 						yield* resolveActingAdminPerson(ctx)
-						const { removed } = yield* legacy('allowPackageWasmSha256s', () =>
-							allowPackageWasmSha256s({
+						const { removed } = yield* allowPackageWasmSha256s({
 								env: ctx.env,
 								sha256s: args.sha256s,
-							}),
-						)
+							})
 						return {
 							removed: removed.map((entry) => entry.sha256),
 							restored: removed,
-							denylist: yield* legacy('listPackageWasmDenylist', () =>
-								listPackageWasmDenylist(ctx.env),
-							),
+							denylist: yield* listPackageWasmDenylist(ctx.env),
 						}
 					}),
 					{

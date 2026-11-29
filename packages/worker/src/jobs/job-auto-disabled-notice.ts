@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
@@ -47,14 +46,8 @@ export const notifyOwnersOfJobAutoDisabled = Effect.fn(
 				if (!db || !emailConfig)
 					return { kind: 'return' as const, value: result }
 				const slug =
-					(yield* legacy(
-						'job-auto-disabled-notice.notifyOwnersOfJobAutoDisabled.loadOrgSlug',
-						() => loadOrgSlug(db, input.ownerId),
-					)) ??
-					(yield* legacy(
-						'job-auto-disabled-notice.notifyOwnersOfJobAutoDisabled.loadOrgUsernameFallback',
-						() => loadOrgUsernameFallback(db, input.ownerId),
-					))
+					(yield* loadOrgSlug(db, input.ownerId)) ??
+					(yield* loadOrgUsernameFallback(db, input.ownerId))
 				const jobsPath = slug ? `/@${slug}/-/jobs` : '/account/jobs'
 				const email = buildJobAutoDisabledEmail({
 					appBaseUrl: emailConfig.appBaseUrl,
@@ -67,19 +60,13 @@ export const notifyOwnersOfJobAutoDisabled = Effect.fn(
 					jobName: input.jobName,
 					reason: input.reason,
 				})
-				const recipients = yield* legacy(
-					'job-auto-disabled-notice.notifyOwnersOfJobAutoDisabled.loadOrgOwnerRecipientEmails',
-					() => loadOrgOwnerRecipientEmails(db, input.ownerId),
-				)
+				const recipients = yield* loadOrgOwnerRecipientEmails(db, input.ownerId)
 				result.recipients = recipients.length
 				for (const recipient of recipients) {
 					{
 						const attempt2 = yield* Effect.exit(
 							Effect.gen(function* () {
-								const sent = yield* legacy(
-									'job-auto-disabled-notice.notifyOwnersOfJobAutoDisabled.sendGatedTransactionalEmail',
-									() =>
-										sendGatedTransactionalEmail({
+								const sent = yield* sendGatedTransactionalEmail({
 											db,
 											config: {
 												accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -95,8 +82,7 @@ export const notifyOwnersOfJobAutoDisabled = Effect.fn(
 												html: email.html,
 												text: email.text,
 											},
-										}),
-								)
+										})
 								if (sent.ok) result.delivered += 1
 								else {
 									console.warn('job-auto-disabled-email-skipped', {

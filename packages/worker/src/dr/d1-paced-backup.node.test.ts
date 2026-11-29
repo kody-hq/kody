@@ -1,5 +1,6 @@
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import * as Sentry from '@sentry/cloudflare'
@@ -184,7 +185,7 @@ const fastWalker = {
 	minPage: 50,
 	maxPage: 200,
 	minGapMs: 0,
-	sleep: async () => {},
+	sleep: () => Effect.void,
 }
 
 test('paced backup cron windows match the DR export nightly window', () => {
@@ -370,7 +371,7 @@ test('byte-capped part flush keeps buffer bounded and resumes after crash', asyn
 				minPage: 2,
 				maxPage: 2,
 				minGapMs: 0,
-				sleep: async () => {},
+				sleep: () => Effect.void,
 				onPage: () => {
 					// Peak is observed indirectly via part files; track page calls.
 					peakBuffered += 1
@@ -421,7 +422,7 @@ test('byte-capped part flush keeps buffer bounded and resumes after crash', asyn
 				minPage: 2,
 				maxPage: 2,
 				minGapMs: 0,
-				sleep: async () => {},
+				sleep: () => Effect.void,
 			},
 		}),
 	)
@@ -457,7 +458,7 @@ test('full base past the old 8 MiB tick cap finishes in one tick with bounded pa
 			env: createEnv({ APP_DB: createAppD1(sqlite) }),
 			now: at('01:00'),
 			s3: client,
-			walkerOpts: { minGapMs: 0, sleep: async () => {} },
+			walkerOpts: { minGapMs: 0, sleep: () => Effect.void },
 		}),
 	)
 	expect(result.manifestsWritten).toBe(1)
@@ -498,9 +499,9 @@ test('resume mid-table continues from lastRowid across ticks', async () => {
 				minPage: 1,
 				maxPage: 1,
 				minGapMs: 0,
-				sleep: async () => {
+				sleep: () => Effect.sync(() => {
 					nowMs = 100
-				},
+				}),
 				now: () => nowMs,
 			},
 		}),
@@ -705,9 +706,9 @@ test('catch-up seeds today after finishing a stranded older night', async () => 
 				minPage: 1,
 				maxPage: 1,
 				minGapMs: 0,
-				sleep: async () => {
+				sleep: () => Effect.sync(() => {
 					nowMs = 100
-				},
+				}),
 				now: () => nowMs,
 			},
 		}),
@@ -857,9 +858,9 @@ test('delta resume seeks the previous index part instead of rereading from part 
 					maxPage: 2,
 					minGapMs: 0,
 					budgetMs: 50,
-					sleep: async () => {
+					sleep: () => Effect.sync(() => {
 						nowMs += 100
-					},
+					}),
 					now: () => nowMs,
 				},
 			}),
@@ -1365,13 +1366,18 @@ function startPausedTick(input: {
 				minPage: input.pageSize,
 				maxPage: input.pageSize,
 				minGapMs: 0,
-				sleep: async () => {},
-				onPage: async () => {
+				sleep: () => Effect.void,
+				onPage: Effect.gen(function* () {
 					pages += 1
 					if (pages !== 1) return
 					paused.open()
-					await resume.opened
-				},
+					yield* Effect.callback<void>((resumeEffect) => {
+						void resume.opened.then(() =>
+							resumeEffect(Effect.void),
+						)
+						return Effect.void
+					})
+				}),
 			},
 		}),
 	)
@@ -1787,7 +1793,7 @@ async function replaySundayToHealthCheck(input: {
 						minPage: 20,
 						maxPage: 20,
 						minGapMs: 0,
-						sleep: async () => {},
+						sleep: () => Effect.void,
 						onPage: () => {
 							vi.setSystemTime(Date.now() + input.pageMs)
 						},

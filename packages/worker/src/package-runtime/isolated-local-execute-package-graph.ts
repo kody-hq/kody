@@ -6,7 +6,6 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 /**
  * `POST /v1/local-execute/package-graph` without risking the API isolate.
@@ -186,9 +185,7 @@ const signAllowedPackageGraph = Effect.fn(
 		module.wasm ? [module.wasm.sha256] : [],
 	)
 	if (wasmShas.length > 0) {
-		const denied = yield* legacy('loadPackageWasmDeniedSha256s', () =>
-			loadPackageWasmDeniedSha256s(env),
-		)
+		const denied = yield* loadPackageWasmDeniedSha256s(env)
 		const blocked = wasmShas.find((sha256) => denied.has(sha256))
 		if (blocked) {
 			return yield* Effect.fail(
@@ -223,13 +220,11 @@ const resolvePackageGraphCacheKey = Effect.fn(
 		[string, string, string, string, Array<[string, string, string]>]
 	> = []
 	for (const specifier of input.imports) {
-		const resolved = yield* legacy('resolveSavedPackageImport', () =>
-			resolveSavedPackageImport({
+		const resolved = yield* resolveSavedPackageImport({
 				db: input.env.APP_DB,
 				userId: input.userId,
 				specifier,
-			}),
-		)
+			})
 		if (!resolved) {
 			return yield* Effect.fail(
 				new LocalExecutePackageGraphError(
@@ -238,24 +233,18 @@ const resolvePackageGraphCacheKey = Effect.fn(
 				),
 			)
 		}
-		const source = yield* legacy('loadPackageSourceRowForUser', () =>
-			loadPackageSourceRowForUser({
+		const source = yield* loadPackageSourceRowForUser({
 				env: input.env,
 				userId: input.userId,
 				sourceId: resolved.row.sourceId,
-			}),
-		)
+			})
 		const commit = servingCommitForSource(source)
 		if (!commit) return null
-		const artifacts = yield* legacy(
-			'listPublishedBundleArtifactsBySourceId',
-			() =>
-				listPublishedBundleArtifactsBySourceId(
+		const artifacts = yield* listPublishedBundleArtifactsBySourceId(
 					input.env.APP_DB,
 					resolved.row.userId,
 					resolved.row.sourceId,
-				),
-		)
+				)
 		parts.push([
 			specifier,
 			resolved.row.id,
@@ -271,8 +260,7 @@ const resolvePackageGraphCacheKey = Effect.fn(
 		])
 	}
 	parts.sort(([left], [right]) => left.localeCompare(right))
-	const digest = yield* legacy('sha256Hex', () =>
-		sha256Hex(
+	const digest = yield* sha256Hex(
 			JSON.stringify({
 				version: cacheKeyVersion,
 				workerVersion: input.env.CF_VERSION_METADATA?.id ?? null,
@@ -280,8 +268,7 @@ const resolvePackageGraphCacheKey = Effect.fn(
 				baseUrl: input.baseUrl,
 				packages: parts,
 			}),
-		),
-	)
+		)
 	return {
 		key: `${cacheKeyPrefix}${digest}`,
 		packageIds: [...new Set(parts.map(([, packageId]) => packageId))],
@@ -389,8 +376,7 @@ export const runIsolatedLocalExecutePackageGraphBuild = Effect.fn(
 	'isolated-local-execute-package-graph.runIsolatedLocalExecutePackageGraphBuild',
 )(function* (env: Env, request: IsolatedLocalExecutePackageGraphRequest) {
 	const result = yield* Effect.result(
-		legacy('runWithRequestPermissions', () =>
-			runWithRequestPermissions({ env, request: request.request }, () =>
+		runWithRequestPermissions({ env, request: request.request }, () =>
 				runEdge(
 					buildUnsignedLocalExecutePackageGraph({
 						env,
@@ -400,7 +386,6 @@ export const runIsolatedLocalExecutePackageGraphBuild = Effect.fn(
 					}),
 				),
 			),
-		),
 	)
 	if (result._tag === 'Failure') {
 		const error = result.failure

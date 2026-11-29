@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Personal credentials (credentials plan v4 section 3.2, ADR 0068).
@@ -140,18 +139,14 @@ const loadPersonalCredentials = Effect.fn(
 	now: Date,
 	orgId: OwnerId,
 ): Effect.fn.Return<Map<string, OrgCredential>, unknown> {
-	const ownerOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
-		loadPersonalOrgIdForPerson(db, ownerPersonId),
-	)
+	const ownerOrgId = yield* loadPersonalOrgIdForPerson(db, ownerPersonId)
 	if (
 		ids.length === 0 ||
-		!(yield* legacy('isOrgActive', () => isOrgActive(db, ownerOrgId)))
+		!(yield* isOrgActive(db, ownerOrgId))
 	) {
 		return new Map()
 	}
-	const credentials = yield* legacy('listOrgCredentialsByIds', () =>
-		listOrgCredentialsByIds(db, ownerOrgId, ids),
-	)
+	const credentials = yield* listOrgCredentialsByIds(db, ownerOrgId, ids)
 	const usableIds = new Set<string>()
 	const nowIso = now.toISOString()
 	for (const [kind, query] of Object.entries(usableQueries)) {
@@ -190,9 +185,7 @@ export const grantPersonalCredentialToOrg = Effect.fn(
 	now?: Date
 	audit?: OrgAuditWriter
 }): Effect.fn.Return<PersonalCredential & { created: boolean }, unknown> {
-	const ownerOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
-		loadPersonalOrgIdForPerson(input.db, input.ownerPersonId),
-	)
+	const ownerOrgId = yield* loadPersonalOrgIdForPerson(input.db, input.ownerPersonId)
 	if (input.orgId === ownerOrgId) {
 		return yield* Effect.fail(
 			new McpCallerError(
@@ -218,9 +211,7 @@ export const grantPersonalCredentialToOrg = Effect.fn(
 	)).get(input.credentialId)
 	if (!credential)
 		return yield* Effect.fail(new McpCallerError(notFoundMessage))
-	const binding = yield* legacy('loadLiveOrgBindingForOrg', () =>
-		loadLiveOrgBindingForOrg(input.db, input.ownerPersonId, input.orgId),
-	)
+	const binding = yield* loadLiveOrgBindingForOrg(input.db, input.ownerPersonId, input.orgId)
 	if (!binding) {
 		return yield* Effect.fail(
 			new McpCallerError(
@@ -237,8 +228,7 @@ export const grantPersonalCredentialToOrg = Effect.fn(
 		.bind(credential.id, input.ownerPersonId, input.orgId, now.toISOString())
 	const audit = input.audit
 	const created = audit
-		? (yield* legacy('runAppDbBatchWithOrgAudit', () =>
-				runAppDbBatchWithOrgAudit({
+		? (yield* runAppDbBatchWithOrgAudit({
 					appDb: input.db,
 					audit,
 					statements: [insert],
@@ -249,8 +239,7 @@ export const grantPersonalCredentialToOrg = Effect.fn(
 						orgId: input.orgId,
 					}),
 					onlyIfChanged: true,
-				}),
-			)).changed
+				})).changed
 		: ((yield* d1('personal-credentials.grantPersonalCredentialToOrg', () =>
 				insert.run(),
 			).pipe(Effect.mapError(outboundCause))).meta.changes ?? 0) > 0
@@ -308,14 +297,9 @@ export const revokePersonalCredentialOrgGrant = Effect.fn(
 		if (changed) bumpUsableCredentialsGeneration(input.db)
 		return changed
 	}
-	const ownerOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
-		loadPersonalOrgIdForPerson(input.db, input.ownerPersonId),
-	)
-	const credential = yield* legacy('getOrgCredential', () =>
-		getOrgCredential(input.db, ownerOrgId, input.credentialId),
-	)
-	const { changed } = yield* legacy('runAppDbBatchWithOrgAudit', () =>
-		runAppDbBatchWithOrgAudit({
+	const ownerOrgId = yield* loadPersonalOrgIdForPerson(input.db, input.ownerPersonId)
+	const credential = yield* getOrgCredential(input.db, ownerOrgId, input.credentialId)
+	const { changed } = yield* runAppDbBatchWithOrgAudit({
 			appDb: input.db,
 			audit,
 			statements: [remove],
@@ -329,8 +313,7 @@ export const revokePersonalCredentialOrgGrant = Effect.fn(
 				orgId: input.orgId,
 			}),
 			onlyIfChanged: true,
-		}),
-	)
+		})
 	if (changed) bumpUsableCredentialsGeneration(input.db)
 	return changed
 })
@@ -360,9 +343,7 @@ export const listPersonalCredentialOrgGrants = Effect.fn(
 	credentialId?: string
 	now?: Date
 }): Effect.fn.Return<Array<PersonalCredentialOrgGrant>, unknown> {
-	const ownerOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
-		loadPersonalOrgIdForPerson(input.db, input.ownerPersonId),
-	)
+	const ownerOrgId = yield* loadPersonalOrgIdForPerson(input.db, input.ownerPersonId)
 	const rows = yield* d1(
 		'personal-credentials.listPersonalCredentialOrgGrants',
 		() =>
@@ -391,9 +372,7 @@ export const listPersonalCredentialOrgGrants = Effect.fn(
 	const grantedOrgIds = [...new Set(grants.map((row) => row.org_id))]
 	const [credentials, usableByOrg] = yield* Effect.all(
 		[
-			legacy('listOrgCredentialsByIds', () =>
-				listOrgCredentialsByIds(input.db, ownerOrgId, ids),
-			),
+			listOrgCredentialsByIds(input.db, ownerOrgId, ids),
 			Effect.forEach(
 				grantedOrgIds,
 				Effect.fn('personal-credentials.loadUsableByOrg')(function* (orgId) {
@@ -419,9 +398,7 @@ export const listPersonalCredentialOrgGrants = Effect.fn(
 		bound.set(
 			orgId,
 			Boolean(
-				yield* legacy('loadOrgBindingForOrg', () =>
-					loadOrgBindingForOrg(input.db, input.ownerPersonId, orgId),
-				),
+				yield* loadOrgBindingForOrg(input.db, input.ownerPersonId, orgId),
 			),
 		)
 	}
@@ -482,14 +459,10 @@ export const listPersonalCredentialCandidates = Effect.fn(
 }): Effect.fn.Return<Array<PersonalCredential>, unknown> {
 	const actor = input.actorPersonId
 	if (!actor) return []
-	const actorPersonalOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
-		loadPersonalOrgIdForPerson(input.db, actor),
-	)
+	const actorPersonalOrgId = yield* loadPersonalOrgIdForPerson(input.db, actor)
 	if (input.orgId === actorPersonalOrgId) return []
 	if (
-		!(yield* legacy('loadOrgBindingForOrg', () =>
-			loadOrgBindingForOrg(input.db, actor, input.orgId),
-		))
+		!(yield* loadOrgBindingForOrg(input.db, actor, input.orgId))
 	)
 		return []
 	const rows = yield* d1(
@@ -542,12 +515,8 @@ export const authorizePersonalCredentialUse = Effect.fn(
 	const actorPersonId = input.actorPersonId
 	const own = actorPersonId
 		? yield* Effect.gen(function* () {
-				const ownerOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
-					loadPersonalOrgIdForPerson(input.db, actorPersonId),
-				)
-				return yield* legacy('getOrgCredential', () =>
-					getOrgCredential(input.db, ownerOrgId, input.credentialId),
-				)
+				const ownerOrgId = yield* loadPersonalOrgIdForPerson(input.db, actorPersonId)
+				return yield* getOrgCredential(input.db, ownerOrgId, input.credentialId)
 			})
 		: null
 	const family = credentialPermissionFamily(own?.kind ?? 'secret')

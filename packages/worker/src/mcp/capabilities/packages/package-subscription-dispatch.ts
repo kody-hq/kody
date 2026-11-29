@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { utf8ByteLength } from '@kody-internal/shared/backup-restore-safety.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -155,12 +154,10 @@ const packageSubscriptionDispatchCapabilityNameEffect = Effect.fn(
 		packageRuntimeCallerErrorMessage,
 	)
 	requireExactlyOneDispatchInput(args)
-	const owner = yield* legacy('resolvePackageOwnerContext', () =>
-		resolvePackageOwnerContext(ctx.env, {
+	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 			user,
 			request: requireMcpRequest(ctx.callerContext),
-		}),
-	)
+		})
 	const { savedPackage } = yield* findOwnedSavedPackage({
 		db: ctx.env.APP_DB,
 		userId: owner.ownerUserId,
@@ -173,21 +170,17 @@ const packageSubscriptionDispatchCapabilityNameEffect = Effect.fn(
 			new McpCallerError(`Saved package "${missingId}" was not found.`),
 		)
 	}
-	yield* legacy('authorize', () =>
-		authorize(
+	yield* authorize(
 			{ env: ctx.env, request: ctx.callerContext.request },
 			'package:execute',
 			packageResource(savedPackage),
-		),
-	)
-	const loaded = yield* legacy('loadPackageManifestBySourceId', () =>
-		loadPackageManifestBySourceId({
+		)
+	const loaded = yield* loadPackageManifestBySourceId({
 			env: ctx.env,
 			baseUrl: ctx.callerContext.baseUrl,
 			userId: owner.ownerUserId,
 			sourceId: savedPackage.sourceId,
-		}),
-	)
+		})
 	const topic = args.topic.trim()
 	const declared = listPackageSubscriptions(loaded.manifest).find(
 		(subscription) => subscription.topic === topic,
@@ -207,13 +200,11 @@ const packageSubscriptionDispatchCapabilityNameEffect = Effect.fn(
 	const idempotencyKey = buildFreshSyntheticSubscriptionIdempotencyKey()
 	const { email_message_id } = args
 	if (email_message_id !== undefined) {
-		const message = yield* legacy('getInternalEmailMessageById', () =>
-			getInternalEmailMessageById({
+		const message = yield* getInternalEmailMessageById({
 				env: ctx.env,
 				ownerId: owner.ownerUserId,
 				messageId: email_message_id,
-			}),
-		)
+			})
 		if (!message) {
 			return yield* Effect.fail(
 				new McpCallerError(`Email message not found: ${email_message_id}`),
@@ -230,15 +221,11 @@ const packageSubscriptionDispatchCapabilityNameEffect = Effect.fn(
 				),
 			)
 		}
-		const attachments = yield* legacy(
-			'listInternalEmailAttachmentsForMessage',
-			() =>
-				listInternalEmailAttachmentsForMessage({
+		const attachments = yield* listInternalEmailAttachmentsForMessage({
 					env: ctx.env,
 					ownerId: owner.ownerUserId,
 					messageId: message.id,
-				}),
-		)
+				})
 		params = {
 			...buildEmailReceiptSubscriptionEnvelope({
 				event: expectedTopic,
@@ -258,8 +245,7 @@ const packageSubscriptionDispatchCapabilityNameEffect = Effect.fn(
 			synthetic: true,
 		}
 	}
-	const response = yield* legacy('invokePackageSubscription', () =>
-		invokePackageSubscription({
+	const response = yield* invokePackageSubscription({
 			env: ctx.env,
 			baseUrl: ctx.callerContext.baseUrl,
 			savedPackage,
@@ -269,8 +255,7 @@ const packageSubscriptionDispatchCapabilityNameEffect = Effect.fn(
 			trustedSyntheticDispatch: trustedSyntheticSubscriptionDispatch,
 			actorTokenId: internalSyntheticSubscriptionTokenId,
 			request: inheritRequest(requireMcpRequest(ctx.callerContext)),
-		}),
-	)
+		})
 	const retryableCode =
 		readPreExecutionPackageInvocationInfrastructureCode(response)
 	if (retryableCode) {

@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 /**
  * Declared package triggers that are not on for a specific person (usually the
@@ -22,12 +21,10 @@ export const listPublisherEnablementGaps = Effect.fn(
 	packageId: string
 	publisherUserId: PersonId
 }): Effect.fn.Return<Array<EnablementHintTrigger>, unknown> {
-	const savedPackage = yield* legacy('enablements.getSavedPackageById', () =>
-		getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 			userId: input.ownerUserId,
 			packageId: input.packageId,
-		}),
-	)
+		})
 	if (!savedPackage) return []
 	const triggers = yield* listDeclaredTriggers({
 		env: input.env,

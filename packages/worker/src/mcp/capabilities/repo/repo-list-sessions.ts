@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -75,35 +74,27 @@ const repoListSessionsEffect = Effect.fn('repo-list-sessions.repoListSessions')(
 			catch: (error) => error,
 		})
 		const ownerId = ownerIdFromCaller(ctx.callerContext)
-		const access = yield* legacy('computeEffectivePermissions', () =>
-			computeEffectivePermissions({
+		const access = yield* computeEffectivePermissions({
 				env: ctx.env,
 				request: requireMcpRequest(ctx.callerContext),
-			}),
-		)
+			})
 		const sourceId = args.source_id
 		const rows = sourceId
-			? yield* legacy('listRepoSessionsBySource', () =>
-					listRepoSessionsBySource(ctx.env, {
+			? yield* listRepoSessionsBySource(ctx.env, {
 						userId: ownerId,
 						sourceId,
-					}),
-				)
-			: yield* legacy('listRepoSessionsByUser', () =>
-					listRepoSessionsByUser(ctx.env, ownerId),
-				)
+					})
+			: yield* listRepoSessionsByUser(ctx.env, ownerId)
 		const candidates = rows.filter(
 			(row) =>
 				row.user_id === ownerId &&
 				(args.status === 'all' || row.status === args.status),
 		)
 		const sourceIds = [...new Set(candidates.map((row) => row.source_id))]
-		const sources = yield* legacy('listEntitySourcesByIdsForUser', () =>
-			listEntitySourcesByIdsForUser(ctx.env.APP_DB, {
+		const sources = yield* listEntitySourcesByIdsForUser(ctx.env.APP_DB, {
 				userId: ownerId,
 				ids: sourceIds,
-			}),
-		)
+			})
 		const sourceById = new Map(
 			sources.map((source) => [source.id, source] as const),
 		)
@@ -114,12 +105,10 @@ const repoListSessionsEffect = Effect.fn('repo-list-sessions.repoListSessions')(
 					.map((source) => source.entity_id),
 			),
 		]
-		const savedPackages = yield* legacy('listSavedPackagesByIds', () =>
-			listSavedPackagesByIds(ctx.env.APP_DB, {
+		const savedPackages = yield* listSavedPackagesByIds(ctx.env.APP_DB, {
 				userId: ownerId,
 				packageIds,
-			}),
-		)
+			})
 		const savedPackageById = new Map(
 			savedPackages.map(
 				(savedPackage) => [savedPackage.id, savedPackage] as const,

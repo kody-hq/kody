@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1 as callD1,
 	outboundCause,
@@ -23,14 +22,8 @@ export const clearSecondFactorsAndConnections = Effect.fn(
 	d1: D1Database,
 	userId: number,
 ): Effect.fn.Return<ClearedAccountFactors, unknown> {
-	const twoFactorRows = yield* legacy(
-		'clear-account-factors.disableTwoFactor',
-		() => disableTwoFactor(d1, userId),
-	)
-	const passkeys = yield* legacy(
-		'clear-account-factors.deletePasskeysForUser',
-		() => deletePasskeysForUser(d1, userId),
-	)
+	const twoFactorRows = yield* disableTwoFactor(d1, userId)
+	const passkeys = yield* deletePasskeysForUser(d1, userId)
 	const oauthResult = yield* callD1('clear-account-factors.run', () =>
 		d1
 			.prepare(`DELETE FROM oauth_connections WHERE user_id = ?`)

@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outbound,
@@ -158,15 +157,11 @@ export const createOauthSignupAccount = Effect.fn(
 		'oauth-signup-account.createOauthSignupAccount.rollbackNewUser',
 	)(function* (userId: number) {
 		invalidatePackageAppOwnerCache({ stableUserId })
-		yield* legacy(
-			'oauth-signup-account.createOauthSignupAccount.rollbackNewUser.rollbackPersonalOrgAfterFailedSignup',
-			() =>
-				rollbackPersonalOrgAfterFailedSignup(
+		yield* rollbackPersonalOrgAfterFailedSignup(
 					env.APP_DB,
 					stableUserId,
 					signupPersonalOrgId,
-				),
-		)
+				)
 		yield* Effect.gen(function* () {
 			yield* d1(
 				'oauth-signup-account.createOauthSignupAccount.rollbackNewUser.run',
@@ -232,18 +227,14 @@ export const createOauthSignupAccount = Effect.fn(
 			email,
 			username,
 		}
-		yield* legacy(
-			'oauth-signup-account.createOauthSignupAccount.provisionPersonalOrgForSignup',
-			() =>
-				provisionPersonalOrgForSignup(env.APP_DB, {
+		yield* provisionPersonalOrgForSignup(env.APP_DB, {
 					stableUserId,
 					orgId: signupPersonalOrgId,
 					username,
 					createdAt,
 					plan: resolvePlanWrite(null),
 					signupWelcomeCreditsPending: 1,
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((cause4) =>
 			Cause.hasInterrupts(cause4)
@@ -378,40 +369,28 @@ export const createOauthSignupAccount = Effect.fn(
 	if (result9) return result9.value
 
 	if (provider === 'discord') {
-		yield* legacy(
-			'oauth-signup-account.createOauthSignupAccount.maybeJoinOfficialDiscordGuild',
-			() =>
-				maybeJoinOfficialDiscordGuild({
+		yield* maybeJoinOfficialDiscordGuild({
 					env,
 					discordUserId: input.providerUserId,
 					accessToken: input.accessToken,
-				}),
-		)
-		yield* legacy(
-			'oauth-signup-account.createOauthSignupAccount.maybeSyncDiscordGuildRolesForUser',
-			() =>
-				maybeSyncDiscordGuildRolesForUser({
+				})
+		yield* maybeSyncDiscordGuildRolesForUser({
 					env,
 					userId: createdUser.id,
 					discordUserId: input.providerUserId,
-				}),
-		)
+				})
 	}
 
 	const platformEmailDomain = getPlatformEmailDomain(env)
 	if (platformEmailDomain) {
 		yield* Effect.gen(function* () {
-			yield* legacy(
-				'oauth-signup-account.createOauthSignupAccount.ensureDefaultEmailInbox',
-				() =>
-					ensureDefaultEmailInbox({
+			yield* ensureDefaultEmailInbox({
 						db: env.APP_DB,
 						userId: signupPersonalOrgId,
 						actorPersonId: stableUserId,
 						username,
 						domain: platformEmailDomain,
-					}),
-			)
+					})
 		}).pipe(
 			Effect.catchCause((cause12) =>
 				Cause.hasInterrupts(cause12)
@@ -427,10 +406,7 @@ export const createOauthSignupAccount = Effect.fn(
 		)
 	}
 
-	yield* legacy(
-		'oauth-signup-account.createOauthSignupAccount.maybeTagKitSubscriberOnSignup',
-		() => maybeTagKitSubscriberOnSignup({ env, email }),
-	)
+	yield* maybeTagKitSubscriberOnSignup({ env, email })
 	scheduleKitSubscriberSync({
 		env,
 		email,
@@ -447,19 +423,12 @@ export const createOauthSignupAccount = Effect.fn(
 		attribution,
 	})
 	scheduleFounderWelcomeEmail({ env, email, stableUserId })
-	yield* legacy(
-		'oauth-signup-account.createOauthSignupAccount.maybeGrantSignupWelcomeCredits',
-		() =>
-			maybeGrantSignupWelcomeCredits({
+	yield* maybeGrantSignupWelcomeCredits({
 				db: env.APP_DB,
 				userId: signupPersonalOrgId,
-			}),
-	)
+			})
 	yield* Effect.gen(function* () {
-		yield* legacy(
-			'oauth-signup-account.createOauthSignupAccount.attributeReferralAtSignup',
-			() =>
-				attributeReferralAtSignup({
+		yield* attributeReferralAtSignup({
 					db: env.APP_DB,
 					refereeStableUserId: stableUserId,
 					refereeUsername: username,
@@ -467,8 +436,7 @@ export const createOauthSignupAccount = Effect.fn(
 						searchParams: input.searchParams ?? new URLSearchParams(),
 						cookieHeader: input.cookieHeader,
 					}),
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((cause14) =>
 			Cause.hasInterrupts(cause14)
@@ -481,8 +449,7 @@ export const createOauthSignupAccount = Effect.fn(
 	)
 
 	yield* Effect.forkDetach(
-		legacy('oauth-signup-account.createOauthSignupAccount.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'oauth_signup',
@@ -492,7 +459,6 @@ export const createOauthSignupAccount = Effect.fn(
 				path: input.path,
 				reason: `provider=${provider}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	recordOnboardingFunnelEvent(env, {
@@ -503,10 +469,7 @@ export const createOauthSignupAccount = Effect.fn(
 		stage: 'email_verified',
 		userId: stableUserId,
 	})
-	yield* legacy(
-		'oauth-signup-account.createOauthSignupAccount.recordMarketingVerifiedAccount',
-		() => recordMarketingVerifiedAccount({ env, stableUserId }),
-	)
+	yield* recordMarketingVerifiedAccount({ env, stableUserId })
 
 	return { ok: true, user: newUser }
 })

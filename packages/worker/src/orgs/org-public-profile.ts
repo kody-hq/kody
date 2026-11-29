@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { getUserSocialRowByUsername } from '#worker/community/profile-repo.ts'
 import {
@@ -101,10 +100,7 @@ export const loadOwnerProfilePublic = Effect.fn(
 	db: D1Database,
 	handle: string,
 ): Effect.fn.Return<boolean, unknown> {
-	const person = yield* legacy(
-		'orgs/org-public-profile.loadOwnerProfilePublic.getUserSocialRowByUsername',
-		() => getUserSocialRowByUsername(db, handle),
-	)
+	const person = yield* getUserSocialRowByUsername(db, handle)
 	if (person) return person.profile_visibility === 'public'
 	const org = yield* loadTeamOrgProfileBySlug(db, handle)
 	return org?.profile_visibility === 'public'

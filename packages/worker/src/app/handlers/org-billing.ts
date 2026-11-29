@@ -97,24 +97,16 @@ export const resolveOrgBillingAccess = Effect.fn(
 	permission: Extract<OrgPermission, 'billing:read' | 'billing:write'>
 }): Effect.fn.Return<OrgBillingAccess, unknown> {
 	const resolution = input.orgSlug
-		? ((yield* legacy(
-				'org-billing.resolveOrgBillingAccess.loadOrgBindingForSlug',
-				() =>
-					loadOrgBindingForSlug(
+		? ((yield* loadOrgBindingForSlug(
 						input.env.APP_DB,
 						input.user.mcpUser.userId,
 						input.orgSlug!,
-					),
-			)) ?? 'denied')
-		: yield* legacy(
-				'org-billing.resolveOrgBillingAccess.loadRequestOrgResolution',
-				() =>
-					loadRequestOrgResolution(
+					)) ?? 'denied')
+		: yield* loadRequestOrgResolution(
 						input.request,
 						input.env,
 						input.user.mcpUser.userId,
-					),
-			)
+					)
 	if (
 		typeof resolution !== 'string' &&
 		resolution.org.id !== input.user.request.org.id
@@ -133,12 +125,10 @@ export const resolveOrgBillingAccess = Effect.fn(
 	}
 	const slug = resolution.org.slug ?? input.user.username
 	const outcome1 = yield* Effect.gen(function* () {
-		yield* legacy('org-billing.resolveOrgBillingAccess.authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env: input.env, request: input.user.request },
 				input.permission,
-			),
-		)
+			)
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -157,10 +147,7 @@ export const resolveOrgBillingAccess = Effect.fn(
 		),
 	)
 	if (outcome1) return outcome1.value
-	const record = yield* legacy(
-		'org-billing.resolveOrgBillingAccess.getOrgById',
-		() => getOrgById(input.env.APP_DB, resolution.org.id),
-	)
+	const record = yield* getOrgById(input.env.APP_DB, resolution.org.id)
 	if (!record) {
 		return {
 			ok: false as const,
@@ -213,22 +200,15 @@ export const loadOrgBillingPageData = Effect.fn(
 }) {
 	return yield* Effect.gen(function* () {
 		return yield* Effect.gen(function* () {
-			const argument1 = yield* legacy(
-				'org-billing.loadOrgBillingPageData.countLiveSeats',
-				() => countLiveSeats(input.env.APP_DB, input.org.id),
-			)
-			return yield* legacy(
-				'org-billing.loadOrgBillingPageData.loadAccountBillingData',
-				() =>
-					loadAccountBillingData({
+			const argument1 = yield* countLiveSeats(input.env.APP_DB, input.org.id)
+			return yield* loadAccountBillingData({
 						env: input.env,
 						userId: input.user.userId,
 						org: input.org,
 						seats: Math.max(1, argument1),
 						errorCode: input.errorCode,
 						noticeCode: input.noticeCode,
-					}),
-			)
+					})
 		})
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -270,21 +250,14 @@ export const openWebsiteBillingPortal = Effect.fn(
 		return operationResult({ ok: true, url: url.toString() })
 	}
 	if (!isBillingConfigured(env)) return errorUrl('billing_not_configured')
-	const customerId = yield* legacy(
-		'org-billing.openWebsiteBillingPortal.readOrgStripeCustomerId',
-		() => readOrgStripeCustomerId(env.APP_DB, org.id),
-	)
+	const customerId = yield* readOrgStripeCustomerId(env.APP_DB, org.id)
 	if (!customerId) return errorUrl('no_customer')
 	return yield* Effect.gen(function* () {
-		const portal = yield* legacy(
-			'org-billing.openWebsiteBillingPortal.createBillingPortalSession',
-			() =>
-				createBillingPortalSession(env, {
+		const portal = yield* createBillingPortalSession(env, {
 					customerId,
 					returnUrl: orgBillingUrl(request, org.slug).toString(),
 					configuration: getBillingPortalConfigurationId(env),
-				}),
-		)
+				})
 		return operationResult({ ok: true as const, url: portal.url })
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -341,18 +314,13 @@ export const completeOrgBillingCheckout = Effect.fn(
 	return yield* Effect.gen(function* () {
 		// Link the Stripe customer onto the request-bound org. The member
 		// is the authorizing actor only (audit email below).
-		yield* legacy(
-			'org-billing.completeOrgBillingCheckout.linkStripeCustomerFromCheckoutSessionAttribution',
-			() =>
-				linkStripeCustomerFromCheckoutSessionAttribution({
+		yield* linkStripeCustomerFromCheckoutSessionAttribution({
 					env,
 					sessionId,
 					orgId: org.id,
-				}),
-		)
+				})
 		yield* Effect.forkDetach(
-			legacy('org-billing.completeOrgBillingCheckout.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'billing_checkout_linked',
@@ -361,17 +329,12 @@ export const completeOrgBillingCheckout = Effect.fn(
 					ip: requestIp,
 					path: `${orgBillingPath(orgSlug)}/success`,
 				}),
-			),
 			{ startImmediately: true },
 		)
-		const planTransfer = yield* legacy(
-			'org-billing.completeOrgBillingCheckout.advancePlanTransferForCheckoutSession',
-			() =>
-				advancePlanTransferForCheckoutSession({
+		const planTransfer = yield* advancePlanTransferForCheckoutSession({
 					env,
 					sessionId,
-				}),
-		)
+				})
 		if (planTransfer && planTransfer.target_org_id === org.id) {
 			return {
 				ok: true as const,
@@ -379,10 +342,7 @@ export const completeOrgBillingCheckout = Effect.fn(
 				planTransfer: { id: planTransfer.id, status: planTransfer.status },
 			}
 		}
-		const hasMcpClient = yield* legacy(
-			'org-billing.completeOrgBillingCheckout.userHasMcpOAuthGrants',
-			() => userHasMcpOAuthGrants(env, personalOrgIdForPerson(user.mcpUser)),
-		)
+		const hasMcpClient = yield* userHasMcpOAuthGrants(env, personalOrgIdForPerson(user.mcpUser))
 		const needsOnboarding = !user.emailVerified || !hasMcpClient
 		return { ok: true as const, needsOnboarding }
 	}).pipe(
@@ -393,8 +353,7 @@ export const completeOrgBillingCheckout = Effect.fn(
 				const code =
 					error instanceof BillingLinkError ? error.code : 'link_failed'
 				yield* Effect.forkDetach(
-					legacy('org-billing.completeOrgBillingCheckout.logAuditEvent', () =>
-						logAuditEvent({
+					logAuditEvent({
 							db: auditDatabaseFromEnv(env),
 							category: 'account',
 							action: 'billing_checkout_linked',
@@ -404,7 +363,6 @@ export const completeOrgBillingCheckout = Effect.fn(
 							path: `${orgBillingPath(orgSlug)}/success`,
 							reason: code,
 						}),
-					),
 					{ startImmediately: true },
 				)
 				return billingErrorRedirect(request, org.slug, code)
@@ -480,16 +438,12 @@ export const attachWebsiteReferral = Effect.fn(
 		)
 	}
 	const body = input.body as { referrer?: unknown } | null
-	const result = yield* legacy(
-		'org-billing.attachWebsiteReferral.attributeReferralBeforeFirstPayment',
-		() =>
-			attributeReferralBeforeFirstPayment({
+	const result = yield* attributeReferralBeforeFirstPayment({
 				db: input.env.APP_DB,
 				refereeStableUserId: input.user.mcpUser.userId,
 				referrerInput: body?.referrer,
 				listPaidInvoices: referralPaidInvoiceLister(input.env),
-			}),
-	)
+			})
 	if (result.outcome === 'rejected') {
 		const rejection = lateReferralRejections[result.reason]
 		return operationResult(
@@ -571,15 +525,10 @@ export const startWebsiteCheckout = Effect.fn(
 
 	const { org } = access
 	const customerId =
-		(yield* legacy(
-			'org-billing.startWebsiteCheckout.readOrgStripeCustomerId',
-			() => readOrgStripeCustomerId(env.APP_DB, org.id),
-		)) || undefined
+		(yield* readOrgStripeCustomerId(env.APP_DB, org.id)) || undefined
 	const seatQuantity = Math.max(
 		1,
-		yield* legacy('org-billing.startWebsiteCheckout.countLiveSeats', () =>
-			countLiveSeats(env.APP_DB, org.id),
-		),
+		yield* countLiveSeats(env.APP_DB, org.id),
 	)
 	const billingUrl = orgBillingUrl(request, org.slug).toString()
 	const requestIp = getRequestIp(request) ?? undefined
@@ -597,10 +546,7 @@ export const startWebsiteCheckout = Effect.fn(
 			// product (for example GratiText Premium) onto a Kody price.
 			const planRetaining = selectKodyPlanRetainingSubscriptions(
 				env,
-				yield* legacy(
-					'org-billing.startWebsiteCheckout.listSubscriptions',
-					() => listSubscriptions(env, customerId),
-				),
+				yield* listSubscriptions(env, customerId),
 			)
 			if (planRetaining.length > 0 && input.newSubscriptionOnly) {
 				return operationResult(
@@ -635,15 +581,11 @@ export const startWebsiteCheckout = Effect.fn(
 					(item) => item.id,
 				)?.id
 				if (!subscriptionItemId) {
-					const portal = yield* legacy(
-						'org-billing.startWebsiteCheckout.createBillingPortalSession',
-						() =>
-							createBillingPortalSession(env, {
+					const portal = yield* createBillingPortalSession(env, {
 								customerId,
 								returnUrl: billingUrl,
 								configuration: getBillingPortalConfigurationId(env),
-							}),
-					)
+							})
 					return operationResult({
 						ok: true as const,
 						url: portal.url,
@@ -652,10 +594,7 @@ export const startWebsiteCheckout = Effect.fn(
 				}
 				const updatedUrl = new URL(billingUrl)
 				updatedUrl.searchParams.set('billing', 'updated')
-				const portal = yield* legacy(
-					'org-billing.startWebsiteCheckout.createBillingPortalSession',
-					() =>
-						createBillingPortalSession(env, {
+				const portal = yield* createBillingPortalSession(env, {
 							customerId,
 							returnUrl: billingUrl,
 							configuration: getBillingPortalConfigurationId(env),
@@ -667,11 +606,9 @@ export const startWebsiteCheckout = Effect.fn(
 								afterCompletionRedirectUrl: updatedUrl.toString(),
 								quantity: seatQuantity,
 							},
-						}),
-				)
+						})
 				yield* Effect.forkDetach(
-					legacy('org-billing.startWebsiteCheckout.logAuditEvent', () =>
-						logAuditEvent({
+					logAuditEvent({
 							db: auditDatabaseFromEnv(env),
 							category: 'account',
 							action: 'billing_plan_change_started',
@@ -680,7 +617,6 @@ export const startWebsiteCheckout = Effect.fn(
 							ip: requestIp,
 							path: requestPath,
 						}),
-					),
 					{ startImmediately: true },
 				)
 				return operationResult({
@@ -693,15 +629,11 @@ export const startWebsiteCheckout = Effect.fn(
 				// Legacy double subscriptions: the portal update flow targets
 				// one subscription, so let the customer sort out which to keep.
 				// Permanent: stored data or clients from before this change still exist.
-				const portal = yield* legacy(
-					'org-billing.startWebsiteCheckout.createBillingPortalSession',
-					() =>
-						createBillingPortalSession(env, {
+				const portal = yield* createBillingPortalSession(env, {
 							customerId,
 							returnUrl: billingUrl,
 							configuration: getBillingPortalConfigurationId(env),
-						}),
-				)
+						})
 				return operationResult({
 					ok: true as const,
 					url: portal.url,
@@ -718,15 +650,11 @@ export const startWebsiteCheckout = Effect.fn(
 		if (promo.code) {
 			const resolved = yield* Effect.gen(function* () {
 				const argument1 = new Date(yield* Clock.currentTimeMillis)
-				return yield* legacy(
-					'org-billing.startWebsiteCheckout.resolveCheckoutPromotionCode',
-					() =>
-						resolveCheckoutPromotionCode(env, {
+				return yield* resolveCheckoutPromotionCode(env, {
 							code: promo.code!,
 							interval,
 							now: argument1,
-						}),
-				)
+						})
 			})
 			if (!resolved.ok) {
 				return operationResult(
@@ -757,17 +685,13 @@ export const startWebsiteCheckout = Effect.fn(
 			const claim = promoClaim
 			const reserved = yield* Effect.gen(function* () {
 				const argument1 = new Date(yield* Clock.currentTimeMillis)
-				return yield* legacy(
-					'org-billing.startWebsiteCheckout.reservePromoClaim',
-					() =>
-						reservePromoClaim({
+				return yield* reservePromoClaim({
 							db: env.APP_DB,
 							userId: user.mcpUser.userId,
 							...claim,
 							orgId: org.id,
 							now: argument1,
-						}),
-				)
+						})
 			})
 			if (!reserved && !promoIsOptional) {
 				return operationResult(
@@ -782,10 +706,7 @@ export const startWebsiteCheckout = Effect.fn(
 		}
 
 		// Org is the billing subject; the signed-in member only authorizes.
-		const clientReferenceId = yield* legacy(
-			'org-billing.startWebsiteCheckout.createBillingLinkReference',
-			() => createBillingLinkReference(env, org.id),
-		)
+		const clientReferenceId = yield* createBillingLinkReference(env, org.id)
 		const successUrl = `${orgBillingUrl(request, org.slug, 'success').toString()}?session_id={CHECKOUT_SESSION_ID}`
 		const createSession = (claim: typeof promoClaim) =>
 			createCheckoutSession(env, {
@@ -811,25 +732,18 @@ export const startWebsiteCheckout = Effect.fn(
 			})
 		let session!: { id: string; url: string }
 		const outcome6 = yield* Effect.gen(function* () {
-			session = yield* legacy(
-				'org-billing.startWebsiteCheckout.createSession',
-				() => createSession(promoClaim),
-			)
+			session = yield* createSession(promoClaim)
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
 					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
 					const error = Cause.squash(cause)
 					if (promoClaim) {
-						yield* legacy(
-							'org-billing.startWebsiteCheckout.releasePromoReservation',
-							() =>
-								releasePromoReservation({
+						yield* releasePromoReservation({
 									db: env.APP_DB,
 									userId: user.mcpUser.userId,
 									claimKey: promoClaim!.claimKey,
-								}),
-						)
+								})
 					}
 					// The code passed Kody's checks, so a 400 here is Stripe's own
 					// coupon rule (product restriction, first-time-only).
@@ -851,10 +765,7 @@ export const startWebsiteCheckout = Effect.fn(
 							}
 						}
 						promoClaim = undefined
-						session = yield* legacy(
-							'org-billing.startWebsiteCheckout.createSession',
-							() => createSession(undefined),
-						)
+						session = yield* createSession(undefined)
 					} else {
 						return yield* Effect.fail(error)
 					}
@@ -863,16 +774,12 @@ export const startWebsiteCheckout = Effect.fn(
 		)
 		if (outcome6) return outcome6.value
 		if (promoClaim) {
-			yield* legacy(
-				'org-billing.startWebsiteCheckout.attachPromoReservationSession',
-				() =>
-					attachPromoReservationSession({
+			yield* attachPromoReservationSession({
 						db: env.APP_DB,
 						userId: user.mcpUser.userId,
 						claimKey: promoClaim!.claimKey,
 						checkoutSessionId: session.id,
-					}),
-			)
+					})
 		}
 		recordCheckoutFunnelEvent(env, {
 			stage: 'checkout_started',
@@ -880,8 +787,7 @@ export const startWebsiteCheckout = Effect.fn(
 			plan,
 		})
 		yield* Effect.forkDetach(
-			legacy('org-billing.startWebsiteCheckout.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'billing_checkout_started',
@@ -890,7 +796,6 @@ export const startWebsiteCheckout = Effect.fn(
 					ip: requestIp,
 					path: requestPath,
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return operationResult({
@@ -967,10 +872,7 @@ export const submitWebsiteCancellationFeedback = Effect.fn(
 	}
 
 	return yield* Effect.gen(function* () {
-		const feedback = yield* legacy(
-			'org-billing.submitWebsiteCancellationFeedback.submitPlatformFeedback',
-			() =>
-				submitPlatformFeedback({
+		const feedback = yield* submitPlatformFeedback({
 					db: env.APP_DB,
 					submitterUserId: user.mcpUser.userId,
 					submitterUsername,
@@ -978,17 +880,12 @@ export const submitWebsiteCancellationFeedback = Effect.fn(
 					category: 'cancellation',
 					summary: 'Subscription cancellation feedback',
 					details,
-				}),
-		)
+				})
 		yield* Effect.gen(function* () {
-			yield* legacy(
-				'org-billing.submitWebsiteCancellationFeedback.enqueuePlatformFeedbackDispatch',
-				() =>
-					enqueuePlatformFeedbackDispatch({
+			yield* enqueuePlatformFeedbackDispatch({
 						queue: env.PLATFORM_FEEDBACK_DISPATCH_QUEUE,
 						feedbackId: feedback.id,
-					}),
-			)
+					})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -999,10 +896,7 @@ export const submitWebsiteCancellationFeedback = Effect.fn(
 			),
 		)
 		yield* Effect.forkDetach(
-			legacy(
-				'org-billing.submitWebsiteCancellationFeedback.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'account',
 						action: 'billing_cancellation_feedback',
@@ -1011,7 +905,6 @@ export const submitWebsiteCancellationFeedback = Effect.fn(
 						ip: getRequestIp(request) ?? undefined,
 						path: new URL(request.url).pathname,
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return operationResult({ ok: true as const })

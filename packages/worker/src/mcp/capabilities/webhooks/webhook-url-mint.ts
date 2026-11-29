@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -73,8 +72,7 @@ export const webhookUrlMintCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
-				const minted = yield* legacy('mintWebhookUrlForUser', () =>
-					mintWebhookUrlForUser({
+				const minted = yield* mintWebhookUrlForUser({
 						env: ctx.env,
 						request: requireMcpRequest(ctx.callerContext),
 						userId: ownerIdFromCaller(ctx.callerContext),
@@ -86,8 +84,7 @@ export const webhookUrlMintCapability = defineDomainCapability(
 						requestUrl: ctx.callerContext.baseUrl,
 						createInstance: args.createInstance,
 						instanceLabel: args.instanceLabel,
-					}),
-				)
+					})
 				return { webhook: toMintedWebhookCapability(minted) }
 			})
 		},

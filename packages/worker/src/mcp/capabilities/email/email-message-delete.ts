@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -42,24 +41,20 @@ export const emailMessageDeleteCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
 				const ownerId = emailOwnerOrgId(ctx, user)
-				const message = yield* legacy('authorizeEmailMessageChange', () =>
-					authorizeEmailMessageChange({
+				const message = yield* authorizeEmailMessageChange({
 						env: ctx.env,
 						request: ctx.callerContext.request,
 						ownerId,
 						messageId: args.message_id,
 						permission: 'email:delete',
-					}),
-				)
+					})
 				const deleted = message
-					? yield* legacy('deleteEmailMessage', () =>
-							deleteEmailMessage({
+					? yield* deleteEmailMessage({
 								env: ctx.env,
 								db: ctx.env.APP_DB,
 								userId: ownerId,
 								messageId: args.message_id,
-							}),
-						)
+							})
 					: false
 				if (!deleted) {
 					return yield* Effect.fail(

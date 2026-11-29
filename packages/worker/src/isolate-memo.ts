@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
@@ -17,9 +16,7 @@ export function isolateMemo<T>(load: () => Promise<T>) {
 		new PromiseLruCache<T>({ ttlMs: Number.POSITIVE_INFINITY, limit: 1 }),
 	)
 	return () =>
-		legacy('isolateMemo.getOrCreate', () =>
-			cache.getOrCreate({ cacheKey: 'value', create: load }),
-		)
+		cache.getOrCreate({ cacheKey: 'value', create: load })
 }
 
 /** {@link isolateMemo} per key, for values derived from a key or secret. */
@@ -35,9 +32,7 @@ export function isolateMemoByKey<T>(
 	)
 	return Object.assign(
 		(key: string) =>
-			legacy('isolateMemoByKey.getOrCreate', () =>
-				cache.getOrCreate({ cacheKey: key, create: () => load(key) }),
-			),
+			cache.getOrCreate({ cacheKey: key, create: () => load(key) }),
 		{ clear: () => cache.clear() },
 	)
 }

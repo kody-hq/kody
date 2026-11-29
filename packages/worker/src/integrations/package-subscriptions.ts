@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { findIntegrationCredentialId } from '#worker/integrations/credentials.ts'
@@ -158,10 +157,7 @@ const loadMatchingAuthSubscriptions = Effect.fn(
 	userId: string
 	topic: IntegrationAuthTopic
 }) {
-	return yield* legacy(
-		'package-invocations.loadMatchingPackageSubscriptions',
-		() => loadMatchingPackageSubscriptions(input),
-	).pipe(
+	return yield* loadMatchingPackageSubscriptions(input).pipe(
 		Effect.catch((error) =>
 			Effect.succeed({ subscriptions: [], discoveryErrors: [error] }),
 		),
@@ -195,8 +191,7 @@ const dispatchIntegrationAuthSubscriptionEvents = Effect.fn(
 	const settled = yield* Effect.forEach(
 		subscriptions,
 		({ savedPackage }) =>
-			legacy('dynamic-worker-budget.runQueueableDynamicWorkerWork', () =>
-				runQueueableDynamicWorkerWork(() =>
+			runQueueableDynamicWorkerWork(() =>
 					invokePackageSubscription({
 						env: input.env as Env,
 						baseUrl,
@@ -226,8 +221,7 @@ const dispatchIntegrationAuthSubscriptionEvents = Effect.fn(
 						}
 						return response
 					}),
-				),
-			).pipe(
+				).pipe(
 				Effect.match({
 					onFailure: (error) => {
 						console.warn(`${input.topic} package subscription invoke failed`, {
@@ -278,9 +272,7 @@ export const dispatchIntegrationAuthFailedSubscriptionEvents = Effect.fn(
 	provider: IntegrationAuthFailedSubscriptionEnvelope['provider']
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const orgSlug = yield* legacy('orgs.readSignupOrgSlugOrNull', () =>
-		readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug),
-	)
+	const orgSlug = yield* readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug)
 	if (!orgSlug) {
 		return []
 	}
@@ -325,9 +317,7 @@ export const dispatchIntegrationAuthSucceededSubscriptionEvents = Effect.fn(
 	orgSlug?: string
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const orgSlug = yield* legacy('orgs.readSignupOrgSlugOrNull', () =>
-		readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug),
-	)
+	const orgSlug = yield* readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug)
 	if (!orgSlug) {
 		return []
 	}

@@ -2,7 +2,6 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out — person lookup reads `users.deleted_at`
@@ -258,10 +257,7 @@ export const resolveBackgroundMcpUser = Effect.fn(
 	db: D1Database,
 	userId: string,
 ): Effect.fn.Return<McpUserContext, unknown> {
-	return yield* legacy(
-		'background-mcp-user.resolveBackgroundMcpUser.getOrCreate',
-		() =>
-			backgroundMcpUserCaches.for(db).getOrCreate({
+	return yield* backgroundMcpUserCaches.for(db).getOrCreate({
 				cacheKey: userId,
 				create: () =>
 					runEdge(
@@ -269,6 +265,5 @@ export const resolveBackgroundMcpUser = Effect.fn(
 							return yield* loadBackgroundMcpUser(db, userId)
 						}),
 					),
-			}),
-	)
+			})
 })

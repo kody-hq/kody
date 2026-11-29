@@ -7,7 +7,6 @@
  * writes the audit row for every outcome from the resolver's audit subject.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -404,15 +403,13 @@ export const authorizeActorUse = Effect.fn(
 	// Webhook ingress verifies a signature before any run exists; the secret
 	// never reaches package code.
 	if (!input.actor && call.credential.use === 'webhook-secret') return
-	yield* legacy('authorize', () =>
-		authorize(
+	yield* authorize(
 			{ env: input.env, request: input.actor },
 			permissionForUse(call.credential.use),
 			credentialId
 				? credentialResource(input.orgId, { id: credentialId, name: label })
 				: missingCredentialResource(input.orgId, label),
-		),
-	)
+		)
 })
 
 /**
@@ -451,20 +448,16 @@ export const authorizeActorPersonalUse = Effect.fn(
 	permission: OrgPermission
 }) {
 	assertActorScopeAllowsCredential(input, input.permission)
-	yield* legacy('authorizePersonalCredentialUse', () =>
-		authorizePersonalCredentialUse({
+	yield* authorizePersonalCredentialUse({
 			db: input.env.APP_DB,
 			actorPersonId: input.actor?.actor?.userId ?? null,
 			orgId: input.orgId,
 			credentialId: input.credentialId ?? '',
-		}),
-	)
+		})
 	const actor = input.actor
 	if (!actor?.credential.profileId || !input.credentialId) return
 	const decision = checkProfileChain(
-		yield* legacy('computeEffectivePermissions', () =>
-			computeEffectivePermissions({ env: input.env, request: actor }),
-		),
+		yield* computeEffectivePermissions({ env: input.env, request: actor }),
 		input.permission,
 		credentialResource(input.orgId, {
 			id: input.credentialId,

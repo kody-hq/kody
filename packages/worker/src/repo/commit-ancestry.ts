@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -122,9 +121,7 @@ export const checkSourceRepoCommitAncestry = Effect.fn(
 		if (!repo || !info?.remote) return unavailable
 		const remote = info.remote
 		const token = (yield* repo.createToken('read', 300)).plaintext
-		const { git, http } = yield* legacy('worker.loadIsomorphicGit', () =>
-			loadIsomorphicGit(),
-		)
+		const { git, http } = yield* loadIsomorphicGit()
 		const auth = buildArtifactsGitAuth({ token })
 		const workspace = yield* runArtifactsGitWithRetry(() =>
 			Effect.gen(function* () {

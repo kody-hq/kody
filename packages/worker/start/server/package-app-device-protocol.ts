@@ -1,6 +1,5 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { setResponseHeader } from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
 
@@ -27,9 +26,7 @@ export const packageAppDeviceSignInDocument = Effect.fn(
 		)
 	const env = getStartRequestEnv()
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const result = yield* legacy('handlePackageAppDeviceSignInDocument', () =>
-		handlePackageAppDeviceSignInDocument({ request, env }),
-	)
+	const result = yield* handlePackageAppDeviceSignInDocument({ request, env })
 	if (result instanceof Response) return result
 	setResponseHeader('Cache-Control', 'private, no-store')
 	setResponseHeader('Referrer-Policy', 'no-referrer')
@@ -52,9 +49,7 @@ export const packageAppDeviceSignInPost = Effect.fn(
 		'../../src/app/package-app-device-sign-in.ts',
 		() => import('../../src/app/package-app-device-sign-in.ts'),
 	)
-	return yield* legacy('startPackageAppDeviceSignIn', () =>
-		startPackageAppDeviceSignIn({ request, env: getStartRequestEnv() }),
-	)
+	return yield* startPackageAppDeviceSignIn({ request, env: getStartRequestEnv() })
 })
 
 export function rejectPackageAppDeviceMethod() {

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import {
@@ -63,9 +62,7 @@ export const assignAdminUserRole = Effect.fn(
 	stableUserId?: unknown
 	role?: unknown
 }) {
-	const actor = yield* legacy('requireUserWithPermission', () =>
-		requireUserWithPermission(input.request, input.env, 'update:user:any'),
-	)
+	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
 	const targetStableUserId = readStableUserIdField(input)
 	const roleName = readRoleName(input, 'role')
 	if (!targetStableUserId) {
@@ -92,18 +89,15 @@ export const assignAdminUserRole = Effect.fn(
 		)
 	}
 
-	yield* legacy('assignUserRole', () =>
-		assignUserRole({
+	yield* assignUserRole({
 			db: input.env.APP_DB,
 			userId: targetUser.id,
 			roleName,
-		}),
-	)
+		})
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'assign_role',
@@ -113,7 +107,6 @@ export const assignAdminUserRole = Effect.fn(
 				path: '/admin/users',
 				reason: `target_stable_user_id=${targetStableUserId};role=${roleName}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -142,9 +135,7 @@ export const removeAdminUserRole = Effect.fn(
 	stableUserId?: unknown
 	role?: unknown
 }) {
-	const actor = yield* legacy('requireUserWithPermission', () =>
-		requireUserWithPermission(input.request, input.env, 'update:user:any'),
-	)
+	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
 	const targetStableUserId = readStableUserIdField(input)
 	const roleName = readRoleName(input, 'role')
 	if (!targetStableUserId) {
@@ -175,14 +166,10 @@ export const removeAdminUserRole = Effect.fn(
 		// The last-admin check runs inside the DELETE statement itself so two
 		// concurrent removals cannot both pass a stale count and leave the
 		// deployment with zero admins.
-		const { removed } = yield* legacy(
-			'removeAdminRolePreservingLastAdmin',
-			() =>
-				removeAdminRolePreservingLastAdmin({
+		const { removed } = yield* removeAdminRolePreservingLastAdmin({
 					db: input.env.APP_DB,
 					userId: targetUser.id,
-				}),
-		)
+				})
 		if (!removed) {
 			const targetRoles = yield* loadRolesByUserIds(input.env.APP_DB, [
 				targetUser.id,
@@ -193,8 +180,7 @@ export const removeAdminUserRole = Effect.fn(
 			if (targetStillAdmin) {
 				const requestIp = getRequestIp(input.request) ?? undefined
 				yield* Effect.forkDetach(
-					legacy('logAuditEvent', () =>
-						logAuditEvent({
+					logAuditEvent({
 							db: auditDatabaseFromEnv(input.env),
 							category: 'admin',
 							action: 'remove_role',
@@ -204,7 +190,6 @@ export const removeAdminUserRole = Effect.fn(
 							path: '/admin/users',
 							reason: 'last_admin',
 						}),
-					),
 					{ startImmediately: true },
 				)
 				return yield* adminOperationFailure(
@@ -220,19 +205,16 @@ export const removeAdminUserRole = Effect.fn(
 			// no-op, matching non-admin role removal behavior.
 		}
 	} else {
-		yield* legacy('removeUserRole', () =>
-			removeUserRole({
+		yield* removeUserRole({
 				db: input.env.APP_DB,
 				userId: targetUser.id,
 				roleName,
-			}),
-		)
+			})
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'remove_role',
@@ -242,7 +224,6 @@ export const removeAdminUserRole = Effect.fn(
 				path: '/admin/users',
 				reason: `target_stable_user_id=${targetStableUserId};role=${roleName}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -256,9 +237,7 @@ export const setAdminUserPlan = Effect.fn('users-operations.setAdminUserPlan')(
 		stableUserId?: unknown
 		plan?: unknown
 	}) {
-		const actor = yield* legacy('requireUserWithPermission', () =>
-			requireUserWithPermission(input.request, input.env, 'update:user:any'),
-		)
+		const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
 		const targetStableUserId = readStableUserIdField(input)
 		if (!targetStableUserId) {
 			return yield* adminOperationFailure(
@@ -290,8 +269,7 @@ export const setAdminUserPlan = Effect.fn('users-operations.setAdminUserPlan')(
 
 		const requestIp = getRequestIp(input.request) ?? undefined
 		yield* Effect.forkDetach(
-			legacy('logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(input.env),
 					category: 'admin',
 					action: 'update_plan',
@@ -301,7 +279,6 @@ export const setAdminUserPlan = Effect.fn('users-operations.setAdminUserPlan')(
 					path: '/admin/users',
 					reason: `target_stable_user_id=${targetStableUserId};plan=${planUpdate.plan}`,
 				}),
-			),
 			{ startImmediately: true },
 		)
 
@@ -322,9 +299,7 @@ export const setAdminUserSuspension = Effect.fn(
 	stableUserId?: unknown
 	suspended: boolean
 }) {
-	const actor = yield* legacy('requireUserWithPermission', () =>
-		requireUserWithPermission(input.request, input.env, 'update:user:any'),
-	)
+	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
 	const targetStableUserId = readStableUserIdField(input)
 	if (!targetStableUserId) {
 		return yield* adminOperationFailure(
@@ -352,8 +327,7 @@ export const setAdminUserSuspension = Effect.fn(
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: input.suspended ? 'suspend_user' : 'unsuspend_user',
@@ -363,7 +337,6 @@ export const setAdminUserSuspension = Effect.fn(
 				path: '/admin/users',
 				reason: `target_stable_user_id=${targetStableUserId}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -377,9 +350,7 @@ export const setAdminUserSuspension = Effect.fn(
 export const resumeAdminUserEmail = Effect.fn(
 	'users-operations.resumeAdminUserEmail',
 )(function* (input: { env: Env; request: Request; stableUserId?: unknown }) {
-	const actor = yield* legacy('requireUserWithPermission', () =>
-		requireUserWithPermission(input.request, input.env, 'update:user:any'),
-	)
+	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
 	const targetStableUserId = readStableUserIdField(input)
 	if (!targetStableUserId) {
 		return yield* adminOperationFailure(
@@ -403,8 +374,7 @@ export const resumeAdminUserEmail = Effect.fn(
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'resume_email_outbound',
@@ -414,7 +384,6 @@ export const resumeAdminUserEmail = Effect.fn(
 				path: '/admin/users',
 				reason: `target_stable_user_id=${targetStableUserId}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -424,9 +393,7 @@ export const resumeAdminUserEmail = Effect.fn(
 export const verifyAdminUserEmail = Effect.fn(
 	'users-operations.verifyAdminUserEmail',
 )(function* (input: { env: Env; request: Request; stableUserId?: unknown }) {
-	const actor = yield* legacy('requireUserWithPermission', () =>
-		requireUserWithPermission(input.request, input.env, 'update:user:any'),
-	)
+	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
 	const targetStableUserId = readStableUserIdField(input)
 	if (!targetStableUserId) {
 		return yield* adminOperationFailure(
@@ -436,23 +403,17 @@ export const verifyAdminUserEmail = Effect.fn(
 	}
 
 	const tried = yield* Effect.gen(function* () {
-		yield* legacy('markAdminUserEmailVerified', () =>
-			markAdminUserEmailVerified(input.env.APP_DB, {
+		yield* markAdminUserEmailVerified(input.env.APP_DB, {
 				stableUserId: targetStableUserId,
-			}),
-		)
-		yield* legacy('recordMarketingVerifiedAccount', () =>
-			recordMarketingVerifiedAccount({
+			})
+		yield* recordMarketingVerifiedAccount({
 				env: input.env,
 				stableUserId: targetStableUserId,
-			}),
-		)
-		yield* legacy('onEmailVerified', () =>
-			onEmailVerified({
+			})
+		yield* onEmailVerified({
 				env: input.env,
 				stableUserId: targetStableUserId,
-			}),
-		)
+			})
 		return { done: false as const }
 	}).pipe(
 		recoverThrown((error) =>
@@ -477,8 +438,7 @@ export const verifyAdminUserEmail = Effect.fn(
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'mark_email_verified',
@@ -488,7 +448,6 @@ export const verifyAdminUserEmail = Effect.fn(
 				path: '/admin/users',
 				reason: `target_stable_user_id=${targetStableUserId}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -498,9 +457,7 @@ export const verifyAdminUserEmail = Effect.fn(
 export const mintAdminUserVerificationUrl = Effect.fn(
 	'users-operations.mintAdminUserVerificationUrl',
 )(function* (input: { env: Env; request: Request; stableUserId?: unknown }) {
-	const actor = yield* legacy('requireUserWithPermission', () =>
-		requireUserWithPermission(input.request, input.env, 'update:user:any'),
-	)
+	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
 	const targetStableUserId = readStableUserIdField(input)
 	if (!targetStableUserId) {
 		return yield* adminOperationFailure(
@@ -512,13 +469,11 @@ export const mintAdminUserVerificationUrl = Effect.fn(
 	const tried2 = yield* Effect.gen(function* () {
 		return {
 			done: false as const,
-			value: yield* legacy('mintAdminEmailVerificationUrl', () =>
-				mintAdminEmailVerificationUrl({
+			value: yield* mintAdminEmailVerificationUrl({
 					db: input.env.APP_DB,
 					appBaseUrl: new URL(input.request.url).origin,
 					target: { stableUserId: targetStableUserId },
 				}),
-			),
 		}
 	}).pipe(
 		recoverThrown((error) =>
@@ -542,8 +497,7 @@ export const mintAdminUserVerificationUrl = Effect.fn(
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'mint_verify_url',
@@ -553,7 +507,6 @@ export const mintAdminUserVerificationUrl = Effect.fn(
 				path: '/admin/users',
 				reason: `target_stable_user_id=${targetStableUserId}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -571,9 +524,7 @@ export const verifyAdminUserEmailDestination = Effect.fn(
 	stableUserId?: unknown
 	destinationEmail?: unknown
 }) {
-	const actor = yield* legacy('requireUserWithPermission', () =>
-		requireUserWithPermission(input.request, input.env, 'update:user:any'),
-	)
+	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
 	const targetStableUserId = readStableUserIdField(input)
 	if (!targetStableUserId) {
 		return yield* adminOperationFailure(
@@ -593,13 +544,11 @@ export const verifyAdminUserEmailDestination = Effect.fn(
 	const tried3 = yield* Effect.gen(function* () {
 		return {
 			done: false as const,
-			value: yield* legacy('markAdminEmailDestinationVerified', () =>
-				markAdminEmailDestinationVerified({
+			value: yield* markAdminEmailDestinationVerified({
 					db: input.env.APP_DB,
 					target: { stableUserId: targetStableUserId },
 					destinationEmail,
 				}),
-			),
 		}
 	}).pipe(
 		recoverThrown((error) =>
@@ -623,8 +572,7 @@ export const verifyAdminUserEmailDestination = Effect.fn(
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'mark_email_destination_verified',
@@ -634,7 +582,6 @@ export const verifyAdminUserEmailDestination = Effect.fn(
 				path: '/admin/users',
 				reason: `target_stable_user_id=${targetStableUserId};destination=${marked.destination.email}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -648,24 +595,18 @@ export const createAdminUser = Effect.fn('users-operations.createAdminUser')(
 		email?: unknown
 		username?: unknown
 	}) {
-		const actor = yield* legacy('requireUserWithPermission', () =>
-			requireUserWithPermission(input.request, input.env, 'update:user:any'),
-		)
+		const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
 		const email = readNonEmptyTrimmedStringOrNumber(input, 'email') ?? ''
 		const username = readNonEmptyTrimmedStringOrNumber(input, 'username')
 
 		const tried4 = yield* Effect.gen(function* () {
-			const createdUser = yield* legacy(
-				'adminCreateUserWithPasswordSetup',
-				() =>
-					adminCreateUserWithPasswordSetup({
+			const createdUser = yield* adminCreateUserWithPasswordSetup({
 						db: input.env.APP_DB,
 						env: input.env,
 						email,
 						username,
 						setupLinkOrigin: new URL(input.request.url),
-					}),
-			)
+					})
 			scheduleUserCreatedEvent({
 				env: input.env,
 				user: {
@@ -677,8 +618,7 @@ export const createAdminUser = Effect.fn('users-operations.createAdminUser')(
 			})
 			const requestIp = getRequestIp(input.request) ?? undefined
 			yield* Effect.forkDetach(
-				legacy('logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(input.env),
 						category: 'admin',
 						action: 'create_user',
@@ -692,7 +632,6 @@ export const createAdminUser = Effect.fn('users-operations.createAdminUser')(
 							`target_email=${redactEmailRecipient(createdUser.email)}`,
 						].join(';'),
 					}),
-				),
 				{ startImmediately: true },
 			)
 
@@ -711,8 +650,7 @@ export const createAdminUser = Effect.fn('users-operations.createAdminUser')(
 						error instanceof Error ? error.message : 'Unable to create user.'
 					const requestIp = getRequestIp(input.request) ?? undefined
 					yield* Effect.forkDetach(
-						legacy('logAuditEvent', () =>
-							logAuditEvent({
+						logAuditEvent({
 								db: auditDatabaseFromEnv(input.env),
 								category: 'admin',
 								action: 'create_user',
@@ -725,7 +663,6 @@ export const createAdminUser = Effect.fn('users-operations.createAdminUser')(
 										? error.code
 										: 'create_failed',
 							}),
-						),
 						{ startImmediately: true },
 					)
 					return {

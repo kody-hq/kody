@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
 
@@ -61,13 +60,11 @@ export const loadSignupChooseUsernamePage = createServerFn({
 				const appEnv = getEnv(env)
 				setAuthSessionSecret(appEnv.COOKIE_SECRET)
 				setOauthPendingSignupSecret(appEnv.COOKIE_SECRET)
-				const result = yield* legacy('loadOauthPendingSignupPage', () =>
-					loadOauthPendingSignupPage({
+				const result = yield* loadOauthPendingSignupPage({
 						env: appEnv,
 						request: getRequest(),
 						fallbackRedirectTo: data.redirectTo,
-					}),
-				)
+					})
 				if (!result.ok) {
 					if ('clearCookie' in result && result.clearCookie) {
 						setResponseHeader('Set-Cookie', result.clearCookie)

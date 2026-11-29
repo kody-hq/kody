@@ -11,7 +11,6 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { waitUntil } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -150,8 +149,7 @@ export function scheduleMcpCallAudit(input: {
 								return yield* Effect.fail(
 									new Error('AUDIT_DB binding is not configured.'),
 								)
-							yield* legacy('logOrgAuditEvent', () =>
-								logOrgAuditEvent({
+							yield* logOrgAuditEvent({
 									db,
 									...event,
 									actorUserId: request?.actor?.userId ?? null,
@@ -159,8 +157,7 @@ export function scheduleMcpCallAudit(input: {
 									credentialKind: request?.credential.kind ?? null,
 									credentialId: request?.credential.id ?? null,
 									details,
-								}),
-							)
+								})
 						})().pipe(
 							Effect.catch((error) =>
 								Effect.sync(() => {

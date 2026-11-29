@@ -47,22 +47,18 @@ export class PackageServingUpdateQueue {
 						() =>
 							import('#worker/package-capabilities/serving-commit-advance.ts'),
 					)
-					return yield* legacy('advancePackageServingCommit', () =>
-						advancePackageServingCommit({ env, ...update }),
-					)
+					return yield* advancePackageServingCommit({ env, ...update })
 				}
 				const { syncPublishedPackageJobs } = yield* legacy(
 					'loadJobsService',
 					() => import('#worker/jobs/service.ts'),
 				)
-				yield* legacy('syncPublishedPackageJobs', () =>
-					syncPublishedPackageJobs({
+				yield* syncPublishedPackageJobs({
 						env,
 						...update,
 						actorUserId: update.actor?.userId,
 						actorCredential: update.actor?.credential ?? null,
-					}),
-				)
+					})
 				return { advanced: false }
 			}),
 		)

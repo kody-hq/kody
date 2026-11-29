@@ -4,7 +4,6 @@ import { readFleetExecuteLastSuccess } from '#worker/execute-health-heartbeat.ts
 import type { AppEnv } from '#worker/env-schema.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { kv, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
@@ -128,23 +127,19 @@ export const collectHealthComponents = Effect.fn(
 					runComponentCheck(
 						'app_db',
 						appDb
-							? legacy('health-components.probeAppDb', () =>
-									runD1WithRetry(
+							? runD1WithRetry(
 										() => appDb.prepare('SELECT 1').first(),
 										d1CheckRetryOptions,
-									),
-								)
+									)
 							: null,
 					),
 					runComponentCheck(
 						'audit_db',
 						auditDb
-							? legacy('health-components.probeAuditDb', () =>
-									runD1WithRetry(
+							? runD1WithRetry(
 										() => auditDb.prepare('SELECT 1').first(),
 										d1CheckRetryOptions,
-									),
-								)
+									)
 							: null,
 					),
 					runComponentCheck(
@@ -183,9 +178,7 @@ const readExecuteEvidence = Effect.fn('health-components.readExecuteEvidence')(
 	function* (
 		env: HealthComponentsEnv,
 	): Effect.fn.Return<HealthExecuteEvidence> {
-		return yield* legacy('health-components.readFleetExecuteLastSuccess', () =>
-			readFleetExecuteLastSuccess({ kv: env.BUNDLE_ARTIFACTS_KV }),
-		).pipe(
+		return yield* readFleetExecuteLastSuccess({ kv: env.BUNDLE_ARTIFACTS_KV }).pipe(
 			Effect.map((outcome) => ({
 				lastSuccessAt: outcome ? new Date(outcome.at).toISOString() : null,
 			})),
@@ -212,12 +205,10 @@ export function createHealthComponentsHandler(appEnv: HealthComponentsEnv) {
 	return () =>
 		runEdge(
 			Effect.gen(function* () {
-				const report = yield* legacy('health-components.getCachedReport', () =>
-					reports.getOrCreate({
+				const report = yield* reports.getOrCreate({
 						cacheKey: 'report',
 						create: () => runEdge(collectHealthComponents(appEnv)),
-					}),
-				)
+					})
 				return Response.json(report, {
 					status: report.ok ? 200 : 503,
 					headers: { 'Cache-Control': 'no-store' },

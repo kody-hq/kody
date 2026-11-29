@@ -480,9 +480,7 @@ const decodeCursor = Effect.fn('mailbox-importer.decodeCursor')(function* (
 		const [payload, signature] = parts as [string, string]
 		const expectedSignature = yield* cursorSignature(payload, secret)
 		if (
-			!(yield* legacy('timingSafeEqualString', () =>
-				timingSafeEqualString(signature, expectedSignature),
-			))
+			!(yield* timingSafeEqualString(signature, expectedSignature))
 		) {
 			throw new Error('cursor signature is invalid')
 		}

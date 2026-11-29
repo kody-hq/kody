@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ecpMaxChainContexts } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
@@ -54,24 +53,19 @@ function notFound(message: string) {
 const loadTarget = Effect.fn(
 	'execution-contexts.automation-execution.loadTarget',
 )(function* (ctx: CapabilityContext, target: Target) {
-	const caller = yield* legacy('requireExecutionContextsCaller', () =>
-		requireExecutionContextsCaller(ctx),
-	)
+	const caller = yield* requireExecutionContextsCaller(ctx)
 	const orgId = caller.orgId
 	const kind = target.kind
 	if (kind === 'job') {
 		const jobId = target.jobId
 		if (!jobId) return yield* notFound('Pass jobId for kind "job".')
-		const row = yield* legacy('getJobById', () =>
-			jobsData(caller.env).getJobById({
+		const row = yield* jobsData(caller.env).getJobById({
 				userId: ownerIdFromStored(orgId),
 				jobId,
-			}),
-		)
+			})
 		if (!row)
 			return yield* notFound(`Job "${jobId}" was not found in this org.`)
-		const declared = yield* legacy('loadDeclaredAutomation', () =>
-			loadDeclaredAutomation({
+		const declared = yield* loadDeclaredAutomation({
 				env: caller.env,
 				orgId,
 				sourceId: row.record.sourceId,
@@ -80,8 +74,7 @@ const loadTarget = Effect.fn(
 					name: row.record.name,
 					jobId: row.record.id,
 				},
-			}),
-		)
+			})
 		return {
 			caller,
 			targetId: automationTargetId({ kind: 'job', jobId: row.record.id }),
@@ -92,23 +85,19 @@ const loadTarget = Effect.fn(
 	if (!packageId || !name) {
 		return yield* notFound(`Pass packageId and name for kind "${target.kind}".`)
 	}
-	const savedPackage = yield* legacy('resolveSavedPackageRef', () =>
-		resolveSavedPackageRef(caller.env.APP_DB, {
+	const savedPackage = yield* resolveSavedPackageRef(caller.env.APP_DB, {
 			userId: orgId,
 			ref: packageId,
-		}),
-	)
+		})
 	if (!savedPackage) {
 		return yield* notFound(`Package "${packageId}" was not found in this org.`)
 	}
-	const declared = yield* legacy('loadDeclaredAutomation', () =>
-		loadDeclaredAutomation({
+	const declared = yield* loadDeclaredAutomation({
 			env: caller.env,
 			orgId,
 			sourceId: savedPackage.sourceId,
 			target: { kind, name },
-		}),
-	)
+		})
 	if (!declared.found) {
 		return yield* notFound(
 			`Package "${savedPackage.kodyId}" does not declare ${target.kind} "${target.name}".`,
@@ -128,13 +117,11 @@ const loadTarget = Effect.fn(
 const describe = Effect.fn('execution-contexts.automation-execution.describe')(
 	function* (ctx: CapabilityContext, target: Target) {
 		const loaded = yield* loadTarget(ctx, target)
-		const override = yield* legacy('getAutomationExecutionOverride', () =>
-			getAutomationExecutionOverride(loaded.caller.env.APP_DB, {
+		const override = yield* getAutomationExecutionOverride(loaded.caller.env.APP_DB, {
 				orgId: loaded.caller.orgId,
 				kind: target.kind,
 				targetId: loaded.targetId,
-			}),
-		)
+			})
 		const declared = parseAutomationExecution(loaded.declared.declared)
 		return {
 			kind: target.kind,
@@ -209,15 +196,13 @@ export const automationExecutionSetCapability = defineDomainCapability(domain, {
 					}),
 				)
 			}
-			yield* legacy('setAutomationExecutionOverride', () =>
-				setAutomationExecutionOverride(loaded.caller.env.APP_DB, {
+			yield* setAutomationExecutionOverride(loaded.caller.env.APP_DB, {
 					orgId: loaded.caller.orgId,
 					kind: target.kind,
 					targetId: loaded.targetId,
 					execution,
 					userId: loaded.caller.userId,
-				}),
-			)
+				})
 			return yield* describe(ctx, target)
 		})
 	},

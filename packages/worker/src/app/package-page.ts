@@ -151,9 +151,7 @@ const resolvePackagePageOwnerProfilePublic = Effect.fn(
 	if (typeof input.listing?.ownerProfilePublic === 'boolean') {
 		return input.listing.ownerProfilePublic
 	}
-	return yield* legacy('org-public-profile.loadOwnerProfilePublic', () =>
-		loadOwnerProfilePublic(input.env.APP_DB, input.username),
-	)
+	return yield* loadOwnerProfilePublic(input.env.APP_DB, input.username)
 })
 
 function sameKodyId(left: string, right: string) {
@@ -179,9 +177,7 @@ const loadPackagePageWithD1Retry = Effect.fn(
 	installOrg?: string | null
 }): Effect.fn.Return<PackagePageAccess, unknown> {
 	return yield* Effect.gen(function* () {
-		return yield* legacy('d1-retry.runD1WithRetry', () =>
-			runD1WithRetry(() => runEdge(loadPackagePageUncached(input))),
-		)
+		return yield* runD1WithRetry(() => runEdge(loadPackagePageUncached(input)))
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -312,21 +308,15 @@ const loadPlainRepoPage = Effect.fn('package-page.loadPlainRepoPage')(
 		const username = normalizeUsername(input.username.trim())
 		const slug = input.kodyId.trim().toLowerCase()
 		if (!username || !slug) return { kind: 'not_found' }
-		const identity = yield* legacy(
-			'user-lookup.findPublicOwnerIdentityByHandle',
-			() =>
-				findPublicOwnerIdentityByHandle({
+		const identity = yield* findPublicOwnerIdentityByHandle({
 					db: input.env.APP_DB,
 					handle: username,
-				}),
-		)
+				})
 		if (!identity) return { kind: 'not_found' }
-		const repo = yield* legacy('user-repos.getUserRepoByName', () =>
-			getUserRepoByName(input.env.APP_DB, {
+		const repo = yield* getUserRepoByName(input.env.APP_DB, {
 				userId: identity.ownerId,
 				name: slug,
-			}),
-		)
+			})
 		if (!repo) return { kind: 'not_found' }
 
 		const viewer = input.viewer
@@ -340,13 +330,11 @@ const loadPlainRepoPage = Effect.fn('package-page.loadPlainRepoPage')(
 			return repo.isPrivate ? { kind: 'not_found' } : { kind: 'unauthorized' }
 		}
 
-		const source = yield* legacy('entity-sources.getEntitySourceByEntity', () =>
-			getEntitySourceByEntity(input.env.APP_DB, {
+		const source = yield* getEntitySourceByEntity(input.env.APP_DB, {
 				userId: identity.ownerId,
 				entityKind: 'repo',
 				entityId: repo.id,
-			}),
-		)
+			})
 		const iconCommit =
 			source?.indexed_commit ?? source?.published_commit ?? null
 		const viewerIsMember = viewer
@@ -362,13 +350,9 @@ const loadPlainRepoPage = Effect.fn('package-page.loadPlainRepoPage')(
 		let headCommit = iconCommit
 		if (source?.repo_id) {
 			yield* Effect.gen(function* () {
-				const head = yield* legacy(
-					'artifact-head-cache.resolveCachedArtifactSourceHead',
-					() =>
-						resolveCachedArtifactSourceHead(input.env, source.repo_id, {
+				const head = yield* resolveCachedArtifactSourceHead(input.env, source.repo_id, {
 							request: input.request,
-						}),
-				)
+						})
 				headCommit = head.commit
 			}).pipe(
 				Effect.catchCause((cause) =>
@@ -382,15 +366,11 @@ const loadPlainRepoPage = Effect.fn('package-page.loadPlainRepoPage')(
 		let packageShaped = false
 		if (viewerIsMember && source?.repo_id) {
 			yield* Effect.gen(function* () {
-				packageShaped = yield* legacy(
-					'plain-repo-package-shaped.isPlainRepoPackageShapedAtCommit',
-					() =>
-						isPlainRepoPackageShapedAtCommit({
+				packageShaped = yield* isPlainRepoPackageShapedAtCommit({
 							env: input.env,
 							repoId: source.repo_id,
 							commit: headCommit,
-						}),
-				)
+						})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.gen(function* () {
@@ -455,41 +435,31 @@ const loadPackagePageUncached = Effect.fn(
 	// cookie. Neither waits on the other.
 	const [target, viewer] = yield* Effect.all(
 		[
-			legacy('request-context.recordServerTiming', () =>
-				recordServerTiming(
+			recordServerTiming(
 					'resolve-url',
 					() =>
 						runEdge(
-							legacy('package-url.resolvePackagePageUrl', () =>
-								resolvePackagePageUrl({
+							resolvePackagePageUrl({
 									db: input.env.APP_DB,
 									username: input.username,
 									kodyId: input.kodyId,
 								}),
-							),
 						),
 					input.request,
 				),
-			),
 			input.viewer === undefined
-				? legacy('request-context.recordServerTiming', () =>
-						recordServerTiming(
+				? recordServerTiming(
 							'auth',
 							() =>
 								runEdge(
 									Effect.gen(function* () {
 										return yield* Effect.succeed(
-											(yield* legacy(
-												'authenticated-user.readAuthenticatedAppUser',
-												() =>
-													readAuthenticatedAppUser(input.request, input.env),
-											))?.mcpUser ?? null,
+											(yield* readAuthenticatedAppUser(input.request, input.env))?.mcpUser ?? null,
 										)
 									}),
 								),
 							input.request,
-						),
-					)
+						)
 				: Effect.succeed(input.viewer),
 		],
 		{ concurrency: 'unbounded' },
@@ -500,22 +470,18 @@ const loadPackagePageUncached = Effect.fn(
 	if (!followTarget) return page
 	return {
 		...page,
-		viewerFollowing: yield* legacy('request-context.recordServerTiming', () =>
-			recordServerTiming(
+		viewerFollowing: yield* recordServerTiming(
 				'viewer-follow',
 				() =>
 					runEdge(
-						legacy('repo.viewerOrgsFollowTarget', () =>
-							viewerOrgsFollowTarget(input.env.APP_DB, {
+						viewerOrgsFollowTarget(input.env.APP_DB, {
 								personId: viewer.userId,
 								targetKind: followTarget.kind,
 								targetId: followTarget.id,
 							}),
-						),
 					),
 				input.request,
 			),
-		),
 	}
 })
 
@@ -637,17 +603,14 @@ const resolvePackagePageForViewer = Effect.fn(
 		const [listing, ownerPackage] = yield* Effect.all(
 			[
 				target.listingId
-					? legacy('community-data.loadCommunityDetailData', () =>
-							loadCommunityDetailData(
+					? loadCommunityDetailData(
 								input.env,
 								input.request,
 								target.listingId!,
 								input.installOrg ?? null,
-							),
-						)
+							)
 					: Effect.succeed(null),
-				legacy('account-packages-data.loadAccountPackageDetail', () =>
-					loadAccountPackageDetail({
+				loadAccountPackageDetail({
 						env: input.env,
 						requestUrl: input.request.url,
 						userId: target.userId,
@@ -656,7 +619,6 @@ const resolvePackagePageForViewer = Effect.fn(
 							: {}),
 						packageId: target.savedPackage!.id,
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -690,16 +652,12 @@ const resolvePackagePageForViewer = Effect.fn(
 	}
 
 	if (target.listingId) {
-		const listing = yield* legacy(
-			'community-data.loadCommunityDetailData',
-			() =>
-				loadCommunityDetailData(
+		const listing = yield* loadCommunityDetailData(
 					input.env,
 					input.request,
 					target.listingId!,
 					input.installOrg ?? null,
-				),
-		)
+				)
 		const viewerMayRun = target.savedPackage
 			? savedPackageViewerMayRunApp(viewerAccess, {
 					ownerId: target.userId,

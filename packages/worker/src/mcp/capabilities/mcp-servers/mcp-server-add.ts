@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -86,8 +85,7 @@ export const mcpServerAddCapability = defineDomainCapability(
 					env: ctx.env,
 					requestUrl: ctx.callerContext.baseUrl,
 				})
-				const { setting, connection } = yield* legacy('addMcpServer', () =>
-					addMcpServer({
+				const { setting, connection } = yield* addMcpServer({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						personId: ctx.callerContext.user?.userId,
@@ -97,8 +95,7 @@ export const mcpServerAddCapability = defineDomainCapability(
 						bearerToken: args.bearerToken,
 						waitUntil: ctx.waitUntil,
 						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					}),
-				)
+					})
 				const error = connection.error
 					? enrichMcpOAuthProviderError(connection.error, oauth)
 					: null

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	loadAdminUserByTarget,
@@ -51,9 +50,7 @@ export const loadAdminUserOauthGrants = Effect.fn(
 	// is the same string; last-used lives on the personal-org owner key.
 	const stableUserId = personIdFromStored(user.stableUserId as string)
 	const meterOwnerId = user.stableUserId
-	const helpers = yield* legacy('resolveOAuthHelpers', () =>
-		resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
-	)
+	const helpers = yield* resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
 	if (!helpers) {
 		return {
 			stableUserId,
@@ -67,15 +64,11 @@ export const loadAdminUserOauthGrants = Effect.fn(
 	const tried = yield* Effect.gen(function* () {
 		const [grants, lastUsedByClientId] = yield* Effect.all(
 			[
-				legacy('listUserOAuthGrants', () =>
-					listUserOAuthGrants(helpers, stableUserId),
-				),
-				legacy('listInboundMcpConnectionLastUsed', () =>
-					listInboundMcpConnectionLastUsed({
+				listUserOAuthGrants(helpers, stableUserId),
+				listInboundMcpConnectionLastUsed({
 						env: input.env,
 						userId: meterOwnerId,
-					}),
-				).pipe(Effect.catch(() => Effect.succeed(new Map<string, string>()))),
+					}).pipe(Effect.catch(() => Effect.succeed(new Map<string, string>()))),
 			],
 			{ concurrency: 'unbounded' },
 		)

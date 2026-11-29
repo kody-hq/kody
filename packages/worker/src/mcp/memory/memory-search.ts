@@ -1,6 +1,5 @@
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -59,11 +58,9 @@ export const queryMemoryVectorIds = Effect.fn(
 }) {
 	const index = getCapabilityVectorIndex(input.env)
 	if (!index || !input.userId) return [] as Array<MemoryVectorHit>
-	const queryVector = yield* legacy('vectorize.embedTextForVectorize', () =>
-		(input.embedText ?? ((text) => embedTextForVectorize(input.env, text)))(
+	const queryVector = yield* (input.embedText ?? ((text) => embedTextForVectorize(input.env, text)))(
 			input.query,
-		),
-	)
+		)
 	const vectorMatches = yield* outbound(
 		'memory-search.vectorQuery',
 		() =>
@@ -110,11 +107,9 @@ export const rankMemoryVectorIdsWithin = Effect.fn(
 	}
 	const [queryVector, vectors] = yield* Effect.all(
 		[
-			legacy('vectorize.embedTextForVectorize', () =>
-				(input.embedText ?? ((text) => embedTextForVectorize(input.env, text)))(
+			(input.embedText ?? ((text) => embedTextForVectorize(input.env, text)))(
 					input.query,
 				),
-			),
 			outbound(
 				'memory-search.vectorGetByIds',
 				() => index.getByIds(input.memoryIds.map((id) => memoryVectorId(id))),
@@ -200,11 +195,9 @@ export const searchMemories = Effect.fn('memory-search.searchMemories')(
 			vectorOrder = sortIdsByScore(ids, (id) => similarityById[id]!)
 		} else {
 			const index = getCapabilityVectorIndex(input.env)!
-			const queryVector = yield* legacy('vectorize.embedTextForVectorize', () =>
-				(input.embedText ?? ((text) => embedTextForVectorize(input.env, text)))(
+			const queryVector = yield* (input.embedText ?? ((text) => embedTextForVectorize(input.env, text)))(
 					query,
-				),
-			)
+				)
 			const topK = Math.min(Math.max(ids.length, input.limit * 5), 100)
 			const vectorMatches = yield* outbound(
 				'memory-search.vectorQuery',

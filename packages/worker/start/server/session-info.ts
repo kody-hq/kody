@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 export const readWebsiteSessionInfo = createServerFn({ method: 'GET' }).handler(
 	() =>
@@ -42,9 +41,7 @@ export const readWebsiteSessionInfo = createServerFn({ method: 'GET' }).handler(
 				const bindings = getEnv(env)
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				setResponseHeader('Cache-Control', 'private, no-store')
-				const { session, setCookie } = yield* legacy('loadSessionInfo', () =>
-					loadSessionInfo(getRequest(), bindings),
-				)
+				const { session, setCookie } = yield* loadSessionInfo(getRequest(), bindings)
 				if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 				return session
 			}),

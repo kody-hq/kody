@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -42,14 +41,12 @@ export const mcpServerRemoveCapability = defineDomainCapability(
 					server: args.server,
 				})
 				yield* authorizeMcpServer(ctx, 'integration:delete', setting)
-				const removed = yield* legacy('deleteMcpServer', () =>
-					deleteMcpServer({
+				const removed = yield* deleteMcpServer({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						id: setting.id,
 						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					}),
-				)
+					})
 				return {
 					removed,
 					id: setting.id,

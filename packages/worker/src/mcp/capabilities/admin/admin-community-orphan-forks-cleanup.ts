@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { cleanupOrphanedCommunityForks } from '#worker/community/service.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -68,15 +67,11 @@ export const adminCommunityOrphanForksCleanupCapability =
 						ctx,
 						'adminCommunityOrphanForksCleanup',
 						Effect.gen(function* () {
-							const result = yield* legacy(
-								'cleanupOrphanedCommunityForks',
-								() =>
-									cleanupOrphanedCommunityForks({
+							const result = yield* cleanupOrphanedCommunityForks({
 										env: ctx.env,
 										apply,
 										forkIds: args.fork_ids,
-									}),
-							)
+									})
 							return {
 								applied: result.applied,
 								deleted_count: result.deletedCount,

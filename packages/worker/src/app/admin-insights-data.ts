@@ -8,7 +8,6 @@ import {
 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import { cachified } from '@epic-web/cachified'
 import {
@@ -160,9 +159,7 @@ const queryAdminInsights = Effect.fn('admin-insights-data.queryAdminInsights')(
 		] = yield* Effect.all(
 			[
 				queryTotals(db),
-				legacy('admin-insights-data.getJobInsights', () =>
-					jobsData(env).getJobInsights(),
-				),
+				jobsData(env).getJobInsights(),
 				d1('admin-insights-data.all', () =>
 					db
 						.prepare(
@@ -247,27 +244,17 @@ const queryAdminInsights = Effect.fn('admin-insights-data.queryAdminInsights')(
 						.all<HeatmapRow>(),
 				).pipe(Effect.mapError(outboundCause)),
 				queryActivationBase(db),
-				legacy('admin-insights-data.loadAdminLaunchSignals', () =>
-					loadAdminLaunchSignals({ db, env, now }),
-				),
-				legacy('admin-insights-data.readAdminInsightsRunLogSnapshot', () =>
-					readAdminInsightsRunLogSnapshot(env.BUNDLE_ARTIFACTS_KV),
-				),
-				legacy('admin-insights-data.loadOnboardingFunnelSummary', () =>
-					loadOnboardingFunnelSummary(env),
-				),
+				loadAdminLaunchSignals({ db, env, now }),
+				readAdminInsightsRunLogSnapshot(env.BUNDLE_ARTIFACTS_KV),
+				loadOnboardingFunnelSummary(env),
 			],
 			{ concurrency: 'unbounded' },
 		)
 
 		const [fleetUsage, packageErrorRateSnapshot] = yield* Effect.all(
 			[
-				legacy('admin-insights-data.loadFleetUsageInsights', () =>
-					loadFleetUsageInsights({ db, env, now }),
-				),
-				legacy('admin-insights-data.loadFleetPackageErrorRateSnapshot', () =>
-					loadFleetPackageErrorRateSnapshot(env),
-				),
+				loadFleetUsageInsights({ db, env, now }),
+				loadFleetPackageErrorRateSnapshot(env),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -412,18 +399,14 @@ GROUP BY day, event_type, outcome
 FORMAT JSON
 `.trim()
 	return yield* Effect.gen(function* () {
-		const rows = yield* legacy(
-			'admin-insights-data.queryAnalyticsEngineSql',
-			() =>
-				queryAnalyticsEngineSql<EmailAnalyticsRow>({
+		const rows = yield* queryAnalyticsEngineSql<EmailAnalyticsRow>({
 					accountId,
 					apiToken,
 					baseUrl:
 						input.env.CLOUDFLARE_API_BASE_URL?.trim() ||
 						'https://api.cloudflare.com',
 					query,
-				}),
-		)
+				})
 		const emailRows: Array<EmailDayRow> = []
 		const deliveryRows: Array<EmailDeliveryDayRow> = []
 		for (const row of rows) {

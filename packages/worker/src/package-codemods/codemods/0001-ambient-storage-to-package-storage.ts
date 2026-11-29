@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import { collectAmbientStorageImportFiles } from '#worker/repo/checks.ts'
 import type {
@@ -98,9 +97,7 @@ const parseProgram = Effect.fn(
 	'0001-ambient-storage-to-package-storage.parseProgram',
 )(function* (source: string): Effect.fn.Return<AstNode | null, unknown> {
 	return yield* Effect.gen(function* () {
-		return (yield* legacy('parseModuleSource', () =>
-			parseModuleSource(source),
-		)) as unknown as AstNode
+		return (yield* parseModuleSource(source)) as unknown as AstNode
 	}).pipe(
 		Effect.catchCause(() =>
 			Effect.sync(() => {
@@ -632,10 +629,7 @@ const detectAmbientStorage = Effect.fn(
 )(function* (
 	files: Record<string, string>,
 ): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
-	const findings: Array<PackageCodemodFinding> = (yield* legacy(
-		'collectAmbientStorageImportFiles',
-		() => collectAmbientStorageImportFiles(files),
-	)).map((path) => ({
+	const findings: Array<PackageCodemodFinding> = (yield* collectAmbientStorageImportFiles(files)).map((path) => ({
 		path,
 		message: ambientStorageDetectMessage,
 	}))
@@ -654,9 +648,7 @@ const transformAmbientStorage = Effect.fn(
 )(function* (
 	files: Record<string, string>,
 ): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
-	const ambientPaths = yield* legacy('collectAmbientStorageImportFiles', () =>
-		collectAmbientStorageImportFiles(files),
-	)
+	const ambientPaths = yield* collectAmbientStorageImportFiles(files)
 	const parseFailurePaths = yield* listParseFailureCandidates(files)
 	const candidatePaths = [
 		...new Set([...ambientPaths, ...parseFailurePaths]),

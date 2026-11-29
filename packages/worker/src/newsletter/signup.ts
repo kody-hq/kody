@@ -5,7 +5,6 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
 import { toHex } from '@kody-internal/shared/hex.ts'
@@ -137,13 +136,11 @@ export const requestNewsletterSignup = Effect.fn(
 		return { ok: true } satisfies NewsletterSignupResult
 	}
 
-	const ipLimit = yield* legacy('checkRateLimit', () =>
-		checkRateLimit(
+	const ipLimit = yield* checkRateLimit(
 			db,
 			`newsletter-signup:ip:${ip ?? 'unknown'}`,
 			newsletterSignupIpRateLimit,
-		),
-	)
+		)
 	if (!ipLimit.allowed) {
 		audit('rate_limited', 'ip')
 		return { ok: false, error: 'rate_limited' } satisfies NewsletterSignupResult
@@ -151,13 +148,11 @@ export const requestNewsletterSignup = Effect.fn(
 
 	// Human verification comes before any row or email exists, so a failed
 	// or missing Turnstile token never produces a confirmation email.
-	const protection = yield* legacy('checkPublicFormProtection', () =>
-		checkPublicFormProtection({
+	const protection = yield* checkPublicFormProtection({
 			env,
 			request,
 			body: input.form,
-		}),
-	)
+		})
 	if (!protection.ok) {
 		const unavailable = protection.status === 503
 		audit('failure', unavailable ? 'turnstile_unconfigured' : 'turnstile')
@@ -205,13 +200,11 @@ export const requestNewsletterSignup = Effect.fn(
 	}
 
 	const emailHash = yield* hashToken(email)
-	const emailLimit = yield* legacy('checkRateLimit', () =>
-		checkRateLimit(
+	const emailLimit = yield* checkRateLimit(
 			db,
 			`newsletter-signup:email:${emailHash}`,
 			newsletterSignupEmailRateLimit,
-		),
-	)
+		)
 	if (!emailLimit.allowed) {
 		audit('rate_limited', 'email', email)
 		return { ok: true } satisfies NewsletterSignupResult
@@ -261,8 +254,7 @@ export const requestNewsletterSignup = Effect.fn(
 		confirmUrl: confirmUrl.toString(),
 	})
 	const attempt229 = yield* Effect.gen(function* () {
-		yield* legacy('sendNewsletterConfirmationEmail', () =>
-			sendNewsletterConfirmationEmail({
+		yield* sendNewsletterConfirmationEmail({
 				env,
 				to: email,
 				subject: message.subject,
@@ -270,8 +262,7 @@ export const requestNewsletterSignup = Effect.fn(
 				text: message.text,
 				now,
 				waitUntil: input.waitUntil,
-			}),
-		)
+			})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.sync(() => {

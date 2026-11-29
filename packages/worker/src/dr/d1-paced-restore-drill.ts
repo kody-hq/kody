@@ -1,10 +1,7 @@
-// effect-edge: shared paced D1 readers take Promise-returning reader and onPart callbacks
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
@@ -54,18 +51,12 @@ import {
 	type D1PacedRestoreDrillSourceRow,
 } from '#worker/dr/d1-paced-restore-drill-progress.ts'
 
-/** Promise view of the S3 client for the shared paced D1 readers. */
+/** Effect view of the S3 client for the shared paced D1 readers. */
 function pacedD1Reader(s3: DrBackupS3Client): PacedD1ObjectReader {
 	return {
-		getText: (key) => runEdge(s3.getText(key)),
-		getBytes: (key) => runEdge(s3.getBytes(key)),
+		getText: (key) => s3.getText(key),
+		getBytes: (key) => s3.getBytes(key),
 	}
-}
-
-function onPartToPromise(
-	onPart: (() => Effect.Effect<void, unknown>) | undefined,
-): (() => Promise<void>) | undefined {
-	return onPart ? () => runEdge(onPart()) : undefined
 }
 
 export type D1PacedRestoreDrillTableResult = {
@@ -217,7 +208,7 @@ const drillOneTable = Effect.fn('d1-paced-restore-drill.drillOneTable')(
 				)
 		const onPhase = trackProgress(input.onPhase)
 		const onPart = input.onPart ? trackProgress(input.onPart) : undefined
-		const sharedOnPart = onPartToPromise(onPart)
+		const sharedOnPart = onPart
 
 		const tried2 = yield* Effect.gen(function* () {
 			// A night that omits the table drops it, so only the trailing run of
@@ -238,8 +229,7 @@ const drillOneTable = Effect.fn('d1-paced-restore-drill.drillOneTable')(
 			const deltaStart = baseIndex >= 0 ? baseIndex + 1 : segmentStart
 			for (let index = deltaStart; index < input.chain.length; index += 1) {
 				const night = input.chain[index]!
-				yield* legacy('streamSealedPacedD1TableLines', () =>
-					streamSealedPacedD1TableLines({
+				yield* streamSealedPacedD1TableLines({
 						reader: pacedD1Reader(input.s3),
 						source: input.source,
 						day: night.manifest.day,
@@ -250,8 +240,7 @@ const drillOneTable = Effect.fn('d1-paced-restore-drill.drillOneTable')(
 							touched.set(rowid, hash)
 						},
 						onPart: sharedOnPart,
-					}),
-				)
+					})
 			}
 
 			yield* onPhase('base')
@@ -271,8 +260,7 @@ const drillOneTable = Effect.fn('d1-paced-restore-drill.drillOneTable')(
 					let maxRowid = -Infinity
 					sum = 0n
 					restoredCount = 0
-					yield* legacy('streamSealedPacedD1TableLines', () =>
-						streamSealedPacedD1TableLines({
+					yield* streamSealedPacedD1TableLines({
 							reader: pacedD1Reader(input.s3),
 							source: input.source,
 							day: base.manifest.day,
@@ -296,8 +284,7 @@ const drillOneTable = Effect.fn('d1-paced-restore-drill.drillOneTable')(
 								restoredCount += 1
 							},
 							onPart: sharedOnPart,
-						}),
-					)
+						})
 					for (const hash of lastLine.values()) {
 						sum = (sum + hash) & checksumMask
 						restoredCount += 1
@@ -482,13 +469,11 @@ const drillSourceSlice = Effect.fn('d1-paced-restore-drill.drillSourceSlice')(
 		const tried3 = yield* Effect.gen(function* () {
 			return {
 				done: false as const,
-				value: yield* legacy('loadVerifiedPacedD1NightChain', () =>
-					loadVerifiedPacedD1NightChain({
+				value: yield* loadVerifiedPacedD1NightChain({
 						reader: pacedD1Reader(input.s3),
 						source: input.source,
 						day: input.day,
 					}),
-				),
 			}
 		}).pipe(
 			recoverThrown((error) =>

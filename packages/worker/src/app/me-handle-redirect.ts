@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
@@ -55,9 +54,7 @@ export const handleMeHandleRedirect = Effect.fn(
 		})
 	}
 	setAuthSessionSecret(getEnv(env).COOKIE_SECRET)
-	const auth = yield* legacy('me-handle-redirect.loadResolvedRequestAuth', () =>
-		loadResolvedRequestAuth(request, env),
-	)
+	const auth = yield* loadResolvedRequestAuth(request, env)
 	const user = auth.user
 	if (!user || user.accountSuspended || user.accountDeleting) {
 		const loginUrl = new URL('/login', url)

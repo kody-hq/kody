@@ -2,7 +2,6 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import {
 	landingOrbitAgents,
@@ -193,12 +192,10 @@ export const ensureOgBinaryAssetsReady = Effect.fn(
 		)
 	}
 	const assets = input.assets
-	cache ??= yield* legacy('getOrCreate', () =>
-		assetLoads.getOrCreate({
+	cache ??= yield* assetLoads.getOrCreate({
 			cacheKey: 'og',
 			create: () => runEdge(loadOgBinaryAssets(assets)),
-		}),
-	)
+		})
 })
 
 export function getBricolageGrotesqueLatin700FontData(): ArrayBuffer {

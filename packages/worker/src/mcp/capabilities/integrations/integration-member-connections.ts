@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
@@ -61,19 +60,15 @@ export const integrationMemberConnectionListCapability = defineDomainCapability(
 				requireMcpUser(ctx.callerContext)
 				// Org-wide only: a grant on one integration does not reach every
 				// member's connection.
-				yield* legacy('authorizeOrgWide', () =>
-					authorizeOrgWide(
+				yield* authorizeOrgWide(
 						{ env: ctx.env, request: ctx.callerContext.request ?? null },
 						'integration:manage_access',
-					),
-				)
-				const connections = yield* legacy('listPinnedConnectionsForOrg', () =>
-					listPinnedConnectionsForOrg({
+					)
+				const connections = yield* listPinnedConnectionsForOrg({
 						db: ctx.env.APP_DB,
 						pinnedOrgId: ownerIdFromCaller(ctx.callerContext),
 						...(args.app_slug ? { appSlug: args.app_slug } : {}),
-					}),
-				)
+					})
 				return {
 					connections: connections.map((connection) => ({
 						credential_id: connection.credentialId,
@@ -134,19 +129,15 @@ export const integrationMemberConnectionRevokeCapability =
 				requireMcpUser(ctx.callerContext)
 				// Org-wide only: a grant on one integration does not reach every
 				// member's connection.
-				yield* legacy('authorizeOrgWide', () =>
-					authorizeOrgWide(
+				yield* authorizeOrgWide(
 						{ env: ctx.env, request: ctx.callerContext.request ?? null },
 						'integration:manage_access',
-					),
-				)
-				const [connection] = yield* legacy('listPinnedConnectionsForOrg', () =>
-					listPinnedConnectionsForOrg({
+					)
+				const [connection] = yield* listPinnedConnectionsForOrg({
 						db: ctx.env.APP_DB,
 						pinnedOrgId: ownerIdFromCaller(ctx.callerContext),
 						credentialId: args.credential_id,
-					}),
-				)
+					})
 				if (!connection) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -154,14 +145,12 @@ export const integrationMemberConnectionRevokeCapability =
 						),
 					)
 				}
-				const result = yield* legacy('wipePinnedConnection', () =>
-					wipePinnedConnection({
+				const result = yield* wipePinnedConnection({
 						env: ctx.env,
 						connection,
 						reason: 'admin_revoked',
 						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					}),
-				)
+					})
 				return { revoked: result.wiped, upstream: result.upstream.outcome }
 			})
 		},

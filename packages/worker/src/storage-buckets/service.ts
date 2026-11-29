@@ -241,15 +241,11 @@ export const registerMissingRepoSessionStorageBuckets = Effect.fn(
 	if (!env?.REPO_SESSION_INDEX || inserted >= limit) return inserted
 	const ownerBudget = limit
 	const afterUserId = yield* readRepoSessionStorageBucketCursor(input.db)
-	const owners = yield* legacy(
-		'storage-buckets.listRepoSessionDueOwnersPage',
-		() =>
-			listRepoSessionDueOwnersPage({
+	const owners = yield* listRepoSessionDueOwnersPage({
 				db: input.db,
 				afterUserId,
 				limit: ownerBudget,
-			}),
-	)
+			})
 	if (owners.length === 0) {
 		if (afterUserId !== '') {
 			yield* writeRepoSessionStorageBucketCursor({

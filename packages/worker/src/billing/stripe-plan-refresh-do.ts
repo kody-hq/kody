@@ -2,7 +2,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	d1,
@@ -126,10 +125,7 @@ class StripePlanRefreshBase extends DurableObject<Env> {
 					const attempt = yield* Effect.result(
 						Effect.gen(function* () {
 							if (user?.id != null) {
-								yield* legacy(
-									'stripe-plan-refresh-do.alarm.withAccountWriteLease',
-									() =>
-										withAccountWriteLease({
+								yield* withAccountWriteLease({
 											db: env.APP_DB,
 											stableUserId: billingSubjectId,
 											holder: 'stripe_plan_refresh_alarm',
@@ -146,8 +142,7 @@ class StripePlanRefreshBase extends DurableObject<Env> {
 														},
 													)(),
 												),
-										}),
-								)
+										})
 							} else {
 								yield* refreshStripePlanForOrg({
 									env,

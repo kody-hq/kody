@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { upsertOutboundProviderIndexRow } from './outbound-provider-index.ts'
@@ -145,8 +144,7 @@ export const repairPendingMailboxProviderIndexes = Effect.fn(
 	let failed = 0
 	for (const row of rows) {
 		yield* Effect.gen(function* () {
-			yield* legacy('upsertOutboundProviderIndexRow', () =>
-				upsertOutboundProviderIndexRow({
+			yield* upsertOutboundProviderIndexRow({
 					db: input.db,
 					provider: row.provider,
 					providerMessageId: row.provider_message_id,
@@ -154,8 +152,7 @@ export const repairPendingMailboxProviderIndexes = Effect.fn(
 					messageId: row.message_id,
 					inboxId: row.inbox_id,
 					now: now.toISOString(),
-				}),
-			)
+				})
 			clearMailboxProviderIndexRepair(input.sql, {
 				provider: row.provider,
 				providerMessageId: row.provider_message_id,

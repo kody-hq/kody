@@ -103,8 +103,7 @@ export const storageQueryCapability = defineDomainCapability(
 						Effect.gen(function* () {
 							const result =
 								writable && !isReadOnlyStorageSqlQuery(args.query)
-									? yield* legacy('writeStorageWithinEntitlement', () =>
-											writeStorageWithinEntitlement({
+									? yield* writeStorageWithinEntitlement({
 												env: ctx.env,
 												userId: ownerId,
 												email: entitlementEmailForOwner(
@@ -130,8 +129,7 @@ export const storageQueryCapability = defineDomainCapability(
 														params: args.params,
 														writable,
 													}),
-											}),
-										)
+											})
 									: yield* legacy('sqlQuery', () =>
 											runner.sqlQuery({
 												query: args.query,

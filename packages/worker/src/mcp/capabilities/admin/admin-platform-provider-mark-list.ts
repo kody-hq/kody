@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -47,11 +46,9 @@ export const adminPlatformProviderMarkListCapability = defineDomainCapability(
 					ctx,
 					'adminPlatformProviderMarkList',
 					Effect.gen(function* () {
-						const marks = yield* legacy('listPlatformProviderMarks', () =>
-							listPlatformProviderMarks({
+						const marks = yield* listPlatformProviderMarks({
 								db: ctx.env.APP_DB,
-							}),
-						)
+							})
 						return { marks: marks.map(toPlatformProviderMarkPublic) }
 					}),
 				),

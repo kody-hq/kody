@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
 	packageSpecifierPrefix,
@@ -273,9 +272,7 @@ const parseProgram = Effect.fn(
 	'0007-prefix-packages-invoke-specifiers.parseProgram',
 )(function* (source: string): Effect.fn.Return<AstNode | null, unknown> {
 	return yield* Effect.gen(function* () {
-		return (yield* legacy('parseModuleSource', () =>
-			parseModuleSource(source),
-		)) as unknown as AstNode
+		return (yield* parseModuleSource(source)) as unknown as AstNode
 	}).pipe(
 		Effect.catchCause(() =>
 			Effect.sync(() => {

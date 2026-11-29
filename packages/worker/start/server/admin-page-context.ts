@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	getRequest,
 	setResponseHeader,
@@ -24,15 +23,11 @@ export const readAdminPageContext = Effect.fn(
 	setResponseHeader('Cache-Control', 'private, no-store')
 	const request = getRequest()
 	const url = new URL(href, request.url)
-	const authenticated = yield* legacy('readAuthenticatedAppUser', () =>
-		readAuthenticatedAppUser(request, bindings, {
+	const authenticated = yield* readAuthenticatedAppUser(request, bindings, {
 			prefetchFeatureFlags: true,
-		}),
-	)
+		})
 	if (!authenticated) {
-		const { setCookie } = yield* legacy('loadResolvedRequestAuth', () =>
-			loadResolvedRequestAuth(request, bindings),
-		)
+		const { setCookie } = yield* loadResolvedRequestAuth(request, bindings)
 		if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 		return yield* Effect.fail(
 			redirect({

@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 
 export const loadAdminInsights = createServerFn({ method: 'GET' }).handler(() =>
@@ -35,9 +34,7 @@ export const loadAdminInsights = createServerFn({ method: 'GET' }).handler(() =>
 			}
 			return {
 				forbidden: false as const,
-				payload: yield* legacy('loadAdminInsightsData', () =>
-					loadAdminInsightsData(bindings),
-				),
+				payload: yield* loadAdminInsightsData(bindings),
 				head: loadDocumentHead('adminInsights', '/admin/insights'),
 			}
 		}),

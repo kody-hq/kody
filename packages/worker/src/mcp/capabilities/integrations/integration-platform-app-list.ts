@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -41,9 +40,7 @@ export const integrationPlatformAppListCapability = defineDomainCapability(
 		outputSchema,
 		handler(_args, ctx: CapabilityContext) {
 			return Effect.gen(function* () {
-				const apps = yield* legacy('listAvailablePlatformApps', () =>
-					listAvailablePlatformApps({ env: ctx.env }),
-				)
+				const apps = yield* listAvailablePlatformApps({ env: ctx.env })
 				return { apps: apps.map(toPlatformOauthAppPublic) }
 			})
 		},

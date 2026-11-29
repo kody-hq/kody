@@ -4,7 +4,6 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { runEdge } from './effect/edge.ts'
-import { legacy } from './effect/legacy.ts'
 import { outbound, outboundCause } from './effect/outbound.ts'
 
 /**
@@ -138,11 +137,11 @@ export function releaseReceivePackGate(key: string) {
 export const withReceivePackGate = <T>(
 	key: string,
 	timeoutMs: number,
-	fn: () => Promise<T>,
+	fn: () => Effect.Effect<T, unknown>,
 ): Effect.Effect<T, unknown> =>
 	Effect.acquireUseRelease(
 		acquireReceivePackGate(key, timeoutMs),
-		() => legacy('artifacts-receive-pack.gated', fn),
+		fn,
 		() => Effect.sync(() => releaseReceivePackGate(key)),
 	)
 
@@ -245,11 +244,14 @@ export const waitOutReceivePackBusy = Effect.fn(
 	'artifacts-receive-pack.waitOutReceivePackBusy',
 )(function* (input: {
 	deadlineMs: number
-	send: (attempt: number, signal: AbortSignal) => Promise<Response>
+	send: (
+		attempt: number,
+		signal: AbortSignal,
+	) => Effect.Effect<Response, unknown>
 	isBusy: (response: Response, bodyText: string) => boolean
-	readBusyBody: (response: Response) => Promise<string>
+	readBusyBody: (response: Response) => Effect.Effect<string, unknown>
 	backoffMs?: ReadonlyArray<number>
-	sleep?: (ms: number) => Promise<void>
+	sleep?: (ms: number) => Effect.Effect<void, unknown>
 	now?: () => number
 	random?: () => number
 }): Effect.fn.Return<
@@ -258,10 +260,7 @@ export const waitOutReceivePackBusy = Effect.fn(
 > {
 	const backoffMs = input.backoffMs ?? artifactsReceivePackBusyBackoffMs
 	const injectedSleep = input.sleep
-	const sleep = (ms: number) =>
-		injectedSleep
-			? legacy('artifacts-receive-pack.sleep', () => injectedSleep(ms))
-			: defaultReceivePackSleep(ms)
+	const sleep = injectedSleep ?? defaultReceivePackSleep
 	const injectedNow = input.now
 	const now = injectedNow ? Effect.sync(injectedNow) : Clock.currentTimeMillis
 	const random = input.random ?? Math.random
@@ -274,9 +273,7 @@ export const waitOutReceivePackBusy = Effect.fn(
 			return { kind: 'timeout' }
 		}
 		const attemptController = new AbortController()
-		const response = yield* legacy('artifacts-receive-pack.send', () =>
-			input.send(attempt, attemptController.signal),
-		)
+		const response = yield* input.send(attempt, attemptController.signal)
 		if (response.ok) {
 			// Artifacts reports lock contention in-band: HTTP 200 whose
 			// receive-pack result is a sideband fatal (band 3) busy packet.
@@ -290,10 +287,7 @@ export const waitOutReceivePackBusy = Effect.fn(
 				return { kind: 'response', response: sniffed.response }
 			}
 		} else {
-			const bodyText = yield* legacy(
-				'artifacts-receive-pack.readBusyBody',
-				() => input.readBusyBody(response),
-			)
+			const bodyText = yield* input.readBusyBody(response)
 			if (!input.isBusy(response, bodyText)) {
 				return {
 					kind: 'response',

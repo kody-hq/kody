@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -67,24 +66,20 @@ export const workflowCancelCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
-				yield* legacy('authorizeOrgWide', () =>
-					authorizeOrgWide(
+				yield* authorizeOrgWide(
 						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 						'job:execute',
-					),
-				)
+					)
 				const { cancelWorkflowRunForUser } = yield* outbound(
 					'jobs.workflow-cancel.call',
 					() => import('#worker/package-runtime/package-workflows.ts'),
 					{ timeout: Duration.infinity },
 				).pipe(Effect.mapError(outboundCause))
-				const result = yield* legacy('cancelWorkflowRunForUser', () =>
-					cancelWorkflowRunForUser({
+				const result = yield* cancelWorkflowRunForUser({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						workflowRunId: args.id,
-					}),
-				)
+					})
 				switch (result.outcome) {
 					case 'not_found':
 						return yield* Effect.fail(

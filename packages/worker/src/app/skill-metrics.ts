@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -28,12 +27,10 @@ export const loadSkillMetrics = Effect.fn('skill-metrics.loadSkillMetrics')(
 	}): Effect.fn.Return<SkillMetrics, unknown> {
 		const catalog =
 			input.catalog ??
-			(yield* legacy('skills-catalog.loadCallerSkillsCatalog', () =>
-				loadCallerSkillsCatalog({
+			(yield* loadCallerSkillsCatalog({
 					...input,
 					failOnError: input.failOnError ?? true,
-				}),
-			))
+				}))
 		const request = input.callerContext.request
 		if (!request)
 			return yield* Effect.fail(
@@ -41,14 +38,10 @@ export const loadSkillMetrics = Effect.fn('skill-metrics.loadSkillMetrics')(
 			)
 		const [access, records] = yield* Effect.all(
 			[
-				legacy('authorize.computeEffectivePermissions', () =>
-					computeEffectivePermissions({ env: input.env, request }),
-				),
-				legacy('repo.listSavedPackagesWithCommunityProvenanceByUserId', () =>
-					listSavedPackagesWithCommunityProvenanceByUserId(input.env.APP_DB, {
+				computeEffectivePermissions({ env: input.env, request }),
+				listSavedPackagesWithCommunityProvenanceByUserId(input.env.APP_DB, {
 						userId: request.org.id,
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)

@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 export const convertPersonalOrganization = createServerFn({ method: 'POST' })
@@ -43,13 +42,11 @@ export const convertPersonalOrganization = createServerFn({ method: 'POST' })
 							)
 						return yield* Effect.catchCause(
 							Effect.gen(function* () {
-								const result = yield* legacy('convertPersonalOrg', () =>
-									convertPersonalOrg({
+								const result = yield* convertPersonalOrg({
 										env,
 										personId: user.mcpUser.userId,
 										newHandle: data.newHandle,
-									}),
-								)
+									})
 								return {
 									ok: true as const,
 									convertedSlug: result.convertedSlug,

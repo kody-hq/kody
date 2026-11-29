@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	readAuthenticatedAppUser,
 	type AuthenticatedAppUser,
@@ -46,9 +45,7 @@ const unauthenticatedResponse = Effect.fn(
 			},
 		})
 	}
-	return yield* legacy('auth-redirect.redirectToLoginWhenUnauthenticated', () =>
-		redirectToLoginWhenUnauthenticated(request, env),
-	)
+	return yield* redirectToLoginWhenUnauthenticated(request, env)
 })
 
 const requireAuthorizedUser = Effect.fn(
@@ -59,10 +56,7 @@ const requireAuthorizedUser = Effect.fn(
 	check: (user: AuthenticatedAppUser) => boolean,
 	options?: ReadAuthenticatedAppUserOptions,
 ): Effect.fn.Return<AuthenticatedAppUser, unknown> {
-	const user = yield* legacy(
-		'authenticated-user.readAuthenticatedAppUser',
-		() => readAuthenticatedAppUser(request, env, options),
-	)
+	const user = yield* readAuthenticatedAppUser(request, env, options)
 	if (!user) {
 		return yield* Effect.fail(yield* unauthenticatedResponse(request, env))
 	}

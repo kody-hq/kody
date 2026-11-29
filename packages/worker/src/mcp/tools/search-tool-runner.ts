@@ -135,9 +135,7 @@ const stampFirstSearchIfAuthenticated = Effect.fnUntraced(function* (
 	// Await the write. List-mode search builds the leftover-steps notice in
 	// the same request, and waitUntil would leave first_search_at unset so
 	// the notice still says Step 2 is left after this search completed it.
-	yield* legacy('stampFirstSearch', () =>
-		stampFirstSearch(db, { stableUserId: userId }, env),
-	).pipe(
+	yield* stampFirstSearch(db, { stableUserId: userId }, env).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.warn('activation-stamp-search-failed', error)
@@ -156,8 +154,7 @@ export const runSearchTool = Effect.fn('mcp.runSearchTool')(function* (
 	},
 ) {
 	const observed: { searchTask: string | null } = { searchTask: null }
-	const result = yield* legacy('observeSessionToolCall.search', () =>
-		observeSessionToolCall({
+	const result = yield* observeSessionToolCall({
 			env: input.env,
 			callerContext: input.callerContext,
 			tool: 'search',
@@ -167,14 +164,11 @@ export const runSearchTool = Effect.fn('mcp.runSearchTool')(function* (
 			searchTask: () => observed.searchTask,
 			run: () =>
 				runEdge(runSearchToolWithoutGuestBlock({ ...input, observed })),
-		}),
-	)
-	return yield* legacy('attachGuestResultBlock.search', () =>
-		attachGuestResultBlock(result, {
+		})
+	return yield* attachGuestResultBlock(result, {
 			env: input.env,
 			callerContext: input.callerContext,
-		}),
-	)
+		})
 })
 
 const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
@@ -354,14 +348,12 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 			if (shouldInjectWaiting && callerUserId) {
 				const waitingContent = yield* Effect.gen(function* () {
 					const waiting = yield* settleWithBudget(
-						legacy('deriveWaitingItemsForStableUser.search', () =>
-							deriveWaitingItemsForStableUser({
+						deriveWaitingItemsForStableUser({
 								env: env,
 								personId: callerUserId,
 								orgId: callerContext.request?.org.id ?? null,
 								email: callerContext.user?.email ?? '',
 							}),
-						),
 						SEARCH_WAITING_ITEMS_BUDGET_MS,
 					)
 					if (waiting.timedOut) endToEndPhaseTimings.waitingItemsTimedOut = true
@@ -388,13 +380,9 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 			let appStartersStructured: SearchAppStartersStructured | null = null
 			if (!domainFilter && isAppCreationSearchQuery(trimmedQuery)) {
 				const appStartersStart = readMonotonicTimeMs()
-				const recommended = yield* legacy(
-					'listRecommendedAppStarters.search',
-					() =>
-						listRecommendedAppStarters(env, {
+				const recommended = yield* listRecommendedAppStarters(env, {
 							budgetMs: SEARCH_APP_STARTERS_BUDGET_MS,
-						}),
-				).pipe(
+						}).pipe(
 					Effect.catch((error) =>
 						Effect.sync(() => {
 							// Search still links the guide, without starter recommendations.
@@ -426,13 +414,11 @@ const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 			callerContext.request?.org.id !== personalOrgOwnerId
 		username = boundToTeamOrg
 			? boundOrgSlug
-			: yield* legacy('resolvePublicUsername.searchDetail', () =>
-					resolvePublicUsername({
+			: yield* resolvePublicUsername({
 						db: env.APP_DB,
 						username: callerContext.user?.username ?? null,
 						email: callerContext.user?.email ?? null,
-					}),
-				)
+					})
 		endToEndPhaseTimings.usernameLookupMs = elapsedMs(usernameStart)
 		const rowAndRegistryLoadStart = readMonotonicTimeMs()
 		const searchRows = yield* loadSearchRowsAndRegistry({
@@ -941,8 +927,7 @@ const recordSearchSkillRead = Effect.fnUntraced(function* (
 	const content = detail.files[path]
 	const skillName = /^skills\/([^/]+)\//.exec(path)?.[1]
 	if (content === undefined || !skillName) return
-	yield* legacy('recordSkillFileRead.search', () =>
-		recordSkillFileRead({
+	yield* recordSkillFileRead({
 			env,
 			callerContext,
 			channel: 'search',
@@ -953,6 +938,5 @@ const recordSearchSkillRead = Effect.fnUntraced(function* (
 			path,
 			content,
 			hasManifest: detail.files[`skills/${skillName}/SKILL.md`] !== undefined,
-		}),
-	)
+		})
 })

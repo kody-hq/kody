@@ -3,7 +3,6 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -49,10 +48,7 @@ export const refreshPackageOwnerErrorSpikesAndMaybeAlert = Effect.fn(
 	now?: Date
 }): Effect.fn.Return<PackageOwnerErrorSpikeAlertResult, unknown> {
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
-	return yield* legacy(
-		'package-owner-error-spike.refreshPackageOwnerErrorSpikes',
-		() =>
-			refreshPackageOwnerErrorSpikes({
+	return yield* refreshPackageOwnerErrorSpikes({
 				env: input.env,
 				now,
 				onAlert: ({
@@ -75,8 +71,7 @@ export const refreshPackageOwnerErrorSpikesAndMaybeAlert = Effect.fn(
 							})
 						}),
 					),
-			}),
-	)
+			})
 })
 
 const notifyPackageOwnerErrorSpike = Effect.fn(
@@ -98,12 +93,8 @@ const notifyPackageOwnerErrorSpike = Effect.fn(
 	if (!db) return
 
 	const slug =
-		(yield* legacy('owner-emails.loadOrgSlug', () =>
-			loadOrgSlug(db, input.ownerId),
-		)) ??
-		(yield* legacy('owner-emails.loadOrgUsernameFallback', () =>
-			loadOrgUsernameFallback(db, input.ownerId),
-		))
+		(yield* loadOrgSlug(db, input.ownerId)) ??
+		(yield* loadOrgUsernameFallback(db, input.ownerId))
 	const ownerLabel = slug ? `@${slug}` : 'your account'
 	const activityPath = slug ? `/@${slug}/-/activity` : '/account/activity'
 	const jobsPath = slug ? `/@${slug}/-/jobs` : '/account/jobs'
@@ -118,10 +109,7 @@ const notifyPackageOwnerErrorSpike = Effect.fn(
 	const spikeStartedAt = input.state.spike?.startedAt ?? input.now.toISOString()
 
 	if (emailConfig) {
-		const recipients = yield* legacy(
-			'owner-emails.loadOrgOwnerRecipientEmails',
-			() => loadOrgOwnerRecipientEmails(db, input.ownerId),
-		)
+		const recipients = yield* loadOrgOwnerRecipientEmails(db, input.ownerId)
 		const email = buildPackageOwnerErrorSpikeEmail({
 			appBaseUrl: emailConfig.appBaseUrl,
 			activityUrl,
@@ -149,10 +137,7 @@ const notifyPackageOwnerErrorSpike = Effect.fn(
 		for (const recipient of recipients) {
 			attempted += 1
 			yield* Effect.gen(function* () {
-				const sendResult = yield* legacy(
-					'transactional-send-policy.sendGatedTransactionalEmail',
-					() =>
-						sendGatedTransactionalEmail({
+				const sendResult = yield* sendGatedTransactionalEmail({
 							db,
 							config: {
 								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -168,8 +153,7 @@ const notifyPackageOwnerErrorSpike = Effect.fn(
 								html: email.html,
 								text: email.text,
 							},
-						}),
-				)
+						})
 				if (sendResult.ok) {
 					delivered += 1
 				} else {
@@ -204,10 +188,7 @@ const notifyPackageOwnerErrorSpike = Effect.fn(
 	// Admin audit is best-effort: owner email already succeeded (or no
 	// recipients). Do not throw here or the next hour re-emails the owner.
 	yield* Effect.gen(function* () {
-		yield* legacy(
-			'package-owner-error-spike-subscriptions.dispatchPackageOwnerErrorSpikeSubscriptionEvent',
-			() =>
-				dispatchPackageOwnerErrorSpikeSubscriptionEvent({
+		yield* dispatchPackageOwnerErrorSpikeSubscriptionEvent({
 					env: input.env as Pick<
 						Env,
 						'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
@@ -228,8 +209,7 @@ const notifyPackageOwnerErrorSpike = Effect.fn(
 						packages: input.window.packages,
 						byMetric: input.window.byMetric,
 					}),
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

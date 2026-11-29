@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -95,9 +94,7 @@ export const readFirstArtifactFileAtCommit = Effect.fn(
 		token: token.plaintext,
 	})
 	const auth = buildArtifactsGitAuth({ token: token.plaintext })
-	const { git, http } = yield* legacy('worker.loadIsomorphicGit', () =>
-		loadIsomorphicGit(),
-	)
+	const { git, http } = yield* loadIsomorphicGit()
 	// isomorphic-git verifies pack checksums on first readObjectPacked (during
 	// readBlob), not during fetch — so fetch+read must share one retry scope.
 	// Fresh ephemeral workspace per attempt: a corrupt pack may leave partial
@@ -221,9 +218,7 @@ export const readArtifactTreeAtCommit = Effect.fn(
 		token: token.plaintext,
 	})
 	const auth = buildArtifactsGitAuth({ token: token.plaintext })
-	const { git, http } = yield* legacy('worker.loadIsomorphicGit', () =>
-		loadIsomorphicGit(),
-	)
+	const { git, http } = yield* loadIsomorphicGit()
 	return yield* runArtifactsGitWithRetry(() =>
 		Effect.gen(function* () {
 			const workspace = createEphemeralGitWorkspace()

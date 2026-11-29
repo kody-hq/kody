@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	auditDatabaseFromEnv,
@@ -73,15 +72,11 @@ export const handleDeviceAuthorizationRequest = Effect.fn(
 	}
 	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
 	const ip = getRequestIp(request) ?? 'unknown'
-	const limit = yield* legacy(
-		'authorization-endpoint.handleDeviceAuthorizationRequest.checkRateLimit',
-		() =>
-			checkRateLimit(
+	const limit = yield* checkRateLimit(
 				env.APP_DB,
 				`oauth-device:start:ip:${ip}`,
 				deviceAuthorizationStartRateLimit,
-			),
-	)
+			)
 	if (!limit.allowed) {
 		return oauthErrorResponse(
 			'slow_down',
@@ -103,10 +98,7 @@ export const handleDeviceAuthorizationRequest = Effect.fn(
 	}
 	if (!isDeviceGrantClientAllowed(appOrigin, clientId)) {
 		yield* Effect.forkDetach(
-			legacy(
-				'authorization-endpoint.handleDeviceAuthorizationRequest.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'oauth',
 						action: 'device_authorization',
@@ -115,7 +107,6 @@ export const handleDeviceAuthorizationRequest = Effect.fn(
 						clientId,
 						reason: 'unauthorized_client',
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return oauthErrorResponse(
@@ -165,10 +156,7 @@ export const handleDeviceAuthorizationRequest = Effect.fn(
 		)
 	}
 	yield* Effect.forkDetach(
-		legacy(
-			'authorization-endpoint.handleDeviceAuthorizationRequest.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'oauth',
 					action: 'device_authorization',
@@ -176,7 +164,6 @@ export const handleDeviceAuthorizationRequest = Effect.fn(
 					ip,
 					clientId,
 				}),
-		),
 		{ startImmediately: true },
 	)
 	const displayCode = formatUserCode(userCode)

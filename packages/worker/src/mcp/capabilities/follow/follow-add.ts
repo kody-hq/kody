@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -51,8 +50,7 @@ export const followAddCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
-				const follow = yield* legacy('addFollow', () =>
-					addFollow({
+				const follow = yield* addFollow({
 						env: ctx.env,
 						followerOrgId: ownerIdFromCaller(ctx.callerContext),
 						creatorUserId: user.userId,
@@ -61,8 +59,7 @@ export const followAddCapability = defineDomainCapability(
 						name: args.name,
 						kind: args.kind,
 						events: args.events,
-					}),
-				)
+					})
 				return { follow }
 			})
 		},

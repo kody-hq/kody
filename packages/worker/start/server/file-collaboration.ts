@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { fileIdSchema } from '#universal/files.ts'
@@ -56,13 +55,11 @@ export const readFileCollaboration = createServerFn({ method: 'GET' })
 					(context) =>
 						Effect.gen(function* () {
 							return roomSnapshotSchema.parse(
-								yield* legacy('getFileCollaboration', () =>
-									getFileCollaboration(
+								yield* getFileCollaboration(
 										websiteCapabilityContext(context),
 										data.fileId,
 										data.cursor,
 									),
-								),
 							)
 						}),
 				)
@@ -100,13 +97,11 @@ export const sendFileComment = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return commentResult.parse(
-								yield* legacy('commentOnFile', () =>
-									commentOnFile(
+								yield* commentOnFile(
 										websiteCapabilityContext(context),
 										data.fileId,
 										data.command,
 									),
-								),
 							)
 						}),
 				)
@@ -143,13 +138,11 @@ export const readFileMovePreview = createServerFn({ method: 'GET' })
 					{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
 					(context) =>
 						Effect.gen(function* () {
-							return yield* legacy('previewFileMove', () =>
-								previewFileMove(
+							return yield* previewFileMove(
 									websiteCapabilityContext(context),
 									data.fileId,
 									data.parentId,
-								),
-							)
+								)
 						}),
 				)
 			}),
@@ -192,14 +185,12 @@ export const readFileThreadComments = createServerFn({ method: 'GET' })
 					(context) =>
 						Effect.gen(function* () {
 							return threadCommentPageSchema.parse(
-								yield* legacy('getFileThreadComments', () =>
-									getFileThreadComments(
+								yield* getFileThreadComments(
 										websiteCapabilityContext(context),
 										data.fileId,
 										data.threadId,
 										data.cursor,
 									),
-								),
 							)
 						}),
 				)

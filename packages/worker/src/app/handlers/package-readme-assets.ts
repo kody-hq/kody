@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadPackagePage } from '#app/package-page.ts'
 import { resolveCommunityPackageUrl } from '#worker/community/package-url.ts'
 import { getCommunityListingById } from '#worker/community/repo.ts'
@@ -36,16 +35,12 @@ const servePublishedPackageReadmeAsset = Effect.fn(
 	cacheControl: string
 }) {
 	if (!isPackageReadmeImagePath(input.relativePath)) return notFound()
-	const bytes = yield* legacy(
-		'package-readme-assets.servePublishedPackageReadmeAsset.loadPackageReadmeAssetBytes',
-		() =>
-			loadPackageReadmeAssetBytes({
+	const bytes = yield* loadPackageReadmeAssetBytes({
 				env: input.env,
 				sourceId: input.sourceId,
 				commit: input.commit,
 				relativePath: input.relativePath,
-			}),
-	)
+			})
 	if (!bytes) return notFound()
 	const contentType = sniffPackageReadmeImageContentType(
 		bytes,
@@ -80,24 +75,16 @@ export function createCommunityPackageAssetHandler(env: Env) {
 				const relativePath = selectedAssetPath(params.relativePath)
 				if (!relativePath) return notFound()
 
-				const publicTarget = yield* legacy(
-					'package-readme-assets.createCommunityPackageAssetHandler.resolveCommunityPackageUrl',
-					() =>
-						resolveCommunityPackageUrl({
+				const publicTarget = yield* resolveCommunityPackageUrl({
 							db: env.APP_DB,
 							username: params.username,
 							kodyId: params.kodyId,
-						}),
-				)
+						})
 				if (publicTarget) {
-					const listing = yield* legacy(
-						'package-readme-assets.createCommunityPackageAssetHandler.getCommunityListingById',
-						() =>
-							getCommunityListingById(env.APP_DB, {
+					const listing = yield* getCommunityListingById(env.APP_DB, {
 								listingId: publicTarget.listingId,
 								includeDelisted: false,
-							}),
-					)
+							})
 					if (!listing) return notFound()
 					return yield* servePublishedPackageReadmeAsset({
 						env,
@@ -108,16 +95,12 @@ export function createCommunityPackageAssetHandler(env: Env) {
 					})
 				}
 
-				const page = yield* legacy(
-					'package-readme-assets.createCommunityPackageAssetHandler.loadPackagePage',
-					() =>
-						loadPackagePage({
+				const page = yield* loadPackagePage({
 							env,
 							request,
 							username: params.username,
 							kodyId: params.kodyId,
-						}),
-				)
+						})
 				if (page.kind !== 'page' || !page.ownerPackage || !page.viewerIsOwner) {
 					return notFound()
 				}
@@ -143,14 +126,10 @@ export function createCommunityDetailAssetHandler(env: Env) {
 				const relativePath = selectedAssetPath(params.relativePath)
 				if (!relativePath) return notFound()
 
-				const listing = yield* legacy(
-					'package-readme-assets.createCommunityDetailAssetHandler.getCommunityListingById',
-					() =>
-						getCommunityListingById(env.APP_DB, {
+				const listing = yield* getCommunityListingById(env.APP_DB, {
 							listingId: params.listingId,
 							includeDelisted: false,
-						}),
-				)
+						})
 				if (!listing) return notFound()
 
 				return yield* servePublishedPackageReadmeAsset({

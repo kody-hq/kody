@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -36,12 +35,10 @@ export const adminAppStarterRemoveCapability = defineDomainCapability(
 					'adminAppStarterRemove',
 					Effect.gen(function* () {
 						return {
-							starters: yield* legacy('removeAppStarter', () =>
-								removeAppStarter({
+							starters: yield* removeAppStarter({
 									env: ctx.env,
 									packageId: args.package_id,
 								}),
-							),
 						}
 					}),
 					{ successReason: () => `package_id=${args.package_id}` },

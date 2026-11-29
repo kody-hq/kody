@@ -96,12 +96,10 @@ export const resolveGrantTarget: (
 		case 'secret':
 		case 'integration': {
 			const request = requireMcpRequest(ctx.callerContext)
-			const credentialIds = yield* legacy('findCredentialIdsByLegacyName', () =>
-				findCredentialIdsByLegacyName(ctx.env.APP_DB, request.org.id, {
+			const credentialIds = yield* findCredentialIdsByLegacyName(ctx.env.APP_DB, request.org.id, {
 					type,
 					name: target.id,
-				}),
-			)
+				})
 			const [credentialId, ...others] = credentialIds
 			if (!credentialId) {
 				return yield* Effect.fail(
@@ -240,9 +238,7 @@ export const requireOrgPermission = Effect.fn(
 )(function* (ctx: CapabilityContext, permission: OrgPermission) {
 	const user = requireMcpUser(ctx.callerContext)
 	const request = requireMcpRequest(ctx.callerContext)
-	yield* legacy('authorize', () =>
-		authorize({ env: ctx.env, request }, permission),
-	)
+	yield* authorize({ env: ctx.env, request }, permission)
 	return { user, request, db: ctx.env.APP_DB }
 })
 
@@ -322,9 +318,7 @@ const grantTargetCheck: (
 			}
 			return { family: 'org', permission: 'member:write' }
 		case 'credential': {
-			const credential = yield* legacy('getOrgCredential', () =>
-				getOrgCredential(ctx.env.APP_DB, orgId, resourceId),
-			)
+			const credential = yield* getOrgCredential(ctx.env.APP_DB, orgId, resourceId)
 			if (!credential || (purpose === 'grant' && !credential.live)) {
 				if (purpose === 'revoke') {
 					// The credential is gone, so its family is unknown: revoking a
@@ -383,9 +377,7 @@ const grantTargetCheck: (
 					new McpCallerError('accessGrant does not add machine access grants.'),
 				)
 			}
-			const capability = yield* legacy('getMachineCapability', () =>
-				getMachineCapability(ctx.env.APP_DB, resourceId),
-			)
+			const capability = yield* getMachineCapability(ctx.env.APP_DB, resourceId)
 			// The capability is gone: revoking a leftover grant needs the
 			// organization-level access permission.
 			if (!capability) return { family: 'org', permission: 'member:write' }
@@ -465,9 +457,7 @@ export const grantTargetFamily = Effect.fn('access.shared.grantTargetFamily')(
 	) {
 		const request = requireMcpRequest(ctx.callerContext)
 		if (resourceType === 'memory') {
-			yield* legacy('assertMemoryGrantsAllowedOnOrg', () =>
-				assertMemoryGrantsAllowedOnOrg(ctx.env.APP_DB, request.org.id),
-			)
+			yield* assertMemoryGrantsAllowedOnOrg(ctx.env.APP_DB, request.org.id)
 		}
 		// A profile may get run access the person it acts for already holds, as
 		// profileCreate allows; the caller-holds check covers the context itself.
@@ -493,9 +483,7 @@ const authorizeGrantChange = Effect.fn('access.shared.authorizeGrantChange')(
 		const user = requireMcpUser(ctx.callerContext)
 		const request = requireMcpRequest(ctx.callerContext)
 		if (purpose === 'grant' && resourceType === 'memory') {
-			yield* legacy('assertMemoryGrantsAllowedOnOrg', () =>
-				assertMemoryGrantsAllowedOnOrg(ctx.env.APP_DB, request.org.id),
-			)
+			yield* assertMemoryGrantsAllowedOnOrg(ctx.env.APP_DB, request.org.id)
 		}
 		const check = yield* grantTargetCheck(
 			ctx,
@@ -510,17 +498,13 @@ const authorizeGrantChange = Effect.fn('access.shared.authorizeGrantChange')(
 				() => import('#worker/files/collaboration-access.ts'),
 				{ timeout: Duration.infinity },
 			).pipe(Effect.mapError(outboundCause))
-			const { access } = yield* legacy('fileCollaborationAccess', () =>
-				fileCollaborationAccess(ctx.env, request, resourceId),
-			)
+			const { access } = yield* fileCollaborationAccess(ctx.env, request, resourceId)
 			if (!access.manage)
 				return yield* Effect.fail(
 					new McpCallerError('File access management is required.'),
 				)
 		} else
-			yield* legacy('authorize', () =>
-				authorize({ env: ctx.env, request }, check.permission, check.resource),
-			)
+			yield* authorize({ env: ctx.env, request }, check.permission, check.resource)
 		return { user, request, db: ctx.env.APP_DB, family: check.family }
 	},
 )
@@ -597,12 +581,10 @@ export const resolveAuthorizedGrantPermissions = Effect.fn(
 	)
 	if (ownerOnly.length === 0) return permissions
 	const request = requireMcpRequest(ctx.callerContext)
-	const access = yield* legacy('computeEffectivePermissions', () =>
-		computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 			env: ctx.env,
 			request,
-		}),
-	)
+		})
 	// An Admin holds every Owner permission but org:delete, so it may hand
 	// out the rest.
 	const allowed = access.isOwner
@@ -770,7 +752,7 @@ export function generateInviteToken() {
 
 export const hashInviteToken = Effect.fn('access.shared.hashInviteToken')(
 	function* (token: string) {
-		return yield* legacy('sha256Hex', () => sha256Hex(token.trim()))
+		return yield* sha256Hex(token.trim())
 	},
 )
 

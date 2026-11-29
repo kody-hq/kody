@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { endMemberExecutionContextLeases } from '#worker/execution-contexts/service.ts'
@@ -34,7 +33,7 @@ const assertTeamOrg = Effect.fn('access.teams.assertTeamOrg')(function* (
 	db: D1Database,
 	orgId: string,
 ) {
-	if (yield* legacy('isPersonalOrg', () => isPersonalOrg(db, orgId))) {
+	if (yield* isPersonalOrg(db, orgId)) {
 		return yield* Effect.fail(new McpCallerError(personalOrgTeamWriteMessage))
 	}
 })
@@ -72,9 +71,7 @@ export const teamListCapability = defineDomainCapability(
 								ctx,
 								'team:read',
 							)
-							const teams = yield* legacy('listTeams', () =>
-								listTeams(db, request.org.id),
-							)
+							const teams = yield* listTeams(db, request.org.id)
 							return {
 								teams: teams.map((team) => ({
 									id: team.id,
@@ -144,8 +141,7 @@ export const teamCreateCapability = defineDomainCapability(
 								return yield* Effect.fail(
 									new McpCallerError('Team name is required.'),
 								)
-							const created = yield* legacy('createTeam', () =>
-								createTeam({
+							const created = yield* createTeam({
 									db,
 									orgId: request.org.id,
 									slug,
@@ -153,8 +149,7 @@ export const teamCreateCapability = defineDomainCapability(
 									description: args.description,
 									createdByUserId: user.userId,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 							return {
 								team: {
 									id: created.id,
@@ -220,16 +215,14 @@ export const teamMemberAddCapability = defineDomainCapability(
 								userId: args.user_id,
 								username: args.username,
 							})
-							yield* legacy('addTeamMember', () =>
-								addTeamMember({
+							yield* addTeamMember({
 									db,
 									orgId: request.org.id,
 									teamId,
 									userId,
 									addedByUserId: user.userId,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 							return { team_id: teamId, user_id: userId }
 						}),
 					)
@@ -290,21 +283,17 @@ export const teamMemberRemoveCapability = defineDomainCapability(
 								userId: args.user_id,
 								username: args.username,
 							})
-							yield* legacy('removeTeamMember', () =>
-								removeTeamMember({
+							yield* removeTeamMember({
 									db,
 									orgId: request.org.id,
 									teamId,
 									userId,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
-							yield* legacy('endMemberExecutionContextLeases', () =>
-								endMemberExecutionContextLeases(ctx.env, {
+								})
+							yield* endMemberExecutionContextLeases(ctx.env, {
 									orgId: request.org.id,
 									userId,
-								}),
-							)
+								})
 							return {
 								team_id: teamId,
 								user_id: userId,
@@ -363,21 +352,17 @@ export const teamDeleteCapability = defineDomainCapability(
 								teamId: args.team_id,
 								teamSlug: args.team_slug,
 							})
-							const deleted = yield* legacy('deleteTeam', () =>
-								deleteTeam({
+							const deleted = yield* deleteTeam({
 									db,
 									orgId: request.org.id,
 									teamId,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 							for (const userId of deleted.memberUserIds) {
-								yield* legacy('endMemberExecutionContextLeases', () =>
-									endMemberExecutionContextLeases(ctx.env, {
+								yield* endMemberExecutionContextLeases(ctx.env, {
 										orgId: request.org.id,
 										userId,
-									}),
-								)
+									})
 							}
 							return {
 								team_id: deleted.id,

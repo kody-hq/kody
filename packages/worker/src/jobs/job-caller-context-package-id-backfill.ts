@@ -1,5 +1,4 @@
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -129,14 +128,10 @@ export const backfillJobCallerContextPackageIds = Effect.fn(
 		input.baseUrl?.trim() ||
 		getAppBaseUrl({ env: input.env as Env, requestUrl: null })
 
-	const page = yield* legacy(
-		'job-caller-context-package-id-backfill.backfillJobCallerContextPackageIds.listJobsPage',
-		() =>
-			jobsData(input.env).listJobsPage({
+	const page = yield* jobsData(input.env).listJobsPage({
 				afterId: cursor,
 				limit,
-			}),
-	)
+			})
 
 	const counts: JobCallerContextPackageIdBackfillCounts = {
 		scanned: page.length,
@@ -217,17 +212,13 @@ export const backfillJobCallerContextPackageIds = Effect.fn(
 					const updatedAt = new Date(
 						yield* Clock.currentTimeMillis,
 					).toISOString()
-					const didUpdate = yield* legacy(
-						'job-caller-context-package-id-backfill.backfillJobCallerContextPackageIds.updateJobCallerContextJson',
-						() =>
-							jobsData(input.env).updateJobCallerContextJson({
+					const didUpdate = yield* jobsData(input.env).updateJobCallerContextJson({
 								userId: ownerIdFromStored(orgId),
 								jobId,
 								expectedCallerContextJson: row.caller_context_json,
 								callerContextJson: serializeCallerContext(callerContext),
 								updatedAt,
-							}),
-					)
+							})
 					if (!didUpdate) {
 						return yield* Effect.fail(
 							new Error(

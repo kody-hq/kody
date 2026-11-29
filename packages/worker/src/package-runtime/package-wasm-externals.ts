@@ -1,7 +1,6 @@
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
@@ -332,7 +331,7 @@ export const fetchPackageWasmExternal = Effect.fn('fetchPackageWasmExternal')(
 						`kody.wasm "${input.path}": ${finalUrl.href} is over the ${packageWasmModuleMaxBytes} byte limit per WebAssembly module.`,
 					),
 			)
-			const actual = yield* legacy('sha256Hex', () => sha256Hex(bytes))
+			const actual = yield* sha256Hex(bytes)
 			if (actual !== input.sha256) {
 				return yield* fail(
 					`${url.href} has sha256 ${actual}, not the pinned ${input.sha256}.`,

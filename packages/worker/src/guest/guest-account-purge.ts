@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 // soft-delete-read-filter: opt-out (purge lane: the orphan sweep must see
 // soft-deleted users rows, so it only removes rows whose account is gone)
@@ -124,17 +123,13 @@ export const pruneExpiredGuestAccounts = Effect.fn(
 							if (error instanceof UserDeleteBlockedSoleOwnerError) {
 								// The guest stays until another Owner is promoted or the
 								// other members are removed; the next pass checks again.
-								yield* legacy(
-									'guest/guest-account-purge.pruneExpiredGuestAccounts.logAuditEvent',
-									() =>
-										logAuditEvent({
+								yield* logAuditEvent({
 											db: auditDatabaseFromEnv(input.env),
 											category: 'account',
 											action: 'guest_account_purge_skipped',
 											result: 'failure',
 											reason: soleOwnerWithOtherMembersReason,
-										}),
-								)
+										})
 							}
 							// Once the users row is gone this guest cannot be selected again,
 							// so a later step failing (a tombstoned personal org is left for
@@ -163,17 +158,13 @@ export const pruneExpiredGuestAccounts = Effect.fn(
 					},
 					createdAt: row.guest_created_at,
 				})
-				yield* legacy(
-					'guest/guest-account-purge.pruneExpiredGuestAccounts.logAuditEvent',
-					() =>
-						logAuditEvent({
+				yield* logAuditEvent({
 							db: auditDatabaseFromEnv(input.env),
 							category: 'account',
 							action: 'guest_account_purged',
 							result: 'success',
 							reason: 'guest_hold_ended',
-						}),
-				)
+						})
 				yield* d1(
 					'guest/guest-account-purge.pruneExpiredGuestAccounts.run',
 					() =>

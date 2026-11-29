@@ -1,6 +1,5 @@
 // effect-edge: handleSecretMaintenanceRequest run callback must return a Promise
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import * as Result from 'effect/Result'
@@ -66,8 +65,7 @@ export const handleDrExportRequest = Effect.fn(
 	env: Env,
 	s3?: DrBackupS3Client,
 ): Effect.fn.Return<Response, unknown> {
-	return yield* legacy('handleSecretMaintenanceRequest', () =>
-		handleSecretMaintenanceRequest({
+	return yield* handleSecretMaintenanceRequest({
 			request,
 			secret: env.DR_RESTORE_SECRET,
 			notConfiguredMessage: 'DR export maintenance is not configured',
@@ -105,6 +103,5 @@ export const handleDrExportRequest = Effect.fn(
 						}
 					}),
 				),
-		}),
-	)
+		})
 })

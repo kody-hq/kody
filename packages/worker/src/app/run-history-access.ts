@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	AuthorizationError,
@@ -16,9 +15,7 @@ export const canReadOrgRunHistory = Effect.fn(
 	'run-history-access.canReadOrgRunHistory',
 )(function* (input: { env: Env; request: RequestContext | null }) {
 	return yield* Effect.gen(function* () {
-		yield* legacy('authorize.authorizeOrgWide', () =>
-			authorizeOrgWide(input, 'job:read'),
-		)
+		yield* authorizeOrgWide(input, 'job:read')
 		return true
 	}).pipe(
 		Effect.catchCause((cause) =>

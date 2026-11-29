@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	getPackageAppClientEntryPath,
 	getPackageAppEntryPath,
@@ -50,13 +49,11 @@ export const validatePackageAppGraphSeparation = Effect.fn(
 			message: `package.json#kody.app.entry and kody.app.client both point at "${resolvedClientEntry}". The Worker fetch handler and the browser client are separate module graphs; give the client its own entry (for example ./src/client/index.ts).`,
 		}
 	}
-	const workerGraph = yield* legacy('collectReachableSourceFilePaths', () =>
-		collectReachableSourceFilePaths({
+	const workerGraph = yield* collectReachableSourceFilePaths({
 			files: input.sourceFiles,
 			entryPoint: resolvedAppEntry,
 			rootPackage: readRootPackage(input.sourceFiles),
-		}),
-	)
+		})
 
 	if (workerGraph.has(resolvedClientEntry)) {
 		return {

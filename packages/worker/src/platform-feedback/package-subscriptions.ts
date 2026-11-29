@@ -1,7 +1,6 @@
 // effect-edge: Subscription payload callbacks require Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import {
@@ -21,8 +20,7 @@ export const dispatchPlatformFeedbackSubmittedSubscriptionEvent = Effect.fn(
 	feedbackId: string
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	return yield* legacy('dispatchAdminPackageSubscriptionEvent', () =>
-		dispatchAdminPackageSubscriptionEvent({
+	return yield* dispatchAdminPackageSubscriptionEvent({
 			env: input.env,
 			baseUrl,
 			topic: platformFeedbackSubmittedTopic,
@@ -50,6 +48,5 @@ export const dispatchPlatformFeedbackSubmittedSubscriptionEvent = Effect.fn(
 			actorTokenId: platformFeedbackSubscriptionActorTokenId,
 			retryDiscoveryFailures: true,
 			retryInvocationInfrastructureFailures: true,
-		}),
-	)
+		})
 })

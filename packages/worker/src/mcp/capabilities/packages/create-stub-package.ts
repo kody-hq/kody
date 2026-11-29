@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -103,14 +102,12 @@ export const createStubSavedPackage = Effect.fn(
 		ownerScope: input.owner.ownerScope,
 		action: 'create',
 	})
-	yield* legacy('assertWithinEntitlement', () =>
-		assertWithinEntitlement({
+	yield* assertWithinEntitlement({
 			db: input.env.APP_DB,
 			userId: input.owner.ownerUserId,
 			email: packageOwnerEntitlementEmail(input.owner),
 			resource: 'saved_packages',
-		}),
-	)
+		})
 	const name = `@${input.owner.ownerScope}/${kodyId}`
 	const description = input.description?.trim() || defaultStubPackageDescription
 	yield* Effect.gen(function* () {
@@ -164,8 +161,7 @@ export const createSavedPackageFromFiles = Effect.fn(
 		expectedPackageScope: input.owner.ownerScope,
 	})
 	const packageId = crypto.randomUUID()
-	const ensuredSource = yield* legacy('ensureEntitySource', () =>
-		ensureEntitySource({
+	const ensuredSource = yield* ensureEntitySource({
 			db: input.env.APP_DB,
 			env: input.env,
 			userId: input.owner.ownerUserId,
@@ -174,21 +170,17 @@ export const createSavedPackageFromFiles = Effect.fn(
 			sourceRoot: '/',
 			manifestPath: 'package.json',
 			requirePersistence: true,
-		}),
-	)
-	yield* legacy('syncArtifactSourceSnapshot', () =>
-		syncArtifactSourceSnapshot({
+		})
+	yield* syncArtifactSourceSnapshot({
 			env: input.env,
 			userId: input.owner.ownerUserId,
 			baseUrl: input.baseUrl,
 			sourceId: ensuredSource.id,
 			bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
 			files,
-		}),
-	)
+		})
 	const now = DateTime.formatIso(yield* DateTime.now)
-	const stamped = yield* legacy('insertSavedPackage', () =>
-		insertSavedPackage(
+	const stamped = yield* insertSavedPackage(
 			input.env.APP_DB,
 			{
 				id: packageId,
@@ -207,23 +199,19 @@ export const createSavedPackageFromFiles = Effect.fn(
 			},
 			input.env,
 			{ actorUserId: input.owner.actorUserId },
-		),
-	)
+		)
 	if (stamped) {
 		scheduleKitSubscriberSync({
 			env: input.env,
 			stableUserId: input.owner.actorUserId,
 		})
 	}
-	yield* legacy('upsertSavedPackageVector', () =>
-		upsertSavedPackageVector(input.env, {
+	yield* upsertSavedPackageVector(input.env, {
 			packageId,
 			userId: input.owner.ownerUserId,
 			embedText: buildSavedPackageEmbedText(manifest),
-		}),
-	)
-	yield* legacy('refreshSavedPackageProjection', () =>
-		refreshSavedPackageProjection({
+		})
+	yield* refreshSavedPackageProjection({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			userId: input.owner.ownerUserId,
@@ -236,7 +224,6 @@ export const createSavedPackageFromFiles = Effect.fn(
 			audit: optionalOrgAuditWriter(input.env, {
 				userId: input.owner.actorUserId,
 			}),
-		}),
-	)
+		})
 	return { packageId, kodyId: manifest.kody.id, name: manifest.name }
 })

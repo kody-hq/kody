@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -62,8 +61,7 @@ export const emailSendCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
-				const result = yield* legacy('sendOutboundEmail', () =>
-					sendOutboundEmail({
+				const result = yield* sendOutboundEmail({
 						env: ctx.env,
 						userId: emailOwnerOrgId(ctx, user),
 						actorPersonId: user.userId,
@@ -77,8 +75,7 @@ export const emailSendCapability = defineDomainCapability(
 						from: args.from ?? null,
 						replyTo: args.reply_to ?? null,
 						attachments: toOutboundEmailAttachments(args.attachments),
-					}),
-				)
+					})
 				return {
 					message: toMessageSummary(result.message),
 					provider_message_id: result.providerMessageId,

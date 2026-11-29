@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { buildCommunityPublicUrl } from '#mcp/capabilities/community/shared.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { searchCommunityListings } from '#worker/community/service.ts'
@@ -108,10 +107,7 @@ const collectSameProviderCommunitySuggestions = Effect.fnUntraced(
 		providerName: string
 	}): Effect.fn.Return<Array<RelatedIntegrationPackageSuggestion>> {
 		const provider = canonicalIntegrationName(input.providerName)
-		const listings = yield* legacy(
-			'searchCommunityListings.integrationSuggestions',
-			() =>
-				searchCommunityListings({
+		const listings = yield* searchCommunityListings({
 					env: input.env,
 					query: provider,
 					limit: communitySuggestionCandidateLimit,
@@ -124,8 +120,7 @@ const collectSameProviderCommunitySuggestions = Effect.fnUntraced(
 							},
 							provider,
 						),
-				}),
-		).pipe(Effect.orElseSucceed(() => []))
+				}).pipe(Effect.orElseSucceed(() => []))
 
 		const sameProvider = listings.filter((listing) =>
 			packageIdentityMentionsProvider(

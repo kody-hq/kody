@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -38,12 +37,10 @@ export const emailSenderRuleListCapability = defineDomainCapability(
 		handler(_args, ctx) {
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
-				const rules = yield* legacy('listEmailSenderRules', () =>
-					listEmailSenderRules({
+				const rules = yield* listEmailSenderRules({
 						db: ctx.env.APP_DB,
 						userId: emailOwnerOrgId(ctx, user),
-					}),
-				)
+					})
 				return { rules: rules.map(toSenderRule) }
 			})
 		},

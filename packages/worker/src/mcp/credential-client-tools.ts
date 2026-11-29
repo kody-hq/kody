@@ -126,18 +126,14 @@ export function createCredentialClientKodyTools(input: {
 					const callMap = input.options.callMap ?? null
 					if (!callMap) return { warnings: [] }
 					const packageId = yield* resolvePackageId(args)
-					const { warnings, map } = yield* legacy(
-						'validateCredentialCallMap',
-						() =>
-							validateCredentialCallMap({
+					const { warnings, map } = yield* validateCredentialCallMap({
 								env: input.env,
 								request: input.callerContext.request ?? null,
 								map: callMap,
 								packageIds: packageId ? [packageId] : [],
 								strict: args.strict === true,
 								baseUrl: input.callerContext.baseUrl,
-							}),
-					)
+							})
 					return { warnings, credentials: credentialCallMapToJson(map) }
 				}),
 			)

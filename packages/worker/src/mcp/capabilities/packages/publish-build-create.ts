@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -240,9 +239,7 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 		catch: (error) => error,
 	})
 	if (
-		!(yield* legacy('isPublishOffloadEnabledFor', () =>
-			isPublishOffloadEnabledFor(ctx.env.APP_DB, user.userId, request.org.id),
-		))
+		!(yield* isPublishOffloadEnabledFor(ctx.env.APP_DB, user.userId, request.org.id))
 	) {
 		return failed({ kind: 'offload_flag_off' })
 	}
@@ -253,22 +250,18 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 				label: 'feature_flags.execution_contexts',
 				timeoutMs: outboundTimeoutMs.d1,
 			},
-			legacy('isExecutionContextsEnabledFor', () =>
-				isExecutionContextsEnabledFor(
+			isExecutionContextsEnabledFor(
 					ctx.env.APP_DB,
 					user.userId,
 					request.org.id,
 				),
-			),
 		))
 	) {
 		return failed({ kind: 'context_flags_off' })
 	}
 	const owner = yield* withDeadline(
 		{ label: 'package_owner.resolve', timeoutMs: outboundTimeoutMs.d1 },
-		legacy('resolvePackageOwnerContext', () =>
-			resolvePackageOwnerContext(ctx.env, { user, request }),
-		),
+		resolvePackageOwnerContext(ctx.env, { user, request }),
 	)
 	const nameInput = args.name?.trim() || undefined
 	const { packageId, userId, name, source } = yield* withDeadline(
@@ -285,21 +278,17 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 	)
 	yield* withDeadline(
 		{ label: 'package_write.authorize', timeoutMs: outboundTimeoutMs.d1 },
-		legacy('authorizePackageWrite', () =>
-			authorizePackageWrite(
+		authorizePackageWrite(
 				{ env: ctx.env, request },
 				{ id: packageId, userId, label: name },
 			),
-		),
 	)
 	const head = yield* withDeadline(
 		{
 			label: 'artifacts.source_head',
 			timeoutMs: outboundTimeoutMs.durableObject,
 		},
-		legacy('resolveArtifactSourceHead', () =>
-			resolveArtifactSourceHead(ctx.env, source.repo_id),
-		),
+		resolveArtifactSourceHead(ctx.env, source.repo_id),
 	)
 	const { commit } = head
 	if (!commit) {
@@ -314,20 +303,17 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 			expectedCommit: args.expected_commit,
 		})
 	}
-	yield* legacy('purgeExpiredPublishBuilds', () =>
-		purgeExpiredPublishBuilds({
+	yield* purgeExpiredPublishBuilds({
 			db: ctx.env.APP_DB,
 			bucket: ctx.env.REPO_SESSION_BLOBS,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catch((error) => {
 			// The new build can proceed and a later sweep can retry leftover uploads.
 			reportHandledError('publish_builds.purge_expired', error)
 			return Effect.void
 		}),
 	)
-	const created = yield* legacy('createPublishBuild', () =>
-		createPublishBuild({
+	const created = yield* createPublishBuild({
 			db: ctx.env.APP_DB,
 			packageId,
 			sourceId: source.id,
@@ -336,8 +322,7 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 			orgId: request.org.id,
 			commit,
 			origin: args.origin,
-		}),
-	)
+		})
 	const common = {
 		build_id: created.buildId,
 		package_id: packageId,
@@ -360,8 +345,7 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 			upload_ticket: created.ticket,
 		}
 	}
-	const dispatched = yield* legacy('dispatchContextPublishBuild', () =>
-		dispatchContextPublishBuild({
+	const dispatched = yield* dispatchContextPublishBuild({
 			env: ctx.env,
 			callerContext: ctx.callerContext,
 			request,
@@ -375,8 +359,7 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 			sourceRoot: source.source_root,
 			manifestPath: source.manifest_path,
 			context: args.context ?? null,
-		}),
-	)
+		})
 	if (dispatched.kind === 'cloud') {
 		return failed({ kind: 'no_context_took_build' })
 	}

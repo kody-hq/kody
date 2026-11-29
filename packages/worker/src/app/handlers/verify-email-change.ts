@@ -1,7 +1,6 @@
 // effect-edge: Cloudflare waitUntil requires Promise background tasks
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
@@ -71,21 +70,16 @@ export const executeVerifyEmailChange = Effect.fn(
 	token: string | null
 }): Effect.fn.Return<EmailVerificationResult, unknown> {
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const result = yield* legacy(
-		'verify-email-change.executeVerifyEmailChange.verifyEmailChangeToken',
-		() =>
-			verifyEmailChangeToken({
+	const result = yield* verifyEmailChangeToken({
 				db: env.APP_DB,
 				token: token,
 				allowExampleDomain: isNonProductionRuntime(env),
-			}),
-	)
+			})
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
 		yield* Effect.forkDetach(
-			legacy('verify-email-change.executeVerifyEmailChange.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'email_change_verify',
@@ -94,7 +88,6 @@ export const executeVerifyEmailChange = Effect.fn(
 					path: '/verify-email-change',
 					reason: result.reason,
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return {
@@ -105,47 +98,32 @@ export const executeVerifyEmailChange = Effect.fn(
 		}
 	}
 
-	const session = (yield* legacy(
-		'verify-email-change.executeVerifyEmailChange.readLiveAuthSession',
-		() => readLiveAuthSession(request, env),
-	)).parsed?.session
+	const session = (yield* readLiveAuthSession(request, env)).parsed?.session
 	const setCookie =
 		session?.stableUserId === result.stableUserId
-			? yield* legacy(
-					'verify-email-change.executeVerifyEmailChange.createAuthCookie',
-					() =>
-						createAuthCookie(
+			? yield* createAuthCookie(
 							{
 								stableUserId: session.stableUserId,
 								email: result.newEmail,
 								rememberMe: session.rememberMe,
 							},
 							isSecureRequest(request),
-						),
-				)
+						)
 			: null
 
 	// Newsletter subscribers keep their choice; the ledger learns the new address.
 	waitUntil(
 		runEdge(
-			legacy(
-				'verify-email-change.executeVerifyEmailChange.recordMarketingVerifiedAccount',
-				() =>
-					recordMarketingVerifiedAccount({
+			recordMarketingVerifiedAccount({
 						env,
 						stableUserId: result.stableUserId,
 					}),
-			),
 		),
 	)
-	yield* legacy(
-		'verify-email-change.executeVerifyEmailChange.onEmailVerified',
-		() => onEmailVerified({ env, stableUserId: result.stableUserId }),
-	)
+	yield* onEmailVerified({ env, stableUserId: result.stableUserId })
 
 	yield* Effect.forkDetach(
-		legacy('verify-email-change.executeVerifyEmailChange.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'account',
 				action: 'email_change_verify',
@@ -155,7 +133,6 @@ export const executeVerifyEmailChange = Effect.fn(
 				path: '/verify-email-change',
 				reason: `old_email=${result.oldEmail}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -163,10 +140,7 @@ export const executeVerifyEmailChange = Effect.fn(
 	// up the success response.
 	waitUntil(
 		runEdge(
-			legacy(
-				'verify-email-change.executeVerifyEmailChange.notifyFormerAddressOfEmailChange',
-				() =>
-					notifyFormerAddressOfEmailChange({
+			notifyFormerAddressOfEmailChange({
 						env,
 						requestUrl: request.url,
 						oldEmail: result.oldEmail,
@@ -175,7 +149,6 @@ export const executeVerifyEmailChange = Effect.fn(
 						userAgent: request.headers.get('user-agent'),
 						country: getRequestCountry(request),
 					}),
-			),
 		),
 	)
 

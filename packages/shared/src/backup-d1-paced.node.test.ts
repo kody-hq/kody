@@ -1,4 +1,5 @@
 import { runEdge } from './effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 
@@ -213,9 +214,9 @@ test('full night then delta restores exactly, including deletes and schema rebas
 					targetMs: 25,
 					dutyCycle: 0.25,
 					minGapMs: 1,
-					sleep: async (ms) => {
+					sleep: (ms) => Effect.sync(() => {
 						sleepCalls.push(ms)
-					},
+					}),
 				},
 			}),
 		)
@@ -289,11 +290,18 @@ test('full night then delta restores exactly, including deletes and schema rebas
 					? {
 							schemaHash: prev.schemaHash,
 							openIndex: () =>
-								createMemoryPacedD1IndexReader(writers0[table.name]!.index),
+								Effect.succeed(
+									createMemoryPacedD1IndexReader(writers0[table.name]!.index),
+								),
 						}
 					: null,
 				writer,
-				opts: { minPage: 2, maxPage: 10, minGapMs: 0, sleep: async () => {} },
+				opts: {
+					minPage: 2,
+					maxPage: 10,
+					minGapMs: 0,
+					sleep: () => Effect.void,
+				},
 			}),
 		)
 		expect(result.done).toBe(true)
@@ -409,10 +417,10 @@ test('resumable table walk continues from lastRowid', async () => {
 				maxPage: 1,
 				budgetMs: 50,
 				minGapMs: 0,
-				sleep: async () => {
+				sleep: () => Effect.sync(() => {
 					// After the first page finishes, blow the budget before page 2.
 					nowMs = 100
-				},
+				}),
 				now: () => nowMs,
 			},
 		}),
@@ -437,7 +445,7 @@ test('resumable table walk continues from lastRowid', async () => {
 				upserts: first.upserts,
 				deletes: first.deletes,
 			},
-			opts: { minPage: 1, maxPage: 1, minGapMs: 0, sleep: async () => {} },
+			opts: { minPage: 1, maxPage: 1, minGapMs: 0, sleep: () => Effect.void },
 		}),
 	)
 	expect(second.done).toBe(true)
@@ -597,7 +605,7 @@ test('delta resume does not emit false deletes for already-scanned keys', async 
 			mode: 'full',
 			prev: null,
 			writer: baseWriter,
-			opts: { minGapMs: 0, sleep: async () => {} },
+			opts: { minGapMs: 0, sleep: () => Effect.void },
 		}),
 	)
 	expect(base.done).toBe(true)
@@ -613,7 +621,8 @@ test('delta resume does not emit false deletes for already-scanned keys', async 
 			mode: 'delta',
 			prev: {
 				schemaHash: users.schemaHash,
-				openIndex: () => createMemoryPacedD1IndexReader(baseWriter.index),
+				openIndex: () =>
+					Effect.succeed(createMemoryPacedD1IndexReader(baseWriter.index)),
 			},
 			writer: deltaWriter,
 			opts: {
@@ -621,9 +630,9 @@ test('delta resume does not emit false deletes for already-scanned keys', async 
 				maxPage: 1,
 				budgetMs: 50,
 				minGapMs: 0,
-				sleep: async () => {
+				sleep: () => Effect.sync(() => {
 					nowMs = 100
-				},
+				}),
 				now: () => nowMs,
 			},
 		}),
@@ -639,7 +648,8 @@ test('delta resume does not emit false deletes for already-scanned keys', async 
 			mode: 'delta',
 			prev: {
 				schemaHash: users.schemaHash,
-				openIndex: () => createMemoryPacedD1IndexReader(baseWriter.index),
+				openIndex: () =>
+					Effect.succeed(createMemoryPacedD1IndexReader(baseWriter.index)),
 			},
 			writer: deltaWriter,
 			startAfterRowid: first.lastRowid,
@@ -650,7 +660,7 @@ test('delta resume does not emit false deletes for already-scanned keys', async 
 				upserts: first.upserts,
 				deletes: first.deletes,
 			},
-			opts: { minPage: 1, maxPage: 1, minGapMs: 0, sleep: async () => {} },
+			opts: { minPage: 1, maxPage: 1, minGapMs: 0, sleep: () => Effect.void },
 		}),
 	)
 	expect(second.done).toBe(true)
@@ -675,7 +685,7 @@ test('delta walk emits deletes when a high rowid disappears', async () => {
 			mode: 'full',
 			prev: null,
 			writer: writer0,
-			opts: { minGapMs: 0, sleep: async () => {} },
+			opts: { minGapMs: 0, sleep: () => Effect.void },
 		}),
 	)
 	expect(full.done).toBe(true)
@@ -688,10 +698,11 @@ test('delta walk emits deletes when a high rowid disappears', async () => {
 			mode: 'delta',
 			prev: {
 				schemaHash: notes.schemaHash,
-				openIndex: () => createMemoryPacedD1IndexReader(writer0.index),
+				openIndex: () =>
+					Effect.succeed(createMemoryPacedD1IndexReader(writer0.index)),
 			},
 			writer: writer1,
-			opts: { minGapMs: 0, sleep: async () => {} },
+			opts: { minGapMs: 0, sleep: () => Effect.void },
 		}),
 	)
 	expect(delta.done).toBe(true)

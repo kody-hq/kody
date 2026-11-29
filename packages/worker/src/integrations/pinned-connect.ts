@@ -8,7 +8,6 @@
  */
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	OwnerId,
@@ -80,9 +79,7 @@ export const pinnedReconnectHref = Effect.fn(
 			.first<{ app_owner_id: string; app_slug: string }>(),
 	)
 	if (!row) return null
-	const org = yield* legacy('orgs.getOrgById', () =>
-		getOrgById(input.env.APP_DB, row.app_owner_id),
-	)
+	const org = yield* getOrgById(input.env.APP_DB, row.app_owner_id)
 	if (!org) return null
 	return buildConnectOauthHref({
 		name: row.app_slug,
@@ -142,9 +139,7 @@ export const resolvePinnedConnectOrg = Effect.fn(
 	const personalOrgId = personalOrgIdForPerson(input.mcpUser)
 	if (
 		orgId === personalOrgId ||
-		(yield* legacy('orgs.isPersonalOrg', () =>
-			isPersonalOrg(input.env.APP_DB, orgId),
-		))
+		(yield* isPersonalOrg(input.env.APP_DB, orgId))
 	) {
 		return {
 			ok: false,
@@ -153,9 +148,7 @@ export const resolvePinnedConnectOrg = Effect.fn(
 			status: 400,
 		}
 	}
-	const binding = yield* legacy('orgs.loadOrgBindingForOrg', () =>
-		loadOrgBindingForOrg(input.env.APP_DB, personId, orgId),
-	)
+	const binding = yield* loadOrgBindingForOrg(input.env.APP_DB, personId, orgId)
 	if (!binding) {
 		return {
 			ok: false,
@@ -200,7 +193,7 @@ export const resolvePinnedConnectTarget = Effect.fn(
 				userId: orgId,
 				slug: input.appSlug,
 			}),
-			legacy('orgs.getOrgById', () => getOrgById(input.env.APP_DB, orgId)),
+			getOrgById(input.env.APP_DB, orgId),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -357,8 +350,7 @@ export const savePinnedConnection = Effect.fn(
 	}
 	const credentialId = saved.connection.credentialId
 	if (!existing) {
-		yield* legacy('orgs.recordOrgAuditEvent', () =>
-			recordOrgAuditEvent(audit, {
+		yield* recordOrgAuditEvent(audit, {
 				orgId: target.personalOrgId,
 				action: 'credential.created',
 				resourceType: 'credential',
@@ -369,18 +361,15 @@ export const savePinnedConnection = Effect.fn(
 					pinnedOrgId: target.orgId,
 					appSlug: target.app.slug,
 				},
-			}),
-		)
+			})
 	}
-	yield* legacy('credentials.grantPersonalCredentialToOrg', () =>
-		grantPersonalCredentialToOrg({
+	yield* grantPersonalCredentialToOrg({
 			db,
 			ownerPersonId: target.personId,
 			credentialId,
 			orgId: target.orgId,
 			audit,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catch((error) =>
 			Effect.gen(function* () {
 				// The binding ended mid-connect: nothing pinned outlives it.
@@ -449,7 +438,7 @@ export const listPinnedConnectableApps = Effect.fn(
 				db: input.env.APP_DB,
 				userId: gate.orgId,
 			}),
-			legacy('orgs.getOrgById', () => getOrgById(input.env.APP_DB, gate.orgId)),
+			getOrgById(input.env.APP_DB, gate.orgId),
 		],
 		{ concurrency: 'unbounded' },
 	)

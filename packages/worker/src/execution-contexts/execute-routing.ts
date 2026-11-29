@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ecpMaxChainContexts } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { z } from 'zod'
 import type { CredentialCallMap } from '#worker/credentials/credential-call-map.ts'
@@ -119,10 +118,7 @@ export const routeExecuteForCaller = Effect.fn(
 				scopes: (request.credential.scopes as Array<string> | null) ?? null,
 				credentialKind: request.credential.kind,
 				profileAccess: request.credential.profileId
-					? yield* legacy(
-							'execute-routing.routeExecuteForCaller.computeEffectivePermissions',
-							() => computeEffectivePermissions({ env: input.env, request }),
-						)
+					? yield* computeEffectivePermissions({ env: input.env, request })
 					: null,
 				profileId: request.credential.profileId ?? null,
 			},

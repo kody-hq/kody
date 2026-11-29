@@ -200,9 +200,7 @@ const getCookies = Effect.fn('account-device-sign-in.getCookies')(function* (
 		)
 	}
 	if (cachedCookies?.sourceSecret === secret) return cachedCookies
-	const derived = yield* legacy('account-device-sign-in.sha256Base64Url', () =>
-		sha256Base64Url(`${cookieSecretPurpose}:${secret}`),
-	)
+	const derived = yield* sha256Base64Url(`${cookieSecretPurpose}:${secret}`)
 	const shared = {
 		httpOnly: true,
 		sameSite: 'Lax' as const,
@@ -262,18 +260,11 @@ const readDeviceRow = Effect.fn('account-device-sign-in.readDeviceRow')(
 			).pipe(Effect.mapError(outboundCause))
 			if (typeof value !== 'string' || !value.startsWith('kody_dc_')) continue
 			const row = yield* Effect.gen(function* () {
-				const resolvedArgument = yield* legacy(
-					'account-device-sign-in.hashDeviceCode',
-					() => hashDeviceCode(value),
-				)
-				return yield* legacy(
-					'account-device-sign-in.findDeviceAuthorizationByDeviceCodeHash',
-					() =>
-						findDeviceAuthorizationByDeviceCodeHash(
+				const resolvedArgument = yield* hashDeviceCode(value)
+				return yield* findDeviceAuthorizationByDeviceCodeHash(
 							env.APP_DB,
 							resolvedArgument,
-						),
-				)
+						)
 			})
 			return row?.kind === 'account' ? row : null
 		}
@@ -346,24 +337,17 @@ export const startAccountDeviceSignIn = Effect.fn(
 		typeof redirectToValue === 'string' ? redirectToValue : null,
 	)
 	const ip = getRequestIp(request) ?? 'unknown'
-	const limit = yield* legacy('account-device-sign-in.checkRateLimit', () =>
-		checkRateLimit(
+	const limit = yield* checkRateLimit(
 			env.APP_DB,
 			`oauth-device:account-start:ip:${ip}`,
 			accountDeviceStartRateLimit,
-		),
-	)
+		)
 	if (!limit.allowed) return seeOther(devicePagePath('rate_limited'))
 
 	const now = nowSeconds()
-	yield* legacy('account-device-sign-in.purgeExpiredDeviceAuthorizations', () =>
-		purgeExpiredDeviceAuthorizations(env.APP_DB, now),
-	)
+	yield* purgeExpiredDeviceAuthorizations(env.APP_DB, now)
 	const deviceCode = generateDeviceCode()
-	const deviceCodeHash = yield* legacy(
-		'account-device-sign-in.hashDeviceCode',
-		() => hashDeviceCode(deviceCode),
-	)
+	const deviceCodeHash = yield* hashDeviceCode(deviceCode)
 	const details: AccountDeviceRequest = {
 		v: 1,
 		requester: describeRequestingBrowser(request.headers.get('User-Agent')),
@@ -374,10 +358,7 @@ export const startAccountDeviceSignIn = Effect.fn(
 	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
 	let inserted = false
 	for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
-		inserted = yield* legacy(
-			'account-device-sign-in.insertDeviceAuthorization',
-			() =>
-				insertDeviceAuthorization(env.APP_DB, {
+		inserted = yield* insertDeviceAuthorization(env.APP_DB, {
 					id: crypto.randomUUID(),
 					device_code_hash: deviceCodeHash,
 					user_code: generateUserCode(),
@@ -390,8 +371,7 @@ export const startAccountDeviceSignIn = Effect.fn(
 					expires_at: now + accountDeviceCodeTtlSeconds,
 					kind: 'account',
 					request_json: JSON.stringify(details),
-				}),
-		)
+				})
 	}
 	if (!inserted) {
 		return new Response('Could not allocate a sign-in code. Try again.', {
@@ -421,17 +401,13 @@ const saveAccountDeviceRememberMe = Effect.fn(
 	const row = yield* readDeviceRow(input.request, input.env)
 	const details = row ? parseAccountDeviceRequest(row) : null
 	if (!row || !details) return false
-	return yield* legacy(
-		'account-device-sign-in.updateAccountDeviceRequestJson',
-		() =>
-			updateAccountDeviceRequestJson(input.env.APP_DB, {
+	return yield* updateAccountDeviceRequestJson(input.env.APP_DB, {
 				id: row.id,
 				requestJson: JSON.stringify({
 					...details,
 					rememberMe: input.rememberMe,
 				}),
-			}),
-	)
+			})
 })
 
 function startAgainUrl(details: AccountDeviceRequest | null) {
@@ -521,22 +497,17 @@ export const handleAccountDeviceSignInDocument = Effect.fn(
 		return { refreshSeconds: null }
 	}
 	const ip = getRequestIp(request) ?? 'unknown'
-	const poll = yield* legacy('account-device-sign-in.checkRateLimit', () =>
-		checkRateLimit(
+	const poll = yield* checkRateLimit(
 			env.APP_DB,
 			`oauth-device:account-poll:ip:${ip}`,
 			accountDevicePollRateLimit,
-		),
-	)
+		)
 	if (!poll.allowed) return { refreshSeconds: accountDeviceSlowRefreshSeconds }
 	if (row.status === 'pending') {
 		return { refreshSeconds: accountDeviceRefreshSeconds }
 	}
 	if (
-		!(yield* legacy(
-			'account-device-sign-in.consumeApprovedDeviceAuthorization',
-			() => consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now),
-		))
+		!(yield* consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))
 	) {
 		return { refreshSeconds: null }
 	}
@@ -568,9 +539,7 @@ export const handleAccountDeviceSignInDocument = Effect.fn(
 		{ stableUserId, email: user.email, rememberMe: details.rememberMe },
 		secure,
 	)
-	yield* legacy('account-device-sign-in.touchLastActiveAt', () =>
-		touchLastActiveAt(env.APP_DB, { stableUserId }),
-	)
+	yield* touchLastActiveAt(env.APP_DB, { stableUserId })
 	void logAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
@@ -663,10 +632,7 @@ export const notifyAccountDeviceSignInApproved = Effect.fn(
 		supportEmail: systemDomain ? `support@${systemDomain}` : undefined,
 	})
 	yield* Effect.gen(function* () {
-		const result = yield* legacy(
-			'account-device-sign-in.sendGatedTransactionalEmail',
-			() =>
-				sendGatedTransactionalEmail({
+		const result = yield* sendGatedTransactionalEmail({
 					db: input.env.APP_DB,
 					config: {
 						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -682,8 +648,7 @@ export const notifyAccountDeviceSignInApproved = Effect.fn(
 						html: email.html,
 						text: email.text,
 					},
-				}),
-		)
+				})
 		// `skipped` means no email API is configured here (local dev, tests).
 		if (!result.ok && !result.skipped) {
 			console.warn(

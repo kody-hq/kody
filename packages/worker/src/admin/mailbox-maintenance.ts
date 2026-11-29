@@ -248,24 +248,12 @@ export const loadAdminMailboxMaintenanceStatus = Effect.fn(
 		systemEmail,
 	] = yield* Effect.all(
 		[
-			legacy('loadUserEmailGraphAuthorityMarker', () =>
-				loadUserEmailGraphAuthorityMarker(input.db),
-			),
-			legacy('loadOutboundProviderIndexHealthReport', () =>
-				loadOutboundProviderIndexHealthReport({ db: input.db }),
-			),
-			legacy('loadProviderIndexRepairHealth', () =>
-				loadProviderIndexRepairHealth({ db: input.db }),
-			),
-			legacy('loadInboundDueOwnersHealth', () =>
-				loadInboundDueOwnersHealth({ db: input.db, now }),
-			),
-			legacy('loadDeliveryAlertEventsHealth', () =>
-				loadDeliveryAlertEventsHealth({ db: input.db, now }),
-			),
-			legacy('loadSystemEmailHealth', () =>
-				loadSystemEmailHealth({ db: input.db }),
-			),
+			loadUserEmailGraphAuthorityMarker(input.db),
+			loadOutboundProviderIndexHealthReport({ db: input.db }),
+			loadProviderIndexRepairHealth({ db: input.db }),
+			loadInboundDueOwnersHealth({ db: input.db, now }),
+			loadDeliveryAlertEventsHealth({ db: input.db, now }),
+			loadSystemEmailHealth({ db: input.db }),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -334,12 +322,10 @@ export const runAdminMailboxMaintenanceRetention = Effect.fn(
 			nowMs,
 			runOwner: Effect.fnUntraced(function* (userId) {
 				const tried = yield* Effect.gen(function* () {
-					yield* legacy('assertUserEmailGraphAuthority', () =>
-						assertUserEmailGraphAuthority({
+					yield* assertUserEmailGraphAuthority({
 							db: input.env.APP_DB,
 							ownerId: userId,
-						}),
-					)
+						})
 					const result = yield* legacy('runRetentionNow', () =>
 						mailboxRpc({
 							env: input.env,
@@ -462,25 +448,21 @@ export const runAdminMailboxMaintenanceDeleteMessage = Effect.fn(
 	let blobReferences: Array<MailboxBlobReference>
 	let authoritativeMessageAbsent = true
 	if (input.stableUserId === systemEmailOwnerId) {
-		const message = yield* legacy('getSystemEmailMessageById', () =>
-			getSystemEmailMessageById({
+		const message = yield* getSystemEmailMessageById({
 				db,
 				messageId: input.messageId,
-			}),
-		)
+			})
 		if (!message) {
 			throw new AdminMailboxMessageNotFoundError({
 				stableUserId: input.stableUserId,
 				messageId: input.messageId,
 			})
 		}
-		const deletion = yield* legacy('deleteSystemEmailMessageById', () =>
-			deleteSystemEmailMessageById({
+		const deletion = yield* deleteSystemEmailMessageById({
 				db,
 				blobs: blobs as R2Bucket,
 				messageId: input.messageId,
-			}),
-		)
+			})
 		attachmentsSeen = deletion.attachmentsSeen
 		externalAttachmentsSeen = deletion.externalAttachmentsSeen
 		blobReferences = deletion.blobDeletions.map((entry) => ({
@@ -490,12 +472,10 @@ export const runAdminMailboxMaintenanceDeleteMessage = Effect.fn(
 			attachmentId: null,
 		}))
 	} else {
-		yield* legacy('assertUserEmailGraphAuthority', () =>
-			assertUserEmailGraphAuthority({
+		yield* assertUserEmailGraphAuthority({
 				db,
 				ownerId: input.stableUserId,
-			}),
-		)
+			})
 		const mailbox = mailboxRpc({
 			env: input.env,
 			userId: input.stableUserId,
@@ -521,21 +501,17 @@ export const runAdminMailboxMaintenanceDeleteMessage = Effect.fn(
 			externalAttachmentsSeen = mailboxDeletion.externalAttachmentsSeen
 			blobReferences = mailboxDeletion.blobReferences
 		}
-		yield* legacy('deleteOutboundProviderIndexByMessageId', () =>
-			deleteOutboundProviderIndexByMessageId({
+		yield* deleteOutboundProviderIndexByMessageId({
 				db,
 				messageId: input.messageId,
-			}),
-		)
+			})
 	}
 
 	if (input.stableUserId === systemEmailOwnerId) {
-		const remaining = yield* legacy('getSystemEmailMessageById', () =>
-			getSystemEmailMessageById({
+		const remaining = yield* getSystemEmailMessageById({
 				db,
 				messageId: input.messageId,
-			}),
-		)
+			})
 		authoritativeMessageAbsent = remaining == null
 	}
 

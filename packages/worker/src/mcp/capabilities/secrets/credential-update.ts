@@ -1,7 +1,6 @@
 // effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { authorize } from '#worker/authorization/authorize.ts'
 import {
@@ -149,45 +148,35 @@ export const credentialUpdateCapability = defineDomainCapability(
 						)
 					}
 					const orgId = ownerIdFromCaller(ctx.callerContext)
-					const credential = yield* legacy('getOrgCredential', () =>
-						getOrgCredential(ctx.env.APP_DB, orgId, parsed.credential_id),
-					)
+					const credential = yield* getOrgCredential(ctx.env.APP_DB, orgId, parsed.credential_id)
 					if (!credential?.live) {
-						yield* legacy('authorize', () =>
-							authorize(
+						yield* authorize(
 								{ env: ctx.env, request },
 								'secret:write',
 								missingCredentialResource(request.org.id, parsed.credential_id),
-							),
-						)
+							)
 						return yield* Effect.fail(
 							new McpCallerError('No credential with that id in this org.'),
 						)
 					}
-					yield* legacy('authorize', () =>
-						authorize(
+					yield* authorize(
 							{ env: ctx.env, request },
 							`${credentialPermissionFamily(credential.kind)}:write`,
 							credentialResource(request.org.id, credential),
-						),
-					)
+						)
 					const name = parsed.name
 					if (name !== undefined) {
-						const renamed = yield* legacy('renameOrgCredential', () =>
-							renameOrgCredential({
+						const renamed = yield* renameOrgCredential({
 								env: ctx.env,
 								orgId,
 								credential,
 								name,
 								audit: orgAuditWriterFromRequest(ctx.env, request),
-							}),
-						)
-						const fields = yield* legacy('readCredentialFields', () =>
-							readCredentialFields({
+							})
+						const fields = yield* readCredentialFields({
 								db: ctx.env.APP_DB,
 								credential: { ...credential, name: renamed.name },
-							}),
-						)
+							})
 						return {
 							credential_id: credential.id,
 							credential_kind: credential.kind,
@@ -203,12 +192,10 @@ export const credentialUpdateCapability = defineDomainCapability(
 						}
 					}
 					if (parsed.inject || parsed.placement !== undefined) {
-						const before = yield* legacy('readCredentialFields', () =>
-							readCredentialFields({
+						const before = yield* readCredentialFields({
 								db: ctx.env.APP_DB,
 								credential,
-							}),
-						)
+							})
 						yield* Effect.try({
 							try: () =>
 								assertCredentialSecurityEditAllowed(ctx, {
@@ -224,8 +211,7 @@ export const credentialUpdateCapability = defineDomainCapability(
 							catch: (error) => error,
 						})
 					}
-					const updated = yield* legacy('updateCredentialFields', () =>
-						updateCredentialFields({
+					const updated = yield* updateCredentialFields({
 							db: ctx.env.APP_DB,
 							orgId,
 							credentialId: credential.id,
@@ -240,8 +226,7 @@ export const credentialUpdateCapability = defineDomainCapability(
 							},
 							audit: orgAuditWriterFromRequest(ctx.env, request),
 							placementOrigin: 'explicit',
-						}),
-					)
+						})
 					return {
 						credential_id: updated.credential.id,
 						credential_kind: updated.credential.kind,

@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
@@ -40,9 +39,7 @@ export const updateOrganizationProfile = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('updateOrganizationProfile', () =>
-									updateOrganizationProfile({ ...context, ...data }),
-								),
+								yield* updateOrganizationProfile({ ...context, ...data }),
 							)
 						}),
 				)
@@ -79,9 +76,7 @@ export const updateOrganizationMemberCreation = createServerFn({
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('updateOrganizationMemberCreation', () =>
-									updateOrganizationMemberCreation({ ...context, ...data }),
-								),
+								yield* updateOrganizationMemberCreation({ ...context, ...data }),
 							)
 						}),
 				)
@@ -112,9 +107,7 @@ export const updateOrganizationUsageWarnings = createServerFn({
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('updateOrganizationUsageWarnings', () =>
-									updateOrganizationUsageWarnings({ ...context, ...data }),
-								),
+								yield* updateOrganizationUsageWarnings({ ...context, ...data }),
 							)
 						}),
 				)
@@ -145,9 +138,7 @@ export const updateOrganizationSessionAnalytics = createServerFn({
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('updateOrganizationSessionAnalytics', () =>
-									updateOrganizationSessionAnalytics({ ...context, ...data }),
-								),
+								yield* updateOrganizationSessionAnalytics({ ...context, ...data }),
 							)
 						}),
 				)
@@ -176,9 +167,7 @@ export const deleteOrganization = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('deleteOrganization', () =>
-									deleteOrganization({ ...context, ...data }),
-								),
+								yield* deleteOrganization({ ...context, ...data }),
 							)
 						}),
 				)
@@ -207,9 +196,7 @@ export const removeOrganizationPhoto = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('removeOrganizationPhoto', () =>
-									removeOrganizationPhoto({ ...context, ...data }),
-								),
+								yield* removeOrganizationPhoto({ ...context, ...data }),
 							)
 						}),
 				)
@@ -246,9 +233,7 @@ export const addOrganizationDomain = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('addOrganizationDomain', () =>
-									addOrganizationDomain({ ...context, ...data }),
-								),
+								yield* addOrganizationDomain({ ...context, ...data }),
 							)
 						}),
 				)
@@ -283,9 +268,7 @@ export const syncOrganizationDomain = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('syncOrganizationDomain', () =>
-									syncOrganizationDomain({ ...context, ...data }),
-								),
+								yield* syncOrganizationDomain({ ...context, ...data }),
 							)
 						}),
 				)
@@ -320,9 +303,7 @@ export const deleteOrganizationDomain = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('deleteOrganizationDomain', () =>
-									deleteOrganizationDomain({ ...context, ...data }),
-								),
+								yield* deleteOrganizationDomain({ ...context, ...data }),
 							)
 						}),
 				)
@@ -355,13 +336,11 @@ export const saveOrganizationAvatar = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({ scope: { orgSlug } }, (context) =>
 					Effect.gen(function* () {
 						return requireOperationResult(
-							yield* legacy('saveOrganizationPhoto', () =>
-								saveOrganizationPhoto({
+							yield* saveOrganizationPhoto({
 									...context,
 									orgSlug,
 									avatar: avatar instanceof File ? avatar : null,
 								}),
-							),
 						)
 					}),
 				)
@@ -405,9 +384,7 @@ export const deleteOrganizationSessionInsights = createServerFn({
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('deleteOrganizationSessionInsights', () =>
-									deleteOrganizationSessionInsights({ ...context, ...data }),
-								),
+								yield* deleteOrganizationSessionInsights({ ...context, ...data }),
 							)
 						}),
 				)

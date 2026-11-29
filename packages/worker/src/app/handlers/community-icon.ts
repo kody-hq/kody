@@ -2,7 +2,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -174,14 +173,10 @@ function createCommunityIconLoader(env: Env) {
 	return (params: CommunityIconParams) =>
 		runEdge(
 			Effect.gen(function* () {
-				const listing = yield* legacy(
-					'community-icon.createCommunityIconLoader.getCommunityListingById',
-					() =>
-						getCommunityListingById(env.APP_DB, {
+				const listing = yield* getCommunityListingById(env.APP_DB, {
 							listingId: params.listingId,
 							includeDelisted: false,
-						}),
-				)
+						})
 				// The pinned snapshot commit stays servable alongside the current
 				// icon commit so pages cached just before a package publish do not
 				// break; anything else is a stale URL and is rejected.
@@ -194,15 +189,11 @@ function createCommunityIconLoader(env: Env) {
 				}
 
 				return yield* Effect.gen(function* () {
-					const { descriptor, object } = yield* legacy(
-						'community-icon.createCommunityIconLoader.getCommunityIconObject',
-						() =>
-							getCommunityIconObject({
+					const { descriptor, object } = yield* getCommunityIconObject({
 								env,
 								listing,
 								iconCommit: params.iconCommit,
-							}),
-					)
+							})
 					return new Response(object.body, {
 						headers: {
 							'Cache-Control': communityIconCacheControl,
@@ -220,10 +211,7 @@ function createCommunityIconLoader(env: Env) {
 							const error = Cause.squash(cause)
 							console.error('community-icon-load-failed', listing.id, error)
 							const outcome2 = yield* Effect.gen(function* () {
-								const fallback = yield* legacy(
-									'community-icon.createCommunityIconLoader.renderCommunityIconFallbackPng',
-									() => renderCommunityIconFallbackPng(listing.name),
-								)
+								const fallback = yield* renderCommunityIconFallbackPng(listing.name)
 								return {
 									value: new Response(new Uint8Array(fallback).buffer, {
 										headers: {

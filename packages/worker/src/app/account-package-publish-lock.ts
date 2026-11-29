@@ -61,10 +61,7 @@ export const loadAccountPackageApprovePublishData = Effect.fn(
 		return { ok: false, error: 'Package not found.' }
 	}
 	const { savedPackage, ownerUserId } = resolved.package
-	const source = yield* legacy(
-		'account-package-publish-lock.getEntitySourceById',
-		() => getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, savedPackage.sourceId)
 	if (!source || source.user_id !== ownerUserId) {
 		return { ok: false, error: 'Package source not found.' }
 	}
@@ -79,10 +76,7 @@ export const loadAccountPackageApprovePublishData = Effect.fn(
 		}
 		pendingCommit = requestedCommit.toLowerCase()
 	} else {
-		const head = yield* legacy(
-			'account-package-publish-lock.resolveArtifactSourceHead',
-			() => resolveArtifactSourceHead(input.env, source.repo_id),
-		)
+		const head = yield* resolveArtifactSourceHead(input.env, source.repo_id)
 		pendingCommit = head.commit
 	}
 	const publishedCommit = source.published_commit
@@ -116,33 +110,25 @@ export const loadAccountPackageApprovePublishData = Effect.fn(
 			)
 	const unpublishedCompare = publishedCommit != null && !publishedFiles.resolved
 	const pendingMissing = !pendingFiles.resolved
-	const ownerBinding = yield* legacy(
-		'account-package-publish-lock.loadOrgBindingForOrg',
-		() =>
-			loadOrgBindingForOrg(
+	const ownerBinding = yield* loadOrgBindingForOrg(
 				input.env.APP_DB,
 				input.user.mcpUser.userId,
 				ownerUserId,
-			),
-	)
+			)
 	const ownerUsername = ownerBinding?.org.slug ?? input.user.username
 	// Listing auto-follows promote. A behind hint here means sync or backfill
 	// has not caught up yet — rare, and not a manual republish step.
 	const listing =
 		publishedCommit == null
 			? null
-			: yield* legacy(
-					'account-package-publish-lock.resolveListingBehindPublishHint',
-					() =>
-						resolveListingBehindPublishHint({
+			: yield* resolveListingBehindPublishHint({
 							db: input.env.APP_DB,
 							ownerUserId,
 							packageId: savedPackage.id,
 							ownerUsername,
 							kodyId: savedPackage.kodyId,
 							promotedCommit: publishedCommit,
-						}),
-				)
+						})
 	return {
 		ok: true,
 		email: input.user.email,
@@ -169,10 +155,7 @@ export const loadAccountPackageApprovePublishData = Effect.fn(
 		secretMountCompatNotice:
 			pendingCommit == null
 				? null
-				: yield* legacy(
-						'account-package-publish-lock.loadSecretMountCompatNotice',
-						() =>
-							loadSecretMountCompatNotice({
+				: yield* loadSecretMountCompatNotice({
 								env: input.env,
 								userId: ownerUserId,
 								sourceId: source.id,
@@ -182,14 +165,10 @@ export const loadAccountPackageApprovePublishData = Effect.fn(
 								previousFiles: publishedFiles.files,
 								sourceRoot: source.source_root,
 							}),
-					),
 		allowedPackagesPublishNotice:
 			pendingCommit == null
 				? null
-				: yield* legacy(
-						'account-package-publish-lock.buildCredentialAllowedPackagesPublishWarningNotice',
-						() =>
-							buildCredentialAllowedPackagesPublishWarningNotice({
+				: yield* buildCredentialAllowedPackagesPublishWarningNotice({
 								env: input.env,
 								baseUrl: getAppBaseUrl({ env: input.env }),
 								userId: ownerUserId,
@@ -199,16 +178,11 @@ export const loadAccountPackageApprovePublishData = Effect.fn(
 								kodyId: savedPackage.kodyId,
 								files: pendingFiles.files,
 								sourceRoot: source.source_root,
-							}),
-					).pipe(Effect.catch(() => Effect.sync(() => null))),
+							}).pipe(Effect.catch(() => Effect.sync(() => null))),
 		diff:
 			unpublishedCompare || pendingMissing
 				? { files: [], omittedCount: 0 }
-				: yield* legacy(
-						'account-package-publish-lock.buildPublishCommitDiff',
-						() =>
-							buildPublishCommitDiff(publishedFiles.files, pendingFiles.files),
-					),
+				: yield* buildPublishCommitDiff(publishedFiles.files, pendingFiles.files),
 	}
 })
 
@@ -226,32 +200,24 @@ const loadPublishCompareTree = Effect.fn(
 > {
 	const { commit, sourceRepoId } = input
 	if (!commit) return { files: {}, resolved: false }
-	const publicTree = yield* legacy(
-		'account-package-publish-lock.loadPublicTreeFiles',
-		() =>
-			loadPublicTreeFiles({
+	const publicTree = yield* loadPublicTreeFiles({
 				env: input.env,
 				request: input.request,
 				sourceId: input.sourceId,
 				sourceRepoId: input.sourceRepoId,
 				commit,
 				pinnedCommit: commit,
-			}),
-	)
+			})
 	if (Object.keys(publicTree.files).length > 0) {
 		return { files: publicTree.files, resolved: true }
 	}
 	if (!sourceRepoId) return { files: {}, resolved: false }
 	return yield* Effect.gen(function* () {
-		const files = yield* legacy(
-			'account-package-publish-lock.readArtifactTreeAtCommit',
-			() =>
-				readArtifactTreeAtCommit({
+		const files = yield* readArtifactTreeAtCommit({
 					env: input.env,
 					repoId: sourceRepoId,
 					commit,
-				}),
-		)
+				})
 		if (files == null) return { files: {}, resolved: false }
 		return { files, resolved: true }
 	}).pipe(
@@ -314,18 +280,14 @@ const changePackagePublishState = Effect.fn(
 		if (action === 'lock' && isSavedPackageLocked(savedPackage.lockedAt)) {
 			return packageMutationResult({ ok: true, packageId })
 		}
-		const changed = yield* legacy(
-			'account-package-publish-lock.setSavedPackageLockedAt',
-			() =>
-				setSavedPackageLockedAt(input.env.APP_DB, {
+		const changed = yield* setSavedPackageLockedAt(input.env.APP_DB, {
 					userId: ownerUserId,
 					packageId,
 					lockedAt:
 						action === 'lock'
 							? DateTime.toDate(DateTime.nowUnsafe()).toISOString()
 							: null,
-				}),
-		)
+				})
 		if (!changed) {
 			return packageMutationResult(
 				{ ok: false, error: 'Package not found.' },
@@ -346,10 +308,7 @@ const changePackagePublishState = Effect.fn(
 		)
 	}
 	const locked = isSavedPackageLocked(savedPackage.lockedAt)
-	const source = yield* legacy(
-		'account-package-publish-lock.getEntitySourceById',
-		() => getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, savedPackage.sourceId)
 	if (!source || source.user_id !== ownerUserId) {
 		return packageMutationResult(
 			{ ok: false, error: 'Package source not found.' },
@@ -405,39 +364,27 @@ const changePackagePublishState = Effect.fn(
 	switch (publishResult.status) {
 		case 'published':
 		case 'already_published': {
-			const ownerBinding = yield* legacy(
-				'account-package-publish-lock.loadOrgBindingForOrg',
-				() =>
-					loadOrgBindingForOrg(
+			const ownerBinding = yield* loadOrgBindingForOrg(
 						input.env.APP_DB,
 						input.user.mcpUser.userId,
 						ownerUserId,
-					),
-			)
+					)
 			const ownerUsername = ownerBinding?.org.slug ?? input.user.username
-			const listing = yield* legacy(
-				'account-package-publish-lock.resolveListingBehindPublishHint',
-				() =>
-					resolveListingBehindPublishHint({
+			const listing = yield* resolveListingBehindPublishHint({
 						db: input.env.APP_DB,
 						ownerUserId,
 						packageId,
 						ownerUsername,
 						kodyId: savedPackage.kodyId,
 						promotedCommit: commit,
-					}),
-			)
-			const secretMountCompat = yield* legacy(
-				'account-package-publish-lock.loadSecretMountCompatNotice',
-				() =>
-					loadSecretMountCompatNotice({
+					})
+			const secretMountCompat = yield* loadSecretMountCompatNotice({
 						env: input.env,
 						userId: ownerUserId,
 						sourceId: source.id,
 						nextCommit: commit,
 						previousCommit: source.published_commit,
-					}),
-			)
+					})
 			return packageMutationResult({
 				ok: true,
 				packageId,
@@ -535,10 +482,7 @@ export const checkAccountPackagePublishCommit = Effect.fn(
 		}
 	}
 	const { savedPackage, ownerUserId } = resolved.package
-	const source = yield* legacy(
-		'account-package-publish-lock.getEntitySourceById',
-		() => getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, savedPackage.sourceId)
 	if (!source || source.user_id !== ownerUserId) {
 		return {
 			data: { ok: false, error: 'Package source not found.' },

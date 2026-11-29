@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -115,8 +114,7 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 					runtimeCallerErrorMessage,
 				)
 				const now = new Date(yield* Clock.currentTimeMillis)
-				const decision = yield* legacy('evaluateCheckoutLink', () =>
-					evaluateCheckoutLink({
+				const decision = yield* evaluateCheckoutLink({
 						env: ctx.env,
 						userId: user.userId,
 						requestForOrg: (binding) =>
@@ -127,8 +125,7 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 						promoCode: args.promoCode,
 						baseUrl: ctx.callerContext.baseUrl,
 						now,
-					}),
-				)
+					})
 				if (!decision.ok) {
 					return {
 						ok: false as const,

@@ -1,5 +1,4 @@
 // effect-edge: Promise callbacks required by existing integrations
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import type { EcpPublishBuildSource } from '@kody-internal/shared/execution-context-protocol/index.ts'
@@ -107,17 +106,11 @@ export const routePublishBuild = Effect.fn(
 	if (request.credential.kind === 'execution-context-run') {
 		return { kind: 'context_run_caller' }
 	}
-	const outcome = yield* legacy(
-		'route-publish-build.routePublishBuild.catchDeadline',
-		() =>
-			catchDeadline(() =>
+	const outcome = yield* catchDeadline(() =>
 				runEdge(
 					Effect.gen(function* () {
 						const profileAccess = request.credential.profileId
-							? yield* legacy(
-									'route-publish-build.routePublishBuild.withDeadline',
-									() =>
-										withDeadline(
+							? yield* withDeadline(
 											{
 												label: 'publish_build.effective_permissions',
 												timeoutMs: outboundTimeoutMs.d1,
@@ -128,13 +121,9 @@ export const routePublishBuild = Effect.fn(
 													env: input.env,
 													request,
 												}),
-										),
-								)
+										)
 							: null
-						return yield* legacy(
-							'route-publish-build.routePublishBuild.withDeadline',
-							() =>
-								withDeadline(
+						return yield* withDeadline(
 									{
 										label: 'execution_context.publish_build_run',
 										timeoutMs: input.runDeadlineMs,
@@ -173,12 +162,10 @@ export const routePublishBuild = Effect.fn(
 												},
 											}),
 										),
-								),
-						)
+								)
 					}),
 				),
-			),
-	)
+			)
 	if (outcome.kind === 'deadline_exceeded') return outcome
 	if (outcome.kind === 'cloud' && input.fallbackToCloud) {
 		return { kind: 'cloud' }

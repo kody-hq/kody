@@ -6,7 +6,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -97,23 +96,17 @@ export const adminCreditEligibilitySetCapability = defineDomainCapability(
 									args,
 								)
 								const { audit } = yield* legacyAuditWriter(ctx)
-								const result = yield* legacy(
-									'setAdminOrgCreditEligibility',
-									() =>
-										setAdminOrgCreditEligibility({
+								const result = yield* setAdminOrgCreditEligibility({
 											env: ctx.env,
 											audit,
 											target: { orgId },
 											creditsEligible: args.creditsEligible,
 											reason,
 											platformAudit: false,
-										}),
-								)
-								const wallet = yield* legacy('loadAdminCreditWallet', () =>
-									loadAdminCreditWallet(ctx.env, {
+										})
+								const wallet = yield* loadAdminCreditWallet(ctx.env, {
 										stableUserId: user.stableUserId,
-									}),
-								)
+									})
 								if (!wallet)
 									return yield* Effect.fail(
 										new McpCallerError('User not found.'),

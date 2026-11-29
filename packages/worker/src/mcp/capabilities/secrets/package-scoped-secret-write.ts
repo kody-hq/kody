@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -66,12 +65,10 @@ export const resolvePackageScopedSecretWriteContext = Effect.fn(
 			),
 		)
 	}
-	const savedPackage = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(ctx.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(ctx.env.APP_DB, {
 			userId: ownerIdFromCaller(ctx.callerContext),
 			packageId,
-		}),
-	)
+		})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError(`Package "${packageId}" was not found in this org.`),

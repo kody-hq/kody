@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listSecrets } from '#mcp/secrets/service.ts'
@@ -28,31 +27,21 @@ export const loadAccountSecretProvidersData = Effect.fn(
 }): Effect.fn.Return<AccountSecretProvidersLoaderData, unknown> {
 	const [bindings, grants, packages, secrets] = yield* Effect.all(
 		[
-			legacy('account-secret-providers-data.listBoundSecretProviders', () =>
-				listBoundSecretProviders({
+			listBoundSecretProviders({
 					env: input.env,
 					userId: input.userId,
 				}),
-			),
-			legacy(
-				'account-secret-providers-data.listAccountSecretProviderGrants',
-				() =>
-					listAccountSecretProviderGrants({
+			listAccountSecretProviderGrants({
 						env: input.env,
 						userId: input.userId,
 					}),
-			),
-			legacy('account-secret-providers-data.listSavedPackagesByUserId', () =>
-				listSavedPackagesByUserId(input.env.APP_DB, { userId: input.userId }),
-			),
-			legacy('account-secret-providers-data.listSecrets', () =>
-				listSecrets({
+			listSavedPackagesByUserId(input.env.APP_DB, { userId: input.userId }),
+			listSecrets({
 					env: input.env,
 					userId: input.userId,
 					scope: 'user',
 					storageContext: null,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -112,17 +101,13 @@ const loadApprovalCard = Effect.fn(
 	if (!provider || !ref || !packageId) return null
 	const canonicalRef = tryCanonicalizeProviderRef(ref) ?? ref
 	return yield* Effect.gen(function* () {
-		const state = yield* legacy(
-			'account-secret-providers-data.inspectSecretProviderPackageGrant',
-			() =>
-				inspectSecretProviderPackageGrant({
+		const state = yield* inspectSecretProviderPackageGrant({
 					env: input.env,
 					userId: input.userId,
 					providerId: provider,
 					ref: canonicalRef,
 					packageId,
-				}),
-		)
+				})
 		return {
 			provider: state.providerId,
 			canonicalRef: state.canonicalRef,

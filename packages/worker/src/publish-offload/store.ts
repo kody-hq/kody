@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -110,8 +109,7 @@ export const createPublishBuild = Effect.fn(
 	const nowIso = new Date(now).toISOString()
 	const expiresAt = new Date(now + publishBuildTicketTtlMs).toISOString()
 	const ticketSha256 = yield* sha256Hex(ticket)
-	yield* legacy('publish_builds.insert', () =>
-		withDeadline(
+	yield* withDeadline(
 			{
 				label: 'publish_builds.insert',
 				timeoutMs: outboundTimeoutMs.d1,
@@ -143,8 +141,7 @@ export const createPublishBuild = Effect.fn(
 						expiresAt,
 					)
 					.run(),
-		),
-	)
+		)
 	return { buildId: id, ticket, expiresAt }
 })
 
@@ -152,8 +149,7 @@ export const createPublishBuild = Effect.fn(
 export const discardUnstartedPublishBuild = Effect.fn(
 	'publish-offload.store.discardUnstartedPublishBuild',
 )(function* (db: D1Database, buildId: string) {
-	yield* legacy('publish_builds.discard', () =>
-		withDeadline(
+	yield* withDeadline(
 			{ label: 'publish_builds.discard', timeoutMs: outboundTimeoutMs.d1 },
 			() =>
 				db
@@ -162,24 +158,21 @@ export const discardUnstartedPublishBuild = Effect.fn(
 					)
 					.bind(buildId)
 					.run(),
-		),
-	)
+		)
 	yield* deletePublishBuildChunks(db, buildId)
 })
 
 export const getPublishBuild = Effect.fn(
 	'publish-offload.store.getPublishBuild',
 )(function* (db: D1Database, buildId: string, clock?: DeadlineClock) {
-	return yield* legacy('publish_builds.get', () =>
-		withDeadline(
+	return yield* withDeadline(
 			{ label: 'publish_builds.get', timeoutMs: outboundTimeoutMs.d1, clock },
 			() =>
 				db
 					.prepare(`SELECT * FROM publish_builds WHERE id = ?`)
 					.bind(buildId)
 					.first<PublishBuildRow>(),
-		),
-	)
+		)
 })
 
 function timingSafeEqualHex(a: string, b: string) {
@@ -240,8 +233,7 @@ export const reservePublishBuildChunk = Effect.fn(
 }): Effect.fn.Return<PublishBuildChunkReservation, unknown> {
 	const { maxBlobsPerBuild, maxUploadBytes } = publishOffloadLimits
 	const { db, buildId, sha256, bytes, clock } = input
-	const inserted = yield* legacy('publish_build_chunks.reserve', () =>
-		withDeadline(
+	const inserted = yield* withDeadline(
 			{
 				label: 'publish_build_chunks.reserve',
 				timeoutMs: outboundTimeoutMs.d1,
@@ -277,11 +269,9 @@ export const reservePublishBuildChunk = Effect.fn(
 						maxUploadBytes,
 					)
 					.run(),
-		),
-	)
+		)
 	if ((inserted.meta.changes ?? 0) > 0) return { kind: 'reserved' }
-	const state = yield* legacy('publish_build_chunks.reserve_state', () =>
-		withDeadline(
+	const state = yield* withDeadline(
 			{
 				label: 'publish_build_chunks.reserve_state',
 				timeoutMs: outboundTimeoutMs.d1,
@@ -299,8 +289,7 @@ export const reservePublishBuildChunk = Effect.fn(
 					)
 					.bind(buildId, buildId, sha256, buildId)
 					.first<{ status: string | null; counted: number; chunks: number }>(),
-		),
-	)
+		)
 	if (!state?.status || state.status !== 'uploading') {
 		return { kind: 'not_uploading', status: state?.status ?? 'expired' }
 	}
@@ -312,8 +301,7 @@ export const reservePublishBuildChunk = Effect.fn(
 const deletePublishBuildChunks = Effect.fn(
 	'publish-offload.store.deletePublishBuildChunks',
 )(function* (db: D1Database, buildId: string) {
-	yield* legacy('publish_build_chunks.delete', () =>
-		withDeadline(
+	yield* withDeadline(
 			{
 				label: 'publish_build_chunks.delete',
 				timeoutMs: outboundTimeoutMs.d1,
@@ -323,8 +311,7 @@ const deletePublishBuildChunks = Effect.fn(
 					.prepare(`DELETE FROM publish_build_chunks WHERE build_id = ?`)
 					.bind(buildId)
 					.run(),
-		),
-	)
+		)
 })
 
 /** The content address of a sealed document; the same document seals to the same sha. */
@@ -345,8 +332,7 @@ export const sealPublishBuild = Effect.fn(
 }) {
 	const body = JSON.stringify(input.document)
 	const sha256 = yield* publishBuildDocumentSha256(input.document)
-	yield* legacy('publish_build_document.put', () =>
-		withDeadline(
+	yield* withDeadline(
 			{
 				label: 'publish_build_document.put',
 				timeoutMs: outboundTimeoutMs.r2,
@@ -356,11 +342,9 @@ export const sealPublishBuild = Effect.fn(
 				input.bucket.put(publishBuildDocumentKey(input.buildId, sha256), body, {
 					httpMetadata: { contentType: 'application/json' },
 				}),
-		),
-	)
+		)
 	const nowIso = DateTime.formatIso(yield* DateTime.now)
-	const result = yield* legacy('publish_builds.seal', () =>
-		withDeadline(
+	const result = yield* withDeadline(
 			{
 				label: 'publish_builds.seal',
 				timeoutMs: outboundTimeoutMs.d1,
@@ -375,8 +359,7 @@ export const sealPublishBuild = Effect.fn(
 					)
 					.bind(sha256, nowIso, input.buildId)
 					.run(),
-		),
-	)
+		)
 	return (result.meta.changes ?? 0) > 0
 })
 
@@ -389,8 +372,7 @@ export const finishPublishBuild = Effect.fn(
 	message?: string | null
 }) {
 	const now = DateTime.formatIso(yield* DateTime.now)
-	yield* legacy('publish_builds.finish', () =>
-		withDeadline(
+	yield* withDeadline(
 			{ label: 'publish_builds.finish', timeoutMs: outboundTimeoutMs.d1 },
 			() =>
 				input.db
@@ -409,8 +391,7 @@ export const finishPublishBuild = Effect.fn(
 						input.buildId,
 					)
 					.run(),
-		),
-	)
+		)
 })
 
 const deletePrefix = Effect.fn('publish-offload.store.deletePrefix')(function* (
@@ -419,23 +400,19 @@ const deletePrefix = Effect.fn('publish-offload.store.deletePrefix')(function* (
 ) {
 	let cursor: string | undefined
 	do {
-		const page = yield* legacy('publish_build_blobs.list', () =>
-			withDeadline(
+		const page = yield* withDeadline(
 				{ label: 'publish_build_blobs.list', timeoutMs: outboundTimeoutMs.r2 },
 				() => bucket.list({ prefix, ...(cursor ? { cursor } : {}) }),
-			),
-		)
+			)
 		const keys = page.objects.map((object) => object.key)
 		if (keys.length > 0) {
-			yield* legacy('publish_build_blobs.delete', () =>
-				withDeadline(
+			yield* withDeadline(
 					{
 						label: 'publish_build_blobs.delete',
 						timeoutMs: outboundTimeoutMs.r2,
 					},
 					() => bucket.delete(keys),
-				),
-			)
+				)
 		}
 		cursor = page.truncated ? page.cursor : undefined
 	} while (cursor)
@@ -465,8 +442,7 @@ export const purgeExpiredPublishBuilds = Effect.fn(
 }) {
 	const nowMs = input.now ?? (yield* Clock.currentTimeMillis)
 	const cutoff = new Date(nowMs - publishBuildRetentionMs).toISOString()
-	const { results } = yield* legacy('publish_builds.list_expired', () =>
-		withDeadline(
+	const { results } = yield* withDeadline(
 			{ label: 'publish_builds.list_expired', timeoutMs: outboundTimeoutMs.d1 },
 			() =>
 				input.db
@@ -478,14 +454,12 @@ export const purgeExpiredPublishBuilds = Effect.fn(
 					)
 					.bind(cutoff, input.limit ?? 10)
 					.all<{ id: string; status: PublishBuildStatus }>(),
-		),
-	)
+		)
 	for (const row of results) {
 		yield* deletePublishBuildBlobs(input.bucket, row.id)
 		if (row.status === 'committed') {
 			const updatedAt = DateTime.formatIso(yield* DateTime.now)
-			yield* legacy('publish_builds.clear_manifest', () =>
-				withDeadline(
+			yield* withDeadline(
 					{
 						label: 'publish_builds.clear_manifest',
 						timeoutMs: outboundTimeoutMs.d1,
@@ -498,11 +472,9 @@ export const purgeExpiredPublishBuilds = Effect.fn(
 							)
 							.bind(updatedAt, row.id)
 							.run(),
-				),
-			)
+				)
 		} else {
-			yield* legacy('publish_builds.delete_expired', () =>
-				withDeadline(
+			yield* withDeadline(
 					{
 						label: 'publish_builds.delete_expired',
 						timeoutMs: outboundTimeoutMs.d1,
@@ -514,8 +486,7 @@ export const purgeExpiredPublishBuilds = Effect.fn(
 							)
 							.bind(row.id)
 							.run(),
-				),
-			)
+				)
 		}
 		yield* deletePublishBuildChunks(input.db, row.id)
 	}
@@ -530,15 +501,13 @@ export const readPublishBuildDocument = Effect.fn(
 }) {
 	const sha256 = input.row.document_sha256
 	if (!sha256) return { kind: 'missing' as const }
-	const text = yield* legacy('publish_build_document.get', () =>
-		withDeadline(
+	const text = yield* withDeadline(
 			{ label: 'publish_build_document.get', timeoutMs: outboundTimeoutMs.r2 },
 			() =>
 				input.bucket
 					.get(publishBuildDocumentKey(input.row.id, sha256))
 					.then((object) => (object ? object.text() : null)),
-		),
-	)
+		)
 	if (text === null) return { kind: 'missing' as const }
 	return parseJsonText(text)
 })
@@ -553,8 +522,7 @@ export const getCommittedPublishBuildOrigin = Effect.fn(
 }) {
 	const commit = input.commit
 	if (!commit) return null
-	return yield* legacy('publish_builds.committed_origin', () =>
-		withDeadline(
+	return yield* withDeadline(
 			{
 				label: 'publish_builds.committed_origin',
 				timeoutMs: outboundTimeoutMs.d1,
@@ -568,8 +536,7 @@ export const getCommittedPublishBuildOrigin = Effect.fn(
 					)
 					.bind(input.sourceId, commit)
 					.first<{ origin: PublishBuildOrigin; context_name: string | null }>(),
-		),
-	).pipe(
+		).pipe(
 		Effect.catch((error) => {
 			// Package info shows the build origin only when it can read it.
 			reportHandledError('publish_builds.committed_origin', error)

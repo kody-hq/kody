@@ -220,13 +220,11 @@ const applyPackageAppVisitTicketToGateway = Effect.fn(
 			new Error('Package app visit ticket is not valid.'),
 		)
 	}
-	const claims = yield* legacy('verifyPackageAppVisitTicket', () =>
-		verifyPackageAppVisitTicket({
+	const claims = yield* verifyPackageAppVisitTicket({
 			env: input.env,
 			ticket,
 			audience,
-		}),
-	)
+		})
 	const headers = new Headers(input.request.headers)
 	headers.delete(packageAppVisitTicketHeaderName)
 	if (!claims.visitor) {
@@ -253,12 +251,10 @@ const applyPackageAppVisitTicketToGateway = Effect.fn(
 				? null
 				: requestContextFromVisitClaims(claims),
 			executorVisitorRequest: claims.executorOnly
-				? yield* legacy('createPackageAppVisitorPersonalRequest', () =>
-						createPackageAppVisitorPersonalRequest({
+				? yield* createPackageAppVisitorPersonalRequest({
 							db: input.env.APP_DB,
 							visitor: claims.visitor!,
-						}),
-					)
+						})
 				: null,
 			credentialClientBinding: claims.credentialClientBinding,
 		},
@@ -409,15 +405,13 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 			// itself, so team orgs and converted orgs bill their own plan.
 			const email =
 				billedUserId === input.props.userId ? input.props.email : null
-			yield* legacy('consumeDailyEntitlement', () =>
-				consumeDailyEntitlement({
+			yield* consumeDailyEntitlement({
 					db: input.env.APP_DB,
 					env: input.env,
 					userId: billedUserId,
 					email,
 					resource: 'outbound_fetches_per_day',
-				}),
-			)
+				})
 		}
 		const credentialClientToken = input.request.headers.get(
 			credentialClientHeaderName,
@@ -462,16 +456,14 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 					mintedWith: [],
 					usedLegacyPlaceholders: () => false,
 				}
-			: yield* legacy('expandAsPackageAppAuthority', () =>
-					inExecution(() =>
+			: yield* inExecution(() =>
 						expandAsPackageAppAuthority({
 							request: codeRequest,
 							props: input.props,
 							env: input.env,
 							waitUntil: input.waitUntil,
 						}),
-					),
-				)
+					)
 		const { bodyFillDone, deferRedirectFollow } = expanded
 		let transformed = expanded.request
 		let substitutedValues = expanded.substitutedValues
@@ -588,12 +580,10 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 					)
 					const retriedSessionId = retried.login?.sessionId
 					if (retriedSessionId) {
-						yield* legacy('recordRetriedLoginSession', () =>
-							recordRetriedLoginSession(input.env, {
+						yield* recordRetriedLoginSession(input.env, {
 								sessionId: retriedSessionId,
 								rejected: upstream.status === 401,
-							}),
-						).pipe(Effect.ignore)
+							}).pipe(Effect.ignore)
 					}
 				}
 			}
@@ -618,8 +608,7 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 			// A token minted with a credential comes back sealed (ADR 0068).
 			if (substitutedValues.length > 0 && input.props.userId) {
 				const org = input.props.userId
-				return yield* legacy('sealTokenResponse', () =>
-					sealTokenResponse({
+				return yield* sealTokenResponse({
 						env: input.env,
 						response: tracked,
 						requestUrl: transformed.url,
@@ -627,8 +616,7 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 						filledValues: substitutedValues,
 						org,
 						binding: input.props.credentialClientBinding ?? null,
-					}),
-				)
+					})
 			}
 			return tracked
 		}).pipe(
@@ -695,8 +683,7 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 			Effect.andThen(
 				Effect.gen(function* () {
 					const durationMs = (yield* Clock.currentTimeMillis) - startedAtMs
-					yield* legacy('recordUsage', () =>
-						recordUsage(input.env, {
+					yield* recordUsage(input.env, {
 							userId,
 							eventType: 'outbound_fetch',
 							entityId: meteredEntityId,
@@ -706,8 +693,7 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 							...(meteredResponse
 								? readResponseContentLengthBytes(meteredResponse)
 								: {}),
-						}),
-					)
+						})
 				}),
 			),
 		)

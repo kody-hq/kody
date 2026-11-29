@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import type { AutomationRouting } from '#worker/execution-contexts/automation-execution.ts'
 import {
@@ -106,8 +105,7 @@ export const resolvePackageAutomationRouting = Effect.fn(
 		sourceId: input.sourceId,
 		target,
 	})
-	return yield* legacy('automation-settings.resolveAutomationRouting', () =>
-		resolveAutomationRouting({
+	return yield* resolveAutomationRouting({
 			db: input.env.APP_DB,
 			orgId: input.orgId,
 			kind: target.kind,
@@ -120,6 +118,5 @@ export const resolvePackageAutomationRouting = Effect.fn(
 			declared: declared.declared,
 			packageName: declared.packageName,
 			exportKey: declared.exportKey,
-		}),
-	)
+		})
 })

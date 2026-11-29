@@ -63,9 +63,7 @@ export const loadCapabilityApprovalSummary = Effect.fn(
 	savedPackage: SavedPackageRecord
 	requestUrl: string
 }) {
-	const source = yield* legacy('entity-sources.getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, input.savedPackage.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.savedPackage.sourceId)
 	const publishedCommit =
 		source?.user_id === input.ownerUserId
 			? (source.published_commit ?? null)
@@ -184,17 +182,13 @@ export const approvePackageCapabilitySet = Effect.fn(
 		'import.package-app-profile-publish',
 		() => import('#worker/package-runtime/package-app-profile-publish.ts'),
 	)
-	const applied = yield* legacy(
-		'package-app-profile-publish.applyApprovedPackageAppProfileGrants',
-		() =>
-			applyApprovedPackageAppProfileGrants({
+	const applied = yield* applyApprovedPackageAppProfileGrants({
 				env: input.env,
 				orgId: input.ownerUserId,
 				packageId: input.savedPackage.id,
 				commit: summary.publishedCommit!,
 				approvedByUserId: input.actorUserId,
-			}),
-	)
+			})
 	if (applied.status === 'missing') {
 		return yield* Effect.fail(
 			new CapabilityApprovalError(
@@ -338,19 +332,16 @@ export const clearInternetVisible = Effect.fn(
 		})
 	}
 	approvedCommitCache.delete(input.packageId)
-	const live = yield* legacy('package-registry.getSavedPackageById', () =>
-		getSavedPackageById(input.env.APP_DB, {
+	const live = yield* getSavedPackageById(input.env.APP_DB, {
 			userId: input.ownerUserId,
 			packageId: input.packageId,
-		}),
-	)
+		})
 	if (!live) {
 		return pending != null
 	}
 	// Always advance updated_at past the live stamp so a concurrent approve
 	// that claimed the row then CAS-enables on the old stamp fails closed.
-	const changed = yield* legacy('package-registry.updateSavedPackage', () =>
-		updateSavedPackage(input.env.APP_DB, {
+	const changed = yield* updateSavedPackage(input.env.APP_DB, {
 			userId: input.ownerUserId,
 			packageId: input.packageId,
 			isInternetVisible: false,
@@ -358,8 +349,7 @@ export const clearInternetVisible = Effect.fn(
 			audit: optionalOrgAuditWriter(input.env, {
 				userId: input.actorUserId ?? null,
 			}),
-		}),
-	)
+		})
 	// Only internet-visible apps hold a republish for approval.
 	if (changed) {
 		yield* releaseHeldServingCommit({

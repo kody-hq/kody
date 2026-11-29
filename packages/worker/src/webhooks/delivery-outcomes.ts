@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listRunRecords } from '#worker/run-records/service.ts'
@@ -125,17 +124,14 @@ export const readWebhookDeliveries = Effect.fn(
 	let cursor: string | null = null
 	for (let page = 0; page < maxPagesPerQuery; page++) {
 		const pageCursor: string | null = cursor
-		const result: Awaited<ReturnType<typeof listRunRecords>> = yield* legacy(
-			'run-records.listRunRecords',
-			() =>
-				listRunRecords({
+		const result: Effect.Success<ReturnType<typeof listRunRecords>> =
+			yield* listRunRecords({
 					env: input.env,
 					userId: input.ownerId,
 					filter: { ...input.filter, surface: 'webhook', errorTriage: null },
 					limit: runRecordMaxPageSize,
 					cursor: pageCursor,
-				}),
-		)
+				})
 		for (const run of result.runs) {
 			if (run.status === 'running' || run.metadata['synthetic'] === true) {
 				continue

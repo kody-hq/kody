@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { exports as workerExports } from 'cloudflare:workers'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { createExecuteExecutor } from '#mcp/executor.ts'
@@ -53,9 +52,7 @@ export const runExecuteSmokeCheck = Effect.fn(
 		},
 		timeoutMs: 10_000,
 	})
-	const result = yield* legacy('executor.execute', () =>
-		executor.execute(executeSmokeCode, [...executeSmokeProviders]),
-	)
+	const result = yield* executor.execute(executeSmokeCode, [...executeSmokeProviders])
 	if (result.error) {
 		return yield* Effect.fail(
 			new Error(`Execute smoke check failed: ${result.error}`),

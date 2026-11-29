@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { credentialFillPlacementViewSchema } from '#universal/credential-fill-placement.ts'
@@ -36,8 +35,7 @@ export const saveCredentialPlacement = createServerFn({ method: 'POST' })
 					({ env, user }) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('setCredentialPlacement', () =>
-									setCredentialPlacement({
+								yield* setCredentialPlacement({
 										env,
 										user,
 										body: {
@@ -45,7 +43,6 @@ export const saveCredentialPlacement = createServerFn({ method: 'POST' })
 											placement: data.placement,
 										},
 									}),
-								),
 							)
 						}),
 				)
@@ -81,9 +78,7 @@ export const saveCredentialRequestProfile = createServerFn({ method: 'POST' })
 					({ env, user }) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('setCredentialRequestProfile', () =>
-									setCredentialRequestProfile({ env, user, ...data }),
-								),
+								yield* setCredentialRequestProfile({ env, user, ...data }),
 							)
 						}),
 				)
@@ -125,15 +120,13 @@ export const approveCredentialPlacementRequest = createServerFn({
 					({ env, user }) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('approveCredentialPlacement', () =>
-									approveCredentialPlacement({
+								yield* approveCredentialPlacement({
 										env,
 										user,
 										names: data.names,
 										parts: data.parts,
 										credentialId: data.credentialId ?? null,
 									}),
-								),
 							)
 						}),
 				)

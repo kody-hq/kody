@@ -30,8 +30,16 @@
 			"reason": "Test-support code is not deployed server implementation."
 		},
 		{
+			"glob": "**/*test-support.*",
+			"reason": "Test-support code is not deployed server implementation."
+		},
+		{
 			"glob": "**/test-support/**",
 			"reason": "Test-support code is not deployed server implementation."
+		},
+		{
+			"glob": "**/*.fixture.*",
+			"reason": "Test fixture modules are not deployed server implementation."
 		},
 		{
 			"glob": "packages/worker/src/mcp/test-process.ts",

@@ -183,16 +183,12 @@ const loadToggleChanges = Effect.fn('account-activity-data.loadToggleChanges')(
 		const role = input.user.request.membership?.role
 		if (role !== 'owner' && role !== 'admin') return null
 		return yield* Effect.gen(function* () {
-			const entries = yield* legacy(
-				'account-activity-data.listToggleAudit',
-				() =>
-					listToggleAudit({
+			const entries = yield* listToggleAudit({
 						env: input.env,
 						orgId: input.orgId,
 						since: input.since,
 						limit: toggleChangesLimit,
-					}),
-			)
+					})
 			return entries.map(
 				({ actorUserId: _actorUserId, credentialKind: _kind, ...entry }) =>
 					entry,
@@ -349,15 +345,12 @@ export const loadAccountActivityData = Effect.fn(
 	const [summary, page, selectedRecord, toggleChanges, packageAppPerformance] =
 		yield* Effect.all(
 			[
-				legacy('account-activity-data.summarizeRunRecords', () =>
-					summarizeRunRecords({
+				summarizeRunRecords({
 						env: input.env,
 						userId,
 						since,
 					}),
-				),
-				legacy('account-activity-data.listRunRecords', () =>
-					listRunRecords({
+				listRunRecords({
 						env: input.env,
 						userId,
 						filter: {
@@ -369,15 +362,12 @@ export const loadAccountActivityData = Effect.fn(
 						limit: defaultPageSize,
 						cursor,
 					}),
-				),
 				selectedRunId
-					? legacy('account-activity-data.getRunRecord', () =>
-							getRunRecord({
+					? getRunRecord({
 								env: input.env,
 								userId,
 								runId: selectedRunId,
-							}),
-						)
+							})
 					: Effect.succeed(null),
 				loadToggleChanges({
 					env: input.env,

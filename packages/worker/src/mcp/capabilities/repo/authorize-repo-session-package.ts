@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -25,22 +24,18 @@ const loadRepoSessionSource = Effect.fn(
 )(function* (
 	input: RepoSessionAuthorizationInput & { allowMissingSession?: boolean },
 ): Effect.fn.Return<EntitySourceRow | null, unknown> {
-	const session = yield* legacy('getRepoSessionById', () =>
-		getRepoSessionById(input.env, {
+	const session = yield* getRepoSessionById(input.env, {
 			userId: input.userId,
 			sessionId: input.sessionId,
-		}),
-	)
+		})
 	if (!session) {
 		if (input.allowMissingSession) return null
 		return yield* Effect.fail(new McpCallerError('Repo session was not found.'))
 	}
-	const source = yield* legacy('getEntitySourceByIdForUser', () =>
-		getEntitySourceByIdForUser(input.env.APP_DB, {
+	const source = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
 			id: session.source_id,
 			userId: input.userId,
-		}),
-	)
+		})
 	if (!source) {
 		return yield* Effect.fail(
 			new McpCallerError('Repo source was not found for this user.'),
@@ -67,12 +62,10 @@ export const authorizeRepoSessionPackageWrite = Effect.fn(
 ): Effect.fn.Return<void, unknown> {
 	const source = yield* loadRepoSessionSource(input)
 	if (source?.entity_kind !== 'package') return
-	yield* legacy('authorizePackageWrite', () =>
-		authorizePackageWrite(
+	yield* authorizePackageWrite(
 			{ env: input.env, request: input.request },
 			{ id: source.entity_id, userId: source.user_id },
-		),
-	)
+		)
 })
 
 /**
@@ -86,12 +79,10 @@ export const authorizeRepoSessionPackageRead = Effect.fn(
 ): Effect.fn.Return<EntitySourceRow | null, unknown> {
 	const source = yield* loadRepoSessionSource(input)
 	if (source?.entity_kind !== 'package') return null
-	yield* legacy('authorize', () =>
-		authorize(
+	yield* authorize(
 			{ env: input.env, request: input.request },
 			'package:read',
 			packageResource({ id: source.entity_id, userId: source.user_id }),
-		),
-	)
+		)
 	return source
 })

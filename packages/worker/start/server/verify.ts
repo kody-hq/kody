@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
 
@@ -51,9 +50,7 @@ export const loadVerifyPage = createServerFn({ method: 'GET' })
 				)
 				setVerifySessionSecret(getEnv(env).COOKIE_SECRET)
 				if (
-					!(yield* legacy('readVerifySession', () =>
-						readVerifySession(getRequest()),
-					))
+					!(yield* readVerifySession(getRequest()))
 				) {
 					const target = normalizeRedirectTo(
 						new URLSearchParams(search).get('redirectTo'),

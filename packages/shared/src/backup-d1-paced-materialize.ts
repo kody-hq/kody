@@ -23,7 +23,6 @@ import {
 	pacedD1RestoreScratchTable,
 	type PacedD1RestoreSqlStats,
 } from './backup-d1-paced-restore.ts'
-import { legacy } from './effect/legacy.ts'
 import { quoteSqlIdentifier, quoteSqlString } from './sql-literals.ts'
 
 export type PacedD1RestoreUnit =
@@ -197,7 +196,7 @@ export const runPacedD1RestoreUnit = Effect.fn(
 	chain: Array<SealedPacedD1Night>
 	unit: PacedD1RestoreUnit
 	maxChunkBytes: number
-	importChunk: (sql: string) => Promise<void>
+	importChunk: (sql: string) => Effect.Effect<void, unknown>
 }): Effect.fn.Return<PacedD1RestoreUnitResult, unknown> {
 	const tip = tipOf(input.chain)
 	const encoder = new TextEncoder()
@@ -222,7 +221,7 @@ export const runPacedD1RestoreUnit = Effect.fn(
 	const drain = Effect.fnUntraced(function* () {
 		while (pending.length > 0) {
 			const sql = pending.shift()!
-			yield* legacy('backup-d1-paced.importChunk', () => input.importChunk(sql))
+			yield* input.importChunk(sql)
 		}
 	})
 	const flush = Effect.fnUntraced(function* () {

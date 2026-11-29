@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import {
@@ -31,11 +30,9 @@ export const listJobs = Effect.fn('inspect.listJobs')(function* (input: {
 	env: Env
 	userId: OwnerId
 }) {
-	const rows = yield* legacy('inspect.listJobs.listJobsForUser', () =>
-		jobsData(input.env).listJobsForUser({
+	const rows = yield* jobsData(input.env).listJobsForUser({
 			userId: input.userId,
-		}),
-	)
+		})
 	return yield* hydrateJobViewsFromRunLog({
 		env: input.env,
 		userId: input.userId,
@@ -48,12 +45,10 @@ export const getJob = Effect.fn('inspect.getJob')(function* (input: {
 	userId: OwnerId
 	jobId: string
 }) {
-	const row = yield* legacy('inspect.getJob.getJobById', () =>
-		jobsData(input.env).getJobById({
+	const row = yield* jobsData(input.env).getJobById({
 			userId: input.userId,
 			jobId: input.jobId,
-		}),
-	)
+		})
 	if (!row) {
 		// Caller-supplied job id that does not resolve for this user — keep it
 		// off Sentry via McpCallerError (agent typos / stale ids are routine).

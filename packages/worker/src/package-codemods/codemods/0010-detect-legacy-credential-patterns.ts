@@ -1,7 +1,6 @@
 // effect-migration: blocked credential-stamp callers must run the migrated scanner Effects during integration
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	type AstNode,
 	constantsWithoutShadows,
@@ -648,8 +647,7 @@ export const scanModuleCredentialReferences = Effect.fn(
 	files: Record<string, string>,
 	handlersFor: (path: string, parsed: boolean) => CredentialReferenceHandlers,
 ) {
-	yield* legacy('forEachScannableModule', () =>
-		forEachScannableModule(files, (path, parsed, constants) => {
+	yield* forEachScannableModule(files, (path, parsed, constants) => {
 			const handlers = handlersFor(path, parsed != null)
 			if (parsed) {
 				detectInParsedModule(parsed, { ...handlers, constants })
@@ -659,8 +657,7 @@ export const scanModuleCredentialReferences = Effect.fn(
 					constants: new Map(),
 				})
 			}
-		}),
-	)
+		})
 })
 
 const detectLegacyCredentialPatterns = Effect.fn(

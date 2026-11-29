@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -64,12 +63,10 @@ export const mcpServerListCapability = defineDomainCapability(
 				})
 				const [allSettings, hubSnapshot, scope] = yield* Effect.all(
 					[
-						legacy('listMcpServerSettings', () =>
-							listMcpServerSettings({
+						listMcpServerSettings({
 								env: ctx.env,
 								userId: ownerIdFromCaller(ctx.callerContext),
 							}),
-						),
 						loadMcpClientHubSnapshotOrNull({
 							env: ctx.env,
 							userId: ownerIdFromCaller(ctx.callerContext),
@@ -89,15 +86,13 @@ export const mcpServerListCapability = defineDomainCapability(
 							hubSnapshot?.servers.find(
 								(server) => server.serverId === setting.id,
 							) ?? null
-						return legacy('persistMcpServerLastErrorIfChanged', () =>
-							persistMcpServerLastErrorIfChanged({
+						return persistMcpServerLastErrorIfChanged({
 								env: ctx.env,
 								userId: ownerIdFromCaller(ctx.callerContext),
 								id: setting.id,
 								state: snapshot?.state ?? 'disconnected',
 								lastError: snapshot?.lastError ?? null,
-							}),
-						)
+							})
 					},
 					{ concurrency: 'unbounded', discard: true },
 				)

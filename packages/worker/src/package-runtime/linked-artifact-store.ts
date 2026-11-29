@@ -4,7 +4,6 @@ import {
 	kv as kvCall,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { deleteKvKeysByPrefix } from '../kv-delete.ts'
@@ -97,13 +96,11 @@ const putOnce = Effect.fn('linked-artifact-store.putOnce')(function* (
 	key: string,
 	value: string,
 ) {
-	yield* legacy('linkedArtifact.recentWrites.getOrCreate', () =>
-		recentWrites.getOrCreate({
+	yield* recentWrites.getOrCreate({
 			cacheKey: key,
 			create: () =>
 				runEdge(kvCall('linkedArtifact.put', () => kv.put(key, value))),
-		}),
-	)
+		})
 })
 
 /**
@@ -139,7 +136,7 @@ export const storeLinkedArtifactGroups = Effect.fn(
 				left < right ? -1 : left > right ? 1 : 0,
 			)
 			const serialized = JSON.stringify(Object.fromEntries(entries))
-			const sha256 = yield* legacy('sha256Hex', () => sha256Hex(serialized))
+			const sha256 = yield* sha256Hex(serialized)
 			yield* putOnce(input.kv, `${keyPrefix}${sha256}`, serialized)
 			return { prefix, sha256 }
 		}),
@@ -221,13 +218,11 @@ export const deleteLinkedArtifactGroups = Effect.fn(
 	'linked-artifact-store.deleteLinkedArtifactGroups',
 )(function* (input: { kv: KVNamespace; prefix: string }) {
 	if (typeof input.kv.list !== 'function') return 0
-	return yield* legacy('deleteKvKeysByPrefix', () =>
-		deleteKvKeysByPrefix({
+	return yield* deleteKvKeysByPrefix({
 			kv: input.kv,
 			prefix: input.prefix,
 			afterPageDeleted(keys) {
 				for (const key of keys) recentWrites.delete(key)
 			},
-		}),
-	)
+		})
 })

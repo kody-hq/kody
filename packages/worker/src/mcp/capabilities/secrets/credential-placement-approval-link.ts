@@ -1,7 +1,6 @@
 // effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -92,13 +91,11 @@ export const credentialPlacementApprovalLinkCapability = defineDomainCapability(
 				)(function* () {
 					const name = args.name.trim()
 					yield* authorizeSecret(ctx, 'secret:use', { name, scope: 'user' })
-					const stored = yield* legacy('readStoredCredentialPlacement', () =>
-						readStoredCredentialPlacement({
+					const stored = yield* readStoredCredentialPlacement({
 							db: ctx.env.APP_DB,
 							orgId: ownerIdFromCaller(ctx.callerContext),
 							name,
-						}),
-					)
+						})
 					if (!stored) {
 						return yield* Effect.fail(
 							new McpCallerError(
@@ -106,9 +103,7 @@ export const credentialPlacementApprovalLinkCapability = defineDomainCapability(
 							),
 						)
 					}
-					const optIn = yield* legacy('readFillPlacementOptIn', () =>
-						readFillPlacementOptIn(ctx.env.APP_DB, stored.id),
-					)
+					const optIn = yield* readFillPlacementOptIn(ctx.env.APP_DB, stored.id)
 					const parts = placementApprovalParts.filter((part) =>
 						args.parts.includes(part),
 					)

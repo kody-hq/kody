@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 export const loadAccountPackageAlias = createServerFn({ method: 'GET' })
@@ -85,11 +84,9 @@ export const loadAccountPackageAlias = createServerFn({ method: 'GET' })
 				const path =
 					routes.accountPackageDetail.href({ packageId: data.packageId }) +
 					(data.approval ? `/approve-${data.approval}` : '')
-				const user = yield* legacy('requireAuthenticatedPageUser', () =>
-					requireAuthenticatedPageUser(getRequest(), bindings, {
+				const user = yield* requireAuthenticatedPageUser(getRequest(), bindings, {
 						redirectTo: path + data.search,
-					}),
-				)
+					})
 				if (user instanceof Response) {
 					const cookie = user.headers.get('Set-Cookie')
 					if (cookie) setResponseHeader('Set-Cookie', cookie)
@@ -100,31 +97,25 @@ export const loadAccountPackageAlias = createServerFn({ method: 'GET' })
 						)
 					return yield* Effect.fail(notFound())
 				}
-				const saved = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
-					getSavedPackageByIdInAnyOrg(bindings.APP_DB, data.packageId),
-				)
+				const saved = yield* getSavedPackageByIdInAnyOrg(bindings.APP_DB, data.packageId)
 				if (!saved) return yield* Effect.fail(notFound())
 				const canAccess = data.approval
 					? viewerCanManageSavedPackage
 					: viewerCanReadSavedPackage
 				if (
-					!(yield* legacy('canAccess', () =>
-						canAccess({
+					!(yield* canAccess({
 							env: bindings,
 							viewer: user.mcpUser,
 							ownerId: saved.userId,
 							packageId: saved.id,
-						}),
-					))
+						}))
 				)
 					return yield* Effect.fail(notFound())
-				const binding = yield* legacy('loadOrgBindingForOrg', () =>
-					loadOrgBindingForOrg(
+				const binding = yield* loadOrgBindingForOrg(
 						bindings.APP_DB,
 						user.mcpUser.userId,
 						saved.userId,
-					),
-				)
+					)
 
 				setResponseHeader('Cache-Control', 'private, no-store')
 				return yield* Effect.fail(

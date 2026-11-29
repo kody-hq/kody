@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { packageAppOauthOwnerClaimLabels } from '#app/package-app-oauth-consent-copy.ts'
 import {
@@ -54,20 +53,16 @@ export const loadConnectedPeopleTarget = Effect.fn(
 	request: RequestContext
 	packageIdOrKodyId: string
 }): Effect.fn.Return<ConnectedPeopleTargetResult, unknown> {
-	const savedPackage = yield* legacy('resolveSavedPackage', () =>
-		resolveSavedPackage({
+	const savedPackage = yield* resolveSavedPackage({
 			db: input.env.APP_DB,
 			userId: input.request.org.id,
 			packageIdOrKodyId: input.packageIdOrKodyId.trim(),
-		}),
-	)
+		})
 	if (!savedPackage) return { kind: 'not_found' }
-	const access = yield* legacy('computeEffectivePermissions', () =>
-		computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 			env: input.env,
 			request: input.request,
-		}),
-	)
+		})
 	const resource = packageResource({
 		id: savedPackage.id,
 		userId: savedPackage.userId,
@@ -116,13 +111,11 @@ const loadVisitorNeedDescriptions = Effect.fn(
 )(function* (env: Env, target: ConnectedPeopleTarget) {
 	const descriptions: Record<string, string> = {}
 	yield* Effect.gen(function* () {
-		const { manifest } = yield* legacy('loadInvokeManifestBySourceId', () =>
-			loadInvokeManifestBySourceId({
+		const { manifest } = yield* loadInvokeManifestBySourceId({
 				env,
 				userId: target.orgId,
 				sourceId: target.package.sourceId,
-			}),
-		)
+			})
 		for (const [key, need] of Object.entries(
 			manifest.kody.app?.visitorNeeds ?? {},
 		)) {
@@ -130,13 +123,11 @@ const loadVisitorNeedDescriptions = Effect.fn(
 		}
 	}).pipe(Effect.ignore)
 	yield* Effect.gen(function* () {
-		const needs = yield* legacy('loadPublishedCredentialNeeds', () =>
-			loadPublishedCredentialNeeds({
+		const needs = yield* loadPublishedCredentialNeeds({
 				env,
 				userId: target.orgId,
 				sourceId: target.package.sourceId,
-			}),
-		)
+			})
 		// Same precedence as the consent screen: executor needs win.
 		for (const need of savedCredentialNeeds(needs)) {
 			if (need.supplier === 'executor' && need.description) {
@@ -157,17 +148,13 @@ export const listPackageAppConnectedPeople = Effect.fn(
 	pageSize?: number | null
 }): Effect.fn.Return<PackageAppConnectedPeopleView, unknown> {
 	const { page, pageSize } = readConnectedPeoplePage(input)
-	const { grants, total } = yield* legacy(
-		'listLivePackageAppOauthGrantsForApp',
-		() =>
-			listLivePackageAppOauthGrantsForApp({
+	const { grants, total } = yield* listLivePackageAppOauthGrantsForApp({
 				db: input.env.APP_DB,
 				orgUsername: input.target.orgHandle,
 				kodyId: input.target.package.kodyId,
 				limit: pageSize,
 				offset: (page - 1) * pageSize,
-			}),
-	)
+			})
 	const needDescriptions = grants.some(
 		(grant) => visitorNeedKeysOfScopes(grant.scopes).length > 0,
 	)
@@ -218,23 +205,19 @@ export const revokePackageAppConnectedPerson = Effect.fn(
 	audit: { email?: string; ip?: string; path?: string }
 }): Effect.fn.Return<boolean, unknown> {
 	const db = input.env.APP_DB
-	const grant = yield* legacy('findLivePackageAppOauthGrantForApp', () =>
-		findLivePackageAppOauthGrantForApp({
+	const grant = yield* findLivePackageAppOauthGrantForApp({
 			db,
 			orgUsername: input.target.orgHandle,
 			kodyId: input.target.package.kodyId,
 			grantId: input.grantId.trim(),
-		}),
-	)
+		})
 	if (!grant) return false
-	yield* legacy('revokePackageAppOauthGrantsForPersonApp', () =>
-		revokePackageAppOauthGrantsForPersonApp({
+	yield* revokePackageAppOauthGrantsForPersonApp({
 			db,
 			personId: grant.personId,
 			orgUsername: grant.orgUsername,
 			kodyId: grant.kodyId,
-		}),
-	)
+		})
 	yield* logAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'oauth',

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	listOrgCredentialsByIds,
@@ -189,10 +188,7 @@ export const listOrgGrantsForView = Effect.fn(
 								return result.results ?? []
 							}),
 					),
-			legacy(
-				'orgs/org-grants-view.listOrgGrantsForView.listOrgCredentialsByIds',
-				() => listOrgCredentialsByIds(db, orgId, credentialIds),
-			),
+			listOrgCredentialsByIds(db, orgId, credentialIds),
 		],
 		{ concurrency: 'unbounded' },
 	)

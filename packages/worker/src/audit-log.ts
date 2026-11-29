@@ -5,7 +5,6 @@ import {
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
@@ -120,8 +119,7 @@ const persistAuditEvent = Effect.fn('auditLog.persistAuditEvent')(function* (
 	payload: Effect.Success<ReturnType<typeof buildAuditPayload>>,
 ) {
 	if (!db) return
-	yield* legacy('runD1WithRetry', () =>
-		runD1WithRetry(() =>
+	yield* runD1WithRetry(() =>
 			db
 				.prepare(
 					`INSERT INTO audit_events (
@@ -148,8 +146,7 @@ const persistAuditEvent = Effect.fn('auditLog.persistAuditEvent')(function* (
 					payload.timestamp,
 				)
 				.run(),
-		),
-	)
+		)
 })
 
 export function auditDatabaseFromEnv(runtimeEnv: {

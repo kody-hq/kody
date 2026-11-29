@@ -4,7 +4,6 @@ import {
 	OutboundCallError,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import { queryAnalyticsEngineSql } from '#worker/usage/aggregate-rollups.ts'
 import type {
@@ -139,15 +138,13 @@ GROUP BY blob6, blob4
 FORMAT JSON
 `.trim()
 	return yield* Effect.gen(function* () {
-		const rows = yield* legacy('queryAnalyticsEngineSql', () =>
-			queryAnalyticsEngineSql<McpEventsClientSupportRow>({
+		const rows = yield* queryAnalyticsEngineSql<McpEventsClientSupportRow>({
 				accountId,
 				apiToken,
 				baseUrl:
 					env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com',
 				query,
-			}),
-		)
+			})
 		return buildMcpEventsClientSupportReadout({
 			rows,
 			windowStart: monthStart.toISOString(),

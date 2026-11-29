@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { loadWritableAccountSavedPackage } from '#app/account-package-write-access.ts'
 import {
@@ -58,15 +57,13 @@ export const deleteAccountPackage = Effect.fn(
 	}
 
 	const attempt = yield* Effect.gen(function* () {
-		yield* legacy('account-package-delete.deleteSavedPackageProjection', () =>
-			deleteSavedPackageProjection({
+		yield* deleteSavedPackageProjection({
 				env: input.env,
 				userId: ownerUserId,
 				actorUserId,
 				packageId,
 				audit: optionalOrgAuditWriter(input.env, input.user.request),
-			}),
-		)
+			})
 
 		return { kind: 'continue' } as const
 	}).pipe(

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Splits the publish check's request-placement hits by whether the publishing
  * org's named credential already fills that part. The answer is the same
@@ -47,7 +46,7 @@ export const partitionSecretPlaceholderRequestPlacementHits = Effect.fn(
 	const allowed: Array<SecretPlaceholderRequestPlacementHit> = []
 	if (input.hits.length === 0) return { blocked, allowed }
 	const orgSlug =
-		(yield* legacy('getOrgById', () => getOrgById(input.db, input.ownerId)))
+		(yield* getOrgById(input.db, input.ownerId))
 			?.slug ?? null
 	const allowances = new Map<string, CredentialAllowance>()
 	const allowanceOf = Effect.fn(
@@ -105,32 +104,26 @@ const readCredentialAllowance = Effect.fn(
 	hit: SecretPlaceholderRequestPlacementHit
 }): Effect.fn.Return<CredentialAllowance, unknown> {
 	if (input.hit.nameKind === 'secret') {
-		const stored = yield* legacy('readStoredCredentialPlacement', () =>
-			readStoredCredentialPlacement({
+		const stored = yield* readStoredCredentialPlacement({
 				db: input.db,
 				orgId: ownerIdFromStored(input.ownerId),
 				name: input.hit.name,
-			}),
-		)
+			})
 		if (!stored) return { credentialId: null, effective: null }
 		return {
 			credentialId: stored.id,
-			effective: yield* legacy('resolveEffectiveFillPlacement', () =>
-				resolveEffectiveFillPlacement({
+			effective: yield* resolveEffectiveFillPlacement({
 					db: input.db,
 					credentialId: stored.id,
 					stored: stored.placement,
 				}),
-			),
 		}
 	}
-	const credentialId = yield* legacy('getIntegrationCredentialId', () =>
-		getIntegrationCredentialId({
+	const credentialId = yield* getIntegrationCredentialId({
 			db: input.db,
 			userId: input.ownerId,
 			name: input.hit.name,
-		}),
-	)
+		})
 	if (!credentialId) return { credentialId: null, effective: null }
 	return {
 		credentialId,
@@ -138,17 +131,13 @@ const readCredentialAllowance = Effect.fn(
 			const placementInput = {
 				db: input.db,
 				credentialId,
-				stored: yield* legacy('getIntegrationFillPlacement', () =>
-					getIntegrationFillPlacement({
+				stored: yield* getIntegrationFillPlacement({
 						db: input.db,
 						userId: input.ownerId,
 						name: input.hit.name,
 					}),
-				),
 			}
-			return yield* legacy('resolveEffectiveFillPlacement', () =>
-				resolveEffectiveFillPlacement(placementInput),
-			)
+			return yield* resolveEffectiveFillPlacement(placementInput)
 		}),
 	}
 })

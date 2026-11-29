@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import {
@@ -56,14 +55,12 @@ export const loadPackageAppConnectedPeople = createServerFn({ method: 'GET' })
 					Effect.gen(function* () {
 						return yield* withWebsiteRead({}, ({ request, env, user }) =>
 							Effect.gen(function* () {
-								const page = yield* legacy('loadPackagePage', () =>
-									loadPackagePage({
+								const page = yield* loadPackagePage({
 										env,
 										request,
 										username: data.username,
 										kodyId: data.kodyId,
-									}),
-								)
+									})
 								if (page.kind === 'no_access') {
 									const { packageNoAccessResult } = yield* loadServerModule(
 										'./package-no-access.ts',
@@ -84,16 +81,12 @@ export const loadPackageAppConnectedPeople = createServerFn({ method: 'GET' })
 									!page.viewerCanSeeConnectedPeople
 								)
 									return yield* Effect.fail(notFound())
-								const result = yield* legacy(
-									'readPackageAppConnectedPeople',
-									() =>
-										readPackageAppConnectedPeople({
+								const result = yield* readPackageAppConnectedPeople({
 											request,
 											env,
 											user,
 											...data,
-										}),
-								)
+										})
 								if (!result.data.ok) return yield* Effect.fail(notFound())
 								const payload: PackageAppConnectedPeopleLoaderData = {
 									ok: true,
@@ -171,16 +164,12 @@ export const revokePackageAppConnectedPerson = createServerFn({
 				)
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
-						const result = yield* legacy(
-							'revokePackageAppConnectedPersonForOwner',
-							() =>
-								revokePackageAppConnectedPersonForOwner({
+						const result = yield* revokePackageAppConnectedPersonForOwner({
 									request,
 									env,
 									user,
 									...data,
-								}),
-						)
+								})
 						if (!result.data.ok)
 							return yield* Effect.fail(new Error(result.data.error))
 						return result.data

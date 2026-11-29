@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -34,9 +33,7 @@ export const lockPackage = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('lockAccountPackage', () =>
-							lockAccountPackage({ ...context, ...data }),
-						)
+						const result = yield* lockAccountPackage({ ...context, ...data })
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -73,9 +70,7 @@ export const unlockPackage = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('unlockAccountPackage', () =>
-							unlockAccountPackage({ ...context, ...data }),
-						)
+						const result = yield* unlockAccountPackage({ ...context, ...data })
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -114,9 +109,7 @@ export const approvePackagePublish = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('approveAccountPackagePublish', () =>
-							approveAccountPackagePublish({ ...context, ...data }),
-						)
+						const result = yield* approveAccountPackagePublish({ ...context, ...data })
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -159,14 +152,10 @@ export const checkPackagePublishCommit = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteRead({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy(
-							'checkAccountPackagePublishCommit',
-							() =>
-								checkAccountPackagePublishCommit({
+						const result = yield* checkAccountPackagePublishCommit({
 									...context,
 									...data,
-								}),
-						)
+								})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -209,9 +198,7 @@ export const setPackageVisibility = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('setAccountPackageVisibility', () =>
-							setAccountPackageVisibility({ ...context, ...data }),
-						)
+						const result = yield* setAccountPackageVisibility({ ...context, ...data })
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -255,14 +242,10 @@ export const setPackageInternetVisible = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy(
-							'setAccountPackageInternetVisible',
-							() =>
-								setAccountPackageInternetVisible({
+						const result = yield* setAccountPackageInternetVisible({
 									...context,
 									...data,
-								}),
-						)
+								})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -305,14 +288,10 @@ export const approvePackageCapabilities = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy(
-							'approveAccountPackageCapabilities',
-							() =>
-								approveAccountPackageCapabilities({
+						const result = yield* approveAccountPackageCapabilities({
 									...context,
 									...data,
-								}),
-						)
+								})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -358,14 +337,10 @@ export const approvePackageCapabilitiesAndGoPublic = createServerFn({
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy(
-							'approveAccountPackageCapabilitiesAndGoPublic',
-							() =>
-								approveAccountPackageCapabilitiesAndGoPublic({
+						const result = yield* approveAccountPackageCapabilitiesAndGoPublic({
 									...context,
 									...data,
-								}),
-						)
+								})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -408,14 +383,10 @@ export const approvePackageCredentialNeeds = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy(
-							'approveAccountPackageCredentialNeeds',
-							() =>
-								approveAccountPackageCredentialNeeds({
+						const result = yield* approveAccountPackageCredentialNeeds({
 									...context,
 									...data,
-								}),
-						)
+								})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -458,14 +429,10 @@ export const approvePackageWentPublic = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy(
-							'approveAccountPackageWentPublic',
-							() =>
-								approveAccountPackageWentPublic({
+						const result = yield* approveAccountPackageWentPublic({
 									...context,
 									...data,
-								}),
-						)
+								})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -504,9 +471,7 @@ export const deletePackage = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('deleteAccountPackage', () =>
-							deleteAccountPackage({ ...context, ...data }),
-						)
+						const result = yield* deleteAccountPackage({ ...context, ...data })
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -545,9 +510,7 @@ export const adoptPackageFork = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('adoptAccountPackageFork', () =>
-							adoptAccountPackageFork({ ...context, ...data }),
-						)
+						const result = yield* adoptAccountPackageFork({ ...context, ...data })
 						setResponseStatus(result.status)
 						return result.data
 					}),

@@ -1,7 +1,6 @@
 // effect-edge: Worker waitUntil background dispatch
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { dispatchStatusIncidentSubscriptionEvent } from './package-subscriptions.ts'
@@ -44,9 +43,7 @@ export const handleStatusIncidentEventRequest = Effect.fn(
 	const bearer = readBearerToken(request)
 	if (
 		bearer === null ||
-		!(yield* legacy('timingSafeEqualString', () =>
-			timingSafeEqualString(bearer, secret),
-		))
+		!(yield* timingSafeEqualString(bearer, secret))
 	) {
 		return new Response('Unauthorized', { status: 401 })
 	}

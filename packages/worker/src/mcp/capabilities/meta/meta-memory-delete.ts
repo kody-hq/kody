@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	optionalOrgAuditWriter,
 	orgAuditCauseFromCaller,
@@ -85,20 +84,17 @@ export const metaMemoryDeleteCapability = defineDomainCapability(
 					'memory:delete',
 					args.memory_id,
 				)
-				const existing = yield* legacy('getMemory', () =>
-					getMemory({
+				const existing = yield* getMemory({
 						env: ctx.env,
 						userId: auth.userId,
 						memoryId: args.memory_id,
-					}),
-				)
+					})
 				if (!existing) {
 					return yield* Effect.fail(
 						new Error(getMemoryMutationNotFoundMessage(args.memory_id)),
 					)
 				}
-				const memory = yield* legacy('deleteMemory', () =>
-					deleteMemory({
+				const memory = yield* deleteMemory({
 						env: ctx.env,
 						userId: auth.userId,
 						memoryId: args.memory_id,
@@ -108,8 +104,7 @@ export const metaMemoryDeleteCapability = defineDomainCapability(
 							ctx.callerContext.request ?? null,
 							orgAuditCauseFromCaller(ctx.callerContext),
 						),
-					}),
-				)
+					})
 				return {
 					ok: true,
 					force: args.force ?? false,

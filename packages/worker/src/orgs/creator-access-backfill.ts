@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	credentialKinds,
@@ -199,10 +198,7 @@ const liveResources = Effect.fn('orgs/creator-access-backfill.liveResources')(
 			).pipe(Effect.mapError(outboundCause))
 			return row ? createdPackageResources(creation.resourceId) : null
 		}
-		const credential = yield* legacy(
-			'orgs/creator-access-backfill.liveResources.getOrgCredential',
-			() => getOrgCredential(db, orgId, creation.resourceId),
-		)
+		const credential = yield* getOrgCredential(db, orgId, creation.resourceId)
 		if (!credential?.live || credential.kind !== creation.credentialKind) {
 			return null
 		}

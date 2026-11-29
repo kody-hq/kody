@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -96,26 +95,19 @@ export const loadBillingCompletion = createServerFn({ method: 'GET' })
 					'../../src/app/account-write-lease-middleware.ts',
 					() => import('../../src/app/account-write-lease-middleware.ts'),
 				)
-				const result = yield* legacy('withAccountRequestWriteLease', () =>
-					withAccountRequestWriteLease(request, bindings, () =>
+				const result = yield* withAccountRequestWriteLease(request, bindings, () =>
 						runEdge(
 							Effect.gen(function* () {
-								const authenticated = yield* legacy(
-									'requireAuthenticatedPageUser',
-									() =>
-										requireAuthenticatedPageUser(request, bindings, {
+								const authenticated = yield* requireAuthenticatedPageUser(request, bindings, {
 											redirectTo: href,
-										}),
-								)
+										})
 
 								if (authenticated instanceof Response) return authenticated
-								const binding = yield* legacy('loadOrgBindingForSlug', () =>
-									loadOrgBindingForSlug(
+								const binding = yield* loadOrgBindingForSlug(
 										bindings.APP_DB,
 										authenticated.mcpUser.userId,
 										data.orgSlug,
-									),
-								)
+									)
 								if (!binding)
 									return {
 										ok: false as const,
@@ -130,18 +122,15 @@ export const loadBillingCompletion = createServerFn({ method: 'GET' })
 										orgBinding: binding,
 									}),
 								}
-								return yield* legacy('completeOrgBillingCheckout', () =>
-									completeOrgBillingCheckout({
+								return yield* completeOrgBillingCheckout({
 										request,
 										env: bindings,
 										user,
 										...data,
-									}),
-								)
+									})
 							}),
 						),
-					),
-				)
+					)
 
 				if (result instanceof Response) {
 					const cookies = result.headers.getSetCookie()

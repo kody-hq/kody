@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { buildCredentialCreateHref } from '#universal/credential-contracts.ts'
 import type { OrgBillingCheckoutLoaderData } from '#universal/loader-data.ts'
 import { PermissionDeniedError } from '#universal/permission-denied.ts'
@@ -86,14 +85,12 @@ export const loadSecretsPage = createServerFn({ method: 'GET' })
 					section: 'secrets',
 					returnTo: pathname,
 				})
-				const payload = yield* legacy('loadAccountSecretsSelection', () =>
-					loadAccountSecretsSelection({
+				const payload = yield* loadAccountSecretsSelection({
 						env: bindings,
 						user,
 						selectedSecretId: data.selectedSecretId,
 						approval: data.approval,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead('orgSecrets', pathname, {
@@ -151,15 +148,13 @@ export const loadMemoriesPage = createServerFn({ method: 'GET' })
 					section: 'memories',
 					returnTo: pathname + search,
 				})
-				const payload = yield* legacy('loadAccountMemoriesData', () =>
-					loadAccountMemoriesData({
+				const payload = yield* loadAccountMemoriesData({
 						env: bindings,
 						user,
 						query: data.query,
 						includeDeleted: data.includeDeleted,
 						selectedMemoryId: data.memoryId ?? data.selected ?? null,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead(
@@ -212,14 +207,12 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 						],
 						{ concurrency: 'unbounded' },
 					)
-				const data = yield* legacy('loadAccountJobsData', () =>
-					loadAccountJobsData({
+				const data = yield* loadAccountJobsData({
 						env: bindings,
 						user,
 						selectedJobId:
 							input.jobId?.trim() || input.selected?.trim() || null,
-					}),
-				)
+					})
 				const payload = {
 					...data,
 					selectedJob: data.selectedJob
@@ -284,14 +277,12 @@ export const loadWorkflowsPage = createServerFn({ method: 'GET' })
 						],
 						{ concurrency: 'unbounded' },
 					)
-				const payload = yield* legacy('loadAccountWorkflowsData', () =>
-					loadAccountWorkflowsData({
+				const payload = yield* loadAccountWorkflowsData({
 						env: bindings,
 						user,
 						selectedWorkflowId:
 							input.workflowId?.trim() || input.selected?.trim() || null,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead(
@@ -342,13 +333,11 @@ export const loadWaitingPage = createServerFn({ method: 'GET' })
 						'cloudflare:workers',
 						() => import('cloudflare:workers'),
 					)
-					return yield* legacy('loadAccountWaitingData', () =>
-						loadAccountWaitingData({
+					return yield* loadAccountWaitingData({
 							env: bindings,
 							user,
 							waitUntil: effectValue1.waitUntil,
-						}),
-					)
+						})
 				})
 				return {
 					payload,
@@ -388,12 +377,10 @@ export const loadExperimentsPage = createServerFn({ method: 'GET' })
 				)
 				const pathname = '/account/experiments'
 				const { bindings, user } = yield* loadPersonalCollection(pathname)
-				const payload = yield* legacy('loadAccountExperimentsData', () =>
-					loadAccountExperimentsData({
+				const payload = yield* loadAccountExperimentsData({
 						db: bindings.APP_DB,
 						userId: user.userId,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead('accountExperiments', pathname, {
@@ -432,12 +419,10 @@ export const loadConnectedAppsPage = createServerFn({ method: 'GET' })
 				)
 				const pathname = '/account/connected-apps'
 				const { bindings, user } = yield* loadPersonalCollection(pathname)
-				const payload = yield* legacy('loadAccountConnectedAppsData', () =>
-					loadAccountConnectedAppsData({
+				const payload = yield* loadAccountConnectedAppsData({
 						env: bindings,
 						user,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead('accountConnectedApps', pathname, {
@@ -506,22 +491,18 @@ export const loadActivityPage = createServerFn({ method: 'GET' })
 					returnTo: pathname,
 				})
 				if (
-					!(yield* legacy('canReadOrgRunHistory', () =>
-						canReadOrgRunHistory({ env: bindings, request: user.request }),
-					))
+					!(yield* canReadOrgRunHistory({ env: bindings, request: user.request }))
 				) {
 					return {
 						payload: null,
 						head: loadDocumentHead('orgActivity', pathname),
 					}
 				}
-				const data = yield* legacy('loadAccountActivityData', () =>
-					loadAccountActivityData({
+				const data = yield* loadAccountActivityData({
 						env: bindings,
 						user,
 						...input,
-					}),
-				)
+					})
 				const payload = {
 					...data,
 					selectedRun: data.selectedRun
@@ -593,15 +574,13 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 					section: 'billing',
 					returnTo: pathname + search,
 				})
-				const access = yield* legacy('resolveOrgBillingAccess', () =>
-					resolveOrgBillingAccess({
+				const access = yield* resolveOrgBillingAccess({
 						orgSlug: data.orgSlug,
 						request,
 						env: bindings,
 						user,
 						permission: 'billing:read',
-					}),
-				)
+					})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -611,15 +590,13 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 					setResponseStatus(access.status)
 					return yield* Effect.fail(new PermissionDeniedError(access.error))
 				}
-				const payload = yield* legacy('loadOrgBillingPageData', () =>
-					loadOrgBillingPageData({
+				const payload = yield* loadOrgBillingPageData({
 						env: bindings,
 						user,
 						org: access.org,
 						errorCode: data.error,
 						noticeCode: data.billing,
-					}),
-				)
+					})
 				if (!payload) return yield* Effect.fail(notFound())
 				return {
 					payload,
@@ -709,9 +686,7 @@ export const loadUsagePage = createServerFn({ method: 'GET' })
 						redirect({
 							href:
 								orgUsagePath(
-									yield* legacy('personalUsageSlug', () =>
-										personalUsageSlug(bindings, user),
-									),
+									yield* personalUsageSlug(bindings, user),
 								) +
 								navigationSearch +
 								hash,
@@ -725,14 +700,12 @@ export const loadUsagePage = createServerFn({ method: 'GET' })
 					section: 'usage',
 					returnTo: pathname + search,
 				})
-				const result = yield* legacy('loadOrgUsagePageResult', () =>
-					loadOrgUsagePageResult({
+				const result = yield* loadOrgUsagePageResult({
 						...data,
 						orgSlug,
 						env: bindings,
 						user,
-					}),
-				)
+					})
 				if (result.kind === 'denied') {
 					if (result.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -803,13 +776,11 @@ export const loadConnectionsPage = createServerFn({ method: 'GET' })
 						],
 						{ concurrency: 'unbounded' },
 					)
-				const payload = yield* legacy('loadAccountConnectedAgentsData', () =>
-					loadAccountConnectedAgentsData({
+				const payload = yield* loadAccountConnectedAgentsData({
 						env: bindings,
 						requestUrl: request.url,
 						user,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead('orgAgents', pathname, {
@@ -849,9 +820,7 @@ export const loadMcpOauthClientsPage = createServerFn({ method: 'GET' })
 				)
 				const pathname = '/account/mcp-oauth-clients'
 				const { bindings, user } = yield* loadPersonalCollection(pathname)
-				const payload = yield* legacy('loadClientsPayload', () =>
-					loadClientsPayload(bindings.APP_DB, user.userId),
-				)
+				const payload = yield* loadClientsPayload(bindings.APP_DB, user.userId)
 				return {
 					payload,
 					head: loadDocumentHead('accountMcpOauthClients', pathname, {
@@ -894,13 +863,11 @@ export const loadWebhooksPage = createServerFn({ method: 'GET' })
 					section: 'webhooks',
 					returnTo: pathname,
 				})
-				const payload = yield* legacy('loadAccountWebhooksData', () =>
-					loadAccountWebhooksData({
+				const payload = yield* loadAccountWebhooksData({
 						env: bindings,
 						user,
 						requestUrl: request.url,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead('orgWebhooks', pathname, {
@@ -960,8 +927,7 @@ export const loadSecretProvidersPage = createServerFn({ method: 'GET' })
 					section: 'secret-providers',
 					returnTo: pathname + search,
 				})
-				const payload = yield* legacy('loadAccountSecretProvidersData', () =>
-					loadAccountSecretProvidersData({
+				const payload = yield* loadAccountSecretProvidersData({
 						env: bindings,
 						userId: ownerIdFromCaller({
 							request: user.request,
@@ -969,8 +935,7 @@ export const loadSecretProvidersPage = createServerFn({ method: 'GET' })
 						}),
 						email: user.email,
 						approval: data,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead(
@@ -1033,14 +998,12 @@ export const loadMcpServersPage = createServerFn({ method: 'GET' })
 					],
 					{ concurrency: 'unbounded' },
 				)
-				const payload = yield* legacy('loadAccountMcpServersData', () =>
-					loadAccountMcpServersData({
+				const payload = yield* loadAccountMcpServersData({
 						env: bindings,
 						user,
 						requestUrl: request.url,
 						waitUntil,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead('orgMcpServers', pathname, {
@@ -1109,13 +1072,11 @@ export const loadIntegrationsPage = createServerFn({ method: 'GET' })
 					section: 'integrations',
 					returnTo: pathname + search,
 				})
-				const payload = yield* legacy('loadAccountIntegrationsData', () =>
-					loadAccountIntegrationsData(bindings, user, {
+				const payload = yield* loadAccountIntegrationsData(bindings, user, {
 						waitUntil,
 						approvalName: data.name,
 						approvalPackageId: data.packageId,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead(
@@ -1185,15 +1146,13 @@ export const loadMovePlanPage = createServerFn({ method: 'GET' })
 					section: 'billing',
 					returnTo: pathname + search,
 				})
-				const access = yield* legacy('resolveOrgBillingAccess', () =>
-					resolveOrgBillingAccess({
+				const access = yield* resolveOrgBillingAccess({
 						orgSlug: data.orgSlug,
 						request,
 						env: bindings,
 						user,
 						permission: 'billing:read',
-					}),
-				)
+					})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -1203,8 +1162,7 @@ export const loadMovePlanPage = createServerFn({ method: 'GET' })
 					setResponseStatus(access.status)
 					return yield* Effect.fail(new PermissionDeniedError(access.error))
 				}
-				const payload = yield* legacy('loadPlanTransferPageData', () =>
-					loadPlanTransferPageData({
+				const payload = yield* loadPlanTransferPageData({
 						env: bindings,
 						user,
 						org: access.org,
@@ -1212,8 +1170,7 @@ export const loadMovePlanPage = createServerFn({ method: 'GET' })
 						interval: data.interval,
 						noticeCode: data.billing,
 						transferId: data.transfer,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead(
@@ -1280,8 +1237,7 @@ export const loadCheckoutLinkPage = createServerFn({ method: 'GET' })
 				)
 				const decision = yield* Effect.gen(function* () {
 					const effectValue2 = yield* Clock.currentTimeMillis
-					return yield* legacy('evaluateCheckoutLinkForSession', () =>
-						evaluateCheckoutLinkForSession({
+					return yield* evaluateCheckoutLinkForSession({
 							env: bindings,
 							person: user.mcpUser,
 							org: data.orgSlug,
@@ -1289,8 +1245,7 @@ export const loadCheckoutLinkPage = createServerFn({ method: 'GET' })
 							interval: data.interval ?? 'month',
 							baseUrl: getRequest().url,
 							now: new Date(effectValue2),
-						}),
-					)
+						})
 				})
 				const payload: OrgBillingCheckoutLoaderData = decision.ok
 					? {

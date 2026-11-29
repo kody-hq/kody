@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { toPublicProfilePackageItem } from '#app/community-public.ts'
@@ -49,8 +48,7 @@ export const loadOrgRepositoriesData = Effect.fn(
 						created_at: string
 					}>(),
 			).pipe(Effect.mapError(outboundCause)),
-			legacy('authorize.computeEffectivePermissions', () =>
-				computeEffectivePermissions({
+			computeEffectivePermissions({
 					env: input.env,
 					request: deriveRequestContext({
 						user: input.user.mcpUser,
@@ -58,16 +56,13 @@ export const loadOrgRepositoriesData = Effect.fn(
 						orgBinding: input.binding,
 					}),
 				}),
-			),
-			legacy('profile-service.listProfileRepositories', () =>
-				listProfileRepositories({
+			listProfileRepositories({
 					env: input.env,
 					ownerStableUserId: orgId,
 					ownerUsername: slug,
 					...(limit != null && query ? { query } : {}),
 					includePrivate: true,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)

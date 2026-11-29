@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	orgHasPermission,
 	type ManagedOrg,
@@ -22,20 +21,11 @@ export const loadOrgCollaboratorsData = Effect.fn(
 }): Effect.fn.Return<OrgCollaboratorsLoaderData, unknown> {
 	const canManage =
 		!input.org.personal &&
-		(yield* legacy(
-			'org-collaborators.loadOrgCollaboratorsData.orgHasPermission',
-			() => orgHasPermission(input.env, input.user, 'member:write'),
-		))
+		(yield* orgHasPermission(input.env, input.user, 'member:write'))
 	const [people, grants] = yield* Effect.all(
 		[
-			legacy(
-				'org-collaborators.loadOrgCollaboratorsData.listOutsideCollaborators',
-				() => listOutsideCollaborators(input.env.APP_DB, input.org.id),
-			),
-			legacy(
-				'org-collaborators.loadOrgCollaboratorsData.listOrgGrantsForView',
-				() => listOrgGrantsForView(input.env.APP_DB, input.org.id),
-			),
+			listOutsideCollaborators(input.env.APP_DB, input.org.id),
+			listOrgGrantsForView(input.env.APP_DB, input.org.id),
 		],
 		{ concurrency: 'unbounded' },
 	)

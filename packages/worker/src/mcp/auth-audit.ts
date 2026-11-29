@@ -1,4 +1,4 @@
-// effect-migration: blocked colocated audit tests drive the out-of-slice assertCallerCanAccessCapability, which awaits this Promise
+import * as Effect from 'effect/Effect'
 import { logAuditEvent } from '#worker/audit-log.ts'
 
 /**
@@ -31,7 +31,9 @@ export type McpAuthDenialReason =
 	| 'feature_flag'
 	| 'denied'
 
-export async function recordMcpAuthDenial(input: {
+export const recordMcpAuthDenial = Effect.fn(
+	'mcpAuthAudit.recordMcpAuthDenial',
+)(function* (input: {
 	db?: D1Database | null
 	action: 'mcp_token_rejected' | 'mcp_capability_denied'
 	reason: McpAuthDenialReason
@@ -41,7 +43,7 @@ export async function recordMcpAuthDenial(input: {
 	/** Capability name for a denial, request path for a token rejection. */
 	path?: string
 }) {
-	await logAuditEvent({
+	yield* logAuditEvent({
 		db: input.db,
 		category: 'auth',
 		action: input.action,
@@ -51,4 +53,4 @@ export async function recordMcpAuthDenial(input: {
 		ip: input.ip ?? undefined,
 		path: input.path,
 	})
-}
+})

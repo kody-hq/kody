@@ -1,5 +1,4 @@
 import * as DateTime from 'effect/DateTime'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import {
@@ -43,14 +42,10 @@ export const refreshFleetUsersAffectedAndMaybeAlert = Effect.fn(
 	now?: Date
 }): Effect.fn.Return<FleetUsersAffectedAlertResult, unknown> {
 	const now = input.now ?? (yield* DateTime.nowAsDate)
-	const refreshed = yield* legacy(
-		'fleet-users-affected-alerts.refreshFleetUsersAffected',
-		() =>
-			refreshFleetUsersAffected({
+	const refreshed = yield* refreshFleetUsersAffected({
 				env: input.env,
 				now,
-			}),
-	)
+			})
 	if (refreshed.status !== 'refreshed') return refreshed
 	if (refreshed.action === 'none') return refreshed
 
@@ -65,10 +60,7 @@ export const refreshFleetUsersAffectedAndMaybeAlert = Effect.fn(
 
 	return yield* Effect.gen(function* () {
 		if (refreshed.action === 'elevate') {
-			yield* legacy(
-				'fleet-users-affected-alerts.dispatchFleetUsersAffectedSubscriptionEvent',
-				() =>
-					dispatchFleetUsersAffectedSubscriptionEvent({
+			yield* dispatchFleetUsersAffectedSubscriptionEvent({
 						env: input.env as Pick<
 							Env,
 							'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
@@ -87,8 +79,7 @@ export const refreshFleetUsersAffectedAndMaybeAlert = Effect.fn(
 							deploySha,
 							deployTimestamp,
 						}),
-					}),
-			)
+					})
 			console.warn('fleet-users-affected-elevated', {
 				affectedUsers: refreshed.metrics.affectedUsers,
 				activeUsers: refreshed.metrics.activeUsers,
@@ -100,10 +91,7 @@ export const refreshFleetUsersAffectedAndMaybeAlert = Effect.fn(
 				refreshed.resolvedIncidentStartedAt ??
 				refreshed.state.incidentStartedAt ??
 				refreshed.metrics.windowEnd
-			yield* legacy(
-				'fleet-users-affected-alerts.dispatchFleetUsersAffectedSubscriptionEvent',
-				() =>
-					dispatchFleetUsersAffectedSubscriptionEvent({
+			yield* dispatchFleetUsersAffectedSubscriptionEvent({
 						env: input.env as Pick<
 							Env,
 							'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
@@ -119,8 +107,7 @@ export const refreshFleetUsersAffectedAndMaybeAlert = Effect.fn(
 							baselineAffectedMedian: refreshed.state.baselineAffectedMedian,
 							baselineFractionMedian: refreshed.state.baselineFractionMedian,
 						}),
-					}),
-			)
+					})
 			console.warn('fleet-users-affected-resolved', {
 				affectedUsers: refreshed.metrics.affectedUsers,
 				activeUsers: refreshed.metrics.activeUsers,

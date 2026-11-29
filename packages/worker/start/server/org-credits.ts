@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -46,15 +45,11 @@ export const loadCreditsPage = createServerFn({ method: 'GET' })
 							{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
 							({ env, user }) =>
 								Effect.gen(function* () {
-									const payload = yield* legacy(
-										'loadAuthorizedOrgCredits',
-										() =>
-											loadAuthorizedOrgCredits({
+									const payload = yield* loadAuthorizedOrgCredits({
 												env,
 												user,
 												cursor: data.cursor,
-											}),
-									)
+											})
 									if (!payload) return yield* Effect.fail(notFound())
 									return {
 										payload,

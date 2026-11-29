@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import {
 	CloudflareApiError,
@@ -265,8 +264,7 @@ export class CloudflareCustomHostnamesClient {
 					return yield* Effect.fail(new Error('sslMethod must be http or txt.'))
 				}
 			}
-			const response = yield* legacy('cloudflare-rest-client.rawRequest', () =>
-				self.client.rawRequest({
+			const response = yield* self.client.rawRequest({
 					method: 'POST',
 					path: self.collectionPath(),
 					body: {
@@ -276,8 +274,7 @@ export class CloudflareCustomHostnamesClient {
 							type: 'dv',
 						},
 					},
-				}),
-			)
+				})
 			return yield* Effect.try({
 				try: () => readCustomHostnameResult(response.body, response.status),
 				catch: (cause) => cause,
@@ -299,12 +296,10 @@ export class CloudflareCustomHostnamesClient {
 				try: () => self.hostnamePath(input.id),
 				catch: (cause) => cause,
 			})
-			const response = yield* legacy('cloudflare-rest-client.rawRequest', () =>
-				self.client.rawRequest({
+			const response = yield* self.client.rawRequest({
 					method: 'GET',
 					path,
-				}),
-			)
+				})
 			// Cloudflare maps missing custom hostnames to HTTP 404 + error code 1436.
 			if (isMissingCustomHostname404(response)) {
 				return { alreadyGone: true as const }
@@ -335,12 +330,10 @@ export class CloudflareCustomHostnamesClient {
 				try: () => self.hostnamePath(input.id),
 				catch: (cause) => cause,
 			})
-			const response = yield* legacy('cloudflare-rest-client.rawRequest', () =>
-				self.client.rawRequest({
+			const response = yield* self.client.rawRequest({
 					method: 'DELETE',
 					path,
-				}),
-			)
+				})
 			if (isMissingCustomHostname404(response) || response.status === 404) {
 				// Idempotent delete: any 404 after a successful parse path means gone.
 				// Prefer 1436 when present; bare 404 still allows local cleanup.

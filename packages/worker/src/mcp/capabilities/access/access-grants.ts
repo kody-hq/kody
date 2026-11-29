@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { z } from 'zod'
@@ -127,7 +126,7 @@ const resolveGrantSubject: (
 					),
 				)
 			}
-			if (yield* legacy('isPersonalOrg', () => isPersonalOrg(db, orgId))) {
+			if (yield* isPersonalOrg(db, orgId)) {
 				return yield* Effect.fail(
 					new McpCallerError(
 						'A personal organization has no other members. Grant a user instead.',
@@ -221,11 +220,8 @@ const grantResourceToExistingProfile = Effect.fn(
 			}
 		}
 	}
-	const caller = yield* legacy('requireProfilesCaller', () =>
-		requireProfilesCaller(ctx),
-	)
-	const { grantId, profile } = yield* legacy('grantToProfile', () =>
-		grantToProfile(caller, {
+	const caller = yield* requireProfilesCaller(ctx)
+	const { grantId, profile } = yield* grantToProfile(caller, {
 			profileId: input.profileId,
 			grant: {
 				resourceType: input.resourceType,
@@ -234,8 +230,7 @@ const grantResourceToExistingProfile = Effect.fn(
 			},
 			preset: input.preset,
 			label: `${input.resourceType} ${input.resourceId}`,
-		}),
-	)
+		})
 	const saved = profile.grants.find((grant) => grant.grantId === grantId)
 	const payload = saved ? profileGrantPayload(profile.id, saved) : null
 	if (!payload) return yield* Effect.fail(new Error('Grant was not saved.'))
@@ -287,16 +282,14 @@ export const accessGrantCapability = defineDomainCapability(
 						team_slug: args.team_slug,
 					},
 				)
-				const existing = yield* legacy('listGrants', () =>
-					listGrants({
+				const existing = yield* listGrants({
 						db: ctx.env.APP_DB,
 						orgId: request.org.id,
 						resourceType: 'org',
 						resourceId: args.resource_id,
 						subjectType: subject.type,
 						subjectId: subject.id,
-					}),
-				)
+					})
 				return existing.some(grantChangesMemberOrBilling)
 			}),
 		description:
@@ -434,8 +427,7 @@ export const accessGrantCapability = defineDomainCapability(
 								subjectType: subject.type,
 								allow: args.allow_changes_despite_unmappable_credentials,
 							})
-							const written = yield* legacy('upsertGrant', () =>
-								upsertGrant({
+							const written = yield* upsertGrant({
 									db: scoped.db,
 									orgId: scoped.request.org.id,
 									resourceType: target.resourceType,
@@ -454,15 +446,12 @@ export const accessGrantCapability = defineDomainCapability(
 													args.allow_changes_despite_unmappable_credentials,
 											}),
 									audit: orgAuditWriterFromRequest(ctx.env, scoped.request),
-								}),
-							)
-							const grant = yield* legacy('getGrantById', () =>
-								getGrantById({
+								})
+							const grant = yield* getGrantById({
 									db: scoped.db,
 									orgId: scoped.request.org.id,
 									grantId: written.id,
-								}),
-							)
+								})
 							if (!grant)
 								return yield* Effect.fail(new Error('Grant was not saved.'))
 							const warnings = yield* unmappableCredentialGrantWarnings({
@@ -502,13 +491,11 @@ export const accessRevokeCapability = defineDomainCapability(
 			Effect.gen(function* () {
 				const request = ctx.callerContext.request
 				if (!request) return true
-				const grant = yield* legacy('getGrantById', () =>
-					getGrantById({
+				const grant = yield* getGrantById({
 						db: ctx.env.APP_DB,
 						orgId: request.org.id,
 						grantId: args.grant_id,
-					}),
-				)
+					})
 				if (!grant || !grantChangesMemberOrBilling(grant)) return false
 				yield* authorizeGrantTarget(ctx, 'org', grant.resourceId)
 				return true
@@ -534,29 +521,21 @@ export const accessRevokeCapability = defineDomainCapability(
 							requireMcpUser(ctx.callerContext)
 							const request = requireMcpRequest(ctx.callerContext)
 							const db = ctx.env.APP_DB
-							const grant = yield* legacy('getGrantById', () =>
-								getGrantById({
+							const grant = yield* getGrantById({
 									db,
 									orgId: request.org.id,
 									grantId: args.grant_id,
-								}),
-							)
+								})
 							const profileGrant = grant
 								? null
-								: yield* legacy('findLiveProfileGrant', () =>
-										findLiveProfileGrant(db, {
+								: yield* findLiveProfileGrant(db, {
 											orgId: request.org.id,
 											grantId: args.grant_id,
-										}),
-									)
+										})
 							if (profileGrant) {
 								yield* Effect.gen(function* () {
-									const awaited1 = yield* legacy('requireProfilesCaller', () =>
-										requireProfilesCaller(ctx),
-									)
-									return yield* legacy('revokeProfileGrant', () =>
-										revokeProfileGrant(awaited1, profileGrant),
-									)
+									const awaited1 = yield* requireProfilesCaller(ctx)
+									return yield* revokeProfileGrant(awaited1, profileGrant)
 								})
 								return {
 									grant_id: profileGrant.grantId,
@@ -575,14 +554,12 @@ export const accessRevokeCapability = defineDomainCapability(
 								grant.resourceType,
 								grant.resourceId,
 							)
-							yield* legacy('softDeleteGrant', () =>
-								softDeleteGrant({
+							yield* softDeleteGrant({
 									db,
 									orgId: request.org.id,
 									grantId: grant.id,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 							return { grant_id: grant.id, revoked: true as const }
 						}),
 					)
@@ -656,24 +633,18 @@ export const accessListCapability = defineDomainCapability(
 								const resourceIds = resourceId
 									? new Set(
 											legacyFamily
-												? yield* legacy('findCredentialIdsByLegacyName', () =>
-														findCredentialIdsByLegacyName(db, request.org.id, {
+												? yield* findCredentialIdsByLegacyName(db, request.org.id, {
 															type: legacyFamily,
 															name: resourceId,
-														}),
-													)
+														})
 												: [resourceId],
 										)
 									: null
 								const profiles = yield* Effect.gen(function* () {
-									const awaited1 = yield* legacy('requireProfilesCaller', () =>
-										requireProfilesCaller(ctx),
-									)
-									return yield* legacy('listProfiles', () =>
-										listProfiles(awaited1, {
+									const awaited1 = yield* requireProfilesCaller(ctx)
+									return yield* listProfiles(awaited1, {
 											allMembers: false,
-										}),
-									)
+										})
 								})
 								return {
 									grants: profiles
@@ -710,21 +681,15 @@ export const accessListCapability = defineDomainCapability(
 							const grants =
 								legacyFamily && resourceId
 									? (yield* Effect.forEach(
-											yield* legacy('findCredentialIdsByLegacyName', () =>
-												findCredentialIdsByLegacyName(db, request.org.id, {
+											yield* findCredentialIdsByLegacyName(db, request.org.id, {
 													type: legacyFamily,
 													name: resourceId,
 												}),
-											),
 											(resourceId) =>
-												legacy('listGrants', () =>
-													listGrants({ ...filter, resourceId }),
-												),
+												listGrants({ ...filter, resourceId }),
 											{ concurrency: 'unbounded' },
 										)).flat()
-									: yield* legacy('listGrants', () =>
-											listGrants({ ...filter, resourceId: args.resource_id }),
-										)
+									: yield* listGrants({ ...filter, resourceId: args.resource_id })
 							const listed = legacyFamily
 								? grants.filter((grant) =>
 										grant.permissions.some((permission) =>

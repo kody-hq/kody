@@ -2,7 +2,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -158,10 +157,7 @@ export const refreshStripePlanForUser = Effect.fn(
 	}
 	const stripePlanRefreshedAt = now.toISOString()
 	const stripeCreditsEligible = resolved.creditsEligible ? 1 : 0
-	yield* legacy(
-		'subscription-sync.refreshStripePlanForUser.updateOrgBillingColumns',
-		() =>
-			updateOrgBillingColumns({
+	yield* updateOrgBillingColumns({
 				db: input.env.APP_DB,
 				orgId: previous.org_id,
 				setClause: `stripe_plan = ?, stripe_price_id = ?, stripe_credits_eligible = ?,
@@ -176,19 +172,14 @@ export const refreshStripePlanForUser = Effect.fn(
 				],
 				orgWhereSuffix: ' AND stripe_customer_id = ?',
 				orgWhereValues: [input.customerId],
-			}),
-	)
+			})
 	waitUntil(
 		runEdge(
-			legacy(
-				'subscription-sync.refreshStripePlanForUser.maybeSyncDiscordGuildRolesForUser',
-				() =>
-					maybeSyncDiscordGuildRolesForUser({
+			maybeSyncDiscordGuildRolesForUser({
 						env: input.env,
 						userId: input.userId,
 						stripePlan: resolved.stripePlan,
 					}),
-			),
 		),
 	)
 	const orgId = previous.org_id
@@ -209,21 +200,14 @@ export const refreshStripePlanForUser = Effect.fn(
 								recipient: typeof target,
 							) {
 								yield* Effect.gen(function* () {
-									const resolved0 = yield* legacy(
-										'subscription-sync.sendOne.readSignupOrgSlug',
-										() => readSignupOrgSlug(input.env.APP_DB, orgId),
-									)
-									return yield* legacy(
-										'subscription-sync.sendOne.sendBillingSuccessEmail',
-										() =>
-											sendBillingSuccessEmail({
+									const resolved0 = yield* readSignupOrgSlug(input.env.APP_DB, orgId)
+									return yield* sendBillingSuccessEmail({
 												env: input.env,
 												email: recipient.email,
 												userId: recipient.userId,
 												orgSlug: resolved0,
 												planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
-											}),
-									)
+											})
 								})
 							})(target),
 					}).pipe(
@@ -255,21 +239,14 @@ export const refreshStripePlanForUser = Effect.fn(
 								recipient: typeof target,
 							) {
 								yield* Effect.gen(function* () {
-									const resolved0 = yield* legacy(
-										'subscription-sync.sendOne.readSignupOrgSlug',
-										() => readSignupOrgSlug(input.env.APP_DB, orgId),
-									)
-									return yield* legacy(
-										'subscription-sync.sendOne.sendPastDueEmail',
-										() =>
-											sendPastDueEmail({
+									const resolved0 = yield* readSignupOrgSlug(input.env.APP_DB, orgId)
+									return yield* sendPastDueEmail({
 												env: input.env,
 												email: recipient.email,
 												userId: recipient.userId,
 												orgSlug: resolved0,
 												day,
-											}),
-									)
+											})
 								})
 							})(target),
 					}).pipe(
@@ -826,16 +803,12 @@ export const linkStripeCustomerFromCheckoutSessionForOrg = Effect.fn(
 	{
 		const attempt = yield* Effect.result(
 			Effect.gen(function* () {
-				yield* legacy(
-					'subscription-sync.linkStripeCustomerFromCheckoutSessionForOrg.updateOrgBillingColumns',
-					() =>
-						updateOrgBillingColumns({
+				yield* updateOrgBillingColumns({
 							db: input.env.APP_DB,
 							orgId,
 							setClause: 'stripe_customer_id = ?, updated_at = ?',
 							values: [customerId, updatedAt],
-						}),
-				)
+						})
 			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)
 		if (attempt._tag === 'Failure') {
@@ -1144,10 +1117,7 @@ export const refreshStripePlanForOrg = Effect.fn(
 	})
 	const stripePlanRefreshedAt = now.toISOString()
 	const stripeCreditsEligible = resolved.creditsEligible ? 1 : 0
-	yield* legacy(
-		'subscription-sync.refreshStripePlanForOrg.updateOrgBillingColumns',
-		() =>
-			updateOrgBillingColumns({
+	yield* updateOrgBillingColumns({
 				db: input.env.APP_DB,
 				orgId,
 				setClause: `stripe_plan = ?, stripe_price_id = ?, stripe_credits_eligible = ?,
@@ -1162,8 +1132,7 @@ export const refreshStripePlanForOrg = Effect.fn(
 				],
 				orgWhereSuffix: ' AND stripe_customer_id = ?',
 				orgWhereValues: [input.customerId],
-			}),
-	)
+			})
 
 	const previousPlan = parseStripePlanName(previous.stripe_plan)
 	const nextPlan = resolved.stripePlan
@@ -1181,21 +1150,14 @@ export const refreshStripePlanForOrg = Effect.fn(
 							recipient: typeof target,
 						) {
 							yield* Effect.gen(function* () {
-								const resolved0 = yield* legacy(
-									'subscription-sync.sendOne.readSignupOrgSlug',
-									() => readSignupOrgSlug(input.env.APP_DB, orgId),
-								)
-								return yield* legacy(
-									'subscription-sync.sendOne.sendBillingSuccessEmail',
-									() =>
-										sendBillingSuccessEmail({
+								const resolved0 = yield* readSignupOrgSlug(input.env.APP_DB, orgId)
+								return yield* sendBillingSuccessEmail({
 											env: input.env,
 											email: recipient.email,
 											userId: recipient.userId,
 											orgSlug: resolved0,
 											planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
-										}),
-								)
+										})
 							})
 						})(target),
 				}).pipe(
@@ -1227,21 +1189,14 @@ export const refreshStripePlanForOrg = Effect.fn(
 							recipient: typeof target,
 						) {
 							yield* Effect.gen(function* () {
-								const resolved0 = yield* legacy(
-									'subscription-sync.sendOne.readSignupOrgSlug',
-									() => readSignupOrgSlug(input.env.APP_DB, orgId),
-								)
-								return yield* legacy(
-									'subscription-sync.sendOne.sendPastDueEmail',
-									() =>
-										sendPastDueEmail({
+								const resolved0 = yield* readSignupOrgSlug(input.env.APP_DB, orgId)
+								return yield* sendPastDueEmail({
 											env: input.env,
 											email: recipient.email,
 											userId: recipient.userId,
 											orgSlug: resolved0,
 											day,
-										}),
-								)
+										})
 							})
 						})(target),
 				}).pipe(

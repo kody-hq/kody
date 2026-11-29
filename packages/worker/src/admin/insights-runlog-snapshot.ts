@@ -197,12 +197,10 @@ const aggregateRunLogInsights = Effect.fn(
 		input.users,
 		Effect.fnUntraced(function* (user) {
 			const tried = yield* Effect.gen(function* () {
-				const snapshot = yield* legacy('getAdminInsightsSnapshot', () =>
-					getAdminInsightsSnapshot({
+				const snapshot = yield* getAdminInsightsSnapshot({
 						env: input.env,
 						userId: user.stable_user_id,
-					}),
-				)
+					})
 				return { done: true as const, value: { user, snapshot } }
 			}).pipe(
 				recoverThrown((error) =>

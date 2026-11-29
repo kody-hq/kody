@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Duration from 'effect/Duration'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -225,9 +224,7 @@ export const searchCapabilities = Effect.fn(
 		// Clone at the Vectorize boundary — Workers may mutate the query array.
 		const qVec = [
 			...(input.queryVector ??
-				(yield* legacy('embedTextForVectorize', () =>
-					embedTextForVectorize(input.env, q),
-				))),
+				(yield* embedTextForVectorize(input.env, q))),
 		]
 		const topK = Math.min(Math.max(ids.length, input.limit * 5), 100)
 		const vectorScoreMap = new Map<string, number>()

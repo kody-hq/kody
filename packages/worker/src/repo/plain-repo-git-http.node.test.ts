@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
@@ -164,7 +165,7 @@ test('readCappedResponseText detects busy marker in a truncated error body', asy
 		},
 	})
 	const response = new Response(body, { status: 500 })
-	const text = await readCappedResponseText(response)
+	const text = await runEdge(readCappedResponseText(response))
 	expect(
 		isArtifactsGitReceivePackBusyResponse({ status: 500, bodyText: text }),
 	).toBe(true)

@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 /**
@@ -132,15 +131,11 @@ export const pinnedCredentialMismatchFor = Effect.fn(
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const stored = yield* legacy(
-		'credential-placement-approval.readStoredCredentialPlacement',
-		() =>
-			readStoredCredentialPlacement({
+	const stored = yield* readStoredCredentialPlacement({
 				db: input.env.APP_DB,
 				orgId,
 				name: names[0]!,
-			}),
-	)
+			})
 	return pinnedCredentialError({
 		credentialId: input.credentialId,
 		names,
@@ -172,15 +167,11 @@ export const loadCredentialPlacementApprovalView = Effect.fn(
 		missingNames: [],
 	}
 	for (const name of names) {
-		const stored = yield* legacy(
-			'credential-placement-approval.readStoredCredentialPlacement',
-			() =>
-				readStoredCredentialPlacement({
+		const stored = yield* readStoredCredentialPlacement({
 					db: input.env.APP_DB,
 					orgId,
 					name,
-				}),
-		)
+				})
 		const pinned = pinnedCredentialError({
 			credentialId: input.credentialId,
 			names,
@@ -191,10 +182,7 @@ export const loadCredentialPlacementApprovalView = Effect.fn(
 			view.missingNames.push(name)
 			continue
 		}
-		const optIn = yield* legacy(
-			'credential-placement-approval.readFillPlacementOptIn',
-			() => readFillPlacementOptIn(input.env.APP_DB, stored.id),
-		)
+		const optIn = yield* readFillPlacementOptIn(input.env.APP_DB, stored.id)
 		const plan = planCredentialPlacementApproval({
 			stored: stored.placement,
 			optIn,
@@ -253,10 +241,7 @@ export const approveCredentialPlacement = Effect.fn(
 			plan: CredentialPlacementApprovalPlan
 		}> = []
 		for (const name of names) {
-			const stored = yield* legacy(
-				'credential-placement-approval.readStoredCredentialPlacement',
-				() => readStoredCredentialPlacement({ db, orgId, name }),
-			)
+			const stored = yield* readStoredCredentialPlacement({ db, orgId, name })
 			const pinned = pinnedCredentialError({
 				credentialId: input.credentialId,
 				names,
@@ -264,9 +249,7 @@ export const approveCredentialPlacement = Effect.fn(
 			})
 			if (pinned) return operationResult({ ok: false, error: pinned }, 409)
 			const credential = stored
-				? yield* legacy('credential-placement-approval.getOrgCredential', () =>
-						getOrgCredential(db, orgId, stored.id),
-					)
+				? yield* getOrgCredential(db, orgId, stored.id)
 				: null
 			if (!stored || !credential?.live) {
 				return operationResult(
@@ -274,17 +257,12 @@ export const approveCredentialPlacement = Effect.fn(
 					404,
 				)
 			}
-			yield* legacy('credential-placement-approval.authorize', () =>
-				authorize(
+			yield* authorize(
 					{ env: input.env, request },
 					`${credentialPermissionFamily(credential.kind)}:write`,
 					credentialResource(request.org.id, credential),
-				),
-			)
-			const optIn = yield* legacy(
-				'credential-placement-approval.readFillPlacementOptIn',
-				() => readFillPlacementOptIn(db, credential.id),
-			)
+				)
+			const optIn = yield* readFillPlacementOptIn(db, credential.id)
 			plans.push({
 				name,
 				credentialId: credential.id,
@@ -302,18 +280,14 @@ export const approveCredentialPlacement = Effect.fn(
 				alreadyAllowed.push(entry.name)
 				continue
 			}
-			yield* legacy(
-				'credential-placement-approval.updateCredentialFields',
-				() =>
-					updateCredentialFields({
+			yield* updateCredentialFields({
 						db,
 						orgId,
 						credentialId: entry.credentialId,
 						update: { placement: entry.plan.placement },
 						audit: orgAuditWriterFromRequest(input.env, request),
 						ownerOptIn: entry.plan.optIn,
-					}),
-			)
+					})
 			approved.push(entry.name)
 		}
 		return operationResult({

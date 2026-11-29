@@ -7,7 +7,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -54,14 +53,10 @@ export const adminDeadLetterQueueAckCapability = defineDomainCapability(
 						ctx,
 						'adminDeadLetterQueueAck',
 						Effect.gen(function* () {
-							const deleted: boolean = yield* legacy(
-								'deleteParkedDeadLetterMessage',
-								() =>
-									deleteParkedDeadLetterMessage(ctx.env.APP_DB, {
+							const deleted: boolean = yield* deleteParkedDeadLetterMessage(ctx.env.APP_DB, {
 										deadLetterQueue: queue.name,
 										messageId: args.message_id,
-									}),
-							).pipe(
+									}).pipe(
 								catchThrown((error) =>
 									Effect.gen(function* () {
 										reportDeadLetterFailure({

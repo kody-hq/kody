@@ -6,7 +6,6 @@
  */
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { callMcpServerTool } from '#worker/mcp-client/hub-client.ts'
@@ -45,16 +44,14 @@ export const mcpConnectionResolver: CredentialResolver<'mcp-connection'> = {
 				return {
 					authorize: Effect.fn('mcp-resolver.authorize')(function* () {
 						yield* authorizeActorUse(call, credential.serverId)
-						yield* legacy('assertCanUseMcpServer', () =>
-							assertCanUseMcpServer({
+						yield* assertCanUseMcpServer({
 								env: input.env,
 								baseUrl: input.baseUrl,
 								userId: input.orgId,
 								serverId: credential.serverId,
 								serverName: credential.serverName,
 								packageId: input.packageStamp?.packageId ?? null,
-							}),
-						)
+							})
 					}),
 					apply: Effect.fn('mcp-resolver.apply')(() =>
 						Effect.sync(() => {
@@ -82,16 +79,14 @@ export const mcpConnectionResolver: CredentialResolver<'mcp-connection'> = {
 												})
 											})
 										return yield* Effect.gen(function* () {
-											const result = yield* legacy('callMcpServerTool', () =>
-												callMcpServerTool({
+											const result = yield* callMcpServerTool({
 													env: input.env,
 													userId: input.orgId,
 													waitUntil: credential.waitUntil,
 													serverId: credential.serverId,
 													toolName: toolCall.toolName,
 													args: toolCall.args,
-												}),
-											)
+												})
 											// A caller's accept() can still reject the payload
 											// (malformed or oversized content). That rejection
 											// is the outcome the caller sees, so it is the

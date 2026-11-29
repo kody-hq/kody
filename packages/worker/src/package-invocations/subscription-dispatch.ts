@@ -221,13 +221,11 @@ export const deliverPackageEvent = Effect.fn(
 	// package manifest must not hold webhook delivery hostage (queue retries
 	// and inline dispatch both reach this path).
 	const fanOutMcp = () =>
-		legacy('mcp-events.fanOutPackageEventToMcpSubscriptions', () =>
-			fanOutPackageEventToMcpSubscriptions({
+		fanOutPackageEventToMcpSubscriptions({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				message,
-			}),
-		).pipe(
+			}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.error('mcp-events-fan-out-failed', {
@@ -266,10 +264,7 @@ export const deliverPackageEvent = Effect.fn(
 	}) as Record<string, unknown>
 	const subscribers: PackageEventDeliveryResult['subscribers'] = []
 	const retryableInfrastructureErrors: Array<Error> = []
-	yield* legacy(
-		'dynamic-worker-evaluation-budget.runQueueableDynamicWorkerWork',
-		() =>
-			runQueueableDynamicWorkerWork(() =>
+	yield* runQueueableDynamicWorkerWork(() =>
 				runEdge(
 					Effect.gen(function* () {
 						for (const { savedPackage, subscription } of subscriptions) {
@@ -327,8 +322,7 @@ export const deliverPackageEvent = Effect.fn(
 						}
 					}),
 				),
-			),
-	)
+			)
 	// Runs before the incomplete-dispatch throw so MCP subscribers are not
 	// held hostage by a package subscriber's infrastructure retry; a queue
 	// redelivery re-sends with the same eventId for receiver dedupe.
@@ -406,14 +400,10 @@ export function createRunPackageEventTools(input: {
 			(entry) => entry.packageId === packageId && entry.sourceId,
 		)
 		if (known) return known
-		const savedPackage = yield* legacy(
-			'package-registry.getSavedPackageById',
-			() =>
-				getSavedPackageById(input.env.APP_DB, {
+		const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 					userId: ownerIdFromCaller(input.callerContext),
 					packageId,
-				}),
-		)
+				})
 		if (!savedPackage) {
 			return yield* Effect.fail(
 				new Error(
@@ -495,16 +485,12 @@ const dispatchPackageEventEffect = Effect.fn(
 		)
 	}
 	const packageOwnerId = ownerIdFromCaller(input.callerContext)
-	const sourceManifest = yield* legacy(
-		'package-registry.loadServingPackageManifestBySourceId',
-		() =>
-			loadServingPackageManifestBySourceId({
+	const sourceManifest = yield* loadServingPackageManifestBySourceId({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: packageOwnerId,
 				sourceId,
-			}),
-	)
+			})
 	const declaredEvent = listPackageEmittedEvents(sourceManifest.manifest).find(
 		(event) => event.topic === request.topic,
 	)
@@ -763,8 +749,7 @@ export const invokePackageSubscription = Effect.fn(
 	)
 	const orgId = input.savedPackage.userId
 	const scope = subscriptionEnablerScope(input.request)
-	const plan = yield* legacy('enablements.planEnablementRuns', () =>
-		planEnablementRuns({
+	const plan = yield* planEnablementRuns({
 			env: input.env,
 			orgId,
 			packageId: input.savedPackage.id,
@@ -785,8 +770,7 @@ export const invokePackageSubscription = Effect.fn(
 					}
 				: {}),
 			audience: input.audience,
-		}),
-	)
+		})
 	const runs = scope ? plan.runs : []
 	if (runs.length === 0) {
 		if (synthetic) {

@@ -446,9 +446,7 @@ const workflowRequestSource = Effect.fnUntraced(function* (
 	) {
 		return { kind: 'inherited', lineage }
 	}
-	const binding = yield* legacy('loadLiveOrgBindingForOrg', () =>
-		loadLiveOrgBindingForOrg(db, actorId, orgId),
-	)
+	const binding = yield* loadLiveOrgBindingForOrg(db, actorId, orgId)
 	if (!binding) {
 		throw ownerOutcomeWorkflowStepError(
 			`Workflow "${payload.workflowName}" cannot run: the person who started it no longer has access to its organization.`,
@@ -685,7 +683,7 @@ export const createPackageWorkflowInstanceId = Effect.fn(
 			? {}
 			: { runAt: normalizeRunAt(input.runAt) }),
 	})
-	return `pkgwf-${(yield* legacy('sha256Base64Url', () => sha256Base64Url(canonical))).slice(0, 43)}`
+	return `pkgwf-${(yield* sha256Base64Url(canonical)).slice(0, 43)}`
 })
 
 export function createPackageWorkflowPlanDate(runAt: string | Date) {
@@ -1039,16 +1037,12 @@ export const findWorkflowRunByIdempotencyKey = Effect.fn(
 	const trimmedKey = input.idempotencyKey.trim()
 	if (!trimmedKey) return null
 	const bindingName = input.bindingName ?? dynamicCallableWorkflowsBindingName
-	const projection = yield* legacy(
-		'findWorkflowProjectionByIdempotencyKey',
-		() =>
-			findWorkflowProjectionByIdempotencyKey({
+	const projection = yield* findWorkflowProjectionByIdempotencyKey({
 				env: input.env as Env,
 				userId: input.userId,
 				idempotencyKey: trimmedKey,
 				bindingName,
-			}),
-	)
+			})
 	return projection
 		? mapWorkflowProjectionToInspection(projection, input.userId)
 		: null
@@ -1059,13 +1053,11 @@ const getWorkflowRunForUser = Effect.fnUntraced(function* (input: {
 	userId: OwnerId
 	id: string
 }): Effect.fn.Return<WorkflowRunInspection | null, unknown> {
-	const projection = yield* legacy('getWorkflowProjection', () =>
-		getWorkflowProjection({
+	const projection = yield* getWorkflowProjection({
 			env: input.env as Env,
 			userId: input.userId,
 			id: input.id,
-		}),
-	)
+		})
 	return projection
 		? mapWorkflowProjectionToInspection(projection, input.userId)
 		: null
@@ -1090,13 +1082,11 @@ export const getPackageRunForUser = Effect.fn(
 	unknown
 > {
 	const env = input.env as Env
-	const projection = yield* legacy('getWorkflowProjection', () =>
-		getWorkflowProjection({
+	const projection = yield* getWorkflowProjection({
 			env,
 			userId: input.userId,
 			id: input.id,
-		}),
-	)
+		})
 	if (
 		!projection ||
 		projection.sourceType !== 'inline' ||
@@ -1241,7 +1231,7 @@ const createInlineWorkflowInstanceId = Effect.fnUntraced(function* (input: {
 			? {}
 			: { runAt: normalizeRunAt(input.runAt) }),
 	})
-	return `dynwf-${(yield* legacy('sha256Base64Url', () => sha256Base64Url(canonical))).slice(0, 43)}`
+	return `dynwf-${(yield* sha256Base64Url(canonical)).slice(0, 43)}`
 })
 
 const createDynamicCallableWorkflowInstanceId = Effect.fnUntraced(function* (
@@ -1272,13 +1262,11 @@ const projectWorkflowRun = Effect.fnUntraced(function* (input: {
 	createdAt?: string | null
 }) {
 	const env = input.env as Env
-	const existing = yield* legacy('getWorkflowProjection', () =>
-		getWorkflowProjection({
+	const existing = yield* getWorkflowProjection({
 			env,
 			userId: input.userId,
 			id: input.id,
-		}),
-	)
+		})
 	// Terminal stickiness: a later queued/running/creating write must not
 	// regress cancelled/complete/errored/terminated projections.
 	if (
@@ -1297,13 +1285,11 @@ const projectWorkflowRun = Effect.fnUntraced(function* (input: {
 		completedAt: input.completedAt,
 		createdAt: input.createdAt ?? existing?.createdAt ?? null,
 	})
-	yield* legacy('upsertWorkflowProjection', () =>
-		upsertWorkflowProjection({
+	yield* upsertWorkflowProjection({
 			env,
 			userId: input.userId,
 			projection,
-		}),
-	)
+		})
 })
 
 const updateWorkflowRunStatus = Effect.fnUntraced(function* (input: {
@@ -1400,12 +1386,10 @@ const resolveWorkflowPayload = Effect.fnUntraced(function* (input: {
 			'workflows.create requires packageId when exportName is used outside package runtime context.',
 		)
 	}
-	const savedPackage = yield* legacy('resolveSavedPackageRef', () =>
-		resolveSavedPackageRef(input.env.APP_DB, {
+	const savedPackage = yield* resolveSavedPackageRef(input.env.APP_DB, {
 			userId: input.userId,
 			ref: packageIdOrKodyId,
-		}),
-	)
+		})
 	if (!savedPackage) {
 		throw new Error(
 			`Package "${packageIdOrKodyId}" was not found or is not owned by the current user.`,
@@ -1413,12 +1397,10 @@ const resolveWorkflowPayload = Effect.fnUntraced(function* (input: {
 	}
 	const sourceRevision = input.body.sourceRevision ?? 'latest'
 	// Enqueue provenance: the revision an attempt would run if it started now.
-	const sourceRow = yield* legacy('getEntitySourceByIdForUser', () =>
-		getEntitySourceByIdForUser(input.env.APP_DB, {
+	const sourceRow = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
 			id: savedPackage.sourceId,
 			userId: input.userId,
-		}),
-	)
+		})
 	const enqueuedCommit = sourceRow?.published_commit?.trim() || null
 	if (sourceRevision === 'pinned' && !enqueuedCommit) {
 		throw new Error(
@@ -1473,9 +1455,7 @@ const resolveWorkflowExecution = Effect.fnUntraced(function* (input: {
 	const actorId = input.lineage.actor?.userId ?? null
 	if (
 		!actorId ||
-		!(yield* legacy('isExecutionContextsEnabledFor', () =>
-			isExecutionContextsEnabledFor(input.db, actorId, input.orgId),
-		))
+		!(yield* isExecutionContextsEnabledFor(input.db, actorId, input.orgId))
 	) {
 		throw new Error(
 			'workflows.create execution needs the execution-contexts feature, which is not enabled for you. Omit execution to run on Kody cloud.',
@@ -1576,13 +1556,11 @@ export const createDynamicCallableWorkflow = Effect.fn(
 		payload,
 		status: creatingWorkflowProjectionStatus,
 	})
-	const reservation = yield* legacy('reserveWorkflowProjectionSlot', () =>
-		reserveWorkflowProjectionSlot({
+	const reservation = yield* reserveWorkflowProjectionSlot({
 			env,
 			userId: input.userId,
 			projection: reservationProjection,
-		}),
-	)
+		})
 	if (!reservation.reserved) {
 		// Insert-only reserve refused to clobber queued/running/terminal.
 		return createWorkflowCreateResultFromRow(
@@ -1590,26 +1568,20 @@ export const createDynamicCallableWorkflow = Effect.fn(
 		)
 	}
 
-	const releaseCreatingReservation = legacy(
-		'deleteWorkflowProjectionIfCreating',
-		() =>
-			deleteWorkflowProjectionIfCreating({
+	const releaseCreatingReservation = deleteWorkflowProjectionIfCreating({
 				env,
 				userId: input.userId,
 				id,
-			}),
-	)
+			})
 
 	// APP_DB remains for entitlement plan lookup only (not workflow projection).
-	yield* legacy('assertWithinEntitlement', () =>
-		assertWithinEntitlement({
+	yield* assertWithinEntitlement({
 			db: input.env.APP_DB,
 			userId: payload.userId,
 			email: input.userEmail,
 			resource: 'concurrent_workflows',
 			getCurrent: () => Promise.resolve(reservation.countBeforeReservation),
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catchCause((cause) =>
 			releaseCreatingReservation.pipe(Effect.andThen(Effect.failCause(cause))),
 		),
@@ -1795,13 +1767,11 @@ export const cancelWorkflowRunForUser = Effect.fn(
 		// Missing engine instance: re-read before deciding. A concurrent create
 		// may still own a `creating` reservation; reporting cancelled here would
 		// let that create overtake with queued/running.
-		const latestMissing = yield* legacy('getWorkflowProjection', () =>
-			getWorkflowProjection({
+		const latestMissing = yield* getWorkflowProjection({
 				env,
 				userId: input.userId,
 				id: row.id,
-			}),
-		)
+			})
 		if (!latestMissing) {
 			throw new Error(
 				`Workflow run "${row.id}" disappeared while cancelling for the current user.`,
@@ -1836,13 +1806,11 @@ export const cancelWorkflowRunForUser = Effect.fn(
 	// cancelled upsert. An active straggler (`mark workflow running`) that lands
 	// after a successful cancelled projection can still flip the row back; the
 	// next listWorkflowRunsForUser refresh then projects engine `terminated`.
-	const beforeCancel = yield* legacy('getWorkflowProjection', () =>
-		getWorkflowProjection({
+	const beforeCancel = yield* getWorkflowProjection({
 			env,
 			userId: input.userId,
 			id: row.id,
-		}),
-	)
+		})
 	if (!beforeCancel) {
 		throw new Error(
 			`Workflow run "${row.id}" disappeared while cancelling for the current user.`,
@@ -1869,13 +1837,11 @@ export const cancelWorkflowRunForUser = Effect.fn(
 		completedAt: beforeCancelRun.completedAt ?? now,
 		createdAt: beforeCancelRun.createdAt,
 	})
-	const projected = yield* legacy('getWorkflowProjection', () =>
-		getWorkflowProjection({
+	const projected = yield* getWorkflowProjection({
 			env,
 			userId: input.userId,
 			id: row.id,
-		}),
-	)
+		})
 	if (!projected) {
 		throw new Error(
 			`Workflow run "${row.id}" disappeared while cancelling for the current user.`,
@@ -1923,15 +1889,13 @@ export const cancelActiveWorkflowRunsForUser = Effect.fn(
 	for (const status of workflowProjectionReservationStatuses) {
 		let cursor: string | null = null
 		do {
-			const page = yield* legacy('listWorkflowProjections', () =>
-				listWorkflowProjections({
+			const page = yield* listWorkflowProjections({
 					env,
 					userId: input.userId,
 					status,
 					cursor,
 					limit: runRecordMaxPageSize,
-				}),
-			)
+				})
 			for (const projection of page.projections) {
 				const result = yield* cancelWorkflowRunForUser({
 					env,
@@ -2006,13 +1970,11 @@ export const listWorkflowRunPageForUser = Effect.fn(
 	} as const
 
 	if (!statusFilter) {
-		const listed = yield* legacy('listWorkflowProjections', () =>
-			listWorkflowProjections({
+		const listed = yield* listWorkflowProjections({
 				...shared,
 				limit,
 				cursor,
-			}),
-		)
+			})
 		const rows = listed.projections.map((projection) =>
 			mapWorkflowProjectionToInspection(projection, input.userId),
 		)
@@ -2032,14 +1994,12 @@ export const listWorkflowRunPageForUser = Effect.fn(
 	// newest-page window of actives.
 	const [exact, activeProjections] = yield* Effect.all(
 		[
-			legacy('listWorkflowProjections', () =>
-				listWorkflowProjections({
+			listWorkflowProjections({
 					...shared,
 					status: statusFilter,
 					limit,
 					cursor,
 				}),
-			),
 			listAllActiveWorkflowProjections(shared),
 		],
 		{ concurrency: 'unbounded' },
@@ -2094,14 +2054,12 @@ const listAllActiveWorkflowProjections = Effect.fnUntraced(function* (shared: {
 	> = []
 	let cursor: string | null = null
 	do {
-		const page = yield* legacy('listWorkflowProjections', () =>
-			listWorkflowProjections({
+		const page = yield* listWorkflowProjections({
 				...shared,
 				statuses: activeWorkflowStatusValues,
 				limit: runRecordMaxPageSize,
 				cursor,
-			}),
-		)
+			})
 		projections.push(...page.projections)
 		cursor = page.nextCursor
 	} while (cursor)
@@ -2251,14 +2209,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 									// An earlier attempt killed before its finish write (CPU or
 									// memory limit) left its run row `running`.
 									if ((stepCtx?.attempt ?? 1) > 1) {
-										yield* legacy('closeStoppedWorkflowAttemptRuns', () =>
-											closeStoppedWorkflowAttemptRuns({
+										yield* closeStoppedWorkflowAttemptRuns({
 												env: self.env,
 												userId: payload.userId,
 												workflowId: event.instanceId,
 												outcome: 'retried',
-											}),
-										)
+											})
 									}
 									const invoke =
 										runPayload.sourceType === 'package'
@@ -2301,8 +2257,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 								lastError: getErrorMessage(error),
 								completedAt,
 							})
-							yield* legacy('closeStoppedWorkflowAttemptRuns', () =>
-								closeStoppedWorkflowAttemptRuns({
+							yield* closeStoppedWorkflowAttemptRuns({
 									env: self.env,
 									userId: payload.userId,
 									workflowId: event.instanceId,
@@ -2311,8 +2266,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 										? { failureHint: publishOutsideCloudAdvice() }
 										: {}),
 									waitUntil: (promise) => self.ctx.waitUntil(promise),
-								}),
-							)
+								})
 							yield* self.recordWorkflowRunUsage({
 								typedStep,
 								payload,
@@ -2335,14 +2289,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					status: 'complete',
 					completedAt,
 				})
-				yield* legacy('closeStoppedWorkflowAttemptRuns', () =>
-					closeStoppedWorkflowAttemptRuns({
+				yield* closeStoppedWorkflowAttemptRuns({
 						env: self.env,
 						userId: payload.userId,
 						workflowId: event.instanceId,
 						outcome: 'succeeded',
-					}),
-				)
+					})
 				yield* self.recordWorkflowRunUsage({
 					typedStep,
 					payload,
@@ -2394,15 +2346,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 							() => import('#worker/publish-offload/durable-publish-route.ts'),
 						)
 						return yield* Effect.gen(function* () {
-							const user = yield* legacy('resolveBackgroundMcpUser', () =>
-								resolveBackgroundMcpUser(self.env.APP_DB, payload.userId),
-							)
+							const user = yield* resolveBackgroundMcpUser(self.env.APP_DB, payload.userId)
 							const source = yield* workflowRequestSource(
 								self.env.APP_DB,
 								payload,
 							)
-							return yield* legacy('routeDurablePublishBuild', () =>
-								routeDurablePublishBuild({
+							return yield* routeDurablePublishBuild({
 									env: self.env,
 									callerContext: createMcpCallerContext({
 										baseUrl: getAppBaseUrl({ env: self.env }),
@@ -2416,8 +2365,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 									sourceId,
 									commit: enqueuedCommit,
 									requestedContext,
-								}),
-							)
+								})
 						}).pipe(
 							Effect.catchCause((cause) => {
 								const error = squashCause(cause)
@@ -2461,23 +2409,19 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				'publish pushed head',
 				reconciledPushPublishStepDoConfig,
 				() =>
-					legacy('publishReconciledPush', () =>
-						publishReconciledPush({
+					publishReconciledPush({
 							env: self.env,
 							userId: payload.userId,
 							params,
 						}),
-					),
 			).pipe(
 				Effect.catchCause((cause) =>
 					stepDo(typedStep, 'back off pushed head', workflowStepDoConfig, () =>
-						legacy('backOffReconciledPush', () =>
-							backOffReconciledPush({
+						backOffReconciledPush({
 								env: self.env,
 								userId: payload.userId,
 								params,
-							}),
-						).pipe(Effect.as({ ok: true })),
+							}).pipe(Effect.as({ ok: true })),
 					).pipe(Effect.andThen(Effect.failCause(cause))),
 				),
 			)) as Awaited<ReturnType<typeof publishReconciledPush>>
@@ -2499,9 +2443,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		return Effect.gen(function* () {
 			const { runPackageCheckWorkflow, readPackageCheckRunParams } =
 				yield* legacy('import', () => import('./package-check-run.ts'))
-			const user = yield* legacy('resolveBackgroundMcpUser', () =>
-				resolveBackgroundMcpUser(self.env.APP_DB, payload.userId),
-			)
+			const user = yield* resolveBackgroundMcpUser(self.env.APP_DB, payload.userId)
 			const source = yield* workflowRequestSource(self.env.APP_DB, payload)
 			const callerContext = createMcpCallerContext({
 				baseUrl: getAppBaseUrl({ env: self.env }),
@@ -2554,8 +2496,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				() =>
 					Effect.gen(function* () {
 						const nowMs = yield* Clock.currentTimeMillis
-						yield* legacy('recordUsage', () =>
-							recordUsage(self.env, {
+						yield* recordUsage(self.env, {
 								userId: input.payload.userId,
 								eventType: 'workflow_run',
 								entityId: input.instanceId,
@@ -2564,8 +2505,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 								...(errorName ? { errorName } : {}),
 								actorUserId: '',
 								automationSource: 'schedule',
-							}),
-						)
+							})
 						return { ok: true }
 					}),
 			)
@@ -2586,13 +2526,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			const { userId, sourceId } = input
 			if (!sourceId) return
 			const tokenExpiresAt = yield* nowIso
-			yield* legacy('markEntitySourcePendingExternalReconcile', () =>
-				markEntitySourcePendingExternalReconcile(self.env.APP_DB, {
+			yield* markEntitySourcePendingExternalReconcile(self.env.APP_DB, {
 					id: sourceId,
 					userId,
 					tokenExpiresAt,
-				}),
-			).pipe(
+				}).pipe(
 				Effect.asVoid,
 				Effect.catchCause((cause) =>
 					Effect.sync(() => {
@@ -2618,15 +2556,13 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		return Effect.gen(function* () {
 			if (!input.willRetry || !input.runId) return
 			const runId = input.runId
-			yield* legacy('updateRunErrorTriage', () =>
-				updateRunErrorTriage({
+			yield* updateRunErrorTriage({
 					env: self.env,
 					userId: input.userId,
 					runId,
 					errorTriage: 'ignored',
 					triageNote: workflowStepWillRetryTriageNote,
-				}),
-			).pipe(
+				}).pipe(
 				Effect.asVoid,
 				Effect.catchCause((cause) =>
 					Effect.sync(() => {
@@ -2681,8 +2617,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				// successful results. Keyed invoke would replay a sandbox timeout
 				// on retry (~ms) instead of re-executing. The background budget
 				// replaces the 90s interactive export cap.
-				const response = yield* legacy('invokePackageExport', () =>
-					invokePackageExport({
+				const response = yield* invokePackageExport({
 						env: self.env,
 						baseUrl: getAppBaseUrl({
 							env: self.env,
@@ -2739,8 +2674,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 								}
 							},
 						},
-					}),
-				)
+					})
 				logs = readWorkflowInvocationLogs(response.body)
 				const errorCode = readWorkflowInvocationErrorCode(response)
 				if (errorCode === accountSuspendedErrorCode) {
@@ -2761,15 +2695,13 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					status: response.status,
 					body: toJsonSafeValue(response.body),
 				}
-				yield* legacy('finishRunRecord', () =>
-					finishRunRecord({
+				yield* finishRunRecord({
 						env: self.env,
 						handle: runHandle,
 						status: 'success',
 						logs,
 						result: response.body['result'],
-					}),
-				)
+					})
 				return result
 			})
 			return yield* attempt.pipe(
@@ -2780,8 +2712,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 						// that run open, like a moved pinned revision. Other failures still
 						// retry up to the step limit.
 						const willRetry = attemptWillRetry(error, stepCtx)
-						yield* legacy('finishRunRecord', () =>
-							finishRunRecord({
+						yield* finishRunRecord({
 								env: self.env,
 								handle: runHandle,
 								status: 'error',
@@ -2789,8 +2720,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 								error,
 								// Only the attempt that ends the workflow notifies subscribers.
 								skipErrorSubscriptions: willRetry,
-							}),
-						)
+							})
 						yield* self.markRetryableWorkflowRunIgnored({
 							userId: payload.userId,
 							runId: runHandle?.id,
@@ -2827,9 +2757,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			const waitUntil = (promise: Promise<unknown>) => {
 				self.ctx.waitUntil(promise)
 			}
-			const user = yield* legacy('resolveBackgroundMcpUser', () =>
-				resolveBackgroundMcpUser(self.env.APP_DB, payload.userId),
-			)
+			const user = yield* resolveBackgroundMcpUser(self.env.APP_DB, payload.userId)
 			const storageContext = packageContext
 				? {
 						sessionId: null,
@@ -2884,8 +2812,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			const durablePublish =
 				isPublishWorkflow(payload) && isDurablePublishWorkflowCode(payload.code)
 			const attempt = Effect.gen(function* () {
-				const result = yield* legacy('runModuleWithRegistry', () =>
-					runModuleWithRegistry(
+				const result = yield* runModuleWithRegistry(
 						self.env,
 						callerContext,
 						payload.code,
@@ -2913,8 +2840,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 									}
 								: {}),
 						},
-					),
-				)
+					)
 				logs = result.logs
 				if (result.error) {
 					const message = getErrorMessage(result.error)
@@ -2976,15 +2902,13 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					}
 					value = publish as unknown as JsonValue
 				}
-				yield* legacy('finishRunRecord', () =>
-					finishRunRecord({
+				yield* finishRunRecord({
 						env: self.env,
 						handle: runHandle,
 						status: 'success',
 						logs,
 						result: value,
-					}),
-				)
+					})
 				return value
 			})
 			return yield* attempt.pipe(
@@ -2992,14 +2916,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					Effect.gen(function* () {
 						let error = squashCause(cause)
 						if (durablePublish && !isAccountSuspendedError(error)) {
-							const state = yield* legacy('describeDurablePublishState', () =>
-								describeDurablePublishState({
+							const state = yield* describeDurablePublishState({
 									env: self.env,
 									userId: payload.userId,
 									sourceId: packageContext?.sourceId,
 									commit: payload.enqueuedCommit,
-								}),
-							)
+								})
 							const errorMessage = getErrorMessage(error)
 							const resetMessage =
 								getDurableObjectIsolateResourceLimitResetMessage(error)
@@ -3032,8 +2954,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 							}
 						}
 						const willRetry = attemptWillRetry(error, stepCtx)
-						yield* legacy('finishRunRecord', () =>
-							finishRunRecord({
+						yield* finishRunRecord({
 								env: self.env,
 								handle: runHandle,
 								status: 'error',
@@ -3047,8 +2968,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 											)
 										: error,
 								skipErrorSubscriptions: willRetry,
-							}),
-						)
+							})
 						yield* self.markRetryableWorkflowRunIgnored({
 							userId: payload.userId,
 							runId: runHandle?.id,

@@ -1,6 +1,5 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -61,9 +60,7 @@ export const handleAgentClaimPost = Effect.fn(
 		{ concurrency: 'unbounded' },
 	)
 	if (!isSameOriginPost(request)) {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return new Response('Forbidden', { status: 403 })
 	}
 	const env = getStartRequestEnv()
@@ -87,9 +84,7 @@ export const handleAgentClaimPost = Effect.fn(
 				)
 			: null
 	if (!form) {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return new Response('Unsupported form submission', { status: 415 })
 	}
 	const attemptToken = String(form.get('claim_attempt_token') ?? '').trim()
@@ -100,15 +95,12 @@ export const handleAgentClaimPost = Effect.fn(
 	if (attemptToken) {
 		location.searchParams.set('claim_attempt_token', attemptToken)
 	}
-	const user = yield* legacy('readAuthenticatedAppUser', () =>
-		readAuthenticatedAppUser(request, env),
-	)
+	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) return seeOther(location)
 	if (decisionValue !== 'approve' && decisionValue !== 'deny') {
 		return new Response('Unknown decision', { status: 400 })
 	}
-	const result = yield* legacy('decideAgentClaimForPerson', () =>
-		decideAgentClaimForPerson({
+	const result = yield* decideAgentClaimForPerson({
 			request,
 			env,
 			user: { personId: user.mcpUser.userId, email: user.email },
@@ -116,8 +108,7 @@ export const handleAgentClaimPost = Effect.fn(
 			userCode: userCode || null,
 			decision: decisionValue,
 			orgSlug: orgValue || null,
-		}),
-	)
+		})
 	if (result.kind === 'approved' || result.kind === 'denied') {
 		const done = new URL('/agent/claim', request.url)
 		done.searchParams.set('result', result.kind)

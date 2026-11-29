@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { loadAdminUserByTarget } from '#worker/admin/users-data.ts'
 import { listAdminUserOrgMemberships } from '#worker/admin/orgs-data.ts'
@@ -63,13 +62,9 @@ export const adminUserGetCapability = defineDomainCapability(
 					ctx,
 					'adminUserGet',
 					Effect.gen(function* () {
-						const user = yield* legacy('loadAdminUserByTarget', () =>
-							loadAdminUserByTarget(ctx.env.APP_DB, args),
-						)
+						const user = yield* loadAdminUserByTarget(ctx.env.APP_DB, args)
 						if (!user) return { user: null }
-						const orgs = yield* legacy('listAdminUserOrgMemberships', () =>
-							listAdminUserOrgMemberships(ctx.env.APP_DB, user.stableUserId),
-						)
+						const orgs = yield* listAdminUserOrgMemberships(ctx.env.APP_DB, user.stableUserId)
 						return {
 							user: {
 								...user,

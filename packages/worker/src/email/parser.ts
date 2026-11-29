@@ -3,7 +3,6 @@ import {
 	outboundCause,
 	outbound,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	loadPostalMime,
 	type PostalMimeAddress as PostalAddress,
@@ -210,10 +209,7 @@ export function mergePreparedInboundParse(
 export const parseForwardableEmailRawMime = Effect.fn(
 	'parser.parseForwardableEmailRawMime',
 )(function* (message: ForwardableEmailMessage, rawMime: string) {
-	const PostalMime = yield* legacy(
-		'parser.parseForwardableEmailRawMime.loadPostalMime',
-		() => loadPostalMime(),
-	)
+	const PostalMime = yield* loadPostalMime()
 	const parsed = yield* outbound(
 		'parser.parseForwardableEmailRawMime.parse',
 		() =>

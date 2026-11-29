@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Effect from 'effect/Effect'
 import {
@@ -84,9 +83,7 @@ export const readPublishedCommitForPackage = Effect.fn(
 	ownerUserId: OwnerId | string
 	sourceId: string
 }) {
-	const source = yield* legacy('entity-sources.getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, input.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.ownerUserId) return null
 	return source.published_commit ?? null
 })

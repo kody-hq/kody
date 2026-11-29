@@ -129,10 +129,7 @@ export const resolveBillingOrgAccess = Effect.fn(
 	const { env } = input
 	const slug = normalizeOrgSlug(input.org)
 	const binding = /^[a-z0-9_-]+$/.test(slug)
-		? yield* legacy(
-				'checkout-link.resolveBillingOrgAccess.loadOrgBindingForSlug',
-				() => loadOrgBindingForSlug(env.APP_DB, input.userId, slug),
-			)
+		? yield* loadOrgBindingForSlug(env.APP_DB, input.userId, slug)
 		: null
 	// An outside collaborator (a grant, no membership) is not told the
 	// organization exists.
@@ -144,9 +141,7 @@ export const resolveBillingOrgAccess = Effect.fn(
 	{
 		const attempt = yield* Effect.result(
 			Effect.gen(function* () {
-				yield* legacy('checkout-link.resolveBillingOrgAccess.authorize', () =>
-					authorize({ env, request }, 'billing:write'),
-				)
+				yield* authorize({ env, request }, 'billing:write')
 			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)
 		if (attempt._tag === 'Failure') {

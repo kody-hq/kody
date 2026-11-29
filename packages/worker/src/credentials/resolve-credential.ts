@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * The one door for using an org credential: `resolveCredential`.
  *
@@ -115,10 +114,10 @@ function bridgeResolver<U extends CredentialUse>(
 	return {
 		...resolver,
 		resolve: (call) =>
-			legacy('resolver.resolve', () => resolver.resolve(call)).pipe(
+			resolver.resolve(call).pipe(
 				Effect.map((handle) => ({
-					authorize: () => legacy('handle.authorize', () => handle.authorize()),
-					apply: () => legacy('handle.apply', () => handle.apply()),
+					authorize: () => handle.authorize(),
+					apply: () => handle.apply(),
 				})),
 			),
 	}
@@ -248,15 +247,13 @@ const resolveWith = Effect.fn('resolve-credential.resolveWith')(function* <
 		const packageId = input.packageStamp?.packageId ?? null
 		const reference = credentialUseNeedReference(credential)
 		if (packageId && reference) {
-			yield* legacy('assertCredentialUsesDeclared', () =>
-				assertCredentialUsesDeclared({
+			yield* assertCredentialUsesDeclared({
 					env: input.env,
 					request: input.actor,
 					orgId: input.orgId,
 					packageId,
 					references: [reference],
-				}),
-			)
+				})
 		}
 		const handle = yield* resolver.resolve({ input, credential, subject })
 		yield* handle.authorize()
@@ -268,15 +265,13 @@ const resolveWith = Effect.fn('resolve-credential.resolveWith')(function* <
 				audit(credentialResolutionOutcomeForError(error))
 				const enablementId = enablementIdOf(input.actor)
 				if (enablementId && error instanceof AuthorizationError) {
-					yield* legacy('pauseEnablementOnDenial', () =>
-						pauseEnablementOnDenial({
+					yield* pauseEnablementOnDenial({
 							db: input.env.APP_DB,
 							orgId: input.orgId,
 							enablementId,
 							error,
 							credentialResourceType: subject.resourceType,
-						}),
-					)
+						})
 				}
 				return yield* Effect.fail(error)
 			}),
@@ -586,9 +581,7 @@ const assertActorHasOrgAccess = Effect.fn(
 		check = yield* Effect.cached(
 			Effect.gen(function* () {
 				const hasAccess =
-					(yield* legacy('loadOrgBindingForOrg', () =>
-						loadOrgBindingForOrg(input.env.APP_DB, person.userId, input.orgId),
-					)) !== null
+					(yield* loadOrgBindingForOrg(input.env.APP_DB, person.userId, input.orgId)) !== null
 				if (hasAccess) return
 				return yield* Effect.fail(
 					new AuthorizationError({

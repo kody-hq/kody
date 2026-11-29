@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	listScopeIncludes,
 	loadResourceListScope,
@@ -48,19 +47,15 @@ export const jobListCapability = defineDomainCapability(
 				const request = requireMcpRequest(ctx.callerContext)
 				const [inspection, scope] = yield* Effect.all(
 					[
-						legacy('inspectJobsForUser', () =>
-							inspectJobsForUser({
+						inspectJobsForUser({
 								env: ctx.env,
 								userId: ownerIdFromCaller(ctx.callerContext),
 							}),
-						),
-						legacy('loadResourceListScope', () =>
-							loadResourceListScope(
+						loadResourceListScope(
 								{ env: ctx.env, request },
 								'job:read',
 								'job',
 							),
-						),
 					],
 					{ concurrency: 'unbounded' },
 				)
@@ -71,17 +66,13 @@ export const jobListCapability = defineDomainCapability(
 					visibleJobs,
 					(job) =>
 						Effect.gen(function* () {
-							const enablementHint = yield* legacy(
-								'resolveCronJobEnablementHint',
-								() =>
-									resolveCronJobEnablementHint({
+							const enablementHint = yield* resolveCronJobEnablementHint({
 										env: ctx.env,
 										orgId: ownerIdFromCaller(ctx.callerContext),
 										jobId: job.id,
 										jobName: job.name,
 										enabled: job.enabled,
-									}),
-							)
+									})
 							return buildJobInspectionOutput(job, {
 								recentRuns: [],
 								enablementHint,

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { packageJobIdPrefix } from '@kody-internal/shared/jobs/package-job-id.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { isSecretExpired } from '@kody-internal/shared/secret-expires-at.ts'
@@ -98,9 +97,7 @@ const listInaccessibleSecretMatches = Effect.fn(
 				.filter((packageId) => packageId.length > 0),
 		),
 	]
-	const orgSlug = yield* legacy('orgs.getOrgById', () =>
-		getOrgById(input.env.APP_DB, ownerIdFromStored(input.userId)),
-	).pipe(
+	const orgSlug = yield* getOrgById(input.env.APP_DB, ownerIdFromStored(input.userId)).pipe(
 		Effect.map((org) => org?.slug.trim() || null),
 		Effect.catch(() => Effect.succeed(null as string | null)),
 	)
@@ -109,12 +106,10 @@ const listInaccessibleSecretMatches = Effect.fn(
 	yield* Effect.forEach(
 		packageIds,
 		(packageId) =>
-			legacy('package-registry.getSavedPackageById', () =>
-				getSavedPackageById(input.env.APP_DB, {
+			getSavedPackageById(input.env.APP_DB, {
 					userId: input.userId,
 					packageId,
-				}),
-			).pipe(
+				}).pipe(
 				Effect.tap((savedPackage) =>
 					Effect.sync(() => {
 						if (savedPackage?.kodyId) {

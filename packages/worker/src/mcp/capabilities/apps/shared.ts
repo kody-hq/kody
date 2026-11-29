@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -88,12 +87,10 @@ export const requirePackageRealtimeContext: (input: {
 	// saved_packages.user_id and realtime DO names are org-keyed (ADR 0060/0063).
 	const ownerOrgId =
 		input.callerContext.request?.org.id ?? personalOrgIdForPerson(user)
-	const savedPackage = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 			userId: ownerOrgId,
 			packageId,
-		}),
-	)
+		})
 	if (!savedPackage || !savedPackage.hasApp) {
 		return yield* Effect.fail(
 			new McpCallerError(

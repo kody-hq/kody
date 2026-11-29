@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -47,9 +46,7 @@ const ownerFor: (
 )(function* (ctx: CapabilityContext, scope: SessionInsightsScope) {
 	const request = requireMcpRequest(ctx.callerContext)
 	if (scope === 'org') {
-		yield* legacy('authorize', () =>
-			authorize({ env: ctx.env, request }, 'org:write'),
-		)
+		yield* authorize({ env: ctx.env, request }, 'org:write')
 		return { orgId: request.org.id }
 	}
 	if (!request.actor) {
@@ -115,16 +112,12 @@ export const sessionInsightsGetCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const owner = yield* ownerFor(ctx, args.scope)
 				const now = new Date(yield* Clock.currentTimeMillis)
-				const view = yield* legacy('loadSessionInsights', () =>
-					loadSessionInsights(ctx.env.APP_DB, {
+				const view = yield* loadSessionInsights(ctx.env.APP_DB, {
 						owner,
 						now,
-					}),
-				)
+					})
 				return {
-					session_analytics: yield* legacy('loadOrgSessionAnalyticsState', () =>
-						loadOrgSessionAnalyticsState(ctx.env.APP_DB, owner.orgId),
-					),
+					session_analytics: yield* loadOrgSessionAnalyticsState(ctx.env.APP_DB, owner.orgId),
 					scope: args.scope,
 					window_days: view.windowDays,
 					summary: {
@@ -197,8 +190,7 @@ export const sessionInsightsDeleteCapability = defineDomainCapability(
 					)
 				}
 				const owner = yield* ownerFor(ctx, args.scope)
-				const deleted = yield* legacy('deleteSessionInsights', () =>
-					deleteSessionInsights(ctx.env.APP_DB, {
+				const deleted = yield* deleteSessionInsights(ctx.env.APP_DB, {
 						owner,
 						...(args.entry
 							? {
@@ -210,8 +202,7 @@ export const sessionInsightsDeleteCapability = defineDomainCapability(
 									},
 								}
 							: {}),
-					}),
-				)
+					})
 				return { scope: args.scope, deleted_rows: deleted.deletedRows }
 			})
 		},
@@ -257,16 +248,12 @@ export const packageSessionInsightsCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const request = requireMcpRequest(ctx.callerContext)
-				const savedPackage = yield* legacy('getSavedPackageById', () =>
-					getSavedPackageById(ctx.env.APP_DB, {
+				const savedPackage = yield* getSavedPackageById(ctx.env.APP_DB, {
 						userId: request.org.id,
 						packageId: args.package_id,
-					}),
-				)
+					})
 				const access = savedPackage
-					? yield* legacy('computeEffectivePermissions', () =>
-							computeEffectivePermissions({ env: ctx.env, request }),
-						)
+					? yield* computeEffectivePermissions({ env: ctx.env, request })
 					: null
 				if (
 					!savedPackage ||
@@ -282,12 +269,10 @@ export const packageSessionInsightsCapability = defineDomainCapability(
 					)
 				}
 				const now = new Date(yield* Clock.currentTimeMillis)
-				const insights = yield* legacy('loadPackageSessionInsights', () =>
-					loadPackageSessionInsights(ctx.env.APP_DB, {
+				const insights = yield* loadPackageSessionInsights(ctx.env.APP_DB, {
 						packageId: savedPackage.id,
 						now,
-					}),
-				)
+					})
 				if (!insights.available) {
 					return {
 						available: false,

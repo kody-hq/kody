@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Result from 'effect/Result'
@@ -234,17 +233,13 @@ export const recordToggleAudit = Effect.fn('toggle-audit.recordToggleAudit')(
 		{
 			const attempt1 = yield* Effect.exit(
 				Effect.gen(function* () {
-					yield* legacy(
-						'toggle-audit.recordToggleAudit.recordOrgAuditEvent',
-						() =>
-							recordOrgAuditEvent(writer, {
+					yield* recordOrgAuditEvent(writer, {
 								orgId: input.orgId,
 								action: toggleAuditActions[input.resource],
 								resourceType: input.resource,
 								resourceId: input.resourceId,
 								details,
-							}),
-					)
+							})
 					return true
 				}),
 			)
@@ -391,10 +386,7 @@ export const deliverPlannedEnablementToggle = Effect.fn(
 	'toggle-audit.deliverPlannedEnablementToggle',
 )(function* (planned: PlannedEnablementToggle | null) {
 	if (!planned) return
-	yield* legacy(
-		'toggle-audit.deliverPlannedEnablementToggle.commitOrgAuditOutbox',
-		() => commitOrgAuditOutbox(planned.writer, planned.plan),
-	)
+	yield* commitOrgAuditOutbox(planned.writer, planned.plan)
 })
 
 export type ToggleAuditEntry = {

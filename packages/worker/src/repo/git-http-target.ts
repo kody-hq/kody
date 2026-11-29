@@ -1,5 +1,4 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import {
 	apiTokenScopeIncludes,
@@ -98,23 +97,17 @@ export const resolveGitHttpTargetAccess = Effect.fn(
 		return null
 	}
 
-	const identity = yield* legacy(
-		'identity.findPublicOwnerIdentityByHandle',
-		() =>
-			findPublicOwnerIdentityByHandle({
+	const identity = yield* findPublicOwnerIdentityByHandle({
 				db: input.env.APP_DB,
 				handle: input.ownerHandle,
-			}),
-	)
+			})
 	if (!identity) return null
 
-	const packagePage = yield* legacy('community.resolvePackagePageUrl', () =>
-		resolvePackagePageUrl({
+	const packagePage = yield* resolvePackagePageUrl({
 			db: input.env.APP_DB,
 			username: identity.handle,
 			kodyId: input.repoName,
-		}),
-	)
+		})
 	if (packagePage?.kind === 'package' && packagePage.savedPackage) {
 		const savedPackage = packagePage.savedPackage
 		const access = yield* loadScopedPackageAccess({
@@ -158,14 +151,12 @@ export const resolveGitHttpTargetAccess = Effect.fn(
 				} satisfies ResolvedGitHttpTarget
 			}
 		} else {
-			const canView = yield* legacy('app.viewerCanReadSavedPackage', () =>
-				viewerCanReadSavedPackage({
+			const canView = yield* viewerCanReadSavedPackage({
 					env: input.env,
 					viewer: input.viewer,
 					ownerId: packagePage.userId,
 					packageId: savedPackage.id,
-				}),
-			)
+				})
 			if (canView && canRead) {
 				const source = yield* getEntitySourceByEntity(input.env.APP_DB, {
 					userId: packagePage.userId,
@@ -188,12 +179,10 @@ export const resolveGitHttpTargetAccess = Effect.fn(
 		}
 	}
 
-	const userRepo = yield* legacy('repo.getUserRepoByName', () =>
-		getUserRepoByName(input.env.APP_DB, {
+	const userRepo = yield* getUserRepoByName(input.env.APP_DB, {
 			userId: identity.ownerId,
 			name: input.repoName,
-		}),
-	)
+		})
 	if (!userRepo) return null
 	const access = yield* loadScopedPackageAccess({
 		env: input.env,
@@ -249,16 +238,13 @@ const loadScopedPackageAccess = Effect.fn('repo.loadScopedPackageAccess')(
 		scopes: ReadonlyArray<ApiTokenScope> | null
 	}): Effect.fn.Return<EffectivePermissions | null, unknown> {
 		// Bind to the resource owner's org — not token.org_id / MCP login org.
-		const binding = yield* legacy('orgs.loadOrgBindingForOrg', () =>
-			loadOrgBindingForOrg(
+		const binding = yield* loadOrgBindingForOrg(
 				input.env.APP_DB,
 				input.viewer.userId,
 				input.ownerId,
-			),
-		)
+			)
 		if (!binding) return null
-		return yield* legacy('authorization.computeEffectivePermissions', () =>
-			computeEffectivePermissions({
+		return yield* computeEffectivePermissions({
 				env: input.env,
 				request: deriveRequestContext({
 					user: input.viewer,
@@ -266,7 +252,6 @@ const loadScopedPackageAccess = Effect.fn('repo.loadScopedPackageAccess')(
 					orgBinding: binding,
 					scopes: input.scopes,
 				}),
-			}),
-		)
+			})
 	},
 )

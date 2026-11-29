@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -123,14 +122,10 @@ export const implicitUserSecretReadAccessKind = Effect.fn(
 }) {
 	const db = input.env.APP_DB
 	const cacheKey = `${input.userId}\0${input.packageId}`
-	return yield* legacy(
-		'secrets-package-access.inflightImplicitUserSecretAccess',
-		() =>
-			inflightImplicitUserSecretAccess.for(db).getOrCreate({
+	return yield* inflightImplicitUserSecretAccess.for(db).getOrCreate({
 				cacheKey,
 				create: () => runEdge(loadImplicitUserSecretReadAccess(input)),
-			}),
-	)
+			})
 })
 
 const loadImplicitUserSecretReadAccess = Effect.fn(
@@ -140,14 +135,10 @@ const loadImplicitUserSecretReadAccess = Effect.fn(
 	userId: OwnerId
 	packageId: string
 }) {
-	const savedPackage = yield* legacy(
-		'package-registry.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.userId,
 				packageId: input.packageId,
-			}),
-	)
+			})
 	if (!savedPackage) return null
 	return yield* savedPackageImplicitUserSecretReadAccessKind({
 		db: input.env.APP_DB,
@@ -163,14 +154,10 @@ export const savedPackageImplicitUserSecretReadAccessKind = Effect.fn(
 	userId: OwnerId
 	savedPackage: SavedPackageRecord
 }) {
-	const communityFork = yield* legacy(
-		'community.getCommunityForkByForkedPackageId',
-		() =>
-			getCommunityForkByForkedPackageId(input.db, {
+	const communityFork = yield* getCommunityForkByForkedPackageId(input.db, {
 				forkerUserId: input.userId,
 				forkedPackageId: input.savedPackage.id,
-			}),
-	)
+			})
 	if (!communityFork) return 'self_authored' as const
 	return communityFork.adoptedAt ? ('adopted' as const) : null
 })
@@ -193,9 +180,7 @@ export const resolveSecretPageOrgSlug = Effect.fn(
 	orgSlug?: string | null
 	caller?: Parameters<typeof secretPageOrgSlugFromCaller>[0]
 }) {
-	const fromOrg = yield* legacy('orgs.getOrgById', () =>
-		getOrgById(input.db, input.userId),
-	).pipe(
+	const fromOrg = yield* getOrgById(input.db, input.userId).pipe(
 		Effect.map((org) => org?.slug?.trim() || null),
 		// Test doubles that do not model orgs keep the provided or username slug.
 		Effect.catch(() => Effect.succeed(null as string | null)),
@@ -225,12 +210,10 @@ const lockedPackageNames = Effect.fn(
 		0,
 		maxLockedPackageNamesInError,
 	)) {
-		const saved = yield* legacy('package-registry.getSavedPackageById', () =>
-			getSavedPackageById(input.db, {
+		const saved = yield* getSavedPackageById(input.db, {
 				userId: input.userId,
 				packageId,
-			}),
-		).pipe(
+			}).pipe(
 			// The refusal stands without the name.
 			Effect.catch(() => Effect.succeed(null)),
 		)
@@ -399,17 +382,13 @@ export const assertPackageCanAccessResolvedSecret = Effect.fn(
 					},
 				})
 				if (
-					yield* legacy(
-						'credentials.allowDuringAllowedPackagesSafetyWindow',
-						() =>
-							allowDuringAllowedPackagesSafetyWindow({
+					yield* allowDuringAllowedPackagesSafetyWindow({
 								env: input.env,
 								ownerId: String(input.userId),
 								credentialId,
 								packageId,
 								accessKind: implicitKind,
-							}),
-					)
+							})
 				) {
 					return
 				}
@@ -417,12 +396,10 @@ export const assertPackageCanAccessResolvedSecret = Effect.fn(
 		}
 	}
 
-	savedPackage ??= yield* legacy('package-registry.getSavedPackageById', () =>
-		getSavedPackageById(input.env.APP_DB, {
+	savedPackage ??= yield* getSavedPackageById(input.env.APP_DB, {
 			userId: input.userId,
 			packageId,
-		}),
-	)
+		})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new PackageSecretAccessDeniedError(
@@ -559,29 +536,21 @@ export const loadPackageSecretMounts = Effect.fn(
 	userId: OwnerId
 	packageId: string
 }) {
-	const savedPackage = yield* legacy(
-		'package-registry.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.userId,
 				packageId: input.packageId,
-			}),
-	)
+			})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new Error(`Saved package "${input.packageId}" was not found.`),
 		)
 	}
-	const loaded = yield* legacy(
-		'package-registry.loadPackageManifestBySourceId',
-		() =>
-			loadPackageManifestBySourceId({
+	const loaded = yield* loadPackageManifestBySourceId({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.userId,
 				sourceId: savedPackage.sourceId,
-			}),
-	)
+			})
 	return {
 		savedPackage: {
 			id: savedPackage.id,
@@ -608,14 +577,10 @@ export const findMissingPackageApprovals = Effect.fn(
 	mounts: Record<string, SecretMountDefinition>
 	storageContext: McpCallerContext['storageContext']
 }) {
-	const savedPackage = yield* legacy(
-		'package-registry.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.userId,
 				packageId: input.packageId,
-			}),
-	)
+			})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new Error(`Saved package "${input.packageId}" was not found.`),
@@ -630,9 +595,7 @@ export const findMissingPackageApprovals = Effect.fn(
 	// list, and not while the #4129 safety window allows them anyway.
 	const implicitCoversNonEmptyLists =
 		implicit &&
-		(yield* legacy('credentials.isAllowedPackagesSafetyWindowActive', () =>
-			isAllowedPackagesSafetyWindowActive({ db: input.env.APP_DB }),
-		))
+		(yield* isAllowedPackagesSafetyWindowActive({ db: input.env.APP_DB }))
 
 	const storageContext = {
 		sessionId: input.storageContext?.sessionId ?? null,

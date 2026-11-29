@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { readNonEmptyTrimmedString } from '#app/request-body.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -42,41 +41,30 @@ export const setCredentialHosts = Effect.fn(
 	const request = input.user.request
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	return yield* Effect.gen(function* () {
-		const credential = yield* legacy(
-			'credential-host-mutation.getOrgCredential',
-			() => getOrgCredential(input.env.APP_DB, orgId, credentialId),
-		)
+		const credential = yield* getOrgCredential(input.env.APP_DB, orgId, credentialId)
 		if (!credential?.live) {
-			yield* legacy('credential-host-mutation.authorize', () =>
-				authorize(
+			yield* authorize(
 					{ env: input.env, request },
 					'secret:write',
 					missingCredentialResource(request.org.id, credentialId),
-				),
-			)
+				)
 			return operationResult(
 				{ ok: false, error: 'No credential with that id in this org.' },
 				404,
 			)
 		}
-		yield* legacy('credential-host-mutation.authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env: input.env, request },
 				`${credentialPermissionFamily(credential.kind)}:write`,
 				credentialResource(request.org.id, credential),
-			),
-		)
-		const updated = yield* legacy(
-			'credential-host-mutation.updateCredentialHosts',
-			() =>
-				updateCredentialHosts({
+			)
+		const updated = yield* updateCredentialHosts({
 					db: input.env.APP_DB,
 					orgId,
 					credentialId: credential.id,
 					hosts: parsed.hosts,
 					audit: orgAuditWriterFromRequest(input.env, request),
-				}),
-		)
+				})
 		return operationResult({
 			ok: true,
 			...updated,

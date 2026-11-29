@@ -1,9 +1,6 @@
-// effect-edge: Promise callbacks and execution context handoffs
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { maxConcurrentDynamicWorkerEvaluationsPerRequest } from '#worker/dynamic-worker-evaluation-budget.ts'
@@ -59,8 +56,7 @@ const recordUserInboundUsageRollup = Effect.fn(
 }) {
 	// Keep this aggregate in Analytics Engine; D1 has no USER delivery graph.
 	if (!input.env.USAGE_EVENTS) return 'suppressed' as const
-	yield* legacy('recordUsage', () =>
-		recordUsage(input.env, {
+	yield* recordUsage(input.env, {
 			userId: input.userId,
 			eventType: 'email_received',
 			entityId: input.deliveryId,
@@ -70,8 +66,7 @@ const recordUserInboundUsageRollup = Effect.fn(
 			timestamp: input.now.toISOString(),
 			actorUserId: '',
 			automationSource: 'email',
-		}),
-	)
+		})
 	return 'recorded' as const
 })
 
@@ -163,14 +158,12 @@ const processUserInboundDeliveryEffectsWithLeaseHeld = Effect.fn(
 			})
 			return { outcome: 'missing-message' as const }
 		}
-		yield* legacy('dispatchInboundEmailSubscriptionEvents', () =>
-			dispatchInboundEmailSubscriptionEvents({
+		yield* dispatchInboundEmailSubscriptionEvents({
 				env: input.env,
 				userId: input.userId,
 				message,
 				waitUntil: input.waitUntil,
-			}),
-		)
+			})
 		const completed = yield* authority.completeSubscriptionEffect({
 			deliveryId: delivery.deliveryId,
 			subscriptionEffectLease: effectLease,
@@ -226,12 +219,10 @@ const processDedicatedSystemInboundDeliveryEffects = Effect.fn(
 	'inbound-effects.processDedicatedSystemInboundDeliveryEffects',
 )(function* (input: ProcessInboundDeliveryEffectsInput) {
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
-	const delivery = yield* legacy('getSystemInboundDelivery', () =>
-		getSystemInboundDelivery({
+	const delivery = yield* getSystemInboundDelivery({
 			db: input.env.APP_DB,
 			deliveryId: input.deliveryId,
-		}),
-	)
+		})
 	if (
 		delivery?.state !== 'received' ||
 		(input.expectedFinalizationToken != null &&
@@ -252,8 +243,7 @@ const processDedicatedSystemInboundDeliveryEffects = Effect.fn(
 	const usageBytes = delivery.usageBytes ?? message?.rawSize ?? 0
 	const usageDurationMs = delivery.usageDurationMs ?? input.durationMs ?? 0
 	const includeRollup = !input.env.USAGE_EVENTS
-	yield* legacy('recordSystemInboundUsageEffect', () =>
-		recordSystemInboundUsageEffect({
+	yield* recordSystemInboundUsageEffect({
 			db: input.env.APP_DB,
 			delivery,
 			usageMonth,
@@ -261,46 +251,34 @@ const processDedicatedSystemInboundDeliveryEffects = Effect.fn(
 			usageDurationMs,
 			now,
 			includeRollup,
-		}),
-	)
-	const lease = yield* legacy('claimSystemInboundSubscriptionEffect', () =>
-		claimSystemInboundSubscriptionEffect({
+		})
+	const lease = yield* claimSystemInboundSubscriptionEffect({
 			db: input.env.APP_DB,
 			deliveryId: delivery.deliveryId,
 			finalizationToken: delivery.finalizationToken,
 			now,
-		}),
-	)
+		})
 	if (!lease) return { outcome: 'usage-only' as const }
 	return yield* Effect.gen(function* () {
 		if (!message) {
-			const completed = yield* legacy(
-				'completeSystemInboundSubscriptionEffect',
-				() =>
-					completeSystemInboundSubscriptionEffect({
+			const completed = yield* completeSystemInboundSubscriptionEffect({
 						db: input.env.APP_DB,
 						deliveryId: delivery.deliveryId,
 						lease,
 						now,
 						detailField: '$.subscriptionEffectMissingMessageAt',
-					}),
-			)
+					})
 			if (!completed) return { outcome: 'stale' as const }
 			return { outcome: 'missing-message' as const }
 		}
 		if (message.classification !== 'quarantined') {
-			yield* legacy('dispatchSystemInboundEmailSubscriptionEvents', () =>
-				dispatchSystemInboundEmailSubscriptionEvents({
+			yield* dispatchSystemInboundEmailSubscriptionEvents({
 					env: input.env,
 					message,
 					waitUntil: input.waitUntil,
-				}),
-			)
+				})
 		}
-		const completed = yield* legacy(
-			'completeSystemInboundSubscriptionEffect',
-			() =>
-				completeSystemInboundSubscriptionEffect({
+		const completed = yield* completeSystemInboundSubscriptionEffect({
 					db: input.env.APP_DB,
 					deliveryId: delivery.deliveryId,
 					lease,
@@ -309,8 +287,7 @@ const processDedicatedSystemInboundDeliveryEffects = Effect.fn(
 						message.classification === 'quarantined'
 							? '$.subscriptionEffectSuppressedQuarantineAt'
 							: undefined,
-				}),
-		)
+				})
 		if (!completed) return { outcome: 'stale' as const }
 		return { outcome: 'complete' as const }
 	}).pipe(
@@ -321,10 +298,7 @@ const processDedicatedSystemInboundDeliveryEffects = Effect.fn(
 				const failure = resolveSubscriptionEffectFailure(
 					delivery.subscriptionEffectAttemptCount ?? 0,
 				)
-				const failed = yield* legacy(
-					'failSystemInboundSubscriptionEffect',
-					() =>
-						failSystemInboundSubscriptionEffect({
+				const failed = yield* failSystemInboundSubscriptionEffect({
 							db: input.env.APP_DB,
 							deliveryId: delivery.deliveryId,
 							lease,
@@ -332,8 +306,7 @@ const processDedicatedSystemInboundDeliveryEffects = Effect.fn(
 							attemptCount: failure.attemptCount,
 							deadLettered: failure.deadLettered,
 							now,
-						}),
-				)
+						})
 				if (!failed) return { outcome: 'stale' as const }
 				if (failure.deadLettered) {
 					console.error('inbound-email-subscription-effect-dead-lettered', {
@@ -356,19 +329,15 @@ export const processInboundDeliveryEffects = Effect.fn(
 	if (input.userId === systemEmailOwnerId) {
 		return yield* processDedicatedSystemInboundDeliveryEffects(input)
 	}
-	return yield* legacy('withAccountWriteLease', () =>
-		withAccountWriteLease({
+	return yield* withAccountWriteLease({
 			db: input.env.APP_DB,
 			stableUserId: input.userId,
 			env: input.env,
 			write: () =>
-				runEdge(
-					Effect.gen(function* () {
-						return yield* processUserInboundDeliveryEffectsWithLeaseHeld(input)
-					}),
-				),
-		}),
-	)
+				Effect.gen(function* () {
+					return yield* processUserInboundDeliveryEffectsWithLeaseHeld(input)
+				}),
+		})
 })
 
 export const reconcileInboundDeliveryEffectsForUser = Effect.fn(
@@ -422,13 +391,11 @@ export const reconcileInboundDeliveryEffectsForUser = Effect.fn(
 		)
 		return { processed, errors }
 	}
-	const rows = yield* legacy('listDueSystemInboundEffects', () =>
-		listDueSystemInboundEffects({
+	const rows = yield* listDueSystemInboundEffects({
 			db: input.env.APP_DB,
 			now,
 			limit: input.limit ?? 20,
-		}),
-	)
+		})
 	let processed = 0
 	let errors = 0
 	for (const row of rows) {

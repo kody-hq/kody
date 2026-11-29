@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
@@ -40,15 +39,13 @@ export const recordPackageAudit = Effect.fn('package-audit.recordPackageAudit')(
 			details?: Record<string, unknown>
 		},
 	) {
-		return yield* legacy('recordCommittedOrgAuditEvent', () =>
-			recordCommittedOrgAuditEvent(writer, {
+		return yield* recordCommittedOrgAuditEvent(writer, {
 				orgId: input.orgId,
 				action: input.action,
 				resourceType: 'package',
 				resourceId: input.packageId,
 				details: { name: input.name, fields: [], ...input.details },
-			}),
-		)
+			})
 	},
 )
 

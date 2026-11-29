@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 
 export const loadDiscord = createServerFn({ method: 'GET' }).handler(() =>
@@ -40,14 +39,10 @@ export const loadDiscord = createServerFn({ method: 'GET' }).handler(() =>
 				{ concurrency: 'unbounded' },
 			)
 			const bindings = getEnv(env)
-			const user = yield* legacy('readAuthenticatedAppUser', () =>
-				readAuthenticatedAppUser(getRequest(), bindings, {
+			const user = yield* readAuthenticatedAppUser(getRequest(), bindings, {
 					prefetchFeatureFlags: true,
-				}),
-			)
-			return yield* legacy('loadDiscordPageData', () =>
-				loadDiscordPageData({ env: bindings, userId: user?.userId }),
-			)
+				})
+			return yield* loadDiscordPageData({ env: bindings, userId: user?.userId })
 		}),
 	),
 )

@@ -8,7 +8,6 @@ import {
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -71,12 +70,10 @@ export const adminDeadLetterQueueReplayCapability = defineDomainCapability(
 									),
 								)
 							}
-							const message = yield* legacy('getParkedDeadLetterMessage', () =>
-								getParkedDeadLetterMessage(ctx.env.APP_DB, {
+							const message = yield* getParkedDeadLetterMessage(ctx.env.APP_DB, {
 									deadLetterQueue: queue.name,
 									messageId: args.message_id,
-								}),
-							)
+								})
 							if (!message) {
 								return yield* Effect.fail(
 									new McpCallerError(`Dead-letter message not found: ${ids}.`),
@@ -91,16 +88,12 @@ export const adminDeadLetterQueueReplayCapability = defineDomainCapability(
 							}
 							const bodyJson = message.bodyJson
 							const claimedAtMs = yield* Clock.currentTimeMillis
-							const claimed = yield* legacy(
-								'claimDeadLetterMessageForReplay',
-								() =>
-									claimDeadLetterMessageForReplay(ctx.env.APP_DB, {
+							const claimed = yield* claimDeadLetterMessageForReplay(ctx.env.APP_DB, {
 										deadLetterQueue: queue.name,
 										messageId: message.messageId,
 										nowMs: claimedAtMs,
 										staleClaimMs: deadLetterReplayStaleClaimMs,
-									}),
-							)
+									})
 							if (!claimed) {
 								return yield* Effect.fail(
 									new McpCallerError(
@@ -109,13 +102,11 @@ export const adminDeadLetterQueueReplayCapability = defineDomainCapability(
 								)
 							}
 							yield* Effect.gen(function* () {
-								yield* legacy('sendDeadLetterBodyToSourceQueue', () =>
-									sendDeadLetterBodyToSourceQueue({
+								yield* sendDeadLetterBodyToSourceQueue({
 										env: ctx.env,
 										queue,
 										body: JSON.parse(bodyJson) as unknown,
-									}),
-								)
+									})
 							}).pipe(
 								catchThrown((error) =>
 									Effect.gen(function* () {
@@ -126,13 +117,11 @@ export const adminDeadLetterQueueReplayCapability = defineDomainCapability(
 											attempts: message.attempts,
 											error,
 										})
-										yield* legacy('releaseDeadLetterReplayClaim', () =>
-											releaseDeadLetterReplayClaim(ctx.env.APP_DB, {
+										yield* releaseDeadLetterReplayClaim(ctx.env.APP_DB, {
 												deadLetterQueue: queue.name,
 												messageId: message.messageId,
 												claimedAtMs,
-											}),
-										).pipe(Effect.ignore)
+											}).pipe(Effect.ignore)
 										return yield* Effect.fail(
 											new Error(
 												`Replay send failed for ${ids}: ${error instanceof Error ? error.message : String(error)}`,
@@ -143,13 +132,11 @@ export const adminDeadLetterQueueReplayCapability = defineDomainCapability(
 								),
 							)
 							yield* Effect.gen(function* () {
-								yield* legacy('deleteParkedDeadLetterMessage', () =>
-									deleteParkedDeadLetterMessage(ctx.env.APP_DB, {
+								yield* deleteParkedDeadLetterMessage(ctx.env.APP_DB, {
 										deadLetterQueue: queue.name,
 										messageId: message.messageId,
 										claimedAtMs,
-									}),
-								)
+									})
 							}).pipe(
 								catchThrown((error) =>
 									Effect.gen(function* () {

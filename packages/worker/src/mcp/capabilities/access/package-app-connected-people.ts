@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { z } from 'zod'
@@ -44,13 +43,11 @@ const connectedPersonSchema = z.object({
 
 const loadTarget = Effect.fn('access.package-app-connected-people.loadTarget')(
 	function* (ctx: CapabilityContext, packageId: string) {
-		const loaded = yield* legacy('loadConnectedPeopleTarget', () =>
-			loadConnectedPeopleTarget({
+		const loaded = yield* loadConnectedPeopleTarget({
 				env: ctx.env,
 				request: requireMcpRequest(ctx.callerContext),
 				packageIdOrKodyId: packageId,
-			}),
-		)
+			})
 		switch (loaded.kind) {
 			case 'ok':
 				return loaded.target
@@ -118,14 +115,12 @@ export const packageAppConnectedPeopleListCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							const target = yield* loadTarget(ctx, args.package_id)
-							const view = yield* legacy('listPackageAppConnectedPeople', () =>
-								listPackageAppConnectedPeople({
+							const view = yield* listPackageAppConnectedPeople({
 									env: ctx.env,
 									target,
 									page: args.page,
 									pageSize: args.page_size,
-								}),
-							)
+								})
 							return {
 								package: {
 									id: view.package.id,
@@ -195,16 +190,12 @@ export const packageAppConnectedPersonRevokeCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							const target = yield* loadTarget(ctx, args.package_id)
-							const revoked = yield* legacy(
-								'revokePackageAppConnectedPerson',
-								() =>
-									revokePackageAppConnectedPerson({
+							const revoked = yield* revokePackageAppConnectedPerson({
 										env: ctx.env,
 										target,
 										grantId: args.grant_id,
 										audit: { email: ctx.callerContext.user?.email },
-									}),
-							)
+									})
 							if (!revoked) {
 								return yield* Effect.fail(
 									new McpCallerError(

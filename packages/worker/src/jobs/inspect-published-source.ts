@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { toServingSourceView } from '#worker/repo/serving-commit.ts'
@@ -39,20 +38,13 @@ export const resolvePublishedJobSource = Effect.fn(
 	if (!input.job.sourceId) {
 		return yield* Effect.fail(new Error('Repo-backed job source is missing.'))
 	}
-	const row = yield* legacy(
-		'inspect-published-source.resolvePublishedJobSource.getEntitySourceById',
-		() => getEntitySourceById(input.env.APP_DB, input.job.sourceId),
-	)
-	const published = yield* legacy(
-		'inspect-published-source.resolvePublishedJobSource.loadPublishedEntitySource',
-		() =>
-			loadPublishedEntitySource({
+	const row = yield* getEntitySourceById(input.env.APP_DB, input.job.sourceId)
+	const published = yield* loadPublishedEntitySource({
 				env: input.env,
 				userId: input.userId,
 				sourceId: input.job.sourceId,
 				...(row ? { source: toServingSourceView(row) } : {}),
-			}),
-	)
+			})
 	const publishedSource = published.source
 	if (!publishedSource) {
 		return yield* Effect.fail(

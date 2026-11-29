@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
 
@@ -67,9 +66,7 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 				)
 				const appEnv = getEnv(env)
 				setAuthSessionSecret(appEnv.COOKIE_SECRET)
-				const { session, setCookie } = yield* legacy('loadSessionInfo', () =>
-					loadSessionInfo(getRequest(), appEnv),
-				)
+				const { session, setCookie } = yield* loadSessionInfo(getRequest(), appEnv)
 				if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 				if (session)
 					return yield* Effect.fail(

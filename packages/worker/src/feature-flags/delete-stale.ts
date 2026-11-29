@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import { deleteStaleFeatureFlag, totalStaleFeatureFlagRows } from './service.ts'
 
@@ -20,8 +19,7 @@ export const deleteStaleFeatureFlagWithAudit = Effect.fn(
 }) {
 	const deleted = yield* deleteStaleFeatureFlag(input.env.APP_DB, input.key)
 	if (totalStaleFeatureFlagRows(deleted) === 0) return null
-	yield* legacy('logAuditEvent', () =>
-		logAuditEvent({
+	yield* logAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'admin',
 			action: 'feature_flag_delete_stale',
@@ -36,7 +34,6 @@ export const deleteStaleFeatureFlagWithAudit = Effect.fn(
 				`org_overrides=${deleted.orgOverrides}`,
 				`repo_overrides=${deleted.repoOverrides}`,
 			].join(';'),
-		}),
-	)
+		})
 	return deleted
 })

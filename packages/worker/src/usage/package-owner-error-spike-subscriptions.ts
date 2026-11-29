@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import {
@@ -23,10 +22,7 @@ export const dispatchPackageOwnerErrorSpikeSubscriptionEvent = Effect.fn(
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	return yield* legacy(
-		'package-owner-error-spike-subscriptions.dispatchPackageOwnerErrorSpikeSubscriptionEvent.dispatchAdminPackageSubscriptionEvent',
-		() =>
-			dispatchAdminPackageSubscriptionEvent({
+	return yield* dispatchAdminPackageSubscriptionEvent({
 				env: input.env,
 				baseUrl,
 				topic: input.event.event,
@@ -39,6 +35,5 @@ export const dispatchPackageOwnerErrorSpikeSubscriptionEvent = Effect.fn(
 					}),
 				actorTokenId: packageOwnerErrorSpikeSubscriptionActorTokenId,
 				waitUntil: input.waitUntil,
-			}),
-	)
+			})
 })

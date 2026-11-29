@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Admin readout for the onboarding funnel. Kept off the stamp module so
  * usage recording does not import Analytics Engine SQL (and the mailbox
@@ -44,26 +43,18 @@ export const loadOnboardingFunnelSummary = Effect.fn(
 	const result1 = yield* Effect.gen(function* () {
 		const [days7Rows, days28Rows] = yield* Effect.all(
 			[
-				legacy(
-					'onboarding-funnel-summary.loadOnboardingFunnelSummary.queryAnalyticsEngineSql',
-					() =>
-						queryAnalyticsEngineSql<FunnelCountRow>({
+				queryAnalyticsEngineSql<FunnelCountRow>({
 							accountId,
 							apiToken,
 							baseUrl,
 							query: onboardingFunnelCountQuery({ dataset, days: 7 }),
 						}),
-				),
-				legacy(
-					'onboarding-funnel-summary.loadOnboardingFunnelSummary.queryAnalyticsEngineSql',
-					() =>
-						queryAnalyticsEngineSql<FunnelCountRow>({
+				queryAnalyticsEngineSql<FunnelCountRow>({
 							accountId,
 							apiToken,
 							baseUrl,
 							query: onboardingFunnelCountQuery({ dataset, days: 28 }),
 						}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)

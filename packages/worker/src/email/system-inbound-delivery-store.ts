@@ -6,7 +6,6 @@ import {
 	outbound,
 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sqlSourcesOf, nextState } from '@kody-internal/shared/state-machine.ts'
 import { inboundSubscriptionEffectState } from './inbound-subscription-effect-state.ts'
 import { inboundDedupePointerState } from './inbound-dedupe-pointer-state.ts'
@@ -750,10 +749,7 @@ const recoverSystemDelivery = Effect.fn(
 		() => input.blobs.get(rawMimeKey),
 	).pipe(Effect.mapError(outboundCause))
 	if (!object) return false
-	const PostalMime = yield* legacy(
-		'system-inbound-delivery-store.recoverSystemDelivery.loadPostalMime',
-		() => loadPostalMime(),
-	)
+	const PostalMime = yield* loadPostalMime()
 	const parsed = yield* Effect.gen(function* () {
 		const outboundArg0 = yield* r2(
 			'system-inbound-delivery-store.recoverSystemDelivery.text',

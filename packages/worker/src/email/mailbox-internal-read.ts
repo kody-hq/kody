@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -49,12 +48,10 @@ export const getInternalEmailMessageById = Effect.fn(
 	messageId: string
 }): Effect.fn.Return<EmailMessageRecord | null, unknown> {
 	if (isSystemEmailOwner(input.ownerId)) {
-		return yield* legacy('getSystemEmailMessageById', () =>
-			getSystemEmailMessageById({
+		return yield* getSystemEmailMessageById({
 				db: input.env.APP_DB,
 				messageId: input.messageId,
-			}),
-		)
+			})
 	}
 	const message = yield* durableObject(
 		'mailbox-internal-read.getInternalEmailMessageById.mailbox-getMessage',
@@ -77,12 +74,10 @@ export const listInternalEmailAttachmentsForMessage = Effect.fn(
 	messageId: string
 }): Effect.fn.Return<Array<EmailAttachmentRecord>, unknown> {
 	if (isSystemEmailOwner(input.ownerId)) {
-		return yield* legacy('listSystemEmailAttachments', () =>
-			listSystemEmailAttachments({
+		return yield* listSystemEmailAttachments({
 				db: input.env.APP_DB,
 				messageId: input.messageId,
-			}),
-		)
+			})
 	}
 	const attachments = yield* durableObject(
 		'mailbox-internal-read.listInternalEmailAttachmentsForMessage.mailbox-listAttachmentsForMessage',
@@ -132,11 +127,9 @@ export const countInternalSystemEmailMessages = Effect.fn(
 )(function* (input: {
 	env: { APP_DB: D1Database }
 }): Effect.fn.Return<number, unknown> {
-	return yield* legacy('countSystemEmailMessages', () =>
-		countSystemEmailMessages({
+	return yield* countSystemEmailMessages({
 			db: input.env.APP_DB,
-		}),
-	)
+		})
 })
 
 export const exportInternalUserMailbox = Effect.fn(

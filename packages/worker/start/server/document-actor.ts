@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getRequest, setResponseHeader } from '@tanstack/react-start/server'
 import { env } from 'cloudflare:workers'
 import { loadResolvedRequestAuth } from '../../src/app/request-auth-cache.ts'
@@ -20,9 +19,7 @@ export const verifyBrowserDocument = Effect.fn(
 	const request = getRequest()
 	if (!request.headers.has(documentActorHeader)) return undefined
 	setAuthSessionSecret(getEnv(env).COOKIE_SECRET)
-	const { user } = yield* legacy('loadResolvedRequestAuth', () =>
-		loadResolvedRequestAuth(request, env),
-	)
+	const { user } = yield* loadResolvedRequestAuth(request, env)
 	verifyDocumentActor({
 		headers: request.headers,
 		requestUrl: request.url,

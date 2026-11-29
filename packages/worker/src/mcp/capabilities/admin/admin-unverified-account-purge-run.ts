@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	listUnverifiedAccountPurgeCandidates,
@@ -108,14 +107,10 @@ export const adminUnverifiedAccountPurgeRunCapability = defineDomainCapability(
 						'adminUnverifiedAccountPurgeRun',
 						Effect.gen(function* () {
 							if (dryRun) {
-								const preview = yield* legacy(
-									'listUnverifiedAccountPurgeCandidates',
-									() =>
-										listUnverifiedAccountPurgeCandidates({
+								const preview = yield* listUnverifiedAccountPurgeCandidates({
 											env: ctx.env,
 											batchSize: args.batchSize,
-										}),
-								)
+										})
 								return {
 									dryRun: true,
 									scanned: preview.scanned,
@@ -131,13 +126,11 @@ export const adminUnverifiedAccountPurgeRunCapability = defineDomainCapability(
 									})),
 								}
 							}
-							const result = yield* legacy('pruneUnverifiedAccounts', () =>
-								pruneUnverifiedAccounts({
+							const result = yield* pruneUnverifiedAccounts({
 									env: ctx.env,
 									batchSize: args.batchSize,
 									timeBudgetMs: adminUnverifiedAccountPurgeRunTimeBudgetMs,
-								}),
-							)
+								})
 							return { dryRun: false, ...result }
 						}),
 						{

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -56,16 +55,14 @@ export const emailSenderRuleSetCapability = defineDomainCapability(
 				{
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
-							const rule = yield* legacy('upsertEmailSenderRule', () =>
-								upsertEmailSenderRule({
+							const rule = yield* upsertEmailSenderRule({
 									db: ctx.env.APP_DB,
 									userId: emailOwnerOrgId(ctx, user),
 									kind: args.kind,
 									value: args.value,
 									effect: args.effect,
 									note: args.note,
-								}),
-							)
+								})
 							return { rule: toSenderRule(rule) }
 						}),
 					)

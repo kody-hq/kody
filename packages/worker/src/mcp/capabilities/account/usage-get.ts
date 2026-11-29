@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -87,25 +86,20 @@ export const usageGetCapability = defineDomainCapability(
 				requireMcpUser(ctx.callerContext)
 				const db = ctx.env.APP_DB
 				const ownerId = ownerIdFromCaller(ctx.callerContext)
-				const entitlement = yield* legacy('getUserEntitlement', () =>
-					getUserEntitlement(db, {
+				const entitlement = yield* getUserEntitlement(db, {
 						userId: ownerId,
 						email: entitlementEmailForOwner(ctx.callerContext, ownerId),
-					}),
-				)
+					})
 				const now = new Date(yield* Clock.currentTimeMillis)
 				const [snapshot, computeOverage] = yield* Effect.all(
 					[
-						legacy('readEntitlementUsageSnapshot', () =>
-							readEntitlementUsageSnapshot({
+						readEntitlementUsageSnapshot({
 								db,
 								env: ctx.env,
 								usageUserId: ownerId,
 								entitlement,
 							}),
-						),
-						legacy('readAccountComputeOverage', () =>
-							readAccountComputeOverage({
+						readAccountComputeOverage({
 								db,
 								stableUserId: ownerId,
 								plan: entitlement.plan,
@@ -114,7 +108,6 @@ export const usageGetCapability = defineDomainCapability(
 								limitOverrides: entitlement.limitOverrides,
 								now,
 							}),
-						),
 					],
 					{ concurrency: 'unbounded' },
 				)

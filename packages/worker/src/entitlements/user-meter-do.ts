@@ -3,7 +3,6 @@ import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outbound,
@@ -632,11 +631,9 @@ class UserMeterBase extends DurableObject<Env> {
 				{ bookmark: string },
 				unknown
 			> {
-				return yield* legacy('user-meter-do.getRecoveryBookmark', () =>
-					getRecoveryBookmark(this.ctx, input, {
+				return yield* getRecoveryBookmark(this.ctx, input, {
 						environment: this.env,
-					}),
-				)
+					})
 			}),
 		)
 	}
@@ -649,12 +646,10 @@ class UserMeterBase extends DurableObject<Env> {
 				{ undoBookmark: string },
 				unknown
 			> {
-				return yield* legacy('user-meter-do.restoreToBookmark', () =>
-					restoreToBookmark(this.ctx, input, {
+				return yield* restoreToBookmark(this.ctx, input, {
 						objectKind: 'user-meter',
 						environment: this.env,
-					}),
-				)
+					})
 			}),
 		)
 	}

@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { repairAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -44,8 +43,7 @@ export const adminAccountWriteLeaseRepairCapability = defineDomainCapability(
 						ctx,
 						'adminAccountWriteLeaseRepair',
 						Effect.gen(function* () {
-							const result = yield* legacy('repairAccountWriteLease', () =>
-								repairAccountWriteLease({
+							const result = yield* repairAccountWriteLease({
 									db: ctx.env.APP_DB,
 									stableUserId: adminStableOwnerId(args.stable_user_id),
 									token: args.token,
@@ -53,8 +51,7 @@ export const adminAccountWriteLeaseRepairCapability = defineDomainCapability(
 									repairedByUserId,
 									reason: args.reason,
 									env: ctx.env,
-								}),
-							)
+								})
 							return {
 								repaired: result.repaired,
 								repair_id: result.repairId,

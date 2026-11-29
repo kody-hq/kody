@@ -5,7 +5,8 @@
  * clear, overwrite and delete behave the same in both places.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from './effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import { outbound } from './effect/outbound.ts'
 
 export type StorageKvContractEntry = { key: string; value: unknown }
 
@@ -73,18 +74,26 @@ export const runStorageKvContract = Effect.fn(
 		const label = `${index}: ${step.op}${'key' in step ? ` ${step.key}` : ''}${'prefix' in step && step.prefix !== undefined ? ` prefix=${step.prefix}` : ''}`
 		switch (step.op) {
 			case 'set':
-				yield* legacy('storage-kv-contract.set', () =>
-					driver.set(step.key, step.value),
+				yield* outbound(
+					'storage-kv-contract.set',
+					() => driver.set(step.key, step.value),
+					{ timeout: Duration.infinity },
 				)
 				break
 			case 'clear':
-				yield* legacy('storage-kv-contract.clear', () => driver.clear())
+				yield* outbound(
+					'storage-kv-contract.clear',
+					() => driver.clear(),
+					{ timeout: Duration.infinity },
+				)
 				break
 			case 'get':
 				results.push({
 					step: label,
-					actual: yield* legacy('storage-kv-contract.get', () =>
-						driver.get(step.key),
+					actual: yield* outbound(
+						'storage-kv-contract.get',
+						() => driver.get(step.key),
+						{ timeout: Duration.infinity },
 					),
 					expected: step.expect,
 				})
@@ -92,8 +101,10 @@ export const runStorageKvContract = Effect.fn(
 			case 'delete':
 				results.push({
 					step: label,
-					actual: yield* legacy('storage-kv-contract.delete', () =>
-						driver.delete(step.key),
+					actual: yield* outbound(
+						'storage-kv-contract.delete',
+						() => driver.delete(step.key),
+						{ timeout: Duration.infinity },
 					),
 					expected: step.expect,
 				})
@@ -101,10 +112,13 @@ export const runStorageKvContract = Effect.fn(
 			case 'list':
 				results.push({
 					step: label,
-					actual: yield* legacy('storage-kv-contract.list', () =>
-						driver.list(
+					actual: yield* outbound(
+						'storage-kv-contract.list',
+						() =>
+							driver.list(
 							step.prefix === undefined ? undefined : { prefix: step.prefix },
 						),
+						{ timeout: Duration.infinity },
 					),
 					expected: step.expect,
 				})

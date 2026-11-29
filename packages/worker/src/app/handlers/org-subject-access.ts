@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	AuthenticatedAppUser,
@@ -97,16 +96,12 @@ const loadAccessSubject = Effect.fn('org-subject-access.loadAccessSubject')(
 			role: row.role ?? null,
 		}
 		if (subject.role) return subject
-		const grants = yield* legacy(
-			'org-subject-access.loadAccessSubject.listGrants',
-			() =>
-				listGrants({
+		const grants = yield* listGrants({
 					db,
 					orgId,
 					subjectType: 'user',
 					subjectId: userId,
-				}),
-		)
+				})
 		return grants.length > 0 ? subject : null
 	},
 )
@@ -152,10 +147,7 @@ export function parseOrgAccessSubjectKey(
 
 const loadAccessTeam = Effect.fn('org-subject-access.loadAccessTeam')(
 	function* (db: D1Database, orgId: string, teamId: string) {
-		const teams = yield* legacy(
-			'org-subject-access.loadAccessTeam.listTeams',
-			() => listTeams(db, orgId),
-		)
+		const teams = yield* listTeams(db, orgId)
 		return teams.find((team) => team.id === teamId) ?? null
 	},
 )
@@ -192,14 +184,8 @@ export const loadOrgSubjectAccessData = Effect.fn(
 	if (ref.kind === 'team' && !team) return null
 	const [canManage, allGrants, memberCount] = yield* Effect.all(
 		[
-			legacy(
-				'org-subject-access.loadOrgSubjectAccessData.orgHasPermission',
-				() => orgHasPermission(input.env, input.user, 'member:write'),
-			),
-			legacy(
-				'org-subject-access.loadOrgSubjectAccessData.listOrgGrantsForView',
-				() => listOrgGrantsForView(db, input.org.id),
-			),
+			orgHasPermission(input.env, input.user, 'member:write'),
+			listOrgGrantsForView(db, input.org.id),
 			countOrgMembers(db, input.org.id),
 		],
 		{ concurrency: 'unbounded' },
@@ -255,13 +241,9 @@ const loadPersonAccess = Effect.fn('org-subject-access.loadPersonAccess')(
 		if (!subject) return null
 		const [canManage, teamIds, allGrants] = yield* Effect.all(
 			[
-				legacy('org-subject-access.loadPersonAccess.orgHasPermission', () =>
-					orgHasPermission(input.env, input.user, 'member:write'),
-				),
+				orgHasPermission(input.env, input.user, 'member:write'),
 				listSubjectTeamIds(db, input.org.id, subject.userId),
-				legacy('org-subject-access.loadPersonAccess.listOrgGrantsForView', () =>
-					listOrgGrantsForView(db, input.org.id),
-				),
+				listOrgGrantsForView(db, input.org.id),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -330,14 +312,10 @@ const loadGrantOptions = Effect.fn('org-subject-access.loadGrantOptions')(
 				.filter((grant) => grant.via === 'direct')
 				.map((grant) => `${grant.resourceType}:${grant.resourceId}`),
 		)
-		const access = yield* legacy(
-			'org-subject-access.loadGrantOptions.computeEffectivePermissions',
-			() =>
-				computeEffectivePermissions({
+		const access = yield* computeEffectivePermissions({
 					env: input.env,
 					request: input.user.request,
-				}),
-		)
+				})
 		const packageRows = yield* d1(
 			'org-subject-access.loadGrantOptions.all',
 			() =>
@@ -398,28 +376,20 @@ const loadCredentialOptions = Effect.fn(
 	access: EffectivePermissions,
 	direct: ReadonlySet<string>,
 ): Effect.fn.Return<Array<OrgSubjectAccessOption>, unknown> {
-	const listed = (yield* legacy(
-		'org-subject-access.loadCredentialOptions.listCredentialsForViewer',
-		() =>
-			listCredentialsForViewer({
+	const listed = (yield* listCredentialsForViewer({
 				env: input.env,
 				request: input.user.request,
-			}),
-	)).filter(
+			})).filter(
 		(item) =>
 			item.scope === 'org' &&
 			item.packageId === null &&
 			!direct.has(`credential:${item.id}`),
 	)
-	const rows = yield* legacy(
-		'org-subject-access.loadCredentialOptions.listOrgCredentialsByIds',
-		() =>
-			listOrgCredentialsByIds(
+	const rows = yield* listOrgCredentialsByIds(
 				input.env.APP_DB,
 				input.org.id,
 				listed.map((item) => item.id),
-			),
-	)
+			)
 	const options: Array<OrgSubjectAccessOption> = []
 	for (const item of listed) {
 		const credential = rows.get(item.id)
@@ -497,17 +467,13 @@ export const grantOrganizationSubjectAccess = Effect.fn(
 	subject?: string
 	items: ReadonlyArray<OrgSubjectAccessItem>
 }) {
-	const access = yield* legacy(
-		'org-subject-access.grantOrganizationSubjectAccess.resolveOrgManagementAccess',
-		() =>
-			resolveOrgManagementAccess({
+	const access = yield* resolveOrgManagementAccess({
 				request,
 				orgSlug,
 				env,
 				user,
 				permission: 'member:write',
-			}),
-	)
+			})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -555,10 +521,7 @@ export const grantOrganizationSubjectAccess = Effect.fn(
 	const results: Array<OrgSubjectAccessWriteResult> = []
 	for (const item of items) {
 		yield* Effect.gen(function* () {
-			const saved = yield* legacy(
-				'org-subject-access.grantOrganizationSubjectAccess.handler',
-				() =>
-					accessGrantCapability.handler(
+			const saved = yield* accessGrantCapability.handler(
 						{
 							resource_type: item.resourceType,
 							resource_id: item.resourceId,
@@ -567,8 +530,7 @@ export const grantOrganizationSubjectAccess = Effect.fn(
 							preset: item.preset,
 						},
 						ctx,
-					),
-			)
+					)
 			results.push({
 				...item,
 				ok: true,

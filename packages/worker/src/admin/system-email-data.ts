@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	parseJsonStringArray,
 	parseJsonWithFallback,
@@ -144,9 +143,7 @@ export function readAdminSystemEmailView(
 
 const listAttachments = Effect.fn('system-email-data.listAttachments')(
 	function* (db: D1Database, messageId: string) {
-		const attachments = yield* legacy('listSystemEmailAttachments', () =>
-			listSystemEmailAttachments({ db, messageId }),
-		)
+		const attachments = yield* listSystemEmailAttachments({ db, messageId })
 		return attachments.map((attachment) => ({
 			id: attachment.id,
 			filename: attachment.filename,
@@ -167,9 +164,7 @@ export const loadAdminSystemEmailMessageById = Effect.fn(
 	messageId: string,
 	blobs: R2Bucket,
 ): Effect.fn.Return<AdminSystemEmailDetail | null, unknown> {
-	const row = yield* legacy('getSystemEmailAdminMessageRow', () =>
-		getSystemEmailAdminMessageRow({ db, messageId }),
-	)
+	const row = yield* getSystemEmailAdminMessageRow({ db, messageId })
 	if (!row) return null
 	return {
 		...toListItem(row),
@@ -193,15 +188,13 @@ export const loadAdminSystemEmailMessageById = Effect.fn(
 		),
 		text_body: row['text_body'] == null ? null : String(row['text_body']),
 		html_body: row['html_body'] == null ? null : String(row['html_body']),
-		raw_mime: yield* legacy('loadRawMime', () =>
-			loadRawMime({
+		raw_mime: yield* loadRawMime({
 				blobs,
 				message: {
 					rawMimeKey:
 						row['raw_mime_key'] == null ? null : String(row['raw_mime_key']),
 				},
 			}),
-		),
 		attachments: yield* listAttachments(db, messageId),
 	}
 })
@@ -246,14 +239,12 @@ export const readAdminSystemEmailData = Effect.fn(
 	const selectedMessageId = input.messageId?.trim() || null
 	const [list, selectedMessage] = yield* Effect.all(
 		[
-			legacy('listSystemEmailAdminMessages', () =>
-				listSystemEmailAdminMessages({
+			listSystemEmailAdminMessages({
 					db: env.APP_DB,
 					pageSize,
 					offset,
 					view,
 				}),
-			),
 			selectedMessageId
 				? loadAdminSystemEmailMessageById(
 						env.APP_DB,

@@ -3,7 +3,6 @@ import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import * as Result from 'effect/Result'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -1420,18 +1419,13 @@ export const loadSharing = Effect.fn('service.loadSharing')(function* (
 	const handles = yield* handlesFor(db, [row.operator_user_id])
 	const operatorHandle = handles.get(row.operator_user_id) ?? 'unknown'
 	const orgSlug = caller.request.org?.slug ?? caller.orgId
-	const members = yield* legacy('service.loadSharing.listOrgMembers', () =>
-		listOrgMembers(db, caller.orgId),
-	)
+	const members = yield* listOrgMembers(db, caller.orgId)
 	const teamIds = grants.results.flatMap((grant) =>
 		grant.subject_type === 'team' && grant.team_slug ? [grant.subject_id] : [],
 	)
 	const teamCovered = new Set<string>()
 	for (const teamId of teamIds) {
-		for (const member of yield* legacy(
-			'service.loadSharing.listTeamMembers',
-			() => listTeamMembers(db, caller.orgId, teamId),
-		)) {
+		for (const member of yield* listTeamMembers(db, caller.orgId, teamId)) {
 			if (member.username) teamCovered.add(member.username)
 		}
 	}
@@ -1541,8 +1535,7 @@ export const setSharing = Effect.fn('service.setSharing')(function* (
 	const db = caller.env.APP_DB
 	const audit = orgAuditWriterFromCaller(caller.env, caller.callerContext)
 	for (const share of input.add ?? []) {
-		yield* legacy('service.setSharing.upsertGrant', () =>
-			upsertGrant({
+		yield* upsertGrant({
 				db,
 				orgId: caller.orgId,
 				resourceType: 'execution_context',
@@ -1552,8 +1545,7 @@ export const setSharing = Effect.fn('service.setSharing')(function* (
 				permissions: null,
 				createdByUserId: caller.userId,
 				audit,
-			}),
-		)
+			})
 		yield* recordContextAudit(caller, row.id, 'share_added', {
 			subject: share.subject,
 			preset: share.preset,
@@ -1613,14 +1605,12 @@ export const removeShare = Effect.fn('service.removeShare')(function* (
 			.first(),
 	).pipe(Effect.mapError(outboundCause))
 	if (!grant) notFound()
-	yield* legacy('service.removeShare.softDeleteGrant', () =>
-		softDeleteGrant({
+	yield* softDeleteGrant({
 			db,
 			orgId: caller.orgId,
 			grantId,
 			audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
-		}),
-	)
+		})
 	yield* recordContextAudit(caller, row.id, 'share_removed', { grantId })
 	yield* endLeasesWithoutAccess(caller.env, row, caller.orgId)
 	return { id: row.id, sharing: yield* loadSharing(caller, row) }

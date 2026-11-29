@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import type { AdminPlatformIntegrationsLoaderData } from '#universal/loader-data.ts'
 import { buildPlatformOauthAppLogoPath } from '#worker/integrations/platform-app-logo.ts'
@@ -13,14 +12,10 @@ export const loadAdminPlatformIntegrationsData = Effect.fn(
 )(function* (
 	env: Env,
 ): Effect.fn.Return<AdminPlatformIntegrationsLoaderData, unknown> {
-	const apps = yield* legacy(
-		'admin-platform-integrations-data.listPlatformOauthApps',
-		() =>
-			listPlatformOauthApps({
+	const apps = yield* listPlatformOauthApps({
 				db: env.APP_DB,
 				includeDisabled: true,
-			}),
-	)
+			})
 	const withCounts = yield* Effect.forEach(
 		apps,
 		Effect.fnUntraced(function* (app: PlatformOauthApp) {
@@ -46,14 +41,10 @@ export const loadAdminPlatformIntegrationsData = Effect.fn(
 				enabled: app.enabled,
 				visibility: app.visibility,
 				logoPath: buildPlatformOauthAppLogoPath(app),
-				connectionCount: yield* legacy(
-					'admin-platform-integrations-data.countConnectionsForPlatformApp',
-					() =>
-						countConnectionsForPlatformApp({
+				connectionCount: yield* countConnectionsForPlatformApp({
 							db: env.APP_DB,
 							slug: app.slug,
 						}),
-				),
 				createdAt: app.createdAt,
 				updatedAt: app.updatedAt,
 			}

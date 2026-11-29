@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -34,36 +33,28 @@ export const emailMessageGetCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
-				const message = yield* legacy('getOwnerEmailMessageById', () =>
-					getOwnerEmailMessageById({
+				const message = yield* getOwnerEmailMessageById({
 						env: ctx.env,
 						ownerId: emailOwnerOrgId(ctx, user),
 						messageId: args.message_id,
-					}),
-				)
+					})
 				if (!message) {
 					return yield* Effect.fail(
 						new McpCallerError(`Email message not found: ${args.message_id}`),
 					)
 				}
-				yield* legacy('authorizeEmailMessageInbox', () =>
-					authorizeEmailMessageInbox({
+				yield* authorizeEmailMessageInbox({
 						env: ctx.env,
 						request: ctx.callerContext.request,
 						ownerId: emailOwnerOrgId(ctx, user),
 						message,
 						permission: 'email:read',
-					}),
-				)
-				const attachments = yield* legacy(
-					'listOwnerEmailAttachmentsForMessage',
-					() =>
-						listOwnerEmailAttachmentsForMessage({
+					})
+				const attachments = yield* listOwnerEmailAttachmentsForMessage({
 							env: ctx.env,
 							ownerId: emailOwnerOrgId(ctx, user),
 							messageId: message.id,
-						}),
-				)
+						})
 				return toMessageDetail(message, attachments)
 			})
 		},

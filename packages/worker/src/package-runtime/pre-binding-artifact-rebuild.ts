@@ -11,7 +11,6 @@ import * as Effect from 'effect/Effect'
  * enablement, job, or hostname change.
  */
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	OutboundCallError,
 	outboundCause,
@@ -227,13 +226,11 @@ export const runPreBindingArtifactRebuild = Effect.fn(
 		let staleCount = 0
 		let multiCount = 0
 		yield* Effect.gen(function* () {
-			const source = yield* legacy('loadPackageSourceRowForUser', () =>
-				loadPackageSourceRowForUser({
+			const source = yield* loadPackageSourceRowForUser({
 					env: input.env,
 					userId: savedPackage.userId,
 					sourceId: savedPackage.sourceId,
-				}),
-			)
+				})
 			publishedCommit = source.published_commit?.trim() || null
 			if (!publishedCommit) {
 				result.skippedUnpublished += 1
@@ -247,13 +244,11 @@ export const runPreBindingArtifactRebuild = Effect.fn(
 				return
 			}
 			result.publishedPackages += 1
-			const { manifest } = yield* legacy('loadPackageManifestForSource', () =>
-				loadPackageManifestForSource({
+			const { manifest } = yield* loadPackageManifestForSource({
 					env: input.env,
 					userId: savedPackage.userId,
 					source,
-				}),
-			)
+				})
 			const targets = collectPublishedPackageArtifactTargets(manifest)
 			const scan = yield* findStaleTargets({
 				env: input.env,
@@ -318,13 +313,11 @@ export const runPreBindingArtifactRebuild = Effect.fn(
 					? scan.stale
 					: scan.stale.slice(0, Math.max(1, input.maxTargets))
 			const remainingTargets = scan.stale.length - batch.length
-			const fresh = yield* legacy('loadPackageSourceRowForUser', () =>
-				loadPackageSourceRowForUser({
+			const fresh = yield* loadPackageSourceRowForUser({
 					env: input.env,
 					userId: savedPackage.userId,
 					sourceId: savedPackage.sourceId,
-				}),
-			)
+				})
 			const freshCommit = fresh.published_commit?.trim() || null
 			if (freshCommit !== publishedCommit) {
 				return yield* Effect.fail(
@@ -334,8 +327,7 @@ export const runPreBindingArtifactRebuild = Effect.fn(
 				)
 			}
 			const rebuildCommit = publishedCommit
-			yield* legacy('rebuildPublishedPackageArtifactsViaRepoSession', () =>
-				rebuildPublishedPackageArtifactsViaRepoSession({
+			yield* rebuildPublishedPackageArtifactsViaRepoSession({
 					env: input.env,
 					rpcSessionId: `pre-binding-rebuild-${savedPackage.sourceId}`,
 					sourceId: savedPackage.sourceId,
@@ -344,15 +336,12 @@ export const runPreBindingArtifactRebuild = Effect.fn(
 					baseUrl: input.baseUrl,
 					targets: batch,
 					force: true,
-				}),
-			)
-			const afterRebuild = yield* legacy('loadPackageSourceRowForUser', () =>
-				loadPackageSourceRowForUser({
+				})
+			const afterRebuild = yield* loadPackageSourceRowForUser({
 					env: input.env,
 					userId: savedPackage.userId,
 					sourceId: savedPackage.sourceId,
-				}),
-			)
+				})
 			if ((afterRebuild.published_commit?.trim() || null) !== publishedCommit) {
 				return yield* Effect.fail(
 					new Error(

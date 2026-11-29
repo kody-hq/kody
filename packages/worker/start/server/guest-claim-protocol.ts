@@ -1,7 +1,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -91,9 +90,7 @@ export const handleGuestClaimPost = Effect.fn(
 		{ concurrency: 'unbounded' },
 	)
 	if (!isSameOriginPost(request)) {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return new Response('Forbidden', { status: 403 })
 	}
 	const env = getStartRequestEnv()
@@ -117,18 +114,14 @@ export const handleGuestClaimPost = Effect.fn(
 				)
 			: null
 	if (!form) {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return new Response('Unsupported form submission', { status: 415 })
 	}
 	const code = params.code
 	const pagePath = `/claim/${encodeURIComponent(code)}`
 	const fail = (error: string, extra?: Record<string, string>) =>
 		seeOther(`${pagePath}?${new URLSearchParams({ error, ...extra })}`)
-	const guest = yield* legacy('readGuestAccountByClaimCode', () =>
-		readGuestAccountByClaimCode(env, code),
-	)
+	const guest = yield* readGuestAccountByClaimCode(env, code)
 	if (!guest || guest.claimedAt) return fail('already_claimed')
 	const action = String(form.get('action') ?? '')
 	const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
@@ -149,22 +142,19 @@ export const handleGuestClaimPost = Effect.fn(
 				outboundCause,
 			)
 			if (!row) return undefined
-			return yield* legacy('createAuthCookie', () =>
-				createAuthCookie(
+			return yield* createAuthCookie(
 					{
 						stableUserId: personId as never,
 						email: row.email,
 						rememberMe: true,
 					},
 					isSecureRequest(request),
-				),
-			)
+				)
 		})
 	return yield* Effect.catchCause(
 		Effect.gen(function* () {
 			if (action === 'email_start') {
-				const started = yield* legacy('startGuestClaim', () =>
-					startGuestClaim({
+				const started = yield* startGuestClaim({
 						env,
 						guest,
 						email: field('email'),
@@ -172,26 +162,21 @@ export const handleGuestClaimPost = Effect.fn(
 						merge: field('mode') === 'merge',
 						requestUrl: request.url,
 						requestIp: getRequestIp(request),
-					}),
-				)
+					})
 				const next = new URLSearchParams({ step: 'code', email: started.email })
 				if (started.devCode) next.set('dev_code', started.devCode)
 				return seeOther(`${pagePath}?${next}`)
 			}
 			if (action === 'email_finish') {
-				const comesWith = yield* legacy('guestComesWithCounts', () =>
-					claim.guestComesWithCounts(env, guest),
-				)
-				const result = yield* legacy('finishGuestClaim', () =>
-					finishGuestClaim({
+				const comesWith = yield* claim.guestComesWithCounts(env, guest)
+				const result = yield* finishGuestClaim({
 						env,
 						guest,
 						code: field('code'),
 						baseUrl,
 						method: 'email_code',
 						requestIp: getRequestIp(request),
-					}),
-				)
+					})
 				const setCookie =
 					result.mode === 'new' ? yield* loginAs(result.personId) : undefined
 				return seeOther(
@@ -200,42 +185,32 @@ export const handleGuestClaimPost = Effect.fn(
 				)
 			}
 			if (action === 'merge_signed_in') {
-				const user = yield* legacy('readAuthenticatedAppUser', () =>
-					readAuthenticatedAppUser(request, env),
-				)
+				const user = yield* readAuthenticatedAppUser(request, env)
 				if (!user || user.email.endsWith(`@${guestEmailDomain}`)) {
 					return fail('no_account')
 				}
-				const target = yield* legacy('findClaimTargetByDbId', () =>
-					claim.findClaimTargetByDbId(env.APP_DB, user.userId),
-				)
+				const target = yield* claim.findClaimTargetByDbId(env.APP_DB, user.userId)
 				if (!target) return fail('account_unavailable')
-				const comesWith = yield* legacy('guestComesWithCounts', () =>
-					claim.guestComesWithCounts(env, guest),
-				)
-				const result = yield* legacy('mergeGuestIntoAccount', () =>
-					claim.mergeGuestIntoAccount({
+				const comesWith = yield* claim.guestComesWithCounts(env, guest)
+				const result = yield* claim.mergeGuestIntoAccount({
 						env,
 						guest,
 						target,
 						baseUrl,
 						method: 'signed_in_merge',
-					}),
-				)
+					})
 				return seeOther(claim.guestClaimDonePath(code, result.mode, comesWith))
 			}
 			if (action === 'provider') {
 				const provider = field('provider')
-				const started = yield* legacy('startWebsiteOAuth', () =>
-					startWebsiteOAuth({
+				const started = yield* startWebsiteOAuth({
 						env,
 						request,
 						url: new URL(request.url),
 						body: {},
 						provider,
 						guestClaim: { code, username: field('username') || null },
-					}),
-				)
+					})
 				const data = started.data as { ok: boolean; authorizeUrl?: string }
 				if (!data.ok || !data.authorizeUrl) return fail('provider_unavailable')
 				return seeOther(data.authorizeUrl, started.headers)

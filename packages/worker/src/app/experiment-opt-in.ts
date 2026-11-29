@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -19,15 +18,11 @@ export const setWebsiteExperiment = Effect.fn(
 	enabled: boolean
 }) {
 	const { env, request, user, experiment, enabled } = input
-	const definition = yield* legacy(
-		'experiment-opt-in.setSelfServeExperimentForUser',
-		() =>
-			setSelfServeExperimentForUser(env.APP_DB, {
+	const definition = yield* setSelfServeExperimentForUser(env.APP_DB, {
 				userId: user.userId,
 				id: experiment,
 				enabled,
-			}),
-	)
+			})
 	void logAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',

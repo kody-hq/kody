@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -47,15 +46,11 @@ export const followListCapability = defineDomainCapability(
 				const followerOrgId = ownerIdFromCaller(ctx.callerContext)
 				const [follows, updates] = yield* Effect.all(
 					[
-						legacy('listFollowsForOrg', () =>
-							listFollowsForOrg({ db: ctx.env.APP_DB, followerOrgId }),
-						),
-						legacy('listFollowRecentUpdates', () =>
-							listFollowRecentUpdates(ctx.env.APP_DB, {
+						listFollowsForOrg({ db: ctx.env.APP_DB, followerOrgId }),
+						listFollowRecentUpdates(ctx.env.APP_DB, {
 								followerOrgId,
 								limit: followListRecentUpdatesLimit,
 							}),
-						),
 					],
 					{ concurrency: 'unbounded' },
 				)

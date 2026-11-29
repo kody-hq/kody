@@ -5,7 +5,6 @@ import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -144,8 +143,7 @@ export function registerApiTool(agent: McpRegistrationAgent) {
 								loadOpenApiInvoke,
 								{ timeout: 'Infinity' },
 							).pipe(Effect.mapError(outboundCause))
-							const result = yield* legacy('invokeApiOperation', () =>
-								invokeApiOperation({
+							const result = yield* invokeApiOperation({
 									operationId,
 									params: params ?? {},
 									ctx: createApiInvocationContext({
@@ -156,8 +154,7 @@ export function registerApiTool(agent: McpRegistrationAgent) {
 											? { waitUntil: agent.waitUntil.bind(agent) }
 											: {}),
 									}),
-								}),
-							)
+								})
 							const limited = limitExecutionResultValue(
 								result ?? null,
 								defaultExecutionResponseLimitBytes,

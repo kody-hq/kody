@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadOrgBindingForSlug, type OrgBinding } from '#worker/orgs/repo.ts'
 import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'
 import {
@@ -92,9 +91,7 @@ const resolveRequestOrg = Effect.fn('org-request-binding.resolveRequestOrg')(
 		const slug =
 			orgSlugFromPageUrl(url.pathname) ?? orgSlugFromExplicitOrgUrl(url)
 		if (!slug) return 'personal'
-		const binding = yield* legacy('repo.loadOrgBindingForSlug', () =>
-			loadOrgBindingForSlug(env.APP_DB, personId, slug),
-		)
+		const binding = yield* loadOrgBindingForSlug(env.APP_DB, personId, slug)
 		return binding ?? 'denied'
 	},
 )

@@ -10,7 +10,6 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
@@ -134,10 +133,7 @@ export const verifyStripeWebhookSignature = Effect.fn(
 	let matched = false
 	for (const candidate of parsed.v1Signatures) {
 		if (
-			yield* legacy(
-				'stripe-webhook-signature.verifyStripeWebhookSignature.timingSafeEqualString',
-				() => timingSafeEqualString(expected, candidate),
-			)
+			yield* timingSafeEqualString(expected, candidate)
 		) {
 			matched = true
 			break

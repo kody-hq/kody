@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
@@ -57,9 +56,7 @@ export const mintPackageAppOauthCode = Effect.fn(
 	yield* deleteExpiredPackageAppOauthCodes({ env: input.env, now })
 	const code = randomCodePlaintext()
 	const exp = now + codeTtlMs
-	const hash = yield* legacy('sha256.sha256Base64Url', () =>
-		sha256Base64Url(code),
-	)
+	const hash = yield* sha256Base64Url(code)
 	const payload = JSON.stringify({
 		...input.record,
 		exp,
@@ -91,9 +88,7 @@ export const consumePackageAppOauthCode = Effect.fn(
 	now?: number
 }): Effect.fn.Return<PackageAppOauthCodeRecord | null, unknown> {
 	const now = input.now ?? (yield* Clock.currentTimeMillis)
-	const hash = yield* legacy('sha256.sha256Base64Url', () =>
-		sha256Base64Url(input.code),
-	)
+	const hash = yield* sha256Base64Url(input.code)
 	// Atomic single-use: only one concurrent DELETE wins and receives the row.
 	const deleted = yield* d1(
 		'package-app-oauth-codes.consumePackageAppOauthCode.first',
@@ -114,13 +109,9 @@ export const consumePackageAppOauthCode = Effect.fn(
 	if (!record || typeof record !== 'object') return null
 	if (record.exp <= now) return null
 	if (record.redirectUri !== input.redirectUri) return null
-	const challenge = yield* legacy('sha256.sha256Base64Url', () =>
-		sha256Base64Url(input.codeVerifier),
-	)
+	const challenge = yield* sha256Base64Url(input.codeVerifier)
 	if (
-		!(yield* legacy('timing-safe.timingSafeEqualString', () =>
-			timingSafeEqualString(challenge, record.codeChallenge),
-		))
+		!(yield* timingSafeEqualString(challenge, record.codeChallenge))
 	) {
 		return null
 	}

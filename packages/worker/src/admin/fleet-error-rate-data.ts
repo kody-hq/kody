@@ -14,7 +14,6 @@
 import * as Effect from 'effect/Effect'
 import * as DateTime from 'effect/DateTime'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import type { AdminInsightsPackageErrorRate } from '#universal/loader-data.ts'
@@ -337,9 +336,7 @@ export const loadAdminFleetErrorRateData = Effect.fn(
 		now: input.now,
 	})
 	const snapshot = toAdminInsightsPackageErrorRate(
-		yield* legacy('loadFleetPackageErrorRateSnapshot', () =>
-			loadFleetPackageErrorRateSnapshot(input.env),
-		),
+		yield* loadFleetPackageErrorRateSnapshot(input.env),
 	)
 
 	const filter = input.stableUserId
@@ -427,14 +424,12 @@ const loadDailyBreakdown = Effect.fn(
 		billingOwnerIds: input.billingOwnerIds,
 	}
 	const tried = yield* Effect.gen(function* () {
-		const outcomeRows = yield* legacy('queryAnalyticsEngineSql', () =>
-			queryAnalyticsEngineSql<AdminFleetErrorRateOutcomeAnalyticsRow>({
+		const outcomeRows = yield* queryAnalyticsEngineSql<AdminFleetErrorRateOutcomeAnalyticsRow>({
 				accountId,
 				apiToken,
 				baseUrl,
 				query: buildAdminFleetErrorRateDailyOutcomeQuery(queryInput),
-			}),
-		)
+			})
 		if (filtered) {
 			const rows = foldAdminFleetErrorRateDailyRows({
 				outcomeRows,
@@ -447,8 +442,7 @@ const loadDailyBreakdown = Effect.fn(
 			}))
 			return { done: true as const, value: { available: true, rows } }
 		}
-		const userRows = yield* legacy('queryAnalyticsEngineSql', () =>
-			queryAnalyticsEngineSql<AdminFleetErrorRateUsersAnalyticsRow>({
+		const userRows = yield* queryAnalyticsEngineSql<AdminFleetErrorRateUsersAnalyticsRow>({
 				accountId,
 				apiToken,
 				baseUrl,
@@ -457,8 +451,7 @@ const loadDailyBreakdown = Effect.fn(
 					startDay: input.startDay,
 					nextDay: input.nextDay,
 				}),
-			}),
-		)
+			})
 		return {
 			done: true as const,
 			value: {
@@ -524,8 +517,7 @@ const loadDailyByErrorName = Effect.fn(
 	const tried2 = yield* Effect.gen(function* () {
 		const [failedRunRows, staticCallRows] = yield* Effect.all(
 			[
-				legacy('queryAnalyticsEngineSql', () =>
-					queryAnalyticsEngineSql<AdminFleetErrorRateErrorNameAnalyticsRow>({
+				queryAnalyticsEngineSql<AdminFleetErrorRateErrorNameAnalyticsRow>({
 						accountId,
 						apiToken,
 						baseUrl,
@@ -534,9 +526,7 @@ const loadDailyByErrorName = Effect.fn(
 								queryInput,
 							),
 					}),
-				),
-				legacy('queryAnalyticsEngineSql', () =>
-					queryAnalyticsEngineSql<AdminFleetErrorRateErrorNameAnalyticsRow>({
+				queryAnalyticsEngineSql<AdminFleetErrorRateErrorNameAnalyticsRow>({
 						accountId,
 						apiToken,
 						baseUrl,
@@ -545,7 +535,6 @@ const loadDailyByErrorName = Effect.fn(
 								queryInput,
 							),
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)

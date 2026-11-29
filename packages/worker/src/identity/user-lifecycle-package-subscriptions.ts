@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import {
@@ -24,10 +23,7 @@ export const dispatchUserLifecycleSubscriptionEvent = Effect.fn(
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	return yield* legacy(
-		'user-lifecycle-package-subscriptions.dispatchUserLifecycleSubscriptionEvent.dispatchAdminPackageSubscriptionEvent',
-		() =>
-			dispatchAdminPackageSubscriptionEvent({
+	return yield* dispatchAdminPackageSubscriptionEvent({
 				env: input.env,
 				baseUrl,
 				topic: input.event.event,
@@ -40,6 +36,5 @@ export const dispatchUserLifecycleSubscriptionEvent = Effect.fn(
 					}),
 				actorTokenId: userLifecycleSubscriptionActorTokenId,
 				waitUntil: input.waitUntil,
-			}),
-	)
+			})
 })

@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { endMemberExecutionContextLeases } from '#worker/execution-contexts/service.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -106,39 +105,27 @@ export const loadOrgTeamsData = Effect.fn('org-teams.loadOrgTeamsData')(
 	}): Effect.fn.Return<OrgTeamsLoaderData, unknown> {
 		const canManage =
 			!input.org.personal &&
-			(yield* legacy('org-teams.loadOrgTeamsData.orgHasPermission', () =>
-				orgHasPermission(input.env, input.user, 'team:write'),
-			))
+			(yield* orgHasPermission(input.env, input.user, 'team:write'))
 		const canRemoveMembers = canManage
 		// A team link also adds the person to the org, so it needs both.
 		const canCreateInviteLinks =
 			canManage &&
-			(yield* legacy('org-teams.loadOrgTeamsData.orgHasPermission', () =>
-				orgHasPermission(input.env, input.user, 'member:write'),
-			))
+			(yield* orgHasPermission(input.env, input.user, 'member:write'))
 		const [teams, orgMembers, inviteLinks] = yield* Effect.all(
 			[
-				legacy('org-teams.loadOrgTeamsData.listTeamsWithMembers', () =>
-					listTeamsWithMembers(input.env.APP_DB, input.org.id),
-				),
+				listTeamsWithMembers(input.env.APP_DB, input.org.id),
 				canManage
-					? legacy('org-teams.loadOrgTeamsData.listOrgMembers', () =>
-							listOrgMembers(input.env.APP_DB, input.org.id),
-						)
+					? listOrgMembers(input.env.APP_DB, input.org.id)
 					: Effect.succeed([]),
 				canCreateInviteLinks
 					? Effect.gen(function* () {
 							const argument1 = new Date(yield* Clock.currentTimeMillis)
-							return yield* legacy(
-								'org-teams.loadOrgTeamsData.listActiveOrgInviteLinks',
-								() =>
-									listActiveOrgInviteLinks(
+							return yield* listActiveOrgInviteLinks(
 										input.env.APP_DB,
 										input.org.id,
 										argument1.toISOString(),
 										{ kind: 'team' },
-									),
-							)
+									)
 						})
 					: Effect.succeed([]),
 			],
@@ -195,17 +182,13 @@ export const createOrganizationTeam = Effect.fn(
 	description?: unknown
 	orgSlug?: string
 }) {
-	const access = yield* legacy(
-		'org-teams.createOrganizationTeam.resolveOrgManagementAccess',
-		() =>
-			resolveOrgManagementAccess({
+	const access = yield* resolveOrgManagementAccess({
 				request,
 				orgSlug,
 				env,
 				user,
 				permission: 'team:write',
-			}),
-	)
+			})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -231,8 +214,7 @@ export const createOrganizationTeam = Effect.fn(
 		)
 	}
 	const outcome1 = yield* Effect.gen(function* () {
-		yield* legacy('org-teams.createOrganizationTeam.createTeam', () =>
-			createTeam({
+		yield* createTeam({
 				db: env.APP_DB,
 				orgId: access.org.id,
 				slug,
@@ -240,8 +222,7 @@ export const createOrganizationTeam = Effect.fn(
 				description,
 				createdByUserId: user.mcpUser.userId,
 				audit: orgAuditWriterFromRequest(env, user.request),
-			}),
-		)
+			})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -285,17 +266,13 @@ export const addOrganizationTeamMember = Effect.fn(
 	userId?: unknown
 	orgSlug?: string
 }) {
-	const access = yield* legacy(
-		'org-teams.addOrganizationTeamMember.resolveOrgManagementAccess',
-		() =>
-			resolveOrgManagementAccess({
+	const access = yield* resolveOrgManagementAccess({
 				request,
 				orgSlug,
 				env,
 				user,
 				permission: 'team:write',
-			}),
-	)
+			})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -313,16 +290,14 @@ export const addOrganizationTeamMember = Effect.fn(
 		)
 	}
 	const outcome2 = yield* Effect.gen(function* () {
-		yield* legacy('org-teams.addOrganizationTeamMember.addTeamMember', () =>
-			addTeamMember({
+		yield* addTeamMember({
 				db: env.APP_DB,
 				orgId: access.org.id,
 				teamId,
 				userId,
 				addedByUserId: user.mcpUser.userId,
 				audit: orgAuditWriterFromRequest(env, user.request),
-			}),
-		)
+			})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -357,17 +332,13 @@ export const removeOrganizationTeamMember = Effect.fn(
 	userId?: unknown
 	orgSlug?: string
 }) {
-	const access = yield* legacy(
-		'org-teams.removeOrganizationTeamMember.resolveOrgManagementAccess',
-		() =>
-			resolveOrgManagementAccess({
+	const access = yield* resolveOrgManagementAccess({
 				request,
 				orgSlug,
 				env,
 				user,
 				permission: 'team:write',
-			}),
-	)
+			})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -385,25 +356,17 @@ export const removeOrganizationTeamMember = Effect.fn(
 		)
 	}
 	const outcome3 = yield* Effect.gen(function* () {
-		yield* legacy(
-			'org-teams.removeOrganizationTeamMember.removeTeamMember',
-			() =>
-				removeTeamMember({
+		yield* removeTeamMember({
 					db: env.APP_DB,
 					orgId: access.org.id,
 					teamId,
 					userId,
 					audit: orgAuditWriterFromRequest(env, user.request),
-				}),
-		)
-		yield* legacy(
-			'org-teams.removeOrganizationTeamMember.endMemberExecutionContextLeases',
-			() =>
-				endMemberExecutionContextLeases(env, {
+				})
+		yield* endMemberExecutionContextLeases(env, {
 					orgId: access.org.id,
 					userId,
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

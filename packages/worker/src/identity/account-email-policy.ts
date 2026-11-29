@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Shared rules for an address that will be stored as an account email.
  * Syntax and common typos are synchronous. The disposable list loads from an
@@ -142,10 +141,7 @@ function isAcceptedEmailTld(tld: string) {
 export const isDisposableEmailDomain = Effect.fn(
 	'account-email-policy.isDisposableEmailDomain',
 )(function* (domain: string) {
-	const disposableEmailDomains = yield* legacy(
-		'account-email-policy.isDisposableEmailDomain.loadDisposableEmailDomains',
-		() => loadDisposableEmailDomains(),
-	)
+	const disposableEmailDomains = yield* loadDisposableEmailDomains()
 	let current = domain.trim().toLowerCase().replace(/\.$/u, '')
 	while (current.includes('.')) {
 		if (protectedEmailDomains.has(current)) return false

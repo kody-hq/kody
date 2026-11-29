@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import {
@@ -63,17 +62,13 @@ export const backfillStorageBucketEstimates = Effect.fn(
 		)
 		const readAndPersist = Effect.fn('storage-buckets.readAndPersistEstimate')(
 			function* (row: (typeof chunk)[number]) {
-				const estimatedBytes = yield* legacy(
-					'storage-buckets.readInventoriedStorageBucketEstimatedBytes',
-					() =>
-						readInventoriedStorageBucketEstimatedBytes({
+				const estimatedBytes = yield* readInventoriedStorageBucketEstimatedBytes({
 							env: input.env,
 							userId: row.userId,
 							storageId: row.storageId,
 							kind: row.kind,
 							retryDelaysMs: storageBucketEstimateBackfillRetryDelaysMs,
-						}),
-				)
+						})
 				yield* updateStorageBucketEstimate({
 					db: input.env.APP_DB,
 					userId: row.userId,

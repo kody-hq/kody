@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { cliCredentialBootstrapNarrowScopes } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import { mintApiToken } from '#worker/api-tokens/service.ts'
@@ -94,10 +93,7 @@ export const handleAgentClaimTokenRequest = Effect.fn(
 		return oauthErrorResponse('invalid_grant', 'This claim is incomplete.')
 	}
 	if (
-		!(yield* legacy(
-			'token-grant.handleAgentClaimTokenRequest.loadLiveOrgBindingForOrg',
-			() => loadLiveOrgBindingForOrg(env.APP_DB, userId, orgId),
-		))
+		!(yield* loadLiveOrgBindingForOrg(env.APP_DB, userId, orgId))
 	) {
 		return oauthErrorResponse(
 			'access_denied',
@@ -148,15 +144,13 @@ export const handleAgentClaimTokenRequest = Effect.fn(
 	)
 	if (result1) return result1.value
 	yield* Effect.forkDetach(
-		legacy('token-grant.handleAgentClaimTokenRequest.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'oauth',
 				action: 'agent_registration_token',
 				result: 'success',
 				ip: getRequestIp(input.request) ?? undefined,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	const expiresIn = Math.max(

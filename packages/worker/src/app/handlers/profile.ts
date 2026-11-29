@@ -19,15 +19,9 @@ import { parseOgTheme } from '#worker/og/palette.ts'
 export const findMemberOrganization = Effect.fn(
 	'profile.findMemberOrganization',
 )(function* (env: Env, request: Request, slug: string) {
-	const user = yield* legacy(
-		'profile.findMemberOrganization.readAuthenticatedAppUser',
-		() => readAuthenticatedAppUser(request, env),
-	)
+	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) return null
-	const organizations = yield* legacy(
-		'profile.findMemberOrganization.listOrganizationsForPerson',
-		() => listOrganizationsForPerson(env.APP_DB, user.mcpUser.userId),
-	)
+	const organizations = yield* listOrganizationsForPerson(env.APP_DB, user.mcpUser.userId)
 	return organizations.find((org) => org.slug === slug && !org.personal) ?? null
 })
 
@@ -45,14 +39,10 @@ const loadProfileOgAvatarDataUri = Effect.fn(
 	if (!input.profile.avatarKey) return null
 
 	return yield* Effect.gen(function* () {
-		const object = yield* legacy(
-			'profile.loadProfileOgAvatarDataUri.getUserAvatarObject',
-			() =>
-				getUserAvatarObject({
+		const object = yield* getUserAvatarObject({
 					env: input.env,
 					avatarKey: input.profile.avatarKey!,
-				}),
-		)
+				})
 		if (!object) return null
 
 		const contentType = object.httpMetadata?.contentType ?? ''
@@ -92,15 +82,11 @@ export function createProfileOgImageHandler(env: Env) {
 	}) =>
 		runEdge(
 			Effect.gen(function* () {
-				const profile = yield* legacy(
-					'profile.createProfileOgImageHandler.getCommunityProfileByUsername',
-					() =>
-						getCommunityProfileByUsername({
+				const profile = yield* getCommunityProfileByUsername({
 							env,
 							username: params.username,
 							includePrivate: false,
-						}),
-				)
+						})
 				if (!profile) {
 					return new Response('Not found', { status: 404 as const })
 				}
@@ -123,10 +109,7 @@ export function createProfileOgImageHandler(env: Env) {
 					'profile.createProfileOgImageHandler.import.profile-og-image',
 					() => import('#worker/community/profile-og-image.ts'),
 				)
-				const png = yield* legacy(
-					'profile.createProfileOgImageHandler.renderProfileOgImage',
-					() =>
-						renderProfileOgImage({
+				const png = yield* renderProfileOgImage({
 							displayName: profile.displayName,
 							username: profile.username,
 							bio: profile.bio,
@@ -135,8 +118,7 @@ export function createProfileOgImageHandler(env: Env) {
 							avatarDataUri,
 							theme,
 							assets: env.ASSETS,
-						}),
-				)
+						})
 
 				return new Response(png, {
 					status: 200 as const,

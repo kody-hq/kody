@@ -3,7 +3,6 @@ import * as Duration from 'effect/Duration'
 import * as Clock from 'effect/Clock'
 import * as Fiber from 'effect/Fiber'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -711,11 +710,9 @@ class StorageRunnerBase extends DurableObject<Env> {
 				function* (
 					this: StorageRunnerBase,
 				): Effect.fn.Return<{ bookmark: string }, unknown> {
-					return yield* legacy('getRecoveryBookmark', () =>
-						getRecoveryBookmark(this.ctx, input, {
+					return yield* getRecoveryBookmark(this.ctx, input, {
 							environment: this.env,
-						}),
-					)
+						})
 				}.bind(this),
 			),
 		)
@@ -729,12 +726,10 @@ class StorageRunnerBase extends DurableObject<Env> {
 				function* (
 					this: StorageRunnerBase,
 				): Effect.fn.Return<{ undoBookmark: string }, unknown> {
-					return yield* legacy('restoreToBookmark', () =>
-						restoreToBookmark(this.ctx, input, {
+					return yield* restoreToBookmark(this.ctx, input, {
 							objectKind: 'storage-runner',
 							environment: this.env,
-						}),
-					)
+						})
 				}.bind(this),
 			),
 		)
@@ -1707,20 +1702,16 @@ const readStorageBytesEntitlementBaseline = Effect.fn(
 	const now = new Date(yield* Clock.currentTimeMillis)
 	const [d1Bytes, bucketEstimates] = yield* Effect.all(
 		[
-			legacy('readStorageBytesFromUserMeter', () =>
-				readStorageBytesFromUserMeter({
+			readStorageBytesFromUserMeter({
 					db: input.env.APP_DB,
 					env: input.env,
 					userId: input.userId,
 					now,
 				}),
-			),
-			legacy('listUserStorageBucketEstimates', () =>
-				listUserStorageBucketEstimates({
+			listUserStorageBucketEstimates({
 					env: input.env,
 					userId: input.userId,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -1806,27 +1797,23 @@ const assertStorageBytesWithKindSummary = Effect.fn(
 	requested?: number
 	getCurrent: () => Promise<number>
 }) {
-	const checked = yield* legacy('assertWithinStorageBytesEntitlement', () =>
-		assertWithinStorageBytesEntitlement({
+	const checked = yield* assertWithinStorageBytesEntitlement({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			email: input.email,
 			requested: input.requested,
 			getCurrent: input.getCurrent,
-		}),
-	).pipe(Effect.result)
+		}).pipe(Effect.result)
 	if (Result.isFailure(checked)) {
 		const error = checked.failure
 		if (!(error instanceof EntitlementLimitError))
 			return yield* Effect.fail(error)
 		if (error.details.resource !== 'storage_bytes')
 			return yield* Effect.fail(error)
-		const buckets = yield* legacy('listUserStorageBucketEstimates', () =>
-			listUserStorageBucketEstimates({
+		const buckets = yield* listUserStorageBucketEstimates({
 				env: input.env,
 				userId: input.userId,
-			}),
-		).pipe(Effect.orElseSucceed(() => []))
+			}).pipe(Effect.orElseSucceed(() => []))
 		const summary = formatStorageBucketKindSummary(buckets)
 		if (!summary) return yield* Effect.fail(error)
 		const { code: _code, ...details } = error.details
@@ -1926,20 +1913,16 @@ const readStorageEntitlementUsageSnapshot = Effect.fn(
 	const now = new Date(yield* Clock.currentTimeMillis)
 	const [meterBytes, bucketEstimates] = yield* Effect.all(
 		[
-			legacy('readStorageBytesFromUserMeter', () =>
-				readStorageBytesFromUserMeter({
+			readStorageBytesFromUserMeter({
 					db: input.env.APP_DB,
 					env: input.env,
 					userId: input.userId,
 					now,
 				}),
-			),
-			legacy('listUserStorageBucketEstimates', () =>
-				listUserStorageBucketEstimates({
+			listUserStorageBucketEstimates({
 					env: input.env,
 					userId: input.userId,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -2073,13 +2056,11 @@ export const writeStorageWithinEntitlement = Effect.fn(
 	legacyWrite: () => Promise<T>
 }): Effect.fn.Return<T, unknown> {
 	const cache = input.cache ?? createStorageBytesEntitlementRunCache()
-	const limit = yield* legacy('readStorageBytesEntitlementLimit', () =>
-		readStorageBytesEntitlementLimit({
+	const limit = yield* readStorageBytesEntitlementLimit({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			email: input.email,
-		}),
-	)
+		})
 	const outsideBytes = Number.isFinite(limit)
 		? yield* readStorageBytesOutsideBucket({
 				env: input.env,

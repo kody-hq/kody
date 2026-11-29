@@ -1,5 +1,4 @@
 import * as Fiber from 'effect/Fiber'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Exit from 'effect/Exit'
@@ -138,16 +137,12 @@ export const reconcileArtifactsPushes = Effect.fn(
 	const seenSourceIds = new Set<string>()
 	let after: ExternalReconcileCursor | undefined
 	while (!result.budgetExhausted) {
-		const batch = yield* legacy(
-			'reconcile-artifacts-pushes.reconcileArtifactsPushes.listEntitySourcesForExternalReconcile',
-			() =>
-				listEntitySourcesForExternalReconcile(input.env.APP_DB, {
+		const batch = yield* listEntitySourcesForExternalReconcile(input.env.APP_DB, {
 					before,
 					limit: batchSize,
 					after,
 					...(includeAllSources ? { includeAll: true } : {}),
-				}),
-		)
+				})
 		const lastRow = batch.at(-1)
 		if (lastRow) {
 			// Advance the keyset past every fetched row so a head row whose
@@ -230,15 +225,11 @@ const reconcileSource = Effect.fn('reconcile-artifacts-pushes.reconcileSource')(
 				{
 					const attempt3 = yield* Effect.exit(
 						Effect.gen(function* () {
-							yield* legacy(
-								'reconcile-artifacts-pushes.reconcileSource.updateEntitySource',
-								() =>
-									updateEntitySource(env.APP_DB, {
+							yield* updateEntitySource(env.APP_DB, {
 										id: source.id,
 										userId: source.user_id,
 										lastExternalCheckAt: now.toISOString(),
-									}),
-							)
+									})
 						}),
 					)
 					if (Exit.isFailure(attempt3)) {
@@ -278,15 +269,11 @@ const checkSource = Effect.fn('reconcile-artifacts-pushes.checkSource')(
 		)(function* () {
 			if (source.entity_kind !== 'package') return
 			yield* Effect.catchCause(
-				legacy(
-					'reconcile-artifacts-pushes.clearExpiredMinters.clearExpiredPackageGitWriteMinters',
-					() =>
-						clearExpiredPackageGitWriteMinters({
+				clearExpiredPackageGitWriteMinters({
 							db: env.APP_DB,
 							scope: { orgId: source.user_id, packageId: source.entity_id },
 							now,
 						}),
-				),
 				(cause) =>
 					Effect.sync(() =>
 						((error: unknown) => {
@@ -298,21 +285,14 @@ const checkSource = Effect.fn('reconcile-artifacts-pushes.checkSource')(
 					),
 			)
 		})
-		const head = yield* legacy(
-			'reconcile-artifacts-pushes.checkSource.resolveArtifactSourceHead',
-			() => resolveArtifactSourceHead(env, source.repo_id),
-		)
+		const head = yield* resolveArtifactSourceHead(env, source.repo_id)
 		if (input.shouldCleanupTokens) {
 			{
 				const attempt4 = yield* Effect.exit(
 					Effect.gen(function* () {
-						const cleanup = yield* legacy(
-							'reconcile-artifacts-pushes.checkSource.revokeStaleArtifactsTokens',
-							() =>
-								revokeStaleArtifactsTokens(env, source.repo_id, {
+						const cleanup = yield* revokeStaleArtifactsTokens(env, source.repo_id, {
 									keepAfter: now,
-								}),
-						)
+								})
 						result.tokensRevoked += cleanup.revoked
 					}),
 				)
@@ -331,59 +311,41 @@ const checkSource = Effect.fn('reconcile-artifacts-pushes.checkSource')(
 		// Unchanged (or unresolvable) HEADs only advance the reconcile cursor;
 		// the RepoSession Durable Object is spun up solely for changed HEADs.
 		if (!head.commit) {
-			yield* legacy(
-				'reconcile-artifacts-pushes.checkSource.advanceCursor',
-				() => advanceCursor(),
-			)
+			yield* advanceCursor()
 			return 'missingHead'
 		}
 		if (
 			source.entity_kind === 'package' &&
 			isSavedPackageLocked(
-				yield* legacy(
-					'reconcile-artifacts-pushes.checkSource.getSavedPackageLockedAt',
-					() =>
-						getSavedPackageLockedAt(env.APP_DB, {
+				yield* getSavedPackageLockedAt(env.APP_DB, {
 							userId: source.user_id,
 							packageId: source.entity_id,
 						}),
-				),
 			)
 		) {
-			yield* legacy(
-				'reconcile-artifacts-pushes.checkSource.advanceCursor',
-				() => advanceCursor(),
-			)
+			yield* advanceCursor()
 			return 'lockedSkipped'
 		}
 		if (head.commit === source.published_commit) {
 			const horizonPassed =
 				source.external_check_until !== null &&
 				source.external_check_until <= now.toISOString()
-			yield* legacy(
-				'reconcile-artifacts-pushes.checkSource.updateEntitySource',
-				() =>
-					updateEntitySource(env.APP_DB, {
+			yield* updateEntitySource(env.APP_DB, {
 						id: source.id,
 						userId: source.user_id,
 						lastExternalCheckAt: now.toISOString(),
 						...(horizonPassed ? { externalCheckUntil: null } : {}),
-					}),
-			)
+					})
 			yield* clearExpiredMinters()
 			return 'alreadyPublished'
 		}
 		const pendingApproval =
 			source.entity_kind === 'package'
-				? yield* legacy(
-						'reconcile-artifacts-pushes.checkSource.getPendingPackageApprovalRequest',
-						() =>
-							getPendingPackageApprovalRequest(env.APP_DB, {
+				? yield* getPendingPackageApprovalRequest(env.APP_DB, {
 								packageId: source.entity_id,
 								ownerUserId: source.user_id,
 								reason: 'credential_needs_changed',
-							}),
-					)
+							})
 				: null
 		// A request against an older published commit is stale; re-running the
 		// gate supersedes it.
@@ -391,10 +353,7 @@ const checkSource = Effect.fn('reconcile-artifacts-pushes.checkSource')(
 			pendingApproval?.pendingCommit === head.commit &&
 			pendingApproval.baseCommit === source.published_commit
 		) {
-			yield* legacy(
-				'reconcile-artifacts-pushes.checkSource.advanceCursor',
-				() => advanceCursor(),
-			)
+			yield* advanceCursor()
 			return 'approvalRequiredSkipped'
 		}
 		if (
@@ -408,10 +367,7 @@ const checkSource = Effect.fn('reconcile-artifacts-pushes.checkSource')(
 				commit: head.commit,
 				failedAt: source.external_check_failed_at,
 			})
-			yield* legacy(
-				'reconcile-artifacts-pushes.checkSource.advanceCursor',
-				() => advanceCursor(),
-			)
+			yield* advanceCursor()
 			return 'failedHeadSkipped'
 		}
 		// Publish as the person who pushed this HEAD; otherwise the publisher is
@@ -419,18 +375,14 @@ const checkSource = Effect.fn('reconcile-artifacts-pushes.checkSource')(
 		const packageSource = source.entity_kind === 'package' ? source : null
 		const commit = head.commit
 		const pusher = packageSource
-			? yield* legacy(
-					'reconcile-artifacts-pushes.checkSource.findPackageAppPusher',
-					() =>
-						findPackageAppPusher({
+			? yield* findPackageAppPusher({
 							db: env.APP_DB,
 							scope: {
 								orgId: packageSource.user_id,
 								packageId: packageSource.entity_id,
 							},
 							commit,
-						}),
-				)
+						})
 			: null
 		return yield* dispatchReconciledPushPublish({
 			env,

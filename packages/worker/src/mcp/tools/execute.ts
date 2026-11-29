@@ -331,19 +331,13 @@ const executeCodeFieldDescription =
 export const registerExecuteTool = Effect.fn('mcp.registerExecuteTool')(
 	function* (agent: McpRegistrationAgent) {
 		const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
-		const featureFlags = yield* legacy('resolveCallerFeatureFlags', () =>
-			resolveCallerFeatureFlags(agent.getEnv(), agent.getCallerContext()),
-		)
+		const featureFlags = yield* resolveCallerFeatureFlags(agent.getEnv(), agent.getCallerContext())
 		const executionContextsEnabled =
 			featureFlags[executionContextsFlagKey] === true
-		const sessionAnalyticsEnabled = yield* legacy(
-			'callerOrgSessionAnalyticsEnabled',
-			() =>
-				callerOrgSessionAnalyticsEnabled(
+		const sessionAnalyticsEnabled = yield* callerOrgSessionAnalyticsEnabled(
 					agent.getEnv(),
 					agent.getCallerContext(),
-				),
-		)
+				)
 		agent.server.registerTool(
 			executeTool.name,
 			{
@@ -414,8 +408,7 @@ export type ExecuteToolCallArgs = {
 export function runExecuteToolCall(
 	input: Parameters<typeof runExecuteToolCallUnobserved>[0],
 ) {
-	return legacy('observeSessionToolCall.execute', () =>
-		observeSessionToolCall({
+	return observeSessionToolCall({
 			env: input.env,
 			callerContext: input.callerContext,
 			tool: 'execute',
@@ -427,8 +420,7 @@ export function runExecuteToolCall(
 					? importedPackageNames(input.args.code)
 					: [],
 			run: () => runEdge(runExecuteToolCallUnobserved(input)),
-		}),
-	)
+		})
 }
 
 const runExecuteToolCallUnobserved = Effect.fn(
@@ -499,9 +491,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 	const withUsage = yield* attachExecuteUsage(
 		attachWorkerUnits(executionResponse),
 	)
-	const response = yield* legacy('attachGuestResultBlock.execute', () =>
-		attachGuestResultBlock(withUsage, { env, callerContext }),
-	)
+	const response = yield* attachGuestResultBlock(withUsage, { env, callerContext })
 	// Detach only after the follow response is built, including the
 	// usage read. A caller cancel before that still stops the sandbox.
 	// Nested-function assignments are invisible to TS control-flow
@@ -602,15 +592,13 @@ const runExecuteToolCallUnobserved = Effect.fn(
 			const now = yield* DateTime.nowAsDate
 			const usage =
 				claimedUsageForNow(claimedExecuteUsage, now) ??
-				(yield* legacy('readExecuteUniqueWorkerUsage', () =>
-					readExecuteUniqueWorkerUsage({
+				(yield* readExecuteUniqueWorkerUsage({
 						db: env.APP_DB,
 						env,
 						userId: ownerId,
 						email: entitlementEmailForOwner(callerContext, ownerId),
 						now,
-					}),
-				).pipe(
+					}).pipe(
 					Effect.catch((error) =>
 						Effect.sync(() => {
 							console.warn('execute-usage-read-failed', error)
@@ -647,9 +635,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 					// transport-budget detach already handed the caller this run,
 					// so abandoning it would delete the handle they are polling.
 					if (claimedHandle && !transportDetached) {
-						yield* legacy('abandonRunRecord.executeFailure', () =>
-							abandonRunRecord({ env, handle: claimedHandle }),
-						)
+						yield* abandonRunRecord({ env, handle: claimedHandle })
 					}
 					const timing = finishToolTiming(timingStart)
 					const error =
@@ -706,14 +692,12 @@ const runExecuteToolCallUnobserved = Effect.fn(
 				storageOwnerId,
 			)
 			if (normalizedIdempotencyKey && storageOwnerId) {
-				const existing = yield* legacy('getRunRecordByIdempotencyKey', () =>
-					getRunRecordByIdempotencyKey({
+				const existing = yield* getRunRecordByIdempotencyKey({
 						env,
 						userId: storageOwnerId,
 						idempotencyKey: normalizedIdempotencyKey,
 						surface: 'execute',
-					}),
-				)
+					})
 				if (existing) {
 					const timing = finishToolTiming(timingStart)
 					return buildKeyedExecuteLookupResponse({
@@ -730,9 +714,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 			// only after the read succeeds — an evaluation failure is
 			// fail-closed and must not consume quota.
 			const liveFlagsWork = yield* Effect.forkChild(
-				legacy('resolveCallerFeatureFlags.execute', () =>
-					resolveCallerFeatureFlags(env, callerContext),
-				),
+				resolveCallerFeatureFlags(env, callerContext),
 				{ startImmediately: true },
 			)
 			const entitlementPrefetch = callerContext.user?.userId
@@ -745,10 +727,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 					)
 				: null
 			const liveFlags = yield* Fiber.join(liveFlagsWork)
-			const flagFailure = yield* legacy(
-				'callerFeatureFlagEvaluationFailure',
-				() => callerFeatureFlagEvaluationFailure(env, callerContext),
-			)
+			const flagFailure = yield* callerFeatureFlagEvaluationFailure(env, callerContext)
 			if (flagFailure) {
 				return yield* Effect.fail(
 					callerFeatureFlagEvaluationError(flagFailure.cause),
@@ -759,12 +738,10 @@ const runExecuteToolCallUnobserved = Effect.fn(
 			// It is awaited only after quota and a fresh idempotency claim, so a
 			// denied call does not run bundled package code.
 			const registryWork = yield* Effect.forkDetach(
-				legacy('getCapabilityRegistryForContext.execute', () =>
-					getCapabilityRegistryForContext({
+				getCapabilityRegistryForContext({
 						env,
 						callerContext,
 					}),
-				),
 				{ startImmediately: true },
 			)
 			const moduleCode = code?.trim() ? code : undefined
@@ -850,8 +827,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 			}
 			const executeStartedByLabel = input.startedByLabel?.trim() || null
 			if (normalizedIdempotencyKey && storageOwnerId) {
-				const claim = yield* legacy('claimRunRecord.execute', () =>
-					claimRunRecord({
+				const claim = yield* claimRunRecord({
 						env,
 						userId: storageOwnerId,
 						request: callerContext.request,
@@ -863,8 +839,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 							idempotencyKey: normalizedIdempotencyKey,
 							metadata: executeRunMetadata,
 						},
-					}),
-				)
+					})
 				if (!claim) {
 					return yield* Effect.fail(
 						new Error(
@@ -930,25 +905,21 @@ const runExecuteToolCallUnobserved = Effect.fn(
 				Effect.gen(function* () {
 					const handle = claimedRunHandle
 					if (!handle) return
-					const current = yield* legacy('getRunRecord.detachedExecute', () =>
-						getRunRecord({
+					const current = yield* getRunRecord({
 							env,
 							userId: handle.userId,
 							runId: handle.id,
-						}),
-					).pipe(Effect.orElseSucceed(() => null))
+						}).pipe(Effect.orElseSucceed(() => null))
 					if (current && current.run.status !== 'running') return
 					// The caller already left with this run id. Persist the
 					// failure for runGet even if the running row is not
 					// readable yet. finish upserts the terminal row.
-					yield* legacy('finishRunRecord.detachedExecute', () =>
-						finishRunRecord({
+					yield* finishRunRecord({
 							env,
 							handle,
 							status: 'error',
 							error: cause,
-						}),
-					)
+						})
 				}).pipe(
 					Effect.catchCause((error) =>
 						Effect.sync(() => {
@@ -965,16 +936,12 @@ const runExecuteToolCallUnobserved = Effect.fn(
 				let started = false
 				let current: { run: RunRecord } | null = null
 				yield* Effect.gen(function* () {
-					started = yield* legacy('ensureRunRecordStarted.followExecute', () =>
-						ensureRunRecordStarted({ env, handle }),
-					)
-					current = yield* legacy('getRunRecord.followExecute', () =>
-						getRunRecord({
+					started = yield* ensureRunRecordStarted({ env, handle })
+					current = yield* getRunRecord({
 							env,
 							userId: handle.userId,
 							runId: handle.id,
-						}),
-					)
+						})
 				}).pipe(
 					Effect.catchCause((error) =>
 						Effect.sync(() => {
@@ -1012,8 +979,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 					idempotencyKey,
 				}
 			})
-			const routed = yield* legacy('routeExecuteForCaller', () =>
-				routeExecuteForCaller({
+			const routed = yield* routeExecuteForCaller({
 					env,
 					callerContext,
 					args: input.args,
@@ -1028,8 +994,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 						budgetMs: transportBudgetMs,
 					}),
 					signal: activeTransportSignal.signal,
-				}),
-			)
+				})
 			if (routed?.kind === 'cloud' && routed.metadata) {
 				Object.assign(executeRunMetadata, {
 					executionContext: routed.metadata,
@@ -1059,9 +1024,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 				const handle = claimedRunHandle
 				const started = handle
 					? yield* Effect.raceFirst(
-							legacy('ensureRunRecordStarted.routedExecute', () =>
-								ensureRunRecordStarted({ env, handle }),
-							).pipe(
+							ensureRunRecordStarted({ env, handle }).pipe(
 								Effect.catch((error) =>
 									Effect.sync(() => {
 										console.warn('execute-context-run-start-failed', error)
@@ -1153,10 +1116,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 						() =>
 							runEdge(
 								Effect.gen(function* () {
-									const execution = legacy(
-										'runWithRequestPermissions.execute',
-										() =>
-											runWithRequestPermissions(
+									const execution = runWithRequestPermissions(
 												{ env, request: callerContext.request },
 												() =>
 													runEdge(
@@ -1188,8 +1148,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 															},
 														),
 													),
-											),
-									)
+											)
 									return yield* execution.pipe(
 										Effect.tap((value) =>
 											Effect.gen(function* () {
@@ -1198,14 +1157,10 @@ const runExecuteToolCallUnobserved = Effect.fn(
 														value.result,
 													)
 													if (!passthrough?.isError) {
-														yield* legacy(
-															'scheduleFleetExecuteLastSuccess.detached',
-															() =>
-																scheduleFleetExecuteLastSuccess({
+														yield* scheduleFleetExecuteLastSuccess({
 																	waitUntil,
 																	kv: env.BUNDLE_ARTIFACTS_KV,
-																}),
-														)
+																})
 													}
 												}
 											}),
@@ -1246,26 +1201,18 @@ const runExecuteToolCallUnobserved = Effect.fn(
 											// wrote a terminal row, do not double-finish.
 											const handle = claimedRunHandle
 											if (handle) {
-												const current = yield* legacy(
-													'getRunRecord.executeBundleFailure',
-													() =>
-														getRunRecord({
+												const current = yield* getRunRecord({
 															env,
 															userId: handle.userId,
 															runId: handle.id,
-														}),
-												).pipe(Effect.orElseSucceed(() => null))
+														}).pipe(Effect.orElseSucceed(() => null))
 												if (!current || current.run.status === 'running') {
-													yield* legacy(
-														'finishRunRecord.executeBundleFailure',
-														() =>
-															finishRunRecord({
+													yield* finishRunRecord({
 																env,
 																handle,
 																status: 'error',
 																error: cause,
-															}),
-													)
+															})
 												}
 											}
 											return {
@@ -1605,12 +1552,10 @@ const runExecuteToolCallUnobserved = Effect.fn(
 								? companionLimited.note
 								: undefined
 				if (!isError) {
-					yield* legacy('scheduleFleetExecuteLastSuccess', () =>
-						scheduleFleetExecuteLastSuccess({
+					yield* scheduleFleetExecuteLastSuccess({
 							waitUntil,
 							kv: env.BUNDLE_ARTIFACTS_KV,
-						}),
-					)
+						})
 				}
 
 				return {
@@ -1664,12 +1609,10 @@ const runExecuteToolCallUnobserved = Effect.fn(
 				: limitedResult
 			const isError = markerOnlyPassthrough?.isError ?? false
 			if (!isError) {
-				yield* legacy('scheduleFleetExecuteLastSuccess', () =>
-					scheduleFleetExecuteLastSuccess({
+				yield* scheduleFleetExecuteLastSuccess({
 						waitUntil,
 						kv: env.BUNDLE_ARTIFACTS_KV,
-					}),
-				)
+					})
 			}
 
 			return {
@@ -1978,27 +1921,21 @@ const resolveComputeIncludeHeadsUp = Effect.fnUntraced(function* (input: {
 		const key = computeIncludeHeadsUpKvKey(ownerId, now)
 		if (yield* legacy('getComputeIncludeHeadsUp', () => kv.get(key))) return []
 		if (
-			!(yield* legacy('loadOrgUsageWarningsEnabled', () =>
-				loadOrgUsageWarningsEnabled(input.env.APP_DB, ownerId),
-			))
+			!(yield* loadOrgUsageWarningsEnabled(input.env.APP_DB, ownerId))
 		) {
 			return []
 		}
 		const [entitlement, usage] = yield* Effect.all(
 			[
-				legacy('getCachedUserEntitlement.computeInclude', () =>
-					getCachedUserEntitlement(input.env.APP_DB, {
+				getCachedUserEntitlement(input.env.APP_DB, {
 						userId: ownerId,
 						email: entitlementEmailForOwner(input.callerContext, ownerId),
 					}),
-				),
-				legacy('readMonthlyComputeUsage.computeInclude', () =>
-					readMonthlyComputeUsage({
+				readMonthlyComputeUsage({
 						db: input.env.APP_DB,
 						stableUserId: ownerId,
 						month: preferLocalNudgeMonthKey(now),
 					}),
-				),
 			],
 			{ concurrency: 2 },
 		)
@@ -2073,21 +2010,15 @@ const resolvePreferLocalExecuteNudges = Effect.fnUntraced(function* (input: {
 	) {
 		yield* Effect.gen(function* () {
 			const now = input.claimed?.claimedAt ?? (yield* DateTime.nowAsDate)
-			const entitlement = yield* legacy(
-				'getCachedUserEntitlement.preferLocal',
-				() =>
-					getCachedUserEntitlement(input.env.APP_DB, {
+			const entitlement = yield* getCachedUserEntitlement(input.env.APP_DB, {
 						userId: ownerId,
 						email: entitlementEmailForOwner(input.callerContext, ownerId),
-					}),
-			)
-			const usage = yield* legacy('readMonthlyComputeUsage.preferLocal', () =>
-				readMonthlyComputeUsage({
+					})
+			const usage = yield* readMonthlyComputeUsage({
 					db: input.env.APP_DB,
 					stableUserId: ownerId,
 					month: preferLocalNudgeMonthKey(now),
-				}),
-			)
+				})
 			monthlyUniqueWorkerDays = usage.uniqueWorkerDays
 			monthlyInclude = monthlyIncludeForPreferLocalNudge(entitlement, now)
 		}).pipe(
@@ -2138,14 +2069,12 @@ const executeContextNotices = Effect.fnUntraced(function* (
 			'import.executionContextNotices',
 			() => import('#worker/execution-contexts/notices.ts'),
 		)
-		const notices = yield* legacy('takeUndeliveredNotices', () =>
-			takeUndeliveredNotices(env.APP_DB, {
+		const notices = yield* takeUndeliveredNotices(env.APP_DB, {
 				userId,
 				orgId: org.id,
 				surface: 'execute',
 				contextId: ranOn.id,
-			}),
-		)
+			})
 		return notices.map((notice) =>
 			noticePayload(
 				notice,

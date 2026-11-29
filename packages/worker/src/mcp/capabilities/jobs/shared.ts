@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -614,13 +613,11 @@ export const authorizeJob = Effect.fn('jobs.shared.authorizeJob')(
 		jobId: string
 	}) {
 		const request = requireMcpRequest(input.callerContext)
-		yield* legacy('authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env: input.env, request },
 				input.permission,
 				orgResource(request, 'job', input.jobId),
-			),
-		)
+			)
 	},
 )
 
@@ -642,23 +639,19 @@ export const runJobNowFromArgs = Effect.fn('jobs.shared.runJobNowFromArgs')(
 			() => import('#worker/jobs/manager-client.ts'),
 			{ timeout: Duration.infinity },
 		).pipe(Effect.mapError(outboundCause))
-		const result = yield* legacy('runJobNowViaManager', () =>
-			runJobNowViaManager({
+		const result = yield* runJobNowViaManager({
 				env: input.env,
 				userId: ownerIdFromCaller(input.callerContext),
 				jobId: input.args.id,
 				callerContext: input.callerContext,
-			}),
-		)
-		const enablementHint = yield* legacy('resolveCronJobEnablementHint', () =>
-			resolveCronJobEnablementHint({
+			})
+		const enablementHint = yield* resolveCronJobEnablementHint({
 				env: input.env,
 				orgId: ownerIdFromCaller(input.callerContext),
 				jobId: result.job.id,
 				jobName: result.job.name,
 				enabled: result.job.enabled,
-			}),
-		)
+			})
 		return buildJobRunNowOutput({ ...result, enablementHint })
 	},
 )
@@ -681,13 +674,11 @@ export const updateJobFromArgs = Effect.fn('jobs.shared.updateJobFromArgs')(
 			() => import('#worker/jobs/service.ts'),
 			{ timeout: Duration.infinity },
 		).pipe(Effect.mapError(outboundCause))
-		const updated = yield* legacy('updateJob', () =>
-			updateJob({
+		const updated = yield* updateJob({
 				env: input.env,
 				callerContext: input.callerContext,
 				body: resolveJobUpdateBody(input.args),
-			}),
-		)
+			})
 		logJobSchedulerEvent({
 			event: 'job_updated',
 			userId: ownerIdFromCaller(input.callerContext),
@@ -695,15 +686,13 @@ export const updateJobFromArgs = Effect.fn('jobs.shared.updateJobFromArgs')(
 			scheduleType: updated.schedule.type,
 			nextRunAt: updated.nextRunAt,
 		})
-		const enablementHint = yield* legacy('resolveCronJobEnablementHint', () =>
-			resolveCronJobEnablementHint({
+		const enablementHint = yield* resolveCronJobEnablementHint({
 				env: input.env,
 				orgId: ownerIdFromCaller(input.callerContext),
 				jobId: updated.id,
 				jobName: updated.name,
 				enabled: updated.enabled,
-			}),
-		)
+			})
 		return buildJobViewOutput(updated, { enablementHint })
 	},
 )

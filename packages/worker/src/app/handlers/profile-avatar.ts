@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	getUserAvatarObject,
@@ -23,10 +22,7 @@ export function createProfileAvatarHandler(env: Env) {
 	}) =>
 		runEdge(
 			Effect.gen(function* () {
-				const row = yield* legacy(
-					'profile-avatar.createProfileAvatarHandler.getUserSocialRowByUsername',
-					() => getUserSocialRowByUsername(env.APP_DB, params.username),
-				)
+				const row = yield* getUserSocialRowByUsername(env.APP_DB, params.username)
 				if (!row?.avatar_key) {
 					return new Response('Not found', { status: 404 as const })
 				}
@@ -38,24 +34,17 @@ export function createProfileAvatarHandler(env: Env) {
 
 				const isPublic = row.profile_visibility === 'public'
 				if (!isPublic) {
-					const user = yield* legacy(
-						'profile-avatar.createProfileAvatarHandler.readAuthenticatedAppUser',
-						() => readAuthenticatedAppUser(request, env),
-					)
+					const user = yield* readAuthenticatedAppUser(request, env)
 					const ownerStableId = ownerIdFromStored(row.stable_user_id)
 					if (!user || user.request.org.id !== ownerStableId) {
 						return new Response('Not found', { status: 404 as const })
 					}
 				}
 
-				const object = yield* legacy(
-					'profile-avatar.createProfileAvatarHandler.getUserAvatarObject',
-					() =>
-						getUserAvatarObject({
+				const object = yield* getUserAvatarObject({
 							env,
 							avatarKey: row.avatar_key!,
-						}),
-				)
+						})
 				if (!object) {
 					return new Response('Not found', { status: 404 as const })
 				}

@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -55,30 +54,24 @@ const repoDeleteEffect = Effect.fn('repo-delete.repoDelete')(function* (
 			),
 		)
 	}
-	const cleanup = yield* legacy('cleanupArtifactReposForSource', () =>
-		cleanupArtifactReposForSource({
+	const cleanup = yield* cleanupArtifactReposForSource({
 			env: ctx.env,
 			userId: ownerId,
 			sourceId: source.id,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.match({
 			onSuccess: () => 'ok' as const,
 			onFailure: () => 'failed' as const,
 		}),
 	)
-	yield* legacy('deleteEntitySource', () =>
-		deleteEntitySource(ctx.env, {
+	yield* deleteEntitySource(ctx.env, {
 			id: source.id,
 			userId: ownerId,
-		}),
-	).pipe(Effect.catch(() => Effect.succeed(undefined)))
-	yield* legacy('deleteUserRepo', () =>
-		deleteUserRepo(ctx.env.APP_DB, {
+		}).pipe(Effect.catch(() => Effect.succeed(undefined)))
+	yield* deleteUserRepo(ctx.env.APP_DB, {
 			userId: ownerId,
 			repoId: userRepo.id,
-		}),
-	)
+		})
 	return {
 		ok: true as const,
 		repo_id: userRepo.id,

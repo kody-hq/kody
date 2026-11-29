@@ -119,14 +119,12 @@ export const loadAdminOrgUsageData = Effect.fn(
 	if (!row) return null
 
 	const usageUserId = ownerIdFromStored(row.id)
-	const entitlement = yield* legacy('resolveUserEntitlementFromRow', () =>
-		resolveUserEntitlementFromRow({
+	const entitlement = yield* resolveUserEntitlementFromRow({
 			db: env.APP_DB,
 			stableUserId: usageUserId,
 			row,
 			now,
-		}),
-	)
+		})
 	const plan = entitlement.plan
 	const includedUniqueWorkerDays = resolvePlanLimits(
 		plan,

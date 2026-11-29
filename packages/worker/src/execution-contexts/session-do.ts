@@ -571,10 +571,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			const key = (this.#contextKey ??= importEd25519PublicKey(
 				snapshot.publicKeyJwk,
 			))
-			return yield* legacy(
-				'session-do.#contextPublicKey.awaitResult',
-				() => key,
-			)
+			return yield* key
 		})
 	}
 
@@ -592,10 +589,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 						if (!key) return null
 						return {
 							kid: key.kid,
-							key: yield* legacy(
-								'session-do.#frameSigner.importEd25519PrivateKey',
-								() => importEd25519PrivateKey(key.privateKeyJwk),
-							),
+							key: yield* importEd25519PrivateKey(key.privateKeyJwk),
 						}
 					}),
 				))().catch((error: unknown) => {
@@ -831,9 +825,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				const attempt6 = yield* Effect.exit(
 					Effect.gen({ self: this }, function* () {
 						ws.send(
-							yield* legacy('session-do.#send.signFrame', () =>
-								signFrame({ privateKey: signer.key, kid: signer.kid, payload }),
-							),
+							yield* signFrame({ privateKey: signer.key, kid: signer.kid, payload }),
 						)
 						return true
 					}),
@@ -935,9 +927,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 						},
 						now: yield* Clock.currentTimeMillis,
 					}
-					return yield* legacy('session-do.webSocketMessage.verifyFrame', () =>
-						verifyFrame(argument8),
-					)
+					return yield* verifyFrame(argument8)
 				})
 				if (!verified.ok) {
 					yield* this.#sendError(ws, verified.code, 'Frame rejected.')
@@ -2780,10 +2770,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 						signature: input.signature.s,
 						publicKey: yield* this.#contextPublicKey(),
 					}
-					return yield* legacy(
-						'session-do.authorizeRunCall.verifyDetached',
-						() => verifyDetached(argument17),
-					)
+					return yield* verifyDetached(argument17)
 				})
 				if (!ok) return { ok: false, code: 'bad_signature' }
 				if (!this.#consumeNonce(input.signature.n, now)) {

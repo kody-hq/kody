@@ -1,6 +1,5 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -43,8 +42,7 @@ export const adminPackageCodemodApplyCapability = defineDomainCapability(
 						ctx,
 						'adminPackageCodemodApply',
 						Effect.gen(function* () {
-							return yield* legacy('runFleetPackageCodemodStep', () =>
-								runFleetPackageCodemodStep(ctx, {
+							return yield* runFleetPackageCodemodStep(ctx, {
 									codemodId: args.codemodId,
 									mode: 'apply',
 									packageIds: args.packageIds,
@@ -52,8 +50,7 @@ export const adminPackageCodemodApplyCapability = defineDomainCapability(
 									runId: args.runId,
 									cursor: args.cursor,
 									limit: args.limit,
-								}),
-							)
+								})
 						}),
 						{
 							successReason: (result) =>

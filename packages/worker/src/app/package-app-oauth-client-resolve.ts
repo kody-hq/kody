@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	formatPackageAppOauthClientId,
 	parsePackageAppOauthClientId,
@@ -44,15 +43,11 @@ export const resolvePackageAppOauthClient = Effect.fn(
 	})
 	if (!org) return null
 
-	const lookup = yield* legacy(
-		'module-artifacts.resolveSavedPackageForPackageAppSlug',
-		() =>
-			resolveSavedPackageForPackageAppSlug({
+	const lookup = yield* resolveSavedPackageForPackageAppSlug({
 				db: input.env.APP_DB,
 				userId: org.userId,
 				slug: parsed.kodyId,
-			}),
-	)
+			})
 	// Require the live leaf: retired slug redirects must not rewrite OAuth
 	// client_id to a different leaf (custom host / grant identity stays bound
 	// to the requested owner/leaf only when that leaf is current).

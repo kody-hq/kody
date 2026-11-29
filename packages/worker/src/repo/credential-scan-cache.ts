@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import * as Effect from 'effect/Effect'
@@ -49,9 +48,7 @@ export const kvCredentialScanCacheStore = Effect.fn(
 	userId: string
 	packageName: string
 }): Effect.fn.Return<CredentialScanCacheStore, unknown> {
-	const nameHash = yield* legacy('shared.sha256Hex', () =>
-		sha256Hex(input.packageName),
-	)
+	const nameHash = yield* sha256Hex(input.packageName)
 	const key = `${credentialScanCacheKeyPrefix}v${credentialScanCacheVersion}:${input.userId}:${nameHash}`
 	return {
 		read: () =>
@@ -114,7 +111,7 @@ export function cachedCredentialTreeScanner(input: {
 		Effect.gen(function* () {
 			const known = hashes.get(value)
 			if (known !== undefined) return known
-			const computed = yield* legacy('shared.sha256Hex', () => sha256Hex(value))
+			const computed = yield* sha256Hex(value)
 			hashes.set(value, computed)
 			return computed
 		})
@@ -123,9 +120,7 @@ export function cachedCredentialTreeScanner(input: {
 		Effect.gen(function* () {
 			const known = sourceHashes.get(path)
 			if (known !== undefined) return known
-			const computed = yield* legacy('shared.sha256Hex', () =>
-				sha256Hex(sourceFiles[path] ?? ''),
-			)
+			const computed = yield* sha256Hex(sourceFiles[path] ?? '')
 			sourceHashes.set(path, computed)
 			return computed
 		})
@@ -147,8 +142,7 @@ export function cachedCredentialTreeScanner(input: {
 				(module) =>
 					Effect.gen(function* () {
 						const contentHash = yield* sourceHash(module.path)
-						return yield* legacy('shared.sha256Hex', () =>
-							sha256Hex(
+						return yield* sha256Hex(
 								JSON.stringify([
 									request.view,
 									request.fetchBodies,
@@ -161,8 +155,7 @@ export function cachedCredentialTreeScanner(input: {
 									manifestHash,
 									treeHash,
 								]),
-							),
-						)
+							)
 					}),
 				{ concurrency: 'unbounded' },
 			)

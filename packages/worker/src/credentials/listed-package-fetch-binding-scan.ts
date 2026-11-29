@@ -6,7 +6,6 @@
  */
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -134,9 +133,7 @@ export const scanModulesForGlobalObjectFetch = Effect.fn(
 		if (!analysisPrecheckPattern.test(source)) continue
 		const analysis = yield* Effect.gen(function* () {
 			return analyzeGlobalObjectFetchReads(
-				(yield* legacy('parseModuleSource', () =>
-					parseModuleSource(source),
-				)) as unknown as ModuleAstNode,
+				(yield* parseModuleSource(source)) as unknown as ModuleAstNode,
 				source,
 			)
 		}).pipe(
@@ -158,9 +155,7 @@ export const scanModulesForGlobalObjectFetch = Effect.fn(
 		if (analysis.directReads === 0) continue
 		scanned.globalReads = true
 		const bound =
-			(yield* legacy('rewriteGlobalObjectFetchReads', () =>
-				rewriteGlobalObjectFetchReads(source, scanProbeName),
-			)).split(scanProbeName).length - 1
+			(yield* rewriteGlobalObjectFetchReads(source, scanProbeName)).split(scanProbeName).length - 1
 		if (bound < analysis.directReads) {
 			unbound.add('globalThis.fetch or self.fetch that the bind leaves alone')
 		}
@@ -247,12 +242,10 @@ export const readStoredBundles = Effect.fn(
 	const bundles: Array<StoredBundle> = []
 	for (const row of rows) {
 		if (!isRepairableArtifactKind(row.artifact_kind)) continue
-		const stored = yield* legacy('readPublishedBundleArtifact', () =>
-			readPublishedBundleArtifact({
+		const stored = yield* readPublishedBundleArtifact({
 				env: input.env,
 				kvKey: row.kv_key,
-			}),
-		)
+			})
 		if (!stored?.modules) continue
 		bundles.push({ ...stored, kind: stored.kind ?? row.artifact_kind })
 	}
@@ -292,9 +285,7 @@ const scanPackage = Effect.fn('listed-package-fetch-binding-scan.scanPackage')(
 			unresolvedShapes: [] as Array<string>,
 			bundlesWithUndefinedGlobalReads: 0,
 		}
-		const source = yield* legacy('getEntitySourceById', () =>
-			getEntitySourceById(input.env.APP_DB, input.sourceId),
-		)
+		const source = yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
 			return {
 				scanned: { ...base, outcome: 'unpublished' },
@@ -336,13 +327,11 @@ const scanPackage = Effect.fn('listed-package-fetch-binding-scan.scanPackage')(
 				if (needsInstall == null) {
 					// No saved source snapshot counts as needing an install: the
 					// scan cannot show that the source builds again on its own.
-					const snapshot = yield* legacy('loadPublishedSourceSnapshot', () =>
-						loadPublishedSourceSnapshot({
+					const snapshot = yield* loadPublishedSourceSnapshot({
 							env: input.env,
 							userId: input.userId,
 							source,
-						}),
-					)
+						})
 					needsInstall =
 						!snapshot ||
 						listMissingPublishedSourceInstalledDependencies(snapshot.files)
@@ -420,14 +409,12 @@ export const runListedPackageFetchBindingScan = Effect.fn(
 		nextCursor: null,
 	}
 	if (listedPackageIds.size === 0) return result
-	const { packages, nextCursor } = yield* legacy('listCandidatePackages', () =>
-		listCandidatePackages({
+	const { packages, nextCursor } = yield* listCandidatePackages({
 			env: input.env,
 			afterId: start.afterId,
 			limit,
 			packageIds: listedPackageIds,
-		}),
-	)
+		})
 	result.nextCursor = nextCursor
 	let previousId = start.afterId
 	for (const [index, savedPackage] of packages.entries()) {

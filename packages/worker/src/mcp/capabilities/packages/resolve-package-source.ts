@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -48,12 +47,10 @@ export const resolveOwnedPackageSource = Effect.fn(
 	})
 	if (!savedPackage) {
 		const missingId = input.args.package_id ?? input.args.kody_id
-		const pendingFork = yield* legacy('findPendingCommunityForkForLookup', () =>
-			findPendingCommunityForkForLookup(input.db, {
+		const pendingFork = yield* findPendingCommunityForkForLookup(input.db, {
 				forkerUserId: input.userId,
 				packageIdOrKodyId: input.args.package_id ?? requestedKodyId ?? '',
-			}),
-		)
+			})
 		if (pendingFork) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -70,12 +67,10 @@ export const resolveOwnedPackageSource = Effect.fn(
 			),
 		)
 	}
-	const source = yield* legacy('getEntitySourceByIdForUser', () =>
-		getEntitySourceByIdForUser(input.db, {
+	const source = yield* getEntitySourceByIdForUser(input.db, {
 			id: savedPackage.sourceId,
 			userId: input.userId,
-		}),
-	)
+		})
 	if (!source) {
 		return yield* Effect.fail(
 			new McpCallerError(

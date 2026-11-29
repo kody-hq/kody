@@ -134,15 +134,11 @@ export const runOrgTransferPostCommit = Effect.fn(
 			switch (orphan.cleanup) {
 				case 'entity-source':
 					yield* step(`delete orphan source ${orphan.key}`, () =>
-						legacy(
-							'org-transfer/post-commit.deleteEntitySourceWithArtifacts',
-							() =>
-								deleteEntitySourceWithArtifacts({
+						deleteEntitySourceWithArtifacts({
 									env,
 									userId: fromId,
 									source: orphan.row as unknown as EntitySourceRow,
 								}),
-						),
 					)
 					break
 				case 'storage-bucket':
@@ -154,15 +150,11 @@ export const runOrgTransferPostCommit = Effect.fn(
 								userId: fromId,
 								storageId: orphan.key,
 							})
-							yield* legacy(
-								'org-transfer/post-commit.operation.deleteStorageBucketInventory',
-								() =>
-									deleteStorageBucketInventory({
+							yield* deleteStorageBucketInventory({
 										db: env.APP_DB,
 										userId: fromId,
 										storageId: orphan.key,
-									}),
-							)
+									})
 						}),
 					)
 					break
@@ -181,12 +173,10 @@ export const runOrgTransferPostCommit = Effect.fn(
 	}
 	for (const source of plan.moves.entity_sources) {
 		yield* step(`discard repo sessions of source ${String(source['id'])}`, () =>
-			legacy('org-transfer/post-commit.deleteRepoSessionsBySourceForUser', () =>
-				deleteRepoSessionsBySourceForUser(env, {
+			deleteRepoSessionsBySourceForUser(env, {
 					userId: fromId,
 					sourceId: String(source['id']),
 				}),
-			),
 		)
 	}
 
@@ -196,30 +186,19 @@ export const runOrgTransferPostCommit = Effect.fn(
 		yield* step(
 			`reindex package ${String(row['kody_id'])}`,
 			Effect.fnUntraced(function* () {
-				yield* legacy(
-					'org-transfer/post-commit.operation.deleteSavedPackageVector',
-					() => deleteSavedPackageVector(env, packageId),
-				)
-				const loaded = yield* legacy(
-					'org-transfer/post-commit.operation.loadPackageManifestBySourceId',
-					() =>
-						loadPackageManifestBySourceId({
+				yield* deleteSavedPackageVector(env, packageId)
+				const loaded = yield* loadPackageManifestBySourceId({
 							env,
 							baseUrl: input.baseUrl,
 							userId: toId,
 							sourceId,
-						}),
-				)
-				yield* legacy(
-					'org-transfer/post-commit.operation.scheduleSavedPackageSearchIndexUpsert',
-					() =>
-						scheduleSavedPackageSearchIndexUpsert({
+						})
+				yield* scheduleSavedPackageSearchIndexUpsert({
 							env,
 							packageId,
 							userId: toId,
 							embedText: buildSavedPackageEmbedText(loaded.manifest),
-						}),
-				)
+						})
 			}),
 		)
 		invalidateInvokeContractFreshness({
@@ -238,14 +217,8 @@ export const runOrgTransferPostCommit = Effect.fn(
 			`reindex job ${job.record.name}`,
 			Effect.fnUntraced(function* () {
 				const view = toJobView(job.record)
-				yield* legacy(
-					'org-transfer/post-commit.operation.deleteJobVector',
-					() => deleteJobVector(env, job.id),
-				)
-				yield* legacy(
-					'org-transfer/post-commit.operation.upsertJobVector',
-					() =>
-						upsertJobVector(env, {
+				yield* deleteJobVector(env, job.id)
+				yield* upsertJobVector(env, {
 							jobId: job.id,
 							userId: toId,
 							embedText: buildJobEmbedText({
@@ -254,34 +227,24 @@ export const runOrgTransferPostCommit = Effect.fn(
 								sourceId: view.sourceId,
 								publishedCommit: view.publishedCommit,
 							}),
-						}),
-				)
+						})
 			}),
 		)
 	}
 
 	yield* step('clear source skills index', () =>
-		legacy(
-			'org-transfer/post-commit.deleteAllPackageSkillsIndexEntriesForUser',
-			() => deleteAllPackageSkillsIndexEntriesForUser({ env, userId: fromId }),
-		),
+		deleteAllPackageSkillsIndexEntriesForUser({ env, userId: fromId }),
 	)
 	for (const ownerId of [fromId, toId] satisfies Array<OwnerId>) {
 		yield* step(`refresh subscription topics for ${ownerId}`, () =>
-			legacy(
-				'org-transfer/post-commit.refreshPackageSubscriptionTopicMap',
-				() =>
-					refreshPackageSubscriptionTopicMap({
+			refreshPackageSubscriptionTopicMap({
 						env,
 						baseUrl: input.baseUrl,
 						userId: ownerId,
 					}),
-			),
 		)
 		yield* step(`sync job alarm for ${ownerId}`, () =>
-			legacy('org-transfer/post-commit.syncJobManagerAlarm', () =>
-				syncJobManagerAlarm({ env, userId: ownerId }),
-			),
+			syncJobManagerAlarm({ env, userId: ownerId }),
 		)
 	}
 	invalidateCommunityPublicCache()

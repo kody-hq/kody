@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { checkRateLimit, releaseRateLimit } from '#worker/app/rate-limit.ts'
 import { getOrgBySlug } from '#worker/orgs/repo.ts'
@@ -75,15 +74,11 @@ export class FollowRateLimitError extends McpCallerError {
 export const consumeFollowCreateSlot = Effect.fn(
 	'follow/service.consumeFollowCreateSlot',
 )(function* (db: D1Database, followerOrgId: string) {
-	const result = yield* legacy(
-		'follow/service.consumeFollowCreateSlot.checkRateLimit',
-		() =>
-			checkRateLimit(
+	const result = yield* checkRateLimit(
 				db,
 				followCreateRateLimitKey(followerOrgId),
 				followCreateRateLimit,
-			),
-	)
+			)
 	if (!result.allowed) return yield* Effect.fail(new FollowRateLimitError())
 })
 
@@ -218,12 +213,10 @@ export const addFollow = Effect.fn('follow/service.addFollow')(
 						})
 						if (raced) {
 							yield* Effect.catch(
-								legacy('follow/service.addFollow.releaseRateLimit', () =>
-									releaseRateLimit(
+								releaseRateLimit(
 										input.env.APP_DB,
 										followCreateRateLimitKey(input.followerOrgId),
 									),
-								),
 								() =>
 									Effect.sync(() => {
 										return undefined
@@ -470,14 +463,10 @@ const resolvePackage = Effect.fn('follow/service.resolvePackage')(function* (
 	ownerId: string,
 	scopedName: string,
 ): Effect.fn.Return<FollowTargetSnapshot | null, unknown> {
-	const saved = yield* legacy(
-		'follow/service.resolvePackage.getSavedPackageByName',
-		() =>
-			getSavedPackageByName(db, {
+	const saved = yield* getSavedPackageByName(db, {
 				userId: ownerId,
 				name: scopedName,
-			}),
-	)
+			})
 	if (!saved) return null
 	return {
 		kind: 'package',
@@ -494,10 +483,7 @@ const resolveRepo = Effect.fn('follow/service.resolveRepo')(function* (
 	leaf: string,
 	scopedName: string,
 ): Effect.fn.Return<FollowTargetSnapshot | null, unknown> {
-	const repo = yield* legacy(
-		'follow/service.resolveRepo.getUserRepoByName',
-		() => getUserRepoByName(db, { userId: ownerId, name: leaf }),
-	)
+	const repo = yield* getUserRepoByName(db, { userId: ownerId, name: leaf })
 	if (!repo) return null
 	return {
 		kind: 'repo',

@@ -6,7 +6,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { packageAppCustomHostnameBindingKinds } from '#worker/package-app-custom-hostnames/types.ts'
@@ -74,12 +73,10 @@ export const adminPackageAppCustomHostnameRemoveCapability =
 					'adminPackageAppCustomHostnameRemove',
 					Effect.gen(function* () {
 						return yield* Effect.gen(function* () {
-							return yield* legacy('adminRemovePackageAppCustomHostname', () =>
-								adminRemovePackageAppCustomHostname({
+							return yield* adminRemovePackageAppCustomHostname({
 									env: ctx.env,
 									hostname: args.hostname,
-								}),
-							)
+								})
 						}).pipe(
 							catchThrown((error) =>
 								Effect.gen(function* () {

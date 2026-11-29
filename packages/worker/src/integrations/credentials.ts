@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	decryptUserOauthAccessToken,
@@ -72,15 +71,10 @@ export const persistIntegrationTokens = Effect.fn(
 			})
 		: null
 	const context = userIntegrationCredentialContext(input.userId, input.name)
-	const accessTokenEncrypted = yield* legacy(
-		'secrets.encryptUserOauthAccessToken',
-		() => encryptUserOauthAccessToken(input.env, input.accessToken, context),
-	)
+	const accessTokenEncrypted = yield* encryptUserOauthAccessToken(input.env, input.accessToken, context)
 	const refreshToken = input.refreshToken?.trim() || null
 	const refreshTokenEncrypted = refreshToken
-		? yield* legacy('secrets.encryptUserOauthRefreshToken', () =>
-				encryptUserOauthRefreshToken(input.env, refreshToken, context),
-			)
+		? yield* encryptUserOauthRefreshToken(input.env, refreshToken, context)
 		: null
 	const { written } = yield* updateIntegrationCredentialCiphertexts({
 		db: input.env.APP_DB,
@@ -101,8 +95,7 @@ export const persistIntegrationTokens = Effect.fn(
 		)
 	}
 	if (previous?.accessTokenEncrypted) {
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(input.audit, {
+		yield* recordCredentialAudit(input.audit, {
 				orgId: input.userId,
 				credential: {
 					id: previous.credentialId,
@@ -111,8 +104,7 @@ export const persistIntegrationTokens = Effect.fn(
 				},
 				action: credentialAuditActions.valueReplaced,
 				details: { fields: ['value'] },
-			}),
-		)
+			})
 	}
 	yield* clearIntegrationAuthFailure({
 		db: input.env.APP_DB,
@@ -190,34 +182,22 @@ export const renameIntegrationConnection = Effect.fn(
 	const toContext = userIntegrationCredentialContext(input.userId, toName)
 	const accessTokenEncrypted = before.accessTokenEncrypted
 		? yield* Effect.gen(function* () {
-				const plaintext = yield* legacy(
-					'secrets.decryptUserOauthAccessToken',
-					() =>
-						decryptUserOauthAccessToken(
+				const plaintext = yield* decryptUserOauthAccessToken(
 							input.env,
 							before.accessTokenEncrypted!,
 							fromContext,
-						),
-				)
-				return yield* legacy('secrets.encryptUserOauthAccessToken', () =>
-					encryptUserOauthAccessToken(input.env, plaintext, toContext),
-				)
+						)
+				return yield* encryptUserOauthAccessToken(input.env, plaintext, toContext)
 			})
 		: null
 	const refreshTokenEncrypted = before.refreshTokenEncrypted
 		? yield* Effect.gen(function* () {
-				const plaintext = yield* legacy(
-					'secrets.decryptUserOauthRefreshToken',
-					() =>
-						decryptUserOauthRefreshToken(
+				const plaintext = yield* decryptUserOauthRefreshToken(
 							input.env,
 							before.refreshTokenEncrypted!,
 							fromContext,
-						),
-				)
-				return yield* legacy('secrets.encryptUserOauthRefreshToken', () =>
-					encryptUserOauthRefreshToken(input.env, plaintext, toContext),
-				)
+						)
+				return yield* encryptUserOauthRefreshToken(input.env, plaintext, toContext)
 			})
 		: null
 	const { written } = yield* renameIntegrationConnectionRow({
@@ -246,13 +226,11 @@ export const encryptUserOauthAppClientSecret = Effect.fn(
 	slug: string
 	value: string
 }) {
-	return yield* legacy('secrets.encryptUserOauthClientSecret', () =>
-		encryptUserOauthClientSecret(
+	return yield* encryptUserOauthClientSecret(
 			input.env,
 			input.value,
 			userOauthAppCredentialContext(input.userId, input.slug),
-		),
-	)
+		)
 })
 
 export const persistUserOauthAppClientSecret = Effect.fn(
@@ -295,13 +273,11 @@ export const resolveIntegrationAccessToken = Effect.fn(
 	return {
 		credentialId: ciphertexts.credentialId,
 		accessToken: ciphertexts.accessTokenEncrypted
-			? yield* legacy('secrets.decryptUserOauthAccessToken', () =>
-					decryptUserOauthAccessToken(
+			? yield* decryptUserOauthAccessToken(
 						input.env,
 						ciphertexts.accessTokenEncrypted!,
 						userIntegrationCredentialContext(input.userId, input.name),
-					),
-				)
+					)
 			: null,
 	}
 })
@@ -330,13 +306,11 @@ export const resolveIntegrationRefreshToken = Effect.fn(
 		name: input.name,
 	})
 	if (!ciphertexts?.refreshTokenEncrypted) return null
-	return yield* legacy('secrets.decryptUserOauthRefreshToken', () =>
-		decryptUserOauthRefreshToken(
+	return yield* decryptUserOauthRefreshToken(
 			input.env,
 			ciphertexts.refreshTokenEncrypted!,
 			userIntegrationCredentialContext(input.userId, input.name),
-		),
-	)
+		)
 })
 
 export const resolveIntegrationRefreshTokenForLease = Effect.fn(
@@ -363,13 +337,11 @@ export const resolveIntegrationRefreshTokenForLease = Effect.fn(
 	if (!read.refreshTokenEncrypted) return { held: true, refreshToken: null }
 	return {
 		held: true,
-		refreshToken: yield* legacy('secrets.decryptUserOauthRefreshToken', () =>
-			decryptUserOauthRefreshToken(
+		refreshToken: yield* decryptUserOauthRefreshToken(
 				input.env,
 				read.refreshTokenEncrypted!,
 				userIntegrationCredentialContext(input.userId, input.name),
 			),
-		),
 	}
 })
 
@@ -382,11 +354,9 @@ export const resolveUserOauthAppClientSecret = Effect.fn(
 		slug: input.slug,
 	})
 	if (!encrypted) return null
-	return yield* legacy('secrets.decryptUserOauthClientSecret', () =>
-		decryptUserOauthClientSecret(
+	return yield* decryptUserOauthClientSecret(
 			input.env,
 			encrypted,
 			userOauthAppCredentialContext(input.userId, input.slug),
-		),
-	)
+		)
 })

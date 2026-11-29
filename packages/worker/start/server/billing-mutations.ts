@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 const orgInput = z.object({ orgSlug: z.string().min(1) })
@@ -48,13 +47,11 @@ export const startCheckout = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('startWebsiteCheckout', () =>
-									startWebsiteCheckout({
+								yield* startWebsiteCheckout({
 										...context,
 										orgSlug: data.orgSlug,
 										body: data,
 									}),
-								),
 							)
 						}),
 				)
@@ -93,8 +90,7 @@ export const startCheckoutFromLink = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							const decision = yield* Effect.gen(function* () {
 								const effectValue1 = yield* Clock.currentTimeMillis
-								return yield* legacy('evaluateCheckoutLinkForSession', () =>
-									evaluateCheckoutLinkForSession({
+								return yield* evaluateCheckoutLinkForSession({
 										env: context.env,
 										person: context.user.mcpUser,
 										org: data.orgSlug,
@@ -102,20 +98,17 @@ export const startCheckoutFromLink = createServerFn({ method: 'POST' })
 										interval: data.interval,
 										baseUrl: context.request.url,
 										now: new Date(effectValue1),
-									}),
-								)
+									})
 							})
 							if (!decision.ok)
 								return yield* Effect.fail(new Error(decision.reason))
 							const result = requireOperationResult(
-								yield* legacy('startWebsiteCheckout', () =>
-									startWebsiteCheckout({
+								yield* startWebsiteCheckout({
 										...context,
 										orgSlug: data.orgSlug,
 										body: { plan: 'pro', interval: data.interval },
 										newSubscriptionOnly: true,
 									}),
-								),
 							)
 							return { url: result.url }
 						}),
@@ -145,13 +138,11 @@ export const addReferrer = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('attachWebsiteReferral', () =>
-									attachWebsiteReferral({
+								yield* attachWebsiteReferral({
 										...context,
 										orgSlug: data.orgSlug,
 										body: data,
 									}),
-								),
 							)
 						}),
 				)
@@ -180,13 +171,11 @@ export const startCreditTopUp = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('startWebsiteCreditTopUp', () =>
-									startWebsiteCreditTopUp({
+								yield* startWebsiteCreditTopUp({
 										...context,
 										orgSlug: data.orgSlug,
 										body: data,
 									}),
-								),
 							)
 						}),
 				)
@@ -215,13 +204,11 @@ export const saveCreditSettings = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('saveWebsiteCreditSettings', () =>
-									saveWebsiteCreditSettings({
+								yield* saveWebsiteCreditSettings({
 										...context,
 										orgSlug: data.orgSlug,
 										body: data,
 									}),
-								),
 							)
 						}),
 				)
@@ -248,9 +235,7 @@ export const sendCancellationFeedback = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						return requireOperationResult(
-							yield* legacy('submitWebsiteCancellationFeedback', () =>
-								submitWebsiteCancellationFeedback({ ...context, body: data }),
-							),
+							yield* submitWebsiteCancellationFeedback({ ...context, body: data }),
 						)
 					}),
 				)
@@ -279,9 +264,7 @@ export const openBillingPortal = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('openWebsiteBillingPortal', () =>
-									openWebsiteBillingPortal({ ...context, ...data }),
-								),
+								yield* openWebsiteBillingPortal({ ...context, ...data }),
 							)
 						}),
 				)
@@ -316,13 +299,11 @@ export const startPlanTransfer = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('startWebsitePlanTransfer', () =>
-									startWebsitePlanTransfer({
+								yield* startWebsitePlanTransfer({
 										...context,
 										orgSlug: data.orgSlug,
 										body: data,
 									}),
-								),
 							)
 						}),
 				)
@@ -351,13 +332,11 @@ export const retryPlanTransfer = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('retryWebsitePlanTransfer', () =>
-									retryWebsitePlanTransfer({
+								yield* retryWebsitePlanTransfer({
 										...context,
 										orgSlug: data.orgSlug,
 										body: data,
 									}),
-								),
 							)
 						}),
 				)
@@ -386,13 +365,11 @@ export const cancelPlanTransfer = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('cancelWebsitePlanTransfer', () =>
-									cancelWebsitePlanTransfer({
+								yield* cancelWebsitePlanTransfer({
 										...context,
 										orgSlug: data.orgSlug,
 										body: data,
 									}),
-								),
 							)
 						}),
 				)

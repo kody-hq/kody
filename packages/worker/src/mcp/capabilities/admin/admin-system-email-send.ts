@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { redactEmailRecipient } from '#worker/audit-log.ts'
 import {
@@ -87,8 +86,7 @@ export const adminSystemEmailSendCapability = defineDomainCapability(
 					ctx,
 					'adminSystemEmailSend',
 					Effect.gen(function* () {
-						const result = yield* legacy('sendSystemEmail', () =>
-							sendSystemEmail({
+						const result = yield* sendSystemEmail({
 								env: ctx.env,
 								localPart: args.from_local,
 								to: args.to,
@@ -98,8 +96,7 @@ export const adminSystemEmailSendCapability = defineDomainCapability(
 								replyTo: args.reply_to ?? null,
 								headers: args.headers,
 								waitUntil: ctx.waitUntil,
-							}),
-						)
+							})
 						return {
 							from: result.from,
 							to: result.to,

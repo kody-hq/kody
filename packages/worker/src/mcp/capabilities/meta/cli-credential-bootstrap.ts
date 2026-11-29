@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import { retiredOrgPermissionNames } from '@kody-internal/shared/org-permissions.ts'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -192,8 +191,7 @@ export const cliCredentialBootstrapCapability = defineDomainCapability(
 				// An org-bound parent token must not widen into a user-owned child.
 				const orgBoundParent =
 					parentToken?.org_binding === 'org' ? parentToken : undefined
-				return yield* legacy('mintCliCredentialBootstrap', () =>
-					mintCliCredentialBootstrap({
+				return yield* mintCliCredentialBootstrap({
 						db: ctx.env.APP_DB,
 						// person-keyed (not personal org): api_tokens.user_id is the person
 						userId: personalOrgId(user.userId),
@@ -217,8 +215,7 @@ export const cliCredentialBootstrapCapability = defineDomainCapability(
 							? {}
 							: { redeemTtlSeconds: input.redeem_ttl_seconds }),
 						...(parent ? { parent } : {}),
-					}),
-				)
+					})
 			})
 		},
 	},

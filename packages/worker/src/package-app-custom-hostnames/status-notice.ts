@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import {
@@ -73,12 +72,8 @@ export const notifyOwnersOfCustomHostnameStatus = Effect.fn(
 		const owner = yield* resolveOwner(db, input.row)
 		if (!owner) return
 		const slug =
-			(yield* legacy('orgs.loadOrgSlug', () =>
-				loadOrgSlug(db, owner.ownerId),
-			)) ??
-			(yield* legacy('orgs.loadOrgUsernameFallback', () =>
-				loadOrgUsernameFallback(db, owner.ownerId),
-			))
+			(yield* loadOrgSlug(db, owner.ownerId)) ??
+			(yield* loadOrgUsernameFallback(db, owner.ownerId))
 		const manageUrl = slug
 			? owner.kodyId
 				? joinAppUrl({
@@ -125,14 +120,11 @@ export const notifyOwnersOfCustomHostnameStatus = Effect.fn(
 							path: '/docs/package-app-custom-domains',
 						}),
 					})
-		const recipients = yield* legacy('orgs.loadOrgOwnerRecipientEmails', () =>
-			loadOrgOwnerRecipientEmails(db, owner.ownerId),
-		)
+		const recipients = yield* loadOrgOwnerRecipientEmails(db, owner.ownerId)
 		result.recipients = recipients.length
 		for (const recipient of recipients) {
 			yield* Effect.gen(function* () {
-				const sent = yield* legacy('email.sendGatedTransactionalEmail', () =>
-					sendGatedTransactionalEmail({
+				const sent = yield* sendGatedTransactionalEmail({
 						db,
 						config: {
 							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -148,8 +140,7 @@ export const notifyOwnersOfCustomHostnameStatus = Effect.fn(
 							html: email.html,
 							text: email.text,
 						},
-					}),
-				)
+					})
 				if (sent.ok) result.delivered += 1
 				else {
 					console.warn('package-app-custom-hostname-notice-skipped', {

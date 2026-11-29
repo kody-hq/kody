@@ -3,7 +3,6 @@
  * `@org/app` name or the app's hosted URL. The address names the owning org,
  * so a lookup never depends on the org the caller's connection is bound to.
  */
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { resolveVerifiedCustomHostnameIfEnabled } from '#app/package-app-origin.ts'
@@ -78,9 +77,7 @@ export const resolveAppAddress = Effect.fn(
 	if (host?.kind === 'user-subdomain') {
 		// A profile app owns every path on its owner's bare host.
 		if (
-			yield* legacy('package-app-profile-host.hasProfilePackageApp', () =>
-				hasProfilePackageApp({ env, username: host.username }),
-			)
+			yield* hasProfilePackageApp({ env, username: host.username })
 		) {
 			const result: AppAddress = {
 				ownerHandle: host.username,
@@ -102,10 +99,7 @@ export const resolveAppAddress = Effect.fn(
 		return result
 	}
 	if (!host) {
-		const custom = yield* legacy(
-			'package-app-origin.resolveVerifiedCustomHostnameIfEnabled',
-			() => resolveVerifiedCustomHostnameIfEnabled(new Request(url), env),
-		)
+		const custom = yield* resolveVerifiedCustomHostnameIfEnabled(new Request(url), env)
 		if (custom?.bindingKind === 'org') {
 			const parsed = parsePackageAppSubdomainPath({
 				pathname: url.pathname,

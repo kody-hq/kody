@@ -98,8 +98,7 @@ export const changeAccountPassword = Effect.fn(
 
 	if (!parsed.success || !newPassword) {
 		yield* Effect.forkDetach(
-			legacy('account-password.changeAccountPassword.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'password_change',
@@ -109,7 +108,6 @@ export const changeAccountPassword = Effect.fn(
 					path: url.pathname,
 					reason: 'invalid_payload',
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return {
@@ -124,8 +122,7 @@ export const changeAccountPassword = Effect.fn(
 	const passwordError = getPasswordPolicyError(newPassword)
 	if (passwordError) {
 		yield* Effect.forkDetach(
-			legacy('account-password.changeAccountPassword.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'password_change',
@@ -135,7 +132,6 @@ export const changeAccountPassword = Effect.fn(
 					path: url.pathname,
 					reason: 'weak_password',
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return {
@@ -159,15 +155,10 @@ export const changeAccountPassword = Effect.fn(
 	}
 
 	const rateLimitKey = `password-change:user:${user.userId}`
-	const rateLimit = yield* legacy(
-		'account-password.changeAccountPassword.checkRateLimit',
-		() =>
-			checkRateLimit(env.APP_DB, rateLimitKey, passwordChangeRateLimitConfig),
-	)
+	const rateLimit = yield* checkRateLimit(env.APP_DB, rateLimitKey, passwordChangeRateLimitConfig)
 	if (!rateLimit.allowed) {
 		yield* Effect.forkDetach(
-			legacy('account-password.changeAccountPassword.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'password_change',
@@ -176,7 +167,6 @@ export const changeAccountPassword = Effect.fn(
 					ip: requestIp,
 					path: url.pathname,
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return {
@@ -194,8 +184,7 @@ export const changeAccountPassword = Effect.fn(
 	if (hasUsablePassword) {
 		if (!currentPassword) {
 			yield* Effect.forkDetach(
-				legacy('account-password.changeAccountPassword.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'password_change',
@@ -205,7 +194,6 @@ export const changeAccountPassword = Effect.fn(
 						path: url.pathname,
 						reason: 'missing_current_password',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return {
@@ -216,14 +204,10 @@ export const changeAccountPassword = Effect.fn(
 				},
 			}
 		}
-		const passwordValid = yield* legacy(
-			'account-password.changeAccountPassword.verifyPassword',
-			() => verifyPassword(currentPassword, userRecord.password_hash),
-		)
+		const passwordValid = yield* verifyPassword(currentPassword, userRecord.password_hash)
 		if (!passwordValid) {
 			yield* Effect.forkDetach(
-				legacy('account-password.changeAccountPassword.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'password_change',
@@ -233,7 +217,6 @@ export const changeAccountPassword = Effect.fn(
 						path: url.pathname,
 						reason: 'invalid_password',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return {
@@ -247,8 +230,7 @@ export const changeAccountPassword = Effect.fn(
 		}
 		if (currentPassword === newPassword) {
 			yield* Effect.forkDetach(
-				legacy('account-password.changeAccountPassword.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'password_change',
@@ -258,7 +240,6 @@ export const changeAccountPassword = Effect.fn(
 						path: url.pathname,
 						reason: 'same_password',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return {
@@ -273,10 +254,7 @@ export const changeAccountPassword = Effect.fn(
 
 	const helpers = (env as Env & { OAUTH_PROVIDER?: OAuthGrantHelpers })
 		.OAUTH_PROVIDER
-	const result = yield* legacy(
-		'account-password.changeAccountPassword.applyPasswordChange',
-		() =>
-			applyPasswordChange({
+	const result = yield* applyPasswordChange({
 				db,
 				d1: env.APP_DB,
 				helpers,
@@ -286,24 +264,17 @@ export const changeAccountPassword = Effect.fn(
 					personIdFromStored(userRecord.stable_user_id),
 				),
 				password: newPassword,
-			}),
-	)
+			})
 
 	const sessionUserId = user.sessionUserId
 	const sessionEmail = user.email
 	const sessionCookieForChange = Effect.fn(
 		'account-password.sessionCookieForChange',
 	)(function* () {
-		const parsedSession = yield* legacy(
-			'account-password.sessionCookieForChange.readParsedAuthSession',
-			() => readParsedAuthSession(request),
-		)
+		const parsedSession = yield* readParsedAuthSession(request)
 		return yield* Effect.gen(function* () {
 			const argument1 = yield* passwordChangeIssuedAt(result)
-			return yield* legacy(
-				'account-password.sessionCookieForChange.createAuthCookie',
-				() =>
-					createAuthCookie(
+			return yield* createAuthCookie(
 						{
 							stableUserId: sessionUserId,
 							email: sessionEmail,
@@ -311,15 +282,13 @@ export const changeAccountPassword = Effect.fn(
 						},
 						isSecureRequest(request),
 						argument1,
-					),
-			)
+					)
 		})
 	})
 
 	if (!result.ok) {
 		yield* Effect.forkDetach(
-			legacy('account-password.changeAccountPassword.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'password_change',
@@ -329,7 +298,6 @@ export const changeAccountPassword = Effect.fn(
 					path: url.pathname,
 					reason: applyFailureReason(result),
 				}),
-			),
 			{ startImmediately: true },
 		)
 		if (!result.stamped) {
@@ -352,8 +320,7 @@ export const changeAccountPassword = Effect.fn(
 	}
 
 	yield* Effect.forkDetach(
-		legacy('account-password.changeAccountPassword.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'password_change',
@@ -362,7 +329,6 @@ export const changeAccountPassword = Effect.fn(
 				ip: requestIp,
 				path: url.pathname,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return {

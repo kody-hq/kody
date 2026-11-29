@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { communityListingCategories } from '#universal/community-categories.ts'
 import { getCommunityListingWithAggregates } from '#worker/community/service.ts'
@@ -68,13 +67,11 @@ export const communityGetCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				const { baseUrl } = callerContextFields(ctx.callerContext)
-				const listing = yield* legacy('getCommunityListingWithAggregates', () =>
-					getCommunityListingWithAggregates({
+				const listing = yield* getCommunityListingWithAggregates({
 						env: ctx.env,
 						listingId: args.listing_id,
 						includeDelisted: false,
-					}),
-				)
+					})
 				if (!listing) {
 					// Missing / delisted listing ids are routine agent turns, not
 					// platform defects — keep them on mcp-event and out of Sentry.
@@ -83,9 +80,7 @@ export const communityGetCapability = defineDomainCapability(
 					)
 				}
 				const ownerUsername = resolveCommunityOwnerUsername(listing.name)
-				const ownerRow = yield* legacy('getUserSocialRowByUsername', () =>
-					getUserSocialRowByUsername(ctx.env.APP_DB, ownerUsername),
-				)
+				const ownerRow = yield* getUserSocialRowByUsername(ctx.env.APP_DB, ownerUsername)
 				const ownerProfilePublic = ownerRow?.profile_visibility === 'public'
 				return {
 					listing_id: listing.id,

@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { buildPublishHeldForApprovalEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
@@ -37,23 +36,17 @@ export const notifyOwnersOfHeldPublish = Effect.fn(
 		const [held, savedPackage] = yield* Effect.all(
 			[
 				loadHeldForApproval(input),
-				legacy('package-registry.getSavedPackageById', () =>
-					getSavedPackageById(db, {
+				getSavedPackageById(db, {
 						userId: input.ownerUserId,
 						packageId: input.packageId,
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)
 		if (!held || !savedPackage) return
 		const slug =
-			(yield* legacy('owner-emails.loadOrgSlug', () =>
-				loadOrgSlug(db, input.ownerUserId),
-			)) ??
-			(yield* legacy('owner-emails.loadOrgUsernameFallback', () =>
-				loadOrgUsernameFallback(db, input.ownerUserId),
-			))
+			(yield* loadOrgSlug(db, input.ownerUserId)) ??
+			(yield* loadOrgUsernameFallback(db, input.ownerUserId))
 		if (!slug) return
 		const email = buildPublishHeldForApprovalEmail({
 			appBaseUrl: emailConfig.appBaseUrl,
@@ -66,14 +59,10 @@ export const notifyOwnersOfHeldPublish = Effect.fn(
 				kodyId: savedPackage.kodyId,
 			}),
 		})
-		const recipients = yield* legacy(
-			'owner-emails.loadOrgOwnerRecipientEmails',
-			() => loadOrgOwnerRecipientEmails(db, input.ownerUserId),
-		)
+		const recipients = yield* loadOrgOwnerRecipientEmails(db, input.ownerUserId)
 		result.recipients = recipients.length
 		for (const recipient of recipients) {
-			yield* legacy('email.sendGatedTransactionalEmail', () =>
-				sendGatedTransactionalEmail({
+			yield* sendGatedTransactionalEmail({
 					db,
 					config: {
 						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -89,8 +78,7 @@ export const notifyOwnersOfHeldPublish = Effect.fn(
 						html: email.html,
 						text: email.text,
 					},
-				}),
-			).pipe(
+				}).pipe(
 				Effect.tap((sent) =>
 					Effect.sync(() => {
 						if (sent.ok) result.delivered += 1

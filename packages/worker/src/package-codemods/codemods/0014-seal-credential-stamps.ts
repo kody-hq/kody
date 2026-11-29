@@ -6,7 +6,6 @@
  * reported as `needs_manual` for an agent conversion attempt.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	applyCredentialStampSealPlan,
 	planCredentialStampSeal,
@@ -112,9 +111,7 @@ const detectSealCredentialStamps = Effect.fn(
 	context: PackageCodemodContext,
 ): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
 	const located = locatePackage(files, context)
-	const plan = yield* legacy('planCredentialStampSeal', () =>
-		planCredentialStampSeal(located.files),
-	)
+	const plan = yield* planCredentialStampSeal(located.files)
 	const findings: Array<PackageCodemodFinding> = []
 	if (plan.updates.length > 0) {
 		findings.push({
@@ -144,9 +141,7 @@ const transformSealCredentialStamps = Effect.fn(
 	context: PackageCodemodContext,
 ): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
 	const located = locatePackage(files, context)
-	const plan = yield* legacy('planCredentialStampSeal', () =>
-		planCredentialStampSeal(located.files),
-	)
+	const plan = yield* planCredentialStampSeal(located.files)
 	const needsManual: Array<PackageCodemodFinding> = []
 	if (plan.blockingFailures.length > 0) {
 		needsManual.push({

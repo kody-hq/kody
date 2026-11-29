@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
@@ -207,13 +206,9 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 							let teamIds: Array<string> | null = null
 							switch (kind) {
 								case 'membership': {
-									yield* legacy('authorize', () =>
-										authorize({ env: ctx.env, request }, 'member:write'),
-									)
+									yield* authorize({ env: ctx.env, request }, 'member:write')
 									if (
-										yield* legacy('isPersonalOrg', () =>
-											isPersonalOrg(db, request.org.id),
-										)
+										yield* isPersonalOrg(db, request.org.id)
 									) {
 										return yield* Effect.fail(
 											new McpCallerError(
@@ -246,16 +241,10 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 									break
 								}
 								case 'team': {
-									yield* legacy('authorize', () =>
-										authorize({ env: ctx.env, request }, 'team:write'),
-									)
-									yield* legacy('authorize', () =>
-										authorize({ env: ctx.env, request }, 'member:write'),
-									)
+									yield* authorize({ env: ctx.env, request }, 'team:write')
+									yield* authorize({ env: ctx.env, request }, 'member:write')
 									if (
-										yield* legacy('isPersonalOrg', () =>
-											isPersonalOrg(db, request.org.id),
-										)
+										yield* isPersonalOrg(db, request.org.id)
 									) {
 										return yield* Effect.fail(
 											new McpCallerError(
@@ -319,15 +308,11 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 											),
 										)
 									}
-									const savedPackage = yield* legacy(
-										'resolveSavedPackage',
-										() =>
-											resolveSavedPackage({
+									const savedPackage = yield* resolveSavedPackage({
 												db,
 												userId: request.org.id,
 												packageIdOrKodyId: resourceId.trim(),
-											}),
-									)
+											})
 									if (!savedPackage) {
 										return yield* Effect.fail(
 											new McpCallerError(
@@ -354,12 +339,9 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 								}
 							}
 							const token = generateInviteLinkToken()
-							const tokenHash = yield* legacy('hashInviteLinkToken', () =>
-								hashInviteLinkToken(token),
-							)
+							const tokenHash = yield* hashInviteLinkToken(token)
 							const createExit = yield* Effect.exit(
-								legacy('createOrgInviteLink', () =>
-									createOrgInviteLink({
+								createOrgInviteLink({
 										db,
 										orgId: request.org.id,
 										target,
@@ -372,7 +354,6 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 										expiresAt,
 										audit: orgAuditWriterFromRequest(ctx.env, request),
 									}),
-								),
 							)
 							if (Exit.isFailure(createExit)) {
 								if (Cause.hasInterrupts(createExit.cause))
@@ -474,15 +455,11 @@ export const inviteLinkListCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							const request = requireMcpRequest(ctx.callerContext)
-							yield* legacy('authorize', () =>
-								authorize({ env: ctx.env, request }, 'member:write'),
-							)
+							yield* authorize({ env: ctx.env, request }, 'member:write')
 							const now = new Date(yield* Clock.currentTimeMillis).toISOString()
-							const links = yield* legacy('listActiveOrgInviteLinks', () =>
-								listActiveOrgInviteLinks(ctx.env.APP_DB, request.org.id, now, {
+							const links = yield* listActiveOrgInviteLinks(ctx.env.APP_DB, request.org.id, now, {
 									kind: 'membership',
-								}),
-							)
+								})
 							return {
 								invite_links: links.flatMap((link) => {
 									if (link.target.kind !== 'membership') return []
@@ -545,17 +522,13 @@ export const inviteLinkRevokeCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							const request = requireMcpRequest(ctx.callerContext)
-							yield* legacy('authorize', () =>
-								authorize({ env: ctx.env, request }, 'member:write'),
-							)
+							yield* authorize({ env: ctx.env, request }, 'member:write')
 							const db = ctx.env.APP_DB
-							const link = yield* legacy('getInviteLinkById', () =>
-								getInviteLinkById({
+							const link = yield* getInviteLinkById({
 									db,
 									orgId: request.org.id,
 									linkId: args.invite_link_id,
-								}),
-							)
+								})
 							if (!link || link.target.kind !== 'membership') {
 								return yield* Effect.fail(
 									new McpCallerError(
@@ -566,15 +539,13 @@ export const inviteLinkRevokeCapability = defineDomainCapability(
 							{
 								const tryExit = yield* Effect.exit(
 									Effect.gen(function* () {
-										yield* legacy('revokeOrgInviteLink', () =>
-											revokeOrgInviteLink({
+										yield* revokeOrgInviteLink({
 												db,
 												orgId: request.org.id,
 												linkId: link.id,
 												scope: { kind: 'membership' },
 												audit: orgAuditWriterFromRequest(ctx.env, request),
-											}),
-										)
+											})
 									}),
 								)
 								if (Exit.isFailure(tryExit)) {
@@ -634,33 +605,22 @@ export const inviteLinkAcceptCapability = defineDomainCapability(
 								ctx,
 								'org:read',
 							)
-							const tokenHash = yield* legacy('hashInviteLinkToken', () =>
-								hashInviteLinkToken(args.token),
-							)
-							const link = yield* legacy('getInviteLinkByTokenHash', () =>
-								getInviteLinkByTokenHash(db, tokenHash),
-							)
+							const tokenHash = yield* hashInviteLinkToken(args.token)
+							const link = yield* getInviteLinkByTokenHash(db, tokenHash)
 							if (
 								!link ||
-								!(yield* legacy('timingSafeEqualString', () =>
-									timingSafeEqualString(link.tokenHash, tokenHash),
-								))
+								!(yield* timingSafeEqualString(link.tokenHash, tokenHash))
 							) {
 								return yield* Effect.fail(
 									new McpCallerError('Invite link token is not valid.'),
 								)
 							}
-							const emailVerified = yield* legacy(
-								'isAccountEmailVerified',
-								() =>
-									isAccountEmailVerified({
+							const emailVerified = yield* isAccountEmailVerified({
 										db,
 										email: user.email,
 										stableUserId: user.userId,
-									}),
-							)
-							const result = yield* legacy('redeemOrgInviteLink', () =>
-								redeemOrgInviteLink({
+									})
+							const result = yield* redeemOrgInviteLink({
 									db,
 									env: ctx.env,
 									link,
@@ -670,8 +630,7 @@ export const inviteLinkAcceptCapability = defineDomainCapability(
 										emailVerified,
 									},
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 							if (!result.ok) {
 								return yield* Effect.fail(new McpCallerError(result.error))
 							}

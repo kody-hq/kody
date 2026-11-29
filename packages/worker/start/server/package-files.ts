@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -118,15 +117,13 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 				const parsed = data.resource
 				if (parsed.kind !== 'account-files') {
 					const request = original
-					const target = yield* legacy('resolveCommunityFilesRoute', () =>
-						resolveCommunityFilesRoute({
+					const target = yield* resolveCommunityFilesRoute({
 							env: bindings,
 							resource: parsed,
 							pathname: url.pathname,
 							queryRef: data.queryRef,
 							request,
-						}),
-					)
+						})
 					if (!target || target.kind === 'invalid-path')
 						return yield* Effect.fail(notFound())
 					if (target.kind === 'no_access') {
@@ -164,8 +161,7 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 					const installOrg = url.searchParams.get('org')?.trim() || null
 					const payload =
 						target.kind === 'package'
-							? yield* legacy('loadAccessiblePackageFilesData', () =>
-									loadAccessiblePackageFilesData({
+							? yield* loadAccessiblePackageFilesData({
 										env: bindings,
 										request,
 										username: target.username,
@@ -173,10 +169,8 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 										selectedPath: target.selectedPath,
 										ref: target.ref,
 										installOrg,
-									}),
-								)
-							: yield* legacy('loadListingFilesData', () =>
-									loadListingFilesData({
+									})
+							: yield* loadListingFilesData({
 										env: bindings,
 										request,
 										listingId: target.listingId,
@@ -184,16 +178,13 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 										selectedPath: target.selectedPath,
 										ref: target.ref,
 										installOrg,
-									}),
-								)
+									})
 					if (!payload) return yield* Effect.fail(notFound())
 					const { packageSkillReadReceipt } = yield* loadServerModule(
 						'#app/package-skill-reads.ts',
 						() => import('#app/package-skill-reads.ts'),
 					)
-					payload.skillRead = yield* legacy('packageSkillReadReceipt', () =>
-						packageSkillReadReceipt(bindings, request, payload),
-					)
+					payload.skillRead = yield* packageSkillReadReceipt(bindings, request, payload)
 					return {
 						kind: 'page' as const,
 						data: payload,
@@ -212,11 +203,9 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 				const path = normalizePackageFilesPath(parsed.relativePath ?? '')
 				if (path == null) return yield* Effect.fail(notFound())
 				const request = original
-				const user = yield* legacy('requireAuthenticatedPageUser', () =>
-					requireAuthenticatedPageUser(request, bindings, {
+				const user = yield* requireAuthenticatedPageUser(request, bindings, {
 						redirectTo: data.location,
-					}),
-				)
+					})
 				if (user instanceof Response) {
 					const cookie = user.headers.get('Set-Cookie')
 					if (cookie) setResponseHeader('Set-Cookie', cookie)
@@ -227,28 +216,22 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 						}),
 					)
 				}
-				const saved = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
-					getSavedPackageByIdInAnyOrg(bindings.APP_DB, parsed.packageId),
-				)
+				const saved = yield* getSavedPackageByIdInAnyOrg(bindings.APP_DB, parsed.packageId)
 				if (
 					!saved ||
-					!(yield* legacy('viewerCanReadSavedPackage', () =>
-						viewerCanReadSavedPackage({
+					!(yield* viewerCanReadSavedPackage({
 							env: bindings,
 							viewer: user.mcpUser,
 							ownerId: saved.userId,
 							packageId: saved.id,
-						}),
-					))
+						}))
 				)
 					return yield* Effect.fail(notFound())
-				const binding = yield* legacy('loadOrgBindingForOrg', () =>
-					loadOrgBindingForOrg(
+				const binding = yield* loadOrgBindingForOrg(
 						bindings.APP_DB,
 						user.mcpUser.userId,
 						saved.userId,
-					),
-				)
+					)
 				setResponseHeader('Cache-Control', 'private, no-store')
 				return yield* Effect.fail(
 					redirect({
@@ -316,16 +299,14 @@ export const loadWorkspaceRepoFiles = createServerFn({ method: 'GET' })
 				const bindings = getEnv(env)
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				setResponseHeader('Cache-Control', 'private, no-store')
-				const payload = yield* legacy('loadAccessiblePackageFilesData', () =>
-					loadAccessiblePackageFilesData({
+				const payload = yield* loadAccessiblePackageFilesData({
 						env: bindings,
 						request: getRequest(),
 						username: data.username,
 						kodyId: data.kodyId,
 						selectedPath: path,
 						ref: data.ref,
-					}),
-				)
+					})
 				if (!payload) return yield* Effect.fail(notFound())
 				return {
 					paths: payload.paths,

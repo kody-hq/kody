@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getDiscoverablePlatformOauthApp } from '#worker/integrations/platform-apps.ts'
 import type { PackageCredentialKind } from '#worker/package-registry/types.ts'
 import { buildCredentialCreateUrl } from '#universal/credential-contracts.ts'
@@ -30,12 +29,10 @@ export const buildNeedCreateUrl = Effect.fn(
 		: null
 	const builtInOauth =
 		(declaredKind === null || declaredKind === 'oauth') && providerSlug
-			? yield* legacy('getDiscoverablePlatformOauthApp', () =>
-					getDiscoverablePlatformOauthApp({
+			? yield* getDiscoverablePlatformOauthApp({
 						db: input.db,
 						slug: providerSlug,
-					}),
-				).pipe(Effect.orElseSucceed(() => null))
+					}).pipe(Effect.orElseSucceed(() => null))
 			: null
 	return buildCredentialCreateUrl(input.baseUrl, {
 		kind: declaredKind ?? (builtInOauth ? 'oauth' : 'secret'),

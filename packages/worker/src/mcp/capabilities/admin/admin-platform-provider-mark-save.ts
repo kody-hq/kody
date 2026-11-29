@@ -6,7 +6,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -124,24 +123,20 @@ export const adminPlatformProviderMarkSaveCapability = defineDomainCapability(
 									)
 								}
 							}
-							let mark = yield* legacy('upsertPlatformProviderMark', () =>
-								upsertPlatformProviderMark({
+							let mark = yield* upsertPlatformProviderMark({
 									db: ctx.env.APP_DB,
 									slug: args.slug,
 									label: args.label,
 									aliases: args.aliases,
-								}),
-							)
+								})
 							const sourceBytes = logoBytes
 							if (sourceBytes !== undefined) {
-								mark = yield* legacy('setPlatformProviderMarkLogo', () =>
-									setPlatformProviderMarkLogo({
+								mark = yield* setPlatformProviderMarkLogo({
 										db: ctx.env.APP_DB,
 										env: ctx.env,
 										slug: mark.slug || slug,
 										sourceBytes,
-									}),
-								)
+									})
 							}
 							return { mark: toPlatformProviderMarkPublic(mark) }
 						}).pipe(

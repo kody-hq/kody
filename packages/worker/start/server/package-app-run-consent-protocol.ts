@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getStartRequestEnv } from './request-env.ts'
 import {
 	isSameOriginFormPost,
@@ -42,13 +41,9 @@ export const loadPackageAppRunConsentView = Effect.fn(
 	'package-app-run-consent-protocol.loadPackageAppRunConsentView',
 )(function* (request: Request, env: Env) {
 	const url = new URL(request.url)
-	const user = yield* legacy('readAuthenticatedAppUser', () =>
-		readAuthenticatedAppUser(request, env),
-	)
+	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user)
-		return yield* legacy('redirectToLoginWhenUnauthenticated', () =>
-			redirectToLoginWhenUnauthenticated(request, env),
-		)
+		return yield* redirectToLoginWhenUnauthenticated(request, env)
 	const returnTo = normalizeRedirectTo(url.searchParams.get('returnTo'))
 	if (!returnTo) return new Response(null, { status: 404, headers })
 	const entry = new URL(returnTo, url.origin)
@@ -56,33 +51,27 @@ export const loadPackageAppRunConsentView = Effect.fn(
 	if (!target?.openHandoff) return new Response(null, { status: 404, headers })
 	entry.searchParams.delete(packageAppHandoffQueryParam)
 
-	const org = yield* legacy('resolvePackageAppOrgOwnerByHandle', () =>
-		resolvePackageAppOrgOwnerByHandle({
+	const org = yield* resolvePackageAppOrgOwnerByHandle({
 			env,
 			handle: target.username,
-		}),
-	)
+		})
 	const app =
 		org &&
-		(yield* legacy('resolveSavedPackageForPackageAppSlug', () =>
-			resolveSavedPackageForPackageAppSlug({
+		(yield* resolveSavedPackageForPackageAppSlug({
 				db: env.APP_DB,
 				userId: org.userId,
 				slug: target.kodyId,
-			}),
-		))
+			}))
 	if (
 		!org ||
 		!app?.savedPackage.hasApp ||
 		app.retired ||
-		!(yield* legacy('viewerCanExecutePackageApp', () =>
-			viewerCanExecutePackageApp({
+		!(yield* viewerCanExecutePackageApp({
 				env,
 				viewer: user.mcpUser,
 				ownerId: org.userId,
 				appId: app.savedPackage.id,
-			}),
-		))
+			}))
 	)
 		return new Response(null, { status: 404, headers })
 
@@ -98,16 +87,12 @@ export const loadPackageAppRunConsentView = Effect.fn(
 		const deviceCode = authorize.searchParams.get('device_user_code')
 		let clientId = authorize.searchParams.get('client_id')
 		if (deviceCode) {
-			const device = yield* legacy(
-				'findPendingPackageAppDeviceAuthorization',
-				() =>
-					findPendingPackageAppDeviceAuthorization({
+			const device = yield* findPendingPackageAppDeviceAuthorization({
 						request,
 						env,
 						user: { personId, email: user.email },
 						userCode: deviceCode,
-					}),
-			)
+					})
 			if (device.kind !== 'found')
 				return new Response(null, { status: 404, headers })
 			clientId = device.row.client_id
@@ -134,14 +119,12 @@ export const loadPackageAppRunConsentView = Effect.fn(
 		publisherUsername: org.username,
 		viewerName: user.displayName || user.username,
 		declined: url.searchParams.get('declined') === '1',
-		needsConsent: yield* legacy('needsPackageAppRunConsentForPerson', () =>
-			needsPackageAppRunConsentForPerson({
+		needsConsent: yield* needsPackageAppRunConsentForPerson({
 				db: env.APP_DB,
 				packageId: app.savedPackage.id,
 				ownerId: org.userId,
 				personId,
 			}),
-		),
 	}
 })
 
@@ -149,17 +132,13 @@ export const postPackageAppRunConsent = Effect.fn(
 	'package-app-run-consent-protocol.postPackageAppRunConsent',
 )(function* ({ request }: { request: Request }) {
 	if (!isSameOriginFormPost(request)) {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return new Response(null, { status: 403, headers })
 	}
 	const form = yield* readUrlEncodedForm(request)
 	const decision = form?.get('decision')
 	if (decision !== 'approve' && decision !== 'decline') {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return new Response(null, { status: 400, headers })
 	}
 	const env = getStartRequestEnv()
@@ -178,16 +157,14 @@ export const postPackageAppRunConsent = Effect.fn(
 		return seeOther(`${url.pathname}${url.search}`)
 	}
 	if (view.needsConsent) {
-		yield* legacy('withAccountWriteLease', () =>
-			withAccountWriteLease({
+		yield* withAccountWriteLease({
 				db: env.APP_DB,
 				stableUserId: personalOrgIdForPerson(view.user.mcpUser),
 				holder: 'website:package-app-run-consent',
 				env,
 				write: () =>
 					approvePackageAppRun(env.APP_DB, view.personId, view.packageId),
-			}),
-		)
+			})
 	}
 	// The resumed app opening or authorization may redirect across origins.
 	// Leave the form submission before that happens (CSP form-action 'self').

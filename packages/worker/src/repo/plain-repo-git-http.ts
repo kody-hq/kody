@@ -1,6 +1,4 @@
 // effect-edge: receive-pack gate and retry callbacks require Promises
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -324,9 +322,7 @@ const resolvePlainRepoGitTarget = Effect.fn(
 	| { kind: 'unavailable'; message: string },
 	unknown
 > {
-	const source = yield* legacy('getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, input.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 	// Accept both plain repos and packages: promote flips entity_kind to
 	// `package` while keeping the same entity_sources.id + Artifacts repo_id,
 	// so minted `/git/sources/{id}.git` remotes must keep working.
@@ -334,16 +330,10 @@ const resolvePlainRepoGitTarget = Effect.fn(
 		return { kind: 'not_found' }
 	}
 
-	const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
-		resolveExistingArtifactSourceRepo(input.env, source.repo_id),
-	)
+	const repo = yield* resolveExistingArtifactSourceRepo(input.env, source.repo_id)
 	if (!repo) return { kind: 'not_found' }
 
-	const infoResult = yield* Effect.result(
-		outbound('ArtifactRepo.info', () => repo.info(), {
-			timeout: outboundTimeoutMs.http,
-		}),
-	)
+	const infoResult = yield* Effect.result(repo.info())
 	if (Result.isFailure(infoResult)) {
 		return {
 			kind: 'unavailable',
@@ -442,10 +432,8 @@ const proxyArtifactsReceivePack = Effect.fn(
 
 	const deadlineMs =
 		(yield* Clock.currentTimeMillis) + artifactsReceivePackWaitBudgetMs
-	return yield* legacy('withReceivePackGate', () =>
-		withReceivePackGate(input.sourceId, artifactsReceivePackWaitBudgetMs, () =>
-			runEdge(
-				Effect.gen(function* () {
+	return yield* withReceivePackGate(input.sourceId, artifactsReceivePackWaitBudgetMs, () =>
+			Effect.gen(function* () {
 					input.stats.gateAcquiredAt = yield* Clock.currentTimeMillis
 					// Buffer only while holding the gate so queued pushes do not each
 					// retain a full pack in isolate memory while they wait their turn.
@@ -454,13 +442,11 @@ const proxyArtifactsReceivePack = Effect.fn(
 						deadlineMs - (yield* Clock.currentTimeMillis),
 					)
 					const pack = yield* Effect.result(
-						legacy('readReceivePackBodyWithLimit', () =>
-							readReceivePackBodyWithLimit(
+						readReceivePackBodyWithLimit(
 								input.request.body,
 								artifactsReceivePackBodyLimitBytes,
 								remainingMs,
 							),
-						),
 					)
 					if (Result.isFailure(pack)) {
 						const error = pack.failure
@@ -484,13 +470,11 @@ const proxyArtifactsReceivePack = Effect.fn(
 						}
 						return yield* Effect.fail(error)
 					}
-					const waited = yield* legacy('waitOutReceivePackBusy', () =>
-						waitOutReceivePackBusy({
+					const waited = yield* waitOutReceivePackBusy({
 							deadlineMs,
 							backoffMs: artifactsReceivePackBusyBackoffMs,
 							send: (_attempt, signal) =>
-								runEdge(
-									Effect.gen(function* () {
+								Effect.gen(function* () {
 										input.stats.attempts += 1
 										input.stats.firstSendAt ??= yield* Clock.currentTimeMillis
 										return yield* fetchWithHeadersTimeout(upstreamUrl, {
@@ -499,16 +483,14 @@ const proxyArtifactsReceivePack = Effect.fn(
 											body: pack.success as BodyInit,
 											signal,
 										})
-									}),
-								),
+								}),
 							isBusy: (response, bodyText) =>
 								isArtifactsGitReceivePackBusyResponse({
 									status: response.status,
 									bodyText,
 								}),
 							readBusyBody: readCappedResponseText,
-						}),
-					)
+						})
 					if (waited.kind === 'timeout') {
 						return repositoryBusyRetryResponse()
 					}
@@ -526,10 +508,8 @@ const proxyArtifactsReceivePack = Effect.fn(
 						statusText: waited.response.statusText,
 						headers: filterProxiedResponseHeaders(waited.response.headers),
 					})
-				}),
-			),
-		),
-	).pipe(
+			}),
+		).pipe(
 		Effect.catch((error) => {
 			if (error instanceof ReceivePackWaitTimeoutError) {
 				return Effect.succeed(repositoryBusyRetryResponse())
@@ -546,9 +526,7 @@ const proxyArtifactsReceivePack = Effect.fn(
 const evaluateRepoPushQueue = Effect.fn(
 	'plain-repo-git-http.evaluateRepoPushQueue',
 )(function* (db: D1Database, subject: { sourceId: string; ownerId: string }) {
-	return yield* legacy('evaluateRepoFeatureFlag', () =>
-		evaluateRepoFeatureFlag(db, repoPushQueueFlagKey, subject),
-	).pipe(
+	return yield* evaluateRepoFeatureFlag(db, repoPushQueueFlagKey, subject).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.warn('repo-push-queue-flag-evaluation-failed', {
@@ -759,9 +737,7 @@ const proxyArtifactsGitRequest = Effect.fn(
 		return proxiedUpstreamResponse(upstream)
 	}
 
-	const bodyText = yield* legacy('readCappedResponseText', () =>
-		readCappedResponseText(upstream),
-	)
+	const bodyText = yield* readCappedResponseText(upstream)
 	return new Response(bodyText, {
 		status: upstream.status,
 		statusText: upstream.statusText,
@@ -849,9 +825,7 @@ export const handlePlainRepoGitHttpRequest = Effect.fn(
 		guard: 'git',
 	} as const
 	const guard = yield* Effect.result(
-		legacy('enforceWalletGuard.check', () =>
-			enforceWalletGuard({ ...gitGuard, mode: 'check' }),
-		),
+		enforceWalletGuard({ ...gitGuard, mode: 'check' }),
 	)
 	if (Result.isFailure(guard)) {
 		const error = guard.failure
@@ -873,9 +847,7 @@ export const handlePlainRepoGitHttpRequest = Effect.fn(
 					parsed.kind === 'info-refs' ? url.searchParams.get('service') : null,
 			})
 			if (response.ok) {
-				yield* legacy('enforceWalletGuard.record', () =>
-					enforceWalletGuard({ ...gitGuard, mode: 'record' }),
-				)
+				yield* enforceWalletGuard({ ...gitGuard, mode: 'record' })
 			}
 			return response
 		}),

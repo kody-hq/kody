@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
@@ -41,9 +40,7 @@ export const readFileStorage = createServerFn({ method: 'GET' })
 					(context) =>
 						Effect.gen(function* () {
 							return yield* Effect.map(
-								legacy('getFileStorage', () =>
-									getFileStorage(websiteCapabilityContext(context)),
-								),
+								getFileStorage(websiteCapabilityContext(context)),
 								(result) => fileStorageStatusSchema.parse(result),
 							)
 						}),
@@ -81,11 +78,9 @@ export const readFileStorageCredentials = createServerFn({ method: 'GET' })
 					{ scope: { orgSlug: data.orgSlug } },
 					(context) =>
 						Effect.gen(function* () {
-							return yield* legacy('listFileStorageCredentialNames', () =>
-								listFileStorageCredentialNames(
+							return yield* listFileStorageCredentialNames(
 									websiteCapabilityContext(context),
-								),
-							)
+								)
 						}),
 				)
 			}),
@@ -124,12 +119,10 @@ export const setFileStorage = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return yield* Effect.map(
-								legacy('configureFileStorage', () =>
-									configureFileStorage(
+								configureFileStorage(
 										websiteCapabilityContext(context),
 										data.configuration,
 									),
-								),
 								(result) => fileStorageStatusSchema.parse(result),
 							)
 						}),

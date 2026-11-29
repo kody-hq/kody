@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outboundCause,
 	OutboundCallError,
@@ -248,16 +247,12 @@ const warnOneUserIfNeeded = Effect.fn(
 	})
 	const [consumption, computeWarnings] = yield* Effect.all(
 		[
-			legacy(
-				'user-entitlement-warning-emails.warnOneUserIfNeeded.readAdminEntitlementConsumption',
-				() =>
-					readAdminEntitlementConsumption({
+			readAdminEntitlementConsumption({
 						env: input.env,
 						usageUserId: ownerId,
 						entitlement,
 						now: input.now,
 					}),
-			),
 			readComputeOverageWarnings({
 				db: input.env.APP_DB,
 				stableUserId: ownerId,
@@ -422,10 +417,7 @@ const sendThresholdEmailIfNeeded = Effect.fn(
 }): Effect.fn.Return<boolean, unknown> {
 	if (input.warnings.length === 0) return false
 	if (
-		!(yield* legacy(
-			'user-entitlement-warning-emails.sendThresholdEmailIfNeeded.loadOrgUsageWarningsEnabled',
-			() => loadOrgUsageWarningsEnabled(input.env.APP_DB, input.ownerId),
-		))
+		!(yield* loadOrgUsageWarningsEnabled(input.env.APP_DB, input.ownerId))
 	) {
 		return false
 	}
@@ -457,10 +449,7 @@ const sendThresholdEmailIfNeeded = Effect.fn(
 						Effect.fn('user-entitlement-warning-emails.sendOne')(
 							function* (recipient) {
 								const attempt = yield* Effect.result(
-									legacy(
-										'user-entitlement-warning-emails.sendOne.sendGatedTransactionalEmail',
-										() =>
-											sendGatedTransactionalEmail({
+									sendGatedTransactionalEmail({
 												db: input.env.APP_DB,
 												config: {
 													accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -477,7 +466,6 @@ const sendThresholdEmailIfNeeded = Effect.fn(
 													text: email.text,
 												},
 											}),
-									),
 								)
 								if (attempt._tag === 'Failure') {
 									console.warn(

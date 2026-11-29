@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -208,19 +207,16 @@ export const workflowListCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
-				yield* legacy('authorizeOrgWide', () =>
-					authorizeOrgWide(
+				yield* authorizeOrgWide(
 						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 						'job:read',
-					),
-				)
+					)
 				const { listWorkflowRunPageForUser } = yield* outbound(
 					'jobs.workflow-list.call',
 					() => import('#worker/package-runtime/package-workflows.ts'),
 					{ timeout: Duration.infinity },
 				).pipe(Effect.mapError(outboundCause))
-				const page = yield* legacy('listWorkflowRunPageForUser', () =>
-					listWorkflowRunPageForUser({
+				const page = yield* listWorkflowRunPageForUser({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						limit: args.limit,
@@ -231,8 +227,7 @@ export const workflowListCapability = defineDomainCapability(
 							packageId: args.package_id ?? null,
 							since: args.since ?? null,
 						},
-					}),
-				)
+					})
 				return {
 					next_cursor: page.nextCursor,
 					workflows: page.workflows.map((workflow) => ({

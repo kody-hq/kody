@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -149,13 +148,11 @@ export const metaListCapabilitiesCapability = defineDomainCapability(
 					? filterCapabilityRegistryMcpServersForCaller(
 							runtimeRegistry,
 							new Set(
-								(yield* legacy('listVisibleEnabledMcpServerRefsCached', () =>
-									listVisibleEnabledMcpServerRefsCached({
+								(yield* listVisibleEnabledMcpServerRefsCached({
 										env: ctx.env,
 										userId: ownerId,
 										packageId: ctx.callerContext.storageContext?.packageId,
-									}),
-								).pipe(
+									}).pipe(
 									Effect.catch(() =>
 										Effect.try({ try: () => [], catch: (error) => error }),
 									),

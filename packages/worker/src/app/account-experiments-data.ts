@@ -1,6 +1,5 @@
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { listSelfServeExperimentsForUser } from '#worker/feature-flags/self-serve-experiments.ts'
 import type { AccountExperimentsLoaderData } from '#universal/loader-data.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -49,9 +48,7 @@ export const loadAccountExperimentsData = Effect.fn(
 	const [experimentsOptIn, experiments] = yield* Effect.all(
 		[
 			readExperimentsOptIn(input.db, input.userId),
-			legacy('account-experiments-data.listSelfServeExperimentsForUser', () =>
-				listSelfServeExperimentsForUser(input.db, input.userId),
-			),
+			listSelfServeExperimentsForUser(input.db, input.userId),
 		],
 		{ concurrency: 'unbounded' },
 	)

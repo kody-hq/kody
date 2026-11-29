@@ -5,7 +5,6 @@
  */
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -90,8 +89,7 @@ export const grantGrandfatheredPackageAccess = Effect.fn(
 	}
 	// The guarded UPDATE and its audit outbox row commit together, so a grant
 	// is never left without its audit row.
-	const { changed } = yield* legacy('runAppDbBatchWithOrgAudit', () =>
-		runAppDbBatchWithOrgAudit({
+	const { changed } = yield* runAppDbBatchWithOrgAudit({
 			appDb: input.db,
 			audit,
 			statements: [update],
@@ -107,8 +105,7 @@ export const grantGrandfatheredPackageAccess = Effect.fn(
 					source: input.source,
 				},
 			}),
-		}),
-	)
+		})
 	if (!changed) return 'conflict'
 	return 'granted'
 })

@@ -10,7 +10,6 @@
  */
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -95,9 +94,7 @@ export const resolveCredentialApproval = Effect.fn(
 	scope: PackageMappingScope,
 	proposal: ParsedCredentialProposal,
 ): Effect.fn.Return<ResolvedCredentialApproval, unknown> {
-	const resolved = yield* legacy('resolveMappingChanges', () =>
-		resolveMappingChanges(scope, proposal.changes, proposal.sender),
-	)
+	const resolved = yield* resolveMappingChanges(scope, proposal.changes, proposal.sender)
 	const enable = resolveTriggerEnables(scope, proposal.enable, proposal.sender)
 	const errors = [...proposal.errors]
 	const emailWithoutSender = emailTopicsTurningOn(resolved, enable)
@@ -180,15 +177,13 @@ const resolveFresh = Effect.fn('credential-approval.resolveFresh')(function* (
 	scope: PackageMappingScope,
 	proposal: ParsedCredentialProposal,
 ) {
-	const fresh = yield* legacy('loadPackageMappingScope', () =>
-		loadPackageMappingScope({
+	const fresh = yield* loadPackageMappingScope({
 			env: scope.env,
 			baseUrl: scope.baseUrl,
 			request: scope.request,
 			savedPackage: scope.savedPackage,
 			canManage: scope.canManage,
-		}),
-	)
+		})
 	return (yield* resolveCredentialApproval(fresh, proposal)).view
 })
 
@@ -225,14 +220,12 @@ export const approveCredentialProposal = Effect.fn(
 		: null
 	{
 		const completion1 = yield* Effect.gen(function* () {
-			yield* legacy('writeMappingChanges', () =>
-				writeMappingChanges(scope, current.resolved, {
+			yield* writeMappingChanges(scope, current.resolved, {
 					enable: current.enable,
 					sender: proposal.sender,
 					requireUnchanged: true,
 					also: approval ? [approval] : [],
-				}),
-			)
+				})
 
 			return { kind: 'fallthrough' as const }
 		}).pipe(

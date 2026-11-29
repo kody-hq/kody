@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outboundCause,
 	OutboundCallError,
@@ -119,10 +118,7 @@ export function isStrongRecentUse(input: {
 const countDistinctInboundClients = Effect.fn(
 	'campaign-inputs.countDistinctInboundClients',
 )(function* (env: Env, userId: OwnerId) {
-	const helpers = yield* legacy(
-		'campaign-inputs.countDistinctInboundClients.resolveOAuthHelpers',
-		() => resolveOAuthHelpers<OAuthGrantListHelpers>(env),
-	)
+	const helpers = yield* resolveOAuthHelpers<OAuthGrantListHelpers>(env)
 	return yield* countDistinctInboundClientIds(helpers, userId)
 })
 
@@ -133,10 +129,7 @@ const readJobActivity = Effect.fn('campaign-inputs.readJobActivity')(function* (
 	{
 		const attempt = yield* Effect.result(
 			Effect.gen(function* () {
-				const jobs = yield* legacy(
-					'campaign-inputs.readJobActivity.listJobsForUser',
-					() => jobsData(env).listJobsForUser({ userId }),
-				)
+				const jobs = yield* jobsData(env).listJobsForUser({ userId })
 				let hasEnabledScheduledJob = false
 				let lastJobActivityAt: string | null = null
 				for (const job of jobs) {

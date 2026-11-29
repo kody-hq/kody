@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	checkPermission,
@@ -26,17 +25,13 @@ export const loadPackageMappingScopeForRequest = Effect.fn(
 	packageIdOrKodyId: string
 }): Effect.fn.Return<PackageMappingScope | null, unknown> {
 	const { env, request } = input
-	const savedPackage = yield* legacy('resolveSavedPackage', () =>
-		resolveSavedPackage({
+	const savedPackage = yield* resolveSavedPackage({
 			db: env.APP_DB,
 			userId: request.org.id,
 			packageIdOrKodyId: input.packageIdOrKodyId.trim(),
-		}),
-	)
+		})
 	if (!savedPackage) return null
-	const access = yield* legacy('computeEffectivePermissions', () =>
-		computeEffectivePermissions({ env, request }),
-	)
+	const access = yield* computeEffectivePermissions({ env, request })
 	const resource = packageResource({
 		id: savedPackage.id,
 		userId: savedPackage.userId,

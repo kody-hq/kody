@@ -1,6 +1,5 @@
 // effect-edge: Artifacts retry helper expects a Promise callback
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -145,9 +144,7 @@ const inspectRemote = Effect.fn('published-commit-ref-repair.inspectRemote')(
 		scope: 'read' | 'write'
 		keepWorkspace: boolean
 	}): Effect.fn.Return<RemoteInspection, unknown> {
-		const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
-			resolveExistingArtifactSourceRepo(input.env, input.source.repo_id),
-		)
+		const repo = yield* resolveExistingArtifactSourceRepo(input.env, input.source.repo_id)
 		if (!repo) {
 			return yield* Effect.fail(
 				new Error(`Artifact repo "${input.source.repo_id}" was not found.`),
@@ -164,9 +161,7 @@ const inspectRemote = Effect.fn('published-commit-ref-repair.inspectRemote')(
 			repo.createToken(input.scope, input.scope === 'write' ? 1800 : 300),
 		)).plaintext
 		const defaultBranch = info.defaultBranch || 'main'
-		const refs = (yield* legacy('listArtifactServerRefs', () =>
-			listArtifactServerRefs({ remote, token }),
-		)).filter((entry): entry is { ref: string; oid: string } =>
+		const refs = (yield* listArtifactServerRefs({ remote, token })).filter((entry): entry is { ref: string; oid: string } =>
 			Boolean(entry.ref && entry.oid),
 		)
 		const defaultBranchHead =
@@ -193,11 +188,10 @@ const inspectRemote = Effect.fn('published-commit-ref-repair.inspectRemote')(
 		// Walk every advertised branch's history: a published commit that is an
 		// ancestor of some tip (for example HEAD ahead after a git-lane push) is
 		// still durable.
-		const gitApi = yield* legacy('loadIsomorphicGit', () => loadIsomorphicGit())
+		const gitApi = yield* loadIsomorphicGit()
 		const { git, http } = gitApi
 		const auth = buildArtifactsGitAuth({ token })
-		const workspace = yield* legacy('runArtifactsGitWithRetry', () =>
-			runArtifactsGitWithRetry(() =>
+		const workspace = yield* runArtifactsGitWithRetry(() =>
 				runEdge(
 					Effect.gen(function* () {
 						const next = createEphemeralGitWorkspace()
@@ -226,8 +220,7 @@ const inspectRemote = Effect.fn('published-commit-ref-repair.inspectRemote')(
 						return next
 					}),
 				),
-			),
-		)
+			)
 		const reachable = yield* repairIo('git.readCommit', () =>
 			git.readCommit({
 				fs: workspace.fs,
@@ -371,14 +364,12 @@ const applyRepair = Effect.fn('published-commit-ref-repair.applyRepair')(
 				onAuth: () => auth,
 			}),
 		)
-		yield* legacy('confirmRemoteRefAtCommit', () =>
-			confirmRemoteRefAtCommit({
+		yield* confirmRemoteRefAtCommit({
 				remote: inspection.remote,
 				token: inspection.token,
 				ref: inspection.defaultBranch,
 				commit: repairedCommit,
-			}),
-		)
+			})
 		// 4. Move session branches and records that pointed at the lost commit.
 		const movedSessionIds: Array<string> = []
 		for (const session of affectedSessions) {
@@ -395,14 +386,12 @@ const applyRepair = Effect.fn('published-commit-ref-repair.applyRepair')(
 						onAuth: () => auth,
 					}),
 				)
-				yield* legacy('confirmRemoteRefAtCommit', () =>
-					confirmRemoteRefAtCommit({
+				yield* confirmRemoteRefAtCommit({
 						remote: inspection.remote,
 						token: inspection.token,
 						ref: session.session_branch,
 						commit: repairedCommit,
-					}),
-				)
+					})
 			}
 			yield* updateRepoSession(input.env, {
 				id: session.id,
@@ -417,9 +406,7 @@ const applyRepair = Effect.fn('published-commit-ref-repair.applyRepair')(
 			movedSessionIds.push(session.id)
 		}
 		// 5. Advance published_commit only if nobody published meanwhile.
-		const live = yield* legacy('getEntitySourceById', () =>
-			getEntitySourceById(input.env.APP_DB, source.id),
-		)
+		const live = yield* getEntitySourceById(input.env.APP_DB, source.id)
 		if (live?.published_commit !== input.publishedCommit) {
 			return yield* Effect.fail(
 				new Error(
@@ -427,8 +414,7 @@ const applyRepair = Effect.fn('published-commit-ref-repair.applyRepair')(
 				),
 			)
 		}
-		yield* legacy('finalizePublishedEntitySource', () =>
-			finalizePublishedEntitySource({
+		yield* finalizePublishedEntitySource({
 				env: input.env,
 				source: live,
 				publishedCommit: repairedCommit,
@@ -438,8 +424,7 @@ const applyRepair = Effect.fn('published-commit-ref-repair.applyRepair')(
 				// Repair re-points the already published tree; a package lock blocks
 				// new content, not restoring what is already live.
 				allowLockedPublish: true,
-			}),
-		)
+			})
 		yield* repairIo('input.rebuildArtifacts', () =>
 			input.rebuildArtifacts({
 				sourceId: live.id,
@@ -463,19 +448,14 @@ const listCandidatePackages = Effect.fn(
 	const skippedOwnerDeleting: Array<SavedPackageRecord> = []
 	let cursor = input.afterId
 	for (let pages = 1; ; pages += 1) {
-		const page = yield* legacy('listSavedPackagesPage', () =>
-			listSavedPackagesPage(input.env.APP_DB, {
+		const page = yield* listSavedPackagesPage(input.env.APP_DB, {
 				afterId: cursor,
 				limit: scanPageSize,
-			}),
-		)
+			})
 		if (page.length === 0) {
 			return { packages, nextCursor: null, skippedOwnerDeleting }
 		}
-		const ownersPendingDeletion = yield* legacy(
-			'listOwnerIdsPendingDeletion',
-			() =>
-				listOwnerIdsPendingDeletion(
+		const ownersPendingDeletion = yield* listOwnerIdsPendingDeletion(
 					input.env.APP_DB,
 					page
 						.filter(
@@ -483,8 +463,7 @@ const listCandidatePackages = Effect.fn(
 								!input.packageIds || input.packageIds.has(savedPackage.id),
 						)
 						.map((savedPackage) => savedPackage.userId),
-				),
-		)
+				)
 		for (const savedPackage of page) {
 			cursor = savedPackage.id
 			if (input.packageIds && !input.packageIds.has(savedPackage.id)) continue
@@ -585,9 +564,7 @@ export const runPublishedCommitRefRepair = Effect.fn(
 		}
 		let publishedCommit: string | null = null
 		yield* Effect.gen(function* () {
-			const source = yield* legacy('getEntitySourceById', () =>
-				getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
-			)
+			const source = yield* getEntitySourceById(input.env.APP_DB, savedPackage.sourceId)
 			publishedCommit = source?.published_commit?.trim() || null
 			if (!source || source.entity_kind !== 'package' || !publishedCommit) {
 				result.skippedUnpublished += 1
@@ -622,13 +599,11 @@ export const runPublishedCommitRefRepair = Effect.fn(
 				}
 				return
 			}
-			const snapshot = yield* legacy('readPublishedSourceSnapshot', () =>
-				readPublishedSourceSnapshot({
+			const snapshot = yield* readPublishedSourceSnapshot({
 					env: input.env,
 					sourceId: source.id,
 					publishedCommit,
-				}),
-			)
+				})
 			const files = snapshot?.files
 			if (
 				!files ||

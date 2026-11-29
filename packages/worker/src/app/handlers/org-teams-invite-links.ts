@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { personalOrgTeamWriteResponse } from '#app/handlers/org-teams.ts'
 import {
@@ -32,17 +31,13 @@ const resolveTeamLinkAccess = Effect.fn(
 	user: InviteOperationContext['user'],
 	orgSlug: string,
 ) {
-	const access = yield* legacy(
-		'org-teams-invite-links.resolveTeamLinkAccess.resolveOrgManagementAccess',
-		() =>
-			resolveOrgManagementAccess({
+	const access = yield* resolveOrgManagementAccess({
 				request,
 				env,
 				user,
 				permission: 'team:write',
 				orgSlug,
-			}),
-	)
+			})
 	if (!access.ok) {
 		return {
 			ok: false as const,
@@ -56,10 +51,7 @@ const resolveTeamLinkAccess = Effect.fn(
 		return { ok: false as const, response: personalOrgTeamWriteResponse() }
 	}
 	if (
-		!(yield* legacy(
-			'org-teams-invite-links.resolveTeamLinkAccess.orgHasPermission',
-			() => orgHasPermission(env, user, 'member:write'),
-		))
+		!(yield* orgHasPermission(env, user, 'member:write'))
 	) {
 		return {
 			ok: false as const,
@@ -112,15 +104,9 @@ export const createTeamInviteLink = Effect.fn(
 	}
 	const { allowedEmailDomains, maxUses, expiresAt } = parsedOptions.options
 	const token = generateInviteLinkToken()
-	const tokenHash = yield* legacy(
-		'org-teams-invite-links.createTeamInviteLink.hashInviteLinkToken',
-		() => hashInviteLinkToken(token),
-	)
+	const tokenHash = yield* hashInviteLinkToken(token)
 	return yield* Effect.gen(function* () {
-		const created = yield* legacy(
-			'org-teams-invite-links.createTeamInviteLink.createOrgInviteLink',
-			() =>
-				createOrgInviteLink({
+		const created = yield* createOrgInviteLink({
 					db: env.APP_DB,
 					orgId: org.id,
 					target: { kind: 'team', teamId },
@@ -130,8 +116,7 @@ export const createTeamInviteLink = Effect.fn(
 					maxUses,
 					expiresAt,
 					audit: orgAuditWriterFromRequest(env, user.request),
-				}),
-		)
+				})
 		return operationResult({
 			ok: true as const,
 			inviteLink: {
@@ -190,17 +175,13 @@ export const revokeTeamInviteLink = Effect.fn(
 		)
 	}
 	const outcome2 = yield* Effect.gen(function* () {
-		yield* legacy(
-			'org-teams-invite-links.revokeTeamInviteLink.revokeOrgInviteLink',
-			() =>
-				revokeOrgInviteLink({
+		yield* revokeOrgInviteLink({
 					db: env.APP_DB,
 					orgId: org.id,
 					linkId,
 					scope: { kind: 'team' },
 					audit: orgAuditWriterFromRequest(env, user.request),
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

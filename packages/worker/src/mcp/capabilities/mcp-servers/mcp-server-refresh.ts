@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -48,9 +47,7 @@ export const mcpServerRefreshCapability = defineDomainCapability(
 					userId: ownerIdFromCaller(ctx.callerContext),
 					waitUntil: ctx.waitUntil,
 				})
-				const result = yield* legacy('refreshServer', () =>
-					hub.refreshServer({ serverId: setting.id }),
-				)
+				const result = yield* hub.refreshServer({ serverId: setting.id })
 				return {
 					id: setting.id,
 					name: setting.name,

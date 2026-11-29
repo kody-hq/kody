@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
 	createRelativeImportSpecifier,
@@ -593,9 +592,7 @@ const collectTopLevelBindingNames = Effect.fnUntraced(function* (
 	source: string,
 ): Effect.fn.Return<Set<string> | null, unknown> {
 	if (!source.trim()) return new Set()
-	const parsed = yield* legacy('parseModuleSource', () =>
-		parseModuleSource(source),
-	).pipe(Effect.option)
+	const parsed = yield* parseModuleSource(source).pipe(Effect.option)
 	if (Option.isNone(parsed)) return null
 	return Option.getOrNull(
 		Option.liftThrowable(readTopLevelBindingNames)(

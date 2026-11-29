@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { redirect, notFound } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -59,9 +58,7 @@ export const resolveOrgAlias = createServerFn({ method: 'GET' })
 				const original = getRequest()
 				const destination = new URL(href, original.url)
 				setResponseHeader('Cache-Control', 'no-store')
-				const { session, setCookie } = yield* legacy('loadSessionInfo', () =>
-					loadSessionInfo(original, bindings),
-				)
+				const { session, setCookie } = yield* loadSessionInfo(original, bindings)
 				if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 				if (!session)
 					return yield* Effect.fail(

@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	cleanupOrphanedPackageStorageBuckets,
@@ -70,15 +69,11 @@ export const adminOrphanPackageStorageCleanupCapability =
 						ctx,
 						'adminOrphanPackageStorageCleanup',
 						Effect.gen(function* () {
-							const result = yield* legacy(
-								'cleanupOrphanedPackageStorageBuckets',
-								() =>
-									cleanupOrphanedPackageStorageBuckets({
+							const result = yield* cleanupOrphanedPackageStorageBuckets({
 										env: ctx.env,
 										apply,
 										limit: args.limit,
-									}),
-							)
+									})
 							return {
 								applied: result.applied,
 								cleared_count: result.clearedCount,

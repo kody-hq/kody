@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	buildDiscoveryPrompt,
 	buildFirstWinPrompt,
@@ -45,10 +44,7 @@ type OnboardingEnv = {
 export const countUniqueMcpOAuthClients = Effect.fn(
 	'onboarding-data.countUniqueMcpOAuthClients',
 )(function* (env: OnboardingEnv, stableUserId: OwnerId) {
-	const state = yield* legacy(
-		'connected-mcp-agents.loadInboundMcpConnectionState',
-		() => loadInboundMcpConnectionState(env.OAUTH_PROVIDER, stableUserId),
-	)
+	const state = yield* loadInboundMcpConnectionState(env.OAUTH_PROVIDER, stableUserId)
 	return state.uniqueClientCount
 })
 
@@ -173,18 +169,11 @@ export const loadOnboardingData = Effect.fn(
 	/** First search, memory, execute, or saved package — a Step 2 win. */
 	hasAccessWin?: boolean
 }): Effect.fn.Return<OnboardingLoaderData, unknown> {
-	const inbound = yield* legacy(
-		'connected-mcp-agents.loadInboundMcpConnectionState',
-		() =>
-			loadInboundMcpConnectionState(input.env.OAUTH_PROVIDER, input.personId),
-	)
+	const inbound = yield* loadInboundMcpConnectionState(input.env.OAUTH_PROVIDER, input.personId)
 	const connectedAgents = toOnboardingConnectedAgents(inbound.agents)
 	const secondAgentStandardGift =
 		typeof input.env.APP_DB?.prepare === 'function'
-			? yield* legacy(
-					'second-agent-standard-gift.loadSecondAgentStandardGift',
-					() => loadSecondAgentStandardGift(input.env.APP_DB!, input.personId),
-				).pipe(
+			? yield* loadSecondAgentStandardGift(input.env.APP_DB!, input.personId).pipe(
 					Effect.catch((error: unknown) =>
 						Effect.sync(() => {
 							console.warn('second-agent-standard-gift-read-failed', error)

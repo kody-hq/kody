@@ -1,6 +1,5 @@
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	OutboundCallError,
@@ -250,9 +249,7 @@ export const verifyMcpEventCallback = Effect.fn(
 			new McpEventCallbackVerificationError('challenge_failed'),
 		)
 	}
-	const matches = yield* legacy('shared.timingSafeEqualString', () =>
-		timingSafeEqualString(echoed, challenge),
-	).pipe(
+	const matches = yield* timingSafeEqualString(echoed, challenge).pipe(
 		Effect.mapError(
 			() => new McpEventCallbackVerificationError('challenge_failed'),
 		),

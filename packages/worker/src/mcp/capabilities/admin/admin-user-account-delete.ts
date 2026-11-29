@@ -8,7 +8,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { routes } from '#universal/routes.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -87,8 +86,7 @@ export const adminUserAccountDeleteCapability = defineDomainCapability(
 						const admin = yield* resolveActingAdminPerson(ctx)
 						const created: Awaited<
 							ReturnType<typeof createAdminAccountDeletionApproval>
-						> = yield* legacy('createAdminAccountDeletionApproval', () =>
-							createAdminAccountDeletionApproval({
+						> = yield* createAdminAccountDeletionApproval({
 								env: ctx.env,
 								actor: {
 									stableUserId: admin.stableUserId,
@@ -100,8 +98,7 @@ export const adminUserAccountDeleteCapability = defineDomainCapability(
 									email: args.email,
 									username: args.username,
 								},
-							}),
-						).pipe(
+							}).pipe(
 							catchThrown((error) =>
 								Effect.gen(function* () {
 									if (error instanceof AdminAccountHardDeleteError) {

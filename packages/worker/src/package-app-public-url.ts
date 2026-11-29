@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	buildPackageAppCustomHostnameUrl,
 	resolveHostedPackageAppLocation,
@@ -74,15 +73,11 @@ const verifiedAppCustomOrigin = Effect.fn(
 	username: string
 	kodyId: string
 }): Effect.fn.Return<string | null, unknown> {
-	const mapping = yield* legacy(
-		'lookupVerifiedAppCustomHostnameForPackage',
-		() =>
-			lookupVerifiedAppCustomHostnameForPackage({
+	const mapping = yield* lookupVerifiedAppCustomHostnameForPackage({
 				db: input.env.APP_DB,
 				username: input.username,
 				kodyId: input.kodyId,
-			}),
-	).pipe(Effect.orElseSucceed(() => null))
+			}).pipe(Effect.orElseSucceed(() => null))
 	return mapping ? `https://${mapping.hostname}` : null
 })
 
@@ -163,9 +158,7 @@ export const resolvePackageAppRunLocations = Effect.fn(
 }): Effect.fn.Return<Record<string, PackageAppRunLocation>, unknown> {
 	const packageIds = [...new Set(input.packageIds)]
 	const savedPackages = new Map(
-		(yield* legacy('listSavedPackagesByIdsInAnyOrg', () =>
-			listSavedPackagesByIdsInAnyOrg(input.env.APP_DB, packageIds),
-		)).map((savedPackage) => [savedPackage.id, savedPackage]),
+		(yield* listSavedPackagesByIdsInAnyOrg(input.env.APP_DB, packageIds)).map((savedPackage) => [savedPackage.id, savedPackage]),
 	)
 	const entries = yield* Effect.forEach(
 		packageIds,

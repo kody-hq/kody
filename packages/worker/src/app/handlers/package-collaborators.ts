@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	inviteCreateCapability,
@@ -80,21 +79,13 @@ export const loadCollaboratorsScope = Effect.fn(
 	unknown
 > {
 	const { env, user } = input
-	const binding = yield* legacy(
-		'package-collaborators.loadCollaboratorsScope.loadOrgBindingForSlug',
-		() =>
-			loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, input.username),
-	)
+	const binding = yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, input.username)
 	if (!binding) return { kind: 'not_found' as const }
-	const savedPackage = yield* legacy(
-		'package-collaborators.loadCollaboratorsScope.resolveSavedPackage',
-		() =>
-			resolveSavedPackage({
+	const savedPackage = yield* resolveSavedPackage({
 				db: env.APP_DB,
 				userId: binding.org.id,
 				packageIdOrKodyId: input.kodyId.trim(),
-			}),
-	)
+			})
 	if (!savedPackage) return { kind: 'not_found' as const }
 	const callerContext = createMcpCallerContext({
 		baseUrl: getAppBaseUrl({ env, requestUrl: input.request.url }),
@@ -104,14 +95,10 @@ export const loadCollaboratorsScope = Effect.fn(
 		orgBinding: binding,
 	})
 	if (!callerContext.request) return { kind: 'not_found' as const }
-	const access = yield* legacy(
-		'package-collaborators.loadCollaboratorsScope.computeEffectivePermissions',
-		() =>
-			computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 				env,
 				request: callerContext.request!,
-			}),
-	)
+			})
 	const resource = packageResource({
 		id: savedPackage.id,
 		userId: savedPackage.userId,
@@ -129,10 +116,7 @@ export const loadCollaboratorsScope = Effect.fn(
 			ctx: { env, callerContext },
 			org: binding.org,
 			orgSlug: binding.org.slug ?? input.username,
-			personal: yield* legacy(
-				'package-collaborators.loadCollaboratorsScope.isPersonalOrg',
-				() => isPersonalOrg(env.APP_DB, binding.org.id),
-			),
+			personal: yield* isPersonalOrg(env.APP_DB, binding.org.id),
 			savedPackage: {
 				id: savedPackage.id,
 				kodyId: savedPackage.kodyId,
@@ -154,45 +138,26 @@ const buildCollaboratorsView = Effect.fn(
 	const viewerId = scope.ctx.callerContext.request?.actor?.userId ?? null
 	const [listed, invites, profileOptions] = yield* Effect.all(
 		[
-			legacy(
-				'package-collaborators.buildCollaboratorsView.listPackageCollaborators',
-				() => listPackageCollaborators(target),
-			),
+			listPackageCollaborators(target),
 			scope.personal
-				? legacy(
-						'package-collaborators.buildCollaboratorsView.listPendingPackageInvites',
-						() => listPendingPackageInvites(target),
-					)
+				? listPendingPackageInvites(target)
 				: Effect.succeed([]),
 			viewerId &&
-			(yield* legacy(
-				'package-collaborators.buildCollaboratorsView.isProfilesEnabledFor',
-				() => isProfilesEnabledFor(db, viewerId, scope.org.id),
-			))
-				? legacy(
-						'package-collaborators.buildCollaboratorsView.listGrantableProfiles',
-						() =>
-							listGrantableProfiles({
+			(yield* isProfilesEnabledFor(db, viewerId, scope.org.id))
+				? listGrantableProfiles({
 								db,
 								orgId: scope.org.id,
 								actingUserId: viewerId,
-							}),
-					)
+							})
 				: Effect.succeed(null),
 		],
 		{ concurrency: 'unbounded' },
 	)
 	const request = scope.ctx.callerContext.request
 	const access = request
-		? yield* legacy(
-				'package-collaborators.buildCollaboratorsView.computeEffectivePermissions',
-				() => computeEffectivePermissions({ env: scope.ctx.env, request }),
-			)
+		? yield* computeEffectivePermissions({ env: scope.ctx.env, request })
 		: null
-	const described = yield* legacy(
-		'package-collaborators.buildCollaboratorsView.describeCollaboratorUnmappableCredentials',
-		() =>
-			describeCollaboratorUnmappableCredentials({
+	const described = yield* describeCollaboratorUnmappableCredentials({
 				env: scope.ctx.env,
 				orgId: scope.org.id,
 				packageId: scope.savedPackage.id,
@@ -200,8 +165,7 @@ const buildCollaboratorsView = Effect.fn(
 				collaborators: listed.collaborators,
 				viewerIsOwner: access ? hasOwnerAuthority(access) : false,
 				request,
-			}),
-	)
+			})
 	return {
 		ok: true as const,
 		package: scope.savedPackage,
@@ -272,10 +236,7 @@ export function grantPackageCollaborator(
 				input.subjectType,
 				input.subjectId,
 			)
-			const { warnings } = yield* legacy(
-				'package-collaborators.grantPackageCollaborator.setPackageCollaboratorAccess',
-				() =>
-					setPackageCollaboratorAccess(
+			const { warnings } = yield* setPackageCollaboratorAccess(
 						{
 							package_id: savedPackage.id,
 							...subject,
@@ -288,8 +249,7 @@ export function grantPackageCollaborator(
 									}),
 						},
 						ctx,
-					),
-			)
+					)
 			return { warnings }
 		}),
 	)
@@ -337,14 +297,10 @@ export function revokePackageCollaborator(
 	return changeCollaborator(
 		input,
 		Effect.fnUntraced(function* ({ ctx, savedPackage }) {
-			yield* legacy(
-				'package-collaborators.revokePackageCollaborator.handler',
-				() =>
-					packageCollaboratorRemoveCapability.handler(
+			yield* packageCollaboratorRemoveCapability.handler(
 						{ package_id: savedPackage.id, grant_id: input.grantId },
 						ctx,
-					),
-			)
+					)
 		}),
 	)
 }
@@ -376,10 +332,7 @@ export function createPackageCollaboratorInvite(
 		input,
 		Effect.fnUntraced(function* (scope) {
 			yield* requirePersonalOrg(scope)
-			const created = yield* legacy(
-				'package-collaborators.createPackageCollaboratorInvite.handler',
-				() =>
-					inviteCreateCapability.handler(
+			const created = yield* inviteCreateCapability.handler(
 						{
 							kind: 'grant',
 							...readPackageCollaboratorInvitee(input.invitee),
@@ -388,8 +341,7 @@ export function createPackageCollaboratorInvite(
 							...presetOrPermissionsArgs(input),
 						},
 						scope.ctx,
-					),
-			)
+					)
 			return {
 				invite: {
 					id: created.invite.id,
@@ -414,15 +366,11 @@ export function revokePackageCollaboratorInvite(
 		input,
 		Effect.fnUntraced(function* (scope) {
 			yield* requirePersonalOrg(scope)
-			const invite = yield* legacy(
-				'package-collaborators.revokePackageCollaboratorInvite.getInviteById',
-				() =>
-					getInviteById({
+			const invite = yield* getInviteById({
 						db: scope.ctx.env.APP_DB,
 						orgId: scope.org.id,
 						inviteId: input.inviteId,
-					}),
-			)
+					})
 			if (
 				!invite ||
 				invite.kind !== 'grant' ||
@@ -437,11 +385,7 @@ export function revokePackageCollaboratorInvite(
 					),
 				)
 			}
-			yield* legacy(
-				'package-collaborators.revokePackageCollaboratorInvite.handler',
-				() =>
-					inviteRevokeCapability.handler({ invite_id: invite.id }, scope.ctx),
-			)
+			yield* inviteRevokeCapability.handler({ invite_id: invite.id }, scope.ctx)
 		}),
 	)
 }

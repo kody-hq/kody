@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -29,13 +28,11 @@ export const sessionBroadcastCapability = defineDomainCapability(
 					callerContext: ctx.callerContext,
 					explicitPackageId: args.package_id,
 				})
-				const result = yield* legacy('broadcast', () =>
-					realtime.realtime.broadcast({
+				const result = yield* realtime.realtime.broadcast({
 						data: args.data,
 						topic: args.topic ?? null,
 						facet: args.facet ?? null,
-					}),
-				)
+					})
 				const normalizedResult =
 					result && typeof result === 'object'
 						? (result as {

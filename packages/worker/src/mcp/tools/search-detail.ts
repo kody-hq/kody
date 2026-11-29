@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadModuleSourceParser } from '#worker/module-source.ts'
 import { buildPackageSearchProjection } from '#worker/package-registry/manifest.ts'
 import { resolveHostedPackageAppUrl } from '@kody-internal/shared/public-urls.ts'
@@ -95,9 +94,7 @@ export const resolveEntityDetail = Effect.fn('mcp.resolveEntityDetail')(
 		}
 
 		if (ref.type === 'guide') {
-			const { guides } = yield* legacy('importGuideCatalog', () =>
-				importGuideCatalog(),
-			)
+			const { guides } = yield* importGuideCatalog()
 			// Entity lookup: catalog id, slug, or a merged-doc alias.
 			const includeAdmin = callerHasRole(input.callerContext, 'admin')
 			const { guide, aliasSection } = resolveVisibleCatalogGuide(
@@ -133,39 +130,27 @@ export const resolveEntityDetail = Effect.fn('mcp.resolveEntityDetail')(
 		if (ref.type === 'package') {
 			const env = input.agent.getEnv()
 			const userId = input.userId
-			const loadedOwnRecord = yield* legacy(
-				'resolveSavedPackageRefWithCommunityProvenance.searchDetail',
-				() =>
-					resolveSavedPackageRefWithCommunityProvenance(env.APP_DB, {
+			const loadedOwnRecord = yield* resolveSavedPackageRefWithCommunityProvenance(env.APP_DB, {
 						userId,
 						ref: ref.id,
-					}),
-			)
+					})
 			const [record] = loadedOwnRecord
-				? yield* legacy(
-						'applySavedPackageForkListingAncestry.searchDetail',
-						() =>
-							applySavedPackageForkListingAncestry({
+				? yield* applySavedPackageForkListingAncestry({
 								env,
 								records: [loadedOwnRecord],
-							}),
-					)
+							})
 				: [null]
 			if (!record) {
 				return yield* Effect.fail(
 					new McpCallerError('Saved package not found for this user.'),
 				)
 			}
-			const loaded = yield* legacy(
-				'loadPackageSourceBySourceId.searchDetail',
-				() =>
-					loadPackageSourceBySourceId({
+			const loaded = yield* loadPackageSourceBySourceId({
 						env,
 						baseUrl: input.callerContext.baseUrl,
 						userId,
 						sourceId: record.sourceId,
-					}),
-			)
+					})
 			const packageAppOrigin = getPackageAppBaseUrl({ env })
 			const ownerUsername = input.username
 			const hostedKodyId = getPackageNameLeaf(record.name)
@@ -179,9 +164,7 @@ export const resolveEntityDetail = Effect.fn('mcp.resolveEntityDetail')(
 				files: loaded.files,
 				exports: buildPackageSearchProjection(loaded.manifest, {
 					files: loaded.files,
-					parser: yield* legacy('loadModuleSourceParser.searchDetail', () =>
-						loadModuleSourceParser(),
-					),
+					parser: yield* loadModuleSourceParser(),
 				}).exports,
 				publishedCommit: loaded.source?.published_commit ?? null,
 				baseUrl: input.callerContext.baseUrl,
@@ -189,13 +172,11 @@ export const resolveEntityDetail = Effect.fn('mcp.resolveEntityDetail')(
 				listingAhead: record.listingAhead ?? null,
 				hostedUrl:
 					record.hasApp && ownerUsername
-						? ((yield* legacy('resolvePublicPackageAppLocation', () =>
-								resolvePublicPackageAppLocation({
+						? ((yield* resolvePublicPackageAppLocation({
 									env,
 									username: ownerUsername,
 									kodyId: hostedKodyId,
-								}),
-							))?.hostedUrl ??
+								}))?.hostedUrl ??
 							resolveHostedPackageAppUrl({
 								packageAppBaseUrl: packageAppOrigin,
 								appBaseUrl: input.callerContext.baseUrl,
@@ -209,13 +190,11 @@ export const resolveEntityDetail = Effect.fn('mcp.resolveEntityDetail')(
 
 		if (ref.type === 'integration') {
 			const userId = input.userId
-			const joined = yield* legacy('getJoinedIntegration.searchDetail', () =>
-				getJoinedIntegration({
+			const joined = yield* getJoinedIntegration({
 					env: input.agent.getEnv(),
 					userId,
 					name: ref.id,
-				}),
-			)
+				})
 			const visible =
 				joined &&
 				input.searchRows.userIntegrationRows.some(

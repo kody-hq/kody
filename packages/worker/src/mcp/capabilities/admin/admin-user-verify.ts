@@ -8,7 +8,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { z } from 'zod'
@@ -88,32 +87,22 @@ export const adminUserVerifyCapability = defineDomainCapability(
 						}
 						return yield* Effect.gen(function* () {
 							if (args.action === 'mark_verified') {
-								const user = yield* legacy('markAdminUserEmailVerified', () =>
-									markAdminUserEmailVerified(ctx.env.APP_DB, target),
-								)
-								yield* legacy('recordMarketingVerifiedAccount', () =>
-									recordMarketingVerifiedAccount({
+								const user = yield* markAdminUserEmailVerified(ctx.env.APP_DB, target)
+								yield* recordMarketingVerifiedAccount({
 										env: ctx.env,
 										stableUserId: user.stableUserId,
-									}),
-								)
-								yield* legacy('onEmailVerified', () =>
-									onEmailVerified({
+									})
+								yield* onEmailVerified({
 										env: ctx.env,
 										stableUserId: user.stableUserId,
-									}),
-								)
+									})
 								return { user, verifyUrl: null, expiresAt: null }
 							}
-							const minted = yield* legacy(
-								'mintAdminEmailVerificationUrl',
-								() =>
-									mintAdminEmailVerificationUrl({
+							const minted = yield* mintAdminEmailVerificationUrl({
 										db: ctx.env.APP_DB,
 										appBaseUrl: ctx.callerContext.baseUrl,
 										target,
-									}),
-							)
+									})
 							return {
 								user: minted.user,
 								verifyUrl: minted.verifyUrl,

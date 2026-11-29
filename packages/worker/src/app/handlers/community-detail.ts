@@ -45,15 +45,11 @@ const loadCommunityOgIconDataUri = Effect.fn(
 	listing: CommunityListingRecord
 }): Effect.fn.Return<string, unknown> {
 	const outcome1 = yield* Effect.gen(function* () {
-		const { descriptor, object } = yield* legacy(
-			'community-detail.loadCommunityOgIconDataUri.getCommunityIconObject',
-			() =>
-				getCommunityIconObject({
+		const { descriptor, object } = yield* getCommunityIconObject({
 					env: input.env,
 					listing: input.listing,
 					iconCommit: input.listing.iconCommit,
-				}),
-		)
+				})
 		const bytes = new Uint8Array(
 			yield* legacy(
 				'community-detail.loadCommunityOgIconDataUri.arrayBuffer',
@@ -69,14 +65,10 @@ const loadCommunityOgIconDataUri = Effect.fn(
 			}
 		}
 		if (descriptor.contentType === 'image/webp') {
-			const png = yield* legacy(
-				'community-detail.loadCommunityOgIconDataUri.convertIconRasterToPng',
-				() =>
-					convertIconRasterToPng({
+			const png = yield* convertIconRasterToPng({
 						images: input.env.IMAGES,
 						bytes,
-					}),
-			)
+					})
 			return { value: `data:image/png;base64,${bytesToBase64(png)}` }
 		}
 	}).pipe(
@@ -90,10 +82,7 @@ const loadCommunityOgIconDataUri = Effect.fn(
 	)
 	if (outcome1) return outcome1.value
 
-	const fallback = yield* legacy(
-		'community-detail.loadCommunityOgIconDataUri.renderCommunityIconFallbackPng',
-		() => renderCommunityIconFallbackPng(input.listing.name),
-	)
+	const fallback = yield* renderCommunityIconFallbackPng(input.listing.name)
 	return `data:image/png;base64,${bytesToBase64(fallback)}`
 })
 
@@ -108,15 +97,11 @@ export function createCommunityDetailOgImageHandler(env: Env) {
 		runEdge(
 			Effect.gen(function* () {
 				const listingId = params.listingId
-				const listing = yield* legacy(
-					'community-detail.createCommunityDetailOgImageHandler.getCommunityListingWithAggregates',
-					() =>
-						getCommunityListingWithAggregates({
+				const listing = yield* getCommunityListingWithAggregates({
 							env,
 							listingId,
 							includeDelisted: false,
-						}),
-				)
+						})
 				if (!listing) {
 					return new Response('Not found', { status: 404 as const })
 				}
@@ -137,10 +122,7 @@ export function createCommunityDetailOgImageHandler(env: Env) {
 					'community-detail.createCommunityDetailOgImageHandler.import.og-image',
 					() => import('#worker/community/og-image.ts'),
 				)
-				const png = yield* legacy(
-					'community-detail.createCommunityDetailOgImageHandler.renderCommunityOgImage',
-					() =>
-						renderCommunityOgImage({
+				const png = yield* renderCommunityOgImage({
 							name: publicListing.name,
 							description: publicListing.description,
 							ownerUsername: publicListing.ownerUsername,
@@ -150,8 +132,7 @@ export function createCommunityDetailOgImageHandler(env: Env) {
 							iconDataUri,
 							theme,
 							assets: env.ASSETS,
-						}),
-				)
+						})
 
 				return new Response(png, {
 					status: 200 as const,
@@ -197,17 +178,13 @@ export const reportWebsiteCommunityPackage = Effect.fn(
 	}
 
 	return yield* Effect.gen(function* () {
-		yield* legacy(
-			'community-detail.reportWebsiteCommunityPackage.reportCommunityListing',
-			() =>
-				reportCommunityListing({
+		yield* reportCommunityListing({
 					env,
 					// Reports identify the acting person, not their personal org.
 					userId: personalOrgId(user.mcpUser.userId),
 					listingId: listingId,
 					reason: parsedReason.data,
-				}),
-		)
+				})
 		return operationResult({ ok: true as const })
 	}).pipe(
 		Effect.catchCause((cause) =>

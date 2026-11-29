@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -130,9 +129,7 @@ export const filesDomain = defineDomain({
 				Effect.gen(function* () {
 					const files = []
 					for (const item of items) {
-						const result = yield* legacy('writeFile', () =>
-							writeFile(ctx, item),
-						)
+						const result = yield* writeFile(ctx, item)
 						if (!result.ok)
 							return yield* Effect.fail(
 								new McpCallerError(
@@ -170,14 +167,12 @@ export const filesDomain = defineDomain({
 				Effect.gen(function* () {
 					const chunks = []
 					for (const item of items) {
-						const result = yield* legacy('getFileAsset', () =>
-							getFileAsset(
+						const result = yield* getFileAsset(
 								ctx,
 								item.file_id,
 								item.revision_id,
 								`bytes=${item.offset}-${item.offset + item.length - 1}`,
-							),
-						)
+							)
 						if (result.range === false && item.offset !== result.revision.bytes)
 							return yield* Effect.fail(
 								new McpCallerError(`Offset is outside file ${item.file_id}.`),
@@ -222,7 +217,7 @@ export const filesDomain = defineDomain({
 				fileId: fileIdSchema,
 			}),
 			handler: (args, ctx) =>
-				legacy('prepareSharedCopy', () => prepareSharedCopy(ctx, args)),
+				prepareSharedCopy(ctx, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -235,7 +230,7 @@ export const filesDomain = defineDomain({
 			inputSchema: publicCopyStepSchema,
 			outputSchema: z.object({ ok: z.literal(true) }),
 			handler: (args, ctx) =>
-				legacy('copySharedItem', () => copySharedItem(ctx, args)),
+				copySharedItem(ctx, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -251,9 +246,7 @@ export const filesDomain = defineDomain({
 				revisionId: fileIdSchema,
 			}),
 			handler: (args, ctx) =>
-				legacy('applyFileLiveUpdate', () =>
-					applyFileLiveUpdate(ctx, args.file_id, args.operationId, args.update),
-				),
+				applyFileLiveUpdate(ctx, args.file_id, args.operationId, args.update),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -270,9 +263,7 @@ export const filesDomain = defineDomain({
 			}),
 			outputSchema: z.object({ ok: z.literal(true) }),
 			handler: (args, ctx) =>
-				legacy('setFileAgentPresence', () =>
-					setFileAgentPresence(ctx, args.file_id, args.presence),
-				),
+				setFileAgentPresence(ctx, args.file_id, args.presence),
 		}),
 
 		defineDomainCapability(domain, {
@@ -286,7 +277,7 @@ export const filesDomain = defineDomain({
 			inputSchema: z.object({}),
 			outputSchema: fileStorageStatusSchema,
 			handler: (_args, ctx) =>
-				legacy('getFileStorage', () => getFileStorage(ctx)),
+				getFileStorage(ctx),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -301,9 +292,7 @@ export const filesDomain = defineDomain({
 			}),
 			outputSchema: fileStorageStatusSchema,
 			handler: (args, ctx) =>
-				legacy('configureFileStorage', () =>
-					configureFileStorage(ctx, args.configuration),
-				),
+				configureFileStorage(ctx, args.configuration),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -322,9 +311,7 @@ export const filesDomain = defineDomain({
 				nextCursor: fileIdSchema.nullable(),
 			}),
 			handler: (args, ctx) =>
-				legacy('getFileHistory', () =>
-					getFileHistory(ctx, args.file_id, args.cursor),
-				),
+				getFileHistory(ctx, args.file_id, args.cursor),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -343,9 +330,7 @@ export const filesDomain = defineDomain({
 				nextCursor: fileIdSchema.nullable(),
 			}),
 			handler: (args, ctx) =>
-				legacy('listFileDirectory', () =>
-					listFileDirectory(ctx, args.parent_id ?? null, args.cursor),
-				),
+				listFileDirectory(ctx, args.parent_id ?? null, args.cursor),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -362,9 +347,7 @@ export const filesDomain = defineDomain({
 			}),
 			outputSchema: threadCommentPageSchema,
 			handler: (args, ctx) =>
-				legacy('getFileThreadComments', () =>
-					getFileThreadComments(ctx, args.file_id, args.thread_id, args.cursor),
-				),
+				getFileThreadComments(ctx, args.file_id, args.thread_id, args.cursor),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -378,9 +361,7 @@ export const filesDomain = defineDomain({
 			inputSchema: z.object({ file_id: fileIdSchema, enabled: z.boolean() }),
 			outputSchema: z.object({ href: z.string().nullable() }),
 			handler: (args, ctx) =>
-				legacy('changeFilePublicLink', () =>
-					changeFilePublicLink(ctx, args.file_id, args.enabled),
-				),
+				changeFilePublicLink(ctx, args.file_id, args.enabled),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -397,9 +378,7 @@ export const filesDomain = defineDomain({
 			}),
 			handler: (args, ctx) =>
 				Effect.gen(function* () {
-					const settings = yield* legacy('getFileAssetSettings', () =>
-						getFileAssetSettings(ctx, args.file_id),
-					)
+					const settings = yield* getFileAssetSettings(ctx, args.file_id)
 					return {
 						...settings,
 						publicAssetUrl: settings.publicAssetHref
@@ -419,9 +398,7 @@ export const filesDomain = defineDomain({
 			inputSchema: assetSettingsSchema.extend({ file_id: fileIdSchema }),
 			outputSchema: z.object({ ok: z.literal(true) }),
 			handler: ({ file_id, ...settings }, ctx) =>
-				legacy('setFileAssetSettings', () =>
-					setFileAssetSettings(ctx, file_id, settings),
-				),
+				setFileAssetSettings(ctx, file_id, settings),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -444,9 +421,7 @@ export const filesDomain = defineDomain({
 			}),
 			handler: (args, ctx) =>
 				Effect.gen(function* () {
-					const signed = yield* legacy('mintFileAssetUrl', () =>
-						mintFileAssetUrl(ctx, args.file_id, args.minutes),
-					)
+					const signed = yield* mintFileAssetUrl(ctx, args.file_id, args.minutes)
 					return {
 						...signed,
 						url: new URL(signed.href, getAppBaseUrl(ctx)).href,
@@ -467,9 +442,7 @@ export const filesDomain = defineDomain({
 			}),
 			outputSchema: z.object({ changed: z.boolean(), token: z.string() }),
 			handler: (args, ctx) =>
-				legacy('previewFileMove', () =>
-					previewFileMove(ctx, args.file_id, args.parent_id),
-				),
+				previewFileMove(ctx, args.file_id, args.parent_id),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -485,9 +458,7 @@ export const filesDomain = defineDomain({
 			}),
 			outputSchema: roomSnapshotSchema,
 			handler: (args, ctx) =>
-				legacy('getFileCollaboration', () =>
-					getFileCollaboration(ctx, args.file_id, args.cursor),
-				),
+				getFileCollaboration(ctx, args.file_id, args.cursor),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -510,9 +481,7 @@ export const filesDomain = defineDomain({
 				commentCursors: z.record(z.string(), z.string().nullable()),
 			}),
 			handler: (args, ctx) =>
-				legacy('commentOnFile', () =>
-					commentOnFile(ctx, args.file_id, args.command),
-				),
+				commentOnFile(ctx, args.file_id, args.command),
 		}),
 
 		defineDomainCapability(domain, {
@@ -530,7 +499,7 @@ export const filesDomain = defineDomain({
 				storage: fileStorageUsageSchema,
 			}),
 			handler: (args, ctx) =>
-				legacy('listFiles', () => listFiles(ctx, args.include_trash)),
+				listFiles(ctx, args.include_trash),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -549,7 +518,7 @@ export const filesDomain = defineDomain({
 				access: fileAccessSchema,
 			}),
 			handler: (args, ctx) =>
-				legacy('getFile', () => getFile(ctx, args.file_id, args.revision_id)),
+				getFile(ctx, args.file_id, args.revision_id),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -561,7 +530,7 @@ export const filesDomain = defineDomain({
 				'Create a private file, up to 64 KiB for text or 16 MiB for binary. Set encoding to base64 for raw bytes. For a directory, use media_type application/vnd.kody.directory and empty content. Set parent_id to nest inside a directory or page. Supply unique file_id and write_id UUIDs. Reuse both for a retry of the same creation.',
 			inputSchema: fileCreateSchema,
 			outputSchema: fileWriteOutputSchema,
-			handler: (args, ctx) => legacy('writeFile', () => writeFile(ctx, args)),
+			handler: (args, ctx) => writeFile(ctx, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -573,7 +542,7 @@ export const filesDomain = defineDomain({
 				'Save a new immutable revision, up to 64 KiB for text or 16 MiB for binary. Supply the current base_revision_id and a unique write_id. Match the encoding returned by fileGet. Conflicts return current and proposed contents without overwriting either.',
 			inputSchema: fileWriteSchema,
 			outputSchema: fileWriteOutputSchema,
-			handler: (args, ctx) => legacy('writeFile', () => writeFile(ctx, args)),
+			handler: (args, ctx) => writeFile(ctx, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -585,7 +554,7 @@ export const filesDomain = defineDomain({
 				'Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first, supply its headVersion (or revisionId when absent) as base_revision_id and a unique write_id. A null after_id inserts or moves to the beginning. Replacement retains the supplied block ID. Stale bases return a revision conflict without overwriting newer work. Reuse the same write_id and operations when retrying.',
 			inputSchema: pagePatchSchema,
 			outputSchema: fileWriteOutputSchema,
-			handler: (args, ctx) => legacy('patchPage', () => patchPage(ctx, args)),
+			handler: (args, ctx) => patchPage(ctx, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -597,7 +566,7 @@ export const filesDomain = defineDomain({
 				'Rename, move, trash, restore, or set an item’s inherited/restricted access policy. Access policy changes require manage_access. Use fileMovePreview before moving and include its token when inherited access changes. Use metadataVersion (or zero) as expected_version and a unique operation_id for safe retries. Folder trash and restore include descendants. Moves preserve existing grants and stable IDs.',
 			inputSchema: fileManageSchema,
 			outputSchema: z.object({ file: fileMetadataSchema }),
-			handler: (args, ctx) => legacy('manageFile', () => manageFile(ctx, args)),
+			handler: (args, ctx) => manageFile(ctx, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -610,7 +579,7 @@ export const filesDomain = defineDomain({
 			inputSchema: z.object({ file_id: fileIdSchema }),
 			outputSchema: z.object({ ok: z.literal(true) }),
 			handler: (args, ctx) =>
-				legacy('deleteFile', () => deleteFile(ctx, args.file_id)),
+				deleteFile(ctx, args.file_id),
 		}),
 	],
 })

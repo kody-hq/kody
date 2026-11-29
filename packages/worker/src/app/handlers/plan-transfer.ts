@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type { BillingPageOrg } from '#app/account-billing-data.ts'
@@ -136,16 +135,10 @@ export const loadPlanTransferPageData = Effect.fn(
 	const { env, user, org } = input
 	const db = env.APP_DB
 	const userId = user.mcpUser.userId
-	const latest = yield* legacy(
-		'plan-transfer.loadPlanTransferPageData.resumeOpenPlanTransferForOrg',
-		() => resumeOpenPlanTransferForOrg({ env, orgId: org.id }),
-	)
+	const latest = yield* resumeOpenPlanTransferForOrg({ env, orgId: org.id })
 	const shown =
 		input.transferId && transferIdPattern.test(input.transferId)
-			? yield* legacy(
-					'plan-transfer.loadPlanTransferPageData.readPlanTransfer',
-					() => readPlanTransfer(db, input.transferId!),
-				)
+			? yield* readPlanTransfer(db, input.transferId!)
 			: latest
 	const transferRow =
 		shown &&
@@ -177,17 +170,13 @@ export const loadPlanTransferPageData = Effect.fn(
 			message: planTransferBlockMessage('not_owner_source'),
 		}
 	} else if (selected && !transferOpen) {
-		const result = yield* legacy(
-			'plan-transfer.loadPlanTransferPageData.previewPlanTransfer',
-			() =>
-				previewPlanTransfer({
+		const result = yield* previewPlanTransfer({
 					env,
 					actorUserId: userId,
 					sourceOrgId: org.id,
 					targetOrgId: selected.id,
 					targetInterval: interval,
-				}),
-		)
+				})
 		if (result.ok) preview = result.preview
 		else blocked = { reason: result.reason, message: result.message }
 	}
@@ -275,10 +264,7 @@ export const startWebsitePlanTransfer = Effect.fn(
 			403,
 		)
 	}
-	const result = yield* legacy(
-		'plan-transfer.startWebsitePlanTransfer.startPlanTransfer',
-		() =>
-			startPlanTransfer({
+	const result = yield* startPlanTransfer({
 				env,
 				actorUserId: user.mcpUser.userId,
 				actorEmail: user.email ?? null,
@@ -287,8 +273,7 @@ export const startWebsitePlanTransfer = Effect.fn(
 				targetOrgId: target.id,
 				targetInterval: interval,
 				origin: new URL(request.url).origin,
-			}),
-	)
+			})
 	if (!result.ok) {
 		return operationResult({ ok: false as const, error: result.message }, 409)
 	}
@@ -321,10 +306,7 @@ const resolveTransferForActor = Effect.fn(
 	const transferId =
 		typeof body?.transferId === 'string' ? body.transferId : null
 	const row = transferId
-		? yield* legacy(
-				'plan-transfer.resolveTransferForActor.readPlanTransfer',
-				() => readPlanTransfer(input.env.APP_DB, transferId),
-			)
+		? yield* readPlanTransfer(input.env.APP_DB, transferId)
 		: null
 	if (
 		!row ||
@@ -371,14 +353,10 @@ export const retryWebsitePlanTransfer = Effect.fn(
 			403,
 		)
 	}
-	const row = yield* legacy(
-		'plan-transfer.retryWebsitePlanTransfer.advancePlanTransfer',
-		() =>
-			advancePlanTransfer({
+	const row = yield* advancePlanTransfer({
 				env: input.env,
 				transferId: resolved.row.id,
-			}),
-	)
+			})
 	return operationResult({ ok: true as const, status: row?.status ?? null })
 })
 
@@ -398,15 +376,11 @@ export const cancelWebsitePlanTransfer = Effect.fn(
 			resolved.access.status,
 		)
 	}
-	const result = yield* legacy(
-		'plan-transfer.cancelWebsitePlanTransfer.cancelPlanTransfer',
-		() =>
-			cancelPlanTransfer({
+	const result = yield* cancelPlanTransfer({
 				env: input.env,
 				actorUserId: input.user.mcpUser.userId,
 				transferId: resolved.row.id,
-			}),
-	)
+			})
 	if (!result.ok) {
 		return operationResult(
 			{

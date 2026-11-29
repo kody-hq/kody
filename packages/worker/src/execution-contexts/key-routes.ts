@@ -1,5 +1,4 @@
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
@@ -148,9 +147,7 @@ export function serverKeySetDocument(env: Pick<Env, 'ECP_FRAME_SIGNING_KEYS'>) {
 }
 
 const readBody = Effect.fn('key-routes.readBody')(function* (request: Request) {
-	const body = yield* legacy('key-routes.readBody.readRequestBodyUpTo', () =>
-		readRequestBodyUpTo(request, maxRegisterBodyBytes),
-	)
+	const body = yield* readRequestBodyUpTo(request, maxRegisterBodyBytes)
 	if (!body.ok) {
 		return yield* Effect.fail(
 			new ApiError({
@@ -191,14 +188,9 @@ const verifySigned = Effect.fn('key-routes.verifySigned')(function* (input: {
 			method: input.request.method,
 			pathAndQuery: `${input.url.pathname}${input.url.search}`,
 			body: input.body,
-			publicKey: yield* legacy(
-				'key-routes.verifySigned.importEd25519PublicKey',
-				() => importEd25519PublicKey(input.publicKeyJwk),
-			),
+			publicKey: yield* importEd25519PublicKey(input.publicKeyJwk),
 		}
-		return yield* legacy('key-routes.verifySigned.verifyEcpHttpSignature', () =>
-			verifyEcpHttpSignature(argument3),
-		)
+		return yield* verifyEcpHttpSignature(argument3)
 	})
 	if (verdict !== 'ok') return yield* Effect.fail(signatureError(verdict))
 	return signature
@@ -311,17 +303,13 @@ export const handleExecutionContextKeyRoute = Effect.fn(
 		return json(yield* syncCapabilitiesFromMachine({ request, url, env }))
 	}
 
-	const api = yield* legacy(
-		'key-routes.handleExecutionContextKeyRoute.authenticateApiRequest',
-		() =>
-			authenticateApiRequest({
+	const api = yield* authenticateApiRequest({
 				request,
 				env,
 				appOrigin: input.appOrigin,
 				waitUntil: input.waitUntil,
 				allowMcpOauth: true,
-			}),
-	)
+			})
 	const caller = api.callerContext.request
 	if (!caller?.actor)
 		return yield* Effect.fail(signatureError('person_required', 403))
@@ -339,14 +327,10 @@ export const handleExecutionContextKeyRoute = Effect.fn(
 	{
 		const attempt4 = yield* Effect.exit(
 			Effect.gen(function* () {
-				yield* legacy(
-					'key-routes.handleExecutionContextKeyRoute.authorizeOrgWide',
-					() =>
-						authorizeOrgWide(
+				yield* authorizeOrgWide(
 							{ env, request: caller },
 							'execution_context:create',
-						),
-				)
+						)
 			}),
 		)
 		if (Exit.isFailure(attempt4)) {
@@ -363,10 +347,7 @@ export const handleExecutionContextKeyRoute = Effect.fn(
 		const now = yield* Clock.currentTimeMillis
 		yield* Effect.gen(function* () {
 			const argument5 = {
-				challengeHash: yield* legacy(
-					'key-routes.handleExecutionContextKeyRoute.sha256Base64Url',
-					() => sha256Base64Url(challenge),
-				),
+				challengeHash: yield* sha256Base64Url(challenge),
 				userId,
 				orgId: caller.org.id,
 				now,
@@ -405,10 +386,7 @@ export const handleExecutionContextKeyRoute = Effect.fn(
 			invalidRequest('publicKeyJwk must be an Ed25519 public JWK.'),
 		)
 	}
-	const thumbprint = yield* legacy(
-		'key-routes.handleExecutionContextKeyRoute.ed25519JwkThumbprint',
-		() => ed25519JwkThumbprint(publicKeyJwk),
-	)
+	const thumbprint = yield* ed25519JwkThumbprint(publicKeyJwk)
 	yield* verifySigned({
 		request,
 		url,
@@ -422,10 +400,7 @@ export const handleExecutionContextKeyRoute = Effect.fn(
 	}
 	const consumed = yield* Effect.gen(function* () {
 		const argument8 = {
-			challengeHash: yield* legacy(
-				'key-routes.handleExecutionContextKeyRoute.sha256Base64Url',
-				() => sha256Base64Url(challenge),
-			),
+			challengeHash: yield* sha256Base64Url(challenge),
 			now: yield* Clock.currentTimeMillis,
 		}
 		return yield* consumeRegistrationChallenge(env.APP_DB, argument8)
@@ -475,17 +450,11 @@ export const handleExecutionContextKeyRoute = Effect.fn(
 	}
 	const [entitlement, seats] = yield* Effect.all(
 		[
-			legacy(
-				'key-routes.handleExecutionContextKeyRoute.getCachedUserEntitlement',
-				() =>
-					getCachedUserEntitlement(env.APP_DB, {
+			getCachedUserEntitlement(env.APP_DB, {
 						userId: caller.org.id,
 						email: entitlementEmailForOwner(api.callerContext, caller.org.id),
 					}),
-			),
-			legacy('key-routes.handleExecutionContextKeyRoute.countLiveSeats', () =>
-				countLiveSeats(env.APP_DB, caller.org.id),
-			),
+			countLiveSeats(env.APP_DB, caller.org.id),
 		],
 		{ concurrency: 'unbounded' },
 	)

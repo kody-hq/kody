@@ -2,7 +2,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	d1,
@@ -75,17 +74,13 @@ export const scheduleStripePlanRefreshBackstop = Effect.fn(
 							.first<{ ok: number }>(),
 				)
 				if (livePersonalUser) {
-					yield* legacy(
-						'stripe-plan-refresh-client.scheduleStripePlanRefreshBackstop.withAccountWriteLease',
-						() =>
-							withAccountWriteLease({
+					yield* withAccountWriteLease({
 								db: input.env.APP_DB,
 								stableUserId: userId,
 								holder: 'stripe_plan_refresh_schedule',
 								env: input.env,
 								write: () => runEdge(schedule()),
-							}),
-					)
+							})
 					return true
 				}
 				// Soft-deleted personal accounts have no live users row and must not

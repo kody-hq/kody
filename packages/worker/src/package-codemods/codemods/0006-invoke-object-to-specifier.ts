@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import type {
@@ -88,9 +87,7 @@ function isTypeDeclarationFilePath(path: string) {
 const parseProgram = Effect.fn('0006-invoke-object-to-specifier.parseProgram')(
 	function* (source: string): Effect.fn.Return<AstNode | null, unknown> {
 		return yield* Effect.gen(function* () {
-			return (yield* legacy('parseModuleSource', () =>
-				parseModuleSource(source),
-			)) as unknown as AstNode
+			return (yield* parseModuleSource(source)) as unknown as AstNode
 		}).pipe(
 			Effect.catchCause(() =>
 				Effect.sync(() => {

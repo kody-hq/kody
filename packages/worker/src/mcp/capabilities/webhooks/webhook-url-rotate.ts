@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -56,8 +55,7 @@ export const webhookUrlRotateCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
-				const rotated = yield* legacy('rotateWebhookUrlForUser', () =>
-					rotateWebhookUrlForUser({
+				const rotated = yield* rotateWebhookUrlForUser({
 						env: ctx.env,
 						request: requireMcpRequest(ctx.callerContext),
 						userId: ownerIdFromCaller(ctx.callerContext),
@@ -68,8 +66,7 @@ export const webhookUrlRotateCapability = defineDomainCapability(
 						webhookName: args.webhookName,
 						endpointId: args.endpointId,
 						requestUrl: ctx.callerContext.baseUrl,
-					}),
-				)
+					})
 				return { webhook: toMintedWebhookCapability(rotated) }
 			})
 		},

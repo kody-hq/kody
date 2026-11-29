@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { waitUntil } from 'cloudflare:workers'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type { Capability, CapabilityContext } from '#mcp/capabilities/types.ts'
@@ -53,5 +52,5 @@ export const callCapabilityAsWebsite = Effect.fn(
 ): Effect.fn.Return<TOutput, unknown> {
 	const ctx =
 		'callerContext' in caller ? caller : websiteCapabilityContext(caller)
-	return yield* legacy('types.handler', () => capability.handler(args, ctx))
+	return yield* capability.handler(args, ctx)
 })

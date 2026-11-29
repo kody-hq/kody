@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
@@ -150,15 +149,11 @@ const deleteUserBestEffort = Effect.fn(
 	stableUserId: string
 	personalOrgId?: string
 }) {
-	yield* legacy(
-		'admin-user-creation.deleteUserBestEffort.rollbackPersonalOrgAfterFailedSignup',
-		() =>
-			rollbackPersonalOrgAfterFailedSignup(
+	yield* rollbackPersonalOrgAfterFailedSignup(
 				input.db,
 				input.stableUserId,
 				input.personalOrgId,
-			),
-	)
+			)
 	const result1 = yield* Effect.gen(function* () {
 		yield* d1('admin-user-creation.deleteUserBestEffort.run', () =>
 			input.db
@@ -299,18 +294,14 @@ export const adminCreateUserWithPasswordSetup = Effect.fn(
 			)
 		}
 		userId = lastRowId
-		yield* legacy(
-			'admin-user-creation.adminCreateUserWithPasswordSetup.provisionPersonalOrgForSignup',
-			() =>
-				provisionPersonalOrgForSignup(input.db, {
+		yield* provisionPersonalOrgForSignup(input.db, {
 					stableUserId,
 					orgId: personalOrgId,
 					username,
 					createdAt: nowIso,
 					plan: 'free',
 					signupWelcomeCreditsPending: 1,
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((cause4) =>
 			Cause.hasInterrupts(cause4)
@@ -430,15 +421,11 @@ export const adminCreateUserWithPasswordSetup = Effect.fn(
 		),
 	)
 
-	yield* legacy(
-		'admin-user-creation.adminCreateUserWithPasswordSetup.maybeGrantSignupWelcomeCredits',
-		() =>
-			maybeGrantSignupWelcomeCredits({
+	yield* maybeGrantSignupWelcomeCredits({
 				db: input.db,
 				userId: personalOrgId,
 				now,
-			}),
-	)
+			})
 
 	return {
 		userId: createdUserId,

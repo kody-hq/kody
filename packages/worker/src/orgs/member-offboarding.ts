@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
@@ -59,10 +58,7 @@ export const readTombstonedOrgMembership = Effect.fn(
 export const onMemberSoftRemoved = Effect.fn(
 	'orgs/member-offboarding.onMemberSoftRemoved',
 )(function* (input: MemberSoftRemovedInput): Effect.fn.Return<void, unknown> {
-	const oauthHelpers = (yield* legacy(
-		'orgs/member-offboarding.onMemberSoftRemoved.resolveOAuthHelpers',
-		() => resolveOAuthHelpers(input.env),
-	)) as OAuthGrantHelpers | undefined
+	const oauthHelpers = (yield* resolveOAuthHelpers(input.env)) as OAuthGrantHelpers | undefined
 	yield* offboardOrgMember({
 		appDb: input.env.APP_DB,
 		env: input.env,
@@ -73,14 +69,10 @@ export const onMemberSoftRemoved = Effect.fn(
 		oauthHelpers: oauthHelpers ?? null,
 		resumeDeletedAt: input.resume ? input.deletedAt : undefined,
 	})
-	yield* legacy(
-		'orgs/member-offboarding.onMemberSoftRemoved.endMemberExecutionContextLeases',
-		() =>
-			endMemberExecutionContextLeases(input.env, {
+	yield* endMemberExecutionContextLeases(input.env, {
 				orgId: input.orgId,
 				userId: input.userId,
-			}),
-	)
+			})
 	// ADR 0092: a member who leaves stops acting through their profiles.
 	yield* revokeProfilesForMember(input.env.APP_DB, {
 		orgId: input.orgId,

@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Profiles (ADR 0092): scoped identities a person creates for agents. This
@@ -301,21 +300,14 @@ const loadSharedAppGrantTargets = Effect.fn(
 	for (const grant of grants) {
 		const key = `app:${grant.resourceId}`
 		if (grant.resourceType !== 'app' || targets.has(key)) continue
-		const app = yield* legacy(
-			'profiles/service.loadSharedAppGrantTargets.getSavedPackageByIdInAnyOrg',
-			() => getSavedPackageByIdInAnyOrg(caller.env.APP_DB, grant.resourceId),
-		)
+		const app = yield* getSavedPackageByIdInAnyOrg(caller.env.APP_DB, grant.resourceId)
 		if (!app || app.userId === caller.orgId) continue
-		const access = yield* legacy(
-			'profiles/service.loadSharedAppGrantTargets.checkAppVisitAccess',
-			() =>
-				checkAppVisitAccess({
+		const access = yield* checkAppVisitAccess({
 					env: caller.env,
 					callerRequest: caller.request,
 					ownerId: app.userId,
 					appId: app.id,
-				}),
-		)
+				})
 		targets.set(key, {
 			orgId: app.userId,
 			holds: (permission) => access.allowed && access.holds(permission),

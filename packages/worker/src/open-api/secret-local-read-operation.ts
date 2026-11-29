@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { z } from 'zod'
 import { localReadCommands } from '#worker/credentials/local-read-store.ts'
@@ -60,8 +59,7 @@ export const secretLocalReadDefinition: NativeApiOperationDefinition = {
 		if (!request)
 			return yield* Effect.fail(invalidRequest('An org request is required.'))
 		const input = parseNativeInput(inputSchema, params)
-		const result = yield* legacy('open-api.readSecretsLocally', () =>
-			readSecretsLocally({
+		const result = yield* readSecretsLocally({
 				env: ctx.env,
 				baseUrl: ctx.callerContext.baseUrl,
 				request,
@@ -69,8 +67,7 @@ export const secretLocalReadDefinition: NativeApiOperationDefinition = {
 				names: input.names,
 				command: input.command,
 				ip: ctx.clientIp ?? null,
-			}),
-		)
+			})
 		if (!result.ok) {
 			const rateLimited = result.refusals.some(
 				(refusal) => refusal.reason === 'rate_limited',

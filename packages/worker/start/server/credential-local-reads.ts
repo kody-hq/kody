@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { routes } from '#universal/routes.ts'
@@ -54,14 +53,12 @@ export const loadLocalReadsApprovalPage = createServerFn({ method: 'GET' })
 					section: 'credentials',
 					returnTo: pathname,
 				})
-				const approval = yield* legacy('loadLocalReadsApproval', () =>
-					loadLocalReadsApproval({
+				const approval = yield* loadLocalReadsApproval({
 						env: bindings,
 						user,
 						orgSlug: data.orgSlug,
 						credentialId: data.credentialId,
-					}),
-				)
+					})
 				return {
 					approval,
 					orgSlug: data.orgSlug,
@@ -100,14 +97,12 @@ export const saveCredentialLocalReads = createServerFn({ method: 'POST' })
 					({ env, user }) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('setCredentialLocalReads', () =>
-									setCredentialLocalReads({
+								yield* setCredentialLocalReads({
 										env,
 										user,
 										credentialId: data.credentialId,
 										enabled: data.enabled,
 									}),
-								),
 							)
 						}),
 				)

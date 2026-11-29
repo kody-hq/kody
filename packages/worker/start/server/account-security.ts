@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
 
@@ -64,11 +63,9 @@ export const loadAccountSecurity = createServerFn({ method: 'GET' })
 				const bindings = getEnv(env)
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				const path = `/account/${page}`
-				const user = yield* legacy('requireAuthenticatedPageUser', () =>
-					requireAuthenticatedPageUser(getRequest(), bindings, {
+				const user = yield* requireAuthenticatedPageUser(getRequest(), bindings, {
 						redirectTo: path,
-					}),
-				)
+					})
 				if (user instanceof Response) {
 					const cookie = user.headers.get('Set-Cookie')
 					if (cookie) setResponseHeader('Set-Cookie', cookie)
@@ -82,16 +79,12 @@ export const loadAccountSecurity = createServerFn({ method: 'GET' })
 				return page === 'passkeys'
 					? {
 							page,
-							payload: yield* legacy('loadPasskeysPayload', () =>
-								loadPasskeysPayload(bindings.APP_DB, user.userId),
-							),
+							payload: yield* loadPasskeysPayload(bindings.APP_DB, user.userId),
 							head: loadDocumentHead('accountPasskeys', path),
 						}
 					: {
 							page,
-							payload: yield* legacy('loadTwoFactorStatus', () =>
-								loadTwoFactorStatus(bindings.APP_DB, user.userId),
-							),
+							payload: yield* loadTwoFactorStatus(bindings.APP_DB, user.userId),
 							head: loadDocumentHead('accountTwoFactor', path),
 						}
 			}),

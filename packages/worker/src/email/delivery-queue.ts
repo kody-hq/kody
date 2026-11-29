@@ -2,7 +2,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	deliverabilityEffectsClaimMs,
 	DeliverabilityEffectsClaimHeldError,
@@ -68,15 +67,11 @@ export function handleEmailDeliveryQueue(
 										status,
 										class: result.event.class,
 									})
-									yield* legacy(
-										'notifyAdminsOfVerificationDeliveryFailure',
-										() =>
-											notifyAdminsOfVerificationDeliveryFailure({
+									yield* notifyAdminsOfVerificationDeliveryFailure({
 												env,
 												event: result.event,
 												waitUntil,
-											}),
-									)
+											})
 								} else {
 									console.warn('email-destination-verification-delivery', {
 										status,
@@ -115,15 +110,13 @@ export function handleEmailDeliveryQueue(
 							// happened even when a newer status already superseded
 							// it. Conflicting duplicates that were not inserted only
 							// pause when persisted events back them.
-							yield* legacy('applyOutboundEmailAbusePause', () =>
-								applyOutboundEmailAbusePause({
+							yield* applyOutboundEmailAbusePause({
 									env,
 									userId: result.message.userId,
 									deliveryStatus: result.providerEvent.payload.delivery.status,
 									eventRecorded: false,
 									waitUntil,
-								}),
-							)
+								})
 							queueMessage.ack()
 							break
 						case 'duplicate':
@@ -132,38 +125,32 @@ export function handleEmailDeliveryQueue(
 							// also for replayed duplicates) so a crash or dispatch
 							// failure can never skip the pause; the pause write itself
 							// is idempotent.
-							yield* legacy('applyOutboundEmailAbusePause', () =>
-								applyOutboundEmailAbusePause({
+							yield* applyOutboundEmailAbusePause({
 									env,
 									userId: result.message.userId,
 									deliveryStatus: result.providerEvent.payload.delivery.status,
 									eventRecorded: result.outcome === 'recorded',
 									waitUntil,
-								}),
-							)
+								})
 							// Consecutive-failure counting uses a durable per-provider-
 							// event ledger separate from provider-event insert
 							// idempotency. Run on recorded and duplicate so a retry
 							// after a mid-flight crash still applies a pending count
 							// exactly once.
-							yield* legacy('applyOutboundConsecutiveFailureTracking', () =>
-								applyOutboundConsecutiveFailureTracking({
+							yield* applyOutboundConsecutiveFailureTracking({
 									db: env.APP_DB,
 									ownerId: result.message.userId,
 									deliveryStatus: result.providerEvent.payload.delivery.status,
 									providerEventId: result.providerEvent.payload.eventId,
 									eventTimestamp: result.providerEvent.metadata.eventTimestamp,
 									messageDeliveryStatusAt: result.message.deliveryStatusAt,
-								}),
-							)
-							yield* legacy('dispatchEmailDeliverySubscriptionEvents', () =>
-								dispatchEmailDeliverySubscriptionEvents({
+								})
+							yield* dispatchEmailDeliverySubscriptionEvents({
 									env,
 									message: result.message,
 									providerEvent: result.providerEvent,
 									waitUntil,
-								}),
-							)
+								})
 							queueMessage.ack()
 							break
 						}

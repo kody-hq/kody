@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	kv,
@@ -164,13 +163,11 @@ const assertPackageBootstrapUnlocked = Effect.fn(
 }): Effect.fn.Return<void, unknown> {
 	if (input.source.entity_kind !== 'package') return
 	if (input.allowLockedPublish === true) return
-	const lockedPackage = yield* legacy('loadLockedSavedPackage', () =>
-		loadLockedSavedPackage({
+	const lockedPackage = yield* loadLockedSavedPackage({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			packageId: input.source.entity_id,
-		}),
-	)
+		})
 	if (!lockedPackage) return
 	return yield* Effect.fail(
 		new Error(
@@ -201,14 +198,8 @@ const hasSnapshotOnlySourceRemote = Effect.fn(
 	'source-sync.hasSnapshotOnlySourceRemote',
 )(function* (env: Env, repoId: string) {
 	if (!hasArtifactSourceSnapshotApi(env)) return false
-	const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
-		resolveExistingArtifactSourceRepo(env, repoId),
-	)
-	const remote = repo
-		? (yield* outbound('ArtifactRepo.info', () => repo.info(), {
-				timeout: outboundTimeoutMs.http,
-			}).pipe(Effect.mapError(outboundCause)))?.remote
-		: undefined
+	const repo = yield* resolveExistingArtifactSourceRepo(env, repoId)
+	const remote = repo ? (yield* repo.info())?.remote : undefined
 	return (
 		typeof remote === 'string' && isSnapshotOnlyArtifactsRemote(env, remote)
 	)
@@ -223,9 +214,7 @@ export const syncArtifactSourceSnapshot = Effect.fn(
 	if (!sourceId || !canSyncArtifactSource(input.env)) {
 		return null
 	}
-	const source = yield* legacy('getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, sourceId)
 	if (!source) return null
 	// Per-user isolation: every caller passes the owning user's id (fleet
 	// codemods pass the package owner, not the acting admin). A mismatch means
@@ -298,8 +287,7 @@ export const syncArtifactSourceSnapshot = Effect.fn(
 				source.entity_kind === 'package' &&
 				input.runPublishChecks !== false
 			) {
-				const checks = yield* legacy('runRepoChecks', () =>
-					runRepoChecks({
+				const checks = yield* runRepoChecks({
 						workspace: createSnapshotFilesWorkspace(input.files),
 						manifestPath: source.manifest_path,
 						sourceRoot: source.source_root || '/',
@@ -316,39 +304,32 @@ export const syncArtifactSourceSnapshot = Effect.fn(
 						...(input.enforceCredentialStamp === false
 							? { enforceCredentialStamp: false }
 							: {}),
-					}),
-				)
+					})
 				if (!checks.ok) {
 					return yield* Effect.fail(createRepoChecksError(checks.results))
 				}
 			}
-			const snapshot = yield* legacy('writeArtifactSourceSnapshot', () =>
-				writeArtifactSourceSnapshot({
+			const snapshot = yield* writeArtifactSourceSnapshot({
 					env: input.env,
 					repoId: source.repo_id,
 					files: input.files,
-				}),
-			)
-			yield* legacy('writePublishedSourceSnapshot', () =>
-				writePublishedSourceSnapshot({
+				})
+			yield* writePublishedSourceSnapshot({
 					env: input.env,
 					source: {
 						...source,
 						published_commit: snapshot.published_commit,
 					},
 					files: input.files,
-				}),
-			)
+				})
 			yield* Effect.gen(function* () {
-				yield* legacy('updateEntitySource', () =>
-					updateEntitySource(input.env.APP_DB, {
+				yield* updateEntitySource(input.env.APP_DB, {
 						id: source.id,
 						userId: source.user_id,
 						publishedCommit: snapshot.published_commit,
 						manifestPath: source.manifest_path,
 						sourceRoot: source.source_root,
-					}),
-				)
+					})
 			}).pipe(
 				Effect.catch((error) =>
 					Effect.gen(function* () {
@@ -364,22 +345,18 @@ export const syncArtifactSourceSnapshot = Effect.fn(
 					}),
 				),
 			)
-			yield* legacy('storePublishedCredentialNeeds', () =>
-				storePublishedCredentialNeeds({
+			yield* storePublishedCredentialNeeds({
 					env: input.env,
 					source,
 					publishedCommit: snapshot.published_commit,
 					files: input.files,
-				}),
-			)
-			yield* legacy('storePublishedCredentialStamp', () =>
-				storePublishedCredentialStamp({
+				})
+			yield* storePublishedCredentialStamp({
 					env: input.env,
 					source,
 					publishedCommit: snapshot.published_commit,
 					files: input.files,
-				}),
-			)
+				})
 			return snapshot.published_commit
 		}),
 	)
@@ -396,13 +373,11 @@ export const syncArtifactSourceSnapshot = Effect.fn(
 			})
 			const requestedByUserId = input.requestedByUserId
 			if (source.entity_kind === 'package' && requestedByUserId !== undefined) {
-				yield* legacy('recordPackageAppPublish', () =>
-					recordPackageAppPublish({
+				yield* recordPackageAppPublish({
 						db: input.env.APP_DB,
 						scope: { orgId: source.user_id, packageId: source.entity_id },
 						personId: requestedByUserId,
-					}),
-				)
+					})
 			}
 			if (
 				input.bootstrapAccess?.remote &&
@@ -464,22 +439,18 @@ export const syncArtifactSourceSnapshot = Effect.fn(
 			}
 			// bootstrapSource stored the published snapshot before it set
 			// `published_commit`.
-			yield* legacy('storePublishedCredentialNeeds', () =>
-				storePublishedCredentialNeeds({
+			yield* storePublishedCredentialNeeds({
 					env: input.env,
 					source,
 					publishedCommit: bootstrapResult.publishedCommit,
 					files: snapshotFiles,
-				}),
-			)
-			yield* legacy('storePublishedCredentialStamp', () =>
-				storePublishedCredentialStamp({
+				})
+			yield* storePublishedCredentialStamp({
 					env: input.env,
 					source,
 					publishedCommit: bootstrapResult.publishedCommit,
 					files: snapshotFiles,
-				}),
-			)
+				})
 			return bootstrapResult.publishedCommit
 		}
 		if (

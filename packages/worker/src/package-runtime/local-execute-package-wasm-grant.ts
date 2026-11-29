@@ -10,7 +10,6 @@ import {
 	bytesToBase64Url,
 } from '@kody-internal/shared/base64.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -87,9 +86,7 @@ export const signLocalExecuteWasmGrant = Effect.fn(
 	const body = bytesToBase64Url(
 		new TextEncoder().encode(JSON.stringify(payload)),
 	)
-	const key = yield* legacy('grant.signingKey', () =>
-		signingKey(input.env.SECRET_STORE_KEY),
-	)
+	const key = yield* signingKey(input.env.SECRET_STORE_KEY)
 	const signature = yield* outbound(
 		'grant.sign',
 		() => crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)),
@@ -112,9 +109,7 @@ export const verifyLocalExecuteWasmGrant = Effect.fn(
 	const [body, signature, extra] = token.slice(grantPrefix.length).split('.')
 	if (!body || !signature || extra !== undefined) return false
 	return yield* Effect.gen(function* () {
-		const key = yield* legacy('grant.signingKey', () =>
-			signingKey(input.env.SECRET_STORE_KEY),
-		)
+		const key = yield* signingKey(input.env.SECRET_STORE_KEY)
 		const valid = yield* outbound(
 			'grant.verify',
 			() =>

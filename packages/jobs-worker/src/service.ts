@@ -2,7 +2,6 @@
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -43,7 +42,7 @@ export class JobsService
 		callerContextJson: string
 	}): Promise<void> {
 		return runEdge(
-			legacy('jobsStore.insertJob', () => jobsStore(this.env).insertJob(input)),
+			jobsStore(this.env).insertJob(input),
 		)
 	}
 
@@ -53,23 +52,19 @@ export class JobsService
 		callerContextJson: string
 	}): Promise<boolean> {
 		return runEdge(
-			legacy('jobsStore.updateJob', () => jobsStore(this.env).updateJob(input)),
+			jobsStore(this.env).updateJob(input),
 		)
 	}
 
 	getJobById(input: { userId: string; jobId: string }): Promise<JobRow | null> {
 		return runEdge(
-			legacy('jobsStore.getJobById', () =>
-				jobsStore(this.env).getJobById(input),
-			),
+			jobsStore(this.env).getJobById(input),
 		)
 	}
 
 	listJobsForUser(input: { userId: string }): Promise<Array<JobRow>> {
 		return runEdge(
-			legacy('jobsStore.listJobsForUser', () =>
-				jobsStore(this.env).listJobsForUser(input),
-			),
+			jobsStore(this.env).listJobsForUser(input),
 		)
 	}
 
@@ -78,9 +73,7 @@ export class JobsService
 		limit: number
 	}): Promise<Array<JobRow>> {
 		return runEdge(
-			legacy('jobsStore.listJobsPage', () =>
-				jobsStore(this.env).listJobsPage(input),
-			),
+			jobsStore(this.env).listJobsPage(input),
 		)
 	}
 
@@ -89,9 +82,7 @@ export class JobsService
 		nowIso: string
 	}): Promise<Array<JobRow>> {
 		return runEdge(
-			legacy('jobsStore.listDueJobs', () =>
-				jobsStore(this.env).listDueJobs(input),
-			),
+			jobsStore(this.env).listDueJobs(input),
 		)
 	}
 
@@ -100,9 +91,7 @@ export class JobsService
 		nowIso: string
 	}): Promise<JobRow | null> {
 		return runEdge(
-			legacy('jobsStore.getNextRunnableJob', () =>
-				jobsStore(this.env).getNextRunnableJob(input),
-			),
+			jobsStore(this.env).getNextRunnableJob(input),
 		)
 	}
 
@@ -113,7 +102,7 @@ export class JobsService
 		claimToken: string
 	}): Promise<JobRow | null> {
 		return runEdge(
-			legacy('jobsStore.claimJob', () => jobsStore(this.env).claimJob(input)),
+			jobsStore(this.env).claimJob(input),
 		)
 	}
 
@@ -124,9 +113,7 @@ export class JobsService
 		nowMs: number
 	}): Promise<boolean> {
 		return runEdge(
-			legacy('jobsStore.renewClaimedJob', () =>
-				jobsStore(this.env).renewClaimedJob(input),
-			),
+			jobsStore(this.env).renewClaimedJob(input),
 		)
 	}
 
@@ -137,9 +124,7 @@ export class JobsService
 		scheduledFor: string
 	}): Promise<boolean> {
 		return runEdge(
-			legacy('jobsStore.finalizeClaimedJob', () =>
-				jobsStore(this.env).finalizeClaimedJob(input),
-			),
+			jobsStore(this.env).finalizeClaimedJob(input),
 		)
 	}
 
@@ -150,9 +135,7 @@ export class JobsService
 		nextRunAt: string
 	}): Promise<boolean> {
 		return runEdge(
-			legacy('jobsStore.retryClaimedJob', () =>
-				jobsStore(this.env).retryClaimedJob(input),
-			),
+			jobsStore(this.env).retryClaimedJob(input),
 		)
 	}
 
@@ -165,9 +148,7 @@ export class JobsService
 		updatedAt: string
 	}): Promise<boolean> {
 		return runEdge(
-			legacy('jobsStore.refreshPackageJobIdentity', () =>
-				jobsStore(this.env).refreshPackageJobIdentity(input),
-			),
+			jobsStore(this.env).refreshPackageJobIdentity(input),
 		)
 	}
 
@@ -182,9 +163,7 @@ export class JobsService
 		timezone: string
 	}): Promise<boolean> {
 		return runEdge(
-			legacy('jobsStore.recordJobRunNowOutcome', () =>
-				jobsStore(this.env).recordJobRunNowOutcome(input),
-			),
+			jobsStore(this.env).recordJobRunNowOutcome(input),
 		)
 	}
 
@@ -197,9 +176,7 @@ export class JobsService
 		updatedAt: string
 	}): Promise<boolean> {
 		return runEdge(
-			legacy('jobsStore.repairPackageJobPublishedCommit', () =>
-				jobsStore(this.env).repairPackageJobPublishedCommit(input),
-			),
+			jobsStore(this.env).repairPackageJobPublishedCommit(input),
 		)
 	}
 
@@ -211,15 +188,13 @@ export class JobsService
 		updatedAt: string
 	}): Promise<boolean> {
 		return runEdge(
-			legacy('jobsStore.updateJobCallerContextJson', () =>
-				jobsStore(this.env).updateJobCallerContextJson(input),
-			),
+			jobsStore(this.env).updateJobCallerContextJson(input),
 		)
 	}
 
 	deleteJob(input: { userId: string; jobId: string }): Promise<boolean> {
 		return runEdge(
-			legacy('jobsStore.deleteJob', () => jobsStore(this.env).deleteJob(input)),
+			jobsStore(this.env).deleteJob(input),
 		)
 	}
 
@@ -228,17 +203,13 @@ export class JobsService
 		nowIso: string
 	}): Promise<number> {
 		return runEdge(
-			legacy('jobsStore.disableExpiredJobsForUser', () =>
-				jobsStore(this.env).disableExpiredJobsForUser(input),
-			),
+			jobsStore(this.env).disableExpiredJobsForUser(input),
 		)
 	}
 
 	countJobsForUser(input: { userId: string }): Promise<number> {
 		return runEdge(
-			legacy('jobsStore.countJobsForUser', () =>
-				jobsStore(this.env).countJobsForUser(input),
-			),
+			jobsStore(this.env).countJobsForUser(input),
 		)
 	}
 
@@ -246,33 +217,25 @@ export class JobsService
 		userId: string
 	}): Promise<Array<JobCountBySourceId>> {
 		return runEdge(
-			legacy('jobsStore.countJobsBySourceId', () =>
-				jobsStore(this.env).countJobsBySourceId(input),
-			),
+			jobsStore(this.env).countJobsBySourceId(input),
 		)
 	}
 
 	sumJobsStorageBytesForUser(input: { userId: string }): Promise<number> {
 		return runEdge(
-			legacy('jobsStore.sumJobsStorageBytesForUser', () =>
-				jobsStore(this.env).sumJobsStorageBytesForUser(input),
-			),
+			jobsStore(this.env).sumJobsStorageBytesForUser(input),
 		)
 	}
 
 	listJobIdsForUser(input: { userId: string }): Promise<Array<string>> {
 		return runEdge(
-			legacy('jobsStore.listJobIdsForUser', () =>
-				jobsStore(this.env).listJobIdsForUser(input),
-			),
+			jobsStore(this.env).listJobIdsForUser(input),
 		)
 	}
 
 	listJobStorageIdsForUser(input: { userId: string }): Promise<Array<string>> {
 		return runEdge(
-			legacy('jobsStore.listJobStorageIdsForUser', () =>
-				jobsStore(this.env).listJobStorageIdsForUser(input),
-			),
+			jobsStore(this.env).listJobStorageIdsForUser(input),
 		)
 	}
 
@@ -280,25 +243,19 @@ export class JobsService
 		Array<{ userId: string; storageId: string }>
 	> {
 		return runEdge(
-			legacy('jobsStore.listAllJobStorageOwners', () =>
-				jobsStore(this.env).listAllJobStorageOwners(),
-			),
+			jobsStore(this.env).listAllJobStorageOwners(),
 		)
 	}
 
 	getJobInsights(): Promise<{ total: number; enabled: number }> {
 		return runEdge(
-			legacy('jobsStore.getJobInsights', () =>
-				jobsStore(this.env).getJobInsights(),
-			),
+			jobsStore(this.env).getJobInsights(),
 		)
 	}
 
 	purgeUserJobsData(input: { userId: string }): Promise<void> {
 		return runEdge(
-			legacy('jobsStore.purgeUserJobsData', () =>
-				jobsStore(this.env).purgeUserJobsData(input),
-			),
+			jobsStore(this.env).purgeUserJobsData(input),
 		)
 	}
 
@@ -307,9 +264,7 @@ export class JobsService
 		deletedAt: string
 	}): Promise<number> {
 		return runEdge(
-			legacy('jobsStore.softDeleteJobsForUser', () =>
-				jobsStore(this.env).softDeleteJobsForUser(input),
-			),
+			jobsStore(this.env).softDeleteJobsForUser(input),
 		)
 	}
 
@@ -319,9 +274,7 @@ export class JobsService
 		restoredAt: string
 	}): Promise<number> {
 		return runEdge(
-			legacy('jobsStore.restoreJobsForUser', () =>
-				jobsStore(this.env).restoreJobsForUser(input),
-			),
+			jobsStore(this.env).restoreJobsForUser(input),
 		)
 	}
 
@@ -332,9 +285,7 @@ export class JobsService
 		updatedAt: string
 	}): Promise<{ transferred: number }> {
 		return runEdge(
-			legacy('jobsStore.transferJobsOwner', () =>
-				jobsStore(this.env).transferJobsOwner(input),
-			),
+			jobsStore(this.env).transferJobsOwner(input),
 		)
 	}
 
@@ -394,9 +345,7 @@ export class JobsService
 				// when a stored id has surrounding spaces.
 				const userId =
 					trimmed === input.userId ? input.userId : (trimmed as OwnerId)
-				yield* legacy('jobsStore.purgeUserJobsData', () =>
-					jobsStore(this.env).purgeUserJobsData({ userId }),
-				)
+				yield* jobsStore(this.env).purgeUserJobsData({ userId })
 				yield* outbound(
 					'jobsService.purgeUser',
 					() => jobManagerStub(this.env, userId).purgeUser({ userId }),

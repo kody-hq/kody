@@ -5,7 +5,6 @@
  * booleans only. Writes nothing.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { parseAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
@@ -114,9 +113,7 @@ export const runListedPackageCredentialUseDetail = Effect.fn(
 		},
 		nextOffset: null,
 	}
-	const savedPackage = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
-		getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId),
-	)
+	const savedPackage = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId)
 	if (!savedPackage) return detail
 	detail.found = true
 	const listed = yield* d1(

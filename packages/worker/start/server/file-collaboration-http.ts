@@ -1,6 +1,5 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { fileIdSchema } from '#universal/files.ts'
 const scope = z.object({
@@ -63,14 +62,11 @@ export const fileCollaborationHttp = Effect.fn(
 				{ scope: { orgSlug: params.orgSlug, requireMembership: false } },
 				(context) =>
 					Effect.gen(function* () {
-						const parsedSession = yield* legacy('readParsedAuthSession', () =>
-							readParsedAuthSession(request),
-						)
+						const parsedSession = yield* readParsedAuthSession(request)
 						const issuedAt = parsedSession?.issuedAt
 						if (!issuedAt)
 							return yield* Effect.fail(new Error('Session expired.'))
-						return yield* legacy('connectFileCollaboration', () =>
-							connectFileCollaboration(
+						return yield* connectFileCollaboration(
 								websiteCapabilityContext(context),
 								params.fileId,
 								parsed.data.sessionId,
@@ -81,8 +77,7 @@ export const fileCollaborationHttp = Effect.fn(
 										issuedAt,
 									}),
 								},
-							),
-						)
+							)
 					}),
 			)
 		}),

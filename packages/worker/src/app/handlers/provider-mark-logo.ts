@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	getPlatformProviderMarkBySlug,
 	loadFittedProviderMarkLogo,
@@ -16,25 +15,17 @@ export function createProviderMarkLogoHandler(env: Env) {
 	return ({ params }: { params: { slug: string } }) =>
 		runEdge(
 			Effect.gen(function* () {
-				const mark = yield* legacy(
-					'provider-mark-logo.createProviderMarkLogoHandler.getPlatformProviderMarkBySlug',
-					() =>
-						getPlatformProviderMarkBySlug({
+				const mark = yield* getPlatformProviderMarkBySlug({
 							db: env.APP_DB,
 							slug: params.slug,
-						}),
-				)
+						})
 				if (!mark?.logoKey) {
 					return new Response('Not found', { status: 404 as const })
 				}
-				const logo = yield* legacy(
-					'provider-mark-logo.createProviderMarkLogoHandler.loadFittedProviderMarkLogo',
-					() =>
-						loadFittedProviderMarkLogo({
+				const logo = yield* loadFittedProviderMarkLogo({
 							env,
 							mark,
-						}),
-				)
+						})
 				if (!logo) {
 					return new Response('Not found', { status: 404 as const })
 				}

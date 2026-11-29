@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import { routes } from '#universal/routes.ts'
@@ -78,11 +77,9 @@ const review = Effect.fn('package-review.review')(function* (
 	if (data.commit) url.searchParams.set('commit', data.commit)
 	const request = original
 	setResponseHeader('Cache-Control', 'private, no-store')
-	const user = yield* legacy('requireAuthenticatedPageUser', () =>
-		requireAuthenticatedPageUser(original, bindings, {
+	const user = yield* requireAuthenticatedPageUser(original, bindings, {
 			redirectTo: `${url.pathname}${url.search}`,
-		}),
-	)
+		})
 	if (user instanceof Response) {
 		const cookies = user.headers.getSetCookie()
 		if (cookies.length) setResponseHeader('Set-Cookie', cookies)
@@ -93,14 +90,12 @@ const review = Effect.fn('package-review.review')(function* (
 			}),
 		)
 	}
-	const page = yield* legacy('loadPackagePage', () =>
-		loadPackagePage({
+	const page = yield* loadPackagePage({
 			env: bindings,
 			request: original,
 			username: data.username,
 			kodyId: data.kodyId,
-		}),
-	)
+		})
 	if (page.kind === 'redirect') {
 		const destination = new URL(`${page.to}/approve-publish`, url)
 		destination.search = url.search
@@ -112,15 +107,13 @@ const review = Effect.fn('package-review.review')(function* (
 	if (page.kind !== 'page' || !page.viewerCanManage || !page.ownerPackage)
 		return yield* Effect.fail(notFound())
 	const packageId = page.ownerPackage.id
-	const payload = yield* legacy('loadAccountPackageApprovePublishData', () =>
-		loadAccountPackageApprovePublishData({
+	const payload = yield* loadAccountPackageApprovePublishData({
 			env: bindings,
 			request,
 			user,
 			packageId,
 			commit: data.commit ?? '',
-		}),
-	)
+		})
 	if (!payload.ok) {
 		if (payload.error === fullGitCommitShaRequiredMessage) {
 			return { error: payload.error }

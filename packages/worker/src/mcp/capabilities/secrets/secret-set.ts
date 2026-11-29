@@ -1,7 +1,6 @@
 // effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
@@ -204,15 +203,13 @@ export const secretSetCapability = defineDomainCapability(
 					})
 					if (optIn.mode === 'fields-only') {
 						const report = yield* applyCredentialFieldsOnly(ctx, optIn)
-						const metadata = yield* legacy('readSecretMetadata', () =>
-							readSecretMetadata({
+						const metadata = yield* readSecretMetadata({
 								env: ctx.env,
 								userId: ownerIdFromCaller(ctx.callerContext),
 								scope: parsed.scope,
 								name: parsed.name,
 								storageContext,
-							}),
-						)
+							})
 						return { ...toSecretCapabilityOutput(metadata), ...report }
 					}
 					let saved
@@ -232,15 +229,13 @@ export const secretSetCapability = defineDomainCapability(
 								),
 							)
 						}
-						const existing = yield* legacy('findSecret', () =>
-							findSecret({
+						const existing = yield* findSecret({
 								env: ctx.env,
 								userId: ownerIdFromCaller(ctx.callerContext),
 								name: parsed.name,
 								scope: 'user',
 								storageContext,
-							}),
-						)
+							})
 						if (!existing.found) {
 							return yield* Effect.fail(
 								new McpCallerError(
@@ -248,8 +243,7 @@ export const secretSetCapability = defineDomainCapability(
 								),
 							)
 						}
-						yield* legacy('assertPackageCanAccessResolvedSecret', () =>
-							assertPackageCanAccessResolvedSecret({
+						yield* assertPackageCanAccessResolvedSecret({
 								env: ctx.env,
 								baseUrl: ctx.callerContext.baseUrl,
 								orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
@@ -259,10 +253,8 @@ export const secretSetCapability = defineDomainCapability(
 								secretName: parsed.name,
 								resolved: existing,
 								intent: 'mutate',
-							}),
-						)
-						saved = yield* legacy('updateUserSecretForPackage', () =>
-							updateUserSecretForPackage({
+							})
+						saved = yield* updateUserSecretForPackage({
 								env: ctx.env,
 								audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
 								userId: ownerIdFromCaller(ctx.callerContext),
@@ -274,11 +266,9 @@ export const secretSetCapability = defineDomainCapability(
 								name: parsed.name,
 								value,
 								description: parsed.description,
-							}),
-						)
+							})
 					} else if (typeof value === 'string' && value.length > 0) {
-						saved = yield* legacy('saveSecret', () =>
-							saveSecret({
+						saved = yield* saveSecret({
 								env: ctx.env,
 								audit:
 									parsed.scope === 'user'
@@ -299,11 +289,9 @@ export const secretSetCapability = defineDomainCapability(
 								...(optIn.mode === 'with-value'
 									? { credential: toSaveSecretCredential(ctx, optIn) }
 									: {}),
-							}),
-						)
+							})
 					} else {
-						saved = yield* legacy('updateSecret', () =>
-							updateSecret({
+						saved = yield* updateSecret({
 								env: ctx.env,
 								audit:
 									parsed.scope === 'user'
@@ -315,8 +303,7 @@ export const secretSetCapability = defineDomainCapability(
 								description: parsed.description,
 								expiresAt: parsed.expires_at,
 								storageContext,
-							}),
-						)
+							})
 					}
 					const output = toSecretCapabilityOutput(saved)
 					return optIn.mode === 'with-value'

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { z } from 'zod'
@@ -62,14 +61,12 @@ export const packageAppCustomHostnameSyncCapability = defineDomainCapability(
 				{
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
-							return yield* legacy('syncPackageAppCustomHostname', () =>
-								syncPackageAppCustomHostname({
+							return yield* syncPackageAppCustomHostname({
 									env: ctx.env,
 									orgId: request.org.id,
 									hostname: args.hostname,
 									id: args.id,
-								}),
-							)
+								})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {

@@ -6,7 +6,6 @@ import type {
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -126,12 +125,10 @@ const packageGetGitRemoteEffect = Effect.fn(
 		request,
 	}
 	const gitAuthor = gitAuthorIdentityFromUser(user)
-	const owner = yield* legacy('resolvePackageOwnerContext', () =>
-		resolvePackageOwnerContext(ctx.env, {
+	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 			user,
 			request,
-		}),
-	)
+		})
 	const nameInput = args.name?.trim() || undefined
 	const leftoverKodyIdInput = args.kody_id?.trim() || undefined
 	if (nameInput !== undefined && leftoverKodyIdInput !== undefined) {
@@ -150,12 +147,10 @@ const packageGetGitRemoteEffect = Effect.fn(
 					ownerScope: owner.ownerScope,
 					action: args.create ? 'create' : 'resolve',
 				})
-	const access = yield* legacy('computeEffectivePermissions', () =>
-		computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 			env: ctx.env,
 			request,
-		}),
-	)
+		})
 	let created = false
 	let scope: 'read' | 'write' | undefined
 	if (args.create) {
@@ -166,20 +161,16 @@ const packageGetGitRemoteEffect = Effect.fn(
 				),
 			)
 		}
-		const existing = yield* legacy('resolveSavedPackageRef', () =>
-			resolveSavedPackageRef(ctx.env.APP_DB, {
+		const existing = yield* resolveSavedPackageRef(ctx.env.APP_DB, {
 				userId: owner.ownerUserId,
 				ref: requestedKodyId,
 				match: 'slug',
-			}),
-		)
+			})
 		if (!existing) {
 			// Creating is the grant: `package:create` covers minting the
 			// first remote, write included, for this new package only.
 			// Authorized before the stub exists so a denial leaves no orphan.
-			yield* legacy('authorizePackageCreate', () =>
-				authorizePackageCreate(authorizeCtx),
-			)
+			yield* authorizePackageCreate(authorizeCtx)
 			scope = pickGitRemoteAccessScope({
 				requested: args.scope,
 				canWrite: true,
@@ -218,13 +209,9 @@ const packageGetGitRemoteEffect = Effect.fn(
 		})
 		yield* Effect.gen(function* () {
 			if (scope === 'write') {
-				yield* legacy('authorize', () =>
-					authorize(authorizeCtx, 'package:write', resource),
-				)
+				yield* authorize(authorizeCtx, 'package:write', resource)
 			} else {
-				yield* legacy('authorize', () =>
-					authorize(authorizeCtx, 'package:read', resource),
-				)
+				yield* authorize(authorizeCtx, 'package:read', resource)
 			}
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -257,14 +244,12 @@ const packageGetGitRemoteEffect = Effect.fn(
 			new Error('packageGetGitRemote failed to resolve mint scope.'),
 		)
 	}
-	const headEffect = legacy('assertPublishedPackageSourceRepoHead', () =>
-		assertPublishedPackageSourceRepoHead({
+	const headEffect = assertPublishedPackageSourceRepoHead({
 			env: ctx.env,
 			source,
 			operation: 'packageGetGitRemote',
 			accessToken: { scope, ttlSeconds: args.ttl_seconds },
-		}),
-	)
+		})
 	let sourceHead: Awaited<
 		ReturnType<typeof assertPublishedPackageSourceRepoHead>
 	>
@@ -273,14 +258,12 @@ const packageGetGitRemoteEffect = Effect.fn(
 			[
 				Effect.result(headEffect),
 				Effect.result(
-					legacy('assertRestorablePackageSourceSnapshot', () =>
-						assertRestorablePackageSourceSnapshot({
+					assertRestorablePackageSourceSnapshot({
 							env: ctx.env,
 							userId: owner.ownerUserId,
 							source,
 							operation: 'packageGetGitRemote write access',
 						}),
-					),
 				),
 			],
 			{ concurrency: 'unbounded' },
@@ -305,21 +288,17 @@ const packageGetGitRemoteEffect = Effect.fn(
 		)
 	}
 	if (scope === 'write') {
-		yield* legacy('markEntitySourcePendingExternalReconcile', () =>
-			markEntitySourcePendingExternalReconcile(ctx.env.APP_DB, {
+		yield* markEntitySourcePendingExternalReconcile(ctx.env.APP_DB, {
 				id: source.id,
 				userId: owner.ownerUserId,
 				tokenExpiresAt: token.expiresAt,
-			}),
-		)
-		yield* legacy('notePackageGitWriteMinter', () =>
-			notePackageGitWriteMinter({
+			})
+		yield* notePackageGitWriteMinter({
 				db: ctx.env.APP_DB,
 				scope: { orgId: owner.ownerUserId, packageId },
 				personId: user.userId,
 				expiresAt: token.expiresAt,
-			}),
-		)
+			})
 	}
 	const gitExtraHeader = `Authorization: Bearer ${parseArtifactTokenSecret(token.plaintext)}`
 	const cloneDirectory = source.entity_id

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { waitUntil } from 'cloudflare:workers'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -72,14 +71,10 @@ export const installWebsiteCommunityPackage = Effect.fn(
 			{ ok: false as const, error: 'Invalid request body.' as const },
 			400,
 		)
-	const listing = yield* legacy(
-		'community-install.installWebsiteCommunityPackage.getCommunityListingById',
-		() =>
-			getCommunityListingById(env.APP_DB, {
+	const listing = yield* getCommunityListingById(env.APP_DB, {
 				listingId: listingId,
 				includeDelisted: false,
-			}),
-	)
+			})
 	if (!listing) {
 		return installResult(
 			{ ok: false as const, error: 'Catalog entry not found.' as const },
@@ -100,16 +95,12 @@ export const installWebsiteCommunityPackage = Effect.fn(
 	}
 
 	return yield* Effect.gen(function* () {
-		const installOwner = yield* legacy(
-			'community-install.installWebsiteCommunityPackage.resolveCommunityInstallOwner',
-			() =>
-				resolveCommunityInstallOwner({
+		const installOwner = yield* resolveCommunityInstallOwner({
 					env,
 					request,
 					user,
 					orgSlug: parsed.data.org,
-				}),
-		)
+				})
 		if (!installOwner.ok) {
 			return installResult(
 				{ ok: false as const, error: installOwner.error },
@@ -119,22 +110,13 @@ export const installWebsiteCommunityPackage = Effect.fn(
 		// Only the body `org` picks another org; URL params and the last-org
 		// cookie never redirect an install away from the personal org.
 		const installOwnerId = installOwner.ownerId
-		const expectedPackageScope = yield* legacy(
-			'community-install.installWebsiteCommunityPackage.getPackageScopeByUserId',
-			() => getPackageScopeByUserId(env.APP_DB, installOwnerId),
-		)
+		const expectedPackageScope = yield* getPackageScopeByUserId(env.APP_DB, installOwnerId)
 		let expectedPinnedCommit = listing.pinnedCommit
 		if (listing.sourceId) {
 			const [source, isStarter] = yield* Effect.all(
 				[
-					legacy(
-						'community-install.installWebsiteCommunityPackage.getEntitySourceById',
-						() => getEntitySourceById(env.APP_DB, listing.sourceId),
-					),
-					legacy(
-						'community-install.installWebsiteCommunityPackage.isAppStarterPackage',
-						() => isAppStarterPackage(env.APP_DB, listing.packageId),
-					),
+					getEntitySourceById(env.APP_DB, listing.sourceId),
+					isAppStarterPackage(env.APP_DB, listing.packageId),
 				],
 				{ concurrency: 'unbounded' },
 			)
@@ -143,10 +125,7 @@ export const installWebsiteCommunityPackage = Effect.fn(
 				expectedPinnedCommit = source.published_commit || listing.pinnedCommit
 			} else if (source?.repo_id) {
 				yield* Effect.gen(function* () {
-					const head = yield* legacy(
-						'community-install.installWebsiteCommunityPackage.resolveArtifactSourceHead',
-						() => resolveArtifactSourceHead(env, source.repo_id),
-					)
+					const head = yield* resolveArtifactSourceHead(env, source.repo_id)
 					if (head.commit) expectedPinnedCommit = head.commit
 				}).pipe(
 					Effect.catchCause((cause) =>
@@ -159,10 +138,7 @@ export const installWebsiteCommunityPackage = Effect.fn(
 				)
 			}
 		}
-		const result = yield* legacy(
-			'community-install.installWebsiteCommunityPackage.installCommunityListing',
-			() =>
-				installCommunityListing({
+		const result = yield* installCommunityListing({
 					env,
 					baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
 					userId: installOwnerId,
@@ -181,8 +157,7 @@ export const installWebsiteCommunityPackage = Effect.fn(
 					// Search-index upsert can run after the install response; without
 					// waitUntil it stretches one-click / onboarding latency.
 					waitUntil,
-				}),
-		)
+				})
 		return installResultPayload(result)
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -221,36 +196,24 @@ export const installWebsitePrivatePackageFork = Effect.fn(
 		{ ok: false, error: privatePackageForkNotFoundMessage },
 		404,
 	)
-	const sourcePackage = yield* legacy(
-		'community-install.installWebsitePrivatePackageFork.resolvePackageForkSource',
-		() =>
-			resolvePackageForkSource(env, {
+	const sourcePackage = yield* resolvePackageForkSource(env, {
 				ownerHandle: input.ownerHandle,
 				kodyId: input.kodyId,
-			}),
-	)
+			})
 	if (!sourcePackage) return notFound
-	const readable = yield* legacy(
-		'community-install.installWebsitePrivatePackageFork.loadReadablePrivateForkSource',
-		() =>
-			loadReadablePrivateForkSource({
+	const readable = yield* loadReadablePrivateForkSource({
 				env,
 				reader: user.mcpUser,
 				sourcePackage,
-			}),
-	)
+			})
 	if (!readable) return notFound
 	return yield* Effect.gen(function* () {
-		const installOwner = yield* legacy(
-			'community-install.installWebsitePrivatePackageFork.resolveCommunityInstallOwner',
-			() =>
-				resolveCommunityInstallOwner({
+		const installOwner = yield* resolveCommunityInstallOwner({
 					env,
 					request,
 					user,
 					orgSlug: parsed.data.org,
-				}),
-		)
+				})
 		if (!installOwner.ok) {
 			return installResult(
 				{ ok: false as const, error: installOwner.error },
@@ -258,14 +221,8 @@ export const installWebsitePrivatePackageFork = Effect.fn(
 			)
 		}
 		const installOwnerId = installOwner.ownerId
-		const expectedPackageScope = yield* legacy(
-			'community-install.installWebsitePrivatePackageFork.getPackageScopeByUserId',
-			() => getPackageScopeByUserId(env.APP_DB, installOwnerId),
-		)
-		const result = yield* legacy(
-			'community-install.installWebsitePrivatePackageFork.installPrivatePackageFork',
-			() =>
-				installPrivatePackageFork({
+		const expectedPackageScope = yield* getPackageScopeByUserId(env.APP_DB, installOwnerId)
+		const result = yield* installPrivatePackageFork({
 					env,
 					baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
 					userId: installOwnerId,
@@ -280,8 +237,7 @@ export const installWebsitePrivatePackageFork = Effect.fn(
 					reader: user.mcpUser,
 					kodyId: parsed.data.kody_id,
 					waitUntil,
-				}),
-		)
+				})
 		return installResultPayload(result)
 	}).pipe(
 		Effect.catchCause((cause) =>

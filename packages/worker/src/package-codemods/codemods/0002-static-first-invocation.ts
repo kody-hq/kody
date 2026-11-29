@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
 	collectDeprecatedInvocationUsage,
@@ -47,9 +46,7 @@ function isTypeDeclarationFilePath(path: string) {
 const parseProgram = Effect.fn('0002-static-first-invocation.parseProgram')(
 	function* (source: string): Effect.fn.Return<AstNode | null, unknown> {
 		return yield* Effect.gen(function* () {
-			return (yield* legacy('parseModuleSource', () =>
-				parseModuleSource(source),
-			)) as unknown as AstNode
+			return (yield* parseModuleSource(source)) as unknown as AstNode
 		}).pipe(
 			Effect.catchCause(() =>
 				Effect.sync(() => {
@@ -163,9 +160,7 @@ const collectStaticFirstDeprecatedInvocationUsage = Effect.fn(
 )(function* (
 	files: Record<string, string>,
 ): Effect.fn.Return<Array<StaticFirstDeprecatedInvocationUsage>, unknown> {
-	return (yield* legacy('collectDeprecatedInvocationUsage', () =>
-		collectDeprecatedInvocationUsage(files),
-	)).filter(
+	return (yield* collectDeprecatedInvocationUsage(files)).filter(
 		(usage): usage is StaticFirstDeprecatedInvocationUsage =>
 			usage.kind !== 'packages.invoke-object',
 	)
@@ -264,11 +259,9 @@ const transform = Effect.fn('0002-static-first-invocation.transform')(
 			const source = nextFiles[path]
 			if (!scannableModuleFilePattern.test(path)) continue
 			if (isTypeDeclarationFilePath(path)) continue
-			const remaining = (yield* legacy('collectDeprecatedInvocationUsage', () =>
-				collectDeprecatedInvocationUsage({
+			const remaining = (yield* collectDeprecatedInvocationUsage({
 					[path]: source ?? '',
-				}),
-			)).filter((usage) => usage.kind === 'packages.invokeChecked')
+				})).filter((usage) => usage.kind === 'packages.invokeChecked')
 			if (remaining.length > 0) {
 				needsManual.push({
 					path,

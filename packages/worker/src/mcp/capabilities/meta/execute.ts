@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { z } from 'zod'
@@ -132,14 +131,12 @@ export const executeCapability = defineDomainCapability(
 					callerContext.storageContext?.storageId || null
 
 				if (idempotencyKey && userId) {
-					const existing = yield* legacy('getRunRecordByIdempotencyKey', () =>
-						getRunRecordByIdempotencyKey({
+					const existing = yield* getRunRecordByIdempotencyKey({
 							env: ctx.env,
 							userId,
 							idempotencyKey,
 							surface: 'execute',
-						}),
-					)
+						})
 					if (existing) {
 						if (existing.status === 'running') {
 							return {
@@ -183,14 +180,12 @@ export const executeCapability = defineDomainCapability(
 				// is left out: package code may repeat one call on purpose.
 				const ownerId = ownerIdFromCaller(callerContext)
 				if (callerContext.user && ownerId) {
-					yield* legacy('admitHostedExecuteCall', () =>
-						admitHostedExecuteCall({
+					yield* admitHostedExecuteCall({
 							env: ctx.env,
 							ownerId,
 							email: entitlementEmailForOwner(callerContext, ownerId),
 							actorUserId: walletGuardActorUserId(callerContext.request),
-						}),
-					)
+						})
 				}
 
 				let claimedRunHandle: RunRecordHandle | null = null
@@ -199,8 +194,7 @@ export const executeCapability = defineDomainCapability(
 					...buildExecuteAttributionMetadata(),
 				}
 				if (idempotencyKey && userId) {
-					const claim = yield* legacy('claimRunRecord', () =>
-						claimRunRecord({
+					const claim = yield* claimRunRecord({
 							env: ctx.env,
 							userId,
 							request: callerContext.request,
@@ -211,8 +205,7 @@ export const executeCapability = defineDomainCapability(
 								idempotencyKey,
 								metadata: executeRunMetadata,
 							},
-						}),
-					)
+						})
 					if (!claim) {
 						return {
 							ok: false,
@@ -286,7 +279,7 @@ export const executeCapability = defineDomainCapability(
 								() => undefined,
 							),
 						)
-						return yield* legacy('execution', () => execution)
+						return yield* execution
 					}),
 				)
 				if (Exit.isFailure(tryExit)) {
@@ -295,29 +288,23 @@ export const executeCapability = defineDomainCapability(
 					const cause = Cause.squash(tryExit.cause)
 
 					if (claimedRunHandle) {
-						const current = yield* legacy('getRunRecord', () =>
-							getRunRecord({
+						const current = yield* getRunRecord({
 								env: ctx.env,
 								userId: claimedRunHandle.userId,
 								runId: claimedRunHandle.id,
-							}),
-						)
+							})
 						if (current?.run.status === 'running') {
-							yield* legacy('finishRunRecord', () =>
-								finishRunRecord({
+							yield* finishRunRecord({
 									env: ctx.env,
 									handle: claimedRunHandle,
 									status: 'error',
 									error: cause,
-								}),
-							)
+								})
 						} else if (!current) {
-							yield* legacy('abandonRunRecord', () =>
-								abandonRunRecord({
+							yield* abandonRunRecord({
 									env: ctx.env,
 									handle: claimedRunHandle,
-								}),
-							)
+								})
 						}
 					}
 					return {

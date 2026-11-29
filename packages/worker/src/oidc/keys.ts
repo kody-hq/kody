@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -158,14 +157,12 @@ export const signOidcJwt = Effect.fn('keys.signOidcJwt')(function* (
 ) {
 	const privateKeyPem = getOidcSigningPrivateKeyPem(env)
 	const kid = getOidcSigningKeyId(env)
-	return yield* legacy('keys.signOidcJwt.signJwt', () =>
-		signJwt({
+	return yield* signJwt({
 			algorithm: 'RS256',
 			privateKeyPem,
 			header: { kid, ...header },
 			claims,
-		}),
-	)
+		})
 })
 
 export const verifyOidcJwtSignature = Effect.fn('keys.verifyOidcJwtSignature')(

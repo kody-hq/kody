@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -41,10 +40,7 @@ export const adminReservedUsernameListCapability = defineDomainCapability(
 					'adminReservedUsernameList',
 					Effect.gen(function* () {
 						return {
-							reservedUsernames: yield* legacy(
-								'loadReservedUsernameAdminSnapshot',
-								() => loadReservedUsernameAdminSnapshot(ctx.env),
-							),
+							reservedUsernames: yield* loadReservedUsernameAdminSnapshot(ctx.env),
 						}
 					}),
 					{

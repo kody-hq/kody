@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -391,9 +390,7 @@ export function createUserInboundDeliveryAuthority(
 			}
 		}
 		if (!meterResult.consumed && !meterResult.replayed) {
-			const paths = yield* legacy('entitlementOrgPaths', () =>
-				entitlementOrgPaths(env.APP_DB, userId),
-			)
+			const paths = yield* entitlementOrgPaths(env.APP_DB, userId)
 			return yield* Effect.fail(
 				new EntitlementLimitError({
 					resource: 'email_receives_per_day',

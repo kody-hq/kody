@@ -1,7 +1,6 @@
 // effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	proposingAgentFor,
@@ -334,16 +333,12 @@ export const credentialMappingProposeCapability = defineDomainCapability(
 								),
 							)
 						}
-						const scope = yield* legacy(
-							'loadPackageMappingScopeForRequest',
-							() =>
-								loadPackageMappingScopeForRequest({
+						const scope = yield* loadPackageMappingScopeForRequest({
 									env: ctx.env,
 									baseUrl: ctx.callerContext.baseUrl,
 									request,
 									packageIdOrKodyId: args.packageId ?? args.kodyId ?? '',
-								}),
-						)
+								})
 						if (!scope) {
 							return yield* Effect.fail(
 								new McpCallerError(
@@ -367,21 +362,17 @@ export const credentialMappingProposeCapability = defineDomainCapability(
 						const proposal = parseCredentialApprovalQuery(
 							new URL(href, ctx.callerContext.baseUrl).searchParams,
 						)
-						const { view } = yield* legacy('resolveCredentialApproval', () =>
-							resolveCredentialApproval(scope, proposal),
-						)
+						const { view } = yield* resolveCredentialApproval(scope, proposal)
 						const agent = proposingAgentFor(request)
 						const proposalId =
 							agent && view.canApprove
-								? yield* legacy('recordCredentialProposal', () =>
-										recordCredentialProposal({
+								? yield* recordCredentialProposal({
 											db: ctx.env.APP_DB,
 											orgId: request.org.id,
 											packageId: scope.savedPackage.id,
 											agent,
 											proposal,
-										}),
-									)
+										})
 								: null
 						const approvalUrl = new URL(
 							proposalId

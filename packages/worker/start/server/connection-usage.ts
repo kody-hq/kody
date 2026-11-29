@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { routes } from '#universal/routes.ts'
@@ -32,9 +31,7 @@ export const loadConnectionUsagePage = createServerFn({ method: 'GET' })
 					section: 'agents',
 					returnTo: routes.orgAgents.href({ orgSlug: data.orgSlug }),
 				})
-				return yield* legacy('loadAccountConnectionUsageData', () =>
-					loadAccountConnectionUsageData({ env, user }),
-				)
+				return yield* loadAccountConnectionUsageData({ env, user })
 			}),
 		),
 	)

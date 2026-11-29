@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Website adapter for the Agent profiles page (ADR 0092). Mutations use the
@@ -70,22 +69,16 @@ const maxSecretGrantOptions = 200
 const loadScope = Effect.fn('profiles.loadScope')(function* (
 	input: ScopedInput,
 ): Effect.fn.Return<ProfilesScope | null, unknown> {
-	const binding = yield* legacy(
-		'profiles.loadScope.loadOrgBindingForSlug',
-		() =>
-			loadOrgBindingForSlug(
+	const binding = yield* loadOrgBindingForSlug(
 				input.env.APP_DB,
 				input.user.mcpUser.userId,
 				input.orgSlug,
-			),
-	)
+			)
 	if (!binding) return null
 	return {
 		ctx: websiteCapabilityContext({ ...input, orgBinding: binding }),
 		binding,
-		personal: yield* legacy('profiles.loadScope.isPersonalOrg', () =>
-			isPersonalOrg(input.env.APP_DB, binding.org.id),
-		),
+		personal: yield* isPersonalOrg(input.env.APP_DB, binding.org.id),
 	}
 })
 
@@ -101,17 +94,11 @@ const callProfileCapability = Effect.fn('profiles.callProfileCapability')(
 			| 'accessRevoke',
 		args: Record<string, unknown>,
 	): Effect.fn.Return<Record<string, unknown>, unknown> {
-		const registry = yield* legacy(
-			'profiles.callProfileCapability.getStaticRegistry',
-			() => getStaticRegistry(),
-		)
+		const registry = yield* getStaticRegistry()
 		const capability = registry.capabilityMap[name]
 		if (!capability)
 			return yield* Effect.fail(new Error(`Missing capability ${name}`))
-		const result = yield* legacy(
-			'profiles.callProfileCapability.callCapabilityAsWebsite',
-			() => callCapabilityAsWebsite(scope.ctx, capability, args),
-		)
+		const result = yield* callCapabilityAsWebsite(scope.ctx, capability, args)
 		return result && typeof result === 'object'
 			? (result as Record<string, unknown>)
 			: {}
@@ -130,10 +117,7 @@ const callTokenOperation = Effect.fn('profiles.callTokenOperation')(function* (
 		return yield* Effect.fail(
 			new Error('Profile tokens need a signed-in person.'),
 		)
-	const result = yield* legacy(
-		'profiles.callTokenOperation.invokeApiOperation',
-		() =>
-			invokeApiOperation({
+	const result = yield* invokeApiOperation({
 				operationId,
 				params,
 				ctx: createApiInvocationContext({
@@ -141,8 +125,7 @@ const callTokenOperation = Effect.fn('profiles.callTokenOperation')(function* (
 					callerContext: { ...callerContext, user },
 					principal: { kind: 'mcp' },
 				}),
-			}),
-	)
+			})
 	return result && typeof result === 'object'
 		? (result as Record<string, unknown>)
 		: {}
@@ -414,13 +397,8 @@ const loadSecretGrantOptions = Effect.fn('profiles.loadSecretGrantOptions')(
 		if (!request) return []
 		const [credentials, providers] = yield* Effect.all(
 			[
-				legacy('profiles.loadSecretGrantOptions.listCredentialsForViewer', () =>
-					listCredentialsForViewer({ env, request }),
-				),
-				legacy(
-					'profiles.loadSecretGrantOptions.listCredentialProviderBindings',
-					() => listCredentialProviderBindings(env.APP_DB, orgId),
-				),
+				listCredentialsForViewer({ env, request }),
+				listCredentialProviderBindings(env.APP_DB, orgId),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -460,10 +438,7 @@ export const loadProfilesPageData = Effect.fn('profiles.loadProfilesPageData')(
 		const org = scope.binding.org
 		const userId = input.user.mcpUser.userId
 		if (
-			!(yield* legacy(
-				'profiles.loadProfilesPageData.isProfilesEnabledFor',
-				() => isProfilesEnabledFor(db, userId, org.id),
-			))
+			!(yield* isProfilesEnabledFor(db, userId, org.id))
 		) {
 			return { enabled: false as const, orgSlug: input.orgSlug }
 		}

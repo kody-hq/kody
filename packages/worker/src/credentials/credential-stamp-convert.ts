@@ -21,7 +21,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	applyCredentialStampSealPlan,
 	planCredentialStampSeal,
@@ -118,9 +117,7 @@ export const collectAllowlistedUndeclaredBareDeps = Effect.fn(
 	for (const path of yield* listScannableModulePaths(files)) {
 		const source = files[path]
 		if (source == null) continue
-		const specifiers = yield* legacy('collectBundlerResolvedSpecifiers', () =>
-			collectBundlerResolvedSpecifiers(source),
-		)
+		const specifiers = yield* collectBundlerResolvedSpecifiers(source)
 		if (specifiers == null) continue
 		for (const specifier of specifiers) {
 			if (!isBarePackageImportSpecifier(specifier)) continue

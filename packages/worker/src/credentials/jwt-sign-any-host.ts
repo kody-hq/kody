@@ -17,7 +17,6 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { queryAnalyticsEngineSql } from '#worker/usage/aggregate-rollups.ts'
 import { sealedTokenDomainForUrl } from './sealed-token.ts'
@@ -183,8 +182,7 @@ const analyticsSawAnyHostCalls = Effect.fn(
 	) {
 		return false
 	}
-	const rows = yield* legacy('queryAnalyticsEngineSql', () =>
-		queryAnalyticsEngineSql<{ calls?: number | string }>({
+	const rows = yield* queryAnalyticsEngineSql<{ calls?: number | string }>({
 			accountId,
 			apiToken,
 			baseUrl:
@@ -195,8 +193,7 @@ WHERE blob1 = '${jwtSignAnyHostEventKinds.sealed}'
 	AND blob2 = '${caller.ownerId}'
 	AND blob3 = '${caller.packageId}'
 	AND timestamp > NOW() - INTERVAL '${grandfatherLookbackDays}' DAY`,
-		}),
-	)
+		})
 	return Number(rows[0]?.calls ?? 0) > 0
 })
 

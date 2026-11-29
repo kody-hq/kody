@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import {
@@ -140,15 +139,11 @@ export const emitFleetEntitlementCrossingEvents = Effect.fn(
 
 	const runtimeDurationThresholdMs =
 		input.runtimeDurationThresholdMs ?? fleetRuntimeDurationAlertThresholdMs
-	const snapshots = yield* legacy(
-		'fleet-usage-insights.loadFleetEntitlementCrossingSnapshots',
-		() =>
-			loadFleetEntitlementCrossingSnapshots({
+	const snapshots = yield* loadFleetEntitlementCrossingSnapshots({
 				db: input.env.APP_DB,
 				env: input.env as Env,
 				now,
-			}),
-	)
+			})
 	if (snapshots.length === 0) return { status: 'no_pressure' }
 
 	const insightsUrl = joinAppUrl({
@@ -184,17 +179,13 @@ export const emitFleetEntitlementCrossingEvents = Effect.fn(
 	for (const event of pending) {
 		{
 			const outcome1 = yield* Effect.gen(function* () {
-				yield* legacy(
-					'fleet-entitlement-crossing-subscriptions.dispatchFleetEntitlementCrossingSubscriptionEvent',
-					() =>
-						dispatchFleetEntitlementCrossingSubscriptionEvent({
+				yield* dispatchFleetEntitlementCrossingSubscriptionEvent({
 							env: input.env as Pick<
 								Env,
 								'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
 							>,
 							event,
-						}),
-				)
+						})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.gen(function* () {

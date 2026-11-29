@@ -1007,10 +1007,7 @@ const getImportedStaticKodyPackageDependencies = Effect.fn(
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
 }) {
-	const imports = yield* legacy(
-		'package-runtime.collectStaticKodyPackageImportsFromFiles',
-		() => collectStaticKodyPackageImportsFromFiles(input.sourceFiles),
-	)
+	const imports = yield* collectStaticKodyPackageImportsFromFiles(input.sourceFiles)
 	return Array.from(
 		new Set(
 			imports
@@ -1077,47 +1074,39 @@ function buildPackageBundleTarget(
 	target: PackageBundleTarget,
 ): Effect.Effect<unknown, unknown> {
 	if (target.bundleKind === 'app') {
-		return legacy('package-runtime.buildKodyAppBundle', () =>
-			buildKodyAppBundle({
+		return buildKodyAppBundle({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.userId,
 				sourceFiles: input.sourceFiles,
 				entryPoint: target.path,
 				cacheKey: null,
-			}),
-		)
+			})
 	}
 	if (target.bundleKind === 'client') {
-		return legacy('package-runtime.buildKodyAppClientBundle', () =>
-			buildKodyAppClientBundle({
+		return buildKodyAppClientBundle({
 				env: input.env,
 				sourceFiles: input.sourceFiles,
 				entryPoint: target.path,
-			}),
-		)
+			})
 	}
 	if (target.bundleKind === 'callable') {
-		return legacy('package-runtime.buildKodyModuleBundle', () =>
-			buildKodyModuleBundle({
+		return buildKodyModuleBundle({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.userId,
 				sourceFiles: input.sourceFiles,
 				entryPoint: target.path,
-			}),
-		)
+			})
 	}
 	if (target.bundleKind === 'importable') {
-		return legacy('package-runtime.buildKodyImportableModuleBundle', () =>
-			buildKodyImportableModuleBundle({
+		return buildKodyImportableModuleBundle({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.userId,
 				sourceFiles: input.sourceFiles,
 				entryPoint: target.path,
-			}),
-		)
+			})
 	}
 	const exhaustive: never = target.bundleKind
 	return Effect.fail(
@@ -1200,17 +1189,13 @@ const collectReachableTypecheckSourceFiles = Effect.fn(
 	const paths = new Set<string>()
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	for (const target of input.targets) {
-		const reachable = yield* legacy(
-			'package-runtime.collectReachableSourceFilePaths',
-			() =>
-				collectReachableSourceFilePaths({
+		const reachable = yield* collectReachableSourceFilePaths({
 					files: input.sourceFiles,
 					entryPoint: target.path,
 					rootPackage,
 					includeTypeOnly: true,
 					importNodesCache,
-				}),
-		)
+				})
 		for (const path of reachable) {
 			if (typecheckableSourceFilePattern.test(path)) paths.add(path)
 		}
@@ -1387,11 +1372,9 @@ const maxAmbientStorageReportedFiles = 5
 const moduleImportsAmbientStorage = Effect.fn(
 	'repo.moduleImportsAmbientStorage',
 )(function* (source: string, filePath: string) {
-	const parsedOrNull = yield* legacy('module-source.parseModuleSource', () =>
-		parseModuleSource(source, {
+	const parsedOrNull = yield* parseModuleSource(source, {
 			filePath,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.map((parsed) => parsed as unknown as ModuleAstNode),
 		Effect.catch(() => Effect.succeed(null)),
 	)
@@ -1507,9 +1490,7 @@ const buildLintCheck = Effect.fn('repo.buildLintCheck')(function* (
 	// publish with the replacement named. Runtime teaching errors provide the
 	// same guidance when these forms reach execution.
 	const removedUsageFailure = formatRemovedInvocationUsageFailure(
-		yield* legacy('package-runtime.collectDeprecatedInvocationUsage', () =>
-			collectDeprecatedInvocationUsage(sourceFiles),
-		),
+		yield* collectDeprecatedInvocationUsage(sourceFiles),
 	)
 	if (removedUsageFailure) {
 		return { ok: false, message: removedUsageFailure }
@@ -1791,28 +1772,22 @@ const buildCredentialNeedsCheck = Effect.fn('repo.buildCredentialNeedsCheck')(
 		const userId = input.userId
 		if (env && userId) {
 			yield* Effect.gen(function* () {
-				const closure = yield* legacy(
-					'credentials.computeCredentialNeedsClosure',
-					() =>
-						computeCredentialNeedsClosure({
+				const closure = yield* computeCredentialNeedsClosure({
 							env,
 							userId,
 							manifest: input.manifest,
 							files: input.sourceFiles,
-						}),
-				)
+						})
 				conflicts = closure.conflicts
 				const republished =
 					conflicts.length === 0
-						? yield* legacy('enablements.republishedNeedsNote', () =>
-								republishedNeedsNote({
+						? yield* republishedNeedsNote({
 									env,
 									userId,
 									sourceId: input.sourceId ?? null,
 									packageName: input.manifest.name,
 									needs: closure.needs,
-								}),
-							)
+								})
 						: null
 				if (republished) notes.push(republished)
 			}).pipe(
@@ -2026,13 +2001,11 @@ const loadCapabilityAllowanceCheck = Effect.fn(
 	if (!input.manifest.kody.app || typeof db?.prepare !== 'function') {
 		return null
 	}
-	return yield* legacy('package-runtime.loadPublishedCapabilityAllowance', () =>
-		loadPublishedCapabilityAllowance(db, {
+	return yield* loadPublishedCapabilityAllowance(db, {
 			sourceId: input.sourceId ?? null,
 			ownerId: input.userId ?? null,
 			packageName: input.manifest.name,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.map((allowance) =>
 			buildCapabilityAllowanceCheck({
 				allowance,
@@ -2237,13 +2210,11 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 	if (input.onStep) yield* input.onStep('credentials')
 	const secretProviders =
 		input.env && input.userId
-			? yield* legacy('credentials.resolveSecretProviderSlots', () =>
-					resolveSecretProviderSlots({
+			? yield* resolveSecretProviderSlots({
 						env: input.env!,
 						userId: input.userId!,
 						files: sourceFiles,
-					}),
-				)
+					})
 			: undefined
 	const credentialPatternCheck = yield* runCredentialPatternCheck({
 		sourceFiles,
@@ -2359,9 +2330,7 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 			sourceFiles,
 			clientDeclared: getPackageAppClientEntryPath(manifest) !== null,
 		}),
-		yield* legacy('package-runtime.validatePackageAppGraphSeparation', () =>
-			validatePackageAppGraphSeparation({ manifest, sourceFiles }),
-		),
+		yield* validatePackageAppGraphSeparation({ manifest, sourceFiles }),
 	]
 	const failedPackageAppSurfaceCheck = packageAppSurfaceChecks.find(
 		(check) => !check.ok,
@@ -2393,14 +2362,10 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 			})
 		}
 	}
-	const skillsCheck = yield* legacy(
-		'package-registry.validatePackageSkills',
-		() =>
-			validatePackageSkills({
+	const skillsCheck = yield* validatePackageSkills({
 				files: sourceFiles,
 				kodyId: manifest.name,
-			}),
-	)
+			})
 	results.push({
 		kind: 'skills',
 		ok: skillsCheck.ok,
@@ -2438,17 +2403,13 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 		input.userId &&
 		getDeclaredStaticKodyPackageDependencies(manifest).length > 0
 	) {
-		const graph = yield* legacy(
-			'package-registry.loadReachableStaticKodyDependencyEdges',
-			() =>
-				loadReachableStaticKodyDependencyEdges({
+		const graph = yield* loadReachableStaticKodyDependencyEdges({
 					env: input.env!,
 					baseUrl: input.baseUrl ?? input.sourceRoot,
 					userId: input.userId!,
 					rootPackageName: manifest.name,
 					rootDependencies: getDeclaredStaticKodyPackageDependencies(manifest),
-				}),
-		)
+				})
 		if (!graph.ok) {
 			staticKodyDependencyOk = false
 			staticKodyDependencyMessage = graph.message
@@ -2466,16 +2427,12 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 		}
 	}
 	const bundleTargets = collectPackageBundleTargets(manifest)
-	const barePackageImportCheck = yield* legacy(
-		'package-runtime.validateBarePackageImportDeclarations',
-		() =>
-			validateBarePackageImportDeclarations({
+	const barePackageImportCheck = yield* validateBarePackageImportDeclarations({
 				manifest,
 				sourceFiles,
 				entryPoints: bundleTargets,
 				declaredDependencies: declaredNpmDependencies,
-			}),
-	)
+			})
 	results.push({
 		kind: 'dependencies',
 		ok: staticKodyDependencyOk && barePackageImportCheck.ok,
@@ -2553,8 +2510,7 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 	let wasmLabels: Array<string> = []
 	const runTypecheckPhase = (): Effect.Effect<RepoCheckResult, unknown> =>
 		Effect.gen(function* () {
-			const { value } = yield* legacy('repo.timePublishExternalPushPhase', () =>
-				timePublishExternalPushPhase(
+			const { value } = yield* timePublishExternalPushPhase(
 					{ phase: 'checks/typecheck', timings: input.phaseTimings },
 					() =>
 						runEdge(
@@ -2576,16 +2532,12 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 											.join(', ')}.`,
 									}
 								}
-								const callableTargetsMissingDefaultExport = yield* legacy(
-									'repo.collectEntrypointsMissingDefaultExport',
-									() =>
-										collectEntrypointsMissingDefaultExport({
+								const callableTargetsMissingDefaultExport = yield* collectEntrypointsMissingDefaultExport({
 											snapshot,
 											targets: typecheckTargets.filter(
 												(target) => target.kind === 'callable',
 											),
-										}),
-								)
+										})
 								if (callableTargetsMissingDefaultExport.length > 0) {
 									return {
 										kind: 'typecheck' as const,
@@ -2620,8 +2572,7 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 								return { kind: 'typecheck' as const, ...outcome }
 							}),
 						),
-				),
-			)
+				)
 			return value
 		})
 
@@ -2631,14 +2582,10 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 		| ReturnType<typeof collectUnbundleableImports>
 		| undefined
 	const getUnbundleableImports = () =>
-		legacy(
-			'repo.collectUnbundleableImports',
-			() =>
-				(unbundleableImports ??= collectUnbundleableImports({
+		(unbundleableImports ??= collectUnbundleableImports({
 					files: sourceFiles,
 					entryPoints: bundleTargets.map((target) => target.path),
-				})),
-		)
+				}))
 	const wasmExternals = readPackageWasmExternals(manifest)
 	const wasmProvenance = readPackageWasmProvenance(manifest)
 	const wasmImportsGateResult = () =>
@@ -2656,14 +2603,10 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 			}
 			if (
 				!bundleContext ||
-				!(yield* legacy(
-					'package-runtime.isPackageWasmModulesEnabledForOwner',
-					() =>
-						isPackageWasmModulesEnabledForOwner(
+				!(yield* isPackageWasmModulesEnabledForOwner(
 							bundleContext.env.APP_DB,
 							bundleContext.userId,
-						),
-				))
+						))
 			) {
 				return {
 					ok: false,
@@ -2683,10 +2626,7 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 			if (problems.length > 0) {
 				return { ok: false, message: problems.join('\n') }
 			}
-			const denied = yield* legacy(
-				'package-runtime.loadPackageWasmDeniedSha256s',
-				() => loadPackageWasmDeniedSha256s(bundleContext.env),
-			)
+			const denied = yield* loadPackageWasmDeniedSha256s(bundleContext.env)
 			const blockedMessage = (origin: string, sha256: string) =>
 				`${origin}: Package Wasm module ${sha256} is blocked.`
 			const blockedExternal = wasmExternals.find((external) =>
@@ -2704,12 +2644,10 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 			let binaries = new Map<string, PackageWasmBinaryLabelInfo>()
 			if (wasmExternals.length > 0) {
 				const storedExit = yield* Effect.exit(
-					legacy('package-runtime.storePackageWasmExternals', () =>
-						storePackageWasmExternals({
+					storePackageWasmExternals({
 							env: bundleContext.env,
 							externals: wasmExternals,
 						}),
-					),
 				)
 				if (Exit.isFailure(storedExit)) {
 					const error = Cause.squash(storedExit.cause)
@@ -2749,9 +2687,7 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 				if (path == null || content == null || labeledPaths.has(path)) continue
 				labeledPaths.add(path)
 				const bytes = snapshotStringToBytes(content, path)
-				const sha256 = yield* legacy('publish-offload.sha256Hex', () =>
-					sha256Hex(bytes),
-				)
+				const sha256 = yield* sha256Hex(bytes)
 				if (denied.has(sha256)) {
 					return { ok: false, message: blockedMessage(path, sha256) }
 				}
@@ -2850,8 +2786,7 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 			if (input.deferBundleCheckToRebuild === true) {
 				return yield* cheapBundleCheckResult()
 			}
-			const { value } = yield* legacy('repo.timePublishExternalPushPhase', () =>
-				timePublishExternalPushPhase(
+			const { value } = yield* timePublishExternalPushPhase(
 					{ phase: 'checks/bundle', timings: input.phaseTimings },
 					() =>
 						runEdge(
@@ -2878,8 +2813,7 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 								})
 							}),
 						),
-				),
-			)
+				)
 			return value
 		})
 
@@ -3021,21 +2955,15 @@ const secretPlaceholderRequestPlacementNotice = Effect.fn(
 }): Effect.fn.Return<{ blocks: boolean; message: string } | null, unknown> {
 	const hits =
 		input.hits ??
-		(yield* legacy('credentials.findSecretPlaceholderRequestPlacements', () =>
-			findSecretPlaceholderRequestPlacements(input.sourceFiles),
-		))
+		(yield* findSecretPlaceholderRequestPlacements(input.sourceFiles))
 	const split =
 		input.mode === 'fail' && input.db && input.ownerId && input.baseUrl
-			? yield* legacy(
-					'credentials.partitionSecretPlaceholderRequestPlacementHits',
-					() =>
-						partitionSecretPlaceholderRequestPlacementHits({
+			? yield* partitionSecretPlaceholderRequestPlacementHits({
 							db: input.db!,
 							ownerId: input.ownerId!,
 							baseUrl: input.baseUrl!,
 							hits,
-						}),
-				)
+						})
 			: { blocked: [...hits], allowed: [] }
 	const message = formatSecretPlaceholderRequestPlacementNotice({
 		hits: split.blocked,
@@ -3069,9 +2997,7 @@ export const findFetchBodySecretResolutionHits = Effect.fn(
 	sourceFiles: Record<string, string>,
 ): Effect.fn.Return<Array<{ path: string; line: number }>, unknown> {
 	const hits: Array<{ path: string; line: number }> = []
-	const paths = yield* legacy('credentials.listScannableModulePaths', () =>
-		listScannableModulePaths(sourceFiles),
-	)
+	const paths = yield* listScannableModulePaths(sourceFiles)
 	for (const path of paths) {
 		const source = sourceFiles[path]
 		if (typeof source !== 'string') continue

@@ -1,7 +1,6 @@
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import * as DateTime from 'effect/DateTime'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseStoredPlanName, parseStripePlanName } from '#universal/plans.ts'
 import {
 	canBuyCreditsForUser,
@@ -140,47 +139,34 @@ export const loadAccountUsageData = Effect.fn(
 	// No-ops unless signup_welcome_credits_pending is set (no pre-ship backfill).
 	// Team orgs never receive the signup welcome grant.
 	if (input.org.personal) {
-		yield* legacy(
-			'account-usage-data.reconcileSignupWelcomeCreditsIfPending',
-			() =>
-				reconcileSignupWelcomeCreditsIfPending({
+		yield* reconcileSignupWelcomeCreditsIfPending({
 					db: input.env.APP_DB,
 					userId: usageUserId,
 					now,
-				}),
-		)
+				})
 	}
 	const { creditsEligible } = resolveUserPlanFromRow(row, now)
 	// One credit_wallets read for entitlement balance + Credits section.
 	const wallet = creditsEligible
-		? yield* legacy('account-usage-data.readCreditWallet', () =>
-				readCreditWallet(input.env.APP_DB, usageUserId),
-			)
+		? yield* readCreditWallet(input.env.APP_DB, usageUserId)
 		: null
-	const entitlement = yield* legacy(
-		'account-usage-data.resolveUserEntitlementFromRow',
-		() =>
-			resolveUserEntitlementFromRow({
+	const entitlement = yield* resolveUserEntitlementFromRow({
 				db: input.env.APP_DB,
 				stableUserId: usageUserId,
 				row,
 				now,
 				...(wallet ? { balanceMicroUsd: wallet.balanceMicroUsd } : {}),
-			}),
-	)
+			})
 	const [snapshot, computeOverage] = yield* Effect.all(
 		[
-			legacy('account-usage-data.readEntitlementUsageSnapshot', () =>
-				readEntitlementUsageSnapshot({
+			readEntitlementUsageSnapshot({
 					db: input.env.APP_DB,
 					env: input.env,
 					usageUserId,
 					entitlement,
 					now,
 				}),
-			),
-			legacy('account-usage-data.readAccountComputeOverage', () =>
-				readAccountComputeOverage({
+			readAccountComputeOverage({
 					db: input.env.APP_DB,
 					stableUserId: usageUserId,
 					plan: entitlement.plan,
@@ -189,7 +175,6 @@ export const loadAccountUsageData = Effect.fn(
 					limitOverrides: entitlement.limitOverrides,
 					now,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -224,15 +209,13 @@ export const loadAccountUsageData = Effect.fn(
 				now,
 				...(creditsWallet ? { wallet: creditsWallet } : {}),
 			}),
-			legacy('account-usage-data.loadCreditAttributionBreakdown', () =>
-				loadCreditAttributionBreakdown({
+			loadCreditAttributionBreakdown({
 					db: input.env.APP_DB,
 					stableUserId: usageUserId,
 					username,
 					computeOverage,
 					now,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)

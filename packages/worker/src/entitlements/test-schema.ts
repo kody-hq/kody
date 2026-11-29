@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test-schema.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
@@ -17,14 +16,10 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 export const ensureEntitlementTestSchema = Effect.fn(
 	'test-schema.ensureEntitlementTestSchema',
 )(function* (db: D1Database) {
-	yield* legacy(
-		'test-schema.ensureEntitlementTestSchema.ensureUsersTestSchema',
-		() =>
-			ensureUsersTestSchema({
+	yield* ensureUsersTestSchema({
 				db,
 				columns: ['email_verified_at'],
-			}),
-	)
+			})
 	yield* d1('test-schema.ensureEntitlementTestSchema.run', () =>
 		db
 			.prepare(
@@ -55,10 +50,7 @@ export const ensureEntitlementTestSchema = Effect.fn(
 			)
 			.run(),
 	)
-	yield* legacy(
-		'test-schema.ensureEntitlementTestSchema.ensureUserStorageBucketsTestSchema',
-		() => ensureUserStorageBucketsTestSchema(db),
-	)
+	yield* ensureUserStorageBucketsTestSchema(db)
 	yield* ensureReferralProgramTestSchema(db)
 })
 

@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createTwoFilesPatch } from 'diff'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
@@ -73,7 +72,7 @@ const describeBinary = Effect.fn('package-publish-diff.describeBinary')(
 			)
 		}
 		return {
-			sha256: yield* legacy('sha256.sha256Hex', () => sha256Hex(bytes)),
+			sha256: yield* sha256Hex(bytes),
 			byteSize: bytes.byteLength,
 			wasm,
 		}

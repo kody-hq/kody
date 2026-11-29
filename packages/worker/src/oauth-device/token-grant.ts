@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -71,8 +70,7 @@ export const handleDeviceCodeTokenRequest = Effect.fn(
 	}
 	if (row.status === 'consumed') {
 		yield* Effect.forkDetach(
-			legacy('token-grant.handleDeviceCodeTokenRequest.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'oauth',
 					action: 'device_token',
@@ -81,7 +79,6 @@ export const handleDeviceCodeTokenRequest = Effect.fn(
 					clientId,
 					reason: 'device_code_reused',
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return {

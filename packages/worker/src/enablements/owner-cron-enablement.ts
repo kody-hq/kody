@@ -239,12 +239,10 @@ export const backfillOwnerCronEnablements = Effect.fn(
 		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	const db = input.env.APP_DB
 
-	const page = yield* legacy('enablements.listJobsPage', () =>
-		jobsData(input.env).listJobsPage({
+	const page = yield* jobsData(input.env).listJobsPage({
 			afterId: cursor,
 			limit,
-		}),
-	)
+		})
 
 	const counts: OwnerCronEnablementBackfillCounts = {
 		scanned: page.length,

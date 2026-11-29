@@ -133,13 +133,11 @@ const readStorageParity = Effect.fn('user-meter-parity.readStorageParity')(
 		// mirror is never read.
 		const d1Bytes = Math.max(
 			0,
-			yield* legacy('calculateUserD1StorageBytes', () =>
-				calculateUserD1StorageBytes({
+			yield* calculateUserD1StorageBytes({
 					db: input.db,
 					jobs: input.jobs,
 					userId: input.stableUserId,
 				}),
-			),
 		)
 		const meter = userMeterRpc({ env: input.env, userId: input.stableUserId })
 		const meterRead = yield* legacy('readStorageBytes', () =>

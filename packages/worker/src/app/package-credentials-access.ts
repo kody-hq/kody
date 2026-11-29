@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import type { PackageMappingScope } from '#worker/credentials/package-credential-mappings.ts'
@@ -25,14 +24,9 @@ export const loadPackageMappingScopeForViewer = Effect.fn(
 	kodyId: string
 }): Effect.fn.Return<PackageMappingScope | null, unknown> {
 	const { env, user } = input
-	const binding = yield* legacy('repo.loadOrgBindingForSlug', () =>
-		loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, input.username),
-	)
+	const binding = yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, input.username)
 	if (!binding) return null
-	return yield* legacy(
-		'package-mapping-scope-access.loadPackageMappingScopeForRequest',
-		() =>
-			loadPackageMappingScopeForRequest({
+	return yield* loadPackageMappingScopeForRequest({
 				env,
 				baseUrl: getAppBaseUrl({ env, requestUrl: input.request.url }),
 				request: deriveRequestContext({
@@ -41,6 +35,5 @@ export const loadPackageMappingScopeForViewer = Effect.fn(
 					orgBinding: binding,
 				}),
 				packageIdOrKodyId: input.kodyId,
-			}),
-	)
+			})
 })

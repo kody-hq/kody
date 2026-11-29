@@ -80,9 +80,7 @@ export const loadBuiltinDomainModule = Effect.fn(
 	if (!Object.hasOwn(builtinDomainModuleLoaders, name)) {
 		return yield* Effect.fail(new Error(`Unknown builtin domain "${name}"`))
 	}
-	return yield* legacy('isolateMemoByKey.loadBuiltinDomainModule', () =>
-		loadBuiltinDomainModuleMemo(name),
-	)
+	return yield* loadBuiltinDomainModuleMemo(name)
 })
 
 const loadBuiltinCapabilityHandler = Effect.fn(

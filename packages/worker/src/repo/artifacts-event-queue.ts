@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	settleQueueBatch,
 	type QueueDisposition,
@@ -20,15 +19,11 @@ export const handleArtifactsRepoEventsQueue = Effect.fn(
 		failureRetryDelaySeconds: unmatchedRetryDelaySeconds,
 		decide: (queueMessage) =>
 			Effect.gen(function* () {
-				const result = yield* legacy(
-					'repo.processCloudflareArtifactsRepoEvent',
-					() =>
-						processCloudflareArtifactsRepoEvent({
+				const result = yield* processCloudflareArtifactsRepoEvent({
 							env,
 							body: queueMessage.body,
 							waitUntil,
-						}),
-				)
+						})
 				switch (result.outcome) {
 					case 'invalid':
 					case 'ignored':

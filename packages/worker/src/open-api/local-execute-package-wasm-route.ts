@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { verifyLocalExecuteWasmGrant } from '#worker/package-runtime/local-execute-package-wasm-grant.ts'
 import { loadPackageWasmDeniedSha256s } from '#worker/package-runtime/package-wasm-denylist.ts'
@@ -47,13 +46,11 @@ export const handleLocalExecutePackageWasmRoute = Effect.fn(
 	)
 	if (
 		!sha256Pattern.test(sha256) ||
-		!(yield* legacy('open-api.verifyLocalExecuteWasmGrant', () =>
-			verifyLocalExecuteWasmGrant({
+		!(yield* verifyLocalExecuteWasmGrant({
 				env: input.env,
 				token: input.request.headers.get(packageWasmGrantHeader),
 				sha256,
-			}),
-		))
+			}))
 	) {
 		return yield* Effect.fail(
 			new ApiError({
@@ -64,9 +61,7 @@ export const handleLocalExecutePackageWasmRoute = Effect.fn(
 			}),
 		)
 	}
-	const denied = yield* legacy('open-api.loadPackageWasmDeniedSha256s', () =>
-		loadPackageWasmDeniedSha256s(input.env),
-	)
+	const denied = yield* loadPackageWasmDeniedSha256s(input.env)
 	if (denied.has(sha256)) {
 		return yield* Effect.fail(
 			new ApiError({
@@ -76,13 +71,11 @@ export const handleLocalExecutePackageWasmRoute = Effect.fn(
 			}),
 		)
 	}
-	const bytes = yield* legacy('open-api.readPackageWasmObject', () =>
-		readPackageWasmObject({
+	const bytes = yield* readPackageWasmObject({
 			env: input.env,
 			key: buildPackageWasmR2Key(sha256),
 			sha256,
-		}),
-	)
+		})
 	return new Response(bytes, {
 		headers: {
 			'Content-Type': 'application/wasm',

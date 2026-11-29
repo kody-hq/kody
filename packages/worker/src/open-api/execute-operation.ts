@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { executeRoutingInputFields } from '#worker/execution-contexts/execute-routing.ts'
 import { z } from 'zod'
@@ -69,8 +68,7 @@ export const executeOperationDefinition: NativeApiOperationDefinition = {
 		const args = parseNativeInput(executeHttpInputSchema, params)
 		const startedByLabel =
 			ctx.principal.kind === 'token' ? ctx.principal.token.name : null
-		const result = yield* legacy('open-api.runExecuteToolCall', () =>
-			runExecuteToolCall({
+		const result = yield* runExecuteToolCall({
 				env: ctx.env,
 				callerContext: ctx.callerContext,
 				loopbackExports: ctx.loopbackExports ?? ({} as Cloudflare.Exports),
@@ -79,8 +77,7 @@ export const executeOperationDefinition: NativeApiOperationDefinition = {
 				startedByLabel,
 				transportBudgetMs: openApiExecuteTransportBudgetMs,
 				detachedWorkLimitMs: detachedExecuteWorkLimitMs,
-			}),
-		)
+			})
 		// A denial-of-wallet ceiling refused the call before any module ran,
 		// so it is a 429 with Retry-After, not a module failure.
 		const rateLimit = (

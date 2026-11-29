@@ -4,7 +4,6 @@ import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
 import * as Semaphore from 'effect/Semaphore'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	kv,
 	outbound,
@@ -635,15 +634,11 @@ const readRefreshFamilySnapshotAtKey = Effect.fn(
 	if (!ciphertext) return null
 	const result3 = yield* Effect.gen(function* () {
 		const parsed = JSON.parse(
-			yield* legacy(
-				'oauth-refresh-family.readRefreshFamilySnapshotAtKey.decryptSecretValue',
-				() =>
-					decryptSecretValue(
+			yield* decryptSecretValue(
 						env,
 						ciphertext,
 						refreshFamilySecretContext(expected.userId, expected.grantId),
 					),
-			),
 		) as Partial<RefreshFamilySnapshot>
 		if (
 			parsed.userId !== expected.userId ||
@@ -687,15 +682,11 @@ const writeRefreshFamilySnapshot = Effect.fn(
 	'oauth-refresh-family.writeRefreshFamilySnapshot',
 )(function* (env: Env, snapshot: RefreshFamilySnapshot) {
 	if (!canPersistRefreshFamily(env)) return
-	const ciphertext = yield* legacy(
-		'oauth-refresh-family.writeRefreshFamilySnapshot.encryptSecretValue',
-		() =>
-			encryptSecretValue(
+	const ciphertext = yield* encryptSecretValue(
 				env,
 				JSON.stringify(snapshot),
 				refreshFamilySecretContext(snapshot.userId, snapshot.grantId),
-			),
-	)
+			)
 	yield* kv('oauth-refresh-family.writeRefreshFamilySnapshot.put', () =>
 		env.BUNDLE_ARTIFACTS_KV.put(
 			mcpOAuthRefreshFamilySnapshotKey(snapshot.userId, snapshot.grantId),
@@ -709,15 +700,11 @@ const writeRefreshFamilyReplay = Effect.fn(
 	'oauth-refresh-family.writeRefreshFamilyReplay',
 )(function* (env: Env, snapshot: RefreshFamilySnapshot, tokenHash: string) {
 	if (!canPersistRefreshFamily(env)) return
-	const ciphertext = yield* legacy(
-		'oauth-refresh-family.writeRefreshFamilyReplay.encryptSecretValue',
-		() =>
-			encryptSecretValue(
+	const ciphertext = yield* encryptSecretValue(
 				env,
 				JSON.stringify(snapshot),
 				refreshFamilySecretContext(snapshot.userId, snapshot.grantId),
-			),
-	)
+			)
 	yield* kv('oauth-refresh-family.writeRefreshFamilyReplay.put', () =>
 		env.BUNDLE_ARTIFACTS_KV.put(
 			mcpOAuthRefreshFamilyReplayKey(

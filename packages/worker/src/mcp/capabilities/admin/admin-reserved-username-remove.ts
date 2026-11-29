@@ -7,7 +7,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -46,13 +45,11 @@ export const adminReservedUsernameRemoveCapability = defineDomainCapability(
 					Effect.gen(function* () {
 						const admin = yield* resolveActingAdminPerson(ctx)
 						yield* Effect.gen(function* () {
-							yield* legacy('removeReservedUsernames', () =>
-								removeReservedUsernames({
+							yield* removeReservedUsernames({
 									env: ctx.env,
 									usernames: args.usernames,
 									updatedBy: admin.stableUserId,
-								}),
-							)
+								})
 						}).pipe(
 							catchThrown((error) =>
 								Effect.gen(function* () {
@@ -67,10 +64,7 @@ export const adminReservedUsernameRemoveCapability = defineDomainCapability(
 							),
 						)
 						return {
-							reservedUsernames: yield* legacy(
-								'loadReservedUsernameAdminSnapshot',
-								() => loadReservedUsernameAdminSnapshot(ctx.env),
-							),
+							reservedUsernames: yield* loadReservedUsernameAdminSnapshot(ctx.env),
 						}
 					}),
 					{

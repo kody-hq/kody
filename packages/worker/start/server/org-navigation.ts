@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -33,9 +32,7 @@ export const redirectAccountCredits = createServerFn({ method: 'GET' })
 					Effect.gen(function* () {
 						return yield* withWebsiteRead({}, ({ user, env, request }) =>
 							Effect.gen(function* () {
-								const slug = yield* legacy('personalUsageSlug', () =>
-									personalUsageSlug(env, user),
-								)
+								const slug = yield* personalUsageSlug(env, user)
 								return yield* Effect.fail(
 									redirect({
 										href: accountCreditsRedirectUrl(

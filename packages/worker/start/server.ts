@@ -60,9 +60,7 @@ export const renderNativeDocument = Effect.fn('server.renderNativeDocument')(
 		documentFailure?: { status: 403 | 404 | 500 },
 	) {
 		const nonce = crypto.randomUUID().replaceAll('-', '')
-		const response = yield* legacy('recordServerTiming', () =>
-			recordServerTiming('ssr', () => Promise.resolve(renderStart()), request),
-		)
+		const response = yield* recordServerTiming('ssr', () => Promise.resolve(renderStart()), request)
 		function renderStart() {
 			return startHandler(request, {
 				context: {

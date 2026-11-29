@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -43,9 +42,7 @@ export const loadAdminCommunityReports = createServerFn({ method: 'GET' })
 						head: loadDocumentHead('adminCommunityReports', data.returnTo),
 					}
 				}
-				const payload = yield* legacy('readAdminCommunityReportsData', () =>
-					readAdminCommunityReportsData(bindings, data),
-				)
+				const payload = yield* readAdminCommunityReportsData(bindings, data)
 				return {
 					forbidden: false as const,
 					payload,

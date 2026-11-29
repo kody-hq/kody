@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
@@ -239,8 +238,7 @@ export const runFleetPackageCodemodStep = Effect.fn(
 					...(scope != null ? { scope } : {}),
 				}
 			: undefined
-	const result = yield* legacy('runPackageCodemodStep', () =>
-		runPackageCodemodStep({
+	const result = yield* runPackageCodemodStep({
 			env: ctx.env,
 			baseUrl: ctx.callerContext.baseUrl,
 			initiatedByUserId: user.userId,
@@ -252,8 +250,7 @@ export const runFleetPackageCodemodStep = Effect.fn(
 			cursor: input.cursor,
 			limit: input.limit,
 			revertOfRunId: input.revertOfRunId,
-		}),
-	)
+		})
 	return {
 		...result,
 		nextStep: createPackageCodemodNextStep(result),

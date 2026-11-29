@@ -6,7 +6,6 @@ import {
 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { buildPlatformFeedbackOutcomeEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
@@ -224,8 +223,7 @@ export const sendPlatformFeedbackOutcomeEmail = Effect.fn(
 		acknowledgementMessageId,
 		fallbackSubject: email.subject,
 	})
-	const sendResult = yield* legacy('sendGatedTransactionalEmail', () =>
-		sendGatedTransactionalEmail({
+	const sendResult = yield* sendGatedTransactionalEmail({
 			db: input.env.APP_DB,
 			config: {
 				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -242,8 +240,7 @@ export const sendPlatformFeedbackOutcomeEmail = Effect.fn(
 				text: email.text,
 				...(followUp.headers ? { headers: followUp.headers } : {}),
 			},
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
 				const failure = Cause.squash(cause)

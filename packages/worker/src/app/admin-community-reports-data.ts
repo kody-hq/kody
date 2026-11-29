@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AdminCommunityReportsLoaderData } from '#universal/loader-data.ts'
 import { listCommunityReports } from '#worker/community/service.ts'
 import type { CommunityReportRecord } from '#worker/community/types.ts'
@@ -49,22 +48,15 @@ const loadAdminCommunityReports = Effect.fn(
 	statusFilter: string,
 ): Effect.fn.Return<Array<AdminCommunityReportListItem>, unknown> {
 	if (statusFilter === 'all') {
-		const reports = yield* legacy(
-			'admin-community-reports-data.listCommunityReports',
-			() => listCommunityReports({ env }),
-		)
+		const reports = yield* listCommunityReports({ env })
 		return reports.map(toAdminCommunityReportListItem)
 	}
 
 	const status = readReportStatusFilter(statusFilter)
-	const reports = yield* legacy(
-		'admin-community-reports-data.listCommunityReports',
-		() =>
-			listCommunityReports({
+	const reports = yield* listCommunityReports({
 				env,
 				status,
-			}),
-	)
+			})
 	return reports.map(toAdminCommunityReportListItem)
 })
 

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { TipsUnsubscribeResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
@@ -35,21 +34,16 @@ export const executeUnsubscribeTips = Effect.fn(
 	env: Env
 	token: string | null
 }): Effect.fn.Return<TipsUnsubscribeResult, unknown> {
-	const claims = yield* legacy(
-		'unsubscribe-tips.executeUnsubscribeTips.verifyTipsUnsubscribeToken',
-		() =>
-			verifyTipsUnsubscribeToken({
+	const claims = yield* verifyTipsUnsubscribeToken({
 				env,
 				token,
-			}),
-	)
+			})
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!claims) {
 		const reason = token?.trim() ? 'invalid_token' : 'missing_token'
 		yield* Effect.forkDetach(
-			legacy('unsubscribe-tips.executeUnsubscribeTips.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'tips_unsubscribe',
@@ -58,7 +52,6 @@ export const executeUnsubscribeTips = Effect.fn(
 					path: '/unsubscribe/tips',
 					reason,
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return {
@@ -69,17 +62,12 @@ export const executeUnsubscribeTips = Effect.fn(
 		}
 	}
 
-	const result = yield* legacy(
-		'unsubscribe-tips.executeUnsubscribeTips.optOutTipsEmails',
-		() =>
-			optOutTipsEmails({
+	const result = yield* optOutTipsEmails({
 				db: env.APP_DB,
 				userId: claims.userId,
-			}),
-	)
+			})
 	yield* Effect.forkDetach(
-		legacy('unsubscribe-tips.executeUnsubscribeTips.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'tips_unsubscribe',
@@ -92,7 +80,6 @@ export const executeUnsubscribeTips = Effect.fn(
 						? 'opted_out'
 						: 'user_not_found',
 			}),
-		),
 		{ startImmediately: true },
 	)
 

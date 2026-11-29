@@ -7,7 +7,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -76,12 +75,10 @@ export const adminDeadLetterQueuePurgeCapability = defineDomainCapability(
 							}
 							const purged: Awaited<
 								ReturnType<typeof purgeParkedDeadLetterMessages>
-							> = yield* legacy('purgeParkedDeadLetterMessages', () =>
-								purgeParkedDeadLetterMessages(ctx.env.APP_DB, {
+							> = yield* purgeParkedDeadLetterMessages(ctx.env.APP_DB, {
 									deadLetterQueue: queue.name,
 									limit: deadLetterPurgeBatchSize,
-								}),
-							).pipe(
+								}).pipe(
 								catchThrown((error) =>
 									Effect.gen(function* () {
 										reportDeadLetterFailure({
@@ -102,8 +99,7 @@ export const adminDeadLetterQueuePurgeCapability = defineDomainCapability(
 								yield* Effect.forEach(
 									messageIds.slice(i, i + auditWriteChunkSize),
 									(messageId) =>
-										legacy('logAuditEvent', () =>
-											logAuditEvent({
+										logAuditEvent({
 												db: auditDatabaseFromEnv(ctx.env),
 												category: 'admin',
 												action: 'adminDeadLetterQueuePurge',
@@ -116,7 +112,6 @@ export const adminDeadLetterQueuePurgeCapability = defineDomainCapability(
 													outcome: 'purged',
 												}),
 											}),
-										),
 									{ concurrency: 'unbounded', discard: true },
 								)
 							}

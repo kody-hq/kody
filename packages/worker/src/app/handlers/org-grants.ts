@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	AuthenticatedAppUser,
@@ -72,8 +71,7 @@ export const grantRevokeAllowed = Effect.fn('org-grants.grantRevokeAllowed')(
 		const { resourceType } = grant
 		if (!isGrantResourceType(resourceType)) return false
 		return yield* Effect.gen(function* () {
-			yield* legacy('org-grants.grantRevokeAllowed.authorizeGrantRevoke', () =>
-				authorizeGrantRevoke(
+			yield* authorizeGrantRevoke(
 					{
 						env,
 						callerContext: {
@@ -83,8 +81,7 @@ export const grantRevokeAllowed = Effect.fn('org-grants.grantRevokeAllowed')(
 					},
 					resourceType,
 					grant.resourceId,
-				),
-			)
+				)
 			return true
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -106,14 +103,8 @@ export const loadOrgGrantsData = Effect.fn('org-grants.loadOrgGrantsData')(
 		user: AuthenticatedAppUser
 		org: ManagedOrg
 	}): Effect.fn.Return<OrgGrantsLoaderData, unknown> {
-		const canManage = yield* legacy(
-			'org-grants.loadOrgGrantsData.orgHasPermission',
-			() => orgHasPermission(input.env, input.user, 'member:write'),
-		)
-		const grants = yield* legacy(
-			'org-grants.loadOrgGrantsData.listOrgGrantsForView',
-			() => listOrgGrantsForView(input.env.APP_DB, input.org.id),
-		)
+		const canManage = yield* orgHasPermission(input.env, input.user, 'member:write')
+		const grants = yield* listOrgGrantsForView(input.env.APP_DB, input.org.id)
 		return {
 			ok: true as const,
 			org: input.org,
@@ -191,9 +182,7 @@ const listGrantTeams = Effect.fn('org-grants.listGrantTeams')(function* (
 			.map((grant) => grant.subjectId),
 	)
 	if (!input.includeEveryone && granted.size === 0) return []
-	const teams = yield* legacy('org-grants.listGrantTeams.listTeams', () =>
-		listTeams(db, input.orgId),
-	)
+	const teams = yield* listTeams(db, input.orgId)
 	return teams
 		.filter((team) => input.includeEveryone || granted.has(team.id))
 		.map((team) => ({
@@ -218,12 +207,8 @@ const listGrantSubjects = Effect.fn('org-grants.listGrantSubjects')(function* (
 ): Effect.fn.Return<Array<OrgGrantSubjectView>, unknown> {
 	const [members, outside] = yield* Effect.all(
 		[
-			legacy('org-grants.listGrantSubjects.listOrgMembers', () =>
-				listOrgMembers(db, input.orgId),
-			),
-			legacy('org-grants.listGrantSubjects.listOutsideCollaborators', () =>
-				listOutsideCollaborators(db, input.orgId),
-			),
+			listOrgMembers(db, input.orgId),
+			listOutsideCollaborators(db, input.orgId),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -271,12 +256,8 @@ const listGrantPeople = Effect.fn('org-grants.listGrantPeople')(function* (
 ): Effect.fn.Return<Array<OrgGrantPersonView>, unknown> {
 	const [members, outside] = yield* Effect.all(
 		[
-			legacy('org-grants.listGrantPeople.listOrgMembers', () =>
-				listOrgMembers(db, orgId),
-			),
-			legacy('org-grants.listGrantPeople.listOutsideCollaborators', () =>
-				listOutsideCollaborators(db, orgId),
-			),
+			listOrgMembers(db, orgId),
+			listOutsideCollaborators(db, orgId),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -311,17 +292,13 @@ export const revokeOrganizationGrant = Effect.fn(
 	grantId?: unknown
 	orgSlug?: string
 }) {
-	const access = yield* legacy(
-		'org-grants.revokeOrganizationGrant.resolveOrgManagementAccess',
-		() =>
-			resolveOrgManagementAccess({
+	const access = yield* resolveOrgManagementAccess({
 				request,
 				orgSlug,
 				env,
 				user,
 				permission: 'member:write',
-			}),
-	)
+			})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -370,9 +347,7 @@ const revokeOneGrant = Effect.fn('org-grants.revokeOneGrant')(function* ({
 	{ ok: true } | { ok: false; error: string; status: number },
 	unknown
 > {
-	const grant = yield* legacy('org-grants.revokeOneGrant.getGrantById', () =>
-		getGrantById({ db: env.APP_DB, orgId, grantId }),
-	)
+	const grant = yield* getGrantById({ db: env.APP_DB, orgId, grantId })
 	if (!grant || !isGrantResourceType(grant.resourceType)) {
 		return {
 			ok: false as const,
@@ -382,8 +357,7 @@ const revokeOneGrant = Effect.fn('org-grants.revokeOneGrant')(function* ({
 	}
 	const { resourceType } = grant
 	const outcome2 = yield* Effect.gen(function* () {
-		yield* legacy('org-grants.revokeOneGrant.authorizeGrantRevoke', () =>
-			authorizeGrantRevoke(
+		yield* authorizeGrantRevoke(
 				{
 					env,
 					callerContext: {
@@ -393,8 +367,7 @@ const revokeOneGrant = Effect.fn('org-grants.revokeOneGrant')(function* ({
 				},
 				resourceType,
 				grant.resourceId,
-			),
-		)
+			)
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -424,14 +397,12 @@ const revokeOneGrant = Effect.fn('org-grants.revokeOneGrant')(function* ({
 	)
 	if (outcome2) return outcome2.value
 	const outcome3 = yield* Effect.gen(function* () {
-		yield* legacy('org-grants.revokeOneGrant.softDeleteGrant', () =>
-			softDeleteGrant({
+		yield* softDeleteGrant({
 				db: env.APP_DB,
 				orgId,
 				grantId: grant.id,
 				audit: orgAuditWriterFromRequest(env, user.request),
-			}),
-		)
+			})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -470,17 +441,13 @@ export const revokeOrganizationGrants = Effect.fn(
 	grantIds: ReadonlyArray<string>
 	orgSlug?: string
 }) {
-	const access = yield* legacy(
-		'org-grants.revokeOrganizationGrants.resolveOrgManagementAccess',
-		() =>
-			resolveOrgManagementAccess({
+	const access = yield* resolveOrgManagementAccess({
 				request,
 				orgSlug,
 				env,
 				user,
 				permission: 'member:write',
-			}),
-	)
+			})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -548,12 +515,8 @@ const listOrgWideReadSubjects = Effect.fn('org-grants.listOrgWideReadSubjects')(
 		}
 		const [members, teams] = yield* Effect.all(
 			[
-				legacy('org-grants.listOrgWideReadSubjects.listOrgMembers', () =>
-					listOrgMembers(db, orgId),
-				),
-				legacy('org-grants.listOrgWideReadSubjects.listTeams', () =>
-					listTeams(db, orgId),
-				),
+				listOrgMembers(db, orgId),
+				listTeams(db, orgId),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -705,17 +668,13 @@ const setOrganizationAccess = Effect.fn('org-grants.setOrganizationAccess')(
 		kind: OrganizationAccessKind,
 	) {
 		const config = organizationAccessKinds[kind]
-		const access = yield* legacy(
-			'org-grants.setOrganizationAccess.resolveOrgManagementAccess',
-			() =>
-				resolveOrgManagementAccess({
+		const access = yield* resolveOrgManagementAccess({
 					request,
 					orgSlug,
 					env,
 					user,
 					permission: 'member:write',
-				}),
-		)
+				})
 		if (!access.ok) {
 			return operationResult(
 				{ ok: false as const, error: access.error },
@@ -762,18 +721,14 @@ const setOrganizationAccess = Effect.fn('org-grants.setOrganizationAccess')(
 			env,
 			callerContext: { user: user.mcpUser, request: user.request },
 		}
-		const existing = yield* legacy(
-			'org-grants.setOrganizationAccess.listGrants',
-			() =>
-				listGrants({
+		const existing = yield* listGrants({
 					db: env.APP_DB,
 					orgId: access.org.id,
 					resourceType: 'org',
 					resourceId: access.org.id,
 					subjectType: subject.type,
 					subjectId: subject.id,
-				}),
-		)
+				})
 		const keptFrom = (grants: typeof existing) =>
 			grants
 				.flatMap((grant) => grant.permissions)
@@ -801,39 +756,27 @@ const setOrganizationAccess = Effect.fn('org-grants.setOrganizationAccess')(
 			)
 		}
 		const outcome4 = yield* Effect.gen(function* () {
-			yield* legacy(
-				'org-grants.setOrganizationAccess.authorizeGrantTarget',
-				() => authorizeGrantTarget(ctx, 'org', access.org.id),
-			)
+			yield* authorizeGrantTarget(ctx, 'org', access.org.id)
 			if (permissions.length === 0) {
 				// Unchecking the last box clears a grant that held only these.
 				for (const grant of existing) {
-					yield* legacy(
-						'org-grants.setOrganizationAccess.softDeleteGrant',
-						() =>
-							softDeleteGrant({
+					yield* softDeleteGrant({
 								db: env.APP_DB,
 								orgId: access.org.id,
 								grantId: grant.id,
 								audit: orgAuditWriterFromRequest(env, user.request),
-							}),
-					)
+							})
 				}
 				return {
 					value: operationResult({ ok: true as const, permissions: chosen }),
 				}
 			}
-			const resolved = yield* legacy(
-				'org-grants.setOrganizationAccess.resolveAuthorizedGrantPermissions',
-				() =>
-					resolveAuthorizedGrantPermissions(ctx, {
+			const resolved = yield* resolveAuthorizedGrantPermissions(ctx, {
 						family: 'org',
 						permissions,
 						alreadyHeld: liveKept,
-					}),
-			)
-			yield* legacy('org-grants.setOrganizationAccess.upsertGrant', () =>
-				upsertGrant({
+					})
+			yield* upsertGrant({
 					db: env.APP_DB,
 					orgId: access.org.id,
 					resourceType: 'org',
@@ -844,8 +787,7 @@ const setOrganizationAccess = Effect.fn('org-grants.setOrganizationAccess')(
 					permissions: resolved,
 					createdByUserId: user.mcpUser.userId,
 					audit: orgAuditWriterFromRequest(env, user.request),
-				}),
-			)
+				})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {

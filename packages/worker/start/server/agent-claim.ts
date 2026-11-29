@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { getStartRequestEnv } from './request-env.ts'
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
@@ -94,9 +93,7 @@ export const loadAgentClaimPage = createServerFn({ method: 'GET' })
 				}
 				const attemptToken = params.get('claim_attempt_token')?.trim() || null
 				if (!attemptToken) return { kind: 'not_found' }
-				const user = yield* legacy('readAuthenticatedAppUser', () =>
-					readAuthenticatedAppUser(request, env),
-				)
+				const user = yield* readAuthenticatedAppUser(request, env)
 				if (!user) {
 					const redirectTo = new URL('/agent/claim', request.url)
 					redirectTo.searchParams.set('claim_attempt_token', attemptToken)
@@ -105,13 +102,11 @@ export const loadAgentClaimPage = createServerFn({ method: 'GET' })
 						redirectTo: `${redirectTo.pathname}${redirectTo.search}`,
 					}
 				}
-				const lookup = yield* legacy('lookupAgentClaim', () =>
-					lookupAgentClaim({
+				const lookup = yield* lookupAgentClaim({
 						env,
 						user: { personId: user.mcpUser.userId, email: user.email },
 						attemptToken,
-					}),
-				)
+					})
 				if (lookup.kind === 'not_found') return { kind: 'not_found' }
 				if (lookup.kind === 'email_mismatch') {
 					return {

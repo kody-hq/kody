@@ -123,20 +123,17 @@ export const emailReplyCapability = defineDomainCapability(
 						new McpCallerError(`Email message not found: ${args.message_id}`),
 					)
 				for (const permission of ['email:read', 'email:send'] as const) {
-					yield* legacy('authorizeEmailMessageInbox', () =>
-						authorizeEmailMessageInbox({
+					yield* authorizeEmailMessageInbox({
 							env: ctx.env,
 							request: ctx.callerContext.request,
 							ownerId: emailOwnerOrgId(ctx, user),
 							message: original,
 							permission,
-						}),
-					)
+						})
 				}
 				// The recipient is derived from the stored message inside
 				// sendOutboundEmail; this capability never chooses it.
-				const result = yield* legacy('sendOutboundEmail', () =>
-					sendOutboundEmail({
+				const result = yield* sendOutboundEmail({
 						env: ctx.env,
 						userId: emailOwnerOrgId(ctx, user),
 						actorPersonId: user.userId,
@@ -163,8 +160,7 @@ export const emailReplyCapability = defineDomainCapability(
 						),
 						threadId: original.threadId,
 						inboxId: original.inboxId,
-					}),
-				)
+					})
 				if (result.status === 'failed') {
 					return yield* Effect.fail(
 						new Error(

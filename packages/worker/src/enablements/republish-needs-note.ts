@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
@@ -35,18 +34,14 @@ export const republishedNeedsNote = Effect.fn(
 	if (input.needs.length === 0) return null
 	const sourceId = input.sourceId
 	const saved = sourceId
-		? yield* legacy('enablements.getSavedPackageBySourceId', () =>
-				getSavedPackageBySourceId(input.env.APP_DB, {
+		? yield* getSavedPackageBySourceId(input.env.APP_DB, {
 					userId: input.userId,
 					sourceId,
-				}),
-			)
-		: yield* legacy('enablements.getSavedPackageByName', () =>
-				getSavedPackageByName(input.env.APP_DB, {
+				})
+		: yield* getSavedPackageByName(input.env.APP_DB, {
 					userId: input.userId,
 					name: input.packageName,
-				}),
-			)
+				})
 	if (!saved) return null
 	const row = yield* d1('enablements.republishedNeedsNoteDb', () =>
 		input.env.APP_DB.prepare(
@@ -59,13 +54,11 @@ export const republishedNeedsNote = Effect.fn(
 	const live = row?.live ?? 0
 	if (live === 0) return null
 	const before = new Set(
-		(yield* legacy('enablements.loadPublishedCredentialNeeds', () =>
-			loadPublishedCredentialNeeds({
+		(yield* loadPublishedCredentialNeeds({
 				env: input.env,
 				userId: saved.userId,
 				sourceId: saved.sourceId,
-			}),
-		))
+			}))
 			.filter((need) => !isSecretProviderNeed(need))
 			.map((need) => need.key),
 	)

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -58,16 +57,12 @@ export const metaSetMcpServerInstructionsCapability = defineDomainCapability(
 		handler(args, ctx: CapabilityContext) {
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
-				yield* legacy('saveMcpUserServerInstructions', () =>
-					saveMcpUserServerInstructions(
+				yield* saveMcpUserServerInstructions(
 						ctx.env.APP_DB,
 						user.userId,
 						args.instructions,
-					),
-				)
-				const stored = yield* legacy('getMcpUserServerInstructions', () =>
-					getMcpUserServerInstructions(ctx.env.APP_DB, user.userId),
-				)
+					)
+				const stored = yield* getMcpUserServerInstructions(ctx.env.APP_DB, user.userId)
 				const assembly = describeUserMcpServerInstructionOverlay({
 					overlay: stored,
 				})

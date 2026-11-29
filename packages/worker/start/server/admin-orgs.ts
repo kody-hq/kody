@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -47,9 +46,7 @@ export const loadAdminOrgs = createServerFn({ method: 'GET' })
 				if (!user) return { forbidden: true as const, head }
 				return {
 					forbidden: false as const,
-					payload: yield* legacy('readAdminOrgsData', () =>
-						readAdminOrgsData(bindings.APP_DB, data),
-					),
+					payload: yield* readAdminOrgsData(bindings.APP_DB, data),
 					head,
 				}
 			}),
@@ -92,9 +89,7 @@ export const loadAdminOrg = createServerFn({ method: 'GET' })
 				if (!user) return { forbidden: true as const, head }
 				return {
 					forbidden: false as const,
-					payload: yield* legacy('loadAdminOrgDetail', () =>
-						loadAdminOrgDetail(bindings, { slug: data.slug }),
-					),
+					payload: yield* loadAdminOrgDetail(bindings, { slug: data.slug }),
 					head,
 				}
 			}),
@@ -134,8 +129,7 @@ export const loadAdminOrgSeatQuantityReport = createServerFn({
 					return yield* Effect.fail(new Error('Admin access required.'))
 				return yield* Effect.gen(function* () {
 					const effectValue1 = yield* Clock.currentTimeMillis
-					return yield* legacy('buildSeatQuantityReport', () =>
-						buildSeatQuantityReport({
+					return yield* buildSeatQuantityReport({
 							db: bindings.APP_DB,
 							env: bindings,
 							since: new Date(
@@ -144,8 +138,7 @@ export const loadAdminOrgSeatQuantityReport = createServerFn({
 							checkStripe: data.checkStripe,
 							limit: data.limit,
 							offset: data.offset,
-						}),
-					)
+						})
 				})
 			}),
 		),

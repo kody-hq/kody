@@ -1,7 +1,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -105,9 +104,7 @@ const getCookies = Effect.fn('package-app-device-sign-in.getCookies')(
 			)
 		}
 		if (cachedCookies?.sourceSecret === secret) return cachedCookies
-		const derived = yield* legacy('sha256.sha256Base64Url', () =>
-			sha256Base64Url(`${cookieSecretPurpose}:${secret}`),
-		)
+		const derived = yield* sha256Base64Url(`${cookieSecretPurpose}:${secret}`)
 		const shared = {
 			httpOnly: true,
 			sameSite: 'Lax' as const,
@@ -367,23 +364,17 @@ export const createPackageAppDeviceSignIn = Effect.fn(
 }): Effect.fn.Return<Response, unknown> {
 	const { request, env, validated } = input
 	const ip = getRequestIp(request) ?? 'unknown'
-	const limit = yield* legacy('rate-limit.checkRateLimit', () =>
-		checkRateLimit(
+	const limit = yield* checkRateLimit(
 			env.APP_DB,
 			`oauth-device:start:ip:${ip}`,
 			deviceAuthorizationStartRateLimit,
-		),
-	)
+		)
 	if (!limit.allowed) return seeOther(devicePagePath('rate_limited'))
 
 	const now = nowSeconds()
-	yield* legacy('store.purgeExpiredDeviceAuthorizations', () =>
-		purgeExpiredDeviceAuthorizations(env.APP_DB, now),
-	)
+	yield* purgeExpiredDeviceAuthorizations(env.APP_DB, now)
 	const deviceCode = generateDeviceCode()
-	const deviceCodeHash = yield* legacy('device-grant.hashDeviceCode', () =>
-		hashDeviceCode(deviceCode),
-	)
+	const deviceCodeHash = yield* hashDeviceCode(deviceCode)
 	const requestJson: PackageAppDeviceRequest = {
 		v: 1,
 		state: validated.state,
@@ -393,8 +384,7 @@ export const createPackageAppDeviceSignIn = Effect.fn(
 	}
 	let inserted = false
 	for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
-		inserted = yield* legacy('store.insertDeviceAuthorization', () =>
-			insertDeviceAuthorization(env.APP_DB, {
+		inserted = yield* insertDeviceAuthorization(env.APP_DB, {
 				id: crypto.randomUUID(),
 				device_code_hash: deviceCodeHash,
 				user_code: generateUserCode(),
@@ -407,8 +397,7 @@ export const createPackageAppDeviceSignIn = Effect.fn(
 				expires_at: now + deviceCodeTtlSeconds,
 				kind: 'package_app',
 				request_json: JSON.stringify(requestJson),
-			}),
-		)
+			})
 	}
 	if (!inserted) {
 		return new Response('Could not allocate a sign-in code. Try again.', {
@@ -437,13 +426,8 @@ const readDeviceRow = Effect.fn('package-app-device-sign-in.readDeviceRow')(
 	function* (request: Request, env: Env) {
 		const deviceCode = yield* readDeviceCode(request, env)
 		if (!deviceCode) return null
-		const hash = yield* legacy('device-grant.hashDeviceCode', () =>
-			hashDeviceCode(deviceCode),
-		)
-		const row = yield* legacy(
-			'store.findDeviceAuthorizationByDeviceCodeHash',
-			() => findDeviceAuthorizationByDeviceCodeHash(env.APP_DB, hash),
-		)
+		const hash = yield* hashDeviceCode(deviceCode)
+		const row = yield* findDeviceAuthorizationByDeviceCodeHash(env.APP_DB, hash)
 		return row?.kind === 'package_app' ? row : null
 	},
 )
@@ -583,9 +567,7 @@ export const handlePackageAppDeviceSignInDocument = Effect.fn(
 	if (row.status !== 'approved') return { pending: false }
 	const secure = isSecureRequest(request)
 	if (
-		!(yield* legacy('store.consumeApprovedDeviceAuthorization', () =>
-			consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now),
-		))
+		!(yield* consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))
 	) {
 		return { pending: false }
 	}

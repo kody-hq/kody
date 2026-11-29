@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -77,10 +76,7 @@ const listWebhookItems = Effect.fn('package-webhooks-data.listWebhookItems')(
 			env: input.env,
 			requestUrl: input.requestUrl,
 		})
-		const { webhooks, orphanedEndpoints } = yield* legacy(
-			'service.listWebhooksForUser',
-			() =>
-				listWebhooksForUser({
+		const { webhooks, orphanedEndpoints } = yield* listWebhooksForUser({
 					env: input.env,
 					request: input.user.request,
 					baseUrl,
@@ -89,8 +85,7 @@ const listWebhookItems = Effect.fn('package-webhooks-data.listWebhookItems')(
 						user: input.user.mcpUser,
 					}),
 					kodyId: input.kodyId,
-				}),
-		)
+				})
 		return {
 			webhooks: webhooks.map(toPackageWebhookListItem),
 			orphanedEndpoints: orphanedEndpoints.map((endpoint) => ({

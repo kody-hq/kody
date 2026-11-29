@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { adminUsersReadInput } from './admin-users-input.ts'
@@ -47,12 +46,8 @@ const adminContext = Effect.fn('admin-controls.adminContext')(function* (
 	const request = getRequest()
 	setResponseHeader('Cache-Control', 'private, no-store')
 	const actor = permission
-		? yield* legacy('requireUserWithPermission', () =>
-				auth.requireUserWithPermission(request, bindings, permission),
-			)
-		: yield* legacy('requireUserWithRole', () =>
-				auth.requireUserWithRole(request, bindings, 'admin'),
-			)
+		? yield* auth.requireUserWithPermission(request, bindings, permission)
+		: yield* auth.requireUserWithRole(request, bindings, 'admin')
 	return { env: bindings, request, actor }
 })
 
@@ -66,9 +61,7 @@ export const readAdminOrgLimits = createServerFn({ method: 'GET' })
 					'../../src/admin/org-limit-overrides.ts',
 					() => import('../../src/admin/org-limit-overrides.ts'),
 				)
-				return yield* legacy('loadAdminOrgLimits', () =>
-					loadAdminOrgLimits({ db: env.APP_DB, target: data }),
-				)
+				return yield* loadAdminOrgLimits({ db: env.APP_DB, target: data })
 			}),
 		),
 	)
@@ -124,15 +117,13 @@ export const updateAdminOrgLimits = createServerFn({ method: 'POST' })
 							return { ...change, key }
 						})
 						return {
-							...(yield* legacy('applyAdminOrgLimitOverrideChanges', () =>
-								applyAdminOrgLimitOverrideChanges({
+							...(yield* applyAdminOrgLimitOverrideChanges({
 									db: env.APP_DB,
 									audit: orgAuditWriterFromRequest(env, actor.request),
 									target: { orgId: data.orgId },
 									changes,
 									reason: data.reason,
-								}),
-							)),
+								})),
 						}
 					}),
 				)
@@ -179,8 +170,7 @@ export const setAdminOrgPlan = createServerFn({ method: 'POST' })
 							],
 							{ concurrency: 'unbounded' },
 						)
-						return yield* legacy('setAdminOrgPlan', () =>
-							setAdminOrgPlan({
+						return yield* setAdminOrgPlan({
 								env,
 								audit: orgAuditWriterFromRequest(env, actor.request),
 								target: { orgId: data.orgId },
@@ -191,8 +181,7 @@ export const setAdminOrgPlan = createServerFn({ method: 'POST' })
 									ip: getRequestIp(request) ?? undefined,
 									path: '/admin/orgs',
 								},
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -238,8 +227,7 @@ export const grantAdminCreditsToOrg = createServerFn({ method: 'POST' })
 							],
 							{ concurrency: 'unbounded' },
 						)
-						return yield* legacy('grantAdminCreditsToOrg', () =>
-							grantAdminCreditsToOrg({
+						return yield* grantAdminCreditsToOrg({
 								env,
 								audit: orgAuditWriterFromRequest(env, actor.request),
 								target: { orgId: data.orgId },
@@ -254,8 +242,7 @@ export const grantAdminCreditsToOrg = createServerFn({ method: 'POST' })
 									ip: getRequestIp(request) ?? undefined,
 									path: '/admin/orgs',
 								},
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -301,8 +288,7 @@ export const setAdminOrgCreditEligibility = createServerFn({ method: 'POST' })
 							],
 							{ concurrency: 'unbounded' },
 						)
-						return yield* legacy('setAdminOrgCreditEligibility', () =>
-							setAdminOrgCreditEligibility({
+						return yield* setAdminOrgCreditEligibility({
 								env,
 								audit: orgAuditWriterFromRequest(env, actor.request),
 								target: { orgId: data.orgId },
@@ -313,8 +299,7 @@ export const setAdminOrgCreditEligibility = createServerFn({ method: 'POST' })
 									ip: getRequestIp(request) ?? undefined,
 									path: '/admin/orgs',
 								},
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -360,8 +345,7 @@ export const setAdminOrgCompedSeats = createServerFn({ method: 'POST' })
 							],
 							{ concurrency: 'unbounded' },
 						)
-						return yield* legacy('setAdminOrgCompedSeats', () =>
-							setAdminOrgCompedSeats({
+						return yield* setAdminOrgCompedSeats({
 								env,
 								audit: orgAuditWriterFromRequest(env, actor.request),
 								target: { orgId: data.orgId },
@@ -372,8 +356,7 @@ export const setAdminOrgCompedSeats = createServerFn({ method: 'POST' })
 									ip: getRequestIp(request) ?? undefined,
 									path: '/admin/orgs',
 								},
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -390,9 +373,7 @@ export const readAdminUsersPage = createServerFn({ method: 'GET' })
 					'../../src/admin/users-data.ts',
 					() => import('../../src/admin/users-data.ts'),
 				)
-				return yield* legacy('readAdminUsersData', () =>
-					readAdminUsersData(env, data),
-				)
+				return yield* readAdminUsersData(env, data)
 			}),
 		),
 	)
@@ -420,9 +401,7 @@ export const readAdminUserUsage = createServerFn({ method: 'GET' })
 				const stableUserId = parsePersonId(data.stableUserId)
 				if (!stableUserId)
 					return yield* Effect.fail(new Error('stableUserId is required.'))
-				const payload = yield* legacy('loadAdminUserUsageData', () =>
-					loadAdminUserUsageData(env, stableUserId),
-				)
+				const payload = yield* loadAdminUserUsageData(env, stableUserId)
 				if (!payload) return yield* Effect.fail(new Error('User not found.'))
 				return payload
 			}),
@@ -444,9 +423,7 @@ export const readAdminCodemodItems = createServerFn({ method: 'GET' })
 					'../../src/admin/codemods-operations.ts',
 					() => import('../../src/admin/codemods-operations.ts'),
 				)
-				return yield* legacy('readAdminCodemodRunItems', () =>
-					readAdminCodemodRunItems(env, data),
-				)
+				return yield* readAdminCodemodRunItems(env, data)
 			}),
 		),
 	)
@@ -463,9 +440,7 @@ export const readAdminFileStorageQuota = createServerFn({ method: 'GET' })
 					'../../src/admin/file-storage-quotas.ts',
 					() => import('../../src/admin/file-storage-quotas.ts'),
 				)
-				return yield* legacy('readAdminFileQuota', () =>
-					readAdminFileQuota(env, data.orgId),
-				)
+				return yield* readAdminFileQuota(env, data.orgId)
 			}),
 		),
 	)
@@ -491,9 +466,7 @@ export const updateAdminFileStorageQuota = createServerFn({ method: 'POST' })
 							'../../src/admin/file-storage-quotas.ts',
 							() => import('../../src/admin/file-storage-quotas.ts'),
 						)
-						return yield* legacy('updateAdminFileQuota', () =>
-							updateAdminFileQuota({ env, actor, ...data }),
-						)
+						return yield* updateAdminFileQuota({ env, actor, ...data })
 					}),
 				)
 			}),

@@ -2,7 +2,6 @@
 import { waitUntil } from 'cloudflare:workers'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
 import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
@@ -68,14 +67,12 @@ export function recordLegacyFill(input: {
 					? 'package'
 					: 'execute'
 	const event = { orgId, action: legacyFillAuditAction, result: input.result }
-	const work = legacy('logOrgAuditEvent', () =>
-		logOrgAuditEvent({
+	const work = logOrgAuditEvent({
 			...event,
 			db,
 			resourceId: input.packageStamp?.packageId ?? null,
 			details: { surface, mode: input.mode, counts },
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				reportOrgAuditWriteFailure(

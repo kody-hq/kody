@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -56,14 +55,12 @@ const readGrantedPersonalConfig: (input: {
 	const { env, callerContext, name } = input
 	const request = callerContext.request ?? null
 	const orgId = ownerIdFromCaller(callerContext)
-	const lookup = yield* legacy('findIntegrationLookupByName', () =>
-		findIntegrationLookupByName({
+	const lookup = yield* findIntegrationLookupByName({
 			env,
 			orgId,
 			actor: request,
 			name,
-		}),
-	)
+		})
 	if (lookup.owner !== 'personal' || !lookup.credentialId) return null
 	requireMcpUser(callerContext)
 	yield* assertCallerCanAccessCapability(callerContext, input.integrationGet, {
@@ -74,15 +71,13 @@ const readGrantedPersonalConfig: (input: {
 			Effect.gen(function* () {
 				// The gateway resolver's personal checks: integration:use token scope,
 				// live grant to the run org, actor is the owner, live org binding.
-				yield* legacy('authorizePersonalIntegrationLookup', () =>
-					authorizePersonalIntegrationLookup({
+				yield* authorizePersonalIntegrationLookup({
 						env,
 						orgId,
 						actor: request,
 						credentialId: lookup.credentialId,
 						name,
-					}),
-				)
+					})
 			}),
 		)
 		if (Exit.isFailure(tryExit)) {
@@ -96,19 +91,15 @@ const readGrantedPersonalConfig: (input: {
 			return yield* Effect.fail(error)
 		}
 	}
-	yield* legacy('assertCanUseIntegration', () =>
-		assertCanUseIntegration({
+	yield* assertCanUseIntegration({
 			env,
 			baseUrl: callerContext.baseUrl,
 			userId: lookup.ownerId,
 			name,
 			packageId: input.packageStamp?.packageId ?? null,
-		}),
-	)
+		})
 	return toRuntimeConfig(
-		yield* legacy('getIntegration', () =>
-			getIntegration({ env, userId: lookup.ownerId, name }),
-		),
+		yield* getIntegration({ env, userId: lookup.ownerId, name }),
 	)
 })
 

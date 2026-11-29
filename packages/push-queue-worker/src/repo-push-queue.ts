@@ -7,7 +7,6 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	artifactsReceivePackBodyLimitBytes,
@@ -114,7 +113,7 @@ export type RepoPushQueueDeps = {
 	store: RepoPushQueueStore
 	fetch: (url: string, init: RequestInit) => Promise<Response>
 	now?: () => number
-	sleep?: (ms: number) => Promise<void>
+	sleep?: (ms: number) => Effect.Effect<void, unknown>
 	random?: () => number
 	createId?: () => string
 	limits?: Partial<RepoPushQueueLimits>
@@ -595,9 +594,9 @@ export class RepoPushQueue {
 		return Effect.gen({ self: this }, function* () {
 			const clock = yield* Clock.Clock
 			const now = this.#now ?? (() => clock.currentTimeMillisUnsafe())
-			const sleep = this.#sleep ?? ((ms) => runEdge(Effect.sleep(ms)))
-			const waited = yield* legacy('waitOutReceivePackBusy', () =>
-				waitOutReceivePackBusy({
+			const sleep =
+				this.#sleep ?? ((ms) => Effect.sleep(Duration.millis(ms)))
+			const waited = yield* waitOutReceivePackBusy({
 					deadlineMs: entry.deadlineMs,
 					backoffMs: this.#limits.busyBackoffMs,
 					sleep,
@@ -606,12 +605,10 @@ export class RepoPushQueue {
 					send: (_attempt, attemptSignal) => {
 						stats.attempts += 1
 						stats.firstSendAt ??= now()
-						return runEdge(
-							this.#send(
-								entry,
-								loaded,
-								AbortSignal.any([signal, attemptSignal]),
-							),
+						return this.#send(
+							entry,
+							loaded,
+							AbortSignal.any([signal, attemptSignal]),
 						)
 					},
 					isBusy: (response, bodyText) =>
@@ -619,14 +616,8 @@ export class RepoPushQueue {
 							status: response.status,
 							bodyText,
 						}),
-					readBusyBody: (response) =>
-						runEdge(
-							legacy('readCappedResponseText', () =>
-								readCappedResponseText(response),
-							),
-						),
-				}),
-			)
+					readBusyBody: readCappedResponseText,
+				})
 			const waitMs = (stats.firstSendAt ?? now()) - entry.landedAt
 			const attempts = stats.attempts
 			if (waited.kind === 'timeout') {

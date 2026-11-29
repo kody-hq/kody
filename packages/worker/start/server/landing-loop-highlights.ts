@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 export const loadLandingLoopHighlights = createServerFn({
 	method: 'GET',
@@ -27,9 +26,7 @@ export const loadLandingLoopHighlights = createServerFn({
 				{ concurrency: 'unbounded' },
 			)
 			return (
-				(yield* legacy('highlightWalkthrough', () =>
-					highlightWalkthrough(getEnv(env), 'how-kody-works'),
-				)) ?? {}
+				(yield* highlightWalkthrough(getEnv(env), 'how-kody-works')) ?? {}
 			)
 		}),
 	),

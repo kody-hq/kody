@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -176,9 +175,7 @@ export const fingerprintCapabilityEntries = Effect.fn(
 	'package-capabilities.capability-set.fingerprintCapabilityEntries',
 )(function* (entries: ReadonlyArray<CapabilitySetEntry>) {
 	const canonical = dedupeCapabilityEntries(entries).map(toCanonicalEntry)
-	return yield* legacy('sha256.sha256Hex', () =>
-		sha256Hex(JSON.stringify(canonical)),
-	)
+	return yield* sha256Hex(JSON.stringify(canonical))
 })
 
 export const buildCapabilitySet = Effect.fn(

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -57,10 +56,7 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 	setAuthSessionSecret(env.COOKIE_SECRET)
 
 	const requestIp = getRequestIp(request) ?? undefined
-	const pendingSession = yield* legacy(
-		'verify-operations.verifyWebsiteTwoFactor.readVerifySession',
-		() => readVerifySession(request),
-	)
+	const pendingSession = yield* readVerifySession(request)
 	if (!pendingSession) {
 		return authOperationResult(
 			{
@@ -74,10 +70,7 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 
 	// Same honeypot and Turnstile gate as password sign-in, checked before the
 	// per-account guess budget so automated submits cannot burn it.
-	const protection = yield* legacy(
-		'verify-operations.verifyWebsiteTwoFactor.checkPublicFormProtection',
-		() => checkPublicFormProtection({ env, request, body }),
-	)
+	const protection = yield* checkPublicFormProtection({ env, request, body })
 	if (!protection.ok) {
 		return authOperationResult(
 			{ ok: false, error: protection.error },
@@ -98,15 +91,10 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 	// stateless 10-minute credential that can be re-minted by logging in
 	// again, so the attempt counter has to live outside it.
 	const rateLimitKey = `auth:2fa-verify:${pendingSession.stableUserId}`
-	const rateLimit = yield* legacy(
-		'verify-operations.verifyWebsiteTwoFactor.checkRateLimit',
-		() =>
-			checkRateLimit(env.APP_DB, rateLimitKey, twoFactorVerifyRateLimitConfig),
-	)
+	const rateLimit = yield* checkRateLimit(env.APP_DB, rateLimitKey, twoFactorVerifyRateLimitConfig)
 	if (!rateLimit.allowed) {
 		yield* Effect.forkDetach(
-			legacy('verify-operations.verifyWebsiteTwoFactor.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'login_2fa_verify',
@@ -115,7 +103,6 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 					ip: requestIp,
 					path: url.pathname,
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return authOperationResult(
@@ -132,10 +119,7 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 						rateLimit.retryAfterSeconds ??
 							twoFactorVerifyRateLimitConfig.windowSeconds,
 					),
-					'Set-Cookie': yield* legacy(
-						'verify-operations.verifyWebsiteTwoFactor.destroyVerifySessionCookie',
-						() => destroyVerifySessionCookie(isSecureRequest(request)),
-					),
+					'Set-Cookie': yield* destroyVerifySessionCookie(isSecureRequest(request)),
 				},
 			},
 		)
@@ -161,8 +145,7 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 		}))
 	if (!liveUserRecord || !codeValid) {
 		yield* Effect.forkDetach(
-			legacy('verify-operations.verifyWebsiteTwoFactor.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'login_2fa_verify',
@@ -172,7 +155,6 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 					path: url.pathname,
 					reason: 'invalid_code',
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return authOperationResult({ ok: false, error: 'Invalid code.' }, 400)
@@ -180,10 +162,7 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 
 	// A completed sign-in should not leave the account's remaining
 	// attempt budget spent.
-	yield* legacy(
-		'verify-operations.verifyWebsiteTwoFactor.releaseRateLimit',
-		() => releaseRateLimit(env.APP_DB, rateLimitKey),
-	).pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
+	yield* releaseRateLimit(env.APP_DB, rateLimitKey).pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
 
 	const secure = isSecureRequest(request)
 	const headers = new Headers({
@@ -192,10 +171,7 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 	})
 	headers.append(
 		'Set-Cookie',
-		yield* legacy(
-			'verify-operations.verifyWebsiteTwoFactor.createAuthCookie',
-			() =>
-				createAuthCookie(
+		yield* createAuthCookie(
 					{
 						stableUserId: pendingSession.stableUserId,
 						email: pendingSession.email,
@@ -203,30 +179,21 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 					},
 					secure,
 				),
-		),
 	)
 	headers.append(
 		'Set-Cookie',
-		yield* legacy(
-			'verify-operations.verifyWebsiteTwoFactor.destroyVerifySessionCookie',
-			() => destroyVerifySessionCookie(secure),
-		),
+		yield* destroyVerifySessionCookie(secure),
 	)
 
 	yield* touchLastActiveAt(env.APP_DB, {
 		stableUserId: pendingSession.stableUserId,
 	})
-	yield* legacy(
-		'verify-operations.verifyWebsiteTwoFactor.reconcileSignupWelcomeCreditsIfPending',
-		() =>
-			reconcileSignupWelcomeCreditsIfPending({
+	yield* reconcileSignupWelcomeCreditsIfPending({
 				db: env.APP_DB,
 				userId: personalOrgIdFromUserRow(liveUserRecord),
-			}),
-	)
+			})
 	yield* Effect.forkDetach(
-		legacy('verify-operations.verifyWebsiteTwoFactor.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'login_2fa_verify',
@@ -235,7 +202,6 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 				ip: requestIp,
 				path: url.pathname,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return authOperationResult(

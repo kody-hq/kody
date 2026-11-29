@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	adminOperationFailure,
 	adminOperationResult,
@@ -25,17 +24,13 @@ type ReservedUsernamesInput = {
 export const addAdminReservedUsernames = Effect.fn(
 	'reserved-usernames-operations.addAdminReservedUsernames',
 )(function* (input: ReservedUsernamesInput) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	return yield* updateReservedUsernames({ ...input, actor, kind: 'add' })
 })
 export const removeAdminReservedUsernames = Effect.fn(
 	'reserved-usernames-operations.removeAdminReservedUsernames',
 )(function* (input: ReservedUsernamesInput) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	return yield* updateReservedUsernames({ ...input, actor, kind: 'remove' })
 })
 
@@ -51,20 +46,16 @@ const updateReservedUsernames = Effect.fn(
 	const usernames = input.usernames
 	const failure = yield* (
 		input.kind === 'add'
-			? legacy('addReservedUsernames', () =>
-					addReservedUsernames({
+			? addReservedUsernames({
 						env: input.env,
 						usernames,
 						updatedBy: input.actor.mcpUser.userId,
-					}),
-				)
-			: legacy('removeReservedUsernames', () =>
-					removeReservedUsernames({
+					})
+			: removeReservedUsernames({
 						env: input.env,
 						usernames,
 						updatedBy: input.actor.mcpUser.userId,
-					}),
-				)
+					})
 	).pipe(
 		Effect.as(null),
 		Effect.catch((error) => Effect.succeed({ error })),
@@ -87,8 +78,7 @@ const updateReservedUsernames = Effect.fn(
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action:
@@ -101,7 +91,6 @@ const updateReservedUsernames = Effect.fn(
 				path: '/admin/reserved-usernames',
 				reason: `usernames=${usernames.join(',')}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 

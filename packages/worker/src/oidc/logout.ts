@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -174,10 +173,7 @@ export const handleOidcLogoutRequest = Effect.fn(
 
 	const appEnv = getEnv(env)
 	setAuthSessionSecret(appEnv.COOKIE_SECRET)
-	const clearSessionCookie = yield* legacy(
-		'logout.handleOidcLogoutRequest.destroyAuthCookie',
-		() => destroyAuthCookie(isSecureRequest(request)),
-	)
+	const clearSessionCookie = yield* destroyAuthCookie(isSecureRequest(request))
 	const headers = new Headers({
 		'Cache-Control': 'no-store',
 		'Set-Cookie': clearSessionCookie,

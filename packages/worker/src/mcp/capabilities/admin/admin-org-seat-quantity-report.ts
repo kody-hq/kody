@@ -2,7 +2,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -68,8 +67,7 @@ export const adminOrgSeatQuantityReportCapability = defineDomainCapability(
 					'adminOrgSeatQuantityReport',
 					Effect.gen(function* () {
 						const nowMs = yield* Clock.currentTimeMillis
-						return yield* legacy('buildSeatQuantityReport', () =>
-							buildSeatQuantityReport({
+						return yield* buildSeatQuantityReport({
 								db: ctx.env.APP_DB,
 								env: ctx.env,
 								since:
@@ -78,8 +76,7 @@ export const adminOrgSeatQuantityReportCapability = defineDomainCapability(
 								checkStripe: args.checkStripe,
 								limit: args.limit,
 								offset: args.offset,
-							}),
-						)
+							})
 					}),
 				),
 			)

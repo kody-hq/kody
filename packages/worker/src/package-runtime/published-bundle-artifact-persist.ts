@@ -85,18 +85,16 @@ export const bundleArtifactSha256 = Effect.fn(
 					? module
 					: {
 							...module,
-							data: yield* legacy('sha256Hex', () => sha256Hex(module.data!)),
+							data: yield* sha256Hex(module.data!),
 						}
 			return [
 				modulePath,
-				yield* legacy('sha256Hex', () => sha256Hex(JSON.stringify(hashed))),
+				yield* sha256Hex(JSON.stringify(hashed)),
 			]
 		}),
 		{ concurrency: 'unbounded' },
 	)
-	return yield* legacy('sha256Hex', () =>
-		sha256Hex(JSON.stringify([input.mainModule, moduleHashes])),
-	)
+	return yield* sha256Hex(JSON.stringify([input.mainModule, moduleHashes]))
 })
 
 export type PublishedPackageArtifactBuilders = {
@@ -400,13 +398,9 @@ export const upsertPreparedPublishedBundleArtifactRows = Effect.fn(
 	const uniqueRowIds =
 		rowInputs.length === 1
 			? [
-					yield* legacy('upsertPublishedBundleArtifactRow', () =>
-						upsertPublishedBundleArtifactRow(db, rowInputs[0]!),
-					),
+					yield* upsertPublishedBundleArtifactRow(db, rowInputs[0]!),
 				]
-			: yield* legacy('upsertPublishedBundleArtifactRows', () =>
-					upsertPublishedBundleArtifactRows(db, rowInputs),
-				)
+			: yield* upsertPublishedBundleArtifactRows(db, rowInputs)
 	const idByIdentity = new Map<string, string | null>()
 	for (const [index, entry] of entries.entries()) {
 		idByIdentity.set(

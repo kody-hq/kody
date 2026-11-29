@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
@@ -39,15 +38,11 @@ const requestContextForOwningOrg = Effect.fn(
 	viewer: Pick<McpUserContext, 'userId' | 'username'>
 	ownerUserId: string
 }) {
-	const binding = yield* legacy(
-		'account-package-write-access.loadOrgBindingForOrg',
-		() =>
-			loadOrgBindingForOrg(
+	const binding = yield* loadOrgBindingForOrg(
 				input.env.APP_DB,
 				input.viewer.userId,
 				input.ownerUserId,
-			),
-	)
+			)
 	if (!binding) return null
 	return deriveRequestContext({
 		user: input.viewer,
@@ -73,10 +68,7 @@ export const loadWritableAccountSavedPackage = Effect.fn(
 	| { ok: false; response: Response },
 	unknown
 > {
-	const savedPackage = yield* legacy(
-		'account-package-write-access.getSavedPackageByIdInAnyOrg',
-		() => getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId),
-	)
+	const savedPackage = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId)
 	if (!savedPackage) {
 		return { ok: false, response: packageNotFoundResponse() }
 	}
@@ -89,8 +81,7 @@ export const loadWritableAccountSavedPackage = Effect.fn(
 		return { ok: false, response: packageNotFoundResponse() }
 	}
 	const attempt = yield* Effect.gen(function* () {
-		yield* legacy('account-package-write-access.authorizePackageWrite', () =>
-			authorizePackageWrite(
+		yield* authorizePackageWrite(
 				{ env: input.env, request },
 				{
 					id: savedPackage.id,
@@ -98,8 +89,7 @@ export const loadWritableAccountSavedPackage = Effect.fn(
 					label: savedPackage.name,
 				},
 				input.permission,
-			),
-		)
+			)
 
 		return { kind: 'continue' } as const
 	}).pipe(

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	formatOnboardingSearchNotice,
@@ -38,15 +37,11 @@ export const buildOnboardingSearchNotice = Effect.fn(
 		})
 		if (dismissed) return null
 
-		const helpers = yield* legacy('resolveOAuthHelpers.searchOnboarding', () =>
-			resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
-		)
+		const helpers = yield* resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
 		if (!helpers) return null
 		const [inbound, hasAccessWin] = yield* Effect.all(
 			[
-				legacy('loadInboundMcpConnectionState.searchOnboarding', () =>
-					loadInboundMcpConnectionState(helpers, input.personId),
-				),
+				loadInboundMcpConnectionState(helpers, input.personId),
 				loadOnboardingAccessWin(input.env, input.userId, input.personId),
 			],
 			{ concurrency: 2 },

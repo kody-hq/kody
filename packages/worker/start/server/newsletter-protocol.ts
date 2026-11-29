@@ -1,6 +1,5 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -70,9 +69,7 @@ const rejectForm = Effect.fn('newsletter-protocol.rejectForm')(function* (
 		'../../src/request-body.ts',
 		() => import('../../src/request-body.ts'),
 	)
-	yield* legacy('discardUnreadRequestBody', () =>
-		discardUnreadRequestBody(request),
-	)
+	yield* discardUnreadRequestBody(request)
 	return new Response(
 		status === 403 ? 'Forbidden' : 'Unsupported form submission',
 		{ status },
@@ -102,14 +99,12 @@ export const handleNewsletterSignupPost = Effect.fn(
 		],
 		{ concurrency: 'unbounded' },
 	)
-	const result = yield* legacy('requestNewsletterSignup', () =>
-		requestNewsletterSignup({
+	const result = yield* requestNewsletterSignup({
 			env: getStartRequestEnv(),
 			request,
 			form,
 			waitUntil,
-		}),
-	)
+		})
 	return seeOther(
 		request,
 		'/newsletter',
@@ -132,13 +127,11 @@ export const handleNewsletterConfirmPost = Effect.fn(
 		'../../src/newsletter/signup.ts',
 		() => import('../../src/newsletter/signup.ts'),
 	)
-	const result = yield* legacy('confirmNewsletterSignup', () =>
-		confirmNewsletterSignup({
+	const result = yield* confirmNewsletterSignup({
 			env: getStartRequestEnv(),
 			request,
 			token: form.token ?? null,
-		}),
-	)
+		})
 	return seeOther(
 		request,
 		'/newsletter',

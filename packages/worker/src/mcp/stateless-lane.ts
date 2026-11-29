@@ -89,14 +89,12 @@ export const handleStatelessMcpRequest = Effect.fn(
 						callerContext,
 						parsedBody: input.parsedBody,
 					})
-					yield* legacy('registerMcpEvents', () =>
-						registerMcpEvents({
+					yield* registerMcpEvents({
 							server,
 							env,
 							callerContext,
 							oauthClientId: input.oauthClientId ?? null,
-						}),
-					)
+						})
 					return server
 				}),
 			),

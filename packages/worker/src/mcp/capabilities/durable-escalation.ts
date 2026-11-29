@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -113,14 +112,12 @@ export const findAlreadyDispatchedWorkflowRunByIdempotencyKey: (input: {
 	const env = input.env as Env
 
 	// Non-creating RunLog idempotency reader (active/terminal replay).
-	const existing = yield* legacy('findWorkflowRunByIdempotencyKey', () =>
-		findWorkflowRunByIdempotencyKey({
+	const existing = yield* findWorkflowRunByIdempotencyKey({
 			env,
 			userId: input.userId,
 			idempotencyKey: trimmedKey,
 			bindingName: dynamicCallableWorkflowsBindingName,
-		}),
-	)
+		})
 	if (existing) {
 		const status = existing.status ?? ''
 		if (!terminalDurableEscalationStatuses.has(status)) {
@@ -135,16 +132,12 @@ export const findAlreadyDispatchedWorkflowRunByIdempotencyKey: (input: {
 
 	// Creating placeholders are excluded from the non-creating idempotency
 	// reader; use the exact binding+idempotency lookup that includes `creating`.
-	const match = yield* legacy(
-		'findWorkflowProjectionByBindingIdempotencyKey',
-		() =>
-			findWorkflowProjectionByBindingIdempotencyKey({
+	const match = yield* findWorkflowProjectionByBindingIdempotencyKey({
 				env,
 				userId: input.userId,
 				bindingName: dynamicCallableWorkflowsBindingName,
 				idempotencyKey: trimmedKey,
-			}),
-	)
+			})
 	if (!match) return null
 	const status = match.status ?? ''
 	// Exact lookup includes creating; terminal rows fall through to create()
@@ -281,8 +274,7 @@ export const dispatchDurableRun: (input: {
 				const mustRerun = (status: string | null | undefined) =>
 					isDeadTerminalWorkflowStatus(status) ||
 					(input.rerunComplete === true && status === 'complete')
-				let workflow = yield* legacy('createDynamicCallableWorkflow', () =>
-					createDynamicCallableWorkflow({
+				let workflow = yield* createDynamicCallableWorkflow({
 						env: input.env,
 						userId: input.userId,
 						userEmail: input.userEmail,
@@ -290,12 +282,10 @@ export const dispatchDurableRun: (input: {
 						enqueuedCommit: input.enqueuedCommit ?? null,
 						body: createBody,
 						lineage: input.lineage,
-					}),
-				)
+					})
 				if (mustRerun(workflow.status)) {
 					const replaced = workflow
-					workflow = yield* legacy('createDynamicCallableWorkflow', () =>
-						createDynamicCallableWorkflow({
+					workflow = yield* createDynamicCallableWorkflow({
 							env: input.env,
 							userId: input.userId,
 							userEmail: input.userEmail,
@@ -304,8 +294,7 @@ export const dispatchDurableRun: (input: {
 							body: createBody,
 							lineage: input.lineage,
 							rerunOf: replaced.id,
-						}),
-					)
+						})
 					if (mustRerun(workflow.status)) {
 						return {
 							kind: 'failed',

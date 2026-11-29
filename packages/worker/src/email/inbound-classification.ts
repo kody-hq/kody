@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { normalizeEmailAddress } from './address.ts'
 import { resolveInboundEmailAuthVerdict } from './auth-verdict.ts'
 import { evaluateEmailSenderRules } from './sender-rules.ts'
@@ -27,13 +26,11 @@ export const resolveInboundEmailClassification = Effect.fn(
 		? normalizeEmailAddress(input.fromAddress)
 		: null
 	const ruleMatch = senderAddress
-		? yield* legacy('evaluateEmailSenderRules', () =>
-				evaluateEmailSenderRules({
+		? yield* evaluateEmailSenderRules({
 					db: input.db,
 					userId: input.userId,
 					senderAddress,
-				}),
-			)
+				})
 		: null
 
 	if (ruleMatch) {

@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { sealFileShareValue, openFileShareValue } from '#mcp/secrets/crypto.ts'
 import { z } from 'zod'
@@ -73,14 +72,12 @@ export const sealPublicCopyPlan = Effect.fn('files.sealPublicCopyPlan')(
 		destinationOwnerId: string,
 		plan: PublicCopyPlan,
 	) {
-		return yield* legacy('files.sealPublicCopyPlan.sealFileShareValue', () =>
-			sealFileShareValue(
+		return yield* sealFileShareValue(
 				env,
 				'copy-plan',
 				`${destinationOwnerId}:${plan.subject}`,
 				JSON.stringify(plan),
-			),
-		)
+			)
 	},
 )
 export const openPublicCopyPlan = Effect.fn('files.openPublicCopyPlan')(
@@ -92,14 +89,12 @@ export const openPublicCopyPlan = Effect.fn('files.openPublicCopyPlan')(
 	) {
 		return publicCopyPlanSchema.parse(
 			JSON.parse(
-				yield* legacy('files.openPublicCopyPlan.openFileShareValue', () =>
-					openFileShareValue(
+				yield* openFileShareValue(
 						env,
 						'copy-plan',
 						`${destinationOwnerId}:${subject}`,
 						ticket,
 					),
-				),
 			),
 		)
 	},

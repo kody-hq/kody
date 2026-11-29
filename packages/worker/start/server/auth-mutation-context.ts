@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getRequest, setResponseHeader } from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
@@ -13,9 +12,7 @@ export const publicAuthContext = Effect.fn(
 	const env = getStartRequestEnv()
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	setResponseHeader('Cache-Control', 'private, no-store')
-	const limit = yield* legacy('checkAuthRateLimit', () =>
-		checkAuthRateLimit(env, `auth:ip:${getRequestIp(request) ?? 'unknown'}`),
-	)
+	const limit = yield* checkAuthRateLimit(env, `auth:ip:${getRequestIp(request) ?? 'unknown'}`)
 	if (!limit.allowed) {
 		setResponseHeader('Retry-After', String(limit.retryAfterSeconds ?? 60))
 		return yield* Effect.fail(

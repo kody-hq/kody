@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	kv,
 	d1,
@@ -34,10 +33,7 @@ const batchSize = 8
 export const reconcileSecondAgentStandardGifts = Effect.fn(
 	'second-agent-gift-reconciliation.reconcileSecondAgentStandardGifts',
 )(function* (input: { env: Env; now: Date }) {
-	const helpers = yield* legacy(
-		'second-agent-gift-reconciliation.reconcileSecondAgentStandardGifts.resolveOAuthHelpers',
-		() => resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
-	)
+	const helpers = yield* resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
 	if (!helpers || !input.env.OAUTH_KV) {
 		return yield* Effect.fail(
 			new Error('Second-agent gift reconciliation requires OAuth storage.'),
@@ -76,14 +72,10 @@ export const reconcileSecondAgentStandardGifts = Effect.fn(
 				Effect.gen(function* () {
 					// Match OAuth completion: all of the person's ecosystems count, but
 					// evaluateSecondAgentStandardGift writes only their personal org.
-					const agents = yield* legacy(
-						'second-agent-gift-reconciliation.reconcileSecondAgentStandardGifts.loadInboundMcpAgentKinds',
-						() =>
-							loadInboundMcpAgentKinds(
+					const agents = yield* loadInboundMcpAgentKinds(
 								helpers,
 								ownerIdFromStored(row.stable_user_id),
-							),
-					)
+							)
 					const result = yield* evaluateSecondAgentStandardGift({
 						db: input.env.APP_DB,
 						stableUserId: row.stable_user_id,

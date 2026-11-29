@@ -2,7 +2,6 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -307,13 +306,11 @@ const importPrivateKey = Effect.fn('jwt-signing.importPrivateKey')(function* (
 	privateKeyPem: string,
 	algorithm: AsymmetricJwtAlgorithm,
 ) {
-	return yield* legacy('importPrivateKeyPem', () =>
-		importPrivateKeyPem({
+	return yield* importPrivateKeyPem({
 			value: privateKeyPem,
 			algorithm: getImportAlgorithm(algorithm),
 			fits: `${algorithm}, which needs ${privateKeyKindFor(algorithm)}`,
-		}),
-	)
+		})
 })
 
 function privateKeyKindFor(algorithm: AsymmetricJwtAlgorithm) {

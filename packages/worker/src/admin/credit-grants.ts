@@ -13,7 +13,6 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	AdminCreditLedgerItem,
@@ -150,17 +149,13 @@ const readAdminCreditWallet = Effect.fn('credit-grants.readAdminCreditWallet')(
 		const orgId = row.org_id
 		const [entitlement, wallet, entries] = yield* Effect.all(
 			[
-				legacy('resolveUserEntitlementFromRow', () =>
-					resolveUserEntitlementFromRow({ db, stableUserId: orgId, row }),
-				),
-				legacy('readCreditWallet', () => readCreditWallet(db, orgId)),
-				legacy('listCreditLedgerEntries', () =>
-					listCreditLedgerEntries({
+				resolveUserEntitlementFromRow({ db, stableUserId: orgId, row }),
+				readCreditWallet(db, orgId),
+				listCreditLedgerEntries({
 						db,
 						userId: orgId,
 						limit: adminCreditLedgerLimit,
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -255,37 +250,30 @@ export const grantAdminCreditsToUser = Effect.fn(
 	const row = yield* loadCreditGrantTarget(db, input.target)
 	if (!row) throw new AdminCreditGrantError(404, 'User not found.')
 	const orgId = row.org_id
-	const entitlement = yield* legacy('resolveUserEntitlementFromRow', () =>
-		resolveUserEntitlementFromRow({
+	const entitlement = yield* resolveUserEntitlementFromRow({
 			db,
 			stableUserId: orgId,
 			row,
 			now,
-		}),
-	)
-	yield* legacy('ensureCreditWallet', () =>
-		ensureCreditWallet({
+		})
+	yield* ensureCreditWallet({
 			db,
 			userId: orgId,
 			entitlement,
 			now,
-		}),
-	)
-	const grant = yield* legacy('grantAdminCredits', () =>
-		grantAdminCredits({
+		})
+	const grant = yield* grantAdminCredits({
 			db,
 			recipientUserId: orgId,
 			grantedByUserId: input.grantedBy.stableUserId,
 			amountCents: amount.cents,
 			note,
 			now,
-		}),
-	)
+		})
 	invalidateCachedUserEntitlement(db, orgId)
 	if (input.audit !== false) {
 		yield* Effect.forkDetach(
-			legacy('logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(input.env),
 					category: 'admin',
 					action: 'grant_credits',
@@ -299,7 +287,6 @@ export const grantAdminCreditsToUser = Effect.fn(
 						entryId: grant.entryId,
 					}),
 				}),
-			),
 			{ startImmediately: true },
 		)
 	}

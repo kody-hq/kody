@@ -47,11 +47,9 @@ export const createVaultItemCredential = Effect.fn(
 	provider?: string
 	audit: OrgAuditWriter
 }) {
-	const binding = (yield* legacy('listSecretProviderBindings', () =>
-		listSecretProviderBindings(input.env.APP_DB, {
+	const binding = (yield* listSecretProviderBindings(input.env.APP_DB, {
 			userId: input.ownerId,
-		}),
-	)).find(({ credentialId }) => credentialId === input.bindingId)
+		})).find(({ credentialId }) => credentialId === input.bindingId)
 	if (!binding)
 		return yield* Effect.fail(
 			new McpCallerError('Select an available provider binding.'),
@@ -79,16 +77,13 @@ export const createVaultItemCredential = Effect.fn(
 		kind: 'vault-item',
 		bindingId: binding.credentialId,
 		providerId: binding.providerId,
-		encryptedRef: yield* legacy('encryptSecretValue', () =>
-			encryptSecretValue(
+		encryptedRef: yield* encryptSecretValue(
 				input.env,
 				ref,
 				vaultItemRefContext(input.ownerId, binding.credentialId),
 			),
-		),
 	}
-	yield* legacy('saveSecret', () =>
-		saveSecret({
+	yield* saveSecret({
 			env: input.env,
 			userId: input.ownerId,
 			scope: 'user',
@@ -117,8 +112,7 @@ export const createVaultItemCredential = Effect.fn(
 					}),
 				},
 			},
-		}),
-	)
+		})
 })
 
 export const prepareVaultItemRead = Effect.fn(
@@ -140,32 +134,25 @@ export const prepareVaultItemRead = Effect.fn(
 		)
 	if (!request || !packageId || found.ownerId !== input.orgId)
 		return yield* Effect.fail(refused())
-	const binding = yield* legacy('getSecretProviderBinding', () =>
-		getSecretProviderBinding(input.env.APP_DB, {
+	const binding = yield* getSecretProviderBinding(input.env.APP_DB, {
 			userId: found.ownerId,
 			providerId: config.providerId,
-		}),
-	)
+		})
 	if (!binding || binding.credentialId !== config.bindingId)
 		return yield* Effect.fail(refused())
-	yield* legacy('authorizeActorUse', () =>
-		authorizeActorUse(
+	yield* authorizeActorUse(
 			{ ...call, subject: { ...call.subject } },
 			binding.credentialId,
 			config.providerId,
-		),
-	)
+		)
 	return Effect.fn('vault-item-credential.readVaultItem')(function* () {
 		return yield* Effect.gen(function* () {
-			const ref = yield* legacy('decryptSecretValue', () =>
-				decryptSecretValue(
+			const ref = yield* decryptSecretValue(
 					input.env,
 					config.encryptedRef,
 					vaultItemRefContext(found.ownerId, config.bindingId),
-				),
-			)
-			const resolved = yield* legacy('resolveProviderSecret', () =>
-				resolveProviderSecret({
+				)
+			const resolved = yield* resolveProviderSecret({
 					env: input.env,
 					baseUrl: input.baseUrl,
 					userId: found.ownerId,
@@ -176,8 +163,7 @@ export const prepareVaultItemRead = Effect.fn(
 					storageContext: null,
 					authorityPackageId: packageId,
 					invokeProvider: invokeSealedSecretProvider,
-				}),
-			)
+				})
 			if (
 				!providerHostsAllowRequestHost(
 					resolved.hosts,

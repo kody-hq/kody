@@ -24,12 +24,8 @@ import { fileStoreRpc } from './client.ts'
 export const fileInvitationOffer = Effect.fn('files.fileInvitationOffer')(
 	function* (ctx: CapabilityContext, token: string) {
 		const user = yield* Effect.try(() => requireMcpUser(ctx.callerContext))
-		const hash = yield* legacy('files.hashInviteToken', () =>
-			hashInviteToken(token),
-		)
-		const invite = yield* legacy('files.getInviteByTokenHash', () =>
-			getInviteByTokenHash(ctx.env.APP_DB, hash),
-		)
+		const hash = yield* hashInviteToken(token)
+		const invite = yield* getInviteByTokenHash(ctx.env.APP_DB, hash)
 		const unavailable = {
 			ok: false as const,
 			message:
@@ -51,14 +47,10 @@ export const fileInvitationOffer = Effect.fn('files.fileInvitationOffer')(
 				Date.parse(invite.expiresAt) <= (yield* Clock.currentTimeMillis))
 		)
 			return unavailable
-		const org = yield* legacy('files.getInviteOrg', () =>
-			getOrgById(ctx.env.APP_DB, invite.orgId),
-		)
+		const org = yield* getOrgById(ctx.env.APP_DB, invite.orgId)
 		if (
 			!org?.slug ||
-			!(yield* legacy('files.isInviteOrgActive', () =>
-				isOrgActive(ctx.env.APP_DB, org.id),
-			))
+			!(yield* isOrgActive(ctx.env.APP_DB, org.id))
 		)
 			return unavailable
 		const owner = ownerIdFromStored(org.id)

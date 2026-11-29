@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { boundOrgSlugForUrls } from '#universal/community-links.ts'
@@ -150,29 +149,21 @@ export const loadAccountWorkflowsData = Effect.fn(
 	})
 	const selectedWorkflowId = input.selectedWorkflowId
 
-	const workflows = (yield* legacy(
-		'account-workflows-data.listWorkflowRunsForUser',
-		() =>
-			listWorkflowRunsForUser({
+	const workflows = (yield* listWorkflowRunsForUser({
 				env: input.env,
 				userId,
 				limit: defaultListLimit,
-			}),
-	)).map(toListItem)
+			})).map(toListItem)
 
 	let selectedWorkflow =
 		workflows.find((workflow) => workflow.id === selectedWorkflowId) ?? null
 
 	if (selectedWorkflowId && !selectedWorkflow) {
-		const projection = yield* legacy(
-			'account-workflows-data.getWorkflowProjection',
-			() =>
-				getWorkflowProjection({
+		const projection = yield* getWorkflowProjection({
 					env: input.env,
 					userId,
 					id: selectedWorkflowId,
-				}),
-		)
+				})
 		if (projection) {
 			selectedWorkflow = {
 				id: projection.id,

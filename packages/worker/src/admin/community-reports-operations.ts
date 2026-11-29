@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	adminOperationFailure,
 	adminOperationResult,
@@ -32,9 +31,7 @@ const moderateReport = Effect.fn('community-reports-operations.moderateReport')(
 		}) => Effect.Effect<void, unknown>,
 		errorMessage: string,
 	) {
-		const actor = yield* legacy('requireUserWithRole', () =>
-			requireUserWithRole(input.request, input.env, 'admin'),
-		)
+		const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 		const parsed = z
 			.object({ reportId: z.string().min(1), note: z.string().optional() })
 			.safeParse(input)
@@ -46,9 +43,7 @@ const moderateReport = Effect.fn('community-reports-operations.moderateReport')(
 				},
 				400,
 			)
-		const report = yield* legacy('getCommunityReportById', () =>
-			getCommunityReportById(input.env.APP_DB, parsed.data.reportId),
-		)
+		const report = yield* getCommunityReportById(input.env.APP_DB, parsed.data.reportId)
 		if (!report)
 			return yield* adminOperationFailure(
 				{ ok: false, error: 'Report not found.' },
@@ -93,15 +88,13 @@ export const dismissAdminCommunityReport = Effect.fn(
 	return yield* moderateReport(
 		input,
 		Effect.fnUntraced(function* ({ adminUserId, note }) {
-			yield* legacy('resolveCommunityReport', () =>
-				resolveCommunityReport({
+			yield* resolveCommunityReport({
 					env: input.env,
 					adminUserId,
 					reportId: input.reportId,
 					action: 'dismiss',
 					resolutionNote: note,
-				}),
-			)
+				})
 		}),
 		'Unable to resolve report.',
 	)
@@ -112,15 +105,13 @@ export const delistAdminCommunityReport = Effect.fn(
 	return yield* moderateReport(
 		input,
 		Effect.fnUntraced(function* ({ adminUserId, note }) {
-			yield* legacy('resolveCommunityReport', () =>
-				resolveCommunityReport({
+			yield* resolveCommunityReport({
 					env: input.env,
 					adminUserId,
 					reportId: input.reportId,
 					action: 'delist',
 					resolutionNote: note,
-				}),
-			)
+				})
 		}),
 		'Unable to resolve report.',
 	)
@@ -131,15 +122,13 @@ export const deleteAdminCommunityReport = Effect.fn(
 	return yield* moderateReport(
 		input,
 		Effect.fnUntraced(function* ({ adminUserId, note }) {
-			yield* legacy('resolveCommunityReport', () =>
-				resolveCommunityReport({
+			yield* resolveCommunityReport({
 					env: input.env,
 					adminUserId,
 					reportId: input.reportId,
 					action: 'delete',
 					resolutionNote: note,
-				}),
-			)
+				})
 		}),
 		'Unable to resolve report.',
 	)
@@ -150,15 +139,13 @@ export const banAdminReportReporter = Effect.fn(
 	return yield* moderateReport(
 		input,
 		Effect.fnUntraced(function* ({ adminUserId, note, report }) {
-			yield* legacy('banCommunityUser', () =>
-				banCommunityUser({
+			yield* banCommunityUser({
 					env: input.env,
 					adminUserId,
 					userId: report.reporterUserId,
 					reason:
 						note ?? `Banned via community report moderation (${report.id}).`,
-				}),
-			)
+				})
 		}),
 		'Unable to ban user.',
 	)
@@ -169,15 +156,13 @@ export const banAdminReportOwner = Effect.fn(
 	return yield* moderateReport(
 		input,
 		Effect.fnUntraced(function* ({ adminUserId, note, report }) {
-			yield* legacy('banCommunityUser', () =>
-				banCommunityUser({
+			yield* banCommunityUser({
 					env: input.env,
 					adminUserId,
 					userId: report.listingOwnerUserId,
 					reason:
 						note ?? `Banned via community report moderation (${report.id}).`,
-				}),
-			)
+				})
 		}),
 		'Unable to ban user.',
 	)

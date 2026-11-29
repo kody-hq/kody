@@ -2,7 +2,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { kv, d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -135,13 +134,11 @@ export const scanUnmappableCredentialLockReportStep = Effect.fn(
 		}
 		const counts = input.state.counts
 		for (const [orgId, packageIds] of packageIdsByOrg) {
-			const unmappable = yield* legacy('loadPackageUnmappableCredentials', () =>
-				loadPackageUnmappableCredentials({
+			const unmappable = yield* loadPackageUnmappableCredentials({
 					env: input.env,
 					orgId,
 					packageIds: [...packageIds],
-				}),
-			)
+				})
 			for (const packageId of packageIds) {
 				counts.packagesScanned += 1
 				const credentials = unmappable.get(packageId) ?? []

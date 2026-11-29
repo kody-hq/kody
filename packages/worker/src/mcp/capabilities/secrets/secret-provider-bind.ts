@@ -2,7 +2,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -72,8 +71,7 @@ export const secretProviderBindCapability = defineDomainCapability(
 					})
 					yield* authorizeSecretOrgWide(ctx, 'secret:write')
 					return yield* Effect.gen(function* () {
-						const bound = yield* legacy('bindSecretProvider', () =>
-							bindSecretProvider({
+						const bound = yield* bindSecretProvider({
 								env: ctx.env,
 								baseUrl: ctx.callerContext.baseUrl,
 								userId: ownerIdFromCaller(ctx.callerContext),
@@ -83,8 +81,7 @@ export const secretProviderBindCapability = defineDomainCapability(
 								doorCredentialId: args.door_credential_id,
 								config: args.config,
 								audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-							}),
-						)
+							})
 						return {
 							provider: bound.providerId,
 							package_id: bound.packageId,

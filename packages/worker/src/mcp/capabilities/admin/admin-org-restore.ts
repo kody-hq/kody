@@ -8,7 +8,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
@@ -111,14 +110,12 @@ export const adminOrgRestoreCapability = defineDomainCapability(
 							)
 						}
 						return yield* Effect.gen(function* () {
-							const restored = yield* legacy('restoreOrg', () =>
-								restoreOrg({
+							const restored = yield* restoreOrg({
 									env: ctx.env,
 									orgId,
 									actorUserId: ctx.callerContext.user?.userId ?? null,
 									actorUsername: ctx.callerContext.user?.username ?? null,
-								}),
-							)
+								})
 							return {
 								orgId: restored.orgId,
 								slug: org.slug,

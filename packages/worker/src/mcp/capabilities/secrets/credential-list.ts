@@ -1,7 +1,6 @@
 // effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { filterCredentialList } from '#universal/credentials-list.ts'
@@ -126,12 +125,10 @@ export const credentialListCapability = defineDomainCapability(
 							),
 						)
 					}
-					const credentials = yield* legacy('listCredentialsForViewer', () =>
-						listCredentialsForViewer({
+					const credentials = yield* listCredentialsForViewer({
 							env: ctx.env,
 							request,
-						}),
-					)
+						})
 					// Open API query strings carry `locked=true` as the string "true".
 					const locked = args.locked === 'true' ? true : args.locked
 					return {

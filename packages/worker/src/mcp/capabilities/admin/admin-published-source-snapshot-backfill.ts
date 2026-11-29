@@ -1,6 +1,5 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -141,8 +140,7 @@ export const adminPublishedSourceSnapshotBackfillCapability =
 						ctx,
 						'adminPublishedSourceSnapshotBackfill',
 						Effect.gen(function* () {
-							return yield* legacy('runPublishedSourceSnapshotBackfill', () =>
-								runPublishedSourceSnapshotBackfill({
+							return yield* runPublishedSourceSnapshotBackfill({
 									env: ctx.env,
 									dryRun,
 									afterId: args.cursor ?? null,
@@ -150,8 +148,7 @@ export const adminPublishedSourceSnapshotBackfillCapability =
 									packageIds: args.packageIds,
 									ownerUserIds: args.ownerUserIds,
 									sourceIds: args.sourceIds,
-								}),
-							)
+								})
 						}),
 						{
 							successReason: (result) =>

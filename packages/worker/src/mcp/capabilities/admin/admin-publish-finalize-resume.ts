@@ -118,9 +118,7 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 		dryRun: boolean
 		maxTargets?: number
 	}): Effect.fn.Return<Outcome, unknown> {
-		const savedPackage = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
-			getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId),
-		)
+		const savedPackage = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId)
 		const base = {
 			packageId: input.packageId,
 			ownerUserId: savedPackage?.userId ?? null,
@@ -128,9 +126,7 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 			publishedCommit: null,
 		}
 		const source = savedPackage
-			? yield* legacy('getEntitySourceById', () =>
-					getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
-				)
+			? yield* getEntitySourceById(input.env.APP_DB, savedPackage.sourceId)
 			: null
 		if (!savedPackage || !source || source.entity_kind !== 'package') {
 			return { ...base, outcome: 'skipped_not_found' }
@@ -141,64 +137,48 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 		return yield* Effect.gen(function* (): Effect.fn.Return<Outcome, unknown> {
 			// Only the live tip is finished; the source itself is never moved. A
 			// published-only codemod publish lives on kody-published, not HEAD.
-			const head = yield* legacy('resolveArtifactSourceHead', () =>
-				resolveArtifactSourceHead(input.env, source.repo_id),
-			)
+			const head = yield* resolveArtifactSourceHead(input.env, source.repo_id)
 			const branch =
 				head.commit === publishedCommit
 					? null
-					: (yield* legacy('resolveArtifactSourceKodyPublishedTip', () =>
-								resolveArtifactSourceKodyPublishedTip(
+					: (yield* resolveArtifactSourceKodyPublishedTip(
 									input.env,
 									source.repo_id,
-								),
-						  )) === publishedCommit
+								)) === publishedCommit
 						? kodyPublishedBranchName
 						: undefined
 			if (branch === undefined) {
 				return { ...withCommit, outcome: 'skipped_head_differs' }
 			}
 			const ownerUserId = source.user_id
-			const sealed = yield* legacy('publishedPublishChecksAreCurrent', () =>
-				publishedPublishChecksAreCurrent({
+			const sealed = yield* publishedPublishChecksAreCurrent({
 					env: input.env,
 					sourceId: source.id,
 					publishedCommit,
-				}),
-			)
-			const jobs = yield* legacy('listJobsForUser', () =>
-				jobsData(input.env).listJobsForUser({
+				})
+			const jobs = yield* jobsData(input.env).listJobsForUser({
 					userId: ownerUserId,
-				}),
-			)
+				})
 			const staleJobCount = jobs.filter(
 				(row) =>
 					row.source_id === source.id &&
 					row.record.publishedCommit !== publishedCommit,
 			).length
-			const publishNoteFound = (yield* legacy(
-				'readPublishGitNoteFromArtifactsRepo',
-				() =>
-					readPublishGitNoteFromArtifactsRepo({
+			const publishNoteFound = (yield* readPublishGitNoteFromArtifactsRepo({
 						env: input.env,
 						repoId: source.repo_id,
 						commitOid: publishedCommit,
-					}),
-			)).found
+					})).found
 			const sessionId = `admin-publish-resume-${source.id}`
 			const state = { ...withCommit, sealed, staleJobCount, publishNoteFound }
 			if (input.dryRun) {
-				const { unbuiltCount } = yield* legacy(
-					'countUnbuiltPublishedPackageArtifactTargets',
-					() =>
-						countUnbuiltPublishedPackageArtifactTargets({
+				const { unbuiltCount } = yield* countUnbuiltPublishedPackageArtifactTargets({
 							env: input.env,
 							rpcSessionId: sessionId,
 							sourceId: source.id,
 							userId: ownerUserId,
 							publishedCommit,
-						}),
-				)
+						})
 				return {
 					...state,
 					unbuiltArtifactTargetCount: unbuiltCount,
@@ -215,10 +195,7 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 			// so only the artifact rebuild is missing. Re-running checks would add
 			// nothing and can hit the isolate CPU limit on large trees.
 			if (sealed && staleJobCount === 0 && publishNoteFound) {
-				const rebuild = yield* legacy(
-					'rebuildPublishedPackageArtifactsViaRepoSession',
-					() =>
-						rebuildPublishedPackageArtifactsViaRepoSession({
+				const rebuild = yield* rebuildPublishedPackageArtifactsViaRepoSession({
 							env: input.env,
 							rpcSessionId: sessionId,
 							sourceId: source.id,
@@ -226,8 +203,7 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 							publishedCommit,
 							baseUrl: input.baseUrl,
 							maxTargets: input.maxTargets,
-						}),
-				)
+						})
 				return rebuiltOutcome(state, rebuild)
 			}
 			const result = yield* legacy('publishFromExternalRef', () =>
@@ -253,10 +229,7 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 					error: `Resume returned ${result.status}${describeResumeFailure(result)}`,
 				}
 			}
-			const rebuild = yield* legacy(
-				'rebuildPublishedPackageArtifactsViaRepoSession',
-				() =>
-					rebuildPublishedPackageArtifactsViaRepoSession({
+			const rebuild = yield* rebuildPublishedPackageArtifactsViaRepoSession({
 						env: input.env,
 						rpcSessionId: sessionId,
 						sourceId: source.id,
@@ -265,8 +238,7 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 						baseUrl: input.baseUrl,
 						...(result.force_artifact_rebuild ? { force: true } : {}),
 						maxTargets: input.maxTargets,
-					}),
-			)
+					})
 			return rebuiltOutcome(state, rebuild)
 		}).pipe(
 			catchThrown((error) =>

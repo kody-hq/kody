@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -110,41 +109,34 @@ export const refreshIntegrationTokenForPackage: (input: {
 		integrationTokenRefreshCapability,
 		{ env },
 	)
-	yield* legacy('assertGuestCapabilityAllowed', () =>
-		assertGuestCapabilityAllowed({
+	yield* assertGuestCapabilityAllowed({
 			env,
 			callerContext,
 			capabilityName: integrationTokenRefreshCapability.name,
 			readOnly: false,
 			args: { name },
-		}),
-	)
-	yield* legacy('authorizeSurface', () =>
-		authorizeSurface(
+		})
+	yield* authorizeSurface(
 			{ env, request: callerContext.request },
 			integrationTokenRefreshCapability.orgPermission,
-		),
-	)
+		)
 	const user = requireMcpUser(callerContext)
 	const orgId = ownerIdFromCaller(callerContext)
 	// Webhook 401 retry shares integration-refresh and picks names
 	// that are not stamp keys. Only this capability is package code.
 	if (packageStamp?.packageId && orgId) {
-		yield* legacy('assertCredentialUsesDeclared', () =>
-			assertCredentialUsesDeclared({
+		yield* assertCredentialUsesDeclared({
 				env,
 				request: callerContext.request,
 				orgId,
 				packageId: packageStamp.packageId,
 				references: [{ use: 'integration', name }],
-			}),
-		)
+			})
 	}
 	{
 		const tryExit = yield* Effect.exit(
 			Effect.gen(function* () {
-				const result = yield* legacy('resolveCredential', () =>
-					resolveCredential({
+				const result = yield* resolveCredential({
 						env,
 						orgId,
 						actor: callerContext.request,
@@ -156,8 +148,7 @@ export const refreshIntegrationTokenForPackage: (input: {
 							userEmail: user.email,
 							waitUntil: input.waitUntil,
 						},
-					}),
-				)
+					})
 				return {
 					ok: true as const,
 					refreshed: result.refreshed,

@@ -5,7 +5,6 @@ import * as Cause from 'effect/Cause'
 import * as Schedule from 'effect/Schedule'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -77,12 +76,10 @@ const repoOpenSessionEffect = Effect.fn('repo-open-session.repoOpenSession')(
 		args: InferCapabilitySchema<typeof repoOpenSessionInputSchema>,
 		ctx: CapabilityContext,
 	) {
-		const owner = yield* legacy('resolvePackageOwnerContext', () =>
-			resolvePackageOwnerContext(ctx.env, {
+		const owner = yield* resolvePackageOwnerContext(ctx.env, {
 				user: requireMcpUser(ctx.callerContext),
 				request: requireMcpRequest(ctx.callerContext),
-			}),
-		)
+			})
 		const requested = yield* resolveRepoSourceReference({
 			db: ctx.env.APP_DB,
 			userId: owner.ownerUserId,
@@ -91,27 +88,23 @@ const repoOpenSessionEffect = Effect.fn('repo-open-session.repoOpenSession')(
 		})
 		const { resolvedTarget } = requested
 		if (resolvedTarget.kind === 'package') {
-			yield* legacy('authorizePackageWrite', () =>
-				authorizePackageWrite(
+			yield* authorizePackageWrite(
 					{ env: ctx.env, request: ctx.callerContext.request },
 					{
 						id: resolvedTarget.package_id,
 						userId: requested.source.user_id,
 						label: resolvedTarget.name,
 					},
-				),
-			)
+				)
 		}
 		const conversationId = args.conversation_id
 		const existingSession =
 			conversationId == null
 				? null
-				: yield* legacy('getActiveRepoSessionByConversation', () =>
-						getActiveRepoSessionByConversation(ctx.env, {
+				: yield* getActiveRepoSessionByConversation(ctx.env, {
 							userId: owner.ownerUserId,
 							conversationId,
-						}),
-					)
+						})
 		if (existingSession) {
 			if (existingSession.source_id !== requested.source.id) {
 				return yield* Effect.fail(
@@ -135,15 +128,13 @@ const repoOpenSessionEffect = Effect.fn('repo-open-session.repoOpenSession')(
 			}
 		}
 
-		yield* legacy('assertWithinEntitlement', () =>
-			assertWithinEntitlement({
+		yield* assertWithinEntitlement({
 				db: ctx.env.APP_DB,
 				userId: owner.ownerUserId,
 				email: packageOwnerEntitlementEmail(owner),
 				resource: 'repo_sessions',
 				getCurrent: () => countActiveRepoSessions(ctx.env, owner.ownerUserId),
-			}),
-		)
+			})
 
 		// Opaque Cloudflare platform internals (KODY-CLOUDFLARE-4H) are brief
 		// infrastructure blips with no app signature. Each attempt uses a

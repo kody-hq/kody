@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
@@ -143,9 +142,7 @@ export const loadRelevantMemoriesForTool = Effect.fn(
 		limit: input.limit,
 		...(input.embedText ? { embedText: input.embedText } : {}),
 	})
-	const result = yield* legacy('searchMemoryRecords.relevantMemories', () =>
-		searchMemoryRecords(searchInput),
-	)
+	const result = yield* searchMemoryRecords(searchInput)
 	return summarizeAutomaticMemories(result, searchMemorySurfaceMinVectorScore)
 })
 
@@ -160,14 +157,12 @@ export const acknowledgeToolMemories = Effect.fn('mcp.acknowledgeToolMemories')(
 			? personalOrgIdForPerson(input.callerContext.user)
 			: null
 		if (!userId || input.memoryIds.length === 0) return
-		yield* legacy('acknowledgeSurfacedMemories', () =>
-			acknowledgeSurfacedMemories({
+		yield* acknowledgeSurfacedMemories({
 				env: input.env,
 				userId,
 				conversationId: input.conversationId,
 				memoryIds: input.memoryIds,
-			}),
-		)
+			})
 	},
 )
 
@@ -193,9 +188,7 @@ export const surfaceToolMemories = Effect.fn('mcp.surfaceToolMemories')(
 			conversationId: input.conversationId,
 			limit: input.limit,
 		})
-		const result = yield* legacy('searchMemoryRecords.automaticMemories', () =>
-			searchMemoryRecords(searchInput),
-		)
+		const result = yield* searchMemoryRecords(searchInput)
 		return summarizeAutomaticMemories(result)
 	},
 )

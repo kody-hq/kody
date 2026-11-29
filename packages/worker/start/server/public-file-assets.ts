@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -77,15 +76,13 @@ export const publicFileAssetHttp = Effect.fn(
 			const publicAsset = !signed && query.get('asset') === '1'
 			const result = signed
 				? yield* resolveSignedAsset(env, params, query.get('signature'))
-				: yield* legacy('publicFileScope', () =>
-						publicFileScope(
+				: yield* publicFileScope(
 							env,
 							params.orgSlug,
 							params.rootId,
 							params.token,
 							params.itemId,
-						),
-					)
+						)
 			const file = result.file
 			const revision = file.revisions.find(
 				(revision) => revision.id === file.revisionId,
@@ -148,12 +145,10 @@ export const publicFileAssetHttp = Effect.fn(
 			const object =
 				request.method === 'HEAD'
 					? null
-					: yield* legacy('fileObjectReader.get', () =>
-							fileObjectReader(env, result.ownerId).get(
+					: yield* fileObjectReader(env, result.ownerId).get(
 								fileBlobKey(result.ownerId, file.id, revision.id),
 								range ? { range } : undefined,
-							),
-						)
+							)
 			if (request.method !== 'HEAD' && !object)
 				return yield* Effect.fail(new Error('Not found'))
 			if (signed || publicAsset) {
@@ -219,21 +214,17 @@ const resolveSignedAsset = Effect.fn('public-file-assets.resolveSignedAsset')(
 			'../../src/files/feature.ts',
 			() => import('../../src/files/feature.ts'),
 		)
-		const org = yield* legacy('getOrgBySlug', () =>
-			getOrgBySlug(env.APP_DB, params.orgSlug),
-		)
+		const org = yield* getOrgBySlug(env.APP_DB, params.orgSlug)
 		if (
 			!org ||
-			!(yield* legacy('isOrgActive', () => isOrgActive(env.APP_DB, org.id))) ||
-			!(yield* legacy('fileLinkEnabled', () => fileLinkEnabled(env, org.id)))
+			!(yield* isOrgActive(env.APP_DB, org.id)) ||
+			!(yield* fileLinkEnabled(env, org.id))
 		)
 			return yield* Effect.fail(new Error('File unavailable.'))
 		const ownerId = ownerIdFromStored(org.id)
 		const payload = signedAssetPayload.parse(
 			JSON.parse(
-				yield* legacy('openSignedAsset', () =>
-					openSignedAsset(env, ownerId, params.itemId, signature),
-				),
+				yield* openSignedAsset(env, ownerId, params.itemId, signature),
 			),
 		)
 		if (payload.expiresAt <= (yield* Clock.currentTimeMillis))
@@ -243,8 +234,7 @@ const resolveSignedAsset = Effect.fn('public-file-assets.resolveSignedAsset')(
 			'../../src/files/tree-access.ts',
 			() => import('../../src/files/tree-access.ts'),
 		)
-		const ancestors = yield* legacy('loadFileAncestors', () =>
-			loadFileAncestors(
+		const ancestors = yield* loadFileAncestors(
 				(id) =>
 					runEdge(
 						outbound(
@@ -254,8 +244,7 @@ const resolveSignedAsset = Effect.fn('public-file-assets.resolveSignedAsset')(
 						),
 					),
 				params.itemId,
-			),
-		)
+			)
 		const file = ancestors.get(params.itemId)
 		if (!file || [...ancestors.values()].some((ancestor) => ancestor.trashedAt))
 			return yield* Effect.fail(new Error('File unavailable.'))

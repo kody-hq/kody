@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { callerHasRole } from '#mcp/capabilities/access-control.ts'
@@ -126,9 +125,7 @@ export const kodyOfficialGuideCapability = defineDomainCapability(
 		outputSchema,
 		handler(args, ctx: CapabilityContext) {
 			return Effect.gen(function* () {
-				const { guides } = yield* legacy('importGuideCatalog', () =>
-					importGuideCatalog(),
-				)
+				const { guides } = yield* importGuideCatalog()
 				const { guide, aliasSection } = resolveVisibleCatalogGuide(
 					guides,
 					args.guide,

@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Per-request auth deduplication.
@@ -182,10 +181,7 @@ const resolveRequestAuth = Effect.fn('request-auth-cache.resolveRequestAuth')(
 		request: Request,
 		env: Env,
 	): Effect.fn.Return<ResolvedRequestAuth, unknown> {
-		const parsedSession = yield* legacy(
-			'auth-session.readParsedAuthSession',
-			() => readParsedAuthSession(request),
-		)
+		const parsedSession = yield* readParsedAuthSession(request)
 		if (!parsedSession) {
 			return {
 				sessionUserId: null,
@@ -203,9 +199,7 @@ const resolveRequestAuth = Effect.fn('request-auth-cache.resolveRequestAuth')(
 		) {
 			return {
 				sessionUserId: session.stableUserId,
-				setCookie: yield* legacy('auth-session.destroyAuthCookie', () =>
-					destroyAuthCookie(isSecureRequest(request)),
-				),
+				setCookie: yield* destroyAuthCookie(isSecureRequest(request)),
 				user: null,
 			}
 		}
@@ -218,9 +212,7 @@ const resolveRequestAuth = Effect.fn('request-auth-cache.resolveRequestAuth')(
 		if (!userRecord || userRecord.deleted_at) {
 			return {
 				sessionUserId: session.stableUserId,
-				setCookie: yield* legacy('auth-session.destroyAuthCookie', () =>
-					destroyAuthCookie(isSecureRequest(request)),
-				),
+				setCookie: yield* destroyAuthCookie(isSecureRequest(request)),
 				user: null,
 			}
 		}
@@ -233,9 +225,7 @@ const resolveRequestAuth = Effect.fn('request-auth-cache.resolveRequestAuth')(
 		) {
 			return {
 				sessionUserId: session.stableUserId,
-				setCookie: yield* legacy('auth-session.destroyAuthCookie', () =>
-					destroyAuthCookie(isSecureRequest(request)),
-				),
+				setCookie: yield* destroyAuthCookie(isSecureRequest(request)),
 				user: null,
 			}
 		}
@@ -369,9 +359,7 @@ export const readLiveAuthSession = Effect.fn(
 	{ parsed: ParsedAuthSession | null; setCookie: string | null },
 	unknown
 > {
-	const parsed = yield* legacy('auth-session.readParsedAuthSession', () =>
-		readParsedAuthSession(request),
-	)
+	const parsed = yield* readParsedAuthSession(request)
 	if (!parsed) return { parsed: null, setCookie: null }
 	const resolved = yield* loadResolvedRequestAuth(request, env)
 	if (!resolved.user) {
@@ -393,9 +381,7 @@ export const markResolvedRequestAuthSignedOut = Effect.fn(
 	const previous = existing ? yield* existing : undefined
 	const signedOut: ResolvedRequestAuth = {
 		sessionUserId: previous?.sessionUserId ?? null,
-		setCookie: yield* legacy('auth-session.destroyAuthCookie', () =>
-			destroyAuthCookie(isSecureRequest(request)),
-		),
+		setCookie: yield* destroyAuthCookie(isSecureRequest(request)),
 		user: null,
 	}
 	requestAuthStore.set(request, Effect.succeed(signedOut))

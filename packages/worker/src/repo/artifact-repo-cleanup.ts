@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Duration from 'effect/Duration'
@@ -194,12 +193,10 @@ const deleteReposForEntitySource = Effect.fn('repo.deleteReposForEntitySource')(
 			source: input.source,
 			warnings: input.warnings,
 		})
-		const sessions = yield* legacy('repo.listRepoSessionsBySource', () =>
-			listRepoSessionsBySource(input.env, {
+		const sessions = yield* listRepoSessionsBySource(input.env, {
 				userId: input.userId,
 				sourceId: input.source.id,
-			}),
-		)
+			})
 		const repoNames = collectUniqueRepoNames([
 			input.source.repo_id,
 			...sessions.map((session) => session.source_repo_id),
@@ -241,12 +238,10 @@ export const cleanupArtifactReposForPackage = Effect.fn(
 		return 0
 	}
 	if (!hasArtifactsAccess(input.env)) {
-		const sessions = yield* legacy('repo.listRepoSessionsBySource', () =>
-			listRepoSessionsBySource(input.env, {
+		const sessions = yield* listRepoSessionsBySource(input.env, {
 				userId: input.userId,
 				sourceId: source.id,
-			}),
-		)
+			})
 		const repoCount = collectUniqueRepoNames([
 			source.repo_id,
 			...sessions.map((session) => session.source_repo_id),
@@ -286,12 +281,10 @@ export const cleanupArtifactReposForSource = Effect.fn(
 		return { deleted: 0, artifactAccessUnavailable: false }
 	}
 	if (!hasArtifactsAccess(input.env)) {
-		const sessions = yield* legacy('repo.listRepoSessionsBySource', () =>
-			listRepoSessionsBySource(input.env, {
+		const sessions = yield* listRepoSessionsBySource(input.env, {
 				userId: input.userId,
 				sourceId: source.id,
-			}),
-		)
+			})
 		const repoCount = collectUniqueRepoNames([
 			source.repo_id,
 			...sessions.map((session) => session.source_repo_id),
@@ -329,9 +322,7 @@ export const cleanupAllUserArtifactRepos = Effect.fn(
 	const [sources, sessions] = yield* Effect.all(
 		[
 			listEntitySourcesByUser(input.env.APP_DB, input.userId),
-			legacy('repo.listRepoSessionsByUser', () =>
-				listRepoSessionsByUser(input.env, input.userId),
-			),
+			listRepoSessionsByUser(input.env, input.userId),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -369,9 +360,7 @@ const countUserArtifactRepoReferences = Effect.fn(
 	const [sources, sessions] = yield* Effect.all(
 		[
 			listEntitySourcesByUser(env.APP_DB, userId),
-			legacy('repo.listRepoSessionsByUser', () =>
-				listRepoSessionsByUser(env, userId),
-			),
+			listRepoSessionsByUser(env, userId),
 		],
 		{ concurrency: 'unbounded' },
 	)

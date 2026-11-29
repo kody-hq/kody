@@ -1,9 +1,11 @@
+// effect-edge: TanStack Start campaign handlers require Promises
 /**
  * Server side of the Black Friday 2026 campaign: who gets the offer, and
  * which Stripe promotion code checkout applies for them. Never import this
  * from browser code: the code names stay on the server.
  */
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	authorize,
 	AuthorizationError,
@@ -66,12 +68,12 @@ async function blackFridayOfferOrgIds(input: {
 	const orgIds = input.orgIds.slice(0, maxOrgsChecked)
 	if (orgIds.length === 0) return eligible
 	const [claimed, rows] = await Promise.all([
-		hasBlockingPromoClaim({
+		runEdge(hasBlockingPromoClaim({
 			db: input.db,
 			userId: input.userId,
 			claimKey,
 			now: input.now,
-		}),
+		})),
 		input.db
 			.prepare(
 				`SELECT id, ${userEntitlementColumnsSql()} FROM orgs
@@ -108,11 +110,11 @@ export async function loadBlackFridayBanner(input: {
 		const userId = user.mcpUser.userId
 		const bindings = [
 			...(
-				await loadOrgBindingsForSlugs(
+				await runEdge(loadOrgBindingsForSlugs(
 					input.env.APP_DB,
 					userId,
 					organizations.map((org) => org.slug),
-				)
+				))
 			).entries(),
 		].filter(([, binding]) => binding.role != null)
 		const eligible = await blackFridayOfferOrgIds({
@@ -127,7 +129,7 @@ export async function loadBlackFridayBanner(input: {
 					.filter(([, binding]) => eligible.has(binding.org.id))
 					.map(async ([slug, orgBinding]) => {
 						try {
-							await authorize(
+							await runEdge(authorize(
 								{
 									env: input.env,
 									request: deriveRequestContext({
@@ -137,7 +139,7 @@ export async function loadBlackFridayBanner(input: {
 									}),
 								},
 								'billing:write',
-							)
+							))
 							return slug
 						} catch (error) {
 							if (error instanceof AuthorizationError) return null
@@ -180,12 +182,12 @@ export async function loadBlackFridayCheckoutOffer(input: {
 			summary: blackFridayCheckoutSummary[input.interval],
 		}
 	}
-	const claimed = await hasBlockingPromoClaim({
+	const claimed = await runEdge(hasBlockingPromoClaim({
 		db: input.db,
 		userId: input.userId,
 		claimKey,
 		now: input.now,
-	})
+	}))
 	return {
 		applies: false,
 		reason: claimed
@@ -212,11 +214,13 @@ export async function resolveBlackFridayCodeInterval(input: {
 	)
 	if (!interval) return null
 	try {
-		const resolved = await resolveCheckoutPromotionCode(input.env, {
+		const resolved = await runEdge(
+			resolveCheckoutPromotionCode(input.env, {
 			code,
 			interval,
 			now: input.now,
-		})
+			}),
+		)
 		return resolved.ok ? interval : null
 	} catch (error) {
 		// Stripe errors, timeouts, and network failures alike: the code is left
@@ -246,11 +250,13 @@ export async function resolveBlackFridayCheckoutPromo(input: {
 	})
 	if (!eligible.has(input.orgId)) return null
 	try {
-		const resolved = await resolveCheckoutPromotionCode(input.env, {
+		const resolved = await runEdge(
+			resolveCheckoutPromotionCode(input.env, {
 			code: promotionCodes[input.interval],
 			interval: input.interval,
 			now: input.now,
-		})
+			}),
+		)
 		if (resolved.ok && resolved.claimKey === claimKey) {
 			return { promotionCodeId: resolved.id, claimKey }
 		}

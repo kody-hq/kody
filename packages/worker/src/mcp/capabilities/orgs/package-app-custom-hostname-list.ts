@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { z } from 'zod'
@@ -40,12 +39,10 @@ export const packageAppCustomHostnameListCapability = defineDomainCapability(
 				{
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
-							return yield* legacy('listPackageAppCustomHostnames', () =>
-								listPackageAppCustomHostnames({
+							return yield* listPackageAppCustomHostnames({
 									env: ctx.env,
 									orgId: request.org.id,
-								}),
-							)
+								})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {

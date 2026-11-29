@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import {
 	bundledWasmModulePath,
@@ -352,9 +351,7 @@ const inspectUploadedModule = Effect.fn(
 	'publish-offload.verify.inspectUploadedModule',
 )(function* (input: { source: string; label: string }) {
 	const { source, label } = input
-	const program = yield* legacy('module-source.parseModuleSource', () =>
-		parseModuleSource(source),
-	).pipe(
+	const program = yield* parseModuleSource(source).pipe(
 		Effect.mapError(
 			(error) =>
 				new PublishBuildVerificationError(

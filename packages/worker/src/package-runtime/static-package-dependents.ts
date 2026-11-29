@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	countStaticDependentBundleArtifactPackages,
 	listStaticDependentBundleArtifactRows,
@@ -189,22 +188,18 @@ export const getStaticPackageDependentsSummary = Effect.fn(
 		defaultStaticDependentArtifactsPerPackageLimit
 	const [counts, rows] = yield* Effect.all(
 		[
-			legacy('countStaticDependentBundleArtifactPackages', () =>
-				countStaticDependentBundleArtifactPackages(input.db, {
+			countStaticDependentBundleArtifactPackages(input.db, {
 					userId: input.userId,
 					sourceId: input.sourceId,
 					currentDependencyCommit: input.currentDependencyCommit,
 				}),
-			),
-			legacy('listStaticDependentBundleArtifactRows', () =>
-				listStaticDependentBundleArtifactRows(input.db, {
+			listStaticDependentBundleArtifactRows(input.db, {
 					userId: input.userId,
 					sourceId: input.sourceId,
 					currentDependencyCommit: input.currentDependencyCommit,
 					packageLimit,
 					artifactsPerPackageLimit,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -28,10 +27,7 @@ const handleDeleteAction = Effect.fn('account-memories.handleDeleteAction')(
 			)
 		}
 		const force = input.force
-		const deleted = yield* legacy(
-			'account-memories.handleDeleteAction.deleteMemory',
-			() =>
-				deleteMemory({
+		const deleted = yield* deleteMemory({
 					env: input.env,
 					userId: ownerIdFromCaller({
 						request: input.user.request,
@@ -40,8 +36,7 @@ const handleDeleteAction = Effect.fn('account-memories.handleDeleteAction')(
 					memoryId,
 					force,
 					audit: optionalOrgAuditWriter(input.env, input.user.request),
-				}),
-		)
+				})
 		if (!deleted) {
 			return operationResult(
 				{ ok: false as const, error: 'Memory not found.' as const },
@@ -71,10 +66,7 @@ export const deleteAccountMemoryRecord = Effect.fn(
 			user: user.mcpUser,
 		})
 		if (
-			!(yield* legacy(
-				'account-memories.deleteAccountMemoryRecord.isPersonalOrg',
-				() => isPersonalOrg(env.APP_DB, ownerId),
-			))
+			!(yield* isPersonalOrg(env.APP_DB, ownerId))
 		) {
 			return operationResult(
 				{ ok: false as const, error: memoryLegacyWriteFrozenMessage },

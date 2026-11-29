@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -27,10 +26,7 @@ export const upgradePasswordHashIfNeeded = Effect.fn(
 	storedHash: string,
 ) {
 	if (!passwordHashNeedsUpgrade(storedHash)) return
-	const passwordHash = yield* legacy(
-		'password-upgrade.upgradePasswordHashIfNeeded.createPasswordHash',
-		() => createPasswordHash(verifiedPassword),
-	)
+	const passwordHash = yield* createPasswordHash(verifiedPassword)
 	yield* outbound(
 		'password-upgrade.upgradePasswordHashIfNeeded.updateMany',
 		() =>

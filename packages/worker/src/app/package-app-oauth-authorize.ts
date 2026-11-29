@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outbound,
@@ -247,9 +246,7 @@ const renderPackageAppSignInError = Effect.fn(
 		'Referrer-Policy': 'no-referrer',
 	})
 	const setCookie = input.destroySession
-		? yield* legacy('auth-session.destroyAuthCookie', () =>
-				destroyAuthCookie(isSecureRequest(input.request)),
-			)
+		? yield* destroyAuthCookie(isSecureRequest(input.request))
 		: input.setCookie
 	if (setCookie) headers.append('Set-Cookie', setCookie)
 	return new Response(
@@ -345,21 +342,15 @@ export const loadConsentPackageMeta = Effect.fn(
 		})
 		if (org) {
 			publisherDisplayName = org.displayName || input.orgUsername
-			const lookup = yield* legacy(
-				'module-artifacts.resolveSavedPackageForPackageAppSlug',
-				() =>
-					resolveSavedPackageForPackageAppSlug({
+			const lookup = yield* resolveSavedPackageForPackageAppSlug({
 						db: input.env.APP_DB,
 						userId: org.userId,
 						slug: input.kodyId,
-					}),
-			)
+					})
 			if (lookup) {
 				packageName = getPackageNameLeaf(lookup.savedPackage.name)
 				internetVisible = lookup.savedPackage.isInternetVisible
-				const source = yield* legacy('entity-sources.getEntitySourceById', () =>
-					getEntitySourceById(input.env.APP_DB, lookup.savedPackage.sourceId),
-				)
+				const source = yield* getEntitySourceById(input.env.APP_DB, lookup.savedPackage.sourceId)
 				iconUrl = resolvePackageListIconUrl({
 					username: input.orgUsername,
 					kodyId: input.kodyId,
@@ -399,17 +390,13 @@ const loadConsentBilling = Effect.fn(
 > {
 	if (input.internetVisible) return { payer: 'publisher' }
 	return yield* Effect.gen(function* () {
-		const binding = yield* legacy('repo.loadOrgBindingForSlug', () =>
-			loadOrgBindingForSlug(
+		const binding = yield* loadOrgBindingForSlug(
 				input.env.APP_DB,
 				input.personId,
 				input.orgUsername,
-			),
-		)
+			)
 		if (!binding) return { payer: 'publisher' } as const
-		const personal = yield* legacy('repo.loadOrgBindingForPerson', () =>
-			loadOrgBindingForPerson(input.env.APP_DB, input.personId),
-		)
+		const personal = yield* loadOrgBindingForPerson(input.env.APP_DB, input.personId)
 		const billing = decidePackageAppBilling({
 			ownerId: binding.org.id,
 			visitor: { role: binding.role },
@@ -545,25 +532,17 @@ export const parseAndValidateAuthorizeRequest = Effect.fn(
 	const visitorNeedDescriptions: Record<string, string> = {}
 	let credentialNeeds: Array<SavedCredentialNeed> = []
 	if (needKeys.length > 0) {
-		const { manifest } = yield* legacy(
-			'module-artifacts.loadInvokeManifestBySourceId',
-			() =>
-				loadInvokeManifestBySourceId({
+		const { manifest } = yield* loadInvokeManifestBySourceId({
 					env: input.env,
 					userId: resolved.org.userId,
 					sourceId: resolved.savedPackage.sourceId,
-				}),
-		)
-		const allCredentialNeeds = yield* legacy(
-			'credential-needs-closure.loadPublishedCredentialNeeds',
-			() =>
-				loadPublishedCredentialNeeds({
+				})
+		const allCredentialNeeds = yield* loadPublishedCredentialNeeds({
 					env: input.env,
 					userId: resolved.org.userId,
 					sourceId: resolved.savedPackage.sourceId,
 					request: input.request,
-				}),
-		)
+				})
 		credentialNeeds = savedCredentialNeeds(allCredentialNeeds)
 		const declared = manifest.kody.app?.visitorNeeds ?? {}
 		for (const key of needKeys) {
@@ -675,12 +654,10 @@ const loadExecutorNeedConsentData = Effect.fn(
 	})
 	if (needs.length === 0) return []
 	const usable = liveUsableCredentials(
-		yield* legacy('credential-candidates.listUsableCredentials', () =>
-			listUsableCredentials({
+		yield* listUsableCredentials({
 				env: input.env,
 				request: input.user.request,
 			}),
-		),
 	)
 	const candidateIds = new Set(
 		needs.flatMap(({ need }) =>
@@ -782,10 +759,7 @@ const loadExecutorNeedConsentData = Effect.fn(
 					mappedIds.get(need.key)?.includes(credential.id),
 				)
 				const recommended = current ?? ranked[0]
-				const createUrl = yield* legacy(
-					'need-create-url.buildNeedCreateUrl',
-					() =>
-						buildNeedCreateUrl({
+				const createUrl = yield* buildNeedCreateUrl({
 							db: input.env.APP_DB,
 							baseUrl,
 							orgSlug: input.user.request.org.slug,
@@ -793,8 +767,7 @@ const loadExecutorNeedConsentData = Effect.fn(
 							provider: need.provider,
 							need,
 							packageKodyId: input.kodyId,
-						}),
-				)
+						})
 				return {
 					key: need.key,
 					description: need.description,
@@ -891,26 +864,16 @@ export const handlePackageAppOauthAuthorizeRequest = Effect.fn(
 	// from the query, and the code is looked up under the `/device` limits.
 	let deviceRow: DeviceAuthorizationRow | null = null
 	if (deviceUserCode) {
-		const approver = yield* legacy(
-			'authenticated-user.readAuthenticatedAppUser',
-			() => readAuthenticatedAppUser(request, env),
-		)
+		const approver = yield* readAuthenticatedAppUser(request, env)
 		if (!approver) {
-			return yield* legacy(
-				'auth-redirect.redirectToLoginWhenUnauthenticated',
-				() => redirectToLoginWhenUnauthenticated(request, env),
-			)
+			return yield* redirectToLoginWhenUnauthenticated(request, env)
 		}
-		const found = yield* legacy(
-			'verification.findPendingPackageAppDeviceAuthorization',
-			() =>
-				findPendingPackageAppDeviceAuthorization({
+		const found = yield* findPendingPackageAppDeviceAuthorization({
 					request,
 					env,
 					user: { personId: approver.mcpUser.userId, email: approver.email },
 					userCode: deviceUserCode,
-				}),
-		)
+				})
 		if (found.kind !== 'found') {
 			const devicePage = new URL(oauthPaths.device, request.url)
 			devicePage.searchParams.set('user_code', deviceUserCode)
@@ -958,10 +921,7 @@ export const handlePackageAppOauthAuthorizeRequest = Effect.fn(
 	})
 	if (!validated.ok) return validated.response
 
-	const user = yield* legacy(
-		'authenticated-user.readAuthenticatedAppUser',
-		() => readAuthenticatedAppUser(request, env),
-	)
+	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) {
 		// A limited browser that pressed "Sign in on another device" on a Kody
 		// package path comes back here from the app host with a fresh PKCE
@@ -1087,15 +1047,11 @@ export const handlePackageAppOauthAuthorizeRequest = Effect.fn(
 					headers: { 'Cache-Control': 'no-store' },
 				})
 			}
-			const denied = yield* legacy(
-				'store.decidePackageAppDeviceAuthorization',
-				() =>
-					decidePackageAppDeviceAuthorization(env.APP_DB, {
+			const denied = yield* decidePackageAppDeviceAuthorization(env.APP_DB, {
 						id: deviceRow.id,
 						decision: 'denied',
 						userId: user.mcpUser.userId,
-					}),
-			)
+					})
 			logDeviceDecision({ env, request, user, row: deviceRow, denied })
 			return seeOther(deviceResultPath(denied ? 'denied' : null))
 		}
@@ -1164,16 +1120,12 @@ export const handlePackageAppOauthAuthorizeRequest = Effect.fn(
 			mappings,
 		})
 		if (deviceRow) {
-			const approved = yield* legacy(
-				'store.decidePackageAppDeviceAuthorization',
-				() =>
-					decidePackageAppDeviceAuthorization(env.APP_DB, {
+			const approved = yield* decidePackageAppDeviceAuthorization(env.APP_DB, {
 						id: deviceRow.id,
 						decision: 'approved',
 						userId: user.mcpUser.userId,
 						approvedScope: [...selectedScopes].join(' '),
-					}),
-			)
+					})
 			logDeviceDecision({ env, request, user, row: deviceRow, approved })
 			return seeOther(deviceResultPath(approved ? 'approved' : null))
 		}

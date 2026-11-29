@@ -106,19 +106,16 @@ export const authorizeLocalExecuteOwnedPackageId = Effect.fn(
 	orgUserId: string
 	packageId: string
 }) {
-	const owned = yield* legacy('open-api.getSavedPackageById', () =>
-		getSavedPackageById(input.db, {
+	const owned = yield* getSavedPackageById(input.db, {
 			userId: input.orgUserId,
 			packageId: input.packageId,
-		}),
-	)
+		})
 	if (!owned) {
 		return yield* Effect.fail(
 			new Error(createPackageStorageAccessDeniedMessage(input.packageId)),
 		)
 	}
-	yield* legacy('open-api.authorize', () =>
-		authorize(
+	yield* authorize(
 			{ env: input.env, request: input.request },
 			'package:execute',
 			packageResource({
@@ -126,8 +123,7 @@ export const authorizeLocalExecuteOwnedPackageId = Effect.fn(
 				userId: input.orgUserId,
 				label: owned.name || owned.kodyId,
 			}),
-		),
-	)
+		)
 	return input.packageId
 })
 
@@ -156,18 +152,14 @@ export const authorizeLocalExecutePackageBinding = Effect.fn(
 	orgUserId: string
 	packageBinding: unknown
 }) {
-	const packageId = yield* legacy(
-		'open-api.verifyLocalExecutePackageBinding',
-		() =>
-			verifyLocalExecutePackageBinding({
+	const packageId = yield* verifyLocalExecutePackageBinding({
 				env: input.env,
 				token: input.packageBinding,
 				subject: {
 					org: input.orgUserId,
 					actor: input.request?.actor?.userId ?? null,
 				},
-			}),
-	)
+			})
 	const authorizeOwned = () =>
 		authorizeLocalExecuteOwnedPackageId({
 			db: input.db,
@@ -181,12 +173,10 @@ export const authorizeLocalExecutePackageBinding = Effect.fn(
 	}
 	// The whole request context is in the key, so only the same run, actor,
 	// org, membership, profile, and scopes reuse a grant.
-	return yield* legacy('open-api.runPackageExecuteGrants', () =>
-		runPackageExecuteGrants.getOrCreate({
+	return yield* runPackageExecuteGrants.getOrCreate({
 			cacheKey: JSON.stringify([input.orgUserId, packageId, input.request]),
 			create: () => runEdge(authorizeOwned()),
-		}),
-	)
+		})
 })
 
 export const createCapabilityProxyPackageHostTools = Effect.fn(
@@ -258,8 +248,7 @@ export const createCapabilityProxyPackageHostTools = Effect.fn(
 		alias: string
 		access?: 'presence' | 'value'
 	}) =>
-		legacy('open-api.resolveCredential', () =>
-			resolveCredential({
+		resolveCredential({
 				env: input.env,
 				orgId: orgUserId,
 				actor: input.callerContext.request,
@@ -271,8 +260,7 @@ export const createCapabilityProxyPackageHostTools = Effect.fn(
 					callerContext: input.callerContext,
 					...(inputMount.access ? { access: inputMount.access } : {}),
 				},
-			}),
-		)
+			})
 
 	const packageSecretTools = {
 		get: (alias: string, requestedPackageId: string | null) =>

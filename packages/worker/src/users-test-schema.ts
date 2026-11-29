@@ -4,7 +4,6 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { liveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
@@ -216,10 +215,8 @@ export const ensureUsersTestSchema = Effect.fn(
 	}).pipe(Effect.ignore)
 	yield* ensureCreditWalletsTestTable(input.db)
 	yield* ensureOrgLimitOverridesTestTable(input.db)
-	yield* legacy('ensureOrgsTestSchema', () => ensureOrgsTestSchema(input.db))
-	yield* legacy('ensureSoftDeleteTestColumns', () =>
-		ensureSoftDeleteTestColumns(input.db),
-	)
+	yield* ensureOrgsTestSchema(input.db)
+	yield* ensureSoftDeleteTestColumns(input.db)
 })
 
 /**

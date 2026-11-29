@@ -21,7 +21,6 @@ import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { memoizeCredentialEffect } from './credential-effect-cache.ts'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
@@ -480,19 +479,15 @@ export const listOrgReachableCredentials = Effect.fn(
 	).pipe(Effect.mapError(outboundCause))
 	for (const { user_id } of grantors.results ?? []) {
 		const person = personIdFromStored(user_id)
-		const personal = yield* legacy('listPersonalCredentialCandidates', () =>
-			listPersonalCredentialCandidates({
+		const personal = yield* listPersonalCredentialCandidates({
 				db: input.db,
 				actorPersonId: person,
 				orgId: input.orgId,
-			}),
-		)
+			})
 		if (personal.length === 0) continue
 		const personalRows = yield* loadRows({
 			db: input.db,
-			ownerId: yield* legacy('loadPersonalOrgIdForPerson', () =>
-				loadPersonalOrgIdForPerson(input.db, person),
-			),
+			ownerId: yield* loadPersonalOrgIdForPerson(input.db, person),
 			ids: personal.map((credential) => credential.id),
 			now,
 			runOrgId: input.orgId,
@@ -616,16 +611,10 @@ const loadUsableCredentials = Effect.fn(
 	] = yield* Effect.all(
 		[
 			actor
-				? legacy('loadPersonalOrgIdForPerson', () =>
-						loadPersonalOrgIdForPerson(input.env.APP_DB, actor, input.request),
-					)
+				? loadPersonalOrgIdForPerson(input.env.APP_DB, actor, input.request)
 				: Effect.succeed(null),
-			legacy('loadResourceListScope', () =>
-				loadResourceListScope(input, 'secret:use', 'credential'),
-			),
-			legacy('loadResourceListScope', () =>
-				loadResourceListScope(input, 'integration:use', 'credential'),
-			),
+			loadResourceListScope(input, 'secret:use', 'credential'),
+			loadResourceListScope(input, 'integration:use', 'credential'),
 			loadRows({
 				db: input.env.APP_DB,
 				ownerId: orgId,
@@ -633,13 +622,11 @@ const loadUsableCredentials = Effect.fn(
 				now,
 				secretScope,
 			}),
-			legacy('listPersonalCredentialCandidates', () =>
-				listPersonalCredentialCandidates({
+			listPersonalCredentialCandidates({
 					db: input.env.APP_DB,
 					actorPersonId: actor,
 					orgId: orgId as OwnerId,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -666,12 +653,10 @@ const loadUsableCredentials = Effect.fn(
 		// A profile (ADR 0092) reaches a personal credential only when every
 		// layer of its chain was granted Use on it.
 		const profileAccess = input.request.credential.profileId
-			? yield* legacy('computeEffectivePermissions', () =>
-					computeEffectivePermissions({
+			? yield* computeEffectivePermissions({
 						env: input.env,
 						request: input.request,
-					}),
-				)
+					})
 			: null
 		const profileAllows = (row: (typeof personalRows)[number]) =>
 			!profileAccess ||
@@ -721,9 +706,7 @@ export const listUsableCredentialsByPackage = Effect.fn(
 	).toISOString()
 	const [secretScopeAuth, packageRows] = yield* Effect.all(
 		[
-			legacy('loadResourceListScope', () =>
-				loadResourceListScope(input, 'secret:use', 'credential'),
-			),
+			loadResourceListScope(input, 'secret:use', 'credential'),
 			loadRows({
 				db: input.env.APP_DB,
 				ownerId: input.request.org.id,

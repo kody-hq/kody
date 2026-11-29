@@ -8,7 +8,6 @@
  * never modified (P6 inherits them exactly; price migration is separate).
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -113,10 +112,7 @@ export const syncOrgSeatQuantity = Effect.fn('seat-sync.syncOrgSeatQuantity')(
 		)
 		if (!selected) return null
 		const { subscriptionItemId, seatQuantity: previousQuantity } = selected
-		const seatCount = yield* legacy(
-			'seat-sync.syncOrgSeatQuantity.countLiveSeats',
-			() => countLiveSeats(input.db, orgId),
-		)
+		const seatCount = yield* countLiveSeats(input.db, orgId)
 		const nextQuantity = Math.max(1, seatCount)
 		if (previousQuantity === nextQuantity) {
 			return { previousQuantity, nextQuantity }
@@ -126,9 +122,7 @@ export const syncOrgSeatQuantity = Effect.fn('seat-sync.syncOrgSeatQuantity')(
 		// the count right before writing so we never push a stale quantity.
 		const confirmedQuantity = Math.max(
 			1,
-			yield* legacy('seat-sync.syncOrgSeatQuantity.countLiveSeats', () =>
-				countLiveSeats(input.db, orgId),
-			),
+			yield* countLiveSeats(input.db, orgId),
 		)
 		if (previousQuantity === confirmedQuantity) {
 			return { previousQuantity, nextQuantity: confirmedQuantity }
@@ -143,10 +137,7 @@ export const syncOrgSeatQuantity = Effect.fn('seat-sync.syncOrgSeatQuantity')(
 				Effect.gen(function* () {
 					const audit = input.audit
 					if (audit) {
-						yield* legacy(
-							'seat-sync.syncOrgSeatQuantity.recordOrgAuditEvent',
-							() =>
-								recordOrgAuditEvent(audit, {
+						yield* recordOrgAuditEvent(audit, {
 									orgId,
 									action: billingSeatQuantitySyncedAction,
 									resourceType: 'org_subscription',
@@ -154,8 +145,7 @@ export const syncOrgSeatQuantity = Effect.fn('seat-sync.syncOrgSeatQuantity')(
 										previousQuantity,
 										nextQuantity: confirmedQuantity,
 									},
-								}),
-						)
+								})
 					}
 				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 			)

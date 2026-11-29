@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type {
 	RuntimePackageAppIdentity,
@@ -89,14 +88,12 @@ export const authorizePackageAppVisitorForOrg = Effect.fn(
 		userId: personIdFromStored(input.stableUserId),
 		username: person.username,
 	}
-	const visit = yield* legacy('authorize.authorizeAppVisit', () =>
-		authorizeAppVisit({
+	const visit = yield* authorizeAppVisit({
 			env: input.env,
 			callerRequest: visitSessionRequestFor(viewer, credential),
 			ownerHandle: input.handle,
 			appSlug: input.kodyId,
-		}),
-	)
+		})
 	if (visit.kind === 'not-found') return { kind: 'session-required' }
 	if (visit.kind === 'forbidden') {
 		return {

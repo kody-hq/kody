@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 /**
  * Which of a run's entry packages declare a machine capability in
@@ -32,10 +31,7 @@ export const packagesNotDeclaring = Effect.fn(
 		input.packageIds,
 		(id) =>
 			Effect.gen(function* () {
-				const saved = yield* legacy(
-					'machine-needs.packagesNotDeclaring.getSavedPackageByIdInAnyOrg',
-					() => getSavedPackageByIdInAnyOrg(input.env.APP_DB, id),
-				)
+				const saved = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, id)
 				if (!saved) return { id, name: id }
 				const declared = yield* Effect.catchCause(
 					servingMachineNeeds(input.env, saved),
@@ -55,21 +51,14 @@ export const packagesNotDeclaring = Effect.fn(
 /** `kody.machine` of the commit runs are served, not a publish still building. */
 const servingMachineNeeds = Effect.fn('machine-needs.servingMachineNeeds')(
 	function* (env: Env, saved: SavedPackageRecord) {
-		const source = yield* legacy(
-			'machine-needs.servingMachineNeeds.getEntitySourceById',
-			() => getEntitySourceById(env.APP_DB, saved.sourceId),
-		)
+		const source = yield* getEntitySourceById(env.APP_DB, saved.sourceId)
 		if (!source) return undefined
-		const published = yield* legacy(
-			'machine-needs.servingMachineNeeds.loadPublishedEntityManifest',
-			() =>
-				loadPublishedEntityManifest({
+		const published = yield* loadPublishedEntityManifest({
 					env,
 					userId: saved.userId,
 					sourceId: saved.sourceId,
 					source: toServingSourceView(source),
-				}),
-		)
+				})
 		return published.manifest.kody.machine
 	},
 )

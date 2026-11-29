@@ -2,7 +2,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -48,10 +47,7 @@ export function createAccountPackagesApiHandler(env: Env) {
 	return ({ request }: { request: Request }) =>
 		runEdge(
 			Effect.gen(function* () {
-				const user = yield* legacy(
-					'account-packages.createAccountPackagesApiHandler.readAuthenticatedAppUser',
-					() => readAuthenticatedAppUser(request, env),
-				)
+				const user = yield* readAuthenticatedAppUser(request, env)
 				if (!user) {
 					return jsonResponse(
 						{ ok: false as const, error: 'Unauthorized.' as const },
@@ -60,10 +56,7 @@ export function createAccountPackagesApiHandler(env: Env) {
 				}
 
 				if (request.method === 'GET' || request.method === 'HEAD') {
-					const data = yield* legacy(
-						'account-packages.createAccountPackagesApiHandler.loadAccountPackagesData',
-						() => loadAccountPackagesData({ env, request, user }),
-					)
+					const data = yield* loadAccountPackagesData({ env, request, user })
 					return jsonResponse(data)
 				}
 
@@ -77,10 +70,7 @@ export function createAccountPackagesApiHandler(env: Env) {
 					)
 				}
 
-				const auth = yield* legacy(
-					'account-packages.createAccountPackagesApiHandler.loadResolvedRequestAuth',
-					() => loadResolvedRequestAuth(request, env),
-				)
+				const auth = yield* loadResolvedRequestAuth(request, env)
 				if (auth.user?.accountDeleting) {
 					return jsonResponse(
 						{
@@ -91,10 +81,7 @@ export function createAccountPackagesApiHandler(env: Env) {
 					)
 				}
 
-				return yield* legacy(
-					'account-packages.createAccountPackagesApiHandler.withAccountWriteLease',
-					() =>
-						withAccountWriteLease({
+				return yield* withAccountWriteLease({
 							db: env.APP_DB,
 							stableUserId: personalOrgIdForPerson(user.mcpUser),
 							holder: 'website:account-packages-json',
@@ -132,8 +119,7 @@ export function createAccountPackagesApiHandler(env: Env) {
 										return jsonResponse(result.data, result.status)
 									}),
 								),
-						}),
-				)
+						})
 			}),
 		)
 }
@@ -157,24 +143,14 @@ const dispatchAccountPackageAction = Effect.fn(
 
 	switch (action) {
 		case 'lock':
-			return yield* legacy(
-				'account-packages.dispatchAccountPackageAction.lockAccountPackage',
-				() => lockAccountPackage(context),
-			)
+			return yield* lockAccountPackage(context)
 		case 'unlock':
-			return yield* legacy(
-				'account-packages.dispatchAccountPackageAction.unlockAccountPackage',
-				() => unlockAccountPackage(context),
-			)
+			return yield* unlockAccountPackage(context)
 		case 'approve-publish':
-			return yield* legacy(
-				'account-packages.dispatchAccountPackageAction.approveAccountPackagePublish',
-				() =>
-					approveAccountPackagePublish({
+			return yield* approveAccountPackagePublish({
 						...context,
 						commit: readTrimmedStringOrEmpty(input.body, 'commit'),
-					}),
-			)
+					})
 		case 'set-visibility': {
 			const visibility = readTrimmedStringOrEmpty(input.body, 'visibility')
 			if (visibility !== 'public' && visibility !== 'private') {
@@ -186,85 +162,53 @@ const dispatchAccountPackageAction = Effect.fn(
 					400,
 				)
 			}
-			return yield* legacy(
-				'account-packages.dispatchAccountPackageAction.setAccountPackageVisibility',
-				() =>
-					setAccountPackageVisibility({
+			return yield* setAccountPackageVisibility({
 						...context,
 						visibility,
 						confirmName: readTrimmedStringOrEmpty(input.body, 'confirmName'),
-					}),
-			)
+					})
 		}
 		case 'set-internet-visible':
-			return yield* legacy(
-				'account-packages.dispatchAccountPackageAction.setAccountPackageInternetVisible',
-				() =>
-					setAccountPackageInternetVisible({
+			return yield* setAccountPackageInternetVisible({
 						...context,
 						internetVisible:
 							'internetVisible' in input.body &&
 							input.body.internetVisible === true,
 						confirmName: readTrimmedStringOrEmpty(input.body, 'confirmName'),
-					}),
-			)
+					})
 		case 'approve-capabilities':
-			return yield* legacy(
-				'account-packages.dispatchAccountPackageAction.approveAccountPackageCapabilities',
-				() =>
-					approveAccountPackageCapabilities({
+			return yield* approveAccountPackageCapabilities({
 						...context,
 						fingerprint: readTrimmedStringOrEmpty(input.body, 'fingerprint'),
-					}),
-			)
+					})
 		case 'approve-capabilities-and-go-public':
-			return yield* legacy(
-				'account-packages.dispatchAccountPackageAction.approveAccountPackageCapabilitiesAndGoPublic',
-				() =>
-					approveAccountPackageCapabilitiesAndGoPublic({
+			return yield* approveAccountPackageCapabilitiesAndGoPublic({
 						...context,
 						fingerprint: readTrimmedStringOrEmpty(input.body, 'fingerprint'),
 						requestId: readTrimmedStringOrEmpty(input.body, 'requestId'),
-					}),
-			)
+					})
 		case 'approve-credential-needs':
-			return yield* legacy(
-				'account-packages.dispatchAccountPackageAction.approveAccountPackageCredentialNeeds',
-				() =>
-					approveAccountPackageCredentialNeeds({
+			return yield* approveAccountPackageCredentialNeeds({
 						...context,
 						requestId: readTrimmedStringOrEmpty(input.body, 'requestId'),
-					}),
-			)
+					})
 		case 'approve-went-public':
-			return yield* legacy(
-				'account-packages.dispatchAccountPackageAction.approveAccountPackageWentPublic',
-				() =>
-					approveAccountPackageWentPublic({
+			return yield* approveAccountPackageWentPublic({
 						...context,
 						requestId: readTrimmedStringOrEmpty(input.body, 'requestId'),
-					}),
-			)
+					})
 		case 'delete':
-			return yield* legacy(
-				'account-packages.dispatchAccountPackageAction.deleteAccountPackage',
-				() =>
-					deleteAccountPackage({
+			return yield* deleteAccountPackage({
 						env: input.env,
 						user: input.user,
 						packageId,
 						confirmName: readTrimmedStringOrEmpty(input.body, 'confirmName'),
-					}),
-			)
+					})
 		case 'adopt-community-fork':
-			return yield* legacy(
-				'account-packages.dispatchAccountPackageAction.adoptAccountPackageFork',
-				() =>
-					adoptAccountPackageFork({
+			return yield* adoptAccountPackageFork({
 						...context,
 						reviewNote: readTrimmedStringOrEmpty(input.body, 'reviewNote'),
-					}),
-			)
+					})
 		case 'absorb-listing': {
 			if (!packageId) {
 				return packageMutationResult(
@@ -272,16 +216,12 @@ const dispatchAccountPackageAction = Effect.fn(
 					400,
 				)
 			}
-			const resolved = yield* legacy(
-				'account-packages.dispatchAccountPackageAction.loadWritableAccountSavedPackage',
-				() =>
-					loadWritableAccountSavedPackage({
+			const resolved = yield* loadWritableAccountSavedPackage({
 						env: input.env,
 						user: input.user,
 						packageId,
 						permission: 'package:write',
-					}),
-			)
+					})
 			if (!resolved.ok) {
 				return packageMutationResult(
 					{ ok: false as const, error: 'Package not found.' as const },
@@ -289,16 +229,12 @@ const dispatchAccountPackageAction = Effect.fn(
 				)
 			}
 			const outcome1 = yield* Effect.gen(function* () {
-				yield* legacy(
-					'account-packages.dispatchAccountPackageAction.absorbCommunityForkUpstream',
-					() =>
-						absorbCommunityForkUpstream({
+				yield* absorbCommunityForkUpstream({
 							env: input.env,
 							userId: resolved.package.ownerUserId,
 							packageId,
 							reader: input.user.mcpUser,
-						}),
-				)
+						})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.gen(function* () {

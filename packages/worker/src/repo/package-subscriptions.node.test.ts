@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 	})),
 	getArtifactsNamespace: vi.fn(() => 'production'),
 	resolveArtifactSourceHead: vi.fn<typeof Artifacts.resolveArtifactSourceHead>(
-		async () => ({
+		() => Effect.succeed({
 			branch: 'main',
 			commit: 'def789ghi012def789ghi012def789ghi012def7',
 		}),
@@ -335,7 +335,9 @@ test('repo.pushed refreshes identity icons only for the current default-branch H
 	]
 	for (const { name, ref, after: pushAfter, head, iconCommit } of cases) {
 		mocks.refreshIdentityIconForSource.mockClear()
-		mocks.resolveArtifactSourceHead.mockResolvedValueOnce(head)
+		mocks.resolveArtifactSourceHead.mockReturnValueOnce(
+			Effect.succeed(head),
+		)
 		seedMatchedSource()
 		const result = await Effect.runPromise(
 			processCloudflareArtifactsRepoEvent({
@@ -359,9 +361,11 @@ test('repo.pushed refreshes identity icons only for the current default-branch H
 	mocks.refreshIdentityIconForSource.mockClear()
 	mocks.recordFollowDefaultBranchPush.mockClear()
 	consoleError.mockImplementation(() => {})
-	mocks.resolveArtifactSourceHead.mockRejectedValueOnce(
-		new Error(
+	mocks.resolveArtifactSourceHead.mockReturnValueOnce(
+		Effect.fail(
+			new Error(
 			'Artifacts repo "repo-user-repo-1" is importing. Retry after 5s.',
+			),
 		),
 	)
 	seedMatchedSource()
@@ -414,10 +418,10 @@ test('a default-branch tip is recorded for follows when icon refresh throws', as
 test('a default-branch push that is not the live tip is still recorded', async () => {
 	mocks.recordFollowDefaultBranchPush.mockClear()
 	mocks.refreshIdentityIconForSource.mockClear()
-	mocks.resolveArtifactSourceHead.mockResolvedValueOnce({
+	mocks.resolveArtifactSourceHead.mockReturnValueOnce(Effect.succeed({
 		branch: 'main',
 		commit: 'live-head-commit-not-this-push-000000000000',
-	})
+	}))
 	seedMatchedSource()
 	const result = await Effect.runPromise(
 		processCloudflareArtifactsRepoEvent({
@@ -465,8 +469,8 @@ test('a default-branch push is recorded from the cached branch when head lookup 
 	consoleError.mockImplementation(() => {})
 	mocks.recordFollowDefaultBranchPush.mockClear()
 	mocks.refreshIdentityIconForSource.mockClear()
-	mocks.resolveArtifactSourceHead.mockRejectedValueOnce(
-		new Error('Artifacts repo is importing'),
+	mocks.resolveArtifactSourceHead.mockReturnValueOnce(
+		Effect.fail(new Error('Artifacts repo is importing')),
 	)
 	mocks.readCachedArtifactSourceBranch.mockResolvedValueOnce('main')
 	seedMatchedSource()

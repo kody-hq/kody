@@ -1,7 +1,6 @@
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * The website side of raw RSA signing (ADR 0099): the switch on a signing
  * credential's page and its Raw signatures list. Only the credential's owner
@@ -81,13 +80,11 @@ const canWrite = Effect.fn('credential-raw-signing.canWrite')(function* (
 	credential: OrgCredential,
 ) {
 	return yield* Effect.gen(function* () {
-		yield* legacy('credential-raw-signing.authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env, request },
 				'secret:write',
 				credentialResource(request.org.id, credential),
-			),
-		)
+			)
 		return true
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
@@ -125,18 +122,13 @@ export const loadCredentialRawSigningView = Effect.fn(
 	personalOrgSlug?: string | null
 }): Effect.fn.Return<CredentialRawSigningView | null, unknown> {
 	const { env, request } = input
-	const setting = yield* legacy(
-		'credential-raw-signing.readRawSigningSetting',
-		() => readRawSigningSetting(env.APP_DB, input.credentialId),
-	)
+	const setting = yield* readRawSigningSetting(env.APP_DB, input.credentialId)
 	const signatures = Effect.fn('credential-raw-signing.signatures')(
 		function* () {
-			return (yield* legacy('credential-raw-signing.listRawSigningEvents', () =>
-				listRawSigningEvents({
+			return (yield* listRawSigningEvents({
 					db: env.APP_DB,
 					credentialId: input.credentialId,
-				}),
-			)).map(toSignatureView)
+				})).map(toSignatureView)
 		},
 	)
 	if (input.personalOrgSlug !== undefined) {
@@ -155,10 +147,7 @@ export const loadCredentialRawSigningView = Effect.fn(
 			signatures: yield* signatures(),
 		}
 	}
-	const credential = yield* legacy(
-		'credential-raw-signing.getOrgCredential',
-		() => getOrgCredential(env.APP_DB, request.org.id, input.credentialId),
-	)
+	const credential = yield* getOrgCredential(env.APP_DB, request.org.id, input.credentialId)
 	if (!credential?.live || credential.kind !== 'secret') return null
 	if (!(yield* isAccountSigningCredential(env.APP_DB, credential.id))) {
 		return null
@@ -201,18 +190,13 @@ export const setCredentialRawSigning = Effect.fn(
 	}
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	return yield* Effect.gen(function* () {
-		const credential = yield* legacy(
-			'credential-raw-signing.getOrgCredential',
-			() => getOrgCredential(input.env.APP_DB, orgId, input.credentialId),
-		)
+		const credential = yield* getOrgCredential(input.env.APP_DB, orgId, input.credentialId)
 		if (!credential?.live) {
-			yield* legacy('credential-raw-signing.authorize', () =>
-				authorize(
+			yield* authorize(
 					{ env: input.env, request },
 					'secret:write',
 					missingCredentialResource(request.org.id, input.credentialId),
-				),
-			)
+				)
 			return operationResult(
 				{ ok: false, error: 'Kody could not find that credential here.' },
 				404,
@@ -231,13 +215,11 @@ export const setCredentialRawSigning = Effect.fn(
 				400,
 			)
 		}
-		yield* legacy('credential-raw-signing.authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env: input.env, request },
 				'secret:write',
 				credentialResource(request.org.id, credential),
-			),
-		)
+			)
 		if (!isWebsiteOwner(request)) {
 			return operationResult(
 				{
@@ -248,17 +230,14 @@ export const setCredentialRawSigning = Effect.fn(
 				403,
 			)
 		}
-		yield* legacy('credential-raw-signing.setRawSigningEnabled', () =>
-			setRawSigningEnabled({
+		yield* setRawSigningEnabled({
 				db: input.env.APP_DB,
 				credentialId: credential.id,
 				orgId,
 				enabled: input.enabled,
 				userId: actor.userId,
-			}),
-		)
-		yield* legacy('credential-raw-signing.recordOrgAuditEvent', () =>
-			recordOrgAuditEvent(orgAuditWriterFromRequest(input.env, request), {
+			})
+		yield* recordOrgAuditEvent(orgAuditWriterFromRequest(input.env, request), {
 				orgId,
 				action: input.enabled
 					? 'credential.raw_signing_enabled'
@@ -266,8 +245,7 @@ export const setCredentialRawSigning = Effect.fn(
 				resourceType: 'credential',
 				resourceId: credential.id,
 				details: { name: credential.name, kind: credential.kind },
-			}),
-		)
+			})
 		return operationResult({
 			ok: true,
 			enabled: input.enabled,

@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import {
 	loadPackageSourceBySourceId,
@@ -269,10 +268,7 @@ const collectTransitiveKodyDependencies = Effect.fn(
 				reachable.has(filePath),
 			),
 		)
-		for (const imported of yield* legacy(
-			'collectStaticKodyPackageImportsFromFiles',
-			() => collectStaticKodyPackageImportsFromFiles(reachableFiles),
-		)) {
+		for (const imported of yield* collectStaticKodyPackageImportsFromFiles(reachableFiles)) {
 			if (imported.packageName === loaded.manifest.name) continue
 			pending.push({ specifier: imported.specifier, importer: loaded })
 		}
@@ -319,10 +315,7 @@ export const resolveKodyDependenciesForEntryPoint = Effect.fn(
 	)
 	const importedPackages = new Map<string, string>()
 	const importedSpecifiers = new Set<string>()
-	for (const imported of yield* legacy(
-		'collectStaticKodyPackageImportsFromFiles',
-		() => collectStaticKodyPackageImportsFromFiles(reachableFiles),
-	)) {
+	for (const imported of yield* collectStaticKodyPackageImportsFromFiles(reachableFiles)) {
 		if (imported.packageName === rootPackage?.manifest.name) continue
 		importedPackages.set(imported.packageName, imported.specifier)
 		importedSpecifiers.add(imported.specifier)
@@ -337,20 +330,16 @@ export const resolveKodyDependenciesForEntryPoint = Effect.fn(
 			const cached = input.loadedPackages?.get(parsed.packageName)
 			const resolution = cached
 				? { row: cached.row }
-				: yield* legacy('resolveSavedPackageImport', () =>
-						resolveSavedPackageImport({
+				: yield* resolveSavedPackageImport({
 							db: input.env.APP_DB,
 							userId: input.userId,
 							specifier: parsed,
-						}),
-					)
+						})
 			if (!resolution) {
-				const plainRepo = yield* legacy('findPlainRepoPromotionHint', () =>
-					findPlainRepoPromotionHint(input.env.APP_DB, {
+				const plainRepo = yield* findPlainRepoPromotionHint(input.env.APP_DB, {
 						userId: input.userId,
 						packageIdOrKodyId: parsed.packageName,
-					}),
-				)
+					})
 				if (plainRepo) {
 					return yield* Effect.fail(
 						new Error(buildPlainRepoPromotionErrorMessage(parsed.packageName)),
@@ -363,14 +352,12 @@ export const resolveKodyDependenciesForEntryPoint = Effect.fn(
 			const { row } = resolution
 			const loaded =
 				cached ??
-				(yield* legacy('loadPackageSourceBySourceId', () =>
-					loadPackageSourceBySourceId({
+				(yield* loadPackageSourceBySourceId({
 						env: input.env,
 						baseUrl: input.baseUrl,
 						userId: input.userId,
 						sourceId: row.sourceId,
-					}),
-				))
+					}))
 			if (!loaded.source.published_commit) {
 				return yield* Effect.fail(
 					new Error(

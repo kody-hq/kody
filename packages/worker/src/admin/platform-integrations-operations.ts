@@ -32,9 +32,7 @@ export const saveAdminPlatformIntegration = Effect.fn(
 	request: Request
 	data: PlatformIntegrationSaveInput
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	const record = input.data
 	const slug = record.slug.trim()
 	const clientId = record.clientId.trim()
@@ -96,19 +94,16 @@ export const saveAdminPlatformIntegration = Effect.fn(
 	let renamedSlug: string | null = null
 	const tried = yield* Effect.gen(function* () {
 		if (renameTo) {
-			const renamed = yield* legacy('renamePlatformOauthApp', () =>
-				renamePlatformOauthApp({
+			const renamed = yield* renamePlatformOauthApp({
 					db: input.env.APP_DB,
 					env: input.env,
 					slug,
 					newSlug: renameTo,
-				}),
-			)
+				})
 			renamedSlug = renamed.slug
 		}
 		const targetSlug = renamedSlug ?? slug
-		const app = yield* legacy('upsertPlatformOauthApp', () =>
-			upsertPlatformOauthApp({
+		const app = yield* upsertPlatformOauthApp({
 				db: input.env.APP_DB,
 				env: input.env,
 				app: {
@@ -133,12 +128,10 @@ export const saveAdminPlatformIntegration = Effect.fn(
 					enabled: record.enabled ?? undefined,
 					visibility,
 				},
-			}),
-		)
+			})
 		const logoBase64 = record.logoBase64
 		if (logoBase64 !== undefined) {
-			yield* legacy('setPlatformOauthAppLogo', () =>
-				setPlatformOauthAppLogo({
+			yield* setPlatformOauthAppLogo({
 					db: input.env.APP_DB,
 					env: input.env,
 					slug: app.slug,
@@ -146,8 +139,7 @@ export const saveAdminPlatformIntegration = Effect.fn(
 						typeof logoBase64 === 'string' && logoBase64.trim()
 							? base64ToBytes(logoBase64.trim())
 							: null,
-				}),
-			)
+				})
 		}
 		return { done: false as const }
 	}).pipe(
@@ -185,8 +177,7 @@ export const saveAdminPlatformIntegration = Effect.fn(
 	if (tried.done) return tried.value
 
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'platform_oauth_app_admin_save',
@@ -196,7 +187,6 @@ export const saveAdminPlatformIntegration = Effect.fn(
 				path: '/admin/platform-integrations',
 				reason: `platform_oauth_app=${slug}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return adminOperationResult({ ok: true as const })
@@ -205,9 +195,7 @@ export const saveAdminPlatformIntegration = Effect.fn(
 export const deleteAdminPlatformIntegration = Effect.fn(
 	'platform-integrations-operations.deleteAdminPlatformIntegration',
 )(function* (input: { env: Env; request: Request; slug: string }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	const slug = input.slug.trim()
 	if (!slug) {
 		return yield* adminOperationFailure(
@@ -216,19 +204,15 @@ export const deleteAdminPlatformIntegration = Effect.fn(
 		)
 	}
 	const tried2 = yield* Effect.gen(function* () {
-		const existing = yield* legacy('getPlatformOauthAppBySlug', () =>
-			getPlatformOauthAppBySlug({
+		const existing = yield* getPlatformOauthAppBySlug({
 				db: input.env.APP_DB,
 				slug,
 				includeDisabled: true,
-			}),
-		)
-		const deleted = yield* legacy('deletePlatformOauthApp', () =>
-			deletePlatformOauthApp({
+			})
+		const deleted = yield* deletePlatformOauthApp({
 				db: input.env.APP_DB,
 				slug,
-			}),
-		)
+			})
 		if (!deleted) {
 			return {
 				done: true as const,
@@ -238,12 +222,10 @@ export const deleteAdminPlatformIntegration = Effect.fn(
 				),
 			}
 		}
-		yield* legacy('deletePlatformOauthAppLogoAsset', () =>
-			deletePlatformOauthAppLogoAsset({
+		yield* deletePlatformOauthAppLogoAsset({
 				env: input.env,
 				logoKey: existing?.logoKey ?? null,
-			}),
-		)
+			})
 		return { done: false as const }
 	}).pipe(
 		recoverThrown((error) =>
@@ -267,8 +249,7 @@ export const deleteAdminPlatformIntegration = Effect.fn(
 	if (tried2.done) return tried2.value
 
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'platform_oauth_app_admin_delete',
@@ -278,7 +259,6 @@ export const deleteAdminPlatformIntegration = Effect.fn(
 				path: '/admin/platform-integrations',
 				reason: `platform_oauth_app=${slug}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return adminOperationResult({ ok: true as const })

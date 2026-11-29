@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
@@ -35,8 +34,7 @@ export const auditPlatformFeedbackRead = Effect.fn(
 	feedbackId?: string | null
 	notFound?: boolean
 }) {
-	yield* legacy('logAuditEvent', () =>
-		logAuditEvent({
+	yield* logAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'admin',
 			action: input.action,
@@ -49,19 +47,14 @@ export const auditPlatformFeedbackRead = Effect.fn(
 						input.notFound ? ';not_found' : ''
 					}`
 				: 'platform_feedback_list',
-		}),
-	)
+		})
 })
 
 export const readAdminPlatformFeedback = Effect.fn(
 	'platform-feedback-operations.readAdminPlatformFeedback',
 )(function* ({ env, request }: { env: Env; request: Request }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(request, env, 'admin'),
-	)
-	const payload = yield* legacy('loadAdminPlatformFeedbackData', () =>
-		loadAdminPlatformFeedbackData(env, request.url),
-	)
+	const actor = yield* requireUserWithRole(request, env, 'admin')
+	const payload = yield* loadAdminPlatformFeedbackData(env, request.url)
 	const feedbackId = readRequestedFeedbackId(request)
 	yield* auditPlatformFeedbackRead({
 		env,

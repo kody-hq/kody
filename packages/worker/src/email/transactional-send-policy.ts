@@ -9,7 +9,6 @@
  */
 
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sendCloudflareEmail } from '#app/email/cloudflare-email.ts'
 import type { OutboundEmail } from '@kody-internal/shared/outbound-email.ts'
 import {
@@ -285,10 +284,7 @@ export const sendGatedTransactionalEmail = Effect.fn(
 		} satisfies GatedTransactionalSendResult
 	}
 
-	const result = yield* legacy(
-		'transactional-send-policy.sendGatedTransactionalEmail.sendCloudflareEmail',
-		() => sendCloudflareEmail(input.config, input.message),
-	)
+	const result = yield* sendCloudflareEmail(input.config, input.message)
 	if (result.ok) {
 		yield* recordSystemEmailSends({
 			db: input.db,

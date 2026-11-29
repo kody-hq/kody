@@ -221,18 +221,14 @@ export function createCapabilityProxyCredentialClientTools(
 			runEdge(
 				Effect.gen(function* () {
 					if (!isLocalExecutePackageBindingToken(requested)) return null
-					const { entryPackageIds } = yield* legacy(
-						'open-api.verifyLocalExecutePackageBindingClaims',
-						() =>
-							verifyLocalExecutePackageBindingClaims({
+					const { entryPackageIds } = yield* verifyLocalExecutePackageBindingClaims({
 								env: ctx.env,
 								token: requested,
 								subject: {
 									org: ownerIdFromCaller(ctx.callerContext),
 									actor: request.actor?.userId ?? null,
 								},
-							}),
-					).pipe(
+							}).pipe(
 						Effect.tapError((error) =>
 							Effect.sync(() =>
 								reportHandledError('capability_proxy.binding_claims', error),
@@ -245,14 +241,12 @@ export function createCapabilityProxyCredentialClientTools(
 					let entries = runEntriesByKey.get(cacheKey)
 					if (!entries) {
 						entries = yield* Effect.cached(
-							legacy('open-api.loadRunCredentialNeedEntries', () =>
-								loadRunCredentialNeedEntries({
+							loadRunCredentialNeedEntries({
 									env: ctx.env,
 									orgId: request.org.id,
 									packageIds: entryPackageIds,
 									request,
-								}),
-							).pipe(Effect.map((loaded) => loaded.entries)),
+								}).pipe(Effect.map((loaded) => loaded.entries)),
 						)
 						runEntriesByKey.set(cacheKey, entries)
 					}
@@ -303,13 +297,11 @@ const refreshMcpServerTools = Effect.fn('open-api.refreshMcpServerTools')(
 	function* (ctx: ApiInvocationContext, serverId: string) {
 		const userId = ownerIdFromCaller(ctx.callerContext)
 		if (!userId) return false
-		return yield* legacy('open-api.refreshMcpServerTools', () =>
-			createMcpClientHubClient({
+		return yield* createMcpClientHubClient({
 				env: ctx.env,
 				userId,
 				...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
-			}).refreshServer({ serverId }),
-		).pipe(
+			}).refreshServer({ serverId }).pipe(
 			Effect.map((result) => result.state === 'ready'),
 			Effect.tapError((error) =>
 				Effect.sync(() =>
@@ -363,8 +355,7 @@ const callKodyPath = Effect.fn('open-api.callKodyPath')(function* (input: {
 			? yield* invokeCapability(authorizeLocalMcpPackageBinding(ctx, args[1]))
 			: null
 	const loadToolContext = () =>
-		legacy('open-api.buildKodyToolContext', () =>
-			buildKodyToolContext(ctx.env, ctx.callerContext, {
+		buildKodyToolContext(ctx.env, ctx.callerContext, {
 				...(localPackageStamp ? { localPackageStamp } : {}),
 				trackSecretInputValue: (value) => redactor.track(value),
 				additionalTools: packageHostTools,
@@ -384,8 +375,7 @@ const callKodyPath = Effect.fn('open-api.callKodyPath')(function* (input: {
 					: {}),
 				...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
 				...(credentialClientTools ? { credentialClientTools } : {}),
-			}),
-		)
+			})
 	const { tools, mcpServers } = yield* loadToolContext()
 	if (path[1] === 'mcp') {
 		const [, , serverName, toolName] = path
@@ -478,9 +468,7 @@ const dispatchCapabilityProxyCall = Effect.fn(
 	const [root, name] = call.path
 	if (root === 'kody' && name === commandRuntimeName) {
 		if (call.path.length === 3 && call.path[2] === 'authorize') {
-			return yield* legacy('open-api.authorizeContextCommand', () =>
-				authorizeContextCommand(ctx, call.args[0]),
-			)
+			return yield* authorizeContextCommand(ctx, call.args[0])
 		}
 		return yield* Effect.fail(commandRequiresContextError())
 	}
@@ -490,9 +478,7 @@ const dispatchCapabilityProxyCall = Effect.fn(
 		call.path.length === 3 &&
 		call.path[2] === 'authorize'
 	) {
-		return yield* legacy('open-api.authorizeContextLan', () =>
-			authorizeContextLan(ctx, call.args[0]),
-		)
+		return yield* authorizeContextLan(ctx, call.args[0])
 	}
 	if (
 		root === 'kody' &&
@@ -500,9 +486,7 @@ const dispatchCapabilityProxyCall = Effect.fn(
 		call.path.length === 3 &&
 		call.path[2] === 'authorize'
 	) {
-		return yield* legacy('open-api.authorizeContextFolder', () =>
-			authorizeContextFolder(ctx, call.args[0]),
-		)
+		return yield* authorizeContextFolder(ctx, call.args[0])
 	}
 	if (root === 'kody') {
 		return yield* callKodyPath({

@@ -14,7 +14,6 @@
  */
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -273,12 +272,10 @@ const listCandidatePackages = Effect.fn(
 	const maxPages = 20
 	for (;;) {
 		pagesScanned += 1
-		const page = yield* legacy('listSavedPackagesPage', () =>
-			listSavedPackagesPage(input.env.APP_DB, {
+		const page = yield* listSavedPackagesPage(input.env.APP_DB, {
 				afterId: cursor,
 				limit: credentialStampFleetScanPageSize,
-			}),
-		)
+			})
 		if (page.length === 0) {
 			return { packages, nextCursor: null }
 		}
@@ -370,14 +367,12 @@ export const runIsolatedCredentialStampFleetPackage = Effect.fn(
 		IsolatedCredentialStampFleetPackageResult,
 		unknown
 	> {
-		const loaded = yield* legacy('loadPackageSourceBySourceId', () =>
-			loadPackageSourceBySourceId({
+		const loaded = yield* loadPackageSourceBySourceId({
 				env,
 				baseUrl: request.baseUrl,
 				userId: request.ownerUserId,
 				sourceId: request.sourceId,
-			}),
-		)
+			})
 		const loadedCommit = loaded.source.published_commit?.trim() || null
 		if (loadedCommit !== publishedCommit) {
 			return yield* Effect.fail(
@@ -418,13 +413,11 @@ export const runIsolatedCredentialStampFleetPackage = Effect.fn(
 				missingStamp,
 			}
 		}
-		const existing = yield* legacy('readPublishedCredentialStamp', () =>
-			readPublishedCredentialStamp({
+		const existing = yield* readPublishedCredentialStamp({
 				env,
 				sourceId: loaded.source.id,
 				publishedCommit,
-			}),
-		)
+			})
 		const liveDepPins = isStoredCredentialStamp(existing)
 			? yield* resolvePublishedCredentialDepStamps({
 					env,
@@ -454,13 +447,11 @@ export const runIsolatedCredentialStampFleetPackage = Effect.fn(
 				missingStamp,
 			}
 		}
-		const sourceAgain = yield* legacy('loadPackageSourceRowForUser', () =>
-			loadPackageSourceRowForUser({
+		const sourceAgain = yield* loadPackageSourceRowForUser({
 				env,
 				userId: request.ownerUserId,
 				sourceId: request.sourceId,
-			}),
-		)
+			})
 		const commitAgain = sourceAgain.published_commit?.trim() || null
 		if (commitAgain !== publishedCommit) {
 			return yield* Effect.fail(
@@ -573,13 +564,11 @@ export const runCredentialStampFleet = Effect.fn(
 		}
 		let publishedCommit: string | null = null
 		const scanned = yield* Effect.gen(function* () {
-			const source = yield* legacy('loadPackageSourceRowForUser', () =>
-				loadPackageSourceRowForUser({
+			const source = yield* loadPackageSourceRowForUser({
 					env: input.env,
 					userId: savedPackage.userId,
 					sourceId: savedPackage.sourceId,
-				}),
-			)
+				})
 			const commit = source.published_commit?.trim() || null
 			publishedCommit = commit
 			if (!commit) {

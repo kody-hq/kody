@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { queueSend } from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
@@ -97,13 +96,11 @@ const handleMarketingConsentOutboxQueueMessages = Effect.fn(
 			queueMessage.ack()
 			continue
 		}
-		yield* legacy('newsletter.deliverMarketingConsentOutboxRow', () =>
-			deliverMarketingConsentOutboxRow({
+		yield* deliverMarketingConsentOutboxRow({
 				env,
 				outboxId: message.outboxId,
 				waitUntil: (promise) => ctx.waitUntil(promise),
-			}),
-		).pipe(
+			}).pipe(
 			Effect.tap(() => Effect.sync(() => queueMessage.ack())),
 			Effect.catch((error) =>
 				Effect.sync(() => {
@@ -141,13 +138,11 @@ const handleSessionCategoryMergedQueueMessages = Effect.fn(
 			queueMessage.ack()
 			continue
 		}
-		yield* legacy('session-analytics.deliverSessionCategoryMerged', () =>
-			deliverSessionCategoryMerged({
+		yield* deliverSessionCategoryMerged({
 				env,
 				event: message.event,
 				waitUntil: (promise) => ctx.waitUntil(promise),
-			}),
-		).pipe(
+			}).pipe(
 			Effect.tap(() => Effect.sync(() => queueMessage.ack())),
 			Effect.catch((error) =>
 				Effect.sync(() => {
@@ -179,16 +174,14 @@ const handleInboundDeliveryEffectsQueueMessage = Effect.fn(
 	// Subscription handler failures are recorded on the delivery's effect
 	// ledger (retry or dead-letter) inside processInboundDeliveryEffects;
 	// only failures before that bookkeeping throw here.
-	yield* legacy('email.processInboundDeliveryEffects', () =>
-		processInboundDeliveryEffects({
+	yield* processInboundDeliveryEffects({
 			env,
 			userId: message.userId,
 			deliveryId: message.deliveryId,
 			expectedFinalizationToken: message.expectedFinalizationToken,
 			durationMs: message.durationMs,
 			waitUntil: (promise) => ctx.waitUntil(promise),
-		}),
-	).pipe(
+		}).pipe(
 		Effect.tap(() => Effect.sync(() => queueMessage.ack())),
 		Effect.catch((error) =>
 			Effect.sync(() => {
@@ -233,15 +226,13 @@ const handlePackageEventsQueueMessages = Effect.fn(
 			continue
 		}
 		const nowMs = yield* Clock.currentTimeMillis
-		const { claimed } = yield* legacy('run-records.claimPackageEventSlot', () =>
-			claimPackageEventSlot({
+		const { claimed } = yield* claimPackageEventSlot({
 				env,
 				userId: message.userId,
 				id: queueMessage.id,
 				limit: packageEventsOwnerInFlightLimit,
 				expiresAt: new Date(nowMs + packageEventSlotTtlMs).toISOString(),
-			}),
-		)
+			})
 		if (!claimed) {
 			yield* deferPackageEvent(queueMessage, message, env)
 			continue
@@ -284,13 +275,11 @@ const handlePackageEventsQueueMessages = Effect.fn(
 				}),
 			),
 			Effect.ensuring(
-				legacy('run-records.releasePackageEventSlot', () =>
-					releasePackageEventSlot({
+				releasePackageEventSlot({
 						env,
 						userId: message.userId,
 						id: queueMessage.id,
-					}),
-				).pipe(Effect.orDie),
+					}).pipe(Effect.orDie),
 			),
 		)
 	}

@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { PackageWebhooksDenied } from '#universal/loader-data.ts'
 import { packageWebhookApprovalHref } from '../package-webhook-approval.ts'
 import {
@@ -61,9 +60,7 @@ export const loadPackageWebhooks = createServerFn({ method: 'GET' })
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				setResponseHeader('Cache-Control', 'no-store')
 				const original = getRequest()
-				const result = yield* legacy('readPackageWebhooksData', () =>
-					readPackageWebhooksData(original, data, bindings),
-				)
+				const result = yield* readPackageWebhooksData(original, data, bindings)
 
 				if (result.status === 401)
 					return yield* Effect.fail(redirect({ href: '/login' }))
@@ -106,8 +103,7 @@ export const mintPackageWebhook = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return (yield* legacy('mintPackageWebhook', () =>
-							mintPackageWebhook({
+						return (yield* mintPackageWebhook({
 								request,
 								env,
 								params: { username: data.username, kodyId: data.kodyId },
@@ -115,8 +111,7 @@ export const mintPackageWebhook = createServerFn({ method: 'POST' })
 								endpointId: data.endpointId,
 								createInstance: data.createInstance,
 								instanceLabel: data.instanceLabel,
-							}),
-						)).data
+							})).data
 					}),
 				)
 			}),
@@ -137,8 +132,7 @@ export const rotatePackageWebhook = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return (yield* legacy('rotatePackageWebhook', () =>
-							rotatePackageWebhook({
+						return (yield* rotatePackageWebhook({
 								request,
 								env,
 								params: { username: data.username, kodyId: data.kodyId },
@@ -146,8 +140,7 @@ export const rotatePackageWebhook = createServerFn({ method: 'POST' })
 								endpointId: data.endpointId,
 								createInstance: data.createInstance,
 								instanceLabel: data.instanceLabel,
-							}),
-						)).data
+							})).data
 					}),
 				)
 			}),
@@ -168,8 +161,7 @@ export const revealPackageWebhook = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return (yield* legacy('revealPackageWebhook', () =>
-							revealPackageWebhook({
+						return (yield* revealPackageWebhook({
 								request,
 								env,
 								params: { username: data.username, kodyId: data.kodyId },
@@ -177,8 +169,7 @@ export const revealPackageWebhook = createServerFn({ method: 'POST' })
 								endpointId: data.endpointId,
 								createInstance: data.createInstance,
 								instanceLabel: data.instanceLabel,
-							}),
-						)).data
+							})).data
 					}),
 				)
 			}),
@@ -202,14 +193,12 @@ export const removeOrphanedPackageWebhookEndpoint = createServerFn({
 					)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return (yield* legacy('removeOrphanedPackageWebhookEndpoint', () =>
-							removeOrphanedPackageWebhookEndpoint({
+						return (yield* removeOrphanedPackageWebhookEndpoint({
 								request,
 								env,
 								params: { username: data.username, kodyId: data.kodyId },
 								endpointId: data.endpointId,
-							}),
-						)).data
+							})).data
 					}),
 				)
 			}),

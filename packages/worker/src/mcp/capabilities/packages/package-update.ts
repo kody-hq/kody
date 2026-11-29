@@ -6,7 +6,6 @@ import type {
 import * as Effect from 'effect/Effect'
 import * as DateTime from 'effect/DateTime'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	optionalOrgAuditWriter,
 	orgAuditCauseFromCaller,
@@ -148,33 +147,27 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 			try: () => requireMcpUser(ctx.callerContext),
 			catch: (error) => error,
 		})
-		const owner = yield* legacy('resolvePackageOwnerContext', () =>
-			resolvePackageOwnerContext(ctx.env, {
+		const owner = yield* resolvePackageOwnerContext(ctx.env, {
 				user,
 				request: requireMcpRequest(ctx.callerContext),
-			}),
-		)
-		const existing = yield* legacy('getSavedPackageById', () =>
-			getSavedPackageById(ctx.env.APP_DB, {
+			})
+		const existing = yield* getSavedPackageById(ctx.env.APP_DB, {
 				userId: owner.ownerUserId,
 				packageId: args.package_id,
-			}),
-		)
+			})
 		if (!existing) {
 			return yield* Effect.fail(
 				new McpCallerError('Saved package not found for this user.'),
 			)
 		}
-		yield* legacy('authorizePackageWrite', () =>
-			authorizePackageWrite(
+		yield* authorizePackageWrite(
 				{ env: ctx.env, request: ctx.callerContext.request },
 				{
 					id: existing.id,
 					userId: existing.userId,
 					label: existing.name,
 				},
-			),
-		)
+			)
 		if (args.changes.locked === false) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -189,8 +182,7 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 			)
 		}
 		if (args.changes.hidden !== undefined) {
-			const changed = yield* legacy('updateSavedPackage', () =>
-				updateSavedPackage(ctx.env.APP_DB, {
+			const changed = yield* updateSavedPackage(ctx.env.APP_DB, {
 					userId: owner.ownerUserId,
 					packageId: args.package_id,
 					hidden: args.changes.hidden,
@@ -199,8 +191,7 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 						ctx.callerContext.request ?? null,
 						orgAuditCauseFromCaller(ctx.callerContext),
 					),
-				}),
-			)
+				})
 			if (!changed) {
 				return yield* Effect.fail(
 					new McpCallerError('Saved package not found for this user.'),
@@ -212,13 +203,11 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 			!isSavedPackageLocked(existing.lockedAt)
 		) {
 			const lockedAt = DateTime.formatIso(yield* DateTime.now)
-			const locked = yield* legacy('setSavedPackageLockedAt', () =>
-				setSavedPackageLockedAt(ctx.env.APP_DB, {
+			const locked = yield* setSavedPackageLockedAt(ctx.env.APP_DB, {
 					userId: owner.ownerUserId,
 					packageId: args.package_id,
 					lockedAt,
-				}),
-			)
+				})
 			if (!locked) {
 				return yield* Effect.fail(
 					new McpCallerError('Saved package not found for this user.'),
@@ -226,15 +215,13 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 			}
 		}
 		if (args.changes.visibility === 'public' && existing.isPrivate) {
-			yield* legacy('publishCommunityListing', () =>
-				publishCommunityListing({
+			yield* publishCommunityListing({
 					env: ctx.env,
 					baseUrl: ctx.callerContext.baseUrl,
 					userId: owner.ownerUserId,
 					actorUserId: owner.actorUserId,
 					packageId: args.package_id,
-				}),
-			)
+				})
 		}
 		if (args.changes.visibility === 'private' && !existing.isPrivate) {
 			const expectedName = existing.kodyId
@@ -245,26 +232,19 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 					),
 				)
 			}
-			const listing = yield* legacy(
-				'getCommunityListingByOwnerAndPackage',
-				() =>
-					getCommunityListingByOwnerAndPackage(ctx.env.APP_DB, {
+			const listing = yield* getCommunityListingByOwnerAndPackage(ctx.env.APP_DB, {
 						ownerUserId: owner.ownerUserId,
 						packageId: args.package_id,
-					}),
-			)
+					})
 			if (listing && listing.status === 'active') {
-				yield* legacy('unpublishCommunityListing', () =>
-					unpublishCommunityListing({
+				yield* unpublishCommunityListing({
 						env: ctx.env,
 						userId: owner.ownerUserId,
 						actorUserId: owner.actorUserId,
 						listingId: listing.id,
-					}),
-				)
+					})
 			} else {
-				const changed = yield* legacy('updateSavedPackage', () =>
-					updateSavedPackage(ctx.env.APP_DB, {
+				const changed = yield* updateSavedPackage(ctx.env.APP_DB, {
 						userId: owner.ownerUserId,
 						packageId: args.package_id,
 						isPrivate: true,
@@ -273,8 +253,7 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 							ctx.callerContext.request ?? null,
 							orgAuditCauseFromCaller(ctx.callerContext),
 						),
-					}),
-				)
+					})
 				if (!changed) {
 					return yield* Effect.fail(
 						new McpCallerError('Saved package not found for this user.'),
@@ -303,14 +282,12 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 				kodyId: existing.kodyId,
 			})
 			approvalUrl = currentApprovalUrl
-			const summary = yield* legacy('loadCapabilityApprovalSummary', () =>
-				loadCapabilityApprovalSummary({
+			const summary = yield* loadCapabilityApprovalSummary({
 					env: ctx.env,
 					ownerUserId: owner.ownerUserId,
 					savedPackage: existing,
 					requestUrl: ctx.callerContext.baseUrl,
-				}),
-			)
+				})
 			const { publishedCommit } = summary
 			if (!publishedCommit) {
 				return yield* Effect.fail(
@@ -319,8 +296,7 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 					),
 				)
 			}
-			const attempt = yield* legacy('attemptSelfPublish', () =>
-				attemptSelfPublish({
+			const attempt = yield* attemptSelfPublish({
 					env: ctx.env,
 					request: requireMcpRequest(ctx.callerContext),
 					requestUrl: ctx.callerContext.baseUrl,
@@ -329,18 +305,15 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 					savedPackage: existing,
 					summary,
 					approvalUrl: currentApprovalUrl,
-				}),
-			)
+				})
 			if (attempt.status === 'failed') {
 				// A failed attempt leaves the request it saw pending; with none
 				// pending (resolved meanwhile), the summary is not worth re-asking on.
-				const pending = yield* legacy('getPendingWentPublicApproval', () =>
-					getPendingWentPublicApproval({
+				const pending = yield* getPendingWentPublicApproval({
 						env: ctx.env,
 						ownerUserId: owner.ownerUserId,
 						packageId: existing.id,
-					}),
-				)
+					})
 				if (!pending) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -362,27 +335,23 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 			} else if (summary.fingerprintMatchesApproval) {
 				// The owner already approved this capability set — turn
 				// internet-visible on now without another Approve click.
-				const applied = yield* legacy('applyMatchingPinInternetVisible', () =>
-					applyMatchingPinInternetVisible({
+				const applied = yield* applyMatchingPinInternetVisible({
 						env: ctx.env,
 						requestUrl: ctx.callerContext.baseUrl,
 						ownerUserId: owner.ownerUserId,
 						actorUserId: owner.actorUserId,
 						savedPackage: existing,
 						fingerprint: summary.capabilitySet.fingerprint,
-					}),
-				)
+					})
 				if (!applied.ok) {
 					// A concurrent clear may have removed the pending row —
 					// only hand the owner an approval_url when something
 					// still waits; otherwise ask the agent to retry.
-					const pending = yield* legacy('getPendingWentPublicApproval', () =>
-						getPendingWentPublicApproval({
+					const pending = yield* getPendingWentPublicApproval({
 							env: ctx.env,
 							ownerUserId: owner.ownerUserId,
 							packageId: existing.id,
-						}),
-					)
+						})
 					if (!pending) {
 						return yield* Effect.fail(
 							new McpCallerError(
@@ -395,16 +364,14 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 			} else {
 				// Agents cannot approve capabilities. Record the ask so the
 				// owner's one Approve covers the capability set and going public.
-				yield* legacy('enqueueWentPublicApproval', () =>
-					enqueueWentPublicApproval({
+				yield* enqueueWentPublicApproval({
 						env: ctx.env,
 						ownerUserId: owner.ownerUserId,
 						savedPackage: existing,
 						publishedCommit,
 						fingerprint: summary.capabilitySet.fingerprint,
 						requestedByUserId: owner.actorUserId,
-					}),
-				)
+					})
 			}
 			// Pending when the owner still must Approve (no matching pin yet,
 			// or applying a matching pin's went_public failed with a row
@@ -421,8 +388,7 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 				internetVisiblePending = true
 			}
 			if (internetVisiblePending) {
-				securityAudit = yield* legacy('loadPackageSecurityAuditNextStep', () =>
-					loadPackageSecurityAuditNextStep({
+				securityAudit = yield* loadPackageSecurityAuditNextStep({
 						db: ctx.env.APP_DB,
 						ownerUserId: owner.ownerUserId,
 						packageId: existing.id,
@@ -430,8 +396,7 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 						publishedCommit,
 						fingerprint: summary.capabilitySet.fingerprint,
 						approvalUrl: currentApprovalUrl,
-					}),
-				)
+					})
 			}
 		}
 		if (args.changes.internet_visible === false) {
@@ -444,14 +409,12 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 				)
 			}
 			// Also runs when already off so a pending went_public is superseded.
-			const changed = yield* legacy('clearInternetVisible', () =>
-				clearInternetVisible({
+			const changed = yield* clearInternetVisible({
 					env: ctx.env,
 					ownerUserId: owner.ownerUserId,
 					packageId: args.package_id,
 					actorUserId: owner.actorUserId,
-				}),
-			)
+				})
 			if (!changed) {
 				return yield* Effect.fail(
 					new McpCallerError('Saved package not found for this user.'),
@@ -459,12 +422,10 @@ const packageUpdateEffect = Effect.fn('package-update.packageUpdate')(
 			}
 		}
 
-		const savedPackage = yield* legacy('getSavedPackageById', () =>
-			getSavedPackageById(ctx.env.APP_DB, {
+		const savedPackage = yield* getSavedPackageById(ctx.env.APP_DB, {
 				userId: owner.ownerUserId,
 				packageId: args.package_id,
-			}),
-		)
+			})
 		if (!savedPackage) {
 			return yield* Effect.fail(
 				new McpCallerError('Saved package not found for this user.'),

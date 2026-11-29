@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	kv as callKv,
 	outbound,
@@ -124,10 +123,7 @@ const claimAndSend = Effect.fn('user-account-emails.claimAndSend')(
 		let sendResult!: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
 		{
 			const outcome2 = yield* Effect.gen(function* () {
-				sendResult = yield* legacy(
-					'transactional-send-policy.sendGatedTransactionalEmail',
-					() =>
-						sendGatedTransactionalEmail({
+				sendResult = yield* sendGatedTransactionalEmail({
 							db: input.env.APP_DB,
 							config: {
 								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -144,8 +140,7 @@ const claimAndSend = Effect.fn('user-account-emails.claimAndSend')(
 								text: email.text,
 								headers: email.headers,
 							},
-						}),
-				)
+						})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.gen(function* () {

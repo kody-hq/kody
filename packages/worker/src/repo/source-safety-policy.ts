@@ -1,8 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import {
-	outbound,
-	outboundCause,
-} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Effect from 'effect/Effect'
 import {
@@ -290,13 +285,11 @@ export const assertRestorablePackageSourceSnapshot = Effect.fn(
 			),
 		)
 	}
-	const snapshot = yield* legacy('loadPublishedSourceSnapshot', () =>
-		loadPublishedSourceSnapshot({
+	const snapshot = yield* loadPublishedSourceSnapshot({
 			env: input.env,
 			userId: input.userId,
 			source: input.source,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.mapError((error) => {
 			const message = getErrorMessage(error)
 			return new Error(
@@ -404,9 +397,7 @@ export const assertPublishedPackageSourceRepoHead = Effect.fn(
 			),
 		)
 	}
-	const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
-		resolveExistingArtifactSourceRepo(input.env, input.source.repo_id),
-	).pipe(
+	const repo = yield* resolveExistingArtifactSourceRepo(input.env, input.source.repo_id).pipe(
 		Effect.mapError((error) =>
 			mapPublishedPackageSourceRepoArtifactsError({
 				source: input.source,
@@ -432,29 +423,19 @@ export const assertPublishedPackageSourceRepoHead = Effect.fn(
 		if (token) {
 			const [info, minted] = yield* Effect.all(
 				[
-					outbound('ArtifactRepo.info', () => repo.info(), {
-						timeout: Number.POSITIVE_INFINITY,
-					}).pipe(Effect.mapError(outboundCause)),
-					outbound(
-						'ArtifactRepo.createToken',
-						() => repo.createToken(token.scope, token.ttlSeconds),
-						{ timeout: Number.POSITIVE_INFINITY },
-					).pipe(Effect.mapError(outboundCause)),
+					repo.info(),
+					repo.createToken(token.scope, token.ttlSeconds),
 				],
 				{ concurrency: 'unbounded' },
 			)
-			const head = yield* legacy('resolveArtifactDefaultBranchHead', () =>
-				resolveArtifactDefaultBranchHead({
+			const head = yield* resolveArtifactDefaultBranchHead({
 					repo,
 					token: minted.plaintext,
 					info,
-				}),
-			)
+				})
 			return { head, accessToken: minted }
 		}
-		const head = yield* legacy('resolveArtifactDefaultBranchHead', () =>
-			resolveArtifactDefaultBranchHead({ repo }),
-		)
+		const head = yield* resolveArtifactDefaultBranchHead({ repo })
 		return { head, accessToken: null }
 	}).pipe(
 		Effect.mapError((error) =>
@@ -609,13 +590,11 @@ export const loadPriorPackageManifestContent = Effect.fn(
 	) {
 		return null
 	}
-	const snapshot = yield* legacy('loadPublishedSourceSnapshot', () =>
-		loadPublishedSourceSnapshot({
+	const snapshot = yield* loadPublishedSourceSnapshot({
 			env: input.env,
 			userId: input.userId,
 			source: input.source,
-		}),
-	)
+		})
 	if (!snapshot) {
 		return null
 	}

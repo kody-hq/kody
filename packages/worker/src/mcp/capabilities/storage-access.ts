@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -90,12 +89,10 @@ export const authorizePackageBucketAccess = Effect.fn(
 	const packageId = packageIdFromStorageId(input.storageId)
 	if (!packageId) return undefined
 	const ownerId = ownerIdFromCaller(input.callerContext)
-	const saved = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(input.env.APP_DB, {
+	const saved = yield* getSavedPackageById(input.env.APP_DB, {
 			userId: ownerId,
 			packageId,
-		}),
-	)
+		})
 	if (!saved) {
 		if (packageIdFromCanonicalPackageStorageId(input.storageId)) {
 			return yield* Effect.fail(
@@ -111,12 +108,8 @@ export const authorizePackageBucketAccess = Effect.fn(
 		request: input.callerContext.request,
 	}
 	if (input.permission === 'package:read') {
-		yield* legacy('authorize', () =>
-			authorize(authorizeCtx, 'package:read', packageResource(saved)),
-		)
+		yield* authorize(authorizeCtx, 'package:read', packageResource(saved))
 		return undefined
 	}
-	yield* legacy('authorizePackageWrite', () =>
-		authorizePackageWrite(authorizeCtx, saved),
-	)
+	yield* authorizePackageWrite(authorizeCtx, saved)
 })

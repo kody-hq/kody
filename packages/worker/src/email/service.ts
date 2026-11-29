@@ -6,7 +6,6 @@ import {
 	durableObject,
 	outbound,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { isoTimestampDayKey } from '@kody-internal/shared/date-keys.ts'
@@ -163,24 +162,18 @@ export const storeIdempotentInboundEmail = Effect.fn(
 			),
 		)
 	}
-	yield* legacy('service.storeIdempotentInboundEmail.putEmailRawMime', () =>
-		putEmailRawMime({
+	yield* putEmailRawMime({
 			blobs: input.blobs,
 			userId: delivery.userId,
 			messageId: delivery.messageId,
 			rawMime: parsed.rawMime,
-		}),
-	)
+		})
 
-	const existingThread = yield* legacy(
-		'service.storeIdempotentInboundEmail.findThreadForInboundMessage',
-		() =>
-			input.authority.findThreadForInboundMessage({
+	const existingThread = yield* input.authority.findThreadForInboundMessage({
 				inboxId: delivery.inboxId,
 				references: parsed.references,
 				inReplyToHeader: parsed.inReplyTo,
-			}),
-	)
+			})
 	const threadId = existingThread?.id ?? delivery.threadId
 	const thread = existingThread
 		? {
@@ -200,17 +193,13 @@ export const storeIdempotentInboundEmail = Effect.fn(
 				createdAt: input.now,
 				updatedAt: input.now,
 			}
-	const { classification, classificationReason } = yield* legacy(
-		'service.storeIdempotentInboundEmail.resolveInboundEmailClassification',
-		() =>
-			resolveInboundEmailClassification({
+	const { classification, classificationReason } = yield* resolveInboundEmailClassification({
 				db: input.db,
 				userId: delivery.userId,
 				fromAddress: parsed.headerFrom,
 				envelopeFrom: parsed.envelopeFrom,
 				authResults: parsed.authResults,
-			}),
-	)
+			})
 	const message = {
 		id: delivery.messageId,
 		direction: 'inbound' as const,
@@ -260,16 +249,12 @@ export const storeIdempotentInboundEmail = Effect.fn(
 	}))
 	const attempt1 = yield* Effect.result(
 		Effect.gen(function* () {
-			return yield* legacy(
-				'service.storeIdempotentInboundEmail.commitInboundMessageGraph',
-				() =>
-					input.authority.commitInboundMessageGraph({
+			return yield* input.authority.commitInboundMessageGraph({
 						delivery,
 						thread,
 						message,
 						attachments,
-					}),
-			)
+					})
 		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 	)
 	if (attempt1._tag === 'Failure') {
@@ -311,18 +296,13 @@ export const storeIdempotentInboundEmail = Effect.fn(
 				usageMonth: (stored.receivedAt ?? stored.createdAt).slice(0, 7),
 				usageBytes: stored.rawSize ?? 0,
 			}
-			return yield* legacy('service.storeIdempotentInboundEmail.receive', () =>
-				authority.receive(finalization),
-			)
+			return yield* authority.receive(finalization)
 		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 	)
 	let finalizedDelivery: InboundDelivery
 	if (attempt2._tag === 'Failure') {
 		const error = attempt2.failure
-		const committed = yield* legacy(
-			'service.storeIdempotentInboundEmail.get',
-			() => authority.get(delivery.deliveryId),
-		).pipe(Effect.catch(() => Effect.sync(() => null)))
+		const committed = yield* authority.get(delivery.deliveryId).pipe(Effect.catch(() => Effect.sync(() => null)))
 		if (committed?.state !== 'received') {
 			return yield* Effect.fail(
 				new RetryableInboundStorageError(
@@ -391,10 +371,7 @@ export const loadEmailAttachmentContent = Effect.fn(
 			contentBase64: null,
 		}
 	}
-	const PostalMime = yield* legacy(
-		'service.loadEmailAttachmentContent.loadPostalMime',
-		() => loadPostalMime(),
-	)
+	const PostalMime = yield* loadPostalMime()
 	const parsed = yield* outbound(
 		'service.loadEmailAttachmentContent.parse',
 		() =>
@@ -711,17 +688,13 @@ export const recordProviderEmailDeliveryEvent = Effect.fn(
 	}
 	const deliveryStatus = input.deliveryStatus
 	if (deliveryStatus === 'bounced' || deliveryStatus === 'complained') {
-		yield* legacy(
-			'service.recordProviderEmailDeliveryEvent.recordDeliveryAlertEvent',
-			() =>
-				recordDeliveryAlertEvent({
+		yield* recordDeliveryAlertEvent({
 					db,
 					providerEventId: input.providerEventId,
 					provider: 'cloudflare-email',
 					eventType: deliveryStatus,
 					occurredAt: input.eventTimestamp,
-				}),
-		)
+				})
 	}
 	const message = mailboxMessageToEmailMessageRecord(current, index.userId)
 	const existing = yield* durableObject(

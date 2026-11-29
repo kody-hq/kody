@@ -1,6 +1,5 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -27,13 +26,11 @@ export const verifyEmailDestinationHead = Effect.fn(
 			],
 			{ concurrency: 'unbounded' },
 		)
-	const result = yield* legacy('verifyEmailDestinationToken', () =>
-		verifyEmailDestinationToken({
+	const result = yield* verifyEmailDestinationToken({
 			db: getEnv(env).APP_DB,
 			token: new URL(request.url).searchParams.get('token'),
 			consume: false,
-		}),
-	)
+		})
 	return new Response(null, { status: result.ok ? 200 : 400 })
 })
 
@@ -92,13 +89,11 @@ export const unsubscribeTipsPost = Effect.fn(
 			headers: { 'content-type': 'text/plain; charset=utf-8' },
 		})
 	}
-	const result = yield* legacy('executeUnsubscribeTips', () =>
-		executeUnsubscribeTips({
+	const result = yield* executeUnsubscribeTips({
 			request,
 			env: getEnv(env),
 			token: new URL(request.url).searchParams.get('token'),
-		}),
-	)
+		})
 	return new Response(result.ok ? result.message : result.error, {
 		status: result.status ?? 200,
 		headers: { 'content-type': 'text/plain; charset=utf-8' },

@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	personIdFromStored,
@@ -58,9 +57,7 @@ const isMcpEventsExtensionEnabledForUser = Effect.fn(
 			.first<{ id: number }>(),
 	)
 	if (!row) return false
-	return yield* legacy('feature-flags.isFeatureEnabled', () =>
-		isFeatureEnabled(input.db, mcpEventsExtensionFlagKey, row.id),
-	)
+	return yield* isFeatureEnabled(input.db, mcpEventsExtensionFlagKey, row.id)
 })
 
 /**
@@ -75,23 +72,17 @@ const sourcePackageStillExposesTopicOverMcp = Effect.fn(
 	message: PackageEventsDispatchQueueMessage
 }) {
 	return yield* Effect.gen(function* () {
-		const saved = yield* legacy('package-registry.getSavedPackageById', () =>
-			getSavedPackageById(input.env.APP_DB, {
+		const saved = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.message.userId,
 				packageId: input.message.source.packageId,
-			}),
-		)
+			})
 		if (!saved) return false
-		const loaded = yield* legacy(
-			'package-registry.loadPackageManifestBySourceId',
-			() =>
-				loadPackageManifestBySourceId({
+		const loaded = yield* loadPackageManifestBySourceId({
 					env: input.env,
 					baseUrl: input.baseUrl,
 					userId: input.message.userId,
 					sourceId: saved.sourceId,
-				}),
-		)
+				})
 		return listPackageEmittedEvents(loaded.manifest).some(
 			(event) => event.topic === input.message.topic && event.mcp === true,
 		)
@@ -206,16 +197,14 @@ export const fanOutPackageEventToMcpSubscriptions = Effect.fn(
 		const profileKey = subscription.profileId ?? ''
 		let access = accessByProfile.get(profileKey)
 		if (!access) {
-			access = yield* legacy('authorization.computeEffectivePermissions', () =>
-				computeEffectivePermissions({
+			access = yield* computeEffectivePermissions({
 					env: input.env,
 					request: deriveRequestContext({
 						user: { userId: personIdFromStored(message.userId as string) },
 						source: { kind: 'mcp-oauth' },
 						profileId: subscription.profileId,
 					}),
-				}),
-			)
+				})
 			accessByProfile.set(profileKey, access)
 		}
 		const decision = checkPermission(

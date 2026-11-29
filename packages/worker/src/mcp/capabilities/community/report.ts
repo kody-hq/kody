@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { reportCommunityListing } from '#worker/community/service.ts'
@@ -35,15 +34,13 @@ export const communityReportCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
-				const report = yield* legacy('reportCommunityListing', () =>
-					reportCommunityListing({
+				const report = yield* reportCommunityListing({
 						env: ctx.env,
 						// person-keyed (not personal org)
 						userId: personalOrgId(user.userId),
 						listingId: args.listing_id,
 						reason: args.reason,
-					}),
-				)
+					})
 				return {
 					report_id: report.id,
 					listing_id: report.listingId,

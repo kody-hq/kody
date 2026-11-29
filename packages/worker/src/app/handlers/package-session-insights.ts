@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	checkPermission,
@@ -24,39 +23,24 @@ export const readPackageSessionInsightsData = Effect.fn(
 	params: { username: string; kodyId: string },
 	env: Env,
 ) {
-	const user = yield* legacy(
-		'package-session-insights.readPackageSessionInsightsData.readAuthenticatedAppUser',
-		() => readAuthenticatedAppUser(request, env),
-	)
+	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) return { status: 401 as const }
-	const binding = yield* legacy(
-		'package-session-insights.readPackageSessionInsightsData.loadOrgBindingForSlug',
-		() =>
-			loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, params.username),
-	)
+	const binding = yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, params.username)
 	if (!binding) return { status: 404 as const }
-	const savedPackage = yield* legacy(
-		'package-session-insights.readPackageSessionInsightsData.resolveSavedPackage',
-		() =>
-			resolveSavedPackage({
+	const savedPackage = yield* resolveSavedPackage({
 				db: env.APP_DB,
 				userId: binding.org.id,
 				packageIdOrKodyId: params.kodyId.trim(),
-			}),
-	)
+			})
 	if (!savedPackage) return { status: 404 as const }
-	const access = yield* legacy(
-		'package-session-insights.readPackageSessionInsightsData.computeEffectivePermissions',
-		() =>
-			computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 				env,
 				request: deriveRequestContext({
 					user: user.mcpUser,
 					source: { kind: 'session' },
 					orgBinding: binding,
 				}),
-			}),
-	)
+			})
 	if (
 		!checkPermission(access, 'package:read', packageResource(savedPackage))
 			.allowed
@@ -67,14 +51,10 @@ export const readPackageSessionInsightsData = Effect.fn(
 		status: 200 as const,
 		data: yield* Effect.gen(function* () {
 			const argument1 = new Date(yield* Clock.currentTimeMillis)
-			return yield* legacy(
-				'package-session-insights.readPackageSessionInsightsData.loadPackageSessionInsights',
-				() =>
-					loadPackageSessionInsights(env.APP_DB, {
+			return yield* loadPackageSessionInsights(env.APP_DB, {
 						packageId: savedPackage.id,
 						now: argument1,
-					}),
-			)
+					})
 		}),
 	}
 })

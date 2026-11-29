@@ -1,6 +1,5 @@
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type {
 	AccountCreditsDebitMeter,
@@ -147,16 +146,12 @@ export const loadAccountCreditsUser = Effect.fn(
 			.first<UserEntitlementRow & { stripe_customer_id: string | null }>(),
 	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
-	const entitlement = yield* legacy(
-		'account-credits-data.resolveUserEntitlementFromRow',
-		() =>
-			resolveUserEntitlementFromRow({
+	const entitlement = yield* resolveUserEntitlementFromRow({
 				db: input.env.APP_DB,
 				stableUserId: input.orgId,
 				row,
 				now: input.now,
-			}),
-	)
+			})
 	const stripeCustomerId = row.stripe_customer_id?.trim() || null
 	return {
 		id: input.userId,
@@ -220,23 +215,17 @@ export const loadAccountUsageCredits = Effect.fn(
 		[
 			input.wallet
 				? Effect.succeed(input.wallet)
-				: legacy('account-credits-data.readCreditWallet', () =>
-						readCreditWallet(db, input.stableUserId),
-					),
-			legacy('account-credits-data.sumCreditAutoRefillCents', () =>
-				sumCreditAutoRefillCents({
+				: readCreditWallet(db, input.stableUserId),
+			sumCreditAutoRefillCents({
 					db,
 					userId: input.stableUserId,
 					month: utcMonthKey(input.now),
 				}),
-			),
-			legacy('account-credits-data.listCreditLedgerEntries', () =>
-				listCreditLedgerEntries({
+			listCreditLedgerEntries({
 					db,
 					userId: input.stableUserId,
 					limit: recentLedgerLimit,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)

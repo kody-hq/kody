@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	parseJsonStringArray,
@@ -314,13 +313,11 @@ export const upsertPlatformOauthApp = Effect.fn(
 			? (existing?.client_secret_encrypted ?? null)
 			: input.app.clientSecret === null || input.app.clientSecret.trim() === ''
 				? null
-				: yield* legacy('secrets.encryptPlatformOauthClientSecret', () =>
-						encryptPlatformOauthClientSecret(
+				: yield* encryptPlatformOauthClientSecret(
 							input.env,
 							input.app.clientSecret!.trim(),
 							platformOauthAppContext(slug),
-						),
-					)
+						)
 	const enabled =
 		input.app.enabled === undefined
 			? (existing?.enabled ?? 1)
@@ -512,22 +509,16 @@ export const renamePlatformOauthApp = Effect.fn(
 	const secretRow = yield* getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	const reboundSecret = secretRow?.client_secret_encrypted
 		? yield* Effect.gen(function* () {
-				const plaintext = yield* legacy(
-					'secrets.decryptPlatformOauthClientSecret',
-					() =>
-						decryptPlatformOauthClientSecret(
+				const plaintext = yield* decryptPlatformOauthClientSecret(
 							input.env,
 							secretRow.client_secret_encrypted!,
 							platformOauthAppContext(slug),
-						),
-				)
-				return yield* legacy('secrets.encryptPlatformOauthClientSecret', () =>
-					encryptPlatformOauthClientSecret(
+						)
+				return yield* encryptPlatformOauthClientSecret(
 						input.env,
 						plaintext,
 						platformOauthAppContext(newSlug),
-					),
-				)
+					)
 			})
 		: null
 	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
@@ -636,13 +627,11 @@ export const getPlatformOauthAppClientSecret = Effect.fn(
 	if (!slug) return null
 	const row = yield* getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	if (!row?.client_secret_encrypted) return null
-	return yield* legacy('secrets.decryptPlatformOauthClientSecret', () =>
-		decryptPlatformOauthClientSecret(
+	return yield* decryptPlatformOauthClientSecret(
 			input.env,
 			row.client_secret_encrypted!,
 			platformOauthAppContext(slug),
-		),
-	)
+		)
 })
 
 const getPlatformOauthAppRowBySlug = Effect.fn(

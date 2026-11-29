@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -47,9 +46,7 @@ export const loadAdminPlatformFeedback = createServerFn({ method: 'GET' })
 						head: loadDocumentHead('adminPlatformFeedback', data.returnTo),
 					}
 				}
-				const payload = yield* legacy('readAdminPlatformFeedbackData', () =>
-					readAdminPlatformFeedbackData(bindings, data),
-				)
+				const payload = yield* readAdminPlatformFeedbackData(bindings, data)
 				const { auditPlatformFeedbackRead } = yield* loadServerModule(
 					'../../src/admin/platform-feedback-operations.ts',
 					() => import('../../src/admin/platform-feedback-operations.ts'),
@@ -59,8 +56,7 @@ export const loadAdminPlatformFeedback = createServerFn({ method: 'GET' })
 					() => import('../../src/app/admin-platform-feedback-data.ts'),
 				)
 				const feedbackId = readAdminPlatformFeedbackId(data.feedbackId)
-				yield* legacy('auditPlatformFeedbackRead', () =>
-					auditPlatformFeedbackRead({
+				yield* auditPlatformFeedbackRead({
 						env: bindings,
 						request,
 						actorEmail: user.email,
@@ -69,8 +65,7 @@ export const loadAdminPlatformFeedback = createServerFn({ method: 'GET' })
 							: 'adminPlatformFeedbackList',
 						feedbackId,
 						notFound: feedbackId !== null && payload.selectedFeedback === null,
-					}),
-				)
+					})
 				return {
 					forbidden: false as const,
 					payload,

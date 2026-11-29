@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -18,14 +17,14 @@ import { readArtifactSourceSnapshot } from './artifact-source-snapshot.ts'
 import { getEntitySourceById } from './entity-sources.ts'
 
 export type PublishedEntitySource = {
-	source: Awaited<ReturnType<typeof getEntitySourceById>>
+	source: Effect.Success<ReturnType<typeof getEntitySourceById>>
 	files: Record<string, string>
 	/** KV snapshot `createdAt` when finalize wrote this commit; null on artifact backfill. */
 	snapshotCreatedAt: string | null
 }
 
 export type PublishedEntityManifest = {
-	source: Awaited<ReturnType<typeof getEntitySourceById>>
+	source: Effect.Success<ReturnType<typeof getEntitySourceById>>
 	manifest: AuthoredPackageJson
 	content: string
 }
@@ -51,12 +50,10 @@ const describeMissingPublishedSnapshot = Effect.fn(
 }) {
 	let packageLabel = `source "${input.source.id}"`
 	if (input.source.entity_kind === 'package') {
-		const saved = yield* legacy('getSavedPackageById', () =>
-			getSavedPackageById(input.env.APP_DB, {
+		const saved = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.source.user_id,
 				packageId: input.source.entity_id,
-			}),
-		).pipe(Effect.orElseSucceed(() => null))
+			}).pipe(Effect.orElseSucceed(() => null))
 		packageLabel = saved
 			? `package "${saved.name}" (${saved.id})`
 			: `package "${input.source.entity_id}"`
@@ -82,21 +79,17 @@ const loadSourceSnapshotFromArtifacts = Effect.fn(
 }) {
 	const publishedCommit = yield* assertPublishedCommit(input.source)
 	// Local mock API is optional; fall through to Artifacts git.
-	const mockSnapshot = yield* legacy('readArtifactSourceSnapshot', () =>
-		readArtifactSourceSnapshot({
+	const mockSnapshot = yield* readArtifactSourceSnapshot({
 			env: input.env,
 			repoId: input.source.repo_id,
 			commit: publishedCommit,
-		}),
-	).pipe(Effect.orElseSucceed(() => null))
+		}).pipe(Effect.orElseSucceed(() => null))
 	if (mockSnapshot?.files) return mockSnapshot.files
-	const tree = yield* legacy('readArtifactTreeAtCommit', () =>
-		readArtifactTreeAtCommit({
+	const tree = yield* readArtifactTreeAtCommit({
 			env: input.env,
 			repoId: input.source.repo_id,
 			commit: publishedCommit,
-		}),
-	).pipe(Effect.result)
+		}).pipe(Effect.result)
 	if (
 		Result.isSuccess(tree) &&
 		tree.success &&
@@ -157,9 +150,7 @@ export const loadPublishedEntitySource = Effect.fn(
 }): Effect.fn.Return<PublishedEntitySource, unknown> {
 	const source =
 		input.source ??
-		(yield* legacy('getEntitySourceById', () =>
-			getEntitySourceById(input.env.APP_DB, input.sourceId),
-		))
+		(yield* getEntitySourceById(input.env.APP_DB, input.sourceId))
 	if (!source || source.user_id !== input.userId) {
 		return yield* Effect.fail(
 			new Error(`Published source "${input.sourceId}" was not found.`),
@@ -171,13 +162,11 @@ export const loadPublishedEntitySource = Effect.fn(
 		)
 	}
 	yield* assertPublishedCommit(source)
-	const storedSnapshot = yield* legacy('loadPublishedSourceSnapshot', () =>
-		loadPublishedSourceSnapshot({
+	const storedSnapshot = yield* loadPublishedSourceSnapshot({
 			env: input.env,
 			userId: input.userId,
 			source,
-		}),
-	)
+		})
 	const files =
 		storedSnapshot?.files ??
 		(yield* loadSourceSnapshotFromArtifacts({
@@ -185,8 +174,7 @@ export const loadPublishedEntitySource = Effect.fn(
 			source,
 		}))
 	if (!storedSnapshot) {
-		yield* legacy('persistPublishedSourceSnapshot', () =>
-			persistPublishedSourceSnapshot({
+		yield* persistPublishedSourceSnapshot({
 				env: input.env,
 				userId: input.userId,
 				source,
@@ -194,8 +182,7 @@ export const loadPublishedEntitySource = Effect.fn(
 					files,
 				},
 				recoveredFromArtifacts: true,
-			}),
-		)
+			})
 	}
 	return {
 		source,
@@ -214,9 +201,7 @@ export const loadPublishedEntityManifest = Effect.fn(
 }): Effect.fn.Return<PublishedEntityManifest, unknown> {
 	const source =
 		input.source ??
-		(yield* legacy('getEntitySourceById', () =>
-			getEntitySourceById(input.env.APP_DB, input.sourceId),
-		))
+		(yield* getEntitySourceById(input.env.APP_DB, input.sourceId))
 	if (!source || source.user_id !== input.userId) {
 		return yield* Effect.fail(
 			new Error(`Published source "${input.sourceId}" was not found.`),
@@ -228,15 +213,11 @@ export const loadPublishedEntityManifest = Effect.fn(
 		)
 	}
 	yield* assertPublishedCommit(source)
-	const storedManifest = yield* legacy(
-		'loadPublishedSourceManifestSnapshot',
-		() =>
-			loadPublishedSourceManifestSnapshot({
+	const storedManifest = yield* loadPublishedSourceManifestSnapshot({
 				env: input.env,
 				userId: input.userId,
 				source,
-			}),
-	)
+			})
 	if (storedManifest) {
 		return {
 			source,
@@ -251,20 +232,17 @@ export const loadPublishedEntityManifest = Effect.fn(
 		env: input.env,
 		source,
 	})
-	yield* legacy('persistPublishedSourceManifestSnapshot', () =>
-		persistPublishedSourceManifestSnapshot({
+	yield* persistPublishedSourceManifestSnapshot({
 			env: input.env,
 			userId: input.userId,
 			source,
 			snapshot: {
 				manifestContent: recovered.content,
 			},
-		}),
-	)
+		})
 	// Also persist the full tree when recovering from artifacts so the next
 	// source load does not pay another git fetch.
-	yield* legacy('persistPublishedSourceSnapshot', () =>
-		persistPublishedSourceSnapshot({
+	yield* persistPublishedSourceSnapshot({
 			env: input.env,
 			userId: input.userId,
 			source,
@@ -272,8 +250,7 @@ export const loadPublishedEntityManifest = Effect.fn(
 				files: recovered.files,
 			},
 			recoveredFromArtifacts: true,
-		}),
-	).pipe(Effect.ignore)
+		}).pipe(Effect.ignore)
 	return {
 		source,
 		content: recovered.content,

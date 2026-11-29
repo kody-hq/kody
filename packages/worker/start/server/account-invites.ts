@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 export const acceptPendingInvite = createServerFn({ method: 'POST' })
@@ -26,9 +25,7 @@ export const acceptPendingInvite = createServerFn({ method: 'POST' })
 					Effect.gen(function* () {
 						return resultWithRedirect(
 							requireOperationResult(
-								yield* legacy('acceptWebsiteInvite', () =>
-									acceptWebsiteInvite({ ...context, inviteId: data.id }),
-								),
+								yield* acceptWebsiteInvite({ ...context, inviteId: data.id }),
 							),
 						)
 					}),
@@ -57,9 +54,7 @@ export const declinePendingInvite = createServerFn({ method: 'POST' })
 					Effect.gen(function* () {
 						return resultWithRedirect(
 							requireOperationResult(
-								yield* legacy('declineWebsiteInvite', () =>
-									declineWebsiteInvite({ ...context, inviteId: data.id }),
-								),
+								yield* declineWebsiteInvite({ ...context, inviteId: data.id }),
 							),
 						)
 					}),
@@ -88,9 +83,7 @@ export const acceptPendingInviteLink = createServerFn({ method: 'POST' })
 					Effect.gen(function* () {
 						return resultWithRedirect(
 							requireOperationResult(
-								yield* legacy('acceptWebsiteInviteLink', () =>
-									acceptWebsiteInviteLink({ ...context, linkId: data.id }),
-								),
+								yield* acceptWebsiteInviteLink({ ...context, linkId: data.id }),
 							),
 						)
 					}),
@@ -119,9 +112,7 @@ export const declinePendingInviteLink = createServerFn({ method: 'POST' })
 					Effect.gen(function* () {
 						return resultWithRedirect(
 							requireOperationResult(
-								yield* legacy('declineWebsiteInviteLink', () =>
-									declineWebsiteInviteLink({ ...context, linkId: data.id }),
-								),
+								yield* declineWebsiteInviteLink({ ...context, linkId: data.id }),
 							),
 						)
 					}),

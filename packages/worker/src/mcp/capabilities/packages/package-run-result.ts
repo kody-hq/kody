@@ -38,25 +38,21 @@ const packageRunResultEffect = Effect.fn('package-run-result.packageRunResult')(
 			try: () => requireMcpUser(ctx.callerContext),
 			catch: (error) => error,
 		})
-		const owner = yield* legacy('resolvePackageOwnerContext', () =>
-			resolvePackageOwnerContext(ctx.env, {
+		const owner = yield* resolvePackageOwnerContext(ctx.env, {
 				user,
 				request: requireMcpRequest(ctx.callerContext),
-			}),
-		)
+			})
 		const { getPackageRunForUser } = yield* legacy(
 			'import:package-workflows',
 			() => import('#worker/package-runtime/package-workflows.ts'),
 		)
 		// package:read follows package runs only: any other workflow run
 		// stays behind job:read (workflowRunList).
-		const run = yield* legacy('getPackageRunForUser', () =>
-			getPackageRunForUser({
+		const run = yield* getPackageRunForUser({
 				env: ctx.env,
 				userId: owner.ownerUserId,
 				id: args.workflow_id,
-			}),
-		)
+			})
 		const state = {
 			status: run?.status ?? null,
 			progress: run?.progress ?? null,

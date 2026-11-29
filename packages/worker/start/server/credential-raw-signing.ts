@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -36,14 +35,12 @@ export const saveCredentialRawSigning = createServerFn({ method: 'POST' })
 					({ env, user }) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('setCredentialRawSigning', () =>
-									setCredentialRawSigning({
+								yield* setCredentialRawSigning({
 										env,
 										user,
 										credentialId: data.credentialId,
 										enabled: data.enabled,
 									}),
-								),
 							)
 						}),
 				)

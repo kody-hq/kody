@@ -8,7 +8,6 @@
 
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listPackageCodemodRunItems } from '#worker/package-codemods/ledger.ts'
@@ -103,8 +102,7 @@ export const loadPackagePlacementFailures = Effect.fn(
 		ownerIds,
 		Effect.fnUntraced(function* (ownerId) {
 			const tried = yield* Effect.gen(function* () {
-				const summary = yield* legacy('summarizePackageFailures', () =>
-					summarizePackageFailures({
+				const summary = yield* summarizePackageFailures({
 						env,
 						userId: ownerId,
 						window: {
@@ -114,8 +112,7 @@ export const loadPackagePlacementFailures = Effect.fn(
 								(item) => item.packageId,
 							),
 						},
-					}),
-				)
+					})
 				return { done: true as const, value: { ownerId, summary } }
 			}).pipe(
 				recoverThrown((error) =>
@@ -262,13 +259,11 @@ const loadFlaggedPackages = Effect.fn(
 		const findingPrefix = `${codemodRun.finding}:`
 		let afterId: string | null = null
 		for (;;) {
-			const items = yield* legacy('listPackageCodemodRunItems', () =>
-				listPackageCodemodRunItems(db, {
+			const items = yield* listPackageCodemodRunItems(db, {
 					runId: codemodRun.runId,
 					afterId,
 					limit: codemodRunItemsPageSize,
-				}),
-			)
+				})
 			for (const item of items) {
 				if (
 					item.findings.some((finding) =>

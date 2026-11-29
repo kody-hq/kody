@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -202,10 +201,7 @@ export const evaluateSecondAgentStandardGift = Effect.fn(
 	const invoiceCreditRequestedAt =
 		write.kind === 'invoice_credit' ? grantedAt : null
 	const updatedAt = utcSqliteTimestamp(now)
-	const updated = yield* legacy(
-		'second-agent-standard-gift.evaluateSecondAgentStandardGift.updateOrgBillingColumns',
-		() =>
-			updateOrgBillingColumns({
+	const updated = yield* updateOrgBillingColumns({
 				db: input.db,
 				orgId,
 				setClause: `second_agent_standard_gift_granted_at = ?,
@@ -227,8 +223,7 @@ export const evaluateSecondAgentStandardGift = Effect.fn(
 				${andLiveDeletedAtSql('u')} AND u.deleting_at IS NULL
 			)`,
 				orgWhereValues: [input.stableUserId, input.stableUserId],
-			}),
-	)
+			})
 
 	if ((updated?.meta.changes ?? 0) === 0) {
 		const gift = yield* loadSecondAgentStandardGift(

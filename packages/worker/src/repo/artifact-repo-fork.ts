@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
@@ -126,16 +125,14 @@ export const persistForkedArtifactRepoContents = Effect.fn(
 					repoId: input.source.repo_id,
 					files: input.files,
 				})
-				yield* legacy('package-runtime.writePublishedSourceSnapshot', () =>
-					writePublishedSourceSnapshot({
+				yield* writePublishedSourceSnapshot({
 						env: input.env,
 						source: {
 							...input.source,
 							published_commit: snapshot.published_commit,
 						},
 						files: input.files,
-					}),
-				)
+					})
 				const marked = yield* updateEntitySource(input.env.APP_DB, {
 					id: input.source.id,
 					userId: input.source.user_id,
@@ -201,16 +198,14 @@ export const persistForkedArtifactRepoContents = Effect.fn(
 				),
 			)
 		}
-		yield* legacy('package-runtime.writePublishedSourceSnapshot', () =>
-			writePublishedSourceSnapshot({
+		yield* writePublishedSourceSnapshot({
 				env: input.env,
 				source: {
 					...input.source,
 					published_commit: destHead.commit,
 				},
 				files,
-			}),
-		)
+			})
 		const marked = yield* updateEntitySource(input.env.APP_DB, {
 			id: input.source.id,
 			userId: input.source.user_id,
@@ -229,8 +224,7 @@ export const persistForkedArtifactRepoContents = Effect.fn(
 			...leftovers,
 		} satisfies PersistForkedArtifactRepoResult
 	}
-	const destCommit = yield* legacy('repo.syncArtifactSourceSnapshot', () =>
-		syncArtifactSourceSnapshot({
+	const destCommit = yield* syncArtifactSourceSnapshot({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			userId: input.userId,
@@ -242,8 +236,7 @@ export const persistForkedArtifactRepoContents = Effect.fn(
 			// Same as ordinary community persist: installer checks decide live vs
 			// adaptation_required after the fork source is stamped.
 			runPublishChecks: false,
-		}),
-	)
+		})
 	return {
 		copiedOriginCommit: destHead.commit,
 		destCommit,

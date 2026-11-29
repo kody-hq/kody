@@ -33,9 +33,7 @@ const runAppStarterOperation = Effect.fn(
 	reason: string
 	run: () => Promise<unknown>
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	const failure = yield* legacy('run', () => input.run()).pipe(
 		Effect.as(null),
 		Effect.catch((error) =>
@@ -51,8 +49,7 @@ const runAppStarterOperation = Effect.fn(
 		)
 	}
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: input.action,
@@ -62,7 +59,6 @@ const runAppStarterOperation = Effect.fn(
 				path: '/admin/starter-templates',
 				reason: input.reason,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return adminOperationResult({ ok: true as const })

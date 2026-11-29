@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	durableObject,
@@ -650,10 +649,7 @@ export const readAccountR2ExportPage = Effect.fn(
 			: bucketFor(input.env, ref.binding)
 	return yield* Effect.gen(function* () {
 		if (current.offset > 0) {
-			const head = yield* legacy(
-				'account/r2-export.readAccountR2ExportPage.head',
-				() => bucket.head(ref.key),
-			)
+			const head = yield* bucket.head(ref.key)
 			if (
 				!head ||
 				head.httpEtag !== current.etag ||

@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -270,10 +269,7 @@ export const reportOAuthProviderError = Effect.fn(
 		}),
 	)
 
-	yield* legacy(
-		'oauth-provider-error-log.reportOAuthProviderError.logAuditEvent',
-		() =>
-			logAuditEvent({
+	yield* logAuditEvent({
 				db: undefined,
 				category: 'oauth',
 				action: 'token_error',
@@ -281,6 +277,5 @@ export const reportOAuthProviderError = Effect.fn(
 				clientId,
 				path,
 				reason,
-			}),
-	)
+			})
 })

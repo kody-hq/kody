@@ -6,7 +6,6 @@ import type {
 import * as Effect from 'effect/Effect'
 import * as DateTime from 'effect/DateTime'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
@@ -94,18 +93,14 @@ const packageSecurityAuditRecordEffect = Effect.fn(
 		try: () => requireMcpUser(ctx.callerContext),
 		catch: (error) => error,
 	})
-	const owner = yield* legacy('resolvePackageOwnerContext', () =>
-		resolvePackageOwnerContext(ctx.env, {
+	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 			user,
 			request: requireMcpRequest(ctx.callerContext),
-		}),
-	)
-	const savedPackage = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(ctx.env.APP_DB, {
+		})
+	const savedPackage = yield* getSavedPackageById(ctx.env.APP_DB, {
 			userId: owner.ownerUserId,
 			packageId: args.package_id,
-		}),
-	)
+		})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError('Saved package not found for this user.'),
@@ -120,21 +115,15 @@ const packageSecurityAuditRecordEffect = Effect.fn(
 		userId: savedPackage.userId,
 		label: savedPackage.name,
 	}
-	yield* legacy('authorizePackageWrite', () =>
-		authorizePackageWrite(authorizeCtx, resource),
-	)
+	yield* authorizePackageWrite(authorizeCtx, resource)
 	// An auditor has to be able to read the source it vouches for.
-	yield* legacy('authorize', () =>
-		authorize(authorizeCtx, 'package:read', packageResource(resource)),
-	)
-	const summary = yield* legacy('loadCapabilityApprovalSummary', () =>
-		loadCapabilityApprovalSummary({
+	yield* authorize(authorizeCtx, 'package:read', packageResource(resource))
+	const summary = yield* loadCapabilityApprovalSummary({
 			env: ctx.env,
 			ownerUserId: owner.ownerUserId,
 			savedPackage,
 			requestUrl: ctx.callerContext.baseUrl,
-		}),
-	)
+		})
 	const { publishedCommit } = summary
 	if (!publishedCommit) {
 		return yield* Effect.fail(
@@ -157,8 +146,7 @@ const packageSecurityAuditRecordEffect = Effect.fn(
 	const auditor = args.auditor?.trim()
 	const auditorLabel = auditor ? redactErrorAgentPromptText(auditor) : null
 	const recordedAt = DateTime.formatIso(yield* DateTime.now)
-	const record = yield* legacy('insertPackageSecurityAudit', () =>
-		insertPackageSecurityAudit(ctx.env.APP_DB, {
+	const record = yield* insertPackageSecurityAudit(ctx.env.APP_DB, {
 			id: crypto.randomUUID(),
 			packageId: savedPackage.id,
 			ownerUserId: owner.ownerUserId,
@@ -169,10 +157,8 @@ const packageSecurityAuditRecordEffect = Effect.fn(
 			auditorLabel,
 			recordedByUserId: owner.actorUserId,
 			recordedAt,
-		}),
-	)
-	yield* legacy('logAuditEvent', () =>
-		logAuditEvent({
+		})
+	yield* logAuditEvent({
 			db: auditDatabaseFromEnv(ctx.env),
 			category: 'account',
 			action: 'package_security_audit_record',
@@ -187,8 +173,7 @@ const packageSecurityAuditRecordEffect = Effect.fn(
 				`verdict=${record.verdict}`,
 				`audit_id=${record.id}`,
 			].join(';'),
-		}),
-	)
+		})
 
 	const approvalUrl = buildPackageCapabilityApprovalUrl({
 		baseUrl: ctx.callerContext.baseUrl,
@@ -317,13 +302,11 @@ const reevaluatePendingSelfPublish = Effect.fn(
 	if (input.verdict !== 'pass' || input.savedPackage.isInternetVisible) {
 		return null
 	}
-	const pending = yield* legacy('getPendingWentPublicApproval', () =>
-		getPendingWentPublicApproval({
+	const pending = yield* getPendingWentPublicApproval({
 			env: input.env,
 			ownerUserId: input.ownerUserId,
 			packageId: input.savedPackage.id,
-		}),
-	)
+		})
 	if (!pending) return null
 	// A request for an older publish can no longer be approved by anyone, so
 	// self-publish enqueues one for the audited commit instead, as a re-toggle
@@ -332,9 +315,7 @@ const reevaluatePendingSelfPublish = Effect.fn(
 		pending.baseCommit === input.summary.publishedCommit
 			? pending.id
 			: undefined
-	return yield* legacy('attemptSelfPublish', () =>
-		attemptSelfPublish({ ...input, pendingRequestId }),
-	).pipe(
+	return yield* attemptSelfPublish({ ...input, pendingRequestId }).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				// The audit is already recorded; failing here would invite a duplicate on retry.

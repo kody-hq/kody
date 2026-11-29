@@ -1,7 +1,6 @@
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import {
 	handleSecretMaintenanceRequest,
@@ -163,48 +162,38 @@ const runReindexPhase = Effect.fn('capabilityMaintenance.runReindexPhase')(
 			case 'capabilities':
 				return yield* runReindexStep(
 					Effect.gen(function* () {
-						const registry = yield* legacy('getStaticRegistry', () =>
-							getStaticRegistry(),
-						)
-						return yield* legacy('reindexCapabilityVectors', () =>
-							reindexCapabilityVectors(env, registry.capabilitySpecs, {
+						const registry = yield* getStaticRegistry()
+						return yield* reindexCapabilityVectors(env, registry.capabilitySpecs, {
 								afterId: input.afterId,
 								deadlineMs: input.deadlineMs,
 								force: input.force,
-							}),
-						)
+							})
 					}),
 				)
 			case 'memories':
 				return yield* runReindexStep(
-					legacy('reindexMemoryVectors', () =>
-						reindexMemoryVectors(env, {
+					reindexMemoryVectors(env, {
 							afterId: input.afterId,
 							deadlineMs: input.deadlineMs,
 							force: input.force,
 						}),
-					),
 				)
 			case 'jobs':
 				return yield* runReindexStep(
-					legacy('reindexJobVectors', () =>
-						reindexJobVectors(env, {
+					reindexJobVectors(env, {
 							afterId: input.afterId,
 							deadlineMs: input.deadlineMs,
 							force: input.force,
 						}),
-					),
 				)
 			case 'packages':
 				return yield* runReindexStep(
-					legacy('reindexSavedPackageVectors', () =>
-						reindexSavedPackageVectors(env, {
+					reindexSavedPackageVectors(env, {
 							baseUrl: input.baseUrl,
 							afterId: input.afterId,
 							deadlineMs: input.deadlineMs,
 							force: input.force,
 						}),
-					),
 				)
 			default: {
 				const exhaustive: never = input.phase

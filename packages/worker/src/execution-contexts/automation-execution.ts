@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 /**
@@ -102,10 +101,7 @@ export const routeAutomationRun = Effect.fn(
 				scopes: (request.credential.scopes as Array<string> | null) ?? null,
 				credentialKind: request.credential.kind,
 				profileAccess: request.credential.profileId
-					? yield* legacy(
-							'automation-execution.routeAutomationRun.computeEffectivePermissions',
-							() => computeEffectivePermissions({ env: input.env, request }),
-						)
+					? yield* computeEffectivePermissions({ env: input.env, request })
 					: null,
 				profileId: request.credential.profileId ?? null,
 			},

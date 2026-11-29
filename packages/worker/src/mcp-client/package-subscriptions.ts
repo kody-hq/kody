@@ -3,7 +3,6 @@ import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { orgSectionRestPath } from '#universal/org-section-hrefs.ts'
 import { readSignupOrgSlugOrNull } from '#worker/orgs/signup-org-slug.ts'
@@ -91,9 +90,7 @@ const loadMatchingMcpServerSubscriptions = Effect.fn(
 	topic: McpServerConnectionEventTopic
 }) {
 	const exit = yield* Effect.exit(
-		legacy('package-invocations.loadMatchingPackageSubscriptions', () =>
-			loadMatchingPackageSubscriptions(input),
-		),
+		loadMatchingPackageSubscriptions(input),
 	)
 	if (Exit.isFailure(exit)) {
 		return {
@@ -124,7 +121,9 @@ export const dispatchMcpServerConnectionSubscriptionEvents = Effect.fn(
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Effect.fn.Return<
 	{
-		results: Array<Awaited<ReturnType<typeof invokePackageSubscription>> | null>
+		results: Array<
+			Effect.Success<ReturnType<typeof invokePackageSubscription>> | null
+		>
 		complete: boolean
 	},
 	unknown
@@ -137,9 +136,7 @@ export const dispatchMcpServerConnectionSubscriptionEvents = Effect.fn(
 			userId: input.userId,
 			topic: input.event.topic,
 		})
-	const orgSlug = yield* legacy('orgs.readSignupOrgSlugOrNull', () =>
-		readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug),
-	)
+	const orgSlug = yield* readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug)
 	if (!orgSlug) {
 		if (discoveryErrors.length > 0) {
 			console.warn(
@@ -160,20 +157,14 @@ export const dispatchMcpServerConnectionSubscriptionEvents = Effect.fn(
 		orgSlug,
 		event: input.event,
 	})
-	const settled = yield* legacy(
-		'dynamic-worker-evaluation-budget.runQueueableDynamicWorkerWork',
-		() =>
-			runQueueableDynamicWorkerWork(() =>
+	const settled = yield* runQueueableDynamicWorkerWork(() =>
 				runEdge(
 					Effect.forEach(
 						subscriptions,
 						({ savedPackage }) =>
 							Effect.exit(
 								Effect.gen(function* () {
-									const response = yield* legacy(
-										'package-invocations.invokePackageSubscription',
-										() =>
-											invokePackageSubscription({
+									const response = yield* invokePackageSubscription({
 												env: input.env as Env,
 												baseUrl,
 												savedPackage,
@@ -190,8 +181,7 @@ export const dispatchMcpServerConnectionSubscriptionEvents = Effect.fn(
 													sourceId: 'mcp-client',
 												},
 												waitUntil: input.waitUntil,
-											}),
-									)
+											})
 									const retryableCode =
 										readPreExecutionPackageInvocationInfrastructureCode(
 											response,
@@ -209,8 +199,7 @@ export const dispatchMcpServerConnectionSubscriptionEvents = Effect.fn(
 						{ concurrency: 'unbounded' },
 					),
 				),
-			),
-	)
+			)
 	let invokeFailed = false
 	for (const result of settled) {
 		if (Exit.isFailure(result)) {

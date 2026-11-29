@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import { resolveModuleBindings } from './module-scope-bindings.ts'
 import {
@@ -42,7 +41,7 @@ function recoverWith<A, B>(
 }
 
 const parseModuleAst = (source: string) =>
-	legacy('parseModuleSource', () => parseModuleSource(source)).pipe(
+	parseModuleSource(source).pipe(
 		Effect.map((parsed) => parsed as unknown as ModuleAstNode),
 	)
 

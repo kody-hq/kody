@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	callCapabilityAsWebsite,
@@ -51,14 +50,10 @@ const canCreateIn = Effect.fn('repository-create.canCreateIn')(function* (
 ) {
 	const callerContext = callerContextFor(input, binding)
 	if (!callerContext.request) return false
-	const access = yield* legacy(
-		'repository-create.canCreateIn.computeEffectivePermissions',
-		() =>
-			computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 				env: input.env,
 				request: callerContext.request!,
-			}),
-	)
+			})
 	return checkPermission(access, 'package:create').allowed
 })
 
@@ -72,35 +67,24 @@ export const loadRepositoryCreateOptions = Effect.fn(
 	input: RepositoryCreateInput,
 ): Effect.fn.Return<RepositoryCreateOptions, unknown> {
 	const { env, user } = input
-	const organizations = yield* legacy(
-		'repository-create.loadRepositoryCreateOptions.listOrganizationsForPerson',
-		() => listOrganizationsForPerson(env.APP_DB, user.mcpUser.userId),
-	)
-	const bindings = yield* legacy(
-		'repository-create.loadRepositoryCreateOptions.loadOrgBindingsForSlugs',
-		() =>
-			loadOrgBindingsForSlugs(
+	const organizations = yield* listOrganizationsForPerson(env.APP_DB, user.mcpUser.userId)
+	const bindings = yield* loadOrgBindingsForSlugs(
 				env.APP_DB,
 				user.mcpUser.userId,
 				organizations.map((organization) => organization.slug),
-			),
-	)
+			)
 	const candidates = organizations.flatMap((organization) => {
 		const binding = bindings.get(organization.slug.trim().toLowerCase())
 		return binding ? [{ organization, binding }] : []
 	})
 	// One compile for every org, so each package:create check below reads
 	// its permissions from the request memo instead of D1.
-	yield* legacy(
-		'repository-create.loadRepositoryCreateOptions.compileAccessForRequests',
-		() =>
-			compileAccessForRequests({
+	yield* compileAccessForRequests({
 				db: env.APP_DB,
 				requests: candidates.flatMap(
 					({ binding }) => callerContextFor(input, binding).request ?? [],
 				),
-			}),
-	)
+			})
 	const checked = yield* Effect.forEach(
 		candidates,
 		Effect.fnUntraced(function* ({ organization, binding }) {
@@ -139,15 +123,11 @@ export const createWebsiteRepository = Effect.fn(
 	const nameError = repositoryNameError(input.name)
 	if (nameError)
 		return { ok: false as const, error: nameError, field: 'name' as const }
-	const binding = yield* legacy(
-		'repository-create.createWebsiteRepository.loadOrgBindingForSlug',
-		() =>
-			loadOrgBindingForSlug(
+	const binding = yield* loadOrgBindingForSlug(
 				input.env.APP_DB,
 				input.user.mcpUser.userId,
 				input.ownerSlug,
-			),
-	)
+			)
 	const ownerRefused = {
 		ok: false as const,
 		error: "You can't create repositories in that account.",
@@ -156,15 +136,11 @@ export const createWebsiteRepository = Effect.fn(
 	if (!binding?.org.slug) return ownerRefused
 	let created!: Awaited<ReturnType<typeof repoCreateCapability.handler>>
 	const outcome1 = yield* Effect.gen(function* () {
-		created = yield* legacy(
-			'repository-create.createWebsiteRepository.callCapabilityAsWebsite',
-			() =>
-				callCapabilityAsWebsite(
+		created = yield* callCapabilityAsWebsite(
 					{ ...input, orgBinding: binding },
 					repoCreateCapability,
 					{ name: input.name },
-				),
-		)
+				)
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -195,10 +171,7 @@ export const createWebsiteRepository = Effect.fn(
 	)
 	if (outcome1) return outcome1.value
 	const owner = binding.org.slug
-	const personal = yield* legacy(
-		'repository-create.createWebsiteRepository.isPersonalOrg',
-		() => isPersonalOrg(input.env.APP_DB, binding.org.id),
-	)
+	const personal = yield* isPersonalOrg(input.env.APP_DB, binding.org.id)
 	const origin = getAppBaseUrl({
 		env: input.env,
 		requestUrl: input.request.url,

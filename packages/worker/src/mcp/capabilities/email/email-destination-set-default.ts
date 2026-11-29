@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { z } from 'zod'
@@ -37,27 +36,21 @@ export const emailDestinationSetDefaultCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
-				const account = yield* legacy('loadEmailDestinationAccount', () =>
-					loadEmailDestinationAccount({
+				const account = yield* loadEmailDestinationAccount({
 						db: ctx.env.APP_DB,
 						stableUserId: user.userId,
-					}),
-				)
+					})
 				if (!account) {
 					return yield* Effect.fail(new Error('Account was not found.'))
 				}
 				{
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
-							const destinations = yield* legacy(
-								'setDefaultEmailNotificationDestination',
-								() =>
-									setDefaultEmailNotificationDestination({
+							const destinations = yield* setDefaultEmailNotificationDestination({
 										db: ctx.env.APP_DB,
 										dbUserId: account.id,
 										destinationId: args.id,
-									}),
-							)
+									})
 							return { destinations: destinations.map(toEmailDestination) }
 						}),
 					)

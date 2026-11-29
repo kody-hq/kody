@@ -2,7 +2,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -146,8 +145,7 @@ export const jwtSignCapability = defineDomainCapability(
 					const secretScope =
 						args.private_key_secret_scope ?? referenced.scope ?? undefined
 					const secretUserId = ownerIdFromCaller(ctx.callerContext)
-					const resolved = yield* legacy('resolveCredential', () =>
-						resolveCredential({
+					const resolved = yield* resolveCredential({
 							env: ctx.env,
 							orgId: secretUserId,
 							actor: ctx.callerContext.request,
@@ -160,15 +158,13 @@ export const jwtSignCapability = defineDomainCapability(
 								storageContext,
 								orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
 							},
-						}),
-					)
+						})
 					if (!resolved.found || typeof resolved.value !== 'string') {
 						// Missing or scope-unavailable secrets are caller-clearable
 						// (wrong name/runtime). Keep them off Sentry via McpCallerError.
 						return yield* Effect.fail(
 							new McpCallerError(
-								yield* legacy('createUnresolvedSecretMessage', () =>
-									createUnresolvedSecretMessage({
+								yield* createUnresolvedSecretMessage({
 										env: ctx.env,
 										userId: secretUserId,
 										name: secretName,
@@ -176,7 +172,6 @@ export const jwtSignCapability = defineDomainCapability(
 										storageContext,
 										baseUrl: ctx.callerContext.baseUrl,
 									}),
-								),
 							),
 						)
 					}
@@ -208,8 +203,7 @@ export const jwtSignCapability = defineDomainCapability(
 							? null
 							: exp - Math.floor((yield* Clock.currentTimeMillis) / 1000)
 					return {
-						jwt: yield* legacy('sealToken', () =>
-							sealToken({
+						jwt: yield* sealToken({
 								env: ctx.env,
 								value: jwt,
 								to: {
@@ -231,7 +225,6 @@ export const jwtSignCapability = defineDomainCapability(
 								},
 								expiresInSeconds,
 							}),
-						),
 						algorithm: args.algorithm,
 						...(binding.warning ? { warning: binding.warning } : {}),
 					}
@@ -270,9 +263,7 @@ const bindAnyHostJwt = Effect.fn('jwt-sign.bindAnyHostJwt')(function* (input: {
 > {
 	const { env, caller } = input
 	if (!jwtSignMayFillAnyHost(yield* Clock.currentTimeMillis)) {
-		const host = yield* legacy('inferJwtSignSendToHost', () =>
-			inferJwtSignSendToHost({ env, caller }),
-		)
+		const host = yield* inferJwtSignSendToHost({ env, caller })
 		const domain = host ? sealedTokenDomainForUrl(`https://${host}`) : null
 		if (!host || !domain) {
 			recordJwtSignAnyHostEvent({
@@ -295,9 +286,7 @@ const bindAnyHostJwt = Effect.fn('jwt-sign.bindAnyHostJwt')(function* (input: {
 		}
 	}
 	if (
-		!(yield* legacy('isJwtSignAnyHostCallerGrandfathered', () =>
-			isJwtSignAnyHostCallerGrandfathered({ env, caller }),
-		))
+		!(yield* isJwtSignAnyHostCallerGrandfathered({ env, caller }))
 	) {
 		recordJwtSignAnyHostEvent({
 			env,

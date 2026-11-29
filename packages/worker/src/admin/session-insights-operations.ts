@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { requireUserWithRole } from '#app/permissions-server.ts'
 import {
 	markStuckPatternFixed,
@@ -17,17 +16,13 @@ export const markAdminSessionPatternFixed = Effect.fn(
 	request: Request
 	fields: { categoryId: string; stuckKind: SessionStuckKind; stuckTool: string }
 }) {
-	yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	yield* requireUserWithRole(input.request, input.env, 'admin')
 	const now = new Date(yield* Clock.currentTimeMillis)
-	yield* legacy('markStuckPatternFixed', () =>
-		markStuckPatternFixed(input.env.APP_DB, {
+	yield* markStuckPatternFixed(input.env.APP_DB, {
 			...input.fields,
 			fixedOn: now.toISOString().slice(0, 10),
 			now,
-		}),
-	)
+		})
 	return adminOperationResult({ ok: true as const })
 })
 
@@ -39,11 +34,7 @@ export const retireAdminSessionCategory = Effect.fn(
 	request: Request
 	fields: { categoryId: string }
 }) {
-	yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
-	yield* legacy('retireSessionCategory', () =>
-		retireSessionCategory(input.env.APP_DB, input.fields.categoryId),
-	)
+	yield* requireUserWithRole(input.request, input.env, 'admin')
+	yield* retireSessionCategory(input.env.APP_DB, input.fields.categoryId)
 	return adminOperationResult({ ok: true as const })
 })

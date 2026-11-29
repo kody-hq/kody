@@ -65,9 +65,7 @@ export const loadInboundMcpConnectionState = Effect.fn(
 	return yield* Effect.gen(function* () {
 		const [grants, lastUsedByClientId] = yield* Effect.all(
 			[
-				legacy('listUserOAuthGrants', () =>
-					listUserOAuthGrants(helpers, userId),
-				).pipe(
+				listUserOAuthGrants(helpers, userId).pipe(
 					Effect.map((all) => grantsBoundToOrg(all, userId, options?.orgId)),
 				),
 				options?.env
@@ -153,17 +151,13 @@ export const revokeConnectedMcpAgent = Effect.fn(
 	| { error: 'not_found'; clientRemains: boolean },
 	unknown
 > {
-	const clientGrants = yield* legacy('listUserOAuthGrantsForClient', () =>
-		listUserOAuthGrantsForClient(input.helpers, input.userId, input.clientId),
-	)
+	const clientGrants = yield* listUserOAuthGrantsForClient(input.helpers, input.userId, input.clientId)
 	const grants = grantsBoundToOrg(clientGrants, input.userId, input.orgId)
 	if (grants.length === 0) {
 		return { error: 'not_found', clientRemains: clientGrants.length > 0 }
 	}
 	for (const grant of grants) {
-		yield* legacy('revokeOAuthGrant', () =>
-			revokeOAuthGrant(input.helpers, grant.id, input.userId),
-		)
+		yield* revokeOAuthGrant(input.helpers, grant.id, input.userId)
 	}
 	const clientRemains = clientGrants.length > grants.length
 	if (clientRemains) return { revoked: grants.length, clientRemains }

@@ -6,7 +6,6 @@
  */
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -147,17 +146,14 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 	const orgId = request.org.id
 	if (parsed.kind === 'provider') {
 		const binding = parsed.provider
-			? yield* legacy('getSecretProviderBinding', () =>
-					getSecretProviderBinding(env.APP_DB, {
+			? yield* getSecretProviderBinding(env.APP_DB, {
 						userId: orgId,
 						providerId: parsed.provider,
-					}),
-				)
+					})
 			: null
 		{
 			const completion1 = yield* Effect.gen(function* () {
-				yield* legacy('authorize', () =>
-					authorize(
+				yield* authorize(
 						{ env, request },
 						'secret:use',
 						binding
@@ -166,8 +162,7 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 									name: binding.providerId,
 								})
 							: missingCredentialResource(orgId, parsed.name),
-					),
-				)
+					)
 
 				return { kind: 'fallthrough' as const }
 			}).pipe(
@@ -199,8 +194,7 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 			ownerSlug: request.org.slug,
 			refusal: null,
 			readValue: Effect.fn('local-read.readValue')(function* () {
-				const resolved = yield* legacy('resolveProviderSecret', () =>
-					resolveProviderSecret({
+				const resolved = yield* resolveProviderSecret({
 						env,
 						baseUrl: input.baseUrl,
 						userId: orgId,
@@ -209,19 +203,16 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 						binding,
 						ref: parsed.ref,
 						invokeProvider: invokeSealedSecretProvider,
-					}),
-				)
+					})
 				return resolved.value
 			}),
 		}
 	}
-	const orgLookup = yield* legacy('findSecretForUse', () =>
-		findSecretForUse({
+	const orgLookup = yield* findSecretForUse({
 			env,
 			userId: orgId,
 			name: parsed.name,
-		}),
-	)
+		})
 	if (orgLookup.found.found && orgLookup.found.credentialId) {
 		const credentialId = orgLookup.found.credentialId
 		if (orgLookup.found.scope !== 'user') {
@@ -229,13 +220,11 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 		}
 		{
 			const completion2 = yield* Effect.gen(function* () {
-				yield* legacy('authorize', () =>
-					authorize(
+				yield* authorize(
 						{ env, request },
 						'secret:use',
 						credentialResource(orgId, { id: credentialId, name: parsed.name }),
-					),
-				)
+					)
 
 				return { kind: 'fallthrough' as const }
 			}).pipe(
@@ -264,7 +253,7 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 			refusal: null,
 			readValue: Effect.fn('local-read.readValue')(function* () {
 				return (
-					(yield* legacy('orgLookup.readValue', () => orgLookup.readValue()))
+					(yield* orgLookup.readValue())
 						.value ?? ''
 				)
 			}),
@@ -272,17 +261,13 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 	}
 	const person = request.actor?.userId
 	if (person) {
-		const personalOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
-			loadPersonalOrgIdForPerson(env.APP_DB, person),
-		)
+		const personalOrgId = yield* loadPersonalOrgIdForPerson(env.APP_DB, person)
 		if (personalOrgId !== orgId) {
-			const personal = yield* legacy('findSecretForUse', () =>
-				findSecretForUse({
+			const personal = yield* findSecretForUse({
 					env,
 					userId: personalOrgId,
 					name: parsed.name,
-				}),
-			)
+				})
 			if (personal.found.found && personal.found.credentialId) {
 				const credentialId = personal.found.credentialId
 				if (personal.found.scope !== 'user') {
@@ -291,14 +276,12 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 				{
 					const completion3 = yield* Effect.gen(function* () {
 						authorizeCredentialScope(request, 'secret:use')
-						yield* legacy('authorizePersonalCredentialUse', () =>
-							authorizePersonalCredentialUse({
+						yield* authorizePersonalCredentialUse({
 								db: env.APP_DB,
 								actorPersonId: person,
 								orgId,
 								credentialId,
-							}),
-						)
+							})
 
 						return { kind: 'fallthrough' as const }
 					}).pipe(
@@ -324,13 +307,11 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 					credentialId,
 					ownerOrgId: personalOrgId,
 					ownerSlug:
-						(yield* legacy('loadOrgBindingForOrg', () =>
-							loadOrgBindingForOrg(env.APP_DB, person, personalOrgId),
-						))?.org.slug ?? null,
+						(yield* loadOrgBindingForOrg(env.APP_DB, person, personalOrgId))?.org.slug ?? null,
 					refusal: null,
 					readValue: Effect.fn('local-read.readValue')(function* () {
 						return (
-							(yield* legacy('personal.readValue', () => personal.readValue()))
+							(yield* personal.readValue())
 								.value ?? ''
 						)
 					}),
@@ -375,9 +356,7 @@ export const readSecretsLocally = Effect.fn('local-read.readSecretsLocally')(
 		const { env, request, token } = input
 		const orgId = request.org.id
 		const personId = request.actor?.userId ?? null
-		const access = yield* legacy('computeEffectivePermissions', () =>
-			computeEffectivePermissions({ env, request }),
-		)
+		const access = yield* computeEffectivePermissions({ env, request })
 		const profileLayer =
 			access.profileChain?.layers.find((layer) => layer.self) ?? null
 		const parsed = input.names.map(parseLocalReadName)
@@ -419,23 +398,19 @@ export const readSecretsLocally = Effect.fn('local-read.readSecretsLocally')(
 		const rateKey = `local-read:${orgId}:${personId ?? token.id}`
 		const anyRefused = candidates.some((c) => c.refusal)
 		if (anyRefused) {
-			const limit = yield* legacy('checkRateLimit', () =>
-				checkRateLimit(env.APP_DB, `${rateKey}:refused`, {
+			const limit = yield* checkRateLimit(env.APP_DB, `${rateKey}:refused`, {
 					maxRequests: localReadRateLimits.refusedPerMinute,
 					windowSeconds: 60,
-				}),
-			)
+				})
 			if (!limit.allowed) {
 				for (const c of candidates) c.refusal = 'rate_limited'
 			}
 		} else {
 			for (let index = 0; index < candidates.length; index += 1) {
-				const limit = yield* legacy('checkRateLimit', () =>
-					checkRateLimit(env.APP_DB, `${rateKey}:allowed`, {
+				const limit = yield* checkRateLimit(env.APP_DB, `${rateKey}:allowed`, {
 						maxRequests: localReadRateLimits.allowedPerMinute,
 						windowSeconds: 60,
-					}),
-				)
+					})
 				if (!limit.allowed) {
 					for (const c of candidates) c.refusal = 'rate_limited'
 					break

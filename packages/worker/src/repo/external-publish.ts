@@ -97,15 +97,11 @@ export const finalizePublishedEntitySource = Effect.fn(
 		input.allowLockedPublish !== true &&
 		!resuming
 	) {
-		const lockedPackage = yield* legacy(
-			'package-registry.loadLockedSavedPackage',
-			() =>
-				loadLockedSavedPackage({
+		const lockedPackage = yield* loadLockedSavedPackage({
 					db: input.env.APP_DB,
 					userId: input.source.user_id,
 					packageId: input.source.entity_id,
-				}),
-		)
+				})
 		if (lockedPackage) {
 			return yield* Effect.fail(
 				createPackagePublishLockedError({
@@ -145,10 +141,7 @@ export const finalizePublishedEntitySource = Effect.fn(
 		const actorUserId = input.actorUserId
 		// A durable publish acts as the owning org: the profile is derived from
 		// the person behind it, the same one recorded as publisher below.
-		const publisherId = yield* legacy(
-			'package-runtime.resolvePackageAppPublishingPerson',
-			() =>
-				resolvePackageAppPublishingPerson({
+		const publisherId = yield* resolvePackageAppPublishingPerson({
 					db: input.env.APP_DB,
 					scope: {
 						orgId: input.source.user_id,
@@ -156,8 +149,7 @@ export const finalizePublishedEntitySource = Effect.fn(
 					},
 					personId: actorUserId,
 					commit: input.publishedCommit,
-				}),
-		)
+				})
 		const profile = publisherId
 			? yield* legacy('repo.publishWork.reconcilePackageAppProfile', () =>
 					work.reconcilePackageAppProfile({
@@ -182,32 +174,26 @@ export const finalizePublishedEntitySource = Effect.fn(
 			packageId: input.source.entity_id,
 		}
 		if (publisherId) {
-			yield* legacy('package-runtime.recordPackageAppPublisher', () =>
-				recordPackageAppPublisher({
+			yield* recordPackageAppPublisher({
 					db: input.env.APP_DB,
 					scope,
 					personId: publisherId,
-				}),
-			)
+				})
 		} else {
-			yield* legacy('package-runtime.recordPackageAppPublisherUnknown', () =>
-				recordPackageAppPublisherUnknown({ db: input.env.APP_DB, scope }),
-			)
+			yield* recordPackageAppPublisherUnknown({ db: input.env.APP_DB, scope })
 		}
 	} else if (
 		!resuming &&
 		input.source.entity_kind === 'package' &&
 		input.publisherUnknown
 	) {
-		yield* legacy('package-runtime.recordPackageAppPublisherUnknown', () =>
-			recordPackageAppPublisherUnknown({
+		yield* recordPackageAppPublisherUnknown({
 				db: input.env.APP_DB,
 				scope: {
 					orgId: input.source.user_id,
 					packageId: input.source.entity_id,
 				},
-			}),
-		)
+			})
 	}
 	yield* updateEntitySource(input.env.APP_DB, {
 		id: input.source.id,
@@ -234,15 +220,11 @@ export const finalizePublishedEntitySource = Effect.fn(
 							input.source.id,
 						)
 						if (live?.published_commit !== input.publishedCommit) {
-							yield* legacy(
-								'package-runtime.deletePublishedSourceSnapshot',
-								() =>
-									deletePublishedSourceSnapshot({
+							yield* deletePublishedSourceSnapshot({
 										env: input.env,
 										sourceId: input.source.id,
 										publishedCommit: input.publishedCommit,
-									}),
-							)
+									})
 						}
 					}).pipe(
 						Effect.catch((cleanupError) => {
@@ -355,18 +337,14 @@ export const finalizePublishedEntitySource = Effect.fn(
 	// Best-effort: an active community listing must follow the runtime pin.
 	// Failures must not unwind an otherwise successful publish — the scheduled
 	// listing-behind backfill retries stuck rows.
-	const listingSynced = yield* legacy(
-		'community.syncActiveCommunityListingToPublishedCommit',
-		() =>
-			syncActiveCommunityListingToPublishedCommit({
+	const listingSynced = yield* syncActiveCommunityListingToPublishedCommit({
 				env: input.env,
 				baseUrl: listingBaseUrl,
 				ownerUserId: input.source.user_id,
 				packageId: input.source.entity_id,
 				publishedCommit: input.publishedCommit,
 				actorUserId: input.actorUserId,
-			}),
-	).pipe(
+			}).pipe(
 		Effect.map((syncResult) => syncResult === 'synced'),
 		Effect.catch((error) => {
 			console.error(
@@ -382,29 +360,25 @@ export const finalizePublishedEntitySource = Effect.fn(
 	// itself is the version move.
 	if (previousPublishedCommit !== input.publishedCommit && !listingSynced) {
 		const publishedAt = DateTime.formatIso(yield* DateTime.now)
-		yield* legacy('follow.notifyFollowsOfPublishedPackage', () =>
-			notifyFollowsOfPublishedPackage({
+		yield* notifyFollowsOfPublishedPackage({
 				env: input.env,
 				ownerId: input.source.user_id,
 				packageId: input.source.entity_id,
 				previousCommit: previousPublishedCommit,
 				publishedCommit: input.publishedCommit,
 				publishedAt,
-			}),
-		)
+			})
 	}
 	// Best-effort: an active community listing derives its public icon from
 	// the package's published commit, so superseded cached icon revisions are
 	// dropped and the public listing cache is invalidated. Failures must not
 	// unwind an otherwise successful publish.
-	yield* legacy('community.refreshCommunityIconForPackagePublish', () =>
-		refreshCommunityIconForPackagePublish({
+	yield* refreshCommunityIconForPackagePublish({
 			env: input.env,
 			userId: input.source.user_id,
 			packageId: input.source.entity_id,
 			publishedCommit: input.publishedCommit,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catch((error) => {
 			console.error(
 				'community-icon-publish-refresh-failed',
@@ -417,13 +391,11 @@ export const finalizePublishedEntitySource = Effect.fn(
 	// Only a stamped commit is sealed, so a failed stamp store cannot leave a
 	// "current" version over a missing stamp.
 	if (stamped) {
-		yield* legacy('package-runtime.writePublishedPublishChecksVersion', () =>
-			writePublishedPublishChecksVersion({
+		yield* writePublishedPublishChecksVersion({
 				env: input.env,
 				sourceId: input.source.id,
 				publishedCommit: input.publishedCommit,
-			}),
-		)
+			})
 	}
 })
 
@@ -520,24 +492,18 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 		const appProfileStale =
 			sameCommitRepublish &&
 			source.entity_kind === 'package' &&
-			!(yield* legacy('package-runtime.packageAppProfileIsCurrent', () =>
-				packageAppProfileIsCurrent({
+			!(yield* packageAppProfileIsCurrent({
 					db: input.env.APP_DB,
 					scope: { orgId: source.user_id, packageId: source.entity_id },
 					personId: input.requestedByUserId ?? null,
 					commit: input.newCommit,
-				}),
-			))
+				}))
 		if (sameCommitRepublish && input.resumeFinalize !== true) {
-			const checksCurrent = yield* legacy(
-				'package-runtime.publishedPublishChecksAreCurrent',
-				() =>
-					publishedPublishChecksAreCurrent({
+			const checksCurrent = yield* publishedPublishChecksAreCurrent({
 						env: input.env,
 						sourceId: source.id,
 						publishedCommit: input.newCommit,
-					}),
-			)
+					})
 			if (checksCurrent && !appProfileStale) {
 				yield* releaseCloneGitObjects()
 				return {
@@ -566,27 +532,23 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 				}
 			}
 			if (!isFastForward) {
-				yield* legacy('repo.assertPackageSourceOverwriteAllowed', () =>
-					assertPackageSourceOverwriteAllowed({
+				yield* assertPackageSourceOverwriteAllowed({
 						env: input.env,
 						userId: input.userId,
 						source,
 						operation: 'packagePublishExternalPush force publish',
 						confirmed: input.destructiveOverwriteConfirmed,
-					}),
-				)
+					})
 			}
 		}
 		yield* releaseCloneGitObjects()
 		const lockedPackage =
 			source.entity_kind === 'package' && input.allowLockedPublish !== true
-				? yield* legacy('package-registry.loadLockedSavedPackage', () =>
-						loadLockedSavedPackage({
+				? yield* loadLockedSavedPackage({
 							db: input.env.APP_DB,
 							userId: input.userId,
 							packageId: source.entity_id,
-						}),
-					)
+						})
 				: null
 		// Locked publishes return after checks and never rebuild, so they must
 		// still pay for full callable/importable esbuild. Defer only when rebuild
@@ -649,15 +611,13 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 				new Error('Publish checks passed without a parsed package.json.'),
 			)
 		}
-		yield* legacy('profiles.assertProfileCanPublishImports', () =>
-			assertProfileCanPublishImports({
+		yield* assertProfileCanPublishImports({
 				env: input.env,
 				request: input.publisherRequest,
 				ownerUserId: input.userId,
 				packageName: checkedManifest.name,
 				dependencies: checkedManifest.kody?.dependencies,
-			}),
-		)
+			})
 		// input.files (clone collectFiles) is keyed relative to the repo, while
 		// input.sourceRoot is workspace-prefixed, so scope clone maps by the stored
 		// repo-relative root. checks.sourceFiles is package-relative, so re-key it

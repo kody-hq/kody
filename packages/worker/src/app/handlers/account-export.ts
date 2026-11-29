@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createAccountExportManifest } from '#worker/account/export.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -19,26 +18,19 @@ export function createAccountExportHandler(env: Env) {
 	return ({ request }: { request: Request }) =>
 		runEdge(
 			Effect.gen(function* () {
-				const user = yield* legacy(
-					'account-export.createAccountExportHandler.readAuthenticatedAppUser',
-					() => readAuthenticatedAppUser(request, env),
-				)
+				const user = yield* readAuthenticatedAppUser(request, env)
 				if (!user) {
 					return Response.json(
 						{ error: 'Authentication required.' as const },
 						{ status: 401 as const },
 					)
 				}
-				const manifest = yield* legacy(
-					'account-export.createAccountExportHandler.createAccountExportManifest',
-					() =>
-						createAccountExportManifest({
+				const manifest = yield* createAccountExportManifest({
 							env,
 							dbUserId: user.userId,
 							ownerUserId: personalOrgIdForPerson(user.mcpUser),
 							personUserId: user.mcpUser.userId,
-						}),
-				)
+						})
 				const body = JSON.stringify(
 					{
 						manifest,

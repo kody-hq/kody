@@ -3,7 +3,6 @@ import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { queueSend } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	credentialPlacementRefusedCode,
@@ -333,8 +332,7 @@ const retryDispatch: QueueDisposition = {
 export const handleWebhookDispatchQueue = Effect.fn(
 	'webhooks.dispatch-queue.handleWebhookDispatchQueue',
 )(function* (batch: MessageBatch<unknown>, env: Env) {
-	yield* legacy('outbound.settleQueueBatch', () =>
-		settleQueueBatch({
+	yield* settleQueueBatch({
 			consumer: 'webhook-dispatch',
 			messages: batch.messages,
 			failureRetryDelaySeconds: webhookDispatchRetryDelaySeconds,
@@ -350,8 +348,7 @@ export const handleWebhookDispatchQueue = Effect.fn(
 						return retryDispatch
 					}),
 				),
-		}),
-	)
+		})
 })
 
 const decideWebhookDispatch = Effect.fn(
@@ -512,13 +509,11 @@ const payloadMissing = Effect.fn('webhooks.dispatch-queue.payloadMissing')(
 		// finished row is the answer, not a missing payload.
 		const existingResult = yield* withDeadline(
 			runLogDeadline('read run record'),
-			legacy('run-records.getRunRecord', () =>
-				getRunRecord({
+			getRunRecord({
 					env,
 					userId: message.endpoint.userId,
 					runId: message.deliveryId,
 				}),
-			),
 		).pipe(
 			Effect.map((value) => ({ ok: true as const, value })),
 			Effect.catch((error) => {

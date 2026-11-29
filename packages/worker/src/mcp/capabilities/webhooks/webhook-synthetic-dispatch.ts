@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -110,10 +109,7 @@ export const webhookSyntheticDispatchCapability = defineDomainCapability(
 					ctx.callerContext,
 					packageRuntimeCallerErrorMessage,
 				)
-				const dispatched = yield* legacy(
-					'dispatchSyntheticWebhookForUser',
-					() =>
-						dispatchSyntheticWebhookForUser({
+				const dispatched = yield* dispatchSyntheticWebhookForUser({
 							env: ctx.env,
 							requestContext: requireMcpRequest(ctx.callerContext),
 							userId: ownerIdFromCaller(ctx.callerContext),
@@ -123,8 +119,7 @@ export const webhookSyntheticDispatchCapability = defineDomainCapability(
 							webhookName: args.webhookName,
 							request: args.request,
 							params: args.params,
-						}),
-				)
+						})
 				return {
 					package_id: dispatched.packageId,
 					package_kody_id: dispatched.packageKodyId,

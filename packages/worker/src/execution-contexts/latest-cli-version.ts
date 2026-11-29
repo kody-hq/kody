@@ -81,10 +81,7 @@ export const latestCliVersion = Effect.fn(
 					}),
 				),
 		}
-		return yield* legacy(
-			'latest-cli-version.latestCliVersion.getOrCreate',
-			() => lookups.getOrCreate(argument2),
-		)
+		return yield* lookups.getOrCreate(argument2)
 	})
 })
 

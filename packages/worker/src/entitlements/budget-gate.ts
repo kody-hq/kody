@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -80,18 +79,12 @@ const loadBudgetLimits = Effect.fn('budget-gate.loadBudgetLimits')(
 		},
 		unknown
 	> {
-		const settings = yield* legacy(
-			'budget-gate.loadBudgetLimits.readOrgBudgetSettings',
-			() => readOrgBudgetSettings(input.db, input.orgId),
-		)
+		const settings = yield* readOrgBudgetSettings(input.db, input.orgId)
 		const actorUserId = input.actorUserId
 		const individual =
 			actorUserId == null
 				? null
-				: yield* legacy(
-						'budget-gate.loadBudgetLimits.readUserBudgetMicroUsd',
-						() => readUserBudgetMicroUsd(input.db, input.orgId, actorUserId),
-					)
+				: yield* readUserBudgetMicroUsd(input.db, input.orgId, actorUserId)
 		return {
 			userBudgetMicroUsd: resolveEffectiveUserBudgetMicroUsd({
 				individualBudget: individual,

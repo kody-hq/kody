@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -67,9 +66,7 @@ export const fileCollaborationAccess = Effect.fn(
 	const binding = yield* memo(
 		lookups?.bindings,
 		personOrg,
-		legacy('files.loadLiveOrgBindingForOrg', () =>
-			loadLiveOrgBindingForOrg(env.APP_DB, actor.userId, request.org.id),
-		),
+		loadLiveOrgBindingForOrg(env.APP_DB, actor.userId, request.org.id),
 	)
 	if (!binding) return yield* Effect.fail(new Error('File access was revoked.'))
 	const fresh = {

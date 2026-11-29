@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -49,18 +48,14 @@ export const integrationOauthAppListCapability = defineDomainCapability(
 				yield* authorizeIntegrationOrgWide(ctx, 'integration:read')
 				const [apps, joined] = yield* Effect.all(
 					[
-						legacy('listOauthApps', () =>
-							listOauthApps({
+						listOauthApps({
 								env: ctx.env,
 								userId: ownerIdFromCaller(ctx.callerContext),
 							}),
-						),
-						legacy('listJoinedIntegrations', () =>
-							listJoinedIntegrations({
+						listJoinedIntegrations({
 								env: ctx.env,
 								userId: ownerIdFromCaller(ctx.callerContext),
 							}),
-						),
 					],
 					{ concurrency: 'unbounded' },
 				)

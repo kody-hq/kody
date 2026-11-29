@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { AccountMcpServersLoaderData } from '#universal/loader-data.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -40,28 +39,18 @@ export const loadAccountMcpServersData = Effect.fn(
 	})
 	const [settings, savedPackages, marks] = yield* Effect.all(
 		[
-			legacy('account-mcp-servers-data.listMcpServerSettings', () =>
-				listMcpServerSettings({ env: input.env, userId }),
-			),
-			legacy('account-mcp-servers-data.listSavedPackagesByUserId', () =>
-				listSavedPackagesByUserId(input.env.APP_DB, { userId }),
-			),
-			legacy('account-mcp-servers-data.listPlatformProviderMarks', () =>
-				listPlatformProviderMarks({ db: input.env.APP_DB }),
-			),
+			listMcpServerSettings({ env: input.env, userId }),
+			listSavedPackagesByUserId(input.env.APP_DB, { userId }),
+			listPlatformProviderMarks({ db: input.env.APP_DB }),
 		],
 		{ concurrency: 'unbounded' },
 	)
 	const snapshot =
 		settings.length > 0
-			? yield* legacy(
-					'account-mcp-servers-data.loadMcpClientHubReadSnapshotOrNull',
-					() =>
-						loadMcpClientHubReadSnapshotOrNull({
+			? yield* loadMcpClientHubReadSnapshotOrNull({
 							env: input.env,
 							userId,
-						}),
-				)
+						})
 			: null
 	return {
 		ok: true,

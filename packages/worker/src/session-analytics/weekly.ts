@@ -5,7 +5,6 @@ import {
 	d1,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import type { SessionStuckKind } from '#universal/session-analytics.ts'
@@ -41,8 +40,7 @@ const dispatch = Effect.fn('session-analytics.weekly.dispatch')(function* (
 	key: string,
 ) {
 	yield* Effect.gen(function* () {
-		yield* legacy('dispatchAdminPackageSubscriptionEvent', () =>
-			dispatchAdminPackageSubscriptionEvent({
+		yield* dispatchAdminPackageSubscriptionEvent({
 				env,
 				baseUrl: getAppBaseUrl({ env }),
 				topic: event.event,
@@ -51,8 +49,7 @@ const dispatch = Effect.fn('session-analytics.weekly.dispatch')(function* (
 				buildIdempotencyKey: (savedPackage) =>
 					`${event.event}:${key}:${savedPackage.id}`,
 				actorTokenId: sessionAnalyticsEventActorTokenId,
-			}),
-		)
+			})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.sync(() => {

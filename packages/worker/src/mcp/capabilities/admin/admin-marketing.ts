@@ -2,7 +2,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { recordMarketingConsentChange } from '#worker/newsletter/consent-outbox.ts'
 import {
@@ -60,9 +59,7 @@ export const adminMarketingDeliveryEventListCapability = defineDomainCapability(
 				auditAdminCapabilityInvocation(
 					ctx,
 					'adminMarketingDeliveryEventList',
-					legacy('listMarketingDeliveryEvents', () =>
-						listMarketingDeliveryEvents({ db: ctx.env.APP_DB, ...args }),
-					),
+					listMarketingDeliveryEvents({ db: ctx.env.APP_DB, ...args }),
 				),
 			)
 		},
@@ -97,9 +94,7 @@ export const adminMarketingRecipientListCapability = defineDomainCapability(
 				auditAdminCapabilityInvocation(
 					ctx,
 					'adminMarketingRecipientList',
-					legacy('listMarketingRecipients', () =>
-						listMarketingRecipients({ db: ctx.env.APP_DB, ...args }),
-					),
+					listMarketingRecipients({ db: ctx.env.APP_DB, ...args }),
 				),
 			)
 		},
@@ -140,12 +135,10 @@ export const adminMarketingOptInSetCapability = defineDomainCapability(
 								new Error('occurred_at must not be in the future.'),
 							)
 						}
-						const result = yield* legacy('setMarketingOptIn', () =>
-							setMarketingOptIn({
+						const result = yield* setMarketingOptIn({
 								db: ctx.env.APP_DB,
 								...args,
-							}),
-						)
+							})
 						// `email_link` is the newsletter package reporting a choice it
 						// already recorded, so only admin changes are announced back.
 						const superseded =
@@ -153,15 +146,13 @@ export const adminMarketingOptInSetCapability = defineDomainCapability(
 							result.opt_in_updated_at !==
 								new Date(args.occurred_at).toISOString()
 						if (args.source === 'admin' && !superseded) {
-							yield* legacy('recordMarketingConsentChange', () =>
-								recordMarketingConsentChange({
+							yield* recordMarketingConsentChange({
 									env: ctx.env,
 									stableUserId: result.stable_user_id,
 									optedIn: result.opted_in,
 									source: 'admin',
 									occurredAt: result.opt_in_updated_at,
-								}),
-							)
+								})
 						}
 						return result
 					}),
@@ -232,14 +223,12 @@ export const adminMarketingEmailSendCapability = defineDomainCapability(
 					'adminMarketingEmailSend',
 					Effect.gen(function* () {
 						const { idempotency_key, ...message } = args
-						const result = yield* legacy('sendNewsletterEmail', () =>
-							sendNewsletterEmail({
+						const result = yield* sendNewsletterEmail({
 								env: ctx.env,
 								...message,
 								...(idempotency_key ? { idempotencyKey: idempotency_key } : {}),
 								waitUntil: ctx.waitUntil,
-							}),
-						)
+							})
 						return {
 							from: result.from,
 							to: result.to,

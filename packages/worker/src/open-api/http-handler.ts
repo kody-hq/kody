@@ -121,9 +121,7 @@ const openApiResponseBody = isolateMemoByKey((serverUrl) =>
 		Effect.gen(function* () {
 			const document = yield* buildOpenApiDocument({ serverUrl })
 			const text = JSON.stringify(document)
-			const digest = yield* legacy('open-api.digestDocument', () =>
-				sha256Hex(text),
-			)
+			const digest = yield* sha256Hex(text)
 			return { text, etag: `"${digest}"` }
 		}),
 	),
@@ -136,9 +134,7 @@ function enqueueApiUsage(
 ) {
 	waitUntil(
 		runEdge(
-			legacy('open-api.recordUsage', () =>
-				recordUsage(env, event, { waitUntil }),
-			),
+			recordUsage(env, event, { waitUntil }),
 		),
 	)
 }
@@ -311,10 +307,7 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 				try: () => parseNativeInput(bootstrapRedeemInputSchema, params),
 				catch: (error) => error,
 			})
-			const redeemed = yield* legacy(
-				'open-api.redeemCliCredentialBootstrap',
-				() =>
-					redeemCliCredentialBootstrap({
+			const redeemed = yield* redeemCliCredentialBootstrap({
 						db: input.env.APP_DB,
 						code: redeemInput.code,
 						env: input.env,
@@ -327,8 +320,7 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 						...(redeemInput.max_lifetime_seconds === undefined
 							? {}
 							: { maxLifetimeSeconds: redeemInput.max_lifetime_seconds }),
-					}),
-			)
+					})
 			const durationMs = (yield* Clock.currentTimeMillis) - startedAt
 			enqueueApiUsage(
 				input.env,
@@ -420,12 +412,10 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 		yield* timePhase(
 			serverTiming,
 			'authorize',
-			legacy('open-api.authorizeSurface', () =>
-				authorizeSurface(
+			authorizeSurface(
 					{ env: ctx.env, request: ctx.callerContext.request },
 					resolved.permission,
 				),
-			),
 		).pipe(
 			Effect.tapError((error) => {
 				const apiError = toApiError(error)
@@ -457,15 +447,13 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 			matchedOperation.operationId !== guestClaimFinishCapabilityName &&
 			operationNeedsAccountWriteLease(resolved)
 		) {
-			const error = yield* legacy('open-api.guestRestrictionError', () =>
-				guestRestrictionError({
+			const error = yield* guestRestrictionError({
 					env: input.env,
 					baseUrl: input.appOrigin,
 					personId: ctx.callerContext.user.userId,
 					blocked: 'running code and saving changes',
 					code: 'guest_claim_required',
-				}),
-			)
+				})
 			return yield* Effect.fail(toApiError(error))
 		}
 		const params = yield* readOperationParams({
@@ -496,22 +484,18 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 			yield* timePhase(
 				serverTiming,
 				'accountState',
-				legacy('open-api.assertAccountWritableDb', () =>
-					assertAccountWritableDb(input.env.APP_DB, userId),
-				),
+				assertAccountWritableDb(input.env.APP_DB, userId),
 			)
 			return respond(yield* run)
 		}
 		return respond(
-			yield* legacy('open-api.withAccountWriteLease', () =>
-				withAccountWriteLease({
+			yield* withAccountWriteLease({
 					db: input.env.APP_DB,
 					stableUserId: userId,
 					holder: `api:${matchedOperation.operationId}`,
 					env: input.env,
 					write: () => runEdge(run),
 				}),
-			),
 		)
 	},
 )
@@ -538,20 +522,16 @@ const handleCapabilityProxyGatewayFetchStream = Effect.fn(
 		const writes = operationNeedsAccountWriteLease(input.resolved)
 		let response: Response
 		if (!writes) {
-			yield* legacy('open-api.assertAccountWritableDb', () =>
-				assertAccountWritableDb(input.env.APP_DB, userId),
-			)
+			yield* assertAccountWritableDb(input.env.APP_DB, userId)
 			response = yield* run
 		} else {
-			response = yield* legacy('open-api.withAccountWriteLease', () =>
-				withAccountWriteLease({
+			response = yield* withAccountWriteLease({
 					db: input.env.APP_DB,
 					stableUserId: userId,
 					holder: `api:${input.operationId}`,
 					env: input.env,
 					write: () => runEdge(run),
-				}),
-			)
+				})
 		}
 		outcome = 'success'
 		return response
@@ -624,9 +604,7 @@ const handleOpenApiRequestEffect = Effect.fn('open-api.handleOpenApiRequest')(
 						}),
 					)
 				}
-				const { text, etag } = yield* legacy('open-api.memoizedDocument', () =>
-					openApiResponseBody(url.origin),
-				)
+				const { text, etag } = yield* openApiResponseBody(url.origin)
 				const headers = { 'Cache-Control': 'public, max-age=300', ETag: etag }
 				if (etagMatches(input.request.headers.get('If-None-Match'), etag)) {
 					return new Response(null, { status: 304, headers })
@@ -643,14 +621,10 @@ const handleOpenApiRequestEffect = Effect.fn('open-api.handleOpenApiRequest')(
 				})
 			}
 			if (isExecutionContextKeyRoute(input.request.method, url.pathname)) {
-				return yield* legacy('open-api.handleExecutionContextKeyRoute', () =>
-					handleExecutionContextKeyRoute({ ...input, url }),
-				)
+				return yield* handleExecutionContextKeyRoute({ ...input, url })
 			}
 			if (isPublishBuildRoute(input.request.method, url.pathname)) {
-				return yield* legacy('open-api.handlePublishBuildRoute', () =>
-					handlePublishBuildRoute({ ...input, url }),
-				)
+				return yield* handlePublishBuildRoute({ ...input, url })
 			}
 			if (isLocalExecutePackageWasmRoute(url.pathname)) {
 				return yield* handleLocalExecutePackageWasmRoute({ ...input, url })

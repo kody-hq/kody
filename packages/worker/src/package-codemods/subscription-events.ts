@@ -2,7 +2,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
@@ -96,9 +95,7 @@ export const loadMatchingCodemodSubscriptions = Effect.fn(
 	unknown
 > {
 	return yield* Effect.gen(function* () {
-		return yield* legacy('loadMatchingPackageSubscriptions', () =>
-			loadMatchingPackageSubscriptions(input),
-		)
+		return yield* loadMatchingPackageSubscriptions(input)
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.sync(() => {
@@ -143,18 +140,14 @@ const invokeCodemodSubscriptions = Effect.fn(
 	discoveryErrors: Array<unknown>
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const settled = yield* legacy('runQueueableDynamicWorkerWork', () =>
-		runQueueableDynamicWorkerWork(() =>
+	const settled = yield* runQueueableDynamicWorkerWork(() =>
 			runEdge(
 				Effect.gen(function* () {
 					return yield* Effect.forEach(
 						input.subscriptions,
 						({ savedPackage }) =>
 							Effect.gen(function* () {
-								const response = yield* legacy(
-									'invokePackageSubscription',
-									() =>
-										invokePackageSubscription({
+								const response = yield* invokePackageSubscription({
 											env: input.env as Env,
 											baseUrl: input.baseUrl,
 											savedPackage,
@@ -171,8 +164,7 @@ const invokeCodemodSubscriptions = Effect.fn(
 												sourceId: 'package-codemods',
 											},
 											waitUntil: input.waitUntil,
-										}),
-								)
+										})
 								const retryableCode =
 									readPreExecutionPackageInvocationInfrastructureCode(response)
 								if (retryableCode) {
@@ -198,8 +190,7 @@ const invokeCodemodSubscriptions = Effect.fn(
 					)
 				}),
 			),
-		),
-	)
+		)
 	for (const result of settled) {
 		if (result.status === 'rejected') {
 			console.warn('package codemod subscription invoke failed', {

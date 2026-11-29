@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
@@ -23,10 +22,7 @@ export const dispatchAuthDenialBurstSubscriptionEvent = Effect.fn(
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	return yield* legacy(
-		'auth-denial-package-subscriptions.dispatchAdminPackageSubscriptionEvent',
-		() =>
-			dispatchAdminPackageSubscriptionEvent({
+	return yield* dispatchAdminPackageSubscriptionEvent({
 				env: input.env,
 				baseUrl,
 				topic: input.event.event,
@@ -39,6 +35,5 @@ export const dispatchAuthDenialBurstSubscriptionEvent = Effect.fn(
 					}),
 				actorTokenId: authDenialBurstSubscriptionActorTokenId,
 				waitUntil: input.waitUntil,
-			}),
-	)
+			})
 })

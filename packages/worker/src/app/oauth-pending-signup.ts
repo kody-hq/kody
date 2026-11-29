@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -132,9 +131,7 @@ function buildAad(context: string) {
 const deriveEncryptionKey = Effect.fn(
 	'oauth-pending-signup.deriveEncryptionKey',
 )(function* (secret: string) {
-	return yield* legacy('oauth-pending-signup.derivedEncryptionKeys', () =>
-		derivedEncryptionKeys(`${accessTokenPurpose}:${secret}`),
-	)
+	return yield* derivedEncryptionKeys(`${accessTokenPurpose}:${secret}`)
 })
 
 const encryptAccessToken = Effect.fn('oauth-pending-signup.encryptAccessToken')(

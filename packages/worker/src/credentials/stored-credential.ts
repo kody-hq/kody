@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Finding and authorizing a stored credential by id for the later kinds
  * (`url`, `login`, `signing`). A pick is an org credential of the run org, or
@@ -36,27 +35,21 @@ export const findStoredCredential = Effect.fn(
 	credentialId: string,
 ): Effect.fn.Return<StoredCredentialLookup, unknown> {
 	const { input } = call
-	const org = yield* legacy('findStoredCredentialForUse', () =>
-		findStoredCredentialForUse({
+	const org = yield* findStoredCredentialForUse({
 			env: input.env,
 			ownerId: input.orgId,
 			credentialId,
-		}),
-	)
+		})
 	if (org) return { owner: 'org', ...org }
 	const person = input.actor?.actor?.userId
 	if (!person) return null
 	const personal = yield* Effect.gen(function* () {
 		const lookupInput = {
 			env: input.env,
-			ownerId: yield* legacy('loadPersonalOrgIdForPerson', () =>
-				loadPersonalOrgIdForPerson(input.env.APP_DB, person),
-			),
+			ownerId: yield* loadPersonalOrgIdForPerson(input.env.APP_DB, person),
 			credentialId,
 		}
-		return yield* legacy('findStoredCredentialForUse', () =>
-			findStoredCredentialForUse(lookupInput),
-		)
+		return yield* findStoredCredentialForUse(lookupInput)
 	})
 	return personal ? { owner: 'personal', ...personal } : null
 })
@@ -76,31 +69,25 @@ export const authorizeStoredCredential = Effect.fn(
 	kind: StoredCredentialKind,
 ): Effect.fn.Return<StoredCredential, unknown> {
 	if (!lookup) {
-		yield* legacy('authorizeActorUse', () =>
-			authorizeActorUse(call, null, credentialId),
-		)
+		yield* authorizeActorUse(call, null, credentialId)
 		return yield* Effect.fail(new CredentialNotFoundError())
 	}
 	const { found } = lookup
 	call.subject.name = found.name
 	switch (lookup.owner) {
 		case 'org':
-			yield* legacy('authorizeActorUse', () =>
-				authorizeActorUse(call, found.credentialId, found.name),
-			)
+			yield* authorizeActorUse(call, found.credentialId, found.name)
 			break
 		case 'personal':
 			call.subject.credentialId = found.credentialId
-			yield* legacy('authorizeActorPersonalUse', () =>
-				authorizeActorPersonalUse({
+			yield* authorizeActorPersonalUse({
 					env: call.input.env,
 					actor: call.input.actor,
 					orgId: call.input.orgId,
 					credentialId: found.credentialId,
 					name: found.name,
 					permission: permissionForUse(call.credential.use),
-				}),
-			)
+				})
 			break
 		default: {
 			const exhaustive: never = lookup.owner

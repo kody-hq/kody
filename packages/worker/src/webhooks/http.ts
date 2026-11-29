@@ -1,7 +1,6 @@
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
@@ -392,9 +391,7 @@ const readBodyWithCap = Effect.fn('webhooks.http.readBodyWithCap')(function* (
 	| { ok: false; response: Response; payloadBytes: number },
 	unknown
 > {
-	const read = yield* legacy('worker.readRequestBodyUpTo', () =>
-		readRequestBodyUpTo(request, maxBytes),
-	)
+	const read = yield* readRequestBodyUpTo(request, maxBytes)
 	if (!read.ok) {
 		return {
 			ok: false,
@@ -427,16 +424,14 @@ const resolveWebhookChallengeSecret = Effect.fn(
 	baseUrl: string
 	secretName: string
 }) {
-	const resolved = yield* legacy('credentials.resolveCredential', () =>
-		resolveCredential({
+	const resolved = yield* resolveCredential({
 			env: input.env,
 			orgId: input.userId,
 			actor: null,
 			packageStamp: attestedPackageStamp(input.packageId),
 			baseUrl: input.baseUrl,
 			credential: { use: 'webhook-secret', name: input.secretName },
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catch((error: unknown) => {
 			if (error instanceof PackageSecretAccessDeniedError) {
 				return Effect.succeed(null)
@@ -464,26 +459,18 @@ export const handleWebhookIngressRequest = Effect.fn(
 
 	const receivedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const waitUntil = waitUntilFrom(ctx)
-	const routeOwner = yield* legacy(
-		'identity.findPublicOwnerIdentityByHandle',
-		() =>
-			findPublicOwnerIdentityByHandle({
+	const routeOwner = yield* findPublicOwnerIdentityByHandle({
 				db: env.APP_DB,
 				handle: route.username,
-			}),
-	)
+			})
 	if (!routeOwner) return notFoundResponse()
 
-	const savedPackage = yield* legacy(
-		'package-registry.resolveSavedPackageRef',
-		() =>
-			resolveSavedPackageRef(env.APP_DB, {
+	const savedPackage = yield* resolveSavedPackageRef(env.APP_DB, {
 				userId: routeOwner.ownerId,
 				ref: route.packageKodyId,
 				match: 'slug',
 				followRedirects: true,
-			}),
-	)
+			})
 	if (!savedPackage) return notFoundResponse()
 
 	// Several URLs may share a declared name; match the path secret to the
@@ -500,15 +487,11 @@ export const handleWebhookIngressRequest = Effect.fn(
 	if (!matched) {
 		return notFoundResponse()
 	}
-	const enablementPresence = yield* legacy(
-		'enablements.getWebhookEnablementPresence',
-		() =>
-			getWebhookEnablementPresence({
+	const enablementPresence = yield* getWebhookEnablementPresence({
 				db: env.APP_DB,
 				orgId: routeOwner.ownerId,
 				endpointId: matched.endpoint.id,
-			}),
-	)
+			})
 	if (enablementPresence === 'off') {
 		return notFoundResponse()
 	}
@@ -516,16 +499,12 @@ export const handleWebhookIngressRequest = Effect.fn(
 	const secretMatch = matched.secretMatch
 
 	const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
-	const declared = yield* legacy(
-		'package-registry.loadPackageManifestBySourceId',
-		() =>
-			loadPackageManifestBySourceId({
+	const declared = yield* loadPackageManifestBySourceId({
 				env,
 				baseUrl,
 				userId: routeOwner.ownerId,
 				sourceId: savedPackage.sourceId,
-			}),
-	).pipe(
+			}).pipe(
 		Effect.map((loaded) =>
 			listPackageWebhooks(loaded.manifest).find(
 				(webhook) => webhook.name === route.webhookName,
@@ -534,13 +513,11 @@ export const handleWebhookIngressRequest = Effect.fn(
 		Effect.catch(() => Effect.succeed(undefined)),
 	)
 
-	const rateLimit = yield* legacy('app.checkRateLimit', () =>
-		checkRateLimit(
+	const rateLimit = yield* checkRateLimit(
 			env.APP_DB,
 			`webhook:user:${liveEndpoint.userId}:endpoint:${liveEndpoint.id}`,
 			webhookRateLimitConfigFor(declared?.rateLimitPerMinute),
-		),
-	)
+		)
 	if (!rateLimit.allowed) {
 		return rateLimitedResponse(rateLimit.retryAfterSeconds ?? 60)
 	}
@@ -592,9 +569,7 @@ export const handleWebhookIngressRequest = Effect.fn(
 	const assertOwnerAllowsChallenge = Effect.fn(
 		'webhooks.http.assertOwnerAllowsChallenge',
 	)(function* (): Effect.fn.Return<Response | null, unknown> {
-		const deletionBlock = yield* legacy('account.assertAccountWritable', () =>
-			assertAccountWritable(env, liveEndpoint.userId),
-		).pipe(
+		const deletionBlock = yield* assertAccountWritable(env, liveEndpoint.userId).pipe(
 			Effect.as(null as Response | null),
 			Effect.catch((error) => {
 				if (!(error instanceof AccountDeletionInProgressError)) {
@@ -610,12 +585,10 @@ export const handleWebhookIngressRequest = Effect.fn(
 			}),
 		)
 		if (deletionBlock) return deletionBlock
-		const suspended = yield* legacy('account.isAccountSuspended', () =>
-			isAccountSuspended({
+		const suspended = yield* isAccountSuspended({
 				db: env.APP_DB,
 				stableUserId: liveEndpoint.userId,
-			}),
-		)
+			})
 		if (suspended) {
 			return rejectAccountStateWithoutDelivery({
 				httpStatus: 403,
@@ -684,9 +657,7 @@ export const handleWebhookIngressRequest = Effect.fn(
 		}
 	}
 
-	const deletingResponse = yield* legacy('account.assertAccountWritable', () =>
-		assertAccountWritable(env, liveEndpoint.userId),
-	).pipe(
+	const deletingResponse = yield* assertAccountWritable(env, liveEndpoint.userId).pipe(
 		Effect.as(null as Response | null),
 		Effect.catch((error) => {
 			if (!(error instanceof AccountDeletionInProgressError)) {
@@ -719,12 +690,10 @@ export const handleWebhookIngressRequest = Effect.fn(
 	)
 	if (deletingResponse) return deletingResponse
 
-	const suspended = yield* legacy('account.isAccountSuspended', () =>
-		isAccountSuspended({
+	const suspended = yield* isAccountSuspended({
 			db: env.APP_DB,
 			stableUserId: liveEndpoint.userId,
-		}),
-	)
+		})
 	if (suspended) {
 		yield* recordWebhookDelivery({
 			env,
@@ -980,14 +949,12 @@ export const handleWebhookIngressRequest = Effect.fn(
 	if (declared.responseMode === 'ack') {
 		// Ack mode answers before the queue consumer runs, so the sender learns
 		// here that nothing will run. The consumer checks again.
-		const plan = yield* legacy('enablements.planEnablementRuns', () =>
-			planEnablementRuns({
+		const plan = yield* planEnablementRuns({
 				env,
 				orgId: liveEndpoint.userId,
 				packageId: liveEndpoint.packageId,
 				trigger: { kind: 'webhook', instanceId: liveEndpoint.id },
-			}),
-		)
+			})
 		if (plan.runs.length === 0) {
 			yield* recordWebhookDelivery({
 				env,

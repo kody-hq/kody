@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -56,13 +55,11 @@ export const loadSkillsPage = createServerFn({ method: 'GET' })
 					}),
 					request: user.request,
 				}
-				const catalog = yield* legacy('loadCallerSkillsCatalog', () =>
-					catalogTools.loadCallerSkillsCatalog({
+				const catalog = yield* catalogTools.loadCallerSkillsCatalog({
 						env,
 						callerContext,
 						failOnError: true,
-					}),
-				)
+					})
 				const skills = catalogTools
 					.listCatalogSkills(catalog)
 					.map(({ package: pkg, skill }) => ({
@@ -92,14 +89,12 @@ export const loadSkillsPage = createServerFn({ method: 'GET' })
 				)
 				if (selected && !file) return yield* Effect.fail(notFound())
 				const content = file
-					? (yield* legacy('readCatalogSkillResource', () =>
-							catalogTools.readCatalogSkillResource({
+					? (yield* catalogTools.readCatalogSkillResource({
 								env,
 								callerContext,
 								catalog,
 								uri: file.uri,
-							}),
-						)).contents[0]
+							})).contents[0]
 					: null
 				const { issueSkillReadReceipt, catalogReadResource } =
 					yield* loadServerModule(
@@ -114,14 +109,12 @@ export const loadSkillsPage = createServerFn({ method: 'GET' })
 				const { actor } = user.request
 				const readReceipt =
 					match && actor
-						? yield* legacy('issueSkillReadReceipt', () =>
-								issueSkillReadReceipt(env.COOKIE_SECRET, {
+						? yield* issueSkillReadReceipt(env.COOKIE_SECRET, {
 									resource: catalogReadResource(match),
 									actorId: actor.userId,
 									orgId: user.request.org.id,
 									channel: 'skills-page',
-								}),
-							)
+								})
 						: null
 				const { highlightSnippets, highlightMarkdownFences } =
 					yield* loadServerModule(
@@ -136,20 +129,16 @@ export const loadSkillsPage = createServerFn({ method: 'GET' })
 				)
 				const highlighted =
 					text !== null && file
-						? ((yield* legacy('highlightSnippets', () =>
-								highlightSnippets(env, [
+						? ((yield* highlightSnippets(env, [
 									{
 										code: text,
 										lang: languageFromFilePath(file.path) ?? 'plaintext',
 									},
-								]),
-							))[0] ?? null)
+								]))[0] ?? null)
 						: null
 				const fences =
 					text !== null && file?.path.endsWith('.md')
-						? yield* legacy('highlightMarkdownFences', () =>
-								highlightMarkdownFences(env, text),
-							)
+						? yield* highlightMarkdownFences(env, text)
 						: []
 				const { loadSkillMetrics } = yield* loadServerModule(
 					'#app/skill-metrics.ts',
@@ -160,9 +149,7 @@ export const loadSkillsPage = createServerFn({ method: 'GET' })
 					readReceipt,
 					highlighted,
 					fences,
-					metrics: yield* legacy('loadSkillMetrics', () =>
-						loadSkillMetrics({ env, callerContext, catalog }),
-					),
+					metrics: yield* loadSkillMetrics({ env, callerContext, catalog }),
 					skills,
 					selected: selected ?? null,
 					file: file ?? null,
@@ -219,9 +206,7 @@ export const recordSkillPageRead = createServerFn({ method: 'POST' })
 					section: 'skills',
 					returnTo: `/@${data.orgSlug}/-/skills`,
 				})
-				const receipt = yield* legacy('verifySkillReadReceipt', () =>
-					verifySkillReadReceipt(env.COOKIE_SECRET, data.receipt),
-				)
+				const receipt = yield* verifySkillReadReceipt(env.COOKIE_SECRET, data.receipt)
 				if (
 					receipt.orgId !== user.request.org.id ||
 					receipt.actorId !== user.request.actor?.userId
@@ -239,29 +224,23 @@ export const recordSkillPageRead = createServerFn({ method: 'POST' })
 					'#worker/package-registry/repo.ts',
 					() => import('#worker/package-registry/repo.ts'),
 				)
-				const pkg = yield* legacy('getSavedPackageById', () =>
-					getSavedPackageById(env.APP_DB, {
+				const pkg = yield* getSavedPackageById(env.APP_DB, {
 						userId: receipt.resource.packageOwnerId,
 						packageId: receipt.resource.packageId,
-					}),
-				)
+					})
 				if (!pkg) return yield* Effect.fail(notFound())
-				yield* legacy('authorize', () =>
-					authorize(
+				yield* authorize(
 						{ env, request: user.request },
 						'package:read',
 						packageResource(pkg),
-					),
-				)
-				yield* legacy('recordSkillRead', () =>
-					recordSkillRead({
+					)
+				yield* recordSkillRead({
 						env,
 						callerContext,
 						channel: receipt.channel,
 						resource: receipt.resource,
 						eventId: data.eventId,
-					}),
-				)
+					})
 				return { ok: true }
 			}),
 		),

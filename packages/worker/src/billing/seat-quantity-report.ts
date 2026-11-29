@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -193,10 +192,7 @@ export const buildSeatQuantityReport = Effect.fn(
 		const stripeQuantity = selected.seatQuantity
 		const liveSeats = Math.max(
 			1,
-			yield* legacy(
-				'seat-quantity-report.buildSeatQuantityReport.countLiveSeats',
-				() => countLiveSeats(input.db, row.id),
-			),
+			yield* countLiveSeats(input.db, row.id),
 		)
 		checked += 1
 		if (stripeQuantity === liveSeats) {

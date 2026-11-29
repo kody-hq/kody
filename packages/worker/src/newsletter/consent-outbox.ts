@@ -7,7 +7,6 @@ import {
 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
@@ -341,8 +340,7 @@ export const deliverMarketingConsentOutboxRow = Effect.fn(
 		yield* remove()
 		return { delivered: 0 }
 	}
-	const responses = yield* legacy('dispatchAdminPackageSubscriptionEvent', () =>
-		dispatchAdminPackageSubscriptionEvent({
+	const responses = yield* dispatchAdminPackageSubscriptionEvent({
 			env: input.env as Env,
 			baseUrl: getAppBaseUrl({ env: input.env as Env }),
 			topic: marketingConsentChangedTopic,
@@ -370,8 +368,7 @@ export const deliverMarketingConsentOutboxRow = Effect.fn(
 			retryDiscoveryFailures: true,
 			retryInvocationInfrastructureFailures: true,
 			waitUntil: input.waitUntil,
-		}),
-	)
+		})
 	const failed = responses.filter(
 		(response) => !response || response.status < 200 || response.status >= 400,
 	)

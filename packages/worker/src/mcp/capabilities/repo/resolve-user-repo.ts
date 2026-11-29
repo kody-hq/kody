@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { getEntitySourceByEntity } from '#worker/repo/entity-sources.ts'
@@ -46,25 +45,21 @@ export const resolveOwnedUserRepo = Effect.fn(
 					userId: input.userId,
 					repoIdOrName: input.args.repo_id,
 				})
-			: yield* legacy('getUserRepoByName', () =>
-					getUserRepoByName(input.db, {
+			: yield* getUserRepoByName(input.db, {
 						userId: input.userId,
 						name: input.args.name ?? '',
-					}),
-				)
+					})
 	if (!userRepo) {
 		const missingId = input.args.repo_id ?? input.args.name
 		return yield* Effect.fail(
 			new McpCallerError(`Plain repo "${missingId}" was not found.`),
 		)
 	}
-	const source = yield* legacy('getEntitySourceByEntity', () =>
-		getEntitySourceByEntity(input.db, {
+	const source = yield* getEntitySourceByEntity(input.db, {
 			userId: input.userId,
 			entityKind: 'repo',
 			entityId: userRepo.id,
-		}),
-	)
+		})
 	if (!source) {
 		return yield* Effect.fail(
 			new McpCallerError('Repo source was not found for this user.'),
@@ -80,17 +75,13 @@ const resolveUserRepoByIdOrName = Effect.fn(
 	userId: OwnerId
 	repoIdOrName: string
 }): Effect.fn.Return<UserRepoRecord | null, unknown> {
-	const byId = yield* legacy('getUserRepoById', () =>
-		getUserRepoById(input.db, {
+	const byId = yield* getUserRepoById(input.db, {
 			userId: input.userId,
 			repoId: input.repoIdOrName,
-		}),
-	)
+		})
 	if (byId) return byId
-	return yield* legacy('getUserRepoByName', () =>
-		getUserRepoByName(input.db, {
+	return yield* getUserRepoByName(input.db, {
 			userId: input.userId,
 			name: input.repoIdOrName,
-		}),
-	)
+		})
 })

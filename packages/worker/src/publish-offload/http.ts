@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { ApiError, invalidRequest } from '#worker/open-api/errors.ts'
 import { decodeJsonRequestBody } from '#worker/decode-request-body.ts'
@@ -180,16 +179,14 @@ const listUploadedChunks = Effect.fn('publish-offload.http.listUploadedChunks')(
 		const chunks: Array<string> = []
 		let cursor: string | undefined
 		do {
-			const page = yield* legacy('publish_build_blobs.list', () =>
-				withDeadline(
+			const page = yield* withDeadline(
 					{
 						label: 'publish_build_blobs.list',
 						timeoutMs: outboundTimeoutMs.r2,
 						clock,
 					},
 					() => bucket.list({ prefix, ...(cursor ? { cursor } : {}) }),
-				),
-			)
+				)
 			for (const object of page.objects)
 				chunks.push(object.key.slice(prefix.length))
 			cursor = page.truncated ? page.cursor : undefined
@@ -291,20 +288,16 @@ const runPublishBuildRoute = Effect.fn(
 	}
 	const key = publishBuildBlobKey(row.id, route.sha256)
 	// Content-addressed: a retried chunk is already there.
-	const existing = yield* legacy('publish_build_blob.head', () =>
-		withDeadline(
+	const existing = yield* withDeadline(
 			{
 				label: 'publish_build_blob.head',
 				timeoutMs: outboundTimeoutMs.r2,
 				clock,
 			},
 			() => bucket.head(key),
-		),
-	)
+		)
 	if (existing) return json({ ok: true, sha256: route.sha256 })
-	const read = yield* legacy('http.readRequestBodyUpTo', () =>
-		readRequestBodyUpTo(input.request, publishOffloadLimits.chunkBytes),
-	)
+	const read = yield* readRequestBodyUpTo(input.request, publishOffloadLimits.chunkBytes)
 	if (!read.ok) return { kind: 'chunk_too_large' }
 	const bytes = read.bytes
 	if ((yield* sha256Hex(bytes)) !== route.sha256) {
@@ -318,16 +311,14 @@ const runPublishBuildRoute = Effect.fn(
 		clock,
 	})
 	if (reserved.kind !== 'reserved') return reserved
-	yield* legacy('publish_build_blob.put', () =>
-		withDeadline(
+	yield* withDeadline(
 			{
 				label: 'publish_build_blob.put',
 				timeoutMs: outboundTimeoutMs.r2,
 				clock,
 			},
 			() => bucket.put(key, bytes),
-		),
-	)
+		)
 	return json({ ok: true, sha256: route.sha256 })
 })
 
@@ -340,12 +331,10 @@ const sealRoute = Effect.fn('publish-offload.http.sealRoute')(
 	}): Effect.fn.Return<Response | PublishBuildRouteFailure, unknown> {
 		const { row, clock } = input
 		const bucket = input.env.REPO_SESSION_BLOBS
-		const decoded = yield* legacy('http.decodeJsonRequestBody', () =>
-			decodeJsonRequestBody(input.request, {
+		const decoded = yield* decodeJsonRequestBody(input.request, {
 				schema: publishBuildDocumentSchema,
 				maxBytes: publishOffloadLimits.maxSealDocumentBytes,
-			}),
-		)
+			})
 		switch (decoded.kind) {
 			case 'ok':
 				break

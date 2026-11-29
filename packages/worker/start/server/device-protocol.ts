@@ -1,6 +1,5 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -60,9 +59,7 @@ export const handleDevicePost = Effect.fn('device-protocol.handleDevicePost')(
 			{ concurrency: 'unbounded' },
 		)
 		if (!isSameOriginPost(request)) {
-			yield* legacy('discardUnreadRequestBody', () =>
-				discardUnreadRequestBody(request),
-			)
+			yield* discardUnreadRequestBody(request)
 			return new Response('Forbidden', { status: 403 })
 		}
 		const env = getStartRequestEnv()
@@ -84,18 +81,14 @@ export const handleDevicePost = Effect.fn('device-protocol.handleDevicePost')(
 					)
 				: null
 		if (!form) {
-			yield* legacy('discardUnreadRequestBody', () =>
-				discardUnreadRequestBody(request),
-			)
+			yield* discardUnreadRequestBody(request)
 			return new Response('Unsupported form submission', { status: 415 })
 		}
 		const userCode = String(form.get('user_code') ?? '').trim()
 		const decisionValue = String(form.get('decision') ?? '')
 		const orgValue = String(form.get('org') ?? '').trim()
 		const location = new URL('/device', request.url)
-		const user = yield* legacy('readAuthenticatedAppUser', () =>
-			readAuthenticatedAppUser(request, env),
-		)
+		const user = yield* readAuthenticatedAppUser(request, env)
 		if (!user) {
 			if (userCode) location.searchParams.set('user_code', userCode)
 			return seeOther(location)
@@ -103,8 +96,7 @@ export const handleDevicePost = Effect.fn('device-protocol.handleDevicePost')(
 		if (decisionValue !== 'approve' && decisionValue !== 'deny') {
 			return new Response('Unknown decision', { status: 400 })
 		}
-		const result = yield* legacy('decideDeviceAuthorizationForPerson', () =>
-			decideDeviceAuthorizationForPerson({
+		const result = yield* decideDeviceAuthorizationForPerson({
 				request,
 				env,
 				user: { personId: user.mcpUser.userId, email: user.email },
@@ -112,8 +104,7 @@ export const handleDevicePost = Effect.fn('device-protocol.handleDevicePost')(
 				decision: decisionValue,
 				orgSlug: orgValue || null,
 				confirmFullAccount: form.get('confirm') === 'full_account',
-			}),
-		)
+			})
 		if (result.kind === 'approved' || result.kind === 'denied') {
 			location.searchParams.set('result', result.kind)
 			if (result.account) location.searchParams.set('kind', 'account')

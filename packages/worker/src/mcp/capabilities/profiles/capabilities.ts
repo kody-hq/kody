@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { resolveTeamId } from '#worker/mcp/capabilities/access/shared.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -92,9 +91,8 @@ export const profileCreateCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('createProfile', () =>
-					createProfile(awaited1, {
+				const awaited1 = yield* caller(ctx)
+				return yield* createProfile(awaited1, {
 						name: args.name,
 						parentProfileId: args.parent_profile_id ?? null,
 						expiresAt: args.expires_at ?? null,
@@ -103,8 +101,7 @@ export const profileCreateCapability = defineDomainCapability(domain, {
 							resourceId: grant.resource_id,
 							permissions: grant.permissions.filter(isOrgPermission),
 						})),
-					}),
-				)
+					})
 			})
 		})
 	},
@@ -131,12 +128,10 @@ export const profileListCapability = defineDomainCapability(domain, {
 		return Effect.gen(function* () {
 			return {
 				profiles: yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('listProfiles', () =>
-						listProfiles(awaited1, {
+					const awaited1 = yield* caller(ctx)
+					return yield* listProfiles(awaited1, {
 							allMembers: args.all_members === true,
-						}),
-					)
+						})
 				}),
 			}
 		})
@@ -158,10 +153,8 @@ export const profileGetCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('getProfile', () =>
-					getProfile(awaited1, args.profile_id),
-				)
+				const awaited1 = yield* caller(ctx)
+				return yield* getProfile(awaited1, args.profile_id)
 			})
 		})
 	},
@@ -192,7 +185,7 @@ export const profileUpdateCapability = defineDomainCapability(domain, {
 	}),
 	handler(args, ctx) {
 		return Effect.gen(function* () {
-			const resolved = yield* legacy('caller', () => caller(ctx))
+			const resolved = yield* caller(ctx)
 			const assignedTeamId =
 				args.team_slug === undefined
 					? undefined
@@ -202,15 +195,13 @@ export const profileUpdateCapability = defineDomainCapability(domain, {
 								teamId: null,
 								teamSlug: args.team_slug,
 							})
-			return yield* legacy('updateProfile', () =>
-				updateProfile(resolved, {
+			return yield* updateProfile(resolved, {
 					profileId: args.profile_id,
 					...(args.expires_at !== undefined
 						? { expiresAt: args.expires_at }
 						: {}),
 					...(assignedTeamId !== undefined ? { assignedTeamId } : {}),
-				}),
-			)
+				})
 		})
 	},
 })
@@ -230,12 +221,10 @@ export const profileRevokeCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('revokeProfile', () =>
-					revokeProfile(awaited1, {
+				const awaited1 = yield* caller(ctx)
+				return yield* revokeProfile(awaited1, {
 						profileId: args.profile_id,
-					}),
-				)
+					})
 			})
 		})
 	},

@@ -30,8 +30,7 @@ export const serveNativeDocument = Effect.fn(
 		new URL(request.url).pathname,
 	)
 	let source: Response | undefined
-	const result = yield* legacy('serveAnonymousHtmlFromCache', () =>
-		serveAnonymousHtmlFromCache(
+	const result = yield* serveAnonymousHtmlFromCache(
 			request,
 			env,
 			{
@@ -65,8 +64,7 @@ export const serveNativeDocument = Effect.fn(
 						: policy,
 				nonce: context.nonce,
 			},
-		),
-	)
+		)
 	// Cloning for cache storage tees the SSR body. Tell Start that the returned
 	// branch still owns its stream, otherwise middleware replacement disposes it.
 	return source?.body && result.body

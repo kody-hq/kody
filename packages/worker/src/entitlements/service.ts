@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	durableObject,
@@ -321,9 +320,7 @@ const readPaidSeats = Effect.fn('service.readPaidSeats')(function* (
 ): Effect.fn.Return<number, unknown> {
 	return Math.max(
 		1,
-		yield* legacy('service.readPaidSeats.countLiveSeats', () =>
-			countLiveSeats(db, orgId),
-		),
+		yield* countLiveSeats(db, orgId),
 	)
 })
 
@@ -1084,10 +1081,7 @@ export const calculateUserD1StorageBytes = Effect.fn(
 	const sums = yield* Effect.all(
 		[
 			jobs
-				? legacy(
-						'service.calculateUserD1StorageBytes.sumJobsStorageBytesForUser',
-						() => jobs.sumJobsStorageBytesForUser({ userId }),
-					).pipe(
+				? jobs.sumJobsStorageBytesForUser({ userId }).pipe(
 						Effect.catch((failure) =>
 							Effect.gen(function* () {
 								const error =
@@ -1657,14 +1651,10 @@ export const readCurrentEntitlementResourceUsage = Effect.fn(
 		})
 	}
 	if (input.resource === 'concurrent_workflows') {
-		return yield* legacy(
-			'service.readCurrentEntitlementResourceUsage.countActiveWorkflowProjections',
-			() =>
-				countActiveWorkflowProjections({
+		return yield* countActiveWorkflowProjections({
 					env: input.env as Env,
 					userId: input.userId,
-				}),
-		)
+				})
 	}
 	if (input.resource === 'storage_bytes') {
 		return yield* readStorageBytesFromUserMeter({
@@ -1675,32 +1665,21 @@ export const readCurrentEntitlementResourceUsage = Effect.fn(
 		})
 	}
 	if (input.resource === 'stored_email_messages') {
-		return yield* legacy(
-			'service.readCurrentEntitlementResourceUsage.countInternalUserEmailMessages',
-			() =>
-				countInternalUserEmailMessages({
+		return yield* countInternalUserEmailMessages({
 					env: input.env,
 					ownerId: input.userId,
-				}),
-		)
+				})
 	}
 	if (input.resource === 'repo_sessions') {
-		return yield* legacy(
-			'service.readCurrentEntitlementResourceUsage.countActiveRepoSessions',
-			() => countActiveRepoSessions(input.env, input.userId),
-		)
+		return yield* countActiveRepoSessions(input.env, input.userId)
 	}
 	if (input.resource === 'scheduled_jobs') {
-		return yield* legacy(
-			'service.readCurrentEntitlementResourceUsage.countJobsForUser',
-			() =>
-				jobsData({
+		return yield* jobsData({
 					JOBS: input.env.JOBS,
 					APP_DB: input.db,
 				}).countJobsForUser({
 					userId: input.userId,
-				}),
-		)
+				})
 	}
 	return yield* readEntitlementResourceUsage({
 		db: input.db,
@@ -1748,9 +1727,7 @@ export const entitlementOrgPaths = Effect.fn('service.entitlementOrgPaths')(
 	): Effect.fn.Return<EntitlementOrgPaths, unknown> {
 		// A test double that does not model orgs still owes the caller a limit
 		// error. Production D1 returns null when the org is missing.
-		const org = yield* legacy('service.entitlementOrgPaths.getOrgById', () =>
-			getOrgById(db, userId),
-		).pipe(Effect.catch(() => Effect.succeed(null)))
+		const org = yield* getOrgById(db, userId).pipe(Effect.catch(() => Effect.succeed(null)))
 		if (org?.slug) {
 			return {
 				orgSlug: org.slug,

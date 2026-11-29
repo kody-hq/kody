@@ -1,6 +1,5 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -206,8 +205,7 @@ export const adminCredentialStampBackfillCapability = defineDomainCapability(
 						ctx,
 						'adminCredentialStampBackfill',
 						Effect.gen(function* () {
-							return yield* legacy('runCredentialStampFleet', () =>
-								runCredentialStampFleet({
+							return yield* runCredentialStampFleet({
 									env: ctx.env,
 									baseUrl: ctx.callerContext.baseUrl,
 									dryRun,
@@ -216,8 +214,7 @@ export const adminCredentialStampBackfillCapability = defineDomainCapability(
 									packageIds: args.packageIds,
 									ownerUserIds: args.ownerUserIds,
 									sourceIds: args.sourceIds,
-								}),
-							)
+								})
 						}),
 						{
 							successReason: (result) =>

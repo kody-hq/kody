@@ -1,5 +1,4 @@
 // effect-edge: Promise callback for a framework or external API
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
@@ -44,10 +43,7 @@ export function referralPaidInvoiceLister(env: Env): ListCustomerPaidInvoices {
 		return runEdge(
 			Effect.gen(function* () {
 				return isBillingConfigured(env)
-					? yield* legacy(
-							'account-billing-data.listPaidInvoicesForCustomer',
-							() => listPaidInvoicesForCustomer(env, customerId),
-						)
+					? yield* listPaidInvoicesForCustomer(env, customerId)
 					: { invoices: [], hasMore: true }
 			}),
 		)
@@ -281,15 +277,11 @@ export const loadAccountBillingData = Effect.fn(
 	if (configured && customerId) {
 		const backstopId = personal ? personal.stableUserId : org.id
 		if (backstopId) {
-			yield* legacy(
-				'account-billing-data.scheduleStripePlanRefreshBackstop',
-				() =>
-					scheduleStripePlanRefreshBackstop({
+			yield* scheduleStripePlanRefreshBackstop({
 						env: input.env,
 						userId: backstopId,
 						now,
-					}),
-			)
+					})
 		}
 		// Always refresh on page view: cancel_at and subscriptionStatus are not
 		// persisted, so serving the stored stripe_plan would hide a scheduled
@@ -300,26 +292,18 @@ export const loadAccountBillingData = Effect.fn(
 			const attempt = yield* Effect.exit(
 				Effect.gen(function* () {
 					return personal
-						? yield* legacy(
-								'account-billing-data.refreshStripePlanForUser',
-								() =>
-									refreshStripePlanForUser({
+						? yield* refreshStripePlanForUser({
 										env: input.env,
 										userId: input.userId,
 										customerId,
 										now,
-									}),
-							)
-						: yield* legacy(
-								'account-billing-data.refreshStripePlanForOrg',
-								() =>
-									refreshStripePlanForOrg({
+									})
+						: yield* refreshStripePlanForOrg({
 										env: input.env,
 										orgId: org.id,
 										customerId,
 										now,
-									}),
-							)
+									})
 				}),
 			)
 			if (Exit.isFailure(attempt)) {
@@ -344,8 +328,7 @@ export const loadAccountBillingData = Effect.fn(
 	const referral = state.referral
 	const refereeStableUserId = referral?.refereeStableUserId ?? null
 	const referralProgram = referral
-		? yield* legacy('account-billing-data.loadReferralProgramSummary', () =>
-				loadReferralProgramSummary({
+		? yield* loadReferralProgramSummary({
 					db: input.env.APP_DB,
 					orgId: referral.orgId,
 					handle: referral.handle,
@@ -362,8 +345,7 @@ export const loadAccountBillingData = Effect.fn(
 							}
 						: undefined,
 					now,
-				}),
-			).pipe(
+				}).pipe(
 				Effect.catch((referralError) =>
 					Effect.sync(() => {
 						console.error('account_billing_referral_failed', {

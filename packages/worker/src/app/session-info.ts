@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadAccountOrganizationSnapshot } from '#app/account-organizations-data.ts'
 import { destroyAuthCookie, isSecureRequest } from '#app/auth-session.ts'
 import { buildUserAvatarUrl } from '#app/community-public.ts'
@@ -65,9 +64,7 @@ export const loadSessionInfo = Effect.fn('session-info.loadSessionInfo')(
 			return {
 				session: null,
 				setCookie: resolved.user?.accountDeleting
-					? yield* legacy('auth-session.destroyAuthCookie', () =>
-							destroyAuthCookie(isSecureRequest(request)),
-						)
+					? yield* destroyAuthCookie(isSecureRequest(request))
 					: resolved.setCookie,
 			}
 		}
@@ -83,10 +80,7 @@ export const loadSessionInfo = Effect.fn('session-info.loadSessionInfo')(
 					},
 					pathname,
 				),
-				legacy(
-					'account-organizations-data.loadAccountOrganizationSnapshot',
-					() => loadAccountOrganizationSnapshot(env, resolved.user!),
-				),
+				loadAccountOrganizationSnapshot(env, resolved.user!),
 				resolved.user.email.endsWith(`@${guestEmailDomain}`)
 					? loadSessionGuestInfo(env, request, resolved.user.mcpUser.userId)
 					: Effect.succeed(null),
@@ -122,17 +116,13 @@ const loadSessionGuestInfo = Effect.fn('session-info.loadSessionGuestInfo')(
 		request: Request,
 		personId: string,
 	): Effect.fn.Return<SessionGuestInfo | null, unknown> {
-		const guest = yield* legacy('guest-accounts.readGuestAccountByPerson', () =>
-			readGuestAccountByPerson(env.APP_DB, personId),
-		)
+		const guest = yield* readGuestAccountByPerson(env.APP_DB, personId)
 		if (!guest || guest.claimedAt) return null
-		const claimUrl = yield* legacy('guest-accounts.readGuestClaimUrl', () =>
-			readGuestClaimUrl(
+		const claimUrl = yield* readGuestClaimUrl(
 				env,
 				getAppBaseUrl({ env, requestUrl: request.url }),
 				guest,
-			),
-		)
+			)
 		if (!claimUrl) return null
 		return {
 			phase: guestPhase(guest.expiresAt),

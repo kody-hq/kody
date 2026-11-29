@@ -510,8 +510,7 @@ export function createInlinePublishHeavyWork(input: {
 					}
 					const checks =
 						checksInput.mode === 'authoring'
-							? yield* legacy('runAuthoringPublishChecks', () =>
-									runAuthoringPublishChecks({
+							? yield* runAuthoringPublishChecks({
 										...common,
 										...(checksInput.deferBundleCheckToRebuild === true
 											? { deferBundleCheckToRebuild: true }
@@ -519,10 +518,8 @@ export function createInlinePublishHeavyWork(input: {
 										...(checksInput.typecheckRanOffWorker === true
 											? { typecheckRanOffWorker: true }
 											: {}),
-									}),
-								)
-							: yield* legacy('runRepoChecks', () =>
-									runRepoChecks({
+									})
+							: yield* runRepoChecks({
 										...common,
 										...(checksInput.requirePackageDocs === false
 											? { requirePackageDocs: false }
@@ -530,8 +527,7 @@ export function createInlinePublishHeavyWork(input: {
 										...(checksInput.enforceCredentialStamp === false
 											? { enforceCredentialStamp: false }
 											: {}),
-									}),
-								)
+									})
 					return {
 						ok: checks.ok,
 						results: checks.results,
@@ -553,17 +549,12 @@ export function createInlinePublishHeavyWork(input: {
 						}
 					}
 					const patternNotice = noticesInput.includePatternNotice
-						? yield* legacy('credentialPatternNoticeForFiles', () =>
-								credentialPatternNoticeForFiles(
+						? yield* credentialPatternNoticeForFiles(
 									publishedFiles,
 									input.publishedFilesSourceRoot ?? source.source_root,
-								),
-							)
+								)
 						: null
-					const secretMountCompat = yield* legacy(
-						'loadSecretMountCompatNotice',
-						() =>
-							loadSecretMountCompatNotice({
+					const secretMountCompat = yield* loadSecretMountCompatNotice({
 								env,
 								userId: source.user_id,
 								sourceId: source.id,
@@ -571,14 +562,10 @@ export function createInlinePublishHeavyWork(input: {
 								nextFiles: publishedFiles,
 								previousCommit: source.published_commit,
 								sourceRoot: source.source_root,
-							}),
-					)
+							})
 					// Independent of the locked-publish gate: lookup/scan failures
 					// never change lock or approve results.
-					const allowedPackagesPublishNotice = yield* legacy(
-						'loadCredentialAllowedPackagesPublishWarningNotice',
-						() =>
-							loadCredentialAllowedPackagesPublishWarningNotice({
+					const allowedPackagesPublishNotice = yield* loadCredentialAllowedPackagesPublishWarningNotice({
 								env,
 								baseUrl: noticesInput.baseUrl,
 								userId: source.user_id as OwnerId,
@@ -586,8 +573,7 @@ export function createInlinePublishHeavyWork(input: {
 								files: publishedFiles,
 								sourceRoot: input.publishedFilesSourceRoot,
 								...(noticesInput.slots ? { slots: noticesInput.slots } : {}),
-							}),
-					)
+							})
 					return {
 						patternNotice,
 						secretMountCompat,
@@ -599,8 +585,7 @@ export function createInlinePublishHeavyWork(input: {
 		requireApproval(approvalInput) {
 			return runEdge(
 				Effect.gen(function* () {
-					return yield* legacy('requireCredentialNeedsApproval', () =>
-						requireCredentialNeedsApproval({
+					return yield* requireCredentialNeedsApproval({
 							env,
 							source: approvalInput.source,
 							pendingCommit: approvalInput.pendingCommit,
@@ -612,8 +597,7 @@ export function createInlinePublishHeavyWork(input: {
 							...(approvalInput.pausedExternalPublish
 								? { pausedExternalPublish: approvalInput.pausedExternalPublish }
 								: {}),
-						}),
-					)
+						})
 				}),
 			)
 		},
@@ -621,16 +605,14 @@ export function createInlinePublishHeavyWork(input: {
 			return runEdge(
 				Effect.gen(function* () {
 					if (!hasPublishedRuntimeArtifacts(env)) return { written: false }
-					yield* legacy('writePublishedSourceSnapshot', () =>
-						writePublishedSourceSnapshot({
+					yield* writePublishedSourceSnapshot({
 							env,
 							source: {
 								...snapshotInput.source,
 								published_commit: snapshotInput.publishedCommit,
 							},
 							files: publishedFiles,
-						}),
-					)
+						})
 					return { written: true }
 				}),
 			)
@@ -638,28 +620,24 @@ export function createInlinePublishHeavyWork(input: {
 		storeCredentialNeeds(needsInput) {
 			return runEdge(
 				Effect.gen(function* () {
-					yield* legacy('storePublishedCredentialNeeds', () =>
-						storePublishedCredentialNeeds({
+					yield* storePublishedCredentialNeeds({
 							env,
 							source: needsInput.source,
 							publishedCommit: needsInput.publishedCommit,
 							files: publishedFiles,
-						}),
-					)
+						})
 				}),
 			)
 		},
 		storeCredentialStamp(stampInput) {
 			return runEdge(
 				Effect.gen(function* () {
-					const stamp = yield* legacy('storePublishedCredentialStamp', () =>
-						storePublishedCredentialStamp({
+					const stamp = yield* storePublishedCredentialStamp({
 							env,
 							source: stampInput.source,
 							publishedCommit: stampInput.publishedCommit,
 							files: publishedFiles,
-						}),
-					)
+						})
 					// The checker version is sealed by finalize once the whole publish is
 					// durable, so an interrupted finalize stays resumable.
 					return { stamped: Boolean(stamp) }
@@ -670,8 +648,7 @@ export function createInlinePublishHeavyWork(input: {
 			return runEdge(
 				Effect.gen(function* () {
 					const { source } = projectionInput
-					yield* legacy('refreshSavedPackageProjection', () =>
-						refreshSavedPackageProjection({
+					yield* refreshSavedPackageProjection({
 							env,
 							baseUrl: projectionInput.baseUrl,
 							userId: source.user_id,
@@ -690,8 +667,7 @@ export function createInlinePublishHeavyWork(input: {
 										userId: projectionInput.auditUserId,
 									})
 								: null,
-						}),
-					)
+						})
 				}),
 			)
 		},
@@ -703,16 +679,14 @@ export function createInlinePublishHeavyWork(input: {
 						() =>
 							import('#worker/package-runtime/package-app-profile-publish.ts'),
 					)
-					return yield* legacy('reconcilePackageAppProfile', () =>
-						reconcilePackageAppProfile({
+					return yield* reconcilePackageAppProfile({
 							env,
 							source: profileInput.source,
 							publishedCommit: profileInput.publishedCommit,
 							publisherId: profileInput.publisherId,
 							files: publishedFiles,
 							baseUrl: profileInput.baseUrl,
-						}),
-					)
+						})
 				}),
 			)
 		},
@@ -733,15 +707,11 @@ export function createInlinePublishHeavyWork(input: {
 						...source,
 						published_commit: publishedCommit,
 					}
-					const existingSnapshot = yield* legacy(
-						'loadPublishedSourceSnapshot',
-						() =>
-							loadPublishedSourceSnapshot({
+					const existingSnapshot = yield* loadPublishedSourceSnapshot({
 								env,
 								userId: source.user_id,
 								source: publishedSource,
-							}),
-					)
+							})
 					if (
 						publishedSourceSnapshotFilesMatch(existingSnapshot, publishedFiles)
 					) {
@@ -753,14 +723,12 @@ export function createInlinePublishHeavyWork(input: {
 					// invalidateArtifactsBefore so a later already_published cannot skip
 					// leftovers. Rows are kept so invoke stays online.
 					const snapshotExisted = existingSnapshot?.files != null
-					yield* legacy('writePublishedSourceSnapshot', () =>
-						writePublishedSourceSnapshot({
+					yield* writePublishedSourceSnapshot({
 							env,
 							source: publishedSource,
 							files: publishedFiles,
 							invalidateExistingArtifacts: snapshotExisted,
-						}),
-					)
+						})
 					return { forceArtifactRebuild: snapshotExisted }
 				}),
 			)
@@ -1035,9 +1003,7 @@ export function createIsolatedPublishWorkRunner(
 				// A reset stub stays broken; a new stub for the same id reaches the
 				// restarted instance and the step it recorded.
 				const step =
-					(yield* legacy('readLastCheckStep', () =>
-						readLastCheckStep(stubFor(stubId)),
-					)) ??
+					(yield* readLastCheckStep(stubFor(stubId))) ??
 					publishWorkOpSteps[request.op] ??
 					'staging'
 				const sizeHints = yield* stagedPublishSizeHints({

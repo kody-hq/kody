@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import * as Sentry from '@sentry/cloudflare'
@@ -148,9 +147,7 @@ function canonicalDestinationRecipient(email: string) {
 const destinationVerificationRecipientRateLimitKey = Effect.fn(
 	'destination-verification.destinationVerificationRecipientRateLimitKey',
 )(function* (email: string) {
-	const digest = yield* legacy('sha256Hex', () =>
-		sha256Hex(canonicalDestinationRecipient(email)),
-	)
+	const digest = yield* sha256Hex(canonicalDestinationRecipient(email))
 	return `email-destination:recipient:${digest}`
 })
 
@@ -193,9 +190,7 @@ const consumeDestinationVerificationSlot = Effect.fn(
 	code: DestinationVerificationCapCode
 	message: (retryAtLabel: string) => string
 }) {
-	const rateLimit = yield* legacy('checkRateLimit', () =>
-		checkRateLimit(input.db, input.key, input.config),
-	)
+	const rateLimit = yield* checkRateLimit(input.db, input.key, input.config)
 	if (rateLimit.allowed) return
 	const retry = yield* readDestinationVerificationRetry(
 		input.db,
@@ -329,9 +324,7 @@ const refundDestinationVerificationAllowance = Effect.fn(
 	allowance: DestinationVerificationAllowance,
 ) {
 	if (allowance.userDaily) {
-		yield* legacy('releaseRateLimit', () =>
-			releaseRateLimit(db, emailDestinationUserDailyRateLimitKey(userId)),
-		).pipe(
+		yield* releaseRateLimit(db, emailDestinationUserDailyRateLimitKey(userId)).pipe(
 			Effect.catchCause(() =>
 				Effect.sync(() => {
 					return undefined
@@ -344,9 +337,7 @@ const refundDestinationVerificationAllowance = Effect.fn(
 			const argument1 = yield* destinationVerificationRecipientRateLimitKey(
 				allowance.recipientEmail,
 			)
-			return yield* legacy('releaseRateLimit', () =>
-				releaseRateLimit(db, argument1),
-			)
+			return yield* releaseRateLimit(db, argument1)
 		}).pipe(
 			Effect.catchCause(() =>
 				Effect.sync(() => {
@@ -356,9 +347,7 @@ const refundDestinationVerificationAllowance = Effect.fn(
 		)
 	}
 	if (allowance.burst) {
-		yield* legacy('releaseRateLimit', () =>
-			releaseRateLimit(db, emailDestinationUserBurstRateLimitKey(userId)),
-		).pipe(
+		yield* releaseRateLimit(db, emailDestinationUserBurstRateLimitKey(userId)).pipe(
 			Effect.catchCause(() =>
 				Effect.sync(() => {
 					return undefined
@@ -424,9 +413,7 @@ const insertDestinationVerificationToken = Effect.fn(
 	now?: Date
 }) {
 	const token = generateVerificationToken()
-	const tokenHash = yield* legacy('hashVerificationToken', () =>
-		hashVerificationToken(token),
-	)
+	const tokenHash = yield* hashVerificationToken(token)
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const expiresAt = now.getTime() + verificationTokenExpiryMs
 	yield* d1(
@@ -510,14 +497,10 @@ const sendDestinationVerificationEmail = Effect.fn(
 			)
 		}
 
-		const restrictions = yield* legacy(
-			'getAccountRestrictionsByStableUserId',
-			() =>
-				getAccountRestrictionsByStableUserId({
+		const restrictions = yield* getAccountRestrictionsByStableUserId({
 					db: input.env.APP_DB,
 					stableUserId: account.stableUserId,
-				}),
-		)
+				})
 		if (restrictions?.suspendedAt) {
 			return yield* Effect.fail(new McpCallerError(accountSuspendedMessage))
 		}
@@ -534,14 +517,12 @@ const sendDestinationVerificationEmail = Effect.fn(
 			env: input.env,
 			requestUrl: input.requestUrl,
 		})
-		const sender = yield* legacy('resolveUserPlatformSender', () =>
-			resolveUserPlatformSender({
+		const sender = yield* resolveUserPlatformSender({
 				db: input.env.APP_DB,
 				env: input.env,
 				accountEmail: account.email,
 				userId: account.stableUserId,
-			}),
-		)
+			})
 		fromForReporting = sender.from
 		const verificationUrl = buildEmailDestinationVerificationUrl({
 			appBaseUrl: linkConfig.appBaseUrl,
@@ -553,38 +534,32 @@ const sendDestinationVerificationEmail = Effect.fn(
 			verificationUrl: verificationUrl.toString(),
 		})
 
-		const gate = yield* legacy('gateTransactionalSend', () =>
-			gateTransactionalSend({
+		const gate = yield* gateTransactionalSend({
 				db: input.env.APP_DB,
 				recipient: input.destinationEmail,
 				category: 'essential',
-			}),
-		)
+			})
 		if (!gate.allowed) {
 			return yield* Effect.fail(new Error(gate.message))
 		}
 
-		const sendResult = yield* legacy('sendViaCloudflareEmailProvider', () =>
-			sendViaCloudflareEmailProvider({
+		const sendResult = yield* sendViaCloudflareEmailProvider({
 				env: input.env,
 				from: sender.from,
 				to: [input.destinationEmail],
 				subject: email.subject,
 				html: email.html,
 				text: email.text,
-			}),
-		)
+			})
 		const providerMessageId = sendResult.messageId
 		if (providerMessageId) {
-			yield* legacy('registerTransactionalEmailDelivery', () =>
-				registerTransactionalEmailDelivery({
+			yield* registerTransactionalEmailDelivery({
 					db: input.env.APP_DB,
 					providerMessageId,
 					userId: input.userId,
 					recipient: input.destinationEmail,
 					kind: transactionalEmailDestinationVerificationKind,
-				}),
-			).pipe(
+				}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.sync(() => {
 						const error = Cause.squash(cause)
@@ -819,9 +794,7 @@ export const verifyEmailDestinationToken = Effect.fn(
 	const token = readDestinationVerificationToken(input.token)
 	if (!token) return { ok: false, reason: 'missing_token' }
 
-	const tokenHash = yield* legacy('hashVerificationToken', () =>
-		hashVerificationToken(token),
-	)
+	const tokenHash = yield* hashVerificationToken(token)
 	const record = yield* d1(
 		'destination-verification.verifyEmailDestinationToken.first-pending_email_destination_verifications',
 		() =>

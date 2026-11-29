@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -163,18 +162,14 @@ const assertHttpApplyDestinationApproved: (input: {
 	{
 		const tryExit = yield* Effect.exit(
 			Effect.gen(function* () {
-				const gate = yield* legacy(
-					'requireWebhookApplyDestinationGrantOrPending',
-					() =>
-						requireWebhookApplyDestinationGrantOrPending({
+				const gate = yield* requireWebhookApplyDestinationGrantOrPending({
 							env: input.env,
 							userId: input.userId,
 							orgSlug: input.orgSlug,
 							handle: input.handle,
 							destination: input.destination,
 							baseUrl: input.baseUrl,
-						}),
-				)
+						})
 				if (gate.status === 'granted') {
 					return { credentialId: gate.credentialId }
 				}
@@ -251,8 +246,7 @@ export const webhookUrlApplyCapability = defineDomainCapability(
 					destination: args.destination,
 					baseUrl: ctx.callerContext.baseUrl,
 				})
-				const applied = yield* legacy('applyWebhookUrlForUser', () =>
-					applyWebhookUrlForUser({
+				const applied = yield* applyWebhookUrlForUser({
 						env: ctx.env,
 						request: requireMcpRequest(ctx.callerContext),
 						userId,
@@ -263,8 +257,7 @@ export const webhookUrlApplyCapability = defineDomainCapability(
 						requestUrl: ctx.callerContext.baseUrl,
 						waitUntil: ctx.waitUntil,
 						expectedAuthCredentialId: approved.credentialId,
-					}),
-				)
+					})
 				return toAppliedWebhookCapability(applied)
 			})
 		},

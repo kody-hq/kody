@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -54,15 +53,11 @@ const packageSubscriptionsListEffect = Effect.fn(
 		catch: (error) => error,
 	})
 	const ownerId = ownerIdFromCaller(ctx.callerContext)
-	const access = yield* legacy('computeEffectivePermissions', () =>
-		computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 			env: ctx.env,
 			request: requireMcpRequest(ctx.callerContext),
-		}),
-	)
-	const packages = (yield* legacy('listSavedPackagesByUserId', () =>
-		listSavedPackagesByUserId(ctx.env.APP_DB, { userId: ownerId }),
-	)).filter(
+		})
+	const packages = (yield* listSavedPackagesByUserId(ctx.env.APP_DB, { userId: ownerId })).filter(
 		(savedPackage) =>
 			checkPermission(access, 'package:read', packageResource(savedPackage))
 				.allowed,
@@ -73,14 +68,12 @@ const packageSubscriptionsListEffect = Effect.fn(
 			Effect.gen(function* () {
 				return {
 					savedPackage,
-					loaded: yield* legacy('loadPackageManifestBySourceId', () =>
-						loadPackageManifestBySourceId({
+					loaded: yield* loadPackageManifestBySourceId({
 							env: ctx.env,
 							baseUrl: ctx.callerContext.baseUrl,
 							userId: ownerId,
 							sourceId: savedPackage.sourceId,
-						}),
-					).pipe(
+						}).pipe(
 						Effect.catch((error) =>
 							Effect.sync(() => {
 								console.warn(

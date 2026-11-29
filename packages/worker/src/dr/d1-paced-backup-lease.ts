@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	acquireScheduledLaneLease,
 	releaseScheduledLaneLease,
@@ -45,32 +44,26 @@ export const claimD1PacedBackupLease = Effect.fn(
 ): Effect.fn.Return<D1PacedBackupLease | null, unknown> {
 	const holder = crypto.randomUUID()
 	const clockMs = yield* Clock.currentTimeMillis
-	const acquired = yield* legacy('acquireScheduledLaneLease', () =>
-		acquireScheduledLaneLease(db, {
+	const acquired = yield* acquireScheduledLaneLease(db, {
 			lane,
 			holder,
 			leaseMs: d1PacedBackupLeaseMs,
 			now: new Date(clockMs),
-		}),
-	)
+		})
 	if (!acquired) return null
 	return {
 		assertHeld: Effect.fnUntraced(function* () {
 			const nowMs = yield* Clock.currentTimeMillis
-			const renewed = yield* legacy('renewScheduledLaneLease', () =>
-				renewScheduledLaneLease(db, {
+			const renewed = yield* renewScheduledLaneLease(db, {
 					lane,
 					holder,
 					leaseMs: d1PacedBackupLeaseMs,
 					now: new Date(nowMs),
-				}),
-			)
+				})
 			if (!renewed) return yield* Effect.fail(new D1PacedBackupLeaseLostError())
 		}),
 		release: () =>
-			legacy('releaseScheduledLaneLease', () =>
-				releaseScheduledLaneLease(db, { lane, holder }),
-			),
+			releaseScheduledLaneLease(db, { lane, holder }),
 	}
 })
 

@@ -70,17 +70,11 @@ export const dispatchReconciledPushPublish = Effect.fn(
 	const { source } = input
 	const lineage = requestLineage(
 		deriveRequestContext({
-			user: yield* legacy(
-				'reconciled-push-publish.dispatchReconciledPushPublish.resolveBackgroundMcpUser',
-				() => resolveBackgroundMcpUser(input.env.APP_DB, source.user_id),
-			),
+			user: yield* resolveBackgroundMcpUser(input.env.APP_DB, source.user_id),
 			source: { kind: 'platform-event', sourceId: reconcileSourceId },
 		}),
 	)
-	const outcome = yield* legacy(
-		'reconciled-push-publish.dispatchReconciledPushPublish.dispatchDurableRun',
-		() =>
-			dispatchDurableRun({
+	const outcome = yield* dispatchDurableRun({
 				env: input.env,
 				userId: source.user_id,
 				lineage,
@@ -104,8 +98,7 @@ export const dispatchReconciledPushPublish = Effect.fn(
 					base_url: input.baseUrl,
 					pusher: input.pusher,
 				} satisfies ReconciledPushPublishParams,
-			}),
-	)
+			})
 	if (outcome.kind === 'failed') {
 		if (outcome.error instanceof Error) return yield* Effect.fail(outcome.error)
 		return yield* Effect.fail(new Error(getErrorMessage(outcome.error)))
@@ -147,10 +140,7 @@ export const publishReconciledPush = Effect.fn(
 	const now = (
 		input.now ?? new Date(yield* Clock.currentTimeMillis)
 	).toISOString()
-	yield* legacy(
-		'reconciled-push-publish.publishReconciledPush.updateEntitySource',
-		() =>
-			updateEntitySource(env.APP_DB, {
+	yield* updateEntitySource(env.APP_DB, {
 				id: params.source_id,
 				userId: input.userId,
 				lastExternalCheckAt: now,
@@ -167,8 +157,7 @@ export const publishReconciledPush = Effect.fn(
 							externalCheckFailedAt: now,
 						}
 					: {}),
-			}),
-	)
+			})
 	// Once HEAD is published, an expired write token cannot push anything newer.
 	if (settled) {
 		yield* Effect.catchCause(
@@ -178,10 +167,7 @@ export const publishReconciledPush = Effect.fn(
 					scope: { orgId: input.userId, packageId: params.package_id },
 					now: input.now ?? new Date(yield* Clock.currentTimeMillis),
 				}
-				return yield* legacy(
-					'reconciled-push-publish.publishReconciledPush.clearExpiredPackageGitWriteMinters',
-					() => clearExpiredPackageGitWriteMinters(argument1),
-				)
+				return yield* clearExpiredPackageGitWriteMinters(argument1)
 			}),
 			(cause) =>
 				Effect.sync(() =>
@@ -212,17 +198,13 @@ export const backOffReconciledPush = Effect.fn(
 	const now = (
 		input.now ?? new Date(yield* Clock.currentTimeMillis)
 	).toISOString()
-	yield* legacy(
-		'reconciled-push-publish.backOffReconciledPush.updateEntitySource',
-		() =>
-			updateEntitySource(input.env.APP_DB, {
+	yield* updateEntitySource(input.env.APP_DB, {
 				id: input.params.source_id,
 				userId: input.userId,
 				lastExternalCheckAt: now,
 				externalCheckFailedCommit: input.params.commit,
 				externalCheckFailedAt: now,
-			}),
-	)
+			})
 })
 
 /** Why a reconciled publish run that did not publish fails, or null. */

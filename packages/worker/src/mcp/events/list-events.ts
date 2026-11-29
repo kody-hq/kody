@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
 	checkPermission,
@@ -55,12 +54,8 @@ export const listMcpEventSources = Effect.fn('events-list.listMcpEventSources')(
 		const ownerId = request.org.id
 		const [access, savedPackages] = yield* Effect.all(
 			[
-				legacy('authorization.computeEffectivePermissions', () =>
-					computeEffectivePermissions({ env: input.env, request }),
-				),
-				legacy('package-registry.listSavedPackagesByUserId', () =>
-					listSavedPackagesByUserId(input.env.APP_DB, { userId: ownerId }),
-				),
+				computeEffectivePermissions({ env: input.env, request }),
+				listSavedPackagesByUserId(input.env.APP_DB, { userId: ownerId }),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -131,16 +126,12 @@ const loadMcpEventsForPackage = Effect.fn(
 	userId: string
 	savedPackage: SavedPackageRecord
 }) {
-	const loaded = yield* legacy(
-		'package-registry.loadPackageManifestBySourceId',
-		() =>
-			loadPackageManifestBySourceId({
+	const loaded = yield* loadPackageManifestBySourceId({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.userId,
 				sourceId: input.savedPackage.sourceId,
-			}),
-	)
+			})
 	return listPackageEmittedEvents(loaded.manifest)
 		.filter((event) => event.mcp)
 		.map((event): McpEventDefinition => ({

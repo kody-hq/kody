@@ -209,8 +209,7 @@ export const runCapabilityProxyAuthenticatedFetch = Effect.fn(
 				const request = new Request(requestInput, init)
 				const headers = new Headers(request.headers)
 				headers.delete(secretAuthorityHeaderName)
-				return yield* legacy('open-api.executeGatewayFetch', () =>
-					executeGatewayFetch({
+				return yield* executeGatewayFetch({
 						env: input.ctx.env,
 						props: {
 							baseUrl: input.ctx.callerContext.baseUrl,
@@ -225,8 +224,7 @@ export const runCapabilityProxyAuthenticatedFetch = Effect.fn(
 						},
 						request: new Request(request, { headers }),
 						...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
-					}),
-				)
+					})
 			}),
 		)
 	const authenticatedFetch = yield* legacy(
@@ -255,12 +253,10 @@ export const serializeAuthenticatedFetchResponse = Effect.fn(
 )(function* (
 	response: Response,
 ): Effect.fn.Return<CapabilityProxyAuthenticatedFetchResult, unknown> {
-	const buffer = yield* legacy('open-api.readBoundedBodyBytes', () =>
-		readBoundedBodyBytes(
+	const buffer = yield* readBoundedBodyBytes(
 			response,
 			capabilityProxyAuthenticatedFetchMaxBodyBytes,
-		),
-	).pipe(
+		).pipe(
 		Effect.mapError((error) => {
 			if (error instanceof BoundedBodyTooLargeError) {
 				return invalidRequest(

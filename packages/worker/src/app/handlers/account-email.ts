@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { clearOutboundDeliveryPause } from '#worker/email/outbound-consecutive-failures.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -41,9 +40,7 @@ type EmailMutationContext = {
 export const deleteAccountEmailMessage = Effect.fn(
 	'account-email.deleteAccountEmailMessage',
 )(function* ({ env, user, messageId }: EmailMutationContext) {
-	yield* legacy('account-email.deleteAccountEmailMessage.authorize', () =>
-		authorize({ env, request: user.request }, 'email:delete'),
-	)
+	yield* authorize({ env, request: user.request }, 'email:delete')
 	if (!messageId.trim())
 		return operationResult(
 			{ ok: false as const, error: 'Message id is required.' as const },
@@ -53,28 +50,20 @@ export const deleteAccountEmailMessage = Effect.fn(
 		request: user.request,
 		user: user.mcpUser,
 	})
-	const message = yield* legacy(
-		'account-email.deleteAccountEmailMessage.authorizeEmailMessageChange',
-		() =>
-			authorizeEmailMessageChange({
+	const message = yield* authorizeEmailMessageChange({
 				env,
 				request: user.request,
 				ownerId,
 				messageId,
 				permission: 'email:delete',
-			}),
-	)
+			})
 	const deleted = message
-		? yield* legacy(
-				'account-email.deleteAccountEmailMessage.deleteEmailMessage',
-				() =>
-					deleteEmailMessage({
+		? yield* deleteEmailMessage({
 						env,
 						db: env.APP_DB,
 						userId: ownerId,
 						messageId,
-					}),
-			)
+					})
 		: false
 	if (!deleted) {
 		return operationResult(
@@ -98,9 +87,7 @@ export const classifyAccountEmailMessage = Effect.fn(
 	classification?: EmailClassification
 	archived?: boolean
 }) {
-	yield* legacy('account-email.classifyAccountEmailMessage.authorize', () =>
-		authorize({ env, request: user.request }, 'email:write'),
-	)
+	yield* authorize({ env, request: user.request }, 'email:write')
 	if (!messageId.trim())
 		return operationResult(
 			{ ok: false as const, error: 'Message id is required.' as const },
@@ -138,22 +125,15 @@ export const classifyAccountEmailMessage = Effect.fn(
 			},
 			403,
 		)
-	const message = yield* legacy(
-		'account-email.classifyAccountEmailMessage.authorizeEmailMessageChange',
-		() =>
-			authorizeEmailMessageChange({
+	const message = yield* authorizeEmailMessageChange({
 				env,
 				request: user.request,
 				ownerId,
 				messageId,
 				permission: 'email:write',
-			}),
-	)
+			})
 	const updated = message
-		? yield* legacy(
-				'account-email.classifyAccountEmailMessage.setEmailMessageClassification',
-				() =>
-					setEmailMessageClassification({
+		? yield* setEmailMessageClassification({
 						env,
 						db: env.APP_DB,
 						userId: ownerId,
@@ -166,13 +146,9 @@ export const classifyAccountEmailMessage = Effect.fn(
 										manualEmailClassificationReason(classification),
 								}),
 						archived,
-					}),
-			)
+					})
 		: false
-	yield* legacy(
-		'account-email.classifyAccountEmailMessage.auditUserEmailMessageTriage',
-		() =>
-			auditUserEmailMessageTriage({
+	yield* auditUserEmailMessageTriage({
 				env,
 				actorEmail: user.email,
 				path: '/account/email',
@@ -180,8 +156,7 @@ export const classifyAccountEmailMessage = Effect.fn(
 				result: updated ? 'success' : 'failure',
 				change: { messageId, classification, archived },
 				outcome: updated ? undefined : 'not_found',
-			}),
-	)
+			})
 	if (!updated) {
 		return operationResult(
 			{
@@ -207,9 +182,7 @@ export const classifyAccountEmailMessage = Effect.fn(
 export const blockAccountEmailSender = Effect.fn(
 	'account-email.blockAccountEmailSender',
 )(function* ({ env, user, request, messageId }: EmailMutationContext) {
-	yield* legacy('account-email.blockAccountEmailSender.authorize', () =>
-		authorize({ env, request: user.request }, 'email:write'),
-	)
+	yield* authorize({ env, request: user.request }, 'email:write')
 	if (!messageId.trim())
 		return operationResult(
 			{ ok: false as const, error: 'Message id is required.' as const },
@@ -227,15 +200,11 @@ export const blockAccountEmailSender = Effect.fn(
 			},
 			403,
 		)
-	const message = yield* legacy(
-		'account-email.blockAccountEmailSender.getOwnerEmailMessageById',
-		() =>
-			getOwnerEmailMessageById({
+	const message = yield* getOwnerEmailMessageById({
 				env,
 				ownerId,
 				messageId,
-			}),
-	)
+			})
 	const address =
 		message?.direction === 'inbound' && message.fromAddress
 			? normalizeEmailAddress(message.fromAddress)
@@ -252,20 +221,15 @@ export const blockAccountEmailSender = Effect.fn(
 		)
 	}
 	return yield* Effect.gen(function* () {
-		const rule = yield* legacy(
-			'account-email.blockAccountEmailSender.upsertEmailSenderRule',
-			() =>
-				upsertEmailSenderRule({
+		const rule = yield* upsertEmailSenderRule({
 					db: env.APP_DB,
 					userId: ownerId,
 					kind: 'address',
 					value: address,
 					effect: 'block',
 					note: `Blocked after marking message ${messageId} as spam.`,
-				}),
-		)
-		yield* legacy('account-email.blockAccountEmailSender.logAuditEvent', () =>
-			logAuditEvent({
+				})
+		yield* logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'account',
 				action: 'emailSenderRuleSet',
@@ -274,8 +238,7 @@ export const blockAccountEmailSender = Effect.fn(
 				ip: request ? (getRequestIp(request) ?? undefined) : undefined,
 				path: '/account/email',
 				reason: `rule_id=${rule.id};kind=${rule.kind};effect=${rule.effect};target_message_id=${messageId}`,
-			}),
-		)
+			})
 		return operationResult({
 			ok: true as const,
 			messageId,
@@ -304,19 +267,13 @@ export const blockAccountEmailSender = Effect.fn(
 export const resumeAccountOutboundDelivery = Effect.fn(
 	'account-email.resumeAccountOutboundDelivery',
 )(function* ({ env, user }: Omit<EmailMutationContext, 'messageId'>) {
-	yield* legacy('account-email.resumeAccountOutboundDelivery.authorize', () =>
-		authorize({ env, request: user.request }, 'email:write'),
-	)
-	yield* legacy(
-		'account-email.resumeAccountOutboundDelivery.clearOutboundDeliveryPause',
-		() =>
-			clearOutboundDeliveryPause({
+	yield* authorize({ env, request: user.request }, 'email:write')
+	yield* clearOutboundDeliveryPause({
 				db: env.APP_DB,
 				ownerId: ownerIdFromCaller({
 					request: user.request,
 					user: user.mcpUser,
 				}),
-			}),
-	)
+			})
 	return operationResult({ ok: true as const })
 })

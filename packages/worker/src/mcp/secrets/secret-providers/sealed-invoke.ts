@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -35,10 +34,7 @@ export const invokeSealedSecretProvider = Effect.fn(
 		input.action === 'canonicalize'
 			? secretProviderCanonicalizeTimeoutMs
 			: secretProviderResolveTimeoutMs
-	const outcome = yield* legacy(
-		'package-invocations.runSavedPackageModuleOnce',
-		() =>
-			runSavedPackageModuleOnce({
+	const outcome = yield* runSavedPackageModuleOnce({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				actor: {
@@ -68,8 +64,7 @@ export const invokeSealedSecretProvider = Effect.fn(
 				notFoundCode: 'export_not_found',
 				executorTimeoutMs: timeoutMs,
 				signal: AbortSignal.timeout(timeoutMs),
-			}),
-	)
+			})
 	if (outcome.kind !== 'completed') {
 		return yield* Effect.fail(
 			new SecretProviderError(createProviderErrorMessage(input.providerId), {

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test-schema.ts'
@@ -18,18 +17,12 @@ import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.t
 export const ensureCommunityFlowSchema = Effect.fn(
 	'community.community-flow-test-schema.ensureCommunityFlowSchema',
 )(function* (db: D1Database) {
-	yield* legacy('ensureUsersTestSchema', () =>
-		ensureUsersTestSchema({
+	yield* ensureUsersTestSchema({
 			db,
 			columns: ['bio', 'avatar_key', 'profile_visibility'],
-		}),
-	)
-	yield* legacy('ensureUserStorageBucketsTestSchema', () =>
-		ensureUserStorageBucketsTestSchema(db),
-	)
-	yield* legacy('ensureSecretBucketsTestSchema', () =>
-		ensureSecretBucketsTestSchema(db),
-	)
+		})
+	yield* ensureUserStorageBucketsTestSchema(db)
+	yield* ensureSecretBucketsTestSchema(db)
 	const statements = [
 		`CREATE TABLE IF NOT EXISTS saved_packages (
 			id TEXT PRIMARY KEY NOT NULL,
@@ -260,9 +253,7 @@ export const ensureCommunityFlowSchema = Effect.fn(
 			}),
 		),
 	)
-	yield* legacy('ensureSavedPackageInternetVisibleColumn', () =>
-		ensureSavedPackageInternetVisibleColumn(db),
-	)
+	yield* ensureSavedPackageInternetVisibleColumn(db)
 	yield* Effect.gen(function* () {
 		yield* d1(
 			'community.community-flow-test-schema.ensureCommunityFlowSchema.run',
@@ -312,8 +303,6 @@ export const ensureCommunityFlowSchema = Effect.fn(
 			}),
 		),
 	)
-	yield* legacy('ensureSoftDeleteTestColumns', () =>
-		ensureSoftDeleteTestColumns(db),
-	)
-	yield* legacy('ensureFollowTables', () => ensureFollowTables(db))
+	yield* ensureSoftDeleteTestColumns(db)
+	yield* ensureFollowTables(db)
 })

@@ -1,7 +1,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -255,24 +254,20 @@ export const runJobScheduleWatchdogTick = Effect.fn(
 
 	const overduePage = yield* collectPagedJobRows({
 		page: (afterId) =>
-			legacy('listSilentlyOverdueJobRowsPage', () =>
-				listSilentlyOverdueJobRowsPage(input.env.JOBS_DB, {
+			listSilentlyOverdueJobRowsPage(input.env.JOBS_DB, {
 					overdueBeforeIso,
 					nowIso,
 					afterId,
 					limit: jobScheduleWatchdogPageSize,
 				}),
-			),
 	})
 	const stuckPage = yield* collectPagedJobRows({
 		page: (afterId) =>
-			legacy('listStuckSkippedJobRowsPage', () =>
-				listStuckSkippedJobRowsPage(input.env.JOBS_DB, {
+			listStuckSkippedJobRowsPage(input.env.JOBS_DB, {
 					nowIso,
 					afterId,
 					limit: jobScheduleWatchdogPageSize,
 				}),
-			),
 	})
 	const overdueRows = overduePage.rows
 	const stuckRows = stuckPage.rows
@@ -305,15 +300,13 @@ export const runJobScheduleWatchdogTick = Effect.fn(
 				// advance racing a purge at worst repairs a row deleted moments later.
 				const repaired = yield* withJobsD1Retry(
 					'job watchdog: advance stuck job',
-					legacy('advanceStuckSkippedJobNextRunAt', () =>
-						advanceStuckSkippedJobNextRunAt({
+					advanceStuckSkippedJobNextRunAt({
 							db: input.env.JOBS_DB,
 							userId: row.user_id,
 							jobId: row.id,
 							nextRunAt,
 							updatedAt: nowIso,
 						}),
-					),
 				)
 				return { repaired, nextRunAt }
 			}),

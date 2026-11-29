@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
@@ -48,9 +47,7 @@ export const setOrganizationMemberRole = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('setOrganizationMemberRole', () =>
-									setOrganizationMemberRole({ ...context, ...data }),
-								),
+								yield* setOrganizationMemberRole({ ...context, ...data }),
 							)
 						}),
 				)
@@ -83,9 +80,7 @@ export const removeOrganizationMember = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('removeOrganizationMember', () =>
-									removeOrganizationMember({ ...context, ...data }),
-								),
+								yield* removeOrganizationMember({ ...context, ...data }),
 							)
 						}),
 				)
@@ -118,9 +113,7 @@ export const inviteOrganizationMember = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('inviteOrganizationMember', () =>
-									inviteOrganizationMember({ ...context, ...data }),
-								),
+								yield* inviteOrganizationMember({ ...context, ...data }),
 							)
 						}),
 				)
@@ -153,9 +146,7 @@ export const createOrganizationInviteLink = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('createOrganizationInviteLink', () =>
-									createOrganizationInviteLink({ ...context, ...data }),
-								),
+								yield* createOrganizationInviteLink({ ...context, ...data }),
 							)
 						}),
 				)
@@ -188,9 +179,7 @@ export const revokeOrganizationInviteLink = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('revokeOrganizationInviteLink', () =>
-									revokeOrganizationInviteLink({ ...context, ...data }),
-								),
+								yield* revokeOrganizationInviteLink({ ...context, ...data }),
 							)
 						}),
 				)
@@ -223,9 +212,7 @@ export const createOrganizationTeam = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('createOrganizationTeam', () =>
-									createOrganizationTeam({ ...context, ...data }),
-								),
+								yield* createOrganizationTeam({ ...context, ...data }),
 							)
 						}),
 				)
@@ -258,9 +245,7 @@ export const addOrganizationTeamMember = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('addOrganizationTeamMember', () =>
-									addOrganizationTeamMember({ ...context, ...data }),
-								),
+								yield* addOrganizationTeamMember({ ...context, ...data }),
 							)
 						}),
 				)
@@ -293,9 +278,7 @@ export const removeOrganizationTeamMember = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('removeOrganizationTeamMember', () =>
-									removeOrganizationTeamMember({ ...context, ...data }),
-								),
+								yield* removeOrganizationTeamMember({ ...context, ...data }),
 							)
 						}),
 				)
@@ -328,9 +311,7 @@ export const revokeOrganizationGrant = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('revokeOrganizationGrant', () =>
-									revokeOrganizationGrant({ ...context, ...data }),
-								),
+								yield* revokeOrganizationGrant({ ...context, ...data }),
 							)
 						}),
 				)
@@ -364,9 +345,7 @@ export const revokeOrganizationGrants = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('revokeOrganizationGrants', () =>
-									revokeOrganizationGrants({ ...context, ...data }),
-								),
+								yield* revokeOrganizationGrants({ ...context, ...data }),
 							)
 						}),
 				)
@@ -400,9 +379,7 @@ export const grantOrganizationReadAccess = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('grantOrganizationReadAccess', () =>
-									grantOrganizationReadAccess({ ...context, ...data }),
-								),
+								yield* grantOrganizationReadAccess({ ...context, ...data }),
 							)
 						}),
 				)
@@ -436,9 +413,7 @@ export const grantOrganizationCreateAccess = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('grantOrganizationCreateAccess', () =>
-									grantOrganizationCreateAccess({ ...context, ...data }),
-								),
+								yield* grantOrganizationCreateAccess({ ...context, ...data }),
 							)
 						}),
 				)
@@ -472,9 +447,7 @@ export const grantOrganizationManageAccess = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('grantOrganizationManageAccess', () =>
-									grantOrganizationManageAccess({ ...context, ...data }),
-								),
+								yield* grantOrganizationManageAccess({ ...context, ...data }),
 							)
 						}),
 				)
@@ -508,9 +481,7 @@ export const revokeOrganizationMemberInvite = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('revokeOrganizationMemberInvite', () =>
-									revokeOrganizationMemberInvite({ ...context, ...data }),
-								),
+								yield* revokeOrganizationMemberInvite({ ...context, ...data }),
 							)
 						}),
 				)
@@ -544,9 +515,7 @@ export const grantOrganizationSubjectAccess = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('grantOrganizationSubjectAccess', () =>
-									grantOrganizationSubjectAccess({ ...context, ...data }),
-								),
+								yield* grantOrganizationSubjectAccess({ ...context, ...data }),
 							)
 						}),
 				)

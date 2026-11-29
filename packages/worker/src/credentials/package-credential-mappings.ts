@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * The package credentials view (contract: docs/contributing/contracts/
@@ -154,28 +153,22 @@ export const loadPackageMappingScope = Effect.fn(
 	const { savedPackage } = input
 	const [needs, usable, triggers] = yield* Effect.all(
 		[
-			legacy('loadPublishedCredentialNeeds', () =>
-				loadPublishedCredentialNeeds({
+			loadPublishedCredentialNeeds({
 					env: input.env,
 					userId: savedPackage.userId,
 					sourceId: savedPackage.sourceId,
 					request: input.request,
-				}),
-			).pipe(Effect.map(savedCredentialNeeds)),
-			legacy('listUsableCredentials', () =>
-				listUsableCredentials({
+				}).pipe(Effect.map(savedCredentialNeeds)),
+			listUsableCredentials({
 					env: input.env,
 					request: input.request,
 					packageId: savedPackage.id,
 				}),
-			),
-			legacy('listDeclaredTriggers', () =>
-				listDeclaredTriggers({
+			listDeclaredTriggers({
 					env: input.env,
 					baseUrl: input.baseUrl,
 					savedPackage,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -187,15 +180,13 @@ export const loadPackageMappingScope = Effect.fn(
 			.filter((enablement) => String(enablement.enablerUserId) === actorId)
 			.map((enablement) => enablement.id),
 	)
-	const rows = yield* legacy('loadCredentialMappings', () =>
-		loadCredentialMappings({
+	const rows = yield* loadCredentialMappings({
 			db: input.env.APP_DB,
 			orgId: savedPackage.userId,
 			packageId: savedPackage.id,
 			personId: actorId,
 			enablementIds: ownEnablementIds,
-		}),
-	)
+		})
 	const usernames = yield* loadUsernames(
 		input.env.APP_DB,
 		rows.map((row) => row.updatedByUserId ?? ''),
@@ -648,12 +639,10 @@ export const buildPackageCredentialsView = Effect.fn(
 			}
 		},
 	)
-	const listed = yield* legacy('listCredentialsForViewer', () =>
-		listCredentialsForViewer({
+	const listed = yield* listCredentialsForViewer({
 			env: scope.env,
 			request: scope.request,
-		}),
-	)
+		})
 	return {
 		ok: true,
 		package: {

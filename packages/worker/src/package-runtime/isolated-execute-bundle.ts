@@ -4,7 +4,6 @@ import {
 	durableObject,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 /**
  * Hosted execute bundling without risking the calling isolate.
@@ -145,7 +144,7 @@ export const isolatedExecuteBundleInstanceName = Effect.fn(
 	const files = Object.keys(sourceFiles)
 		.sort()
 		.map((path) => [path, sourceFiles[path]])
-	return `isolated-execute-bundle-${userId}-${yield* legacy('sha256Hex', () => sha256Hex(JSON.stringify(files)))}`
+	return `isolated-execute-bundle-${userId}-${yield* sha256Hex(JSON.stringify(files))}`
 })
 
 /** The isolate side of {@link buildExecuteModuleBundle}. Runs in `RepoSession`. */
@@ -153,11 +152,9 @@ export const runIsolatedExecuteBundleBuild = Effect.fn(
 	'isolated-execute-bundle.runIsolatedExecuteBundleBuild',
 )(function* (env: Env, request: IsolatedExecuteBundleRequest) {
 	const result = yield* Effect.result(
-		legacy('runWithRequestPermissions', () =>
-			runWithRequestPermissions({ env, request: request.request }, () =>
+		runWithRequestPermissions({ env, request: request.request }, () =>
 				runEdge(buildAdHocExecuteBundle(env, request)),
 			),
-		),
 	)
 	if (result._tag === 'Failure') {
 		const error = result.failure

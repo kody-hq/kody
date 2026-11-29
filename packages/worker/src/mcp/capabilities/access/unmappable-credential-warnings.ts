@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
@@ -24,9 +23,7 @@ export const allowUnmappableCredentialChangesDescription =
 export const packageWarningLabel = Effect.fn(
 	'access.unmappable-credential-warnings.packageWarningLabel',
 )(function* (db: D1Database, orgId: string, packageId: string) {
-	const saved = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(db, { userId: orgId, packageId }),
-	)
+	const saved = yield* getSavedPackageById(db, { userId: orgId, packageId })
 	return `Package "${saved?.name ?? packageId}"`
 })
 
@@ -60,14 +57,12 @@ export const unmappableCredentialGrantWarnings: (input: {
 	if (!input.permissions.some(isUnmappableCredentialLockedPermission)) {
 		return []
 	}
-	const credentials = yield* legacy('loadOnePackageUnmappableCredentials', () =>
-		loadOnePackageUnmappableCredentials({
+	const credentials = yield* loadOnePackageUnmappableCredentials({
 			env: input.env,
 			orgId: input.orgId,
 			packageId,
 			request: input.request,
-		}),
-	)
+		})
 	if (credentials.length === 0) return []
 	return [
 		unmappableCredentialShareWarning({
@@ -113,9 +108,7 @@ export const assertCanSetUnmappableCredentialChanges = Effect.fn(
 	}
 	if (!input.allow) return undefined
 	const request = requireMcpRequest(ctx.callerContext)
-	const access = yield* legacy('computeEffectivePermissions', () =>
-		computeEffectivePermissions({ env: ctx.env, request }),
-	)
+	const access = yield* computeEffectivePermissions({ env: ctx.env, request })
 	const resource = packageResource({
 		id: input.resourceId,
 		userId: request.org.id,
@@ -153,14 +146,12 @@ export const describeCollaboratorUnmappableCredentials = Effect.fn(
 	viewerIsOwner: boolean
 	request?: object | null
 }) {
-	const credentials = yield* legacy('loadOnePackageUnmappableCredentials', () =>
-		loadOnePackageUnmappableCredentials({
+	const credentials = yield* loadOnePackageUnmappableCredentials({
 			env: input.env,
 			orgId: input.orgId,
 			packageId: input.packageId,
 			request: input.request,
-		}),
-	)
+		})
 	const packageLabel = `Package "${input.packageName}"`
 	return {
 		collaborators: input.collaborators.map((collaborator) => ({

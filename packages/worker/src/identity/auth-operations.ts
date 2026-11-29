@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outbound,
@@ -158,18 +157,14 @@ export const authenticateWebsite = Effect.fn(
 }) {
 	const db = createDb(env.APP_DB)
 
-	const protection = yield* legacy(
-		'auth-operations.authenticateWebsite.checkPublicFormProtection',
-		() =>
-			checkPublicFormProtection({
+	const protection = yield* checkPublicFormProtection({
 				env,
 				request,
 				body:
 					typeof body === 'object' && body !== null
 						? (body as Record<string, unknown>)
 						: {},
-			}),
-	)
+			})
 	if (!protection.ok)
 		return authOperationResult({ error: protection.error }, 400)
 
@@ -217,8 +212,7 @@ export const authenticateWebsite = Effect.fn(
 
 	if (!normalizedEmail || !normalizedPassword) {
 		yield* Effect.forkDetach(
-			legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'authenticate',
@@ -228,7 +222,6 @@ export const authenticateWebsite = Effect.fn(
 					path: url.pathname,
 					reason: 'missing_fields',
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return authOperationResult(
@@ -243,8 +236,7 @@ export const authenticateWebsite = Effect.fn(
 		)
 		if (usernameError) {
 			yield* Effect.forkDetach(
-				legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'signup',
@@ -254,7 +246,6 @@ export const authenticateWebsite = Effect.fn(
 						path: url.pathname,
 						reason: 'invalid_username',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return authOperationResult({ error: usernameError }, { status: 400 })
@@ -262,8 +253,7 @@ export const authenticateWebsite = Effect.fn(
 		const passwordError = getPasswordPolicyError(normalizedPassword)
 		if (passwordError) {
 			yield* Effect.forkDetach(
-				legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'signup',
@@ -273,7 +263,6 @@ export const authenticateWebsite = Effect.fn(
 						path: url.pathname,
 						reason: 'weak_password',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return authOperationResult({ error: passwordError }, { status: 400 })
@@ -290,16 +279,12 @@ export const authenticateWebsite = Effect.fn(
 		)
 		if (deletedHolder) {
 			yield* Effect.gen(function* () {
-				yield* legacy(
-					'auth-operations.authenticateWebsite.createDeletedAccountReleaseVerification',
-					() =>
-						createDeletedAccountReleaseVerification({
+				yield* createDeletedAccountReleaseVerification({
 							env,
 							deletedUserId: deletedHolder.id,
 							email: normalizedEmail,
 							requestUrl: url,
-						}),
-				)
+						})
 			}).pipe(
 				Effect.catchCause((cause2) =>
 					Cause.hasInterrupts(cause2)
@@ -311,8 +296,7 @@ export const authenticateWebsite = Effect.fn(
 				),
 			)
 			yield* Effect.forkDetach(
-				legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'signup',
@@ -322,7 +306,6 @@ export const authenticateWebsite = Effect.fn(
 						path: url.pathname,
 						reason: 'deleted_account_holds_email',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return authOperationResult(signupAcceptedBody(normalizedMode))
@@ -330,8 +313,7 @@ export const authenticateWebsite = Effect.fn(
 
 		if (yield* isUsernameClaimedInIdentity(env.APP_DB, normalizedUsername)) {
 			yield* Effect.forkDetach(
-				legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'signup',
@@ -341,7 +323,6 @@ export const authenticateWebsite = Effect.fn(
 						path: url.pathname,
 						reason: 'username_exists',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return authOperationResult(
@@ -355,8 +336,7 @@ export const authenticateWebsite = Effect.fn(
 		})
 		if (!emailDecision.ok) {
 			yield* Effect.forkDetach(
-				legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'signup',
@@ -366,7 +346,6 @@ export const authenticateWebsite = Effect.fn(
 						path: url.pathname,
 						reason: emailDecision.code,
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return authOperationResult(
@@ -381,18 +360,13 @@ export const authenticateWebsite = Effect.fn(
 			)
 		}
 
-		const verificationSend = yield* legacy(
-			'auth-operations.authenticateWebsite.inspectVerificationEmailSend',
-			() =>
-				inspectVerificationEmailSend({
+		const verificationSend = yield* inspectVerificationEmailSend({
 					db: env.APP_DB,
 					email: emailDecision.email,
-				}),
-		)
+				})
 		if (!verificationSend.ok) {
 			yield* Effect.forkDetach(
-				legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'signup',
@@ -405,7 +379,6 @@ export const authenticateWebsite = Effect.fn(
 						path: url.pathname,
 						reason: verificationSend.code,
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return authOperationResult(
@@ -425,10 +398,7 @@ export const authenticateWebsite = Effect.fn(
 			)
 		}
 
-		const passwordHash = yield* legacy(
-			'auth-operations.authenticateWebsite.createPasswordHash',
-			() => createPasswordHash(normalizedPassword),
-		)
+		const passwordHash = yield* createPasswordHash(normalizedPassword)
 
 		// Same body and status as a fresh signup so the endpoint does
 		// not confirm which addresses hold accounts. Nothing is created
@@ -443,8 +413,7 @@ export const authenticateWebsite = Effect.fn(
 		).pipe(Effect.mapError(outboundCause))
 		if (existingUser && !existingUser.deleted_at) {
 			yield* Effect.forkDetach(
-				legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'signup',
@@ -454,7 +423,6 @@ export const authenticateWebsite = Effect.fn(
 						path: url.pathname,
 						reason: 'email_exists',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return authOperationResult(signupAcceptedBody(normalizedMode))
@@ -470,8 +438,7 @@ export const authenticateWebsite = Effect.fn(
 		if (!allocated.ok) {
 			if (allocated.reason === 'current_email') {
 				yield* Effect.forkDetach(
-					legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-						logAuditEvent({
+					logAuditEvent({
 							db: auditDatabaseFromEnv(env),
 							category: 'auth',
 							action: 'signup',
@@ -481,14 +448,12 @@ export const authenticateWebsite = Effect.fn(
 							path: url.pathname,
 							reason: 'email_exists',
 						}),
-					),
 					{ startImmediately: true },
 				)
 				return authOperationResult(signupAcceptedBody(normalizedMode))
 			}
 			yield* Effect.forkDetach(
-				legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'signup',
@@ -498,7 +463,6 @@ export const authenticateWebsite = Effect.fn(
 						path: url.pathname,
 						reason: 'former_email_claimed',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return authOperationResult(
@@ -567,10 +531,7 @@ export const authenticateWebsite = Effect.fn(
 							) {
 								const conflict = signupUniqueConflict(uniqueField)
 								yield* Effect.forkDetach(
-									legacy(
-										'auth-operations.authenticateWebsite.logAuditEvent',
-										() =>
-											logAuditEvent({
+									logAuditEvent({
 												db: auditDatabaseFromEnv(env),
 												category: 'auth',
 												action: 'signup',
@@ -580,7 +541,6 @@ export const authenticateWebsite = Effect.fn(
 												path: url.pathname,
 												reason: conflict.reason,
 											}),
-									),
 									{ startImmediately: true },
 								)
 								// A concurrent signup that lost the race on `email` must not
@@ -612,8 +572,7 @@ export const authenticateWebsite = Effect.fn(
 		if (result3) return result3.value
 		if (!record) {
 			yield* Effect.forkDetach(
-				legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'signup',
@@ -623,7 +582,6 @@ export const authenticateWebsite = Effect.fn(
 						path: url.pathname,
 						reason: 'insert_failed',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return authOperationResult(
@@ -634,18 +592,14 @@ export const authenticateWebsite = Effect.fn(
 
 		const signupUser = record
 		const result5 = yield* Effect.gen(function* () {
-			yield* legacy(
-				'auth-operations.authenticateWebsite.provisionPersonalOrgForSignup',
-				() =>
-					provisionPersonalOrgForSignup(env.APP_DB, {
+			yield* provisionPersonalOrgForSignup(env.APP_DB, {
 						stableUserId: signupUser.stableUserId,
 						orgId: signupUser.personalOrgId,
 						username: normalizedUsername,
 						createdAt: signupCreatedAt,
 						plan: resolvePlanWrite(null),
 						signupWelcomeCreditsPending: 1,
-					}),
-			)
+					})
 		}).pipe(
 			Effect.catchCause((cause6) =>
 				Cause.hasInterrupts(cause6)
@@ -660,15 +614,11 @@ export const authenticateWebsite = Effect.fn(
 								stableUserId: signupUser.stableUserId,
 							})
 							yield* Effect.gen(function* () {
-								yield* legacy(
-									'auth-operations.authenticateWebsite.rollbackPersonalOrgAfterFailedSignup',
-									() =>
-										rollbackPersonalOrgAfterFailedSignup(
+								yield* rollbackPersonalOrgAfterFailedSignup(
 											env.APP_DB,
 											signupUser.stableUserId,
 											signupUser.personalOrgId,
-										),
-								)
+										)
 								yield* d1('auth-operations.authenticateWebsite.run', () =>
 									env.APP_DB.prepare(
 										`DELETE FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
@@ -690,10 +640,7 @@ export const authenticateWebsite = Effect.fn(
 								),
 							)
 							yield* Effect.forkDetach(
-								legacy(
-									'auth-operations.authenticateWebsite.logAuditEvent',
-									() =>
-										logAuditEvent({
+								logAuditEvent({
 											db: auditDatabaseFromEnv(env),
 											category: 'auth',
 											action: 'signup',
@@ -703,7 +650,6 @@ export const authenticateWebsite = Effect.fn(
 											path: url.pathname,
 											reason: 'org_provision_failed',
 										}),
-								),
 								{ startImmediately: true },
 							)
 							return {
@@ -723,15 +669,11 @@ export const authenticateWebsite = Effect.fn(
 			invalidatePackageAppOwnerCache({
 				stableUserId: signupUser.stableUserId,
 			})
-			yield* legacy(
-				'auth-operations.authenticateWebsite.removeFailedSignupUser.rollbackPersonalOrgAfterFailedSignup',
-				() =>
-					rollbackPersonalOrgAfterFailedSignup(
+			yield* rollbackPersonalOrgAfterFailedSignup(
 						env.APP_DB,
 						signupUser.stableUserId,
 						signupUser.personalOrgId,
-					),
-			)
+					)
 			yield* d1(
 				'auth-operations.authenticateWebsite.removeFailedSignupUser.run',
 				() =>
@@ -783,8 +725,7 @@ export const authenticateWebsite = Effect.fn(
 				),
 			)
 			yield* Effect.forkDetach(
-				legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'signup',
@@ -794,7 +735,6 @@ export const authenticateWebsite = Effect.fn(
 						path: url.pathname,
 						reason: 'default_role_assignment_failed',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return authOperationResult(
@@ -831,10 +771,7 @@ export const authenticateWebsite = Effect.fn(
 								),
 							)
 							yield* Effect.forkDetach(
-								legacy(
-									'auth-operations.authenticateWebsite.logAuditEvent',
-									() =>
-										logAuditEvent({
+								logAuditEvent({
 											db: auditDatabaseFromEnv(env),
 											category: 'auth',
 											action: 'signup',
@@ -844,7 +781,6 @@ export const authenticateWebsite = Effect.fn(
 											path: url.pathname,
 											reason: 'email_claim_failed',
 										}),
-								),
 								{ startImmediately: true },
 							)
 							return {
@@ -859,17 +795,13 @@ export const authenticateWebsite = Effect.fn(
 		if (result13) return result13.value
 
 		const result17 = yield* Effect.gen(function* () {
-			yield* legacy(
-				'auth-operations.authenticateWebsite.createEmailVerification',
-				() =>
-					createEmailVerification({
+			yield* createEmailVerification({
 						env,
 						userId: signupUser.id,
 						email: normalizedEmail,
 						requestUrl: url,
 						redirectTo: signupRedirectTo,
-					}),
-			)
+					})
 		}).pipe(
 			Effect.catchCause((cause18) =>
 				Cause.hasInterrupts(cause18)
@@ -897,10 +829,7 @@ export const authenticateWebsite = Effect.fn(
 							)
 							if (error instanceof VerificationEmailRefusedError) {
 								yield* Effect.forkDetach(
-									legacy(
-										'auth-operations.authenticateWebsite.logAuditEvent',
-										() =>
-											logAuditEvent({
+									logAuditEvent({
 												db: auditDatabaseFromEnv(env),
 												category: 'auth',
 												action: 'signup',
@@ -913,7 +842,6 @@ export const authenticateWebsite = Effect.fn(
 												path: url.pathname,
 												reason: error.code,
 											}),
-									),
 									{ startImmediately: true },
 								)
 								return {
@@ -930,10 +858,7 @@ export const authenticateWebsite = Effect.fn(
 								} as const
 							}
 							yield* Effect.forkDetach(
-								legacy(
-									'auth-operations.authenticateWebsite.logAuditEvent',
-									() =>
-										logAuditEvent({
+								logAuditEvent({
 											db: auditDatabaseFromEnv(env),
 											category: 'auth',
 											action: 'signup',
@@ -943,7 +868,6 @@ export const authenticateWebsite = Effect.fn(
 											path: url.pathname,
 											reason: 'email_verification_setup_failed',
 										}),
-								),
 								{ startImmediately: true },
 							)
 							return {
@@ -966,17 +890,13 @@ export const authenticateWebsite = Effect.fn(
 		const platformEmailDomain = getPlatformEmailDomain(env)
 		if (platformEmailDomain) {
 			yield* Effect.gen(function* () {
-				yield* legacy(
-					'auth-operations.authenticateWebsite.ensureDefaultEmailInbox',
-					() =>
-						ensureDefaultEmailInbox({
+				yield* ensureDefaultEmailInbox({
 							db: env.APP_DB,
 							userId: signupUser.personalOrgId,
 							actorPersonId: signupUser.stableUserId,
 							username: normalizedUsername,
 							domain: platformEmailDomain,
-						}),
-				)
+						})
 			}).pipe(
 				Effect.catchCause((cause22) =>
 					Cause.hasInterrupts(cause22)
@@ -994,14 +914,10 @@ export const authenticateWebsite = Effect.fn(
 
 		// Best-effort: if this email is already in Kit,
 		// add signed_up::kody without removing other tags.
-		yield* legacy(
-			'auth-operations.authenticateWebsite.maybeTagKitSubscriberOnSignup',
-			() =>
-				maybeTagKitSubscriberOnSignup({
+		yield* maybeTagKitSubscriberOnSignup({
 					env,
 					email: normalizedEmail,
-				}),
-		)
+				})
 		scheduleKitSubscriberSync({
 			env,
 			email: normalizedEmail,
@@ -1017,19 +933,12 @@ export const authenticateWebsite = Effect.fn(
 			source: 'signup',
 			attribution: signupAttribution,
 		})
-		yield* legacy(
-			'auth-operations.authenticateWebsite.maybeGrantSignupWelcomeCredits',
-			() =>
-				maybeGrantSignupWelcomeCredits({
+		yield* maybeGrantSignupWelcomeCredits({
 					db: env.APP_DB,
 					userId: signupUser.personalOrgId,
-				}),
-		)
+				})
 		yield* Effect.gen(function* () {
-			yield* legacy(
-				'auth-operations.authenticateWebsite.attributeReferralAtSignup',
-				() =>
-					attributeReferralAtSignup({
+			yield* attributeReferralAtSignup({
 						db: env.APP_DB,
 						refereeStableUserId: signupUser.stableUserId,
 						refereeUsername: normalizedUsername,
@@ -1038,8 +947,7 @@ export const authenticateWebsite = Effect.fn(
 								typeof body === 'object' && body !== null ? body : undefined,
 							cookieHeader: request.headers.get('Cookie'),
 						}),
-					}),
-			)
+					})
 		}).pipe(
 			Effect.catchCause((cause24) =>
 				Cause.hasInterrupts(cause24)
@@ -1052,21 +960,16 @@ export const authenticateWebsite = Effect.fn(
 		)
 
 		const secure = isSecureRequest(request)
-		const cookie = yield* legacy(
-			'auth-operations.authenticateWebsite.createAuthCookie',
-			() =>
-				createAuthCookie(
+		const cookie = yield* createAuthCookie(
 					{
 						stableUserId: signupUser.stableUserId,
 						email: normalizedEmail,
 						rememberMe: false,
 					},
 					secure,
-				),
-		)
+				)
 		yield* Effect.forkDetach(
-			legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'signup',
@@ -1075,7 +978,6 @@ export const authenticateWebsite = Effect.fn(
 					ip: requestIp,
 					path: url.pathname,
 				}),
-			),
 			{ startImmediately: true },
 		)
 		recordOnboardingFunnelEvent(env, {
@@ -1111,9 +1013,7 @@ export const authenticateWebsite = Effect.fn(
 			? userRecord.password_hash
 			: null
 	const passwordMatches =
-		(yield* legacy('auth-operations.authenticateWebsite.verifyPassword', () =>
-			verifyPassword(normalizedPassword, storedHash ?? dummyPasswordHash),
-		)) && storedHash !== null
+		(yield* verifyPassword(normalizedPassword, storedHash ?? dummyPasswordHash)) && storedHash !== null
 	const passwordValid = Boolean(liveUserRecord) && passwordMatches
 	if (userRecord?.deleted_at && passwordMatches) {
 		// A correct password for a deleted account opens the restore page,
@@ -1141,8 +1041,7 @@ export const authenticateWebsite = Effect.fn(
 	}
 	if (!liveUserRecord || !passwordValid) {
 		yield* Effect.forkDetach(
-			legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'login',
@@ -1152,7 +1051,6 @@ export const authenticateWebsite = Effect.fn(
 					path: url.pathname,
 					reason: 'invalid_credentials',
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return authOperationResult(
@@ -1184,21 +1082,16 @@ export const authenticateWebsite = Effect.fn(
 	if (yield* isTwoFactorEnabled(env.APP_DB, liveUserRecord.id)) {
 		setVerifySessionSecret(env.COOKIE_SECRET)
 		const secure = isSecureRequest(request)
-		const verifyCookie = yield* legacy(
-			'auth-operations.authenticateWebsite.createVerifySessionCookie',
-			() =>
-				createVerifySessionCookie(
+		const verifyCookie = yield* createVerifySessionCookie(
 					{
 						stableUserId: personIdFromStored(liveUserRecord.stable_user_id),
 						email: normalizedEmail,
 						rememberMe,
 					},
 					secure,
-				),
-		)
+				)
 		yield* Effect.forkDetach(
-			legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'login_2fa_challenge',
@@ -1207,7 +1100,6 @@ export const authenticateWebsite = Effect.fn(
 					ip: requestIp,
 					path: url.pathname,
 				}),
-			),
 			{ startImmediately: true },
 		)
 		const headers = new Headers()
@@ -1216,10 +1108,7 @@ export const authenticateWebsite = Effect.fn(
 		// factor is still pending for this new login.
 		headers.append(
 			'Set-Cookie',
-			yield* legacy(
-				'auth-operations.authenticateWebsite.destroyAuthCookie',
-				() => destroyAuthCookie(secure),
-			),
+			yield* destroyAuthCookie(secure),
 		)
 		return authOperationResult(
 			{ ok: true, mode: normalizedMode, requiresTwoFactor: true },
@@ -1228,32 +1117,23 @@ export const authenticateWebsite = Effect.fn(
 	}
 
 	const stableUserId = personIdFromStored(liveUserRecord.stable_user_id)
-	const cookie = yield* legacy(
-		'auth-operations.authenticateWebsite.createAuthCookie',
-		() =>
-			createAuthCookie(
+	const cookie = yield* createAuthCookie(
 				{
 					stableUserId,
 					email: normalizedEmail,
 					rememberMe,
 				},
 				isSecureRequest(request),
-			),
-	)
+			)
 	yield* touchLastActiveAt(env.APP_DB, {
 		stableUserId,
 	})
-	yield* legacy(
-		'auth-operations.authenticateWebsite.reconcileSignupWelcomeCreditsIfPending',
-		() =>
-			reconcileSignupWelcomeCreditsIfPending({
+	yield* reconcileSignupWelcomeCreditsIfPending({
 				db: env.APP_DB,
 				userId: personalOrgIdFromUserRow(liveUserRecord),
-			}),
-	)
+			})
 	yield* Effect.forkDetach(
-		legacy('auth-operations.authenticateWebsite.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'login',
@@ -1262,7 +1142,6 @@ export const authenticateWebsite = Effect.fn(
 				ip: requestIp,
 				path: url.pathname,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return authOperationResult(

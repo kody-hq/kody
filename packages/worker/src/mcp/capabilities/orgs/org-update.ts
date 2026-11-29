@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -129,8 +128,7 @@ export const orgUpdateCapability = defineDomainCapability(
 					)
 				}
 				const updated = touchesProfile
-					? yield* legacy('updateOrgProfile', () =>
-							updateOrgProfile(ctx.env.APP_DB, {
+					? yield* updateOrgProfile(ctx.env.APP_DB, {
 								orgId: request.org.id,
 								displayName: args.display_name,
 								slug: args.slug,
@@ -138,8 +136,7 @@ export const orgUpdateCapability = defineDomainCapability(
 								...(args.profile_visibility === undefined
 									? {}
 									: { audit: orgAuditWriterFromRequest(ctx.env, request) }),
-							}),
-						)
+							})
 					: yield* readOrgIdentity(ctx.env.APP_DB, request.org.id)
 				if (!updated.ok) {
 					return yield* Effect.fail(new McpCallerError(updated.error))
@@ -149,14 +146,12 @@ export const orgUpdateCapability = defineDomainCapability(
 					args.members_can_create_packages === undefined &&
 					args.members_can_create_credentials === undefined
 						? null
-						: yield* legacy('updateOrgMemberCreation', () =>
-								updateOrgMemberCreation(ctx.env.APP_DB, {
+						: yield* updateOrgMemberCreation(ctx.env.APP_DB, {
 									orgId: request.org.id,
 									packages: args.members_can_create_packages,
 									credentials: args.members_can_create_credentials,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 				if (memberCreation && !memberCreation.ok) {
 					return yield* Effect.fail(new McpCallerError(memberCreation.error))
 				}
@@ -164,13 +159,11 @@ export const orgUpdateCapability = defineDomainCapability(
 				const usageWarnings =
 					usageWarningsEnabled === undefined
 						? null
-						: yield* legacy('updateOrgUsageWarnings', () =>
-								updateOrgUsageWarnings(ctx.env.APP_DB, {
+						: yield* updateOrgUsageWarnings(ctx.env.APP_DB, {
 									orgId: request.org.id,
 									enabled: usageWarningsEnabled,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 				if (usageWarnings && !usageWarnings.ok) {
 					return yield* Effect.fail(new McpCallerError(usageWarnings.error))
 				}
@@ -178,21 +171,17 @@ export const orgUpdateCapability = defineDomainCapability(
 				const sessionAnalytics =
 					sessionAnalyticsEnabled === undefined
 						? null
-						: yield* legacy('updateOrgSessionAnalytics', () =>
-								updateOrgSessionAnalytics(ctx.env.APP_DB, {
+						: yield* updateOrgSessionAnalytics(ctx.env.APP_DB, {
 									orgId: request.org.id,
 									enabled: sessionAnalyticsEnabled,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 				if (sessionAnalytics && !sessionAnalytics.ok) {
 					return yield* Effect.fail(new McpCallerError(sessionAnalytics.error))
 				}
 				const settings = memberCreation?.ok
 					? memberCreation.settings
-					: yield* legacy('loadOrgMemberCreation', () =>
-							loadOrgMemberCreation(ctx.env.APP_DB, request.org.id),
-						)
+					: yield* loadOrgMemberCreation(ctx.env.APP_DB, request.org.id)
 				return {
 					org: {
 						id: request.org.id,
@@ -203,14 +192,10 @@ export const orgUpdateCapability = defineDomainCapability(
 						members_can_create_credentials: settings.credentials,
 						usage_warnings: usageWarnings?.ok
 							? usageWarnings.enabled
-							: yield* legacy('loadOrgUsageWarningsEnabled', () =>
-									loadOrgUsageWarningsEnabled(ctx.env.APP_DB, request.org.id),
-								),
+							: yield* loadOrgUsageWarningsEnabled(ctx.env.APP_DB, request.org.id),
 						session_analytics: sessionAnalytics?.ok
 							? sessionAnalytics.state
-							: yield* legacy('loadOrgSessionAnalyticsState', () =>
-									loadOrgSessionAnalyticsState(ctx.env.APP_DB, request.org.id),
-								),
+							: yield* loadOrgSessionAnalyticsState(ctx.env.APP_DB, request.org.id),
 					},
 				}
 			})
@@ -222,14 +207,12 @@ const readOrgIdentity = Effect.fn('orgs.org-update.readOrgIdentity')(function* (
 	db: D1Database,
 	orgId: string,
 ) {
-	const org = yield* legacy('getOrgById', () => getOrgById(db, orgId))
+	const org = yield* getOrgById(db, orgId)
 	if (!org) return { ok: false as const, error: 'Organization was not found.' }
 	return {
 		ok: true as const,
 		slug: org.slug,
 		displayName: org.display_name,
-		profileVisibility: yield* legacy('loadOrgProfileVisibility', () =>
-			loadOrgProfileVisibility(db, orgId),
-		),
+		profileVisibility: yield* loadOrgProfileVisibility(db, orgId),
 	}
 })

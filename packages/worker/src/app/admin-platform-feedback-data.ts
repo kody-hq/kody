@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { readPositiveInt } from '#worker/query-params.ts'
 import type {
 	AdminPlatformFeedbackDetail,
@@ -127,24 +126,18 @@ export const readAdminPlatformFeedbackData = Effect.fn(
 	const feedbackId = readAdminPlatformFeedbackId(input.feedbackId)
 	const [initialList, selectedRecord] = yield* Effect.all(
 		[
-			legacy('admin-platform-feedback-data.listPlatformFeedbackForAdmin', () =>
-				listPlatformFeedbackForAdmin({
+			listPlatformFeedbackForAdmin({
 					db: env.APP_DB,
 					page,
 					pageSize,
 					status: statusFilter ?? undefined,
 					category: categoryFilter ?? undefined,
 				}),
-			),
 			feedbackId
-				? legacy(
-						'admin-platform-feedback-data.getPlatformFeedbackForAdmin',
-						() =>
-							getPlatformFeedbackForAdmin({
+				? getPlatformFeedbackForAdmin({
 								db: env.APP_DB,
 								feedbackId,
-							}),
-					)
+							})
 				: Effect.succeed(null),
 		],
 		{ concurrency: 'unbounded' },
@@ -152,17 +145,13 @@ export const readAdminPlatformFeedbackData = Effect.fn(
 	let list = initialList
 	const lastPage = list.total === 0 ? 1 : Math.ceil(list.total / list.pageSize)
 	if (list.page > lastPage) {
-		list = yield* legacy(
-			'admin-platform-feedback-data.listPlatformFeedbackForAdmin',
-			() =>
-				listPlatformFeedbackForAdmin({
+		list = yield* listPlatformFeedbackForAdmin({
 					db: env.APP_DB,
 					page: lastPage,
 					pageSize,
 					status: statusFilter ?? undefined,
 					category: categoryFilter ?? undefined,
-				}),
-		)
+				})
 	}
 
 	return {

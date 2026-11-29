@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { adminUserVerificationFilterValues } from '#universal/email-verification-delivery.ts'
 import { loadAdminUsersData } from '#worker/admin/users-data.ts'
@@ -86,9 +85,7 @@ export const adminUserListCapability = defineDomainCapability(
 						if (args.verification) {
 							url.searchParams.set('verification', args.verification)
 						}
-						const data = yield* legacy('loadAdminUsersData', () =>
-							loadAdminUsersData(ctx.env, url.toString()),
-						)
+						const data = yield* loadAdminUsersData(ctx.env, url.toString())
 						return {
 							total: data.total,
 							page: data.page,

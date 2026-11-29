@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -49,9 +48,7 @@ const repoGetEffect = Effect.fn('repo-get.repoGet')(function* (
 		userId: ownerId,
 		args,
 	})
-	const head = yield* legacy('resolveArtifactSourceHead', () =>
-		resolveArtifactSourceHead(ctx.env, source.repo_id),
-	)
+	const head = yield* resolveArtifactSourceHead(ctx.env, source.repo_id)
 	const packageShaped = yield* isPlainRepoPackageShapedAtCommit({
 		env: ctx.env,
 		repoId: source.repo_id,

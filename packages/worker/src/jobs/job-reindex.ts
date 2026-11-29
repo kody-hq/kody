@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	getCapabilityVectorIndex,
 	isCapabilitySearchOffline,
@@ -35,10 +34,7 @@ export const reindexJobVectors = Effect.fn('job-reindex.reindexJobVectors')(
 			return { upserted: 0, complete: true, afterId: null }
 		}
 
-		return yield* legacy(
-			'job-reindex.reindexJobVectors.reindexPagedVectorRows',
-			() =>
-				reindexPagedVectorRows({
+		return yield* reindexPagedVectorRows({
 					env,
 					index,
 					kind: 'job',
@@ -69,7 +65,6 @@ export const reindexJobVectors = Effect.fn('job-reindex.reindexJobVectors')(
 							metadata: { kind: 'job', userId: row.user_id },
 						}
 					},
-				}),
-		)
+				})
 	},
 )

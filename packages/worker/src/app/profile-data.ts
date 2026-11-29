@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	readAuthenticatedAppUser,
@@ -71,21 +70,15 @@ export const loadProfileData = Effect.fn('profile-data.loadProfileData')(
 const resolveProfileOwnerOrgId = Effect.fn(
 	'profile-data.resolveProfileOwnerOrgId',
 )(function* (input: { env: Env; username: string; personId: string }) {
-	const identity = yield* legacy(
-		'user-lookup.findPublicOwnerIdentityByHandle',
-		() =>
-			findPublicOwnerIdentityByHandle({
+	const identity = yield* findPublicOwnerIdentityByHandle({
 				db: input.env.APP_DB,
 				handle: input.username,
-			}),
-	)
+			})
 	if (identity) return identity.ownerId
-	return yield* legacy('personal-org-id.loadPersonalOrgIdForPerson', () =>
-		loadPersonalOrgIdForPerson(
+	return yield* loadPersonalOrgIdForPerson(
 			input.env.APP_DB,
 			personIdFromStored(input.personId),
-		),
-	)
+		)
 })
 
 function isPublicProfileRepository(pkg: PublicProfilePackage) {
@@ -141,23 +134,16 @@ const loadTeamOrgProfileData = Effect.fn('profile-data.loadTeamOrgProfileData')(
 		loggedIn: boolean
 		resource: { query: string; limit?: number }
 	}): Effect.fn.Return<ProfileLoaderData | null, unknown> {
-		const org = yield* legacy(
-			'profile-service.getCommunityTeamOrgProfileBySlug',
-			() =>
-				getCommunityTeamOrgProfileBySlug({
+		const org = yield* getCommunityTeamOrgProfileBySlug({
 					env: input.env,
 					slug: input.username,
-				}),
-		)
+				})
 		if (!org || org.visibility !== 'public') return null
 		const serverQuery =
 			input.resource.limit == null
 				? undefined
 				: input.resource.query || undefined
-		const repositories = yield* legacy(
-			'profile-service.listProfileRepositories',
-			() =>
-				listProfileRepositories({
+		const repositories = yield* listProfileRepositories({
 					env: input.env,
 					ownerStableUserId: org.orgId,
 					ownerUsername: org.slug,
@@ -166,8 +152,7 @@ const loadTeamOrgProfileData = Effect.fn('profile-data.loadTeamOrgProfileData')(
 						? {}
 						: { limit: input.resource.limit }),
 					includePrivate: false,
-				}),
-		)
+				})
 		return {
 			ok: true,
 			ownerKind: 'org',
@@ -211,19 +196,12 @@ const loadProfileDataUncached = Effect.fn(
 		return null
 	}
 
-	const user = yield* legacy(
-		'authenticated-user.readAuthenticatedAppUser',
-		() => readAuthenticatedAppUser(request, env, options),
-	)
-	const profile = yield* legacy(
-		'profile-service.getCommunityProfileByUsername',
-		() =>
-			getCommunityProfileByUsername({
+	const user = yield* readAuthenticatedAppUser(request, env, options)
+	const profile = yield* getCommunityProfileByUsername({
 				env,
 				username,
 				includePrivate: true,
-			}),
-	)
+			})
 	if (!profile)
 		return yield* loadTeamOrgProfileData({
 			env,
@@ -244,9 +222,7 @@ const loadProfileDataUncached = Effect.fn(
 		personId: profile.userId,
 	})
 	const binding = user
-		? yield* legacy('repo.loadOrgBindingForOrg', () =>
-				loadOrgBindingForOrg(env.APP_DB, user.mcpUser.userId, ownerOrgId),
-			)
+		? yield* loadOrgBindingForOrg(env.APP_DB, user.mcpUser.userId, ownerOrgId)
 		: null
 
 	const packageLimit = resource.limit
@@ -259,8 +235,7 @@ const loadProfileDataUncached = Effect.fn(
 
 	const [repositories, activity, access] = yield* Effect.all(
 		[
-			legacy('profile-service.listProfileRepositories', () =>
-				listProfileRepositories({
+			listProfileRepositories({
 					env,
 					ownerStableUserId: ownerOrgId,
 					ownerUsername: profile.username,
@@ -270,26 +245,21 @@ const loadProfileDataUncached = Effect.fn(
 						: { limit: packageLimit }),
 					includePrivate,
 				}),
-			),
-			legacy('profile-service.getProfileActivity', () =>
-				getProfileActivity({
+			getProfileActivity({
 					env,
 					actorUserId: profile.userId,
 					limit: defaultProfileActivityLimit,
 					isSelf,
 				}),
-			),
 			binding && user
-				? legacy('authorize.computeEffectivePermissions', () =>
-						computeEffectivePermissions({
+				? computeEffectivePermissions({
 							env,
 							request: deriveRequestContext({
 								user: user.mcpUser,
 								source: { kind: 'session' },
 								orgBinding: binding,
 							}),
-						}),
-					)
+						})
 				: Effect.succeed(null),
 		],
 		{ concurrency: 'unbounded' },

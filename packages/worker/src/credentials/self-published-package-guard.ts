@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { getLatestApprovedPackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
 import { isSelfPublishRequest } from '#worker/package-capabilities/went-public-approval.ts'
@@ -15,19 +14,13 @@ const selfPublishedByRequest = new WeakMap<
 const loadSelfPublishedPackage = Effect.fn(
 	'self-published-package-guard.loadSelfPublishedPackage',
 )(function* (env: Env, packageId: string) {
-	const saved = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
-		getSavedPackageByIdInAnyOrg(env.APP_DB, packageId),
-	)
+	const saved = yield* getSavedPackageByIdInAnyOrg(env.APP_DB, packageId)
 	if (!saved?.isInternetVisible) return null
-	const wentPublic = yield* legacy(
-		'getLatestApprovedPackageApprovalRequest',
-		() =>
-			getLatestApprovedPackageApprovalRequest(env.APP_DB, {
+	const wentPublic = yield* getLatestApprovedPackageApprovalRequest(env.APP_DB, {
 				packageId,
 				ownerUserId: saved.userId,
 				reason: 'went_public',
-			}),
-	)
+			})
 	return isSelfPublishRequest(wentPublic) ? saved : null
 })
 

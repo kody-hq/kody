@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
@@ -119,9 +118,7 @@ export const classifyInboundEmailSender = Effect.fn(
 	}
 	const account = yield* loadSenderAccount(input.db, fromAddress)
 	const binding = account
-		? yield* legacy('loadOrgBindingForOrg', () =>
-				loadOrgBindingForOrg(input.db, account.stable_user_id, input.orgId),
-			)
+		? yield* loadOrgBindingForOrg(input.db, account.stable_user_id, input.orgId)
 		: null
 	if (!account || !binding?.role) {
 		if (

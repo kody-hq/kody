@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -813,14 +812,12 @@ export function requestArtifactsEnvelope<T>(
 	},
 ): Effect.Effect<ArtifactApiEnvelope<T>, unknown> {
 	return Effect.gen(function* () {
-		const response = yield* legacy('cloudflare-rest.rawRequest', () =>
-			client.rawRequest({
+		const response = yield* client.rawRequest({
 				method: input.method,
 				path: input.path,
 				query: input.query,
 				body: input.body,
-			}),
-		)
+			})
 		const envelope = response.body as ArtifactApiEnvelope<T> | null
 		if (!envelope?.success) {
 			const primaryError = envelope?.errors?.[0]
@@ -1007,9 +1004,7 @@ export const listArtifactServerRefs = Effect.fn('repo.listArtifactServerRefs')(
 			remote: input.remote,
 			token: input.token,
 		})
-		const { git } = yield* legacy('worker.loadIsomorphicGit', () =>
-			loadIsomorphicGit(),
-		)
+		const { git } = yield* loadIsomorphicGit()
 		// Protocol v2 follows info/refs with an ls-refs POST. Clone and push
 		// already use protocol v1, which returns the ref list in that single
 		// advertisement. The extra POST can stall with no HTTP status, and

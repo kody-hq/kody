@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
@@ -80,14 +79,10 @@ export const findPackageJobIntervalFloorViolation = Effect.fn(
 }): Effect.fn.Return<string | null, unknown> {
 	const entries = Object.entries(input.jobs)
 	if (entries.length === 0) return null
-	const entitlement = yield* legacy(
-		'package-job-interval-floor.findPackageJobIntervalFloorViolation.getCachedUserEntitlement',
-		() =>
-			getCachedUserEntitlement(input.env.APP_DB, {
+	const entitlement = yield* getCachedUserEntitlement(input.env.APP_DB, {
 				userId: input.userId,
 				email: input.email,
-			}),
-	)
+			})
 	const violations: Array<{
 		jobName: string
 		schedule: JobSchedule
@@ -130,10 +125,7 @@ export const findPackageJobIntervalFloorViolation = Effect.fn(
 	if (violations.length === 0) return null
 	const existing = input.sourceId
 		? new Map(
-				(yield* legacy(
-					'package-job-interval-floor.findPackageJobIntervalFloorViolation.listJobsForUser',
-					() => jobsData(input.env).listJobsForUser({ userId: input.userId }),
-				))
+				(yield* jobsData(input.env).listJobsForUser({ userId: input.userId }))
 					.filter((row) => row.source_id === input.sourceId)
 					.map((row) => [row.name, row.record] as const),
 			)

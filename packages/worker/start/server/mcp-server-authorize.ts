@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { redirect } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
@@ -56,13 +55,11 @@ export const loadMcpServerAuthorizePage = createServerFn({ method: 'GET' })
 					`${data.serverId}/authorize`,
 				)
 				const { bindings, request } = yield* loadPersonalCollection(pathname)
-				const result = yield* legacy('loadMcpServerAuthorizeData', () =>
-					loadMcpServerAuthorizeData({
+				const result = yield* loadMcpServerAuthorizeData({
 						env: bindings,
 						request,
 						params: data,
-					}),
-				)
+					})
 				if (result.kind === 'signed-out')
 					return yield* Effect.fail(
 						redirect({

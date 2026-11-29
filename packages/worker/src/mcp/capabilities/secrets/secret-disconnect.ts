@@ -1,7 +1,6 @@
 // effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -69,18 +68,15 @@ export const secretDisconnectCapability = defineDomainCapability(
 						storageContext,
 					})
 					if (args.scope === 'user' && authorityPackageId) {
-						const existing = yield* legacy('findSecret', () =>
-							findSecret({
+						const existing = yield* findSecret({
 								env: ctx.env,
 								userId: ownerIdFromCaller(ctx.callerContext),
 								name: args.name,
 								scope: 'user',
 								storageContext,
-							}),
-						)
+							})
 						if (existing.found) {
-							yield* legacy('assertPackageCanAccessResolvedSecret', () =>
-								assertPackageCanAccessResolvedSecret({
+							yield* assertPackageCanAccessResolvedSecret({
 									env: ctx.env,
 									baseUrl: ctx.callerContext.baseUrl,
 									orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
@@ -90,13 +86,11 @@ export const secretDisconnectCapability = defineDomainCapability(
 									secretName: args.name,
 									resolved: existing,
 									intent: 'mutate',
-								}),
-							)
+								})
 						}
 					}
 					return {
-						disconnected: yield* legacy('disconnectSecret', () =>
-							disconnectSecret({
+						disconnected: yield* disconnectSecret({
 								env: ctx.env,
 								audit:
 									args.scope === 'user'
@@ -107,7 +101,6 @@ export const secretDisconnectCapability = defineDomainCapability(
 								scope: args.scope,
 								storageContext,
 							}),
-						),
 					}
 				})(),
 			),

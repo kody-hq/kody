@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { getStartRequestEnv } from './request-env.ts'
 
@@ -144,9 +143,7 @@ export const loadGuestClaimPage = createServerFn({ method: 'GET' })
 				setResponseHeader('Cache-Control', 'private, no-store')
 				setResponseHeader('Referrer-Policy', 'no-referrer')
 				const params = new URLSearchParams(data.search)
-				const user = yield* legacy('readAuthenticatedAppUser', () =>
-					readAuthenticatedAppUser(request, env),
-				)
+				const user = yield* readAuthenticatedAppUser(request, env)
 				if (params.get('result') === 'claimed') {
 					return {
 						kind: 'claimed',
@@ -163,9 +160,7 @@ export const loadGuestClaimPage = createServerFn({ method: 'GET' })
 						},
 					}
 				}
-				const guest = yield* legacy('readGuestAccountByClaimCode', () =>
-					readGuestAccountByClaimCode(env, data.code),
-				)
+				const guest = yield* readGuestAccountByClaimCode(env, data.code)
 				if (
 					!guest ||
 					guest.claimedAt ||
@@ -182,9 +177,7 @@ export const loadGuestClaimPage = createServerFn({ method: 'GET' })
 					fullAccessUntil: guest.expiresAt,
 					deleteAt: guest.deleteAt,
 					comesWith: nonZero(
-						yield* legacy('guestComesWithCounts', () =>
-							guestComesWithCounts(env, guest),
-						),
+						yield* guestComesWithCounts(env, guest),
 					),
 					signedInAccount:
 						user && !user.email.endsWith(`@${guestEmailDomain}`)

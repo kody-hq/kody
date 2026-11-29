@@ -11,7 +11,6 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	kv,
 	outbound,
@@ -297,14 +296,12 @@ export const storeDevicePendingSession = Effect.fn(
 		remainingSeconds,
 		input.session.completion ? DEVICE_COMPLETION_RECEIPT_TTL_SECONDS : 0,
 	)
-	const sealed = yield* legacy('secrets.sealPlatformSecret', () =>
-		sealPlatformSecret(
+	const sealed = yield* sealPlatformSecret(
 			input.env,
 			'integration-device-session',
 			deviceSessionSecretContext(input.session.userId, input.sessionId),
 			JSON.stringify(input.session),
-		),
-	)
+		)
 	yield* kv('integrations.device-flow.storeSession', () =>
 		oauthKv.put(
 			deviceSessionKvKey(input.session.userId, input.sessionId),
@@ -327,14 +324,12 @@ export const loadDevicePendingSession = Effect.fn(
 		oauthKv.get(deviceSessionKvKey(input.userId, input.sessionId)),
 	)
 	if (!stored || !isSealedSecretPayload(stored)) return null
-	const raw = yield* legacy('secrets.openPlatformSecret', () =>
-		openPlatformSecret(
+	const raw = yield* openPlatformSecret(
 			input.env,
 			'integration-device-session',
 			deviceSessionSecretContext(input.userId, input.sessionId),
 			stored,
-		),
-	).pipe(
+		).pipe(
 		Effect.flatMap((plaintext) => Effect.try(() => JSON.parse(plaintext))),
 		Effect.catch(() => Effect.succeed(null)),
 	)
@@ -477,13 +472,11 @@ export const startDeviceAuthorization = Effect.fn(
 		}
 	}
 
-	const rate = yield* legacy('rate-limit.checkRateLimit', () =>
-		checkRateLimit(
+	const rate = yield* checkRateLimit(
 			input.env.APP_DB,
 			`integration-device-start:${input.userId}`,
 			deviceStartRateLimitConfig,
-		),
-	)
+		)
 	if (!rate.allowed) {
 		return {
 			ok: false,

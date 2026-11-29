@@ -1,6 +1,5 @@
 // effect-edge: Durable Object RPC and lifecycle callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -319,12 +318,8 @@ export class FileStore extends DurableObject<Env> {
 								: null
 							if (
 								!actual ||
-								(yield* legacy('files.store.configureStorage.sha256Hex', () =>
-									sha256Hex(actual),
-								)) !==
-									(yield* legacy('files.store.configureStorage.sha256Hex', () =>
-										sha256Hex(bytes),
-									))
+								(yield* sha256Hex(actual)) !==
+									(yield* sha256Hex(bytes))
 							)
 								return yield* Effect.fail(
 									new Error('Storage verification failed.'),
@@ -553,9 +548,7 @@ export class FileStore extends DurableObject<Env> {
 			).pipe(Effect.mapError(outboundCause)),
 		)
 		if (
-			(yield* legacy('files.store.readCollaborationCheckpoint.sha256Hex', () =>
-				sha256Hex(bytes),
-			)) !== revision.collaborationSha256
+			(yield* sha256Hex(bytes)) !== revision.collaborationSha256
 		)
 			return yield* Effect.fail(
 				new Error('Shared checkpoint integrity check failed.'),
@@ -753,7 +746,7 @@ export class FileStore extends DurableObject<Env> {
 					? bytesToBase64(new Uint8Array(data))
 					: new TextDecoder('utf-8', { ignoreBOM: true }).decode(data)
 			if (
-				(yield* legacy('files.store.read.sha256Hex', () => sha256Hex(data))) !==
+				(yield* sha256Hex(data)) !==
 				revision.sha256
 			)
 				return yield* Effect.fail(new Error('File integrity check failed.'))
@@ -881,9 +874,7 @@ export class FileStore extends DurableObject<Env> {
 						return yield* Effect.fail(
 							new Error('Files may contain at most 16 MiB.'),
 						)
-					const hash = yield* legacy('files.store.write.sha256Hex', () =>
-						sha256Hex(payload),
-					)
+					const hash = yield* sha256Hex(payload)
 					if (
 						input.create &&
 						file &&
@@ -902,9 +893,7 @@ export class FileStore extends DurableObject<Env> {
 							existing.sha256 !== hash ||
 							existing.collaborationSha256 !==
 								(collaborationState
-									? yield* legacy('files.store.write.sha256Hex', () =>
-											sha256Hex(new Uint8Array(collaborationState)),
-										)
+									? yield* sha256Hex(new Uint8Array(collaborationState))
 									: undefined)
 						)
 							return yield* Effect.fail(
@@ -1061,9 +1050,7 @@ export class FileStore extends DurableObject<Env> {
 						: null
 					if (
 						!uploadedBytes ||
-						(yield* legacy('files.store.write.sha256Hex', () =>
-							sha256Hex(uploadedBytes),
-						)) !== hash
+						(yield* sha256Hex(uploadedBytes)) !== hash
 					)
 						return yield* Effect.fail(
 							new Error(
@@ -1072,9 +1059,7 @@ export class FileStore extends DurableObject<Env> {
 						)
 					let checkpointHash: string | undefined
 					if (collaborationState) {
-						checkpointHash = yield* legacy('files.store.write.sha256Hex', () =>
-							sha256Hex(new Uint8Array(collaborationState)),
-						)
+						checkpointHash = yield* sha256Hex(new Uint8Array(collaborationState))
 						const checkpointKey = `${key}/yjs`
 						yield* destination.put(checkpointKey, collaborationState, {
 							httpMetadata: { contentType: 'application/octet-stream' },
@@ -1087,9 +1072,7 @@ export class FileStore extends DurableObject<Env> {
 							: null
 						if (
 							!actual ||
-							(yield* legacy('files.store.write.sha256Hex', () =>
-								sha256Hex(actual),
-							)) !== checkpointHash
+							(yield* sha256Hex(actual)) !== checkpointHash
 						)
 							return yield* Effect.fail(
 								new Error('Shared checkpoint could not be verified.'),

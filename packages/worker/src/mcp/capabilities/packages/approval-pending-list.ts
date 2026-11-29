@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { listPendingApprovalItems } from '#worker/approval-bundles/service.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -35,12 +34,10 @@ const approvalPendingListEffect = Effect.fn(
 	ctx: CapabilityContext,
 ) {
 	const viewer = approvalViewerForCaller(ctx, 'list approvals')
-	const items = yield* legacy('listPendingApprovalItems', () =>
-		listPendingApprovalItems(viewer, {
+	const items = yield* listPendingApprovalItems(viewer, {
 			types: args.types,
 			packages: args.packages,
-		}),
-	)
+		})
 	return {
 		items: items.map(toApprovalItemOutput),
 		message:

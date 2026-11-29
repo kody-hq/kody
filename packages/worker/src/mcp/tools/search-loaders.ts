@@ -1,6 +1,5 @@
 // effect-edge: request-permission async context callback
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -75,9 +74,7 @@ export const loadSearchRowsAndRegistry = Effect.fn(
 }) {
 	const { request } = input.callerContext
 	const access = request
-		? yield* legacy('computeEffectivePermissions', () =>
-				computeEffectivePermissions({ env: input.env, request }),
-			)
+		? yield* computeEffectivePermissions({ env: input.env, request })
 		: null
 	const reveal = (pkg: { id: string; userId: OwnerId }) =>
 		!access || canSeeResource(access, packageResource(pkg))
@@ -91,18 +88,15 @@ export const loadSearchRowsAndRegistry = Effect.fn(
 				'integration:write',
 			])
 		: () => true
-	return yield* legacy('runWithRequestPermissions.searchLoaders', () =>
-		runWithRequestPermissions({ env: input.env, request }, () =>
+	return yield* runWithRequestPermissions({ env: input.env, request }, () =>
 			runEdge(
 				Effect.gen(function* () {
 					const [runtimeRegistry, optionalRows] = yield* Effect.all(
 						[
-							legacy('getCapabilityRegistryForContext', () =>
-								getCapabilityRegistryForContext({
+							getCapabilityRegistryForContext({
 									env: input.env,
 									callerContext: input.callerContext,
 								}),
-							),
 							loadOptionalSearchRows({
 								userId: input.userId,
 								loadPackages: Effect.fnUntraced(function* () {
@@ -111,22 +105,14 @@ export const loadSearchRowsAndRegistry = Effect.fn(
 									}
 									// Packages are keyed by the bound org, not the acting person.
 									const ownerId = request?.org.id ?? input.userId
-									const records = yield* legacy(
-										'listSavedPackagesWithCommunityProvenanceByUserId',
-										() =>
-											listSavedPackagesWithCommunityProvenanceByUserId(
+									const records = yield* listSavedPackagesWithCommunityProvenanceByUserId(
 												input.env.APP_DB,
 												{ userId: ownerId },
-											),
-									)
-									const savedPackages = yield* legacy(
-										'applySavedPackageForkListingAncestry.searchLoaders',
-										() =>
-											applySavedPackageForkListingAncestry({
+											)
+									const savedPackages = yield* applySavedPackageForkListingAncestry({
 												env: input.env,
 												records,
-											}),
-									)
+											})
 									return yield* buildSavedPackageSearchRows({
 										env: input.env,
 										baseUrl: input.callerContext.baseUrl,
@@ -141,14 +127,10 @@ export const loadSearchRowsAndRegistry = Effect.fn(
 								loadUserSecrets: Effect.fnUntraced(function* () {
 									const userId = input.userId
 									if (!userId) return []
-									const secrets = yield* legacy(
-										'listUserSecretsForSearch',
-										() =>
-											listUserSecretsForSearch({
+									const secrets = yield* listUserSecretsForSearch({
 												env: input.env,
 												userId,
-											}),
-									)
+											})
 									return secrets.filter((secret) =>
 										revealSecret(secret.credentialId),
 									)
@@ -156,14 +138,10 @@ export const loadSearchRowsAndRegistry = Effect.fn(
 								loadUserIntegrations: Effect.fnUntraced(function* () {
 									const userId = input.userId
 									if (!userId) return []
-									const integrations = yield* legacy(
-										'listJoinedIntegrations',
-										() =>
-											listJoinedIntegrations({
+									const integrations = yield* listJoinedIntegrations({
 												env: input.env,
 												userId,
-											}),
-									)
+											})
 									return integrations.filter((entry) =>
 										revealIntegration(entry.connection.credentialId),
 									)
@@ -179,13 +157,11 @@ export const loadSearchRowsAndRegistry = Effect.fn(
 						? filterCapabilityRegistryMcpServersForCaller(
 								runtimeRegistry,
 								new Set(
-									(yield* legacy('listVisibleEnabledMcpServerRefsCached', () =>
-										listVisibleEnabledMcpServerRefsCached({
+									(yield* listVisibleEnabledMcpServerRefsCached({
 											env: input.env,
 											userId,
 											packageId: input.callerContext.storageContext?.packageId,
-										}),
-									).pipe(Effect.orElseSucceed(() => [])))
+										}).pipe(Effect.orElseSucceed(() => [])))
 										.filter((ref) => revealIntegration(ref.serverId))
 										.map((ref) => ref.serverId),
 								),
@@ -197,6 +173,5 @@ export const loadSearchRowsAndRegistry = Effect.fn(
 					}
 				}),
 			),
-		),
-	)
+		)
 })

@@ -200,10 +200,7 @@ export const invokeSavedPackageModule = Effect.fn(
 	// response nor leave a terminal denial that outlives the suspension.
 	// Other identity failures fall through to module execution, which
 	// reports them as before. Keep a successful identity for started_by.
-	const backgroundIdentity = yield* legacy(
-		'identity.resolveBackgroundMcpUser',
-		() => resolveBackgroundMcpUser(input.env.APP_DB, input.actor.orgId),
-	).pipe(
+	const backgroundIdentity = yield* resolveBackgroundMcpUser(input.env.APP_DB, input.actor.orgId).pipe(
 		Effect.map((user) => ({ ok: true as const, user })),
 		Effect.catch((error) =>
 			Effect.succeed(
@@ -307,8 +304,7 @@ export const invokeSavedPackageModule = Effect.fn(
 	const attemptClaim = () =>
 		Effect.gen(function* () {
 			const nowMs = yield* Clock.currentTimeMillis
-			return yield* legacy('run-records.claimPackageInvocationRecord', () =>
-				claimPackageInvocationRecord({
+			return yield* claimPackageInvocationRecord({
 					env: input.env,
 					userId: input.actor.orgId,
 					context: buildRunRecordContext(),
@@ -328,17 +324,14 @@ export const invokeSavedPackageModule = Effect.fn(
 					sameOwnerStaleBefore: new Date(
 						nowMs - packageInvocationSameOwnerStaleAfterMs,
 					).toISOString(),
-				}),
-			)
+				})
 		})
 	const lookupLedger = () =>
-		legacy('run-records.getPackageInvocationRecord', () =>
-			getPackageInvocationRecord({
+		getPackageInvocationRecord({
 				env: input.env,
 				userId: input.actor.orgId,
 				key: ledgerKey,
-			}),
-		)
+			})
 	const initialClaim = yield* attemptClaim().pipe(
 		Effect.map((value) => ({ ok: true as const, value })),
 		Effect.catch((error) => {
@@ -358,10 +351,7 @@ export const invokeSavedPackageModule = Effect.fn(
 			const terminalResponseJson = terminalResponseJsonFromExecutionFence(
 				record.responseJson,
 			)
-			const finished = yield* legacy(
-				'run-records.finishPackageInvocationRecord',
-				() =>
-					finishPackageInvocationRecord({
+			const finished = yield* finishPackageInvocationRecord({
 						env: input.env,
 						userId: input.actor.orgId,
 						handle: null,
@@ -371,8 +361,7 @@ export const invokeSavedPackageModule = Effect.fn(
 						responseJson: terminalResponseJson,
 						status: 'success',
 						waitUntil: input.waitUntil,
-					}),
-			)
+					})
 			if (finished.ledgerUpdated) {
 				return (
 					parseStoredResponse(terminalResponseJson) ??
@@ -622,10 +611,7 @@ export const invokeSavedPackageModule = Effect.fn(
 				? `${releaseSummary} ${releaseDetail}`
 				: releaseSummary
 			const releaseErrorCode = readInvocationErrorCode(outcome.response.body)
-			const release = yield* legacy(
-				'run-records.releasePackageInvocationRecord',
-				() =>
-					releasePackageInvocationRecord({
+			const release = yield* releasePackageInvocationRecord({
 						env: input.env,
 						userId: input.actor.orgId,
 						invocationId: claimed.invocationId,
@@ -647,8 +633,7 @@ export const invokeSavedPackageModule = Effect.fn(
 							},
 						],
 						waitUntil: input.waitUntil,
-					}),
-			)
+					})
 			if (!release.released) {
 				const current = release.record
 				if (current?.status !== 'in_progress') {
@@ -669,10 +654,7 @@ export const invokeSavedPackageModule = Effect.fn(
 		}
 		case 'completed': {
 			return yield* Effect.gen(function* () {
-				const finished = yield* legacy(
-					'run-records.finishPackageInvocationRecord',
-					() =>
-						finishPackageInvocationRecord({
+				const finished = yield* finishPackageInvocationRecord({
 							env: input.env,
 							userId: input.actor.orgId,
 							handle: claimed.handle,
@@ -684,8 +666,7 @@ export const invokeSavedPackageModule = Effect.fn(
 							logs: outcome.logs,
 							result: outcome.result,
 							waitUntil: input.waitUntil,
-						}),
-				)
+						})
 				if (finished.ledgerUpdated) return outcome.response
 				return finished.record
 					? resolveLedgerRecord(finished.record)
@@ -710,10 +691,7 @@ export const invokeSavedPackageModule = Effect.fn(
 							boundedResponseJson(outcome.response),
 						)
 						yield* Effect.gen(function* () {
-							const staged = yield* legacy(
-								'run-records.stagePackageInvocationResultRecord',
-								() =>
-									stagePackageInvocationResultRecord({
+							const staged = yield* stagePackageInvocationResultRecord({
 										env: input.env,
 										userId: input.actor.orgId,
 										handle: claimed.handle,
@@ -724,21 +702,16 @@ export const invokeSavedPackageModule = Effect.fn(
 										logs: outcome.logs,
 										result: outcome.result,
 										waitUntil: input.waitUntil,
-									}),
-							)
+									})
 							if (staged.staged && staged.claimUpdatedAt) {
 								claimed.claimUpdatedAt = staged.claimUpdatedAt
 							} else {
-								const touched = yield* legacy(
-									'run-records.touchPackageInvocationRecord',
-									() =>
-										touchPackageInvocationRecord({
+								const touched = yield* touchPackageInvocationRecord({
 											env: input.env,
 											userId: input.actor.orgId,
 											invocationId: claimed.invocationId,
 											claimUpdatedAt: claimed.claimUpdatedAt,
-										}),
-								)
+										})
 								if (touched.touched && touched.claimUpdatedAt) {
 									claimed.claimUpdatedAt = touched.claimUpdatedAt
 								}
@@ -750,16 +723,12 @@ export const invokeSavedPackageModule = Effect.fn(
 										'package invocation result staging after persist failure failed',
 										getErrorMessage(stageError),
 									)
-									yield* legacy(
-										'run-records.touchPackageInvocationRecord',
-										() =>
-											touchPackageInvocationRecord({
+									yield* touchPackageInvocationRecord({
 												env: input.env,
 												userId: input.actor.orgId,
 												invocationId: claimed.invocationId,
 												claimUpdatedAt: claimed.claimUpdatedAt,
-											}),
-									).pipe(
+											}).pipe(
 										Effect.tap((touched) =>
 											Effect.sync(() => {
 												if (touched.touched && touched.claimUpdatedAt) {
@@ -786,10 +755,7 @@ export const invokeSavedPackageModule = Effect.fn(
 		}
 		case 'failed': {
 			return yield* Effect.gen(function* () {
-				const finished = yield* legacy(
-					'run-records.finishPackageInvocationRecord',
-					() =>
-						finishPackageInvocationRecord({
+				const finished = yield* finishPackageInvocationRecord({
 							env: input.env,
 							userId: input.actor.orgId,
 							handle: claimed.handle,
@@ -801,8 +767,7 @@ export const invokeSavedPackageModule = Effect.fn(
 							logs: logsWithStartedLine(outcome.logs),
 							error: outcome.error,
 							waitUntil: input.waitUntil,
-						}),
-				)
+						})
 				if (finished.ledgerUpdated) return outcome.response
 				return finished.record
 					? resolveLedgerRecord(finished.record)

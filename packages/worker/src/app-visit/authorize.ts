@@ -3,7 +3,6 @@
  * See {@link checkAppVisitAccess} for permissions and
  * {@link authorizeAppVisit} for visit resolution and caching.
  */
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import {
@@ -95,18 +94,13 @@ export const checkAppVisitAccess = Effect.fn(
 		const denied: AppVisitAccess = { allowed: false, error: null }
 		return denied
 	}
-	const binding = yield* legacy('orgs.loadOrgBindingForOrg', () =>
-		loadOrgBindingForOrg(input.env.APP_DB, actor.userId, input.ownerId),
-	)
+	const binding = yield* loadOrgBindingForOrg(input.env.APP_DB, actor.userId, input.ownerId)
 	if (!binding) {
 		const denied: AppVisitAccess = { allowed: false, error: null }
 		return denied
 	}
 	const request = appVisitRequest(input.callerRequest, binding)
-	const access = yield* legacy(
-		'authorization.computeEffectivePermissions',
-		() => computeEffectivePermissions({ env: input.env, request }),
-	)
+	const access = yield* computeEffectivePermissions({ env: input.env, request })
 	const appId = input.appId?.trim()
 	const resource = appId
 		? {
@@ -185,14 +179,10 @@ export const authorizeAppVisit = Effect.fn(
 	appSlug?: string | null
 }) {
 	const { env, callerRequest } = input
-	const owner = yield* legacy(
-		'package-app-owner.resolvePackageAppOrgOwnerByHandle',
-		() =>
-			resolvePackageAppOrgOwnerByHandle({
+	const owner = yield* resolvePackageAppOrgOwnerByHandle({
 				env,
 				handle: input.ownerHandle,
-			}),
-	)
+			})
 	if (!owner) {
 		const result: AppVisitAuthorization = { kind: 'not-found' }
 		return result
@@ -212,9 +202,7 @@ export const authorizeAppVisit = Effect.fn(
 					: Effect.succeed(null),
 			),
 			Effect.exit(
-				legacy('package-app-access-decision.readOrgAccessEpoch', () =>
-					readOrgAccessEpoch(env.APP_DB, owner.userId),
-				),
+				readOrgAccessEpoch(env.APP_DB, owner.userId),
 			),
 		],
 		{ concurrency: 'unbounded' },
@@ -250,10 +238,7 @@ export const authorizeAppVisit = Effect.fn(
 	}
 	let decision = narrowed
 		? null
-		: yield* legacy(
-				'package-app-access-decision.readCachedPackageAppAccessDecision',
-				() => readCachedPackageAppAccessDecision(decisionScope),
-			)
+		: yield* readCachedPackageAppAccessDecision(decisionScope)
 	let profile: { id: string; name: string } | null = null
 	let error: AuthorizationError | null = null
 	if (!decision) {
@@ -305,22 +290,18 @@ export const authorizeAppVisit = Effect.fn(
 	// Only a person with no role in the owning org pays either read.
 	const [billing, needsRunConsent] = yield* Effect.all(
 		[
-			legacy('package-runtime.resolvePackageAppBilling', () =>
-				resolvePackageAppBilling({
+			resolvePackageAppBilling({
 					db: env.APP_DB,
 					ownerId: owner.userId,
 					visitor,
 					internetVisible: app?.isInternetVisible ?? false,
 				}),
-			),
 			app
-				? legacy('package-app-run-consent.needsPackageAppRunConsent', () =>
-						needsPackageAppRunConsent({
+				? needsPackageAppRunConsent({
 							db: env.APP_DB,
 							packageId: app.id,
 							visitor,
-						}),
-					)
+						})
 				: Effect.succeed(decision.role === null),
 		],
 		{ concurrency: 'unbounded' },

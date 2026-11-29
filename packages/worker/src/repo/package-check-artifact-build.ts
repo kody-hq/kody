@@ -97,8 +97,7 @@ const buildStagedTargets = Effect.fn(
 	const reusable = new Set<PublishedPackageArtifactBuildTarget>()
 	const { reuseSource, onReuseScanDone, onChunkDone } = input
 	if (reuseSource) {
-		const scan = yield* legacy('IsolatedArtifactRebuildRunner.reuseScan', () =>
-			input.runner.reuseScan({
+		const scan = yield* input.runner.reuseScan({
 				stagingKey,
 				userId: input.userId,
 				source: {
@@ -107,8 +106,7 @@ const buildStagedTargets = Effect.fn(
 					source_root: reuseSource.source_root,
 				},
 				targets: allTargets,
-			}),
-		)
+			})
 		if (!scan.ok) return { kind: 'bundle', ok: false, message: scan.message }
 		for (const index of scan.reusableIndexes) {
 			const target = allTargets[index]
@@ -138,13 +136,11 @@ const buildStagedTargets = Effect.fn(
 			onChunkDone({ done: 0, total: totalChunks }),
 		)
 	}
-	yield* legacy('runIsolatedArtifactRebuildWaves', () =>
-		runIsolatedArtifactRebuildWaves({
+	yield* runIsolatedArtifactRebuildWaves({
 			targets,
 			runChunk: (chunk) =>
 				runEdge(
-					legacy('IsolatedArtifactRebuildRunner.buildCheck', () =>
-						input.runner.buildCheck({
+					input.runner.buildCheck({
 							stagingKey,
 							userId: input.userId,
 							baseUrl: input.baseUrl,
@@ -153,13 +149,10 @@ const buildStagedTargets = Effect.fn(
 								: {}),
 							targets: chunk,
 						}),
-					),
 				),
 			beforeNextWave: () =>
 				runEdge(
-					legacy('IsolatedArtifactRebuildRunner.touch', () =>
-						input.runner.touch(stagingKey),
-					),
+					input.runner.touch(stagingKey),
 				),
 			recordChunk: (chunk, result) => {
 				doneChunks += 1
@@ -192,8 +185,7 @@ const buildStagedTargets = Effect.fn(
 				}
 				return failures.length > before
 			},
-		}),
-	)
+		})
 	if (platformError !== null) return yield* Effect.fail(platformError)
 	if (failures.length > 0) {
 		return {

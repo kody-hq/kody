@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { scannableModuleFilePattern } from '#worker/credentials/module-placeholder-scan.ts'
@@ -52,9 +51,7 @@ export const collectUnbundleableImports = Effect.fn(
 		}
 		const source = input.files[filePath]
 		if (source == null) continue
-		const parsed = yield* legacy('collectModuleImportNodes', () =>
-			collectModuleImportNodes(source, { filePath }),
-		).pipe(Effect.result)
+		const parsed = yield* collectModuleImportNodes(source, { filePath }).pipe(Effect.result)
 		if (Result.isFailure(parsed)) continue
 		for (const node of parsed.success.literalImports) {
 			const { specifier } = node

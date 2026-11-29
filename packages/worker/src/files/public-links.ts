@@ -1,6 +1,5 @@
 // effect-edge: account write lease callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -73,17 +72,14 @@ export const changeFilePublicLink = Effect.fn('files.changeFilePublicLink')(
 			: null
 		const tokenHash = token ? yield* sha256(token) : null
 		const sealed = token
-			? yield* legacy('files.changeFilePublicLink.sealFileShareValue', () =>
-					sealFileShareValue(
+			? yield* sealFileShareValue(
 						ctx.env,
 						'public-link',
 						`${request.org.id}:${fileId}`,
 						token,
-					),
-				)
+					)
 			: undefined
-		yield* legacy('files.changeFilePublicLink.withAccountWriteLease', () =>
-			withAccountWriteLease({
+		yield* withAccountWriteLease({
 				db: ctx.env.APP_DB,
 				env: ctx.env,
 				stableUserId: request.org.id,
@@ -101,10 +97,7 @@ export const changeFilePublicLink = Effect.fn('files.changeFilePublicLink')(
 										sealed,
 									),
 							).pipe(Effect.mapError(outboundCause))
-							yield* legacy(
-								'files.changeFilePublicLink.recordCommittedOrgAuditEvent',
-								() =>
-									recordCommittedOrgAuditEvent(
+							yield* recordCommittedOrgAuditEvent(
 										optionalOrgAuditWriter(ctx.env, request),
 										{
 											orgId: request.org.id,
@@ -114,12 +107,10 @@ export const changeFilePublicLink = Effect.fn('files.changeFilePublicLink')(
 											resourceType: 'file',
 											resourceId: fileId,
 										},
-									),
-							)
+									)
 						}),
 					),
-			}),
-		)
+			})
 		return {
 			href: token
 				? `/shared-files/${encodeURIComponent(request.org.slug!)}/${fileId}/${token}`
@@ -141,11 +132,7 @@ export const readManagedPublicLink = Effect.fn('files.readManagedPublicLink')(
 			() => store.publicLinkSecret(ownerId, fileId),
 		).pipe(Effect.mapError(outboundCause))
 		if (!sealed) return null
-		const token = yield* legacy(
-			'files.readManagedPublicLink.openFileShareValue',
-			() =>
-				openFileShareValue(env, 'public-link', `${ownerId}:${fileId}`, sealed),
-		).pipe(Effect.orElseSucceed(() => null))
+		const token = yield* openFileShareValue(env, 'public-link', `${ownerId}:${fileId}`, sealed).pipe(Effect.orElseSucceed(() => null))
 		if (!token) return null
 		const tokenHash = yield* sha256(token)
 		if (
@@ -160,9 +147,7 @@ export const readManagedPublicLink = Effect.fn('files.readManagedPublicLink')(
 )
 
 const sha256 = Effect.fn('files.sha256')(function* (value: string) {
-	return yield* legacy('files.sha256.sha256Hex', () =>
-		sha256Hex(new TextEncoder().encode(value)),
-	)
+	return yield* sha256Hex(new TextEncoder().encode(value))
 })
 
 /** Token scope is intersected with the live hierarchy. Restricted descendants are never published implicitly. */
@@ -180,14 +165,10 @@ export const resolvePublicFileScope = Effect.fn('files.resolvePublicFileScope')(
 			env.FILES_COLLABORATION_ENABLED === 'false'
 		)
 			return yield* Effect.fail(new Error('Shared file unavailable.'))
-		const org = yield* legacy('files.resolvePublicFileScope.getOrgBySlug', () =>
-			getOrgBySlug(env.APP_DB, orgSlug),
-		)
+		const org = yield* getOrgBySlug(env.APP_DB, orgSlug)
 		if (
 			!org ||
-			!(yield* legacy('files.resolvePublicFileScope.isOrgActive', () =>
-				isOrgActive(env.APP_DB, org.id),
-			))
+			!(yield* isOrgActive(env.APP_DB, org.id))
 		)
 			return yield* Effect.fail(new Error('Shared file unavailable.'))
 		if (!(yield* fileLinkEnabled(env, org.id)))
@@ -279,14 +260,12 @@ export const sealSignedAsset = Effect.fn('files.sealSignedAsset')(function* (
 	revisionId: string,
 	expiresAt: number,
 ) {
-	return yield* legacy('files.sealSignedAsset.sealFileShareValue', () =>
-		sealFileShareValue(
+	return yield* sealFileShareValue(
 			env,
 			'asset-url',
 			`${ownerId}:${fileId}`,
 			JSON.stringify({ expiresAt, revisionId }),
-		),
-	)
+		)
 })
 
 export const openSignedAsset = Effect.fn('files.openSignedAsset')(function* (
@@ -295,9 +274,7 @@ export const openSignedAsset = Effect.fn('files.openSignedAsset')(function* (
 	fileId: string,
 	signature: string,
 ) {
-	return yield* legacy('files.openSignedAsset.openFileShareValue', () =>
-		openFileShareValue(env, 'asset-url', `${ownerId}:${fileId}`, signature),
-	)
+	return yield* openFileShareValue(env, 'asset-url', `${ownerId}:${fileId}`, signature)
 })
 
 const managedAsset = Effect.fn('files.managedAsset')(function* (

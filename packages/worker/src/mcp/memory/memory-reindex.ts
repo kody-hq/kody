@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	getCapabilityVectorIndex,
 	isCapabilitySearchOffline,
@@ -37,8 +36,7 @@ export const reindexMemoryVectors = Effect.fn(
 		} satisfies VectorReindexSweepResult
 	}
 
-	return yield* legacy('vectorize.reindexPagedVectorRows', () =>
-		reindexPagedVectorRows({
+	return yield* reindexPagedVectorRows({
 			env,
 			index,
 			kind: 'memory',
@@ -69,6 +67,5 @@ export const reindexMemoryVectors = Effect.fn(
 					...(row.category ? { category: row.category } : {}),
 				},
 			}),
-		}),
-	)
+		})
 })

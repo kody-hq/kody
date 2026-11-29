@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -41,14 +40,12 @@ export const emailAttachmentGetCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
-				const attachment = yield* legacy('getOwnerEmailAttachmentById', () =>
-					getOwnerEmailAttachmentById({
+				const attachment = yield* getOwnerEmailAttachmentById({
 						env: ctx.env,
 						ownerId: emailOwnerOrgId(ctx, user),
 						blobs: ctx.env.EMAIL_BLOBS,
 						attachmentId: args.attachment_id,
-					}),
-				)
+					})
 				if (!attachment) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -56,15 +53,13 @@ export const emailAttachmentGetCapability = defineDomainCapability(
 						),
 					)
 				}
-				yield* legacy('authorizeEmailMessageChange', () =>
-					authorizeEmailMessageChange({
+				yield* authorizeEmailMessageChange({
 						env: ctx.env,
 						request: ctx.callerContext.request,
 						ownerId: emailOwnerOrgId(ctx, user),
 						messageId: attachment.messageId,
 						permission: 'email:read',
-					}),
-				)
+					})
 				if (attachment.contentBase64 == null) {
 					return yield* Effect.fail(
 						new Error(

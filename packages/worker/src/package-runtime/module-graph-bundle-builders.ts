@@ -294,9 +294,7 @@ const createModuleBundleCacheKey = Effect.fn(
 	// Digest the bundled prepared files (not raw source) so rewritten graph
 	// contents invalidate the cache. Attached artifacts are not digested: each
 	// loaded package's serving and published commits name the artifact loaded.
-	const filesDigest = yield* legacy('sha256Base64Url', () =>
-		sha256Base64Url(serializePreparedFilesRecord(input.files)),
-	)
+	const filesDigest = yield* sha256Base64Url(serializePreparedFilesRecord(input.files))
 	const packageCommits = [...input.packages.values()]
 		.map((loaded) => [
 			loaded.row.sourceId,
@@ -464,15 +462,13 @@ export const buildKodyModuleBundle = Effect.fn(
 		publishedArtifactVersions: prepared.publishedArtifactVersions,
 	})
 	let built = false
-	const cached = yield* legacy('moduleBundleCache.getOrCreate', () =>
-		moduleBundleCache.getOrCreate({
+	const cached = yield* moduleBundleCache.getOrCreate({
 			cacheKey,
 			create: () => {
 				built = true
 				return runEdge(assembleBundle())
 			},
-		}),
-	)
+		})
 	console.info(
 		JSON.stringify({
 			event: 'module_bundle_cache',
@@ -642,12 +638,10 @@ export const buildKodyAppBundle = Effect.fn(
 		return yield* buildBundle()
 	}
 
-	return yield* legacy('packageAppBundleCache.getOrCreate', () =>
-		packageAppBundleCache.getOrCreate({
+	return yield* packageAppBundleCache.getOrCreate({
 			cacheKey,
 			create: () => runEdge(buildBundle()),
-		}),
-	)
+		})
 })
 
 export function createPublishedPackageAppBundleCacheKey(input: {

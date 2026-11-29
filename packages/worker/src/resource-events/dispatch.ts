@@ -145,9 +145,7 @@ export const dispatchResourceChangeEvent = Effect.fn(
 	const [name, org, audience] = yield* Effect.all(
 		[
 			resolveDisplayName(env, payload.orgId, projection),
-			legacy('resource-events.getOrgById', () =>
-				getOrgById(env.APP_DB, payload.orgId),
-			),
+			getOrgById(env.APP_DB, payload.orgId),
 			resolveAudience(env, payload.orgId, projection),
 		],
 		{ concurrency: 'unbounded' },
@@ -166,10 +164,7 @@ export const dispatchResourceChangeEvent = Effect.fn(
 	const invoke = input.hooks?.invoke ?? invokePackageSubscription
 	const invokeRecipient = Effect.fn('resource-events.invokeRecipient')(
 		function* ({ savedPackage }: LoadedPackageSubscription) {
-			const response = yield* legacy(
-				'resource-events.invokePackageSubscription',
-				() =>
-					invoke({
+			const response = yield* invoke({
 						env,
 						baseUrl,
 						savedPackage,
@@ -185,8 +180,7 @@ export const dispatchResourceChangeEvent = Effect.fn(
 						actorTokenId: resourceEventsActorTokenId,
 						audience,
 						resourceEventDepth: depth,
-					}),
-			)
+					})
 			const retryableCode =
 				readPreExecutionPackageInvocationInfrastructureCode(response)
 			if (retryableCode) {
@@ -199,10 +193,7 @@ export const dispatchResourceChangeEvent = Effect.fn(
 			return response
 		},
 	)
-	const settled = yield* legacy(
-		'resource-events.runQueueableDynamicWorkerWork',
-		() =>
-			runQueueableDynamicWorkerWork(() =>
+	const settled = yield* runQueueableDynamicWorkerWork(() =>
 				runEdge(
 					Effect.forEach(
 						recipients,
@@ -210,8 +201,7 @@ export const dispatchResourceChangeEvent = Effect.fn(
 						{ concurrency: 'unbounded' },
 					),
 				),
-			),
-	)
+			)
 	let delivered = 0
 	for (const result of settled) {
 		if (Result.isSuccess(result)) {
@@ -241,16 +231,12 @@ const loadSubscriptions = Effect.fn('resource-events.loadSubscriptions')(
 					loadHook(input),
 				)
 			}
-			const loaded = yield* legacy(
-				'resource-events.loadMatchingPackageSubscriptions',
-				() =>
-					loadMatchingPackageSubscriptions({
+			const loaded = yield* loadMatchingPackageSubscriptions({
 						env: input.env,
 						baseUrl: getAppBaseUrl({ env: input.env }),
 						userId: input.orgId,
 						topic: input.topic,
-					}),
-			)
+					})
 			if (loaded.discoveryErrors.length > 0) {
 				console.warn('resource-change-event-discovery-incomplete', {
 					topic: input.topic,
@@ -286,14 +272,10 @@ const loadCausingPackage = Effect.fn('resource-events.loadCausingPackage')(
 			return yield* legacy('resource-events.loadPackageHook', () =>
 				loadHook(input),
 			)
-		const [savedPackage] = yield* legacy(
-			'resource-events.listCausingPackages',
-			() =>
-				listSavedPackagesByIds(input.env.APP_DB, {
+		const [savedPackage] = yield* listSavedPackagesByIds(input.env.APP_DB, {
 					userId: input.orgId,
 					packageIds: [input.packageId],
-				}),
-		)
+				})
 		return savedPackage ?? null
 	},
 )
@@ -355,22 +337,15 @@ const resolveDisplayName = Effect.fn('resource-events.resolveDisplayName')(
 			if (projection.name) return projection.name
 			if (projection.kind === 'credential' && projection.resourceId) {
 				const resourceId = projection.resourceId
-				const credential = yield* legacy(
-					'resource-events.getOrgCredential',
-					() => getOrgCredential(env.APP_DB, orgId, resourceId),
-				)
+				const credential = yield* getOrgCredential(env.APP_DB, orgId, resourceId)
 				return credential?.name ?? null
 			}
 			if (projection.kind === 'package' && projection.resourceId) {
 				const resourceId = projection.resourceId
-				const [savedPackage] = yield* legacy(
-					'resource-events.listDisplayPackages',
-					() =>
-						listSavedPackagesByIds(env.APP_DB, {
+				const [savedPackage] = yield* listSavedPackagesByIds(env.APP_DB, {
 							userId: orgId,
 							packageIds: [resourceId],
-						}),
-				)
+						})
 				return savedPackage?.kodyId ?? null
 			}
 			return null
@@ -408,8 +383,7 @@ export const recordDroppedResourceEvent = Effect.fn(
 	reason: ResourceEventDropReason
 	auditId: string
 }) {
-	yield* legacy('resource-events.recordRunRecord', () =>
-		recordRunRecord({
+	yield* recordRunRecord({
 			env: input.env,
 			userId: input.savedPackage.userId,
 			context: {
@@ -432,8 +406,7 @@ export const recordDroppedResourceEvent = Effect.fn(
 					fields: { event: input.topic, reason: input.reason },
 				},
 			],
-		}),
-	).pipe(
+		}).pipe(
 		Effect.match({
 			onSuccess: () => {},
 			onFailure: (error) => {

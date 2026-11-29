@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Effect from 'effect/Effect'
 import { deletePublishedArtifactsForSource } from '#worker/package-runtime/published-bundle-artifacts.ts'
@@ -27,26 +26,20 @@ export const deleteEntitySourceWithArtifacts = Effect.fn(
 			new Error(`Artifact repo cleanup failed for source ${source.id}.`),
 		)
 	}
-	yield* legacy('repo.deleteRepoSessionsBySourceForUser', () =>
-		deleteRepoSessionsBySourceForUser(input.env, {
+	yield* deleteRepoSessionsBySourceForUser(input.env, {
 			userId: input.userId,
 			sourceId: source.id,
-		}),
-	)
-	yield* legacy('package-runtime.deletePublishedArtifactsForSource', () =>
-		deletePublishedArtifactsForSource({
+		})
+	yield* deletePublishedArtifactsForSource({
 			env: input.env,
 			userId: input.userId,
 			sourceId: source.id,
-		}),
-	)
-	yield* legacy('package-runtime.deletePublishedSourceSnapshot', () =>
-		deletePublishedSourceSnapshot({
+		})
+	yield* deletePublishedSourceSnapshot({
 			env: input.env,
 			sourceId: source.id,
 			publishedCommit: source.published_commit,
-		}),
-	)
+		})
 	yield* deleteEntitySource(input.env, {
 		id: source.id,
 		userId: input.userId,

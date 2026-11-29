@@ -137,9 +137,7 @@ const sign = Effect.fn('signing-resolver.sign')(function* (
 ): Effect.fn.Return<SigningResult, unknown> {
 	switch (operation.type) {
 		case 'http-signature': {
-			const headers = yield* legacy('signHttpRequest', () =>
-				signHttpRequest(value, operation, prepared!),
-			)
+			const headers = yield* signHttpRequest(value, operation, prepared!)
 			return {
 				signature: headers.authorization ?? headers.signature!,
 				headers,
@@ -147,20 +145,15 @@ const sign = Effect.fn('signing-resolver.sign')(function* (
 		}
 		case 'rsa-sha256':
 			return {
-				signature: yield* legacy('signRawRsaSha256', () =>
-					signRawRsaSha256(value, operation),
-				),
+				signature: yield* signRawRsaSha256(value, operation),
 			}
 		case 'jwt':
 			return {
-				signature: yield* legacy('signJwtWithSecret', () =>
-					signJwtWithSecret(value, operation),
-				),
+				signature: yield* signJwtWithSecret(value, operation),
 			}
 		case 'hmac':
 			return {
-				signature: yield* legacy('computeWebhookHmacSignature', () =>
-					computeWebhookHmacSignature({
+				signature: yield* computeWebhookHmacSignature({
 						algorithm: operation.algorithm,
 						secret: value,
 						body:
@@ -171,7 +164,6 @@ const sign = Effect.fn('signing-resolver.sign')(function* (
 						encoding: operation.encoding,
 						prefix: operation.prefix,
 					}),
-				),
 			}
 		default: {
 			const exhaustive: never = operation
@@ -228,9 +220,7 @@ export const signingCredentialResolver: EffectCredentialResolver<'signing'> = {
 					expectedKind,
 				)
 				if (operation.type === 'http-signature') {
-					prepared = yield* legacy('prepareHttpSignature', () =>
-						prepareHttpSignature(operation),
-					)
+					prepared = yield* prepareHttpSignature(operation)
 					// The host the client named must be the host the signature covers.
 					if (prepared.host !== credential.requestHost.trim().toLowerCase()) {
 						return yield* Effect.fail(

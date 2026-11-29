@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
@@ -117,22 +116,16 @@ export const resolvePackageForProvenance = Effect.fn(
 	target: PackageProvenanceTarget,
 ): Effect.fn.Return<SavedPackageRecord | null, unknown> {
 	if (target.packageId !== undefined) {
-		return yield* legacy('getSavedPackageByIdInAnyOrg', () =>
-			getSavedPackageByIdInAnyOrg(db, target.packageId.trim()),
-		)
+		return yield* getSavedPackageByIdInAnyOrg(db, target.packageId.trim())
 	}
 	const scope = getPackageNameScope(target.packageName)
 	if (!scope) return null
-	const owner = yield* legacy('findPublicOwnerIdentityByHandle', () =>
-		findPublicOwnerIdentityByHandle({ db, handle: scope }),
-	)
+	const owner = yield* findPublicOwnerIdentityByHandle({ db, handle: scope })
 	if (!owner) return null
-	return yield* legacy('resolveSavedPackageRef', () =>
-		resolveSavedPackageRef(db, {
+	return yield* resolveSavedPackageRef(db, {
 			userId: owner.ownerId,
 			ref: target.packageName,
-		}),
-	)
+		})
 })
 
 const loadOwnerHandle = Effect.fn('package-provenance.loadOwnerHandle')(
@@ -238,14 +231,12 @@ const loadPublishWorkflowRuns = Effect.fn(
 	packageId: string
 }): Effect.fn.Return<Array<PackageProvenancePublishRun> | null, unknown> {
 	const tried = yield* Effect.gen(function* () {
-		const { projections } = yield* legacy('listWorkflowProjections', () =>
-			listWorkflowProjections({
+		const { projections } = yield* listWorkflowProjections({
 				env: input.env,
 				userId: input.ownerId,
 				packageId: input.packageId,
 				limit: packageProvenanceRecentRunLimit,
-			}),
-		)
+			})
 		return {
 			done: true as const,
 			value: projections
@@ -292,15 +283,9 @@ export const loadPackageProvenance = Effect.fn(
 		yield* Effect.all(
 			[
 				loadOwnerHandle(db, ownerId),
-				legacy('getEntitySourceById', () =>
-					getEntitySourceById(db, pkg.sourceId),
-				),
-				legacy('listPublishedBundleArtifactsBySourceId', () =>
-					listPublishedBundleArtifactsBySourceId(db, ownerId, pkg.sourceId),
-				),
-				legacy('listJobsForUser', () =>
-					jobsData(input.env).listJobsForUser({ userId: ownerId }),
-				),
+				getEntitySourceById(db, pkg.sourceId),
+				listPublishedBundleArtifactsBySourceId(db, ownerId, pkg.sourceId),
+				jobsData(input.env).listJobsForUser({ userId: ownerId }),
 				loadTriggers(db, pkg.id),
 				loadWebhookEndpoints(db, { ownerId, packageId: pkg.id }),
 			],
@@ -313,14 +298,12 @@ export const loadPackageProvenance = Effect.fn(
 			loadPublishBuildRuns(db, pkg.id),
 			loadPublishWorkflowRuns({ env: input.env, ownerId, packageId: pkg.id }),
 			ancestryInput && source
-				? legacy('checkSourceRepoCommitAncestry', () =>
-						checkSourceRepoCommitAncestry({
+				? checkSourceRepoCommitAncestry({
 							env: input.env,
 							repoId: source.repo_id,
 							ancestor: ancestryInput.ancestor,
 							descendant: ancestryInput.descendant,
-						}),
-					)
+						})
 				: Effect.succeed(null),
 		],
 		{ concurrency: 'unbounded' },

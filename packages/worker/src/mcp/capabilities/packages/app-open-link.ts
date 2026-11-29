@@ -7,7 +7,6 @@ import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -119,16 +118,14 @@ const appOpenLinkCapabilityNameEffect = Effect.fn(
 
 	// Everything a visit checks before app code runs, without running
 	// it: a missing visitor credential is reported here, like appFetch.
-	const preflight = yield* legacy('servePackageAppRequest', () =>
-		servePackageAppRequest({
+	const preflight = yield* servePackageAppRequest({
 			request: new Request(url, { headers: { Accept: 'text/html' } }),
 			env: ctx.env,
 			owner: target.owner,
 			visitor: target.visitor,
 			packagePath: target.packagePath,
 			dispatch: { agent: true, preflight: true },
-		}),
-	)
+		})
 	yield* assertAppVisitConsent(target, preflight, url.toString())
 	if (preflight.status === 404) return yield* Effect.fail(target.notFound())
 	if (preflight.status >= 400) {
@@ -160,10 +157,7 @@ const appOpenLinkCapabilityNameEffect = Effect.fn(
 			: {}),
 	}
 	const now = yield* Clock.currentTimeMillis
-	const { token, expiresAt } = yield* legacy(
-		'createPackageAppOpenLinkToken',
-		() =>
-			createPackageAppOpenLinkToken({
+	const { token, expiresAt } = yield* createPackageAppOpenLinkToken({
 				env: ctx.env,
 				claims: {
 					stableUserId: target.visitor.userId,
@@ -173,8 +167,7 @@ const appOpenLinkCapabilityNameEffect = Effect.fn(
 					credential: linkCredential,
 				},
 				now,
-			}),
-	)
+			})
 	url.searchParams.set(packageAppOpenLinkQueryParam, token)
 	return {
 		url: url.toString(),

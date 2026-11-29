@@ -2,7 +2,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -94,19 +93,14 @@ export const adminDeadLetterQueuePeekCapability = defineDomainCapability(
 				Effect.gen(function* () {
 					const queue = requireDeadLetterQueue(args.queue)
 					const nowMs = yield* Clock.currentTimeMillis
-					const summaries = yield* legacy(
-						'summarizeParkedDeadLetterMessages',
-						() => summarizeParkedDeadLetterMessages(ctx.env.APP_DB),
-					)
+					const summaries = yield* summarizeParkedDeadLetterMessages(ctx.env.APP_DB)
 					const parkedCount = summaries.get(queue.name)?.count ?? 0
 					const messageId = args.message_id
 					if (messageId) {
-						const message = yield* legacy('getParkedDeadLetterMessage', () =>
-							getParkedDeadLetterMessage(ctx.env.APP_DB, {
+						const message = yield* getParkedDeadLetterMessage(ctx.env.APP_DB, {
 								deadLetterQueue: queue.name,
 								messageId,
-							}),
-						)
+							})
 						return {
 							queue: queue.name,
 							source_queue: queue.sourceQueue,
@@ -119,13 +113,11 @@ export const adminDeadLetterQueuePeekCapability = defineDomainCapability(
 						}
 					}
 					const after = args.cursor ? yield* decodeCursor(args.cursor) : null
-					const page = yield* legacy('listParkedDeadLetterMessages', () =>
-						listParkedDeadLetterMessages(ctx.env.APP_DB, {
+					const page = yield* listParkedDeadLetterMessages(ctx.env.APP_DB, {
 							deadLetterQueue: queue.name,
 							limit: args.limit ?? 20,
 							after,
-						}),
-					)
+						})
 					return {
 						queue: queue.name,
 						source_queue: queue.sourceQueue,

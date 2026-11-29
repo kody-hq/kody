@@ -20,7 +20,6 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { coalescedCountUsageEventTypes } from '#universal/usage-event-types.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
@@ -286,10 +285,7 @@ type AnalyticsEngineSqlRow = {
 export const readIdempotentInboundEmailUsage = Effect.fn(
 	'aggregate-rollups.readIdempotentInboundEmailUsage',
 )(function* (input: { db: D1Database; months: [string, string] }) {
-	return yield* legacy(
-		'aggregate-rollups.readIdempotentInboundEmailUsage.listSystemInboundUsageRows',
-		() => listSystemInboundUsageRows(input),
-	)
+	return yield* listSystemInboundUsageRows(input)
 })
 
 /**
@@ -381,35 +377,25 @@ export const filterLiveUsageRows = Effect.fn(
 		const placeholders = chunk.map(() => '?').join(', ')
 		const [users, orgs] = yield* Effect.all(
 			[
-				outbound(
-					'aggregate-rollups.filterLiveUsageRows.runD1WithRetry',
-					() =>
-						runD1WithRetry(() =>
-							db
-								.prepare(
-									`SELECT stable_user_id FROM users
+				runD1WithRetry(() =>
+					db
+						.prepare(
+							`SELECT stable_user_id FROM users
 						WHERE deleting_at IS NULL${andLiveDeletedAtSql()}
 							AND stable_user_id IN (${placeholders})`,
-								)
-								.bind(...chunk)
-								.all<{ stable_user_id: string }>(),
-						),
-					{ timeout: Infinity },
+						)
+						.bind(...chunk)
+						.all<{ stable_user_id: string }>(),
 				),
-				outbound(
-					'aggregate-rollups.filterLiveUsageRows.runD1WithRetry',
-					() =>
-						runD1WithRetry(() =>
-							db
-								.prepare(
-									`SELECT id FROM orgs
+				runD1WithRetry(() =>
+					db
+						.prepare(
+							`SELECT id FROM orgs
 						WHERE deleting_at IS NULL${andLiveDeletedAtSql()}
 							AND id IN (${placeholders})`,
-								)
-								.bind(...chunk)
-								.all<{ id: string }>(),
-						),
-					{ timeout: Infinity },
+						)
+						.bind(...chunk)
+						.all<{ id: string }>(),
 				),
 			],
 			{ concurrency: 'unbounded' },
@@ -448,16 +434,11 @@ const deleteStaleCurrentMonthRollups = Effect.fn(
 	month: string
 	presentPairs: ReadonlySet<string>
 }) {
-	const { results } = yield* outbound(
-		'aggregate-rollups.deleteStaleCurrentMonthRollups.runD1WithRetry',
-		() =>
-			runD1WithRetry(() =>
-				input.db
-					.prepare(`SELECT user_id, metric FROM usage_rollups WHERE month = ?`)
-					.bind(input.month)
-					.all<{ user_id: string; metric: string }>(),
-			),
-		{ timeout: Infinity },
+	const { results } = yield* runD1WithRetry(() =>
+		input.db
+			.prepare(`SELECT user_id, metric FROM usage_rollups WHERE month = ?`)
+			.bind(input.month)
+			.all<{ user_id: string; metric: string }>(),
 	)
 	const stalePairs = (results ?? []).filter(
 		(row) => !input.presentPairs.has(rollupPairKey(row)),
@@ -472,21 +453,16 @@ const deleteStaleCurrentMonthRollups = Effect.fn(
 		const pairPredicates = chunk
 			.map(() => '(user_id = ? AND metric = ?)')
 			.join(' OR ')
-		const result = yield* outbound(
-			'aggregate-rollups.deleteStaleCurrentMonthRollups.runD1WithRetry',
-			() =>
-				runD1WithRetry(() =>
-					input.db
-						.prepare(
-							`DELETE FROM usage_rollups WHERE month = ? AND (${pairPredicates})`,
-						)
-						.bind(
-							input.month,
-							...chunk.flatMap((pair) => [pair.user_id, pair.metric]),
-						)
-						.run(),
-				),
-			{ timeout: Infinity },
+		const result = yield* runD1WithRetry(() =>
+			input.db
+				.prepare(
+					`DELETE FROM usage_rollups WHERE month = ? AND (${pairPredicates})`,
+				)
+				.bind(
+					input.month,
+					...chunk.flatMap((pair) => [pair.user_id, pair.metric]),
+				)
+				.run(),
 		)
 		deleted += result.meta.changes ?? 0
 	}
@@ -496,22 +472,17 @@ const deleteStaleCurrentMonthRollups = Effect.fn(
 const deleteNonLiveUserRollups = Effect.fn(
 	'aggregate-rollups.deleteNonLiveUserRollups',
 )(function* (input: { db: D1Database; months: [string, string] }) {
-	const result = yield* outbound(
-		'aggregate-rollups.deleteNonLiveUserRollups.runD1WithRetry',
-		() =>
-			runD1WithRetry(() =>
-				input.db
-					.prepare(
-						`DELETE FROM usage_rollups
+	const result = yield* runD1WithRetry(() =>
+		input.db
+			.prepare(
+				`DELETE FROM usage_rollups
 				WHERE month IN (?, ?)
 					AND user_id != 'system:email'
 					AND NOT ${liveUserMatchSql('usage_rollups.user_id')}
 					AND NOT ${liveOrgMatchSql('usage_rollups.user_id')}`,
-					)
-					.bind(...input.months)
-					.run(),
-			),
-		{ timeout: Infinity },
+			)
+			.bind(...input.months)
+			.run(),
 	)
 	return Number(result.meta.changes ?? 0)
 })
@@ -645,13 +616,8 @@ export const aggregateUsageRollups = Effect.fn(
 	)
 	const users = new Set(presentRows.map((row) => row.user_id)).size
 	for (let index = 0; index < statements.length; index += upsertBatchSize) {
-		yield* outbound(
-			'aggregate-rollups.aggregateUsageRollups.runD1WithRetry',
-			() =>
-				runD1WithRetry(() =>
-					env.APP_DB.batch(statements.slice(index, index + upsertBatchSize)),
-				),
-			{ timeout: Infinity },
+		yield* runD1WithRetry(() =>
+			env.APP_DB.batch(statements.slice(index, index + upsertBatchSize)),
 		)
 	}
 	// An entirely empty result is more likely Analytics Engine ingestion

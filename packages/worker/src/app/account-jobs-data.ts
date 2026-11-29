@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -170,14 +169,12 @@ const loadRecentRunsForJob = Effect.fn(
 	userId: OwnerId
 	jobId: string
 }): Effect.fn.Return<Array<AccountJobRecentRun>, unknown> {
-	const page = yield* legacy('account-jobs-data.listRunRecords', () =>
-		listRunRecords({
+	const page = yield* listRunRecords({
 			env: input.env,
 			userId: input.userId,
 			filter: { jobId: input.jobId },
 			limit: recentRunsLimit,
-		}),
-	)
+		})
 	return page.runs.map((run) => ({
 		id: run.id,
 		startedAt: run.startedAt,
@@ -252,15 +249,11 @@ export const loadAccountJobsData = Effect.fn(
 	const selectedJobId = input.selectedJobId
 	const [inspection, savedPackages] = yield* Effect.all(
 		[
-			legacy('account-jobs-data.inspectJobsForUser', () =>
-				inspectJobsForUser({
+			inspectJobsForUser({
 					env: input.env,
 					userId,
 				}),
-			),
-			legacy('account-jobs-data.listSavedPackagesByUserId', () =>
-				listSavedPackagesByUserId(input.env.APP_DB, { userId }),
-			),
+			listSavedPackagesByUserId(input.env.APP_DB, { userId }),
 		],
 		{ concurrency: 'unbounded' },
 	)

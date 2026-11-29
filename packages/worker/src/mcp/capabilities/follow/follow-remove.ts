@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -44,14 +43,12 @@ export const followRemoveCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
-				return yield* legacy('removeFollow', () =>
-					removeFollow({
+				return yield* removeFollow({
 						env: ctx.env,
 						followerOrgId: ownerIdFromCaller(ctx.callerContext),
 						name: args.name,
 						kind: args.kind,
-					}),
-				)
+					})
 			})
 		},
 	},

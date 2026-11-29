@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { sessionStuckKinds } from '#universal/session-analytics.ts'
@@ -40,9 +39,7 @@ export const loadAdminSessionInsights = createServerFn({
 				forbidden: false as const,
 				payload: yield* Effect.gen(function* () {
 					const effectValue1 = yield* Clock.currentTimeMillis
-					return yield* legacy('loadAdminSessionInsights', () =>
-						loadAdminSessionInsights(bindings.APP_DB, new Date(effectValue1)),
-					)
+					return yield* loadAdminSessionInsights(bindings.APP_DB, new Date(effectValue1))
 				}),
 				head,
 			}
@@ -71,9 +68,7 @@ export const markAdminSessionPatternFixed = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* legacy('markAdminSessionPatternFixed', () =>
-							markAdminSessionPatternFixed({ request, env, fields: data }),
-						)
+						return yield* markAdminSessionPatternFixed({ request, env, fields: data })
 					}),
 				)
 			}),
@@ -95,9 +90,7 @@ export const retireAdminSessionCategory = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* legacy('retireAdminSessionCategory', () =>
-							retireAdminSessionCategory({ request, env, fields: data }),
-						)
+						return yield* retireAdminSessionCategory({ request, env, fields: data })
 					}),
 				)
 			}),

@@ -204,14 +204,12 @@ const maybeEnsurePublishedArtifactTarget = Effect.fn(
 	const prefetchKey = publishedBundleLoadIdentityKey(identity)
 	const artifact = input.state.prefetchedPublishedArtifacts.has(prefetchKey)
 		? input.state.prefetchedPublishedArtifacts.get(prefetchKey)
-		: yield* legacy('loadPublishedBundleArtifactByIdentity', () =>
-				loadPublishedBundleArtifactByIdentity({
+		: yield* loadPublishedBundleArtifactByIdentity({
 					env: input.state.env,
 					userId: input.state.userId,
 					...identity,
 					commit: servingArtifactCommitForSource(input.loaded.source),
-				}),
-			)
+				})
 	const published = artifact?.artifact
 	if (!artifact || !published) {
 		return null
@@ -223,12 +221,10 @@ const maybeEnsurePublishedArtifactTarget = Effect.fn(
 	// load sites do, and `publishedArtifactNeedsPackageBindingRebuild` logs
 	// `pre_binding_bundle_needs_republish` so the unbound bundle is visible.
 	if (
-		yield* legacy('publishedArtifactNeedsPackageBindingRebuild', () =>
-			publishedArtifactNeedsPackageBindingRebuild({
+		yield* publishedArtifactNeedsPackageBindingRebuild({
 				artifact: published,
 				sourceFiles: input.loaded.files,
-			}),
-		)
+			})
 	) {
 		return null
 	}
@@ -354,13 +350,11 @@ const prefetchPublishedArtifactTargets = Effect.fn(
 		)
 	}
 	if (identities.length < 2) return
-	const loaded = yield* legacy('loadPublishedBundleArtifactsByIdentities', () =>
-		loadPublishedBundleArtifactsByIdentities({
+	const loaded = yield* loadPublishedBundleArtifactsByIdentities({
 			env: state.env,
 			userId: state.userId,
 			identities,
-		}),
-	).pipe(Effect.orElseSucceed(() => null))
+		}).pipe(Effect.orElseSucceed(() => null))
 	if (!loaded) return
 	for (const [key, artifact] of loaded) {
 		state.prefetchedPublishedArtifacts.set(key, artifact)
@@ -377,25 +371,21 @@ const ensurePackageResolved = Effect.fn(
 	const packageKey = parsed.packageName
 	const existing = state.packages.get(packageKey)
 	if (existing) return existing
-	const resolution = yield* legacy('resolveSavedPackageImport', () =>
-		resolveSavedPackageImport({
+	const resolution = yield* resolveSavedPackageImport({
 			db: state.env.APP_DB,
 			userId: state.userId,
 			specifier: parsed,
-		}),
-	)
+		})
 	if (!resolution) {
 		return yield* Effect.fail(new SavedPackageNotFoundError(parsed.packageName))
 	}
 	const { row } = resolution
-	const loaded = yield* legacy('loadServingPackageSourceBySourceId', () =>
-		loadServingPackageSourceBySourceId({
+	const loaded = yield* loadServingPackageSourceBySourceId({
 			env: state.env,
 			baseUrl: state.baseUrl,
 			userId: state.userId,
 			sourceId: row.sourceId,
-		}),
-	)
+		})
 	const entry: LoadedKodyGraphPackage = {
 		...loaded,
 		row,
@@ -696,9 +686,7 @@ const rewriteKodyImports = Effect.fn(
 	// modules keep their own binding.
 	let boundFetchPrefix = ''
 	if (input.sourcePackageId && /\bfetch\b/.test(input.source)) {
-		const collisions = yield* legacy('collectTopLevelFetchCollisionNames', () =>
-			collectTopLevelFetchCollisionNames(input.source),
-		)
+		const collisions = yield* collectTopLevelFetchCollisionNames(input.source)
 		if (collisions && !collisions.has('fetch')) {
 			const facadePath = ensurePackageRuntimeModule(
 				input.state,
@@ -712,9 +700,7 @@ const rewriteKodyImports = Effect.fn(
 	// Reads of fetch through the global object get the same package-bound
 	// fetch, under a name that cannot clash with the module's own `fetch`.
 	if (input.sourcePackageId && !input.source.includes(packageOwnFetchName)) {
-		const rewritten = yield* legacy('rewriteGlobalObjectFetchReads', () =>
-			rewriteGlobalObjectFetchReads(input.source, packageOwnFetchName),
-		)
+		const rewritten = yield* rewriteGlobalObjectFetchReads(input.source, packageOwnFetchName)
 		if (rewritten !== input.source) {
 			const facadePath = ensurePackageRuntimeModule(
 				input.state,
@@ -938,13 +924,11 @@ export const prepareKodyGraphFiles = Effect.fn(
 			? input.sourceFiles
 			: {
 					...input.sourceFiles,
-					...(yield* legacy('loadPackageWasmExternalFiles', () =>
-						loadPackageWasmExternalFiles({
+					...(yield* loadPackageWasmExternalFiles({
 							env: input.env,
 							externals: reachableWasmExternals,
 							scope: input.wasmExternalScope ?? {},
-						}),
-					)),
+						})),
 				}
 	const state: RewriteState = {
 		env: input.env,

@@ -3,7 +3,6 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
@@ -92,9 +91,7 @@ type InboundMailboxAccountRow = {
 const loadInboundMailboxAccount = Effect.fn(
 	'inbound.loadInboundMailboxAccount',
 )(function* (db: D1Database, ownerId: OwnerId) {
-	const personal = yield* legacy('isPersonalOrg', () =>
-		isPersonalOrg(db, ownerId),
-	)
+	const personal = yield* isPersonalOrg(db, ownerId)
 	if (personal) {
 		// ownerId is the personal org id (mailbox owner). Match via
 		// personal_org_id or legacy equal-id stable_user_id.
@@ -191,7 +188,7 @@ const parseAndStoreInboundEmail = Effect.fn(
 	db: D1Database
 	blobs: R2Bucket
 	delivery: InboundDelivery
-	parsed: Awaited<ReturnType<typeof parseForwardableEmailRawMime>>
+	parsed: Effect.Success<ReturnType<typeof parseForwardableEmailRawMime>>
 	authority: UserInboundDeliveryAuthority
 }) {
 	if (!input.authority) {
@@ -201,8 +198,7 @@ const parseAndStoreInboundEmail = Effect.fn(
 	}
 	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	return yield* Effect.gen(function* () {
-		return yield* legacy('storeIdempotentInboundEmail', () =>
-			storeIdempotentInboundEmail({
+		return yield* storeIdempotentInboundEmail({
 				db: input.db,
 				blobs: input.blobs,
 				delivery: input.delivery,
@@ -210,8 +206,7 @@ const parseAndStoreInboundEmail = Effect.fn(
 				subjectNormalized: normalizeSubject(input.parsed.subject),
 				now,
 				authority: input.authority,
-			}),
-		)
+			})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -293,8 +288,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 				message.setReject(route.reason)
 				return
 			case 'system':
-				yield* legacy('handleSystemInboundEmail', () =>
-					handleSystemInboundEmail({
+				yield* handleSystemInboundEmail({
 						message,
 						env: inputEnv,
 						recipient: route.recipient,
@@ -304,8 +298,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 						// Permanent: old public links and addresses keep resolving.
 						systemDomain: route.systemDomain,
 						ctx,
-					}),
-				)
+					})
 				return
 			case 'org':
 				break
@@ -331,12 +324,10 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 			APP_DB: inputEnv.APP_DB,
 		}
 
-		const identity = yield* legacy('findPublicOwnerIdentityByHandle', () =>
-			findPublicOwnerIdentityByHandle({
+		const identity = yield* findPublicOwnerIdentityByHandle({
 				db: env.APP_DB,
 				handle: localPart,
-			}),
-		)
+			})
 		if (!identity) {
 			message.setReject('Unknown Kody email address.')
 			return
@@ -345,20 +336,17 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 		const ownerId = identity.ownerId
 		// Mailbox, quota, and storage are keyed by org id (personal or team).
 		const userId = ownerId
-		return yield* legacy('withAccountWriteLease', () =>
-			withAccountWriteLease({
+		return yield* withAccountWriteLease({
 				db: env.APP_DB,
 				stableUserId: userId,
 				env,
 				write() {
 					return runEdge(
 						Effect.gen(function* () {
-							yield* legacy('assertUserEmailGraphAuthority', () =>
-								assertUserEmailGraphAuthority({
+							yield* assertUserEmailGraphAuthority({
 									db: env.APP_DB,
 									ownerId: userId,
-								}),
-							)
+								})
 							const authority = createUserInboundDeliveryAuthority({
 								env,
 								userId,
@@ -374,10 +362,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 							// A missing org (or missing user) keeps the synthetic max plan.
 							// Verification and suspension still come from the users row.
 							const orgPlan = accountRow?.plan
-							const accountEntitlement = yield* legacy(
-								'resolveBaseUserEntitlement',
-								() =>
-									resolveBaseUserEntitlement({
+							const accountEntitlement = yield* resolveBaseUserEntitlement({
 										db: env.APP_DB,
 										stableUserId: userId,
 										row: orgPlan
@@ -398,8 +383,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 													stripe_credits_eligible: 0,
 													admin_credits_eligible: 0,
 												},
-									}),
-							)
+									})
 							const account = {
 								personal: loadedAccount.personal,
 								email: accountRow?.email ?? null,
@@ -447,9 +431,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 										actorUserId: '',
 										automationSource: 'email' as const,
 									}
-									return yield* legacy('recordUsage', () =>
-										recordUsage(env, argument1),
-									)
+									return yield* recordUsage(env, argument1)
 								})
 							})
 
@@ -467,8 +449,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 							if (account.personal && !account.emailVerified) {
 								const reason = 'Account email is not verified.'
 								message.setReject(reason)
-								yield* legacy('recordBoundedEmailRejectionEvent', () =>
-									recordBoundedEmailRejectionEvent({
+								yield* recordBoundedEmailRejectionEvent({
 										env,
 										db: env.APP_DB,
 										userId,
@@ -476,8 +457,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 										recipient,
 										reason,
 										phase: 'account-verification',
-									}),
-								).pipe(
+									}).pipe(
 									Effect.catchCause((cause) =>
 										Effect.sync(() =>
 											warnRejectionAuditWriteFailed(Cause.squash(cause)),
@@ -494,8 +474,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 							if (!account.personal && !isPaidOrg(account.plan)) {
 								const reason = 'Team email requires a paid plan.'
 								message.setReject(reason)
-								yield* legacy('recordBoundedEmailRejectionEvent', () =>
-									recordBoundedEmailRejectionEvent({
+								yield* recordBoundedEmailRejectionEvent({
 										env,
 										db: env.APP_DB,
 										userId,
@@ -503,8 +482,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 										recipient,
 										reason,
 										phase: 'account-plan',
-									}),
-								).pipe(
+									}).pipe(
 									Effect.catchCause((cause) =>
 										Effect.sync(() =>
 											warnRejectionAuditWriteFailed(Cause.squash(cause)),
@@ -521,8 +499,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 							if (account.personal && account.suspended) {
 								const reason = 'Account is suspended.'
 								message.setReject(reason)
-								yield* legacy('recordBoundedEmailRejectionEvent', () =>
-									recordBoundedEmailRejectionEvent({
+								yield* recordBoundedEmailRejectionEvent({
 										env,
 										db: env.APP_DB,
 										userId,
@@ -530,8 +507,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 										recipient,
 										reason,
 										phase: 'account-suspension',
-									}),
-								).pipe(
+									}).pipe(
 									Effect.catchCause((cause) =>
 										Effect.sync(() =>
 											warnRejectionAuditWriteFailed(Cause.squash(cause)),
@@ -544,20 +520,15 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 
 							const senderAddress = normalizeEmailAddress(message.from)
 							if (senderAddress) {
-								const senderRule = yield* legacy(
-									'evaluateEmailSenderRules',
-									() =>
-										evaluateEmailSenderRules({
+								const senderRule = yield* evaluateEmailSenderRules({
 											db: env.APP_DB,
 											userId,
 											senderAddress,
-										}),
-								)
+										})
 								if (senderRule?.effect === 'block') {
 									const reason = 'Message rejected by recipient policy.'
 									message.setReject(reason)
-									yield* legacy('recordBoundedEmailRejectionEvent', () =>
-										recordBoundedEmailRejectionEvent({
+									yield* recordBoundedEmailRejectionEvent({
 											env,
 											db: env.APP_DB,
 											userId,
@@ -565,8 +536,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 											recipient,
 											reason,
 											phase: 'sender-policy',
-										}),
-									).pipe(
+										}).pipe(
 										Effect.catchCause((cause) =>
 											Effect.sync(() =>
 												warnRejectionAuditWriteFailed(Cause.squash(cause)),
@@ -580,8 +550,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 
 							if (message.rawSize > maxSurvivableInboundRawBytes) {
 								message.setReject('Recipient mailbox is over quota.')
-								yield* legacy('recordBoundedEmailRejectionEvent', () =>
-									recordBoundedEmailRejectionEvent({
+								yield* recordBoundedEmailRejectionEvent({
 										env,
 										db: env.APP_DB,
 										userId,
@@ -589,8 +558,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 										recipient,
 										reason: `Inbound email raw MIME is too large (${message.rawSize} bytes, max ${maxSurvivableInboundRawBytes}).`,
 										phase: 'size',
-									}),
-								).pipe(
+									}).pipe(
 									Effect.catchCause((cause) =>
 										Effect.sync(() =>
 											warnRejectionAuditWriteFailed(Cause.squash(cause)),
@@ -610,13 +578,9 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 								'email_message_bytes',
 							)
 							const outcome2 = yield* Effect.gen(function* () {
-								const prepared = yield* legacy(
-									'readAndPrepareForwardableEmailRawMime',
-									() =>
-										readAndPrepareForwardableEmailRawMime(message, {
+								const prepared = yield* readAndPrepareForwardableEmailRawMime(message, {
 											maxKeptBytes: keepCap,
-										}),
-								)
+										})
 
 								return { kind: 'next' as const, value: prepared }
 							}).pipe(
@@ -628,8 +592,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 										// Email Routing to retry a read that can never succeed.
 										if (error instanceof InboundRawMimeTooLargeError) {
 											message.setReject('Recipient mailbox is over quota.')
-											yield* legacy('recordBoundedEmailRejectionEvent', () =>
-												recordBoundedEmailRejectionEvent({
+											yield* recordBoundedEmailRejectionEvent({
 													env,
 													db: env.APP_DB,
 													userId,
@@ -637,8 +600,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 													recipient,
 													reason: error.message,
 													phase: 'size',
-												}),
-											).pipe(
+												}).pipe(
 												Effect.catchCause((cause) =>
 													Effect.sync(() =>
 														warnRejectionAuditWriteFailed(Cause.squash(cause)),
@@ -660,8 +622,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 							if (outcome2.kind === 'return') return
 							const prepared = outcome2.value
 							const outcome3 = yield* Effect.gen(function* () {
-								yield* legacy('assertWithinEntitlement', () =>
-									assertWithinEntitlement({
+								yield* assertWithinEntitlement({
 										db: env.APP_DB,
 										userId,
 										email: account.email,
@@ -673,8 +634,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 													return prepared.keptRawSize
 												}),
 											),
-									}),
-								)
+									})
 
 								return { kind: 'next' as const }
 							}).pipe(
@@ -685,8 +645,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 										if (!isEntitlementLimitError(error))
 											return yield* Effect.fail(error)
 										message.setReject('Recipient mailbox is over quota.')
-										yield* legacy('recordBoundedEmailRejectionEvent', () =>
-											recordBoundedEmailRejectionEvent({
+										yield* recordBoundedEmailRejectionEvent({
 												env,
 												db: env.APP_DB,
 												userId,
@@ -694,8 +653,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 												recipient,
 												reason: error.message,
 												phase: 'size',
-											}),
-										).pipe(
+											}).pipe(
 											Effect.catchCause((cause) =>
 												Effect.sync(() =>
 													warnRejectionAuditWriteFailed(Cause.squash(cause)),
@@ -730,8 +688,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 									// before their durable quota claim. A retry with an existing
 									// ledger bypasses both so already-charged mail can still repair
 									// after unrelated writes fill the mailbox.
-									yield* legacy('assertWithinStorageBytesEntitlement', () =>
-										assertWithinStorageBytesEntitlement({
+									yield* assertWithinStorageBytesEntitlement({
 											db: env.APP_DB,
 											env,
 											userId,
@@ -741,10 +698,8 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 												recipient,
 												keptRawSize: prepared.keptRawSize,
 											}),
-										}),
-									)
-									yield* legacy('assertWithinEntitlement', () =>
-										assertWithinEntitlement({
+										})
+									yield* assertWithinEntitlement({
 											db: env.APP_DB,
 											userId,
 											email: account.email,
@@ -758,8 +713,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 														})
 													}),
 												),
-										}),
-									)
+										})
 									const receiveLimit = resolveEntitlementLimit(
 										account.entitlement,
 										'email_receives_per_day',
@@ -773,8 +727,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 									})
 									if (receivesToday >= receiveLimit) {
 										message.setReject('Recipient mailbox is over quota.')
-										yield* legacy('recordBoundedEmailRejectionEvent', () =>
-											recordBoundedEmailRejectionEvent({
+										yield* recordBoundedEmailRejectionEvent({
 												env,
 												db: env.APP_DB,
 												userId,
@@ -782,8 +735,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 												recipient,
 												reason: `Daily receive cap ${receiveLimit} reached.`,
 												phase: 'entitlement',
-											}),
-										).pipe(
+											}).pipe(
 											Effect.catchCause((cause) =>
 												Effect.sync(() =>
 													warnRejectionAuditWriteFailed(Cause.squash(cause)),
@@ -803,8 +755,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 											if (!isEntitlementLimitError(error))
 												return yield* Effect.fail(error)
 											message.setReject('Recipient mailbox is over quota.')
-											yield* legacy('recordBoundedEmailRejectionEvent', () =>
-												recordBoundedEmailRejectionEvent({
+											yield* recordBoundedEmailRejectionEvent({
 													env,
 													db: env.APP_DB,
 													userId,
@@ -812,8 +763,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 													recipient,
 													reason: error.message,
 													phase: 'entitlement',
-												}),
-											).pipe(
+												}).pipe(
 												Effect.catchCause((cause) =>
 													Effect.sync(() =>
 														warnRejectionAuditWriteFailed(Cause.squash(cause)),
@@ -857,8 +807,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 										if (!isEntitlementLimitError(error))
 											return yield* Effect.fail(error)
 										message.setReject('Recipient mailbox is over quota.')
-										yield* legacy('recordBoundedEmailRejectionEvent', () =>
-											recordBoundedEmailRejectionEvent({
+										yield* recordBoundedEmailRejectionEvent({
 												env,
 												db: env.APP_DB,
 												userId,
@@ -866,8 +815,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 												recipient,
 												reason: error.message,
 												phase: 'entitlement',
-											}),
-										).pipe(
+											}).pipe(
 											Effect.catchCause((cause) =>
 												Effect.sync(() =>
 													warnRejectionAuditWriteFailed(Cause.squash(cause)),
@@ -926,9 +874,7 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 							}
 							const outcome6 = yield* Effect.gen(function* () {
 								const parsed = mergePreparedInboundParse(
-									yield* legacy('parseForwardableEmailRawMime', () =>
-										parseForwardableEmailRawMime(message, prepared.rawMime),
-									),
+									yield* parseForwardableEmailRawMime(message, prepared.rawMime),
 									prepared,
 								)
 
@@ -1034,7 +980,6 @@ export const handleInboundEmail = Effect.fn('inbound.handleInboundEmail')(
 						}),
 					)
 				},
-			}),
-		)
+			})
 	},
 )

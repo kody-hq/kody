@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	deleteLinkedArtifactGroups,
 	linkedArtifactSourceKvPrefix,
@@ -164,15 +163,13 @@ export const loadPublishedBundleArtifactByIdentity = Effect.fn(
 }): Effect.fn.Return<LoadedPublishedBundleArtifact | null, unknown> {
 	const artifactName = normalizeArtifactName(input.artifactName)
 	const entryPoint = normalizeEntryPoint(input.entryPoint)
-	const row = yield* legacy('getPublishedBundleArtifactByIdentity', () =>
-		getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
+	const row = yield* getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
 			userId: input.userId,
 			sourceId: input.sourceId,
 			artifactKind: input.kind,
 			artifactName,
 			entryPoint,
-		}),
-	)
+		})
 	if (!row) return null
 	return yield* hydratePublishedBundleArtifactRow({
 		env: input.env,
@@ -243,14 +240,10 @@ export const loadPublishedBundleArtifactsByIdentities = Effect.fn(
 	const loaded = new Map<string, LoadedPublishedBundleArtifact | null>()
 	if (normalized.size === 0) return loaded
 
-	const rowsByKey = yield* legacy(
-		'listPublishedBundleArtifactsByIdentities',
-		() =>
-			listPublishedBundleArtifactsByIdentities(input.env.APP_DB, {
+	const rowsByKey = yield* listPublishedBundleArtifactsByIdentities(input.env.APP_DB, {
 				userId: input.userId,
 				identities: [...normalized.values()].map((entry) => entry.identity),
-			}),
-	)
+			})
 	yield* Effect.forEach(
 		[...normalized.entries()],
 		Effect.fnUntraced(function* ([key, entry]) {
@@ -635,12 +628,10 @@ export const reusePublishedPackageArtifactIfUnchanged = Effect.fn(
 			artifact,
 			kvKey,
 		})
-		const updated = yield* legacy('updatePublishedBundleArtifactRow', () =>
-			updatePublishedBundleArtifactRow(input.env.APP_DB, {
+		const updated = yield* updatePublishedBundleArtifactRow(input.env.APP_DB, {
 				id: loaded.row.id,
 				...rowInput,
-			}),
-		)
+			})
 		if (!updated) {
 			return yield* Effect.fail(
 				new Error('Published bundle artifact identity row was not updated.'),
@@ -799,9 +790,7 @@ const publishedPackageArtifactDependenciesMatchCurrent = Effect.fnUntraced(
 			missingIds.push(sourceId)
 		}
 		if (missingIds.length > 0) {
-			const loaded = yield* legacy('listEntitySourcesByIds', () =>
-				listEntitySourcesByIds(input.env.APP_DB, missingIds),
-			)
+			const loaded = yield* listEntitySourcesByIds(input.env.APP_DB, missingIds)
 			for (const source of loaded) {
 				byId.set(source.id, source)
 				input.dependencySourceCache?.set(
@@ -971,28 +960,24 @@ const advanceServingCommitAfterCompleteRebuild = Effect.fnUntraced(
 	}) {
 		const publishedCommit = input.source.published_commit
 		if (!publishedCommit) return
-		yield* legacy('advanceServingCommit', () =>
-			advanceServingCommit({
+		yield* advanceServingCommit({
 				env: input.env,
 				sourceId: input.source.id,
 				userId: input.source.user_id,
 				commit: publishedCommit,
 				actor: input.actor,
-			}),
-		)
+			})
 	},
 )
 
 export const deletePublishedArtifactsForSource = Effect.fn(
 	'published-bundle-artifacts.deletePublishedArtifactsForSource',
 )(function* (input: { env: Env; userId: string; sourceId: string }) {
-	const rows = yield* legacy('listPublishedBundleArtifactsBySourceId', () =>
-		listPublishedBundleArtifactsBySourceId(
+	const rows = yield* listPublishedBundleArtifactsBySourceId(
 			input.env.APP_DB,
 			input.userId,
 			input.sourceId,
-		),
-	)
+		)
 	if (hasPublishedRuntimeArtifacts(input.env)) {
 		yield* Effect.forEach(
 			rows,
@@ -1003,20 +988,16 @@ export const deletePublishedArtifactsForSource = Effect.fn(
 				}),
 			{ concurrency: 'unbounded', discard: true },
 		)
-		yield* legacy('deleteLinkedArtifactGroups', () =>
-			deleteLinkedArtifactGroups({
+		yield* deleteLinkedArtifactGroups({
 				kv: input.env.BUNDLE_ARTIFACTS_KV,
 				prefix: linkedArtifactSourceKvPrefix(input.sourceId),
-			}),
-		)
+			})
 	}
-	yield* legacy('deletePublishedBundleArtifactRowsBySourceId', () =>
-		deletePublishedBundleArtifactRowsBySourceId(
+	yield* deletePublishedBundleArtifactRowsBySourceId(
 			input.env.APP_DB,
 			input.userId,
 			input.sourceId,
-		),
-	)
+		)
 })
 
 export type { PublishedBundleArtifactRecord }

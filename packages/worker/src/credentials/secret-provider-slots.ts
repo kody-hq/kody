@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Result from 'effect/Result'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Resolves `kind: "secret-provider"` slots for the publish stamp gate: each
  * slot names a saved provider package, and the gate seals vault placeholders
@@ -81,23 +80,19 @@ export const resolveSecretProviderSlots = Effect.fn(
 			continue
 		}
 		yield* Effect.gen(function* () {
-			const saved = yield* legacy('getSavedPackageByName', () =>
-				getSavedPackageByName(input.env.APP_DB, {
+			const saved = yield* getSavedPackageByName(input.env.APP_DB, {
 					userId: input.userId,
 					name: packageName,
-				}),
-			)
+				})
 			if (!saved) {
 				fail('is not a saved package in this org')
 				return
 			}
-			const { manifest } = yield* legacy('loadPublishedEntityManifest', () =>
-				loadPublishedEntityManifest({
+			const { manifest } = yield* loadPublishedEntityManifest({
 					env: input.env,
 					userId: saved.userId,
 					sourceId: saved.sourceId,
-				}),
-			)
+				})
 			const providerId = manifest.kody.secretProvider?.id?.trim().toLowerCase()
 			if (!providerId) {
 				fail('does not declare kody.secretProvider.id')

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	type AstNode,
 	constantsWithoutShadows,
@@ -375,8 +374,7 @@ const planDeclarations = Effect.fn(
 		},
 	}))
 	const summaries = new Map<string, ModuleNameSummary>()
-	yield* legacy('forEachScannableModule', () =>
-		forEachScannableModule(files, (path, parsed, constants) => {
+	yield* forEachScannableModule(files, (path, parsed, constants) => {
 			// A slot's kind decides what credential() can resolve (no kind means
 			// fetch-capable only), and source cannot say which kind a key takes.
 			const scan: KeyScan = {
@@ -394,8 +392,7 @@ const planDeclarations = Effect.fn(
 			} else {
 				scanUnparsedCredentialKeys(files[path]!, scan)
 			}
-		}),
-	)
+		})
 	// A run-time-built name is declared from what the source says it can be:
 	// its literal defaults, and each `<literal>-<suffix>` convention as a
 	// prefix slot. It stays for the owner unless every value it can take is

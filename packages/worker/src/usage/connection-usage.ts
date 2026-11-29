@@ -6,7 +6,6 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -210,10 +209,7 @@ const loadJobNames = Effect.fn('connection-usage.loadJobNames')(function* (
 	{
 		const attempt = yield* Effect.result(
 			Effect.gen(function* () {
-				const rows = yield* legacy(
-					'connection-usage.loadJobNames.listJobsForUser',
-					() => jobsData(env).listJobsForUser({ userId: orgId }),
-				)
+				const rows = yield* jobsData(env).listJobsForUser({ userId: orgId })
 				return new Map(rows.map((row) => [row.record.id, row.record.name]))
 			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)

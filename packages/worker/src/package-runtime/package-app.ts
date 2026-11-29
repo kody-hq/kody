@@ -2123,15 +2123,13 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	) {
 		const self = this
 		return Effect.gen(function* () {
-			return yield* legacy('writeStorageWithinEntitlement', () =>
-				writeStorageWithinEntitlement<T>({
+			return yield* writeStorageWithinEntitlement<T>({
 					env: self.env,
 					userId: self.ctx.props.userId,
 					email: self.ctx.props.email,
 					cache: self.storageBytesEntitlementCache,
 					...input,
-				}),
-			)
+				})
 		})
 	}
 
@@ -2309,13 +2307,11 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		const self = this
 		return runEdge(
 			Effect.gen(function* () {
-				return yield* legacy('listVisibleEnabledMcpServerRefsCached', () =>
-					listVisibleEnabledMcpServerRefsCached({
+				return yield* listVisibleEnabledMcpServerRefsCached({
 						env: self.env,
 						userId: self.ctx.props.userId,
 						packageId: self.ctx.props.packageId,
-					}),
-				).pipe(
+					}).pipe(
 					Effect.map((refs) => refs.map((ref) => ref.name)),
 					Effect.catchCause(() => Effect.succeed([] as Array<string>)),
 				)
@@ -2465,9 +2461,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			if (
 				typeof token !== 'string' ||
 				!expected ||
-				!(yield* legacy('timingSafeEqualString', () =>
-					timingSafeEqualString(token, expected),
-				))
+				!(yield* timingSafeEqualString(token, expected))
 			) {
 				throw new Error('Package binding capability is invalid.')
 			}
@@ -2575,22 +2569,17 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				visitTicket,
 				run: (callerContext) =>
 					Effect.gen(function* () {
-						const { capabilityMap } = yield* legacy(
-							'getCapabilityRegistryForContext',
-							() =>
-								getCapabilityRegistryForContext({
+						const { capabilityMap } = yield* getCapabilityRegistryForContext({
 									env: self.env,
 									callerContext,
-								}),
-						)
+								})
 						const integrationGet = capabilityMap.integrationGet
 						if (!integrationGet) {
 							throw new Error(
 								'Integration config is not available to this app.',
 							)
 						}
-						return yield* legacy('readIntegrationRuntimeConfig', () =>
-							readIntegrationRuntimeConfig({
+						return yield* readIntegrationRuntimeConfig({
 								env: self.env,
 								callerContext,
 								integrationGet,
@@ -2598,8 +2587,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 									storageContext: callerContext.storageContext,
 								}).packageStamp,
 								args,
-							}),
-						)
+							})
 					}),
 			})
 		})
@@ -2616,14 +2604,10 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	) {
 		const self = this
 		return Effect.gen(function* () {
-			const { capabilityMap } = yield* legacy(
-				'getCapabilityRegistryForContext',
-				() =>
-					getCapabilityRegistryForContext({
+			const { capabilityMap } = yield* getCapabilityRegistryForContext({
 						env: self.env,
 						callerContext,
-					}),
-			)
+					})
 			const capability = capabilityMap[input.name]
 			if (!capability) {
 				throw (
@@ -2634,8 +2618,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			const invoke = () =>
 				capability.handler(input.args, { env: self.env, callerContext })
 			const grantedPackageIds = new Set(self.ctx.props.packageStorageGrantIds)
-			return yield* legacy('runAsSandboxCall', () =>
-				runAsSandboxCall(
+			return yield* runAsSandboxCall(
 					boundPackageId?.trim()
 						? null
 						: {
@@ -2647,8 +2630,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 						runWithSecretAuthorityScope(grantedPackageIds, () =>
 							runWithCurrentSecretAuthority(boundPackageId, invoke),
 						),
-				),
-			)
+				)
 		})
 	}
 
@@ -2752,14 +2734,12 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		return Effect.gen(function* () {
 			const { orgSlug, kodyId } = self.ctx.props
 			if (!orgSlug) return null
-			return yield* legacy('findLivePackageAppOauthGrant', () =>
-				findLivePackageAppOauthGrant({
+			return yield* findLivePackageAppOauthGrant({
 					db: self.env.APP_DB,
 					personId: visitor.userId,
 					orgUsername: orgSlug.toLowerCase(),
 					kodyId,
-				}),
-			)
+				})
 		})
 	}
 
@@ -3437,8 +3417,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				storageId: self.ctx.props.packageId,
 				visitTicket: input.visitTicket,
 				run: (callerContext) =>
-					legacy('resolveCredential', () =>
-						resolveCredential({
+					resolveCredential({
 							env: self.env,
 							orgId: ownerIdFromCaller(callerContext),
 							actor: callerContext.request,
@@ -3452,7 +3431,6 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 								...(input.access ? { access: input.access } : {}),
 							},
 						}),
-					),
 			})
 		})
 	}
@@ -3494,13 +3472,11 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				resolved.packageId &&
 				self.ctx.props.packageSecretRefKey
 			) {
-				const issued = yield* legacy('issuePackageSecretRef', () =>
-					issuePackageSecretRef({
+				const issued = yield* issuePackageSecretRef({
 						refKey: self.ctx.props.packageSecretRefKey,
 						packageId: resolved.packageId,
 						alias: resolved.alias ?? input.alias,
-					}),
-				)
+					})
 				value = buildSecretPlaceholder({
 					name: resolved.name,
 					scope: 'package',
@@ -4008,19 +3984,15 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		const self = this
 		return Effect.gen(function* () {
 			const callerContext = yield* self.createCallerContext(null, visitTicket)
-			const source = yield* legacy('getEntitySourceById', () =>
-				getEntitySourceById(self.env.APP_DB, self.ctx.props.sourceId),
-			)
-			const needs = yield* legacy('loadPublishedCredentialNeeds', () =>
-				loadPublishedCredentialNeeds({
+			const source = yield* getEntitySourceById(self.env.APP_DB, self.ctx.props.sourceId)
+			const needs = yield* loadPublishedCredentialNeeds({
 					env: self.env,
 					userId: self.ctx.props.userId,
 					sourceId: self.ctx.props.sourceId,
 					// The needs of the commit the app runs, not one held for approval.
 					source: source ? toUnheldSourceView(source) : null,
 					request: callerContext.request,
-				}),
-			)
+				})
 			return needs.find((need) => need.key === credentialKey)?.supplier ?? null
 		})
 	}
@@ -4163,11 +4135,9 @@ export const createPackageAppWorkerId = Effect.fn(
 		([modulePath, moduleValue]) =>
 			typeof moduleValue === 'string'
 				? Effect.succeed([modulePath, moduleValue] as const)
-				: legacy('sha256Hex', () =>
-						sha256Hex(
+				: sha256Hex(
 							workerLoaderModuleBytes(moduleValue as WorkerLoaderModule),
-						),
-					).pipe(
+						).pipe(
 						Effect.map((digest) => [modulePath, `sha256:${digest}`] as const),
 					),
 		{ concurrency: 'unbounded' },
@@ -4368,13 +4338,11 @@ const buildPackageAppPublicContext = Effect.fnUntraced(function* (input: {
 	}
 	// Background/synthetic callers get the canonical hosted URL, the same one
 	// non-app runs read in packageContext.
-	const canonical = yield* legacy('resolveCanonicalPackageAppLocation', () =>
-		resolveCanonicalPackageAppLocation({
+	const canonical = yield* resolveCanonicalPackageAppLocation({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			packageName: input.savedPackage.name,
-		}),
-	)
+		})
 	return { ...canonical, cookiePrefix }
 })
 
@@ -4410,9 +4378,7 @@ const resolvePersistablePackageSource = Effect.fnUntraced(function* (input: {
 	if (input.source?.user_id === input.userId && input.source.repo_id) {
 		return input.source
 	}
-	const source = yield* legacy('getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, input.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) {
 		throw new Error(`Saved package source "${input.sourceId}" was not found.`)
 	}
@@ -4461,8 +4427,7 @@ const resolvePackageAppBundledArtifact = Effect.fnUntraced(function* (input: {
 			sourceFiles,
 			bundleLabel: `Saved package app "${input.savedPackage.kodyId}"`,
 		})
-		return yield* legacy('buildKodyAppBundle', () =>
-			buildKodyAppBundle({
+		return yield* buildKodyAppBundle({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.userId,
@@ -4470,8 +4435,7 @@ const resolvePackageAppBundledArtifact = Effect.fnUntraced(function* (input: {
 				entryPoint: appEntry,
 				rootPackageId: input.savedPackage.id,
 				cacheKey: inMemoryCacheKey,
-			}),
-		)
+			})
 	}
 	const loadedArtifact = yield* loadPublishedBundleArtifactByIdentity({
 		env: input.env,
@@ -4541,8 +4505,7 @@ const resolvePackageAppBundledArtifact = Effect.fnUntraced(function* (input: {
 		sourceFiles,
 		savedPackage: input.savedPackage,
 	})
-	const compiled = yield* legacy('buildKodyAppBundle', () =>
-		buildKodyAppBundle({
+	const compiled = yield* buildKodyAppBundle({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			userId: input.userId,
@@ -4550,8 +4513,7 @@ const resolvePackageAppBundledArtifact = Effect.fnUntraced(function* (input: {
 			entryPoint: rebuildAppEntry,
 			rootPackageId: input.savedPackage.id,
 			cacheKey: inMemoryCacheKey,
-		}),
-	)
+		})
 	const persistableSource = yield* resolvePersistablePackageSource({
 		env: input.env,
 		userId: input.userId,
@@ -4679,8 +4641,7 @@ const buildPackageAppWorkerOptionsUncached = Effect.fnUntraced(function* (
 			),
 		),
 	)
-	const published = yield* legacy('pushServerTiming', () =>
-		pushServerTiming(input.serverTiming, 'appTemplate', () =>
+	const published = yield* pushServerTiming(input.serverTiming, 'appTemplate', () =>
 			runEdge(
 				readPublishedPackageAppWorkerTemplate({
 					env: input.env,
@@ -4688,8 +4649,7 @@ const buildPackageAppWorkerOptionsUncached = Effect.fnUntraced(function* (
 					savedPackage: input.savedPackage,
 				}),
 			),
-		),
-	)
+		)
 	const [bundled, clientArtifact, capabilityAllowance] = yield* Effect.all(
 		[
 			published?.bundled != null
@@ -4736,14 +4696,12 @@ const buildPackageAppWorkerOptionsUncached = Effect.fnUntraced(function* (
 		modules: hydratedModules,
 		dynamicDependencyPackageIds,
 		dynamicDependencyPackageNames,
-	} = yield* legacy('hydrateKodyRuntimeModules', () =>
-		hydrateKodyRuntimeModules({
+	} = yield* hydrateKodyRuntimeModules({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			userId: input.userId,
 			modules: bundled.modules,
-		}),
-	)
+		})
 	const packageStorageGrantIds = [
 		...collectPackageStorageGrantIds({
 			packageContext: {
@@ -4755,13 +4713,11 @@ const buildPackageAppWorkerOptionsUncached = Effect.fnUntraced(function* (
 			dynamicDependencyPackageIds,
 		}),
 	]
-	const packageApps = yield* legacy('resolvePackageAppRunLocations', () =>
-		resolvePackageAppRunLocations({
+	const packageApps = yield* resolvePackageAppRunLocations({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			packageIds: packageStorageGrantIds,
-		}),
-	)
+		})
 	// Per-build capability for the trusted per-package bindings (GHSA-5fv3).
 	// Embedded only in the wrapper's module scope and the bridge props. A
 	// cached build derives it from its cache key so a rebuild after cache
@@ -5028,8 +4984,7 @@ export const buildPackageAppWorker = Effect.fn(
 	// org's usage, since that org pays for its metered work (ADR 0095).
 	const billing = request?.billing ?? null
 	const billedOrgId = billedOrgIdOf(request, input.userId)
-	yield* legacy('pushServerTiming', () =>
-		pushServerTiming(input.serverTiming, 'usageGate', () =>
+	yield* pushServerTiming(input.serverTiming, 'usageGate', () =>
 			runEdge(
 				Effect.gen(function* () {
 					yield* gatePackageAppUsage({
@@ -5054,10 +5009,8 @@ export const buildPackageAppWorker = Effect.fn(
 					})
 				}),
 			),
-		),
-	)
-	return yield* legacy('pushServerTiming', () =>
-		pushServerTiming(input.serverTiming, 'appLoader', () =>
+		)
+	return yield* pushServerTiming(input.serverTiming, 'appLoader', () =>
 			runEdge(
 				Effect.gen(function* () {
 					const publicContext = yield* buildPackageAppPublicContext(input)
@@ -5067,8 +5020,7 @@ export const buildPackageAppWorker = Effect.fn(
 					)
 					const visitorGrant =
 						visitor && orgSlug
-							? yield* legacy('pushServerTiming', () =>
-									pushServerTiming(input.serverTiming, 'visitorGrant', () =>
+							? yield* pushServerTiming(input.serverTiming, 'visitorGrant', () =>
 										findLivePackageAppOauthGrant({
 											db: input.env.APP_DB,
 											personId: visitor.userId,
@@ -5081,16 +5033,13 @@ export const buildPackageAppWorker = Effect.fn(
 											)
 											return null
 										}),
-									),
-								)
+									)
 							: null
 					if (visitorGrant) {
-						yield* legacy('notePackageAppOauthGrantUse', () =>
-							notePackageAppOauthGrantUse({
+						yield* notePackageAppOauthGrantUse({
 								db: input.env.APP_DB,
 								grant: visitorGrant,
-							}),
-						)
+							})
 					}
 					const requestVisit = yield* createPackageAppRequestVisit({
 						env: input.env,
@@ -5141,10 +5090,7 @@ export const buildPackageAppWorker = Effect.fn(
 						}
 					}
 					let builtHere = false
-					const build = yield* legacy(
-						'packageAppWorkerOptionsCache.getOrCreate',
-						() =>
-							packageAppWorkerOptionsCache.getOrCreate({
+					const build = yield* packageAppWorkerOptionsCache.getOrCreate({
 								cacheKey,
 								create: () =>
 									runEdge(
@@ -5164,8 +5110,7 @@ export const buildPackageAppWorker = Effect.fn(
 											}
 										}),
 									),
-							}),
-					)
+							})
 					yield* assertWorkerModulesWasmAllowed(
 						input.env,
 						build.template.options.modules,
@@ -5250,8 +5195,7 @@ export const buildPackageAppWorker = Effect.fn(
 					}
 				}),
 			),
-		),
-	)
+		)
 })
 
 function packageAppUsageTailProps(input: {

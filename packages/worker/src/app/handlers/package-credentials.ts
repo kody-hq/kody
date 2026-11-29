@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { loadPackageMappingScopeForViewer } from '#app/package-credentials-access.ts'
 import {
 	deliverPlannedEnablementToggle,
@@ -56,15 +55,11 @@ const requirePackageTriggerEnablement = Effect.fn(
 			),
 		)
 	}
-	const enablement = yield* legacy(
-		'package-credentials.requirePackageTriggerEnablement.getEnablementById',
-		() =>
-			getEnablementById({
+	const enablement = yield* getEnablementById({
 				db: input.env.APP_DB,
 				orgId: input.scope.savedPackage.userId,
 				id: input.enablementId,
-			}),
-	)
+			})
 	const notFound = new TriggerEnablementError(
 		'trigger_unknown',
 		`Enablement "${input.enablementId}" was not found for this package trigger.`,
@@ -257,35 +252,24 @@ const applyEnablementActions = Effect.fn(
 	yield* validateEnablementActions(input)
 	for (const action of input.actions) {
 		if (action.state === 'off') {
-			yield* legacy(
-				'package-credentials.applyEnablementActions.disableEnablementForCaller',
-				() =>
-					disableEnablementForCaller({
+			yield* disableEnablementForCaller({
 						env: input.env,
 						request: input.scope.request,
 						enablementId: action.enablementId!,
-					}),
-			)
+					})
 			continue
 		}
 		if (action.narrowTo) {
-			yield* legacy(
-				'package-credentials.applyEnablementActions.narrowEmailCatchAllForCaller',
-				() =>
-					narrowEmailCatchAllForCaller({
+			yield* narrowEmailCatchAllForCaller({
 						env: input.env,
 						request: input.scope.request,
 						enablementId: action.enablementId!,
 						sender: action.narrowTo!,
-					}),
-			)
+					})
 			continue
 		}
 		if (action.createInstance) {
-			const plan = yield* legacy(
-				'package-credentials.applyEnablementActions.planTriggerEnablementForCaller',
-				() =>
-					planTriggerEnablementForCaller({
+			const plan = yield* planTriggerEnablementForCaller({
 						env: input.env,
 						baseUrl: input.scope.baseUrl,
 						request: input.scope.request,
@@ -293,8 +277,7 @@ const applyEnablementActions = Effect.fn(
 						kind: action.trigger.kind,
 						name: action.trigger.name,
 						createInstance: true,
-					}),
-			)
+					})
 			if (plan.enablement) continue
 			const toggle = planEnablementToggle({
 				env: input.env,
@@ -309,34 +292,23 @@ const applyEnablementActions = Effect.fn(
 				from: 'off',
 				to: 'on',
 			})
-			yield* legacy(
-				'package-credentials.applyEnablementActions.runNewEnablementPlans',
-				() =>
-					runNewEnablementPlans({
+			yield* runNewEnablementPlans({
 						db: input.env.APP_DB,
 						plans: [plan],
 						after: plannedEnablementToggleStatements(toggle),
-					}),
-			)
-			yield* legacy(
-				'package-credentials.applyEnablementActions.deliverPlannedEnablementToggle',
-				() => deliverPlannedEnablementToggle(toggle),
-			)
+					})
+			yield* deliverPlannedEnablementToggle(toggle)
 			// The new enablement is committed. Arming is best-effort here: a thrown
 			// error would invite a retry, and a retried createInstance inserts a
 			// second enablement. Turning the trigger on again (without
 			// createInstance) or jobUpdate({ enabled: true }) arms it later.
 			yield* Effect.gen(function* () {
-				yield* legacy(
-					'package-credentials.applyEnablementActions.armCronJobsForCallerEnablementIds',
-					() =>
-						armCronJobsForCallerEnablementIds({
+				yield* armCronJobsForCallerEnablementIds({
 							env: input.env,
 							request: input.scope.request,
 							orgId: input.scope.savedPackage.userId,
 							enablementIds: [plan.enablementId],
-						}),
-				)
+						})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.gen(function* () {
@@ -359,18 +331,14 @@ const applyEnablementActions = Effect.fn(
 			// Validated above: named live enablement already exists for the viewer.
 			continue
 		}
-		yield* legacy(
-			'package-credentials.applyEnablementActions.enableTriggerForCaller',
-			() =>
-				enableTriggerForCaller({
+		yield* enableTriggerForCaller({
 					env: input.env,
 					baseUrl: input.scope.baseUrl,
 					request: input.scope.request,
 					packageIdOrKodyId: input.scope.savedPackage.id,
 					kind: action.trigger.kind,
 					name: action.trigger.name,
-				}),
-		)
+				})
 	}
 })
 
@@ -400,10 +368,7 @@ export const mutatePackageCredentialMappings = Effect.fn(
 	const changes: Array<CredentialMappingChange> = parsed.data.changes ?? []
 	const enablements = parsed.data.enablements ?? []
 	if (changes.length > 0) {
-		const resolved = yield* legacy(
-			'package-credentials.mutatePackageCredentialMappings.resolveMappingChanges',
-			() => resolveMappingChanges(scope, changes),
-		)
+		const resolved = yield* resolveMappingChanges(scope, changes)
 		const errors = resolved.flatMap((change) =>
 			change.error
 				? [
@@ -433,10 +398,7 @@ export const mutatePackageCredentialMappings = Effect.fn(
 			}
 			// Mapping writes before enablement mutations so a failed
 			// mapping does not leave enablements half-applied.
-			yield* legacy(
-				'package-credentials.mutatePackageCredentialMappings.writeMappingChanges',
-				() => writeMappingChanges(scope, resolved),
-			)
+			yield* writeMappingChanges(scope, resolved)
 			if (enablements.length > 0) {
 				yield* applyEnablementActions({ env, scope, actions: enablements })
 			}
@@ -529,21 +491,14 @@ export const mutatePackageCredentialMappings = Effect.fn(
 		)
 		if (outcome3) return outcome3.value
 	}
-	const fresh = yield* legacy(
-		'package-credentials.mutatePackageCredentialMappings.loadPackageMappingScope',
-		() =>
-			loadPackageMappingScope({
+	const fresh = yield* loadPackageMappingScope({
 				env,
 				baseUrl: scope.baseUrl,
 				request: scope.request,
 				savedPackage: scope.savedPackage,
 				canManage: scope.canManage,
-			}),
-	)
+			})
 	return operationResult(
-		yield* legacy(
-			'package-credentials.mutatePackageCredentialMappings.buildPackageCredentialsView',
-			() => buildPackageCredentialsView(fresh),
-		),
+		yield* buildPackageCredentialsView(fresh),
 	)
 })

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -138,14 +137,12 @@ export const loadAccountSecretsSelection = Effect.fn(
 				: null
 	const savedPackages =
 		input.savedPackages ??
-		(yield* legacy('account-secrets-data.listSavedPackagesByUserId', () =>
-			listSavedPackagesByUserId(input.env.APP_DB, {
+		(yield* listSavedPackagesByUserId(input.env.APP_DB, {
 				userId: ownerIdFromCaller({
 					request: input.user.request,
 					user: input.user.mcpUser,
 				}),
-			}),
-		))
+			}))
 	const packageOptions = input.packageOptions ?? toPackageOptions(savedPackages)
 	const packageLookup = toAllowedPackageLookup(savedPackages)
 	const secrets = yield* listAccountSecrets({
@@ -239,8 +236,7 @@ const listAccountSecrets = Effect.fn('account-secrets-data.listAccountSecrets')(
 		)
 		const [userSecrets, packageSecrets] = yield* Effect.all(
 			[
-				legacy('account-secrets-data.listSecrets', () =>
-					listSecrets({
+				listSecrets({
 						env: input.env,
 						userId: ownerIdFromCaller({
 							request: input.user.request,
@@ -248,9 +244,7 @@ const listAccountSecrets = Effect.fn('account-secrets-data.listAccountSecrets')(
 						}),
 						scope: 'user',
 					}),
-				),
-				legacy('account-secrets-data.listPackageSecretsByPackageIds', () =>
-					listPackageSecretsByPackageIds({
+				listPackageSecretsByPackageIds({
 						env: input.env,
 						userId: ownerIdFromCaller({
 							request: input.user.request,
@@ -260,7 +254,6 @@ const listAccountSecrets = Effect.fn('account-secrets-data.listAccountSecrets')(
 							(packageOption) => packageOption.id,
 						),
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -433,13 +426,11 @@ const resolveSecretApprovalView = Effect.fn(
 		if (!input.savedPackageIds.has(approval.packageId)) {
 			return yield* Effect.fail(new Error('Package not found for approval.'))
 		}
-		const secrets = yield* legacy('account-secrets-data.listSecrets', () =>
-			listSecrets({
+		const secrets = yield* listSecrets({
 				env: input.env,
 				userId: input.userId,
 				scope: 'user',
-			}),
-		)
+			})
 		const byName = new Map(
 			secrets
 				.filter((secret) => secret.scope === 'user')
@@ -488,14 +479,12 @@ const resolveSecretApprovalView = Effect.fn(
 		} satisfies SecretApprovalView
 	}
 	if (approval.kind === 'host_bulk') {
-		const secrets = yield* legacy('account-secrets-data.listSecrets', () =>
-			listSecrets({
+		const secrets = yield* listSecrets({
 				env: input.env,
 				userId: input.userId,
 				scope: approval.scope,
 				storageContext: approval.storageContext,
-			}),
-		)
+			})
 		const byName = new Map(
 			secrets
 				.filter((secret) => secret.scope === approval.scope)
@@ -523,14 +512,12 @@ const resolveSecretApprovalView = Effect.fn(
 			currentAllowedPackages: firstSecret?.allowedPackages ?? [],
 		} satisfies SecretApprovalView
 	}
-	const secrets = yield* legacy('account-secrets-data.listSecrets', () =>
-		listSecrets({
+	const secrets = yield* listSecrets({
 			env: input.env,
 			userId: input.userId,
 			scope: approval.scope,
 			storageContext: approval.storageContext,
-		}),
-	)
+		})
 	const secret = secrets.find(
 		(item) => item.name === approval.name && item.scope === approval.scope,
 	)
@@ -569,16 +556,14 @@ const resolveAccountSecretDetail = Effect.fn(
 
 	const selected = input.secrets.find((secret) => secret.id === input.secretId)
 	if (!selected) return null
-	const resolved = yield* legacy('account-secrets-data.resolveSecret', () =>
-		resolveSecret({
+	const resolved = yield* resolveSecret({
 			env: input.env,
 			userId: input.userId,
 			name: parsed.name,
 			scope: parsed.scope,
 			includeExpired: true,
 			storageContext: getSecretContextForAccountSecret(parsed),
-		}),
-	)
+		})
 	return {
 		...selected,
 		value: resolved.found && resolved.value != null ? resolved.value : '',

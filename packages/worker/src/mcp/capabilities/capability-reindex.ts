@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { buildCapabilityEmbedText } from './capability-search.ts'
 import { getCapabilityVectorIndex } from '#worker/vectorize/embedding.ts'
 import {
@@ -33,8 +32,7 @@ export const reindexCapabilityVectors = Effect.fn(
 			metadata: { domain: spec.domain, kind: 'builtin' },
 		}))
 
-	return yield* legacy('reindexVectorCandidateList', () =>
-		reindexVectorCandidateList({
+	return yield* reindexVectorCandidateList({
 			env,
 			index,
 			kind: 'builtin capability',
@@ -42,6 +40,5 @@ export const reindexCapabilityVectors = Effect.fn(
 			afterId: options?.afterId,
 			deadlineMs: options?.deadlineMs,
 			force: options?.force,
-		}),
-	)
+		})
 })

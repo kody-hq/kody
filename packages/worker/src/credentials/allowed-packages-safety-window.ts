@@ -12,7 +12,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	isFeatureGloballyEnabled,
 	isMissingFeatureFlagsTable,
@@ -42,12 +41,10 @@ export const isAllowedPackagesSafetyWindowActive = Effect.fn(
 		return false
 	}
 	return yield* Effect.gen(function* () {
-		return yield* legacy('isFeatureGloballyEnabled', () =>
-			isFeatureGloballyEnabled(
+		return yield* isFeatureGloballyEnabled(
 				input.db,
 				credentialAllowedPackagesSafetyWindowFlagKey,
-			),
-		)
+			)
 	}).pipe(
 		Effect.catchCauseIf(
 			(cause) => !Cause.hasInterruptsOnly(cause),

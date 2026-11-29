@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -59,13 +58,11 @@ export const resolveWebhookHmacSigningSecret = Effect.fn(
 		)
 	}
 	const encrypted = input.endpoint.hmacSecretEncrypted
-	return yield* legacy('secrets.decryptWebhookHmacSecret', () =>
-		decryptWebhookHmacSecret(
+	return yield* decryptWebhookHmacSecret(
 			input.env,
 			encrypted,
 			userWebhookHmacSecretContext(input.userId, input.endpoint.id),
-		),
-	)
+		)
 })
 
 export type WebhookHmacVerificationSecret = {
@@ -189,13 +186,11 @@ export const resolveWebhookHmacVerificationSecrets = Effect.fn(
 
 	if (endpoint.hmacSecretEncrypted) {
 		const hmacEncrypted = endpoint.hmacSecretEncrypted
-		const stored = yield* legacy('secrets.decryptWebhookHmacSecret', () =>
-			decryptWebhookHmacSecret(
+		const stored = yield* decryptWebhookHmacSecret(
 				input.env,
 				hmacEncrypted,
 				userWebhookHmacSecretContext(input.userId, endpoint.id),
-			),
-		).pipe(
+			).pipe(
 			Effect.catch((error) => {
 				if (secrets.length === 0) return Effect.fail(error)
 				console.warn('webhook-stored-secret-decrypt-failed', {
@@ -233,8 +228,7 @@ const resolveDeclaredWebhookSecret = Effect.fn(
 	{ value: string; credentialId: string | null } | null,
 	unknown
 > {
-	return yield* legacy('credentials.resolveCredential', () =>
-		resolveCredential({
+	return yield* resolveCredential({
 			env: input.env,
 			orgId: input.userId,
 			actor: null,
@@ -245,8 +239,7 @@ const resolveDeclaredWebhookSecret = Effect.fn(
 				name: input.secretName,
 				credentialId: input.credentialId ?? undefined,
 			},
-		}),
-	).pipe(
+		}).pipe(
 		Effect.map((resolved) =>
 			resolved.found && resolved.value
 				? { value: resolved.value, credentialId: resolved.credentialId }
@@ -274,13 +267,11 @@ export const mintPackageOwnedWebhookHmacCiphertext = Effect.fn(
 	endpointId: string
 }): Effect.fn.Return<{ plaintext: string; encrypted: string }, unknown> {
 	const plaintext = yield* generateWebhookUrlSecret()
-	const encrypted = yield* legacy('secrets.encryptWebhookHmacSecret', () =>
-		encryptWebhookHmacSecret(
+	const encrypted = yield* encryptWebhookHmacSecret(
 			input.env,
 			plaintext,
 			userWebhookHmacSecretContext(input.userId, input.endpointId),
-		),
-	)
+		)
 	return { plaintext, encrypted }
 })
 
@@ -319,24 +310,20 @@ export const resolveHmacCiphertextForMint = Effect.fn(
 		})).encrypted
 	}
 
-	const resolved = yield* legacy('credentials.resolveCredential', () =>
-		resolveCredential({
+	const resolved = yield* resolveCredential({
 			env: input.env,
 			orgId: input.userId,
 			actor: input.request,
 			packageStamp: attestedPackageStamp(input.packageId),
 			baseUrl: input.baseUrl,
 			credential: { use: 'webhook-secret', name: secretName },
-		}),
-	)
+		})
 	if (!resolved.found || !resolved.value) return undefined
 	const value = resolved.value
 
-	return yield* legacy('secrets.encryptWebhookHmacSecret', () =>
-		encryptWebhookHmacSecret(
+	return yield* encryptWebhookHmacSecret(
 			input.env,
 			value,
 			userWebhookHmacSecretContext(input.userId, input.endpointId),
-		),
-	)
+		)
 })

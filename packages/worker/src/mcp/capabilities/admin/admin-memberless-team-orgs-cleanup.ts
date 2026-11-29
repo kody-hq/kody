@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	cleanupMemberlessTeamOrgs,
@@ -88,16 +87,14 @@ export const adminMemberlessTeamOrgsCleanupCapability = defineDomainCapability(
 					'adminMemberlessTeamOrgsCleanup',
 					Effect.gen(function* () {
 						const actor = yield* resolveActingAdminPerson(ctx)
-						const result = yield* legacy('cleanupMemberlessTeamOrgs', () =>
-							cleanupMemberlessTeamOrgs({
+						const result = yield* cleanupMemberlessTeamOrgs({
 								env: ctx.env,
 								dryRun: args.dryRun,
 								limit: args.limit,
 								orgIds: args.org_ids,
 								actorUserId: actor.stableUserId,
 								actorUsername: actor.username,
-							}),
-						)
+							})
 						return {
 							dryRun: result.dryRun,
 							total: result.total,

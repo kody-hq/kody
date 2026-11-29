@@ -17,7 +17,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -333,13 +332,11 @@ export const readStoredLoginSession = Effect.fn(
 		expires_at: expiresAt,
 	} = row
 	return yield* Effect.gen(function* () {
-		const token = yield* legacy('decryptLoginCredentialSession', () =>
-			decryptLoginCredentialSession(
+		const token = yield* decryptLoginCredentialSession(
 				input.env,
 				encrypted,
 				loginCredentialSessionContext(input),
-			),
-		)
+			)
 		return { sessionId, token, expiresAt }
 	}).pipe(
 		Effect.catchCauseIf(
@@ -460,13 +457,11 @@ const writeSessionUnderLease = Effect.fn(
 	const encrypted =
 		expiresAt === null
 			? null
-			: yield* legacy('encryptLoginCredentialSession', () =>
-					encryptLoginCredentialSession(
+			: yield* encryptLoginCredentialSession(
 						input.env,
 						input.session.token,
 						loginCredentialSessionContext({ ...input, revision }),
-					),
-				)
+					)
 	const guard = replacement
 		? `AND EXISTS (SELECT 1 FROM secret_entries WHERE id = ? AND encrypted_value = ?)`
 		: ''

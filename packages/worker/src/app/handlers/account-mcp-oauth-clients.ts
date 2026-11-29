@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	getOAuthClientHelpers,
 	listUserMcpOauthClients,
@@ -24,10 +23,7 @@ export const loadClientsPayload = Effect.fn(
 	db: D1Database,
 	userId: number,
 ): Effect.fn.Return<AccountMcpOauthClientsLoaderData, unknown> {
-	const clients: Array<UserMcpOauthClientListItem> = yield* legacy(
-		'account-mcp-oauth-clients.loadClientsPayload.listUserMcpOauthClients',
-		() => listUserMcpOauthClients(db, userId),
-	)
+	const clients: Array<UserMcpOauthClientListItem> = yield* listUserMcpOauthClients(db, userId)
 	return {
 		ok: true as const,
 		clients,
@@ -94,17 +90,13 @@ export const createAccountMcpOauthClient = Effect.fn(
 	)
 	if (outcome1) return outcome1.value
 
-	const minted = yield* legacy(
-		'account-mcp-oauth-clients.createAccountMcpOauthClient.mintUserMcpOauthClient',
-		() =>
-			mintUserMcpOauthClient({
+	const minted = yield* mintUserMcpOauthClient({
 				db: env.APP_DB,
 				helpers,
 				userId: user.userId,
 				label: label.label,
 				redirectUris: redirectUris.uris,
-			}),
-	)
+			})
 	if (!minted.ok) {
 		return operationResult(
 			{ ok: false as const, error: minted.error },
@@ -113,10 +105,7 @@ export const createAccountMcpOauthClient = Effect.fn(
 	}
 
 	yield* Effect.forkDetach(
-		legacy(
-			'account-mcp-oauth-clients.createAccountMcpOauthClient.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'oauth',
 					action: 'mcp_oauth_client_create',
@@ -126,7 +115,6 @@ export const createAccountMcpOauthClient = Effect.fn(
 					path: new URL(request.url).pathname,
 					clientId: minted.client.clientId,
 				}),
-		),
 		{ startImmediately: true },
 	)
 	return operationResult({
@@ -173,16 +161,12 @@ export const revokeAccountMcpOauthClient = Effect.fn(
 	)
 	if (outcome2) return outcome2.value
 
-	const revoked = yield* legacy(
-		'account-mcp-oauth-clients.revokeAccountMcpOauthClient.revokeUserMcpOauthClient',
-		() =>
-			revokeUserMcpOauthClient({
+	const revoked = yield* revokeUserMcpOauthClient({
 				db: env.APP_DB,
 				helpers,
 				userId: user.userId,
 				id,
-			}),
-	)
+			})
 	if (!revoked.ok) {
 		return operationResult(
 			{ ok: false as const, error: revoked.error },
@@ -191,10 +175,7 @@ export const revokeAccountMcpOauthClient = Effect.fn(
 	}
 
 	yield* Effect.forkDetach(
-		legacy(
-			'account-mcp-oauth-clients.revokeAccountMcpOauthClient.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'oauth',
 					action: 'mcp_oauth_client_revoke',
@@ -203,7 +184,6 @@ export const revokeAccountMcpOauthClient = Effect.fn(
 					ip: requestIp,
 					path: new URL(request.url).pathname,
 				}),
-		),
 		{ startImmediately: true },
 	)
 	return operationResult({ ok: true as const, revokedClientId: id })

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { adminOperationFailure } from './operation-result.ts'
 import {
 	auditDatabaseFromEnv,
@@ -42,8 +41,7 @@ export const auditSystemEmailAccess = Effect.fn(
 	result?: 'success' | 'failure'
 	reason: string
 }) {
-	yield* legacy('logAuditEvent', () =>
-		logAuditEvent({
+	yield* logAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'admin',
 			action: input.action,
@@ -52,8 +50,7 @@ export const auditSystemEmailAccess = Effect.fn(
 			ip: getRequestIp(input.request) ?? undefined,
 			path: new URL(input.request.url).pathname,
 			reason: input.reason,
-		}),
-	)
+		})
 })
 
 export const deleteAdminSystemEmail = Effect.fn(
@@ -67,9 +64,7 @@ export const deleteAdminSystemEmail = Effect.fn(
 	request: Request
 	messageId: string
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(request, env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(request, env, 'admin')
 	const messageId = submittedMessageId.trim()
 	if (!messageId) {
 		return yield* adminOperationFailure(
@@ -79,13 +74,11 @@ export const deleteAdminSystemEmail = Effect.fn(
 	}
 
 	const tried = yield* Effect.gen(function* () {
-		const deletion = yield* legacy('deleteSystemEmailMessageById', () =>
-			deleteSystemEmailMessageById({
+		const deletion = yield* deleteSystemEmailMessageById({
 				db: env.APP_DB,
 				blobs: env.EMAIL_BLOBS,
 				messageId,
-			}),
-		)
+			})
 		if (!deletion.messageFound) {
 			yield* auditSystemEmailAccess({
 				env,
@@ -149,9 +142,7 @@ export const classifyAdminSystemEmail = Effect.fn(
 	classification?: EmailClassification
 	archived?: boolean
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(request, env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(request, env, 'admin')
 	const messageId = submittedMessageId.trim()
 	if (!messageId) {
 		return yield* adminOperationFailure(
@@ -180,8 +171,7 @@ export const classifyAdminSystemEmail = Effect.fn(
 	const change = { messageId, classification, archived }
 
 	const updated: boolean = yield* Effect.gen(function* () {
-		return yield* legacy('setEmailMessageClassification', () =>
-			setEmailMessageClassification({
+		return yield* setEmailMessageClassification({
 				env,
 				db: env.APP_DB,
 				userId: systemEmailOwnerId,
@@ -194,8 +184,7 @@ export const classifyAdminSystemEmail = Effect.fn(
 								manualEmailClassificationReason(classification),
 						}),
 				archived,
-			}),
-		)
+			})
 	}).pipe(
 		recoverThrown((error) =>
 			Effect.gen(function* () {
@@ -255,9 +244,7 @@ export const blockAdminSystemEmailSender = Effect.fn(
 	request: Request
 	messageId: string
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(request, env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(request, env, 'admin')
 	const messageId = submittedMessageId.trim()
 	if (!messageId) {
 		return yield* adminOperationFailure(
@@ -265,12 +252,10 @@ export const blockAdminSystemEmailSender = Effect.fn(
 			400,
 		)
 	}
-	const message = yield* legacy('getSystemEmailMessageById', () =>
-		getSystemEmailMessageById({
+	const message = yield* getSystemEmailMessageById({
 			db: env.APP_DB,
 			messageId,
-		}),
-	)
+		})
 	const address =
 		message?.direction === 'inbound' && message.fromAddress
 			? normalizeEmailAddress(message.fromAddress)
@@ -295,16 +280,14 @@ export const blockAdminSystemEmailSender = Effect.fn(
 		)
 	}
 	const tried3 = yield* Effect.gen(function* () {
-		const rule = yield* legacy('upsertEmailSenderRule', () =>
-			upsertEmailSenderRule({
+		const rule = yield* upsertEmailSenderRule({
 				db: env.APP_DB,
 				userId: systemEmailOwnerId,
 				kind: 'address',
 				value: address,
 				effect: 'block',
 				note: `Blocked after marking message ${messageId} as spam.`,
-			}),
-		)
+			})
 		yield* auditSystemEmailAccess({
 			env,
 			request,

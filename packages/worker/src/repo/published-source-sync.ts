@@ -82,9 +82,7 @@ const publishedGitIo = <A>(operation: string, work: () => PromiseLike<A>) =>
 
 const ensureWriteAccess = Effect.fn('published-source-sync.ensureWriteAccess')(
 	function* (input: { env: Env; repoId: string }) {
-		const repo = yield* legacy('resolveArtifactSourceRepo', () =>
-			resolveArtifactSourceRepo(input.env, input.repoId),
-		)
+		const repo = yield* resolveArtifactSourceRepo(input.env, input.repoId)
 		const info = yield* publishedGitIo('ArtifactRepo.info', () => repo.info())
 		if (!info?.remote) {
 			return yield* Effect.fail(
@@ -118,8 +116,7 @@ const materializePublishedCommitWorkspace = Effect.fn(
 	const { git, http } = yield* legacy('loadIsomorphicGit', loadIsomorphicGit)
 	const onAuth = () => auth
 
-	const workspace = yield* legacy('runArtifactsGitWithRetry', () =>
-		runArtifactsGitWithRetry(() =>
+	const workspace = yield* runArtifactsGitWithRetry(() =>
 			runEdge(
 				Effect.gen(function* () {
 					const next = createEphemeralGitWorkspace()
@@ -206,8 +203,7 @@ const materializePublishedCommitWorkspace = Effect.fn(
 					return next
 				}),
 			),
-		),
-	)
+		)
 
 	return { git, http, workspace, onAuth, authenticatedRemote }
 })
@@ -454,9 +450,7 @@ export const syncPublishedSourceSnapshotOnly = Effect.fn(
 	if (!input.sourceId || !canSyncPublishedSource(input.env)) {
 		return null
 	}
-	const source = yield* legacy('getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, input.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source) return null
 	if (source.user_id !== input.userId) {
 		return yield* Effect.fail(
@@ -494,26 +488,22 @@ export const syncPublishedSourceSnapshotOnly = Effect.fn(
 	})
 
 	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
-		const snapshot = yield* legacy('writeArtifactSourceSnapshot', () =>
-			writeArtifactSourceSnapshot({
+		const snapshot = yield* writeArtifactSourceSnapshot({
 				env: input.env,
 				repoId: source.repo_id,
 				files: input.files,
-			}),
-		)
+			})
 		if (input.promotePublished === false) {
 			return snapshot.published_commit
 		}
-		yield* legacy('finalizePublishedEntitySource', () =>
-			finalizePublishedEntitySource({
+		yield* finalizePublishedEntitySource({
 				env: input.env,
 				source,
 				publishedCommit: snapshot.published_commit,
 				files: input.files,
 				baseUrl: input.baseUrl,
 				allowLockedPublish: input.allowLockedPublish,
-			}),
-		)
+			})
 		return snapshot.published_commit
 	}
 
@@ -551,9 +541,7 @@ export const syncPublishedSourceSnapshotOnly = Effect.fn(
 			commitOid: newCommit,
 			expectedPublishedCommit: input.expectedPublishedCommit,
 			readPublishedCommit: () =>
-				legacy('getEntitySourceById', () =>
-					getEntitySourceById(input.env.APP_DB, input.sourceId),
-				).pipe(Effect.map((latest) => latest?.published_commit ?? null)),
+				getEntitySourceById(input.env.APP_DB, input.sourceId).pipe(Effect.map((latest) => latest?.published_commit ?? null)),
 			onAuth,
 		})
 	}
@@ -562,16 +550,14 @@ export const syncPublishedSourceSnapshotOnly = Effect.fn(
 		return newCommit
 	}
 
-	yield* legacy('finalizePublishedEntitySource', () =>
-		finalizePublishedEntitySource({
+	yield* finalizePublishedEntitySource({
 			env: input.env,
 			source,
 			publishedCommit: newCommit,
 			files: input.files,
 			baseUrl: input.baseUrl,
 			allowLockedPublish: input.allowLockedPublish,
-		}),
-	)
+		})
 
 	yield* attachPublishGitNoteBestEffort({
 		filesystem: workspace.filesystem,

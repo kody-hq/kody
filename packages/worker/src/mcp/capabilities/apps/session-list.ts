@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -41,12 +40,10 @@ export const sessionListCapability = defineDomainCapability(
 					callerContext: ctx.callerContext,
 					explicitPackageId: args.package_id,
 				})
-				const result = yield* legacy('listSessions', () =>
-					realtimeContext.realtime.listSessions({
+				const result = yield* realtimeContext.realtime.listSessions({
 						facet: args.facet ?? null,
 						topic: args.topic ?? null,
-					}),
-				)
+					})
 				const sessions = Array.isArray(result?.sessions) ? result.sessions : []
 				return {
 					package_id: realtimeContext.savedPackage.id,

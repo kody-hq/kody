@@ -6,7 +6,6 @@
  * With a package loader it also walks the static import closure.
  */
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -58,15 +57,11 @@ export const findCapabilityDeclarationGaps = Effect.fn(
 }): Effect.fn.Return<Array<CapabilityDeclarationFinding>, unknown> {
 	const declared = declaredPackageCapabilities(input.manifest)
 	const findings: Array<CapabilityDeclarationFinding> = []
-	const paths = (yield* legacy('credentials.listScannableModulePaths', () =>
-		listScannableModulePaths(input.sourceFiles),
-	)).sort()
+	const paths = (yield* listScannableModulePaths(input.sourceFiles)).sort()
 	for (const path of paths) {
 		const source = input.sourceFiles[path]
 		if (typeof source !== 'string') continue
-		const parsed = yield* legacy('credentials.parseModule', () =>
-			parseModule(source),
-		)
+		const parsed = yield* parseModule(source)
 		if (!parsed) continue
 		const calls = collectModuleKodyCalls(parsed)
 		const undeclared = [...calls.names]
@@ -103,10 +98,7 @@ export const computeCapabilityClosure = Effect.fn(
 	const selfId = `self:${input.manifest.name}`
 	const own = declaredPackageCapabilities(input.manifest)
 	const imported = new Set<string>()
-	const closure = yield* legacy(
-		'package-codemods.scanPackageAppImportClosure',
-		() =>
-			scanPackageAppImportClosure({
+	const closure = yield* scanPackageAppImportClosure({
 				appPackageId: selfId,
 				appFiles: input.sourceFiles,
 				loadPackage: (packageName) =>
@@ -119,10 +111,7 @@ export const computeCapabilityClosure = Effect.fn(
 									manifest: input.manifest as AuthoredPackageJson,
 								}
 							}
-							const loaded = yield* legacy(
-								'repo.capabilityClosure.loadPackage',
-								() => input.loadPackage(packageName),
-							)
+							const loaded = yield* input.loadPackage(packageName)
 							if (loaded) {
 								for (const name of declaredPackageCapabilities(
 									loaded.manifest,
@@ -133,8 +122,7 @@ export const computeCapabilityClosure = Effect.fn(
 							return loaded
 						}),
 					),
-			}),
-	)
+			})
 	const effective = new Set([...own, ...imported])
 	const covering = input.manifest.kody.app ? own : effective
 	const needed = new Set([
@@ -222,9 +210,7 @@ export const buildCapabilityDeclarationCheck = Effect.fn(
 						overBudget = true
 						return null
 					}
-					return yield* legacy('repo.capabilityClosure.loadPackage', () =>
-						loadPackage(packageName),
-					).pipe(Effect.catch(() => Effect.succeed(null)))
+					return yield* loadPackage(packageName).pipe(Effect.catch(() => Effect.succeed(null)))
 				}),
 			)
 		const closureResult = yield* findClosureGaps({

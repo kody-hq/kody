@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -144,9 +143,7 @@ const decorateCollaborators = Effect.fn(
 	collaborators: ReadonlyArray<PackageCollaboratorView>,
 ) {
 	const request = requireMcpRequest(ctx.callerContext)
-	const access = yield* legacy('computeEffectivePermissions', () =>
-		computeEffectivePermissions({ env: ctx.env, request }),
-	)
+	const access = yield* computeEffectivePermissions({ env: ctx.env, request })
 	const described = yield* describeCollaboratorUnmappableCredentials({
 		env: ctx.env,
 		orgId: managed.orgId,
@@ -177,13 +174,11 @@ const loadManagedPackage = Effect.fn(
 	'access.package-collaborators.loadManagedPackage',
 )(function* (ctx: CapabilityContext, packageId: string) {
 	const request = requireMcpRequest(ctx.callerContext)
-	const savedPackage = yield* legacy('resolveSavedPackage', () =>
-		resolveSavedPackage({
+	const savedPackage = yield* resolveSavedPackage({
 			db: ctx.env.APP_DB,
 			userId: request.org.id,
 			packageIdOrKodyId: packageId.trim(),
-		}),
-	)
+		})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError('Package was not found in this organization.'),
@@ -258,9 +253,7 @@ const resolveCollaboratorSubject: (
 				userId: userIdInput,
 				username,
 			})
-			const membership = yield* legacy('getLiveOrgMembership', () =>
-				getLiveOrgMembership(db, orgId, userId),
-			)
+			const membership = yield* getLiveOrgMembership(db, orgId, userId)
 			if (membership?.role === 'owner' || membership?.role === 'admin') {
 				return yield* Effect.fail(
 					new McpCallerError(
@@ -333,15 +326,13 @@ export const setPackageCollaboratorAccess = Effect.fn(
 				),
 			)
 		}
-		yield* legacy('grantPackageToProfile', () =>
-			grantPackageToProfile({
+		yield* grantPackageToProfile({
 				env: ctx.env,
 				request: requireMcpRequest(ctx.callerContext),
 				packageId: managed.package.id,
 				profileId,
 				preset,
-			}),
-		)
+			})
 		return {
 			managed,
 			subject: { type: 'profile' as const, id: profileId },
@@ -406,13 +397,11 @@ export const packageCollaboratorListCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							const managed = yield* loadManagedPackage(ctx, args.package_id)
-							const listed = yield* legacy('listPackageCollaborators', () =>
-								listPackageCollaborators({
+							const listed = yield* listPackageCollaborators({
 									db: ctx.env.APP_DB,
 									orgId: managed.orgId,
 									packageId: managed.package.id,
-								}),
-							)
+								})
 							const decorated = yield* decorateCollaborators(
 								ctx,
 								managed,
@@ -520,13 +509,11 @@ export const packageCollaboratorSetCapability = defineDomainCapability(
 							const { managed, subject, warnings } =
 								yield* setPackageCollaboratorAccess(args, ctx)
 							const db = ctx.env.APP_DB
-							const listed = yield* legacy('listPackageCollaborators', () =>
-								listPackageCollaborators({
+							const listed = yield* listPackageCollaborators({
 									db,
 									orgId: managed.orgId,
 									packageId: managed.package.id,
-								}),
-							)
+								})
 							const collaborator = listed.collaborators.find(
 								(entry) =>
 									entry.subjectType === subject.type &&
@@ -589,23 +576,19 @@ export const packageCollaboratorRemoveCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							const managed = yield* loadManagedPackage(ctx, args.package_id)
-							const grant = yield* legacy('getGrantById', () =>
-								getGrantById({
+							const grant = yield* getGrantById({
 									db: ctx.env.APP_DB,
 									orgId: managed.orgId,
 									grantId: args.grant_id.trim(),
-								}),
-							)
+								})
 							if (
 								!grant &&
-								(yield* legacy('removePackageProfileGrant', () =>
-									removePackageProfileGrant({
+								(yield* removePackageProfileGrant({
 										db: ctx.env.APP_DB,
 										orgId: managed.orgId,
 										packageId: managed.package.id,
 										grantId: args.grant_id.trim(),
-									}),
-								))
+									}))
 							) {
 								return {
 									grant_id: args.grant_id.trim(),

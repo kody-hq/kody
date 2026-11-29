@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	buildCommunityIconFallbackSvg,
@@ -29,10 +28,7 @@ export const serveIdentityIcon = Effect.fn(
 	logLabel: string
 }) {
 	return yield* Effect.gen(function* () {
-		const { descriptor, object } = yield* legacy(
-			'identity-icon-response.serveIdentityIcon.getIdentityIconObject',
-			() =>
-				getIdentityIconObject({
+		const { descriptor, object } = yield* getIdentityIconObject({
 					env: input.env,
 					repoId: input.repoId,
 					iconCommit: input.iconCommit,
@@ -40,8 +36,7 @@ export const serveIdentityIcon = Effect.fn(
 					leafName: input.leafName,
 					includePackageAppIcon: input.includePackageAppIcon,
 					isServableCommit: input.isServableCommit,
-				}),
-		)
+				})
 		return new Response(object.body, {
 			headers: {
 				'Cache-Control': input.cacheControl ?? identityIconCacheControl,
@@ -58,13 +53,9 @@ export const serveIdentityIcon = Effect.fn(
 				const error = Cause.squash(cause)
 				console.error(`${input.logLabel}-load-failed`, input.repoId, error)
 				const outcome2 = yield* Effect.gen(function* () {
-					const fallback = yield* legacy(
-						'identity-icon-response.serveIdentityIcon.renderCommunityIconFallbackPng',
-						() =>
-							renderCommunityIconFallbackPng(
+					const fallback = yield* renderCommunityIconFallbackPng(
 								identityIconLeafName(input.leafName),
-							),
-					)
+							)
 					return {
 						value: new Response(new Uint8Array(fallback).buffer, {
 							headers: {

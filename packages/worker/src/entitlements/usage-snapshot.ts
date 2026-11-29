@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { utcDayKey, utcWeekStart } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -111,14 +110,10 @@ export const readEntitlementUsageSnapshot = Effect.fn(
 				weeklyResources,
 				includeStorageBytes: true,
 			}),
-			legacy(
-				'usage-snapshot.readEntitlementUsageSnapshot.listUserStorageBucketEstimates',
-				() =>
-					listUserStorageBucketEstimates({
+			listUserStorageBucketEstimates({
 						env: input.env,
 						userId: input.usageUserId,
 					}),
-			),
 			Effect.all(
 				nonMeterResources.map(
 					Effect.fn('usage-snapshot.readResourceUsage')(function* (resource) {

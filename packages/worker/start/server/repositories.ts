@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { createServerFn } from '@tanstack/react-start'
 import { routes } from '#universal/routes.ts'
@@ -42,13 +41,11 @@ export const loadRepositoryCreatePage = createServerFn({ method: 'GET' })
 					section: 'repositories',
 					returnTo: pathname,
 				})
-				const payload = yield* legacy('loadRepositoryCreateOptions', () =>
-					loadRepositoryCreateOptions({
+				const payload = yield* loadRepositoryCreateOptions({
 						env: bindings,
 						request,
 						user,
-					}),
-				)
+					})
 				return {
 					payload,
 					head: loadDocumentHead('orgRepositoryNew', pathname),
@@ -83,9 +80,7 @@ export const createRepository = createServerFn({ method: 'POST' })
 					)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						return yield* legacy('createWebsiteRepository', () =>
-							createWebsiteRepository({ ...context, ...data }),
-						)
+						return yield* createWebsiteRepository({ ...context, ...data })
 					}),
 				)
 			}),

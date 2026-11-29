@@ -72,8 +72,7 @@ const readModule = Effect.fn('publish-offload.persist-uploaded.readModule')(
 		const parts: Array<Uint8Array> = []
 		let size = 0
 		for (const chunk of input.entry.chunks) {
-			const bytes = yield* legacy('publish_build_blob.get', () =>
-				withDeadline(
+			const bytes = yield* withDeadline(
 					{ label: 'publish_build_blob.get', timeoutMs: outboundTimeoutMs.r2 },
 					() =>
 						input.bucket
@@ -83,8 +82,7 @@ const readModule = Effect.fn('publish-offload.persist-uploaded.readModule')(
 									? object.arrayBuffer().then((buf) => new Uint8Array(buf))
 									: null,
 							),
-				),
-			)
+				)
 			if (!bytes) {
 				return yield* Effect.fail(
 					new PublishBuildVerificationError(
@@ -345,14 +343,10 @@ export const persistUploadedPublishBuild = Effect.fn(
 			const isWasmAllowed = () =>
 				wasmAllowed !== undefined
 					? Effect.succeed(wasmAllowed)
-					: legacy(
-							'package-wasm-flag.isPackageWasmModulesEnabledForOwner',
-							() =>
-								isPackageWasmModulesEnabledForOwner(
+					: isPackageWasmModulesEnabledForOwner(
 									input.env.APP_DB,
 									input.userId,
-								),
-						).pipe(
+								).pipe(
 							Effect.tap((allowed) =>
 								Effect.sync(() => {
 									wasmAllowed = allowed
@@ -388,8 +382,7 @@ export const persistUploadedPublishBuild = Effect.fn(
 				const dependencies =
 					target.bundleKind === 'app-client'
 						? []
-						: yield* legacy('publish_build.resolve_dependencies', () =>
-								withDeadline(
+						: yield* withDeadline(
 									{
 										label: 'publish_build.resolve_dependencies',
 										timeoutMs: publishBuildDependencyResolveDeadlineMs,
@@ -404,8 +397,7 @@ export const persistUploadedPublishBuild = Effect.fn(
 											importNodesCache,
 											loadedPackages,
 										}),
-								),
-							)
+								)
 				yield* endStep('resolve-dependencies')
 				const linkedImports =
 					target.bundleKind === 'app-client'
@@ -454,8 +446,7 @@ export const persistUploadedPublishBuild = Effect.fn(
 					}),
 				})
 			}
-			const results = yield* legacy('publish_build.write_artifacts', () =>
-				withDeadline(
+			const results = yield* withDeadline(
 					{
 						label: 'publish_build.write_artifacts',
 						timeoutMs: publishBuildArtifactWriteDeadlineMs,
@@ -473,8 +464,7 @@ export const persistUploadedPublishBuild = Effect.fn(
 							builtIn: { origin: row.origin, contextName: row.context_name },
 							...createUploadedTargetBuilders(prepared),
 						}),
-				),
-			)
+				)
 			yield* endStep('write-artifacts')
 			const failed = results.filter((result) => !result.ok)
 			if (failed.length > 0) {

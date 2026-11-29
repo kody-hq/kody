@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -143,13 +142,11 @@ export const authorizePersonalMemory: (
 		? (yield* loadPersonEmail(ctx.env.APP_DB, auth.userId)) || ''
 		: auth.email || (yield* loadPersonEmail(ctx.env.APP_DB, auth.userId)) || ''
 	const resolved: PersonalMemoryAuth = { ...auth, email }
-	yield* legacy('authorize', () =>
-		authorize(
+	yield* authorize(
 			{ env: ctx.env, request: resolved.request },
 			permission,
 			memoryId ? orgResource(resolved.request, 'memory', memoryId) : undefined,
-		),
-	)
+		)
 	return resolved
 })
 
@@ -162,12 +159,10 @@ export const personalMemoryReadScope: (
 	ctx: CapabilityContext,
 ) {
 	const auth = yield* authorizePersonalMemory(ctx, 'memory:read')
-	const scope = yield* legacy('loadResourceListScope', () =>
-		loadResourceListScope(
+	const scope = yield* loadResourceListScope(
 			{ env: ctx.env, request: auth.request },
 			'memory:read',
 			'memory',
-		),
-	)
+		)
 	return { auth, scope }
 })

@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { jsonResponse } from '#worker/json-response.ts'
 import {
 	destroyAuthCookie,
@@ -14,18 +13,12 @@ export function createSessionHandler(env: Env) {
 	return ({ request }: { request: Request }) =>
 		runEdge(
 			Effect.gen(function* () {
-				const { session, setCookie } = yield* legacy(
-					'session.createSessionHandler.readAuthSessionResult',
-					() => readAuthSessionResult(request),
-				)
+				const { session, setCookie } = yield* readAuthSessionResult(request)
 				if (!session) {
 					return jsonResponse({ ok: false as const })
 				}
 
-				const loaded = yield* legacy(
-					'session.createSessionHandler.loadSessionInfo',
-					() => loadSessionInfo(request, env, sessionOrgPathname(request)),
-				)
+				const loaded = yield* loadSessionInfo(request, env, sessionOrgPathname(request))
 				if (!loaded.session) {
 					return jsonResponse(
 						{ ok: false as const },
@@ -33,10 +26,7 @@ export function createSessionHandler(env: Env) {
 							headers: {
 								'Set-Cookie':
 									loaded.setCookie ??
-									(yield* legacy(
-										'session.createSessionHandler.destroyAuthCookie',
-										() => destroyAuthCookie(isSecureRequest(request)),
-									)),
+									(yield* destroyAuthCookie(isSecureRequest(request))),
 							},
 						},
 					)

@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 export const joinOrganization = createServerFn({ method: 'POST' })
@@ -20,9 +19,7 @@ export const joinOrganization = createServerFn({ method: 'POST' })
 							'../../src/app/handlers/org-invite-join.ts',
 							() => import('../../src/app/handlers/org-invite-join.ts'),
 						)
-						const result = yield* legacy('joinWebsiteOrganization', () =>
-							joinWebsiteOrganization({ ...context, token }),
-						)
+						const result = yield* joinWebsiteOrganization({ ...context, token })
 						if (!result.data.ok)
 							return yield* Effect.fail(new Error(result.data.error))
 						return {
@@ -55,9 +52,7 @@ export const declineOrganizationInvite = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						return requireOperationResult(
-							yield* legacy('declineWebsiteOrganizationInvite', () =>
-								declineWebsiteOrganizationInvite({ ...context, token }),
-							),
+							yield* declineWebsiteOrganizationInvite({ ...context, token }),
 						)
 					}),
 				)

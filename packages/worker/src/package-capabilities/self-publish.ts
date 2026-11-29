@@ -12,7 +12,6 @@
  * covers the by-name helpers credential-need enforcement does not reach — so
  * self-publish does not wait on that flag.
  */
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Effect from 'effect/Effect'
 import {
@@ -96,9 +95,7 @@ const evaluateTreePackage = Effect.fn(
 	 */
 	flagMemo: object,
 ) {
-	const source = yield* legacy('entity-sources.getEntitySourceById', () =>
-		getEntitySourceById(env.APP_DB, sourceId),
-	)
+	const source = yield* getEntitySourceById(env.APP_DB, sourceId)
 	if (!source?.published_commit) {
 		return {
 			blocker: 'unpublished',
@@ -119,16 +116,12 @@ const evaluateTreePackage = Effect.fn(
 			],
 		} as TreePackageResult
 	}
-	const { manifest } = yield* legacy(
-		'published-source.loadPublishedEntityManifest',
-		() =>
-			loadPublishedEntityManifest({
+	const { manifest } = yield* loadPublishedEntityManifest({
 				env,
 				userId: source.user_id,
 				sourceId,
 				source,
-			}),
-	)
+			})
 	const kody = manifest.kody
 	if (
 		declaresAny(kody.credentials) ||
@@ -149,15 +142,11 @@ const evaluateTreePackage = Effect.fn(
 			})),
 		]
 		// With the flag off, `supplier` is ignored and nothing is visitor-supplied.
-		const suppliersEnabled = yield* legacy(
-			'credentials.isPackageCredentialSuppliersEnabled',
-			() =>
-				isPackageCredentialSuppliersEnabled({
+		const suppliersEnabled = yield* isPackageCredentialSuppliersEnabled({
 					db: env.APP_DB,
 					orgId: source.user_id,
 					request: flagMemo,
-				}),
-		)
+				})
 		const executorNeedCount = suppliersEnabled
 			? slots.filter(
 					(slot) =>
@@ -192,15 +181,13 @@ const evaluateTreePackage = Effect.fn(
 			})),
 		} as TreePackageResult
 	}
-	const needs = yield* legacy('credentials.loadPublishedCredentialNeeds', () =>
-		loadPublishedCredentialNeeds({
+	const needs = yield* loadPublishedCredentialNeeds({
 			env,
 			userId: source.user_id,
 			sourceId,
 			fresh: true,
 			request: flagMemo,
-		}),
-	)
+		})
 	if (needs.length > 0) {
 		const executorNeedCount = needs.filter(
 			(need) => need.supplier === 'executor',
@@ -406,8 +393,7 @@ export const selfPublishPackage = Effect.fn(
 		result: 'success' | 'failure',
 		details: Record<string, unknown>,
 	) =>
-		legacy('org-audit.logOrgAuditEvent', () =>
-			logOrgAuditEvent({
+		logOrgAuditEvent({
 				env,
 				orgId: input.ownerUserId,
 				action: selfPublishAuditAction,
@@ -425,8 +411,7 @@ export const selfPublishPackage = Effect.fn(
 					publishedCommit: input.summary.publishedCommit,
 					...details,
 				},
-			}),
-		).pipe(
+			}).pipe(
 			Effect.catch((error: unknown) =>
 				Effect.sync(() => {
 					console.error('Failed to audit self-publish:', {
@@ -484,18 +469,14 @@ export const selfPublishPackage = Effect.fn(
 		return { ok: false, error } as SelfPublishResult
 	}
 	const resolvedRequestId = requestId
-	const result = yield* legacy(
-		'account-package-approval-requests.approveWentPublicRequest',
-		() =>
-			approveWentPublicRequest({
+	const result = yield* approveWentPublicRequest({
 				env,
 				request: new Request(input.requestUrl),
 				savedPackage,
 				ownerUserId: input.ownerUserId,
 				actorUserId: input.actorUserId,
 				requestId: resolvedRequestId,
-			}),
-	).pipe(
+			}).pipe(
 		Effect.tapError(() => setSelfPublishMark(env, resolvedRequestId, false)),
 	)
 	if (!result.ok) yield* setSelfPublishMark(env, resolvedRequestId, false)
@@ -517,13 +498,11 @@ const mayPublishPackage = Effect.fn(
 	ctx: { env: Env; request: RequestContext | null },
 	pkg: SavedPackageRecord,
 ) {
-	return yield* legacy('authorization.authorizePackageWrite', () =>
-		authorizePackageWrite(
+	return yield* authorizePackageWrite(
 			ctx,
 			{ id: pkg.id, userId: pkg.userId, label: pkg.name },
 			'package:publish',
-		),
-	).pipe(
+		).pipe(
 		Effect.as(true),
 		Effect.catch((error) =>
 			error instanceof AuthorizationError
@@ -570,18 +549,14 @@ export const applyMatchingPinInternetVisible = Effect.fn(
 				'Could not record the request to make this package internet-visible.',
 		} as SelfPublishResult
 	}
-	const applied = yield* legacy(
-		'account-package-approval-requests.approveWentPublicRequest',
-		() =>
-			approveWentPublicRequest({
+	const applied = yield* approveWentPublicRequest({
 				env: input.env,
 				request: new Request(input.requestUrl),
 				savedPackage: input.savedPackage,
 				ownerUserId: input.ownerUserId,
 				actorUserId: input.actorUserId,
 				requestId,
-			}),
-	)
+			})
 	return (
 		applied.ok ? { ok: true } : { ok: false, error: applied.error }
 	) as SelfPublishResult

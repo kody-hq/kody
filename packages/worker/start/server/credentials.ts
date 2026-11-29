@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { PackageCredentialsLoaderData } from '#universal/package-credentials-page.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
@@ -65,15 +64,11 @@ export const loadCredentialsPage = createServerFn({ method: 'GET' })
 					section: 'credentials',
 					returnTo: pathname + search,
 				})
-				const payload: AccountCredentialsResponse = yield* legacy(
-					'loadAccountCredentialsData',
-					() =>
-						loadAccountCredentialsData({
+				const payload: AccountCredentialsResponse = yield* loadAccountCredentialsData({
 							env: bindings,
 							user,
 							selectedId: data.create ? null : (data.credentialId ?? null),
-						}),
-				)
+						})
 				return {
 					payload,
 					head: loadDocumentHead(
@@ -135,14 +130,12 @@ export const loadCredentialApprovalPage = createServerFn({ method: 'GET' })
 					'../../src/app/package-page',
 					() => import('../../src/app/package-page'),
 				)
-				const page = yield* legacy('loadPackagePage', () =>
-					loadPackagePage({
+				const page = yield* loadPackagePage({
 						env: bindings,
 						request,
 						username: data.orgSlug,
 						kodyId: data.kodyId,
-					}),
-				)
+					})
 				if (page.kind === 'redirect')
 					return yield* Effect.fail(
 						redirect({
@@ -158,22 +151,18 @@ export const loadCredentialApprovalPage = createServerFn({ method: 'GET' })
 					'../../universal/credential-contracts.ts',
 					() => import('../../universal/credential-contracts.ts'),
 				)
-				const scope = yield* legacy('loadPackageMappingScopeForViewer', () =>
-					loadPackageMappingScopeForViewer({
+				const scope = yield* loadPackageMappingScopeForViewer({
 						env: bindings,
 						request,
 						user,
 						username: data.orgSlug,
 						kodyId: data.kodyId,
-					}),
-				)
+					})
 				if (!scope) return yield* Effect.fail(notFound())
-				const { view } = yield* legacy('resolveCredentialApproval', () =>
-					resolveCredentialApproval(
+				const { view } = yield* resolveCredentialApproval(
 						scope,
 						parseCredentialApprovalQuery(params),
-					),
-				)
+					)
 				return {
 					payload: { ok: true as const, view },
 					head: loadDocumentHead(
@@ -238,9 +227,7 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 					pathname + search,
 				)
 				const params = { username: data.orgSlug, kodyId: data.kodyId }
-				const page = yield* legacy('loadPackagePage', () =>
-					loadPackagePage({ env: bindings, request, ...params }),
-				)
+				const page = yield* loadPackagePage({ env: bindings, request, ...params })
 				if (page.kind === 'no_access') {
 					const { packageNoAccessResult } = yield* loadServerModule(
 						'./package-no-access.ts',
@@ -252,14 +239,12 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 					'../../src/app/package-credentials-access.ts',
 					() => import('../../src/app/package-credentials-access.ts'),
 				)
-				const scope = yield* legacy('loadPackageMappingScopeForViewer', () =>
-					loadPackageMappingScopeForViewer({
+				const scope = yield* loadPackageMappingScopeForViewer({
 						env: bindings,
 						request,
 						user,
 						...params,
-					}),
-				)
+					})
 				if (page.kind === 'redirect')
 					return yield* Effect.fail(
 						redirect({
@@ -270,9 +255,7 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 				if (page.kind !== 'page' || !page.ownerPackage || !page.viewerIsOwner)
 					return yield* Effect.fail(notFound())
 				const view = scope
-					? yield* legacy('buildPackageCredentialsView', () =>
-							buildPackageCredentialsView(scope),
-						)
+					? yield* buildPackageCredentialsView(scope)
 					: null
 				const payload: PackageCredentialsLoaderData = {
 					ok: true,

@@ -107,14 +107,10 @@ export const loadPendingPackageApprovals = Effect.fn(
 	packageId: string
 	publishedCommit: string | null
 }): Effect.fn.Return<Array<AccountPackagePendingApproval>, unknown> {
-	const pending = yield* legacy(
-		'account-package-approval-requests.listPendingPackageApprovalRequests',
-		() =>
-			listPendingPackageApprovalRequests(input.env.APP_DB, {
+	const pending = yield* listPendingPackageApprovalRequests(input.env.APP_DB, {
 				packageId: input.packageId,
 				ownerUserId: input.ownerUserId,
-			}),
-	)
+			})
 	return pending
 		.filter(
 			(request) =>
@@ -153,31 +149,20 @@ const pinInternetVisibleCapabilitiesAfterNeedsPublish = Effect.fn(
 }): Effect.fn.Return<ApproveCredentialNeedsResult | null, unknown> {
 	if (!input.savedPackage.isInternetVisible) return null
 	const live =
-		(yield* legacy(
-			'account-package-approval-requests.getSavedPackageById',
-			() =>
-				getSavedPackageById(input.env.APP_DB, {
+		(yield* getSavedPackageById(input.env.APP_DB, {
 					userId: input.ownerUserId,
 					packageId: input.savedPackage.id,
-				}),
-		)) ?? input.savedPackage
+				})) ?? input.savedPackage
 	if (!live.isInternetVisible) return null
 	return yield* Effect.gen(function* () {
-		const summary = yield* legacy(
-			'account-package-approval-requests.loadCapabilityApprovalSummary',
-			() =>
-				loadCapabilityApprovalSummary({
+		const summary = yield* loadCapabilityApprovalSummary({
 					env: input.env,
 					ownerUserId: input.ownerUserId as OwnerId,
 					savedPackage: live,
 					requestUrl: input.request.url,
-				}),
-		)
+				})
 		if (!summary.publishedCommit) return null
-		yield* legacy(
-			'account-package-approval-requests.approvePackageCapabilitySet',
-			() =>
-				approvePackageCapabilitySet({
+		yield* approvePackageCapabilitySet({
 					env: input.env,
 					ownerUserId: input.ownerUserId as OwnerId,
 					actorUserId: input.actorUserId,
@@ -186,8 +171,7 @@ const pinInternetVisibleCapabilitiesAfterNeedsPublish = Effect.fn(
 					expectedFingerprint: summary.capabilitySet.fingerprint,
 					enqueueWentPublic: false,
 					recordPin: true,
-				}),
-		)
+				})
 		return null
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
@@ -225,15 +209,11 @@ export const approveCredentialNeedsRequest = Effect.fn(
 	actorUserId: string
 	requestId: string
 }): Effect.fn.Return<ApproveCredentialNeedsResult, unknown> {
-	const approval = yield* legacy(
-		'account-package-approval-requests.getPackageApprovalRequest',
-		() =>
-			getPackageApprovalRequest(input.env.APP_DB, {
+	const approval = yield* getPackageApprovalRequest(input.env.APP_DB, {
 				id: input.requestId,
 				packageId: input.savedPackage.id,
 				ownerUserId: input.ownerUserId,
-			}),
-	)
+			})
 	if (!approval || approval.reason !== 'credential_needs_changed') {
 		return { ok: false, status: 404, error: 'Approval request not found.' }
 	}
@@ -247,24 +227,17 @@ export const approveCredentialNeedsRequest = Effect.fn(
 			error: 'This request was already resolved. Reload the page.',
 		}
 	}
-	const source = yield* legacy(
-		'account-package-approval-requests.getEntitySourceById',
-		() => getEntitySourceById(input.env.APP_DB, input.savedPackage.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.savedPackage.sourceId)
 	if (!source || source.user_id !== input.ownerUserId) {
 		return { ok: false, status: 404, error: 'Package source not found.' }
 	}
 	const supersede = Effect.fn('account-package-approval-requests.supersede')(
 		function* () {
-			yield* legacy(
-				'account-package-approval-requests.resolvePackageApprovalRequest',
-				() =>
-					resolvePackageApprovalRequest(input.env.APP_DB, {
+			yield* resolvePackageApprovalRequest(input.env.APP_DB, {
 						id: approval.id,
 						status: 'superseded',
 						resolvedByUserId: input.actorUserId,
-					}),
-			)
+					})
 			return {
 				ok: false as const,
 				status: 409 as const,
@@ -275,15 +248,11 @@ export const approveCredentialNeedsRequest = Effect.fn(
 	)
 	const approved = Effect.fn('account-package-approval-requests.approved')(
 		function* () {
-			yield* legacy(
-				'account-package-approval-requests.resolvePackageApprovalRequest',
-				() =>
-					resolvePackageApprovalRequest(input.env.APP_DB, {
+			yield* resolvePackageApprovalRequest(input.env.APP_DB, {
 						id: approval.id,
 						status: 'approved',
 						resolvedByUserId: input.actorUserId,
-					}),
-			)
+					})
 			return { ok: true as const }
 		},
 	)
@@ -307,15 +276,11 @@ export const approveCredentialNeedsRequest = Effect.fn(
 	const sessionGone = Effect.fn(
 		'account-package-approval-requests.sessionGone',
 	)(function* () {
-		yield* legacy(
-			'account-package-approval-requests.resolvePackageApprovalRequest',
-			() =>
-				resolvePackageApprovalRequest(input.env.APP_DB, {
+		yield* resolvePackageApprovalRequest(input.env.APP_DB, {
 					id: approval.id,
 					status: 'superseded',
 					resolvedByUserId: input.actorUserId,
-				}),
-		)
+				})
 		return {
 			ok: false as const,
 			status: 409 as const,
@@ -325,14 +290,10 @@ export const approveCredentialNeedsRequest = Effect.fn(
 	})
 	const pausedSession = readPausedSessionPublish(approval.details)
 	if (pausedSession) {
-		const sessionRow = yield* legacy(
-			'account-package-approval-requests.getRepoSessionById',
-			() =>
-				getRepoSessionById(input.env, {
+		const sessionRow = yield* getRepoSessionById(input.env, {
 					userId: ownerIdFromStored(input.ownerUserId),
 					sessionId: pausedSession.sessionId,
-				}),
-		)
+				})
 		if (!sessionRow) return yield* sessionGone()
 		let sessionResult: RepoSessionPublishResult
 		{
@@ -459,10 +420,7 @@ export const approveCredentialNeedsRequest = Effect.fn(
 					)
 				const userId = ownerIdFromStored(input.ownerUserId)
 				const attempt4 = yield* Effect.gen(function* () {
-					yield* legacy(
-						'account-package-approval-requests.rebuildPublishedPackageArtifactsViaRepoSession',
-						() =>
-							rebuildPublishedPackageArtifactsViaRepoSession({
+					yield* rebuildPublishedPackageArtifactsViaRepoSession({
 								env: input.env,
 								rpcSessionId: sessionId,
 								sourceId: source.id,
@@ -470,8 +428,7 @@ export const approveCredentialNeedsRequest = Effect.fn(
 								publishedCommit: approval.pendingCommit,
 								baseUrl,
 								uploadedBuild: { buildId: uploadedBuildId },
-							}),
-					)
+							})
 
 					return { kind: 'continue' } as const
 				}).pipe(
@@ -490,10 +447,7 @@ export const approveCredentialNeedsRequest = Effect.fn(
 								() =>
 									import('#mcp/capabilities/repo/settle-failed-publish-rebuild.ts'),
 							)
-							yield* legacy(
-								'account-package-approval-requests.settleFailedPublishRebuild',
-								() =>
-									settleFailedPublishRebuild({
+							yield* settleFailedPublishRebuild({
 										env: input.env,
 										baseUrl,
 										ownerUserId: userId,
@@ -502,8 +456,7 @@ export const approveCredentialNeedsRequest = Effect.fn(
 										failedCommit: approval.pendingCommit,
 										sentryScope:
 											'package-approval.restore-after-upload-finalize-failure',
-									}),
-							)
+									})
 							return {
 								kind: 'return',
 								value: { ok: false, status: 400, error: message },
@@ -558,15 +511,11 @@ export const approveWentPublicRequest = Effect.fn(
 	actorUserId: string
 	requestId: string
 }): Effect.fn.Return<ApproveWentPublicResult, unknown> {
-	const approval = yield* legacy(
-		'account-package-approval-requests.getPackageApprovalRequest',
-		() =>
-			getPackageApprovalRequest(input.env.APP_DB, {
+	const approval = yield* getPackageApprovalRequest(input.env.APP_DB, {
 				id: input.requestId,
 				packageId: input.savedPackage.id,
 				ownerUserId: input.ownerUserId,
-			}),
-	)
+			})
 	if (!approval || approval.reason !== 'went_public') {
 		return { ok: false, status: 404, error: 'Approval request not found.' }
 	}
@@ -578,23 +527,16 @@ export const approveWentPublicRequest = Effect.fn(
 			error: 'This request was already resolved. Reload the page.',
 		}
 	}
-	const source = yield* legacy(
-		'account-package-approval-requests.getEntitySourceById',
-		() => getEntitySourceById(input.env.APP_DB, input.savedPackage.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.savedPackage.sourceId)
 	if (!source || source.user_id !== input.ownerUserId) {
 		return { ok: false, status: 404, error: 'Package source not found.' }
 	}
 	if (source.published_commit !== approval.baseCommit) {
-		yield* legacy(
-			'account-package-approval-requests.resolvePackageApprovalRequest',
-			() =>
-				resolvePackageApprovalRequest(input.env.APP_DB, {
+		yield* resolvePackageApprovalRequest(input.env.APP_DB, {
 					id: approval.id,
 					status: 'superseded',
 					resolvedByUserId: input.actorUserId,
-				}),
-		)
+				})
 		return {
 			ok: false,
 			status: 409,
@@ -603,27 +545,19 @@ export const approveWentPublicRequest = Effect.fn(
 		}
 	}
 	if (input.savedPackage.isInternetVisible) {
-		yield* legacy(
-			'account-package-approval-requests.resolvePackageApprovalRequest',
-			() =>
-				resolvePackageApprovalRequest(input.env.APP_DB, {
+		yield* resolvePackageApprovalRequest(input.env.APP_DB, {
 					id: approval.id,
 					status: 'approved',
 					resolvedByUserId: input.actorUserId,
-				}),
-		)
+				})
 		return { ok: true }
 	}
-	const summary = yield* legacy(
-		'account-package-approval-requests.loadCapabilityApprovalSummary',
-		() =>
-			loadCapabilityApprovalSummary({
+	const summary = yield* loadCapabilityApprovalSummary({
 				env: input.env,
 				ownerUserId: input.ownerUserId as OwnerId,
 				savedPackage: input.savedPackage,
 				requestUrl: input.request.url,
-			}),
-	)
+			})
 	const { publishedCommit } = summary
 	if (!publishedCommit || !summary.fingerprintMatchesApproval) {
 		return {
@@ -635,16 +569,12 @@ export const approveWentPublicRequest = Effect.fn(
 	}
 	// Fingerprint match can be from an older commit; internet-visible needs a
 	// pin row for the current published commit (and its dependency snapshot).
-	const currentPin = yield* legacy(
-		'account-package-approval-requests.findPackageCapabilityApprovalByFingerprint',
-		() =>
-			findPackageCapabilityApprovalByFingerprint(input.env.APP_DB, {
+	const currentPin = yield* findPackageCapabilityApprovalByFingerprint(input.env.APP_DB, {
 				packageId: input.savedPackage.id,
 				ownerUserId: input.ownerUserId,
 				fingerprint: summary.capabilitySet.fingerprint,
 				publishedCommit,
-			}),
-	)
+			})
 	if (!currentPin) {
 		return {
 			ok: false,
@@ -669,50 +599,34 @@ export const approveWentPublicRequest = Effect.fn(
 	// Re-read just before claim so the visibility write can CAS on updated_at.
 	// clearInternetVisible always bumps updated_at when it clears, so a stale
 	// approve cannot re-set isInternetVisible:true after clear completes.
-	const livePackage = yield* legacy(
-		'account-package-approval-requests.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.env.APP_DB, {
+	const livePackage = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.ownerUserId,
 				packageId: input.savedPackage.id,
-			}),
-	)
+			})
 	if (!livePackage) {
 		return { ok: false, status: 404, error: 'Package not found.' }
 	}
 	if (livePackage.isInternetVisible) {
-		yield* legacy(
-			'account-package-approval-requests.resolvePackageApprovalRequest',
-			() =>
-				resolvePackageApprovalRequest(input.env.APP_DB, {
+		yield* resolvePackageApprovalRequest(input.env.APP_DB, {
 					id: approval.id,
 					status: 'approved',
 					resolvedByUserId: input.actorUserId,
-				}),
-		)
+				})
 		return { ok: true }
 	}
 	// Claim the pending row before flipping the flag so a concurrent clear
 	// that supersedes cannot leave internet-visible on with no approval.
-	const resolved = yield* legacy(
-		'account-package-approval-requests.resolvePackageApprovalRequest',
-		() =>
-			resolvePackageApprovalRequest(input.env.APP_DB, {
+	const resolved = yield* resolvePackageApprovalRequest(input.env.APP_DB, {
 				id: approval.id,
 				status: 'approved',
 				resolvedByUserId: input.actorUserId,
-			}),
-	)
+			})
 	if (!resolved) {
-		const current = yield* legacy(
-			'account-package-approval-requests.getPackageApprovalRequest',
-			() =>
-				getPackageApprovalRequest(input.env.APP_DB, {
+		const current = yield* getPackageApprovalRequest(input.env.APP_DB, {
 					id: approval.id,
 					packageId: input.savedPackage.id,
 					ownerUserId: input.ownerUserId,
-				}),
-		)
+				})
 		if (current?.status === 'approved') return { ok: true }
 		return {
 			ok: false,
@@ -720,17 +634,13 @@ export const approveWentPublicRequest = Effect.fn(
 			error: 'This request was already resolved. Reload the page.',
 		}
 	}
-	const changed = yield* legacy(
-		'account-package-approval-requests.updateSavedPackage',
-		() =>
-			updateSavedPackage(input.env.APP_DB, {
+	const changed = yield* updateSavedPackage(input.env.APP_DB, {
 				userId: input.ownerUserId,
 				packageId: input.savedPackage.id,
 				isInternetVisible: true,
 				expectedUpdatedAt: livePackage.updatedAt,
 				audit: optionalOrgAuditWriter(input.env, { userId: input.actorUserId }),
-			}),
-	)
+			})
 	if (!changed) {
 		// Clear (or another writer) won the race after we claimed the request.
 		// Do not re-enqueue: a concurrent clear deliberately withdrew the ask;

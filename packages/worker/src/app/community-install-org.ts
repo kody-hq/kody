@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -55,10 +54,7 @@ export const resolveCommunityInstallOwner = Effect.fn(
 		status: 404 as const,
 		error: `Organization @${orgSlug} was not found.`,
 	}
-	const binding = yield* legacy(
-		'community-install-org.loadOrgBindingForSlug',
-		() => loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, orgSlug),
-	)
+	const binding = yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, orgSlug)
 	if (!binding) return notFound
 	const callerContext = createMcpCallerContext({
 		baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
@@ -74,9 +70,7 @@ export const resolveCommunityInstallOwner = Effect.fn(
 	}
 	if (!callerContext.request) return forbidden
 	const attempt = yield* Effect.gen(function* () {
-		yield* legacy('community-install-org.authorizePackageCreate', () =>
-			authorizePackageCreate({ env, request: callerContext.request }),
-		)
+		yield* authorizePackageCreate({ env, request: callerContext.request })
 
 		return { kind: 'continue' } as const
 	}).pipe(

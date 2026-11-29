@@ -13,7 +13,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	scanPackageCredentials,
@@ -182,12 +181,10 @@ export const loadCredentialAllowedPackagesPublishWarningNotice = Effect.fn(
 	slots?: Record<string, PackageCredentialSlot> | undefined
 }): Effect.fn.Return<string | null, unknown> {
 	return yield* Effect.gen(function* () {
-		const savedPackage = yield* legacy('getSavedPackageById', () =>
-			getSavedPackageById(input.env.APP_DB, {
+		const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.userId,
 				packageId: input.packageId,
-			}),
-		)
+			})
 		if (!savedPackage) return null
 		return yield* buildCredentialAllowedPackagesPublishWarningNotice({
 			env: input.env,
@@ -279,15 +276,13 @@ export const buildCredentialAllowedPackagesPublishWarnings = Effect.fn(
 			allowedPackages: Array<string>
 		}> = []
 		for (const name of secretNames) {
-			const found = yield* legacy('findSecret', () =>
-				findSecret({
+			const found = yield* findSecret({
 					env: input.env,
 					userId: input.userId,
 					name,
 					scope: 'user',
 					storageContext,
-				}),
-			)
+				})
 			if (!found.found || found.scope !== 'user') continue
 			if (found.allowedPackages.length === 0) continue
 			if (found.allowedPackages.includes(input.packageId)) continue
@@ -298,12 +293,10 @@ export const buildCredentialAllowedPackagesPublishWarnings = Effect.fn(
 		const allowedIds = [
 			...new Set(mismatched.flatMap((entry) => entry.allowedPackages)),
 		]
-		const packages = yield* legacy('listSavedPackagesByIds', () =>
-			listSavedPackagesByIds(input.env.APP_DB, {
+		const packages = yield* listSavedPackagesByIds(input.env.APP_DB, {
 				userId: input.userId,
 				packageIds: allowedIds,
-			}),
-		)
+			})
 		const packagesById = new Map(
 			packages.map((saved) => [
 				saved.id,
@@ -311,13 +304,11 @@ export const buildCredentialAllowedPackagesPublishWarnings = Effect.fn(
 			]),
 		)
 
-		const orgSlug = yield* legacy('resolveSecretPageOrgSlug', () =>
-			resolveSecretPageOrgSlug({
+		const orgSlug = yield* resolveSecretPageOrgSlug({
 				db: input.env.APP_DB,
 				userId: input.userId,
 				orgSlug: input.orgSlug,
-			}),
-		)
+			})
 		if (!orgSlug) return []
 
 		return mismatched.map((entry) => ({

@@ -4,7 +4,6 @@
  * mint responses and refused deliveries point to.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { buildCredentialApprovalHref } from '#universal/credential-contracts.ts'
 import type { EnablementRunPlan } from '#worker/enablements/run-gate.ts'
 import { getOrgById } from '#worker/orgs/repo.ts'
@@ -51,9 +50,7 @@ export const describeWebhookNotOn = Effect.fn(
 	plan: EnablementRunPlan
 }): Effect.fn.Return<{ message: string; approvalUrl: string | null }, unknown> {
 	const name = input.endpoint.webhookName
-	const org = yield* legacy('orgs.getOrgById', () =>
-		getOrgById(input.env.APP_DB, String(input.endpoint.userId)),
-	)
+	const org = yield* getOrgById(input.env.APP_DB, String(input.endpoint.userId))
 	const approvalUrl = buildWebhookApprovalUrl({
 		baseUrl: input.baseUrl,
 		orgSlug: org?.slug ?? null,

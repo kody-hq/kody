@@ -1,7 +1,6 @@
 // effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
@@ -146,8 +145,7 @@ export const secretSetManyCapability = defineDomainCapability(
 							storageContext,
 						})
 					}
-					yield* legacy('assertCanSetSecrets', () =>
-						assertCanSetSecrets({
+					yield* assertCanSetSecrets({
 							env: ctx.env,
 							userId: ownerIdFromCaller(ctx.callerContext),
 							baseUrl: ctx.callerContext.baseUrl,
@@ -157,8 +155,7 @@ export const secretSetManyCapability = defineDomainCapability(
 								scope: secret.scope,
 							})),
 							storageContext,
-						}),
-					)
+						})
 					if (parsed.assertOnly) {
 						return {
 							ok: true as const,
@@ -166,8 +163,7 @@ export const secretSetManyCapability = defineDomainCapability(
 							secrets: [],
 						}
 					}
-					const saved = yield* legacy('setSecretsAtomically', () =>
-						setSecretsAtomically({
+					const saved = yield* setSecretsAtomically({
 							env: ctx.env,
 							audit: parsed.secrets.some((secret) => secret.scope === 'user')
 								? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
@@ -186,8 +182,7 @@ export const secretSetManyCapability = defineDomainCapability(
 							})),
 							storageContext,
 							baseUrl: ctx.callerContext.baseUrl,
-						}),
-					)
+						})
 					return {
 						ok: true as const,
 						assertOnly: false,

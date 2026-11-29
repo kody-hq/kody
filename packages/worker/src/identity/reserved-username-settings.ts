@@ -3,7 +3,6 @@ import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	kv as kvEffect,
@@ -134,10 +133,7 @@ export const loadReservedUsernameRecord = Effect.fn(
 )(function* (
 	env: ReservedUsernamesEnv,
 ): Effect.fn.Return<ReservedUsernamesRecord, unknown> {
-	return yield* legacy(
-		'reserved-username-settings.loadReservedUsernameRecord.getOrCreate',
-		() =>
-			reservedUsernameRecords.for(env).getOrCreate({
+	return yield* reservedUsernameRecords.for(env).getOrCreate({
 				cacheKey: reservedUsernameRecordKey,
 				create: () =>
 					runEdge(
@@ -145,8 +141,7 @@ export const loadReservedUsernameRecord = Effect.fn(
 							return yield* loadReservedUsernameRecordUncached(env)
 						}),
 					),
-			}),
-	)
+			})
 })
 
 export const isEffectivelyReservedUsername = Effect.fn(

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -177,18 +176,14 @@ const applySucceededAutoRefillPaymentIntent = Effect.fn(
 				Effect.fn('credit-auto-refill.sendOne')(function* (
 					recipient: typeof target,
 				) {
-					yield* legacy(
-						'credit-auto-refill.sendOne.sendCreditAutoRefilledEmail',
-						() =>
-							sendCreditAutoRefilledEmail({
+					yield* sendCreditAutoRefilledEmail({
 								env: input.env,
 								email: recipient.email,
 								userId: recipient.userId,
 								paymentIntentId: input.intent.id,
 								amountCents: input.intent.amount,
 								balanceMicroUsd: result.balanceMicroUsd,
-							}),
-					)
+							})
 				})(target),
 		}).pipe(
 			Effect.catch((failure) =>
@@ -323,16 +318,12 @@ export const runCreditAutoRefill = Effect.fn(
 						Effect.fn('credit-auto-refill.sendOne')(function* (
 							recipient: typeof target,
 						) {
-							yield* legacy(
-								'credit-auto-refill.sendOne.sendCreditMonthlyCapEmail',
-								() =>
-									sendCreditMonthlyCapEmail({
+							yield* sendCreditMonthlyCapEmail({
 										env: input.env,
 										email: recipient.email,
 										userId: recipient.userId,
 										month,
-									}),
-							)
+									})
 						})(target),
 				}).pipe(
 					Effect.catch((failure) =>

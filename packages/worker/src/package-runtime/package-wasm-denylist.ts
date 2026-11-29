@@ -2,7 +2,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	kv as kvCall,
 	OutboundCallError,
@@ -90,8 +89,7 @@ export const listPackageWasmDenylist = Effect.fn(
 )(function* (
 	env: DenylistEnv,
 ): Effect.fn.Return<Array<PackageWasmDenylistEntry>, unknown> {
-	return yield* legacy('packageWasmDenylist.records', () =>
-		denylistRecords.for(env).getOrCreate({
+	return yield* denylistRecords.for(env).getOrCreate({
 			cacheKey: 'record',
 			create: () => {
 				const kv = env.BUNDLE_ARTIFACTS_KV
@@ -109,16 +107,14 @@ export const listPackageWasmDenylist = Effect.fn(
 					),
 				)
 			},
-		}),
-	)
+		})
 })
 
 /** Denied sha256s from key names alone, so runtime checks skip per-entry reads. */
 export const loadPackageWasmDeniedSha256s = Effect.fn(
 	'package-wasm-denylist.loadPackageWasmDeniedSha256s',
 )(function* (env: DenylistEnv): Effect.fn.Return<ReadonlySet<string>, unknown> {
-	return yield* legacy('packageWasmDenylist.sha256s', () =>
-		deniedSha256s.for(env).getOrCreate({
+	return yield* deniedSha256s.for(env).getOrCreate({
 			cacheKey: 'sha256s',
 			create: () => {
 				const kv = env.BUNDLE_ARTIFACTS_KV
@@ -144,8 +140,7 @@ export const loadPackageWasmDeniedSha256s = Effect.fn(
 					),
 				)
 			},
-		}),
-	)
+		})
 })
 
 function clearDenylistCaches(env: DenylistEnv) {

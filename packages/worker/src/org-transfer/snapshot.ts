@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	durableObject,
@@ -208,10 +207,7 @@ export const loadOrgTransferSnapshot = Effect.fn(
 		[
 			readOrgTransferTableRows(db, input.from.id),
 			readOrgTransferTableRows(db, input.to.id),
-			legacy(
-				'org-transfer/snapshot.loadOrgTransferSnapshot.listJobsForUser',
-				() => jobsData(input.env).listJobsForUser({ userId: input.from.id }),
-			),
+			jobsData(input.env).listJobsForUser({ userId: input.from.id }),
 			d1('org-transfer/snapshot.loadOrgTransferSnapshot.all', () =>
 				db
 					.prepare(

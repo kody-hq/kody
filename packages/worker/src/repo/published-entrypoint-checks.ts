@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { hasTopLevelDefaultExport } from '#worker/module-source.ts'
 import { repoBackedModuleEntrypointExportErrorMessage } from './repo-kody-execution.ts'
@@ -26,9 +25,7 @@ export const collectEntrypointsMissingDefaultExport = Effect.fn(
 				const source = input.snapshot.read(path)
 				return (
 					source != null &&
-					!(yield* legacy('hasTopLevelDefaultExport', () =>
-						hasTopLevelDefaultExport(source),
-					))
+					!(yield* hasTopLevelDefaultExport(source))
 				)
 			}),
 		{ concurrency: 'unbounded' },

@@ -518,28 +518,20 @@ export const resolvePackageAppWorkerBuildInput = Effect.fn(
 			new PackageAppRunsAsUnavailableError(runsAs.reason),
 		)
 	}
-	const savedPackage = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 			userId: input.binding.userId,
 			packageId: input.binding.packageId,
-		}),
-	)
+		})
 	if (!savedPackage || !savedPackage.hasApp) {
 		return yield* Effect.fail(new Error('Saved package app was not found.'))
 	}
-	const packageSource = yield* legacy(
-		'loadServingPackageSourceBySourceId',
-		() =>
-			loadServingPackageSourceBySourceId({
+	const packageSource = yield* loadServingPackageSourceBySourceId({
 				env: input.env,
 				baseUrl: input.binding.baseUrl,
 				userId: input.binding.userId,
 				sourceId: input.binding.sourceId,
-			}),
-	)
-	const personalOrg = yield* legacy('isPersonalOrg', () =>
-		isPersonalOrg(input.env.APP_DB, input.binding.userId),
-	)
+			})
+	const personalOrg = yield* isPersonalOrg(input.env.APP_DB, input.binding.userId)
 	const callerContext = createMcpCallerContext({
 		baseUrl: input.binding.baseUrl,
 		executionOrigin: 'background',
@@ -601,24 +593,18 @@ export const resolvePackageAppWorkerBuildInput = Effect.fn(
 export const resolvePublicRealtimeCommit = Effect.fn(
 	'realtime-session.resolvePublicRealtimeCommit',
 )(function* (input: { env: Env; binding: PackageRealtimeBindingState }) {
-	const savedPackage = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 			userId: input.binding.userId,
 			packageId: input.binding.packageId,
-		}),
-	)
+		})
 	if (!savedPackage) return null
 	const [approvedCommit, source] = yield* Effect.all(
 		[
-			legacy('resolveInternetVisibleApprovedCommit', () =>
-				resolveInternetVisibleApprovedCommit({
+			resolveInternetVisibleApprovedCommit({
 					env: input.env,
 					lookup: { savedPackage, retired: false },
 				}),
-			),
-			legacy('getEntitySourceById', () =>
-				getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
-			),
+			getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -644,12 +630,8 @@ export const resolvePackageAppWorkerCacheKey = Effect.fn(
 	// way the app's HTTP calls are.
 	const [source, personalOrg, runsAs] = yield* Effect.all(
 		[
-			legacy('getEntitySourceById', () =>
-				getEntitySourceById(input.env.APP_DB, input.binding.sourceId),
-			),
-			legacy('isPersonalOrg', () =>
-				isPersonalOrg(input.env.APP_DB, input.binding.userId),
-			),
+			getEntitySourceById(input.env.APP_DB, input.binding.sourceId),
+			isPersonalOrg(input.env.APP_DB, input.binding.userId),
 			loadPackageAppRunsAs({
 				env: input.env,
 				scope: {
@@ -1185,9 +1167,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			// The build input (including its caller identity) outlives a single
 			// event, so re-check suspension per hook; the resolver's short cache
 			// keeps this off the D1 hot path.
-			yield* legacy('resolveBackgroundMcpUser', () =>
-				resolveBackgroundMcpUser(self.env.APP_DB, input.binding.userId),
-			)
+			yield* resolveBackgroundMcpUser(self.env.APP_DB, input.binding.userId)
 			let visitNonce: string | null = null
 			return yield* Effect.gen(function* () {
 				const appWorker = yield* self.getPackageAppWorker(
@@ -1443,13 +1423,11 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		binding: PackageRealtimeBindingState,
 		session: RuntimePackageAppVisitSession,
 	) {
-		return legacy('checkPackageAppVisitSession', () =>
-			checkPackageAppVisitSession({
+		return checkPackageAppVisitSession({
 				env: this.env,
 				session,
 				appId: binding.packageId,
-			}),
-		)
+			})
 	}
 
 	private scheduleAccessAlarm() {
@@ -1882,9 +1860,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private closeSocketsIfOwnerSuspended(binding: PackageRealtimeBindingState) {
 		const self = this
 		return Effect.gen(function* () {
-			const suspended = yield* legacy('resolveBackgroundMcpUser', () =>
-				resolveBackgroundMcpUser(self.env.APP_DB, binding.userId),
-			).pipe(
+			const suspended = yield* resolveBackgroundMcpUser(self.env.APP_DB, binding.userId).pipe(
 				Effect.as(false),
 				Effect.catch((error) => Effect.succeed(isAccountSuspendedError(error))),
 			)

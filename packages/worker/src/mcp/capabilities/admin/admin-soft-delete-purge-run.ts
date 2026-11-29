@@ -88,14 +88,10 @@ export const adminSoftDeletePurgeRunCapability = defineDomainCapability(
 						'adminSoftDeletePurgeRun',
 						Effect.gen(function* () {
 							if (dryRun) {
-								const preview = yield* legacy(
-									'listSoftDeletePurgeCandidates',
-									() =>
-										listSoftDeletePurgeCandidates({
+								const preview = yield* listSoftDeletePurgeCandidates({
 											env: ctx.env,
 											batchSize: args.batchSize,
-										}),
-								)
+										})
 								return {
 									dryRun: true,
 									legacyDryRun: true,
@@ -111,14 +107,12 @@ export const adminSoftDeletePurgeRunCapability = defineDomainCapability(
 									})),
 								}
 							}
-							const result = yield* legacy('pruneSoftDeleted', () =>
-								pruneSoftDeleted({
+							const result = yield* pruneSoftDeleted({
 									env: ctx.env,
 									enableWrites: true,
 									batchSize: args.batchSize,
 									timeBudgetMs: adminSoftDeletePurgeRunTimeBudgetMs,
-								}),
-							)
+								})
 							return result
 						}),
 						{

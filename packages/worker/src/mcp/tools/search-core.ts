@@ -1,6 +1,5 @@
 import { readMonotonicTimeMs } from './tool-timing.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -313,12 +312,10 @@ export const searchUnified = Effect.fn('mcp.searchUnified')(function* (input: {
 		const queryEmbedding = deterministicEmbedding(intent.normalizedQuery)
 		const sharedQueryVector = offline
 			? queryEmbedding
-			: yield* legacy('embedText.searchUnified', () =>
-					(
+			: yield* (
 						input.embedText ??
 						((text) => embedTextForVectorize(input.env, text))
-					)(intent.normalizedQuery),
-				)
+					)(intent.normalizedQuery)
 		return {
 			queryEmbedding,
 			sharedQueryVector,

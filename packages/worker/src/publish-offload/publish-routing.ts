@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -246,15 +245,13 @@ export function publishRouteDeps(input: {
 			Effect.gen(function* () {
 				const [contexts, offload] = yield* Effect.all(
 					[
-						legacy('feature_flags.execution_contexts', () =>
-							withDeadline(
+						withDeadline(
 								{
 									label: 'feature_flags.execution_contexts',
 									timeoutMs: outboundTimeoutMs.d1,
 								},
 								() => isExecutionContextsEnabledFor(db, input.personId, orgId),
 							),
-						),
 						isPublishOffloadEnabledFor(db, input.personId, orgId),
 					],
 					{ concurrency: 'unbounded' },
@@ -263,8 +260,7 @@ export function publishRouteDeps(input: {
 			}),
 		readBoundContext: () =>
 			Effect.gen(function* () {
-				const bytes = yield* legacy('artifacts.read_publish_binding', () =>
-					withDeadline(
+				const bytes = yield* withDeadline(
 						{
 							label: 'artifacts.read_publish_binding',
 							timeoutMs: outboundTimeoutMs.durableObject,
@@ -276,23 +272,20 @@ export function publishRouteDeps(input: {
 								commit: input.commit,
 								filePath: input.source.manifest_path,
 							}),
-					),
-				)
+					)
 				return parsePublishBinding(
 					bytes ? new TextDecoder().decode(bytes) : null,
 				)
 			}),
 		chainMayUseContexts: () =>
 			Effect.gen(function* () {
-				const chain = yield* legacy('execution_context_chain.get', () =>
-					withDeadline(
+				const chain = yield* withDeadline(
 						{
 							label: 'execution_context_chain.get',
 							timeoutMs: outboundTimeoutMs.d1,
 						},
 						() => getChain(db, { orgId, userId: input.personId }),
-					),
-				)
+					)
 				return (
 					chain.strict ||
 					chain.entries.some((entry) => entry.kind === 'context')

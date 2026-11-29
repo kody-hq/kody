@@ -121,45 +121,25 @@ export const buildDurableObjectOwnerMap = Effect.fn(
 	const owners = new Map<string, DurableObjectOwner>()
 	const [users, orgs, buckets, apps] = yield* Effect.all(
 		[
-			outbound(
-				'durable-object-duration-attribution.buildDurableObjectOwnerMap.runD1WithRetry',
-				() =>
-					runD1WithRetry(() =>
-						env.APP_DB.prepare(
-							`SELECT stable_user_id FROM users WHERE deleting_at IS NULL${andLiveDeletedAtSql()}`,
-						).all<{ stable_user_id: OwnerId }>(),
-					),
-				{ timeout: Infinity },
+			runD1WithRetry(() =>
+				env.APP_DB.prepare(
+					`SELECT stable_user_id FROM users WHERE deleting_at IS NULL${andLiveDeletedAtSql()}`,
+				).all<{ stable_user_id: OwnerId }>(),
 			),
-			outbound(
-				'durable-object-duration-attribution.buildDurableObjectOwnerMap.runD1WithRetry',
-				() =>
-					runD1WithRetry(() =>
-						env.APP_DB.prepare(
-							`SELECT id FROM orgs WHERE deleting_at IS NULL${andLiveDeletedAtSql()}`,
-						).all<{ id: OwnerId }>(),
-					),
-				{ timeout: Infinity },
+			runD1WithRetry(() =>
+				env.APP_DB.prepare(
+					`SELECT id FROM orgs WHERE deleting_at IS NULL${andLiveDeletedAtSql()}`,
+				).all<{ id: OwnerId }>(),
 			),
-			outbound(
-				'durable-object-duration-attribution.buildDurableObjectOwnerMap.runD1WithRetry',
-				() =>
-					runD1WithRetry(() =>
-						env.APP_DB.prepare(
-							`SELECT user_id, storage_id, kind FROM user_storage_buckets WHERE deleted_at IS NULL`,
-						).all<{ user_id: OwnerId; storage_id: string; kind: string }>(),
-					),
-				{ timeout: Infinity },
+			runD1WithRetry(() =>
+				env.APP_DB.prepare(
+					`SELECT user_id, storage_id, kind FROM user_storage_buckets WHERE deleted_at IS NULL`,
+				).all<{ user_id: OwnerId; storage_id: string; kind: string }>(),
 			),
-			outbound(
-				'durable-object-duration-attribution.buildDurableObjectOwnerMap.runD1WithRetry',
-				() =>
-					runD1WithRetry(() =>
-						env.APP_DB.prepare(
-							`SELECT user_id, id FROM saved_packages WHERE has_app = 1${andLiveDeletedAtSql()}`,
-						).all<{ user_id: OwnerId; id: string }>(),
-					),
-				{ timeout: Infinity },
+			runD1WithRetry(() =>
+				env.APP_DB.prepare(
+					`SELECT user_id, id FROM saved_packages WHERE has_app = 1${andLiveDeletedAtSql()}`,
+				).all<{ user_id: OwnerId; id: string }>(),
 			),
 		],
 		{ concurrency: 'unbounded' },
@@ -438,24 +418,19 @@ export const writeDurableObjectDurationDay = Effect.fn(
 	pauseMs: number
 }) {
 	const { db, day, updatedAt } = input
-	const existing = yield* outbound(
-		'durable-object-duration-attribution.writeDurableObjectDurationDay.runD1WithRetry',
-		() =>
-			runD1WithRetry(() =>
-				db
-					.prepare(
-						`SELECT user_id, do_class, active_ms, object_count
+	const existing = yield* runD1WithRetry(() =>
+		db
+			.prepare(
+				`SELECT user_id, do_class, active_ms, object_count
 				 FROM durable_object_duration_daily WHERE day = ?`,
-					)
-					.bind(day)
-					.all<{
-						user_id: string
-						do_class: string
-						active_ms: number
-						object_count: number
-					}>(),
-			),
-		{ timeout: Infinity },
+			)
+			.bind(day)
+			.all<{
+				user_id: string
+				do_class: string
+				active_ms: number
+				object_count: number
+			}>(),
 	)
 	const stored = new Map(
 		(existing.results ?? []).map((row) => [
@@ -562,11 +537,7 @@ export const writeDurableObjectDurationDay = Effect.fn(
 		if (index > 0 && input.pauseMs > 0) {
 			yield* Effect.sleep(input.pauseMs)
 		}
-		yield* outbound(
-			'durable-object-duration-attribution.writeDurableObjectDurationDay.runD1WithRetry',
-			() => runD1WithRetry(() => db.batch(batch)),
-			{ timeout: Infinity },
-		)
+		yield* runD1WithRetry(() => db.batch(batch))
 	}
 	return { changed: changed.length, deleted: stale.length }
 })

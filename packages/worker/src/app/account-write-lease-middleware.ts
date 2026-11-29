@@ -53,39 +53,28 @@ export const withAccountRequestWriteLease = Effect.fn(
 	write: () => Promise<T>,
 ): Effect.fn.Return<T | Response, unknown> {
 	const url = new URL(request.url)
-	const auth = yield* legacy(
-		'account-write-lease-middleware.loadResolvedRequestAuth',
-		() => loadResolvedRequestAuth(request, env),
-	)
+	const auth = yield* loadResolvedRequestAuth(request, env)
 	const { user } = auth
 	if (!user)
 		return yield* legacy('account-write-lease-middleware.write', () => write())
 	if (user.accountDeleting) return accountDeletingResponse(409)
 	if (url.pathname.startsWith('/account/')) {
-		const held = yield* legacy(
-			'account-write-lease-middleware.guestHoldWriteError',
-			() =>
-				guestHoldWriteError({
+		const held = yield* guestHoldWriteError({
 					env,
 					baseUrl: url.origin,
 					email: user.email,
 					personId: user.mcpUser.userId,
-				}),
-		)
+				})
 		if (held) return createGuestErrorResponse(held.payload)
 	}
 	return yield* Effect.gen(function* () {
-		return yield* legacy(
-			'account-write-lease-middleware.withAccountWriteLease',
-			() =>
-				withAccountWriteLease({
+		return yield* withAccountWriteLease({
 					db: env.APP_DB,
 					stableUserId: personalOrgIdForPerson(user.mcpUser),
 					holder: `web:${request.method} ${url.pathname}`,
 					env,
 					write,
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.gen(function* () {

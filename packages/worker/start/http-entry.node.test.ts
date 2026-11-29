@@ -1,4 +1,10 @@
 import { expect, test, vi } from 'vitest'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import {
+	d1 as d1Effect,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { firstPartySecurityHeaders } from '../src/app/security-headers.ts'
 import { getEnv } from '../src/app/env.ts'
 import { createHttpRequestHandler } from './http-entry.ts'
@@ -8,11 +14,11 @@ import { fakeReplicatedD1 } from '#worker/test-support/replicated-d1.ts'
 import { testOidcSigningEnv } from '#worker/test-support/oidc-signing-env.ts'
 
 const captureException = vi.fn()
-const renderDocument = vi.fn(async (request: Request) => {
+const renderDocument = vi.fn((request: Request) => {
 	const error = new Error('Renderer unavailable')
 	if (request.headers.get('x-kody-test-reported-error') === '1')
 		markSentryReported(error)
-	throw error
+	return Effect.fail(error)
 })
 const handleRequest = createHttpRequestHandler(renderDocument)
 
@@ -42,7 +48,7 @@ function createEnv(overrides: Record<string, unknown> = {}) {
 
 test('server-function requests reach Start without legacy endpoint authorization', async () => {
 	vi.stubEnv('TSS_SERVER_FN_BASE', '/_serverFn/')
-	const render = vi.fn(async () => new Response('rpc'))
+	const render = vi.fn(() => Effect.succeed(new Response('rpc')))
 	const handle = createHttpRequestHandler(render)
 	const request = new Request('https://example.com/_serverFn/test', {
 		method: 'POST',
@@ -101,7 +107,7 @@ test('local wrangler can boot without production Turnstile and rate limiter bind
 })
 
 test('HTTP boundary dispatches multiple requests from the same env to Start', async () => {
-	const render = vi.fn(async () => Response.json({ ok: true }))
+	const render = vi.fn(() => Effect.succeed(Response.json({ ok: true })))
 	const handle = createHttpRequestHandler(render)
 	const env = createEnv()
 	const first = await handle(new Request('https://example.com/health'), env)
@@ -160,7 +166,7 @@ test('handleRequest skips Sentry when SSR already reported the failure', async (
 })
 
 test('unmapped document requests go to the native renderer with the original URL', async () => {
-	const render = vi.fn(async () => new Response('document'))
+	const render = vi.fn(() => Effect.succeed(new Response('document')))
 	const handle = createHttpRequestHandler(render)
 	const request = new Request(
 		'https://example.com/blog/kody-vs-executor?test=1',
@@ -175,10 +181,10 @@ test('a failed native mutation is never dispatched again to render an error', as
 	vi.stubEnv('TSS_SERVER_FN_BASE', '/_serverFn/')
 	try {
 		let committedWrites = 0
-		const render = vi.fn(async () => {
+		const render = vi.fn(() => Effect.gen(function* () {
 			committedWrites++
-			throw new Error('failed after commit')
-		})
+			return yield* Effect.fail(new Error('failed after commit'))
+		}))
 		const handle = createHttpRequestHandler(render)
 		const response = await handle(
 			new Request('https://example.com/_serverFn/mutation', { method: 'POST' }),
@@ -212,15 +218,17 @@ test.each([200, 301, 403, 500])(
 		vi.stubEnv('TSS_SERVER_FN_BASE', '/_serverFn/')
 		try {
 			const handle = createHttpRequestHandler(
-				async () =>
-					new Response('serialized result', {
+				() =>
+					Effect.succeed(
+						new Response('serialized result', {
 						status,
 						headers: {
 							'Cache-Control': 'public, max-age=3600',
 							Location: '/community/canonical',
 							'Set-Cookie': 'session=refreshed; HttpOnly',
 						},
-					}),
+						}),
+					),
 			)
 			const response = await handle(
 				new Request('https://example.com/_serverFn/read'),
@@ -243,7 +251,7 @@ test('RPC responses advertise APP_COMMIT_SHA for deploy skew recovery', async ()
 	vi.stubEnv('TSS_SERVER_FN_BASE', '/_serverFn/')
 	try {
 		const handle = createHttpRequestHandler(
-			async () => new Response('serialized result'),
+			() => Effect.succeed(new Response('serialized result')),
 		)
 		const response = await handle(
 			new Request('https://example.com/_serverFn/read'),
@@ -260,7 +268,7 @@ test('RPC responses omit X-Kody-Build when APP_COMMIT_SHA is unset', async () =>
 	vi.stubEnv('TSS_SERVER_FN_BASE', '/_serverFn/')
 	try {
 		const handle = createHttpRequestHandler(
-			async () => new Response('serialized result'),
+			() => Effect.succeed(new Response('serialized result')),
 		)
 		const response = await handle(
 			new Request('https://example.com/_serverFn/read'),
@@ -274,7 +282,7 @@ test('RPC responses omit X-Kody-Build when APP_COMMIT_SHA is unset', async () =>
 
 test('document responses are not stamped with X-Kody-Build', async () => {
 	const handle = createHttpRequestHandler(
-		async () => new Response('<html></html>'),
+		() => Effect.succeed(new Response('<html></html>')),
 	)
 	const response = await handle(
 		new Request('https://example.com/blog'),
@@ -285,14 +293,16 @@ test('document responses are not stamped with X-Kody-Build', async () => {
 
 test('canonical document redirects retain their public cache policy', async () => {
 	const handle = createHttpRequestHandler(
-		async () =>
-			new Response(null, {
+		() =>
+			Effect.succeed(
+				new Response(null, {
 				status: 301,
 				headers: {
 					'Cache-Control': 'public, max-age=3600',
 					Location: '/community/canonical',
 				},
-			}),
+				}),
+			),
 	)
 	const response = await handle(
 		new Request('https://example.com/community/old'),
@@ -310,7 +320,11 @@ test('a disconnected cold request keeps shared route initialization alive', asyn
 		finishRendering = resolve
 	})
 	const waitUntil = vi.fn()
-	const handle = createHttpRequestHandler(() => rendering)
+	const handle = createHttpRequestHandler(() =>
+		outbound('httpEntryTest.render', () => rendering, {
+			timeout: Duration.infinity,
+		}),
+	)
 	const response = handle(
 		new Request('https://example.com/health', { signal: controller.signal }),
 		createEnv(),
@@ -328,13 +342,19 @@ test('a mutation then a GET in the same browser reads the write; other browsers 
 	vi.stubEnv('TSS_SERVER_FN_BASE', '/_serverFn/')
 	try {
 		const d1 = fakeReplicatedD1({ enabled: 1, rollout_percent: null })
-		const handle = createHttpRequestHandler(async (request, env) => {
+		const handle = createHttpRequestHandler((request, env) =>
+			d1Effect(
+				'httpEntryTest.renderD1State',
+				() => {
 			const sql = new URL(request.url).pathname.endsWith('revoke')
 				? 'UPDATE revoke'
 				: 'SELECT role'
-			const row = await env.APP_DB.prepare(sql).first<{ member: boolean }>()
-			return new Response(String(row?.member))
-		})
+					return env.APP_DB.prepare(sql).first<{ member: boolean }>()
+				},
+			).pipe(
+				Effect.map((row) => new Response(String(row?.member))),
+			),
+		)
 		const env = createEnv({ APP_DB: d1.db })
 		const call = (path: string, init?: RequestInit) =>
 			handle(new Request(`https://example.com/_serverFn/${path}`, init), env)

@@ -2,7 +2,6 @@ import * as Exit from 'effect/Exit'
 import * as Request from 'effect/Request'
 import * as RequestResolver from 'effect/RequestResolver'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	toPinnedSourceView,
 	toServingSourceView,
@@ -128,9 +127,7 @@ const listPackageSourceRows = (
 	db: D1Database,
 	sourceIds: ReadonlyArray<string>,
 ) =>
-	legacy('runD1WithRetry(listEntitySourcesByIds)', () =>
-		runD1WithRetry(() => listEntitySourcesByIds(db, sourceIds)),
-	)
+	runD1WithRetry(() => listEntitySourcesByIds(db, sourceIds))
 
 const packageSourceRowResolver = RequestResolver.makeGrouped<
 	PackageSourceRowRequest,
@@ -201,9 +198,7 @@ export const loadPackageSourceRowsForUser = Effect.fn(
 	const [singleId] = uniqueIds
 	const rows =
 		uniqueIds.length === 1 && singleId
-			? yield* legacy('runD1WithRetry(getEntitySourceById)', () =>
-					runD1WithRetry(() => getEntitySourceById(input.env.APP_DB, singleId)),
-				).pipe(Effect.map((row) => (row ? [row] : [])))
+			? yield* runD1WithRetry(() => getEntitySourceById(input.env.APP_DB, singleId)).pipe(Effect.map((row) => (row ? [row] : [])))
 			: yield* listPackageSourceRows(input.env.APP_DB, uniqueIds)
 	const byId = new Map<string, EntitySourceRow>()
 	for (const row of rows) {
@@ -254,14 +249,12 @@ const loadPackageSourceUncached = Effect.fn('source.loadPackageSourceUncached')(
 		source: EntitySourceRow
 	}): Effect.fn.Return<LoadedPackageSource, unknown> {
 		void input.baseUrl
-		const published = yield* legacy('loadPublishedEntitySource', () =>
-			loadPublishedEntitySource({
+		const published = yield* loadPublishedEntitySource({
 				env: input.env,
 				userId: input.userId,
 				sourceId: input.source.id,
 				source: input.source,
-			}),
-		)
+			})
 		return finalizeLoadedSource({
 			source: input.source,
 			manifest: parsePackageManifest({
@@ -465,14 +458,12 @@ export const loadPackageManifestForSource = Effect.fn(
 		source,
 	})
 	if (!cacheKey) {
-		const published = yield* legacy('loadPublishedEntityManifest', () =>
-			loadPublishedEntityManifest({
+		const published = yield* loadPublishedEntityManifest({
 				env: input.env,
 				userId: input.userId,
 				sourceId: source.id,
 				source,
-			}),
-		)
+			})
 		return Object.freeze({
 			source,
 			manifest: parsePackageManifest({
@@ -485,14 +476,12 @@ export const loadPackageManifestForSource = Effect.fn(
 		cacheKey,
 		create: () =>
 			Effect.gen(function* () {
-				const published = yield* legacy('loadPublishedEntityManifest', () =>
-					loadPublishedEntityManifest({
+				const published = yield* loadPublishedEntityManifest({
 						env: input.env,
 						userId: input.userId,
 						sourceId: source.id,
 						source,
-					}),
-				)
+					})
 				return Object.freeze({
 					source,
 					manifest: parsePackageManifest({

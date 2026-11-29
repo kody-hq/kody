@@ -4,7 +4,6 @@ import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outbound,
@@ -163,13 +162,11 @@ export class MailboxMaintenanceCommands {
 			const ownerId = this.store.getOwnerId()
 			if (!ownerId) return
 			yield* Effect.gen({ self: this }, function* () {
-				yield* legacy('syncProviderIndexRepairOwnerHealth', () =>
-					syncProviderIndexRepairOwnerHealth({
+				yield* syncProviderIndexRepairOwnerHealth({
 						db: this.env.APP_DB,
 						userId: ownerId,
 						status: getMailboxProviderIndexRepairStatus(this.ctx.storage.sql),
-					}),
-				)
+					})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.sync(() => {

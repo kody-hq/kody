@@ -1,7 +1,6 @@
 // effect-edge: Cloudflare RPC and lifecycle callbacks
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type {
@@ -44,10 +43,7 @@ class JobsHostEntrypoint
 	runDueJobsForUser(input: { userId: OwnerId }): Promise<RunDueJobsResult> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
-				return yield* legacy(
-					'jobs-host.runDueJobsForUser.runWithDynamicWorkerEvaluationBudget',
-					() =>
-						runWithDynamicWorkerEvaluationBudget(() =>
+				return yield* runWithDynamicWorkerEvaluationBudget(() =>
 							runEdge(
 								Effect.gen({ self: this }, function* () {
 									return yield* runDueJobsForUser({
@@ -60,8 +56,7 @@ class JobsHostEntrypoint
 									})
 								}),
 							),
-						),
-				)
+						)
 			}),
 		)
 	}
@@ -71,10 +66,7 @@ class JobsHostEntrypoint
 	}): Promise<SettleHungDueJobsResult> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
-				return yield* legacy(
-					'jobs-host.settleHungDueJobsForUser.runWithDynamicWorkerEvaluationBudget',
-					() =>
-						runWithDynamicWorkerEvaluationBudget(() =>
+				return yield* runWithDynamicWorkerEvaluationBudget(() =>
 							runEdge(
 								Effect.gen({ self: this }, function* () {
 									return yield* settleHungDueJobsForUser({
@@ -83,8 +75,7 @@ class JobsHostEntrypoint
 									})
 								}),
 							),
-						),
-				)
+						)
 			}),
 		)
 	}
@@ -97,10 +88,7 @@ class JobsHostEntrypoint
 	}): Promise<RunJobNowResult> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
-				return yield* legacy(
-					'jobs-host.runJobNow.runWithDynamicWorkerEvaluationBudget',
-					() =>
-						runWithDynamicWorkerEvaluationBudget(() =>
+				return yield* runWithDynamicWorkerEvaluationBudget(() =>
 							runEdge(
 								Effect.gen({ self: this }, function* () {
 									return yield* runJobNow({
@@ -114,8 +102,7 @@ class JobsHostEntrypoint
 									})
 								}),
 							),
-						),
-				)
+						)
 			}),
 		)
 	}
@@ -125,10 +112,7 @@ class JobsHostEntrypoint
 	): Promise<'completed' | 'd1_lock_contention' | 'failed'> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
-				return yield* legacy(
-					'jobs-host.runScheduledLane.runWithDynamicWorkerEvaluationBudget',
-					() =>
-						runWithDynamicWorkerEvaluationBudget(() =>
+				return yield* runWithDynamicWorkerEvaluationBudget(() =>
 							runEdge(
 								Effect.gen({ self: this }, function* () {
 									return yield* runScheduledLaneWithFailureIsolation({
@@ -137,8 +121,7 @@ class JobsHostEntrypoint
 									})
 								}),
 							),
-						),
-				)
+						)
 			}),
 		)
 	}
@@ -147,10 +130,7 @@ class JobsHostEntrypoint
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
 				return pacedRestoreDrillCheckpointFromProgress(
-					yield* legacy(
-						'jobs-host.readD1PacedRestoreDrillCheckpoint.readLatestD1PacedRestoreDrill',
-						() => readLatestD1PacedRestoreDrill(this.env.APP_DB),
-					),
+					yield* readLatestD1PacedRestoreDrill(this.env.APP_DB),
 				)
 			}),
 		)

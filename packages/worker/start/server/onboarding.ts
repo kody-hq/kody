@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getStartRequestEnv } from './request-env.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { pickOnboardingAgentChooser } from '#universal/onboarding-mcp-clients.ts'
@@ -40,9 +39,7 @@ export const loadOnboarding = createServerFn({ method: 'GET' }).handler(() =>
 			const bindings = getStartRequestEnv()
 			setAuthSessionSecret(bindings.COOKIE_SECRET)
 			const request = getRequest()
-			const { payload } = yield* legacy('readOnboardingPageData', () =>
-				readOnboardingPageData(bindings, request),
-			)
+			const { payload } = yield* readOnboardingPageData(bindings, request)
 			return {
 				payload,
 				onboardingAgentChooser: pickOnboardingAgentChooser(),

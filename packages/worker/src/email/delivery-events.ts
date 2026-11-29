@@ -137,8 +137,7 @@ export const processCloudflareEmailDeliveryEvent = Effect.fn(
 			message: null,
 		}
 	}
-	const result = yield* legacy('recordProviderEmailDeliveryEvent', () =>
-		recordProviderEmailDeliveryEvent({
+	const result = yield* recordProviderEmailDeliveryEvent({
 			env: input.env,
 			reportingEnv: input.reportingEnv,
 			providerMessageId: providerEvent.payload.messageId,
@@ -158,8 +157,7 @@ export const processCloudflareEmailDeliveryEvent = Effect.fn(
 				complaint: providerEvent.payload.complaint ?? null,
 				metadata: providerEvent.metadata,
 			},
-		}),
-	)
+		})
 	if (result.outcome !== 'unmatched') {
 		// Only the status that actually won latest-delivery writes should
 		// mutate cooldowns / rejecting providers. Stale and duplicate
@@ -200,8 +198,7 @@ export const processCloudflareEmailDeliveryEvent = Effect.fn(
 	// recipient. Verification and password-reset mail is also in the
 	// transactional index, which keeps owning its side effects; the system
 	// record still counts the hard bounce toward full suppression.
-	const systemSend = yield* legacy('recordSystemEmailSendDeliveryEvent', () =>
-		recordSystemEmailSendDeliveryEvent({
+	const systemSend = yield* recordSystemEmailSendDeliveryEvent({
 			db: input.env.APP_DB,
 			providerMessageId: providerEvent.payload.messageId,
 			recipient: providerEvent.payload.recipient,
@@ -211,8 +208,7 @@ export const processCloudflareEmailDeliveryEvent = Effect.fn(
 			smtpEnhancedStatusCode:
 				providerEvent.payload.delivery.smtpEnhancedStatusCode,
 			smtpStatusCode: providerEvent.payload.delivery.smtpStatusCode,
-		}),
-	)
+		})
 	if (systemSend.outcome === 'recorded' && systemSend.suppressed) {
 		console.warn('system-email-recipient-suppressed', {
 			kind: systemSend.send.kind,
@@ -220,10 +216,7 @@ export const processCloudflareEmailDeliveryEvent = Effect.fn(
 		})
 	}
 
-	const transactional = yield* legacy(
-		'recordTransactionalEmailDeliveryEvent',
-		() =>
-			recordTransactionalEmailDeliveryEvent({
+	const transactional = yield* recordTransactionalEmailDeliveryEvent({
 				db: input.env.APP_DB,
 				providerMessageId: providerEvent.payload.messageId,
 				deliveryStatus: providerEvent.payload.delivery.status,
@@ -231,8 +224,7 @@ export const processCloudflareEmailDeliveryEvent = Effect.fn(
 				smtpResponse: providerEvent.payload.delivery.smtpResponse,
 				smtpEnhancedStatusCode:
 					providerEvent.payload.delivery.smtpEnhancedStatusCode,
-			}),
-	)
+			})
 	if (transactional.outcome === 'stale') {
 		// Ackable: out-of-order against an already-written verification
 		// status. Must not fall through as mailbox `unmatched` (queue retry).

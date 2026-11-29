@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -162,13 +161,11 @@ export const computePackageCapabilitySet = Effect.fn(
 		Effect.gen(function* () {
 			const existing = reachableByPackage.get(packageId)
 			if (existing) return existing
-			const raw = yield* legacy('credentials.listOrgReachableCredentials', () =>
-				listOrgReachableCredentials({
+			const raw = yield* listOrgReachableCredentials({
 					db: input.env.APP_DB,
 					orgId: input.ownerUserId,
 					packageId,
-				}),
-			)
+				})
 			const next = liveUsableCredentials(raw)
 			reachableByPackage.set(packageId, next)
 			return next
@@ -189,13 +186,11 @@ export const computePackageCapabilitySet = Effect.fn(
 		// and its mappings are stored against those keys on the root package.
 		needs:
 			input.rootCredentialNeeds ??
-			(yield* legacy('credentials.loadPublishedCredentialNeeds', () =>
-				loadPublishedCredentialNeeds({
+			(yield* loadPublishedCredentialNeeds({
 					env: input.env,
 					userId: input.ownerUserId,
 					sourceId: input.sourceId,
-				}),
-			)),
+				})),
 	})
 
 	yield* appendAnonymousRealtimeEntry({
@@ -244,26 +239,18 @@ export const computePackageCapabilitySet = Effect.fn(
 		})
 	}
 
-	const profileGrants = yield* legacy(
-		'package-app-profile.loadPackageAppProfileGrantNeeds',
-		() =>
-			loadPackageAppProfileGrantNeeds({
+	const profileGrants = yield* loadPackageAppProfileGrantNeeds({
 				db: input.env.APP_DB,
 				orgId: input.ownerUserId,
 				packageId: input.packageId,
 				commit: input.publishedCommit,
-			}),
-	)
-	const siteRole = yield* legacy(
-		'package-app-profile.loadPackageAppProfileSiteRoleNeed',
-		() =>
-			loadPackageAppProfileSiteRoleNeed({
+			})
+	const siteRole = yield* loadPackageAppProfileSiteRoleNeed({
 				db: input.env.APP_DB,
 				orgId: input.ownerUserId,
 				packageId: input.packageId,
 				commit: input.publishedCommit,
-			}),
-	)
+			})
 	if (siteRole) {
 		entries.push({
 			kind: 'profile-grant',
@@ -329,17 +316,13 @@ const resolveDependencySnapshot = Effect.fn(
 		publishedCommit: input.publishedCommit,
 	})
 
-	const rootManifest = yield* legacy(
-		'package-registry.loadPackageManifestBySourceId',
-		() =>
-			loadPackageManifestBySourceId({
+	const rootManifest = yield* loadPackageManifestBySourceId({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.ownerUserId,
 				sourceId: input.sourceId,
 				commit: input.publishedCommit,
-			}),
-	)
+			})
 	const hasApp = Boolean(rootManifest.manifest.kody.app?.entry?.trim())
 	const fromArtifact = yield* loadDependenciesFromPublishedArtifact({
 		env: input.env,
@@ -380,15 +363,11 @@ const loadDependenciesFromPublishedArtifact = Effect.fn(
 	publishedCommit: string
 	preferKind: 'app' | 'module'
 }) {
-	const rows = (yield* legacy(
-		'published-bundle-artifacts.listPublishedBundleArtifactsBySourceId',
-		() =>
-			listPublishedBundleArtifactsBySourceId(
+	const rows = (yield* listPublishedBundleArtifactsBySourceId(
 				input.env.APP_DB,
 				input.ownerUserId,
 				input.sourceId,
-			),
-	)).filter((row) => row.publishedCommit === input.publishedCommit)
+			)).filter((row) => row.publishedCommit === input.publishedCommit)
 	const preferred = rows.find((row) => row.artifactKind === input.preferKind)
 	if (!preferred) return null
 	const decoded = decodeJsonUnknown(preferred.dependenciesJson)
@@ -446,10 +425,7 @@ const walkDeclaredKodyDependencies = Effect.fn(
 	while (queue.length > 0) {
 		const next = queue.shift()
 		if (!next) continue
-		const loaded = yield* legacy(
-			'package-registry.loadPackageManifestBySourceId',
-			() =>
-				loadPackageManifestBySourceId({
+		const loaded = yield* loadPackageManifestBySourceId({
 					env: input.env,
 					baseUrl: input.baseUrl,
 					userId: input.ownerUserId,
@@ -457,8 +433,7 @@ const walkDeclaredKodyDependencies = Effect.fn(
 					...(next.sourceId === input.sourceId
 						? { commit: input.publishedCommit }
 						: {}),
-				}),
-		)
+				})
 		const names = listKodyPackageDependencyNames(
 			loaded.manifest.kody.dependencies,
 		)
@@ -466,19 +441,13 @@ const walkDeclaredKodyDependencies = Effect.fn(
 			if (input.rootPackageName && packageName === input.rootPackageName) {
 				continue
 			}
-			const resolution = yield* legacy(
-				'package-runtime.resolveSavedPackageImport',
-				() =>
-					resolveSavedPackageImport({
+			const resolution = yield* resolveSavedPackageImport({
 						db: input.env.APP_DB,
 						userId: input.ownerUserId,
 						specifier: { packageName, exportName: '.' },
-					}),
-			)
+					})
 			if (!resolution) continue
-			const source = yield* legacy('entity-sources.getEntitySourceById', () =>
-				getEntitySourceById(input.env.APP_DB, resolution.row.sourceId),
-			)
+			const source = yield* getEntitySourceById(input.env.APP_DB, resolution.row.sourceId)
 			const publishedCommit = source?.published_commit ?? null
 			if (!publishedCommit) continue
 			if (!dependencies.has(resolution.row.id)) {
@@ -523,17 +492,13 @@ const appendAnonymousRealtimeEntry = Effect.fn(
 	via: Array<string>
 	entries: Array<CapabilitySetEntry>
 }) {
-	const loaded = yield* legacy(
-		'package-registry.loadPackageManifestBySourceId',
-		() =>
-			loadPackageManifestBySourceId({
+	const loaded = yield* loadPackageManifestBySourceId({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.ownerUserId,
 				sourceId: input.sourceId,
 				commit: input.publishedCommit,
-			}),
-	)
+			})
 	if (!loaded.manifest.kody.app?.entry?.trim()) return
 	const mode = getPackageAppAnonymousRealtimeMode(loaded.manifest)
 	if (!mode) return
@@ -565,15 +530,13 @@ const appendPackageCapabilityEntries = Effect.fn(
 }) {
 	const [loaded, usesStorage] = yield* Effect.all(
 		[
-			legacy('package-registry.loadPackageManifestBySourceId', () =>
-				loadPackageManifestBySourceId({
+			loadPackageManifestBySourceId({
 					env: input.env,
 					baseUrl: input.baseUrl,
 					userId: input.ownerUserId,
 					sourceId: input.sourceId,
 					commit: input.publishedCommit,
 				}),
-			),
 			publishedPackageUsesStorage({
 				env: input.env,
 				sourceId: input.sourceId,
@@ -622,21 +585,17 @@ const appendPackageCapabilityEntries = Effect.fn(
 
 	const [userSecrets, packageSecrets] = yield* Effect.all(
 		[
-			legacy('secrets.listSecrets', () =>
-				listSecrets({
+			listSecrets({
 					env: input.env,
 					userId: input.ownerUserId,
 					scope: 'user',
 				}),
-			),
-			legacy('secrets.listSecrets', () =>
-				listSecrets({
+			listSecrets({
 					env: input.env,
 					userId: input.ownerUserId,
 					scope: 'package',
 					storageContext: packageStorageContext,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -682,13 +641,11 @@ const appendPackageCapabilityEntries = Effect.fn(
 	const [reachableCredentials, mappings] = yield* Effect.all(
 		[
 			input.loadReachableCredentials(input.packageId),
-			legacy('credentials.loadAllCredentialMappingsForPackage', () =>
-				loadAllCredentialMappingsForPackage({
+			loadAllCredentialMappingsForPackage({
 					db: input.env.APP_DB,
 					orgId: input.ownerUserId,
 					packageId: input.packageId,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)

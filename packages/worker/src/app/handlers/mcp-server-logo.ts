@@ -2,7 +2,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	readAuthenticatedAppUser,
@@ -34,15 +33,11 @@ const ownerIdForMcpServerLogo = Effect.fn(
 			if (refererUrl.origin === requestOrigin) {
 				const slug = orgSlugFromOrgOwnedPath(refererUrl.pathname)
 				if (slug) {
-					const binding = yield* legacy(
-						'mcp-server-logo.ownerIdForMcpServerLogo.loadOrgBindingForSlug',
-						() =>
-							loadOrgBindingForSlug(
+					const binding = yield* loadOrgBindingForSlug(
 								input.env.APP_DB,
 								input.user.mcpUser.userId,
 								slug,
-							),
-					)
+							)
 					if (binding) return { value: binding.org.id }
 				}
 			}
@@ -77,30 +72,20 @@ export function createMcpServerLogoHandler(env: Env) {
 	}) =>
 		runEdge(
 			Effect.gen(function* () {
-				const user = yield* legacy(
-					'mcp-server-logo.createMcpServerLogoHandler.readAuthenticatedAppUser',
-					() => readAuthenticatedAppUser(request, env),
-				)
+				const user = yield* readAuthenticatedAppUser(request, env)
 				if (!user) {
 					return new Response('Not found', { status: 404 as const })
 				}
 				const userId = yield* ownerIdForMcpServerLogo({ env, user, request })
-				const server = yield* legacy(
-					'mcp-server-logo.createMcpServerLogoHandler.getMcpServerSettingById',
-					() =>
-						getMcpServerSettingById({
+				const server = yield* getMcpServerSettingById({
 							env,
 							userId,
 							id: params.serverId,
-						}),
-				)
+						})
 				if (!server?.logoKey) {
 					return new Response('Not found', { status: 404 as const })
 				}
-				const logo = yield* legacy(
-					'mcp-server-logo.createMcpServerLogoHandler.loadFittedMcpServerLogo',
-					() =>
-						loadFittedMcpServerLogo({
+				const logo = yield* loadFittedMcpServerLogo({
 							db: env.APP_DB,
 							env,
 							userId,
@@ -109,8 +94,7 @@ export function createMcpServerLogoHandler(env: Env) {
 							logoContentType: server.logoContentType,
 							logoSource: server.logoSource,
 							faviconSourceHost: server.faviconSourceHost,
-						}),
-				)
+						})
 				if (!logo) {
 					return new Response('Not found', { status: 404 as const })
 				}

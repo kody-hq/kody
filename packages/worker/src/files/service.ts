@@ -318,8 +318,7 @@ export const writeFile = Effect.fn('files.writeFile')(function* (
 			(metadata?.collaboration ||
 				(yield* fileCollaborationEnabled(ctx.env, s.request)))
 		)
-			return yield* legacy('files.writeFile.withAccountWriteLease', () =>
-				withAccountWriteLease({
+			return yield* withAccountWriteLease({
 					db: ctx.env.APP_DB,
 					env: ctx.env,
 					stableUserId: s.request.org.id,
@@ -336,11 +335,9 @@ export const writeFile = Effect.fn('files.writeFile')(function* (
 								),
 							).pipe(Effect.mapError(outboundCause)),
 						),
-				}),
-			)
+				})
 	}
-	return yield* legacy('files.writeFile.withAccountWriteLease', () =>
-		withAccountWriteLease({
+	return yield* withAccountWriteLease({
 			db: ctx.env.APP_DB,
 			env: ctx.env,
 			stableUserId: s.request.org.id,
@@ -375,8 +372,7 @@ export const writeFile = Effect.fn('files.writeFile')(function* (
 						)
 						if (result.ok) {
 							if (creating)
-								yield* legacy('files.writeFile.grantCreatorAccess', () =>
-									grantCreatorAccess({
+								yield* grantCreatorAccess({
 										env: ctx.env,
 										orgId: s.request.org.id,
 										creatorUserId: s.request.actor!.userId,
@@ -385,8 +381,7 @@ export const writeFile = Effect.fn('files.writeFile')(function* (
 										resources: [
 											{ resourceType: 'file', resourceId: input.file_id },
 										],
-									}),
-								)
+									})
 							if (
 								result.file.mediaType !== workspaceDirectoryMediaType &&
 								(yield* fileCollaborationEnabled(ctx.env, s.request))
@@ -398,10 +393,7 @@ export const writeFile = Effect.fn('files.writeFile')(function* (
 										input.file_id,
 									).noteActivity(s.request, input.file_id, 'edited'),
 								).pipe(Effect.mapError(outboundCause))
-							yield* legacy(
-								'files.writeFile.recordCommittedOrgAuditEvent',
-								() =>
-									recordCommittedOrgAuditEvent(
+							yield* recordCommittedOrgAuditEvent(
 										optionalOrgAuditWriter(ctx.env, s.request),
 										{
 											orgId: s.request.org.id,
@@ -410,14 +402,12 @@ export const writeFile = Effect.fn('files.writeFile')(function* (
 											resourceId: input.file_id,
 											details: { revisionId: input.write_id },
 										},
-									),
-							)
+									)
 						}
 						return result
 					}),
 				),
-		}),
-	)
+		})
 })
 export const deleteFile = Effect.fn('files.deleteFile')(function* (
 	ctx: CapabilityContext,
@@ -425,8 +415,7 @@ export const deleteFile = Effect.fn('files.deleteFile')(function* (
 ) {
 	const s = yield* scope(ctx, fileId)
 	s.require('file:delete', fileId)
-	return yield* legacy('files.deleteFile.withAccountWriteLease', () =>
-		withAccountWriteLease({
+	return yield* withAccountWriteLease({
 			db: ctx.env.APP_DB,
 			env: ctx.env,
 			stableUserId: s.request.org.id,
@@ -440,10 +429,7 @@ export const deleteFile = Effect.fn('files.deleteFile')(function* (
 							).pipe(Effect.mapError(outboundCause)),
 						)
 						if (deleted)
-							yield* legacy(
-								'files.deleteFile.recordCommittedOrgAuditEvent',
-								() =>
-									recordCommittedOrgAuditEvent(
+							yield* recordCommittedOrgAuditEvent(
 										optionalOrgAuditWriter(ctx.env, s.request),
 										{
 											orgId: s.request.org.id,
@@ -451,13 +437,11 @@ export const deleteFile = Effect.fn('files.deleteFile')(function* (
 											resourceType: 'file',
 											resourceId: fileId,
 										},
-									),
-							)
+									)
 						return { ok: true as const }
 					}),
 				),
-		}),
-	)
+		})
 })
 
 export const previewFileMove = Effect.fn('files.previewFileMove')(function* (
@@ -523,8 +507,7 @@ export const previewFileMove = Effect.fn('files.previewFileMove')(function* (
 		changed:
 			differing.some((item) => item.mode === 'restricted') ||
 			grants.results.length > 0,
-		token: yield* legacy('files.previewFileMove.sha256Hex', () =>
-			sha256Hex(
+		token: yield* sha256Hex(
 				new TextEncoder().encode(
 					JSON.stringify({
 						fileId,
@@ -536,7 +519,6 @@ export const previewFileMove = Effect.fn('files.previewFileMove')(function* (
 					}),
 				),
 			),
-		),
 	}
 })
 
@@ -560,8 +542,7 @@ export const manageFile = Effect.fn('files.manageFile')(function* (
 				: 'file:write'
 	s.require('file:read', input.file_id)
 	s.require(permission, input.file_id)
-	return yield* legacy('files.manageFile.withAccountWriteLease', () =>
-		withAccountWriteLease({
+	return yield* withAccountWriteLease({
 			db: ctx.env.APP_DB,
 			env: ctx.env,
 			stableUserId: s.request.org.id,
@@ -601,8 +582,7 @@ export const manageFile = Effect.fn('files.manageFile')(function* (
 								}),
 							).pipe(Effect.mapError(outboundCause)),
 						)
-						yield* legacy('files.manageFile.recordCommittedOrgAuditEvent', () =>
-							recordCommittedOrgAuditEvent(
+						yield* recordCommittedOrgAuditEvent(
 								optionalOrgAuditWriter(ctx.env, s.request),
 								{
 									orgId: s.request.org.id,
@@ -611,13 +591,11 @@ export const manageFile = Effect.fn('files.manageFile')(function* (
 									resourceId: input.file_id,
 									details: { operationId: input.operation_id },
 								},
-							),
-						)
+							)
 						return { file }
 					}),
 				),
-		}),
-	)
+		})
 })
 
 export const patchPage = Effect.fn('files.patchPage')(function* (
@@ -702,8 +680,7 @@ export const commentOnFile = Effect.fn('files.commentOnFile')(function* (
 		return yield* Effect.fail(
 			new McpCallerError('File collaboration is not enabled.'),
 		)
-	return yield* legacy('files.commentOnFile.withAccountWriteLease', () =>
-		withAccountWriteLease({
+	return yield* withAccountWriteLease({
 			db: ctx.env.APP_DB,
 			env: ctx.env,
 			stableUserId: s.request.org.id,
@@ -718,8 +695,7 @@ export const commentOnFile = Effect.fn('files.commentOnFile')(function* (
 						),
 					).pipe(Effect.mapError(outboundCause)),
 				),
-		}),
-	)
+		})
 })
 export const connectFileCollaboration = Effect.fn(
 	'files.connectFileCollaboration',

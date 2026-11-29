@@ -7,7 +7,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	ownerIdFromStored,
@@ -261,13 +260,11 @@ export const analyzeCredentialPathSegmentImpact = Effect.fn(
 					} else {
 						{
 							yield* Effect.gen(function* () {
-								const value = yield* legacy('decryptSecretValue', () =>
-									decryptSecretValue(
+								const value = yield* decryptSecretValue(
 										input.env,
 										entry.encrypted_value,
 										userSecretContext(entry.ownerId),
-									),
-								)
+									)
 								credentialName = credentialValueHasPathRoutingCharacters(value)
 									? entry.name
 									: null

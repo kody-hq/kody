@@ -50,7 +50,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	collectDynamicImportExpressionNodes,
 	collectLiteralImportNodes,
@@ -146,15 +145,11 @@ const collectDisqualifiersFromSpecifiers = Effect.fnUntraced(function* (
 	source: string,
 ) {
 	const reasons = new Set<Exclude<ExecuteInterpretableReason, 'glue'>>()
-	for (const specifier of (yield* legacy('collectLiteralImportNodes', () =>
-		collectLiteralImportNodes(source),
-	)).map((node) => node.specifier)) {
+	for (const specifier of (yield* collectLiteralImportNodes(source)).map((node) => node.specifier)) {
 		const reason = classifyImportSpecifier(specifier)
 		if (reason) reasons.add(reason)
 	}
-	for (const node of yield* legacy('collectDynamicImportExpressionNodes', () =>
-		collectDynamicImportExpressionNodes(source),
-	)) {
+	for (const node of yield* collectDynamicImportExpressionNodes(source)) {
 		if (node.literalSpecifier == null) {
 			reasons.add('has_dynamic_import')
 			continue
@@ -226,9 +221,7 @@ function sourceUsesAmbientFetch(source: string) {
 		return false
 	}
 
-	return legacy('parseModuleSource.ambientFetch', () =>
-		parseModuleSource(source),
-	).pipe(
+	return parseModuleSource(source).pipe(
 		Effect.map(visit),
 		Effect.catchCause(() => Effect.succeed(false)),
 	)
@@ -254,9 +247,7 @@ export const classifyExecuteInterpretable = Effect.fn(
 )(function* (
 	source: string,
 ): Effect.fn.Return<ExecuteInterpretableClassification, unknown> {
-	const parsed = yield* legacy('parseModuleSource.executeInterpretable', () =>
-		parseModuleSource(source),
-	).pipe(Effect.result)
+	const parsed = yield* parseModuleSource(source).pipe(Effect.result)
 	if (Result.isFailure(parsed)) {
 		return { class: 'non_interpretable', reason: 'unparseable' }
 	}

@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 const tokenSchema = z.object({ token: z.string().min(1).max(300) })
@@ -40,12 +39,10 @@ export const loadFileInvitation = createServerFn({ method: 'GET' })
 				} = yield* loadPersonalCollection(
 					`/files/invites/${encodeURIComponent(data.token)}`,
 				)
-				return yield* legacy('fileInvitationOffer', () =>
-					fileInvitationOffer(
+				return yield* fileInvitationOffer(
 						websiteCapabilityContext({ env, request, user }),
 						data.token,
-					),
-				)
+					)
 			}),
 		),
 	)
@@ -81,12 +78,10 @@ export const acceptFileInvitation = createServerFn({ method: 'POST' })
 							Effect.gen(function* () {
 								return {
 									ok: true as const,
-									...(yield* legacy('acceptFileInvitation', () =>
-										acceptFileInvitation(
+									...(yield* acceptFileInvitation(
 											websiteCapabilityContext(context),
 											data.token,
-										),
-									)),
+										)),
 								}
 							}),
 							(cause1) => {

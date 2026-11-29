@@ -3,7 +3,6 @@ import * as Result from 'effect/Result'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -2738,11 +2737,9 @@ class RunLogBase extends DurableObject<Env> {
 	}): Promise<{ bookmark: string }> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
-				return yield* legacy('run-log-do.getRecoveryBookmark', () =>
-					getRecoveryBookmark(this.ctx, input, {
+				return yield* getRecoveryBookmark(this.ctx, input, {
 						environment: this.env,
-					}),
-				)
+					})
 			}),
 		)
 	}
@@ -2752,12 +2749,10 @@ class RunLogBase extends DurableObject<Env> {
 	}): Promise<{ undoBookmark: string }> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
-				return yield* legacy('run-log-do.restoreToBookmark', () =>
-					restoreToBookmark(this.ctx, input, {
+				return yield* restoreToBookmark(this.ctx, input, {
 						objectKind: 'run-log',
 						environment: this.env,
-					}),
-				)
+					})
 			}),
 		)
 	}

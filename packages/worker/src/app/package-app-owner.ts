@@ -117,18 +117,12 @@ export const resolvePackageAppOrgOwnerByHandle = Effect.fn(
 					create: () =>
 						runEdge(
 							Effect.gen(function* () {
-								const identity = yield* legacy(
-									'user-lookup.findPublicOwnerIdentityByHandle',
-									() =>
-										findPublicOwnerIdentityByHandle({
+								const identity = yield* findPublicOwnerIdentityByHandle({
 											db: input.env.APP_DB,
 											handle: input.handle,
-										}),
-								)
+										})
 								const org = identity
-									? yield* legacy('repo.getOrgById', () =>
-											getOrgById(input.env.APP_DB, identity.ownerId),
-										)
+									? yield* getOrgById(input.env.APP_DB, identity.ownerId)
 									: null
 								if (!identity || !org) {
 									packageAppOrgOwnerCache.delete(cacheKey)
@@ -217,8 +211,7 @@ const loadPackageAppOwnerRowWithCache = Effect.fn(
 	stableUserId: string
 }): Effect.fn.Return<CachedPackageAppOwnerRow | null, unknown> {
 	const cacheKey = input.stableUserId
-	return yield* legacy('published-package-cache.getOrCreate', () =>
-		packageAppOwnerRowCache.getOrCreate({
+	return yield* packageAppOwnerRowCache.getOrCreate({
 			cacheKey,
 			create: () =>
 				runEdge(
@@ -255,8 +248,7 @@ const loadPackageAppOwnerRowWithCache = Effect.fn(
 						}
 					}),
 				),
-		}),
-	)
+		})
 })
 
 /**

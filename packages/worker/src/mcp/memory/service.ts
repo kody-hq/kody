@@ -1,7 +1,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { memoryState } from './memory-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -181,8 +180,7 @@ export const acknowledgeSurfacedMemories = Effect.fn(
 	conversationId: string
 	memoryIds: Array<string>
 }) {
-	return yield* legacy('account.withAccountWriteLease', () =>
-		withAccountWriteLease({
+	return yield* withAccountWriteLease({
 			db: input.env.APP_DB,
 			stableUserId: input.userId,
 			env: input.env,
@@ -207,16 +205,14 @@ export const acknowledgeSurfacedMemories = Effect.fn(
 						})
 					}),
 				),
-		}),
-	)
+		})
 })
 
 export const upsertMemory = Effect.fn('memory-service.upsertMemory')(function* (
 	input: MemoryUpsertInput,
 ) {
 	yield* assertPersonalMemoryWritable(input.env.APP_DB, input.userId)
-	return yield* legacy('account.withAccountWriteLease', () =>
-		withAccountWriteLease<{
+	return yield* withAccountWriteLease<{
 			mode: 'created' | 'updated'
 			memory: MemoryRecord
 			warnings: Array<string>
@@ -278,10 +274,7 @@ export const upsertMemory = Effect.fn('memory-service.upsertMemory')(function* (
 									deleted_at: null,
 								}
 
-						yield* legacy(
-							'entitlements.assertWithinStorageBytesEntitlement',
-							() =>
-								assertWithinStorageBytesEntitlement({
+						yield* assertWithinStorageBytesEntitlement({
 									db: input.env.APP_DB,
 									env: input.env,
 									userId: input.userId,
@@ -316,8 +309,7 @@ export const upsertMemory = Effect.fn('memory-service.upsertMemory')(function* (
 												}
 											: null,
 									}),
-								}),
-						)
+								})
 
 						const fields = existing ? changedMemoryFields(existing, row) : []
 						if (existing) {
@@ -409,16 +401,14 @@ export const upsertMemory = Effect.fn('memory-service.upsertMemory')(function* (
 						}
 					}),
 				),
-		}),
-	)
+		})
 })
 
 export const deleteMemory = Effect.fn('memory-service.deleteMemory')(function* (
 	input: MemoryDeleteInput,
 ) {
 	yield* assertPersonalMemoryWritable(input.env.APP_DB, input.userId)
-	return yield* legacy('account.withAccountWriteLease', () =>
-		withAccountWriteLease<MemoryRecord | null>({
+	return yield* withAccountWriteLease<MemoryRecord | null>({
 			db: input.env.APP_DB,
 			stableUserId: input.userId,
 			env: input.env,
@@ -528,8 +518,7 @@ export const deleteMemory = Effect.fn('memory-service.deleteMemory')(function* (
 						return toMemoryRecord(deletedRow)
 					}),
 				),
-		}),
-	)
+		})
 })
 
 export const getMemory = Effect.fn('memory-service.getMemory')(function* (

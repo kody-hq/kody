@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { normalizePackageWorkspacePath } from '#worker/package-registry/manifest.ts'
 import type { ModuleImportNodesCache } from './import-specifiers.ts'
 import {
@@ -28,16 +27,14 @@ export const collectPublishedPackageArtifactInputPaths = Effect.fn(
 	importNodesCache?: ModuleImportNodesCache
 }) {
 	const rootPackage = readRootPackage(input.files)
-	const paths = yield* legacy('collectReachableSourceFilePaths', () =>
-		collectReachableSourceFilePaths({
+	const paths = yield* collectReachableSourceFilePaths({
 			files: input.files,
 			entryPoint: input.entryPoint,
 			rootPackage,
 			...(input.importNodesCache
 				? { importNodesCache: input.importNodesCache }
 				: {}),
-		}),
-	)
+		})
 	for (const path of Object.keys(input.files)) {
 		const normalized = normalizePackageWorkspacePath(path)
 		if (

@@ -578,8 +578,7 @@ const requestBodyTimeout = Duration.infinity
 export const handleDrRestoreRequest = Effect.fn(
 	'dr-restore.handleDrRestoreRequest',
 )(function* (request: Request, env: Env): Effect.fn.Return<Response, unknown> {
-	return yield* legacy('handleSecretMaintenanceRequest', () =>
-		handleSecretMaintenanceRequest({
+	return yield* handleSecretMaintenanceRequest({
 			request,
 			secret: env.DR_RESTORE_SECRET,
 			notConfiguredMessage: 'DR restore is not configured',
@@ -616,8 +615,7 @@ export const handleDrRestoreRequest = Effect.fn(
 						})
 					}),
 				),
-		}),
-	)
+		})
 })
 
 export function __testOnlyEncodeCursor(cursor: DrRestoreCursor) {

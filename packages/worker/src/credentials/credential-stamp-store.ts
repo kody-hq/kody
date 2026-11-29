@@ -6,7 +6,6 @@
  */
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { resolveSecretProviderSlots } from './secret-provider-slots.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
@@ -66,9 +65,7 @@ const loadDependencyStamps = Effect.fn(
 	)
 	const names = [
 		...new Set(
-			(yield* legacy('collectStaticKodyPackageImportsFromFiles', () =>
-				collectStaticKodyPackageImportsFromFiles(files),
-			))
+			(yield* collectStaticKodyPackageImportsFromFiles(files))
 				.map((imported) => imported.packageName)
 				.filter((name) => name !== input.packageName),
 		),
@@ -77,13 +74,11 @@ const loadDependencyStamps = Effect.fn(
 		names,
 		(packageName) =>
 			Effect.gen(function* () {
-				const resolution = yield* legacy('resolveSavedPackageImport', () =>
-					resolveSavedPackageImport({
+				const resolution = yield* resolveSavedPackageImport({
 						db: input.env.APP_DB,
 						userId: input.userId,
 						specifier: { packageName, exportName: '.' },
-					}),
-				)
+					})
 				if (!resolution?.row.sourceId) return null
 				return resolution
 			}),
@@ -98,12 +93,8 @@ const loadDependencyStamps = Effect.fn(
 	const [singleId] = sourceIds
 	const sourceRows =
 		sourceIds.length === 1 && singleId
-			? yield* legacy('getEntitySourceById', () =>
-					getEntitySourceById(input.env.APP_DB, singleId),
-				).pipe(Effect.map((row) => (row ? [row] : [])))
-			: yield* legacy('listEntitySourcesByIds', () =>
-					listEntitySourcesByIds(input.env.APP_DB, sourceIds),
-				)
+			? yield* getEntitySourceById(input.env.APP_DB, singleId).pipe(Effect.map((row) => (row ? [row] : [])))
+			: yield* listEntitySourcesByIds(input.env.APP_DB, sourceIds)
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
 	const deps = yield* Effect.forEach(
 		found,
@@ -112,13 +103,11 @@ const loadDependencyStamps = Effect.fn(
 				const source = sourcesById.get(resolution.row.sourceId)
 				const publishedCommit = source?.published_commit
 				if (!publishedCommit) return null
-				const stored = yield* legacy('readPublishedCredentialStamp', () =>
-					readPublishedCredentialStamp({
+				const stored = yield* readPublishedCredentialStamp({
 						env: input.env,
 						sourceId: resolution.row.sourceId,
 						publishedCommit,
-					}),
-				)
+					})
 				if (!isStoredCredentialStamp(stored)) {
 					// Pre-stamp dependency: pin an empty stamp hash so the root
 					// still records the published commit. Phase 2 republish fills
@@ -166,13 +155,11 @@ export const storePublishedCredentialStamp = Effect.fn(
 			mode: 'published',
 		})
 		const scanned = yield* scanCredentialStamp(files, {
-			secretProviders: yield* legacy('resolveSecretProviderSlots', () =>
-				resolveSecretProviderSlots({
+			secretProviders: yield* resolveSecretProviderSlots({
 					env: input.env,
 					userId: input.source.user_id,
 					files,
 				}),
-			),
 		})
 		const merged = mergeCredentialStampIntoManifestFiles(files, scanned.keys)
 		const depStamps = yield* loadDependencyStamps({
@@ -185,14 +172,12 @@ export const storePublishedCredentialStamp = Effect.fn(
 			keys: scanned.keys,
 			depStamps,
 		})
-		yield* legacy('writePublishedCredentialStamp', () =>
-			writePublishedCredentialStamp({
+		yield* writePublishedCredentialStamp({
 				env: input.env,
 				sourceId: input.source.id,
 				publishedCommit: input.publishedCommit,
 				stamp,
-			}),
-		)
+			})
 		return { stamp, files: merged.files }
 	}).pipe(
 		Effect.catchCauseIf(

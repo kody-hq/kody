@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import {
@@ -55,9 +54,7 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 					Effect.gen(function* () {
 						return yield* withWebsiteRead({}, ({ request, env, user }) =>
 							Effect.gen(function* () {
-								const page = yield* legacy('loadPackagePage', () =>
-									loadPackagePage({ env, request, ...data }),
-								)
+								const page = yield* loadPackagePage({ env, request, ...data })
 								if (page.kind === 'no_access') {
 									const { packageNoAccessResult } = yield* loadServerModule(
 										'./package-no-access.ts',
@@ -78,14 +75,12 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 									!page.viewerCanManageAccess
 								)
 									return yield* Effect.fail(notFound())
-								const result = yield* legacy('readPackageCollaborators', () =>
-									readPackageCollaborators({
+								const result = yield* readPackageCollaborators({
 										request,
 										env,
 										user,
 										...data,
-									}),
-								)
+									})
 								if (!result.data.ok) return yield* Effect.fail(notFound())
 								const payload: PackageCollaboratorsLoaderData = {
 									ok: true,
@@ -157,14 +152,12 @@ export const grantPackageCollaborator = createServerFn({ method: 'POST' })
 					)
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('grantPackageCollaborator', () =>
-							grantPackageCollaborator({
+						const result = yield* grantPackageCollaborator({
 								request,
 								env,
 								user,
 								...data,
-							}),
-						)
+							})
 						if (!result.data.ok)
 							return yield* Effect.fail(new Error(result.data.error))
 						return result.data
@@ -194,14 +187,12 @@ export const revokePackageCollaborator = createServerFn({ method: 'POST' })
 					)
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
-						const result = yield* legacy('revokePackageCollaborator', () =>
-							revokePackageCollaborator({
+						const result = yield* revokePackageCollaborator({
 								request,
 								env,
 								user,
 								...data,
-							}),
-						)
+							})
 						if (!result.data.ok)
 							return yield* Effect.fail(new Error(result.data.error))
 						return result.data
@@ -234,16 +225,12 @@ export const createPackageCollaboratorInvite = createServerFn({
 					)
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
-						const result = yield* legacy(
-							'createPackageCollaboratorInvite',
-							() =>
-								createPackageCollaboratorInvite({
+						const result = yield* createPackageCollaboratorInvite({
 									request,
 									env,
 									user,
 									...data,
-								}),
-						)
+								})
 						if (!result.data.ok)
 							return yield* Effect.fail(new Error(result.data.error))
 						return result.data
@@ -276,16 +263,12 @@ export const revokePackageCollaboratorInvite = createServerFn({
 					)
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
-						const result = yield* legacy(
-							'revokePackageCollaboratorInvite',
-							() =>
-								revokePackageCollaboratorInvite({
+						const result = yield* revokePackageCollaboratorInvite({
 									request,
 									env,
 									user,
 									...data,
-								}),
-						)
+								})
 						if (!result.data.ok)
 							return yield* Effect.fail(new Error(result.data.error))
 						return result.data

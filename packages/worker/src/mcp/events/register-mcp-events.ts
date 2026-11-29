@@ -71,10 +71,7 @@ export const registerMcpEvents = Effect.fn('events.registerMcpEvents')(
 		// chokepoint) so execute and other non-events clients stay out of cohorts.
 		// Clients no longer declare events support, so the exposure is written
 		// when the client calls an `events/*` method, not on every request.
-		const evaluations = yield* legacy(
-			'capabilities.resolveCallerFeatureFlagEvaluations',
-			() => resolveCallerFeatureFlagEvaluations(input.env, input.callerContext),
-		)
+		const evaluations = yield* resolveCallerFeatureFlagEvaluations(input.env, input.callerContext)
 		const evaluation = evaluations?.[mcpEventsExtensionFlagKey]
 		if (!evaluation?.enabled) return false
 		const stableUserId = input.callerContext.user.userId

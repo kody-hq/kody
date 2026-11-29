@@ -110,14 +110,12 @@ const findExistingPackage = Effect.fnUntraced(function* (input: {
 	if (!input.packageName) return null
 	const packageName = input.packageName
 	return yield* Effect.gen(function* () {
-		const existing = yield* legacy('resolveOwnedPackageSource', () =>
-			resolveOwnedPackageSource({
+		const existing = yield* resolveOwnedPackageSource({
 				db: input.env.APP_DB,
 				userId: input.userId,
 				ownerScope: input.ownerScope,
 				args: { kody_id: getPackageNameLeaf(packageName) },
-			}),
-		)
+			})
 		return {
 			packageId: existing.packageId,
 			name: existing.name,
@@ -150,15 +148,13 @@ const findJobIntervalFloorViolation = Effect.fnUntraced(function* (input: {
 	if (Option.isNone(parsedJobs)) return null
 	const jobs = parsedJobs.value
 	if (!jobs) return null
-	return yield* legacy('findPackageJobIntervalFloorViolation', () =>
-		findPackageJobIntervalFloorViolation({
+	return yield* findPackageJobIntervalFloorViolation({
 			env: input.env,
 			userId: input.userId,
 			email: input.params.owner_email,
 			...(input.sourceId ? { sourceId: input.sourceId } : {}),
 			jobs,
-		}),
-	)
+		})
 })
 
 /**
@@ -253,14 +249,10 @@ export const runPackageCheckWorkflow = Effect.fn(
 	}
 	const discardStaged = Effect.gen(function* () {
 		// Best effort: staged trees also expire through their KV TTL.
-		yield* legacy('workRunner.discard', () =>
-			workRunner.discard(prepared.stagingKey),
-		).pipe(Effect.catch(() => Effect.void))
+		yield* workRunner.discard(prepared.stagingKey).pipe(Effect.catch(() => Effect.void))
 		if (artifactRunner && prepared.artifactStagingKey) {
 			const artifactStagingKey = prepared.artifactStagingKey
-			yield* legacy('artifactRunner.discard', () =>
-				artifactRunner.discard(artifactStagingKey),
-			).pipe(Effect.catch(() => Effect.void))
+			yield* artifactRunner.discard(artifactStagingKey).pipe(Effect.catch(() => Effect.void))
 		}
 	})
 	return yield* Effect.gen(function* () {
@@ -324,8 +316,7 @@ export const runPackageCheckWorkflow = Effect.fn(
 			})
 			const built = yield* runStep(
 				'build runtime artifacts',
-				legacy('runPackageCheckArtifactBuild', () =>
-					runPackageCheckArtifactBuild({
+				runPackageCheckArtifactBuild({
 						runner: artifactRunner,
 						stagingKey: artifactStagingKey,
 						manifestContent,
@@ -348,7 +339,6 @@ export const runPackageCheckWorkflow = Effect.fn(
 								}),
 							),
 					}),
-				),
 			)
 			results[deferredIndex] = built
 			if (!built.ok) ok = false
@@ -373,14 +363,12 @@ export const runPackageCheckWorkflow = Effect.fn(
 				})
 				const unmappable = existing
 					? knownUnmappableCredentials(
-							yield* legacy('loadOnePackageUnmappableCredentials', () =>
-								loadOnePackageUnmappableCredentials({
+							yield* loadOnePackageUnmappableCredentials({
 									env,
 									orgId: userId,
 									packageId: existing.packageId,
 									request: input.request,
 								}),
-							),
 						)
 					: []
 				return {

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	SetGlobalFeatureFlagInput,
@@ -38,9 +37,7 @@ export const setAdminGlobalFeatureFlag = Effect.fn(
 	request: Request
 	fields: SetGlobalFeatureFlagInput
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	const key = input.fields.key.trim()
 	if (!key || !isFeatureFlagKey(key)) {
 		return yield* adminOperationFailure(
@@ -76,8 +73,7 @@ export const setAdminGlobalFeatureFlag = Effect.fn(
 	const fields = input.fields
 
 	const tried = yield* Effect.gen(function* () {
-		yield* legacy('setFeatureFlagGlobalState', () =>
-			setFeatureFlagGlobalState(input.env.APP_DB, {
+		yield* setFeatureFlagGlobalState(input.env.APP_DB, {
 				key,
 				enabled,
 				rolloutPercent,
@@ -86,8 +82,7 @@ export const setAdminGlobalFeatureFlag = Effect.fn(
 					? { audience: fields.audience }
 					: {}),
 				updatedBy: actor.userId,
-			}),
-		)
+			})
 		return { done: false as const }
 	}).pipe(
 		recoverThrown((error) =>
@@ -112,8 +107,7 @@ export const setAdminGlobalFeatureFlag = Effect.fn(
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'feature_flag_set_global',
@@ -132,7 +126,6 @@ export const setAdminGlobalFeatureFlag = Effect.fn(
 					.filter((part) => part !== null)
 					.join(';'),
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -146,9 +139,7 @@ export const setAdminFeatureFlagOverride = Effect.fn(
 	request: Request
 	fields: SetFeatureFlagOverrideInput
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	const key = input.fields.key.trim()
 	if (!key || !isFeatureFlagKey(key)) {
 		return yield* adminOperationFailure(
@@ -184,19 +175,16 @@ export const setAdminFeatureFlagOverride = Effect.fn(
 	const targetUserId = resolvedUserId.dbUserId
 	const targetStableUserId = resolvedUserId.stableUserId
 
-	yield* legacy('setFeatureFlagUserOverride', () =>
-		setFeatureFlagUserOverride(input.env.APP_DB, {
+	yield* setFeatureFlagUserOverride(input.env.APP_DB, {
 			key,
 			userId: targetUserId,
 			enabled,
 			updatedBy: actor.userId,
-		}),
-	)
+		})
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'feature_flag_set_user_override',
@@ -210,7 +198,6 @@ export const setAdminFeatureFlagOverride = Effect.fn(
 					`enabled=${enabled}`,
 				].join(';'),
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -224,9 +211,7 @@ export const clearAdminFeatureFlagOverride = Effect.fn(
 	request: Request
 	fields: ClearFeatureFlagOverrideInput
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	const key = input.fields.key.trim()
 	if (!key || !isFeatureFlagKey(key)) {
 		return yield* adminOperationFailure(
@@ -252,12 +237,10 @@ export const clearAdminFeatureFlagOverride = Effect.fn(
 		)
 	}
 
-	const cleared = yield* legacy('clearFeatureFlagUserOverride', () =>
-		clearFeatureFlagUserOverride(input.env.APP_DB, {
+	const cleared = yield* clearFeatureFlagUserOverride(input.env.APP_DB, {
 			key,
 			userId: resolvedUserId.dbUserId,
-		}),
-	)
+		})
 	if (!cleared) {
 		return yield* adminOperationFailure(
 			{ ok: false, error: 'User override not found.' },
@@ -267,8 +250,7 @@ export const clearAdminFeatureFlagOverride = Effect.fn(
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'feature_flag_clear_user_override',
@@ -281,7 +263,6 @@ export const clearAdminFeatureFlagOverride = Effect.fn(
 					`target_stable_user_id=${resolvedUserId.stableUserId}`,
 				].join(';'),
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -314,9 +295,7 @@ export const setAdminFeatureFlagOrgOverride = Effect.fn(
 	request: Request
 	fields: SetFeatureFlagOrgOverrideInput
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	const key = input.fields.key.trim()
 	if (!key || !isFeatureFlagKey(key)) {
 		return yield* adminOperationFailure(
@@ -339,20 +318,17 @@ export const setAdminFeatureFlagOrgOverride = Effect.fn(
 		)
 	}
 
-	yield* legacy('setFeatureFlagOrgOverride', () =>
-		setFeatureFlagOrgOverride(input.env.APP_DB, {
+	yield* setFeatureFlagOrgOverride(input.env.APP_DB, {
 			key,
 			orgId: org.orgId,
 			enabled,
 			note: input.fields.note ?? undefined,
 			updatedByStableUserId: actor.mcpUser.userId,
-		}),
-	)
+		})
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'feature_flag_set_org_override',
@@ -366,7 +342,6 @@ export const setAdminFeatureFlagOrgOverride = Effect.fn(
 					`enabled=${enabled}`,
 				].join(';'),
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -380,9 +355,7 @@ export const clearAdminFeatureFlagOrgOverride = Effect.fn(
 	request: Request
 	fields: ClearFeatureFlagOrgOverrideInput
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	const key = input.fields.key.trim()
 	if (!key || !isFeatureFlagKey(key)) {
 		return yield* adminOperationFailure(
@@ -398,12 +371,10 @@ export const clearAdminFeatureFlagOrgOverride = Effect.fn(
 		)
 	}
 
-	const cleared = yield* legacy('clearFeatureFlagOrgOverride', () =>
-		clearFeatureFlagOrgOverride(input.env.APP_DB, {
+	const cleared = yield* clearFeatureFlagOrgOverride(input.env.APP_DB, {
 			key,
 			orgId: org.orgId,
-		}),
-	)
+		})
 	if (!cleared) {
 		return yield* adminOperationFailure(
 			{ ok: false, error: 'Organization override not found.' },
@@ -413,8 +384,7 @@ export const clearAdminFeatureFlagOrgOverride = Effect.fn(
 
 	const requestIp = getRequestIp(input.request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'feature_flag_clear_org_override',
@@ -424,7 +394,6 @@ export const clearAdminFeatureFlagOrgOverride = Effect.fn(
 				path: '/admin/feature-flags',
 				reason: [`key=${key}`, `target_org_id=${org.orgId}`].join(';'),
 			}),
-		),
 		{ startImmediately: true },
 	)
 
@@ -434,9 +403,7 @@ export const clearAdminFeatureFlagOrgOverride = Effect.fn(
 export const deleteAdminStaleFeatureFlag = Effect.fn(
 	'feature-flags-operations.deleteAdminStaleFeatureFlag',
 )(function* (input: { env: Env; request: Request; fields: { key: string } }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(input.request, input.env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
 	const key = input.fields.key.trim()
 	if (!key) {
 		return yield* adminOperationFailure(
@@ -446,15 +413,13 @@ export const deleteAdminStaleFeatureFlag = Effect.fn(
 	}
 
 	const tried2 = yield* Effect.gen(function* () {
-		const deleted = yield* legacy('deleteStaleFeatureFlagWithAudit', () =>
-			deleteStaleFeatureFlagWithAudit({
+		const deleted = yield* deleteStaleFeatureFlagWithAudit({
 				env: input.env,
 				key,
 				actorEmail: actor.email,
 				ip: getRequestIp(input.request) ?? undefined,
 				path: '/admin/feature-flags',
-			}),
-		)
+			})
 		if (!deleted) {
 			return {
 				done: true as const,

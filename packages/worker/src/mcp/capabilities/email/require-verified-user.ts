@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -21,13 +20,11 @@ export const requireVerifiedEmailAccountUser = Effect.fn(
 	'email.require-verified-user.requireVerifiedEmailAccountUser',
 )(function* (ctx: CapabilityContext) {
 	const user = requireMcpUser(ctx.callerContext)
-	const verified = yield* legacy('isAccountEmailVerified', () =>
-		isAccountEmailVerified({
+	const verified = yield* isAccountEmailVerified({
 			db: ctx.env.APP_DB,
 			email: user.email,
 			stableUserId: user.userId,
-		}),
-	)
+		})
 	if (!verified) {
 		return yield* Effect.fail(
 			new McpCallerError(emailVerificationRequiredMessage),

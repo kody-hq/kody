@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Claimable guest accounts (ADR 0091 amendment). A guest is a person plus a
@@ -182,28 +181,20 @@ export const readGuestClaimCode = Effect.fn(
 ): Effect.fn.Return<string | null, unknown> {
 	if (!guest.claimCodeEncrypted) return null
 	const code = yield* Effect.catch(
-		legacy('guest/guest-accounts.readGuestClaimCode.openPlatformSecret', () =>
-			openPlatformSecret(
+		openPlatformSecret(
 				env,
 				'guest-claim-code',
 				guestClaimCodeContext(guest.personId),
 				guest.claimCodeEncrypted!,
 			),
-		),
 		() =>
 			Effect.sync(() => {
 				return null
 			}),
 	)
 	if (!code || !isGuestClaimCodeShape(code)) return null
-	const expected = yield* legacy(
-		'guest/guest-accounts.readGuestClaimCode.guestClaimCodeHash',
-		() => guestClaimCodeHash(code),
-	)
-	return (yield* legacy(
-		'guest/guest-accounts.readGuestClaimCode.timingSafeEqualString',
-		() => timingSafeEqualString(expected, guest.claimCodeLookup),
-	))
+	const expected = yield* guestClaimCodeHash(code)
+	return (yield* timingSafeEqualString(expected, guest.claimCodeLookup))
 		? code
 		: null
 })
@@ -248,10 +239,7 @@ export const readGuestAccountByClaimCode = Effect.fn(
 	claimCode: string,
 ): Effect.fn.Return<GuestAccount | null, unknown> {
 	if (!isGuestClaimCodeShape(claimCode)) return null
-	const hash = yield* legacy(
-		'guest/guest-accounts.readGuestAccountByClaimCode.guestClaimCodeHash',
-		() => guestClaimCodeHash(claimCode),
-	)
+	const hash = yield* guestClaimCodeHash(claimCode)
 	const row = yield* d1(
 		'guest/guest-accounts.readGuestAccountByClaimCode.first',
 		() =>
@@ -261,10 +249,7 @@ export const readGuestAccountByClaimCode = Effect.fn(
 	).pipe(Effect.mapError(outboundCause))
 	if (
 		!row ||
-		!(yield* legacy(
-			'guest/guest-accounts.readGuestAccountByClaimCode.timingSafeEqualString',
-			() => timingSafeEqualString(row.claim_code, hash),
-		))
+		!(yield* timingSafeEqualString(row.claim_code, hash))
 	)
 		return null
 	return toGuestAccount(row)
@@ -372,11 +357,7 @@ export const createGuestAccount = Effect.fn(
 }): Effect.fn.Return<GuestCreateResult, unknown> {
 	const db = input.env.APP_DB
 	const ipKey = input.requestIp?.trim() || 'unknown'
-	const ipLimit = yield* legacy(
-		'guest/guest-accounts.createGuestAccount.checkRateLimit',
-		() =>
-			checkRateLimit(db, `guest-create:ip:${ipKey}`, guestCreateIpRateLimit),
-	)
+	const ipLimit = yield* checkRateLimit(db, `guest-create:ip:${ipKey}`, guestCreateIpRateLimit)
 	if (!ipLimit.allowed) {
 		return {
 			ok: false,
@@ -384,10 +365,7 @@ export const createGuestAccount = Effect.fn(
 			retryAfterSeconds: ipLimit.retryAfterSeconds,
 		}
 	}
-	const dailyLimit = yield* legacy(
-		'guest/guest-accounts.createGuestAccount.checkRateLimit',
-		() => checkRateLimit(db, 'guest-create:daily', guestCreateDailyRateLimit),
-	)
+	const dailyLimit = yield* checkRateLimit(db, 'guest-create:daily', guestCreateDailyRateLimit)
 	if (!dailyLimit.allowed) {
 		return {
 			ok: false,
@@ -412,14 +390,8 @@ export const createGuestAccount = Effect.fn(
 		const username = `guest-${suffix}`
 		const email = `${suffix}@${guestEmailDomain}`
 		const claimCode = mintGuestClaimCode()
-		const claimCodeHash = yield* legacy(
-			'guest/guest-accounts.createGuestAccount.guestClaimCodeHash',
-			() => guestClaimCodeHash(claimCode),
-		)
-		const claimCodeEncrypted = yield* legacy(
-			'guest/guest-accounts.createGuestAccount.sealGuestClaimCode',
-			() => sealGuestClaimCode(input.env, personId, claimCode),
-		)
+		const claimCodeHash = yield* guestClaimCodeHash(claimCode)
+		const claimCodeEncrypted = yield* sealGuestClaimCode(input.env, personId, claimCode)
 		{
 			const outcome2 = yield* Effect.gen(function* () {
 				const results = yield* Effect.gen(function* () {

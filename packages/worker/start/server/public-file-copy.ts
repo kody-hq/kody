@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { fileIdSchema } from '#universal/files.ts'
@@ -46,12 +45,10 @@ export const preparePublicFileCopy = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const binding = yield* legacy('loadOrgBindingForPerson', () =>
-							loadOrgBindingForPerson(
+						const binding = yield* loadOrgBindingForPerson(
 								context.env.APP_DB,
 								context.user.mcpUser.userId,
-							),
-						)
+							)
 						const scoped = deriveRequestContext({
 							user: context.user.mcpUser,
 							source: { kind: 'session' },
@@ -61,15 +58,13 @@ export const preparePublicFileCopy = createServerFn({ method: 'POST' })
 							'../../src/files/shared-copy-service.ts',
 							() => import('../../src/files/shared-copy-service.ts'),
 						)
-						return yield* legacy('prepareSharedCopy', () =>
-							prepareSharedCopy(
+						return yield* prepareSharedCopy(
 								websiteCapabilityContext({
 									...context,
 									user: { ...context.user, request: scoped },
 								}),
 								data,
-							),
-						)
+							)
 					}),
 				)
 			}),
@@ -114,12 +109,10 @@ export const copyPublicFileStep = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const binding = yield* legacy('loadOrgBindingForPerson', () =>
-							loadOrgBindingForPerson(
+						const binding = yield* loadOrgBindingForPerson(
 								context.env.APP_DB,
 								context.user.mcpUser.userId,
-							),
-						)
+							)
 						const request = deriveRequestContext({
 							user: context.user.mcpUser,
 							source: { kind: 'session' },
@@ -129,15 +122,13 @@ export const copyPublicFileStep = createServerFn({ method: 'POST' })
 							'../../src/files/shared-copy-service.ts',
 							() => import('../../src/files/shared-copy-service.ts'),
 						)
-						return yield* legacy('copySharedItem', () =>
-							copySharedItem(
+						return yield* copySharedItem(
 								websiteCapabilityContext({
 									...context,
 									user: { ...context.user, request: request },
 								}),
 								data,
-							),
-						)
+							)
 					}),
 				)
 			}),

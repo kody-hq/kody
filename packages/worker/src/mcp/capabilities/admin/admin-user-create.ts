@@ -8,7 +8,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -66,15 +65,13 @@ export const adminUserCreateCapability = defineDomainCapability(
 					Effect.gen(function* () {
 						const createdUser: Awaited<
 							ReturnType<typeof adminCreateUserWithPasswordSetup>
-						> = yield* legacy('adminCreateUserWithPasswordSetup', () =>
-							adminCreateUserWithPasswordSetup({
+						> = yield* adminCreateUserWithPasswordSetup({
 								db: ctx.env.APP_DB,
 								env: ctx.env,
 								email: args.email,
 								username: args.username,
 								setupLinkOrigin: ctx.callerContext.baseUrl,
-							}),
-						).pipe(
+							}).pipe(
 							catchThrown((error) =>
 								Effect.gen(function* () {
 									if (error instanceof AdminCreateUserError) {

@@ -1,6 +1,5 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -142,8 +141,7 @@ export const adminPreBindingArtifactRebuildCapability = defineDomainCapability(
 						ctx,
 						'adminPreBindingArtifactRebuild',
 						Effect.gen(function* () {
-							return yield* legacy('runPreBindingArtifactRebuild', () =>
-								runPreBindingArtifactRebuild({
+							return yield* runPreBindingArtifactRebuild({
 									env: ctx.env,
 									baseUrl: ctx.callerContext.baseUrl,
 									dryRun,
@@ -152,8 +150,7 @@ export const adminPreBindingArtifactRebuildCapability = defineDomainCapability(
 									packageIds: args.packageIds,
 									ownerUserIds: args.ownerUserIds,
 									maxTargets: args.maxTargets,
-								}),
-							)
+								})
 						}),
 						{
 							successReason: (result) =>

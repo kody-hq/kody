@@ -2,7 +2,6 @@ import * as Cause from 'effect/Cause'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Schedule from 'effect/Schedule'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -241,27 +240,23 @@ const filterTargetsNeedingRebuild = Effect.fn(
 	// copy a bundle that still embeds the older dependency commit.
 	const publishedSnapshot: PublishedSourceSnapshot | null | undefined =
 		hasPublishedRuntimeArtifacts(input.env)
-			? yield* legacy('readPublishedSourceSnapshot', () =>
-					readPublishedSourceSnapshot({
+			? yield* readPublishedSourceSnapshot({
 						env: input.env,
 						sourceId: input.sourceId,
 						publishedCommit: input.publishedCommit,
-					}),
-				)
+					})
 			: undefined
 	const sharedSnapshot =
 		publishedSnapshot !== undefined ? { publishedSnapshot } : {}
 	const snapshotCache: PublishedPackageArtifactReuseSnapshotCache = new Map()
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	const loadedByIdentity = hasPublishedRuntimeArtifacts(input.env)
-		? yield* legacy('loadPublishedBundleArtifactsForPackageTargets', () =>
-				loadPublishedBundleArtifactsForPackageTargets({
+		? yield* loadPublishedBundleArtifactsForPackageTargets({
 					env: input.env,
 					userId: input.userId,
 					sourceId: input.sourceId,
 					targets: input.targets,
-				}),
-			)
+				})
 		: null
 	for (const target of input.targets) {
 		const preloaded = loadedByIdentity
@@ -271,10 +266,7 @@ const filterTargetsNeedingRebuild = Effect.fn(
 					loadedByIdentity,
 				})
 			: undefined
-		const built = yield* legacy(
-			'isPublishedPackageArtifactBuiltForCommit',
-			() =>
-				isPublishedPackageArtifactBuiltForCommit({
+		const built = yield* isPublishedPackageArtifactBuiltForCommit({
 					env: input.env,
 					userId: input.userId,
 					sourceId: input.sourceId,
@@ -282,16 +274,12 @@ const filterTargetsNeedingRebuild = Effect.fn(
 					target,
 					...sharedSnapshot,
 					...(preloaded !== undefined ? { preloaded } : {}),
-				}),
-		)
+				})
 		if (built) {
 			alreadyBuilt.push(target)
 			continue
 		}
-		const didReuse = yield* legacy(
-			'reusePublishedPackageArtifactIfUnchanged',
-			() =>
-				reusePublishedPackageArtifactIfUnchanged({
+		const didReuse = yield* reusePublishedPackageArtifactIfUnchanged({
 					env: input.env,
 					userId: input.userId,
 					sourceId: input.sourceId,
@@ -301,8 +289,7 @@ const filterTargetsNeedingRebuild = Effect.fn(
 					importNodesCache,
 					...sharedSnapshot,
 					...(preloaded !== undefined ? { preloaded } : {}),
-				}),
-		)
+				})
 		if (didReuse) {
 			// Reuse copies prior-commit bytes under this tip — that is artifact
 			// work for artifacts_rebuilt, not a no-op skip.
@@ -376,22 +363,15 @@ export const countUnbuiltPublishedPackageArtifactTargets = Effect.fn(
 			}),
 		{ timeout: Duration.infinity },
 	).pipe(Effect.mapError(outboundCause))
-	const loadedByIdentity = yield* legacy(
-		'loadPublishedBundleArtifactsForPackageTargets',
-		() =>
-			loadPublishedBundleArtifactsForPackageTargets({
+	const loadedByIdentity = yield* loadPublishedBundleArtifactsForPackageTargets({
 				env: input.env,
 				userId: input.userId,
 				sourceId: input.sourceId,
 				targets,
-			}),
-	)
+			})
 	let unbuilt = 0
 	for (const target of targets) {
-		const built = yield* legacy(
-			'isPublishedPackageArtifactBuiltForCommit',
-			() =>
-				isPublishedPackageArtifactBuiltForCommit({
+		const built = yield* isPublishedPackageArtifactBuiltForCommit({
 					env: input.env,
 					userId: input.userId,
 					sourceId: input.sourceId,
@@ -402,8 +382,7 @@ export const countUnbuiltPublishedPackageArtifactTargets = Effect.fn(
 						target,
 						loadedByIdentity,
 					}),
-				}),
-		)
+				})
 		if (!built) unbuilt += 1
 	}
 	return { targetCount: targets.length, unbuiltCount: unbuilt }
@@ -640,8 +619,7 @@ const rebuildPublishedPackageArtifactsViaRepoSessionOnce = Effect.fn(
 		error: unknown
 	}> = []
 
-	yield* legacy('runIsolatedArtifactRebuildWaves', () =>
-		runIsolatedArtifactRebuildWaves({
+	yield* runIsolatedArtifactRebuildWaves({
 			targets: remaining,
 			runChunk: (targets) =>
 				isolatedRunner.run({
@@ -689,8 +667,7 @@ const rebuildPublishedPackageArtifactsViaRepoSessionOnce = Effect.fn(
 				}
 				return true
 			},
-		}),
-	).pipe(
+		}).pipe(
 		Effect.onExit(() =>
 			outbound(
 				'package-artifact-rebuild.isolated.discard',
@@ -789,14 +766,12 @@ export const rebuildPublishedPackageArtifactsViaRepoSession = Effect.fn(
 		if (!persisted.ok)
 			return yield* Effect.fail(new UserCodeError(persisted.message))
 		// Every target is written: the commit is complete enough to serve.
-		yield* legacy('advanceServingCommit', () =>
-			advanceServingCommit({
+		yield* advanceServingCommit({
 				env: input.env,
 				sourceId: input.sourceId,
 				userId: input.userId,
 				commit: input.publishedCommit,
-			}),
-		)
+			})
 		return { rebuiltTargetCount: persisted.targetCount }
 	}
 	let exhaustedAt: number | undefined
@@ -834,14 +809,12 @@ export const rebuildPublishedPackageArtifactsViaRepoSession = Effect.fn(
 		// Only a full pass (every package target, none left for a later
 		// batch) proves the commit is complete enough to serve.
 		if (input.targets == null && (result.remainingTargetCount ?? 0) === 0) {
-			yield* legacy('advanceServingCommit', () =>
-				advanceServingCommit({
+			yield* advanceServingCommit({
 					env: input.env,
 					sourceId: input.sourceId,
 					userId: input.userId,
 					commit: input.publishedCommit,
-				}),
-			)
+				})
 		}
 		return result
 	}).pipe(

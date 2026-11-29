@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * A package's credential needs as an agent reads them in `packageGet`
  * (ADR 0068): the published closure, each need with how it resolves for the
@@ -112,8 +111,7 @@ export const describePackageCredentialNeeds = Effect.fn(
 }) {
 	return yield* Effect.gen(function* () {
 		const needs = savedCredentialNeeds(
-			yield* legacy('loadPublishedCredentialNeeds', () =>
-				loadPublishedCredentialNeeds({
+			yield* loadPublishedCredentialNeeds({
 					env: input.env,
 					userId: input.ownerUserId,
 					sourceId: input.sourceId,
@@ -121,27 +119,22 @@ export const describePackageCredentialNeeds = Effect.fn(
 					request: input.request,
 					supplierSemanticsEnabled: input.supplierSemanticsEnabled,
 				}),
-			),
 		)
 		if (needs.length === 0) return []
 		const [usable, rows] = yield* Effect.all(
 			[
-				legacy('listUsableCredentials', () =>
-					listUsableCredentials({
+				listUsableCredentials({
 						env: input.env,
 						request: input.request,
 						packageId: input.packageId,
 					}),
-				),
-				legacy('loadCredentialMappings', () =>
-					loadCredentialMappings({
+				loadCredentialMappings({
 						db: input.env.APP_DB,
 						// Same scope a run reads (credential-client resolveMappedNeed).
 						orgId: input.request.org.id,
 						packageId: input.packageId,
 						personId: input.request.actor?.userId ?? null,
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)

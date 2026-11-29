@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	OutboundCallError,
 	outboundCause,
@@ -113,12 +112,10 @@ const listCandidatePackages = Effect.fnUntraced(function* (input: {
 	for (;;) {
 		pagesScanned += 1
 		const afterId = cursor
-		const page = yield* legacy('listSavedPackagesPage', () =>
-			listSavedPackagesPage(input.env.APP_DB, {
+		const page = yield* listSavedPackagesPage(input.env.APP_DB, {
 				afterId,
 				limit: publishedSourceSnapshotBackfillScanPageSize,
-			}),
-		)
+			})
 		if (page.length === 0) {
 			return { packages, nextCursor: null }
 		}
@@ -152,13 +149,11 @@ export const rebuildPublishedSourceSnapshotFromArtifacts = Effect.fn(
 	sourceId: string
 	publishedCommit: string
 }): Effect.fn.Return<'rebuilt' | 'already_present', unknown> {
-	const source = yield* legacy('loadPackageSourceRowForUser', () =>
-		loadPackageSourceRowForUser({
+	const source = yield* loadPackageSourceRowForUser({
 			env: input.env,
 			userId: input.userId,
 			sourceId: input.sourceId,
-		}),
-	)
+		})
 	const publishedCommit = source.published_commit?.trim() || null
 	if (publishedCommit !== input.publishedCommit) {
 		return yield* Effect.fail(
@@ -175,13 +170,11 @@ export const rebuildPublishedSourceSnapshotFromArtifacts = Effect.fn(
 	if (existing?.files && Object.keys(existing.files).length > 0) {
 		return 'already_present'
 	}
-	const files = yield* legacy('readArtifactTreeAtCommit', () =>
-		readArtifactTreeAtCommit({
+	const files = yield* readArtifactTreeAtCommit({
 			env: input.env,
 			repoId: source.repo_id,
 			commit: publishedCommit,
-		}),
-	)
+		})
 	if (!files || Object.keys(files).length === 0) {
 		return yield* Effect.fail(
 			new Error(
@@ -260,13 +253,11 @@ export const runPublishedSourceSnapshotBackfill = Effect.fn(
 	for (const savedPackage of packages) {
 		let publishedCommit: string | null = null
 		yield* Effect.gen(function* () {
-			const source = yield* legacy('loadPackageSourceRowForUser', () =>
-				loadPackageSourceRowForUser({
+			const source = yield* loadPackageSourceRowForUser({
 					env: input.env,
 					userId: savedPackage.userId,
 					sourceId: savedPackage.sourceId,
-				}),
-			)
+				})
 			publishedCommit = source.published_commit?.trim() || null
 			if (!publishedCommit) {
 				skippedUnpublished += 1

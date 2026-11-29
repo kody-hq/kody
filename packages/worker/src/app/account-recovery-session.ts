@@ -2,7 +2,6 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as DateTime from 'effect/DateTime'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import {
 	outbound,
@@ -101,9 +100,7 @@ export const createAccountRecoveryCookie = Effect.fn(
 		csrf: crypto.randomUUID(),
 		issuedAt: now.getTime(),
 	}
-	const cookie = yield* legacy('account-recovery-session.recoveryCookie', () =>
-		recoveryCookie(secret),
-	)
+	const cookie = yield* recoveryCookie(secret)
 	return yield* outbound(
 		'account-recovery-session.serialize',
 		() => cookie.serialize(JSON.stringify(stored), { secure }),
@@ -114,9 +111,7 @@ export const createAccountRecoveryCookie = Effect.fn(
 export const destroyAccountRecoveryCookie = Effect.fn(
 	'account-recovery-session.destroyAccountRecoveryCookie',
 )(function* (secret: string, secure: boolean) {
-	const cookie = yield* legacy('account-recovery-session.recoveryCookie', () =>
-		recoveryCookie(secret),
-	)
+	const cookie = yield* recoveryCookie(secret)
 	return yield* outbound(
 		'account-recovery-session.serialize',
 		() => cookie.serialize('', { secure, maxAge: 0, expires: new Date(0) }),
@@ -133,9 +128,7 @@ export const readAccountRecoverySession = Effect.fn(
 ): Effect.fn.Return<AccountRecoverySession | null, unknown> {
 	const cookieHeader = request.headers.get('Cookie')
 	if (!cookieHeader) return null
-	const cookie = yield* legacy('account-recovery-session.recoveryCookie', () =>
-		recoveryCookie(secret),
-	)
+	const cookie = yield* recoveryCookie(secret)
 	const stored = yield* outbound(
 		'account-recovery-session.parse',
 		() => cookie.parse(cookieHeader),

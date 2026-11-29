@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { sqlSourcesOf, isState } from '@kody-internal/shared/state-machine.ts'
 /**
@@ -187,9 +186,7 @@ export function generateInviteLinkToken() {
 export const hashInviteLinkToken = Effect.fn(
 	'orgs/invite-links.hashInviteLinkToken',
 )(function* (token: string) {
-	return yield* legacy('orgs/invite-links.hashInviteLinkToken.sha256Hex', () =>
-		sha256Hex(token.trim()),
-	)
+	return yield* sha256Hex(token.trim())
 })
 
 const parseAllowedDomains = Effect.fn('orgs/invite-links.parseAllowedDomains')(

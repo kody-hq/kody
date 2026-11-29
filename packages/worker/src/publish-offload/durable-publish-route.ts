@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -29,14 +28,10 @@ export const routeDurablePublishBuild = Effect.fn(
 	const request = input.callerContext.request
 	const actor = request?.actor
 	if (input.requestedContext === 'cloud' || !request || !actor) return null
-	const source = yield* legacy(
-		'entity-sources.getEntitySourceByIdForUser',
-		() =>
-			getEntitySourceByIdForUser(input.env.APP_DB, {
+	const source = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
 				id: input.sourceId,
 				userId: input.ownerUserId,
-			}),
-	)
+			})
 	if (!source) return null
 	const route = yield* decidePublishRoute({
 		requestedContext: input.requestedContext,

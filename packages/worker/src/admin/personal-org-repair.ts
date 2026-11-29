@@ -9,7 +9,6 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { unusablePasswordHash } from '#worker/identity/usable-password.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
@@ -224,8 +223,7 @@ export const runPersonalOrgRepair = Effect.fn(
 				stableUserId: row.stable_user_id,
 				outcome: 'repaired',
 			})
-			yield* legacy('logAuditEvent', () =>
-				logAuditEvent({
+			yield* logAuditEvent({
 					db: auditDatabaseFromEnv(input.env),
 					category: 'admin',
 					action: 'personal_org_repair',
@@ -238,8 +236,7 @@ export const runPersonalOrgRepair = Effect.fn(
 						`membership=${missingMembership ? 1 : 0}`,
 						`handle=${missingHandle ? 1 : 0}`,
 					].join(';'),
-				}),
-			)
+				})
 		}).pipe(
 			recoverThrown((error) =>
 				Effect.sync(() => {

@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
 import { parseModuleSource } from '#worker/module-source.ts'
@@ -61,9 +60,7 @@ type AstNode = {
 const collectStringTextRanges = Effect.fn(
 	'package-capabilities.package-storage-use.collectStringTextRanges',
 )(function* (source: string) {
-	const parsed = yield* legacy('module-source.parseModuleSource', () =>
-		parseModuleSource(source),
-	).pipe(
+	const parsed = yield* parseModuleSource(source).pipe(
 		Effect.map((ast) => ast as unknown as AstNode),
 		Effect.catch(() => Effect.succeed(null as AstNode | null)),
 	)
@@ -265,16 +262,12 @@ export const findPublishedPackageStorageMatches = Effect.fn(
 )(function* (input: { env: Env; sourceId: string; publishedCommit: string }) {
 	const [source, snapshot] = yield* Effect.all(
 		[
-			legacy('entity-sources.getEntitySourceById', () =>
-				getEntitySourceById(input.env.APP_DB, input.sourceId),
-			),
-			legacy('published-runtime-artifacts.readPublishedSourceSnapshot', () =>
-				readPublishedSourceSnapshot({
+			getEntitySourceById(input.env.APP_DB, input.sourceId),
+			readPublishedSourceSnapshot({
 					env: input.env,
 					sourceId: input.sourceId,
 					publishedCommit: input.publishedCommit,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)

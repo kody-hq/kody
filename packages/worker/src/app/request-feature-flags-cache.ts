@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { filesWorkspaceOverride } from '#worker/files/feature.ts'
 /**
  * Per-request feature-flag evaluation cache.
@@ -109,25 +108,17 @@ const resolveRequestFeatureFlags = Effect.fn(
 	}
 	return yield* Effect.gen(function* () {
 		const org = orgSlug
-			? yield* legacy('repo.getOrgBySlug', () =>
-					getOrgBySlug(env.APP_DB, orgSlug),
-				)
+			? yield* getOrgBySlug(env.APP_DB, orgSlug)
 			: null
-		const evaluations = yield* legacy(
-			'service.getFeatureFlagEvaluationsForUser',
-			() =>
-				getFeatureFlagEvaluationsForUser(
+		const evaluations = yield* getFeatureFlagEvaluationsForUser(
 					env.APP_DB,
 					user.userId,
 					org ? { orgId: org.id } : null,
-				),
-		)
-		yield* legacy('exposure.recordFeatureFlagExposures', () =>
-			recordFeatureFlagExposures(env, {
+				)
+		yield* recordFeatureFlagExposures(env, {
 				stableUserId: user.stableUserId,
 				evaluations,
-			}),
-		)
+			})
 		const flags = {} as EvaluatedFeatureFlags
 		for (const key of featureFlagKeys) {
 			flags[key] = evaluations[key].enabled

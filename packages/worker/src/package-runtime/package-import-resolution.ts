@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
@@ -89,12 +88,10 @@ export const resolveSavedPackageImport = Effect.fn(
 					catch: (error) => error,
 				})
 			: specifier
-	const own = yield* legacy('getSavedPackageByName', () =>
-		getSavedPackageByName(input.db, {
+	const own = yield* getSavedPackageByName(input.db, {
 			userId: input.userId,
 			name: parsed.packageName,
-		}),
-	)
+		})
 	if (!own) return null
 	const access = getRequestPermissions()
 	// Outside a request binding (jobs, apps, nested runtimes) → allow.

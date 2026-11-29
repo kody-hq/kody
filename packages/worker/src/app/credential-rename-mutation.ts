@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -30,41 +29,30 @@ export const renameCredentialFromWebsite = Effect.fn(
 	const { request } = input.user
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	return yield* Effect.gen(function* () {
-		const credential = yield* legacy(
-			'credential-rename-mutation.getOrgCredential',
-			() => getOrgCredential(input.env.APP_DB, orgId, input.credentialId),
-		)
+		const credential = yield* getOrgCredential(input.env.APP_DB, orgId, input.credentialId)
 		if (!credential?.live) {
-			yield* legacy('credential-rename-mutation.authorize', () =>
-				authorize(
+			yield* authorize(
 					{ env: input.env, request },
 					'secret:write',
 					missingCredentialResource(request.org.id, input.credentialId),
-				),
-			)
+				)
 			return operationResult(
 				{ ok: false, error: 'No credential with that id in this org.' },
 				404,
 			)
 		}
-		yield* legacy('credential-rename-mutation.authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env: input.env, request },
 				`${credentialPermissionFamily(credential.kind)}:write`,
 				credentialResource(request.org.id, credential),
-			),
-		)
-		const renamed = yield* legacy(
-			'credential-rename-mutation.renameOrgCredential',
-			() =>
-				renameOrgCredential({
+			)
+		const renamed = yield* renameOrgCredential({
 					env: input.env,
 					orgId,
 					credential,
 					name: input.name,
 					audit: orgAuditWriterFromRequest(input.env, request),
-				}),
-		)
+				})
 		return operationResult({
 			ok: true,
 			name: renamed.name,

@@ -1,6 +1,5 @@
 // effect-edge: Durable Object RPC and lifecycle callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	durableObject,
@@ -886,9 +885,7 @@ export class FileRoom extends DurableObject<Env> {
 				author: actor.name,
 				actorId: actor.personId,
 				profileId: actor.profileId,
-				hash: yield* legacy('files.room.accept.sha256Hex', () =>
-					sha256Hex(bytes),
-				),
+				hash: yield* sha256Hex(bytes),
 				bytes: bytes.byteLength,
 			}
 			yield* durableObject('files.room.accept.reserveCollaboration', () =>
@@ -993,13 +990,11 @@ export class FileRoom extends DurableObject<Env> {
 						return yield* Effect.fail(
 							new Error('File edit access is required.'),
 						)
-					const fingerprint = yield* legacy('files.room.update.sha256Hex', () =>
-						sha256Hex(
+					const fingerprint = yield* sha256Hex(
 							new TextEncoder().encode(
 								JSON.stringify({ actor: actor.id, update }),
 							),
-						),
-					)
+						)
 					const receipt = yield* durableObject('files.room.update.get', () =>
 						this.ctx.storage.get<{
 							fingerprint: string
@@ -1083,13 +1078,11 @@ export class FileRoom extends DurableObject<Env> {
 						return yield* Effect.fail(
 							new Error('File edit access is required.'),
 						)
-					const fingerprint = yield* legacy('files.room.write.sha256Hex', () =>
-						sha256Hex(
+					const fingerprint = yield* sha256Hex(
 							new TextEncoder().encode(
 								JSON.stringify({ actor: actor.id, baseRevisionId, content }),
 							),
-						),
-					)
+						)
 					const receipt = yield* durableObject('files.room.write.get', () =>
 						this.ctx.storage.get<{
 							revisionId: string
@@ -1360,15 +1353,13 @@ export class FileRoom extends DurableObject<Env> {
 				this.ctx.storage.get<RoomState>('room'),
 			).pipe(Effect.mapError(outboundCause))
 			if (!state || state.checkpointId === state.revisionId) return
-			return yield* legacy('files.room.checkpoint.withAccountWriteLease', () =>
-				withAccountWriteLease({
+			return yield* withAccountWriteLease({
 					db: this.env.APP_DB,
 					env: this.env,
 					stableUserId: state.ownerId,
 					holder: 'file-checkpoint',
 					write: () => runEdge(this.persistCheckpoint()),
-				}),
-			)
+				})
 		},
 	)
 	private persistCheckpoint = Effect.fn('files.room.persistCheckpoint')(
@@ -1459,10 +1450,7 @@ export class FileRoom extends DurableObject<Env> {
 					return
 				}
 				if (message.type === 'update') {
-					const receipt = yield* legacy(
-						'files.room.webSocketMessage.withAccountWriteLease',
-						() =>
-							withAccountWriteLease({
+					const receipt = yield* withAccountWriteLease({
 								db: this.env.APP_DB,
 								env: this.env,
 								stableUserId: state.ownerId,
@@ -1476,8 +1464,7 @@ export class FileRoom extends DurableObject<Env> {
 											message.update,
 										),
 									),
-							}),
-					)
+							})
 					ws.send(
 						JSON.stringify({
 							type: 'ack',
@@ -1486,10 +1473,7 @@ export class FileRoom extends DurableObject<Env> {
 						} satisfies RoomServerMessage),
 					)
 				} else if (message.type === 'comment') {
-					const receipt = yield* legacy(
-						'files.room.webSocketMessage.withAccountWriteLease',
-						() =>
-							withAccountWriteLease({
+					const receipt = yield* withAccountWriteLease({
 								db: this.env.APP_DB,
 								env: this.env,
 								stableUserId: state.ownerId,
@@ -1502,8 +1486,7 @@ export class FileRoom extends DurableObject<Env> {
 											message.command,
 										),
 									),
-							}),
-					)
+							})
 					const current = yield* durableObject(
 						'files.room.webSocketMessage.get',
 						() => this.ctx.storage.get<RoomState>('room'),

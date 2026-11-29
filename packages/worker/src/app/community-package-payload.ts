@@ -1,6 +1,5 @@
 // effect-edge: Promise callback for a framework or external API
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -59,30 +58,22 @@ export const readmeForPackagePage = Effect.fn(
 		ownerUserId &&
 		(input.viewerIsOwner || !input.isPrivate)
 	) {
-		const loaded = yield* legacy(
-			'community-package-payload.recordServerTiming',
-			() =>
-				recordServerTiming(
+		const loaded = yield* recordServerTiming(
 					'owner-readme',
 					() => {
 						return runEdge(
 							Effect.gen(function* () {
-								return yield* legacy(
-									'community-package-payload.loadOwnerPackageReadme',
-									() =>
-										loadOwnerPackageReadme({
+								return yield* loadOwnerPackageReadme({
 											env: input.env,
 											request: input.request,
 											userId: ownerUserId,
 											sourceId: ownerSourceId,
-										}),
-								)
+										})
 							}),
 						)
 					},
 					input.request,
-				),
-		)
+				)
 		readmeContent = loaded.content
 		readmeCommit = loaded.commit
 	}
@@ -112,29 +103,23 @@ export const loadCommunityDetailPayload = Effect.fn(
 	const [readmeFences, hasAgentsDocs, imageBaseHref] = yield* Effect.all(
 		[
 			highlightReadmeFences(env, detail.listing.readmeContent, serverTiming),
-			legacy('community-package-payload.recordServerTiming', () =>
-				recordServerTiming(
+			recordServerTiming(
 					'agents-docs',
 					() => {
 						return runEdge(
 							Effect.gen(function* () {
-								return yield* legacy(
-									'community-package-payload.loadPackagePageHasAgentsDocs',
-									() =>
-										loadPackagePageHasAgentsDocs({
+								return yield* loadPackagePageHasAgentsDocs({
 											env,
 											request,
 											listingId,
 											ownerSourceId: ownerPackage?.sourceId,
 											viewerIsOwner,
-										}),
-								)
+										})
 							}),
 						)
 					},
 					request,
 				),
-			),
 			Effect.sync(() =>
 				resolvePackagePageReadmeImageBaseHref({
 					listingId,
@@ -186,9 +171,7 @@ export const loadCommunityPackagePayload = Effect.fn(
 	installOrg?: string | null
 }) {
 	const { env, request } = input
-	const page = yield* legacy('community-package-payload.loadPackagePage', () =>
-		loadPackagePage(input),
-	)
+	const page = yield* loadPackagePage(input)
 	if (page.kind !== 'page') return page
 	const serverTiming: Array<ServerTimingEntry> = []
 	const [readme, hasAgentsDocs] = yield* Effect.all(
@@ -205,30 +188,24 @@ export const loadCommunityPackagePayload = Effect.fn(
 				},
 				serverTiming,
 			),
-			legacy('community-package-payload.recordServerTiming', () =>
-				recordServerTiming(
+			recordServerTiming(
 					'agents-docs',
 					() => {
 						return runEdge(
 							Effect.gen(function* () {
-								return yield* legacy(
-									'community-package-payload.loadPackagePageHasAgentsDocs',
-									() =>
-										loadPackagePageHasAgentsDocs({
+								return yield* loadPackagePageHasAgentsDocs({
 											env,
 											request,
 											listingId: page.listing?.listing?.id,
 											ownerSourceId: page.ownerPackage?.sourceId,
 											viewerIsOwner: page.viewerIsOwner,
 											ownerUserId: page.ownerUserId,
-										}),
-								)
+										})
 							}),
 						)
 					},
 					request,
 				),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -252,10 +229,7 @@ export const loadCommunityPackagePayload = Effect.fn(
 			viewerCanManage: page.viewerCanManage,
 			viewerCanManageAccess: page.viewerCanManageAccess,
 			viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
-			repoActions: yield* legacy(
-				'community-package-payload.buildPackageRepoActionsForPage',
-				() => buildPackageRepoActionsForPage(page, env),
-			),
+			repoActions: yield* buildPackageRepoActionsForPage(page, env),
 			viewerCanPublish: page.viewerCanPublish,
 			viewerCanDelete: page.viewerCanDelete,
 			viewerCanAdoptCommunityFork: page.viewerCanAdoptCommunityFork,
@@ -293,15 +267,11 @@ const withPackageAppLinks = Effect.fn(
 ) {
 	const viewer =
 		(yield* readAuthenticatedAppUser(request, env))?.mcpUser ?? null
-	const links = yield* legacy(
-		'community-package-payload.resolvePackageAppLinks',
-		() =>
-			resolvePackageAppLinks({
+	const links = yield* resolvePackageAppLinks({
 				env,
 				viewer,
 				...input,
-			}),
-	)
+			})
 	if (!links) return actions
 	return { ...actions, ...links }
 })

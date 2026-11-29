@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -37,21 +36,17 @@ export const upsertSavedPackageVector = Effect.fn(
 		userId: input.userId,
 	}
 	if (
-		yield* legacy('shouldSkipVectorEmbed', () =>
-			shouldSkipVectorEmbed({
+		yield* shouldSkipVectorEmbed({
 				env,
 				userId: namespace,
 				vectorId,
 				text: input.embedText,
 				metadata,
-			}),
-		)
+			})
 	) {
 		return
 	}
-	const values = yield* legacy('embedTextForVectorize', () =>
-		embedTextForVectorize(env, input.embedText),
-	)
+	const values = yield* embedTextForVectorize(env, input.embedText)
 	yield* outbound(
 		'vectorize.upsertSavedPackageVector.upsert',
 		() =>
@@ -65,24 +60,20 @@ export const upsertSavedPackageVector = Effect.fn(
 			]),
 		{ timeout: '30 seconds' },
 	).pipe(Effect.mapError(outboundCause))
-	yield* legacy('recordVectorEmbedFingerprint', () =>
-		recordVectorEmbedFingerprint({
+	yield* recordVectorEmbedFingerprint({
 			env,
 			userId: namespace,
 			vectorId,
 			text: input.embedText,
 			metadata,
-		}),
-	)
+		})
 })
 
 export const deleteSavedPackageVector = Effect.fn(
 	'vectorize.deleteSavedPackageVector',
 )(function* (env: Env, packageId: string) {
 	const vectorId = savedPackageVectorId(packageId)
-	yield* legacy('tryDeleteVectorEmbedFingerprint', () =>
-		tryDeleteVectorEmbedFingerprint({ env, vectorId }),
-	)
+	yield* tryDeleteVectorEmbedFingerprint({ env, vectorId })
 	const index = getCapabilityVectorIndex(env)
 	if (!index || isCapabilitySearchOffline(env)) return
 	yield* outbound(

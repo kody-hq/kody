@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Shared claim checks for organization handles (team-org slugs). Users and
  * orgs share the `@` namespace, so org create uses the same reserved/format
@@ -35,16 +34,10 @@ export const getOrgHandleClaimError = Effect.fn(
 	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
 ) {
 	const normalized = normalizeUsername(slug)
-	const reservedOrFormat = yield* legacy(
-		'orgs/org-handle-claim.getOrgHandleClaimError.getEffectiveUsernameValidationError',
-		() => getEffectiveUsernameValidationError(normalized, env),
-	)
+	const reservedOrFormat = yield* getEffectiveUsernameValidationError(normalized, env)
 	if (reservedOrFormat) return reservedOrFormat
 	if (
-		yield* legacy(
-			'orgs/org-handle-claim.getOrgHandleClaimError.isUsernameClaimedInIdentity',
-			() => isUsernameClaimedInIdentity(db, normalized),
-		)
+		yield* isUsernameClaimedInIdentity(db, normalized)
 	) {
 		return orgHandleTakenError
 	}

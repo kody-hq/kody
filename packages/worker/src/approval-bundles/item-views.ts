@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * What each approval bundle item grants, in plain language, as one person
  * sees it. Reads only: approving lives in `#app/approval-bundle-decisions.ts`,
@@ -134,14 +133,10 @@ const loadPublishablePackage = Effect.fn(
 	viewer: ApprovalViewer,
 	packageId: string,
 ): Effect.fn.Return<SavedPackageRecord | null, unknown> {
-	const savedPackage = yield* legacy(
-		'approval-bundles/item-views.loadPublishablePackage.getSavedPackageById',
-		() =>
-			getSavedPackageById(viewer.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(viewer.env.APP_DB, {
 				userId: viewer.request.org.id,
 				packageId,
-			}),
-	)
+			})
 	if (!savedPackage) return null
 	const access = yield* computeEffectivePermissions({
 		env: viewer.env,
@@ -293,10 +288,7 @@ const credentialNeedGrant = Effect.fn(
 	change: CredentialNeedChange,
 	packageId: string,
 ): Effect.fn.Return<ApprovalGrantLine, unknown> {
-	const usable = yield* legacy(
-		'approval-bundles/item-views.credentialNeedGrant.usableCredentials',
-		() => usableCredentials(viewer, packageId),
-	)
+	const usable = yield* usableCredentials(viewer, packageId)
 	const after = change.after
 	const resolution = resolveNeedCandidates(
 		{
@@ -344,21 +336,14 @@ const publishItemView = Effect.fn(
 	ref: Extract<ApprovalItemRef, { type: 'publish' }>,
 	decision: ApprovalBundleDecisionRecord | null,
 ): Effect.fn.Return<ApprovalItemView, unknown> {
-	const request = yield* legacy(
-		'approval-bundles/item-views.publishItemView.getPackageApprovalRequestForOwner',
-		() =>
-			getPackageApprovalRequestForOwner(viewer.env.APP_DB, {
+	const request = yield* getPackageApprovalRequestForOwner(viewer.env.APP_DB, {
 				id: ref.requestId,
 				ownerUserId: viewer.request.org.id,
-			}),
-	)
+			})
 	if (!request) return unavailable(ref, decision)
 	const savedPackage = yield* loadPublishablePackage(viewer, request.packageId)
 	if (!savedPackage) return unavailable(ref, decision)
-	const source = yield* legacy(
-		'approval-bundles/item-views.publishItemView.getEntitySourceById',
-		() => getEntitySourceById(viewer.env.APP_DB, savedPackage.sourceId),
-	)
+	const source = yield* getEntitySourceById(viewer.env.APP_DB, savedPackage.sourceId)
 	const publishedCommit =
 		source?.user_id === viewer.request.org.id
 			? (source.published_commit ?? null)
@@ -463,16 +448,12 @@ const wentPublicNeedLines = Effect.fn(
 ): Effect.fn.Return<Array<ApprovalGrantLine> | null, unknown> {
 	return yield* Effect.gen(function* () {
 		const needs = savedCredentialNeeds(
-			yield* legacy(
-				'approval-bundles/item-views.wentPublicNeedLines.loadPublishedCredentialNeeds',
-				() =>
-					loadPublishedCredentialNeeds({
+			yield* loadPublishedCredentialNeeds({
 						env: viewer.env,
 						userId: viewer.request.org.id,
 						sourceId: savedPackage.sourceId,
 						request: viewer.request,
 					}),
-			),
 		)
 		return needs.map((need) => ({
 			change: 'added' as const,
@@ -517,16 +498,12 @@ const wentPublicCapabilitiesApproved = Effect.fn(
 	'approval-bundles/item-views.wentPublicCapabilitiesApproved',
 )(function* (viewer: ApprovalViewer, savedPackage: SavedPackageRecord) {
 	return yield* Effect.gen(function* () {
-		const summary = yield* legacy(
-			'approval-bundles/item-views.wentPublicCapabilitiesApproved.loadCapabilityApprovalSummary',
-			() =>
-				loadCapabilityApprovalSummary({
+		const summary = yield* loadCapabilityApprovalSummary({
 					env: viewer.env,
 					ownerUserId: viewer.request.org.id as OwnerId,
 					savedPackage,
 					requestUrl: viewer.baseUrl,
-				}),
-		)
+				})
 		return summary.fingerprintMatchesApproval
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -722,16 +699,12 @@ const capabilitiesSecurityAudit = Effect.fn(
 	},
 ): Effect.fn.Return<ApprovalItemSecurityAudit | null, unknown> {
 	if (!input.publishedCommit) return null
-	const audit = yield* legacy(
-		'approval-bundles/item-views.capabilitiesSecurityAudit.loadCurrentPackageSecurityAudit',
-		() =>
-			loadCurrentPackageSecurityAudit(viewer.env.APP_DB, {
+	const audit = yield* loadCurrentPackageSecurityAudit(viewer.env.APP_DB, {
 				ownerUserId: viewer.request.org.id,
 				packageId: input.packageId,
 				publishedCommit: input.publishedCommit!,
 				fingerprint: input.fingerprint!,
-			}),
-	)
+			})
 	return audit
 		? {
 				status: 'audited',
@@ -751,16 +724,12 @@ const capabilitiesItemView = Effect.fn(
 ): Effect.fn.Return<ApprovalItemView, unknown> {
 	const savedPackage = yield* loadPublishablePackage(viewer, ref.packageId)
 	if (!savedPackage) return unavailable(ref, decision)
-	const summary = yield* legacy(
-		'approval-bundles/item-views.capabilitiesItemView.loadCapabilityApprovalSummary',
-		() =>
-			loadCapabilityApprovalSummary({
+	const summary = yield* loadCapabilityApprovalSummary({
 				env: viewer.env,
 				ownerUserId: viewer.request.org.id as OwnerId,
 				savedPackage,
 				requestUrl: viewer.baseUrl,
-			}),
-	)
+			})
 	const grants = capabilityGrantLines(
 		yield* readApprovedEntries(
 			summary.latestApproval?.capabilitySetJson ?? null,
@@ -884,32 +853,21 @@ const credentialPicksItemView = Effect.fn(
 ): Effect.fn.Return<ApprovalItemView, unknown> {
 	const personId = viewer.request.actor?.userId
 	if (!personId) return unavailable(ref, decision)
-	const recorded = yield* legacy(
-		'approval-bundles/item-views.credentialPicksItemView.getRecordedCredentialProposal',
-		() =>
-			getRecordedCredentialProposal({
+	const recorded = yield* getRecordedCredentialProposal({
 				db: viewer.env.APP_DB,
 				id: ref.proposalId,
 				orgId: viewer.request.org.id,
 				personId,
-			}),
-	)
+			})
 	if (!recorded) return unavailable(ref, decision)
-	const scope = yield* legacy(
-		'approval-bundles/item-views.credentialPicksItemView.loadPackageMappingScopeForRequest',
-		() =>
-			loadPackageMappingScopeForRequest({
+	const scope = yield* loadPackageMappingScopeForRequest({
 				env: viewer.env,
 				baseUrl: viewer.baseUrl,
 				request: viewer.request,
 				packageIdOrKodyId: recorded.packageId,
-			}),
-	)
+			})
 	if (!scope) return unavailable(ref, decision)
-	const { view } = yield* legacy(
-		'approval-bundles/item-views.credentialPicksItemView.resolveCredentialApproval',
-		() => resolveCredentialApproval(scope, recorded.proposal),
-	)
+	const { view } = yield* resolveCredentialApproval(scope, recorded.proposal)
 	const hostsById = new Map(
 		scope.usable.map((credential) => [credential.id, credential.hosts]),
 	)

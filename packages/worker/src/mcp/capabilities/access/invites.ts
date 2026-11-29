@@ -5,6 +5,7 @@ import * as Duration from 'effect/Duration'
 import {
 	outbound,
 	outboundCause,
+	durableObject,
 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
@@ -189,14 +190,12 @@ const inviterAccess = Effect.fn('access.invites.inviterAccess')(function* (
 	invite: StoredInvite,
 	role: string | null,
 ) {
-	return yield* legacy('compileAccessForActor', () =>
-		compileAccessForActor({
+	return yield* compileAccessForActor({
 			db,
 			orgId: ownerIdFromStored(invite.orgId),
 			userId: invite.invitedByUserId,
 			role: role as OrgRole | null,
-		}),
-	)
+		})
 })
 
 /** The permission that manages access to the resource a grant invite names. */
@@ -209,13 +208,11 @@ const inviteManagePermission: (
 	const resourceType = invite.resourceType
 	if (!resourceType || resourceType === 'org') return 'member:write'
 	if (resourceType === 'credential') {
-		const credential = yield* legacy('getOrgCredential', () =>
-			getOrgCredential(
+		const credential = yield* getOrgCredential(
 				db,
 				ownerIdFromStored(invite.orgId),
 				invite.resourceId ?? '',
-			),
-		)
+			)
 		if (!credential) return 'member:write'
 		return manageAccessPermission(credentialPermissionFamily(credential.kind))
 	}
@@ -235,8 +232,12 @@ const inviterManagesFile = Effect.fn('access.invites.inviterManagesFile')(
 		const orgId = ownerIdFromStored(invite.orgId)
 		const fileId = invite.resourceId ?? ''
 		const store = fileStoreRpc(env, orgId)
-		const files = yield* legacy('loadFileAncestors', () =>
-			loadFileAncestors((id) => store.metadata(orgId, id), fileId),
+		const files = yield* loadFileAncestors(
+			(id) =>
+				durableObject('access.invites.fileMetadata', () =>
+					store.metadata(orgId, id),
+				),
+			fileId,
 		)
 		// A deleted file is reported by the target check that follows.
 		if (!files.has(fileId)) return true
@@ -331,7 +332,7 @@ const assertInviterStillValid = Effect.fn(
 	}
 	// Grant invites may come from outside collaborators who still hold a grant.
 	if (inviter) return undefined
-	const subjectMatch = grantSubjectMatchSql({
+	const subjectMatch = yield* grantSubjectMatchSql({
 		subjects: outsideInviterGrantSubjects,
 		personId: invite.invitedByUserId,
 	})
@@ -393,9 +394,7 @@ const grantInviteFamily: (
 			return 'file'
 		}
 		case 'credential': {
-			const credential = yield* legacy('getOrgCredential', () =>
-				getOrgCredential(db, orgId, resourceId),
-			)
+			const credential = yield* getOrgCredential(db, orgId, resourceId)
 			if (!credential?.live) {
 				return yield* Effect.fail(
 					new McpCallerError(
@@ -498,7 +497,7 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 	}) {
 		const { invite } = input
 		if (
-			!(yield* legacy('isOrgActive', () => isOrgActive(input.db, invite.orgId)))
+			!(yield* isOrgActive(input.db, invite.orgId))
 		) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -513,44 +512,36 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 			invite,
 		)
 		if (invite.kind === 'membership' && (invite.role ?? 'member') === 'owner') {
-			yield* legacy('assertCanAcceptFreeOrgOwnership', () =>
-				assertCanAcceptFreeOrgOwnership({
+			yield* assertCanAcceptFreeOrgOwnership({
 					db: input.db,
 					orgId: invite.orgId,
 					userId: input.acceptedByUserId,
-				}),
-			)
+				})
 		}
 		if (invite.kind === 'membership' && isSeatRole(invite.role ?? 'member')) {
-			yield* legacy('assertCompedSeatAvailable', () =>
-				assertCompedSeatAvailable(
+			yield* assertCompedSeatAvailable(
 					input.db,
 					invite.orgId,
 					input.acceptedByUserId,
-				),
-			)
+				)
 		}
 		// Block redeem of pending team-memory grants created before personal-only.
 		if (invite.kind === 'grant' && grantTarget?.resourceType === 'memory') {
-			yield* legacy('assertMemoryGrantsAllowedOnOrg', () =>
-				assertMemoryGrantsAllowedOnOrg(
+			yield* assertMemoryGrantsAllowedOnOrg(
 					input.db,
 					ownerIdFromStored(invite.orgId),
-				),
-			)
+				)
 		}
 		// Claim the invite before side effects so a concurrent redeem loses the
 		// pending→accepted compare-and-set instead of applying access twice.
 		{
 			const tryExit = yield* Effect.exit(
 				Effect.gen(function* () {
-					yield* legacy('markInviteAccepted', () =>
-						markInviteAccepted({
+					yield* markInviteAccepted({
 							db: input.db,
 							inviteId: invite.id,
 							acceptedByUserId: input.acceptedByUserId,
-						}),
-					)
+						})
 				}),
 			)
 			if (Exit.isFailure(tryExit)) {
@@ -573,36 +564,30 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 		switch (kind) {
 			case 'membership': {
 				const role: OrgRole = invite.role ?? 'member'
-				yield* legacy('addOrgMember', () =>
-					addOrgMember({
+				yield* addOrgMember({
 						db: input.db,
 						orgId: invite.orgId,
 						userId: input.acceptedByUserId,
 						role,
 						invitedByUserId: invite.invitedByUserId,
 						audit: input.audit,
-					}),
-				)
+					})
 				for (const teamId of invite.teamIds) {
-					yield* legacy('addTeamMember', () =>
-						addTeamMember({
+					yield* addTeamMember({
 							db: input.db,
 							orgId: invite.orgId,
 							teamId,
 							userId: input.acceptedByUserId,
 							addedByUserId: invite.invitedByUserId,
 							audit: input.audit,
-						}),
-					)
+						})
 				}
 				if (isSeatRole(role)) {
-					yield* legacy('syncSeatsAfterMembershipChange', () =>
-						syncSeatsAfterMembershipChange({
+					yield* syncSeatsAfterMembershipChange({
 							db: input.db,
 							env: input.env,
 							orgId: invite.orgId,
-						}),
-					)
+						})
 				}
 				break
 			}
@@ -612,8 +597,7 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 						new McpCallerError('This grant invite is missing a resource.'),
 					)
 				}
-				yield* legacy('upsertGrant', () =>
-					upsertGrant({
+				yield* upsertGrant({
 						db: input.db,
 						orgId: invite.orgId,
 						resourceType: grantTarget.resourceType,
@@ -624,8 +608,7 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 						permissions: invite.permissions,
 						createdByUserId: invite.invitedByUserId,
 						audit: input.audit,
-					}),
-				)
+					})
 				break
 			}
 			default: {
@@ -635,16 +618,14 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 				)
 			}
 		}
-		yield* legacy('recordOrgAuditEvent', () =>
-			recordOrgAuditEvent(input.audit, {
+		yield* recordOrgAuditEvent(input.audit, {
 				orgId: invite.orgId,
 				action: 'invite.accepted',
 				resourceType: 'invite',
 				resourceId: invite.id,
 				targetUserId: input.acceptedByUserId,
 				details: { kind: invite.kind },
-			}),
-		)
+			})
 	},
 )
 
@@ -673,9 +654,7 @@ const assertInvitePending = Effect.fn('access.invites.assertInvitePending')(
 			expiresAtMs <= (yield* Clock.currentTimeMillis)
 		) {
 			if (invite.status === 'pending') {
-				yield* legacy('markInviteExpired', () =>
-					markInviteExpired({ db, inviteId: invite.id }),
-				)
+				yield* markInviteExpired({ db, inviteId: invite.id })
 			}
 			return yield* Effect.fail(new McpCallerError('This invite has expired.'))
 		}
@@ -729,15 +708,13 @@ export const declineAddressedInvite = Effect.fn(
 }) {
 	yield* assertInvitePending(input.db, input.invite)
 	assertInviteForRecipient(input.invite, input.user)
-	yield* legacy('markInviteDeclined', () =>
-		markInviteDeclined({
+	yield* markInviteDeclined({
 			db: input.db,
 			orgId: input.invite.orgId,
 			inviteId: input.invite.id,
 			declinedByUserId: input.user.userId,
 			audit: input.audit,
-		}),
-	)
+		})
 })
 
 export const inviteCreateCapability = defineDomainCapability(
@@ -794,13 +771,9 @@ export const inviteCreateCapability = defineDomainCapability(
 							let permissions: Array<OrgPermission> | null = null
 							switch (kind) {
 								case 'membership': {
-									yield* legacy('authorize', () =>
-										authorize({ env: ctx.env, request }, 'member:write'),
-									)
+									yield* authorize({ env: ctx.env, request }, 'member:write')
 									if (
-										yield* legacy('isPersonalOrg', () =>
-											isPersonalOrg(db, request.org.id),
-										)
+										yield* isPersonalOrg(db, request.org.id)
 									) {
 										return yield* Effect.fail(
 											new McpCallerError(
@@ -824,12 +797,10 @@ export const inviteCreateCapability = defineDomainCapability(
 									}
 									role = args.role ?? 'member'
 									const inviteDenial = inviteRoleDenial({
-										actor: yield* legacy('computeEffectivePermissions', () =>
-											computeEffectivePermissions({
+										actor: yield* computeEffectivePermissions({
 												env: ctx.env,
 												request,
 											}),
-										),
 										role,
 									})
 									if (inviteDenial)
@@ -898,8 +869,7 @@ export const inviteCreateCapability = defineDomainCapability(
 							}
 							const token = generateInviteToken()
 							const tokenHash = yield* hashInviteToken(token)
-							const created = yield* legacy('createInvite', () =>
-								createInvite({
+							const created = yield* createInvite({
 									db,
 									orgId: request.org.id,
 									kind,
@@ -914,15 +884,12 @@ export const inviteCreateCapability = defineDomainCapability(
 									invitedByUserId: user.userId,
 									tokenHash,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
-							const invite = yield* legacy('getInviteById', () =>
-								getInviteById({
+								})
+							const invite = yield* getInviteById({
 									db,
 									orgId: request.org.id,
 									inviteId: created.id,
-								}),
-							)
+								})
 							if (!invite)
 								return yield* Effect.fail(new Error('Invite was not saved.'))
 							const warnings =
@@ -999,14 +966,10 @@ export const inviteAcceptCapability = defineDomainCapability(
 								'org:read',
 							)
 							const tokenHash = yield* hashInviteToken(args.token)
-							const invite = yield* legacy('getInviteByTokenHash', () =>
-								getInviteByTokenHash(db, tokenHash),
-							)
+							const invite = yield* getInviteByTokenHash(db, tokenHash)
 							if (
 								!invite ||
-								!(yield* legacy('timingSafeEqualString', () =>
-									timingSafeEqualString(invite.tokenHash, tokenHash),
-								))
+								!(yield* timingSafeEqualString(invite.tokenHash, tokenHash))
 							) {
 								return yield* Effect.fail(
 									new McpCallerError('Invite token is not valid.'),
@@ -1070,13 +1033,11 @@ export const inviteRevokeCapability = defineDomainCapability(
 						Effect.gen(function* () {
 							const request = requireMcpRequest(ctx.callerContext)
 							const db = ctx.env.APP_DB
-							const invite = yield* legacy('getInviteById', () =>
-								getInviteById({
+							const invite = yield* getInviteById({
 									db,
 									orgId: request.org.id,
 									inviteId: args.invite_id,
-								}),
-							)
+								})
 							if (!invite) {
 								return yield* Effect.fail(
 									new McpCallerError(
@@ -1087,9 +1048,7 @@ export const inviteRevokeCapability = defineDomainCapability(
 							const kind = invite.kind
 							switch (kind) {
 								case 'membership':
-									yield* legacy('authorize', () =>
-										authorize({ env: ctx.env, request }, 'member:write'),
-									)
+									yield* authorize({ env: ctx.env, request }, 'member:write')
 									break
 								case 'grant': {
 									if (!invite.resourceType || !invite.resourceId) {
@@ -1113,14 +1072,12 @@ export const inviteRevokeCapability = defineDomainCapability(
 									)
 								}
 							}
-							yield* legacy('markInviteRevoked', () =>
-								markInviteRevoked({
+							yield* markInviteRevoked({
 									db,
 									orgId: request.org.id,
 									inviteId: invite.id,
 									audit: orgAuditWriterFromRequest(ctx.env, request),
-								}),
-							)
+								})
 							return { invite_id: invite.id, status: 'revoked' as const }
 						}),
 					)

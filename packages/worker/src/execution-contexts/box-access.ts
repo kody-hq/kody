@@ -1,6 +1,5 @@
 import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import {
 	outbound,
@@ -200,9 +199,7 @@ export const compileFor = Effect.fn('box-access.compileFor')(function* (
 			userId,
 			role: yield* liveRole(db, orgId, userId),
 		}
-		return yield* legacy('box-access.compileFor.compileAccessForActor', () =>
-			compileAccessForActor(argument1),
-		)
+		return yield* compileAccessForActor(argument1)
 	})
 })
 
@@ -222,12 +219,10 @@ export const loadBoxAccess = Effect.fn('box-access.loadBoxAccess')(function* (
 	if (orgId !== row.org_id) {
 		return { principal, entries: [], profileInactive: false }
 	}
-	const chain = yield* legacy('box-access.loadBoxAccess.loadProfileChain', () =>
-		loadProfileChain(db, {
+	const chain = yield* loadProfileChain(db, {
 			orgId,
 			profileId,
-		}),
-	)
+		})
 	const inactive =
 		chain.at(-1)?.id !== principal.profileId ||
 		chain.some((profile) => profile.acting_user_id !== principal.userId) ||
@@ -236,14 +231,10 @@ export const loadBoxAccess = Effect.fn('box-access.loadBoxAccess')(function* (
 			new Date(yield* Clock.currentTimeMillis).toISOString(),
 		) !== 'active'
 	if (inactive) return { principal, entries: [], profileInactive: true }
-	const grants = yield* legacy(
-		'box-access.loadBoxAccess.loadProfileGrants',
-		() =>
-			loadProfileGrants(db, {
+	const grants = yield* loadProfileGrants(db, {
 				orgId,
 				profileIds: chain.map((profile) => profile.id),
-			}),
-	)
+			})
 	const layers = [...chain].reverse().map((profile): Layer => {
 		const orgPermissions = new Set<string>()
 		const resourcePermissions = new Map<string, Set<string>>()

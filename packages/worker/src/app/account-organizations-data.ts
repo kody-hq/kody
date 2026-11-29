@@ -104,20 +104,16 @@ export const listPendingInvitesForViewer = Effect.fn(
 	const now = (yield* DateTime.nowAsDate).toISOString()
 	const [invites, inviteLinks] = yield* Effect.all(
 		[
-			legacy('account-organizations-data.listPendingInvitesForPerson', () =>
-				listPendingInvitesForPerson(env.APP_DB, {
+			listPendingInvitesForPerson(env.APP_DB, {
 					email: user.email,
 					emailVerified: user.emailVerified,
 					username: user.username,
 					now,
 				}),
-			),
-			legacy('account-organizations-data.listPendingInviteLinksForPerson', () =>
-				listPendingInviteLinksForPerson(env.APP_DB, {
+			listPendingInviteLinksForPerson(env.APP_DB, {
 					userId: user.mcpUser.userId,
 					now,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -163,10 +159,7 @@ export const loadAccountOrganizationSnapshot = Effect.fn(
 							runEdge(
 								Effect.all(
 									[
-										legacy(
-											'account-organizations-data.listOrganizationsForPerson',
-											() => listOrganizationsForPerson(env.APP_DB, userId),
-										),
+										listOrganizationsForPerson(env.APP_DB, userId),
 										listPendingInvitesForViewer(env, user),
 									],
 									{ concurrency: 'unbounded' },
@@ -175,14 +168,10 @@ export const loadAccountOrganizationSnapshot = Effect.fn(
 					}),
 				),
 				options?.includeRestorable === true
-					? legacy(
-							'account-organizations-data.listRestorableOrganizationsForPerson',
-							() =>
-								listRestorableOrganizationsForPerson({
+					? listRestorableOrganizationsForPerson({
 									db: env.APP_DB,
 									actorUserId: userId,
-								}),
-						)
+								})
 					: Effect.succeed([]),
 			],
 			{ concurrency: 'unbounded' },

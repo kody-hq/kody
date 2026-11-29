@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -750,7 +749,7 @@ const applyCloudflareStatus = Effect.fn(
 })
 
 const releaseRateLimitSafe = (db: D1Database, key: string) =>
-	legacy('rate-limit.releaseRateLimit', () => releaseRateLimit(db, key)).pipe(
+	releaseRateLimit(db, key).pipe(
 		Effect.catch(() => Effect.void),
 	)
 
@@ -805,12 +804,10 @@ export const addPackageAppCustomHostname = Effect.fn(
 					),
 				)
 			}
-			const saved = yield* legacy('package-registry.getSavedPackageById', () =>
-				getSavedPackageById(input.env.APP_DB, {
+			const saved = yield* getSavedPackageById(input.env.APP_DB, {
 					userId: input.orgId,
 					packageId: resolvedPackageId,
-				}),
-			)
+				})
 			if (!saved) {
 				return yield* Effect.fail(
 					new PackageAppCustomHostnameError(
@@ -843,13 +840,11 @@ export const addPackageAppCustomHostname = Effect.fn(
 	}
 
 	const rateLimitKey = packageAppCustomHostnameAddRateLimitKey(input.orgId)
-	const rateLimit = yield* legacy('rate-limit.checkRateLimit', () =>
-		checkRateLimit(
+	const rateLimit = yield* checkRateLimit(
 			input.env.APP_DB,
 			rateLimitKey,
 			packageAppCustomHostnameAddRateLimit,
-		),
-	)
+		)
 	if (!rateLimit.allowed) {
 		return yield* Effect.fail(
 			new PackageAppCustomHostnameError(

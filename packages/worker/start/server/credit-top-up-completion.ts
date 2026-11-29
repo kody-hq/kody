@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -52,9 +51,7 @@ export const completeCreditTopUp = createServerFn({ method: 'POST' })
 					{ scope: { orgSlug: data.orgSlug } },
 					(context) =>
 						Effect.gen(function* () {
-							const result = yield* legacy('completeOrgCreditTopUp', () =>
-								completeOrgCreditTopUp({ ...context, ...data }),
-							)
+							const result = yield* completeOrgCreditTopUp({ ...context, ...data })
 							if (result.kind === 'denied') {
 								if (result.status === 404) return yield* Effect.fail(notFound())
 								setResponseStatus(result.status)

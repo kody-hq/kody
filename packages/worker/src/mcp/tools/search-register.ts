@@ -1,7 +1,6 @@
 // effect-edge: MCP SDK search tool callback
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
 
 import {
@@ -18,14 +17,10 @@ import { buildKodyToolIcons } from './tool-icons.ts'
 export const registerSearchTool = Effect.fn('mcp.registerSearchTool')(
 	function* (agent: McpRegistrationAgent) {
 		const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
-		const sessionAnalyticsEnabled = yield* legacy(
-			'callerOrgSessionAnalyticsEnabled',
-			() =>
-				callerOrgSessionAnalyticsEnabled(
+		const sessionAnalyticsEnabled = yield* callerOrgSessionAnalyticsEnabled(
 					agent.getEnv(),
 					agent.getCallerContext(),
-				),
-		)
+				)
 		agent.server.registerTool(
 			searchTool.name,
 			{

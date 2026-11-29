@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type { PackageFilesLoaderData } from '#universal/loader-data.ts'
 import {
@@ -28,13 +27,9 @@ export const packageSkillReadReceipt = Effect.fn(
 	const resourceRequest = new Request(
 		new URL(`/@${data.username}/${data.kodyId}`, request.url),
 	)
-	const user = yield* legacy(
-		'authenticated-user.readAuthenticatedAppUser',
-		() =>
-			readAuthenticatedAppUser(request, env, {
+	const user = yield* readAuthenticatedAppUser(request, env, {
 				resourceRequest,
-			}),
-	)
+			})
 	if (!user?.request.actor || !user.request.org.slug) return null
 	const page = yield* loadPackagePage({
 		env,
@@ -50,29 +45,23 @@ export const packageSkillReadReceipt = Effect.fn(
 		return null
 	const files = Object.fromEntries(data.paths.map((path) => [path, '']))
 	files[path] = data.content
-	const resource = yield* legacy(
-		'skill-read-events.skillFileReadResource',
-		() =>
-			skillFileReadResource({
+	const resource = yield* skillFileReadResource({
 				packageId: page.ownerPackage!.id,
 				packageName: `@${data.username}/${data.kodyId}`,
 				packageOwnerId: page.ownerUserId,
 				publishedCommit: data.viewedCommit ?? null,
 				files,
 				path,
-			}),
-	)
+			})
 	if (!resource) return null
 	return {
 		orgSlug: user.request.org.slug,
-		receipt: yield* legacy('skill-read-events.issueSkillReadReceipt', () =>
-			issueSkillReadReceipt(env.COOKIE_SECRET, {
+		receipt: yield* issueSkillReadReceipt(env.COOKIE_SECRET, {
 				resource,
 				actorId: user.request.actor!.userId,
 				orgId: user.request.org.id,
 				channel: 'package-file',
 			}),
-		),
 	}
 })
 
@@ -96,9 +85,7 @@ export const recordRawSkillRead = Effect.fn(
 	const user =
 		input.callerContext || input.allowSession === false
 			? null
-			: yield* legacy('authenticated-user.readAuthenticatedAppUser', () =>
-					readAuthenticatedAppUser(input.request, input.env),
-				)
+			: yield* readAuthenticatedAppUser(input.request, input.env)
 	let callerContext =
 		input.callerContext ??
 		(user
@@ -115,13 +102,11 @@ export const recordRawSkillRead = Effect.fn(
 	if (input.tokenOrgId && input.tokenOrgId !== input.resource.packageOwnerId)
 		return
 	if (callerContext.request.org.id !== input.resource.packageOwnerId) {
-		const binding = yield* legacy('repo.loadOrgBindingForOrg', () =>
-			loadOrgBindingForOrg(
+		const binding = yield* loadOrgBindingForOrg(
 				input.env.APP_DB,
 				callerContext!.user!.userId,
 				input.resource!.packageOwnerId,
-			),
-		)
+			)
 		if (!binding) return
 		callerContext = {
 			...callerContext,
@@ -133,12 +118,10 @@ export const recordRawSkillRead = Effect.fn(
 		}
 	}
 
-	yield* legacy('skill-read-events.recordSkillRead', () =>
-		recordSkillRead({
+	yield* recordSkillRead({
 			...input,
 			callerContext,
 			channel: 'raw-file',
 			resource: input.resource!,
-		}),
-	)
+		})
 })

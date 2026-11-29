@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	classifyForkListingRelation,
 	type ForkListingRelation,
@@ -39,9 +38,7 @@ export const resolveListingPinAncestry = Effect.fn(
 					includeDelisted: false,
 				})
 				if (!listing) return null
-				const source = yield* legacy('getEntitySourceById', () =>
-					getEntitySourceById(input.env.APP_DB, listing.sourceId),
-				)
+				const source = yield* getEntitySourceById(input.env.APP_DB, listing.sourceId)
 				return source?.repo_id ?? null
 			}),
 		})

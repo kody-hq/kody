@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outbound,
@@ -276,14 +275,10 @@ const readVerificationSendBlock = Effect.fn(
 			retryAfterSeconds: null,
 		}
 	}
-	const bounce = yield* legacy(
-		'recipient-suppression.loadVerificationRecipientHardBounce',
-		() =>
-			loadVerificationRecipientHardBounce({
+	const bounce = yield* loadVerificationRecipientHardBounce({
 				db: input.db,
 				recipient: parsed.email,
-			}),
-	)
+			})
 	if (bounce) {
 		return {
 			ok: false,
@@ -332,12 +327,10 @@ export const reserveVerificationEmailSend = Effect.fn(
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const key = yield* verificationEmailCapKey(blocked.email)
 	return yield* Effect.gen(function* () {
-		const result = yield* legacy('rate-limit.checkRateLimit', () =>
-			checkRateLimit(input.db, key, {
+		const result = yield* checkRateLimit(input.db, key, {
 				maxRequests: verificationEmailCapMax,
 				windowSeconds: verificationEmailCapWindowSeconds,
-			}),
-		)
+			})
 		if (!result.allowed) {
 			const retryAfterSeconds = yield* retryAfterForKey(
 				input.db,
@@ -369,5 +362,5 @@ export const releaseVerificationEmailSend = Effect.fn(
 	'verification-email-cap.releaseVerificationEmailSend',
 )(function* (db: D1Database, email: string) {
 	const key = yield* verificationEmailCapKey(email)
-	yield* legacy('rate-limit.releaseRateLimit', () => releaseRateLimit(db, key))
+	yield* releaseRateLimit(db, key)
 })

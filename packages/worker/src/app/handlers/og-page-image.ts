@@ -37,16 +37,12 @@ export function createOgPageImageHandler(env: Env) {
 					'og-page-image.createOgPageImageHandler.import.page-image',
 					() => import('#worker/og/page-image.ts'),
 				)
-				const png = yield* legacy(
-					'og-page-image.createOgPageImageHandler.renderPageOgImage',
-					() =>
-						renderPageOgImage({
+				const png = yield* renderPageOgImage({
 							page,
 							theme,
 							assets: env.ASSETS,
 							homeOg,
-						}),
-				)
+						})
 
 				return new Response(png, {
 					status: 200 as const,

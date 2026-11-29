@@ -3,7 +3,6 @@ import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outbound,
@@ -141,11 +140,9 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 				{ bookmark: string },
 				unknown
 			> {
-				return yield* legacy('getRecoveryBookmark', () =>
-					getRecoveryBookmark(this.ctx, input, {
+				return yield* getRecoveryBookmark(this.ctx, input, {
 						environment: this.env,
-					}),
-				)
+					})
 			}),
 		)
 	}
@@ -158,12 +155,10 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 				{ undoBookmark: string },
 				unknown
 			> {
-				return yield* legacy('restoreToBookmark', () =>
-					restoreToBookmark(this.ctx, input, {
+				return yield* restoreToBookmark(this.ctx, input, {
 						objectKind: 'mailbox',
 						environment: this.env,
-					}),
-				)
+					})
 			}),
 		)
 	}

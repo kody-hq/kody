@@ -1,6 +1,5 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	adminFleetErrorRateDefaultDays,
@@ -187,13 +186,11 @@ export const adminFleetErrorRateCapability = defineDomainCapability(
 				auditAdminCapabilityInvocation(
 					ctx,
 					'adminFleetErrorRate',
-					legacy('loadAdminFleetErrorRateData', () =>
-						loadAdminFleetErrorRateData({
+					loadAdminFleetErrorRateData({
 							env: ctx.env,
 							days: args.days,
 							stableUserId: args.stableUserId,
 						}),
-					),
 					{
 						successReason: (result) =>
 							[

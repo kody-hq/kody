@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -33,15 +32,11 @@ export const emailInboxListCapability = defineDomainCapability(
 				const ownerId = emailOwnerOrgId(ctx, user)
 				const [inboxes, addresses] = yield* Effect.all(
 					[
-						legacy('listEmailInboxesForUser', () =>
-							listEmailInboxesForUser({ db: ctx.env.APP_DB, userId: ownerId }),
-						),
-						legacy('listEmailInboxAddressesForUser', () =>
-							listEmailInboxAddressesForUser({
+						listEmailInboxesForUser({ db: ctx.env.APP_DB, userId: ownerId }),
+						listEmailInboxAddressesForUser({
 								db: ctx.env.APP_DB,
 								userId: ownerId,
 							}),
-						),
 					],
 					{ concurrency: 'unbounded' },
 				)

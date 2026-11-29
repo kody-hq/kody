@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	authorizeOrgWide,
 	listScopeIncludes,
@@ -77,21 +76,17 @@ export const runGetCapability = defineDomainCapability(
 				const request = ctx.callerContext.request
 				const actor = request?.actor
 				const result =
-					(yield* legacy('getRunRecord', () =>
-						getRunRecord({
+					(yield* getRunRecord({
 							env: ctx.env,
 							userId: ownerIdFromCaller(ctx.callerContext),
 							runId: args.run_id,
-						}),
-					)) ??
+						})) ??
 					(request && actor
-						? yield* legacy('findStartedContextRun', () =>
-								findStartedContextRun(ctx.env, {
+						? yield* findStartedContextRun(ctx.env, {
 									orgId: request.org.id,
 									userId: actor.userId,
 									runId: args.run_id,
-								}),
-							).pipe(
+								}).pipe(
 								Effect.flatMap((run) =>
 									run
 										? Effect.try({
@@ -111,14 +106,10 @@ export const runGetCapability = defineDomainCapability(
 					env: ctx.env,
 					request: requireMcpRequest(ctx.callerContext),
 				}
-				const scope = yield* legacy('loadResourceListScope', () =>
-					loadResourceListScope(auth, 'job:read', 'job'),
-				)
+				const scope = yield* loadResourceListScope(auth, 'job:read', 'job')
 				const jobId = result.run.jobId
 				if (!jobId || !listScopeIncludes(scope, jobId)) {
-					yield* legacy('authorizeOrgWide', () =>
-						authorizeOrgWide(auth, 'job:read'),
-					)
+					yield* authorizeOrgWide(auth, 'job:read')
 				}
 				const retained = result.run.metadata['result']
 				return {

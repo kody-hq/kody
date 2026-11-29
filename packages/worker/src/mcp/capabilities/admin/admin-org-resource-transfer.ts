@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -175,8 +174,7 @@ export const adminOrgResourceTransferCapability = defineDomainCapability(
 							env: ctx.env,
 							requestUrl: ctx.callerContext.baseUrl,
 						})
-						const result = yield* legacy('runOrgResourceTransfer', () =>
-							runOrgResourceTransfer({
+						const result = yield* runOrgResourceTransfer({
 								db: ctx.env.APP_DB,
 								effects: defaultOrgTransferEffects({
 									env: ctx.env,
@@ -192,8 +190,7 @@ export const adminOrgResourceTransferCapability = defineDomainCapability(
 								mode: args.mode,
 								skipOrphans: args.skipOrphans ?? false,
 								expectedFingerprint: args.expectedFingerprint,
-							}),
-						)
+							})
 						return {
 							mode: result.mode,
 							outcome: result.outcome,

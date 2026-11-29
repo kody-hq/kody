@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
@@ -51,7 +50,7 @@ export const vectorEmbedContentHash = Effect.fn('vectorize.contentHash')(
 			truncateEmbeddingInput(input.text),
 			canonicalizeVectorEmbedMetadata(input.metadata),
 		].join('\0')
-		return yield* legacy('vectorize.sha256Hex', () => sha256Hex(material))
+		return yield* sha256Hex(material)
 	},
 )
 

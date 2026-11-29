@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getStartRequestEnv } from './request-env.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -70,14 +69,12 @@ export const loadAccountPage = createServerFn({ method: 'GET' })
 				const pageUrl = new URL(request.url)
 				pageUrl.pathname = '/account'
 				pageUrl.search = search
-				const user = yield* legacy('requireAuthenticatedPageUser', () =>
-					requireAuthenticatedPageUser(request, appEnv, {
+				const user = yield* requireAuthenticatedPageUser(request, appEnv, {
 						redirectTo: accountReturnLocation(
 							request,
 							pageUrl.pathname + pageUrl.search,
 						),
-					}),
-				)
+					})
 				if (user instanceof Response) {
 					const cookie = user.headers.get('Set-Cookie')
 					if (cookie) setResponseHeader('Set-Cookie', cookie)
@@ -91,38 +88,30 @@ export const loadAccountPage = createServerFn({ method: 'GET' })
 				const [accountProfile, accountConnections, onboarding] =
 					yield* Effect.all(
 						[
-							legacy('loadAccountProfileData', () =>
-								loadAccountProfileData(user, appEnv),
-							),
-							legacy('loadAccountConnectionsData', () =>
-								loadAccountConnectionsData({
+							loadAccountProfileData(user, appEnv),
+							loadAccountConnectionsData({
 									env: appEnv,
 									userId: user.userId,
 								}),
-							),
-							legacy('loadOnboardingData', () =>
-								loadOnboardingData({
+							loadOnboardingData({
 									env: appEnv,
 									requestUrl: pageUrl.href,
 									personId: personalOrgId(user.mcpUser.userId),
 									username: user.username,
 									emailVerified: user.emailVerified,
 								}),
-							),
 						],
 						{ concurrency: 'unbounded' },
 					)
 				if (user.emailVerified)
-					onboarding.checklist = yield* legacy('loadChecklist', () =>
-						loadChecklist(
+					onboarding.checklist = yield* loadChecklist(
 							appEnv,
 							personalOrgIdForPerson(user.mcpUser),
 							personalOrgId(user.mcpUser.userId),
 							user.username,
 							onboarding.hasMcpClient,
 							{ hasSecondMcpClient: onboarding.hasSecondMcpClient },
-						),
-					)
+						)
 				const payloads = { accountProfile, accountConnections, onboarding }
 				// Profile, Security and Data share this resource, but own distinct route heads.
 				return { payloads }

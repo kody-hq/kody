@@ -1,6 +1,5 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerOnlyFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import type { OrgOwnedAccountSection } from '#universal/org-pages.ts'
@@ -53,11 +52,9 @@ export const loadScopedCollection = createServerOnlyFn(
 			)
 			const bindings = getEnv(env)
 			const request = getRequest()
-			const authenticated = yield* legacy('requireAuthenticatedPageUser', () =>
-				requireAuthenticatedPageUser(request, bindings, {
+			const authenticated = yield* requireAuthenticatedPageUser(request, bindings, {
 					redirectTo: input.returnTo,
-				}),
-			)
+				})
 			if (authenticated instanceof Response) {
 				const cookies = authenticated.headers.getSetCookie()
 				if (cookies.length) setResponseHeader('Set-Cookie', cookies)
@@ -68,13 +65,11 @@ export const loadScopedCollection = createServerOnlyFn(
 					}),
 				)
 			}
-			const binding = yield* legacy('loadOrgBindingForSlug', () =>
-				loadOrgBindingForSlug(
+			const binding = yield* loadOrgBindingForSlug(
 					bindings.APP_DB,
 					authenticated.mcpUser.userId,
 					input.orgSlug,
-				),
-			)
+				)
 			if (
 				!binding ||
 				(input.section !== 'billing' &&
@@ -126,11 +121,9 @@ export const loadPersonalCollection = createServerOnlyFn(
 			)
 			const bindings = getEnv(env)
 			const request = getRequest()
-			const user = yield* legacy('requireAuthenticatedPageUser', () =>
-				requireAuthenticatedPageUser(request, bindings, {
+			const user = yield* requireAuthenticatedPageUser(request, bindings, {
 					redirectTo: returnTo,
-				}),
-			)
+				})
 			if (user instanceof Response) {
 				const cookies = user.headers.getSetCookie()
 				if (cookies.length) setResponseHeader('Set-Cookie', cookies)

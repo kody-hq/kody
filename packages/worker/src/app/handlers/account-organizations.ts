@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadAccountOrganizationSnapshot } from '#app/account-organizations-data.ts'
 import { loadAccountProfileData } from '#app/account-profile-data.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -28,17 +27,10 @@ export const loadAccountOrganizationsData = Effect.fn(
 ): Effect.fn.Return<AccountOrganizationsLoaderData, unknown> {
 	const [snapshot, profile] = yield* Effect.all(
 		[
-			legacy(
-				'account-organizations.loadAccountOrganizationsData.loadAccountOrganizationSnapshot',
-				() =>
-					loadAccountOrganizationSnapshot(env, user, {
+			loadAccountOrganizationSnapshot(env, user, {
 						includeRestorable: true,
 					}),
-			),
-			legacy(
-				'account-organizations.loadAccountOrganizationsData.loadAccountProfileData',
-				() => loadAccountProfileData(user, env),
-			),
+			loadAccountProfileData(user, env),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -68,10 +60,7 @@ export const createWebsiteOrganization = Effect.fn(
 	profileVisibility?: OrgProfileVisibility
 }) {
 	yield* Effect.gen(function* () {
-		yield* legacy(
-			'account-organizations.createWebsiteOrganization.authorize',
-			() => authorize({ env, request: user.request }, 'org:write'),
-		)
+		yield* authorize({ env, request: user.request }, 'org:write')
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -85,17 +74,13 @@ export const createWebsiteOrganization = Effect.fn(
 			}),
 		),
 	)
-	const result = yield* legacy(
-		'account-organizations.createWebsiteOrganization.createOrganization',
-		() =>
-			createOrganization(env.APP_DB, env, {
+	const result = yield* createOrganization(env.APP_DB, env, {
 				personId: user.mcpUser.userId,
 				audit: orgAuditWriterFromRequest(env, user.request),
 				displayName,
 				slug,
 				profileVisibility,
-			}),
-	)
+			})
 	if (!result.ok) {
 		if (result.restorableSlug)
 			return {
@@ -114,15 +99,11 @@ export const restoreWebsiteOrganization = Effect.fn(
 )(function* (input: { env: Env; user: AuthenticatedAppUser; orgSlug: string }) {
 	const slug = normalizeUsername(input.orgSlug)
 	const restorable = slug
-		? yield* legacy(
-				'account-organizations.restoreWebsiteOrganization.loadRestorableOrganizationBySlugForPerson',
-				() =>
-					loadRestorableOrganizationBySlugForPerson({
+		? yield* loadRestorableOrganizationBySlugForPerson({
 						db: input.env.APP_DB,
 						actorUserId: input.user.mcpUser.userId,
 						slug,
-					}),
-			)
+					})
 		: null
 	if (!restorable)
 		return yield* Effect.fail(
@@ -131,16 +112,12 @@ export const restoreWebsiteOrganization = Effect.fn(
 			),
 		)
 	yield* Effect.gen(function* () {
-		yield* legacy(
-			'account-organizations.restoreWebsiteOrganization.restoreOrg',
-			() =>
-				restoreOrg({
+		yield* restoreOrg({
 					env: input.env,
 					orgId: restorable.orgId,
 					actorUserId: input.user.mcpUser.userId,
 					actorUsername: input.user.username,
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

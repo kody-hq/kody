@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	pacedD1RetentionTierForDay,
 	pacedD1SealedDataKey,
@@ -84,9 +83,7 @@ const readStagingBytes = Effect.fn('d1-paced-backup-seal.readStagingBytes')(
 const verifyMonolithicSha = Effect.fn(
 	'd1-paced-backup-seal.verifyMonolithicSha',
 )(function* (bytes: Uint8Array, expected: string, label: string) {
-	const actual = yield* legacy('sha256HexOfBytes', () =>
-		sha256HexOfBytes(bytes),
-	)
+	const actual = yield* sha256HexOfBytes(bytes)
 	if (actual !== expected) {
 		throw new Error(
 			`paced D1 seal verify failed for ${label}: sha256 ${actual} vs ${expected}`,
@@ -335,7 +332,7 @@ const sealTableArtifacts = Effect.fn('d1-paced-backup-seal.sealTableArtifacts')(
 					label: `${input.source.name}.${input.table} data part ${partIndex}`,
 				})
 				dataPartDigests.push(
-					yield* legacy('sha256HexOfBytes', () => sha256HexOfBytes(dataPart)),
+					yield* sha256HexOfBytes(dataPart),
 				)
 
 				const indexPart = yield* sealVerifiedStagingBytes({
@@ -358,17 +355,13 @@ const sealTableArtifacts = Effect.fn('d1-paced-backup-seal.sealTableArtifacts')(
 					label: `${input.source.name}.${input.table} index part ${partIndex}`,
 				})
 				indexPartDigests.push(
-					yield* legacy('sha256HexOfBytes', () => sha256HexOfBytes(indexPart)),
+					yield* sha256HexOfBytes(indexPart),
 				)
 				copiedPart = true
 			}
 
-			const dataSha256 = yield* legacy('sha256HexOfText', () =>
-				sha256HexOfText(`${dataPartDigests.join('\n')}\n`),
-			)
-			const indexSha256 = yield* legacy('sha256HexOfText', () =>
-				sha256HexOfText(`${indexPartDigests.join('\n')}\n`),
-			)
+			const dataSha256 = yield* sha256HexOfText(`${dataPartDigests.join('\n')}\n`)
+			const indexSha256 = yield* sha256HexOfText(`${indexPartDigests.join('\n')}\n`)
 			if (
 				dataSha256 !== input.dataSha256 ||
 				indexSha256 !== input.indexSha256
@@ -591,9 +584,7 @@ export const loadPacedD1TableDataBody = Effect.fn(
 	}
 	const pointer = parsePacedD1PartsPointer(text.text)
 	if (!pointer) {
-		const sha = yield* legacy('sha256HexOfText', () =>
-			sha256HexOfText(text.text),
-		)
+		const sha = yield* sha256HexOfText(text.text)
 		if (sha !== input.expectedSha256) {
 			throw new Error(
 				`paced D1 ${input.kind} sha256 mismatch for ${input.databaseName}.${input.table}`,
@@ -649,9 +640,7 @@ export const loadPacedD1TableDataBody = Effect.fn(
 				`paced D1 missing ${input.kind} part ${partIndex} at ${partKey}`,
 			)
 		}
-		const digest = yield* legacy('sha256HexOfBytes', () =>
-			sha256HexOfBytes(bytes),
-		)
+		const digest = yield* sha256HexOfBytes(bytes)
 		const expected =
 			input.kind === 'data'
 				? pointer.dataPartDigests[partIndex]
@@ -664,9 +653,7 @@ export const loadPacedD1TableDataBody = Effect.fn(
 		digests.push(digest)
 		chunks.push(bytes)
 	}
-	const chainSha = yield* legacy('sha256HexOfText', () =>
-		sha256HexOfText(`${digests.join('\n')}\n`),
-	)
+	const chainSha = yield* sha256HexOfText(`${digests.join('\n')}\n`)
 	if (chainSha !== input.expectedSha256) {
 		throw new Error(
 			`paced D1 ${input.kind} parts chain digest mismatch for ${input.databaseName}.${input.table}`,

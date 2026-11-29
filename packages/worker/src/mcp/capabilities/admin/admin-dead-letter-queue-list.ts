@@ -2,7 +2,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -76,12 +75,8 @@ export const adminDeadLetterQueueListCapability = defineDomainCapability(
 					const nowMs = yield* Clock.currentTimeMillis
 					const [parked, cloudflare] = yield* Effect.all(
 						[
-							legacy('summarizeParkedDeadLetterMessages', () =>
-								summarizeParkedDeadLetterMessages(ctx.env.APP_DB),
-							),
-							legacy('readCloudflareBacklogs', () =>
-								readCloudflareBacklogs(ctx.env),
-							),
+							summarizeParkedDeadLetterMessages(ctx.env.APP_DB),
+							readCloudflareBacklogs(ctx.env),
 						],
 						{ concurrency: 'unbounded' },
 					)

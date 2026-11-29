@@ -8,7 +8,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { abortAccountDeletingByStableUserId } from '#worker/account/deletion-state.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -44,13 +43,11 @@ export const adminAccountDeletionAbortCapability = defineDomainCapability(
 					'adminAccountDeletionAbort',
 					Effect.gen(function* () {
 						yield* Effect.gen(function* () {
-							yield* legacy('abortAccountDeletingByStableUserId', () =>
-								abortAccountDeletingByStableUserId({
+							yield* abortAccountDeletingByStableUserId({
 									db: ctx.env.APP_DB,
 									stableUserId: adminStableOwnerId(args.stable_user_id),
 									env: ctx.env,
-								}),
-							)
+								})
 						}).pipe(
 							catchThrown((error) =>
 								Effect.gen(function* () {

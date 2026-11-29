@@ -3,7 +3,6 @@ import {
 	outboundCause,
 	outbound,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sendCloudflareEmail } from '#app/email/cloudflare-email.ts'
 
 /**
@@ -98,10 +97,7 @@ const sendViaRest = Effect.fn('provider-send.sendViaRest')(function* (
 	}
 	const attachments = input.attachments ?? []
 	const headers = input.headers ?? {}
-	const result = yield* legacy(
-		'provider-send.sendViaRest.sendCloudflareEmail',
-		() =>
-			sendCloudflareEmail(
+	const result = yield* sendCloudflareEmail(
 				{
 					accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 					apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
@@ -130,8 +126,7 @@ const sendViaRest = Effect.fn('provider-send.sendViaRest')(function* (
 								}))
 							: undefined,
 				},
-			),
-	)
+			)
 	if (!result.ok) {
 		if (result.skipped) {
 			return yield* Effect.fail(new CloudflareEmailProviderSkippedError())

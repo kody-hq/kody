@@ -7,7 +7,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -98,8 +97,7 @@ export const adminOrgCreditGrantCapability = defineDomainCapability(
 						'adminOrgCreditGrant',
 						Effect.gen(function* () {
 							return yield* Effect.gen(function* () {
-								return yield* legacy('grantAdminCreditsToOrg', () =>
-									grantAdminCreditsToOrg({
+								return yield* grantAdminCreditsToOrg({
 										env: ctx.env,
 										audit: {
 											...audit,
@@ -114,8 +112,7 @@ export const adminOrgCreditGrantCapability = defineDomainCapability(
 										reason: args.reason,
 										idempotencyKey: args.idempotencyKey,
 										platformAudit: false,
-									}),
-								)
+									})
 							}).pipe(
 								catchThrown((error) =>
 									Effect.gen(function* () {

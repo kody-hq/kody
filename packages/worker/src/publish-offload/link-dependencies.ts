@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -61,30 +60,22 @@ export const collectLinkedPackageImports = Effect.fn(
 			files: input.sourceFiles,
 			path: input.entryPoint,
 		}) ?? normalizePackageWorkspacePath(input.entryPoint)
-	const reachable = yield* legacy(
-		'module-graph-workspace.collectReachableSourceFilePaths',
-		() =>
-			collectReachableSourceFilePaths({
+	const reachable = yield* collectReachableSourceFilePaths({
 				files: input.sourceFiles,
 				entryPoint,
 				rootPackage,
 				...(input.importNodesCache
 					? { importNodesCache: input.importNodesCache }
 					: {}),
-			}),
-	)
+			})
 	const linked = new Map<string, string>()
-	const importedPackages = yield* legacy(
-		'static-kody-imports.collectStaticKodyPackageImportsFromFiles',
-		() =>
-			collectStaticKodyPackageImportsFromFiles(
+	const importedPackages = yield* collectStaticKodyPackageImportsFromFiles(
 				Object.fromEntries(
 					Object.entries(input.sourceFiles).filter(([path]) =>
 						reachable.has(path),
 					),
 				),
-			),
-	)
+			)
 	for (const imported of importedPackages) {
 		if (imported.packageName === rootPackage?.manifest.name) continue
 		linked.set(linkedPackageImportPath(imported.specifier), imported.specifier)
@@ -122,8 +113,7 @@ const linkDependency = Effect.fn(
 	}) => Effect.Effect<void, unknown>
 }): Effect.fn.Return<LinkedDependency, unknown> {
 	const { placeholder, specifier } = input
-	const artifact = yield* legacy('publish_build.linked_artifact', () =>
-		withDeadline(
+	const artifact = yield* withDeadline(
 			{
 				label: 'publish_build.linked_artifact',
 				timeoutMs: publishBuildLinkedArtifactDeadlineMs,
@@ -135,8 +125,7 @@ const linkDependency = Effect.fn(
 					userId: input.userId,
 					specifier,
 				}),
-		),
-	)
+		)
 	const packageId = artifact.packageContext?.packageId
 	if (!packageId) {
 		return yield* Effect.fail(
@@ -156,26 +145,18 @@ const linkDependency = Effect.fn(
 		sourceId: artifact.sourceId,
 		publishedCommit: artifact.publishedCommit,
 	})
-	const modules = yield* legacy(
-		'module-graph-artifacts.materializeDependencyArtifactModules',
-		() =>
-			materializeDependencyArtifactModules({
+	const modules = yield* materializeDependencyArtifactModules({
 				artifactPrefix,
 				modules: artifact.modules,
 				linkedRoot: '',
 				// linkUploadedPackageImports strips runtime modules from the result.
 				omitRuntimeModules: true,
-			}),
-	)
+			})
 	const mainPath = joinPath(artifactPrefix, artifact.mainModule)
-	const exportNames = yield* legacy(
-		'module-export-names.collectModuleExportNames',
-		() =>
-			collectModuleExportNames({
+	const exportNames = yield* collectModuleExportNames({
 				files: modules,
 				modulePath: mainPath,
-			}),
-	)
+			})
 	modules[placeholder] = createMeteredPackageImportProxySource({
 		targetPath: createRelativeImportSpecifier(placeholder, mainPath),
 		runtimeSpecifier: createRelativeImportSpecifier(

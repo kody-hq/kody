@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -68,16 +67,14 @@ export const loadExecutionContextsPage = createServerFn({ method: 'GET' })
 					section: 'execution-contexts',
 					returnTo: pathname + search,
 				})
-				const payload = yield* legacy('loadExecutionContextsPageData', () =>
-					loadExecutionContextsPageData({
+				const payload = yield* loadExecutionContextsPageData({
 						env: bindings,
 						request,
 						user,
 						orgSlug: data.orgSlug,
 						contextId: data.contextId ?? null,
 						cursor: data.cursor ?? null,
-					}),
-				)
+					})
 				if ('notFound' in payload) return yield* Effect.fail(notFound())
 				return {
 					payload,
@@ -125,12 +122,10 @@ export const optIntoExecutionContext = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('optIntoExecutionContextForUser', () =>
-							optIntoExecutionContextForUser({
+						return yield* optIntoExecutionContextForUser({
 								...input,
 								contextId: data.contextId,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -148,12 +143,10 @@ export const deleteExecutionContext = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('deleteExecutionContextForUser', () =>
-							deleteExecutionContextForUser({
+						return yield* deleteExecutionContextForUser({
 								...input,
 								contextId: data.contextId,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -171,12 +164,10 @@ export const optOutOfExecutionContext = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('optOutOfExecutionContextForUser', () =>
-							optOutOfExecutionContextForUser({
+						return yield* optOutOfExecutionContextForUser({
 								...input,
 								contextId: data.contextId,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -197,12 +188,10 @@ export const turnOffExecutionContextCommands = createServerFn({
 					)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('turnOffExecutionContextCommandsForUser', () =>
-							turnOffExecutionContextCommandsForUser({
+						return yield* turnOffExecutionContextCommandsForUser({
 								...input,
 								contextId: data.contextId,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -231,14 +220,12 @@ export const runExecutionContextDaemonAction = createServerFn({
 					)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('runExecutionContextDaemonActionForUser', () =>
-							runExecutionContextDaemonActionForUser({
+						return yield* runExecutionContextDaemonActionForUser({
 								...input,
 								contextId: data.contextId,
 								action: data.action,
 								...(data.reason ? { reason: data.reason } : {}),
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -265,13 +252,11 @@ export const dismissExecutionContextNotice = createServerFn({
 					)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('dismissExecutionContextNoticeForUser', () =>
-							dismissExecutionContextNoticeForUser({
+						return yield* dismissExecutionContextNoticeForUser({
 								...input,
 								contextId: data.contextId,
 								fingerprint: data.fingerprint,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -302,13 +287,11 @@ export const previewExecutionContextShare = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('previewExecutionContextShareForUser', () =>
-							previewExecutionContextShareForUser({
+						return yield* previewExecutionContextShareForUser({
 								...input,
 								contextId: data.contextId,
 								subject: data.subject,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -333,14 +316,12 @@ export const setExecutionChain = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('setExecutionChainForUser', () =>
-							setExecutionChainForUser({
+						return yield* setExecutionChainForUser({
 								...input,
 								entries: data.entries,
 								strict: data.strict,
 								ifMatch: data.ifMatch,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -378,14 +359,12 @@ export const loadExecutionContextRuns = createServerFn({ method: 'GET' })
 					{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
 					({ env, request, user }) =>
 						Effect.gen(function* () {
-							return yield* legacy('listExecutionContextRunsForUser', () =>
-								listExecutionContextRunsForUser({
+							return yield* listExecutionContextRunsForUser({
 									env,
 									request,
 									user,
 									...data,
-								}),
-							)
+								})
 						}),
 				)
 			}),
@@ -403,13 +382,11 @@ export const cancelExecutionContextRun = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('cancelExecutionContextRunForUser', () =>
-							cancelExecutionContextRunForUser({
+						return yield* cancelExecutionContextRunForUser({
 								...input,
 								contextId: data.contextId,
 								runId: data.runId,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -445,14 +422,12 @@ export const loadExecutionContextAudit = createServerFn({ method: 'GET' })
 					{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
 					({ env, request, user }) =>
 						Effect.gen(function* () {
-							return yield* legacy('listExecutionContextAuditForUser', () =>
-								listExecutionContextAuditForUser({
+							return yield* listExecutionContextAuditForUser({
 									env,
 									request,
 									user,
 									...data,
-								}),
-							)
+								})
 						}),
 				)
 			}),
@@ -487,14 +462,12 @@ export const shareExecutionContext = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('setExecutionContextShareForUser', () =>
-							setExecutionContextShareForUser({
+						return yield* setExecutionContextShareForUser({
 								...input,
 								contextId: data.contextId,
 								subject: data.subject,
 								preset: data.preset,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -512,13 +485,11 @@ export const removeExecutionContextShare = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('removeExecutionContextShareForUser', () =>
-							removeExecutionContextShareForUser({
+						return yield* removeExecutionContextShareForUser({
 								...input,
 								contextId: data.contextId,
 								grantId: data.grantId,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -557,16 +528,12 @@ export const grantExecutionContextMachineAccess = createServerFn({
 					)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy(
-							'grantExecutionContextMachineAccessForUser',
-							() =>
-								grantExecutionContextMachineAccessForUser({
+						return yield* grantExecutionContextMachineAccessForUser({
 									...input,
 									contextId: data.contextId,
 									capability: data.capability,
 									subject: data.subject,
-								}),
-						)
+								})
 					}),
 				)
 			}),
@@ -587,15 +554,11 @@ export const revokeExecutionContextMachineAccess = createServerFn({
 					)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy(
-							'revokeExecutionContextMachineAccessForUser',
-							() =>
-								revokeExecutionContextMachineAccessForUser({
+						return yield* revokeExecutionContextMachineAccessForUser({
 									...input,
 									contextId: data.contextId,
 									grantId: data.grantId,
-								}),
-						)
+								})
 					}),
 				)
 			}),
@@ -677,9 +640,7 @@ export const loadAutomationExecution = createServerFn({ method: 'GET' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('getAutomationExecutionForUser', () =>
-							getAutomationExecutionForUser({ ...input, target: data.target }),
-						)
+						return yield* getAutomationExecutionForUser({ ...input, target: data.target })
 					}),
 				)
 			}),
@@ -703,13 +664,11 @@ export const setAutomationExecution = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('setAutomationExecutionForUser', () =>
-							setAutomationExecutionForUser({
+						return yield* setAutomationExecutionForUser({
 								...input,
 								target: data.target,
 								execution: data.execution,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -762,13 +721,11 @@ export const putDesktopExecutionFirst = createServerFn({ method: 'POST' })
 							return yield* Effect.fail(
 								new Error('Your account changed. Start machine setup again.'),
 							)
-						const page = yield* legacy('loadExecutionContextsPageData', () =>
-							loadExecutionContextsPageData({
+						const page = yield* loadExecutionContextsPageData({
 								...input,
 								contextId: data.contextId,
 								cursor: null,
-							}),
-						)
+							})
 						if ('notFound' in page || !page.enabled || !page.personalOrg)
 							return yield* Effect.fail(
 								new Error('Set up this machine in your personal workspace.'),
@@ -788,36 +745,27 @@ export const putDesktopExecutionFirst = createServerFn({ method: 'POST' })
 						const { targetOrgSlug } = data
 						if (targetOrgSlug && targetOrgSlug !== data.orgSlug) {
 							chainOrg = { ...input, orgSlug: targetOrgSlug }
-							const target = yield* legacy(
-								'loadExecutionContextsPageData',
-								() =>
-									loadExecutionContextsPageData({
+							const target = yield* loadExecutionContextsPageData({
 										...chainOrg,
 										contextId: null,
 										cursor: null,
-									}),
-							)
+									})
 							if ('notFound' in target || !target.enabled || target.personalOrg)
 								return yield* Effect.fail(
 									new Error(
 										`Execution contexts are not available in @${data.targetOrgSlug}.`,
 									),
 								)
-							const attached = yield* legacy(
-								'attachExecutionContextForUser',
-								() =>
-									attachExecutionContextForUser({
+							const attached = yield* attachExecutionContextForUser({
 										...input,
 										contextId: data.contextId,
 										targetOrgSlug,
-									}),
-							)
+									})
 							if (!attached.ok)
 								return yield* Effect.fail(new Error(attached.message))
 							chain = target.chain
 						}
-						const result = yield* legacy('setExecutionChainForUser', () =>
-							setExecutionChainForUser({
+						const result = yield* setExecutionChainForUser({
 								...chainOrg,
 								...desktopExecutionChain(
 									chain,
@@ -825,8 +773,7 @@ export const putDesktopExecutionFirst = createServerFn({ method: 'POST' })
 									data.replaceContextId,
 								),
 								ifMatch: chain.updatedAt,
-							}),
-						)
+							})
 						if (!result.ok) return yield* Effect.fail(new Error(result.message))
 						return result
 					}),

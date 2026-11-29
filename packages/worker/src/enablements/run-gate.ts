@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 /**
@@ -178,9 +177,7 @@ const storedPauseResource = Effect.fn('enablements.storedPauseResource')(
 		if (!isOrgPermission(pause.permission)) return null
 		const { credentialId, resourceType, resourceId } = pause
 		if (credentialId) {
-			const credential = yield* legacy('enablements.getOrgCredential', () =>
-				getOrgCredential(db, enablement.orgId, credentialId),
-			)
+			const credential = yield* getOrgCredential(db, enablement.orgId, credentialId)
 			if (!credential || credential.live || credential.kind === 'vault') {
 				return {
 					permission: pause.permission,
@@ -196,14 +193,10 @@ const storedPauseResource = Effect.fn('enablements.storedPauseResource')(
 		}
 		if (!resourceId) return null
 		if (resourceType === vaultPauseResourceType) {
-			const binding = yield* legacy(
-				'enablements.getSecretProviderBinding',
-				() =>
-					getSecretProviderBinding(db, {
+			const binding = yield* getSecretProviderBinding(db, {
 						userId: enablement.orgId,
 						providerId: normalizeProviderId(resourceId),
-					}),
-			)
+					})
 			return {
 				permission: pause.permission,
 				resources: [
@@ -216,14 +209,10 @@ const storedPauseResource = Effect.fn('enablements.storedPauseResource')(
 			}
 		}
 		if (isLegacyNamedCredentialTarget(resourceType)) {
-			const credentialIds = yield* legacy(
-				'enablements.findCredentialIdsByLegacyName',
-				() =>
-					findCredentialIdsByLegacyName(db, enablement.orgId, {
+			const credentialIds = yield* findCredentialIdsByLegacyName(db, enablement.orgId, {
 						type: resourceType,
 						name: resourceId,
-					}),
-			)
+					})
 			return {
 				permission: pause.permission,
 				resources: (credentialIds.length > 0 ? credentialIds : ['']).map(
@@ -259,9 +248,7 @@ const checkEnablerAccess = Effect.fn('enablements.checkEnablerAccess')(
 		const db = input.env.APP_DB
 		const enabler = yield* loadLiveEnabler(db, enablement.enablerUserId)
 		const binding = enabler
-			? yield* legacy('enablements.loadOrgBindingForOrg', () =>
-					loadOrgBindingForOrg(db, enablement.enablerUserId, enablement.orgId),
-				)
+			? yield* loadOrgBindingForOrg(db, enablement.enablerUserId, enablement.orgId)
 			: null
 		if (!enabler || !binding) {
 			return { ok: false, pause: { reason: 'org_access' } }
@@ -290,10 +277,7 @@ const checkEnablerAccess = Effect.fn('enablements.checkEnablerAccess')(
 		if (enablement.pause?.reason === 'profile_inactive') {
 			return { ok: false, pause: null }
 		}
-		const access = yield* legacy(
-			'enablements.computeEffectivePermissions',
-			() => computeEffectivePermissions({ env: input.env, request }),
-		)
+		const access = yield* computeEffectivePermissions({ env: input.env, request })
 		if (access.profileChain?.inactive) {
 			return {
 				ok: false,

@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { compareRequestedAndGrantedScopes } from '#worker/integrations/granted-scopes.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
@@ -386,14 +385,12 @@ const auditIntegrationUpsert = Effect.fn(
 		name: after.name,
 	}
 	if (!input.before) {
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(audit, {
+		yield* recordCredentialAudit(audit, {
 				orgId: input.orgId,
 				credential,
 				action: credentialAuditActions.created,
 				details: { fields: [] },
-			}),
-		)
+			})
 		return
 	}
 	const fields: Array<CredentialDetailField> = []
@@ -413,14 +410,12 @@ const auditIntegrationUpsert = Effect.fn(
 		fields.push('config')
 	}
 	if (fields.length === 0) return
-	yield* legacy('credentials.recordCredentialAudit', () =>
-		recordCredentialAudit(audit, {
+	yield* recordCredentialAudit(audit, {
 			orgId: input.orgId,
 			credential,
 			action: credentialAuditActions.detailsUpdated,
 			details: { fields },
-		}),
-	)
+		})
 })
 
 export const upsertIntegration = Effect.fn(
@@ -488,13 +483,11 @@ export const upsertIntegration = Effect.fn(
 		},
 	})
 	if (!existing) {
-		yield* legacy('identity.stampFirstIntegration', () =>
-			stampFirstIntegration(
+		yield* stampFirstIntegration(
 				input.env.APP_DB,
 				{ stableUserId: input.userId, at: now },
 				input.env,
-			),
-		)
+			)
 	}
 
 	if (existing && existing.lane === 'user' && existing.app.slug !== appSlug) {
@@ -612,8 +605,7 @@ export const deleteIntegration = Effect.fn(
 		name,
 	})
 	if (!deleted) return false
-	yield* legacy('credentials.recordCredentialAudit', () =>
-		recordCredentialAudit(input.audit, {
+	yield* recordCredentialAudit(input.audit, {
 			orgId: input.userId,
 			credential: {
 				id: existing.connection.credentialId,
@@ -622,8 +614,7 @@ export const deleteIntegration = Effect.fn(
 			},
 			action: credentialAuditActions.deleted,
 			details: { fields: [] },
-		}),
-	)
+		})
 	// Platform apps are operator-owned; deleting a built-in connection never
 	// cleans up the shared app row.
 	if (existing.lane === 'user') {
@@ -707,13 +698,11 @@ export const upsertPlatformIntegration = Effect.fn(
 		},
 	})
 	if (!existing) {
-		yield* legacy('identity.stampFirstIntegration', () =>
-			stampFirstIntegration(
+		yield* stampFirstIntegration(
 				input.env.APP_DB,
 				{ stableUserId: input.userId, at: now },
 				input.env,
-			),
-		)
+			)
 	}
 
 	// Converting an existing user-lane connection to the platform lane leaves
@@ -1140,8 +1129,7 @@ export const deleteOauthAppWithConnections = Effect.fn(
 		})
 		if (!deleted) continue
 		connectionNames.push(entry.connection.name)
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(input.audit, {
+		yield* recordCredentialAudit(input.audit, {
 				orgId: input.userId,
 				credential: {
 					id: entry.connection.credentialId,
@@ -1150,8 +1138,7 @@ export const deleteOauthAppWithConnections = Effect.fn(
 				},
 				action: credentialAuditActions.deleted,
 				details: { fields: [] },
-			}),
-		)
+			})
 	}
 
 	// Members' personal connections pinned to this app stop with it.
@@ -1819,14 +1806,10 @@ export const lockIntegrationToPackage = Effect.fn(
 			new Error(`Integration "${input.name}" was not found.`),
 		)
 	}
-	const savedPackage = yield* legacy(
-		'package-registry.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.userId,
 				packageId,
-			}),
-	)
+			})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new Error('Saved package not found for this user.'),
@@ -1896,8 +1879,6 @@ const auditIntegrationUsage = Effect.fn(
 		after: input.after,
 	})
 	if (change) {
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(input.audit, change),
-		)
+		yield* recordCredentialAudit(input.audit, change)
 	}
 })

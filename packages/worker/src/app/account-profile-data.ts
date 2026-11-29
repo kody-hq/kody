@@ -4,7 +4,6 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { buildUserAvatarUrl } from '#app/community-public.ts'
 import type {
 	AccountProfileLoaderData,
@@ -96,13 +95,9 @@ export const loadAccountProfileData = Effect.fn(
 		bio: row.bio,
 		avatarKey: row.avatar_key,
 		profileVisibility: asProfileVisibility(row.profile_visibility),
-		formerEmails: yield* legacy(
-			'account-profile-data.listFormerEmailClaims',
-			() =>
-				listFormerEmailClaims(env.APP_DB, {
+		formerEmails: yield* listFormerEmailClaims(env.APP_DB, {
 					userId: user.userId,
 					currentEmail: user.email,
 				}),
-		),
 	})
 })

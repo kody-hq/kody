@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -326,9 +325,7 @@ const queryPackageVectorScores = Effect.fnUntraced(function* (input: {
 	)
 	const queryVector = [
 		...(input.queryVector ??
-			(yield* legacy('embedTextForVectorize.packageSearch', () =>
-				embedTextForVectorize(input.env, input.query),
-			))),
+			(yield* embedTextForVectorize(input.env, input.query))),
 	]
 	const topK = Math.min(Math.max(input.rows.length, input.limit * 5), 100)
 	const vectorMatches = yield* outbound(

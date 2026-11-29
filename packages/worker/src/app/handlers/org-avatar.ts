@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -49,20 +48,13 @@ export function createOrgAvatarHandler(env: Env) {
 
 				const isPublic = row.profile_visibility !== 'private'
 				if (!isPublic) {
-					const user = yield* legacy(
-						'org-avatar.createOrgAvatarHandler.readAuthenticatedAppUser',
-						() => readAuthenticatedAppUser(request, env),
-					)
+					const user = yield* readAuthenticatedAppUser(request, env)
 					const binding = user
-						? yield* legacy(
-								'org-avatar.createOrgAvatarHandler.loadOrgBindingForSlug',
-								() =>
-									loadOrgBindingForSlug(
+						? yield* loadOrgBindingForSlug(
 										env.APP_DB,
 										user.mcpUser.userId,
 										params.orgSlug,
-									),
-							)
+									)
 						: null
 					if (
 						!user ||
@@ -73,14 +65,10 @@ export function createOrgAvatarHandler(env: Env) {
 					}
 				}
 
-				const object = yield* legacy(
-					'org-avatar.createOrgAvatarHandler.getOrgAvatarObject',
-					() =>
-						getOrgAvatarObject({
+				const object = yield* getOrgAvatarObject({
 							env,
 							avatarKey: row.avatar_key!,
-						}),
-				)
+						})
 				if (!object) {
 					return new Response('Not found', { status: 404 as const })
 				}

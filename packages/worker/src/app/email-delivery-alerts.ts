@@ -1,7 +1,6 @@
 import * as DateTime from 'effect/DateTime'
 import { d1, outboundCause, kv } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import { joinAppUrl } from '#worker/app-base-url.ts'
 import { pruneDeliveryAlertEvents } from '#worker/email/delivery-alert-events.ts'
@@ -59,9 +58,7 @@ export const checkEmailDeliveryBurstAndNotify = Effect.fn(
 			.first<{ count: number }>(),
 	).pipe(Effect.mapError(outboundCause))
 	const count = Number(row?.count ?? 0)
-	yield* legacy('email-delivery-alerts.pruneDeliveryAlertEvents', () =>
-		pruneDeliveryAlertEvents({ db: input.env.APP_DB, now }),
-	)
+	yield* pruneDeliveryAlertEvents({ db: input.env.APP_DB, now })
 	if (count < threshold) return { status: 'below_threshold', count }
 
 	if (binding) {

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	type AstNode,
 	getCalleeName,
@@ -340,10 +339,8 @@ const detectPackageAppVisitorAuthority = Effect.fn(
 		return patterns
 	}
 	const credentialPaths = new Set<string>()
-	for (const path of yield* legacy('listScannableModulePaths', () =>
-		listScannableModulePaths(files),
-	)) {
-		const parsed = yield* legacy('parseModule', () => parseModule(files[path]!))
+	for (const path of yield* listScannableModulePaths(files)) {
+		const parsed = yield* parseModule(files[path]!)
 		if (!parsed) continue
 		detectInModule(parsed, app, (pattern) => patternsFor(path).add(pattern))
 		if (usesCredentialHelper(parsed)) credentialPaths.add(path)

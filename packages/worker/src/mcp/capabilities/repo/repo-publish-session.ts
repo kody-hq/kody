@@ -6,7 +6,6 @@ import type {
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -81,12 +80,10 @@ const repoPublishSessionEffect = Effect.fn(
 	args: InferCapabilitySchema<typeof repoPublishSessionInputSchema>,
 	ctx: CapabilityContext,
 ) {
-	const owner = yield* legacy('resolvePackageOwnerContext', () =>
-		resolvePackageOwnerContext(ctx.env, {
+	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 			user: requireMcpUser(ctx.callerContext),
 			request: requireMcpRequest(ctx.callerContext),
-		}),
-	)
+		})
 	yield* authorizeRepoSessionPackageWrite({
 		env: ctx.env,
 		request: ctx.callerContext.request,
@@ -105,14 +102,12 @@ const repoPublishSessionEffect = Effect.fn(
 	).pipe(Effect.mapError(outboundCause))
 	const isPackageSession = sessionInfo.entity_type === 'package'
 	const progressTotal = isPackageSession ? 3 : 2
-	yield* legacy('reportCapabilityProgress', () =>
-		reportCapabilityProgress(ctx.reportProgress, {
+	yield* reportCapabilityProgress(ctx.reportProgress, {
 			progress: 1,
 			total: progressTotal,
 			message:
 				'Running publish checks on the session tree — lint, typecheck, the works…',
-		}),
-	)
+		})
 	const result = yield* outbound(
 		'repo-publish-session.session.publishSession',
 		() =>
@@ -138,14 +133,12 @@ const repoPublishSessionEffect = Effect.fn(
 		)
 	if (result.status === 'ok') {
 		if (isPackageSession) {
-			yield* legacy('reportCapabilityProgress', () =>
-				reportCapabilityProgress(ctx.reportProgress, {
+			yield* reportCapabilityProgress(ctx.reportProgress, {
 					progress: 2,
 					total: progressTotal,
 					message:
 						'Rebuilding published package artifacts — bundling for the big leagues…',
-				}),
-			)
+				})
 			yield* rebuildPublishedPackageArtifactsViaRepoSession({
 				env: ctx.env,
 				rpcSessionId: args.session_id,
@@ -187,13 +180,11 @@ const repoPublishSessionEffect = Effect.fn(
 				ownerScope: owner.ownerScope,
 				sourceId: sessionInfo.source_id,
 			})
-			yield* legacy('reportCapabilityProgress', () =>
-				reportCapabilityProgress(ctx.reportProgress, {
+			yield* reportCapabilityProgress(ctx.reportProgress, {
 					progress: 3,
 					total: progressTotal,
 					message: 'Confirming the published commit.',
-				}),
-			)
+				})
 			yield* assertPackagePublishCurrent({
 				env: ctx.env,
 				sourceId: sessionInfo.source_id,
@@ -217,12 +208,10 @@ const repoPublishSessionEffect = Effect.fn(
 				...(absorbNotice ? { notice: absorbNotice } : {}),
 			}
 		}
-		const source = yield* legacy('getEntitySourceByIdForUser', () =>
-			getEntitySourceByIdForUser(ctx.env.APP_DB, {
+		const source = yield* getEntitySourceByIdForUser(ctx.env.APP_DB, {
 				id: sessionInfo.source_id,
 				userId: owner.ownerUserId,
-			}),
-		)
+			})
 		const packageShaped = source
 			? yield* isPlainRepoPackageShapedAtCommit({
 					env: ctx.env,
@@ -233,13 +222,11 @@ const repoPublishSessionEffect = Effect.fn(
 		const shapedFields = buildPlainRepoPackageShapedFields({
 			packageShaped,
 		})
-		yield* legacy('reportCapabilityProgress', () =>
-			reportCapabilityProgress(ctx.reportProgress, {
+		yield* reportCapabilityProgress(ctx.reportProgress, {
 				progress: progressTotal,
 				total: progressTotal,
 				message: 'Repo session published. Ship it.',
-			}),
-		)
+			})
 		return {
 			status: 'ok' as const,
 			session_id: result.sessionId,
@@ -249,12 +236,10 @@ const repoPublishSessionEffect = Effect.fn(
 		}
 	}
 	if (result.status === 'locked') {
-		const savedPackage = yield* legacy('getSavedPackageById', () =>
-			getSavedPackageById(ctx.env.APP_DB, {
+		const savedPackage = yield* getSavedPackageById(ctx.env.APP_DB, {
 				userId: owner.ownerUserId,
 				packageId: result.packageId,
-			}),
-		)
+			})
 		if (!savedPackage) {
 			return yield* Effect.fail(new Error('Locked package was not found.'))
 		}
@@ -268,13 +253,11 @@ const repoPublishSessionEffect = Effect.fn(
 			packageName: result.packageName,
 			approvalUrl,
 		})
-		yield* legacy('reportCapabilityProgress', () =>
-			reportCapabilityProgress(ctx.reportProgress, {
+		yield* reportCapabilityProgress(ctx.reportProgress, {
 				progress: progressTotal,
 				total: progressTotal,
 				message: 'This package is locked — approve the publish in the app.',
-			}),
-		)
+			})
 		return {
 			status: 'locked' as const,
 			session_id: result.sessionId,
@@ -293,12 +276,10 @@ const repoPublishSessionEffect = Effect.fn(
 			username: owner.ownerScope,
 			kodyId: result.approval.kodyId,
 		})
-		const bundle = yield* legacy('bundlePausedPublishes', () =>
-			bundlePausedPublishes({
+		const bundle = yield* bundlePausedPublishes({
 				viewer: optionalApprovalViewerForCaller(ctx),
 				ownerUserId: owner.ownerUserId,
-			}),
-		)
+			})
 		const needsMessage = createCredentialNeedsApprovalMessage({
 			packageName: result.approval.packageName,
 			changes: result.approval.changes,
@@ -307,14 +288,12 @@ const repoPublishSessionEffect = Effect.fn(
 		const approvalMessage = bundle
 			? `${needsMessage} ${pausedPublishBundleMessage(bundle)}`
 			: needsMessage
-		yield* legacy('reportCapabilityProgress', () =>
-			reportCapabilityProgress(ctx.reportProgress, {
+		yield* reportCapabilityProgress(ctx.reportProgress, {
 				progress: progressTotal,
 				total: progressTotal,
 				message:
 					'Credential needs changed — the owner approves this publish in the app.',
-			}),
-		)
+			})
 		return {
 			status: 'approval_required' as const,
 			session_id: result.sessionId,
@@ -330,14 +309,12 @@ const repoPublishSessionEffect = Effect.fn(
 		}
 	}
 	if (result.status === 'checks_outdated') {
-		yield* legacy('reportCapabilityProgress', () =>
-			reportCapabilityProgress(ctx.reportProgress, {
+		yield* reportCapabilityProgress(ctx.reportProgress, {
 				progress: progressTotal,
 				total: progressTotal,
 				message:
 					'Publish checks are stale — refresh the session tree and try again.',
-			}),
-		)
+			})
 		return {
 			status: 'checks_outdated' as const,
 			session_id: result.sessionId,
@@ -345,14 +322,12 @@ const repoPublishSessionEffect = Effect.fn(
 			message: result.message,
 		}
 	}
-	yield* legacy('reportCapabilityProgress', () =>
-		reportCapabilityProgress(ctx.reportProgress, {
+	yield* reportCapabilityProgress(ctx.reportProgress, {
 			progress: progressTotal,
 			total: progressTotal,
 			message:
 				'The published base moved out from under this session — rebase, then retry.',
-		}),
-	)
+		})
 	return {
 		status: 'base_moved' as const,
 		session_id: result.sessionId,
@@ -394,12 +369,10 @@ const settleFailedSessionRebuild = Effect.fn(
 	failedCommit: string
 	error: unknown
 }) {
-	const source = yield* legacy('getEntitySourceByIdForUser', () =>
-		getEntitySourceByIdForUser(input.env.APP_DB, {
+	const source = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
 			id: input.sourceId,
 			userId: input.ownerUserId,
-		}),
-	)
+		})
 	if (!source) return input.error
 	const settled = yield* settleFailedPublishRebuild({
 		env: input.env,
@@ -440,23 +413,19 @@ const absorbForkUpstreamAfterPublish = Effect.fn(
 	sourceId: string
 	originCommit: string
 }) {
-	const source = yield* legacy('getEntitySourceByIdForUser', () =>
-		getEntitySourceByIdForUser(input.env.APP_DB, {
+	const source = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
 			id: input.sourceId,
 			userId: input.userId,
-		}),
-	)
+		})
 	if (!source) {
 		return 'Published, but absorb could not find the package source for this session. Retry repoPublishSession with absorbed_upstream_commit.'
 	}
-	return yield* legacy('absorbCommunityForkUpstream', () =>
-		absorbCommunityForkUpstream({
+	return yield* absorbCommunityForkUpstream({
 			env: input.env,
 			userId: input.userId,
 			packageId: source.entity_id,
 			originCommit: input.originCommit,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.match({
 			onSuccess: () => null,
 			onFailure: (error) => {
@@ -481,19 +450,15 @@ const loadHeldForApprovalStatusForSource = Effect.fn(
 	ownerScope: string
 	sourceId: string
 }) {
-	const source = yield* legacy('getEntitySourceByIdForUser', () =>
-		getEntitySourceByIdForUser(input.env.APP_DB, {
+	const source = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
 			id: input.sourceId,
 			userId: input.ownerUserId,
-		}),
-	)
+		})
 	if (!source || source.entity_kind !== 'package') return null
-	const savedPackage = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 			userId: input.ownerUserId,
 			packageId: source.entity_id,
-		}),
-	)
+		})
 	if (!savedPackage) return null
 	return yield* loadHeldForApprovalPublishStatus({
 		env: input.env,

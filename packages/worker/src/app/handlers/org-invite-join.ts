@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	readAuthenticatedAppUser,
@@ -196,17 +195,11 @@ const settledBlockedLinkForViewer = Effect.fn(
 		return null
 	}
 	if (
-		yield* legacy(
-			'org-invite-join.settledBlockedLinkForViewer.inviteLinkAlreadySatisfied',
-			() => inviteLinkAlreadySatisfied(db, link, viewerId),
-		)
+		yield* inviteLinkAlreadySatisfied(db, link, viewerId)
 	)
 		return 'satisfied'
 	if (
-		yield* legacy(
-			'org-invite-join.settledBlockedLinkForViewer.hasRedeemedInviteLink',
-			() => hasRedeemedInviteLink(db, link.id, viewerId),
-		)
+		yield* hasRedeemedInviteLink(db, link.id, viewerId)
 	)
 		return 'already_used'
 	return null
@@ -226,24 +219,12 @@ export const loadJoinPageData = Effect.fn('org-invite-join.loadJoinPageData')(
 		const db = input.env.APP_DB
 		const token = input.token.trim()
 		if (!token) return failure('missing')
-		const tokenHash = yield* legacy(
-			'org-invite-join.loadJoinPageData.hashInviteLinkToken',
-			() => hashInviteLinkToken(token),
-		)
-		const link = yield* legacy(
-			'org-invite-join.loadJoinPageData.getInviteLinkByTokenHash',
-			() => getInviteLinkByTokenHash(db, tokenHash),
-		)
+		const tokenHash = yield* hashInviteLinkToken(token)
+		const link = yield* getInviteLinkByTokenHash(db, tokenHash)
 		if (!link) return failure('invalid')
-		const user = yield* legacy(
-			'org-invite-join.loadJoinPageData.readAuthenticatedAppUser',
-			() => readAuthenticatedAppUser(input.request, input.env),
-		)
+		const user = yield* readAuthenticatedAppUser(input.request, input.env)
 		const viewerId = user?.mcpUser.userId ?? null
-		const block = yield* legacy(
-			'org-invite-join.loadJoinPageData.inviteLinkTargetBlock',
-			() => inviteLinkTargetBlock(db, link),
-		)
+		const block = yield* inviteLinkTargetBlock(db, link)
 		if (block) {
 			const settled = viewerId
 				? yield* settledBlockedLinkForViewer(db, link, block, viewerId)
@@ -252,74 +233,40 @@ export const loadJoinPageData = Effect.fn('org-invite-join.loadJoinPageData')(
 		}
 		if (
 			link.target.kind !== 'membership' &&
-			!(yield* legacy(
-				'org-invite-join.loadJoinPageData.inviteLinkCreatorStillValid',
-				() => inviteLinkCreatorStillValid(db, link),
-			)) &&
+			!(yield* inviteLinkCreatorStillValid(db, link)) &&
 			!(
 				viewerId &&
-				(yield* legacy(
-					'org-invite-join.loadJoinPageData.inviteLinkAlreadySatisfied',
-					() => inviteLinkAlreadySatisfied(db, link, viewerId),
-				))
+				(yield* inviteLinkAlreadySatisfied(db, link, viewerId))
 			)
 		) {
 			if (viewerId) {
-				yield* legacy(
-					'org-invite-join.loadJoinPageData.clearInviteLinkPending',
-					() =>
-						clearInviteLinkPending({ db, linkId: link.id, userId: viewerId }),
-				)
+				yield* clearInviteLinkPending({ db, linkId: link.id, userId: viewerId })
 			}
 			return failure('inviter_gone')
 		}
-		const org = yield* legacy(
-			'org-invite-join.loadJoinPageData.getOrgById',
-			() => getOrgById(db, link.orgId),
-		)
+		const org = yield* getOrgById(db, link.orgId)
 		if (!org) return failure('invalid')
 		const isMember = viewerId
 			? Boolean(
-					yield* legacy(
-						'org-invite-join.loadJoinPageData.getLiveOrgMembership',
-						() => getLiveOrgMembership(db, link.orgId, viewerId),
-					),
+					yield* getLiveOrgMembership(db, link.orgId, viewerId),
 				)
 			: false
 		const offer = yield* buildOffer({ db, link, orgSlug: org.slug, isMember })
 		if (!offer) return failure('target_gone')
 		const alreadyMember = viewerId
-			? yield* legacy(
-					'org-invite-join.loadJoinPageData.inviteLinkAlreadySatisfied',
-					() => inviteLinkAlreadySatisfied(db, link, viewerId),
-				)
+			? yield* inviteLinkAlreadySatisfied(db, link, viewerId)
 			: false
 		if (viewerId) {
 			if (alreadyMember) {
-				yield* legacy(
-					'org-invite-join.loadJoinPageData.clearInviteLinkPending',
-					() =>
-						clearInviteLinkPending({ db, linkId: link.id, userId: viewerId }),
-				)
+				yield* clearInviteLinkPending({ db, linkId: link.id, userId: viewerId })
 			} else if (
 				link.target.kind !== 'membership' &&
-				(yield* legacy(
-					'org-invite-join.loadJoinPageData.hasRedeemedInviteLink',
-					() => hasRedeemedInviteLink(db, link.id, viewerId),
-				))
+				(yield* hasRedeemedInviteLink(db, link.id, viewerId))
 			) {
-				yield* legacy(
-					'org-invite-join.loadJoinPageData.clearInviteLinkPending',
-					() =>
-						clearInviteLinkPending({ db, linkId: link.id, userId: viewerId }),
-				)
+				yield* clearInviteLinkPending({ db, linkId: link.id, userId: viewerId })
 				return failure('already_used')
 			} else {
-				yield* legacy(
-					'org-invite-join.loadJoinPageData.recordInviteLinkPending',
-					() =>
-						recordInviteLinkPending({ db, linkId: link.id, userId: viewerId }),
-				)
+				yield* recordInviteLinkPending({ db, linkId: link.id, userId: viewerId })
 			}
 		}
 		return {
@@ -332,10 +279,7 @@ export const loadJoinPageData = Effect.fn('org-invite-join.loadJoinPageData')(
 					slug: org.slug,
 					avatarKey: org.avatar_key,
 				}),
-				personal: yield* legacy(
-					'org-invite-join.loadJoinPageData.isPersonalOrg',
-					() => isPersonalOrg(db, link.orgId),
-				),
+				personal: yield* isPersonalOrg(db, link.orgId),
 			},
 			offer,
 			invitedBy: yield* readCreatorLabel(db, link.createdByUserId),
@@ -348,10 +292,7 @@ export const loadJoinPageData = Effect.fn('org-invite-join.loadJoinPageData')(
 
 const redirectAfterAccept = Effect.fn('org-invite-join.redirectAfterAccept')(
 	function* (db: D1Database, orgId: string, target: InviteLinkTarget) {
-		const org = yield* legacy(
-			'org-invite-join.redirectAfterAccept.getOrgById',
-			() => getOrgById(db, orgId),
-		)
+		const org = yield* getOrgById(db, orgId)
 		const slug = org?.slug
 		if (!slug) return { orgSlug: null, redirectTo: '/' }
 		switch (target.kind) {
@@ -409,10 +350,7 @@ const acceptInviteLink = Effect.fn('org-invite-join.acceptInviteLink')(
 		const { env, user, link } = input
 		const db = env.APP_DB
 		const userId = user.mcpUser.userId
-		const result = yield* legacy(
-			'org-invite-join.acceptInviteLink.redeemOrgInviteLink',
-			() =>
-				redeemOrgInviteLink({
+		const result = yield* redeemOrgInviteLink({
 					db,
 					env,
 					link,
@@ -422,29 +360,20 @@ const acceptInviteLink = Effect.fn('org-invite-join.acceptInviteLink')(
 						emailVerified: user.emailVerified,
 					},
 					audit: orgAuditWriterFromRequest(env, user.request),
-				}),
-		)
+				})
 		if (!result.ok) {
 			if (result.reason === 'domain' || result.reason === 'unverified_email') {
-				yield* legacy('org-invite-join.acceptInviteLink.releaseRateLimit', () =>
-					releaseRateLimit(db, input.rateKey),
-				)
+				yield* releaseRateLimit(db, input.rateKey)
 			}
 			if (terminalBlocks.has(result.reason)) {
-				yield* legacy(
-					'org-invite-join.acceptInviteLink.clearInviteLinkPending',
-					() => clearInviteLinkPending({ db, linkId: link.id, userId }),
-				)
+				yield* clearInviteLinkPending({ db, linkId: link.id, userId })
 			}
 			return operationResult(
 				{ ok: false as const, error: result.error, reason: result.reason },
 				400,
 			)
 		}
-		yield* legacy(
-			'org-invite-join.acceptInviteLink.clearInviteLinkPending',
-			() => clearInviteLinkPending({ db, linkId: link.id, userId }),
-		)
+		yield* clearInviteLinkPending({ db, linkId: link.id, userId })
 		const destination = yield* redirectAfterAccept(
 			db,
 			result.orgId,
@@ -466,10 +395,7 @@ const rateLimited = Effect.fn('org-invite-join.rateLimited')(function* (
 	key: string,
 ) {
 	const rateKey = joinRateLimitKey(request, key)
-	const limited = yield* legacy(
-		'org-invite-join.rateLimited.checkRateLimit',
-		() => checkRateLimit(env.APP_DB, rateKey, orgInviteJoinRateLimitConfig),
-	)
+	const limited = yield* checkRateLimit(env.APP_DB, rateKey, orgInviteJoinRateLimitConfig)
 	return { rateKey, allowed: limited.allowed }
 })
 
@@ -501,14 +427,8 @@ export const joinWebsiteOrganization = Effect.fn(
 }: InviteOperationContext & { token: string }) {
 	const limit = yield* rateLimited(request, env, token)
 	if (!limit.allowed) return tooManyAttempts()
-	const tokenHash = yield* legacy(
-		'org-invite-join.joinWebsiteOrganization.hashInviteLinkToken',
-		() => hashInviteLinkToken(token.trim()),
-	)
-	const link = yield* legacy(
-		'org-invite-join.joinWebsiteOrganization.getInviteLinkByTokenHash',
-		() => getInviteLinkByTokenHash(env.APP_DB, tokenHash),
-	)
+	const tokenHash = yield* hashInviteLinkToken(token.trim())
+	const link = yield* getInviteLinkByTokenHash(env.APP_DB, tokenHash)
 	if (!link) return invalidLinkResponse()
 	return yield* acceptInviteLink({
 		env,
@@ -522,24 +442,14 @@ export const joinWebsiteOrganization = Effect.fn(
 export const declineWebsiteOrganizationInvite = Effect.fn(
 	'org-invite-join.declineWebsiteOrganizationInvite',
 )(function* ({ env, user, token }: InviteOperationContext & { token: string }) {
-	const tokenHash = yield* legacy(
-		'org-invite-join.declineWebsiteOrganizationInvite.hashInviteLinkToken',
-		() => hashInviteLinkToken(token.trim()),
-	)
-	const link = yield* legacy(
-		'org-invite-join.declineWebsiteOrganizationInvite.getInviteLinkByTokenHash',
-		() => getInviteLinkByTokenHash(env.APP_DB, tokenHash),
-	)
+	const tokenHash = yield* hashInviteLinkToken(token.trim())
+	const link = yield* getInviteLinkByTokenHash(env.APP_DB, tokenHash)
 	if (!link) return invalidLinkResponse()
-	yield* legacy(
-		'org-invite-join.declineWebsiteOrganizationInvite.clearInviteLinkPending',
-		() =>
-			clearInviteLinkPending({
+	yield* clearInviteLinkPending({
 				db: env.APP_DB,
 				linkId: link.id,
 				userId: user.mcpUser.userId,
-			}),
-	)
+			})
 	return operationResult({
 		ok: true as const,
 		redirectTo: `${routes.accountOrganizations.href()}#invites`,
@@ -561,15 +471,11 @@ export const acceptWebsiteInviteLink = Effect.fn(
 	const limit = yield* rateLimited(request, env, linkId)
 	if (!limit.allowed) return tooManyAttempts()
 	const link = linkId
-		? yield* legacy(
-				'org-invite-join.acceptWebsiteInviteLink.getPendingInviteLinkForPerson',
-				() =>
-					getPendingInviteLinkForPerson({
+		? yield* getPendingInviteLinkForPerson({
 						db: env.APP_DB,
 						linkId,
 						userId: user.mcpUser.userId,
-					}),
-			)
+					})
 		: null
 	if (!link) return invalidLinkResponse()
 	return yield* acceptInviteLink({
@@ -589,15 +495,11 @@ export const declineWebsiteInviteLink = Effect.fn(
 	linkId,
 }: InviteOperationContext & { linkId: string }) {
 	const cleared = linkId
-		? yield* legacy(
-				'org-invite-join.declineWebsiteInviteLink.clearInviteLinkPending',
-				() =>
-					clearInviteLinkPending({
+		? yield* clearInviteLinkPending({
 						db: env.APP_DB,
 						linkId,
 						userId: user.mcpUser.userId,
-					}),
-			)
+					})
 		: false
 	if (!cleared) return invalidLinkResponse()
 	return operationResult({ ok: true as const })
@@ -606,5 +508,5 @@ export const declineWebsiteInviteLink = Effect.fn(
 type InviteOperationContext = {
 	env: Env
 	request: Request
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 }

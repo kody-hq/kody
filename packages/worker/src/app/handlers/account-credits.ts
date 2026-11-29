@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { personalOrgUsageRedirectUrl } from '#app/handlers/org-usage.ts'
 import { operationResult } from '../operation-result.ts'
@@ -81,24 +80,16 @@ const resolveCreditsOrg = Effect.fn('account-credits.resolveCreditsOrg')(
 		unknown
 	> {
 		const resolution = input.orgSlug
-			? ((yield* legacy(
-					'account-credits.resolveCreditsOrg.loadOrgBindingForSlug',
-					() =>
-						loadOrgBindingForSlug(
+			? ((yield* loadOrgBindingForSlug(
 							input.env.APP_DB,
 							input.user.mcpUser.userId,
 							input.orgSlug!,
-						),
-				)) ?? 'denied')
-			: yield* legacy(
-					'account-credits.resolveCreditsOrg.loadRequestOrgResolution',
-					() =>
-						loadRequestOrgResolution(
+						)) ?? 'denied')
+			: yield* loadRequestOrgResolution(
 							input.request,
 							input.env,
 							input.user.mcpUser.userId,
-						),
-				)
+						)
 		if (
 			typeof resolution !== 'string' &&
 			resolution.org.id !== input.user.request.org.id
@@ -116,12 +107,10 @@ const resolveCreditsOrg = Effect.fn('account-credits.resolveCreditsOrg')(
 			}
 		}
 		const outcome1 = yield* Effect.gen(function* () {
-			yield* legacy('account-credits.resolveCreditsOrg.authorize', () =>
-				authorize(
+			yield* authorize(
 					{ env: input.env, request: input.user.request },
 					'billing:write',
-				),
-			)
+				)
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -146,10 +135,7 @@ const resolveCreditsOrg = Effect.fn('account-credits.resolveCreditsOrg')(
 		if (outcome1) return outcome1.value
 		if (resolution === 'personal') {
 			const id = personalOrgIdForPerson(input.user.mcpUser)
-			const record = yield* legacy(
-				'account-credits.resolveCreditsOrg.getOrgById',
-				() => getOrgById(input.env.APP_DB, id),
-			)
+			const record = yield* getOrgById(input.env.APP_DB, id)
 			return {
 				ok: true as const,
 				org: {
@@ -160,10 +146,7 @@ const resolveCreditsOrg = Effect.fn('account-credits.resolveCreditsOrg')(
 				},
 			}
 		}
-		const record = yield* legacy(
-			'account-credits.resolveCreditsOrg.getOrgById',
-			() => getOrgById(input.env.APP_DB, resolution.org.id),
-		)
+		const record = yield* getOrgById(input.env.APP_DB, resolution.org.id)
 		if (!record) {
 			return yield* Effect.fail(
 				new Error(`Cannot load credits: missing org ${resolution.org.id}.`),
@@ -221,16 +204,12 @@ export const startWebsiteCreditTopUp = Effect.fn(
 		)
 	}
 	const now = new Date(yield* Clock.currentTimeMillis)
-	const creditsUser = yield* legacy(
-		'account-credits.startWebsiteCreditTopUp.loadAccountCreditsUser',
-		() =>
-			loadAccountCreditsUser({
+	const creditsUser = yield* loadAccountCreditsUser({
 				env,
 				userId: user.userId,
 				orgId: access.org.id,
 				now,
-			}),
-	)
+			})
 	if (!creditsUser?.canBuyCredits || !creditsUser.stripeCustomerId) {
 		return operationResult(
 			{
@@ -242,21 +221,14 @@ export const startWebsiteCreditTopUp = Effect.fn(
 			409,
 		)
 	}
-	yield* legacy(
-		'account-credits.startWebsiteCreditTopUp.ensureCreditWallet',
-		() =>
-			ensureCreditWallet({
+	yield* ensureCreditWallet({
 				db: env.APP_DB,
 				userId: creditsUser.orgId,
 				entitlement: creditsUser.entitlement,
 				now,
-			}),
-	)
+			})
 	return yield* Effect.gen(function* () {
-		const checkout = yield* legacy(
-			'account-credits.startWebsiteCreditTopUp.startCreditTopUpCheckout',
-			() =>
-				startCreditTopUpCheckout({
+		const checkout = yield* startCreditTopUpCheckout({
 					env,
 					orgId: creditsUser.orgId,
 					stripeCustomerId: creditsUser.stripeCustomerId!,
@@ -265,11 +237,9 @@ export const startWebsiteCreditTopUp = Effect.fn(
 						orgUsageCreditsPath(access.org.slug),
 						request.url,
 					).toString(),
-				}),
-		)
+				})
 		yield* Effect.forkDetach(
-			legacy('account-credits.startWebsiteCreditTopUp.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'credits_top_up_started',
@@ -279,7 +249,6 @@ export const startWebsiteCreditTopUp = Effect.fn(
 					path: new URL(request.url).pathname,
 					reason: `amount_cents=${amount.cents}`,
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return operationResult({ ok: true as const, url: checkout.url })
@@ -347,16 +316,12 @@ export const saveWebsiteCreditSettings = Effect.fn(
 		)
 	}
 	const now = new Date(yield* Clock.currentTimeMillis)
-	const creditsUser = yield* legacy(
-		'account-credits.saveWebsiteCreditSettings.loadAccountCreditsUser',
-		() =>
-			loadAccountCreditsUser({
+	const creditsUser = yield* loadAccountCreditsUser({
 				env,
 				userId: user.userId,
 				orgId: access.org.id,
 				now,
-			}),
-	)
+			})
 	if (!creditsUser?.canBuyCredits) {
 		return operationResult(
 			{
@@ -368,26 +333,18 @@ export const saveWebsiteCreditSettings = Effect.fn(
 			409,
 		)
 	}
-	yield* legacy(
-		'account-credits.saveWebsiteCreditSettings.ensureCreditWallet',
-		() =>
-			ensureCreditWallet({
+	yield* ensureCreditWallet({
 				db: env.APP_DB,
 				userId: creditsUser.orgId,
 				entitlement: creditsUser.entitlement,
 				now,
-			}),
-	)
-	yield* legacy(
-		'account-credits.saveWebsiteCreditSettings.updateCreditWalletSettings',
-		() =>
-			updateCreditWalletSettings({
+			})
+	yield* updateCreditWalletSettings({
 				db: env.APP_DB,
 				userId: creditsUser.orgId,
 				autoRefill: autoRefill.value,
 				notify,
 				now,
-			}),
-	)
+			})
 	return operationResult({ ok: true as const })
 })

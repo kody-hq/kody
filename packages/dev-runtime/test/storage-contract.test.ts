@@ -122,7 +122,7 @@ test(
 	{ skip: !built && !process.env.CI && 'build @kodycodes/dev-runtime first' },
 	async () => {
 		assert.ok(built, 'CI runs this after building @kodycodes/dev-runtime')
-		const results = await runStorageKvContract({
+		const results = await runEdge(runStorageKvContract({
 			get: async (key) => await app({ op: 'get', key }),
 			set: async (key, value) => {
 				await app({ op: 'set', key, value })
@@ -138,7 +138,7 @@ test(
 			clear: async () => {
 				await app({ op: 'clear' })
 			},
-		})
+		}))
 		for (const result of results) {
 			assert.deepEqual(result.actual, result.expected, result.step)
 		}

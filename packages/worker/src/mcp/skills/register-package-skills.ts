@@ -1,7 +1,6 @@
 // effect-edge: MCP SDK request handler callbacks must return Promises
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	catalogReadResource,
 	recordSkillRead,
@@ -77,14 +76,12 @@ export function registerPackageSkillsExtension(input: {
 				const match = listCatalogSkillResources(catalog).find(
 					({ resource }) => resource.uri === request.params.uri,
 				)!
-				yield* legacy('skill-read-events.recordSkillRead', () =>
-					recordSkillRead({
+				yield* recordSkillRead({
 						env,
 						callerContext,
 						channel: 'mcp-resource',
 						resource: catalogReadResource(match),
-					}),
-				)
+					})
 				return result
 			}),
 		)

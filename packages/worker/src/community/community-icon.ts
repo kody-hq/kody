@@ -9,7 +9,6 @@ import {
 	outboundCause,
 	r2,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { cachified } from '@epic-web/cachified'
@@ -130,14 +129,12 @@ export const getCommunityIconObject = Effect.fn(
 							)
 						})
 						if (typeof input.env.APP_DB.prepare === 'function') {
-							yield* legacy('withAccountWriteLease', () =>
-								withAccountWriteLease({
+							yield* withAccountWriteLease({
 									db: input.env.APP_DB,
 									stableUserId: input.listing.ownerUserId,
 									env: input.env,
 									write: () => runEdge(write()),
-								}),
-							)
+								})
 						} else {
 							yield* write()
 						}
@@ -240,14 +237,12 @@ export const deleteCommunityIconAssets = Effect.fn(
 			const keepCurrentVersion = prefix.includes(
 				`community-icon:v${communityIconVersion}:`,
 			)
-			yield* legacy('deleteKvKeys', () =>
-				deleteKvKeys(
+			yield* deleteKvKeys(
 					input.env.BUNDLE_ARTIFACTS_KV,
 					page.keys
 						.map((key) => key.name)
 						.filter((name) => !keepCurrentVersion || !keptKvKeys.has(name)),
-				),
-			)
+				)
 			kvCursor = page.list_complete ? undefined : page.cursor
 		} while (kvCursor)
 	}
@@ -322,14 +317,12 @@ const loadCommunityIconSource = Effect.fn(
 	// Icons come straight from the owner package's Artifacts repo at the icon
 	// commit so raster bytes stay byte-accurate.
 	const source = yield* getValidatedListingPackageSource(input)
-	const found = yield* legacy('readFirstArtifactFileAtCommit', () =>
-		readFirstArtifactFileAtCommit({
+	const found = yield* readFirstArtifactFileAtCommit({
 			env: input.env,
 			repoId: source.repo_id,
 			commit: input.iconCommit,
 			filePaths: communityIconPaths,
-		}),
-	)
+		})
 	if (!found) return null
 	if (!isIdentityIconSourcePath(found.path)) return null
 	return { path: found.path, bytes: found.bytes } satisfies {
@@ -341,9 +334,7 @@ const loadCommunityIconSource = Effect.fn(
 const getValidatedListingPackageSource = Effect.fn(
 	'community.community-icon.getValidatedListingPackageSource',
 )(function* (input: { env: Env; listing: CommunityListingRecord }) {
-	const source = yield* legacy('getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, input.listing.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.listing.sourceId)
 	if (
 		!source ||
 		source.user_id !== input.listing.ownerUserId ||
@@ -419,14 +410,12 @@ const createCommunityIconDescriptor = Effect.fn(
 		}
 	})
 	return typeof input.env.APP_DB.prepare === 'function'
-		? yield* legacy('withAccountWriteLease', () =>
-				withAccountWriteLease({
+		? yield* withAccountWriteLease({
 					db: input.env.APP_DB,
 					stableUserId: input.listing.ownerUserId,
 					env: input.env,
 					write: () => runEdge(write()),
-				}),
-			)
+				})
 		: yield* write()
 })
 
@@ -445,9 +434,7 @@ const isServableIconCommit = Effect.fn(
 }) {
 	if (typeof input.env.APP_DB.prepare === 'function') {
 		const attempt368 = yield* Effect.gen(function* () {
-			yield* legacy('assertAccountWritableDb', () =>
-				assertAccountWritableDb(input.env.APP_DB, input.listing.ownerUserId),
-			)
+			yield* assertAccountWritableDb(input.env.APP_DB, input.listing.ownerUserId)
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {

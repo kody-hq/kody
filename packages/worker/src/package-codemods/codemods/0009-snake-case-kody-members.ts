@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import { snakeToCamelIdentifier } from '#mcp/capabilities/runtime-identifier.ts'
 import type {
@@ -53,9 +52,7 @@ function getNodeName(node: AstNode | null | undefined) {
 const parseProgram = Effect.fn('0009-snake-case-kody-members.parseProgram')(
 	function* (source: string): Effect.fn.Return<AstNode | null, unknown> {
 		return yield* Effect.gen(function* () {
-			return (yield* legacy('parseModuleSource', () =>
-				parseModuleSource(source),
-			)) as unknown as AstNode
+			return (yield* parseModuleSource(source)) as unknown as AstNode
 		}).pipe(
 			Effect.catchCause(() =>
 				Effect.sync(() => {

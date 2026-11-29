@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { planEnablementRuns } from '#worker/enablements/run-gate.ts'
 import { buildJsonErrorResponse } from '#worker/package-invocations/responses.ts'
@@ -104,16 +103,12 @@ export const startAckWebhookDeliveryAttempt = Effect.fn(
 		state: 'started',
 	})
 	const nowMs = yield* Clock.currentTimeMillis
-	const { started } = yield* legacy(
-		'run-records.startWebhookDeliveryAttemptRecord',
-		() =>
-			startWebhookDeliveryAttemptRecord({
+	const { started } = yield* startWebhookDeliveryAttemptRecord({
 				env: input.env,
 				handle,
 				staleAfter: new Date(nowMs + webhookAckStartedHoldMs).toISOString(),
 				limit: webhookAckOwnerStartedLimit,
-			}),
-	)
+			})
 	return started
 })
 
@@ -176,17 +171,13 @@ export const markAckWebhookDelivery = Effect.fn(
 }): Effect.fn.Return<boolean, unknown> {
 	const handle = yield* ackWebhookDeliveryRunHandle(input)
 	const nowMs = yield* Clock.currentTimeMillis
-	const started = yield* legacy('run-records.ensureRunRecordStarted', () =>
-		ensureRunRecordStarted({
+	const started = yield* ensureRunRecordStarted({
 			env: input.env,
 			handle,
 			staleAfter: new Date(nowMs + input.holdMs).toISOString(),
-		}),
-	)
+		})
 	if (!started || input.state === 'accepted') return started
-	return yield* legacy('run-records.updateRunningRunRecordMetadata', () =>
-		updateRunningRunRecordMetadata({ env: input.env, handle }),
-	)
+	return yield* updateRunningRunRecordMetadata({ env: input.env, handle })
 })
 
 export const recordWebhookDelivery = Effect.fn(
@@ -243,8 +234,7 @@ export const recordWebhookDelivery = Effect.fn(
 			endpoint: input.endpoint,
 		}))
 	const invocationId = input.invocationId ?? crypto.randomUUID()
-	const record = yield* legacy('run-records.recordRunRecord', () =>
-		recordRunRecord({
+	const record = yield* recordRunRecord({
 			env: input.env,
 			userId: input.endpoint.userId,
 			request,
@@ -275,8 +265,7 @@ export const recordWebhookDelivery = Effect.fn(
 					: input.logs,
 			startedAt: input.startedAt,
 			waitUntil: input.waitUntil,
-		}),
-	)
+		})
 	if (!record && input.requirePersistence) {
 		return yield* Effect.fail(
 			new Error('Webhook delivery record was not persisted.'),
@@ -300,14 +289,12 @@ const resolveWebhookDeliveryRequest = Effect.fn(
 	return yield* Effect.gen(function* () {
 		const enablement =
 			input.enablement ??
-			(yield* legacy('enablements.planEnablementRuns', () =>
-				planEnablementRuns({
+			(yield* planEnablementRuns({
 					env: input.env,
 					orgId: input.endpoint.userId,
 					packageId: input.endpoint.packageId,
 					trigger: { kind: 'webhook', instanceId: input.endpoint.id },
-				}),
-			)).runs[0]
+				})).runs[0]
 		if (!enablement) return null
 		return yield* webhookRequestForEnablement({
 			env: input.env,
@@ -324,9 +311,7 @@ const webhookRequestForEnablement = Effect.fn(
 	endpoint: Pick<WebhookEndpointRecord, 'id' | 'userId'>
 	enablement: EnablementRun
 }): Effect.fn.Return<RequestContext, unknown> {
-	const user = yield* legacy('identity.resolveBackgroundMcpUser', () =>
-		resolveBackgroundMcpUser(input.env.APP_DB, input.endpoint.userId),
-	)
+	const user = yield* resolveBackgroundMcpUser(input.env.APP_DB, input.endpoint.userId)
 	return deriveRequestContext({
 		user,
 		source: {
@@ -455,14 +440,12 @@ export const dispatchWebhookInvocation = Effect.fn(
 )(function* (
 	input: WebhookInvocationInput,
 ): Effect.fn.Return<WebhookInvocationDispatch, unknown> {
-	const plan = yield* legacy('enablements.planEnablementRuns', () =>
-		planEnablementRuns({
+	const plan = yield* planEnablementRuns({
 			env: input.env,
 			orgId: input.endpoint.userId,
 			packageId: input.endpoint.packageId,
 			trigger: { kind: 'webhook', instanceId: input.endpoint.id },
-		}),
-	)
+		})
 	const [run] = plan.runs
 	if (!run) {
 		const notOn = yield* describeWebhookNotOn({
@@ -504,8 +487,7 @@ const invokeWebhookExport = Effect.fn('webhooks.delivery.invokeWebhookExport')(
 		enablement: EnablementRun,
 		idempotencyKey: string,
 	) {
-		return yield* legacy('package-invocations.invokePackageExport', () =>
-			invokePackageExport({
+		return yield* invokePackageExport({
 				env: input.env,
 				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
 				token: {
@@ -539,7 +521,6 @@ const invokeWebhookExport = Effect.fn('webhooks.delivery.invokeWebhookExport')(
 				...(input.executorTimeoutMs === undefined
 					? {}
 					: { executorTimeoutMs: input.executorTimeoutMs }),
-			}),
-		)
+			})
 	},
 )

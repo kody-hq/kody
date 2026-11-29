@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -92,8 +91,7 @@ export const integrationDeviceConnectStartCapability = defineDomainCapability(
 					ctx,
 					canonicalIntegrationName(args.provider),
 				)
-				const started = yield* legacy('startIntegrationDeviceConnect', () =>
-					startIntegrationDeviceConnect({
+				const started = yield* startIntegrationDeviceConnect({
 						env: ctx.env,
 						request,
 						mcpUser: user,
@@ -111,8 +109,7 @@ export const integrationDeviceConnectStartCapability = defineDomainCapability(
 						extraAuthorizeParams: args.extraAuthorizeParams ?? {},
 						allowedHosts: args.allowedHosts ?? [],
 						tokenExchangeStyle: args.tokenExchangeStyle ?? null,
-					}),
-				)
+					})
 				if (!started.ok) {
 					return yield* Effect.fail(new McpCallerError(started.error))
 				}

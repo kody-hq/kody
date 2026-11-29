@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { loadCapabilityApprovalSummary } from '#worker/package-capabilities/capability-approval-service.ts'
@@ -31,16 +30,12 @@ export const loadAnonymousVisitorExposure = Effect.fn(
 	return yield* Effect.gen(function* () {
 		const [summary, executorNeedKeys, connectors] = yield* Effect.all(
 			[
-				legacy(
-					'account-package-visitor-exposure.loadCapabilityApprovalSummary',
-					() =>
-						loadCapabilityApprovalSummary({
+				loadCapabilityApprovalSummary({
 							env: input.env,
 							ownerUserId: input.record.userId,
 							savedPackage: input.record,
 							requestUrl: input.requestUrl,
 						}),
-				),
 				loadExecutorNeedKeys(input),
 				loadAppConnectorCapabilities(input),
 			],
@@ -102,25 +97,17 @@ export function ownerCredentialItems(
 const loadExecutorNeedKeys = Effect.fn(
 	'account-package-visitor-exposure.loadExecutorNeedKeys',
 )(function* (input: { env: Env; record: SavedPackageRecord }) {
-	const suppliersEnabled = yield* legacy(
-		'account-package-visitor-exposure.isPackageCredentialSuppliersEnabled',
-		() =>
-			isPackageCredentialSuppliersEnabled({
+	const suppliersEnabled = yield* isPackageCredentialSuppliersEnabled({
 				db: input.env.APP_DB,
 				orgId: input.record.userId,
-			}),
-	)
+			})
 	if (!suppliersEnabled) return new Set<string>()
-	const needs = yield* legacy(
-		'account-package-visitor-exposure.loadPublishedCredentialNeeds',
-		() =>
-			loadPublishedCredentialNeeds({
+	const needs = yield* loadPublishedCredentialNeeds({
 				env: input.env,
 				userId: input.record.userId,
 				sourceId: input.record.sourceId,
 				supplierSemanticsEnabled: true,
-			}),
-	)
+			})
 	return new Set(
 		needs.flatMap((need) =>
 			need.supplier === 'executor' && need.ownerCredentialForVisitors !== true
@@ -133,25 +120,17 @@ const loadExecutorNeedKeys = Effect.fn(
 const loadAppConnectorCapabilities = Effect.fn(
 	'account-package-visitor-exposure.loadAppConnectorCapabilities',
 )(function* (input: { env: Env; record: SavedPackageRecord }) {
-	const source = yield* legacy(
-		'account-package-visitor-exposure.loadPackageSourceRowForUser',
-		() =>
-			loadPackageSourceRowForUser({
+	const source = yield* loadPackageSourceRowForUser({
 				env: input.env,
 				userId: input.record.userId,
 				sourceId: input.record.sourceId,
-			}),
-	)
-	const published = yield* legacy(
-		'account-package-visitor-exposure.loadPublishedEntityManifest',
-		() =>
-			loadPublishedEntityManifest({
+			})
+	const published = yield* loadPublishedEntityManifest({
 				env: input.env,
 				userId: input.record.userId,
 				sourceId: input.record.sourceId,
 				source,
-			}),
-	)
+			})
 	const manifest = parseAuthoredPackageJson({
 		content: published.content,
 		manifestPath: source.manifest_path,

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -31,9 +30,7 @@ export function legacyReason(
 export const resolveLegacyPersonalOrg = Effect.fn(
 	'admin-legacy-billing.resolveLegacyPersonalOrg',
 )(function* (ctx: CapabilityContext, target: AdminUserTarget) {
-	const user = yield* legacy('loadAdminUserByTarget', () =>
-		loadAdminUserByTarget(ctx.env.APP_DB, target),
-	)
+	const user = yield* loadAdminUserByTarget(ctx.env.APP_DB, target)
 	if (!user) return yield* Effect.fail(new McpCallerError('User not found.'))
 	const row = yield* d1('admin-legacy-billing.select_users', () =>
 		ctx.env.APP_DB.prepare(

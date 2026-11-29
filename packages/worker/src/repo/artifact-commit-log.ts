@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -59,9 +58,7 @@ export const listArtifactCommitsAfter = Effect.fn(
 		token: token.plaintext,
 	})
 	const auth = buildArtifactsGitAuth({ token: token.plaintext })
-	const { git, http } = yield* legacy('worker.loadIsomorphicGit', () =>
-		loadIsomorphicGit(),
-	)
+	const { git, http } = yield* loadIsomorphicGit()
 	const depth = input.limit + 1
 	return yield* runArtifactsGitWithRetry(() =>
 		Effect.gen(function* () {

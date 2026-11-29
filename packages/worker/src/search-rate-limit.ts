@@ -1,5 +1,4 @@
 import { checkRateLimit, releaseRateLimit } from '#app/rate-limit.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import type { PlanName } from '#universal/plans.ts'
 import { getCachedUserPlan } from '#worker/entitlements/service.ts'
@@ -75,12 +74,10 @@ export const consumeSearchRateLimit = Effect.fn('searchRateLimit.consume')(
 
 		// Abuse ceilings are plan-limit resolution: the shared 60s plan cache
 		// applies, so a search does not pay a users read before its writes.
-		const plan = yield* legacy('getCachedUserPlan', () =>
-			getCachedUserPlan(input.db, {
+		const plan = yield* getCachedUserPlan(input.db, {
 				userId,
 				email: input.email,
-			}),
-		)
+			})
 		const limits = searchRateLimitByPlan[plan]
 		const burstKey = searchBurstRateLimitKey(userId)
 		const dailyKey = searchDailyRateLimitKey(userId)

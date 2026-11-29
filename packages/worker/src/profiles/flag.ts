@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { profilesFlagKey } from '#universal/feature-flags/registry.ts'
@@ -21,11 +20,7 @@ export const isProfilesEnabledFor = Effect.fn(
 				.first<{ id: number }>(),
 		).pipe(Effect.mapError(outboundCause))
 		if (!row) return false
-		return yield* legacy(
-			'profiles/flag.isProfilesEnabledFor.isFeatureEnabled',
-			() =>
-				isFeatureEnabled(db, profilesFlagKey, row.id, orgId ? { orgId } : null),
-		)
+		return yield* isFeatureEnabled(db, profilesFlagKey, row.id, orgId ? { orgId } : null)
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.sync(function () {

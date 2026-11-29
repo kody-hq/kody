@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -76,8 +75,7 @@ export const metaMemoryVerifyCapability = defineDomainCapability(
 		handler(args, ctx: CapabilityContext) {
 			return Effect.gen(function* () {
 				const { auth, scope } = yield* personalMemoryReadScope(ctx)
-				const result = yield* legacy('verifyMemoryCandidate', () =>
-					verifyMemoryCandidate({
+				const result = yield* verifyMemoryCandidate({
 						env: ctx.env,
 						userId: auth.userId,
 						scope,
@@ -94,8 +92,7 @@ export const metaMemoryVerifyCapability = defineDomainCapability(
 						conversationId: args.conversation_id ?? null,
 						includeSuppressedInConversation:
 							args.include_suppressed_in_conversation ?? false,
-					}),
-				)
+					})
 				return {
 					candidate: formatCandidate(result.candidate),
 					related_memories: result.relatedMemories.map((match) =>

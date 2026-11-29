@@ -825,15 +825,13 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				)
 			} else {
 				const claim = yield* Effect.forkDetach(
-					legacy('recordUniqueDynamicWorkerDay', () =>
-						recordUniqueDynamicWorkerDay({
+					recordUniqueDynamicWorkerDay({
 							env: input.usageEnv,
 							userId: input.gatewayProps.userId,
 							workerId: billingWorkerId,
 							surface: input.surface ?? 'execute',
 							...dayAttribution,
 						}),
-					),
 					{ startImmediately: true },
 				)
 				claimedDay = Fiber.join(claim)
@@ -1039,8 +1037,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 								claimedDay.pipe(
 									Effect.flatMap((claimed) => {
 										if (!claimed) return Effect.void
-										return legacy('recordDynamicWorkerInvoke', () =>
-											recordDynamicWorkerInvoke({
+										return recordDynamicWorkerInvoke({
 												env: input.usageEnv,
 												userId: input.gatewayProps.userId,
 												durationMs,
@@ -1054,8 +1051,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 													input.gatewayProps.request,
 												),
 												waitUntil: input.waitUntil,
-											}),
-										)
+											})
 									}),
 								),
 								input.waitUntil,
@@ -1064,8 +1060,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 						}
 						const usageUserId = input.gatewayProps.userId
 						if (input.recordExecuteUsage !== false && usageUserId) {
-							yield* legacy('recordUsage.dynamicWorkerExecute', () =>
-								recordUsage(
+							yield* recordUsage(
 									input.usageEnv,
 									{
 										userId: usageUserId,
@@ -1081,8 +1076,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 											: {}),
 									},
 									{ waitUntil: input.waitUntil },
-								),
-							).pipe(Effect.orDie)
+								).pipe(Effect.orDie)
 						}
 					}),
 				),

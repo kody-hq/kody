@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { viewerCanReadSavedPackage } from '#app/package-viewer-access.ts'
@@ -28,26 +27,20 @@ export const loadViewerPrivateCommunityForks = Effect.fn(
 }): Effect.fn.Return<Array<CommunityForkListRow>, unknown> {
 	const viewer = input.viewer
 	if (!viewer) return []
-	const candidates = yield* legacy(
-		'community-forks-data.listPrivateCommunityForkCandidatesForPerson',
-		() =>
-			listPrivateCommunityForkCandidatesForPerson(input.env.APP_DB, {
+	const candidates = yield* listPrivateCommunityForkCandidatesForPerson(input.env.APP_DB, {
 				listingId: input.listingId,
 				personId: viewer.userId,
-			}),
-	)
+			})
 	if (candidates.length === 0) return []
 	const readable = yield* Effect.forEach(
 		candidates,
 		(fork) =>
-			legacy('community-forks-data.viewerCanReadSavedPackage', () =>
-				viewerCanReadSavedPackage({
+			viewerCanReadSavedPackage({
 					env: input.env,
 					viewer,
 					ownerId: fork.ownerId,
 					packageId: fork.packageId,
 				}),
-			),
 		{ concurrency: 'unbounded' },
 	)
 	return candidates.filter((_, index) => readable[index])
@@ -108,15 +101,11 @@ export const loadVisibleCommunityForks = Effect.fn(
 	const limit = input.limit ?? packageForksPageLimit
 	const [publicForks, publicCounts, privateForks] = yield* Effect.all(
 		[
-			legacy('community-forks-data.listPublicCommunityForks', () =>
-				listPublicCommunityForks(input.env.APP_DB, {
+			listPublicCommunityForks(input.env.APP_DB, {
 					listingId: input.listingId,
 					limit,
 				}),
-			),
-			legacy('community-forks-data.countCommunityForksByListingIds', () =>
-				countCommunityForksByListingIds(input.env.APP_DB, [input.listingId]),
-			),
+			countCommunityForksByListingIds(input.env.APP_DB, [input.listingId]),
 			loadViewerPrivateCommunityForks(input).pipe(
 				Effect.catch((error: unknown) =>
 					Effect.sync(() => {

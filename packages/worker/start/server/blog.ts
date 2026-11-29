@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound } from '@tanstack/react-router'
 
@@ -222,11 +221,9 @@ export const loadBlogPost = createServerFn({ method: 'GET' })
 					imageAlt: post.imageAlt,
 					ogImage: post.ogImage,
 					body: post.body,
-					bodyFences: yield* legacy('highlightMarkdownFences', () =>
-						highlightMarkdownFences(getEnv(env), post.body, {
+					bodyFences: yield* highlightMarkdownFences(getEnv(env), post.body, {
 							firstParty: true,
 						}),
-					),
 					series: getBlogSeriesNav(post.slug),
 					related: getRelatedBlogPosts(post.slug),
 				}

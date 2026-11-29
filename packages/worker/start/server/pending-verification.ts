@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
@@ -45,11 +44,9 @@ export const loadPendingVerification = createServerFn({ method: 'GET' })
 					],
 					{ concurrency: 'unbounded' },
 				)
-				const user = yield* legacy('requireAuthenticatedPageUser', () =>
-					requireAuthenticatedPageUser(getRequest(), getEnv(env), {
+				const user = yield* requireAuthenticatedPageUser(getRequest(), getEnv(env), {
 						redirectTo: `/pending-verification${search}`,
-					}),
-				)
+					})
 				if (user instanceof Response) {
 					const cookie = user.headers.get('Set-Cookie')
 					if (cookie) setResponseHeader('Set-Cookie', cookie)

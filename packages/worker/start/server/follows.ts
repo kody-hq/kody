@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { PermissionDeniedError } from '#universal/permission-denied.ts'
 import { notFound, redirect } from '@tanstack/react-router'
@@ -48,22 +47,18 @@ export const loadOrgFollows = createServerFn({ method: 'GET' })
 					section: 'follows',
 					returnTo: `/@${encodeURIComponent(data.orgSlug)}/-/follows`,
 				})
-				const access = yield* legacy('resolveOrgManagementAccess', () =>
-					resolveOrgManagementAccess({
+				const access = yield* resolveOrgManagementAccess({
 						env: context.bindings,
 						request: context.request,
 						user: context.user,
 						orgSlug: data.orgSlug,
 						permission: 'org:read',
-					}),
-				)
+					})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					return yield* Effect.fail(new PermissionDeniedError(access.error))
 				}
-				return yield* legacy('loadOrgFollowsData', () =>
-					loadOrgFollowsData({ env: context.bindings, org: access.org }),
-				)
+				return yield* loadOrgFollowsData({ env: context.bindings, org: access.org })
 			}),
 		),
 	)
@@ -98,14 +93,12 @@ export const loadPackageFollow = createServerFn({ method: 'GET' })
 				return yield* Effect.catch(
 					withWebsiteRead({}, ({ env, user }) =>
 						Effect.gen(function* () {
-							const result = yield* legacy('loadPackageFollowState', () =>
-								loadPackageFollowState({
+							const result = yield* loadPackageFollowState({
 									env,
 									user,
 									...data,
 									kind: data.kind,
-								}),
-							)
+								})
 							if (!result) return yield* Effect.fail(notFound())
 							return result
 						}),
@@ -163,13 +156,11 @@ const write = Effect.fn('follows.write')(function* (
 	)
 	return yield* withWebsiteMutation({ scope: { orgSlug } }, (context) =>
 		Effect.gen(function* () {
-			const access = yield* legacy('resolveOrgManagementAccess', () =>
-				resolveOrgManagementAccess({
+			const access = yield* resolveOrgManagementAccess({
 					...context,
 					orgSlug,
 					permission: 'org:read',
-				}),
-			)
+				})
 			if (!access.ok) {
 				setResponseStatus(access.status)
 				return yield* Effect.fail(
@@ -205,12 +196,10 @@ export const followTarget = createServerFn({ method: 'POST' })
 								'#app/follows-web.ts',
 								() => import('#app/follows-web.ts'),
 							)
-							return yield* legacy('followOrgTarget', () =>
-								effectValue1.followOrgTarget({
+							return yield* effectValue1.followOrgTarget({
 									...context,
 									...data,
-								}),
-							)
+								})
 						})
 					}),
 				)
@@ -230,12 +219,10 @@ export const resumeFollow = createServerFn({ method: 'POST' })
 								'#app/follows-web.ts',
 								() => import('#app/follows-web.ts'),
 							)
-							return yield* legacy('resumeOrgFollow', () =>
-								effectValue2.resumeOrgFollow({
+							return yield* effectValue2.resumeOrgFollow({
 									...context,
 									id: data.id,
-								}),
-							)
+								})
 						})
 					}),
 				)
@@ -260,12 +247,10 @@ export const unfollowTarget = createServerFn({ method: 'POST' })
 								'#app/follows-web.ts',
 								() => import('#app/follows-web.ts'),
 							)
-							return yield* legacy('unfollowOrgTarget', () =>
-								effectValue3.unfollowOrgTarget({
+							return yield* effectValue3.unfollowOrgTarget({
 									...context,
 									...data,
-								}),
-							)
+								})
 						})
 					}),
 				)

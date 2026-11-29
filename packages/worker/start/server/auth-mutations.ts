@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -29,14 +28,12 @@ export const authenticateWebsite = createServerFn({ method: 'POST' })
 				)
 				const { env, request } = yield* publicAuthContext()
 				return publishAuthResult(
-					yield* legacy('operation', () =>
-						operation({
+					yield* operation({
 							env,
 							request,
 							url: new URL('/login', request.url),
 							body: data,
 						}),
-					),
 				)
 			}),
 		),
@@ -65,14 +62,12 @@ export const requestWebsitePasswordReset = createServerFn({ method: 'POST' })
 				)
 				const { env, request } = yield* publicAuthContext()
 				return publishAuthResult(
-					yield* legacy('operation', () =>
-						operation({
+					yield* operation({
 							env,
 							request,
 							url: new URL('/reset-password', request.url),
 							body: data,
 						}),
-					),
 				)
 			}),
 		),
@@ -101,14 +96,12 @@ export const confirmWebsitePasswordReset = createServerFn({ method: 'POST' })
 				)
 				const { env, request } = yield* publicAuthContext()
 				return publishAuthResult(
-					yield* legacy('operation', () =>
-						operation({
+					yield* operation({
 							env,
 							request,
 							url: new URL('/reset-password', request.url),
 							body: data,
 						}),
-					),
 				)
 			}),
 		),
@@ -137,14 +130,12 @@ export const verifyWebsiteTwoFactor = createServerFn({ method: 'POST' })
 				)
 				const { env, request } = yield* publicAuthContext()
 				return publishAuthResult(
-					yield* legacy('operation', () =>
-						operation({
+					yield* operation({
 							env,
 							request,
 							url: new URL('/verify', request.url),
 							body: data,
 						}),
-					),
 				)
 			}),
 		),
@@ -179,14 +170,12 @@ export const requestWebsiteEmailChange = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ env, request }) =>
 					Effect.gen(function* () {
 						return publishAuthResult(
-							yield* legacy('operation', () =>
-								operation({
+							yield* operation({
 									env,
 									request,
 									url: new URL('/account', request.url),
 									body: data,
 								}),
-							),
 						)
 					}),
 				)
@@ -223,14 +212,12 @@ export const requestWebsiteEmailRelease = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ env, request }) =>
 					Effect.gen(function* () {
 						return publishAuthResult(
-							yield* legacy('operation', () =>
-								operation({
+							yield* operation({
 									env,
 									request,
 									url: new URL('/account', request.url),
 									body: data,
 								}),
-							),
 						)
 					}),
 				)
@@ -267,14 +254,12 @@ export const resendWebsiteVerification = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ env, request }) =>
 					Effect.gen(function* () {
 						return publishAuthResult(
-							yield* legacy('operation', () =>
-								operation({
+							yield* operation({
 									env,
 									request,
 									url: new URL('/account', request.url),
 									body: data,
 								}),
-							),
 						)
 					}),
 				)
@@ -310,14 +295,12 @@ export const webauthnRegistrationOptions = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ env, request }) =>
 					Effect.gen(function* () {
 						return publishAuthResult(
-							yield* legacy('operation', () =>
-								operation({
+							yield* operation({
 									env,
 									request,
 									url: new URL('/account/security', request.url),
 									body: data,
 								}),
-							),
 						)
 					}),
 				)
@@ -353,8 +336,7 @@ export const webauthnRegistrationVerify = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ env, request }) =>
 					Effect.gen(function* () {
 						return publishAuthResult(
-							yield* legacy('operation', () =>
-								operation({
+							yield* operation({
 									env,
 									request,
 									url: new URL('/account/security', request.url),
@@ -365,7 +347,6 @@ export const webauthnRegistrationVerify = createServerFn({ method: 'POST' })
 										>[0]['body']['response'],
 									},
 								}),
-							),
 						)
 					}),
 				)
@@ -396,14 +377,12 @@ export const webauthnAuthenticationOptions = createServerFn({ method: 'POST' })
 				)
 				const { env, request } = yield* publicAuthContext()
 				return publishAuthResult(
-					yield* legacy('operation', () =>
-						operation({
+					yield* operation({
 							env,
 							request,
 							url: new URL('/login', request.url),
 							body: data,
 						}),
-					),
 				)
 			}),
 		),
@@ -432,8 +411,7 @@ export const webauthnAuthenticationVerify = createServerFn({ method: 'POST' })
 				)
 				const { env, request } = yield* publicAuthContext()
 				return publishAuthResult(
-					yield* legacy('operation', () =>
-						operation({
+					yield* operation({
 							env,
 							request,
 							url: new URL('/login', request.url),
@@ -444,7 +422,6 @@ export const webauthnAuthenticationVerify = createServerFn({ method: 'POST' })
 								>[0]['body']['response'],
 							},
 						}),
-					),
 				)
 			}),
 		),
@@ -511,15 +488,13 @@ export const startWebsiteOAuth = createServerFn({ method: 'POST' })
 				const url = new URL('/login', request.url)
 				url.search = data.search
 				return publishAuthResult(
-					yield* legacy('operation', () =>
-						operation({
+					yield* operation({
 							env,
 							request,
 							url,
 							body: data.body,
 							provider: data.provider,
 						}),
-					),
 				)
 			}),
 		),
@@ -551,13 +526,11 @@ export const checkWebsiteUsernameAvailability = createServerFn({
 				)
 				const { env, request } = yield* publicUsernameCheckContext()
 				return publishAuthResult(
-					yield* legacy('operation', () =>
-						operation({
+					yield* operation({
 							env,
 							request,
 							body: data,
 						}),
-					),
 				)
 			}),
 		),
@@ -587,13 +560,11 @@ export const completeOauthPendingSignup = createServerFn({ method: 'POST' })
 				)
 				const { env, request } = yield* publicAuthContext()
 				return publishAuthResult(
-					yield* legacy('operation', () =>
-						operation({
+					yield* operation({
 							env,
 							request,
 							body: data,
 						}),
-					),
 				)
 			}),
 		),
@@ -622,9 +593,7 @@ export const restoreDeletedAccount = createServerFn({ method: 'POST' })
 				)
 				const { env, request } = yield* publicAuthContext()
 				return publishAuthResult(
-					yield* legacy('operation', () =>
-						operation({ env, request, body: data }),
-					),
+					yield* operation({ env, request, body: data }),
 				)
 			}),
 		),
@@ -653,9 +622,7 @@ export const leaveAccountRecovery = createServerFn({ method: 'POST' })
 				)
 				const { env, request } = yield* publicAuthContext()
 				return publishAuthResult(
-					yield* legacy('operation', () =>
-						operation({ env, request, body: data }),
-					),
+					yield* operation({ env, request, body: data }),
 				)
 			}),
 		),

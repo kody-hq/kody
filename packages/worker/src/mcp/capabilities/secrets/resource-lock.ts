@@ -2,7 +2,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -181,21 +180,17 @@ const handleSecret = Effect.fn('resource-lock.handleSecret')(function* (
 		scope: 'user',
 	})
 	return yield* Effect.gen(function* () {
-		const state = yield* legacy('inspectUserSecretPackageGrant', () =>
-			inspectUserSecretPackageGrant({
+		const state = yield* inspectUserSecretPackageGrant({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
 				name: args.name,
 				packageId: args.package_id,
-			}),
-		)
-		const orgSlug = yield* legacy('resolveSecretPageOrgSlug', () =>
-			resolveSecretPageOrgSlug({
+			})
+		const orgSlug = yield* resolveSecretPageOrgSlug({
 				db: ctx.env.APP_DB,
 				userId: ownerIdFromCaller(ctx.callerContext),
 				caller: ctx.callerContext,
-			}),
-		)
+			})
 		if (!orgSlug) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -249,15 +244,13 @@ const handleSecretProvider = Effect.fn('resource-lock.handleSecretProvider')(
 	) {
 		yield* authorizeSecretOrgWide(ctx, 'secret:use')
 		return yield* Effect.gen(function* () {
-			const state = yield* legacy('inspectSecretProviderPackageGrant', () =>
-				inspectSecretProviderPackageGrant({
+			const state = yield* inspectSecretProviderPackageGrant({
 					env: ctx.env,
 					userId: ownerIdFromCaller(ctx.callerContext),
 					providerId: args.provider,
 					ref: args.ref,
 					packageId: args.package_id,
-				}),
-			)
+				})
 			const approvalUrl = buildSecretProviderPackageApprovalUrl({
 				baseUrl: ctx.callerContext.baseUrl,
 				providerId: state.providerId,
@@ -302,25 +295,19 @@ const handleIntegration = Effect.fn('resource-lock.handleIntegration')(
 		ctx: CapabilityContext,
 		orgSlug: string,
 	) {
-		yield* legacy('authorizeIntegration', () =>
-			authorizeIntegration(
+		yield* authorizeIntegration(
 				ctx,
 				'integration:use',
 				canonicalIntegrationName(args.name),
-			),
-		)
+			)
 		return yield* Effect.gen(function* () {
-			const { outcome, connection, packageKodyId } = yield* legacy(
-				'lockIntegrationToPackage',
-				() =>
-					lockIntegrationToPackage({
+			const { outcome, connection, packageKodyId } = yield* lockIntegrationToPackage({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						name: args.name,
 						packageId: args.package_id,
 						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					}),
-			)
+					})
 			return {
 				kind: 'integration' as const,
 				name: connection.name,
@@ -362,28 +349,20 @@ const handleMcpServer = Effect.fn('resource-lock.handleMcpServer')(function* (
 	ctx: CapabilityContext,
 	orgSlug: string,
 ) {
-	const setting = yield* legacy('resolveMcpServerSetting', () =>
-		resolveMcpServerSetting({
+	const setting = yield* resolveMcpServerSetting({
 			env: ctx.env,
 			userId: ownerIdFromCaller(ctx.callerContext),
 			server: args.server,
-		}),
-	)
-	yield* legacy('authorizeMcpServer', () =>
-		authorizeMcpServer(ctx, 'integration:use', setting),
-	)
+		})
+	yield* authorizeMcpServer(ctx, 'integration:use', setting)
 	return yield* Effect.gen(function* () {
-		const { outcome, server, packageKodyId } = yield* legacy(
-			'lockMcpServerToPackage',
-			() =>
-				lockMcpServerToPackage({
+		const { outcome, server, packageKodyId } = yield* lockMcpServerToPackage({
 					env: ctx.env,
 					userId: ownerIdFromCaller(ctx.callerContext),
 					id: setting.id,
 					packageId: args.package_id,
 					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-				}),
-		)
+				})
 		return {
 			kind: 'mcp_server' as const,
 			id: server.id,
@@ -464,12 +443,10 @@ export const resourceLockCapability = defineDomainCapability(
 						integration: 'integration:use',
 						mcp_server: 'integration:use',
 					} as const satisfies Record<ResourceLockInput['kind'], OrgPermission>
-					yield* legacy('authorizeSurface', () =>
-						authorizeSurface(
+					yield* authorizeSurface(
 							{ env: ctx.env, request: ctx.callerContext.request },
 							kindPermission[args.kind],
-						),
-					)
+						)
 					switch (args.kind) {
 						case 'secret':
 							return yield* handleSecret(args, ctx)

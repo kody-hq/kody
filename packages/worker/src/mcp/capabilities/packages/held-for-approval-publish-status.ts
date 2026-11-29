@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import {
@@ -68,13 +67,11 @@ export const loadHeldForApprovalPublishStatus = Effect.fn(
 	packageId: string
 	kodyId: string
 }): Effect.fn.Return<HeldForApprovalPublishStatus | null, unknown> {
-	const held = yield* legacy('loadHeldForApproval', () =>
-		loadHeldForApproval({
+	const held = yield* loadHeldForApproval({
 			env: input.env,
 			packageId: input.packageId,
 			ownerUserId: input.ownerUserId,
-		}),
-	)
+		})
 	if (!held) return null
 	return buildHeldForApprovalPublishStatus({
 		held,

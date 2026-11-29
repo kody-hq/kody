@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	listScannableModulePaths,
 	parseModule,
@@ -98,10 +97,8 @@ const planDeclarations = Effect.fn(
 	let computedCalls = facts.closure.computedCalls
 	let mcpCalls = facts.closure.mcpCalls
 	let unresolvedImports = facts.closure.unresolvedImports
-	for (const path of yield* legacy('listScannableModulePaths', () =>
-		listScannableModulePaths(files),
-	)) {
-		const parsed = yield* legacy('parseModule', () => parseModule(files[path]!))
+	for (const path of yield* listScannableModulePaths(files)) {
+		const parsed = yield* parseModule(files[path]!)
 		if (!parsed) {
 			unresolvedImports += 1
 			continue

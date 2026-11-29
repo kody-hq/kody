@@ -1,6 +1,5 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -201,9 +200,7 @@ export const loginDocumentPost = Effect.fn(
 	const url = new URL(request.url)
 	const redirectTo = normalizeRedirectTo(url.searchParams.get('redirectTo'))
 	if (!isSameOriginFormPost(request)) {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return new Response('Cross-origin sign-in is not allowed.', {
 			status: 403,
 			headers: { 'Cache-Control': 'no-store' },
@@ -211,15 +208,12 @@ export const loginDocumentPost = Effect.fn(
 	}
 	const form = yield* readUrlEncodedForm(request)
 	if (!form) {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return seeOther(pagePath('/login', redirectTo, 'invalid'))
 	}
 	const env = getStartRequestEnv()
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const result = yield* legacy('authenticateWebsite', () =>
-		authenticateWebsite({
+	const result = yield* authenticateWebsite({
 			env,
 			request,
 			url: new URL('/login', request.url),
@@ -230,8 +224,7 @@ export const loginDocumentPost = Effect.fn(
 				rememberMe: form.get('rememberMe') === 'on',
 				...protectionFields(form),
 			},
-		}),
-	)
+		})
 	const cookies = result.headers.getSetCookie()
 	if (result.status >= 400) {
 		const data = result.data as { error?: unknown }
@@ -287,9 +280,7 @@ export const verifyDocumentPost = Effect.fn(
 	const url = new URL(request.url)
 	const redirectTo = normalizeRedirectTo(url.searchParams.get('redirectTo'))
 	if (!isSameOriginFormPost(request)) {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return new Response('Cross-origin sign-in is not allowed.', {
 			status: 403,
 			headers: { 'Cache-Control': 'no-store' },
@@ -297,20 +288,16 @@ export const verifyDocumentPost = Effect.fn(
 	}
 	const form = yield* readUrlEncodedForm(request)
 	if (!form) {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return seeOther(pagePath('/verify', redirectTo, 'invalid'))
 	}
 	const env = getStartRequestEnv()
-	const result = yield* legacy('verifyWebsiteTwoFactor', () =>
-		verifyWebsiteTwoFactor({
+	const result = yield* verifyWebsiteTwoFactor({
 			env,
 			request,
 			url: new URL('/verify', request.url),
 			body: { code: formString(form, 'code'), ...protectionFields(form) },
-		}),
-	)
+		})
 	const cookies = result.headers.getSetCookie()
 	const data = result.data as { ok?: unknown; code?: unknown; error?: unknown }
 	if (result.status >= 400 || data.ok !== true) {
@@ -359,9 +346,7 @@ export const restoreAccountDocumentPost = Effect.fn(
 		{ concurrency: 'unbounded' },
 	)
 	if (!isSameOriginFormPost(request)) {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return new Response('Cross-origin sign-in is not allowed.', {
 			status: 403,
 			headers: { 'Cache-Control': 'no-store' },
@@ -369,9 +354,7 @@ export const restoreAccountDocumentPost = Effect.fn(
 	}
 	const form = yield* readUrlEncodedForm(request)
 	if (!form) {
-		yield* legacy('discardUnreadRequestBody', () =>
-			discardUnreadRequestBody(request),
-		)
+		yield* discardUnreadRequestBody(request)
 		return seeOther(pagePath('/login', null, 'expired'))
 	}
 	const env = getStartRequestEnv()
@@ -380,16 +363,12 @@ export const restoreAccountDocumentPost = Effect.fn(
 	const intent = form.get('intent')
 	const result =
 		intent === 'restore'
-			? yield* legacy('restoreDeletedAccount', () =>
-					restoreDeletedAccount({ env, request, body: { csrf } }),
-				)
-			: yield* legacy('leaveAccountRecovery', () =>
-					leaveAccountRecovery({
+			? yield* restoreDeletedAccount({ env, request, body: { csrf } })
+			: yield* leaveAccountRecovery({
 						env,
 						request,
 						body: { csrf, startNewAccount: intent === 'new-account' },
-					}),
-				)
+					})
 	const cookies = result.headers.getSetCookie()
 	const data = result.data as { ok?: unknown; redirectTo?: unknown }
 	if (data.ok !== true || typeof data.redirectTo !== 'string') {

@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -52,15 +51,13 @@ export const loadProfilesPage = createServerFn({ method: 'GET' })
 					section: 'profiles',
 					returnTo: pathname + search,
 				})
-				const payload = yield* legacy('loadProfilesPageData', () =>
-					loadProfilesPageData({
+				const payload = yield* loadProfilesPageData({
 						env: bindings,
 						request,
 						user,
 						orgSlug: data.orgSlug,
 						allMembers: data.members === 'all',
-					}),
-				)
+					})
 				if ('notFound' in payload) return yield* Effect.fail(notFound())
 				return {
 					payload,
@@ -111,15 +108,13 @@ export const createProfile = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('createProfileForUser', () =>
-							createProfileForUser({
+						return yield* createProfileForUser({
 								...input,
 								name: data.name,
 								parentProfileId: data.parentProfileId,
 								expiresAt: data.expiresAt,
 								grants: data.grants,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -137,13 +132,11 @@ export const shortenProfileExpiry = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('shortenProfileExpiryForUser', () =>
-							shortenProfileExpiryForUser({
+						return yield* shortenProfileExpiryForUser({
 								...input,
 								profileId: data.profileId,
 								expiresAt: data.expiresAt,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -161,9 +154,7 @@ export const revokeProfile = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('revokeProfileForUser', () =>
-							revokeProfileForUser({ ...input, profileId: data.profileId }),
-						)
+						return yield* revokeProfileForUser({ ...input, profileId: data.profileId })
 					}),
 				)
 			}),
@@ -181,13 +172,11 @@ export const grantProfileAccess = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('grantProfileAccessForUser', () =>
-							grantProfileAccessForUser({
+						return yield* grantProfileAccessForUser({
 								...input,
 								profileId: data.profileId,
 								grant: data.grant,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -205,9 +194,7 @@ export const revokeProfileGrant = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('revokeProfileGrantForUser', () =>
-							revokeProfileGrantForUser({ ...input, grantId: data.grantId }),
-						)
+						return yield* revokeProfileGrantForUser({ ...input, grantId: data.grantId })
 					}),
 				)
 			}),
@@ -233,15 +220,13 @@ export const createProfileToken = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('createProfileTokenForUser', () =>
-							createProfileTokenForUser({
+						return yield* createProfileTokenForUser({
 								...input,
 								profileId: data.profileId,
 								name: data.name,
 								scopes: data.scopes,
 								lifetime: data.lifetime,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -259,9 +244,7 @@ export const revokeProfileToken = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* legacy('revokeProfileTokenForUser', () =>
-							revokeProfileTokenForUser({ ...input, tokenId: data.tokenId }),
-						)
+						return yield* revokeProfileTokenForUser({ ...input, tokenId: data.tokenId })
 					}),
 				)
 			}),
@@ -298,9 +281,7 @@ export const redirectProfilesEntry = createServerFn({ method: 'GET' })
 					Effect.gen(function* () {
 						return yield* withWebsiteRead({}, ({ user, env }) =>
 							Effect.gen(function* () {
-								const slug = yield* legacy('personalUsageSlug', () =>
-									personalUsageSlug(env, user),
-								)
+								const slug = yield* personalUsageSlug(env, user)
 								return yield* Effect.fail(
 									redirect({
 										href: orgResourcePath(slug, 'profiles') + url.search,

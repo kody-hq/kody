@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -62,10 +61,7 @@ export const webauthnRegistrationOptions = Effect.fn(
 	body: Record<string, unknown>
 }) {
 	setWebAuthnChallengeSecret(env.COOKIE_SECRET)
-	const user = yield* legacy(
-		'webauthn-operations.webauthnRegistrationOptions.readAuthenticatedAppUser',
-		() => readAuthenticatedAppUser(request, env),
-	)
+	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) {
 		return authOperationResult({ ok: false, error: 'Unauthorized.' }, 401)
 	}
@@ -73,10 +69,7 @@ export const webauthnRegistrationOptions = Effect.fn(
 	const config = getWebAuthnConfig(request)
 	const secure = isSecureRequest(request)
 
-	const existingPasskeys = yield* legacy(
-		'webauthn-operations.webauthnRegistrationOptions.listPasskeysForUser',
-		() => listPasskeysForUser(env.APP_DB, user.userId),
-	)
+	const existingPasskeys = yield* listPasskeysForUser(env.APP_DB, user.userId)
 	const options = yield* outbound(
 		'webauthn-operations.webauthnRegistrationOptions.generateRegistrationOptions',
 		() =>
@@ -105,10 +98,7 @@ export const webauthnRegistrationOptions = Effect.fn(
 		{ ok: true, options },
 		{
 			headers: {
-				'Set-Cookie': yield* legacy(
-					'webauthn-operations.webauthnRegistrationOptions.createWebAuthnChallengeCookie',
-					() =>
-						createWebAuthnChallengeCookie(
+				'Set-Cookie': yield* createWebAuthnChallengeCookie(
 							{
 								challenge: options.challenge,
 								webauthnUserId: options.user.id,
@@ -116,7 +106,6 @@ export const webauthnRegistrationOptions = Effect.fn(
 							},
 							secure,
 						),
-				),
 			},
 		},
 	)
@@ -136,10 +125,7 @@ export const webauthnRegistrationVerify = Effect.fn(
 	body: { response?: RegistrationResponseJSON; rememberMe?: unknown }
 }) {
 	setWebAuthnChallengeSecret(env.COOKIE_SECRET)
-	const user = yield* legacy(
-		'webauthn-operations.webauthnRegistrationVerify.readAuthenticatedAppUser',
-		() => readAuthenticatedAppUser(request, env),
-	)
+	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) {
 		return authOperationResult({ ok: false, error: 'Unauthorized.' }, 401)
 	}
@@ -148,14 +134,8 @@ export const webauthnRegistrationVerify = Effect.fn(
 	const secure = isSecureRequest(request)
 
 	const requestIp = getRequestIp(request) ?? undefined
-	const challengeData = yield* legacy(
-		'webauthn-operations.webauthnRegistrationVerify.readWebAuthnChallenge',
-		() => readWebAuthnChallenge(request),
-	)
-	const clearChallengeCookie = yield* legacy(
-		'webauthn-operations.webauthnRegistrationVerify.destroyWebAuthnChallengeCookie',
-		() => destroyWebAuthnChallengeCookie(secure),
-	)
+	const challengeData = yield* readWebAuthnChallenge(request)
+	const clearChallengeCookie = yield* destroyWebAuthnChallengeCookie(secure)
 	// The ceremony must complete for the same user it started for, so a
 	// session swap between GET and POST can't bind the credential to the
 	// wrong account.
@@ -202,10 +182,7 @@ export const webauthnRegistrationVerify = Effect.fn(
 				: Effect.gen(function* () {
 						const error = Cause.squash(cause2)
 						yield* Effect.forkDetach(
-							legacy(
-								'webauthn-operations.webauthnRegistrationVerify.logAuditEvent',
-								() =>
-									logAuditEvent({
+							logAuditEvent({
 										db: auditDatabaseFromEnv(env),
 										category: 'account',
 										action: 'passkey_register',
@@ -215,7 +192,6 @@ export const webauthnRegistrationVerify = Effect.fn(
 										path: url.pathname,
 										reason: 'verification_error',
 									}),
-							),
 							{ startImmediately: true },
 						)
 						console.warn('Passkey registration verification failed:', error)
@@ -243,10 +219,7 @@ export const webauthnRegistrationVerify = Effect.fn(
 	const { credential, credentialDeviceType, credentialBackedUp, aaguid } =
 		verification.registrationInfo
 
-	const existingPasskey = yield* legacy(
-		'webauthn-operations.webauthnRegistrationVerify.findPasskeyById',
-		() => findPasskeyById(env.APP_DB, credential.id),
-	)
+	const existingPasskey = yield* findPasskeyById(env.APP_DB, credential.id)
 	if (existingPasskey) {
 		return authOperationResult(
 			{ ok: false, error: 'This passkey is already registered.' },
@@ -254,10 +227,7 @@ export const webauthnRegistrationVerify = Effect.fn(
 		)
 	}
 
-	yield* legacy(
-		'webauthn-operations.webauthnRegistrationVerify.createPasskey',
-		() =>
-			createPasskey(env.APP_DB, {
+	yield* createPasskey(env.APP_DB, {
 				id: credential.id,
 				aaguid,
 				publicKey: isoBase64URL.fromBuffer(credential.publicKey),
@@ -272,12 +242,10 @@ export const webauthnRegistrationVerify = Effect.fn(
 					deviceType: credentialDeviceType,
 					userAgent: request.headers.get('user-agent'),
 				}),
-			}),
-	)
+			})
 
 	yield* Effect.forkDetach(
-		legacy('webauthn-operations.webauthnRegistrationVerify.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'account',
 				action: 'passkey_register',
@@ -286,7 +254,6 @@ export const webauthnRegistrationVerify = Effect.fn(
 				ip: requestIp,
 				path: url.pathname,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return authOperationResult(
@@ -325,14 +292,10 @@ export const webauthnAuthenticationOptions = Effect.fn(
 		{ ok: true, options },
 		{
 			headers: {
-				'Set-Cookie': yield* legacy(
-					'webauthn-operations.webauthnAuthenticationOptions.createWebAuthnChallengeCookie',
-					() =>
-						createWebAuthnChallengeCookie(
+				'Set-Cookie': yield* createWebAuthnChallengeCookie(
 							{ challenge: options.challenge },
 							secure,
 						),
-				),
 			},
 		},
 	)
@@ -359,14 +322,8 @@ export const webauthnAuthenticationVerify = Effect.fn(
 	const secure = isSecureRequest(request)
 
 	const requestIp = getRequestIp(request) ?? undefined
-	const challengeData = yield* legacy(
-		'webauthn-operations.webauthnAuthenticationVerify.readWebAuthnChallenge',
-		() => readWebAuthnChallenge(request),
-	)
-	const clearChallengeCookie = yield* legacy(
-		'webauthn-operations.webauthnAuthenticationVerify.destroyWebAuthnChallengeCookie',
-		() => destroyWebAuthnChallengeCookie(secure),
-	)
+	const challengeData = yield* readWebAuthnChallenge(request)
+	const clearChallengeCookie = yield* destroyWebAuthnChallengeCookie(secure)
 	if (!challengeData) {
 		return authOperationResult(
 			{ ok: false, error: 'Sign-in session expired. Please try again.' },
@@ -383,16 +340,10 @@ export const webauthnAuthenticationVerify = Effect.fn(
 	}
 	const rememberMe = body.rememberMe === true
 
-	const passkey = yield* legacy(
-		'webauthn-operations.webauthnAuthenticationVerify.findPasskeyById',
-		() => findPasskeyById(env.APP_DB, response.id),
-	)
+	const passkey = yield* findPasskeyById(env.APP_DB, response.id)
 	if (!passkey) {
 		yield* Effect.forkDetach(
-			legacy(
-				'webauthn-operations.webauthnAuthenticationVerify.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'passkey_login',
@@ -401,7 +352,6 @@ export const webauthnAuthenticationVerify = Effect.fn(
 						path: url.pathname,
 						reason: 'unknown_passkey',
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return authOperationResult(
@@ -436,10 +386,7 @@ export const webauthnAuthenticationVerify = Effect.fn(
 				: Effect.gen(function* () {
 						const error = Cause.squash(cause4)
 						yield* Effect.forkDetach(
-							legacy(
-								'webauthn-operations.webauthnAuthenticationVerify.logAuditEvent',
-								() =>
-									logAuditEvent({
+							logAuditEvent({
 										db: auditDatabaseFromEnv(env),
 										category: 'auth',
 										action: 'passkey_login',
@@ -448,7 +395,6 @@ export const webauthnAuthenticationVerify = Effect.fn(
 										path: url.pathname,
 										reason: 'verification_error',
 									}),
-							),
 							{ startImmediately: true },
 						)
 						console.warn('Passkey authentication verification failed:', error)
@@ -473,15 +419,11 @@ export const webauthnAuthenticationVerify = Effect.fn(
 		)
 	}
 
-	yield* legacy(
-		'webauthn-operations.webauthnAuthenticationVerify.updatePasskeyCounter',
-		() =>
-			updatePasskeyCounter(
+	yield* updatePasskeyCounter(
 				env.APP_DB,
 				passkey.id,
 				verification.authenticationInfo.newCounter,
-			),
-	)
+			)
 
 	const userRecord = yield* outbound(
 		'webauthn-operations.webauthnAuthenticationVerify.findOne',
@@ -532,10 +474,7 @@ export const webauthnAuthenticationVerify = Effect.fn(
 	const stableUserId = personIdFromStored(userRecord.stable_user_id)
 	headers.append(
 		'Set-Cookie',
-		yield* legacy(
-			'webauthn-operations.webauthnAuthenticationVerify.createAuthCookie',
-			() =>
-				createAuthCookie(
+		yield* createAuthCookie(
 					{
 						stableUserId,
 						email: userRecord.email,
@@ -543,24 +482,16 @@ export const webauthnAuthenticationVerify = Effect.fn(
 					},
 					secure,
 				),
-		),
 	)
 	yield* touchLastActiveAt(env.APP_DB, {
 		stableUserId,
 	})
-	yield* legacy(
-		'webauthn-operations.webauthnAuthenticationVerify.reconcileSignupWelcomeCreditsIfPending',
-		() =>
-			reconcileSignupWelcomeCreditsIfPending({
+	yield* reconcileSignupWelcomeCreditsIfPending({
 				db: env.APP_DB,
 				userId: personalOrgIdFromUserRow(userRecord),
-			}),
-	)
+			})
 	yield* Effect.forkDetach(
-		legacy(
-			'webauthn-operations.webauthnAuthenticationVerify.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'passkey_login',
@@ -569,7 +500,6 @@ export const webauthnAuthenticationVerify = Effect.fn(
 					ip: requestIp,
 					path: url.pathname,
 				}),
-		),
 		{ startImmediately: true },
 	)
 	return authOperationResult(

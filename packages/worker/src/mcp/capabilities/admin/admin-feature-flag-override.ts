@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -113,14 +112,10 @@ export const adminFeatureFlagOverrideCapability = defineDomainCapability(
 						})
 						const clear = args.clear === true
 						if (clear) {
-							const cleared = yield* legacy(
-								'clearFeatureFlagUserOverride',
-								() =>
-									clearFeatureFlagUserOverride(ctx.env.APP_DB, {
+							const cleared = yield* clearFeatureFlagUserOverride(ctx.env.APP_DB, {
 										key,
 										userId: target.dbUserId,
-									}),
-							)
+									})
 							if (!cleared) {
 								return yield* Effect.fail(
 									new McpCallerError(
@@ -130,18 +125,14 @@ export const adminFeatureFlagOverrideCapability = defineDomainCapability(
 							}
 						} else {
 							const updatedBy = yield* resolveActingAdminUserId(ctx)
-							yield* legacy('setFeatureFlagUserOverride', () =>
-								setFeatureFlagUserOverride(ctx.env.APP_DB, {
+							yield* setFeatureFlagUserOverride(ctx.env.APP_DB, {
 									key,
 									userId: target.dbUserId,
 									enabled: args.enabled === true,
 									updatedBy,
-								}),
-							)
+								})
 						}
-						const flags = yield* legacy('listFeatureFlagsForAdmin', () =>
-							listFeatureFlagsForAdmin(ctx.env.APP_DB),
-						)
+						const flags = yield* listFeatureFlagsForAdmin(ctx.env.APP_DB)
 						const flag = flags.find((entry) => entry.key === key)
 						if (!flag) {
 							return yield* Effect.fail(

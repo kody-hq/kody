@@ -123,14 +123,12 @@ export const getIdentityIconObject = Effect.fn('repo.getIdentityIconObject')(
 						if (!servable) return
 						const write = () => Promise.resolve(baseCache.set(key, entry))
 						if (typeof input.env.APP_DB.prepare === 'function') {
-							yield* legacy('account.withAccountWriteLease', () =>
-								withAccountWriteLease({
+							yield* withAccountWriteLease({
 									db: input.env.APP_DB,
 									stableUserId: input.ownerUserId,
 									env: input.env,
 									write,
-								}),
-							)
+								})
 						} else {
 							yield* kvOutbound('repo.identityIcon.cacheSet', write).pipe(
 								Effect.mapError(outboundCause),
@@ -226,14 +224,12 @@ export const deleteIdentityIconAssets = Effect.fn(
 					cursor,
 				}),
 			).pipe(Effect.mapError(outboundCause))
-			yield* legacy('kv.deleteKvKeys', () =>
-				deleteKvKeys(
+			yield* deleteKvKeys(
 					input.env.BUNDLE_ARTIFACTS_KV,
 					page.keys
 						.map((key) => key.name)
 						.filter((name) => !keptKvKeys.has(name)),
-				),
-			)
+				)
 			kvCursor = page.list_complete ? undefined : page.cursor
 		} while (kvCursor)
 	}
@@ -303,33 +299,23 @@ const createIdentityIconDescriptor = Effect.fn(
 }): Effect.fn.Return<IdentityIconDescriptor, unknown> {
 	const writeEffect = Effect.gen(function* () {
 		if (typeof input.env.APP_DB.prepare === 'function') {
-			yield* legacy('account.assertAccountWritableDb', () =>
-				assertAccountWritableDb(input.env.APP_DB, input.ownerUserId),
-			)
+			yield* assertAccountWritableDb(input.env.APP_DB, input.ownerUserId)
 		}
 		const iconSource = yield* loadIdentityIconSource(input)
 		const processed = iconSource
-			? yield* legacy('community.processCommunityIcon', () =>
-					processCommunityIcon({
+			? yield* processCommunityIcon({
 						path: iconSource.path,
 						sourceBytes: iconSource.bytes,
 						images: input.env.IMAGES,
-					}),
-				)
+					})
 			: yield* Effect.gen(function* () {
-					const fallbackBytes = yield* legacy(
-						'community.renderCommunityIconFallbackPng',
-						() =>
-							renderCommunityIconFallbackPng(
+					const fallbackBytes = yield* renderCommunityIconFallbackPng(
 								identityIconLeafName(input.leafName),
-							),
-					)
-					return yield* legacy('community.fitIconRaster', () =>
-						fitIconRaster({
+							)
+					return yield* fitIconRaster({
 							images: input.env.IMAGES,
 							bytes: fallbackBytes,
-						}),
-					)
+						})
 				})
 		const r2Key = buildIdentityIconR2Key({
 			repoId: input.repoId,
@@ -373,14 +359,12 @@ const createIdentityIconDescriptor = Effect.fn(
 		} satisfies IdentityIconDescriptor
 	})
 	return typeof input.env.APP_DB.prepare === 'function'
-		? yield* legacy('account.withAccountWriteLease', () =>
-				withAccountWriteLease({
+		? yield* withAccountWriteLease({
 					db: input.env.APP_DB,
 					stableUserId: input.ownerUserId,
 					env: input.env,
 					write: () => runEdge(writeEffect),
-				}),
-			)
+				})
 		: yield* writeEffect
 })
 

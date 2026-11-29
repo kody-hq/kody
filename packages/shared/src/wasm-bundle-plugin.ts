@@ -1,8 +1,9 @@
 // effect-edge: esbuild plugin onResolve callbacks must return a Promise
 import * as Effect from 'effect/Effect'
+import * as Duration from 'effect/Duration'
 import * as Result from 'effect/Result'
 import { runEdge } from './effect/edge.ts'
-import { legacy } from './effect/legacy.ts'
+import { outbound } from './effect/outbound.ts'
 import { sha256Hex } from './sha256.ts'
 import {
 	readWasmBinaryInfo,
@@ -64,11 +65,14 @@ const collectWasmModule = Effect.fn('wasm-bundle-plugin.collectWasmModule')(
 		path: string
 		resolveDir: string | undefined
 	}): Effect.fn.Return<{ sha256: string } | { error: string }, unknown> {
-		const bytes = yield* legacy('wasm-bundle-plugin.readBytes', async () =>
-			input.readBytes({
+		const bytes = yield* outbound(
+			'wasm-bundle-plugin.readBytes',
+			() =>
+				input.readBytes({
 				path: input.path,
 				resolveDir: input.resolveDir,
-			}),
+				}),
+			{ timeout: Duration.infinity },
 		)
 		if (bytes === undefined) return { error: 'no such file in the package.' }
 		if (bytes.byteLength > packageWasmModuleMaxBytes) {

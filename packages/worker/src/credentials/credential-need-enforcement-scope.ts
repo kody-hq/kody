@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
@@ -40,9 +39,7 @@ export const selectCredentialNeedEnforcementScope = Effect.fn(
 				orgIds,
 				(orgId) =>
 					Effect.gen(function* () {
-						return (yield* legacy('isPersonalOrg', () =>
-							isPersonalOrg(db, orgId),
-						))
+						return (yield* isPersonalOrg(db, orgId))
 							? orgId
 							: null
 					}),

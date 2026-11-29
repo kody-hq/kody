@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { PermissionDeniedError } from '#universal/permission-denied.ts'
 import { notFound } from '@tanstack/react-router'
@@ -40,9 +39,7 @@ const orgContext = Effect.fn('org-management.orgContext')(function* (
 	} = yield* loadPersonalCollection(
 		`/@${encodeURIComponent(slug)}/-/${section}`,
 	)
-	const binding = yield* legacy('loadOrgBindingForSlug', () =>
-		loadOrgBindingForSlug(bindings.APP_DB, authenticated.mcpUser.userId, slug),
-	)
+	const binding = yield* loadOrgBindingForSlug(bindings.APP_DB, authenticated.mcpUser.userId, slug)
 	if (!binding) return yield* Effect.fail(notFound())
 	const user = {
 		...authenticated,
@@ -76,12 +73,10 @@ export const loadOrgMembers = createServerFn({ method: 'GET' })
 						],
 						{ concurrency: 'unbounded' },
 					)
-				const access = yield* legacy('resolveOrgManagementAccess', () =>
-					resolveOrgManagementAccess({
+				const access = yield* resolveOrgManagementAccess({
 						...input,
 						permission: 'member:read',
-					}),
-				)
+					})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -92,9 +87,7 @@ export const loadOrgMembers = createServerFn({ method: 'GET' })
 					return yield* Effect.fail(new PermissionDeniedError(access.error))
 				}
 
-				return yield* legacy('loadOrgMembersData', () =>
-					loadOrgMembersData({ ...input, org: access.org }),
-				)
+				return yield* loadOrgMembersData({ ...input, org: access.org })
 			}),
 		),
 	)
@@ -119,12 +112,10 @@ export const loadOrgSettings = createServerFn({ method: 'GET' })
 						],
 						{ concurrency: 'unbounded' },
 					)
-				const access = yield* legacy('resolveOrgManagementAccess', () =>
-					resolveOrgManagementAccess({
+				const access = yield* resolveOrgManagementAccess({
 						...input,
 						permission: 'org:read',
-					}),
-				)
+					})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -135,9 +126,7 @@ export const loadOrgSettings = createServerFn({ method: 'GET' })
 					return yield* Effect.fail(new PermissionDeniedError(access.error))
 				}
 
-				return yield* legacy('loadOrgSettingsData', () =>
-					loadOrgSettingsData({ ...input, org: access.org }),
-				)
+				return yield* loadOrgSettingsData({ ...input, org: access.org })
 			}),
 		),
 	)
@@ -162,12 +151,10 @@ export const loadOrgSessionInsights = createServerFn({ method: 'GET' })
 						],
 						{ concurrency: 'unbounded' },
 					)
-				const access = yield* legacy('resolveOrgManagementAccess', () =>
-					resolveOrgManagementAccess({
+				const access = yield* resolveOrgManagementAccess({
 						...input,
 						permission: 'org:read',
-					}),
-				)
+					})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -178,9 +165,7 @@ export const loadOrgSessionInsights = createServerFn({ method: 'GET' })
 					return yield* Effect.fail(new PermissionDeniedError(access.error))
 				}
 
-				return yield* legacy('loadOrgSessionInsightsData', () =>
-					loadOrgSessionInsightsData({ ...input, org: access.org }),
-				)
+				return yield* loadOrgSessionInsightsData({ ...input, org: access.org })
 			}),
 		),
 	)
@@ -205,12 +190,10 @@ export const loadOrgTeams = createServerFn({ method: 'GET' })
 						],
 						{ concurrency: 'unbounded' },
 					)
-				const access = yield* legacy('resolveOrgManagementAccess', () =>
-					resolveOrgManagementAccess({
+				const access = yield* resolveOrgManagementAccess({
 						...input,
 						permission: 'team:read',
-					}),
-				)
+					})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -221,9 +204,7 @@ export const loadOrgTeams = createServerFn({ method: 'GET' })
 					return yield* Effect.fail(new PermissionDeniedError(access.error))
 				}
 
-				return yield* legacy('loadOrgTeamsData', () =>
-					loadOrgTeamsData({ ...input, org: access.org }),
-				)
+				return yield* loadOrgTeamsData({ ...input, org: access.org })
 			}),
 		),
 	)
@@ -248,12 +229,10 @@ export const loadOrgGrants = createServerFn({ method: 'GET' })
 						],
 						{ concurrency: 'unbounded' },
 					)
-				const access = yield* legacy('resolveOrgManagementAccess', () =>
-					resolveOrgManagementAccess({
+				const access = yield* resolveOrgManagementAccess({
 						...input,
 						permission: 'member:read',
-					}),
-				)
+					})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -264,9 +243,7 @@ export const loadOrgGrants = createServerFn({ method: 'GET' })
 					return yield* Effect.fail(new PermissionDeniedError(access.error))
 				}
 
-				return yield* legacy('loadOrgGrantsData', () =>
-					loadOrgGrantsData({ ...input, org: access.org }),
-				)
+				return yield* loadOrgGrantsData({ ...input, org: access.org })
 			}),
 		),
 	)
@@ -298,12 +275,10 @@ export const loadOrgSubjectAccess = createServerFn({ method: 'GET' })
 					],
 					{ concurrency: 'unbounded' },
 				)
-				const access = yield* legacy('resolveOrgManagementAccess', () =>
-					resolveOrgManagementAccess({
+				const access = yield* resolveOrgManagementAccess({
 						...input,
 						permission: 'member:read',
-					}),
-				)
+					})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -315,13 +290,11 @@ export const loadOrgSubjectAccess = createServerFn({ method: 'GET' })
 				}
 				const subject = parseOrgAccessSubjectKey(data.subject)
 				if (!subject) return yield* Effect.fail(notFound())
-				const loaded = yield* legacy('loadOrgSubjectAccessData', () =>
-					loadOrgSubjectAccessData({
+				const loaded = yield* loadOrgSubjectAccessData({
 						...input,
 						org: access.org,
 						subject,
-					}),
-				)
+					})
 				if (!loaded) return yield* Effect.fail(notFound())
 				return loaded
 			}),
@@ -348,12 +321,10 @@ export const loadOrgCollaborators = createServerFn({ method: 'GET' })
 						],
 						{ concurrency: 'unbounded' },
 					)
-				const access = yield* legacy('resolveOrgManagementAccess', () =>
-					resolveOrgManagementAccess({
+				const access = yield* resolveOrgManagementAccess({
 						...input,
 						permission: 'member:read',
-					}),
-				)
+					})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -364,9 +335,7 @@ export const loadOrgCollaborators = createServerFn({ method: 'GET' })
 					return yield* Effect.fail(new PermissionDeniedError(access.error))
 				}
 
-				return yield* legacy('loadOrgCollaboratorsData', () =>
-					loadOrgCollaboratorsData({ ...input, org: access.org }),
-				)
+				return yield* loadOrgCollaboratorsData({ ...input, org: access.org })
 			}),
 		),
 	)
@@ -410,13 +379,11 @@ export const loadOrgInvite = createServerFn({ method: 'GET' })
 				const bindings = getEnv(env)
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				setResponseHeader('Cache-Control', 'no-store')
-				return yield* legacy('loadJoinPageData', () =>
-					loadJoinPageData({
+				return yield* loadJoinPageData({
 						env: bindings,
 						request: getRequest(),
 						token: data.token,
-					}),
-				)
+					})
 			}),
 		),
 	)
@@ -488,17 +455,14 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 					'#app/run-history-access.ts',
 					() => import('#app/run-history-access.ts'),
 				)
-				const canReadRuns = yield* legacy('canReadOrgRunHistory', () =>
-					canReadOrgRunHistory({
+				const canReadRuns = yield* canReadOrgRunHistory({
 						env: input.env,
 						request: input.user.request,
-					}),
-				)
+					})
 				const [skillMetrics, repositories, activity, jobs, charts, usage] =
 					yield* Effect.all(
 						[
-							legacy('loadSkillMetrics', () =>
-								loadSkillMetrics({
+							loadSkillMetrics({
 									env: input.env,
 									callerContext: {
 										...createMcpCallerContext({
@@ -510,23 +474,17 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 									},
 									failOnError: false,
 								}),
-							),
 							resolution.org.id === personalOrgIdForPerson(input.user.mcpUser)
-								? legacy('loadProfileData', () =>
-										loadProfileData(
+								? loadProfileData(
 											input.env,
 											input.request,
 											input.user.username,
 											undefined,
 											{ query: '', limit: 5 },
-										),
-									)
-								: legacy('loadOrgRepositoriesData', () =>
-										loadOrgRepositoriesData({ ...input, query: '', limit: 5 }),
-									),
+										)
+								: loadOrgRepositoriesData({ ...input, query: '', limit: 5 }),
 							canReadRuns
-								? legacy('loadAccountActivityData', () =>
-										loadAccountActivityData({
+								? loadAccountActivityData({
 											...input,
 											selectedRunId: null,
 											viewFilter: 'recent',
@@ -534,22 +492,16 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 											surfaceFilter: 'all',
 											triageFilter: 'all',
 											cursor: null,
-										}),
-									)
+										})
 								: Effect.sync(() => null),
-							legacy('loadAccountJobsData', () =>
-								loadAccountJobsData({ ...input, selectedJobId: null }),
-							),
+							loadAccountJobsData({ ...input, selectedJobId: null }),
 							canReadRuns
-								? legacy('loadWorkspaceRunCharts', () =>
-										loadWorkspaceRunCharts({
+								? loadWorkspaceRunCharts({
 											env: input.env,
 											userId: input.user.request.org.id,
-										}),
-									)
+										})
 								: Effect.sync(() => null),
-							legacy('loadOrgUsagePageResult', () =>
-								loadOrgUsagePageResult({
+							loadOrgUsagePageResult({
 									...input,
 									orgSlug: slug,
 									credits: null,
@@ -557,7 +509,6 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 									topup: null,
 									sessionId: null,
 								}),
-							),
 						],
 						{ concurrency: 'unbounded' },
 					)
@@ -648,23 +599,19 @@ export const loadOrgRepositories = createServerFn({ method: 'GET' })
 					return yield* Effect.fail(notFound())
 				const payload =
 					binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
-						? yield* legacy('loadProfileData', () =>
-								loadProfileData(
+						? yield* loadProfileData(
 									input.env,
 									input.request,
 									input.user.username,
 									undefined,
 									{ query: data.query, limit: data.limit },
-								),
-							)
-						: yield* legacy('loadOrgRepositoriesData', () =>
-								loadOrgRepositoriesData({
+								)
+						: yield* loadOrgRepositoriesData({
 									...input,
 									binding,
 									query: data.query,
 									limit: data.limit,
-								}),
-							)
+								})
 				if (!payload) return yield* Effect.fail(notFound())
 				return payload
 			}),
@@ -717,33 +664,27 @@ export const loadOrgApps = createServerFn({ method: 'GET' })
 					return yield* Effect.fail(notFound())
 				const payload =
 					input.binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
-						? yield* legacy('loadProfileData', () =>
-								loadProfileData(
+						? yield* loadProfileData(
 									input.env,
 									input.request,
 									input.user.username,
 									undefined,
 									{ query: '' },
-								),
-							)
-						: yield* legacy('loadOrgRepositoriesData', () =>
-								loadOrgRepositoriesData({
+								)
+						: yield* loadOrgRepositoriesData({
 									...input,
 									query: '',
 									includeAppGrants: true,
-								}),
-							)
+								})
 				if (!payload) return yield* Effect.fail(notFound())
 				const username = payload.profile.username
-				const apps = yield* legacy('mapWithConcurrency', () =>
-					mapWithConcurrency(
+				const apps = yield* mapWithConcurrency(
 						payload.packages.filter((pkg) => pkg.hasApp),
 						6,
 						(pkg) =>
 							runEdge(
 								Effect.gen(function* () {
-									const links = yield* legacy('resolvePackageAppLinks', () =>
-										resolvePackageAppLinks({
+									const links = yield* resolvePackageAppLinks({
 											env: input.env,
 											username,
 											kodyId: pkg.kodyId,
@@ -751,13 +692,11 @@ export const loadOrgApps = createServerFn({ method: 'GET' })
 											ownerUserId: input.binding.org.id,
 											hasPackage: true,
 											hasApp: true,
-										}),
-									)
+										})
 									return { ...pkg, appHref: links?.packageAppHref ?? null }
 								}),
 							),
-					),
-				)
+					)
 				return { username, apps }
 			}),
 		),

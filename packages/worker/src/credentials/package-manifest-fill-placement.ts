@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Apply a package's declared `kody.credentials` fill placement when inserting
  * a package-scope secret for that package (Connect / secretSet when no row
@@ -44,23 +43,19 @@ export const readDeclaredPackageSecretFillPlacement = Effect.fn(
 		DeclaredPackageSecretFillPlacementRead,
 		unknown
 	> {
-		const saved = yield* legacy('getSavedPackageById', () =>
-			getSavedPackageById(input.env.APP_DB, {
+		const saved = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.userId,
 				packageId,
-			}),
-		)
+			})
 		if (!saved?.sourceId) {
 			return { status: 'unread', reason: 'package_source_missing' }
 		}
-		const { manifest } = yield* legacy('loadPackageManifestBySourceId', () =>
-			loadPackageManifestBySourceId({
+		const { manifest } = yield* loadPackageManifestBySourceId({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.userId,
 				sourceId: saved.sourceId,
-			}),
-		)
+			})
 		const slot = manifest.kody.credentials?.[secretName]
 		if (!slot || slot.placement === undefined) {
 			return { status: 'undeclared' }

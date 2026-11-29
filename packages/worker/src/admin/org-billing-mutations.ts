@@ -127,23 +127,20 @@ export const writeOrgManualPlan = Effect.fn(
 		previousStripePlan: parseStripePlanName(row.stripe_plan),
 		nextStripePlan: parseStripePlanName(row.stripe_plan),
 	})
-	yield* legacy('forgiveCreditUsageBeforeUnlock', () =>
-		forgiveCreditUsageBeforeUnlock({
+	yield* forgiveCreditUsageBeforeUnlock({
 			db: input.db,
 			userId: input.orgId,
 			current: row,
 			next: { ...row, plan: input.plan, entitlement_ladder: nextLadder },
 			now: input.now,
-		}),
-	)
+		})
 	const updatedAt = utcSqliteTimestamp(input.now)
 	const setClause = 'plan = ?, entitlement_ladder = ?, updated_at = ?'
 	const values = [input.plan, nextLadder, updatedAt]
 	const orgWhereValues = input.orgWhereValues ?? []
 	const { audit, auditEvent } = input
 	if (audit && auditEvent) {
-		const result = yield* legacy('runAppDbBatchWithOrgAudit', () =>
-			runAppDbBatchWithOrgAudit({
+		const result = yield* runAppDbBatchWithOrgAudit({
 				appDb: input.db,
 				audit,
 				statements: [
@@ -164,8 +161,7 @@ export const writeOrgManualPlan = Effect.fn(
 					resourceId: input.orgId,
 					details: auditEvent.details,
 				},
-			}),
-		)
+			})
 		if (!result.changed) {
 			yield* throwManualPlanWriteError({
 				db: input.db,
@@ -175,16 +171,14 @@ export const writeOrgManualPlan = Effect.fn(
 		}
 		return
 	}
-	const result = yield* legacy('updateOrgBillingColumns', () =>
-		updateOrgBillingColumns({
+	const result = yield* updateOrgBillingColumns({
 			db: input.db,
 			orgId: input.orgId,
 			setClause,
 			values,
 			orgWhereSuffix: input.orgWhereSuffix,
 			orgWhereValues,
-		}),
-	)
+		})
 	if ((result.meta.changes ?? 0) === 0) {
 		yield* throwManualPlanWriteError({
 			db: input.db,
@@ -241,15 +235,13 @@ export const writeOrgCreditEligibility = Effect.fn(
 	if (!row) throw new AdminOrgBillingMutationError(404, 'Org not found.')
 	const previous = Number(row.admin_credits_eligible) === 1
 	const next = input.creditsEligible ? 1 : 0
-	yield* legacy('forgiveCreditUsageBeforeUnlock', () =>
-		forgiveCreditUsageBeforeUnlock({
+	yield* forgiveCreditUsageBeforeUnlock({
 			db: input.db,
 			userId: input.orgId,
 			current: row,
 			next: { ...row, admin_credits_eligible: next },
 			now: input.now,
-		}),
-	)
+		})
 	const statement = prepareOrgBillingUpdate(
 		input.db,
 		input.orgId,
@@ -258,8 +250,7 @@ export const writeOrgCreditEligibility = Effect.fn(
 	)
 	const { audit, auditEvent } = input
 	if (audit && auditEvent) {
-		const result = yield* legacy('runAppDbBatchWithOrgAudit', () =>
-			runAppDbBatchWithOrgAudit({
+		const result = yield* runAppDbBatchWithOrgAudit({
 				appDb: input.db,
 				audit,
 				statements: [statement],
@@ -271,8 +262,7 @@ export const writeOrgCreditEligibility = Effect.fn(
 					resourceId: input.orgId,
 					details: auditEvent.details,
 				},
-			}),
-		)
+			})
 		if (!result.changed)
 			throw new AdminOrgBillingMutationError(404, 'Org not found.')
 	} else {
@@ -291,8 +281,7 @@ const writePlatformAudit = Effect.fn(
 }) {
 	const audit = input.audit
 	if (!audit) return
-	yield* legacy('logAuditEvent', () =>
-		logAuditEvent({
+	yield* logAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'admin',
 			action: input.action,
@@ -301,8 +290,7 @@ const writePlatformAudit = Effect.fn(
 			ip: audit.ip,
 			path: audit.path,
 			reason: input.reason,
-		}),
-	)
+		})
 })
 
 const liveOwners = Effect.fn('org-billing-mutations.liveOwners')(function* (
@@ -367,9 +355,7 @@ export const setAdminOrgPlan = Effect.fn(
 	if (capRelevantDowngrade) {
 		for (const owner of yield* liveOwners(db, org.id)) {
 			if (
-				(yield* legacy('countLiveFreeOwnedOrgs', () =>
-					countLiveFreeOwnedOrgs(db, owner.user_id),
-				)) >= MAX_FREE_ORGS_PER_USER
+				(yield* countLiveFreeOwnedOrgs(db, owner.user_id)) >= MAX_FREE_ORGS_PER_USER
 			) {
 				const who = owner.handle ? `@${owner.handle}` : 'an Owner'
 				throw new FreeOrgLimitError(
@@ -496,17 +482,12 @@ export const grantAdminCreditsToOrg = Effect.fn(
 		if (original) return { ...original, replayed: true }
 	}
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
-	const entitlement = yield* legacy('getUserEntitlement', () =>
-		getUserEntitlement(db, {
+	const entitlement = yield* getUserEntitlement(db, {
 			userId: org.id,
 			email: null,
-		}),
-	)
-	yield* legacy('ensureCreditWallet', () =>
-		ensureCreditWallet({ db, userId: org.id, entitlement, now }),
-	)
-	const grant = yield* legacy('buildAdminCreditGrantStatements', () =>
-		buildAdminCreditGrantStatements({
+		})
+	yield* ensureCreditWallet({ db, userId: org.id, entitlement, now })
+	const grant = yield* buildAdminCreditGrantStatements({
 			db,
 			recipientUserId: org.id,
 			grantedByUserId: input.grantedBy.stableUserId,
@@ -514,11 +495,9 @@ export const grantAdminCreditsToOrg = Effect.fn(
 			note: reason,
 			idempotencyKey,
 			now,
-		}),
-	)
+		})
 	const tried = yield* Effect.gen(function* () {
-		yield* legacy('runAppDbBatchWithOrgAudit', () =>
-			runAppDbBatchWithOrgAudit({
+		yield* runAppDbBatchWithOrgAudit({
 				appDb: db,
 				audit: input.audit,
 				statements: grant.statements,
@@ -533,8 +512,7 @@ export const grantAdminCreditsToOrg = Effect.fn(
 						reason,
 					},
 				},
-			}),
-		)
+			})
 		return { done: false as const }
 	}).pipe(
 		recoverThrown((error) =>
@@ -671,9 +649,7 @@ export const setAdminOrgCompedSeats = Effect.fn(
 	)
 	if (!current) throw new AdminOrgBillingMutationError(404, 'Org not found.')
 	const previous = current.comped_seats
-	const liveSeats = yield* legacy('countLiveSeats', () =>
-		countLiveSeats(db, org.id),
-	)
+	const liveSeats = yield* countLiveSeats(db, org.id)
 	if (previous === next) {
 		return { orgId: org.id, previous, next, changed: false, liveSeats }
 	}

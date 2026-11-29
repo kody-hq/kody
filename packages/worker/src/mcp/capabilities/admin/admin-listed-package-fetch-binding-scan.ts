@@ -1,6 +1,5 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -121,14 +120,12 @@ export const adminListedPackageFetchBindingScanCapability =
 					ctx,
 					'adminListedPackageFetchBindingScan',
 					Effect.gen(function* () {
-						return yield* legacy('runListedPackageFetchBindingScan', () =>
-							runListedPackageFetchBindingScan({
+						return yield* runListedPackageFetchBindingScan({
 								env: ctx.env,
 								cursor: args.cursor ?? null,
 								limit: args.limit,
 								bundlesPerCall: args.bundlesPerCall,
-							}),
-						)
+							})
 					}),
 					{
 						successReason: (result) =>

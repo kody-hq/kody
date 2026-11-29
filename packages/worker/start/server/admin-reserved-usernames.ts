@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -42,9 +41,7 @@ export const loadAdminReservedUsernames = createServerFn({ method: 'GET' })
 						head: loadDocumentHead('adminReservedUsernames', data.returnTo),
 					}
 				}
-				const payload = yield* legacy('loadAdminReservedUsernamesData', () =>
-					loadAdminReservedUsernamesData(bindings),
-				)
+				const payload = yield* loadAdminReservedUsernamesData(bindings)
 				return {
 					forbidden: false as const,
 					payload,

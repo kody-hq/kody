@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -49,10 +48,7 @@ export const resendWebsiteVerification = Effect.fn(
 	url: URL
 	body: Record<string, unknown>
 }) {
-	const user = yield* legacy(
-		'account-resend-verification-operations.resendWebsiteVerification.readAuthenticatedAppUser',
-		() => readAuthenticatedAppUser(request, env),
-	)
+	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) {
 		return authOperationResult({ ok: false, error: 'Unauthorized.' }, 401)
 	}
@@ -66,11 +62,7 @@ export const resendWebsiteVerification = Effect.fn(
 	}
 
 	const result1 = yield* Effect.gen(function* () {
-		yield* legacy(
-			'account-resend-verification-operations.resendWebsiteVerification.assertAccountWritableDb',
-			() =>
-				assertAccountWritableDb(env.APP_DB, personalOrgId(user.mcpUser.userId)),
-		)
+		yield* assertAccountWritableDb(env.APP_DB, personalOrgId(user.mcpUser.userId))
 	}).pipe(
 		Effect.catchCause((cause2) =>
 			Cause.hasInterrupts(cause2)
@@ -97,20 +89,13 @@ export const resendWebsiteVerification = Effect.fn(
 
 	const redirectTo = readResendRedirectTo(body)
 
-	const verificationSend = yield* legacy(
-		'account-resend-verification-operations.resendWebsiteVerification.inspectVerificationEmailSend',
-		() =>
-			inspectVerificationEmailSend({
+	const verificationSend = yield* inspectVerificationEmailSend({
 				db: env.APP_DB,
 				email: user.email,
-			}),
-	)
+			})
 	if (!verificationSend.ok) {
 		yield* Effect.forkDetach(
-			legacy(
-				'account-resend-verification-operations.resendWebsiteVerification.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'email_verification_resend',
@@ -123,7 +108,6 @@ export const resendWebsiteVerification = Effect.fn(
 						path: url.pathname,
 						reason: verificationSend.code,
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return authOperationResult(
@@ -145,10 +129,7 @@ export const resendWebsiteVerification = Effect.fn(
 	}
 
 	const result3 = yield* Effect.gen(function* () {
-		yield* legacy(
-			'account-resend-verification-operations.resendWebsiteVerification.assertVerificationResendAllowed',
-			() => assertVerificationResendAllowed(env.APP_DB, user.userId),
-		)
+		yield* assertVerificationResendAllowed(env.APP_DB, user.userId)
 	}).pipe(
 		Effect.catchCause((cause4) =>
 			Cause.hasInterrupts(cause4)
@@ -157,10 +138,7 @@ export const resendWebsiteVerification = Effect.fn(
 						const error = Cause.squash(cause4)
 						if (error instanceof EmailVerificationSendBlockedError) {
 							yield* Effect.forkDetach(
-								legacy(
-									'account-resend-verification-operations.resendWebsiteVerification.logAuditEvent',
-									() =>
-										logAuditEvent({
+								logAuditEvent({
 											db: auditDatabaseFromEnv(env),
 											category: 'auth',
 											action: 'email_verification_resend',
@@ -170,7 +148,6 @@ export const resendWebsiteVerification = Effect.fn(
 											path: url.pathname,
 											reason: 'sender_block',
 										}),
-								),
 								{ startImmediately: true },
 							)
 							return {
@@ -191,21 +168,14 @@ export const resendWebsiteVerification = Effect.fn(
 	if (result3) return result3.value
 
 	const rateLimitKey = `verification-resend:user:${user.userId}`
-	const rateLimit = yield* legacy(
-		'account-resend-verification-operations.resendWebsiteVerification.checkRateLimit',
-		() =>
-			checkRateLimit(
+	const rateLimit = yield* checkRateLimit(
 				env.APP_DB,
 				rateLimitKey,
 				resendVerificationRateLimitConfig,
-			),
-	)
+			)
 	if (!rateLimit.allowed) {
 		yield* Effect.forkDetach(
-			legacy(
-				'account-resend-verification-operations.resendWebsiteVerification.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'email_verification_resend',
@@ -214,7 +184,6 @@ export const resendWebsiteVerification = Effect.fn(
 						ip: requestIp,
 						path: url.pathname,
 					}),
-			),
 			{ startImmediately: true },
 		)
 		const retryAfterSeconds = rateLimit.retryAfterSeconds ?? 60
@@ -234,17 +203,13 @@ export const resendWebsiteVerification = Effect.fn(
 	}
 
 	const result5 = yield* Effect.gen(function* () {
-		yield* legacy(
-			'account-resend-verification-operations.resendWebsiteVerification.createEmailVerification',
-			() =>
-				createEmailVerification({
+		yield* createEmailVerification({
 					env,
 					userId: user.userId,
 					email: user.email,
 					requestUrl: url,
 					redirectTo,
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((cause6) =>
 			Cause.hasInterrupts(cause6)
@@ -264,15 +229,9 @@ export const resendWebsiteVerification = Effect.fn(
 							} as const
 						}
 						if (error instanceof VerificationEmailRefusedError) {
-							yield* legacy(
-								'account-resend-verification-operations.resendWebsiteVerification.releaseRateLimit',
-								() => releaseRateLimit(env.APP_DB, rateLimitKey),
-							).pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
+							yield* releaseRateLimit(env.APP_DB, rateLimitKey).pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
 							yield* Effect.forkDetach(
-								legacy(
-									'account-resend-verification-operations.resendWebsiteVerification.logAuditEvent',
-									() =>
-										logAuditEvent({
+								logAuditEvent({
 											db: auditDatabaseFromEnv(env),
 											category: 'auth',
 											action: 'email_verification_resend',
@@ -285,7 +244,6 @@ export const resendWebsiteVerification = Effect.fn(
 											path: url.pathname,
 											reason: error.code,
 										}),
-								),
 								{ startImmediately: true },
 							)
 							return {
@@ -304,15 +262,9 @@ export const resendWebsiteVerification = Effect.fn(
 						console.error('Failed to resend verification email:', error)
 						// A failed send should not eat into the user's resend
 						// allowance; refund the slot so they can retry promptly.
-						yield* legacy(
-							'account-resend-verification-operations.resendWebsiteVerification.releaseRateLimit',
-							() => releaseRateLimit(env.APP_DB, rateLimitKey),
-						).pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
+						yield* releaseRateLimit(env.APP_DB, rateLimitKey).pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
 						yield* Effect.forkDetach(
-							legacy(
-								'account-resend-verification-operations.resendWebsiteVerification.logAuditEvent',
-								() =>
-									logAuditEvent({
+							logAuditEvent({
 										db: auditDatabaseFromEnv(env),
 										category: 'auth',
 										action: 'email_verification_resend',
@@ -322,7 +274,6 @@ export const resendWebsiteVerification = Effect.fn(
 										path: url.pathname,
 										reason: 'send_failed',
 									}),
-							),
 							{ startImmediately: true },
 						)
 						return {
@@ -341,10 +292,7 @@ export const resendWebsiteVerification = Effect.fn(
 	if (result5) return result5.value
 
 	yield* Effect.forkDetach(
-		legacy(
-			'account-resend-verification-operations.resendWebsiteVerification.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'email_verification_resend',
@@ -353,7 +301,6 @@ export const resendWebsiteVerification = Effect.fn(
 					ip: requestIp,
 					path: url.pathname,
 				}),
-		),
 		{ startImmediately: true },
 	)
 	return authOperationResult({

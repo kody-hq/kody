@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import {
@@ -132,13 +131,11 @@ export const planOptInCredentialFields = Effect.fn(
 	const { inject, placement } = input.input
 	const touchesSecurityFields = inject !== undefined || placement !== undefined
 	const existing = touchesSecurityFields
-		? yield* legacy('readStoredCredentialPlacement', () =>
-				readStoredCredentialPlacement({
+		? yield* readStoredCredentialPlacement({
 					db: ctx.env.APP_DB,
 					orgId,
 					name: input.input.name.trim(),
-				}),
-			)
+				})
 		: null
 	const plan = yield* planOptInCredentialFieldsForOrg({
 		db: ctx.env.APP_DB,
@@ -216,13 +213,11 @@ export const planOptInCredentialFieldsForOrg = Effect.fn(
 			),
 		)
 	}
-	const existing = yield* legacy('readStoredCredentialPlacement', () =>
-		readStoredCredentialPlacement({
+	const existing = yield* readStoredCredentialPlacement({
 			db: input.db,
 			orgId,
 			name,
-		}),
-	)
+		})
 	if (touchesFields && !hasValue) {
 		if (!existing) {
 			return yield* Effect.fail(
@@ -415,8 +410,7 @@ export const applyCredentialFieldsOnly = Effect.fn(
 	ctx: CapabilityContext,
 	plan: Extract<OptInCredentialPlan, { mode: 'fields-only' }>,
 ): Effect.fn.Return<CredentialReport, unknown> {
-	const updated = yield* legacy('updateCredentialFields', () =>
-		updateCredentialFields({
+	const updated = yield* updateCredentialFields({
 			db: ctx.env.APP_DB,
 			orgId: ownerIdFromCaller(ctx.callerContext),
 			credentialId: plan.credentialId,
@@ -426,8 +420,7 @@ export const applyCredentialFieldsOnly = Effect.fn(
 				ctx.env,
 				requireMcpRequest(ctx.callerContext),
 			),
-		}),
-	)
+		})
 	return {
 		kind: plan.kind,
 		provider: updated.provider,

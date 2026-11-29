@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 
 import type { ScheduledLaneName } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
@@ -30,10 +29,7 @@ export const acquireScheduledLaneLease = Effect.fn(
 ): Effect.fn.Return<boolean, unknown> {
 	const nowIso = input.now.toISOString()
 	const expiresAt = new Date(input.now.getTime() + input.leaseMs).toISOString()
-	const result = yield* legacy(
-		'scheduled-lane-lease.acquireScheduledLaneLease.runD1WithRetry',
-		() =>
-			runD1WithRetry(() =>
+	const result = yield* runD1WithRetry(() =>
 				db
 					.prepare(
 						`INSERT INTO scheduled_lane_leases (lane, holder, expires_at)
@@ -45,8 +41,7 @@ export const acquireScheduledLaneLease = Effect.fn(
 					)
 					.bind(input.lane, input.holder, expiresAt, nowIso)
 					.run(),
-			),
-	)
+			)
 	return (result.meta.changes ?? 0) > 0
 })
 
@@ -66,10 +61,7 @@ export const renewScheduledLaneLease = Effect.fn(
 	},
 ): Effect.fn.Return<boolean, unknown> {
 	const expiresAt = new Date(input.now.getTime() + input.leaseMs).toISOString()
-	const result = yield* legacy(
-		'scheduled-lane-lease.renewScheduledLaneLease.runD1WithRetry',
-		() =>
-			runD1WithRetry(() =>
+	const result = yield* runD1WithRetry(() =>
 				db
 					.prepare(
 						`UPDATE scheduled_lane_leases SET expires_at = ?
@@ -77,8 +69,7 @@ export const renewScheduledLaneLease = Effect.fn(
 					)
 					.bind(expiresAt, input.lane, input.holder)
 					.run(),
-			),
-	)
+			)
 	return (result.meta.changes ?? 0) > 0
 })
 
@@ -88,16 +79,12 @@ export const releaseScheduledLaneLease = Effect.fn(
 	db: D1Database,
 	input: { lane: ScheduledLaneName; holder: string },
 ) {
-	yield* legacy(
-		'scheduled-lane-lease.releaseScheduledLaneLease.runD1WithRetry',
-		() =>
-			runD1WithRetry(() =>
+	yield* runD1WithRetry(() =>
 				db
 					.prepare(
 						`DELETE FROM scheduled_lane_leases WHERE lane = ? AND holder = ?`,
 					)
 					.bind(input.lane, input.holder)
 					.run(),
-			),
-	)
+			)
 })

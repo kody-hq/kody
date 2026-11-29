@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import * as Sentry from '@sentry/cloudflare'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -43,22 +42,14 @@ export const loadAccountCredentialsData = Effect.fn(
 	const [personalOrgSlug, listed, providers, packages] = yield* Effect.all(
 		[
 			teamOrg
-				? legacy('account-credentials-data.loadOrgBindingForOrg', () =>
-						loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId),
-					).pipe(Effect.map((binding) => binding?.org.slug ?? null))
+				? loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId).pipe(Effect.map((binding) => binding?.org.slug ?? null))
 				: Effect.succeed(orgSlug),
-			legacy('account-credentials-data.listCredentialsForViewer', () =>
-				listCredentialsForViewer({
+			listCredentialsForViewer({
 					env: input.env,
 					request: input.user.request,
 				}),
-			),
-			legacy('account-credentials-data.listCredentialProviderBindings', () =>
-				listCredentialProviderBindings(input.env.APP_DB, orgId),
-			),
-			legacy('account-credentials-data.listSavedPackagesByUserId', () =>
-				listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
-			),
+			listCredentialProviderBindings(input.env.APP_DB, orgId),
+			listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -67,16 +58,14 @@ export const loadAccountCredentialsData = Effect.fn(
 		? listed.find((item) => item.id === input.selectedId)
 		: undefined
 	const selected = selectedItem
-		? yield* legacy('account-credentials-data.loadCredentialDetail', () =>
-				loadCredentialDetail({
+		? yield* loadCredentialDetail({
 					env: input.env,
 					request: input.user.request,
 					orgId,
 					ownedByViewer: !teamOrg || selectedItem.scope === 'personal',
 					credential: selectedItem,
 					packages,
-				}),
-			)
+				})
 				.pipe(
 					Effect.map((detail) =>
 						detail &&
@@ -174,16 +163,12 @@ export const loadAccountCredentialsData = Effect.fn(
 	yield* Effect.gen(function* () {
 		// Soft-fail only here: listLocalReadSettings must still throw for CLI
 		// local reads (missing map entry means off, not "query failed").
-		const settings = yield* legacy(
-			'account-credentials-data.listLocalReadSettings',
-			() =>
-				listLocalReadSettings(input.env.APP_DB, [
+		const settings = yield* listLocalReadSettings(input.env.APP_DB, [
 					...listed
 						.filter((item) => item.kind === 'secret' && item.packageId === null)
 						.map((item) => item.id),
 					...providers.map((binding) => binding.id),
-				]),
-		)
+				])
 		for (const [credentialId, setting] of settings) {
 			if (setting.enabled) {
 				localReadBadges[credentialId] = { lastReadAt: setting.lastReadAt }

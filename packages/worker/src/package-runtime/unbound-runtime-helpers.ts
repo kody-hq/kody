@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource } from '#worker/module-source.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import {
@@ -344,9 +343,7 @@ const collectRuntimeImportBindings = Effect.fnUntraced(function* (
 	) {
 		return []
 	}
-	const parsed = yield* legacy('parseModuleSource', () =>
-		parseModuleSource(source),
-	).pipe(Effect.option)
+	const parsed = yield* parseModuleSource(source).pipe(Effect.option)
 	if (Option.isNone(parsed)) return []
 	const program: unknown = parsed.value
 	const bindings: Array<RuntimeImportBinding> = []

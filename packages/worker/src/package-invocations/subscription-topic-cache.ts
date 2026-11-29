@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { kv as kvOutbound } from '@kody-internal/shared/effect/outbound.ts'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -210,13 +209,9 @@ export const scanPackageSubscriptionTopicMap = Effect.fn(
 			env: input.env,
 			userId: input.userId,
 		}))
-	const savedPackagesAttempt = yield* legacy(
-		'package-registry.listSavedPackagesByUserId',
-		() =>
-			listSavedPackagesByUserId(input.env.APP_DB, {
+	const savedPackagesAttempt = yield* listSavedPackagesByUserId(input.env.APP_DB, {
 				userId: input.userId,
-			}),
-	).pipe(
+			}).pipe(
 		Effect.map((value) => ({ ok: true as const, value })),
 		Effect.catch((error) => {
 			if (isMissingSavedPackagesTableError(error)) {
@@ -493,14 +488,10 @@ export const listSavedPackagesForSubscriptionTopic = Effect.fn(
 	if (packageIds.length === 0) {
 		return { savedPackages: [], usedTopicMap: true }
 	}
-	const savedPackages = yield* legacy(
-		'package-registry.listSavedPackagesByIds',
-		() =>
-			listSavedPackagesByIds(input.env.APP_DB, {
+	const savedPackages = yield* listSavedPackagesByIds(input.env.APP_DB, {
 				userId: input.userId,
 				packageIds,
-			}),
-	)
+			})
 	return { savedPackages, usedTopicMap: true }
 })
 

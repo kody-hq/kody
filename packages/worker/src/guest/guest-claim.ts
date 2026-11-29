@@ -133,10 +133,7 @@ export const assertClaimUsernameAvailable = Effect.fn(
 )(function* (env: Env, username: string, guestPersonId: string) {
 	const normalized = normalizeUsername(username)
 	const invalid = normalized
-		? yield* legacy(
-				'guest/guest-claim.assertClaimUsernameAvailable.getEffectiveUsernameValidationError',
-				() => getEffectiveUsernameValidationError(normalized, env),
-			)
+		? yield* getEffectiveUsernameValidationError(normalized, env)
 		: 'Pick a username.'
 	if (!normalized || invalid) {
 		return yield* Effect.fail(
@@ -144,13 +141,9 @@ export const assertClaimUsernameAvailable = Effect.fn(
 		)
 	}
 	if (
-		yield* legacy(
-			'guest/guest-claim.assertClaimUsernameAvailable.isUsernameClaimedInIdentity',
-			() =>
-				isUsernameClaimedInIdentity(env.APP_DB, normalized, {
+		yield* isUsernameClaimedInIdentity(env.APP_DB, normalized, {
 					exceptStableUserId: guestPersonId,
-				}),
-		)
+				})
 	) {
 		return yield* Effect.fail(
 			new GuestClaimError(
@@ -306,24 +299,17 @@ export const convertGuestInPlace = Effect.fn(
 			),
 		)
 	}
-	yield* legacy(
-		'guest/guest-claim.convertGuestInPlace.maybeGrantSignupWelcomeCredits',
-		() => maybeGrantSignupWelcomeCredits({ db, userId: orgId }),
-	)
+	yield* maybeGrantSignupWelcomeCredits({ db, userId: orgId })
 	void (yield* Effect.gen(function* () {
 		const outboundArg1 = yield* guestPhase(guest.expiresAt)
-		return yield* legacy(
-			'guest/guest-claim.convertGuestInPlace.logAuditEvent',
-			() =>
-				logAuditEvent({
+		return yield* logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'guest_account_claimed',
 					result: 'success',
 					email: input.email,
 					reason: `mode=new;phase=${outboundArg1}`,
-				}),
-		)
+				})
 	}))
 	scheduleGuestClaimedEvent({
 		env,
@@ -341,13 +327,8 @@ export const convertGuestInPlace = Effect.fn(
 		email: input.email,
 		stableUserId: guest.personId,
 	})
-	yield* legacy(
-		'guest/guest-claim.convertGuestInPlace.recordMarketingVerifiedAccount',
-		() => recordMarketingVerifiedAccount({ env, stableUserId: guest.personId }),
-	)
-	yield* legacy('guest/guest-claim.convertGuestInPlace.onEmailVerified', () =>
-		onEmailVerified({ env, stableUserId: guest.personId }),
-	)
+	yield* recordMarketingVerifiedAccount({ env, stableUserId: guest.personId })
+	yield* onEmailVerified({ env, stableUserId: guest.personId })
 	return {
 		mode: 'new',
 		username,
@@ -436,18 +417,14 @@ const moveMemories = Effect.fn('guest/guest-claim.moveMemories')(function* (
 	).pipe(Effect.mapError(outboundCause))
 	for (const row of rows.results ?? []) {
 		yield* Effect.gen(function* () {
-			yield* legacy('guest/guest-claim.moveMemories.deleteMemoryVector', () =>
-				deleteMemoryVector(env, row.id),
-			)
-			yield* legacy('guest/guest-claim.moveMemories.upsertMemoryVector', () =>
-				upsertMemoryVector(env, {
+			yield* deleteMemoryVector(env, row.id)
+			yield* upsertMemoryVector(env, {
 					memoryId: row.id,
 					userId: toOrgId as never,
 					category: row.category,
 					status: row.status,
 					embedText: buildMemoryEmbedTextFromRow(row),
-				}),
-			)
+				})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.sync(function () {
@@ -524,18 +501,14 @@ export const mergeGuestIntoAccount = Effect.fn(
 
 				if (!(error instanceof UserDeleteBlockedSoleOwnerError))
 					return yield* Effect.fail(error)
-				yield* legacy(
-					'guest/guest-claim.mergeGuestIntoAccount.logAuditEvent',
-					() =>
-						logAuditEvent({
+				yield* logAuditEvent({
 							db: auditDatabaseFromEnv(env),
 							category: 'auth',
 							action: 'guest_account_claim_blocked',
 							result: 'failure',
 							email: target.email,
 							reason: `mode=merge;${soleOwnerWithOtherMembersReason}`,
-						}),
-				)
+						})
 				return yield* Effect.fail(
 					new GuestClaimError(
 						'merge_blocked',
@@ -656,10 +629,7 @@ export const mergeGuestIntoAccount = Effect.fn(
 			const reviewUrl = new URL('/account/connected-apps', config.appBaseUrl)
 				.href
 			const text = `A guest account was merged into your Kody account. The agent connection that created it now has access to your account, including its packages, secrets, email and jobs. Review or revoke connected apps: ${reviewUrl}`
-			const sent = yield* legacy(
-				'guest/guest-claim.operation.sendGatedTransactionalEmail',
-				() =>
-					sendGatedTransactionalEmail({
+			const sent = yield* sendGatedTransactionalEmail({
 						db,
 						config: {
 							accountId: env.CLOUDFLARE_ACCOUNT_ID,
@@ -675,8 +645,7 @@ export const mergeGuestIntoAccount = Effect.fn(
 							text,
 							html: `<p>A guest account was merged into your Kody account. The agent connection that created it now has access to your account, including its packages, secrets, email and jobs.</p><p><a href="${reviewUrl}">Review or revoke connected apps</a></p>`,
 						},
-					}),
-			)
+					})
 			if (!sent.ok) console.warn('guest-claim-notification-failed')
 		})(),
 		(error: unknown) =>
@@ -686,18 +655,14 @@ export const mergeGuestIntoAccount = Effect.fn(
 	)
 	void (yield* Effect.gen(function* () {
 		const outboundArg2 = yield* guestPhase(guest.expiresAt)
-		return yield* legacy(
-			'guest/guest-claim.mergeGuestIntoAccount.logAuditEvent',
-			() =>
-				logAuditEvent({
+		return yield* logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'guest_account_claimed',
 					result: 'success',
 					email: target.email,
 					reason: `mode=merge;phase=${outboundArg2};renamed=${renamedPackages.length}`,
-				}),
-		)
+				})
 	}))
 	scheduleGuestClaimedEvent({
 		env,
@@ -836,9 +801,7 @@ export const guestClaimCounts = Effect.fn('guest/guest-claim.guestClaimCounts')(
 							() => import('#worker/jobs/inspect.ts'),
 							{ timeout: outboundTimeoutMs.http },
 						).pipe(Effect.mapError(outboundCause))
-						return (yield* legacy('guest/guest-claim.operation.listJobs', () =>
-							listJobs({ env, userId: orgId as never }),
-						)).length
+						return (yield* listJobs({ env, userId: orgId as never })).length
 					}),
 					{ quiet: true },
 				),

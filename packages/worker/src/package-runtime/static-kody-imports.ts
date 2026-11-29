@@ -3,7 +3,6 @@ import {
 	parseKodyPackageSpecifier,
 	packageSpecifierPrefix,
 } from './package-import-resolution.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { collectLiteralImportNodes } from './import-specifiers.ts'
 
 export type StaticKodyPackageImport = {
@@ -24,12 +23,10 @@ const collectStaticKodyPackageImportsFromSource = Effect.fnUntraced(
 		includeTypeOnly?: boolean
 	}): Effect.fn.Return<Array<StaticKodyPackageImport>, unknown> {
 		const imports: Array<StaticKodyPackageImport> = []
-		const nodes = yield* legacy('collectLiteralImportNodes', () =>
-			collectLiteralImportNodes(input.source, {
+		const nodes = yield* collectLiteralImportNodes(input.source, {
 				includeTypeOnly: input.includeTypeOnly,
 				filePath: input.filePath,
-			}),
-		)
+			})
 		for (const node of nodes) {
 			if (node.kind !== 'static') continue
 			if (!node.specifier.startsWith(packageSpecifierPrefix)) continue

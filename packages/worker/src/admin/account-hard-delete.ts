@@ -19,7 +19,6 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { accountDeletionApprovalState } from '#universal/account-deletion-approval-state.ts'
 import { nextState } from '@kody-internal/shared/state-machine.ts'
@@ -150,18 +149,12 @@ const countJobsForOwner = Effect.fn('account-hard-delete.countJobsForOwner')(
 		const service = jobsService(env)
 		const countJobsForUser = service?.countJobsForUser
 		if (countJobsForUser) {
-			return yield* legacy('countJobsForUser', () =>
-				countJobsForUser({ userId: ownerId }),
-			)
+			return yield* countJobsForUser({ userId: ownerId })
 		}
 		if (service?.listJobIdsForUser) {
-			return (yield* legacy('listJobIdsForUser', () =>
-				service.listJobIdsForUser({ userId: ownerId }),
-			)).length
+			return (yield* service.listJobIdsForUser({ userId: ownerId })).length
 		}
-		return yield* legacy('countJobsForUser', () =>
-			jobsData(env).countJobsForUser({ userId: ownerId }),
-		)
+		return yield* jobsData(env).countJobsForUser({ userId: ownerId })
 	},
 )
 
@@ -379,9 +372,7 @@ const summarize = Effect.fn('account-hard-delete.summarize')(function* (
 				ownerIds,
 			),
 			countAcrossOwners(ownerIds, (ownerId) => countJobsForOwner(env, ownerId)),
-			legacy('readCreditWallet', () =>
-				readCreditWallet(db, target.personalOrgId),
-			),
+			readCreditWallet(db, target.personalOrgId),
 			target.isAdmin ? countLiveAdmins(db) : Effect.succeed(0),
 		],
 		{ concurrency: 'unbounded' },
@@ -456,8 +447,7 @@ const auditDeletion = Effect.fn('account-hard-delete.auditDeletion')(
 		result: 'success' | 'failure'
 		reason: string
 	}) {
-		yield* legacy('logAuditEvent', () =>
-			logAuditEvent({
+		yield* logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: 'admin_user_account_delete',
@@ -470,8 +460,7 @@ const auditDeletion = Effect.fn('account-hard-delete.auditDeletion')(
 					`actor_stable_user_id=${input.actor.stableUserId}`,
 					input.reason,
 				].join(';'),
-			}),
-		)
+			})
 	},
 )
 
@@ -523,12 +512,10 @@ const releaseAdminRoleIfNotLast = Effect.fn(
 	db: D1Database,
 	dbUserId: number,
 ): Effect.fn.Return<'demoted' | 'not_admin' | 'last_admin', unknown> {
-	const { removed } = yield* legacy('removeAdminRolePreservingLastAdmin', () =>
-		removeAdminRolePreservingLastAdmin({
+	const { removed } = yield* removeAdminRolePreservingLastAdmin({
 			db,
 			userId: dbUserId,
-		}),
-	)
+		})
 	if (removed) return 'demoted'
 	const stillAdmin = yield* d1(
 		'account-hard-delete.releaseAdminRoleIfNotLast',
@@ -608,33 +595,25 @@ export const executeAdminAccountHardDelete = Effect.fn(
 		if (!resuming) {
 			for (const org of target.soleOwnedNonPersonalOrgs) {
 				if (org.otherMemberCount === 0) continue
-				yield* legacy('softDeleteOrg', () =>
-					softDeleteOrg({
+				yield* softDeleteOrg({
 						env: input.env,
 						orgId: org.orgId,
 						actorUserId: input.actor.stableUserId,
 						actorUsername: input.actor.username,
-					}),
-				)
+					})
 			}
 		}
-		const softDeleted = yield* legacy('softDeleteUserAccount', () =>
-			softDeleteUserAccount({
+		const softDeleted = yield* softDeleteUserAccount({
 				env: input.env,
 				userId: target.stableUserId,
 				actorUserId: input.actor.stableUserId,
 				actorUsername: input.actor.username,
-			}),
-		)
-		const tombstonedSoleOwned = yield* legacy(
-			'listTombstonedSoleOwnedOrgIds',
-			() =>
-				listTombstonedSoleOwnedOrgIds(
+			})
+		const tombstonedSoleOwned = yield* listTombstonedSoleOwnedOrgIds(
 					input.env.APP_DB,
 					target.stableUserId,
 					target.personalOrgId,
-				),
-		)
+				)
 		// The personal org purges with the person, after account deletion has
 		// read its billing identity.
 		const orgIds = new Set<string>(
@@ -643,17 +622,13 @@ export const executeAdminAccountHardDelete = Effect.fn(
 			),
 		)
 		for (const orgId of orgIds) {
-			yield* legacy('hardPurgeOrgIfPresent', () =>
-				hardPurgeOrgIfPresent(input.env, ownerIdFromStored(orgId)),
-			)
+			yield* hardPurgeOrgIfPresent(input.env, ownerIdFromStored(orgId))
 		}
-		yield* legacy('hardPurgeSoftDeletedUser', () =>
-			hardPurgeSoftDeletedUser({
+		yield* hardPurgeSoftDeletedUser({
 				env: input.env,
 				dbUserId: target.dbUserId,
 				stableUserId: target.stableUserId,
-			}),
-		)
+			})
 	}).pipe(
 		recoverThrown((error) =>
 			Effect.gen(function* () {
@@ -666,13 +641,11 @@ export const executeAdminAccountHardDelete = Effect.fn(
 								.first<{ ok: number }>(),
 					)
 					if (stillThere) {
-						yield* legacy('assignUserRole', () =>
-							assignUserRole({
+						yield* assignUserRole({
 								db: input.env.APP_DB,
 								userId: target.dbUserId,
 								roleName: 'admin',
-							}),
-						)
+							})
 					}
 				}
 				const message =

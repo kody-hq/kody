@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { parseModuleSource } from '#worker/module-source.ts'
 import { collectLiteralImportNodes } from './import-specifiers.ts'
@@ -34,7 +33,7 @@ const collectDeprecatedPackagesMemberKinds = Effect.fn(
 )(function* (source: string) {
 	const kinds = new Set<DeprecatedInvocationUsageKind>()
 	const parsed = yield* Effect.result(
-		legacy('parseModuleSource', () => parseModuleSource(source)),
+		parseModuleSource(source),
 	)
 	if (parsed._tag === 'Failure') return kinds
 	const program: unknown = parsed.success

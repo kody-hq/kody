@@ -215,12 +215,10 @@ export const handleDoPitrRequest = Effect.fn(
 	if (request.method === 'POST' && env.SENTRY_ENVIRONMENT !== 'production') {
 		return new Response('Forbidden', { status: 403 })
 	}
-	return yield* legacy('handleSecretMaintenanceRequest', () =>
-		handleSecretMaintenanceRequest({
+	return yield* handleSecretMaintenanceRequest({
 			request,
 			secret: env.DR_RESTORE_SECRET,
 			notConfiguredMessage: 'Durable Object PITR is not configured',
 			run: () => runEdge(runDoPitrOperation(request, env, logger)),
-		}),
-	)
+		})
 })

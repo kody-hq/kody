@@ -1,7 +1,6 @@
 // effect-edge: background notification is registered with waitUntil
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { emailD1 as d1 } from './outbound-d1.ts'
 import * as Clock from 'effect/Clock'
@@ -71,13 +70,9 @@ export const notifyAdminsOfVerificationDeliveryFailure = Effect.fn(
 			}),
 			waitUntil: input.waitUntil,
 		}
-		const dispatchEffect = legacy(
-			'verification-delivery-notify.dispatchUserEmailVerificationFailedSubscriptionEvent',
-			() =>
-				dispatchUserEmailVerificationFailedSubscriptionEvent({
+		const dispatchEffect = dispatchUserEmailVerificationFailedSubscriptionEvent({
 					...dispatchInput,
-				}),
-		).pipe(
+				}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.warn(

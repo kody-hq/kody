@@ -6,7 +6,6 @@
  */
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
@@ -105,9 +104,7 @@ export const loadPublishedCredentialNeeds = Effect.fn(
 	const source =
 		input.source !== undefined
 			? input.source
-			: yield* legacy('getEntitySourceById', () =>
-					getEntitySourceById(input.env.APP_DB, input.sourceId),
-				)
+			: yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (
 		!source ||
 		source.id !== input.sourceId ||
@@ -127,31 +124,25 @@ export const loadPublishedCredentialNeeds = Effect.fn(
 	const stored = input.fresh
 		? null
 		: readStoredCredentialNeeds(
-				yield* legacy('readPublishedCredentialNeeds', () =>
-					readPublishedCredentialNeeds({
+				yield* readPublishedCredentialNeeds({
 						env: input.env,
 						sourceId: source.id,
 						publishedCommit,
 					}),
-				),
 				{ supplierSemanticsEnabled },
 			)
 	if (stored) return stored
-	const { manifest } = yield* legacy('loadPublishedEntityManifest', () =>
-		loadPublishedEntityManifest({
+	const { manifest } = yield* loadPublishedEntityManifest({
 			env: input.env,
 			userId: input.userId,
 			sourceId: source.id,
 			source,
-		}),
-	)
-	const snapshot = yield* legacy('readPublishedSourceSnapshot', () =>
-		readPublishedSourceSnapshot({
+		})
+	const snapshot = yield* readPublishedSourceSnapshot({
 			env: input.env,
 			sourceId: source.id,
 			publishedCommit: source.published_commit,
-		}),
-	)
+		})
 	if (!snapshot) {
 		return ownCredentialNeeds(manifest.kody.credentials, {
 			supplierSemanticsEnabled,
@@ -193,9 +184,7 @@ const loadDependencyCredentialNeeds = Effect.fn(
 }): Effect.fn.Return<Array<DependencyCredentialNeeds>, unknown> {
 	const names = [
 		...new Set(
-			(yield* legacy('collectStaticKodyPackageImportsFromFiles', () =>
-				collectStaticKodyPackageImportsFromFiles(input.files),
-			))
+			(yield* collectStaticKodyPackageImportsFromFiles(input.files))
 				.map((imported) => imported.packageName)
 				.filter((name) => name !== input.manifest.name),
 		),
@@ -204,13 +193,11 @@ const loadDependencyCredentialNeeds = Effect.fn(
 		names,
 		(packageName) =>
 			Effect.gen(function* () {
-				const resolution = yield* legacy('resolveSavedPackageImport', () =>
-					resolveSavedPackageImport({
+				const resolution = yield* resolveSavedPackageImport({
 						db: input.env.APP_DB,
 						userId: input.userId,
 						specifier: { packageName, exportName: '.' },
-					}),
-				)
+					})
 				if (!resolution) return null
 				return { packageName, resolution }
 			}),
@@ -224,12 +211,8 @@ const loadDependencyCredentialNeeds = Effect.fn(
 	const [singleId] = sourceIds
 	const sourceRows =
 		sourceIds.length === 1 && singleId
-			? yield* legacy('getEntitySourceById', () =>
-					getEntitySourceById(input.env.APP_DB, singleId),
-				).pipe(Effect.map((row) => (row ? [row] : [])))
-			: yield* legacy('listEntitySourcesByIds', () =>
-					listEntitySourcesByIds(input.env.APP_DB, sourceIds),
-				)
+			? yield* getEntitySourceById(input.env.APP_DB, singleId).pipe(Effect.map((row) => (row ? [row] : [])))
+			: yield* listEntitySourcesByIds(input.env.APP_DB, sourceIds)
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
 	const dependencies = yield* Effect.forEach(
 		found,
@@ -332,14 +315,12 @@ export const storePublishedCredentialNeeds = Effect.fn(
 				files,
 				visiting: new Set([input.source.id]),
 			})
-			yield* legacy('writePublishedCredentialNeeds', () =>
-				writePublishedCredentialNeeds({
+			yield* writePublishedCredentialNeeds({
 					env: input.env,
 					sourceId: input.source.id,
 					publishedCommit: input.publishedCommit,
 					needs,
-				}),
-			)
+				})
 
 			return { kind: 'fallthrough' as const }
 		}).pipe(

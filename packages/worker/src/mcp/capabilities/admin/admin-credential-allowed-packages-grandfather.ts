@@ -1,6 +1,5 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -140,8 +139,7 @@ export const adminCredentialAllowedPackagesGrandfatherCapability =
 						ctx,
 						'adminCredentialAllowedPackagesGrandfather',
 						Effect.gen(function* () {
-							return yield* legacy('runAllowedPackagesGrandfather', () =>
-								runAllowedPackagesGrandfather({
+							return yield* runAllowedPackagesGrandfather({
 									env: ctx.env,
 									audit: dryRun
 										? null
@@ -154,8 +152,7 @@ export const adminCredentialAllowedPackagesGrandfatherCapability =
 									includeLogOnly: args.includeLogOnly,
 									packageIds: args.packageIds,
 									ownerUserIds: args.ownerUserIds,
-								}),
-							)
+								})
 						}),
 						{
 							successReason: (result) =>

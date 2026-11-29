@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -249,10 +248,7 @@ const loadPackageNames = Effect.fn('machine-access.loadPackageNames')(
 			[...new Set(ids)],
 			(id) =>
 				Effect.gen(function* () {
-					const saved = yield* legacy(
-						'machine-access.loadPackageNames.getSavedPackageByIdInAnyOrg',
-						() => getSavedPackageByIdInAnyOrg(db, id),
-					)
+					const saved = yield* getSavedPackageByIdInAnyOrg(db, id)
 					if (saved?.userId === orgId) names.set(id, saved.name)
 				}),
 			{ concurrency: 'unbounded' },
@@ -268,9 +264,7 @@ const missingPackages = Effect.fn('machine-access.missingPackages')(function* (
 	const found = yield* Effect.forEach(
 		ids,
 		(id) =>
-			legacy('machine-access.missingPackages.getSavedPackageByIdInAnyOrg', () =>
-				getSavedPackageByIdInAnyOrg(db, id),
-			),
+			getSavedPackageByIdInAnyOrg(db, id),
 		{ concurrency: 'unbounded' },
 	)
 	return ids.filter((_, index) => found[index] === null)
@@ -431,10 +425,7 @@ export const grantMachineAccess = Effect.fn(
 				}),
 			)
 		}
-		yield* legacy(
-			'machine-access.grantMachineAccess.grantResourceToProfile',
-			() =>
-				grantResourceToProfile({
+		yield* grantResourceToProfile({
 					env: caller.env,
 					request: caller.request,
 					profileId: subject.id,
@@ -446,11 +437,9 @@ export const grantMachineAccess = Effect.fn(
 					preset: null,
 					permissions: [machineCapabilityUsePermission],
 					ifParentLacks: 'Give the parent profile this machine access first.',
-				}),
-		)
+				})
 	} else {
-		yield* legacy('machine-access.grantMachineAccess.upsertGrant', () =>
-			upsertGrant({
+		yield* upsertGrant({
 				db,
 				orgId: caller.orgId,
 				resourceType: 'machine_capability',
@@ -460,8 +449,7 @@ export const grantMachineAccess = Effect.fn(
 				permissions: [machineCapabilityUsePermission],
 				createdByUserId: caller.userId,
 				audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
-			}),
-		)
+			})
 	}
 	yield* recordContextAudit(caller, row.id, 'machine_access_granted', {
 		capability: capability.name,
@@ -523,14 +511,12 @@ export const revokeMachineAccess = Effect.fn(
 			}),
 		)
 	}
-	yield* legacy('machine-access.revokeMachineAccess.softDeleteGrant', () =>
-		softDeleteGrant({
+	yield* softDeleteGrant({
 			db,
 			orgId: caller.orgId,
 			grantId,
 			audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
-		}),
-	)
+		})
 	yield* recordContextAudit(caller, row.id, 'machine_access_revoked', {
 		capability: grant.name,
 		capabilityId: grant.capability_id,

@@ -185,24 +185,20 @@ const requiredExecutorCredentialError = Effect.fn(
 	if (
 		enablementIdOf(request) ||
 		request.credential.kind === 'package-app' ||
-		!(yield* legacy('credentials.isPackageCredentialSuppliersEnabled', () =>
-			isPackageCredentialSuppliersEnabled({
+		!(yield* isPackageCredentialSuppliersEnabled({
 				db: input.env.APP_DB,
 				orgId: request.org.id,
 				request,
-			}),
-		))
+			}))
 	) {
 		return null
 	}
-	const runNeeds = yield* legacy('credentials.loadRunCredentialNeeds', () =>
-		loadRunCredentialNeeds({
+	const runNeeds = yield* loadRunCredentialNeeds({
 			env: input.env,
 			orgId: request.org.id,
 			packageIds: [input.packageId],
 			request,
-		}),
-	)
+		})
 	const requiredNeeds = [...runNeeds.values()].filter(
 		(need) => need.supplier === 'executor' && need.required !== false,
 	)
@@ -216,9 +212,7 @@ const requiredExecutorCredentialError = Effect.fn(
 		runNeeds: () => Promise.resolve(runNeeds),
 	}
 	for (const need of requiredNeeds) {
-		const openResult = yield* legacy('credentials.openCredentialClient', () =>
-			openCredentialClient(credentialContext, { key: need.key }),
-		).pipe(
+		const openResult = yield* openCredentialClient(credentialContext, { key: need.key }).pipe(
 			Effect.as<PackageInvocationResponse | null>(null),
 			Effect.catch((error) => {
 				if (!(error instanceof CredentialClientError)) {
@@ -246,9 +240,7 @@ export const runSavedPackageModuleOnce = Effect.fn(
 ): Effect.fn.Return<SavedPackageModuleRunOutcome, never> {
 	let executionStarted = false
 	return yield* Effect.gen(function* () {
-		const user = yield* legacy('identity.resolveBackgroundMcpUser', () =>
-			resolveBackgroundMcpUser(input.env.APP_DB, input.actor.orgId),
-		)
+		const user = yield* resolveBackgroundMcpUser(input.env.APP_DB, input.actor.orgId)
 		const { artifact, source: sourceRow } =
 			input.preloadedModuleArtifact ??
 			(yield* ensureModuleArtifact({
@@ -263,12 +255,10 @@ export const runSavedPackageModuleOnce = Effect.fn(
 		const repoSource =
 			artifactSourceId == null || artifactSourceId === sourceRow.id
 				? sourceRow
-				: yield* legacy('entity-sources.getEntitySourceByIdForUser', () =>
-						getEntitySourceByIdForUser(input.env.APP_DB, {
+				: yield* getEntitySourceByIdForUser(input.env.APP_DB, {
 							id: artifactSourceId,
 							userId: input.actor.orgId,
-						}),
-					)
+						})
 		const resolvedPublishedCommit =
 			artifact.publishedCommit ??
 			(repoSource ? servingCommitForSource(repoSource) : null)
@@ -296,9 +286,7 @@ export const runSavedPackageModuleOnce = Effect.fn(
 			// nothing. Failed attempts still count. Distinct from MCP
 			// execute_unique_workers_per_day and scheduled job_runs_per_day.
 			const entitlementDenied = yield* Effect.gen(function* () {
-				const orgRecord = yield* legacy('orgs.getOrgById', () =>
-					getOrgById(input.env.APP_DB, input.actor.orgId),
-				)
+				const orgRecord = yield* getOrgById(input.env.APP_DB, input.actor.orgId)
 				const orgSlug = orgRecord?.slug?.trim() || user.username?.trim() || null
 				const automationSource =
 					input.actor.request.kind === 'schedule'
@@ -309,8 +297,7 @@ export const runSavedPackageModuleOnce = Effect.fn(
 								? 'email'
 								: 'event'
 				const billedActor = backgroundRunBilledActor(input.actor.request)
-				yield* legacy('entitlements.consumeDailyEntitlement', () =>
-					consumeDailyEntitlement({
+				yield* consumeDailyEntitlement({
 						db: input.env.APP_DB,
 						env: input.env,
 						userId: input.actor.orgId,
@@ -329,8 +316,7 @@ export const runSavedPackageModuleOnce = Effect.fn(
 									automationSource,
 									actorUserId: null,
 								},
-					}),
-				)
+					})
 				return null as SavedPackageModuleRunOutcome | null
 			}).pipe(
 				Effect.catch((error) => {
@@ -438,10 +424,7 @@ export const runSavedPackageModuleOnce = Effect.fn(
 						callerContext.request,
 					)
 		executionStarted = true
-		const executionResult = yield* legacy(
-			'run-kody-registry.runBundledModuleWithRegistry',
-			() =>
-				runBundledModuleWithRegistry(
+		const executionResult = yield* runBundledModuleWithRegistry(
 					input.env,
 					callerContext,
 					{
@@ -508,16 +491,12 @@ export const runSavedPackageModuleOnce = Effect.fn(
 											'authorization.authorize',
 											requireRunEmailRead,
 										)
-										const loaded = yield* legacy(
-											'email.getEmailMessageWithAttachmentsById',
-											() =>
-												getEmailMessageWithAttachmentsById({
+										const loaded = yield* getEmailMessageWithAttachmentsById({
 													env: input.env,
 													db: input.env.APP_DB,
 													userId: input.actor.orgId,
 													messageId,
-												}),
-										)
+												})
 										if (!loaded) {
 											return yield* Effect.fail(
 												new Error(`Email message not found: ${messageId}`),
@@ -573,17 +552,13 @@ export const runSavedPackageModuleOnce = Effect.fn(
 											'authorization.authorize',
 											requireRunEmailRead,
 										)
-										const attachment = yield* legacy(
-											'email.getEmailAttachmentById',
-											() =>
-												getEmailAttachmentById({
+										const attachment = yield* getEmailAttachmentById({
 													env: input.env,
 													db: input.env.APP_DB,
 													blobs: input.env.EMAIL_BLOBS,
 													userId: input.actor.orgId,
 													attachmentId,
-												}),
-										)
+												})
 										if (!attachment) {
 											return yield* Effect.fail(
 												new Error(
@@ -591,15 +566,11 @@ export const runSavedPackageModuleOnce = Effect.fn(
 												),
 											)
 										}
-										const message = yield* legacy(
-											'email.getInternalEmailMessageById',
-											() =>
-												getInternalEmailMessageById({
+										const message = yield* getInternalEmailMessageById({
 													env: input.env,
 													ownerId: input.actor.orgId,
 													messageId: attachment.messageId,
-												}),
-										)
+												})
 										if (!message) {
 											return yield* Effect.fail(
 												new Error(
@@ -633,8 +604,7 @@ export const runSavedPackageModuleOnce = Effect.fn(
 						packageInvokeDepth: input.runtimeInvokeDepth ?? 0,
 						waitUntil: input.waitUntil,
 					},
-				),
-		)
+				)
 		if (executionResult.error) {
 			return {
 				kind: 'failed' as const,

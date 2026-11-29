@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { resolveTransactionalSenderReplyTo } from '@kody-internal/shared/transactional-sender-reply-to.ts'
 import {
 	cloudflareCustomHeaderProblem,
@@ -430,10 +429,7 @@ const deliverReservedEmail = Effect.fn('system-outbound.deliverReservedEmail')(
 		onProviderCall()
 		const attempt2 = yield* Effect.result(
 			Effect.gen(function* () {
-				return yield* legacy(
-					'system-outbound.deliverReservedEmail.sendCloudflareEmail',
-					() =>
-						sendCloudflareEmail(
+				return yield* sendCloudflareEmail(
 							{
 								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 								apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
@@ -450,8 +446,7 @@ const deliverReservedEmail = Effect.fn('system-outbound.deliverReservedEmail')(
 								...(replyTo ? { replyTo } : {}),
 								...(input.headers ? { headers: input.headers } : {}),
 							},
-						),
-				)
+						)
 			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)
 		if (attempt2._tag === 'Failure') {

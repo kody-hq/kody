@@ -10,7 +10,6 @@
  * Nothing here touches D1 in production and nothing here throws.
  */
 
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import {
 	repoPushQueueAttemptsHeader,
@@ -159,8 +158,7 @@ export const recordReceivePackMetrics = Effect.fn(
 	const { metrics, evaluation } = input
 	yield* Effect.all(
 		[
-			legacy('recordUsage', () =>
-				recordUsage(input.env, {
+			recordUsage(input.env, {
 					userId: input.ownerId,
 					eventType: 'git_push',
 					entityId: metrics.path,
@@ -171,15 +169,12 @@ export const recordReceivePackMetrics = Effect.fn(
 					queueDepth: metrics.queueDepth,
 					attempts: metrics.attempts,
 				}),
-			),
 			evaluation
-				? legacy('recordRepoPushOwnersFlagExposure', () =>
-						recordRepoPushOwnersFlagExposure({
+				? recordRepoPushOwnersFlagExposure({
 							env: input.env,
 							ownerId: input.ownerId,
 							evaluation,
-						}),
-					)
+						})
 				: Effect.void,
 		],
 		{ concurrency: 'unbounded' },

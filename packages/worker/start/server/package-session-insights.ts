@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 export const loadPackageSessionInsights = createServerFn({ method: 'GET' })
@@ -55,9 +54,7 @@ export const loadPackageSessionInsights = createServerFn({ method: 'GET' })
 				const bindings = getEnv(env)
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				setResponseHeader('Cache-Control', 'no-store')
-				const result = yield* legacy('readPackageSessionInsightsData', () =>
-					readPackageSessionInsightsData(getRequest(), data, bindings),
-				)
+				const result = yield* readPackageSessionInsightsData(getRequest(), data, bindings)
 				if (result.status === 401)
 					return yield* Effect.fail(redirect({ href: '/login' }))
 				if (result.status === 404) return yield* Effect.fail(notFound())

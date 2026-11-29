@@ -7,7 +7,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { kv, d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import {
@@ -79,7 +78,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const readsCredentialVisitorCall = Effect.fn(
 	'admin-package-credential-supplier-report.readsCredentialVisitorCall',
 )(function* (source: string) {
-	const parsed = yield* legacy('parseModule', () => parseModule(source))
+	const parsed = yield* parseModule(source)
 	if (!parsed) return false
 	let found = false
 	walkAst(parsed, (node) => {
@@ -108,9 +107,7 @@ export const analyzePackageCredentialSupplierSource = Effect.fn(
 	'admin-package-credential-supplier-report.analyzePackageCredentialSupplierSource',
 )(function* (input: { files: Record<string, string>; manifestPath: string }) {
 	let callsCredentialVisitor = false
-	for (const path of yield* legacy('listScannableModulePaths', () =>
-		listScannableModulePaths(input.files),
-	)) {
+	for (const path of yield* listScannableModulePaths(input.files)) {
 		const source = input.files[path]
 		if (source && (yield* readsCredentialVisitorCall(source))) {
 			callsCredentialVisitor = true
@@ -223,24 +220,20 @@ export const scanPackageCredentialSupplierReportStep = Effect.fn(
 	state: ReportState
 	limit: number
 }) {
-	const packages = yield* legacy('listSavedPackagesPage', () =>
-		listSavedPackagesPage(input.env.APP_DB, {
+	const packages = yield* listSavedPackagesPage(input.env.APP_DB, {
 			afterId: input.state.cursor,
 			limit: input.limit + 1,
-		}),
-	)
+		})
 	const page = packages.slice(0, input.limit)
 	for (const savedPackage of page) {
 		const packageCounts = emptyCounts()
 		yield* Effect.gen(function* () {
-			const loaded = yield* legacy('loadPackageSourceBySourceId', () =>
-				loadPackageSourceBySourceId({
+			const loaded = yield* loadPackageSourceBySourceId({
 					env: input.env,
 					baseUrl: input.baseUrl,
 					userId: savedPackage.userId,
 					sourceId: savedPackage.sourceId,
-				}),
-			)
+				})
 			const analysis = yield* analyzePackageCredentialSupplierSource({
 				files: loaded.files,
 				manifestPath: loaded.source.manifest_path,

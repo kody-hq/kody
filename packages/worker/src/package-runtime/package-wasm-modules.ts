@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { kv, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
@@ -114,7 +113,7 @@ const assertWasmSha256 = Effect.fnUntraced(function* (
 	bytes: ArrayBuffer,
 	sha256: string,
 ) {
-	const actual = yield* legacy('sha256Hex', () => sha256Hex(bytes))
+	const actual = yield* sha256Hex(bytes)
 	if (actual !== sha256) {
 		return yield* Effect.fail(
 			new Error(
@@ -137,7 +136,7 @@ export const writeWasmModuleRecord = Effect.fn(
 	bytes: ArrayBuffer
 	records: WasmModuleRecords
 }): Effect.fn.Return<SerializedWasmModuleRef, unknown> {
-	const sha256 = yield* legacy('sha256Hex', () => sha256Hex(input.bytes))
+	const sha256 = yield* sha256Hex(input.bytes)
 	if (input.records[sha256]) return { sha256 }
 	const denied = yield* loadPackageWasmDeniedSha256s(input.env)
 	yield* Effect.try({

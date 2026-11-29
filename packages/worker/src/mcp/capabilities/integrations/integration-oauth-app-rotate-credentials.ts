@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -54,13 +53,11 @@ export const integrationOauthAppRotateCredentialsCapability =
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				yield* authorizeIntegrationOrgWide(ctx, 'integration:write')
-				const existing = yield* legacy('getOauthApp', () =>
-					getOauthApp({
+				const existing = yield* getOauthApp({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						slug: args.slug,
-					}),
-				)
+					})
 				if (!existing) {
 					return yield* Effect.fail(
 						new Error(
@@ -68,20 +65,16 @@ export const integrationOauthAppRotateCredentialsCapability =
 						),
 					)
 				}
-				const rotated = yield* legacy('rotateOauthAppClientCredentials', () =>
-					rotateOauthAppClientCredentials({
+				const rotated = yield* rotateOauthAppClientCredentials({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						slug: args.slug,
 						clientId: args.clientId,
-					}),
-				)
-				const joined = yield* legacy('listJoinedIntegrations', () =>
-					listJoinedIntegrations({
+					})
+				const joined = yield* listJoinedIntegrations({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
-					}),
-				)
+					})
 				const connections = joined
 					.filter(
 						(entry) => entry.lane === 'user' && entry.app.slug === rotated.slug,

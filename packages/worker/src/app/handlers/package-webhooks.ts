@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -60,43 +59,28 @@ const authorizePackageWebhooks = Effect.fn(
 	params: { username: string; kodyId: string },
 	env: Env,
 ) {
-	const user = yield* legacy(
-		'package-webhooks.authorizePackageWebhooks.readAuthenticatedAppUser',
-		() => readAuthenticatedAppUser(request, env),
-	)
+	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) {
 		return { status: 401 as const, error: 'Unauthorized.' as const }
 	}
 	const notFound = { status: 404 as const, error: 'Package not found.' }
-	const binding = yield* legacy(
-		'package-webhooks.authorizePackageWebhooks.loadOrgBindingForSlug',
-		() =>
-			loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, params.username),
-	)
+	const binding = yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, params.username)
 	if (!binding) return notFound
-	const savedPackage = yield* legacy(
-		'package-webhooks.authorizePackageWebhooks.resolveSavedPackage',
-		() =>
-			resolveSavedPackage({
+	const savedPackage = yield* resolveSavedPackage({
 				db: env.APP_DB,
 				userId: binding.org.id,
 				packageIdOrKodyId: params.kodyId.trim(),
-			}),
-	)
+			})
 	if (!savedPackage) return notFound
 	const boundRequest = deriveRequestContext({
 		user: user.mcpUser,
 		source: { kind: 'session' },
 		orgBinding: binding,
 	})
-	const access = yield* legacy(
-		'package-webhooks.authorizePackageWebhooks.computeEffectivePermissions',
-		() =>
-			computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 				env,
 				request: boundRequest,
-			}),
-	)
+			})
 	const resource = packageResource(savedPackage)
 	if (!checkPermission(access, 'package:read', resource).allowed) {
 		return notFound
@@ -126,16 +110,12 @@ export const readPackageWebhooksData = Effect.fn(
 	if (access.status !== 200) return access
 	return {
 		status: 200 as const,
-		data: yield* legacy(
-			'package-webhooks.readPackageWebhooksData.loadPackageWebhooksData',
-			() =>
-				loadPackageWebhooksData({
+		data: yield* loadPackageWebhooksData({
 					env,
 					requestUrl: request.url,
 					user: access.user,
 					kodyId: access.packageKodyId,
 				}),
-		),
 	}
 })
 
@@ -155,25 +135,18 @@ export function mintPackageWebhook(input: PackageWebhookInput) {
 		Effect.fnUntraced(function* (target) {
 			if (
 				!input.createInstance &&
-				(yield* legacy(
-					'package-webhooks.mintPackageWebhook.isWebhookUrlMinted',
-					() => isWebhookUrlMinted(target),
-				))
+				(yield* isWebhookUrlMinted(target))
 			)
 				return yield* Effect.fail(
 					new McpCallerError(
 						'This webhook already has a URL. Rotate it to issue a new one, or mint another URL with a label.',
 					),
 				)
-			const minted = yield* legacy(
-				'package-webhooks.mintPackageWebhook.mintWebhookUrlForUser',
-				() =>
-					mintWebhookUrlForUser({
+			const minted = yield* mintWebhookUrlForUser({
 						...target,
 						createInstance: input.createInstance === true,
 						instanceLabel: input.instanceLabel?.trim() || null,
-					}),
-			)
+					})
 			return {
 				revealed: yield* revealForUi({
 					...target,
@@ -189,10 +162,7 @@ export function rotatePackageWebhook(input: PackageWebhookInput) {
 		input,
 		'rotate',
 		Effect.fnUntraced(function* (target) {
-			const { approvalUrl, endpointId } = yield* legacy(
-				'package-webhooks.rotatePackageWebhook.rotateWebhookUrlForUser',
-				() => rotateWebhookUrlForUser(target),
-			)
+			const { approvalUrl, endpointId } = yield* rotateWebhookUrlForUser(target)
 			return {
 				revealed: yield* revealForUi({ ...target, endpointId }),
 				approvalUrl,
@@ -231,10 +201,7 @@ export const removeOrphanedPackageWebhookEndpoint = Effect.fn(
 	const { user, packageKodyId } = access
 	const endpointId = input.endpointId.trim()
 	const audit = (result: 'success' | 'failure', reason?: string) =>
-		legacy(
-			'package-webhooks.removeOrphanedPackageWebhookEndpoint.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'webhook_endpoint_delete',
@@ -247,14 +214,10 @@ export const removeOrphanedPackageWebhookEndpoint = Effect.fn(
 						`endpoint=${endpointId}`,
 						...(reason ? [reason] : []),
 					].join(' '),
-				}),
-		)
+				})
 	const failure = 'Unable to remove the webhook URL.'
 	return yield* Effect.gen(function* () {
-		const removed = yield* legacy(
-			'package-webhooks.removeOrphanedPackageWebhookEndpoint.deleteOrphanedWebhookEndpointForUser',
-			() =>
-				deleteOrphanedWebhookEndpointForUser({
+		const removed = yield* deleteOrphanedWebhookEndpointForUser({
 					env,
 					request: user.request,
 					baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
@@ -264,8 +227,7 @@ export const removeOrphanedPackageWebhookEndpoint = Effect.fn(
 					}),
 					kodyId: packageKodyId,
 					endpointId,
-				}),
-		)
+				})
 		yield* audit('success', `webhook=${removed.name}`)
 		const payload: PackageWebhooksActionPayload = { ok: true }
 		return operationResult(payload)
@@ -341,8 +303,7 @@ const changePackageWebhook = Effect.fn('package-webhooks.changePackageWebhook')(
 
 		const audit = (result: 'success' | 'failure', reason?: string) =>
 			Effect.forkDetach(
-				legacy('package-webhooks.runWebhookAction.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'account',
 						action: auditActionFor(intent),
@@ -358,7 +319,6 @@ const changePackageWebhook = Effect.fn('package-webhooks.changePackageWebhook')(
 							...(reason ? [reason] : []),
 						].join(' '),
 					}),
-				),
 				{ startImmediately: true },
 			)
 
@@ -416,10 +376,7 @@ const revealForUi = Effect.fn('package-webhooks.revealForUi')(
 		requestUrl: string
 		endpointId?: string | null
 	}): Effect.fn.Return<PackageWebhookRevealedUrl, unknown> {
-		const revealed = yield* legacy(
-			'package-webhooks.revealForUi.revealWebhookUrlForWebsite',
-			() =>
-				revealWebhookUrlForWebsite({
+		const revealed = yield* revealWebhookUrlForWebsite({
 					env: input.env,
 					userId: input.userId,
 					email: input.email,
@@ -430,8 +387,7 @@ const revealForUi = Effect.fn('package-webhooks.revealForUi')(
 						webhookName: input.webhookName,
 						endpointId: input.endpointId,
 					},
-				}),
-		)
+				})
 		return {
 			id: packageWebhookItemId({
 				packageKodyId: input.packageKodyId,

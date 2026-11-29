@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -262,9 +261,7 @@ export const prepareStagedPackageCheckUpload = Effect.fn(
 	})
 	const artifactRunner = createIsolatedArtifactRebuildRunner(input.env)
 	const artifactStagingKey = artifactRunner
-		? yield* legacy('artifactRunner.stage', () =>
-				artifactRunner.stage({ userId, sourceFiles: parsed.tree.files }),
-			)
+		? yield* artifactRunner.stage({ userId, sourceFiles: parsed.tree.files })
 		: null
 	return {
 		ok: true,

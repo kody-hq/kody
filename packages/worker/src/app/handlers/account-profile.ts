@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type { ProfileVisibility } from '#universal/loader-data.ts'
 import {
@@ -78,10 +77,7 @@ export const saveAccountProfile = Effect.fn(
 
 	if (hasProfileFields) {
 		yield* Effect.gen(function* () {
-			yield* legacy(
-				'account-profile.saveAccountProfile.updateCommunityProfile',
-				() =>
-					updateCommunityProfile({
+			yield* updateCommunityProfile({
 						env,
 						numericUserId: user.userId,
 						...(displayName !== undefined ? { displayName } : {}),
@@ -89,8 +85,7 @@ export const saveAccountProfile = Effect.fn(
 						...(profileVisibility !== undefined
 							? { visibility: profileVisibility }
 							: {}),
-					}),
-			)
+					})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -105,8 +100,7 @@ export const saveAccountProfile = Effect.fn(
 		)
 
 		yield* Effect.forkDetach(
-			legacy('account-profile.saveAccountProfile.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'update_profile',
@@ -115,7 +109,6 @@ export const saveAccountProfile = Effect.fn(
 					ip: requestIp,
 					path: new URL(request.url).pathname,
 				}),
-			),
 			{ startImmediately: true },
 		)
 	}

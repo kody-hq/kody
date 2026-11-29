@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { createOauthSignupAccount } from './oauth-signup-account.ts'
@@ -64,16 +63,10 @@ export const completeOauthPendingSignup = Effect.fn(
 }) {
 	setOauthPendingSignupSecret(env.COOKIE_SECRET)
 	const secure = isSecureRequest(request)
-	const clearPending = yield* legacy(
-		'oauth-pending-signup-operations.completeOauthPendingSignup.destroyOauthPendingSignupCookie',
-		() => destroyOauthPendingSignupCookie(secure),
-	)
+	const clearPending = yield* destroyOauthPendingSignupCookie(secure)
 	const requestIp = getRequestIp(request) ?? undefined
 	const url = new URL(request.url)
-	const { session } = yield* legacy(
-		'oauth-pending-signup-operations.completeOauthPendingSignup.readAuthSessionResult',
-		() => readAuthSessionResult(request),
-	)
+	const { session } = yield* readAuthSessionResult(request)
 
 	if (session) {
 		return authOperationResult(
@@ -86,16 +79,10 @@ export const completeOauthPendingSignup = Effect.fn(
 		)
 	}
 
-	const pending = yield* legacy(
-		'oauth-pending-signup-operations.completeOauthPendingSignup.readOauthPendingSignup',
-		() => readOauthPendingSignup(request),
-	)
+	const pending = yield* readOauthPendingSignup(request)
 	if (!pending) {
 		yield* Effect.forkDetach(
-			legacy(
-				'oauth-pending-signup-operations.completeOauthPendingSignup.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'oauth_signup',
@@ -104,7 +91,6 @@ export const completeOauthPendingSignup = Effect.fn(
 						path: url.pathname,
 						reason: 'pending_missing_or_expired',
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return authOperationResult(
@@ -126,16 +112,10 @@ export const completeOauthPendingSignup = Effect.fn(
 				: ''
 	if (
 		!csrf ||
-		!(yield* legacy(
-			'oauth-pending-signup-operations.completeOauthPendingSignup.timingSafeEqualString',
-			() => timingSafeEqualString(csrf, pending.csrf),
-		))
+		!(yield* timingSafeEqualString(csrf, pending.csrf))
 	) {
 		yield* Effect.forkDetach(
-			legacy(
-				'oauth-pending-signup-operations.completeOauthPendingSignup.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'oauth_signup',
@@ -145,7 +125,6 @@ export const completeOauthPendingSignup = Effect.fn(
 						path: url.pathname,
 						reason: 'pending_csrf_mismatch',
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return authOperationResult(
@@ -204,10 +183,7 @@ export const completeOauthPendingSignup = Effect.fn(
 			)
 		}
 		yield* Effect.forkDetach(
-			legacy(
-				'oauth-pending-signup-operations.completeOauthPendingSignup.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'oauth_signup',
@@ -217,7 +193,6 @@ export const completeOauthPendingSignup = Effect.fn(
 						path: url.pathname,
 						reason: created.reason,
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return authOperationResult(
@@ -244,24 +219,17 @@ export const completeOauthPendingSignup = Effect.fn(
 
 	if (yield* isTwoFactorEnabled(env.APP_DB, created.user.id)) {
 		setVerifySessionSecret(env.COOKIE_SECRET)
-		const verifyCookie = yield* legacy(
-			'oauth-pending-signup-operations.completeOauthPendingSignup.createVerifySessionCookie',
-			() =>
-				createVerifySessionCookie(
+		const verifyCookie = yield* createVerifySessionCookie(
 					{
 						stableUserId,
 						email: created.user.email,
 						rememberMe: false,
 					},
 					secure,
-				),
-		)
+				)
 		appendCookies(headers, [
 			verifyCookie,
-			yield* legacy(
-				'oauth-pending-signup-operations.completeOauthPendingSignup.destroyAuthCookie',
-				() => destroyAuthCookie(secure),
-			),
+			yield* destroyAuthCookie(secure),
 		])
 		appendCookies(headers, [
 			serializeReferralCookie({ code: null, secure }),
@@ -279,32 +247,20 @@ export const completeOauthPendingSignup = Effect.fn(
 		)
 	}
 
-	const sessionCookie = yield* legacy(
-		'oauth-pending-signup-operations.completeOauthPendingSignup.createAuthCookie',
-		() =>
-			createAuthCookie(
+	const sessionCookie = yield* createAuthCookie(
 				{ stableUserId, email: created.user.email, rememberMe: false },
 				secure,
-			),
-	)
+			)
 	yield* touchLastActiveAt(env.APP_DB, { stableUserId })
 	yield* Effect.gen(function* () {
-		const value1 = yield* legacy(
-			'oauth-pending-signup-operations.completeOauthPendingSignup.loadPersonalOrgIdForPerson',
-			() =>
-				loadPersonalOrgIdForPerson(
+		const value1 = yield* loadPersonalOrgIdForPerson(
 					env.APP_DB,
 					personIdFromStored(created.user.stable_user_id),
-				),
-		)
-		return yield* legacy(
-			'oauth-pending-signup-operations.completeOauthPendingSignup.reconcileSignupWelcomeCreditsIfPending',
-			() =>
-				reconcileSignupWelcomeCreditsIfPending({
+				)
+		return yield* reconcileSignupWelcomeCreditsIfPending({
 					db: env.APP_DB,
 					userId: value1,
-				}),
-		)
+				})
 	})
 	appendCookies(headers, [
 		sessionCookie,
@@ -345,10 +301,7 @@ export const loadOauthPendingSignupPage = Effect.fn(
 }) {
 	setOauthPendingSignupSecret(env.COOKIE_SECRET)
 	const secure = isSecureRequest(request)
-	const { session } = yield* legacy(
-		'oauth-pending-signup-operations.loadOauthPendingSignupPage.readAuthSessionResult',
-		() => readAuthSessionResult(request),
-	)
+	const { session } = yield* readAuthSessionResult(request)
 	if (session) {
 		return {
 			ok: false as const,
@@ -357,19 +310,13 @@ export const loadOauthPendingSignupPage = Effect.fn(
 		}
 	}
 
-	const pending = yield* legacy(
-		'oauth-pending-signup-operations.loadOauthPendingSignupPage.readOauthPendingSignup',
-		() => readOauthPendingSignup(request),
-	)
+	const pending = yield* readOauthPendingSignup(request)
 	if (!pending) {
 		return {
 			ok: false as const,
 			code: 'pending_expired' as const,
 			redirectTo: buildSignupRestartPath(fallbackRedirectTo),
-			clearCookie: yield* legacy(
-				'oauth-pending-signup-operations.loadOauthPendingSignupPage.destroyOauthPendingSignupCookie',
-				() => destroyOauthPendingSignupCookie(secure),
-			),
+			clearCookie: yield* destroyOauthPendingSignupCookie(secure),
 		}
 	}
 

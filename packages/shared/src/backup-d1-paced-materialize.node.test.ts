@@ -61,9 +61,7 @@ async function restoreInto(
 				chain,
 				unit,
 				maxChunkBytes: 1024,
-				importChunk: async (sql) => {
-					db.exec(sql)
-				},
+				importChunk: (sql) => Effect.sync(() => db.exec(sql)),
 			}),
 		)
 		rows += result.rows
@@ -195,7 +193,7 @@ test('a corrupt base part fails the unit instead of restoring it', async () => {
 				chain,
 				unit: { kind: 'base', table: pacedTestTable, partStart: 1, partEnd: 2 },
 				maxChunkBytes: 1024,
-				importChunk: async () => {},
+				importChunk: () => Effect.void,
 			}),
 		),
 	).rejects.toThrow()

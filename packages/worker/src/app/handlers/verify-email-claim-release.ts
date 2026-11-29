@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
@@ -48,22 +47,15 @@ export const executeVerifyEmailClaimRelease = Effect.fn(
 	env: Env
 	token: string | null
 }): Effect.fn.Return<EmailVerificationResult, unknown> {
-	const result = yield* legacy(
-		'verify-email-claim-release.executeVerifyEmailClaimRelease.verifyEmailClaimReleaseToken',
-		() =>
-			verifyEmailClaimReleaseToken({
+	const result = yield* verifyEmailClaimReleaseToken({
 				db: env.APP_DB,
 				token: token,
-			}),
-	)
+			})
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
 		yield* Effect.forkDetach(
-			legacy(
-				'verify-email-claim-release.executeVerifyEmailClaimRelease.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'account',
 						action: 'email_claim_release_verify',
@@ -72,7 +64,6 @@ export const executeVerifyEmailClaimRelease = Effect.fn(
 						path: '/verify-email-claim-release',
 						reason: result.reason,
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return {
@@ -84,10 +75,7 @@ export const executeVerifyEmailClaimRelease = Effect.fn(
 	}
 
 	yield* Effect.forkDetach(
-		legacy(
-			'verify-email-claim-release.executeVerifyEmailClaimRelease.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'email_claim_release_verify',
@@ -98,7 +86,6 @@ export const executeVerifyEmailClaimRelease = Effect.fn(
 						? 'deleted_account_superseded'
 						: 'released',
 				}),
-		),
 		{ startImmediately: true },
 	)
 	if (result.supersededDeletedAccount) {

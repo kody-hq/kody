@@ -1,6 +1,5 @@
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -115,16 +114,12 @@ const loadDeclaredWebhookIfPresent = Effect.fn(
 	savedPackage: SavedPackageRecord
 	webhookName: string
 }): Effect.fn.Return<PackageWebhookManifestEntry | null, unknown> {
-	const loaded = yield* legacy(
-		'package-registry.loadPackageManifestBySourceId',
-		() =>
-			loadPackageManifestBySourceId({
+	const loaded = yield* loadPackageManifestBySourceId({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.userId,
 				sourceId: input.savedPackage.sourceId,
-			}),
-	).pipe(
+			}).pipe(
 		Effect.catch(() =>
 			Effect.fail(
 				new McpCallerError(
@@ -194,12 +189,10 @@ const authorizeApplyRequest = Effect.fn('webhooks.apply.authorizeApplyRequest')(
 		}
 		if (secretName) {
 			const host = normalizeHost(new URL(input.url).hostname)
-			const resolved = yield* legacy('credentials.resolveCredential', () =>
-				resolveCredential({
+			const resolved = yield* resolveCredential({
 					...credentialInput,
 					credential: { use: 'webhook-secret', name: secretName },
-				}),
-			)
+				})
 			if (!resolved.found || !resolved.value) {
 				return yield* Effect.fail(
 					new McpCallerError(
@@ -267,16 +260,14 @@ const authorizeApplyRequest = Effect.fn('webhooks.apply.authorizeApplyRequest')(
 			catch: (error) => error,
 		})
 		const readToken = Effect.fn('webhooks.apply.readToken')(function* () {
-			const token = yield* legacy('credentials.resolveCredential', () =>
-				resolveCredential({
+			const token = yield* resolveCredential({
 					...credentialInput,
 					credential: {
 						use: 'integration-token',
 						name: integrationName,
 						packageKodyId: input.packageKodyId,
 					},
-				}),
-			)
+				})
 			if (!token) {
 				return yield* Effect.fail(
 					new McpCallerError(
@@ -300,8 +291,7 @@ const authorizeApplyRequest = Effect.fn('webhooks.apply.authorizeApplyRequest')(
 			authorization,
 			retryAuthorization: () =>
 				Effect.gen(function* () {
-					const refresh = yield* legacy('credentials.resolveCredential', () =>
-						resolveCredential({
+					const refresh = yield* resolveCredential({
 							...credentialInput,
 							credential: {
 								use: 'integration-refresh',
@@ -310,8 +300,7 @@ const authorizeApplyRequest = Effect.fn('webhooks.apply.authorizeApplyRequest')(
 								packageKodyId: input.packageKodyId,
 								waitUntil: input.waitUntil,
 							},
-						}),
-					)
+						})
 					return refresh.refreshed ? yield* readToken() : null
 				}),
 		}

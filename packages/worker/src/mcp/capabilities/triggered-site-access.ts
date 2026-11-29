@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -71,12 +70,10 @@ export const assertTriggeredRunCanAccessSiteCapability = Effect.fn(
 	const { capability, trigger } = input
 	const actor = input.callerContext.request?.actor
 	const access = actor
-		? yield* legacy('getActiveStableUserRolesAndPermissions', () =>
-				getActiveStableUserRolesAndPermissions(
+		? yield* getActiveStableUserRolesAndPermissions(
 					input.env.APP_DB,
 					String(actor.userId),
-				),
-			)
+				)
 		: null
 	const denial =
 		describeDenial(access, capability, trigger) ??
@@ -88,15 +85,13 @@ export const assertTriggeredRunCanAccessSiteCapability = Effect.fn(
 				)
 			: null)
 	if (!denial) return
-	yield* legacy('recordMcpAuthDenial', () =>
-		recordMcpAuthDenial({
+	yield* recordMcpAuthDenial({
 			db: auditDatabaseFromEnv(input.env),
 			action: 'mcp_capability_denied',
 			reason: denial.reason,
 			email: input.callerContext.user?.email,
 			path: capability.name,
-		}),
-	)
+		})
 	if (trigger.type === 'package-app') {
 		return yield* Effect.fail(
 			new PackageAppSiteAccessDeniedError(denial.message),
@@ -236,8 +231,7 @@ export const auditTriggeredSiteCapabilityCall = Effect.fn(
 	].join(';')
 	const email = yield* resolveTriggeredSiteAuditEmail(input.env, callerContext)
 	const audit = (result: 'success' | 'failure', detail?: string) =>
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'admin',
 				action: input.capabilityName,
@@ -245,8 +239,7 @@ export const auditTriggeredSiteCapabilityCall = Effect.fn(
 				email,
 				path: '/mcp',
 				reason: detail ? `${reason};error=${detail}` : reason,
-			}),
-		)
+			})
 	return yield* Effect.suspend(run).pipe(
 		Effect.tap(() => audit('success')),
 		Effect.catchCause((cause) => {

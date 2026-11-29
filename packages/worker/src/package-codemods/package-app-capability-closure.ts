@@ -1,6 +1,5 @@
 import * as Result from 'effect/Result'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outbound,
@@ -54,9 +53,7 @@ const countComputedImports = Effect.fn(
 	'package-app-capability-closure.countComputedImports',
 )(function* (source: string) {
 	return yield* Effect.gen(function* () {
-		return (yield* legacy('collectModuleImportNodes', () =>
-			collectModuleImportNodes(source),
-		)).dynamicImportExpressions.filter((node) => node.literalSpecifier == null)
+		return (yield* collectModuleImportNodes(source)).dynamicImportExpressions.filter((node) => node.literalSpecifier == null)
 			.length
 	}).pipe(
 		Effect.catchCause(() =>
@@ -91,9 +88,7 @@ export const scanPackageAppImportClosure = Effect.fn(
 
 	const queueImportsFrom = (source: string) =>
 		Effect.gen(function* () {
-			const specifiers = yield* legacy('collectBundlerResolvedSpecifiers', () =>
-				collectBundlerResolvedSpecifiers(source),
-			)
+			const specifiers = yield* collectBundlerResolvedSpecifiers(source)
 			if (specifiers == null) {
 				unresolvedImports += 1
 				return []
@@ -107,9 +102,7 @@ export const scanPackageAppImportClosure = Effect.fn(
 			return relative
 		})
 
-	for (const path of yield* legacy('listScannableModulePaths', () =>
-		listScannableModulePaths(input.appFiles),
-	)) {
+	for (const path of yield* listScannableModulePaths(input.appFiles)) {
 		yield* queueImportsFrom(input.appFiles[path]!)
 	}
 
@@ -153,9 +146,7 @@ export const scanPackageAppImportClosure = Effect.fn(
 		}
 		const entry = resolvedExport.success
 		const modulePaths = new Set(
-			yield* legacy('listScannableModulePaths', () =>
-				listScannableModulePaths(dependency.files),
-			),
+			yield* listScannableModulePaths(dependency.files),
 		)
 		const queue = [entry]
 		while (queue.length > 0) {
@@ -167,7 +158,7 @@ export const scanPackageAppImportClosure = Effect.fn(
 			const parsed =
 				source == null
 					? null
-					: yield* legacy('parseModule', () => parseModule(source))
+					: yield* parseModule(source)
 			if (source == null || !parsed) {
 				unresolvedImports += 1
 				continue
@@ -236,7 +227,7 @@ const loadPlatformCapabilityNames = Effect.fn(
 		() => import('#mcp/capabilities/registry.ts'),
 		{ timeout: '30 seconds' },
 	).pipe(Effect.mapError(outboundCause))
-	const registry = yield* legacy('getStaticRegistry', () => getStaticRegistry())
+	const registry = yield* getStaticRegistry()
 	return Object.keys(registry.capabilityMap).sort()
 })
 

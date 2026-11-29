@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	callCapabilityAsWebsite,
@@ -122,23 +121,16 @@ export const loadExecutionContextsScope = Effect.fn(
 	user: AppUser
 	orgSlug: string
 }): Effect.fn.Return<ExecutionContextsScope | null, unknown> {
-	const binding = yield* legacy(
-		'execution-contexts.loadExecutionContextsScope.loadOrgBindingForSlug',
-		() =>
-			loadOrgBindingForSlug(
+	const binding = yield* loadOrgBindingForSlug(
 				input.env.APP_DB,
 				input.user.mcpUser.userId,
 				input.orgSlug,
-			),
-	)
+			)
 	if (!binding) return null
 	return {
 		ctx: websiteCapabilityContext({ ...input, orgBinding: binding }),
 		org: binding.org,
-		personal: yield* legacy(
-			'execution-contexts.loadExecutionContextsScope.isPersonalOrg',
-			() => isPersonalOrg(input.env.APP_DB, binding.org.id),
-		),
+		personal: yield* isPersonalOrg(input.env.APP_DB, binding.org.id),
 		binding,
 	}
 })
@@ -146,10 +138,7 @@ export const loadExecutionContextsScope = Effect.fn(
 export const executionContextsCapabilitiesAvailable = Effect.fn(
 	'execution-contexts.executionContextsCapabilitiesAvailable',
 )(function* () {
-	const registry = yield* legacy(
-		'execution-contexts.executionContextsCapabilitiesAvailable.getStaticRegistry',
-		() => getStaticRegistry(),
-	)
+	const registry = yield* getStaticRegistry()
 	return Object.values(executionContextCapabilityNames).every(
 		(name) => name in registry.capabilityMap,
 	)
@@ -161,17 +150,11 @@ const callCapability = Effect.fn('execution-contexts.callCapability')(
 		name: CapabilityName,
 		args: Record<string, unknown>,
 	): Effect.fn.Return<Record<string, unknown>, unknown> {
-		const registry = yield* legacy(
-			'execution-contexts.callCapability.getStaticRegistry',
-			() => getStaticRegistry(),
-		)
+		const registry = yield* getStaticRegistry()
 		const capability = registry.capabilityMap[name]
 		if (!capability)
 			return yield* Effect.fail(new ExecutionContextsUnavailableError())
-		const result = yield* legacy(
-			'execution-contexts.callCapability.callCapabilityAsWebsite',
-			() => callCapabilityAsWebsite(scope.ctx, capability, args),
-		)
+		const result = yield* callCapabilityAsWebsite(scope.ctx, capability, args)
 		return result && typeof result === 'object'
 			? (result as Record<string, unknown>)
 			: {}
@@ -432,21 +415,14 @@ export const loadExecutionContextsPageData = Effect.fn(
 	cursor: string | null
 }): Effect.fn.Return<ExecutionContextsPageData | { notFound: true }, unknown> {
 	const { env, user } = input
-	const pageOrg = yield* legacy(
-		'execution-contexts.loadExecutionContextsPageData.getOrgBySlug',
-		() => getOrgBySlug(env.APP_DB, input.orgSlug),
-	)
+	const pageOrg = yield* getOrgBySlug(env.APP_DB, input.orgSlug)
 	const enabled =
-		(yield* legacy(
-			'execution-contexts.loadExecutionContextsPageData.isFeatureEnabled',
-			() =>
-				isFeatureEnabled(
+		(yield* isFeatureEnabled(
 					env.APP_DB,
 					executionContextsFlagKey,
 					user.userId,
 					pageOrg ? { orgId: pageOrg.id } : null,
-				),
-		)) && (yield* executionContextsCapabilitiesAvailable())
+				)) && (yield* executionContextsCapabilitiesAvailable())
 	if (!enabled) return { enabled: false as const, orgSlug: input.orgSlug }
 	const scope = yield* loadExecutionContextsScope(input)
 	if (!scope) return { notFound: true as const }
@@ -482,14 +458,8 @@ export const loadExecutionContextsPageData = Effect.fn(
 					: Effect.succeed(null),
 				scope.personal || scope.binding.role == null
 					? Effect.succeed([])
-					: legacy(
-							'execution-contexts.loadExecutionContextsPageData.listTeams',
-							() => listTeams(env.APP_DB, scope.org.id),
-						),
-				legacy(
-					'execution-contexts.loadExecutionContextsPageData.listOrgsForPerson',
-					() => listOrgsForPerson(env.APP_DB, user.mcpUser.userId),
-				),
+					: listTeams(env.APP_DB, scope.org.id),
+				listOrgsForPerson(env.APP_DB, user.mcpUser.userId),
 				input.contextId
 					? loadMachineAccess(scope, input.contextId)
 					: Effect.succeed(null),
@@ -868,13 +838,9 @@ export const listExecutionContextRunsForUser = Effect.fn(
 		Effect.fnUntraced(function* (scope) {
 			// Run history filters on user ids; people type the handle they see.
 			const requester = input.requester
-				? yield* legacy(
-						'execution-contexts.listExecutionContextRunsForUser.resolvePersonId',
-						() =>
-							resolvePersonId(input.env.APP_DB, {
+				? yield* resolvePersonId(input.env.APP_DB, {
 								username: input.requester!.trim().replace(/^@/, ''),
-							}),
-					)
+							})
 				: undefined
 			const result = yield* callCapability(
 				scope,
@@ -1103,19 +1069,12 @@ const readMachineAccess = Effect.fn('execution-contexts.readMachineAccess')(
 		const viewerId = scope.ctx.callerContext.request?.actor?.userId ?? null
 		const profiles =
 			viewerId &&
-			(yield* legacy(
-				'execution-contexts.readMachineAccess.isProfilesEnabledFor',
-				() => isProfilesEnabledFor(db, viewerId, scope.org.id),
-			))
-				? yield* legacy(
-						'execution-contexts.readMachineAccess.listGrantableProfiles',
-						() =>
-							listGrantableProfiles({
+			(yield* isProfilesEnabledFor(db, viewerId, scope.org.id))
+				? yield* listGrantableProfiles({
 								db,
 								orgId: scope.org.id,
 								actingUserId: viewerId,
-							}),
-					)
+							})
 				: []
 		return {
 			canGrant: result.canGrant === true,

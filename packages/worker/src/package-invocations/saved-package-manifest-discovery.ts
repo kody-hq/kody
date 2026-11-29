@@ -1,5 +1,4 @@
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import {
 	loadPackageManifestForSource,
@@ -75,17 +74,13 @@ export const loadManifestsForSavedPackages = Effect.fn(
 > {
 	if (input.savedPackages.length === 0) return []
 
-	const sourcesAttempt = yield* legacy(
-		'package-registry.loadPackageSourceRowsForUser',
-		() =>
-			loadPackageSourceRowsForUser({
+	const sourcesAttempt = yield* loadPackageSourceRowsForUser({
 				env: input.env,
 				userId: input.userId,
 				sourceIds: input.savedPackages.map(
 					(savedPackage) => savedPackage.sourceId,
 				),
-			}),
-	).pipe(
+			}).pipe(
 		Effect.map((value) => ({ ok: true as const, value })),
 		Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
 	)
@@ -107,15 +102,11 @@ export const loadManifestsForSavedPackages = Effect.fn(
 					),
 				)
 			}
-			const loaded = yield* legacy(
-				'package-registry.loadPackageManifestForSource',
-				() =>
-					loadPackageManifestForSource({
+			const loaded = yield* loadPackageManifestForSource({
 						env: input.env as Env,
 						userId: input.userId,
 						source: toUnheldSourceView(source),
-					}),
-			)
+					})
 			return {
 				savedPackage,
 				manifest: loaded.manifest,

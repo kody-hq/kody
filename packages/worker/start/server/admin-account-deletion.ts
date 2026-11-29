@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -46,15 +45,11 @@ export const readAdminAccountDeletionSummary = createServerFn({ method: 'GET' })
 					)
 				return yield* withWebsiteRead({}, ({ env, user }) =>
 					Effect.gen(function* () {
-						return yield* legacy(
-							'readAdminAccountDeletionSummaryForActor',
-							() =>
-								readAdminAccountDeletionSummaryForActor({
+						return yield* readAdminAccountDeletionSummaryForActor({
 									env,
 									actor: actorFromUser(user),
 									stableUserId: data.stableUserId,
-								}),
-						)
+								})
 					}),
 				)
 			}),
@@ -76,15 +71,13 @@ export const deleteAdminUserAccount = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ env, user }) =>
 					Effect.gen(function* () {
-						return yield* legacy('deleteAdminUserAccount', () =>
-							deleteAdminUserAccount({
+						return yield* deleteAdminUserAccount({
 								env,
 								actor: actorFromUser(user),
 								stableUserId: data.stableUserId,
 								handleConfirmation: data.handleConfirmation,
 								acknowledge: data.acknowledge,
-							}),
-						)
+							})
 					}),
 				)
 			}),
@@ -132,12 +125,10 @@ export const loadAdminAccountDeletionApproval = createServerFn({
 						head: loadDocumentHead('adminAccountDeletion', data.returnTo),
 					}
 				}
-				const approval = yield* legacy('readAdminAccountDeletionApproval', () =>
-					readAdminAccountDeletionApproval({
+				const approval = yield* readAdminAccountDeletionApproval({
 						env: bindings,
 						approvalId: data.approvalId,
-					}),
-				)
+					})
 				return {
 					forbidden: false as const,
 					approval,
@@ -167,14 +158,12 @@ export const approveAdminAccountDeletion = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ env, user }) =>
 					Effect.gen(function* () {
-						return yield* legacy('approveAdminAccountDeletionForActor', () =>
-							approveAdminAccountDeletionForActor({
+						return yield* approveAdminAccountDeletionForActor({
 								env,
 								actor: actorFromUser(user),
 								approvalId: data.approvalId,
 								acknowledge: data.acknowledge,
-							}),
-						)
+							})
 					}),
 				)
 			}),

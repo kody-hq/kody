@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { deleteKvKeysByPrefix } from '../kv-delete.ts'
 import {
@@ -161,12 +160,10 @@ export const removePackageSkillsIndexEntries = Effect.fn(
 	'skills-index-cache.removePackageSkillsIndexEntries',
 )(function* (input: { env: Env; userId: string; packageId: string }) {
 	if (!hasPackageSkillsKv(input.env)) return
-	yield* legacy('deleteKvKeysByPrefix', () =>
-		deleteKvKeysByPrefix({
+	yield* deleteKvKeysByPrefix({
 			kv: getSkillsKv(input.env),
 			prefix: buildPackageSkillsIndexPrefix(input),
-		}),
-	)
+		})
 })
 
 /** Deletes every package skills index owned by a user (account deletion). */
@@ -174,10 +171,8 @@ export const deleteAllPackageSkillsIndexEntriesForUser = Effect.fn(
 	'skills-index-cache.deleteAllPackageSkillsIndexEntriesForUser',
 )(function* (input: { env: Env; userId: string }) {
 	if (!hasPackageSkillsKv(input.env)) return 0
-	return yield* legacy('deleteKvKeysByPrefix', () =>
-		deleteKvKeysByPrefix({
+	return yield* deleteKvKeysByPrefix({
 			kv: getSkillsKv(input.env),
 			prefix: `${skillsIndexCachePrefix}:v${packageSkillsIndexVersion}:${input.userId}:`,
-		}),
-	)
+		})
 })

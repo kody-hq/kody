@@ -8,7 +8,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
@@ -161,14 +160,12 @@ const loginsNeedingReconnect = Effect.fn(
 					row.login_reconnect_revision &&
 					encryptedValue &&
 					injectJson &&
-					(yield* legacy('storedCredentialRevision', () =>
-						storedCredentialRevision({
+					(yield* storedCredentialRevision({
 							encryptedValue,
 							configJson: row.config_json,
 							allowedHostsJson: row.allowed_hosts,
 							injectJson,
-						}),
-					)) === row.login_reconnect_revision
+						})) === row.login_reconnect_revision
 					? row.id
 					: null
 			}),
@@ -482,23 +479,15 @@ export const listCredentialsForViewer = Effect.fn(
 	const [secretScope, integrationScope, packageScope, orgRows, personal] =
 		yield* Effect.all(
 			[
-				legacy('loadResourceListScope', () =>
-					loadResourceListScope(input, 'secret:use', 'credential'),
-				),
-				legacy('loadResourceListScope', () =>
-					loadResourceListScope(input, 'integration:read', 'credential'),
-				),
-				legacy('loadResourceListScope', () =>
-					loadResourceListScope(input, 'package:read', 'package'),
-				),
+				loadResourceListScope(input, 'secret:use', 'credential'),
+				loadResourceListScope(input, 'integration:read', 'credential'),
+				loadResourceListScope(input, 'package:read', 'package'),
 				loadOwnerRows({ db, ownerId: orgId, ids: null, now }),
-				legacy('listPersonalCredentialCandidates', () =>
-					listPersonalCredentialCandidates({
+				listPersonalCredentialCandidates({
 						db,
 						actorPersonId: actor,
 						orgId: orgId as OwnerId,
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -532,9 +521,7 @@ export const listCredentialsForViewer = Effect.fn(
 			)
 		const personalRows = yield* loadOwnerRows({
 			db,
-			ownerId: yield* legacy('loadPersonalOrgIdForPerson', () =>
-				loadPersonalOrgIdForPerson(db, actor),
-			),
+			ownerId: yield* loadPersonalOrgIdForPerson(db, actor),
 			ids: personal.map((credential) => credential.id),
 			now,
 			runOrgId: orgId,

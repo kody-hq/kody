@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { authorizeEmailMessageChange } from '#worker/email/authorize-email-message.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -88,18 +87,15 @@ export const emailMessageClassifyCapability = defineDomainCapability(
 					classification: args.classification,
 					archived: args.archived,
 				}
-				const message = yield* legacy('authorizeEmailMessageChange', () =>
-					authorizeEmailMessageChange({
+				const message = yield* authorizeEmailMessageChange({
 						env: ctx.env,
 						request: ctx.callerContext.request,
 						ownerId,
 						messageId: args.message_id,
 						permission: 'email:write',
-					}),
-				)
+					})
 				const updated = message
-					? yield* legacy('setEmailMessageClassification', () =>
-							setEmailMessageClassification({
+					? yield* setEmailMessageClassification({
 								env: ctx.env,
 								db: ctx.env.APP_DB,
 								userId: ownerId,
@@ -113,19 +109,16 @@ export const emailMessageClassifyCapability = defineDomainCapability(
 											),
 										}),
 								archived: args.archived,
-							}),
-						)
+							})
 					: false
-				yield* legacy('auditUserEmailMessageTriage', () =>
-					auditUserEmailMessageTriage({
+				yield* auditUserEmailMessageTriage({
 						env: ctx.env,
 						actorEmail: user.email,
 						path: '/mcp',
 						result: updated ? 'success' : 'failure',
 						change,
 						outcome: updated ? undefined : 'not_found',
-					}),
-				)
+					})
 				if (!updated) {
 					return yield* Effect.fail(
 						new McpCallerError(`Email message not found: ${args.message_id}`),

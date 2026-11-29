@@ -67,19 +67,15 @@ export const loadAdminCodemodsData = Effect.fn(
 	// history is the moment stale `running` rows would mislead, so mark them
 	// `abandoned` right before listing.
 	const clockMs = yield* Clock.currentTimeMillis
-	yield* legacy('markAbandonedPackageCodemodRuns', () =>
-		markAbandonedPackageCodemodRuns(env.APP_DB, {
+	yield* markAbandonedPackageCodemodRuns(env.APP_DB, {
 			updatedBefore: new Date(
 				clockMs - staleRunningRunThresholdMs,
 			).toISOString(),
-		}),
-	)
+		})
 	const [codemods, runs] = yield* Effect.all(
 		[
 			legacy('resolve', () => Promise.resolve(listPackageCodemods())),
-			legacy('listPackageCodemodRuns', () =>
-				listPackageCodemodRuns(env.APP_DB, { limit: recentRunsLimit }),
-			),
+			listPackageCodemodRuns(env.APP_DB, { limit: recentRunsLimit }),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -337,9 +333,7 @@ export const adminCodemodsRun = Effect.fn(
 	url: URL
 	body: Record<string, unknown>
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(request, env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(request, env, 'admin')
 	if (!body || typeof body !== 'object') {
 		return yield* adminOperationFailure(
 			{ ok: false, error: 'Invalid request body.' },
@@ -353,8 +347,7 @@ export const adminCodemodsRun = Effect.fn(
 	}
 
 	const tried = yield* Effect.gen(function* () {
-		const result = yield* legacy('runPackageCodemodStep', () =>
-			runPackageCodemodStep({
+		const result = yield* runPackageCodemodStep({
 				env,
 				baseUrl: url.origin,
 				initiatedByUserId: actor.mcpUser.userId,
@@ -368,13 +361,11 @@ export const adminCodemodsRun = Effect.fn(
 				...(parsed.revertOfRunId
 					? { revertOfRunId: parsed.revertOfRunId }
 					: {}),
-			}),
-		)
+			})
 
 		const requestIp = getRequestIp(request) ?? undefined
 		yield* Effect.forkDetach(
-			legacy('logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'admin',
 					action: 'package_codemod_run_step',
@@ -391,7 +382,6 @@ export const adminCodemodsRun = Effect.fn(
 						`item_count=${result.items.length}`,
 					].join(';'),
 				}),
-			),
 			{ startImmediately: true },
 		)
 
@@ -428,9 +418,7 @@ export const adminCodemodsRunStop = Effect.fn(
 	url: URL
 	body: Record<string, unknown>
 }) {
-	const actor = yield* legacy('requireUserWithRole', () =>
-		requireUserWithRole(request, env, 'admin'),
-	)
+	const actor = yield* requireUserWithRole(request, env, 'admin')
 	if (!body || typeof body !== 'object') {
 		return yield* adminOperationFailure(
 			{ ok: false, error: 'Invalid request body.' },
@@ -444,9 +432,7 @@ export const adminCodemodsRunStop = Effect.fn(
 			400,
 		)
 	}
-	const run = yield* legacy('getPackageCodemodRunById', () =>
-		getPackageCodemodRunById(env.APP_DB, runId),
-	)
+	const run = yield* getPackageCodemodRunById(env.APP_DB, runId)
 	if (!run) {
 		return yield* adminOperationFailure(
 			{
@@ -461,17 +447,13 @@ export const adminCodemodsRunStop = Effect.fn(
 	}
 	// Conditional on the row still being `running` so a concurrent
 	// engine step that just completed the run is not overwritten.
-	const changed = yield* legacy('updatePackageCodemodRunStatus', () =>
-		updatePackageCodemodRunStatus(env.APP_DB, {
+	const changed = yield* updatePackageCodemodRunStatus(env.APP_DB, {
 			id: runId,
 			status: 'abandoned',
 			expectedStatus: 'running',
-		}),
-	)
+		})
 	if (changed === 0) {
-		const current = yield* legacy('getPackageCodemodRunById', () =>
-			getPackageCodemodRunById(env.APP_DB, runId),
-		)
+		const current = yield* getPackageCodemodRunById(env.APP_DB, runId)
 		return adminOperationResult({
 			ok: true,
 			runId,
@@ -480,8 +462,7 @@ export const adminCodemodsRunStop = Effect.fn(
 	}
 	const requestIp = getRequestIp(request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'admin',
 				action: 'package_codemod_run_stop',
@@ -491,7 +472,6 @@ export const adminCodemodsRunStop = Effect.fn(
 				path: url.pathname,
 				reason: `run_id=${runId};codemod_id=${run.codemodId};mode=${run.mode}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return adminOperationResult({ ok: true, runId, status: 'abandoned' })
@@ -510,16 +490,12 @@ export const readAdminCodemodRunItems = Effect.fn(
 	)
 	const [run, items] = yield* Effect.all(
 		[
-			legacy('getPackageCodemodRunById', () =>
-				getPackageCodemodRunById(env.APP_DB, input.runId),
-			),
-			legacy('listPackageCodemodRunItems', () =>
-				listPackageCodemodRunItems(env.APP_DB, {
+			getPackageCodemodRunById(env.APP_DB, input.runId),
+			listPackageCodemodRunItems(env.APP_DB, {
 					runId: input.runId,
 					afterId: input.afterId ?? null,
 					limit,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)

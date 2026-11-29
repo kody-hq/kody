@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { getStartRequestEnv } from './request-env.ts'
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
@@ -50,13 +49,11 @@ export const loadAccountDeviceSignIn = createServerFn({ method: 'GET' })
 				const env = getStartRequestEnv()
 				setAuthSessionSecret(env.COOKIE_SECRET)
 				setResponseHeader('Cache-Control', 'private, no-store')
-				return yield* legacy('loadAccountDeviceSignInView', () =>
-					loadAccountDeviceSignInView({
+				return yield* loadAccountDeviceSignInView({
 						request: getRequest(),
 						env,
 						error: new URLSearchParams(search).get('error'),
-					}),
-				)
+					})
 			}),
 		),
 	)

@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { handleWebhookIngressRequest } from '#worker/webhooks/http.ts'
 
 /**
@@ -14,10 +13,7 @@ export function createWebhookIngressHandler(env: Env) {
 	return ({ request }: { request: Request }) =>
 		runEdge(
 			Effect.gen(function* () {
-				return yield* legacy(
-					'webhook-ingress.createWebhookIngressHandler.handleWebhookIngressRequest',
-					() => handleWebhookIngressRequest(request, env),
-				)
+				return yield* handleWebhookIngressRequest(request, env)
 			}),
 		)
 }

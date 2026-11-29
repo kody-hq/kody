@@ -15,7 +15,6 @@ import {
 	CredentialClientError,
 	type CredentialClientPlacement,
 } from '#worker/credentials/credential-client.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createPackageAppCredentialAuthority } from '#worker/package-runtime/package-app-authority.ts'
 import { withLanding } from './secrets/echo-redaction.ts'
 import type { FetchGatewayProps } from './fetch-gateway.ts'
@@ -40,8 +39,7 @@ export function resolveCredentialClientPlacement(input: {
 	registerLogout?: (logout: () => Promise<void>) => void
 }) {
 	const inExecution = captureAsyncContext()
-	return legacy('applyCredentialClient', () =>
-		inExecution(() =>
+	return inExecution(() =>
 			applyCredentialClient({
 				env: input.env as Env,
 				request: input.props.request,
@@ -70,8 +68,7 @@ export function resolveCredentialClientPlacement(input: {
 				rejectedLoginSessionId: input.rejectedLoginSessionId ?? null,
 				registerLogout: input.registerLogout,
 			}),
-		),
-	)
+		)
 }
 
 /** The code's request with whatever the placement replaces taken out. */

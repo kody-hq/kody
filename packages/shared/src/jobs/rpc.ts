@@ -1,3 +1,4 @@
+import type * as Effect from 'effect/Effect'
 import type { PacedRestoreDrillCheckpoint } from '../backup-d1-paced-drill-alert.ts'
 import type { McpCallerContext } from '../chat.ts'
 import type { OwnerId } from '../owner-person-ids.ts'
@@ -20,7 +21,15 @@ import type {
  * store plus the JobManager Durable Object scheduling operations that used to
  * be direct DO RPC from the main worker.
  */
-export type JobsServiceContract = JobsStore & {
+type JobsStoreRpc = {
+	[K in keyof JobsStore]: JobsStore[K] extends (
+		...args: infer Args
+	) => Effect.Effect<infer Value, any, any>
+		? (...args: Args) => Promise<Value>
+		: never
+}
+
+export type JobsServiceContract = JobsStoreRpc & {
 	syncAlarm(input: {
 		userId: OwnerId
 	}): Promise<{ ok: true; userId: string; nextRunAt: string | null }>

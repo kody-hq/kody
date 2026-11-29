@@ -9,7 +9,6 @@ import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { emailD1 as d1 } from './outbound-d1.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { resolveRecipientMxProviders } from './mx-lookup.ts'
 import {
 	classifyRecipientDeliveryFailure,
@@ -158,16 +157,12 @@ export const prepareRejectingProviderUpserts = Effect.fn(
 		}
 	}
 
-	const mx = yield* legacy(
-		'rejecting-providers.prepareRejectingProviderUpserts.resolveRecipientMxProviders',
-		() =>
-			resolveRecipientMxProviders({
+	const mx = yield* resolveRecipientMxProviders({
 				db: input.db,
 				recipientOrDomain: input.recipient,
 				now: input.now,
 				fetchImpl: input.fetchImpl,
-			}),
-	)
+			})
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const nowIso = now.toISOString()
 	const statements = mx.providerKeys.map((providerKey) =>
@@ -233,16 +228,12 @@ export const clearRejectingProvidersForRecipient = Effect.fn(
 	if (active.length === 0) return [] satisfies Array<string>
 	const activeKeys = new Set(active.map((row) => row.providerKey))
 
-	const mx = yield* legacy(
-		'rejecting-providers.clearRejectingProvidersForRecipient.resolveRecipientMxProviders',
-		() =>
-			resolveRecipientMxProviders({
+	const mx = yield* resolveRecipientMxProviders({
 				db: input.db,
 				recipientOrDomain: input.recipient,
 				now: input.now,
 				fetchImpl: input.fetchImpl,
-			}),
-	)
+			})
 	const cleared: Array<string> = []
 	for (const providerKey of mx.providerKeys) {
 		if (!activeKeys.has(providerKey)) continue
@@ -277,16 +268,12 @@ export const findActiveRejectingProviderForRecipient = Effect.fn(
 	})
 	if (active.length === 0) return null satisfies string | null
 
-	const mx = yield* legacy(
-		'rejecting-providers.findActiveRejectingProviderForRecipient.resolveRecipientMxProviders',
-		() =>
-			resolveRecipientMxProviders({
+	const mx = yield* resolveRecipientMxProviders({
 				db: input.db,
 				recipientOrDomain: input.recipient,
 				now: input.now,
 				fetchImpl: input.fetchImpl,
-			}),
-	)
+			})
 	const activeKeys = new Set(active.map((row) => row.providerKey))
 	for (const providerKey of mx.providerKeys) {
 		if (activeKeys.has(providerKey)) return providerKey satisfies string | null

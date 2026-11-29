@@ -9,7 +9,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -418,21 +417,14 @@ const handleInvoicePaymentFailed = Effect.fn(
 						recipient: typeof target,
 					) {
 						yield* Effect.gen(function* () {
-							const resolved0 = yield* legacy(
-								'stripe-webhooks.sendOne.readSignupOrgSlug',
-								() => readSignupOrgSlug(input.env.APP_DB, orgId),
-							)
-							return yield* legacy(
-								'stripe-webhooks.sendOne.sendPaymentFailedEmail',
-								() =>
-									sendPaymentFailedEmail({
+							const resolved0 = yield* readSignupOrgSlug(input.env.APP_DB, orgId)
+							return yield* sendPaymentFailedEmail({
 										env: input.env,
 										email: recipient.email,
 										userId: recipient.userId,
 										orgSlug: resolved0,
 										day,
-									}),
-							)
+									})
 						})
 					})(target),
 			}).pipe(

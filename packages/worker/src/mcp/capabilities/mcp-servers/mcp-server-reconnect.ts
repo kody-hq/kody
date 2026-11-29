@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -64,25 +63,21 @@ export const mcpServerReconnectCapability = defineDomainCapability(
 					userId: ownerOrgId,
 					waitUntil: ctx.waitUntil,
 				})
-				const result = yield* legacy('reconnectServer', () =>
-					hub.reconnectServer({
+				const result = yield* hub.reconnectServer({
 						serverId: setting.id,
 						callbackUrl: oauth.callbackUrl,
 						actor: mcpOAuthAttemptActorFromIds({
 							ownerOrgId,
 							personId: ctx.callerContext.user?.userId,
 						}),
-					}),
-				)
-				yield* legacy('persistMcpServerLastErrorIfChanged', () =>
-					persistMcpServerLastErrorIfChanged({
+					})
+				yield* persistMcpServerLastErrorIfChanged({
 						env: ctx.env,
 						userId: ownerOrgId,
 						id: setting.id,
 						state: result.state,
 						lastError: result.lastError ?? null,
-					}),
-				)
+					})
 				return {
 					id: setting.id,
 					name: setting.name,

@@ -1,7 +1,6 @@
 // effect-edge: Promise callbacks required by existing integrations
 import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
@@ -276,10 +275,7 @@ const buildPublishedJobBundle = Effect.fn('service.buildPublishedJobBundle')(
 			() => import('#worker/package-runtime/module-graph.ts'),
 			{ timeout: outboundTimeoutMs.http },
 		).pipe(Effect.mapError(outboundCause))
-		return yield* legacy(
-			'service.buildPublishedJobBundle.buildKodyModuleBundle',
-			() => buildKodyModuleBundle(input),
-		)
+		return yield* buildKodyModuleBundle(input)
 	},
 )
 
@@ -299,10 +295,7 @@ const persistPublishedJobBundleArtifact = Effect.fn(
 		sourceId: string
 	} | null
 }) {
-	const row = yield* legacy(
-		'service.persistPublishedJobBundleArtifact.getEntitySourceById',
-		() => getEntitySourceById(input.env.APP_DB, input.sourceId),
-	)
+	const row = yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 	const source = row ? toServingSourceView(row) : null
 	if (!source?.published_commit) {
 		return null
@@ -337,10 +330,7 @@ const persistPublishedJobBundleArtifact = Effect.fn(
 		packageContext: input.packageContext ?? null,
 		createdAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 	}
-	yield* legacy(
-		'service.persistPublishedJobBundleArtifact.persistPublishedBundleArtifact',
-		() =>
-			persistPublishedBundleArtifact({
+	yield* persistPublishedBundleArtifact({
 				env: input.env,
 				userId: input.job.userId,
 				source,
@@ -352,8 +342,7 @@ const persistPublishedJobBundleArtifact = Effect.fn(
 				dependencies: bundle.dependencies,
 				dynamicDependencies: bundle.dynamicDependencies,
 				packageContext: input.packageContext ?? null,
-			}),
-	)
+			})
 	logJobSchedulerEvent({
 		event: 'job_bundle_build_completed',
 		userId: input.job.userId,
@@ -435,9 +424,7 @@ const executePublishedJobArtifact = Effect.fn(
 	idempotencyKey?: string | null
 }): Effect.fn.Return<ExecuteResult, unknown> {
 	const row = yield* Effect.catchCause(
-		legacy('service.executePublishedJobArtifact.getEntitySourceById', () =>
-			getEntitySourceById(input.env.APP_DB, input.job.sourceId),
-		),
+		getEntitySourceById(input.env.APP_DB, input.job.sourceId),
 		(cause) => Effect.fail(markPreExecutionTransientError(Cause.squash(cause))),
 	)
 	const source = row ? toServingSourceView(row) : null
@@ -500,10 +487,7 @@ const executePublishedJobArtifact = Effect.fn(
 				})
 		: null
 	return yield* Effect.map(
-		legacy(
-			'service.executePublishedJobArtifact.runBundledModuleWithRegistry',
-			() =>
-				runBundledModuleWithRegistry(
+		runBundledModuleWithRegistry(
 					input.env,
 					callerContext,
 					{
@@ -531,7 +515,6 @@ const executePublishedJobArtifact = Effect.fn(
 						waitUntil: input.waitUntil,
 					},
 				),
-		),
 		(result) => ({
 			...result,
 			logs: [...input.bypassLogs, ...(result.logs ?? [])],
@@ -549,10 +532,7 @@ export const createPackageJobCallerContext = Effect.fn(
 	userId: OwnerId
 	packageId: string
 }): Effect.fn.Return<PersistedJobCallerContext, unknown> {
-	const user = yield* legacy(
-		'service.createPackageJobCallerContext.resolveBackgroundMcpUser',
-		() => resolveBackgroundMcpUser(input.db, input.userId),
-	)
+	const user = yield* resolveBackgroundMcpUser(input.db, input.userId)
 	const wire = createMcpCallerContextWire({
 		baseUrl: input.baseUrl,
 		executionOrigin: 'background',
@@ -597,10 +577,7 @@ const resolveJobRunOrgBinding = Effect.fn('service.resolveJobRunOrgBinding')(
 		const org = { id: ownerIdFromStored(input.org.id), slug: input.org.slug }
 		const actor = backgroundRunBilledActor(input.source)
 		if (!actor) return { org, role: null }
-		const binding = yield* legacy(
-			'service.resolveJobRunOrgBinding.loadOrgBindingForOrg',
-			() => loadOrgBindingForOrg(input.db, actor.userId, org.id),
-		)
+		const binding = yield* loadOrgBindingForOrg(input.db, actor.userId, org.id)
 		if (!binding) {
 			return yield* Effect.fail(
 				new JobOrgAccessError(
@@ -671,14 +648,8 @@ export const syncPublishedPackageJobs = Effect.fn(
 		{ timeout: outboundTimeoutMs.http },
 	).pipe(Effect.mapError(outboundCause))
 	const loaded = input.commit
-		? yield* legacy(
-				'service.syncPublishedPackageJobs.loadPackageManifestBySourceId',
-				() => loadPackageManifestBySourceId({ ...input, commit: input.commit }),
-			)
-		: yield* legacy(
-				'service.syncPublishedPackageJobs.loadServingPackageManifestBySourceId',
-				() => loadServingPackageManifestBySourceId(input),
-			)
+		? yield* loadPackageManifestBySourceId({ ...input, commit: input.commit })
+		: yield* loadServingPackageManifestBySourceId(input)
 	const changed = yield* syncPackageJobsForPackage({
 		env: input.env,
 		userId: input.userId,
@@ -727,13 +698,9 @@ export const syncPackageJobsForPackage = Effect.fn(
 				return runEdge(
 					Effect.gen(function* () {
 						const desiredJobs = input.manifest.kody.jobs ?? {}
-						const existingRows = yield* legacy(
-							'service.syncPackageJobsForPackage.listJobsForUser',
-							() =>
-								jobsData(input.env).listJobsForUser({
+						const existingRows = yield* jobsData(input.env).listJobsForUser({
 									userId: input.userId,
-								}),
-						)
+								})
 						const packageRows = existingRows.filter(
 							(row) => row.source_id === input.sourceId,
 						)
@@ -776,31 +743,20 @@ export const syncPackageJobsForPackage = Effect.fn(
 											Effect.gen(function* () {
 												return Math.max(
 													0,
-													(yield* legacy(
-														'service.syncPackageJobsForPackage.countJobsForUser',
-														() =>
-															jobsData(input.env).countJobsForUser({
+													(yield* jobsData(input.env).countJobsForUser({
 																userId: input.userId,
-															}),
-													)) - jobsToRemove,
+															})) - jobsToRemove,
 												)
 											}),
 										),
 								}
-								return yield* legacy(
-									'service.syncPackageJobsForPackage.assertWithinEntitlement',
-									() => assertWithinEntitlement(argument1),
-								)
+								return yield* assertWithinEntitlement(argument1)
 							})
 						}
-						const entitlement = yield* legacy(
-							'service.syncPackageJobsForPackage.getCachedUserEntitlement',
-							() =>
-								getCachedUserEntitlement(input.env.APP_DB, {
+						const entitlement = yield* getCachedUserEntitlement(input.env.APP_DB, {
 									userId: input.userId,
 									email: entitlementEmailForOwner(callerContext, input.userId),
-								}),
-						)
+								})
 						const plan = entitlement.plan
 						for (const [jobName, definition] of Object.entries(desiredJobs)) {
 							const existing = existingByName.get(jobName)
@@ -845,10 +801,7 @@ export const syncPackageJobsForPackage = Effect.fn(
 							// job on republish — that re-fired Kent's morning-briefing
 							// crons after stamp migration (#3836).
 							if (!job.isCreate && !job.enabled) return
-							yield* legacy(
-								'service.ensureOwnerEnablement.ensureOwnerCronEnablementForJob',
-								() =>
-									ensureOwnerCronEnablementForJob({
+							yield* ensureOwnerCronEnablementForJob({
 										db: input.env.APP_DB,
 										orgId: input.userId,
 										jobId: job.id,
@@ -857,8 +810,7 @@ export const syncPackageJobsForPackage = Effect.fn(
 										enablerUserId: input.actorUserId,
 										enablerCredential: input.actorCredential ?? null,
 										now,
-									}),
-							)
+									})
 						})
 
 						// Flush in finally: jobs before a failing one already committed.
@@ -881,18 +833,14 @@ export const syncPackageJobsForPackage = Effect.fn(
 											existing.record.timezone === timezone &&
 											existing.record.enabled === enabled
 										if (schedulerStateMatches) {
-											const refreshed = yield* legacy(
-												'service.syncPackageJobsForPackage.refreshPackageJobIdentity',
-												() =>
-													jobsData(input.env).refreshPackageJobIdentity({
+											const refreshed = yield* jobsData(input.env).refreshPackageJobIdentity({
 														userId: input.userId,
 														jobId: existing.record.id,
 														sourceId: input.sourceId,
 														publishedCommit,
 														callerContextJson,
 														updatedAt: now,
-													}),
-											)
+													})
 											if (!refreshed) {
 												return yield* Effect.fail(
 													new Error(
@@ -935,15 +883,11 @@ export const syncPackageJobsForPackage = Effect.fn(
 												timezone,
 											}),
 										}
-										yield* legacy(
-											'service.syncPackageJobsForPackage.updateJob',
-											() =>
-												jobsData(input.env).updateJob({
+										yield* jobsData(input.env).updateJob({
 													userId: input.userId,
 													job: updated,
 													callerContextJson,
-												}),
-										)
+												})
 										const changedFields = changedJobFields(
 											existing.record,
 											updated,
@@ -1007,15 +951,11 @@ export const syncPackageJobsForPackage = Effect.fn(
 										enabled,
 										isCreate: true,
 									})
-									yield* legacy(
-										'service.syncPackageJobsForPackage.insertJob',
-										() =>
-											jobsData(input.env).insertJob({
+									yield* jobsData(input.env).insertJob({
 												userId: input.userId,
 												job: created,
 												callerContextJson,
-											}),
-									)
+											})
 									jobAudits.push({
 										orgId: input.userId,
 										jobId: created.id,
@@ -1023,38 +963,27 @@ export const syncPackageJobsForPackage = Effect.fn(
 										action: jobAuditActions.created,
 										enabled,
 									})
-									yield* legacy(
-										'service.syncPackageJobsForPackage.stampFirstJob',
-										() =>
-											stampFirstJob(
+									yield* stampFirstJob(
 												input.env.APP_DB,
 												{ stableUserId: input.userId, at: now },
 												input.env,
-											),
-									)
+											)
 									schedulerStateChanged = true
 								}
 
 								for (const row of packageRows) {
 									if (desiredNames.has(row.name)) continue
-									yield* legacy(
-										'service.syncPackageJobsForPackage.deleteJob',
-										() =>
-											jobsData(input.env).deleteJob({
+									yield* jobsData(input.env).deleteJob({
 												userId: input.userId,
 												jobId: row.id,
-											}),
-									)
+											})
 									jobAudits.push({
 										orgId: input.userId,
 										jobId: row.id,
 										name: row.name,
 										action: jobAuditActions.deleted,
 									})
-									yield* legacy(
-										'service.syncPackageJobsForPackage.deleteJobVector',
-										() => deleteJobVector(input.env, row.id),
-									)
+									yield* deleteJobVector(input.env, row.id)
 									schedulerStateChanged = true
 								}
 							}),
@@ -1074,10 +1003,7 @@ export const syncPackageJobsForPackage = Effect.fn(
 				)
 			},
 		}
-		return yield* legacy(
-			'service.syncPackageJobsForPackage.withAccountWriteLease',
-			() => withAccountWriteLease(argument3),
-		)
+		return yield* withAccountWriteLease(argument3)
 	})
 })
 
@@ -1113,14 +1039,10 @@ export const updateJob = Effect.fn('service.updateJob')(function* (input: {
 			write() {
 				return runEdge(
 					Effect.gen(function* () {
-						const existingRow = yield* legacy(
-							'service.updateJob.getJobById',
-							() =>
-								jobsData(input.env).getJobById({
+						const existingRow = yield* jobsData(input.env).getJobById({
 									userId: ownerId,
 									jobId: input.body.id,
-								}),
-						)
+								})
 						if (!existingRow) {
 							return yield* Effect.fail(
 								new McpCallerError(`Job "${input.body.id}" was not found.`),
@@ -1151,14 +1073,10 @@ export const updateJob = Effect.fn('service.updateJob')(function* (input: {
 						const timezoneChanged = nextTimezone !== existing.timezone
 						if (scheduleChanged || timezoneChanged) {
 							assertJobScheduleIntervalFloor({
-								...(yield* legacy(
-									'service.updateJob.getCachedUserEntitlement',
-									() =>
-										getCachedUserEntitlement(input.env.APP_DB, {
+								...(yield* getCachedUserEntitlement(input.env.APP_DB, {
 											userId: ownerId,
 											email: entitlementEmailForOwner(callerContext, ownerId),
-										}),
-								)),
+										})),
 								schedule: nextSchedule,
 								timezone: nextTimezone,
 							})
@@ -1203,13 +1121,11 @@ export const updateJob = Effect.fn('service.updateJob')(function* (input: {
 								: existing.nextRunAt,
 						}
 						const nextCallerContextJson = serializeCallerContext(callerContext)
-						const didUpdate = yield* legacy('service.updateJob', () =>
-							jobsData(input.env).updateJob({
+						const didUpdate = yield* jobsData(input.env).updateJob({
 								userId: ownerId,
 								job: updated,
 								callerContextJson: nextCallerContextJson,
-							}),
-						)
+							})
 						if (!didUpdate) {
 							return yield* Effect.fail(
 								new Error(`Job "${updated.id}" could not be updated.`),
@@ -1233,10 +1149,7 @@ export const updateJob = Effect.fn('service.updateJob')(function* (input: {
 							)
 						}
 						if (updated.enabled) {
-							yield* legacy(
-								'service.updateJob.ensureOwnerCronEnablementForJob',
-								() =>
-									ensureOwnerCronEnablementForJob({
+							yield* ensureOwnerCronEnablementForJob({
 										db: input.env.APP_DB,
 										orgId: ownerId,
 										jobId: updated.id,
@@ -1258,11 +1171,9 @@ export const updateJob = Effect.fn('service.updateJob')(function* (input: {
 													cause: orgAuditCauseFromCaller(input.callerContext),
 												}),
 											),
-									}),
-							)
+									})
 						}
-						yield* legacy('service.updateJob.upsertJobVector', () =>
-							upsertJobVector(input.env, {
+						yield* upsertJobVector(input.env, {
 								jobId: updated.id,
 								userId: ownerId,
 								embedText: buildJobEmbedText({
@@ -1271,8 +1182,7 @@ export const updateJob = Effect.fn('service.updateJob')(function* (input: {
 									sourceId: updated.sourceId,
 									publishedCommit: updated.publishedCommit,
 								}),
-							}),
-						)
+							})
 						yield* syncJobManagerAlarm({
 							env: input.env,
 							userId: ownerId,
@@ -1306,9 +1216,7 @@ export const updateJob = Effect.fn('service.updateJob')(function* (input: {
 				)
 			},
 		}
-		return yield* legacy('service.updateJob.withAccountWriteLease', () =>
-			withAccountWriteLease(argument4),
-		)
+		return yield* withAccountWriteLease(argument4)
 	})
 })
 
@@ -1356,23 +1264,17 @@ export const executeJobOnce = Effect.fn('service.executeJobOnce')(
 											completedOccurrence = true
 										} else {
 											const backgroundUser = yield* Effect.catchCause(
-												legacy(
-													'service.executeJobOnce.resolveBackgroundMcpUser',
-													() =>
-														resolveBackgroundMcpUser(
+												resolveBackgroundMcpUser(
 															input.env.APP_DB,
 															input.job.userId,
 														),
-												),
 												(cause) =>
 													Effect.fail(
 														markPreExecutionTransientError(Cause.squash(cause)),
 													),
 											)
 											const orgRecord = yield* Effect.catchCause(
-												legacy('service.executeJobOnce.getOrgById', () =>
-													getOrgById(input.env.APP_DB, input.job.userId),
-												),
+												getOrgById(input.env.APP_DB, input.job.userId),
 												(cause) =>
 													Effect.fail(
 														markPreExecutionTransientError(Cause.squash(cause)),
@@ -1398,10 +1300,7 @@ export const executeJobOnce = Effect.fn('service.executeJobOnce')(
 												null
 											// Daily job-run quota before sandbox work so over-limit
 											// ticks cost nothing. Failed attempts still count.
-											yield* legacy(
-												'service.executeJobOnce.consumeDailyEntitlement',
-												() =>
-													consumeDailyEntitlement({
+											yield* consumeDailyEntitlement({
 														db: input.env.APP_DB,
 														env: input.env,
 														userId: input.job.userId,
@@ -1415,8 +1314,7 @@ export const executeJobOnce = Effect.fn('service.executeJobOnce')(
 															orgSlug,
 															source: input.source,
 														}),
-													}),
-											)
+													})
 											const result = yield* runRepoBackedJob({
 												env: input.env,
 												job: input.job,
@@ -1481,8 +1379,7 @@ export const executeJobOnce = Effect.fn('service.executeJobOnce')(
 								const userId = input.job.userId
 								if (userId && completedOccurrence) {
 									const billedActor = backgroundRunBilledActor(input.source)
-									yield* legacy('service.executeJobOnce.recordUsage', () =>
-										recordUsage(input.env, {
+									yield* recordUsage(input.env, {
 											userId,
 											eventType: 'job_run',
 											entityId: input.job.id,
@@ -1491,8 +1388,7 @@ export const executeJobOnce = Effect.fn('service.executeJobOnce')(
 											...(usageErrorName ? { errorName: usageErrorName } : {}),
 											actorUserId: billedActor?.userId ?? '',
 											automationSource: billedActor ? '' : 'schedule',
-										}),
-									)
+										})
 								}
 
 								if (Exit.isFailure(attempt5)) {
@@ -1550,9 +1446,7 @@ export const executeJobOnce = Effect.fn('service.executeJobOnce')(
 					)
 				},
 			}
-			return yield* legacy('service.executeJobOnce.withAccountWriteLease', () =>
-				withAccountWriteLease(argument6),
-			)
+			return yield* withAccountWriteLease(argument6)
 		})
 	},
 )
@@ -1618,10 +1512,7 @@ const runRepoBackedJob = Effect.fn('service.runRepoBackedJob')(
 			}
 		}
 		const loadedArtifact = yield* Effect.catchCause(
-			legacy(
-				'service.runRepoBackedJob.loadPublishedBundleArtifactByIdentity',
-				() =>
-					loadPublishedBundleArtifactByIdentity({
+			loadPublishedBundleArtifactByIdentity({
 						env: input.env,
 						userId: input.job.userId,
 						sourceId: input.job.sourceId,
@@ -1630,7 +1521,6 @@ const runRepoBackedJob = Effect.fn('service.runRepoBackedJob')(
 						entryPoint: resolved.entryPoint,
 						commit: resolved.source.published_commit,
 					}),
-			),
 			(cause) =>
 				Effect.fail(markPreExecutionTransientError(Cause.squash(cause))),
 		)
@@ -1658,14 +1548,10 @@ const runRepoBackedJob = Effect.fn('service.runRepoBackedJob')(
 			// package's fetch acts as that package (GHSA-5fv3-qv7j-rqf5). Without
 			// this, a scheduled job keeps running the stored bundle and an inlined
 			// dependency's fetch acts as the job's package.
-			!(yield* legacy(
-				'service.runRepoBackedJob.publishedArtifactNeedsPackageBindingRebuild',
-				() =>
-					publishedArtifactNeedsPackageBindingRebuild({
+			!(yield* publishedArtifactNeedsPackageBindingRebuild({
 						artifact,
 						sourceFiles: resolved.files,
-					}),
-			))
+					}))
 		) {
 			return yield* executeArtifact(artifact)
 		}
@@ -1682,10 +1568,7 @@ const runRepoBackedJob = Effect.fn('service.runRepoBackedJob')(
 				loadedArtifact?.artifact == null &&
 				resolved.source.serving_commit == null
 					? yield* Effect.catchCause(
-							legacy(
-								'service.runRepoBackedJob.loadPublishedBundleArtifactByIdentity',
-								() =>
-									loadPublishedBundleArtifactByIdentity({
+							loadPublishedBundleArtifactByIdentity({
 										env: input.env,
 										userId: input.job.userId,
 										sourceId: input.job.sourceId,
@@ -1693,7 +1576,6 @@ const runRepoBackedJob = Effect.fn('service.runRepoBackedJob')(
 										artifactName: resolved.artifactName,
 										entryPoint: resolved.entryPoint,
 									}),
-							),
 							(cause) =>
 								Effect.fail(
 									markPreExecutionTransientError(Cause.squash(cause)),
@@ -1765,12 +1647,10 @@ export const runJobNow = Effect.fn('service.runJobNow')(function* (input: {
 			write() {
 				return runEdge(
 					Effect.gen(function* () {
-						const row = yield* legacy('service.runJobNow.getJobById', () =>
-							jobsData(input.env).getJobById({
+						const row = yield* jobsData(input.env).getJobById({
 								userId: input.userId,
 								jobId: input.jobId,
-							}),
-						)
+							})
 						if (!row) {
 							return yield* Effect.fail(
 								new McpCallerError(`Job "${input.jobId}" was not found.`),
@@ -1813,8 +1693,7 @@ export const runJobNow = Effect.fn('service.runJobNow')(function* (input: {
 						})
 						// Outcome only: the run can take minutes, and saving the row read
 						// before it would undo a turn-off, edit, or publish made meanwhile.
-						yield* legacy('service.runJobNow.recordJobRunNowOutcome', () =>
-							jobsData(input.env).recordJobRunNowOutcome({
+						yield* jobsData(input.env).recordJobRunNowOutcome({
 								userId: input.userId,
 								jobId: input.jobId,
 								lastRunAt: outcome.finishedAt,
@@ -1823,14 +1702,11 @@ export const runJobNow = Effect.fn('service.runJobNow')(function* (input: {
 								nextRunAt: updated.nextRunAt,
 								scheduleJson: JSON.stringify(row.record.schedule),
 								timezone: row.record.timezone,
-							}),
-						)
-						const current = yield* legacy('service.runJobNow.getJobById', () =>
-							jobsData(input.env).getJobById({
+							})
+						const current = yield* jobsData(input.env).getJobById({
 								userId: input.userId,
 								jobId: input.jobId,
-							}),
-						)
+							})
 						const job = yield* hydrateJobViewFromRunLog({
 							env: input.env,
 							userId: input.userId,
@@ -1844,9 +1720,7 @@ export const runJobNow = Effect.fn('service.runJobNow')(function* (input: {
 				)
 			},
 		}
-		return yield* legacy('service.runJobNow.withAccountWriteLease', () =>
-			withAccountWriteLease(argument7),
-		)
+		return yield* withAccountWriteLease(argument7)
 	})
 })
 
@@ -1854,14 +1728,10 @@ const resolveScheduledJobRunAttribution = Effect.fn(
 	'service.resolveScheduledJobRunAttribution',
 )(function* (input: { env: Env; job: JobRecord }) {
 	const packageId = requirePackageIdFromJobId(input.job.id)
-	const source = yield* legacy(
-		'service.resolveScheduledJobRunAttribution.getEntitySourceByIdForUser',
-		() =>
-			getEntitySourceByIdForUser(input.env.APP_DB, {
+	const source = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
 				id: input.job.sourceId,
 				userId: input.job.userId,
-			}),
-	)
+			})
 	const publishedCommit =
 		(source ? servingCommitForSource(source) : null) ??
 		input.job.publishedCommit ??
@@ -1874,14 +1744,10 @@ const resolveScheduledJobRunAttribution = Effect.fn(
 			kodyId: null,
 		}
 	}
-	const savedPackage = yield* legacy(
-		'service.resolveScheduledJobRunAttribution.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.env.APP_DB, {
+	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: input.job.userId,
 				packageId,
-			}),
-	)
+			})
 	return {
 		sourceId: source.id,
 		publishedCommit,
@@ -1922,16 +1788,12 @@ const planScheduledJobRuns = Effect.fn('service.planScheduledJobRuns')(
 		},
 		unknown
 	> {
-		const plan = yield* legacy(
-			'service.planScheduledJobRuns.planEnablementRuns',
-			() =>
-				planEnablementRuns({
+		const plan = yield* planEnablementRuns({
 					env: input.env,
 					orgId: input.job.userId,
 					packageId: requirePackageIdFromJobId(input.job.id),
 					trigger: { kind: 'cron', instanceId: input.job.id },
-				}),
-		)
+				})
 		if (plan.runs.length === 0) {
 			console.info('job-tick-skipped-no-enablement', {
 				orgId: input.job.userId,
@@ -2006,10 +1868,7 @@ const executeClaimedScheduledJob = Effect.fn(
 					claimToken: input.claimToken,
 					nowMs: yield* Clock.currentTimeMillis,
 				}
-				return yield* legacy(
-					'service.executeClaimedScheduledJob.renewClaimedJob',
-					() => jobsData(input.env).renewClaimedJob(argument8),
-				)
+				return yield* jobsData(input.env).renewClaimedJob(argument8)
 			})
 			if (!renewed) break
 		}
@@ -2068,10 +1927,7 @@ const deferClaimedJobWithoutEnablement = Effect.fn(
 			// Use wall clock: input.now is from runDueJobsForUser start and can lag.
 			nowMs: yield* Clock.currentTimeMillis,
 		}
-		return yield* legacy(
-			'service.deferClaimedJobWithoutEnablement.renewClaimedJob',
-			() => store.renewClaimedJob(argument9),
-		)
+		return yield* store.renewClaimedJob(argument9)
 	})
 	if (!stillHeld) {
 		logJobSchedulerEvent({
@@ -2115,16 +1971,12 @@ const deferClaimedJobWithoutEnablement = Effect.fn(
 			now: input.now,
 			retryCount: row.retry_count,
 		})
-		const settled = yield* legacy(
-			'service.deferClaimedJobWithoutEnablement.retryClaimedJob',
-			() =>
-				store.retryClaimedJob({
+		const settled = yield* store.retryClaimedJob({
 					userId: input.userId,
 					jobId: row.id,
 					claimToken: input.claimToken,
 					nextRunAt,
-				}),
-		)
+				})
 		logJobSchedulerEvent({
 			event: settled
 				? 'scheduled_job_skip_observability_failed'
@@ -2150,20 +2002,13 @@ const deferClaimedJobWithoutEnablement = Effect.fn(
 				scheduledFor,
 			})
 	const settled = !scheduledFor
-		? yield* legacy(
-				'service.deferClaimedJobWithoutEnablement.retryClaimedJob',
-				() =>
-					store.retryClaimedJob({
+		? yield* store.retryClaimedJob({
 						userId: input.userId,
 						jobId: row.id,
 						claimToken: input.claimToken,
 						nextRunAt,
-					}),
-			)
-		: yield* legacy(
-				'service.deferClaimedJobWithoutEnablement.finalizeClaimedJob',
-				() =>
-					store.finalizeClaimedJob({
+					})
+		: yield* store.finalizeClaimedJob({
 						userId: input.userId,
 						job: {
 							...row.record,
@@ -2175,8 +2020,7 @@ const deferClaimedJobWithoutEnablement = Effect.fn(
 						},
 						claimToken: input.claimToken,
 						scheduledFor,
-					}),
-			)
+					})
 	logJobSchedulerEvent({
 		event: settled
 			? 'scheduled_job_skipped'
@@ -2391,22 +2235,14 @@ const runDueJobsForUserUnderLease = Effect.fn(
 					Effect.gen(function* () {
 						const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 						const nowIso = now.toISOString()
-						yield* legacy(
-							'service.runDueJobsForUserUnderLease.disableExpiredJobsForUser',
-							() =>
-								jobsData(input.env).disableExpiredJobsForUser({
+						yield* jobsData(input.env).disableExpiredJobsForUser({
 									userId: input.userId,
 									nowIso,
-								}),
-						)
-						const dueRows = yield* legacy(
-							'service.runDueJobsForUserUnderLease.listDueJobs',
-							() =>
-								jobsData(input.env).listDueJobs({
+								})
+						const dueRows = yield* jobsData(input.env).listDueJobs({
 									userId: input.userId,
 									nowIso,
-								}),
-						)
+								})
 						if (dueRows.length === 0) {
 							logJobSchedulerEvent({
 								event: 'run_due_jobs_empty',
@@ -2429,16 +2265,12 @@ const runDueJobsForUserUnderLease = Effect.fn(
 							const claimToken = crypto.randomUUID()
 							const claimNow =
 								input.now ?? new Date(yield* Clock.currentTimeMillis)
-							const row = yield* legacy(
-								'service.runDueJobsForUserUnderLease.claimJob',
-								() =>
-									jobsData(input.env).claimJob({
+							const row = yield* jobsData(input.env).claimJob({
 										userId: input.userId,
 										jobId: dueRow.id,
 										nowMs: claimNow.valueOf(),
 										claimToken,
-									}),
-							)
+									})
 							const scheduledFor = row?.claimed_scheduled_for
 							if (!row || !scheduledFor) continue
 							claimedJobCount += 1
@@ -2495,16 +2327,12 @@ const runDueJobsForUserUnderLease = Effect.fn(
 												),
 											)
 										}
-										const finalized = yield* legacy(
-											'service.runDueJobsForUserUnderLease.finalizeClaimedJob',
-											() =>
-												jobsData(input.env).finalizeClaimedJob({
+										const finalized = yield* jobsData(input.env).finalizeClaimedJob({
 													userId: input.userId,
 													job: updated,
 													claimToken,
 													scheduledFor,
-												}),
-										)
+												})
 										if (!finalized) {
 											// Ordinary edits clear claim_token; lease reclaim can
 											// also supersede this runner. The fence worked — do not
@@ -2579,16 +2407,12 @@ const runDueJobsForUserUnderLease = Effect.fn(
 										now: input.now ?? new Date(yield* Clock.currentTimeMillis),
 										retryCount: row.retry_count,
 									})
-									const retried = yield* legacy(
-										'service.runDueJobsForUserUnderLease.retryClaimedJob',
-										() =>
-											jobsData(input.env).retryClaimedJob({
+									const retried = yield* jobsData(input.env).retryClaimedJob({
 												userId: input.userId,
 												jobId: row.id,
 												claimToken,
 												nextRunAt: retryAt,
-											}),
-									)
+											})
 									if (!retried) {
 										logJobSchedulerEvent({
 											event: 'claim_lost_before_retry_transition',
@@ -2625,10 +2449,7 @@ const runDueJobsForUserUnderLease = Effect.fn(
 				)
 			},
 		}
-		return yield* legacy(
-			'service.runDueJobsForUserUnderLease.withAccountWriteLease',
-			() => withAccountWriteLease(argument14),
-		)
+		return yield* withAccountWriteLease(argument14)
 	})
 })
 
@@ -2659,13 +2480,9 @@ export const settleHungDueJobsForUser = Effect.fn(
 				return runEdge(
 					Effect.gen(function* () {
 						const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
-						const rows = yield* legacy(
-							'service.settleHungDueJobsForUser.listJobsForUser',
-							() =>
-								jobsData(input.env).listJobsForUser({
+						const rows = yield* jobsData(input.env).listJobsForUser({
 									userId: input.userId,
-								}),
-						)
+								})
 						const claimedRows = rows.filter(
 							(row) =>
 								typeof row.claim_token === 'string' &&
@@ -2710,10 +2527,7 @@ export const settleHungDueJobsForUser = Effect.fn(
 				)
 			},
 		}
-		return yield* legacy(
-			'service.settleHungDueJobsForUser.withAccountWriteLease',
-			() => withAccountWriteLease(argument15),
-		)
+		return yield* withAccountWriteLease(argument15)
 	})
 })
 
@@ -2883,16 +2697,12 @@ const settleClaimedScheduledJobAsHungFailure = Effect.fn(
 			now: input.now,
 			retryCount: row.retry_count,
 		})
-		const settled = yield* legacy(
-			'service.settleClaimedScheduledJobAsHungFailure.retryClaimedJob',
-			() =>
-				jobsData(input.env).retryClaimedJob({
+		const settled = yield* jobsData(input.env).retryClaimedJob({
 					userId: input.userId,
 					jobId: row.id,
 					claimToken,
 					nextRunAt,
-				}),
-		)
+				})
 		logJobSchedulerEvent({
 			event: settled
 				? 'scheduled_job_hung_settled'
@@ -2913,16 +2723,12 @@ const settleClaimedScheduledJobAsHungFailure = Effect.fn(
 			scheduledFor,
 		}),
 	})
-	const finalized = yield* legacy(
-		'service.settleClaimedScheduledJobAsHungFailure.finalizeClaimedJob',
-		() =>
-			jobsData(input.env).finalizeClaimedJob({
+	const finalized = yield* jobsData(input.env).finalizeClaimedJob({
 				userId: input.userId,
 				job: updated,
 				claimToken,
 				scheduledFor,
-			}),
-	)
+			})
 	logJobSchedulerEvent({
 		event: finalized
 			? 'scheduled_job_hung_settled'
@@ -2944,18 +2750,14 @@ export const getNextRunnableJob = Effect.fn('service.getNextRunnableJob')(
 	function* (input: { env: Env; userId: OwnerId; now?: Date }) {
 		const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 		const nowIso = now.toISOString()
-		yield* legacy('service.getNextRunnableJob.disableExpiredJobsForUser', () =>
-			jobsData(input.env).disableExpiredJobsForUser({
+		yield* jobsData(input.env).disableExpiredJobsForUser({
 				userId: input.userId,
 				nowIso,
-			}),
-		)
-		const row = yield* legacy('service.getNextRunnableJob', () =>
-			jobsData(input.env).getNextRunnableJob({
+			})
+		const row = yield* jobsData(input.env).getNextRunnableJob({
 				userId: input.userId,
 				nowIso,
-			}),
-		)
+			})
 		return row
 			? {
 					...row.record,

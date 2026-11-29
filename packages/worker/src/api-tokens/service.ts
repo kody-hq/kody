@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	number,
@@ -344,7 +343,7 @@ function readTokenName(name: string) {
 }
 
 const hashSecret = Effect.fn('service.hashSecret')(function* (secret: string) {
-	return yield* legacy('service.hashSecret.sha256Hex', () => sha256Hex(secret))
+	return yield* sha256Hex(secret)
 })
 
 const pruneInactiveApiTokens = Effect.fn('service.pruneInactiveApiTokens')(
@@ -892,10 +891,7 @@ export const authenticateApiToken = Effect.fn('service.authenticateApiToken')(
 		const record = mapRow(row)
 		const hashMatches = yield* Effect.gen(function* () {
 			const value3 = yield* hashSecret(parsed.secret)
-			return yield* legacy(
-				'service.authenticateApiToken.timingSafeEqualString',
-				() => timingSafeEqualString(value3, record.token_hash),
-			)
+			return yield* timingSafeEqualString(value3, record.token_hash)
 		})
 		// Wrong secret must not expose the owner record: CapabilityProxy observe-only
 		// metering uses `record.user_id` as meteringUserId, and attributing a guess

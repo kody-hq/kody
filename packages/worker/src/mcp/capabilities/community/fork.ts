@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { authorizePackageCreate } from '#worker/authorization/authorize.ts'
 import { forkCommunityListing } from '#worker/community/service.ts'
@@ -91,32 +90,26 @@ export const communityForkCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
-				yield* legacy('authorizePackageCreate', () =>
-					authorizePackageCreate({
+				yield* authorizePackageCreate({
 						env: ctx.env,
 						request: ctx.callerContext.request,
-					}),
-				)
+					})
 				// The fork's source, Artifacts repo, and fork row must be keyed by
 				// the org this connection is bound to, the same owner packageList,
 				// repoOpenSession, and packageGetGitRemote read. New signups have a
 				// personal org id distinct from their person id (#3053), so the
 				// person id is not a valid storage owner here.
-				const owner = yield* legacy('resolvePackageOwnerContext', () =>
-					resolvePackageOwnerContext(ctx.env, {
+				const owner = yield* resolvePackageOwnerContext(ctx.env, {
 						user,
 						request: requireMcpRequest(ctx.callerContext),
-					}),
-				)
+					})
 				const expectedPackageScope = owner.ownerScope
-				yield* legacy('reportCapabilityProgress', () =>
-					reportCapabilityProgress(ctx.reportProgress, {
+				yield* reportCapabilityProgress(ctx.reportProgress, {
 						progress: 1,
 						total: 2,
 						message:
 							'Forking the public package into your scope — photocopy whirring…',
-					}),
-				)
+					})
 				const kodyId =
 					args.kody_id === undefined
 						? undefined
@@ -125,8 +118,7 @@ export const communityForkCapability = defineDomainCapability(
 								ownerScope: expectedPackageScope,
 								action: 'create',
 							})
-				const result = yield* legacy('forkCommunityListing', () =>
-					forkCommunityListing({
+				const result = yield* forkCommunityListing({
 						env: ctx.env,
 						baseUrl: ctx.callerContext.baseUrl,
 						userId: owner.ownerUserId,
@@ -143,16 +135,13 @@ export const communityForkCapability = defineDomainCapability(
 								message:
 									'A fork of this listing is already in progress for this account; waiting for it instead of starting another.',
 							}),
-					}),
-				)
-				yield* legacy('reportCapabilityProgress', () =>
-					reportCapabilityProgress(ctx.reportProgress, {
+					})
+				yield* reportCapabilityProgress(ctx.reportProgress, {
 						progress: 2,
 						total: 2,
 						message:
 							'Fork ready as an inert source — review, then publish when it looks good.',
-					}),
-				)
+					})
 				return {
 					fork_id: result.forkId,
 					package_id: result.packageId,

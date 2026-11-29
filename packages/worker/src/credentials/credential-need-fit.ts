@@ -4,7 +4,6 @@
  * of `credential-client.ts` so the run gate does not load secret resolvers.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
 	isFetchCapableCredentialKind,
@@ -42,12 +41,10 @@ export const loadPackageNeeds = Effect.fn(
 	packageId: string
 	request?: object | null
 }) {
-	const saved = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(input.env.APP_DB, {
+	const saved = yield* getSavedPackageById(input.env.APP_DB, {
 			userId: input.orgId,
 			packageId: input.packageId,
-		}),
-	)
+		})
 	if (!saved) return []
 	return savedCredentialNeeds(
 		yield* loadPublishedCredentialNeeds({

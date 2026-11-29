@@ -1,7 +1,6 @@
 // effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	agentHasApprovedPick,
@@ -122,16 +121,12 @@ export const credentialTriggerPickSetCapability = defineDomainCapability(
 								),
 							)
 						}
-						const scope = yield* legacy(
-							'loadPackageMappingScopeForRequest',
-							() =>
-								loadPackageMappingScopeForRequest({
+						const scope = yield* loadPackageMappingScopeForRequest({
 									env: ctx.env,
 									baseUrl: ctx.callerContext.baseUrl,
 									request,
 									packageIdOrKodyId: args.packageId ?? args.kodyId ?? '',
-								}),
-						)
+								})
 						if (!scope) {
 							return yield* Effect.fail(
 								new McpCallerError(
@@ -155,10 +150,7 @@ export const credentialTriggerPickSetCapability = defineDomainCapability(
 							reason: null,
 							errors: [],
 						}
-						const { view, resolved } = yield* legacy(
-							'resolveCredentialApproval',
-							() => resolveCredentialApproval(scope, proposal),
-						)
+						const { view, resolved } = yield* resolveCredentialApproval(scope, proposal)
 						const [change] = resolved
 						if (!change || change.error) {
 							return yield* Effect.fail(
@@ -174,8 +166,7 @@ export const credentialTriggerPickSetCapability = defineDomainCapability(
 								),
 							)
 						}
-						const approved = yield* legacy('agentHasApprovedPick', () =>
-							agentHasApprovedPick({
+						const approved = yield* agentHasApprovedPick({
 								db: ctx.env.APP_DB,
 								orgId: request.org.id,
 								packageId: scope.savedPackage.id,
@@ -186,17 +177,14 @@ export const credentialTriggerPickSetCapability = defineDomainCapability(
 									needKey: args.needKey,
 									credentialIds: change.credentialIds ?? [],
 								},
-							}),
-						)
+							})
 						if (!approved)
 							return yield* Effect.fail(new McpCallerError(notApprovedMessage))
-						const outcome = yield* legacy('approveCredentialProposal', () =>
-							approveCredentialProposal({
+						const outcome = yield* approveCredentialProposal({
 								scope,
 								proposal,
 								fingerprint: view.fingerprint,
-							}),
-						)
+							})
 						switch (outcome.status) {
 							case 'approved':
 								return {

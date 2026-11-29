@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { BillingPageOrg } from '#app/account-billing-data.ts'
@@ -53,15 +52,11 @@ const resolveOrgUsageAccess = Effect.fn('org-usage.resolveOrgUsageAccess')(
 		user: AuthenticatedAppUser
 		permission: Extract<OrgPermission, 'billing:read' | 'billing:write'>
 	}): Effect.fn.Return<OrgUsageAccess, unknown> {
-		const resolution = yield* legacy(
-			'org-usage.resolveOrgUsageAccess.loadOrgBindingForSlug',
-			() =>
-				loadOrgBindingForSlug(
+		const resolution = yield* loadOrgBindingForSlug(
 					input.env.APP_DB,
 					input.user.mcpUser.userId,
 					input.orgSlug,
-				),
-		)
+				)
 		if (!resolution || resolution.org.id !== input.user.request.org.id) {
 			return {
 				ok: false as const,
@@ -71,12 +66,10 @@ const resolveOrgUsageAccess = Effect.fn('org-usage.resolveOrgUsageAccess')(
 		}
 		const slug = resolution.org.slug ?? input.user.username
 		const outcome1 = yield* Effect.gen(function* () {
-			yield* legacy('org-usage.resolveOrgUsageAccess.authorize', () =>
-				authorize(
+			yield* authorize(
 					{ env: input.env, request: input.user.request },
 					input.permission,
-				),
-			)
+				)
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -95,10 +88,7 @@ const resolveOrgUsageAccess = Effect.fn('org-usage.resolveOrgUsageAccess')(
 			),
 		)
 		if (outcome1) return outcome1.value
-		const record = yield* legacy(
-			'org-usage.resolveOrgUsageAccess.getOrgById',
-			() => getOrgById(input.env.APP_DB, resolution.org.id),
-		)
+		const record = yield* getOrgById(input.env.APP_DB, resolution.org.id)
 		if (!record) {
 			return yield* Effect.fail(
 				new Error(`Cannot load usage: missing org ${resolution.org.id}.`),
@@ -141,16 +131,12 @@ export const completeOrgCreditTopUp = Effect.fn(
 	yield* Effect.gen(function* () {
 		yield* Effect.gen(function* () {
 			const argument1 = new Date(yield* Clock.currentTimeMillis)
-			return yield* legacy(
-				'org-usage.completeOrgCreditTopUp.applyCreditTopUpFromCheckoutSession',
-				() =>
-					applyCreditTopUpFromCheckoutSession({
+			return yield* applyCreditTopUpFromCheckoutSession({
 						env,
 						sessionId: input.sessionId.trim(),
 						expectedOrgId: access.org.id,
 						now: argument1,
-					}),
-			)
+					})
 		})
 		query = { credits: 'added' }
 	}).pipe(
@@ -202,17 +188,13 @@ export const loadOrgUsagePageResult = Effect.fn(
 			status: access.status,
 			error: access.error,
 		}
-	const payload = yield* legacy(
-		'org-usage.loadOrgUsagePageResult.loadAccountUsageData',
-		() =>
-			loadAccountUsageData({
+	const payload = yield* loadAccountUsageData({
 				env,
 				userId: user.userId,
 				org: access.org,
 				notice: readMessage(creditsNoticeMessages, input.credits),
 				error: readMessage(creditsErrorMessages, input.error),
-			}),
-	)
+			})
 	if (!payload)
 		return {
 			kind: 'denied' as const,

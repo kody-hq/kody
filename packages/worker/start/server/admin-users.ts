@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { adminUsersReadInput } from './admin-users-input.ts'
@@ -49,8 +48,7 @@ export const loadAdminUsers = createServerFn({ method: 'GET' })
 				if (!user) return { forbidden: true as const, head }
 				return {
 					forbidden: false as const,
-					payload: yield* legacy('readAdminUsersData', () =>
-						readAdminUsersData(bindings, {
+					payload: yield* readAdminUsersData(bindings, {
 							query: data.query,
 							role: data.role,
 							verification: data.verification,
@@ -59,7 +57,6 @@ export const loadAdminUsers = createServerFn({ method: 'GET' })
 							selectedStableUserId: data.selectedStableUserId,
 							page: 1,
 						}),
-					),
 					head,
 				}
 			}),

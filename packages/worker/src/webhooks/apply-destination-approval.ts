@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
@@ -207,7 +206,7 @@ export const fingerprintDestinationSnapshot = Effect.fn(
 		body: snapshot.body,
 		credentialId: snapshot.credentialId,
 	})
-	return yield* legacy('shared.sha256Hex', () => sha256Hex(material))
+	return yield* sha256Hex(material)
 })
 
 /** Pre-credential-id pin that keyed auth by secretName / integration string. */
@@ -223,7 +222,7 @@ export const fingerprintHttpApplyDestinationLegacy = Effect.fn(
 		secretName: snapshot.secretName,
 		integration: snapshot.integration,
 	})
-	return yield* legacy('shared.sha256Hex', () => sha256Hex(material))
+	return yield* sha256Hex(material)
 })
 
 /**
@@ -787,14 +786,10 @@ export const loadWebhookApplyDestinationApprovalView = Effect.fn(
 	const row = grant ?? pending
 	if (!row) return null
 
-	const savedPackage = yield* legacy(
-		'package-registry.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.db, {
+	const savedPackage = yield* getSavedPackageById(input.db, {
 				userId: input.userId,
 				packageId: row.package_id,
-			}),
-	)
+			})
 	if (!savedPackage) return null
 
 	return {

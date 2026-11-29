@@ -13,7 +13,6 @@
  * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -261,9 +260,7 @@ const isAuthorsOwnPackage = Effect.fn(
 }) {
 	const person = input.request?.actor
 	if (!person || input.saved.isInternetVisible) return false
-	const personalOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
-		loadPersonalOrgIdForPerson(input.env.APP_DB, person.userId, input.request),
-	)
+	const personalOrgId = yield* loadPersonalOrgIdForPerson(input.env.APP_DB, person.userId, input.request)
 	if (input.saved.userId !== personalOrgId) return false
 	const unadoptedFork = yield* d1(
 		'credential-need-enforcement.isAuthorsOwnPackage.first',
@@ -289,9 +286,7 @@ const loadEnforcedPackage = Effect.fn(
 }): Effect.fn.Return<EnforcedPackage, unknown> {
 	// Needs are a fact about the package. An imported dependency lives in
 	// another org than the run that is using it.
-	const saved = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
-		getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId),
-	)
+	const saved = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId)
 	const empty = Effect.succeed([])
 	const stamped = yield* packageCarriesCredentialStamp(input)
 	if (!saved) {
@@ -311,9 +306,7 @@ const loadEnforcedPackage = Effect.fn(
 	// Declarations of the commit the app runs, not one held for approval.
 	const source = yield* Effect.cached(
 		Effect.gen(function* () {
-			const row = yield* legacy('getEntitySourceById', () =>
-				getEntitySourceById(input.env.APP_DB, saved.sourceId),
-			)
+			const row = yield* getEntitySourceById(input.env.APP_DB, saved.sourceId)
 			return row ? toUnheldSourceView(row) : null
 		}),
 	)
@@ -367,9 +360,7 @@ const flagByRequest = new WeakMap<
 function isEnforcementOn(env: Env, request: RequestContext | null) {
 	// Workers-unit D1 does not apply migrations, so a missing flag table is the
 	// registry default (off).
-	const load = legacy('isFeatureGloballyEnabled', () =>
-		isFeatureGloballyEnabled(env.APP_DB, credentialNeedEnforcementFlagKey),
-	).pipe(
+	const load = isFeatureGloballyEnabled(env.APP_DB, credentialNeedEnforcementFlagKey).pipe(
 		Effect.catch((error) =>
 			isMissingFeatureFlagsTable(error)
 				? Effect.succeed(false)
@@ -432,16 +423,12 @@ const withBoundProviderPackages = Effect.fn(
 			id,
 			Effect.fn('credential-need-enforcement.boundPackage')(function* () {
 				if (!secretProviderIdPattern.test(id)) return null
-				const binding = yield* legacy('getSecretProviderBinding', () =>
-					getSecretProviderBinding(input.env.APP_DB, {
+				const binding = yield* getSecretProviderBinding(input.env.APP_DB, {
 						userId: input.orgId,
 						providerId: id,
-					}),
-				)
+					})
 				if (!binding) return null
-				const bound = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
-					getSavedPackageByIdInAnyOrg(input.env.APP_DB, binding.packageId),
-				)
+				const bound = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, binding.packageId)
 				return bound?.name ?? null
 			})(),
 		)

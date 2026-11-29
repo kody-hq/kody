@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -32,13 +31,11 @@ export const adminCreditWalletGetCapability = defineDomainCapability(
 					ctx,
 					'adminCreditWalletGet',
 					Effect.gen(function* () {
-						const wallet = yield* legacy('loadAdminCreditWallet', () =>
-							loadAdminCreditWallet(ctx.env, {
+						const wallet = yield* loadAdminCreditWallet(ctx.env, {
 								stableUserId: args.stableUserId,
 								email: args.email,
 								username: args.username,
-							}),
-						)
+							})
 						// Missing target is caller-supplied; keep off Sentry via McpCallerError.
 						if (!wallet)
 							return yield* Effect.fail(new McpCallerError('User not found.'))

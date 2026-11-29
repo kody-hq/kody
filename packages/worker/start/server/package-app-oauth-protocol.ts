@@ -1,6 +1,5 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { setResponseHeader } from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
 
@@ -11,11 +10,9 @@ export const resolvePackageAppOauth = Effect.fn(
 		'../../src/app/package-app-oauth-authorize.ts',
 		() => import('../../src/app/package-app-oauth-authorize.ts'),
 	)
-	return yield* legacy('handlePackageAppOauthAuthorizeRequest', () =>
-		handlePackageAppOauthAuthorizeRequest(request, getStartRequestEnv(), {
+	return yield* handlePackageAppOauthAuthorizeRequest(request, getStartRequestEnv(), {
 			allowConsentSkip,
-		}),
-	)
+		})
 })
 
 /** Only the document protocol dispatch can skip consent and issue a code. */
@@ -74,12 +71,10 @@ export const packageAppOauthHostAuth = Effect.fn(
 		() => import('../../src/app/package-app-oauth-host-auth.ts'),
 	)
 	return (
-		(yield* legacy('handlePackageAppOauthHostAuth', () =>
-			handlePackageAppOauthHostAuth({
+		(yield* handlePackageAppOauthHostAuth({
 				env,
 				request,
 				url: new URL(request.url),
-			}),
-		)) ?? new Response('Not found.', { status: 404 })
+			})) ?? new Response('Not found.', { status: 404 })
 	)
 })

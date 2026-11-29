@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -61,24 +60,20 @@ const historyContext = Effect.fn('skill-history.historyContext')(function* (
 		}),
 		request: user.request,
 	}
-	const catalog = yield* legacy('loadCallerSkillsCatalog', () =>
-		loadCallerSkillsCatalog({
+	const catalog = yield* loadCallerSkillsCatalog({
 			env,
 			callerContext,
 			failOnError: true,
-		}),
-	)
+		})
 	const current = listCatalogSkills(catalog).find(
 		({ skill }) => skill.uri === data.skill,
 	)
 	if (!current) return yield* Effect.fail(notFound())
-	const indexes = yield* legacy('listPackageSkillsIndexes', () =>
-		listPackageSkillsIndexes({
+	const indexes = yield* listPackageSkillsIndexes({
 			env,
 			userId: current.package.ownerUserId,
 			packageId: current.package.packageId,
-		}),
-	)
+		})
 	if (
 		!indexes.some(
 			(index) =>
@@ -98,13 +93,11 @@ const historyContext = Effect.fn('skill-history.historyContext')(function* (
 					if (!skill) return null
 					const manifest = index.publishedAt
 						? null
-						: yield* legacy('readPublishedSourceManifestSnapshot', () =>
-								readPublishedSourceManifestSnapshot({
+						: yield* readPublishedSourceManifestSnapshot({
 									env,
 									sourceId: current.package.sourceId,
 									publishedCommit: index.publishedCommit,
-								}),
-							)
+								})
 					return {
 						commit: index.publishedCommit,
 						createdAt: index.publishedAt ?? manifest?.createdAt ?? null,
@@ -163,22 +156,17 @@ export const loadSkillHistory = createServerFn({ method: 'GET' })
 						(file) => file.relativePath === path,
 					)
 					if (!entry || !resource) return null
-					const snapshot = yield* legacy('readPublishedSourceSnapshot', () =>
-						readPublishedSourceSnapshot({
+					const snapshot = yield* readPublishedSourceSnapshot({
 							env,
 							sourceId: current.package.sourceId,
 							publishedCommit: entry.commit,
-						}),
-					)
+						})
 					const content = snapshot?.files[resource.packagePath]
 					if (content === undefined)
 						return yield* Effect.fail(
 							new Error('This published snapshot is unavailable.'),
 						)
-					const { digest, size, bytes } = yield* legacy(
-						'digestSnapshotContent',
-						() => digestSnapshotContent(content, resource.packagePath),
-					)
+					const { digest, size, bytes } = yield* digestSnapshotContent(content, resource.packagePath)
 					if (digest !== resource.digest || size !== resource.size)
 						return yield* Effect.fail(
 							new Error(
@@ -193,8 +181,7 @@ export const loadSkillHistory = createServerFn({ method: 'GET' })
 						)
 					const actor = callerContext.request?.actor
 					const receipt = actor
-						? yield* legacy('issueSkillReadReceipt', () =>
-								issueSkillReadReceipt(env.COOKIE_SECRET, {
+						? yield* issueSkillReadReceipt(env.COOKIE_SECRET, {
 									resource: catalogReadResource({
 										package: {
 											...current.package,
@@ -209,8 +196,7 @@ export const loadSkillHistory = createServerFn({ method: 'GET' })
 									actorId: actor.userId,
 									orgId: callerContext.request!.org.id,
 									channel: 'skills-page',
-								}),
-							)
+								})
 						: null
 					return {
 						receipt,
@@ -243,12 +229,10 @@ export const loadSkillHistory = createServerFn({ method: 'GET' })
 					removed: removed === true,
 					value,
 				}))
-				const access = yield* legacy('computeEffectivePermissions', () =>
-					computeEffectivePermissions({
+				const access = yield* computeEffectivePermissions({
 						env,
 						request: callerContext.request!,
-					}),
-				)
+					})
 				return {
 					versions: versions.map(({ commit, createdAt, publishedBy }) => ({
 						commit,
@@ -319,16 +303,14 @@ export const restoreSkillVersion = createServerFn({ method: 'POST' })
 								'#worker/authorization/authorize.ts',
 								() => import('#worker/authorization/authorize.ts'),
 							)
-							yield* legacy('authorize', () =>
-								authorize(
+							yield* authorize(
 									{ env, request: callerContext.request! },
 									'package:write',
 									packageResource({
 										id: current.package.packageId,
 										userId: current.package.ownerUserId,
 									}),
-								),
-							)
+								)
 							if (current.package.index.publishedCommit !== data.expectedCommit)
 								return yield* Effect.fail(
 									new Error(
@@ -381,10 +363,7 @@ export const restoreSkillVersion = createServerFn({ method: 'POST' })
 							)
 							const ctx = { env, callerContext }
 							let retainSession = false
-							const opened = (yield* legacy(
-								'repoOpenSessionCapability.handler',
-								() =>
-									repoOpenSessionCapability.handler(
+							const opened = (yield* repoOpenSessionCapability.handler(
 										{
 											target: {
 												kind: 'package',
@@ -392,8 +371,7 @@ export const restoreSkillVersion = createServerFn({ method: 'POST' })
 											},
 										},
 										ctx,
-									),
-							)) as { id: string; base_commit: string }
+									)) as { id: string; base_commit: string }
 							return yield* Effect.ensuring(
 								Effect.gen(function* () {
 									if (opened.base_commit !== data.expectedCommit)
@@ -422,23 +400,17 @@ export const restoreSkillVersion = createServerFn({ method: 'POST' })
 												'This version of the skill matches the current one.',
 											),
 										)
-									yield* legacy('repoCommitCapability.handler', () =>
-										repoCommitCapability.handler(
+									yield* repoCommitCapability.handler(
 											{
 												session_id: opened.id,
 												message: `Restore skill ${current.skill.name} from ${data.commit}`,
 											},
 											ctx,
-										),
-									)
-									const checks = (yield* legacy(
-										'repoRunChecksCapability.handler',
-										() =>
-											repoRunChecksCapability.handler(
+										)
+									const checks = (yield* repoRunChecksCapability.handler(
 												{ session_id: opened.id },
 												ctx,
-											),
-									)) as {
+											)) as {
 										ok: boolean
 										results: Array<{ ok: boolean; message: string }>
 									}
@@ -451,14 +423,10 @@ export const restoreSkillVersion = createServerFn({ method: 'POST' })
 													.join(' ')}`,
 											),
 										)
-									const result = (yield* legacy(
-										'repoPublishSessionCapability.handler',
-										() =>
-											repoPublishSessionCapability.handler(
+									const result = (yield* repoPublishSessionCapability.handler(
 												{ session_id: opened.id },
 												ctx,
-											),
-									)) as {
+											)) as {
 										status: string
 										message: string
 										approval_url?: string
@@ -479,14 +447,10 @@ export const restoreSkillVersion = createServerFn({ method: 'POST' })
 									if (!retainSession) {
 										yield* Effect.catchCause(
 											Effect.gen(function* () {
-												yield* legacy(
-													'repoDiscardSessionCapability.handler',
-													() =>
-														repoDiscardSessionCapability.handler(
+												yield* repoDiscardSessionCapability.handler(
 															{ session_id: opened.id },
 															ctx,
-														),
-												)
+														)
 											}),
 											(cause1) => {
 												const error = Cause.squash(cause1)

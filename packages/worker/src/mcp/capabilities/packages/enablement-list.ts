@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -33,14 +32,12 @@ const enablementListEffect = Effect.fn('enablement-list.enablementList')(
 			try: () => requireMcpRequest(ctx.callerContext),
 			catch: (error) => error,
 		})
-		const enablements = yield* legacy('listEnablementsForCaller', () =>
-			listEnablementsForCaller({
+		const enablements = yield* listEnablementsForCaller({
 				env: ctx.env,
 				request,
 				scope: args.scope ?? 'mine',
 				includeOff: args.includeOff ?? false,
-			}),
-		)
+			})
 		return {
 			enablements: enablements.map(toEnablementOutput),
 		}

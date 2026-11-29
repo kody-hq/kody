@@ -8,7 +8,6 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { isInertExamplePlaceholder } from '#mcp/secrets/placeholders.ts'
 import {
 	parseModuleSourceAllowingTypeAssertions,
@@ -645,9 +644,7 @@ export const listScannableModulePaths = Effect.fn(
 		const path = queue.pop()!
 		if (runtime.has(path)) continue
 		runtime.add(path)
-		const specifiers = yield* legacy('collectBundlerResolvedSpecifiers', () =>
-			collectBundlerResolvedSpecifiers(files[path]!),
-		)
+		const specifiers = yield* collectBundlerResolvedSpecifiers(files[path]!)
 		if (specifiers == null) continue
 		for (const specifier of specifiers) {
 			const target = resolveRelativeModulePath(path, specifier, modulePathSet)
@@ -1343,9 +1340,7 @@ export function getCalleeObjectName(callee: AstNode | undefined) {
 export const parseModule = Effect.fn('module-placeholder-scan.parseModule')(
 	function* (source: string) {
 		return yield* Effect.gen(function* () {
-			return (yield* legacy('parseModuleSourceAllowingTypeAssertions', () =>
-				parseModuleSourceAllowingTypeAssertions(source),
-			)) as unknown as AstNode
+			return (yield* parseModuleSourceAllowingTypeAssertions(source)) as unknown as AstNode
 		}).pipe(
 			Effect.catchCauseIf(
 				(cause) => !Cause.hasInterruptsOnly(cause),
@@ -1363,9 +1358,7 @@ export const readModuleParseError = Effect.fn(
 	'module-placeholder-scan.readModuleParseError',
 )(function* (source: string) {
 	return yield* Effect.gen(function* () {
-		yield* legacy('parseModuleSourceAllowingTypeAssertions', () =>
-			parseModuleSourceAllowingTypeAssertions(source),
-		)
+		yield* parseModuleSourceAllowingTypeAssertions(source)
 		return null
 	}).pipe(
 		Effect.catchCauseIf(

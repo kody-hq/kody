@@ -97,8 +97,7 @@ export function executeRepeatKey(input: {
 	params: Record<string, unknown> | undefined
 	credentials?: CredentialCallMap | null
 }) {
-	return legacy('sha256Base64Url.executeRepeatKey', () =>
-		sha256Base64Url(
+	return sha256Base64Url(
 			canonicalJsonStringify({
 				credentialKind: input.credential?.kind ?? null,
 				credentialId: input.credential?.id ?? null,
@@ -110,8 +109,7 @@ export function executeRepeatKey(input: {
 					? { credentials: Object.fromEntries(input.credentials) }
 					: {}),
 			}),
-		),
-	)
+		)
 }
 
 export class ExecuteRateLimitedError extends McpCallerError {
@@ -155,34 +153,26 @@ export const admitHostedExecuteCall = Effect.fn('mcp.admitHostedExecuteCall')(
 		now?: Date
 	}) {
 		const now = input.now ?? (yield* DateTime.nowAsDate)
-		const entitlement = yield* legacy(
-			'resolveLiveEntitlementForResource.executeAdmission',
-			() =>
-				resolveLiveEntitlementForResource({
+		const entitlement = yield* resolveLiveEntitlementForResource({
 					db: input.env.APP_DB,
 					userId: input.ownerId,
 					email: input.email,
 					resource: 'execute_calls_per_minute',
 					now,
-				}),
-		)
+				})
 		const limitPerMinute = resolveEntitlementLimit(
 			entitlement,
 			'execute_calls_per_minute',
 			now,
 		)
-		const walletGuard = yield* legacy(
-			'prepareWalletGuard.executeAdmission',
-			() =>
-				prepareWalletGuard({
+		const walletGuard = yield* prepareWalletGuard({
 					env: input.env,
 					ownerId: input.ownerId,
 					email: input.email,
 					actorUserId: input.actorUserId,
 					guard: 'execute',
 					now,
-				}),
-		)
+				})
 		const admission = yield* legacy('userMeterRpc.admitExecuteCall', () =>
 			userMeterRpc({
 				env: input.env,
@@ -253,8 +243,7 @@ export function createExecuteWorkerDayClaim(input: {
 }): ClaimWorkerDay {
 	return Effect.fnUntraced(function* (workerId, attribution) {
 		const now = yield* DateTime.nowAsDate
-		const usage = yield* legacy('consumeExecuteUniqueWorkerDay', () =>
-			consumeExecuteUniqueWorkerDay({
+		const usage = yield* consumeExecuteUniqueWorkerDay({
 				db: input.env.APP_DB,
 				env: input.env,
 				userId: input.ownerId,
@@ -262,12 +251,10 @@ export function createExecuteWorkerDayClaim(input: {
 				workerId,
 				now,
 				orgBudget: input.orgBudget,
-			}),
-		)
+			})
 		input.onUsage?.({ usage, claimedAt: now })
 		if (usage.created) {
-			yield* legacy('recordUsage.executeWorkerDay', () =>
-				recordUsage(input.env, {
+			yield* recordUsage(input.env, {
 					userId: input.ownerId,
 					eventType: 'dynamic_worker_day',
 					entityId: workerId,
@@ -275,12 +262,10 @@ export function createExecuteWorkerDayClaim(input: {
 					timestamp: now.toISOString(),
 					surface: 'execute',
 					...attribution,
-				}),
-			)
+				})
 			const crossing = executeDailyWarningCrossing(usage)
 			if (crossing) {
-				const send = legacy('sendEntitlementWarningNow', () =>
-					sendEntitlementWarningNow({
+				const send = sendEntitlementWarningNow({
 						env: input.env,
 						ownerId: input.ownerId,
 						kind: crossing,
@@ -292,8 +277,7 @@ export function createExecuteWorkerDayClaim(input: {
 							percentOfLimit: usage.used / usage.limit,
 						},
 						now,
-					}),
-				).pipe(
+					}).pipe(
 					Effect.catch((error) =>
 						Effect.sync(() => {
 							console.warn('execute-entitlement-warning-send-failed', error)

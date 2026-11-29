@@ -13,7 +13,6 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { resolveAdminFleetErrorRateWindow } from '#worker/admin/fleet-error-rate-data.ts'
 import {
@@ -316,8 +315,7 @@ export const loadRepoPushQueueCost = Effect.fn(
 		)
 	}
 	const tried2 = yield* Effect.gen(function* () {
-		const rows = yield* legacy('queryAnalyticsEngineSql', () =>
-			queryAnalyticsEngineSql<RepoPushQueueCostAnalyticsRow>({
+		const rows = yield* queryAnalyticsEngineSql<RepoPushQueueCostAnalyticsRow>({
 				accountId,
 				apiToken,
 				baseUrl:
@@ -328,8 +326,7 @@ export const loadRepoPushQueueCost = Effect.fn(
 					startDay: window.startDay,
 					nextDay: window.nextDay,
 				}),
-			}),
-		)
+			})
 		return {
 			done: true as const,
 			value: {

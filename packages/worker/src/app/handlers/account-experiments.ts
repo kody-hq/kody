@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { setExperimentsOptIn } from '#app/account-experiments-data.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -22,19 +21,14 @@ export const saveExperimentsPreference = Effect.fn(
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	experimentsOptIn: boolean
 }) {
-	yield* legacy(
-		'account-experiments.saveExperimentsPreference.setExperimentsOptIn',
-		() =>
-			setExperimentsOptIn(env.APP_DB, {
+	yield* setExperimentsOptIn(env.APP_DB, {
 				userId: user.userId,
 				enabled: experimentsOptIn,
-			}),
-	)
+			})
 
 	const requestIp = getRequestIp(request) ?? undefined
 	yield* Effect.forkDetach(
-		legacy('account-experiments.saveExperimentsPreference.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'account',
 				action: experimentsOptIn ? 'experiments_opt_in' : 'experiments_opt_out',
@@ -44,7 +38,6 @@ export const saveExperimentsPreference = Effect.fn(
 				path: new URL(request.url).pathname,
 				reason: `experiments_opt_in=${experimentsOptIn}`,
 			}),
-		),
 		{ startImmediately: true },
 	)
 

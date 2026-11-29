@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
 import { normalizeEmailAddress, normalizeSubject } from './address.ts'
 import { RetryableInboundStorageError } from './email-raw-mime-store.ts'
@@ -119,10 +118,7 @@ export const handleSystemInboundEmail = Effect.fn(
 	}) {
 		yield* Effect.gen(function* () {
 			const outboundArg0 = yield* Clock.currentTimeMillis
-			return yield* legacy(
-				'system-inbound-email.recordReceiveUsage.recordUsage',
-				() =>
-					recordUsage(input.env, {
+			return yield* recordUsage(input.env, {
 						userId: systemEmailOwnerId,
 						eventType: 'email_received',
 						entityId: recordInput.entityId ?? null,
@@ -131,8 +127,7 @@ export const handleSystemInboundEmail = Effect.fn(
 						outcome: recordInput.outcome,
 						actorUserId: '',
 						automationSource: 'email',
-					}),
-			)
+					})
 		})
 	})
 
@@ -218,10 +213,7 @@ export const handleSystemInboundEmail = Effect.fn(
 	}
 	const prepared = attempt2.success
 	const quotaNow = new Date(yield* Clock.currentTimeMillis)
-	const candidateDelivery = yield* legacy(
-		'system-inbound-email.handleSystemInboundEmail.buildInboundDelivery',
-		() =>
-			buildInboundDelivery({
+	const candidateDelivery = yield* buildInboundDelivery({
 				userId: systemEmailOwnerId,
 				inboxId: inbox.id,
 				recipient: input.recipient,
@@ -229,8 +221,7 @@ export const handleSystemInboundEmail = Effect.fn(
 				rawMime: prepared.rawMime,
 				quotaDay: systemInboundQuotaDay(quotaNow),
 				now: quotaNow,
-			}),
-	)
+			})
 	const activeWindow = yield* getSystemInboundDeliveryWindow({
 		db: input.env.APP_DB,
 		fingerprint: candidateDelivery.fingerprint,
@@ -269,15 +260,11 @@ export const handleSystemInboundEmail = Effect.fn(
 			yield* recordReceiveUsage({ outcome: 'error' })
 			return
 		}
-		const receivesToday = yield* legacy(
-			'system-inbound-email.handleSystemInboundEmail.readSystemInboundReceiveCount',
-			() =>
-				readSystemInboundReceiveCount({
+		const receivesToday = yield* readSystemInboundReceiveCount({
 					db: input.env.APP_DB,
 					localPart: input.localPart,
 					day: systemInboundQuotaDay(quotaNow),
-				}),
-		)
+				})
 		if (receivesToday >= systemEmailLimits.maxReceivesPerDay) {
 			input.message.setReject('Recipient mailbox is over quota.')
 			yield* recordBoundedEmailRejectionEvent({
@@ -364,18 +351,14 @@ export const handleSystemInboundEmail = Effect.fn(
 		if (existing) {
 			yield* Effect.gen(function* () {
 				const outboundArg0 = yield* Clock.currentTimeMillis
-				return yield* legacy(
-					'system-inbound-email.handleSystemInboundEmail.scheduleInboundDeliveryEffects',
-					() =>
-						scheduleInboundDeliveryEffects({
+				return yield* scheduleInboundDeliveryEffects({
 							env: input.env,
 							userId: systemEmailOwnerId,
 							deliveryId: claimedDelivery.deliveryId,
 							durationMs: outboundArg0 - receiveStartedAtMs,
 							ctx: input.ctx,
 							logLabel: 'System inbound email effect reconciliation failed',
-						}),
-				)
+						})
 			})
 			return
 		}
@@ -466,10 +449,7 @@ export const handleSystemInboundEmail = Effect.fn(
 	if (!storedResult.wonFinalization) return
 	yield* Effect.gen(function* () {
 		const outboundArg0 = yield* Clock.currentTimeMillis
-		return yield* legacy(
-			'system-inbound-email.handleSystemInboundEmail.scheduleInboundDeliveryEffects',
-			() =>
-				scheduleInboundDeliveryEffects({
+		return yield* scheduleInboundDeliveryEffects({
 					env: input.env,
 					userId: systemEmailOwnerId,
 					deliveryId: storedResult.finalizedDelivery.deliveryId,
@@ -478,7 +458,6 @@ export const handleSystemInboundEmail = Effect.fn(
 					durationMs: outboundArg0 - receiveStartedAtMs,
 					ctx: input.ctx,
 					logLabel: 'System inbound email effect dispatch failed',
-				}),
-		)
+				})
 	})
 })

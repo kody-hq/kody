@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -41,10 +40,7 @@ function notFound() {
 const loadRecipientInvite = Effect.fn('account-invites.loadRecipientInvite')(
 	function* (env: Env, user: AuthenticatedUser, inviteId: string) {
 		const invite = inviteId
-			? yield* legacy(
-					'account-invites.loadRecipientInvite.getInviteByIdAnyOrg',
-					() => getInviteByIdAnyOrg(env.APP_DB, inviteId),
-				)
+			? yield* getInviteByIdAnyOrg(env.APP_DB, inviteId)
 			: null
 		if (!invite) return notFound()
 		if (invite.inviteeEmail && !user.emailVerified) {
@@ -123,17 +119,13 @@ export const acceptWebsiteInvite = Effect.fn(
 	const invite = yield* loadRecipientInvite(env, user, inviteId)
 	if ('data' in invite) return invite
 	return yield* Effect.gen(function* () {
-		const org = yield* legacy(
-			'account-invites.acceptWebsiteInvite.acceptAddressedInvite',
-			() =>
-				acceptAddressedInvite({
+		const org = yield* acceptAddressedInvite({
 					db: env.APP_DB,
 					env,
 					invite,
 					user: recipient(user),
 					audit: orgAuditWriterFromRequest(env, user.request),
-				}),
-		)
+				})
 		return operationResult({
 			ok: true as const,
 			redirectTo: yield* redirectAfterAccept(env.APP_DB, invite, org.slug),
@@ -159,16 +151,12 @@ export const declineWebsiteInvite = Effect.fn(
 	const invite = yield* loadRecipientInvite(env, user, inviteId)
 	if ('data' in invite) return invite
 	return yield* Effect.gen(function* () {
-		yield* legacy(
-			'account-invites.declineWebsiteInvite.declineAddressedInvite',
-			() =>
-				declineAddressedInvite({
+		yield* declineAddressedInvite({
 					db: env.APP_DB,
 					invite,
 					user: recipient(user),
 					audit: orgAuditWriterFromRequest(env, user.request),
-				}),
-		)
+				})
 		return operationResult({ ok: true as const })
 	}).pipe(
 		Effect.catchCause((cause) =>

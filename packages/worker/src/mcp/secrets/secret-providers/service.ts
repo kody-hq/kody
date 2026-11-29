@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { findSecretForUse, resolveSecret } from '#mcp/secrets/service.ts'
@@ -125,14 +124,10 @@ export function normalizeSecretProviderConfig(
 const requireOwnedPackage = Effect.fn(
 	'secret-providers-service.requireOwnedPackage',
 )(function* (input: { db: D1Database; userId: OwnerId; packageId: string }) {
-	const savedPackage = yield* legacy(
-		'package-registry.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.db, {
+	const savedPackage = yield* getSavedPackageById(input.db, {
 				userId: input.userId,
 				packageId: input.packageId,
-			}),
-	)
+			})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError('Saved package not found for this user.'),
@@ -284,14 +279,12 @@ const auditVaultBind = Effect.fn('secret-providers-service.auditVaultBind')(
 			name: input.providerId,
 		}
 		if (!input.before) {
-			yield* legacy('credentials.recordCredentialAudit', () =>
-				recordCredentialAudit(input.audit, {
+			yield* recordCredentialAudit(input.audit, {
 					orgId: input.orgId,
 					credential,
 					action: credentialAuditActions.created,
 					details: { fields: [] },
-				}),
-			)
+				})
 			return
 		}
 		const fields: Array<CredentialDetailField> = []
@@ -303,14 +296,12 @@ const auditVaultBind = Effect.fn('secret-providers-service.auditVaultBind')(
 			fields.push('config')
 		}
 		if (fields.length === 0) return
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(input.audit, {
+		yield* recordCredentialAudit(input.audit, {
 				orgId: input.orgId,
 				credential,
 				action: credentialAuditActions.detailsUpdated,
 				details: { fields },
-			}),
-		)
+			})
 	},
 )
 
@@ -338,8 +329,7 @@ export const unbindSecretProvider = Effect.fn(
 		providerId,
 	})
 	if (before?.credentialId) {
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(input.audit, {
+		yield* recordCredentialAudit(input.audit, {
 				orgId: input.userId,
 				credential: {
 					id: before.credentialId,
@@ -348,8 +338,7 @@ export const unbindSecretProvider = Effect.fn(
 				},
 				action: credentialAuditActions.deleted,
 				details: { fields: [] },
-			}),
-		)
+			})
 	}
 	clearProviderSecretCacheForBinding({
 		userId: input.userId,
@@ -440,8 +429,7 @@ const auditVaultGrant = Effect.fn('secret-providers-service.auditVaultGrant')(
 			providerId: input.providerId,
 		})
 		if (!binding?.credentialId) return
-		yield* legacy('credentials.recordCredentialAudit', () =>
-			recordCredentialAudit(input.audit, {
+		yield* recordCredentialAudit(input.audit, {
 				orgId: input.orgId,
 				credential: {
 					id: binding.credentialId,
@@ -450,8 +438,7 @@ const auditVaultGrant = Effect.fn('secret-providers-service.auditVaultGrant')(
 				},
 				action: credentialAuditActions.allowedPackagesUpdated,
 				details: { packages: input.packages, fields: ['allowed_packages'] },
-			}),
-		)
+			})
 	},
 )
 
@@ -619,14 +606,10 @@ export const resolveProviderSecret = Effect.fn(
 			new SecretProviderError(createMissingProviderBindingMessage(providerId)),
 		)
 	}
-	const providerPackage = yield* legacy(
-		'package-registry.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.env.APP_DB, {
+	const providerPackage = yield* getSavedPackageById(input.env.APP_DB, {
 				userId: ownerUserId,
 				packageId: binding.packageId,
-			}),
-	)
+			})
 	if (!providerPackage) {
 		return yield* Effect.fail(
 			new SecretProviderError(createMissingProviderBindingMessage(providerId)),
@@ -849,14 +832,10 @@ const assertProviderGrant = Effect.fn(
 		packageId: input.packageId,
 	})
 	if (grant) return
-	const savedPackage = yield* legacy(
-		'package-registry.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.db, {
+	const savedPackage = yield* getSavedPackageById(input.db, {
 				userId: input.ownerUserId,
 				packageId: input.packageId,
-			}),
-	)
+			})
 	const packageName = savedPackage?.kodyId ?? input.packageId
 	const approvalUrl = buildSecretProviderPackageApprovalUrl({
 		baseUrl: input.baseUrl,

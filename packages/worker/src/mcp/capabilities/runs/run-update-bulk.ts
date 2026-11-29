@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -121,15 +120,12 @@ export const runUpdateBulkCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
-				yield* legacy('authorizeOrgWide', () =>
-					authorizeOrgWide(
+				yield* authorizeOrgWide(
 						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 						'job:write',
-					),
-				)
+					)
 				const errorTriage = args.triage === 'open' ? null : args.triage
-				const result = yield* legacy('bulkUpdateRunErrorTriage', () =>
-					bulkUpdateRunErrorTriage({
+				const result = yield* bulkUpdateRunErrorTriage({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						runIds: args.run_ids ?? null,
@@ -148,8 +144,7 @@ export const runUpdateBulkCapability = defineDomainCapability(
 						triageNote: args.note,
 						limit: args.limit ?? null,
 						dryRun: args.dry_run ?? false,
-					}),
-				)
+					})
 				if ('reason' in result) {
 					return yield* Effect.fail(
 						new McpCallerError('Run history is unavailable.'),

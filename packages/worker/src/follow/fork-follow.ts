@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getCommunityListingById } from '#worker/community/repo.ts'
 import {
 	getFollowByTarget,
@@ -26,14 +25,10 @@ export const ensureFollowForCommunityFork = Effect.fn(
 }): Effect.fn.Return<void, unknown> {
 	if (!hasAppDb(input.env.APP_DB)) return undefined
 	return yield* Effect.gen(function* () {
-		const listing = yield* legacy(
-			'follow/fork-follow.ensureFollowForCommunityFork.getCommunityListingById',
-			() =>
-				getCommunityListingById(input.env.APP_DB, {
+		const listing = yield* getCommunityListingById(input.env.APP_DB, {
 					listingId: input.listingId,
 					includeDelisted: true,
-				}),
-		)
+				})
 		if (!listing || !listing.packageId || !listing.name) return undefined
 		const existing = yield* getFollowByTarget(input.env.APP_DB, {
 			followerOrgId: input.followerOrgId,

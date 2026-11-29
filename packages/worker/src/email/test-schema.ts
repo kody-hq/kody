@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { emailD1 as d1 } from './outbound-d1.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
@@ -10,10 +9,7 @@ export const ensureEmailTestSchema = Effect.fn(
 )(function* (db: D1Database) {
 	// Outbound sends increment the entitlement daily counter, so any suite
 	// exercising email sends needs the entitlement tables too.
-	yield* legacy(
-		'test-schema.ensureEmailTestSchema.ensureEntitlementTestSchema',
-		() => ensureEntitlementTestSchema(db),
-	)
+	yield* ensureEntitlementTestSchema(db)
 	const statements = [
 		`DROP TABLE IF EXISTS pending_email_destination_verifications;`,
 		`DROP TABLE IF EXISTS email_notification_destinations;`,
@@ -435,8 +431,5 @@ ON email_mx_lookup_cache(expires_at);`,
 			db.prepare(statement).run(),
 		).pipe(Effect.mapError(outboundCause))
 	}
-	yield* legacy(
-		'test-schema.ensureEmailTestSchema.ensureSoftDeleteTestColumns',
-		() => ensureSoftDeleteTestColumns(db),
-	)
+	yield* ensureSoftDeleteTestColumns(db)
 })

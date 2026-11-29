@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { selfServeExperimentIds } from '#universal/feature-flags/experiments.ts'
@@ -27,9 +26,7 @@ export const setExperiment = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						return yield* legacy('setWebsiteExperiment', () =>
-							setWebsiteExperiment({ ...context, ...data }),
-						)
+						return yield* setWebsiteExperiment({ ...context, ...data })
 					}),
 				)
 			}),

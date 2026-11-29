@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	readLatestD1PacedRestoreDrill,
 	type D1PacedRestoreDrillProgress,
@@ -186,9 +185,7 @@ export const handleD1PacedStatusRequest = Effect.fn(
 	const bearer = readBearerToken(request)
 	if (
 		bearer === null ||
-		!(yield* legacy('timingSafeEqualString', () =>
-			timingSafeEqualString(bearer, secret),
-		))
+		!(yield* timingSafeEqualString(bearer, secret))
 	) {
 		return new Response('Unauthorized', { status: 401 })
 	}
@@ -243,9 +240,7 @@ export const handleD1PacedForceFullBaseRequest = Effect.fn(
 	const bearer = readBearerToken(request)
 	if (
 		bearer === null ||
-		!(yield* legacy('timingSafeEqualString', () =>
-			timingSafeEqualString(bearer, secret),
-		))
+		!(yield* timingSafeEqualString(bearer, secret))
 	) {
 		return new Response('Unauthorized', { status: 401 })
 	}

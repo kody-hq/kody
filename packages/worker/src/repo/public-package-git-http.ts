@@ -1,6 +1,5 @@
 // effect-edge: stream callbacks and waitUntil use Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -356,9 +355,7 @@ const enforcePublicGitRateLimit = Effect.fn(
 	'public-package-git-http.enforcePublicGitRateLimit',
 )(function* (input: { env: Env; request: Request }) {
 	const ip = getRequestIp(input.request) ?? 'unknown'
-	return yield* legacy('checkRateLimit', () =>
-		checkRateLimit(input.env.APP_DB, `public-git:ip:${ip}`, publicGitRateLimit),
-	)
+	return yield* checkRateLimit(input.env.APP_DB, `public-git:ip:${ip}`, publicGitRateLimit)
 })
 
 const gitIo = <A>(operation: string, work: () => PromiseLike<A> | A) =>
@@ -391,13 +388,11 @@ const resolvePublicGitTarget = Effect.fn(
 	| { kind: 'unavailable'; message: string },
 	unknown
 > {
-	const urlTarget = yield* legacy('resolveCommunityPackageUrl', () =>
-		resolveCommunityPackageUrl({
+	const urlTarget = yield* resolveCommunityPackageUrl({
 			db: input.env.APP_DB,
 			username: input.username,
 			kodyId: input.kodyId,
-		}),
-	)
+		})
 	if (!urlTarget) return { kind: 'not_found' }
 	if (urlTarget.kind === 'redirect') {
 		// Only follow public listing moves. Unlisted renames must not leak.
@@ -411,17 +406,13 @@ const resolvePublicGitTarget = Effect.fn(
 		}
 	}
 
-	const listing = yield* legacy('getCommunityListingById', () =>
-		getCommunityListingById(input.env.APP_DB, {
+	const listing = yield* getCommunityListingById(input.env.APP_DB, {
 			listingId: urlTarget.listingId,
 			includeDelisted: false,
-		}),
-	)
+		})
 	if (!listing) return { kind: 'not_found' }
 
-	const source = yield* legacy('getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, listing.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, listing.sourceId)
 	if (!source?.repo_id) return { kind: 'not_found' }
 
 	const snapshotCommit = resolveImmutableSnapshotCommit({
@@ -435,9 +426,7 @@ const resolvePublicGitTarget = Effect.fn(
 		}
 	}
 
-	const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
-		resolveExistingArtifactSourceRepo(input.env, source.repo_id),
-	)
+	const repo = yield* resolveExistingArtifactSourceRepo(input.env, source.repo_id)
 	if (!repo) return { kind: 'not_found' }
 
 	const repoInfo = yield* Effect.result(
@@ -940,8 +929,7 @@ const notePushedCommits = Effect.fn(
 			() => input.pushedOids,
 		)
 		for (const commit of new Set(oids)) {
-			yield* legacy('notePackageAppPublishRequester', () =>
-				notePackageAppPublishRequester({
+			yield* notePackageAppPublishRequester({
 					db: input.db,
 					scope: {
 						orgId: input.pusher.orgId,
@@ -949,8 +937,7 @@ const notePushedCommits = Effect.fn(
 					},
 					personId: input.pusher.personId,
 					commit,
-				}),
-			)
+				})
 		}
 	}).pipe(
 		Effect.catch((error) =>
@@ -1117,12 +1104,10 @@ const resolveAuthenticatedGitTarget = Effect.fn(
 	| { kind: 'rate_limited'; error: WalletGuardLimitError },
 	unknown
 > {
-	const authentication = yield* legacy('authenticateApiToken', () =>
-		authenticateApiToken({
+	const authentication = yield* authenticateApiToken({
 			db: input.env.APP_DB,
 			token: input.apiToken,
-		}),
-	)
+		})
 	if (!authentication.ok) {
 		return {
 			kind: 'unauthorized',
@@ -1135,11 +1120,9 @@ const resolveAuthenticatedGitTarget = Effect.fn(
 		}
 	}
 	const { record } = authentication
-	const authContext = yield* legacy('buildMcpUserContextFromGrantProps', () =>
-		buildMcpUserContextFromGrantProps(input.env, {
+	const authContext = yield* buildMcpUserContextFromGrantProps(input.env, {
 			userId: record.user_id,
-		}),
-	)
+		})
 	if (!authContext?.user) {
 		return { kind: 'unauthorized', message: 'Invalid API token.' }
 	}
@@ -1172,26 +1155,22 @@ const resolveAuthenticatedGitTarget = Effect.fn(
 
 	const slid = slideApiTokenExpiry(record, DateTime.toDate(yield* DateTime.now))
 	if (slid) {
-		const touch = legacy('touchApiToken', () =>
-			touchApiToken({
+		const touch = touchApiToken({
 				db: input.env.APP_DB,
 				record: slid,
-			}),
-		).pipe(Effect.ignore)
+			}).pipe(Effect.ignore)
 		const pending = runEdge(touch)
 		if (input.waitUntil) input.waitUntil(pending)
 	}
 
-	const access = yield* legacy('resolveGitHttpTargetAccess', () =>
-		resolveGitHttpTargetAccess({
+	const access = yield* resolveGitHttpTargetAccess({
 			env: input.env,
 			viewer: authContext.user,
 			ownerHandle: input.username,
 			repoName: input.kodyId,
 			scopes: record.scopes,
 			needWrite: input.needWrite,
-		}),
-	)
+		})
 	if (!access) {
 		return { kind: 'not_found' }
 	}
@@ -1208,9 +1187,7 @@ const resolveAuthenticatedGitTarget = Effect.fn(
 		return { kind: 'not_found' }
 	}
 
-	const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
-		resolveExistingArtifactSourceRepo(input.env, access.repoId),
-	)
+	const repo = yield* resolveExistingArtifactSourceRepo(input.env, access.repoId)
 	if (!repo) return { kind: 'not_found' }
 
 	const repoInfo = yield* Effect.result(
@@ -1231,15 +1208,13 @@ const resolveAuthenticatedGitTarget = Effect.fn(
 	}
 
 	const guard = yield* Effect.result(
-		legacy('enforceWalletGuard', () =>
-			enforceWalletGuard({
+		enforceWalletGuard({
 				env: input.env,
 				ownerId: ownerIdFromStored(access.resourceOrgId),
 				email: null,
 				actorUserId: authContext.user!.userId,
 				guard: 'git',
 			}),
-		),
 	)
 	if (Result.isFailure(guard)) {
 		const error = guard.failure

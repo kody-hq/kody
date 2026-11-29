@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadResourceListScope } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -57,47 +56,37 @@ export const jobGetCapability = defineDomainCapability(
 				})
 				const [inspection, scope] = yield* Effect.all(
 					[
-						legacy('getJobInspection', () =>
-							getJobInspection({
+						getJobInspection({
 								env: ctx.env,
 								userId: ownerIdFromCaller(ctx.callerContext),
 								jobId,
 								includeCode: args.includeCode ?? false,
 							}),
-						),
-						legacy('loadResourceListScope', () =>
-							loadResourceListScope(
+						loadResourceListScope(
 								{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 								'job:read',
 								'job',
 							),
-						),
 					],
 					{ concurrency: 'unbounded' },
 				)
-				const recentPage = yield* legacy('listRunRecords', () =>
-					listRunRecords({
+				const recentPage = yield* listRunRecords({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						filter: { jobId, surface: 'job' },
 						limit: 10,
-					}),
-				)
+					})
 				const recentRuns = recentPage.runs.flatMap((run) => {
 					const formatted = formatJobRecentRunFromRecord(run)
 					return formatted ? [formatted] : []
 				})
-				const enablementHint = yield* legacy(
-					'resolveCronJobEnablementHint',
-					() =>
-						resolveCronJobEnablementHint({
+				const enablementHint = yield* resolveCronJobEnablementHint({
 							env: ctx.env,
 							orgId: ownerIdFromCaller(ctx.callerContext),
 							jobId: inspection.job.id,
 							jobName: inspection.job.name,
 							enabled: inspection.job.enabled,
-						}),
-				)
+						})
 				return {
 					job: buildJobInspectionOutput(inspection.job, {
 						recentRuns,

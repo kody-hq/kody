@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -77,13 +76,11 @@ const repoUpdateEffect = Effect.fn('repo-update.repoUpdate')(function* (
 	}
 	const nextPrivate = args.changes.visibility === 'private'
 	if (nextPrivate !== userRepo.isPrivate) {
-		const changed = yield* legacy('updateUserRepo', () =>
-			updateUserRepo(ctx.env.APP_DB, {
+		const changed = yield* updateUserRepo(ctx.env.APP_DB, {
 				userId: ownerId,
 				repoId: userRepo.id,
 				isPrivate: nextPrivate,
-			}),
-		)
+			})
 		if (!changed) {
 			return yield* Effect.fail(
 				new McpCallerError('Plain repo not found for this user.'),

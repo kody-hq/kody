@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { packageAccessInput } from '#universal/package-access-mutations.ts'
@@ -41,9 +40,7 @@ export const createTeamInviteLink = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('createTeamInviteLink', () =>
-									createTeamInviteLink({ ...context, ...data }),
-								),
+								yield* createTeamInviteLink({ ...context, ...data }),
 							)
 						}),
 				)
@@ -73,9 +70,7 @@ export const revokeTeamInviteLink = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('revokeTeamInviteLink', () =>
-									revokeTeamInviteLink({ ...context, ...data }),
-								),
+								yield* revokeTeamInviteLink({ ...context, ...data }),
 							)
 						}),
 				)
@@ -105,12 +100,10 @@ export const loadPackageInviteLinks = createServerFn({ method: 'GET' })
 				return yield* withWebsiteRead({}, (context) =>
 					Effect.gen(function* () {
 						return requireOperationResult(
-							yield* legacy('readPackageInviteLinks', () =>
-								readPackageInviteLinks({
+							yield* readPackageInviteLinks({
 									...context,
 									...data,
 								}),
-							),
 						)
 					}),
 				)
@@ -143,12 +136,10 @@ export const createPackageInviteLink = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						return requireOperationResult(
-							yield* legacy('createPackageInviteLink', () =>
-								createPackageInviteLink({
+							yield* createPackageInviteLink({
 									...context,
 									...data,
 								}),
-							),
 						)
 					}),
 				)
@@ -176,12 +167,10 @@ export const revokePackageInviteLink = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						return requireOperationResult(
-							yield* legacy('revokePackageInviteLink', () =>
-								revokePackageInviteLink({
+							yield* revokePackageInviteLink({
 									...context,
 									...data,
 								}),
-							),
 						)
 					}),
 				)

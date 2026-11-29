@@ -167,9 +167,7 @@ const timed = <A>(
 	name: string,
 	run: () => Promise<A>,
 ) =>
-	legacy(`pushServerTiming.${name}`, () =>
-		pushServerTiming(serverTiming, name, run),
-	)
+	pushServerTiming(serverTiming, name, run)
 
 const timedEffect = <A, E>(
 	serverTiming: Array<ServerTimingEntry>,
@@ -580,11 +578,9 @@ const resolveUnpublishedChanges = Effect.fnUntraced(function* (input: {
 	const repoId = input.repoId
 	const publishedCommit = input.publishedCommit
 	return yield* Effect.gen(function* () {
-		const head = yield* legacy('resolveCachedArtifactSourceHead', () =>
-			resolveCachedArtifactSourceHead(input.env, repoId, {
+		const head = yield* resolveCachedArtifactSourceHead(input.env, repoId, {
 				request: input.request,
-			}),
-		)
+			})
 		if (!head.commit || head.commit === publishedCommit) return null
 		return {
 			publishedCommit,
@@ -942,15 +938,13 @@ export const recordPackageAppEntrypointFailure = Effect.fn(
 				? input.error.name
 				: 'Error'
 		// Only show a run id on the crash page once the run is really stored.
-		const persisted = yield* legacy('finishRunRecord', () =>
-			finishRunRecord({
+		const persisted = yield* finishRunRecord({
 				env: input.env,
 				handle,
 				status: 'error',
 				error: failure,
 				waitUntil: sink,
-			}),
-		)
+			})
 		return persisted ? handle.id : null
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -1153,13 +1147,11 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 			? getCanonicalAppBaseUrl({ env })
 			: getAppBaseUrl({ env, requestUrl: request.url })
 	if (
-		yield* legacy('needsPackageAppRunConsent', () =>
-			needsPackageAppRunConsent({
+		yield* needsPackageAppRunConsent({
 				db: env.APP_DB,
 				packageId: savedPackage.id,
 				visitor,
-			}),
-		)
+			})
 	) {
 		return yield* attachPackageAppServerTiming(
 			packageAppRunConsentResponse({
@@ -1530,12 +1522,10 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 					)
 				: null
 		if (executorGrant) {
-			yield* legacy('notePackageAppOauthGrantUse', () =>
-				notePackageAppOauthGrantUse({
+			yield* notePackageAppOauthGrantUse({
 					db: env.APP_DB,
 					grant: executorGrant,
-				}),
-			)
+				})
 		}
 		const executorVisit =
 			identity && executorGrant
@@ -1628,8 +1618,7 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 				db: env.APP_DB,
 				visitor,
 			})
-			yield* legacy('openCredentialClient', () =>
-				openCredentialClient(
+			yield* openCredentialClient(
 					{
 						env,
 						callerContext,
@@ -1656,8 +1645,7 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 						}),
 					},
 					{ key: need.key },
-				),
-			)
+				)
 		})
 		for (const need of requiredExecutorNeeds) {
 			const refused = yield* openRequiredNeed(need, needVisitor).pipe(
@@ -1710,14 +1698,12 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 			(request.method === 'GET' || request.method === 'HEAD') &&
 			executorNeeds.some((need) => need.required === false) &&
 			!executorGrant &&
-			!(yield* legacy('findLivePackageAppOauthGrant', () =>
-				findLivePackageAppOauthGrant({
+			!(yield* findLivePackageAppOauthGrant({
 					db: env.APP_DB,
 					personId: consentPerson.userId,
 					orgUsername: packagePath.username.toLowerCase(),
 					kodyId: savedPackage.kodyId,
-				}),
-			))
+				}))
 		) {
 			return yield* consentRedirect()
 		}

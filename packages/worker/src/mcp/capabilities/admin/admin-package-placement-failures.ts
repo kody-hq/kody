@@ -1,6 +1,5 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { loadPackagePlacementFailures } from '#worker/admin/package-placement-failures.ts'
 import { packageFailureSummaryMaxPackageIds } from '#worker/run-records/package-failure-summary.ts'
@@ -105,9 +104,7 @@ export const adminPackagePlacementFailuresCapability = defineDomainCapability(
 				auditAdminCapabilityInvocation(
 					ctx,
 					'adminPackagePlacementFailures',
-					legacy('loadPackagePlacementFailures', () =>
-						loadPackagePlacementFailures({ env: ctx.env, window: args }),
-					),
+					loadPackagePlacementFailures({ env: ctx.env, window: args }),
 					{
 						successReason: (result) =>
 							`since=${result.since} until=${result.until} packages=${result.packages.length} complete=${result.complete}`,

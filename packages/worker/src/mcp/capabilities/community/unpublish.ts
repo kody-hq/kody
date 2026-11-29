@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { authorizePackageWrite } from '#worker/authorization/authorize.ts'
@@ -41,18 +40,14 @@ export const communityUnpublishCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
-				const owner = yield* legacy('resolvePackageOwnerContext', () =>
-					resolvePackageOwnerContext(ctx.env, {
+				const owner = yield* resolvePackageOwnerContext(ctx.env, {
 						user,
 						request: requireMcpRequest(ctx.callerContext),
-					}),
-				)
-				const listing = yield* legacy('getCommunityListingById', () =>
-					getCommunityListingById(ctx.env.APP_DB, {
+					})
+				const listing = yield* getCommunityListingById(ctx.env.APP_DB, {
 						listingId: args.listing_id,
 						includeDelisted: true,
-					}),
-				)
+					})
 				if (!listing || listing.ownerUserId !== owner.ownerUserId) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -60,8 +55,7 @@ export const communityUnpublishCapability = defineDomainCapability(
 						),
 					)
 				}
-				yield* legacy('authorizePackageWrite', () =>
-					authorizePackageWrite(
+				yield* authorizePackageWrite(
 						{ env: ctx.env, request: ctx.callerContext.request },
 						{
 							id: listing.packageId,
@@ -69,8 +63,7 @@ export const communityUnpublishCapability = defineDomainCapability(
 							label: listing.name,
 						},
 						'package:publish',
-					),
-				)
+					)
 				if (args.confirm_name.trim() !== listing.kodyId) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -78,14 +71,12 @@ export const communityUnpublishCapability = defineDomainCapability(
 						),
 					)
 				}
-				yield* legacy('unpublishCommunityListing', () =>
-					unpublishCommunityListing({
+				yield* unpublishCommunityListing({
 						env: ctx.env,
 						userId: owner.ownerUserId,
 						actorUserId: owner.actorUserId,
 						listingId: args.listing_id,
-					}),
-				)
+					})
 				return {
 					listing_id: args.listing_id,
 					unpublished: true as const,

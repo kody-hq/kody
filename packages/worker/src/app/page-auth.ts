@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	redirectToLogin,
 	redirectToLoginWhenUnauthenticated,
@@ -20,10 +19,7 @@ import type { RoleName } from '#universal/permissions.ts'
 
 export const requirePageSession = Effect.fn('page-auth.requirePageSession')(
 	function* (request: Request): Effect.fn.Return<Response | null, unknown> {
-		const { session } = yield* legacy(
-			'auth-session.readAuthSessionResult',
-			() => readAuthSessionResult(request),
-		)
+		const { session } = yield* readAuthSessionResult(request)
 		if (!session) {
 			return redirectToLogin(request)
 		}
@@ -39,21 +35,15 @@ export const requireAuthenticatedPageUser = Effect.fn(
 	env: Env,
 	options: { redirectTo?: string; resourceRequest?: Request } = {},
 ): Effect.fn.Return<AuthenticatedAppUser | Response, unknown> {
-	const { session } = yield* legacy('auth-session.readAuthSessionResult', () =>
-		readAuthSessionResult(request),
-	)
+	const { session } = yield* readAuthSessionResult(request)
 	if (!session) {
 		return redirectToLogin(request, options)
 	}
 
-	const user = yield* legacy(
-		'authenticated-user.readAuthenticatedAppUser',
-		() =>
-			readAuthenticatedAppUser(request, env, {
+	const user = yield* readAuthenticatedAppUser(request, env, {
 				prefetchFeatureFlags: true,
 				resourceRequest: options.resourceRequest,
-			}),
-	)
+			})
 	if (user) {
 		return user
 	}
@@ -62,15 +52,11 @@ export const requireAuthenticatedPageUser = Effect.fn(
 	if (resolved.user?.accountDeleting) {
 		return redirectToLogin(request, {
 			...options,
-			setCookie: yield* legacy('auth-session.destroyAuthCookie', () =>
-				destroyAuthCookie(isSecureRequest(request)),
-			),
+			setCookie: yield* destroyAuthCookie(isSecureRequest(request)),
 		})
 	}
 
-	return yield* legacy('auth-redirect.redirectToLoginWhenUnauthenticated', () =>
-		redirectToLoginWhenUnauthenticated(request, env, options),
-	)
+	return yield* redirectToLoginWhenUnauthenticated(request, env, options)
 })
 
 export const requirePageUserWithRole = Effect.fn(

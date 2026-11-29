@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -117,56 +116,40 @@ export function defaultOrgTransferEffects(input: {
 			> = []
 			for (const appSlug of appSlugs) {
 				connections.push(
-					...(yield* legacy(
-						'org-transfer/effects.planPinnedMemberWipes.listPinnedConnectionsForOrg',
-						() =>
-							listPinnedConnectionsForOrg({
+					...(yield* listPinnedConnectionsForOrg({
 								db: env.APP_DB,
 								pinnedOrgId: orgId,
 								appSlug,
-							}),
-					)),
+							})),
 				)
 			}
-			const plan = yield* legacy(
-				'org-transfer/effects.planPinnedMemberWipes.planPinnedConnectionWipes',
-				() =>
-					planPinnedConnectionWipes({
+			const plan = yield* planPinnedConnectionWipes({
 						env,
 						connections,
 						reason: 'app_deleted',
 						audit: orgAuditWriterForPerson(env, input.actor),
-					}),
-			)
+					})
 			return {
 				statements: plan.statements,
 				afterCommit: () =>
-					legacy('org-transfer/effects.afterPinnedMemberWipes', () =>
-						plan.afterCommit(),
-					),
+					plan.afterCommit(),
 			}
 		}),
 		jobCallerContextJson: Effect.fn(
 			'org-transfer/effects.jobCallerContextJson',
 		)(function* ({ userId, packageId }) {
 			return serializeCallerContext(
-				yield* legacy(
-					'org-transfer/effects.jobCallerContextJson.createPackageJobCallerContext',
-					() =>
-						createPackageJobCallerContext({
+				yield* createPackageJobCallerContext({
 							env,
 							db: env.APP_DB,
 							baseUrl,
 							userId,
 							packageId,
 						}),
-				),
 			)
 		}),
 		transferJobs: (transfer) =>
-			legacy('org-transfer/effects.transferJobsOwner', () =>
-				jobsData(env).transferJobsOwner(transfer),
-			),
+			jobsData(env).transferJobsOwner(transfer),
 		planAudit: Effect.fn('org-transfer/effects.planAudit')(function* (events) {
 			const writer = orgAuditWriterForPerson(env, input.actor)
 			const plans = yield* Effect.forEach(

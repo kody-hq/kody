@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -112,15 +111,13 @@ export const adminWebhookRejectionReportCapability = defineDomainCapability(
 					ctx,
 					'adminWebhookRejectionReport',
 					Effect.gen(function* () {
-						return yield* legacy('buildWebhookRejectionReport', () =>
-							buildWebhookRejectionReport({
+						return yield* buildWebhookRejectionReport({
 								env: ctx.env,
 								since: args.since,
 								until: args.until ?? null,
 								httpStatus: args.httpStatus,
 								error: args.error ?? null,
-							}),
-						)
+							})
 					}),
 					{
 						successReason: (result) =>

@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { fileStorageUsageSchema } from '#universal/file-storage.ts'
 import type { websiteCapabilityContext as WebsiteCapabilityContext } from '../../src/app/website-capability.ts'
 import { notFound } from '@tanstack/react-router'
@@ -51,14 +50,10 @@ const call = Effect.fn('files.call')(function* (
 			],
 			{ concurrency: 'unbounded' },
 		)
-	const capability = (yield* legacy('getStaticRegistry', () =>
-		getStaticRegistry(),
-	)).capabilityMap[name]
+	const capability = (yield* getStaticRegistry()).capabilityMap[name]
 	if (!capability)
 		return yield* Effect.fail(new Error(`Missing capability ${name}`))
-	return yield* legacy('callCapabilityAsWebsite', () =>
-		callCapabilityAsWebsite(input, capability, args),
-	)
+	return yield* callCapabilityAsWebsite(input, capability, args)
 })
 
 const previewFile = Effect.fn('files.previewFile')(function* (
@@ -88,17 +83,13 @@ const previewFile = Effect.fn('files.previewFile')(function* (
 		{ concurrency: 'unbounded' },
 	)
 	if (
-		!(yield* legacy('fileCollaborationEnabled', () =>
-			fileCollaborationEnabled(input.env, input.user.request),
-		))
+		!(yield* fileCollaborationEnabled(input.env, input.user.request))
 	)
 		return yield* Effect.fail(notFound())
 	return getSchema.parse(
-		yield* legacy('getFile', () =>
-			getFile(websiteCapabilityContext(input), fileId, revisionId, {
+		yield* getFile(websiteCapabilityContext(input), fileId, revisionId, {
 				streamBinary: true,
 			}),
-		),
 	)
 })
 export const readFilePreview = createServerFn({ method: 'GET' })
@@ -160,9 +151,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 					() => import('../../src/files/feature.ts'),
 				)
 				if (
-					!(yield* legacy('fileCollaborationEnabled', () =>
-						fileCollaborationEnabled(env, user.request),
-					))
+					!(yield* fileCollaborationEnabled(env, user.request))
 				)
 					return yield* Effect.fail(notFound())
 				const input = { env, request, user }
@@ -448,20 +437,16 @@ export const readPageLinkTitle = createServerFn({ method: 'POST' })
 								],
 								{ concurrency: 'unbounded' },
 							)
-						const limit = yield* legacy('checkRateLimit', () =>
-							checkRateLimit(
+						const limit = yield* checkRateLimit(
 								env.APP_DB,
 								`page-link-preview:${user.mcpUser.userId}`,
 								{
 									maxRequests: 30,
 									windowSeconds: 60,
 								},
-							),
-						)
+							)
 						return yield* limit.allowed
-							? legacy('fetchLinkPreviewTitle', () =>
-									fetchLinkPreviewTitle(data.url),
-								)
+							? fetchLinkPreviewTitle(data.url)
 							: Effect.sync(() => null)
 					}),
 				)

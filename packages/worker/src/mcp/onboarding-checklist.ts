@@ -1,6 +1,5 @@
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -53,27 +52,19 @@ export const loadOnboardingAccessWin = Effect.fn('mcp.loadOnboardingAccessWin')(
 		const now = yield* DateTime.nowAsDate
 		const [firstSearch, execute, memories, savedPackages] = yield* Effect.all(
 			[
-				legacy('userHasFirstSearch', () =>
-					userHasFirstSearch(env.APP_DB, personId),
-				).pipe(Effect.orElseSucceed(() => false)),
-				legacy('userHasFirstExecute', () =>
-					userHasFirstExecute(env.APP_DB, personId),
-				).pipe(Effect.orElseSucceed(() => false)),
-				legacy('listMemoriesByUserId.onboardingAccessWin', () =>
-					listMemoriesByUserId(env.APP_DB, userId, { limit: 1 }),
-				).pipe(
+				userHasFirstSearch(env.APP_DB, personId).pipe(Effect.orElseSucceed(() => false)),
+				userHasFirstExecute(env.APP_DB, personId).pipe(Effect.orElseSucceed(() => false)),
+				listMemoriesByUserId(env.APP_DB, userId, { limit: 1 }).pipe(
 					Effect.map((rows) => rows.length > 0),
 					Effect.orElseSucceed(() => false),
 				),
-				legacy('readCurrentEntitlementResourceUsage.onboardingAccessWin', () =>
-					readCurrentEntitlementResourceUsage({
+				readCurrentEntitlementResourceUsage({
 						db: env.APP_DB,
 						env,
 						userId,
 						resource: 'saved_packages',
 						now,
-					}),
-				).pipe(
+					}).pipe(
 					Effect.map((count) => count > 0),
 					Effect.orElseSucceed(() => false),
 				),
@@ -94,12 +85,10 @@ export function loadOnboardingAccessWinMemorySubject(
 	env: OnboardingChecklistEnv,
 	userId: OwnerId,
 ) {
-	return legacy('listMemoriesByUserId.onboardingSubject', () =>
-		listMemoriesByUserId(env.APP_DB, userId, {
+	return listMemoriesByUserId(env.APP_DB, userId, {
 			statuses: ['active'],
 			limit: 1,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.map((rows) => rows[0]?.subject.trim() || null),
 		Effect.catchCause(() => Effect.succeed(null)),
 	)
@@ -127,17 +116,13 @@ export const deriveOnboardingChecklist = Effect.fn(
 				: Effect.succeed(input.hasAccessWin),
 			input.savedPackageCount !== undefined
 				? Effect.succeed(input.savedPackageCount)
-				: legacy(
-						'readCurrentEntitlementResourceUsage.onboardingChecklist',
-						() =>
-							readCurrentEntitlementResourceUsage({
+				: readCurrentEntitlementResourceUsage({
 								db: env.APP_DB,
 								env,
 								userId,
 								resource: 'saved_packages',
 								now,
-							}),
-					).pipe(Effect.orElseSucceed(() => 0)),
+							}).pipe(Effect.orElseSucceed(() => 0)),
 		],
 		{ concurrency: 2 },
 	)

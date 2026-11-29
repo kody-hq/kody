@@ -1,6 +1,5 @@
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 /**
  * Website views and settings for local credential reads (ADR 0097).
@@ -121,14 +120,10 @@ const localReadsIneligibility = Effect.fn(
 	if (bucket.scope === 'user') return null
 	if (bucket.scope !== 'package')
 		return sessionSecretLocalReads(credential.name)
-	const owner = yield* legacy(
-		'credential-local-reads.getSavedPackageById',
-		() =>
-			getSavedPackageById(input.db, {
+	const owner = yield* getSavedPackageById(input.db, {
 				userId: input.orgId,
 				packageId: bucket.binding_key,
-			}),
-	)
+			})
 	return packageSecretLocalReads({
 		orgSlug: input.orgSlug,
 		name: credential.name,
@@ -144,13 +139,11 @@ const canWrite = Effect.fn('credential-local-reads.canWrite')(function* (
 ) {
 	if (request.credential.kind !== 'session') return false
 	return yield* Effect.gen(function* () {
-		yield* legacy('credential-local-reads.authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env, request },
 				'secret:write',
 				credentialResource(request.org.id, credential),
-			),
-		)
+			)
 		return true
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
@@ -178,10 +171,7 @@ export const loadCredentialLocalReadsView = Effect.fn(
 	personalOrgSlug?: string | null
 }): Effect.fn.Return<CredentialLocalReadsView | null, unknown> {
 	const { env, request } = input
-	const setting = yield* legacy(
-		'credential-local-reads.readLocalReadSetting',
-		() => readLocalReadSetting(env.APP_DB, input.credentialId),
-	)
+	const setting = yield* readLocalReadSetting(env.APP_DB, input.credentialId)
 	const own = input.personalOrgSlug !== undefined
 	if (own) {
 		return {
@@ -196,18 +186,13 @@ export const loadCredentialLocalReadsView = Effect.fn(
 					)
 				: null,
 			lastReadAt: setting?.lastReadAt ?? null,
-			reads: (yield* legacy('credential-local-reads.listLocalReadEvents', () =>
-				listLocalReadEvents({
+			reads: (yield* listLocalReadEvents({
 					db: env.APP_DB,
 					credentialId: input.credentialId,
-				}),
-			)).map(toReadView),
+				})).map(toReadView),
 		}
 	}
-	const credential = yield* legacy(
-		'credential-local-reads.getOrgCredential',
-		() => getOrgCredential(env.APP_DB, request.org.id, input.credentialId),
-	)
+	const credential = yield* getOrgCredential(env.APP_DB, request.org.id, input.credentialId)
 	if (!credential?.live) return null
 	if (
 		yield* localReadsIneligibility({
@@ -227,12 +212,10 @@ export const loadCredentialLocalReadsView = Effect.fn(
 		manageHref: null,
 		lastReadAt: setting?.lastReadAt ?? null,
 		reads: writer
-			? (yield* legacy('credential-local-reads.listLocalReadEvents', () =>
-					listLocalReadEvents({
+			? (yield* listLocalReadEvents({
 						db: env.APP_DB,
 						credentialId: credential.id,
-					}),
-				)).map(toReadView)
+					})).map(toReadView)
 			: null,
 	}
 })
@@ -267,10 +250,7 @@ export const loadLocalReadsApproval = Effect.fn(
 }): Effect.fn.Return<LocalReadsApproval, unknown> {
 	const request = input.user.request
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
-	const credential = yield* legacy(
-		'credential-local-reads.getOrgCredential',
-		() => getOrgCredential(input.env.APP_DB, orgId, input.credentialId),
-	)
+	const credential = yield* getOrgCredential(input.env.APP_DB, orgId, input.credentialId)
 	const missing = {
 		ok: false as const,
 		message:
@@ -281,13 +261,11 @@ export const loadLocalReadsApproval = Effect.fn(
 	}
 	if (!credential?.live) return missing
 	const attempt2 = yield* Effect.gen(function* () {
-		yield* legacy('credential-local-reads.authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env: input.env, request },
 				'secret:use',
 				credentialResource(request.org.id, credential),
-			),
-		)
+			)
 
 		return { kind: 'continue' } as const
 	}).pipe(
@@ -323,10 +301,7 @@ export const loadLocalReadsApproval = Effect.fn(
 			detailHref,
 		}
 	}
-	const setting = yield* legacy(
-		'credential-local-reads.readLocalReadSetting',
-		() => readLocalReadSetting(input.env.APP_DB, credential.id),
-	)
+	const setting = yield* readLocalReadSetting(input.env.APP_DB, credential.id)
 	return {
 		ok: true,
 		credentialId: credential.id,
@@ -363,30 +338,23 @@ export const setCredentialLocalReads = Effect.fn(
 	}
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	return yield* Effect.gen(function* () {
-		const credential = yield* legacy(
-			'credential-local-reads.getOrgCredential',
-			() => getOrgCredential(input.env.APP_DB, orgId, input.credentialId),
-		)
+		const credential = yield* getOrgCredential(input.env.APP_DB, orgId, input.credentialId)
 		if (!credential?.live) {
-			yield* legacy('credential-local-reads.authorize', () =>
-				authorize(
+			yield* authorize(
 					{ env: input.env, request },
 					'secret:write',
 					missingCredentialResource(request.org.id, input.credentialId),
-				),
-			)
+				)
 			return operationResult(
 				{ ok: false, error: 'Kody could not find that secret here.' },
 				404,
 			)
 		}
-		yield* legacy('credential-local-reads.authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env: input.env, request },
 				'secret:write',
 				credentialResource(request.org.id, credential),
-			),
-		)
+			)
 		const ineligible = yield* localReadsIneligibility({
 			db: input.env.APP_DB,
 			orgId,
@@ -396,17 +364,14 @@ export const setCredentialLocalReads = Effect.fn(
 		if (ineligible) {
 			return operationResult({ ok: false, error: ineligible.reason }, 400)
 		}
-		yield* legacy('credential-local-reads.setLocalReadEnabled', () =>
-			setLocalReadEnabled({
+		yield* setLocalReadEnabled({
 				db: input.env.APP_DB,
 				credentialId: credential.id,
 				orgId,
 				enabled: input.enabled,
 				userId: actor.userId,
-			}),
-		)
-		yield* legacy('credential-local-reads.recordOrgAuditEvent', () =>
-			recordOrgAuditEvent(orgAuditWriterFromRequest(input.env, request), {
+			})
+		yield* recordOrgAuditEvent(orgAuditWriterFromRequest(input.env, request), {
 				orgId,
 				action: input.enabled
 					? 'credential.local_reads_enabled'
@@ -414,8 +379,7 @@ export const setCredentialLocalReads = Effect.fn(
 				resourceType: 'credential',
 				resourceId: credential.id,
 				details: { name: credential.name, kind: credential.kind },
-			}),
-		)
+			})
 		return operationResult({
 			ok: true,
 			enabled: input.enabled,

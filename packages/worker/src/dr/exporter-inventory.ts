@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -64,10 +63,8 @@ export const listPlatformStorageInventory = Effect.fn(
 	// come from the jobs worker's database.
 	const [jobStorageOwners, registeredBuckets] = yield* Effect.all(
 		[
-			legacy('listAllJobStorageOwners', () => jobs.listAllJobStorageOwners()),
-			legacy('listPlatformStorageBuckets', () =>
-				listPlatformStorageBuckets({ db }),
-			),
+			jobs.listAllJobStorageOwners(),
+			listPlatformStorageBuckets({ db }),
 		],
 		{ concurrency: 'unbounded' },
 	)

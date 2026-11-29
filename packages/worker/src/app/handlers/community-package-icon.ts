@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
@@ -65,19 +64,12 @@ export function createCommunityPackageIconHandler(env: Env) {
 			Effect.gen(function* () {
 				const [target, user] = yield* Effect.all(
 					[
-						legacy(
-							'community-package-icon.createCommunityPackageIconHandler.resolvePackagePageUrl',
-							() =>
-								resolvePackagePageUrl({
+						resolvePackagePageUrl({
 									db: env.APP_DB,
 									username: params.username,
 									kodyId: params.kodyId,
 								}),
-						),
-						legacy(
-							'community-package-icon.createCommunityPackageIconHandler.readAuthenticatedAppUser',
-							() => readAuthenticatedAppUser(request, env),
-						),
+						readAuthenticatedAppUser(request, env),
 					],
 					{ concurrency: 'unbounded' },
 				)
@@ -119,36 +111,25 @@ const servePackageIdentityIcon = Effect.fn(
 }) {
 	const { env, user, userId, savedPackage } = input
 	const listing = input.listingId
-		? yield* legacy(
-				'community-package-icon.servePackageIdentityIcon.getCommunityListingById',
-				() =>
-					getCommunityListingById(env.APP_DB, {
+		? yield* getCommunityListingById(env.APP_DB, {
 						listingId: input.listingId!,
 						includeDelisted: false,
-					}),
-			)
+					})
 		: null
 	const guestVisible = Boolean(listing) || isGuestVisiblePackage(savedPackage)
 	if (
 		!guestVisible &&
-		!(yield* legacy(
-			'community-package-icon.servePackageIdentityIcon.viewerCanReadSavedPackage',
-			() =>
-				viewerCanReadSavedPackage({
+		!(yield* viewerCanReadSavedPackage({
 					env,
 					viewer: user?.mcpUser ?? null,
 					ownerId: userId,
 					packageId: savedPackage.id,
-				}),
-		))
+				}))
 	) {
 		return identityIconNotFound()
 	}
 
-	const source = yield* legacy(
-		'community-package-icon.servePackageIdentityIcon.getEntitySourceById',
-		() => getEntitySourceById(env.APP_DB, savedPackage.sourceId),
-	)
+	const source = yield* getEntitySourceById(env.APP_DB, savedPackage.sourceId)
 	if (
 		!source ||
 		source.user_id !== userId ||
@@ -179,10 +160,7 @@ const servePackageIdentityIcon = Effect.fn(
 		isServableCommit: () =>
 			runEdge(
 				Effect.gen(function* () {
-					const current = yield* legacy(
-						'community-package-icon.servePackageIdentityIcon.readEntitySourceById',
-						() => readEntitySourceById(env.APP_DB, source.id),
-					)
+					const current = yield* readEntitySourceById(env.APP_DB, source.id)
 					if (
 						!current ||
 						current.user_id !== userId ||
@@ -191,14 +169,10 @@ const servePackageIdentityIcon = Effect.fn(
 						return false
 					}
 					const currentListing = input.listingId
-						? yield* legacy(
-								'community-package-icon.servePackageIdentityIcon.getCommunityListingById',
-								() =>
-									getCommunityListingById(env.APP_DB, {
+						? yield* getCommunityListingById(env.APP_DB, {
 										listingId: input.listingId!,
 										includeDelisted: false,
-									}),
-							)
+									})
 						: null
 					return (
 						input.iconCommit === current.published_commit ||
@@ -228,24 +202,16 @@ const servePlainRepoIdentityIcon = Effect.fn(
 	const slug = input.kodyId.trim().toLowerCase()
 	if (!username || !slug) return identityIconNotFound()
 
-	const identity = yield* legacy(
-		'community-package-icon.servePlainRepoIdentityIcon.findPublicOwnerIdentityByHandle',
-		() =>
-			findPublicOwnerIdentityByHandle({
+	const identity = yield* findPublicOwnerIdentityByHandle({
 				db: input.env.APP_DB,
 				handle: username,
-			}),
-	)
+			})
 	if (!identity) return identityIconNotFound()
 
-	const repo = yield* legacy(
-		'community-package-icon.servePlainRepoIdentityIcon.getUserRepoByName',
-		() =>
-			getUserRepoByName(input.env.APP_DB, {
+	const repo = yield* getUserRepoByName(input.env.APP_DB, {
 				userId: identity.ownerId,
 				name: slug,
-			}),
-	)
+			})
 	if (!repo) return identityIconNotFound()
 
 	const viewer = input.user?.mcpUser ?? null
@@ -257,15 +223,11 @@ const servePlainRepoIdentityIcon = Effect.fn(
 	})
 	if (!canAccess) return identityIconNotFound()
 
-	const source = yield* legacy(
-		'community-package-icon.servePlainRepoIdentityIcon.getEntitySourceByEntity',
-		() =>
-			getEntitySourceByEntity(input.env.APP_DB, {
+	const source = yield* getEntitySourceByEntity(input.env.APP_DB, {
 				userId: identity.ownerId,
 				entityKind: 'repo',
 				entityId: repo.id,
-			}),
-	)
+			})
 	if (!source) return identityIconNotFound()
 
 	const iconCommit = identityIconCommitForSource(source)
@@ -284,15 +246,11 @@ const servePlainRepoIdentityIcon = Effect.fn(
 		isServableCommit: () =>
 			runEdge(
 				Effect.gen(function* () {
-					const current = yield* legacy(
-						'community-package-icon.servePlainRepoIdentityIcon.getEntitySourceByEntity',
-						() =>
-							getEntitySourceByEntity(input.env.APP_DB, {
+					const current = yield* getEntitySourceByEntity(input.env.APP_DB, {
 								userId: identity.ownerId,
 								entityKind: 'repo',
 								entityId: repo.id,
-							}),
-					)
+							})
 					return (
 						current != null &&
 						identityIconCommitForSource(current) === input.iconCommit

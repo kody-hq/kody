@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { getCallbackRedirectUri } from './oauth-provider-redirect.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
@@ -42,21 +41,14 @@ export const startWebsiteOAuth = Effect.fn(
 	const redirectTo = guestClaim
 		? `/claim/${encodeURIComponent(guestClaim.code)}`
 		: normalizeRedirectTo(url.searchParams.get('redirectTo'))
-	const session = (yield* legacy(
-		'oauth-start-operation.startWebsiteOAuth.readLiveAuthSession',
-		() => readLiveAuthSession(request, env),
-	)).parsed?.session
+	const session = (yield* readLiveAuthSession(request, env)).parsed?.session
 
 	if (!session && !guestClaim) {
-		const protection = yield* legacy(
-			'oauth-start-operation.startWebsiteOAuth.checkPublicFormProtection',
-			() =>
-				checkPublicFormProtection({
+		const protection = yield* checkPublicFormProtection({
 					env,
 					request,
 					body: typeof body === 'object' && body !== null ? body : {},
-				}),
-		)
+				})
 		if (!protection.ok)
 			return authOperationResult({ ok: false, error: protection.error }, 400)
 	}
@@ -79,21 +71,14 @@ export const startWebsiteOAuth = Effect.fn(
 	setOauthLoginStateSecret(env.COOKIE_SECRET)
 	const state = generateOauthRandomValue()
 	const codeVerifier = generateOauthRandomValue()
-	const authorizeUrl = yield* legacy(
-		'oauth-start-operation.startWebsiteOAuth.buildAuthorizeRedirectUrl',
-		() =>
-			buildAuthorizeRedirectUrl({
+	const authorizeUrl = yield* buildAuthorizeRedirectUrl({
 				env,
 				provider: providerParam,
 				state,
 				codeVerifier,
 				redirectUri: getCallbackRedirectUri(env, url, providerParam),
-			}),
-	)
-	const stateCookie = yield* legacy(
-		'oauth-start-operation.startWebsiteOAuth.createOauthLoginStateCookie',
-		() =>
-			createOauthLoginStateCookie(
+			})
+	const stateCookie = yield* createOauthLoginStateCookie(
 				{
 					provider: providerParam,
 					state,
@@ -102,8 +87,7 @@ export const startWebsiteOAuth = Effect.fn(
 					guestClaim,
 				},
 				isSecureRequest(request),
-			),
-	)
+			)
 	return authOperationResult(
 		{ ok: true, authorizeUrl },
 		{ headers: { 'Set-Cookie': stateCookie } },

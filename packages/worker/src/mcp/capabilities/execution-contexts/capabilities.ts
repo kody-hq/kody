@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -94,12 +93,10 @@ const machineAccessScope: (
 	{
 		const tryExit = yield* Effect.exit(
 			Effect.gen(function* () {
-				yield* legacy('authorize', () =>
-					authorize(
+				yield* authorize(
 						{ env: ctx.env, request: ctx.callerContext.request ?? null },
 						'execution_context:manage_access',
-					),
-				)
+					)
 				return {}
 			}),
 		)
@@ -159,8 +156,8 @@ export const executionContextListCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('listContexts', () => listContexts(awaited1, args))
+				const awaited1 = yield* caller(ctx)
+				return yield* listContexts(awaited1, args)
 			})
 		})
 	},
@@ -180,10 +177,8 @@ export const executionContextGetCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('getContextDetail', () =>
-					getContextDetail(awaited1, args.id),
-				)
+				const awaited1 = yield* caller(ctx)
+				return yield* getContextDetail(awaited1, args.id)
 			})
 		})
 	},
@@ -267,7 +262,7 @@ export const executionContextUpdateCapability = defineDomainCapability(domain, {
 	}),
 	handler(args, ctx) {
 		return Effect.gen(function* () {
-			const resolved = yield* legacy('caller', () => caller(ctx))
+			const resolved = yield* caller(ctx)
 			const teamId =
 				args.team_slug === undefined
 					? undefined
@@ -277,13 +272,11 @@ export const executionContextUpdateCapability = defineDomainCapability(domain, {
 								teamId: null,
 								teamSlug: args.team_slug,
 							})
-			return yield* legacy('updateContext', () =>
-				updateContext(resolved, args.id, {
+			return yield* updateContext(resolved, args.id, {
 					...(args.name ? { name: args.name } : {}),
 					...(args.grant ? { grant: args.grant as never } : {}),
 					...(teamId !== undefined ? { teamId } : {}),
-				}),
-			)
+				})
 		})
 	},
 })
@@ -302,10 +295,8 @@ export const executionContextRevokeCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('revokeContext', () =>
-					revokeContext(awaited1, args.id),
-				)
+				const awaited1 = yield* caller(ctx)
+				return yield* revokeContext(awaited1, args.id)
 			})
 		})
 	},
@@ -331,10 +322,8 @@ export const executionContextDeleteCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('deleteContext', () =>
-					deleteContext(awaited1, args.id),
-				)
+				const awaited1 = yield* caller(ctx)
+				return yield* deleteContext(awaited1, args.id)
 			})
 		})
 	},
@@ -354,8 +343,8 @@ export const executionContextOptInCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('optIn', () => optIn(awaited1, args.id))
+				const awaited1 = yield* caller(ctx)
+				return yield* optIn(awaited1, args.id)
 			})
 		})
 	},
@@ -375,8 +364,8 @@ export const executionContextOptOutCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('optOut', () => optOut(awaited1, args.id))
+				const awaited1 = yield* caller(ctx)
+				return yield* optOut(awaited1, args.id)
 			})
 		})
 	},
@@ -398,10 +387,8 @@ export const executionContextShareListCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('getSharing', () =>
-						getSharing(awaited1, args.id),
-					)
+					const awaited1 = yield* caller(ctx)
+					return yield* getSharing(awaited1, args.id)
 				})
 			})
 		},
@@ -437,7 +424,7 @@ export const executionContextShareSetCapability = defineDomainCapability(
 		}),
 		handler(args, ctx) {
 			return Effect.gen(function* () {
-				const resolved = yield* legacy('caller', () => caller(ctx))
+				const resolved = yield* caller(ctx)
 				const add: Array<{
 					subject: { type: 'user' | 'team'; id: string }
 					preset: 'use' | 'contribute' | 'manage'
@@ -468,14 +455,12 @@ export const executionContextShareSetCapability = defineDomainCapability(
 						...(args.commands ? { commands: true } : {}),
 					})
 				}
-				return yield* legacy('setSharing', () =>
-					setSharing(resolved, args.id, {
+				return yield* setSharing(resolved, args.id, {
 						add,
 						...(args.all_members === undefined
 							? {}
 							: { allMembers: args.all_members }),
-					}),
-				)
+					})
 			})
 		},
 	},
@@ -497,10 +482,8 @@ export const executionContextShareRemoveCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('removeShare', () =>
-						removeShare(awaited1, args.id, args.grant_id),
-					)
+					const awaited1 = yield* caller(ctx)
+					return yield* removeShare(awaited1, args.id, args.grant_id)
 				})
 			})
 		},
@@ -522,11 +505,9 @@ export const executionContextMachineAccessListCapability =
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					const awaited1 = yield* caller(ctx)
 					const awaited2 = yield* machineAccessScope(ctx)
-					return yield* legacy('listMachineAccess', () =>
-						listMachineAccess(awaited1, args.id, awaited2),
-					)
+					return yield* listMachineAccess(awaited1, args.id, awaited2)
 				})
 			})
 		},
@@ -560,7 +541,7 @@ export const executionContextMachineAccessGrantCapability =
 		}),
 		handler(args, ctx) {
 			return Effect.gen(function* () {
-				const resolved = yield* legacy('caller', () => caller(ctx))
+				const resolved = yield* caller(ctx)
 				const chosen = [
 					args.everyone,
 					args.team_slug ?? args.team_id,
@@ -598,14 +579,12 @@ export const executionContextMachineAccessGrantCapability =
 								} as const)
 				return yield* Effect.gen(function* () {
 					const awaited1 = yield* machineAccessScope(ctx)
-					return yield* legacy('grantMachineAccess', () =>
-						grantMachineAccess(
+					return yield* grantMachineAccess(
 							resolved,
 							args.id,
 							{ kind: args.kind, name: args.name, subject },
 							awaited1,
-						),
-					)
+						)
 				})
 			})
 		},
@@ -626,11 +605,9 @@ export const executionContextMachineAccessRevokeCapability =
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					const awaited1 = yield* caller(ctx)
 					const awaited2 = yield* machineAccessScope(ctx)
-					return yield* legacy('revokeMachineAccess', () =>
-						revokeMachineAccess(awaited1, args.id, args.grant_id, awaited2),
-					)
+					return yield* revokeMachineAccess(awaited1, args.id, args.grant_id, awaited2)
 				})
 			})
 		},
@@ -659,14 +636,12 @@ export const executionContextMachineAccessPackagesSetCapability =
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('setMachineAccessPackages', () =>
-						setMachineAccessPackages(awaited1, args.id, {
+					const awaited1 = yield* caller(ctx)
+					return yield* setMachineAccessPackages(awaited1, args.id, {
 							kind: args.kind,
 							name: args.name,
 							packageIds: args.package_ids,
-						}),
-					)
+						})
 				})
 			})
 		},
@@ -687,10 +662,8 @@ export const executionContextShellSuggestionsCapability =
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('suggestShellNarrowing', () =>
-						suggestShellNarrowing(awaited1, args.id),
-					)
+					const awaited1 = yield* caller(ctx)
+					return yield* suggestShellNarrowing(awaited1, args.id)
 				})
 			})
 		},
@@ -710,10 +683,8 @@ export const executionContextAttachCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('attachContext', () =>
-					attachContext(awaited1, args.id, args.org_id),
-				)
+				const awaited1 = yield* caller(ctx)
+				return yield* attachContext(awaited1, args.id, args.org_id)
 			})
 		})
 	},
@@ -733,10 +704,8 @@ export const executionContextDetachCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('detachContext', () =>
-					detachContext(awaited1, args.id, args.org_id),
-				)
+				const awaited1 = yield* caller(ctx)
+				return yield* detachContext(awaited1, args.id, args.org_id)
 			})
 		})
 	},
@@ -766,8 +735,8 @@ export const executionContextRunListCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const { id, ...rest } = args
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('listRuns', () => listRuns(awaited1, id, rest))
+					const awaited1 = yield* caller(ctx)
+					return yield* listRuns(awaited1, id, rest)
 				})
 			})
 		},
@@ -805,10 +774,8 @@ export const executionContextRunCancelCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('cancelContextRun', () =>
-						cancelContextRun(awaited1, args.id, args.run_id),
-					)
+					const awaited1 = yield* caller(ctx)
+					return yield* cancelContextRun(awaited1, args.id, args.run_id)
 				})
 			})
 		},
@@ -836,8 +803,8 @@ export const executionContextAuditListCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const { id, ...rest } = args
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('listAudit', () => listAudit(awaited1, id, rest))
+					const awaited1 = yield* caller(ctx)
+					return yield* listAudit(awaited1, id, rest)
 				})
 			})
 		},
@@ -857,8 +824,8 @@ export const executionChainGetCapability = defineDomainCapability(domain, {
 	handler(_args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('chainResponse', () => chainResponse(awaited1))
+				const awaited1 = yield* caller(ctx)
+				return yield* chainResponse(awaited1)
 			})
 		})
 	},
@@ -887,13 +854,11 @@ export const executionChainSetCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('setChain', () =>
-					setChain(awaited1, {
+				const awaited1 = yield* caller(ctx)
+				return yield* setChain(awaited1, {
 						entries: args.entries,
 						ifMatch: args.ifMatch,
-					}),
-				)
+					})
 			})
 		})
 	},
@@ -918,10 +883,8 @@ export const executionContextNoticeDismissCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('dismissContextNotice', () =>
-						dismissContextNotice(awaited1, args.id, args.fingerprint),
-					)
+					const awaited1 = yield* caller(ctx)
+					return yield* dismissContextNotice(awaited1, args.id, args.fingerprint)
 				})
 			})
 		},
@@ -953,7 +916,7 @@ export const executionContextSharePreviewCapability = defineDomainCapability(
 		}),
 		handler(args, ctx) {
 			return Effect.gen(function* () {
-				const resolved = yield* legacy('caller', () => caller(ctx))
+				const resolved = yield* caller(ctx)
 				const db = ctx.env.APP_DB
 				let userIds: Array<string> = []
 				if (args.all_members) {
@@ -994,9 +957,7 @@ export const executionContextSharePreviewCapability = defineDomainCapability(
 						}),
 					]
 				}
-				return yield* legacy('previewShare', () =>
-					previewShare(resolved, args.id, userIds),
-				)
+				return yield* previewShare(resolved, args.id, userIds)
 			})
 		},
 	},
@@ -1029,13 +990,11 @@ export const executionContextPauseCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('pauseContext', () =>
-					pauseContext(awaited1, args.id, {
+				const awaited1 = yield* caller(ctx)
+				return yield* pauseContext(awaited1, args.id, {
 						reason: args.reason ?? null,
 						cancelRuns: args.cancel_runs === true,
-					}),
-				)
+					})
 			})
 		})
 	},
@@ -1055,10 +1014,8 @@ export const executionContextResumeCapability = defineDomainCapability(domain, {
 	handler(args, ctx) {
 		return Effect.gen(function* () {
 			return yield* Effect.gen(function* () {
-				const awaited1 = yield* legacy('caller', () => caller(ctx))
-				return yield* legacy('resumeContext', () =>
-					resumeContext(awaited1, args.id),
-				)
+				const awaited1 = yield* caller(ctx)
+				return yield* resumeContext(awaited1, args.id)
 			})
 		})
 	},
@@ -1080,10 +1037,8 @@ export const executionContextDaemonStatusCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('daemonStatus', () =>
-						daemonStatus(awaited1, args.id),
-					)
+					const awaited1 = yield* caller(ctx)
+					return yield* daemonStatus(awaited1, args.id)
 				})
 			})
 		},
@@ -1106,10 +1061,8 @@ export const executionContextDaemonRestartCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('daemonRestart', () =>
-						daemonRestart(awaited1, args.id),
-					)
+					const awaited1 = yield* caller(ctx)
+					return yield* daemonRestart(awaited1, args.id)
 				})
 			})
 		},
@@ -1132,10 +1085,8 @@ export const executionContextDaemonUpdateCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('daemonUpdate', () =>
-						daemonUpdate(awaited1, args.id),
-					)
+					const awaited1 = yield* caller(ctx)
+					return yield* daemonUpdate(awaited1, args.id)
 				})
 			})
 		},
@@ -1168,15 +1119,13 @@ export const executionContextDaemonConfigCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('daemonConfig', () =>
-						daemonConfig(awaited1, args.id, {
+					const awaited1 = yield* caller(ctx)
+					return yield* daemonConfig(awaited1, args.id, {
 							...(args.max_concurrent !== undefined
 								? { maxConcurrent: args.max_concurrent }
 								: {}),
 							...(args.auto_update ? { autoUpdate: args.auto_update } : {}),
-						}),
-					)
+						})
 				})
 			})
 		},
@@ -1202,14 +1151,12 @@ export const executionContextDaemonLogsCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
-					const awaited1 = yield* legacy('caller', () => caller(ctx))
-					return yield* legacy('daemonLogs', () =>
-						daemonLogs(
+					const awaited1 = yield* caller(ctx)
+					return yield* daemonLogs(
 							awaited1,
 							args.id,
 							args.lines ? { lines: args.lines } : {},
-						),
-					)
+						)
 				})
 			})
 		},

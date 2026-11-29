@@ -1,6 +1,7 @@
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import { d1 } from './effect/outbound.ts'
 import {
 	addPacedD1Checksum,
 	comparePacedD1Key,
@@ -34,7 +35,6 @@ import {
 	type PacedD1TableManifest,
 	type PacedD1TableMode,
 } from './backup-d1-paced.ts'
-import { legacy } from './effect/legacy.ts'
 import { quoteSqlIdentifier } from './sql-literals.ts'
 
 export type PacedD1QueryMeta = {
@@ -119,15 +119,17 @@ export type PacedD1WalkerOptions = {
 	 * part flushes.
 	 */
 	budgetBytes?: number
-	sleep?: (ms: number) => Promise<void>
+	sleep?: (ms: number) => Effect.Effect<void, unknown>
 	now?: () => number
-	onPage?: (info: PacedD1WalkPageCursor) => void | Promise<void>
+	onPage?: (
+		info: PacedD1WalkPageCursor,
+	) => void | Effect.Effect<void, unknown>
 	/** Checked between pages; when true, return a resumable partial result. */
 	shouldStop?: () => boolean
 }
 export type PacedD1PrevTable = {
 	schemaHash: string
-	openIndex: () => PacedD1IndexReader | Promise<PacedD1IndexReader>
+	openIndex: () => Effect.Effect<PacedD1IndexReader, unknown>
 }
 
 export type PacedD1TableWalkInput = {
@@ -187,7 +189,7 @@ export const discoverPacedD1Schema = Effect.fn(
 )(function* (
 	db: PacedD1Database,
 ): Effect.fn.Return<PacedD1SchemaSnapshot, unknown> {
-	const master = yield* legacy('backup-d1-paced.sqliteMaster', () =>
+	const master = yield* d1('backup-d1-paced.sqliteMaster', () =>
 		db
 			.prepare(
 				`SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name`,
@@ -200,7 +202,7 @@ export const discoverPacedD1Schema = Effect.fn(
 		if (row.type !== 'table') continue
 		const name = String(row.name)
 		if (pacedD1BackupSkipTables.has(name)) continue
-		const info = yield* legacy('backup-d1-paced.tableInfo', () =>
+		const info = yield* d1('backup-d1-paced.tableInfo', () =>
 			db
 				.prepare(`SELECT name, pk FROM pragma_table_info(?) ORDER BY cid`)
 				.bind(name)
@@ -233,7 +235,7 @@ export const discoverPacedD1Schema = Effect.fn(
 			sql: String(row.sql),
 		})
 	}
-	const seq = yield* legacy('backup-d1-paced.sqliteSequence', () =>
+	const seq = yield* d1('backup-d1-paced.sqliteSequence', () =>
 		db
 			.prepare(`SELECT name, seq FROM sqlite_sequence ORDER BY name`)
 			.bind()
@@ -340,28 +342,21 @@ export const walkPacedD1Table = Effect.fn('backup-d1-paced.walkPacedD1Table')(
 		const maxBytes = opts.maxBytes ?? pacedD1BackupDefaultMaxPageBytes
 		const dutyCycle = opts.dutyCycle ?? pacedD1BackupDefaultDutyCycle
 		const minGapMs = opts.minGapMs ?? pacedD1BackupDefaultMinGapMs
-		const injectedSleep = opts.sleep
-		const sleep = (ms: number) =>
-			injectedSleep
-				? legacy('backup-d1-paced.sleep', () => injectedSleep(ms))
-				: Effect.sleep(Duration.millis(ms))
+		const sleep =
+			opts.sleep ?? ((ms: number) => Effect.sleep(Duration.millis(ms)))
 		const injectedNow = opts.now
 		const now = injectedNow ? Effect.sync(injectedNow) : Clock.currentTimeMillis
 		const started = yield* now
 		const onPage = (info: PacedD1WalkPageCursor) => {
 			const handler = opts.onPage
 			if (!handler) return Effect.void
-			return legacy('backup-d1-paced.onPage', () =>
-				Promise.resolve(handler(info)),
-			)
+			return writerStep(handler(info))
 		}
 
 		const prev = input.prev
 		const idx =
 			input.mode === 'delta' && prev
-				? yield* legacy('backup-d1-paced.openIndex', () =>
-						Promise.resolve(prev.openIndex()),
-					)
+				? yield* prev.openIndex()
 				: createMemoryPacedD1IndexReader('')
 
 		let count = input.partial?.count ?? 0
@@ -440,7 +435,7 @@ export const walkPacedD1Table = Effect.fn('backup-d1-paced.walkPacedD1Table')(
 				lastRowid === null
 					? input.db.prepare(sql).bind(page)
 					: input.db.prepare(sql).bind(lastRowid, page)
-			const res = yield* legacy('backup-d1-paced.page', () => bound.all())
+			const res = yield* d1('backup-d1-paced.page', () => bound.all())
 			queries++
 			const durationMs = res.meta?.duration ?? 0
 			d1RowsRead += res.meta?.rows_read ?? 0

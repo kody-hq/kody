@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { AccountWaitingLoaderData } from '#universal/loader-data.ts'
@@ -28,8 +27,7 @@ export const loadAccountWaitingData = Effect.fn(
 	}
 	const [items, invites] = yield* Effect.all(
 		[
-			legacy('account-waiting-data.deriveWaitingItems', () =>
-				deriveWaitingItems({
+			deriveWaitingItems({
 					env: input.env,
 					user: {
 						userId: input.user.userId,
@@ -47,7 +45,6 @@ export const loadAccountWaitingData = Effect.fn(
 					now: input.now,
 					waitUntil: input.waitUntil,
 				}),
-			),
 			listPendingInvitesForViewer(input.env, input.user),
 		],
 		{ concurrency: 'unbounded' },

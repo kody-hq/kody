@@ -2,7 +2,6 @@
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -18,9 +17,7 @@ const repoListEffect = Effect.fn('repo-list.repoList')(function* (
 		try: () => requireMcpUser(ctx.callerContext),
 		catch: (error) => error,
 	})
-	const repos = yield* legacy('listUserRepos', () =>
-		listUserRepos(ctx.env.APP_DB, ownerIdFromCaller(ctx.callerContext)),
-	)
+	const repos = yield* listUserRepos(ctx.env.APP_DB, ownerIdFromCaller(ctx.callerContext))
 	return {
 		repos: repos.map((repo) => ({
 			repo_id: repo.id,

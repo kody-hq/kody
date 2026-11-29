@@ -23,9 +23,7 @@ export const oauthAuthorizeDocument = Effect.fn(
 )(function* <T>({ request, next }: { request: Request; next: () => T }) {
 	return yield* Effect.catchCause(
 		Effect.gen(function* () {
-			const response = yield* legacy('tryHandleSilentOidcAuthorize', () =>
-				tryHandleSilentOidcAuthorize(request, getStartRequestEnv()),
-			)
+			const response = yield* tryHandleSilentOidcAuthorize(request, getStartRequestEnv())
 			return response ?? (yield* Effect.sync(() => next()))
 		}),
 		(cause1) => {
@@ -64,24 +62,18 @@ export const handleOAuthAuthorizePost = Effect.fn(
 					outboundCause,
 				)
 				if (formData.has('email') || formData.has('password')) {
-					const protection = yield* legacy('verifyPublicFormProtection', () =>
-						verifyPublicFormProtection({
+					const protection = yield* verifyPublicFormProtection({
 							env: bindings,
 							request,
 							body: Object.fromEntries(formData),
-						}),
-					)
+						})
 					if (!protection.ok) {
-						yield* legacy('discardUnreadRequestBody', () =>
-							discardUnreadRequestBody(request),
-						)
+						yield* discardUnreadRequestBody(request)
 						return protection.response
 					}
 				}
 			}
-			return yield* legacy('handleAuthorizeRequest', () =>
-				handleAuthorizeRequest(request, bindings),
-			)
+			return yield* handleAuthorizeRequest(request, bindings)
 		}),
 		(cause2) => {
 			const error = Cause.squash(cause2)

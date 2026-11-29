@@ -2,7 +2,6 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
@@ -120,12 +119,10 @@ export const expandAsPackageAppAuthority = Effect.fn(
 }) {
 	const authority = input.props.packageAppAuthority
 	if (!authority) return yield* expandSecretPlaceholders(input)
-	const runsAs = yield* legacy('package-runtime.loadPackageAppRunsAs', () =>
-		loadPackageAppRunsAs({
+	const runsAs = yield* loadPackageAppRunsAs({
 			env: input.env,
 			scope: authority.scope,
-		}),
-	)
+		})
 	if (runsAs.status !== 'ready') {
 		return yield* Effect.fail(
 			new PackageAppRunsAsUnavailableError(runsAs.reason),
@@ -485,8 +482,7 @@ export const expandSecretPlaceholders = Effect.fn(
 				try: () => requireFetchUserId(batchProps),
 				catch: (error) => error,
 			})
-			const opened = yield* legacy('credentials.openSealedToken', () =>
-				openSealedToken({
+			const opened = yield* openSealedToken({
 					env: input.env,
 					name,
 					org: fetchUserId,
@@ -512,8 +508,7 @@ export const expandSecretPlaceholders = Effect.fn(
 									storageContext,
 								})
 							: undefined,
-				}),
-			)
+				})
 			const value = opened.value
 			mintedWith.push(...opened.mintedWith)
 			if (anyHostFill.caller) {
@@ -527,13 +522,11 @@ export const expandSecretPlaceholders = Effect.fn(
 						}),
 					)
 				} else {
-					yield* legacy('credentials.recordJwtSignAnyHostDestination', () =>
-						recordJwtSignAnyHostDestination({
+					yield* recordJwtSignAnyHostDestination({
 							env: input.env,
 							caller,
 							host: requestHost,
-						}),
-					)
+						})
 				}
 			}
 			referencedAnyCredential = true
@@ -649,10 +642,7 @@ export const expandSecretPlaceholders = Effect.fn(
 			referencedIntegrationTokens,
 		)
 		const providerSecretsToResolve = entriesToResolve(referencedProviderSecrets)
-		const declaredNeeds = yield* legacy(
-			'credentials.assertCredentialUsesDeclared',
-			() =>
-				assertCredentialUsesDeclared({
+		const declaredNeeds = yield* assertCredentialUsesDeclared({
 					env: input.env as Env,
 					request: batchProps.request,
 					orgId: callerUserId,
@@ -672,8 +662,7 @@ export const expandSecretPlaceholders = Effect.fn(
 							provider: entry.referenced.provider,
 						})),
 					],
-				}),
-		).pipe(
+				}).pipe(
 			Effect.tapError(() =>
 				Effect.sync(() => {
 					metric(
@@ -734,8 +723,7 @@ export const expandSecretPlaceholders = Effect.fn(
 					}
 					const credentialId =
 						batchProps.userId === batchProps.request?.org.id
-							? yield* legacy('credentials.pickLegacyMappedKey', () =>
-									pickLegacyMappedKey({
+							? yield* pickLegacyMappedKey({
 										env: resolveInput.env,
 										request: batchProps.request ?? null,
 										legacyCredentialPicks: batchProps.legacyCredentialPicks,
@@ -743,8 +731,7 @@ export const expandSecretPlaceholders = Effect.fn(
 										packageId: packageStamp?.packageId ?? null,
 										reference: referenced,
 										declaredNeed: declaredSavedNeeds.get(referenced.name),
-									}),
-								).pipe(
+									}).pipe(
 									Effect.tapError((error) =>
 										Effect.sync(() => {
 											metric(
@@ -758,15 +745,13 @@ export const expandSecretPlaceholders = Effect.fn(
 								)
 							: null
 					const mode = credentialId ? 'need' : 'name'
-					const resolved = yield* legacy('credentials.resolveCredential', () =>
-						resolveCredential({
+					const resolved = yield* resolveCredential({
 							...resolveInput,
 							credential: credentialId
 								? { ...credential, credentialId }
 								: credential,
 							auditDetails: { legacyResolution: mode },
-						}),
-					).pipe(
+						}).pipe(
 						Effect.tapError((error) =>
 							Effect.sync(() => {
 								metric(
@@ -820,12 +805,10 @@ export const expandSecretPlaceholders = Effect.fn(
 			integrationTokensToResolve,
 			({ name, credential }) =>
 				Effect.gen(function* () {
-					const value = yield* legacy('credentials.resolveCredential', () =>
-						resolveCredential({
+					const value = yield* resolveCredential({
 							...resolveInput,
 							credential,
-						}),
-					).pipe(
+						}).pipe(
 						Effect.tapError((error) =>
 							Effect.sync(() => {
 								metric(
@@ -868,13 +851,11 @@ export const expandSecretPlaceholders = Effect.fn(
 							),
 						)
 					}
-					const resolved = yield* legacy('credentials.resolveCredential', () =>
-						resolveCredential({
+					const resolved = yield* resolveCredential({
 							...resolveInput,
 							actor: request,
 							credential,
-						}),
-					).pipe(
+						}).pipe(
 						Effect.tapError((error) =>
 							Effect.sync(() => {
 								metric(

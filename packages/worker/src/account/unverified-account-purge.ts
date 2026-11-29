@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
@@ -355,10 +354,7 @@ const claimUnverifiedAccountForPurge = Effect.fn(
 				.run(),
 	).pipe(Effect.mapError(outboundCause))
 	if ((createdResult.meta.changes ?? 0) === 1) {
-		yield* legacy(
-			'account/unverified-account-purge.claimUnverifiedAccountForPurge.invalidatePackageAppOwnerCacheForDbUserId',
-			() => invalidatePackageAppOwnerCacheForDbUserId(input.db, input.dbUserId),
-		)
+		yield* invalidatePackageAppOwnerCacheForDbUserId(input.db, input.dbUserId)
 		return { claimed: true, created: true, deletingAt }
 	}
 	const restampedResult = yield* d1(
@@ -376,10 +372,7 @@ const claimUnverifiedAccountForPurge = Effect.fn(
 				.run(),
 	).pipe(Effect.mapError(outboundCause))
 	if ((restampedResult.meta.changes ?? 0) === 1) {
-		yield* legacy(
-			'account/unverified-account-purge.claimUnverifiedAccountForPurge.invalidatePackageAppOwnerCacheForDbUserId',
-			() => invalidatePackageAppOwnerCacheForDbUserId(input.db, input.dbUserId),
-		)
+		yield* invalidatePackageAppOwnerCacheForDbUserId(input.db, input.dbUserId)
 		return { claimed: true, created: false, deletingAt }
 	}
 	return { claimed: false }
@@ -506,18 +499,14 @@ export const pruneUnverifiedAccounts = Effect.fn(
 							outcome: 'skipped_sole_owner',
 						})
 						yield* Effect.gen(function* () {
-							yield* legacy(
-								'account/unverified-account-purge.pruneUnverifiedAccounts.logAuditEvent',
-								() =>
-									logAuditEvent({
+							yield* logAuditEvent({
 										db: auditDatabaseFromEnv(input.env),
 										category: 'account',
 										action: 'unverified_account_purge_skipped',
 										result: 'failure',
 										email: account.email,
 										reason: soleOwnerWithOtherMembersReason,
-									}),
-							)
+									})
 						}).pipe(
 							Effect.catchCause((cause) =>
 								Effect.sync(function () {
@@ -567,18 +556,14 @@ export const pruneUnverifiedAccounts = Effect.fn(
 				personalOrgId,
 			})
 			yield* Effect.gen(function* () {
-				yield* legacy(
-					'account/unverified-account-purge.pruneUnverifiedAccounts.logAuditEvent',
-					() =>
-						logAuditEvent({
+				yield* logAuditEvent({
 							db: auditDatabaseFromEnv(input.env),
 							category: 'account',
 							action: 'unverified_account_purged',
 							result: 'success',
 							email: account.email,
 							reason: `unverified_for_${accountAgeDays}_days`,
-						}),
-				)
+						})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.sync(function () {
@@ -644,18 +629,14 @@ export const pruneUnverifiedAccounts = Effect.fn(
 					// and Sentry event are the best-effort durable record of why the
 					// purge failed (each is skipped, not fatal, when its sink is down).
 					yield* Effect.gen(function* () {
-						yield* legacy(
-							'account/unverified-account-purge.pruneUnverifiedAccounts.logAuditEvent',
-							() =>
-								logAuditEvent({
+						yield* logAuditEvent({
 									db: auditDatabaseFromEnv(input.env),
 									category: 'account',
 									action: 'unverified_account_purge_failed',
 									result: 'failure',
 									email: account.email,
 									reason,
-								}),
-						)
+								})
 					}).pipe(
 						Effect.catchCause((cause) =>
 							Effect.sync(function () {

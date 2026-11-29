@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -143,12 +142,8 @@ export const metaGetCurrentUserCapability = defineDomainCapability(
 					runtimeUser
 				const username =
 					request.actor?.username ??
-					(yield* legacy('getMcpUserPackageScope', () =>
-						getMcpUserPackageScope(ctx.env.APP_DB, user),
-					))
-				const personal = yield* legacy('isPersonalOrg', () =>
-					isPersonalOrg(ctx.env.APP_DB, request.org.id),
-				)
+					(yield* getMcpUserPackageScope(ctx.env.APP_DB, user))
+				const personal = yield* isPersonalOrg(ctx.env.APP_DB, request.org.id)
 				return {
 					user_id: user.userId,
 					username,
@@ -159,9 +154,7 @@ export const metaGetCurrentUserCapability = defineDomainCapability(
 						personal,
 						kind: personal ? ('personal' as const) : ('team' as const),
 					},
-					profile: yield* legacy('loadRunningProfile', () =>
-						loadRunningProfile(ctx.env.APP_DB, request),
-					),
+					profile: yield* loadRunningProfile(ctx.env.APP_DB, request),
 				}
 			})
 		},

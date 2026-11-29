@@ -436,14 +436,10 @@ export const revokeUserMcpOauthClient = Effect.fn(
 	if (row.revoked_at) {
 		// Retry cleanup: a prior revoke may have marked the client revoked
 		// before subscription rows were deleted.
-		yield* legacy(
-			'account-mcp-oauth-clients.deleteMcpEventSubscriptionsForOauthClient',
-			() =>
-				deleteMcpEventSubscriptionsForOauthClient({
+		yield* deleteMcpEventSubscriptionsForOauthClient({
 					db: input.db,
 					oauthClientId: row.client_id,
-				}),
-		)
+				})
 		return { ok: false, error: 'OAuth client is already revoked.', status: 400 }
 	}
 
@@ -464,14 +460,10 @@ export const revokeUserMcpOauthClient = Effect.fn(
 			)
 			.run(),
 	).pipe(Effect.mapError(outboundCause))
-	yield* legacy(
-		'account-mcp-oauth-clients.deleteMcpEventSubscriptionsForOauthClient',
-		() =>
-			deleteMcpEventSubscriptionsForOauthClient({
+	yield* deleteMcpEventSubscriptionsForOauthClient({
 				db: input.db,
 				oauthClientId: row.client_id,
-			}),
-	)
+			})
 	return { ok: true }
 })
 

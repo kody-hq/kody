@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -52,12 +51,10 @@ export const loadAdminStarterTemplates = createServerFn({ method: 'GET' })
 						head: loadDocumentHead(headKeys[data.view], data.returnTo),
 					}
 				}
-				const payload = yield* legacy('loadAdminStarterTemplatesData', () =>
-					loadAdminStarterTemplatesData(bindings, {
+				const payload = yield* loadAdminStarterTemplatesData(bindings, {
 						candidatePackage:
 							data.view === 'new' ? data.candidatePackage : null,
-					}),
-				)
+					})
 				return {
 					forbidden: false as const,
 					payload,

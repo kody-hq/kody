@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { JobRecord } from '@kody-internal/shared/jobs/types.ts'
 import {
 	resolvePackageForProvenance,
@@ -64,15 +63,11 @@ const readState = Effect.fn('package-job-attribution-repair.readState')(
 	}): Effect.fn.Return<RepairState, unknown> {
 		const [source, jobRow] = yield* Effect.all(
 			[
-				legacy('getEntitySourceById', () =>
-					getEntitySourceById(input.env.APP_DB, input.sourceId),
-				),
-				legacy('getJobById', () =>
-					jobsData(input.env).getJobById({
+				getEntitySourceById(input.env.APP_DB, input.sourceId),
+				jobsData(input.env).getJobById({
 						userId: input.ownerId,
 						jobId: input.jobId,
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -249,16 +244,14 @@ export const repairPackageJobAttribution = Effect.fn(
 	}
 	const store = jobsData(input.env)
 	const clockMs = yield* Clock.currentTimeMillis
-	const wrote = yield* legacy('repairPackageJobPublishedCommit', () =>
-		store.repairPackageJobPublishedCommit({
+	const wrote = yield* store.repairPackageJobPublishedCommit({
 			userId: ownerId,
 			jobId: input.jobId,
 			sourceId: pkg.sourceId,
 			expectedPublishedCommit: input.expectedRecordedCommit,
 			publishedCommit: target,
 			updatedAt: new Date(clockMs).toISOString(),
-		}),
-	)
+		})
 	const after = yield* read()
 	if (!wrote) {
 		const retry = decide(after)
@@ -291,16 +284,14 @@ export const repairPackageJobAttribution = Effect.fn(
 			after.source.published_commit === after.source.serving_commit)
 	if (!pointerStable) {
 		const clockMs2 = yield* Clock.currentTimeMillis
-		const compensated = yield* legacy('repairPackageJobPublishedCommit', () =>
-			store.repairPackageJobPublishedCommit({
+		const compensated = yield* store.repairPackageJobPublishedCommit({
 				userId: ownerId,
 				jobId: input.jobId,
 				sourceId: pkg.sourceId,
 				expectedPublishedCommit: target,
 				publishedCommit: input.expectedRecordedCommit,
 				updatedAt: new Date(clockMs2).toISOString(),
-			}),
-		)
+			})
 		return describe({
 			mode,
 			outcome: 'refused',

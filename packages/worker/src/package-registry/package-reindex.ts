@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	getCapabilityVectorIndex,
 	isCapabilitySearchOffline,
@@ -83,15 +82,13 @@ export const reindexSavedPackageVectors = Effect.fn(
 				debtGenerations.set(row.id, generation)
 			}
 		}
-		const pageResult = yield* legacy('reindexVectorCandidates', () =>
-			reindexVectorCandidates({
+		const pageResult = yield* reindexVectorCandidates({
 				env,
 				index: vectorIndex,
 				kind: 'saved package',
 				candidates: chunk.candidates,
 				force: input.force,
-			}),
-		)
+			})
 		pageResults.push(pageResult)
 		// Prefer uncapped failedIds (failures is a capped sample for messages).
 		const failedIds = new Set(

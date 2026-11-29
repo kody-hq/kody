@@ -523,11 +523,9 @@ function createStaticCallMeterRuntimeBridgeProvider(
 			record: {
 				execute: (args: unknown) =>
 					runEdge(
-						legacy('staticCallMeterTools.record', () =>
-							staticCallMeterTools.record(
+						staticCallMeterTools.record(
 								(args ?? {}) as PackageStaticCallMeterInput,
 							),
-						),
 					),
 			},
 		},
@@ -588,8 +586,7 @@ const runtimeHelperManifest: Array<RuntimeHelperManifestEntry> = [
 			if (!integrationGet) return {}
 			return {
 				[INTEGRATION_RUNTIME_CONFIG_TOOL_NAME]: (args) =>
-					legacy('readIntegrationRuntimeConfig', () =>
-						readIntegrationRuntimeConfig({
+					readIntegrationRuntimeConfig({
 							env: context.env,
 							callerContext: context.callerContext,
 							integrationGet,
@@ -598,7 +595,6 @@ const runtimeHelperManifest: Array<RuntimeHelperManifestEntry> = [
 							}).packageStamp,
 							args,
 						}),
-					),
 			}
 		},
 	},

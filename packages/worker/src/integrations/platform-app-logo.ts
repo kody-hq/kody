@@ -1,7 +1,6 @@
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outbound, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { routes } from '#universal/routes.ts'
@@ -144,13 +143,11 @@ export const processPlatformOauthAppLogo = Effect.fn(
 			webp: 'community-icon.webp',
 		} as const
 	)[format]
-	const processed = yield* legacy('community.processCommunityIcon', () =>
-		processCommunityIcon({
+	const processed = yield* processCommunityIcon({
 			path,
 			sourceBytes,
 			images,
-		}),
-	)
+		})
 	return {
 		bytes: processed.bytes,
 		contentType: processed.contentType,

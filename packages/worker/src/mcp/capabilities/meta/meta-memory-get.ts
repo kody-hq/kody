@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -41,13 +40,11 @@ export const metaMemoryGetCapability = defineDomainCapability(
 					'memory:read',
 					args.memory_id,
 				)
-				const memory = yield* legacy('getMemory', () =>
-					getMemory({
+				const memory = yield* getMemory({
 						env: ctx.env,
 						userId: auth.userId,
 						memoryId: args.memory_id,
-					}),
-				)
+					})
 				return memory
 					? {
 							id: memory.id,

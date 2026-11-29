@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	buildPackageAppOpenPath,
 	buildPackageAppPath,
@@ -231,15 +230,11 @@ export const resolvePackageAppLinks = Effect.fn(
 	}
 	const publiclyServable = yield* appIsPubliclyServable(input)
 	const canonical =
-		(yield* legacy(
-			'package-app-public-url.resolvePublicPackageAppLocation',
-			() =>
-				resolvePublicPackageAppLocation({
+		(yield* resolvePublicPackageAppLocation({
 					env: input.env,
 					username: input.username,
 					kodyId: input.kodyId,
-				}),
-		))?.hostedUrl ?? null
+				}))?.hostedUrl ?? null
 	if (publiclyServable && canonical) {
 		return {
 			packageAppHref: canonical,
@@ -260,15 +255,11 @@ const appIsPubliclyServable = Effect.fn(
 	return yield* Effect.gen(function* () {
 		const ownerUserId = yield* resolveLinkOwnerUserId(input)
 		if (!ownerUserId) return false
-		const lookup = yield* legacy(
-			'module-artifacts.resolveSavedPackageForPackageAppSlug',
-			() =>
-				resolveSavedPackageForPackageAppSlug({
+		const lookup = yield* resolveSavedPackageForPackageAppSlug({
 					db: input.env.APP_DB,
 					userId: ownerUserId,
 					slug: input.kodyId,
-				}),
-		)
+				})
 		return Boolean(
 			yield* resolveInternetVisibleApprovedCommit({
 				env: input.env,
@@ -298,15 +289,11 @@ const viewerMayRunPackageApp = Effect.fn(
 	return yield* Effect.gen(function* () {
 		const ownerUserId = yield* resolveLinkOwnerUserId(input)
 		if (!ownerUserId) return false
-		const lookup = yield* legacy(
-			'module-artifacts.resolveSavedPackageForPackageAppSlug',
-			() =>
-				resolveSavedPackageForPackageAppSlug({
+		const lookup = yield* resolveSavedPackageForPackageAppSlug({
 					db: input.env.APP_DB,
 					userId: ownerUserId,
 					slug: input.kodyId,
-				}),
-		)
+				})
 		if (!lookup?.savedPackage.hasApp) return false
 		return yield* viewerCanExecutePackageApp({
 			env: input.env,
@@ -356,15 +343,11 @@ const loadPackageAppLinkFlags = Effect.fn(
 	return yield* Effect.gen(function* () {
 		const ownerUserId = yield* resolveLinkOwnerUserId(input)
 		if (!ownerUserId) return { hasApp: false }
-		const lookup = yield* legacy(
-			'module-artifacts.resolveSavedPackageForPackageAppSlug',
-			() =>
-				resolveSavedPackageForPackageAppSlug({
+		const lookup = yield* resolveSavedPackageForPackageAppSlug({
 					db: input.env.APP_DB,
 					userId: ownerUserId,
 					slug: input.kodyId,
-				}),
-		)
+				})
 		return { hasApp: lookup?.savedPackage.hasApp === true }
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -440,15 +423,11 @@ const resolvePackageAppInstallTarget = Effect.fn(
 	page: Extract<PackagePageAccess, { kind: 'page' }>,
 	env: Env,
 ): Effect.fn.Return<PackageAppInstallTarget | null, unknown> {
-	const location = yield* legacy(
-		'package-app-public-url.resolvePublicPackageAppLocation',
-		() =>
-			resolvePublicPackageAppLocation({
+	const location = yield* resolvePublicPackageAppLocation({
 				env,
 				username: page.username,
 				kodyId: page.kodyId,
-			}),
-	)
+			})
 	if (!location) return null
 	const listing = page.listing?.listing ?? null
 	const publishedCommit = page.ownerPackage?.publishedCommit ?? null
@@ -486,26 +465,18 @@ const loadPackageAppDesktopSettings = Effect.fn(
 	'package-repo-actions.loadPackageAppDesktopSettings',
 )(function* (page: Extract<PackagePageAccess, { kind: 'page' }>, env: Env) {
 	return yield* Effect.gen(function* () {
-		const found = yield* legacy(
-			'module-artifacts.resolveSavedPackageForPackageAppSlug',
-			() =>
-				resolveSavedPackageForPackageAppSlug({
+		const found = yield* resolveSavedPackageForPackageAppSlug({
 					db: env.APP_DB,
 					userId: page.ownerUserId,
 					slug: page.kodyId,
-				}),
-		)
+				})
 		if (!found) return null
-		const { manifest } = yield* legacy(
-			'source.loadPackageManifestBySourceId',
-			() =>
-				loadPackageManifestBySourceId({
+		const { manifest } = yield* loadPackageManifestBySourceId({
 					env,
 					baseUrl: env.APP_BASE_URL,
 					userId: page.ownerUserId,
 					sourceId: found.savedPackage.sourceId,
-				}),
-		)
+				})
 		return manifest.kody.app?.desktop ?? null
 	}).pipe(
 		Effect.catchCause((cause) =>

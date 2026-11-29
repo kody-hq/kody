@@ -8,7 +8,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	AdminEmailDestinationVerificationError,
@@ -85,15 +84,11 @@ export const adminEmailDestinationVerifyCapability = defineDomainCapability(
 							username: args.username,
 						}
 						return yield* Effect.gen(function* () {
-							const result = yield* legacy(
-								'markAdminEmailDestinationVerified',
-								() =>
-									markAdminEmailDestinationVerified({
+							const result = yield* markAdminEmailDestinationVerified({
 										db: ctx.env.APP_DB,
 										target,
 										destinationEmail: args.destinationEmail,
-									}),
-							)
+									})
 							return {
 								user: result.user,
 								destination: toEmailDestination(result.destination),

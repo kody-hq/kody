@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
@@ -34,21 +33,17 @@ export const accountExportManifestCapability = defineDomainCapability(
 				// GDPR export is always the personal account — never a bound team org.
 				const ownerUserId = personalOrgIdForPerson(user)
 				const personUserId = user.userId
-				const dbUserId = yield* legacy('resolveAccountExportDbUserId', () =>
-					resolveAccountExportDbUserId({
+				const dbUserId = yield* resolveAccountExportDbUserId({
 						env: ctx.env,
 						personUserId,
 						email: user.email,
-					}),
-				)
-				const manifest = yield* legacy('createAccountExportManifest', () =>
-					createAccountExportManifest({
+					})
+				const manifest = yield* createAccountExportManifest({
 						env: ctx.env,
 						dbUserId,
 						ownerUserId,
 						personUserId,
-					}),
-				)
+					})
 				return { manifest }
 			})
 		},

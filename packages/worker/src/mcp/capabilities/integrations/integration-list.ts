@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -44,12 +43,10 @@ export const integrationListCapability = defineDomainCapability(
 				requireMcpUser(ctx.callerContext)
 				const [integrations, scope] = yield* Effect.all(
 					[
-						legacy('listIntegrations', () =>
-							listIntegrations({
+						listIntegrations({
 								env: ctx.env,
 								userId: ownerIdFromCaller(ctx.callerContext),
 							}),
-						),
 						loadIntegrationListScope(ctx, 'integration:read'),
 					],
 					{ concurrency: 'unbounded' },

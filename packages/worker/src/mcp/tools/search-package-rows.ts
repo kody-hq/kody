@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadModuleSourceParser } from '#worker/module-source.ts'
 import { readListingAheadFlag } from '#universal/community-listing-ahead.ts'
 import {
@@ -49,17 +48,13 @@ export const buildSavedPackageSearchRows = Effect.fn(
 				const hydration = yield* Effect.cached(
 					Effect.gen(function* () {
 						// Source loads are owner-keyed by the record's own userId.
-						const loaded = yield* legacy('loadPackageSourceBySourceId', () =>
-							loadPackageSourceBySourceId({
+						const loaded = yield* loadPackageSourceBySourceId({
 								env: input.env,
 								baseUrl: input.baseUrl,
 								userId: record.userId,
 								sourceId: record.sourceId,
-							}),
-						)
-						const parser = yield* legacy('loadModuleSourceParser', () =>
-							loadModuleSourceParser(),
-						)
+							})
+						const parser = yield* loadModuleSourceParser()
 						return {
 							projection: buildPackageSearchProjection(loaded.manifest, {
 								files: loaded.files,

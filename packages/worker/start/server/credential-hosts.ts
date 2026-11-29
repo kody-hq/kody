@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 export const saveCredentialHosts = createServerFn({ method: 'POST' })
@@ -33,9 +32,7 @@ export const saveCredentialHosts = createServerFn({ method: 'POST' })
 					({ env, user }) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* legacy('setCredentialHosts', () =>
-									setCredentialHosts({ env, user, body: data }),
-								),
+								yield* setCredentialHosts({ env, user, body: data }),
 							)
 						}),
 				)

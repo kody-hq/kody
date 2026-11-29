@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { PackageAppAnonymousRealtimeMode } from '#worker/package-registry/types.ts'
 
@@ -44,8 +43,6 @@ export const hashRealtimeClientIp = Effect.fn(
 	'package-app-public-realtime.hashRealtimeClientIp',
 )(function* (input: { packageId: string; request: Request }) {
 	const ip = input.request.headers.get('CF-Connecting-IP')?.trim() || 'unknown'
-	const digest = yield* legacy('sha256Hex', () =>
-		sha256Hex(`package-realtime:${input.packageId}:${ip}`),
-	)
+	const digest = yield* sha256Hex(`package-realtime:${input.packageId}:${ip}`)
 	return digest.slice(0, 32)
 })

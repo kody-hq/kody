@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	loadAdminUserByTarget,
@@ -57,9 +56,7 @@ export const markAdminEmailDestinationVerified = Effect.fn(
 		)
 	}
 
-	const existing = yield* legacy('loadAdminUserByTarget', () =>
-		loadAdminUserByTarget(input.db, input.target),
-	)
+	const existing = yield* loadAdminUserByTarget(input.db, input.target)
 	if (!existing) {
 		return yield* Effect.fail(
 			new AdminEmailDestinationVerificationError(
@@ -68,9 +65,7 @@ export const markAdminEmailDestinationVerified = Effect.fn(
 			),
 		)
 	}
-	const existingRow = yield* legacy('loadAdminUserRowByStableUserId', () =>
-		loadAdminUserRowByStableUserId(input.db, existing.stableUserId),
-	)
+	const existingRow = yield* loadAdminUserRowByStableUserId(input.db, existing.stableUserId)
 	if (!existingRow) {
 		return yield* Effect.fail(
 			new AdminEmailDestinationVerificationError(
@@ -79,9 +74,7 @@ export const markAdminEmailDestinationVerified = Effect.fn(
 			),
 		)
 	}
-	yield* legacy('assertAccountWritableDb', () =>
-		assertAccountWritableDb(input.db, existing.stableUserId),
-	)
+	yield* assertAccountWritableDb(input.db, existing.stableUserId)
 
 	const row = yield* d1(
 		'destination-verification-admin.markAdminEmailDestinationVerified.first-email_notification_destinations',

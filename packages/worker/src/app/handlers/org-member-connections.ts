@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Website reads and revokes for members' own connections made through an org
  * OAuth app (ADR 0068 amendment 2026-10-29). Admins with
@@ -33,14 +32,10 @@ const canManageMemberConnections = Effect.fn(
 	'org-member-connections.canManageMemberConnections',
 )(function* (env: Env, user: WebsiteUser) {
 	return yield* Effect.gen(function* () {
-		yield* legacy(
-			'org-member-connections.canManageMemberConnections.authorizeOrgWide',
-			() =>
-				authorizeOrgWide(
+		yield* authorizeOrgWide(
 					{ env, request: user.request },
 					'integration:manage_access',
-				),
-		)
+				)
 		return true
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -77,10 +72,7 @@ export const loadOrgAppMemberConnections = Effect.fn(
 		user: input.user.mcpUser,
 	})
 	if (
-		yield* legacy(
-			'org-member-connections.loadOrgAppMemberConnections.isPersonalOrg',
-			() => isPersonalOrg(input.env.APP_DB, orgId),
-		)
+		yield* isPersonalOrg(input.env.APP_DB, orgId)
 	) {
 		return {
 			teamOrg: false,
@@ -93,26 +85,18 @@ export const loadOrgAppMemberConnections = Effect.fn(
 	const ownOrgId = personalOrgIdForPerson(input.user.mcpUser)
 	const [target, canManage, all] = yield* Effect.all(
 		[
-			legacy(
-				'org-member-connections.loadOrgAppMemberConnections.resolvePinnedConnectTarget',
-				() =>
-					resolvePinnedConnectTarget({
+			resolvePinnedConnectTarget({
 						env: input.env,
 						request: input.user.request,
 						mcpUser: input.user.mcpUser,
 						appSlug: input.appSlug,
 					}),
-			),
 			canManageMemberConnections(input.env, input.user),
-			legacy(
-				'org-member-connections.loadOrgAppMemberConnections.listPinnedConnectionsForOrg',
-				() =>
-					listPinnedConnectionsForOrg({
+			listPinnedConnectionsForOrg({
 						db: input.env.APP_DB,
 						pinnedOrgId: orgId,
 						appSlug: input.appSlug,
 					}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -135,15 +119,11 @@ export const revokeOrgAppMemberConnection = Effect.fn(
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const [connection] = yield* legacy(
-		'org-member-connections.revokeOrgAppMemberConnection.listPinnedConnectionsForOrg',
-		() =>
-			listPinnedConnectionsForOrg({
+	const [connection] = yield* listPinnedConnectionsForOrg({
 				db: input.env.APP_DB,
 				pinnedOrgId: orgId,
 				credentialId: input.credentialId,
-			}),
-	)
+			})
 	if (!connection) {
 		return operationResult(
 			{ ok: false as const, error: 'Connection not found.' as const },
@@ -162,16 +142,12 @@ export const revokeOrgAppMemberConnection = Effect.fn(
 			403,
 		)
 	}
-	const result = yield* legacy(
-		'org-member-connections.revokeOrgAppMemberConnection.wipePinnedConnection',
-		() =>
-			wipePinnedConnection({
+	const result = yield* wipePinnedConnection({
 				env: input.env,
 				connection,
 				reason: yours ? 'owner_disconnected' : 'admin_revoked',
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			}),
-	)
+			})
 	return operationResult({
 		ok: true as const,
 		revoked: result.wiped,

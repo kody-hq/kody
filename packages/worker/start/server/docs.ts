@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import { docHref, resolveLegacyDocSlug } from '#universal/docs-nav.ts'
@@ -79,14 +78,10 @@ export const loadDoc = createServerFn({ method: 'GET' })
 				const request = getRequest()
 				// The envelope includes the viewer session, so it must never enter a shared cache.
 				setResponseHeader('Cache-Control', 'private, no-store')
-				const detail = yield* legacy('loadAccessibleDocDetail', () =>
-					loadAccessibleDocDetail(request, bindings, data.slug),
-				)
+				const detail = yield* loadAccessibleDocDetail(request, bindings, data.slug)
 				if (!detail) return yield* Effect.fail(notFound())
 				const { doc } = detail
-				const { session, setCookie } = yield* legacy('loadSessionInfo', () =>
-					loadSessionInfo(request, bindings),
-				)
+				const { session, setCookie } = yield* loadSessionInfo(request, bindings)
 				if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 				return {
 					doc,
@@ -151,9 +146,7 @@ export const loadDocsConnect = createServerFn({ method: 'GET' }).handler(() =>
 			}
 			return {
 				data,
-				isAdmin: yield* legacy('requestIsDocsAdmin', () =>
-					requestIsDocsAdmin(getRequest(), bindings),
-				),
+				isAdmin: yield* requestIsDocsAdmin(getRequest(), bindings),
 				head: loadDocumentHead('docsConnect', '/docs/connect', {
 					docsConnect: data,
 				}),

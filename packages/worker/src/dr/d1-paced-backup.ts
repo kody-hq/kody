@@ -1,9 +1,7 @@
-// effect-edge: shared paced D1 walker takes Promise-returning writer, index reader, and onPage callbacks
+// effect-edge: Worker scheduled and storage callbacks require Promises
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { parsePacedD1PartsPointer } from '@kody-internal/shared/backup-d1-paced-read.ts'
 import {
@@ -265,18 +263,12 @@ function createTickTableWriter(): PacedD1TableArtifactWriter & {
 		finalize() {
 			// Hash only the residual part buffer — never re-encode a multi-MB
 			// accumulation. Callers must flush oversized buffers before this.
-			return runEdge(
-				Effect.gen(function* () {
-					return {
-						dataSha256: yield* legacy('sha256HexOfText', () =>
-							sha256HexOfText(state.data),
-						),
-						indexSha256: yield* legacy('sha256HexOfText', () =>
-							sha256HexOfText(state.index),
-						),
-					}
-				}),
-			)
+			return Effect.gen(function* () {
+				return {
+					dataSha256: yield* sha256HexOfText(state.data),
+					indexSha256: yield* sha256HexOfText(state.index),
+				}
+			})
 		},
 	}
 }
@@ -377,7 +369,7 @@ const finalizeTableParts = Effect.fn('d1-paced-backup.finalizeTableParts')(
 				],
 				{ concurrency: 'unbounded' },
 			)
-			const empty = yield* legacy('sha256HexOfText', () => sha256HexOfText(''))
+			const empty = yield* sha256HexOfText('')
 			return { dataSha256: empty, indexSha256: empty }
 		}
 
@@ -400,7 +392,7 @@ const finalizeTableParts = Effect.fn('d1-paced-backup.finalizeTableParts')(
 				)
 			}
 			dataPartDigests.push(
-				yield* legacy('sha256HexOfBytes', () => sha256HexOfBytes(dataBytes)),
+				yield* sha256HexOfBytes(dataBytes),
 			)
 
 			const indexBytes = yield* input.s3.getBytes(
@@ -417,16 +409,12 @@ const finalizeTableParts = Effect.fn('d1-paced-backup.finalizeTableParts')(
 				)
 			}
 			indexPartDigests.push(
-				yield* legacy('sha256HexOfBytes', () => sha256HexOfBytes(indexBytes)),
+				yield* sha256HexOfBytes(indexBytes),
 			)
 		}
 
-		const dataSha256 = yield* legacy('sha256HexOfText', () =>
-			sha256HexOfText(`${dataPartDigests.join('\n')}\n`),
-		)
-		const indexSha256 = yield* legacy('sha256HexOfText', () =>
-			sha256HexOfText(`${indexPartDigests.join('\n')}\n`),
-		)
+		const dataSha256 = yield* sha256HexOfText(`${dataPartDigests.join('\n')}\n`)
+		const indexSha256 = yield* sha256HexOfText(`${indexPartDigests.join('\n')}\n`)
 		const pointer = `${JSON.stringify({
 			schemaVersion: pacedD1BackupSchemaVersion,
 			kind: 'paced-d1-parts',
@@ -473,9 +461,7 @@ const loadPreviousNight = Effect.fn('d1-paced-backup.loadPreviousNight')(
 					value: {
 						day: prevDay,
 						manifest,
-						manifestSha256: yield* legacy('sha256HexOfText', () =>
-							sha256HexOfText(sealed.text),
-						),
+						manifestSha256: yield* sha256HexOfText(sealed.text),
 						indexLocation: 'sealed' as const,
 					},
 				}
@@ -493,9 +479,7 @@ const loadPreviousNight = Effect.fn('d1-paced-backup.loadPreviousNight')(
 				value: {
 					day: prevDay,
 					manifest,
-					manifestSha256: yield* legacy('sha256HexOfText', () =>
-						sha256HexOfText(staging.text),
-					),
+					manifestSha256: yield* sha256HexOfText(staging.text),
 					indexLocation: 'staging' as const,
 				},
 			}
@@ -559,7 +543,7 @@ function createPartsIndexReader(input: {
 	})
 
 	return {
-		peek: () => runEdge(peek()),
+		peek,
 		take() {
 			const value = cur
 			if (!value) throw new Error('paced D1 index reader take() without peek')
@@ -915,8 +899,7 @@ const finalizeSourceNight = Effect.fn('d1-paced-backup.finalizeSourceNight')(
 			(yield* Clock.currentTimeMillis) - input.meta.wallStartedAtMs,
 		)
 		const clockMs = yield* Clock.currentTimeMillis
-		const { manifest } = yield* legacy('buildPacedD1NightManifest', () =>
-			buildPacedD1NightManifest({
+		const { manifest } = yield* buildPacedD1NightManifest({
 				databaseName: input.source.name,
 				databaseId: input.source.id,
 				day: input.day,
@@ -940,8 +923,7 @@ const finalizeSourceNight = Effect.fn('d1-paced-backup.finalizeSourceNight')(
 					bytesOut: input.meta.bytesOut,
 				}),
 				shadow: true,
-			}),
-		)
+			})
 		yield* input.s3.put(
 			pacedD1StagingManifestKey(input.day, input.source.name),
 			`${JSON.stringify(manifest, null, 1)}\n`,
@@ -1034,9 +1016,7 @@ const workSourceTick = Effect.fn('d1-paced-backup.workSourceTick')(
 			}
 		}
 
-		const schema = yield* legacy('discoverPacedD1Schema', () =>
-			discoverPacedD1Schema(input.db as PacedD1Database),
-		)
+		const schema = yield* discoverPacedD1Schema(input.db as PacedD1Database)
 		const prev = yield* loadPreviousNight({
 			s3: input.s3,
 			source: input.source,
@@ -1276,8 +1256,7 @@ const workSourceTick = Effect.fn('d1-paced-backup.workSourceTick')(
 			}
 
 			const hostWalkerOpts = input.walkerOpts ?? {}
-			const result = yield* legacy('walkPacedD1Table', () =>
-				walkPacedD1Table({
+			const result = yield* walkPacedD1Table({
 					db: input.db as PacedD1Database,
 					table,
 					mode,
@@ -1286,8 +1265,7 @@ const workSourceTick = Effect.fn('d1-paced-backup.workSourceTick')(
 							? {
 									schemaHash: prevTable.schemaHash,
 									openIndex: () =>
-										runEdge(
-											openPrevIndex({
+										openPrevIndex({
 												s3: input.s3,
 												source: input.source,
 												prev: prev!,
@@ -1300,7 +1278,6 @@ const workSourceTick = Effect.fn('d1-paced-backup.workSourceTick')(
 													}),
 												),
 											),
-										),
 								}
 							: null,
 					writer,
@@ -1321,32 +1298,27 @@ const workSourceTick = Effect.fn('d1-paced-backup.workSourceTick')(
 						shouldStop: () =>
 							stopForByteBudget || hostWalkerOpts.shouldStop?.() === true,
 						onPage: (info) =>
-							runEdge(
-								Effect.gen(function* () {
-									const hostOnPage = hostWalkerOpts.onPage?.(info)
-									if (hostOnPage) {
-										yield* legacy('walkerOpts.onPage', () => hostOnPage)
-									}
-									const overCap = writer.bufferedBytes >= partMaxBytes
-									const beforeFinalize = info.phase === 'before-finalize'
-									if (!overCap && !beforeFinalize) return
-									if (writer.isEmpty()) return
-									if (beforeFinalize) {
-										yield* flushBufferedPart(info, 'walk-complete')
-										return
-									}
-									if (info.lastRowid !== null) {
-										yield* flushBufferedPart(info, 'resume')
-										return
-									}
-									// Empty-table / no-rowid mid-cap edge: flush bytes, then
-									// mark walk-complete so resume does not reset partCount.
+							Effect.gen(function* () {
+								const hostOnPage = hostWalkerOpts.onPage?.(info)
+								if (Effect.isEffect(hostOnPage)) yield* hostOnPage
+								const overCap = writer.bufferedBytes >= partMaxBytes
+								const beforeFinalize = info.phase === 'before-finalize'
+								if (!overCap && !beforeFinalize) return
+								if (writer.isEmpty()) return
+								if (beforeFinalize) {
 									yield* flushBufferedPart(info, 'walk-complete')
-								}),
-							),
+									return
+								}
+								if (info.lastRowid !== null) {
+									yield* flushBufferedPart(info, 'resume')
+									return
+								}
+								// Empty-table / no-rowid mid-cap edge: flush bytes, then
+								// mark walk-complete so resume does not reset partCount.
+								yield* flushBufferedPart(info, 'walk-complete')
+							}),
 					},
-				}),
-			)
+				})
 
 			meta.queries += result.queries
 			meta.rowsRead += result.rowsRead

@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import {
 	publishPhaseTimingFields,
@@ -152,14 +151,10 @@ export const describeDurablePublishState = Effect.fn(
 		const [source, jobs] = yield* Effect.all(
 			[
 				Effect.result(
-					legacy('getEntitySourceByIdForUser', () =>
-						getEntitySourceByIdForUser(env.APP_DB, { id: sourceId, userId }),
-					),
+					getEntitySourceByIdForUser(env.APP_DB, { id: sourceId, userId }),
 				),
 				Effect.result(
-					legacy('jobsData.listJobsForUser', () =>
-						jobsData(env).listJobsForUser({ userId }),
-					),
+					jobsData(env).listJobsForUser({ userId }),
 				),
 			],
 			{ concurrency: 'unbounded' },

@@ -1,7 +1,6 @@
 // effect-edge: Cloudflare waitUntil requires Promise background tasks
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
@@ -47,20 +46,15 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 		token: string | null
 		redirectTo?: string | null
 	}): Effect.fn.Return<EmailVerificationResult, unknown> {
-		const result = yield* legacy(
-			'verify-email.executeVerifyEmail.verifyEmailToken',
-			() =>
-				verifyEmailToken({
+		const result = yield* verifyEmailToken({
 					db: env.APP_DB,
 					token: token,
-				}),
-		)
+				})
 		const requestIp = getRequestIp(request) ?? undefined
 
 		if (!result.ok) {
 			yield* Effect.forkDetach(
-				legacy('verify-email.executeVerifyEmail.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'email_verify',
@@ -69,7 +63,6 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 						path: '/verify-email',
 						reason: result.reason,
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return {
@@ -82,8 +75,7 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 		}
 
 		yield* Effect.forkDetach(
-			legacy('verify-email.executeVerifyEmail.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'email_verify',
@@ -92,7 +84,6 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 					ip: requestIp,
 					path: '/verify-email',
 				}),
-			),
 			{ startImmediately: true },
 		)
 		if (result.newlyVerified) {
@@ -105,14 +96,10 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 			// The sign-up checkbox only makes a recipient once the address is verified.
 			waitUntil(
 				runEdge(
-					legacy(
-						'verify-email.executeVerifyEmail.recordMarketingVerifiedAccount',
-						() =>
-							recordMarketingVerifiedAccount({
+					recordMarketingVerifiedAccount({
 								env,
 								stableUserId: result.stableUserId,
 							}),
-					),
 				),
 			)
 			// Kent's welcome goes out now; the connect-agent tip waits for the
@@ -120,16 +107,12 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 			// do not land seconds apart.
 			waitUntil(
 				runEdge(
-					legacy(
-						'verify-email.executeVerifyEmail.sendFounderWelcomeEmail',
-						() =>
-							sendFounderWelcomeEmail({
+					sendFounderWelcomeEmail({
 								env,
 								email: result.email,
 								stableUserId: result.stableUserId,
 								requestUrl: request.url,
-							}),
-					).pipe(
+							}).pipe(
 						Effect.catch((error) =>
 							Effect.sync(() => {
 								console.warn('founder-welcome-email-failed', error)
@@ -140,14 +123,10 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 			)
 			waitUntil(
 				runEdge(
-					legacy(
-						'verify-email.executeVerifyEmail.openVerifiedNoMcpCampaignEvent',
-						() =>
-							openVerifiedNoMcpCampaignEvent({
+					openVerifiedNoMcpCampaignEvent({
 								env,
 								userId: result.stableUserId,
 							}),
-					),
 				),
 			)
 			scheduleKitSubscriberSync({
@@ -155,9 +134,7 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 				email: result.email,
 				stableUserId: result.stableUserId,
 			})
-			yield* legacy('verify-email.executeVerifyEmail.onEmailVerified', () =>
-				onEmailVerified({ env, stableUserId: result.stableUserId }),
-			)
+			yield* onEmailVerified({ env, stableUserId: result.stableUserId })
 		}
 		const cta = resolveVerifyEmailSuccessCta(redirectTo ?? null)
 		return {

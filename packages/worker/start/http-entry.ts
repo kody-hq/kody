@@ -1,7 +1,12 @@
+// effect-edge: Native Worker entry and Start router callbacks require Promises
 import { isServerFunctionRequest } from './action-page-method.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
 import * as Sentry from '@sentry/cloudflare'
 import { setAuthSessionSecret } from '../src/app/auth-session.ts'
 import { env as moduleEnv } from 'cloudflare:workers'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { getEnv } from '../src/app/env.ts'
 import { runWithRequestContext } from '../src/request-context.ts'
 import {
@@ -35,7 +40,7 @@ type RenderDocument = (
 	request: Request,
 	env: Env,
 	failure?: { status: 403 | 404 | 500 },
-) => Promise<Response>
+) => Effect.Effect<Response, unknown>
 
 /** The same HTTP boundary is used by the origin worker and its contract tests. */
 export function createHttpRequestHandler(renderDocument: RenderDocument) {
@@ -70,7 +75,7 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 					// Documents opt in per route. A GET that writes runs again on the
 					// primary, see `renderWithReplicaReads`.
 					allowReplicaReads(request)
-					const response = await render()
+					const response = await runEdge(render())
 					// Start serializes thrown redirects after request middleware finishes.
 					// Enforce RPC privacy on the final response, even when shared document
 					// loaders set public caching for their canonical document redirects.
@@ -80,7 +85,9 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 					// instead of rendering a newer loader shape (KODY-DP).
 					const buildId = normalizeDeploySkewBuildId(bindings.APP_COMMIT_SHA)
 					if (buildId) headers.set(deploySkewBuildHeader, buildId)
-					const freshRead = await d1FreshReadSetCookie(request, bindings)
+					const freshRead = await runEdge(
+						d1FreshReadSetCookie(request, bindings),
+					)
 					if (freshRead) headers.append('Set-Cookie', freshRead)
 					return new Response(response.body, {
 						status: response.status,
@@ -88,8 +95,10 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 						headers,
 					})
 				}
-				const document = await render()
-				const freshRead = await d1FreshReadSetCookie(request, bindings)
+				const document = await runEdge(render())
+				const freshRead = await runEdge(
+					d1FreshReadSetCookie(request, bindings),
+				)
 				// An upgraded socket has immutable headers.
 				if (!freshRead || document.status === 101) return document
 				const headers = new Headers(document.headers)
@@ -141,7 +150,12 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 	}
 }
 
-export const handleRequest = createHttpRequestHandler(async (...args) => {
-	const { renderNativeDocument } = await import('./server.ts')
-	return renderNativeDocument(...args)
-})
+export const handleRequest = createHttpRequestHandler((...args) =>
+	outbound('httpEntry.loadNativeRenderer', () => import('./server.ts'), {
+		timeout: Duration.infinity,
+	}).pipe(
+		Effect.flatMap(({ renderNativeDocument }) =>
+			renderNativeDocument(...args),
+		),
+	),
+)

@@ -1,6 +1,5 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -119,8 +118,7 @@ export const adminMemoryPersonalizeCopyCapability = defineDomainCapability(
 						ctx,
 						'adminMemoryPersonalizeCopy',
 						Effect.gen(function* () {
-							return yield* legacy('runMemoryPersonalizeCopy', () =>
-								runMemoryPersonalizeCopy({
+							return yield* runMemoryPersonalizeCopy({
 									env: ctx.env,
 									dryRun: args.dryRun !== false,
 									orgCursor: args.orgCursor ?? null,
@@ -128,8 +126,7 @@ export const adminMemoryPersonalizeCopyCapability = defineDomainCapability(
 									orgLimit: args.orgLimit,
 									memoryLimitPerOrg: args.memoryLimitPerOrg,
 									orgIds: args.orgIds ?? null,
-								}),
-							)
+								})
 						}),
 						{
 							successReason: (result) =>

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outbound,
@@ -53,9 +52,7 @@ export const sealTotpSecret = Effect.fn('two-factor.sealTotpSecret')(function* (
 	target: string,
 	secret: string,
 ) {
-	return yield* legacy('two-factor.sealTotpSecret.sealPlatformSecret', () =>
-		sealPlatformSecret(env, 'totp-secret', totpSecretContext(target), secret),
-	)
+	return yield* sealPlatformSecret(env, 'totp-secret', totpSecretContext(target), secret)
 })
 
 /** Opens a stored TOTP secret. Anything not sealed fails closed. */
@@ -64,16 +61,12 @@ const openStoredTotpSecret = Effect.fn('two-factor.openStoredTotpSecret')(
 		if (!isSealedSecretPayload(stored)) {
 			return yield* Effect.fail(new Error('Unable to decrypt platform secret.'))
 		}
-		return yield* legacy(
-			'two-factor.openStoredTotpSecret.openPlatformSecret',
-			() =>
-				openPlatformSecret(
+		return yield* openPlatformSecret(
 					env,
 					'totp-secret',
 					totpSecretContext(target),
 					stored,
-				),
-		)
+				)
 	},
 )
 

@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { waitUntil } from 'cloudflare:workers'
 import type {
 	McpCallerContext,
@@ -43,8 +42,7 @@ export const resolvePackageFileRawViewer = Effect.fn(
 		return { kind: 'session' }
 	}
 	return yield* Effect.gen(function* () {
-		const context = yield* legacy('authenticate.authenticateApiRequest', () =>
-			authenticateApiRequest({
+		const context = yield* authenticateApiRequest({
 				request: input.request,
 				env: input.env,
 				appOrigin: getAppBaseUrl({
@@ -52,8 +50,7 @@ export const resolvePackageFileRawViewer = Effect.fn(
 					requestUrl: input.request.url,
 				}),
 				waitUntil,
-			}),
-		)
+			})
 		if (context.principal.kind !== 'token') {
 			return { kind: 'token', user: null, orgId: null } as const
 		}

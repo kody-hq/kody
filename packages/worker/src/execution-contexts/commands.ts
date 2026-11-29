@@ -570,11 +570,7 @@ const packagesNotAllowed = Effect.fn('commands.packagesNotAllowed')(function* (
 	const kinds = yield* Effect.forEach(
 		entries,
 		(packageId) =>
-			legacy(
-				'commands.packagesNotAllowed.implicitUserSecretReadAccessKind',
-				() =>
-					implicitUserSecretReadAccessKind({ env: ctx.env, userId, packageId }),
-			),
+			implicitUserSecretReadAccessKind({ env: ctx.env, userId, packageId }),
 		{ concurrency: 'unbounded' },
 	)
 	return entries.filter((_, index) => kinds[index] === null)
@@ -663,10 +659,7 @@ const assertNamedCapabilityAccess = Effect.fn(
 	const request = ctx.callerContext.request
 	if (request?.credential.profileId) {
 		const decision = checkProfileChain(
-			yield* legacy(
-				'commands.assertNamedCapabilityAccess.computeEffectivePermissions',
-				() => computeEffectivePermissions({ env, request }),
-			),
+			yield* computeEffectivePermissions({ env, request }),
 			machineCapabilityUsePermission,
 			{
 				type: 'machine_capability',
@@ -789,10 +782,7 @@ const assertCommandAccess = Effect.fn('commands.assertCommandAccess')(
 			return yield* Effect.fail(commandNotGrantedError(row.name))
 		const request = ctx.callerContext.request
 		if (request?.credential.profileId) {
-			const profileAccess = yield* legacy(
-				'commands.assertCommandAccess.computeEffectivePermissions',
-				() => computeEffectivePermissions({ env, request }),
-			)
+			const profileAccess = yield* computeEffectivePermissions({ env, request })
 			const decision = checkPermission(
 				profileAccess,
 				executionContextCommandPermission,

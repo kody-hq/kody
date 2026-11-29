@@ -5,7 +5,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -248,8 +247,7 @@ export const updateCredentialHosts = Effect.fn(
 							AND bucket_id IN (SELECT id FROM secret_buckets WHERE user_id = ?)`,
 					)
 					.bind(JSON.stringify(after), now, credential.id, input.orgId)
-	const { changed } = yield* legacy('runAppDbBatchWithOrgAudit', () =>
-		runAppDbBatchWithOrgAudit({
+	const { changed } = yield* runAppDbBatchWithOrgAudit({
 			appDb: input.db,
 			audit: input.audit,
 			statements: [statement],
@@ -265,8 +263,7 @@ export const updateCredentialHosts = Effect.fn(
 					hosts: { before: read.stored, after },
 				},
 			},
-		}),
-	)
+		})
 	if (!changed) {
 		return yield* Effect.fail(
 			new McpCallerError('No credential with that id in this org.'),

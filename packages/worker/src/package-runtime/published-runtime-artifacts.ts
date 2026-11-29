@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	kv as kvCall,
 	OutboundCallError,
@@ -880,16 +879,12 @@ export const writePublishedBundleArtifact = Effect.fn(
 		env: input.env,
 		modules: input.artifact.modules,
 	})
-	const { modules, linkedArtifacts } = yield* legacy(
-		'storeLinkedArtifactGroups',
-		() =>
-			storeLinkedArtifactGroups({
+	const { modules, linkedArtifacts } = yield* storeLinkedArtifactGroups({
 				kv,
 				sourceId: input.artifact.sourceId,
 				publishedCommit: input.artifact.publishedCommit,
 				modules: serializedModules.modules,
-			}),
-	)
+			})
 	const hasWasmModules = Object.keys(serializedModules.wasmModules).length > 0
 	const stored = {
 		...input.artifact,
@@ -1025,9 +1020,7 @@ export const readPackageAppWorkerTemplate = Effect.fn(
 				kv.get(buildPackageAppWorkerTemplateKvKey(identity), 'json'),
 			).pipe(
 				Effect.flatMap((stored) =>
-					legacy('restoreLinkedArtifactGroups', () =>
-						restoreLinkedArtifactGroups({ kv, stored }),
-					),
+					restoreLinkedArtifactGroups({ kv, stored }),
 				),
 			),
 			input.clientEntry
@@ -1068,9 +1061,7 @@ export const readPublishedBundleArtifact = Effect.fn(
 	const stored = yield* kvCall('bundle_artifacts.get', () =>
 		kv.get(input.kvKey, 'json'),
 	)
-	const restored = yield* legacy('restoreLinkedArtifactGroups', () =>
-		restoreLinkedArtifactGroups({ kv, stored }),
-	)
+	const restored = yield* restoreLinkedArtifactGroups({ kv, stored })
 	return yield* parseStoredPublishedBundleArtifact(input.env, restored)
 })
 

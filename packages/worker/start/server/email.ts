@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import {
 	emailListHref,
@@ -52,16 +51,14 @@ export const loadEmailList = createServerFn({ method: 'GET' })
 				)
 				const result = yield* unlessEmailReadMissing(() =>
 					Effect.gen(function* () {
-						return yield* legacy('readAccountEmailData', () =>
-							readAccountEmailData({
+						return yield* readAccountEmailData({
 								env: bindings,
 								user,
 								query: data.query,
 								view: data.view,
 								page: data.page,
 								pageSize: data.pageSize,
-							}),
-						)
+							})
 					}),
 				)
 				if ('missingGrant' in result) return result
@@ -102,13 +99,11 @@ export const loadEmailDetail = createServerFn({ method: 'GET' })
 				)
 				const detail = yield* unlessEmailReadMissing(() =>
 					Effect.gen(function* () {
-						return yield* legacy('loadAccountEmailDetail', () =>
-							loadAccountEmailDetail({
+						return yield* loadAccountEmailDetail({
 								env: bindings,
 								user,
 								messageId: data.messageId,
-							}),
-						)
+							})
 					}),
 				)
 				// The list result carries the missing-grant state for the page.
@@ -136,14 +131,12 @@ export const loadEmailDestinations = createServerFn({ method: 'GET' }).handler(
 					() => import('../../src/email/destinations.ts'),
 				)
 				return buildEmailDestinationsLoaderData(
-					yield* legacy('listEmailNotificationDestinations', () =>
-						listEmailNotificationDestinations({
+					yield* listEmailNotificationDestinations({
 							db: bindings.APP_DB,
 							dbUserId: user.userId,
 							accountEmail: user.email,
 							accountEmailVerified: user.emailVerified,
 						}),
-					),
 				)
 			}),
 		),

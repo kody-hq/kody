@@ -79,9 +79,7 @@ export const handleQueueBatch = Effect.fn('queueHandler.handleQueueBatch')(
 	function* (batch: MessageBatch<unknown>, env: Env, ctx: ExecutionContext) {
 		const deadLetterQueue = resolveDeadLetterQueue(batch.queue)
 		if (deadLetterQueue) {
-			yield* legacy('handleDeadLetterQueueBatch', () =>
-				handleDeadLetterQueueBatch(batch, env, deadLetterQueue),
-			)
+			yield* handleDeadLetterQueueBatch(batch, env, deadLetterQueue)
 			return
 		}
 		const kind = resolveWorkerQueue(batch.queue)
@@ -92,34 +90,22 @@ export const handleQueueBatch = Effect.fn('queueHandler.handleQueueBatch')(
 				)
 				return
 			case 'artifacts-repo-events':
-				yield* legacy('handleArtifactsRepoEventsQueue', () =>
-					handleArtifactsRepoEventsQueue(batch, env, ctx),
-				)
+				yield* handleArtifactsRepoEventsQueue(batch, env, ctx)
 				return
 			case 'platform-feedback':
-				yield* legacy('handlePlatformFeedbackDispatchQueue', () =>
-					handlePlatformFeedbackDispatchQueue(batch, env, ctx),
-				)
+				yield* handlePlatformFeedbackDispatchQueue(batch, env, ctx)
 				return
 			case 'community-activity':
-				yield* legacy('handleCommunityActivityDispatchQueue', () =>
-					handleCommunityActivityDispatchQueue(batch, env, ctx),
-				)
+				yield* handleCommunityActivityDispatchQueue(batch, env, ctx)
 				return
 			case 'community-listing-published':
-				yield* legacy('handleCommunityListingPublishedDispatchQueue', () =>
-					handleCommunityListingPublishedDispatchQueue(batch, env, ctx),
-				)
+				yield* handleCommunityListingPublishedDispatchQueue(batch, env, ctx)
 				return
 			case 'package-events':
-				yield* legacy('handlePackageEventsDispatchQueue', () =>
-					handlePackageEventsDispatchQueue(batch, env, ctx),
-				)
+				yield* handlePackageEventsDispatchQueue(batch, env, ctx)
 				return
 			case 'webhook':
-				yield* legacy('handleWebhookDispatchQueue', () =>
-					handleWebhookDispatchQueue(batch, env),
-				)
+				yield* handleWebhookDispatchQueue(batch, env)
 				return
 			case null:
 				console.error('unknown-worker-queue', { queue: batch.queue })

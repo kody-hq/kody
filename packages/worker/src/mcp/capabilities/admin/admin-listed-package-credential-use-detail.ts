@@ -1,6 +1,5 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -82,14 +81,12 @@ export const adminListedPackageCredentialUseDetailCapability =
 					ctx,
 					'adminListedPackageCredentialUseDetail',
 					Effect.gen(function* () {
-						return yield* legacy('runListedPackageCredentialUseDetail', () =>
-							runListedPackageCredentialUseDetail({
+						return yield* runListedPackageCredentialUseDetail({
 								env: ctx.env,
 								packageId: args.packageId,
 								offset: args.offset,
 								bundlesPerCall: args.bundlesPerCall,
-							}),
-						)
+							})
 					}),
 					{
 						successReason: (result) =>

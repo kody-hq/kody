@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	authorizeOrgWide,
 	listScopeIncludes,
@@ -182,17 +181,12 @@ export const runListCapability = defineDomainCapability(
 					env: ctx.env,
 					request: requireMcpRequest(ctx.callerContext),
 				}
-				const scope = yield* legacy('loadResourceListScope', () =>
-					loadResourceListScope(auth, 'job:read', 'job'),
-				)
+				const scope = yield* loadResourceListScope(auth, 'job:read', 'job')
 				// A job grant covers that job's runs, never the org's run history.
 				if (!args.job_id || !listScopeIncludes(scope, args.job_id)) {
-					yield* legacy('authorizeOrgWide', () =>
-						authorizeOrgWide(auth, 'job:read'),
-					)
+					yield* authorizeOrgWide(auth, 'job:read')
 				}
-				const page = yield* legacy('listRunRecords', () =>
-					listRunRecords({
+				const page = yield* listRunRecords({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						filter: {
@@ -208,8 +202,7 @@ export const runListCapability = defineDomainCapability(
 						},
 						limit: args.limit ?? null,
 						cursor: args.cursor ?? null,
-					}),
-				)
+					})
 				return {
 					runs: page.runs.map(formatRunRecord),
 					next_cursor: page.nextCursor,

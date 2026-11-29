@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import { z } from 'zod'
@@ -89,8 +88,7 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 						),
 					)
 				}
-				const feedback = yield* legacy('submitPlatformFeedback', () =>
-					submitPlatformFeedback({
+				const feedback = yield* submitPlatformFeedback({
 						db: ctx.env.APP_DB,
 						submitterUserId: user.userId,
 						submitterUsername,
@@ -98,8 +96,7 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 						category: args.category,
 						summary: args.summary,
 						details: args.details,
-					}),
-				).pipe(
+					}).pipe(
 					Effect.mapError((error) => {
 						// Rate limits, active-queue caps, and concurrent conflicts are
 						// caller-clearable; keep them off Sentry as user errors.
@@ -112,12 +109,10 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 				{
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
-							yield* legacy('enqueuePlatformFeedbackDispatch', () =>
-								enqueuePlatformFeedbackDispatch({
+							yield* enqueuePlatformFeedbackDispatch({
 									queue: ctx.env.PLATFORM_FEEDBACK_DISPATCH_QUEUE,
 									feedbackId: feedback.id,
-								}),
-							)
+								})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {

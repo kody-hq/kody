@@ -3,7 +3,6 @@ import * as Cause from 'effect/Cause'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -103,15 +102,12 @@ const repoReadFileEffect = Effect.fn('repo-read-file.repoReadFile')(function* (
 							{ timeout: Duration.infinity },
 						).pipe(Effect.mapError(outboundCause))
 			if (manifest.content == null) return
-			const pkg = yield* legacy('getSavedPackageById', () =>
-				getSavedPackageById(ctx.env.APP_DB, {
+			const pkg = yield* getSavedPackageById(ctx.env.APP_DB, {
 					userId: ownerId,
 					packageId: source.entity_id,
-				}),
-			)
+				})
 			if (!pkg) return
-			yield* legacy('recordSkillFileRead', () =>
-				recordSkillFileRead({
+			yield* recordSkillFileRead({
 					env: ctx.env,
 					callerContext: ctx.callerContext,
 					channel: 'package-api',
@@ -123,8 +119,7 @@ const repoReadFileEffect = Effect.fn('repo-read-file.repoReadFile')(function* (
 					path,
 					content,
 					hasManifest: true,
-				}),
-			)
+				})
 		},
 	)
 

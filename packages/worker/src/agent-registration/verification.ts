@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AgentClaimRequest } from './claim-types.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -77,10 +76,7 @@ export const lookupAgentClaim = Effect.fn('verification.lookupAgentClaim')(
 		if (!emailMatches(row, input.user)) {
 			return { kind: 'email_mismatch', claimEmail: row.claim_email }
 		}
-		const accessible = yield* legacy(
-			'verification.lookupAgentClaim.listOrgsForPerson',
-			() => listOrgsForPerson(input.env.APP_DB, input.user.personId),
-		)
+		const accessible = yield* listOrgsForPerson(input.env.APP_DB, input.user.personId)
 		const consent = selectConsentOrgsForLoader(accessible, null)
 		return {
 			kind: 'found',
@@ -114,24 +110,16 @@ const checkUserCode = Effect.fn('verification.checkUserCode')(
 			person: `agent-claim:verify:person:${input.user.personId}`,
 			ip: `agent-claim:verify:ip:${getRequestIp(input.request) ?? 'unknown'}`,
 		}
-		const person = yield* legacy(
-			'verification.checkUserCode.checkRateLimit',
-			() =>
-				checkRateLimit(input.env.APP_DB, keys.person, deviceUserCodeRateLimit),
-		)
+		const person = yield* checkRateLimit(input.env.APP_DB, keys.person, deviceUserCodeRateLimit)
 		if (!person.allowed) {
 			return {
 				kind: 'rate_limited',
 				retryAfterSeconds: person.retryAfterSeconds ?? 60,
 			}
 		}
-		const ip = yield* legacy('verification.checkUserCode.checkRateLimit', () =>
-			checkRateLimit(input.env.APP_DB, keys.ip, deviceUserCodeIpRateLimit),
-		)
+		const ip = yield* checkRateLimit(input.env.APP_DB, keys.ip, deviceUserCodeIpRateLimit)
 		if (!ip.allowed) {
-			yield* legacy('verification.checkUserCode.releaseRateLimit', () =>
-				releaseRateLimit(input.env.APP_DB, keys.person),
-			)
+			yield* releaseRateLimit(input.env.APP_DB, keys.person)
 			return {
 				kind: 'rate_limited',
 				retryAfterSeconds: ip.retryAfterSeconds ?? 60,
@@ -142,8 +130,7 @@ const checkUserCode = Effect.fn('verification.checkUserCode')(
 			input.row.user_code_hash
 		) {
 			yield* Effect.forkDetach(
-				legacy('verification.checkUserCode.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(input.env),
 						category: 'oauth',
 						action: 'agent_claim',
@@ -152,17 +139,12 @@ const checkUserCode = Effect.fn('verification.checkUserCode')(
 						ip: getRequestIp(input.request) ?? undefined,
 						reason: 'user_code_mismatch',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return { kind: 'invalid_code' }
 		}
-		yield* legacy('verification.checkUserCode.releaseRateLimit', () =>
-			releaseRateLimit(input.env.APP_DB, keys.person),
-		)
-		yield* legacy('verification.checkUserCode.releaseRateLimit', () =>
-			releaseRateLimit(input.env.APP_DB, keys.ip),
-		)
+		yield* releaseRateLimit(input.env.APP_DB, keys.person)
+		yield* releaseRateLimit(input.env.APP_DB, keys.ip)
 		return { kind: 'ok' }
 	},
 )
@@ -178,22 +160,15 @@ const resolveClaimOrgId = Effect.fn('verification.resolveClaimOrgId')(
 			if (orgSlug) {
 				return {
 					value: {
-						orgId: (yield* legacy(
-							'verification.resolveClaimOrgId.resolveAccessibleOrgBySlug',
-							() =>
-								resolveAccessibleOrgBySlug({
+						orgId: (yield* resolveAccessibleOrgBySlug({
 									db: input.env.APP_DB,
 									userId: input.personId,
 									slug: orgSlug,
-								}),
-						)).orgId,
+								})).orgId,
 					},
 				} as const
 			}
-			const orgs = yield* legacy(
-				'verification.resolveClaimOrgId.listOrgsForPerson',
-				() => listOrgsForPerson(input.env.APP_DB, input.personId),
-			)
+			const orgs = yield* listOrgsForPerson(input.env.APP_DB, input.personId)
 			const sole = orgs.length === 1 ? orgs[0] : null
 			return {
 				value: sole
@@ -242,8 +217,7 @@ export const decideAgentClaimForPerson = Effect.fn(
 			userId: personId,
 		})
 		yield* Effect.forkDetach(
-			legacy('verification.decideAgentClaimForPerson.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(input.env),
 					category: 'oauth',
 					action: 'agent_claim',
@@ -252,7 +226,6 @@ export const decideAgentClaimForPerson = Effect.fn(
 					ip,
 					reason: 'denied',
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return denied ? { kind: 'denied' } : { kind: 'not_found' }
@@ -279,8 +252,7 @@ export const decideAgentClaimForPerson = Effect.fn(
 		orgId: org.orgId,
 	})
 	yield* Effect.forkDetach(
-		legacy('verification.decideAgentClaimForPerson.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(input.env),
 				category: 'oauth',
 				action: 'agent_claim',
@@ -289,7 +261,6 @@ export const decideAgentClaimForPerson = Effect.fn(
 				ip,
 				...(claimed ? {} : { reason: 'not_pending' }),
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return claimed ? { kind: 'approved' } : { kind: 'not_found' }

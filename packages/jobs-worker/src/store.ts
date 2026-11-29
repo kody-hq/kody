@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -27,12 +26,8 @@ export const getNextRunnableJob = Effect.fn('jobsStore.getNextRunnableJob')(
 		const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 		const nowIso = now.toISOString()
 		const store = jobsStore(input.env)
-		yield* legacy('jobsStore.disableExpiredJobsForUser', () =>
-			store.disableExpiredJobsForUser({ userId: input.userId, nowIso }),
-		)
-		const row = yield* legacy('jobsStore.getNextRunnableJob', () =>
-			store.getNextRunnableJob({ userId: input.userId, nowIso }),
-		)
+		yield* store.disableExpiredJobsForUser({ userId: input.userId, nowIso })
+		const row = yield* store.getNextRunnableJob({ userId: input.userId, nowIso })
 		return row
 			? {
 					...row.record,

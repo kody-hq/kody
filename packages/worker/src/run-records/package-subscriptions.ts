@@ -1,5 +1,4 @@
 // effect-edge: Promise callbacks required by existing integrations
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
@@ -102,14 +101,10 @@ const loadMatchingRunErrorSubscriptions = Effect.fn(
 	{
 		const attempt1 = yield* Effect.exit(
 			Effect.gen(function* () {
-				return yield* legacy(
-					'package-subscriptions.loadMatchingRunErrorSubscriptions.loadMatchingPackageSubscriptions',
-					() =>
-						loadMatchingPackageSubscriptions({
+				return yield* loadMatchingPackageSubscriptions({
 							...input,
 							topic: runErrorRecordedTopic,
-						}),
-				)
+						})
 			}),
 		)
 		if (Exit.isFailure(attempt1)) {
@@ -158,11 +153,7 @@ export const dispatchRunErrorSubscriptionEvents = Effect.fn(
 			baseUrl,
 			userId: input.userId,
 		})
-	const orgSlug = yield* legacy(
-		'package-subscriptions.dispatchRunErrorSubscriptionEvents.readSignupOrgSlugOrNull',
-		() =>
-			readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug),
-	)
+	const orgSlug = yield* readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug)
 	if (!orgSlug) {
 		if (discoveryErrors.length > 0) {
 			console.warn(
@@ -184,10 +175,7 @@ export const dispatchRunErrorSubscriptionEvents = Effect.fn(
 			runId: input.run.id,
 		}),
 	})
-	const settled = yield* legacy(
-		'package-subscriptions.dispatchRunErrorSubscriptionEvents.runQueueableDynamicWorkerWork',
-		() =>
-			runQueueableDynamicWorkerWork(() =>
+	const settled = yield* runQueueableDynamicWorkerWork(() =>
 				runEdge(
 					Effect.gen(function* () {
 						return yield* Effect.all(
@@ -195,10 +183,7 @@ export const dispatchRunErrorSubscriptionEvents = Effect.fn(
 								Effect.matchCause(
 									(({ savedPackage }) =>
 										Effect.gen(function* () {
-											const response = yield* legacy(
-												'package-subscriptions.dispatchRunErrorSubscriptionEvents.invokePackageSubscription',
-												() =>
-													invokePackageSubscription({
+											const response = yield* invokePackageSubscription({
 														env: input.env as Env,
 														baseUrl,
 														savedPackage,
@@ -215,8 +200,7 @@ export const dispatchRunErrorSubscriptionEvents = Effect.fn(
 														},
 														audience: runErrorAudience(input.run),
 														waitUntil: input.waitUntil,
-													}),
-											)
+													})
 											const retryableCode =
 												readPreExecutionPackageInvocationInfrastructureCode(
 													response,
@@ -246,8 +230,7 @@ export const dispatchRunErrorSubscriptionEvents = Effect.fn(
 						)
 					}),
 				),
-			),
-	)
+			)
 	for (const result of settled) {
 		if (result.status === 'rejected') {
 			console.warn('run.error.recorded package subscription invoke failed', {

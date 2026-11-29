@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -61,15 +60,12 @@ export const accountExportSectionCapability = defineDomainCapability(
 				// GDPR export is always the personal account — never a bound team org.
 				const ownerUserId = personalOrgIdForPerson(user)
 				const personUserId = user.userId
-				const dbUserId = yield* legacy('resolveAccountExportDbUserId', () =>
-					resolveAccountExportDbUserId({
+				const dbUserId = yield* resolveAccountExportDbUserId({
 						env: ctx.env,
 						personUserId,
 						email: user.email,
-					}),
-				)
-				const result = yield* legacy('readAccountExportSection', () =>
-					readAccountExportSection({
+					})
+				const result = yield* readAccountExportSection({
 						env: ctx.env,
 						dbUserId,
 						ownerUserId,
@@ -80,8 +76,7 @@ export const accountExportSectionCapability = defineDomainCapability(
 						kind: args.kind,
 						pageSize: args.page_size,
 						startAfter: args.start_after,
-					}),
-				)
+					})
 				return {
 					section: result.section,
 					items: result.items,

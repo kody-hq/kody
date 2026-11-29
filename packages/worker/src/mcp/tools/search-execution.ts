@@ -1,7 +1,6 @@
 import { readMonotonicTimeMs } from './tool-timing.ts'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -84,25 +83,21 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 	const ownerId = input.userId
 	const jevPlan: Effect.Effect<PlanName> =
 		input.userId && input.env.APP_DB && ownerId
-			? legacy('getUserPlan.searchJev', () =>
-					getUserPlan(input.env.APP_DB, {
+			? getUserPlan(input.env.APP_DB, {
 						userId: ownerId,
 						email: entitlementEmail,
-					}),
-				).pipe(Effect.orElseSucceed(() => 'free' as const))
+					}).pipe(Effect.orElseSucceed(() => 'free' as const))
 			: Effect.succeed('free')
 	const jevPlanFiber = yield* Effect.forkDetach(jevPlan, {
 		startImmediately: true,
 	})
 	const rateLimitStart = readMonotonicTimeMs()
 	// Abuse ceiling only (not an entitlement): reject before embeddings / Jev.
-	yield* legacy('consumeSearchRateLimit', () =>
-		consumeSearchRateLimit({
+	yield* consumeSearchRateLimit({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			email: entitlementEmail,
-		}),
-	)
+		})
 	phaseTimings.rateLimitMs = elapsedMs(rateLimitStart)
 	const domainFilter = input.domain?.trim() || undefined
 	const usernameStart = readMonotonicTimeMs()
@@ -116,13 +111,11 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 		boundOrg!.id !== personalOrgIdForPerson(actor!)
 	const username = boundToTeamOrg
 		? boundOrg!.slug!.trim()
-		: yield* legacy('resolvePublicUsername.searchList', () =>
-				resolvePublicUsername({
+		: yield* resolvePublicUsername({
 					db: input.env.APP_DB,
 					username: input.callerContext.user?.username ?? null,
 					email: input.callerContext.user?.email ?? null,
-				}),
-			)
+				})
 	phaseTimings.usernameLookupMs = elapsedMs(usernameStart)
 	// Domain-scoped searches rank capabilities only; exact package identity
 	// resolution does not apply.
@@ -184,9 +177,7 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 		!isCapabilitySearchOffline(input.env)
 	) {
 		yield* Effect.forkDetach(
-			legacy('embedText.searchWarmup', () =>
-				embeddingCache.embedText(normalizedQuery),
-			).pipe(Effect.ignore),
+			embeddingCache.embedText(normalizedQuery).pipe(Effect.ignore),
 			{ startImmediately: true },
 		)
 	}

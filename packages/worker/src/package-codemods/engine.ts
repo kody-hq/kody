@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { nextState } from '@kody-internal/shared/state-machine.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -539,9 +538,7 @@ const applyScopeFilter = Effect.fn('engine.applyScopeFilter')(function* (
 	filters: PackageCodemodRunFilters | undefined,
 ) {
 	if (filters?.scope !== credentialNeedEnforcementScope) return packages
-	return yield* legacy('selectCredentialNeedEnforcementScope', () =>
-		selectCredentialNeedEnforcementScope(env.APP_DB, packages),
-	)
+	return yield* selectCredentialNeedEnforcementScope(env.APP_DB, packages)
 })
 
 /**
@@ -552,12 +549,10 @@ const applyScopeFilter = Effect.fn('engine.applyScopeFilter')(function* (
 const dropOwnersPendingDeletion = Effect.fn('engine.dropOwnersPendingDeletion')(
 	function* (env: Env, packages: Array<SavedPackageRecord>) {
 		if (packages.length === 0) return packages
-		const pending = yield* legacy('listOwnerIdsPendingDeletion', () =>
-			listOwnerIdsPendingDeletion(
+		const pending = yield* listOwnerIdsPendingDeletion(
 				env.APP_DB,
 				packages.map((savedPackage) => savedPackage.userId),
-			),
-		)
+			)
 		if (pending.size === 0) return packages
 		return packages.filter((savedPackage) => !pending.has(savedPackage.userId))
 	},
@@ -678,9 +673,7 @@ const detectPublishedDrift = Effect.fn('engine.detectPublishedDrift')(
 		expectedCommit: string
 	}): Effect.fn.Return<boolean, unknown> {
 		return yield* Effect.gen(function* () {
-			const head = yield* legacy('resolveArtifactSourceHead', () =>
-				resolveArtifactSourceHead(input.env, input.repoId),
-			)
+			const head = yield* resolveArtifactSourceHead(input.env, input.repoId)
 			if (!head.commit) return true
 			return head.commit !== input.expectedCommit
 		}).pipe(
@@ -737,8 +730,7 @@ const runChecksOnFiles = Effect.fn('engine.runChecksOnFiles')(
 		manifestPath: string
 		sourceRoot: string
 	}) {
-		return yield* legacy('runRepoChecks', () =>
-			runRepoChecks({
+		return yield* runRepoChecks({
 				workspace: createSnapshotFilesWorkspace(input.files),
 				manifestPath: input.manifestPath,
 				sourceRoot: input.sourceRoot,
@@ -753,8 +745,7 @@ const runChecksOnFiles = Effect.fn('engine.runChecksOnFiles')(
 				// before phase 2/3 stamp enforcement (#3836).
 				// Remove when: issue #3836 phase 3 enforces credential stamps on every package.
 				enforceCredentialStamp: false,
-			}),
-		)
+			})
 	},
 )
 
@@ -1176,8 +1167,7 @@ const processPackageForMode = Effect.fn('engine.processPackageForMode')(
 				let publishError: string | null = null
 				yield* Effect.gen(function* () {
 					afterCommit = publishedOnlyApply
-						? yield* legacy('syncPublishedSourceSnapshotOnly', () =>
-								syncPublishedSourceSnapshotOnly({
+						? yield* syncPublishedSourceSnapshotOnly({
 									env: input.env,
 									baseUrl: input.baseUrl,
 									userId: input.savedPackage.userId,
@@ -1189,10 +1179,8 @@ const processPackageForMode = Effect.fn('engine.processPackageForMode')(
 										? { allowLockedPublish: true }
 										: {}),
 									commitMessage,
-								}),
-							)
-						: yield* legacy('syncArtifactSourceSnapshot', () =>
-								syncArtifactSourceSnapshot({
+								})
+						: yield* syncArtifactSourceSnapshot({
 									env: input.env,
 									baseUrl: input.baseUrl,
 									userId: input.savedPackage.userId,
@@ -1221,8 +1209,7 @@ const processPackageForMode = Effect.fn('engine.processPackageForMode')(
 									// Remove when: issue #3836 phase 3 enforces credential stamps on every package.
 									requirePackageDocs: false,
 									enforceCredentialStamp: false,
-								}),
-							)
+								})
 				}).pipe(
 					Effect.catchCause((cause) =>
 						Effect.sync(() => {
@@ -1399,14 +1386,10 @@ const processRevertStep = Effect.fn('engine.processRevertStep')(
 					limit: input.limit,
 				}
 			}
-			const ownersPendingDeletion = yield* legacy(
-				'listOwnerIdsPendingDeletion',
-				() =>
-					listOwnerIdsPendingDeletion(
+			const ownersPendingDeletion = yield* listOwnerIdsPendingDeletion(
 						input.env.APP_DB,
 						page.map((priorItem) => priorItem.userId),
-					),
-			)
+					)
 			for (const priorItem of page) {
 				cursor = priorItem.id
 				if (input.scope.kind !== 'user' && input.scope.kind !== 'fleet') {
@@ -1506,9 +1489,7 @@ const processRevertStep = Effect.fn('engine.processRevertStep')(
 										error: `Applied item "${priorItem.id}" is missing afterCommit for revert drift check.`,
 									})
 								} else {
-									const head = yield* legacy('resolveArtifactSourceHead', () =>
-										resolveArtifactSourceHead(input.env, loaded.source.repo_id),
-									)
+									const head = yield* resolveArtifactSourceHead(input.env, loaded.source.repo_id)
 									const headMatchesAfter = head.commit === priorItem.afterCommit
 									// Aligned apply (HEAD still at afterCommit) must revert via
 									// syncArtifactSourceSnapshot so HEAD and published stay
@@ -1540,10 +1521,7 @@ const processRevertStep = Effect.fn('engine.processRevertStep')(
 											})
 										} else {
 											const locked = isSavedPackageLocked(savedPackage.lockedAt)
-											const afterCommit = yield* legacy(
-												'syncPublishedSourceSnapshotOnly',
-												() =>
-													syncPublishedSourceSnapshotOnly({
+											const afterCommit = yield* syncPublishedSourceSnapshotOnly({
 														env: input.env,
 														baseUrl: input.baseUrl,
 														userId: priorItem.userId,
@@ -1553,8 +1531,7 @@ const processRevertStep = Effect.fn('engine.processRevertStep')(
 														promotePublished: true,
 														...(locked ? { allowLockedPublish: true } : {}),
 														commitMessage: `revert codemod(${input.codemod.id})`,
-													}),
-											)
+													})
 											if (afterCommit == null) {
 												return emptyItemResult({
 													itemId,
@@ -1643,10 +1620,7 @@ const processRevertStep = Effect.fn('engine.processRevertStep')(
 											const publishedOnlyAlignedRevert = usesPublishedOnlyLane(
 												input.codemod,
 											)
-											const afterCommit = yield* legacy(
-												'syncArtifactSourceSnapshot',
-												() =>
-													syncArtifactSourceSnapshot({
+											const afterCommit = yield* syncArtifactSourceSnapshot({
 														env: input.env,
 														baseUrl: input.baseUrl,
 														userId: priorItem.userId,
@@ -1667,8 +1641,7 @@ const processRevertStep = Effect.fn('engine.processRevertStep')(
 														// Same docs + stamp exemptions as apply and preflight.
 														requirePackageDocs: false,
 														enforceCredentialStamp: false,
-													}),
-											)
+													})
 											if (afterCommit == null) {
 												return emptyItemResult({
 													itemId,

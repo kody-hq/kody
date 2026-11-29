@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -80,21 +79,17 @@ export const loadPackageFollowState = Effect.fn(
 	kodyId: string
 	kind: FollowTargetKindName | undefined
 }): Effect.fn.Return<PackageFollowStatePayload | null, unknown> {
-	const target = yield* legacy('follows-web.resolveFollowTarget', () =>
-		resolveFollowTarget(input.env.APP_DB, {
+	const target = yield* resolveFollowTarget(input.env.APP_DB, {
 			name: `@${input.username}/${input.kodyId}`,
 			kind: input.kind,
-		}),
-	)
+		})
 	if (!target) return null
 	const personId = input.user.mcpUser.userId
-	const access = yield* legacy('follows-web.loadFollowTargetPermissions', () =>
-		loadFollowTargetPermissions({
+	const access = yield* loadFollowTargetPermissions({
 			env: input.env,
 			creatorUserId: personId,
 			ownerId: target.ownerId,
-		}),
-	)
+		})
 	const decision = followAccessFromPermissions({
 		targetKind: target.kind,
 		isPrivate: target.isPrivate,
@@ -104,32 +99,24 @@ export const loadPackageFollowState = Effect.fn(
 	})
 	if (!decision.canCreate) return null
 	const personalOrgId = personalOrgIdForPerson(input.user.mcpUser)
-	const orgs = (yield* legacy('follows-web.listOrgsForPerson', () =>
-		listOrgsForPerson(input.env.APP_DB, personId),
-	)).filter((org) => org.role !== null)
+	const orgs = (yield* listOrgsForPerson(input.env.APP_DB, personId)).filter((org) => org.role !== null)
 	const workspaces = yield* Effect.forEach(
 		orgs,
 		Effect.fnUntraced(function* (org: PersonOrg) {
-			const follow = yield* legacy('follows-web.getFollowByTarget', () =>
-				getFollowByTarget(input.env.APP_DB, {
+			const follow = yield* getFollowByTarget(input.env.APP_DB, {
 					followerOrgId: org.id,
 					targetKind: target.kind,
 					targetId: target.id,
-				}),
-			)
+				})
 			const [unhandledEvents, recentUpdates] = follow
 				? yield* Effect.all(
 						[
-							legacy('follows-web.loadUnhandledFollowEvents', () =>
-								loadUnhandledFollowEvents({ env: input.env, orgId: org.id }),
-							),
-							legacy('follows-web.listFollowRecentUpdates', () =>
-								listFollowRecentUpdates(input.env.APP_DB, {
+							loadUnhandledFollowEvents({ env: input.env, orgId: org.id }),
+							listFollowRecentUpdates(input.env.APP_DB, {
 									followerOrgId: org.id,
 									followId: follow.id,
 									limit: packageFollowRecentUpdatesLimit,
 								}),
-							),
 						],
 						{ concurrency: 'unbounded' },
 					)
@@ -186,18 +173,12 @@ export const loadOrgFollowsData = Effect.fn('follows-web.loadOrgFollowsData')(
 	}): Effect.fn.Return<OrgFollowsLoaderData, unknown> {
 		const [follows, unhandledEvents, recentUpdates] = yield* Effect.all(
 			[
-				legacy('follows-web.listFollowsByFollower', () =>
-					listFollowsByFollower(input.env.APP_DB, input.org.id),
-				),
-				legacy('follows-web.loadUnhandledFollowEvents', () =>
-					loadUnhandledFollowEvents({ env: input.env, orgId: input.org.id }),
-				),
-				legacy('follows-web.listFollowRecentUpdates', () =>
-					listFollowRecentUpdates(input.env.APP_DB, {
+				listFollowsByFollower(input.env.APP_DB, input.org.id),
+				loadUnhandledFollowEvents({ env: input.env, orgId: input.org.id }),
+				listFollowRecentUpdates(input.env.APP_DB, {
 						followerOrgId: input.org.id,
 						limit: orgFollowsRecentUpdatesLimit,
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -277,16 +258,14 @@ export function followOrgTarget(
 			FollowOperationResult,
 			unknown
 		> {
-			const follow = yield* legacy('follows-web.addFollow', () =>
-				addFollow({
+			const follow = yield* addFollow({
 					env: input.env,
 					followerOrgId: input.org.id,
 					creatorUserId: input.user.mcpUser.userId,
 					name: input.name,
 					kind: input.kind,
 					events: input.events,
-				}),
-			)
+				})
 			return {
 				ok: true,
 				name: follow.name,
@@ -303,17 +282,13 @@ export function resumeOrgFollow(input: FollowContext & { id: string }) {
 			FollowOperationResult,
 			unknown
 		> {
-			const record = yield* legacy('follows-web.getFollowForOrg', () =>
-				getFollowForOrg(input.env.APP_DB, {
+			const record = yield* getFollowForOrg(input.env.APP_DB, {
 					followerOrgId: input.org.id,
 					id: input.id,
-				}),
-			)
+				})
 			if (!record)
 				return followError('not_found', 'This follow is already gone.')
-			const live = yield* legacy('follows-web.loadFollowTargetSnapshot', () =>
-				loadFollowTargetSnapshot(input.env.APP_DB, record),
-			)
+			const live = yield* loadFollowTargetSnapshot(input.env.APP_DB, record)
 			if (!live)
 				return followError(
 					'not_found',
@@ -333,20 +308,16 @@ export function unfollowOrgTarget(
 			unknown
 		> {
 			if ('id' in input) {
-				const record = yield* legacy('follows-web.getFollowForOrg', () =>
-					getFollowForOrg(input.env.APP_DB, {
+				const record = yield* getFollowForOrg(input.env.APP_DB, {
 						followerOrgId: input.org.id,
 						id: input.id,
-					}),
-				)
+					})
 				if (
 					!record ||
-					!(yield* legacy('follows-web.deleteFollowForOrg', () =>
-						deleteFollowForOrg(input.env.APP_DB, {
+					!(yield* deleteFollowForOrg(input.env.APP_DB, {
 							followerOrgId: input.org.id,
 							id: input.id,
-						}),
-					))
+						}))
 				)
 					return followError('not_found', 'This follow is already gone.')
 				return {
@@ -356,14 +327,12 @@ export function unfollowOrgTarget(
 					follow: null,
 				}
 			}
-			const { removed } = yield* legacy('follows-web.removeFollow', () =>
-				removeFollow({
+			const { removed } = yield* removeFollow({
 					env: input.env,
 					followerOrgId: input.org.id,
 					name: input.name,
 					kind: input.kind,
-				}),
-			)
+				})
 			return { ok: true, name: removed.name, kind: removed.kind, follow: null }
 		}),
 	)

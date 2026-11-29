@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	OutboundCallError,
 	d1,
@@ -271,22 +270,18 @@ FORMAT JSON
 `.trim()
 	const [exposureRows, usageRows] = yield* Effect.all(
 		[
-			legacy('queryAnalyticsEngineSql', () =>
-				queryAnalyticsEngineSql<AnalyticsExposureRow>({
+			queryAnalyticsEngineSql<AnalyticsExposureRow>({
 					accountId: input.accountId,
 					apiToken: input.apiToken,
 					baseUrl,
 					query: exposuresQuery,
 				}),
-			),
-			legacy('queryAnalyticsEngineSql', () =>
-				queryAnalyticsEngineSql<AnalyticsUsageRow>({
+			queryAnalyticsEngineSql<AnalyticsUsageRow>({
 					accountId: input.accountId,
 					apiToken: input.apiToken,
 					baseUrl,
 					query: usageQuery,
 				}),
-			),
 		],
 		{ concurrency: 'unbounded' },
 	)

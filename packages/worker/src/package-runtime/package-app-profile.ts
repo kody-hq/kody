@@ -1,6 +1,5 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * The hidden profile a package app acts as (ADR 0104). Every app acts as one
@@ -270,9 +269,7 @@ export const loadPublisherRequest = Effect.fn(
 	publisherId: string
 	username?: string
 }) {
-	const binding = yield* legacy('loadOrgBindingForOrg', () =>
-		loadOrgBindingForOrg(input.db, input.publisherId, input.orgId),
-	)
+	const binding = yield* loadOrgBindingForOrg(input.db, input.publisherId, input.orgId)
 	if (!binding?.role) return null
 	return deriveRequestContext({
 		user: {
@@ -293,17 +290,13 @@ export const loadPublisherAccess = Effect.fn(
 		publisherId: input.publisherId,
 	})
 	if (!request) return null
-	return yield* legacy('computeEffectivePermissions', () =>
-		computeEffectivePermissions({ env: input.env, request }),
-	)
+	return yield* computeEffectivePermissions({ env: input.env, request })
 })
 
 export const isPackageAppProfileEnabled = Effect.fn(
 	'package-app-profile.isPackageAppProfileEnabled',
 )(function* (input: { db: D1Database; orgId: string; publisherId: string }) {
-	return yield* legacy('isProfilesEnabledFor', () =>
-		isProfilesEnabledFor(input.db, input.publisherId, input.orgId),
-	)
+	return yield* isProfilesEnabledFor(input.db, input.publisherId, input.orgId)
 })
 
 const profileInsertColumns = `id, org_id, owner_kind, acting_user_id, parent_profile_id, name,
@@ -465,9 +458,7 @@ export const loadPackageAppProfileSiteRoleNeed = Effect.fn(
 export const holdsSiteRoleLive = Effect.fn(
 	'package-app-profile.holdsSiteRoleLive',
 )(function* (db: D1Database, personId: string, role: RoleName) {
-	const access = yield* legacy('getActiveStableUserRolesAndPermissions', () =>
-		getActiveStableUserRolesAndPermissions(db, personId),
-	)
+	const access = yield* getActiveStableUserRolesAndPermissions(db, personId)
 	return Boolean(access && userHasRole(access, role))
 })
 
@@ -555,12 +546,10 @@ export const replacePackageAppProfileGrants = Effect.fn(
 }): Effect.fn.Return<Array<RequestedProfileGrant>, unknown> {
 	const { db } = input
 	const current =
-		(yield* legacy('loadProfileGrants', () =>
-			loadProfileGrants(db, {
+		(yield* loadProfileGrants(db, {
 				orgId: input.orgId,
 				profileIds: [input.profileId],
-			}),
-		)).get(input.profileId) ?? []
+			})).get(input.profileId) ?? []
 	const held = new Map<string, Set<string>>()
 	for (const grant of current) {
 		const key = `${grant.resourceType}:${grant.resourceId}`
@@ -649,12 +638,10 @@ export const loadPackageAppProfile = Effect.fn(
 	)
 	const profileId = row?.profile_id?.trim()
 	if (!profileId) return { status: 'unavailable' }
-	const chain: Array<ProfileRow> = yield* legacy('loadProfileChain', () =>
-		loadProfileChain(input.db, {
+	const chain: Array<ProfileRow> = yield* loadProfileChain(input.db, {
 			orgId: input.orgId,
 			profileId,
-		}),
-	)
+		})
 	const self = chain.at(-1)
 	const now =
 		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()

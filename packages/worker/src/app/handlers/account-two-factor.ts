@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	checkAuthRateLimit,
 	checkRateLimit,
@@ -32,23 +31,15 @@ const limitTwoFactorMutation = Effect.fn(
 	user: AuthenticatedAppUser,
 	verifiesCode: boolean,
 ) {
-	const ingress = yield* legacy(
-		'account-two-factor.limitTwoFactorMutation.checkAuthRateLimit',
-		() =>
-			checkAuthRateLimit(env, `auth:ip:${getRequestIp(request) ?? 'unknown'}`),
-	)
+	const ingress = yield* checkAuthRateLimit(env, `auth:ip:${getRequestIp(request) ?? 'unknown'}`)
 	const limit =
 		!ingress.allowed || !verifiesCode
 			? ingress
-			: yield* legacy(
-					'account-two-factor.limitTwoFactorMutation.checkRateLimit',
-					() =>
-						checkRateLimit(
+			: yield* checkRateLimit(
 							env.APP_DB,
 							`auth:2fa-manage:${user.sessionUserId}`,
 							twoFactorVerifyRateLimitConfig,
-						),
-				)
+						)
 	if (limit.allowed) return null
 	return {
 		ok: false as const,
@@ -65,10 +56,7 @@ export const loadTwoFactorStatus = Effect.fn(
 ): Effect.fn.Return<AccountTwoFactorLoaderData, unknown> {
 	return {
 		ok: true as const,
-		enabled: yield* legacy(
-			'account-two-factor.loadTwoFactorStatus.isTwoFactorEnabled',
-			() => isTwoFactorEnabled(db, userId),
-		),
+		enabled: yield* isTwoFactorEnabled(db, userId),
 	}
 })
 
@@ -92,10 +80,7 @@ export const startAccountTwoFactorSetup = Effect.fn(
 	// factor: re-enrollment requires disabling first, which demands
 	// a current code.
 	if (
-		yield* legacy(
-			'account-two-factor.startAccountTwoFactorSetup.isTwoFactorEnabled',
-			() => isTwoFactorEnabled(env.APP_DB, user.userId),
-		)
+		yield* isTwoFactorEnabled(env.APP_DB, user.userId)
 	) {
 		return {
 			ok: false as const,
@@ -103,19 +88,14 @@ export const startAccountTwoFactorSetup = Effect.fn(
 				'Two-factor authentication is already enabled. Disable it first to set up a new authenticator.' as const,
 		}
 	}
-	const { otpUri, secret } = yield* legacy(
-		'account-two-factor.startAccountTwoFactorSetup.createTwoFactorSetup',
-		() =>
-			createTwoFactorSetup({
+	const { otpUri, secret } = yield* createTwoFactorSetup({
 				env,
 				userId: user.userId,
 				accountName: user.email,
 				issuer: url.hostname,
-			}),
-	)
+			})
 	yield* Effect.forkDetach(
-		legacy('account-two-factor.startAccountTwoFactorSetup.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'account',
 				action: 'two_factor_setup_start',
@@ -124,7 +104,6 @@ export const startAccountTwoFactorSetup = Effect.fn(
 				ip: requestIp,
 				path: '/account/two-factor',
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return { ok: true as const, otpUri, secret }
@@ -156,47 +135,33 @@ export const confirmAccountTwoFactorSetup = Effect.fn(
 	// A stale pending row must never replace an already-active
 	// factor (same reasoning as the setup guard).
 	if (
-		yield* legacy(
-			'account-two-factor.confirmAccountTwoFactorSetup.isTwoFactorEnabled',
-			() => isTwoFactorEnabled(env.APP_DB, user.userId),
-		)
+		yield* isTwoFactorEnabled(env.APP_DB, user.userId)
 	) {
 		return {
 			ok: false as const,
 			error: 'Two-factor authentication is already enabled.' as const,
 		}
 	}
-	const pendingSetup = yield* legacy(
-		'account-two-factor.confirmAccountTwoFactorSetup.findTwoFactorVerification',
-		() =>
-			findTwoFactorVerification(
+	const pendingSetup = yield* findTwoFactorVerification(
 				env.APP_DB,
 				user.userId,
 				twoFactorSetupVerificationType,
-			),
-	)
+			)
 	if (!pendingSetup) {
 		return {
 			ok: false as const,
 			error: 'No two-factor setup is in progress.' as const,
 		}
 	}
-	const codeValid = yield* legacy(
-		'account-two-factor.confirmAccountTwoFactorSetup.verifyTwoFactorCode',
-		() =>
-			verifyTwoFactorCode({
+	const codeValid = yield* verifyTwoFactorCode({
 				env,
 				userId: user.userId,
 				code,
 				type: twoFactorSetupVerificationType,
-			}),
-	)
+			})
 	if (!codeValid) {
 		yield* Effect.forkDetach(
-			legacy(
-				'account-two-factor.confirmAccountTwoFactorSetup.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'account',
 						action: 'two_factor_enable',
@@ -206,15 +171,11 @@ export const confirmAccountTwoFactorSetup = Effect.fn(
 						path: '/account/two-factor',
 						reason: 'invalid_code',
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return { ok: false as const, error: 'Invalid code.' as const }
 	}
-	const promoted = yield* legacy(
-		'account-two-factor.confirmAccountTwoFactorSetup.confirmTwoFactorSetup',
-		() => confirmTwoFactorSetup(env.APP_DB, user.userId),
-	)
+	const promoted = yield* confirmTwoFactorSetup(env.APP_DB, user.userId)
 	if (!promoted) {
 		return {
 			ok: false as const,
@@ -222,10 +183,7 @@ export const confirmAccountTwoFactorSetup = Effect.fn(
 		}
 	}
 	yield* Effect.forkDetach(
-		legacy(
-			'account-two-factor.confirmAccountTwoFactorSetup.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'two_factor_enable',
@@ -234,7 +192,6 @@ export const confirmAccountTwoFactorSetup = Effect.fn(
 					ip: requestIp,
 					path: '/account/two-factor',
 				}),
-		),
 		{ startImmediately: true },
 	)
 	return yield* loadTwoFactorStatus(env.APP_DB, user.userId)
@@ -253,10 +210,7 @@ export const cancelAccountTwoFactorSetup = Effect.fn(
 	const limited = yield* limitTwoFactorMutation(env, request, user, false)
 	if (limited) return limited
 
-	yield* legacy(
-		'account-two-factor.cancelAccountTwoFactorSetup.cancelTwoFactorSetup',
-		() => cancelTwoFactorSetup(env.APP_DB, user.userId),
-	)
+	yield* cancelTwoFactorSetup(env.APP_DB, user.userId)
 	return yield* loadTwoFactorStatus(env.APP_DB, user.userId)
 })
 export const disableAccountTwoFactor = Effect.fn(
@@ -286,20 +240,15 @@ export const disableAccountTwoFactor = Effect.fn(
 			error: 'Verification code is required.' as const,
 		}
 	}
-	const codeValid = yield* legacy(
-		'account-two-factor.disableAccountTwoFactor.verifyTwoFactorCode',
-		() =>
-			verifyTwoFactorCode({
+	const codeValid = yield* verifyTwoFactorCode({
 				env,
 				userId: user.userId,
 				code,
 				type: twoFactorVerificationType,
-			}),
-	)
+			})
 	if (!codeValid) {
 		yield* Effect.forkDetach(
-			legacy('account-two-factor.disableAccountTwoFactor.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'two_factor_disable',
@@ -309,18 +258,13 @@ export const disableAccountTwoFactor = Effect.fn(
 					path: '/account/two-factor',
 					reason: 'invalid_code',
 				}),
-			),
 			{ startImmediately: true },
 		)
 		return { ok: false as const, error: 'Invalid code.' as const }
 	}
-	yield* legacy(
-		'account-two-factor.disableAccountTwoFactor.disableTwoFactor',
-		() => disableTwoFactor(env.APP_DB, user.userId),
-	)
+	yield* disableTwoFactor(env.APP_DB, user.userId)
 	yield* Effect.forkDetach(
-		legacy('account-two-factor.disableAccountTwoFactor.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'account',
 				action: 'two_factor_disable',
@@ -329,7 +273,6 @@ export const disableAccountTwoFactor = Effect.fn(
 				ip: requestIp,
 				path: '/account/two-factor',
 			}),
-		),
 		{ startImmediately: true },
 	)
 	return yield* loadTwoFactorStatus(env.APP_DB, user.userId)

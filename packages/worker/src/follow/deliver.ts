@@ -286,20 +286,13 @@ export const deliverListingForkAliases = Effect.fn(
 	return yield* Effect.gen(function* () {
 		const projection = yield* loadListingProjection(input.env, input.listingId)
 		if (!projection) return undefined
-		const forks = yield* legacy(
-			'follow/deliver.deliverListingForkAliases.listCommunityForksByListingId',
-			() =>
-				listCommunityForksByListingId(input.env.APP_DB, {
+		const forks = yield* listCommunityForksByListingId(input.env.APP_DB, {
 					listingId: input.listingId,
-				}),
-		)
+				})
 		for (const fork of forks) {
 			if (fork.originCommit === input.current.pinnedCommit) continue
 			yield* Effect.gen(function* () {
-				yield* legacy(
-					'follow/deliver.deliverListingForkAliases.deliverCommunityForkUpstreamUpdatedAlias',
-					() =>
-						deliverCommunityForkUpstreamUpdatedAlias({
+				yield* deliverCommunityForkUpstreamUpdatedAlias({
 							env: input.env,
 							alias: {
 								eventId: crypto.randomUUID(),
@@ -309,8 +302,7 @@ export const deliverListingForkAliases = Effect.fn(
 								current: input.current,
 								publishedAt: input.publishedAt,
 							},
-						}),
-				)
+						})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.sync(function () {
@@ -337,13 +329,9 @@ export const deliverListingForkAliases = Effect.fn(
 
 const loadListingProjection = Effect.fn('follow/deliver.loadListingProjection')(
 	function* (env: Env, listingId: string) {
-		const loaded = yield* legacy(
-			'follow/deliver.loadListingProjection.getActiveCommunityListingWithPublisherUsername',
-			() =>
-				getActiveCommunityListingWithPublisherUsername(env.APP_DB, {
+		const loaded = yield* getActiveCommunityListingWithPublisherUsername(env.APP_DB, {
 					listingId,
-				}),
-		)
+				})
 		if (!loaded) return null
 		const publisherUsername =
 			loaded.publisherUsername ?? parseListingOwnerUsername(loaded.listing.name)
@@ -397,16 +385,12 @@ const invokeFollowTopic = Effect.fn('follow/deliver.invokeFollowTopic')(
 									payload,
 								}),
 						)
-					: yield* legacy(
-							'follow/deliver.invokeFollowTopic.loadMatchingPackageSubscriptions',
-							() =>
-								loadMatchingPackageSubscriptions({
+					: yield* loadMatchingPackageSubscriptions({
 									env: input.env,
 									baseUrl,
 									userId: input.follow.followerOrgId,
 									topic: input.topic,
-								}),
-						)
+								})
 				const declared = Array.isArray(loaded) ? loaded : loaded.subscriptions
 				const discoveryErrors = Array.isArray(loaded)
 					? []
@@ -448,10 +432,7 @@ const invokeFollowTopic = Effect.fn('follow/deliver.invokeFollowTopic')(
 		for (const { savedPackage } of subscriptions) {
 			{
 				const outcome3 = yield* Effect.gen(function* () {
-					const response = yield* legacy(
-						'follow/deliver.invokeFollowTopic.invoke',
-						() =>
-							invoke({
+					const response = yield* invoke({
 								env: input.env,
 								baseUrl,
 								savedPackage,
@@ -461,8 +442,7 @@ const invokeFollowTopic = Effect.fn('follow/deliver.invokeFollowTopic')(
 								source: 'follow',
 								request: { kind: 'platform-event', sourceId: 'follow' },
 								actorTokenId: followSubscriptionActorTokenId,
-							}),
-					)
+							})
 					if (response.status === 429) {
 						zeroCredits = true
 						return { kind: 'continue' as const }

@@ -8,7 +8,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	AdminMailboxMessageNotFoundError,
@@ -226,25 +225,17 @@ export const adminMailboxMaintenanceCapability = defineDomainCapability(
 					Effect.gen(function* () {
 						switch (args.action) {
 							case 'status': {
-								const status = yield* legacy(
-									'loadAdminMailboxMaintenanceStatus',
-									() =>
-										loadAdminMailboxMaintenanceStatus({
+								const status = yield* loadAdminMailboxMaintenanceStatus({
 											db: ctx.env.APP_DB,
-										}),
-								)
+										})
 								return { action: 'status' as const, status }
 							}
 							case 'retention': {
-								const result = yield* legacy(
-									'runAdminMailboxMaintenanceRetention',
-									() =>
-										runAdminMailboxMaintenanceRetention({
+								const result = yield* runAdminMailboxMaintenanceRetention({
 											env: ctx.env,
 											limit: args.limit,
 											startAfterUserId: args.start_after_user_id,
-										}),
-								)
+										})
 								return {
 									action: 'retention' as const,
 									metrics: result.metrics,
@@ -255,15 +246,11 @@ export const adminMailboxMaintenanceCapability = defineDomainCapability(
 							}
 							case 'delete_message': {
 								return yield* Effect.gen(function* () {
-									const result = yield* legacy(
-										'runAdminMailboxMaintenanceDeleteMessage',
-										() =>
-											runAdminMailboxMaintenanceDeleteMessage({
+									const result = yield* runAdminMailboxMaintenanceDeleteMessage({
 												env: ctx.env,
 												stableUserId: adminStableOwnerId(args.stable_user_id),
 												messageId: args.message_id,
-											}),
-									)
+											})
 									return { action: 'delete_message' as const, result }
 								}).pipe(
 									catchThrown((error) =>

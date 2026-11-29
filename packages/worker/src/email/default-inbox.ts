@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	createEmailInbox,
 	createEmailInboxAddress,
@@ -44,22 +43,18 @@ export const ensureDefaultEmailInbox = Effect.fn(
 		username: input.username,
 		domain: input.domain,
 	})
-	yield* legacy('ensurePlatformSenderIdentity', () =>
-		ensurePlatformSenderIdentity({
+	yield* ensurePlatformSenderIdentity({
 			db: input.db,
 			userId: input.actorPersonId,
 			email: address,
 			domain: input.domain,
-		}),
-	)
+		})
 
 	const readExisting = Effect.fn('default-inbox.readExisting')(function* () {
-		const existingAddress = yield* legacy('getEmailInboxAddressByAddress', () =>
-			getEmailInboxAddressByAddress({
+		const existingAddress = yield* getEmailInboxAddressByAddress({
 				db: input.db,
 				address,
-			}),
-		)
+			})
 		if (!existingAddress) return null
 		// Usernames are unique, so the platform address canonically belongs
 		// to whoever holds the username now. A row owned by a different user
@@ -67,12 +62,10 @@ export const ensureDefaultEmailInbox = Effect.fn(
 		// current owner can receive. The old owner keeps their inbox and
 		// stored messages — only the routable address row moves.
 		if (existingAddress.userId !== input.userId) {
-			yield* legacy('deleteEmailInboxAddressById', () =>
-				deleteEmailInboxAddressById({
+			yield* deleteEmailInboxAddressById({
 					db: input.db,
 					addressId: existingAddress.id,
-				}),
-			)
+				})
 			return null
 		}
 		// The user's own disabled row was deliberately turned off; keep the
@@ -80,13 +73,11 @@ export const ensureDefaultEmailInbox = Effect.fn(
 		if (!existingAddress.enabled) {
 			return { conflict: true as const }
 		}
-		const inbox = yield* legacy('getEmailInboxById', () =>
-			getEmailInboxById({
+		const inbox = yield* getEmailInboxById({
 				db: input.db,
 				userId: input.userId,
 				id: existingAddress.inboxId,
-			}),
-		)
+			})
 		if (!inbox) return { conflict: true as const }
 		return { conflict: false as const, inbox, address: existingAddress }
 	})
@@ -98,35 +89,29 @@ export const ensureDefaultEmailInbox = Effect.fn(
 			: { inbox: existing.inbox, address: existing.address }
 	}
 
-	let inbox = yield* legacy('getEmailInboxByName', () =>
-		getEmailInboxByName({
+	let inbox = yield* getEmailInboxByName({
 			db: input.db,
 			userId: input.userId,
 			name: defaultEmailInboxName,
-		}),
-	)
+		})
 	if (!inbox) {
 		inbox = yield* Effect.gen(function* () {
-			return yield* legacy('createEmailInbox', () =>
-				createEmailInbox({
+			return yield* createEmailInbox({
 					db: input.db,
 					userId: input.userId,
 					name: defaultEmailInboxName,
 					description: `Automatic inbox for ${address}`,
-				}),
-			)
+				})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
 					const error = Cause.squash(cause)
 
-					const existingInbox = yield* legacy('getEmailInboxByName', () =>
-						getEmailInboxByName({
+					const existingInbox = yield* getEmailInboxByName({
 							db: input.db,
 							userId: input.userId,
 							name: defaultEmailInboxName,
-						}),
-					)
+						})
 					if (!existingInbox) return yield* Effect.fail(error)
 					return existingInbox
 				}),
@@ -135,16 +120,14 @@ export const ensureDefaultEmailInbox = Effect.fn(
 	}
 
 	return yield* Effect.gen(function* () {
-		const created = yield* legacy('createEmailInboxAddress', () =>
-			createEmailInboxAddress({
+		const created = yield* createEmailInboxAddress({
 				db: input.db,
 				inboxId: inbox.id,
 				userId: input.userId,
 				address,
 				localPart: input.username.trim().toLowerCase(),
 				domain: input.domain,
-			}),
-		)
+			})
 		return { inbox, address: created }
 	}).pipe(
 		Effect.catchCause((cause) =>

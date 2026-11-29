@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { getStartRequestEnv } from './request-env.ts'
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
@@ -118,9 +117,7 @@ export const loadDevicePage = createServerFn({ method: 'GET' })
 					}
 				}
 				const userCode = params.get('user_code')?.trim() || null
-				const user = yield* legacy('readAuthenticatedAppUser', () =>
-					readAuthenticatedAppUser(request, env),
-				)
+				const user = yield* readAuthenticatedAppUser(request, env)
 				if (!user) {
 					const redirectTo = new URL('/device', request.url)
 					if (userCode) redirectTo.searchParams.set('user_code', userCode)
@@ -134,14 +131,12 @@ export const loadDevicePage = createServerFn({ method: 'GET' })
 				if (!userCode) {
 					return { kind: 'enter', userCode: null, error }
 				}
-				const lookup = yield* legacy('lookupDeviceAuthorization', () =>
-					lookupDeviceAuthorization({
+				const lookup = yield* lookupDeviceAuthorization({
 						request,
 						env,
 						user: { personId: user.mcpUser.userId, email: user.email },
 						userCode,
-					}),
-				)
+					})
 				if (lookup.kind === 'package_app') {
 					// App visitor sign-ins are approved on that app's consent screen.
 					const consent = new URL('/oauth/package-app/authorize', request.url)

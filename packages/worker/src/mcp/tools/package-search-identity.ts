@@ -1,6 +1,5 @@
 import * as Result from 'effect/Result'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	isPackageAppHostNonLeafFirstSegment,
 	packageAppHostLegacyMountSegment,
@@ -282,27 +281,21 @@ export const resolvePackageIdentitySearch = Effect.fn(
 	const userId = input.userId
 	const env = input.env
 	const loaded = yield* identity.kind === 'package-id'
-		? legacy('getSavedPackageWithCommunityProvenanceById', () =>
-				getSavedPackageWithCommunityProvenanceById(input.db, {
+		? getSavedPackageWithCommunityProvenanceById(input.db, {
 					userId,
 					packageId: identity.value,
-				}),
-			)
-		: legacy('resolveSavedPackageRefWithCommunityProvenance', () =>
-				resolveSavedPackageRefWithCommunityProvenance(input.db, {
+				})
+		: resolveSavedPackageRefWithCommunityProvenance(input.db, {
 					userId,
 					ref: identity.value,
 					match: 'slug',
-				}),
-			)
+				})
 	const [record] =
 		loaded && env
-			? yield* legacy('applySavedPackageForkListingAncestry', () =>
-					applySavedPackageForkListingAncestry({
+			? yield* applySavedPackageForkListingAncestry({
 						env,
 						records: [loaded],
-					}),
-				)
+					})
 			: [loaded]
 	if (!record) {
 		return identity.authoritative

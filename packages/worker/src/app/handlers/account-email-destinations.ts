@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { isMcpCallerError } from '#mcp/caller-error.ts'
@@ -67,10 +66,7 @@ const runDestinationOperation = Effect.fn(
 
 	if (!user.emailVerified) {
 		yield* Effect.forkDetach(
-			legacy(
-				'account-email-destinations.runDestinationOperation.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'account',
 						action: 'email_destination',
@@ -80,7 +76,6 @@ const runDestinationOperation = Effect.fn(
 						path: '/account/email',
 						reason: 'email_unverified',
 					}),
-			),
 			{ startImmediately: true },
 		)
 		return operationResult(
@@ -109,10 +104,7 @@ const runDestinationOperation = Effect.fn(
 						error.code === 'account_too_new'
 					) {
 						yield* Effect.forkDetach(
-							legacy(
-								'account-email-destinations.runDestinationOperation.logAuditEvent',
-								() =>
-									logAuditEvent({
+							logAuditEvent({
 										db: auditDatabaseFromEnv(env),
 										category: 'account',
 										action: 'email_destination',
@@ -128,7 +120,6 @@ const runDestinationOperation = Effect.fn(
 												? action
 												: `${action}:${error.code}`,
 									}),
-							),
 							{ startImmediately: true },
 						)
 					}
@@ -154,10 +145,7 @@ const runDestinationOperation = Effect.fn(
 				}
 				console.error('Failed to update email destinations:', error)
 				yield* Effect.forkDetach(
-					legacy(
-						'account-email-destinations.runDestinationOperation.logAuditEvent',
-						() =>
-							logAuditEvent({
+					logAuditEvent({
 								db: auditDatabaseFromEnv(env),
 								category: 'account',
 								action: 'email_destination',
@@ -167,7 +155,6 @@ const runDestinationOperation = Effect.fn(
 								path: '/account/email',
 								reason: 'send_failed',
 							}),
-					),
 					{ startImmediately: true },
 				)
 				return operationResult(
@@ -193,21 +180,14 @@ export const addAccountEmailDestination = Effect.fn(
 		input,
 		'add',
 		Effect.fnUntraced(function* () {
-			const result = yield* legacy(
-				'account-email-destinations.addAccountEmailDestination.createEmailDestinationVerification',
-				() =>
-					createEmailDestinationVerification({
+			const result = yield* createEmailDestinationVerification({
 						env,
 						userId: user.userId,
 						email,
 						requestUrl: new URL(request.url),
-					}),
-			)
+					})
 			yield* Effect.forkDetach(
-				legacy(
-					'account-email-destinations.addAccountEmailDestination.logAuditEvent',
-					() =>
-						logAuditEvent({
+				logAuditEvent({
 							db: auditDatabaseFromEnv(env),
 							category: 'account',
 							action: 'email_destination',
@@ -217,7 +197,6 @@ export const addAccountEmailDestination = Effect.fn(
 							path: '/account/email',
 							reason: `add=${result.destination.email}`,
 						}),
-				),
 				{ startImmediately: true },
 			)
 			return {
@@ -240,21 +219,14 @@ export const resendAccountEmailDestination = Effect.fn(
 		input,
 		'resend',
 		Effect.fnUntraced(function* () {
-			const destination = yield* legacy(
-				'account-email-destinations.resendAccountEmailDestination.resendEmailDestinationVerification',
-				() =>
-					resendEmailDestinationVerification({
+			const destination = yield* resendEmailDestinationVerification({
 						env,
 						userId: user.userId,
 						destinationId,
 						requestUrl: new URL(request.url),
-					}),
-			)
+					})
 			yield* Effect.forkDetach(
-				legacy(
-					'account-email-destinations.resendAccountEmailDestination.logAuditEvent',
-					() =>
-						logAuditEvent({
+				logAuditEvent({
 							db: auditDatabaseFromEnv(env),
 							category: 'account',
 							action: 'email_destination',
@@ -264,7 +236,6 @@ export const resendAccountEmailDestination = Effect.fn(
 							path: '/account/email',
 							reason: `resend=${destination.email}`,
 						}),
-				),
 				{ startImmediately: true },
 			)
 			return {
@@ -285,20 +256,13 @@ export const setDefaultAccountEmailDestination = Effect.fn(
 		input,
 		'setDefault',
 		Effect.fnUntraced(function* () {
-			yield* legacy(
-				'account-email-destinations.setDefaultAccountEmailDestination.changeDefaultEmailNotificationDestination',
-				() =>
-					changeDefaultEmailNotificationDestination({
+			yield* changeDefaultEmailNotificationDestination({
 						db: env.APP_DB,
 						dbUserId: user.userId,
 						destinationId,
-					}),
-			)
+					})
 			yield* Effect.forkDetach(
-				legacy(
-					'account-email-destinations.setDefaultAccountEmailDestination.logAuditEvent',
-					() =>
-						logAuditEvent({
+				logAuditEvent({
 							db: auditDatabaseFromEnv(env),
 							category: 'account',
 							action: 'email_destination',
@@ -308,7 +272,6 @@ export const setDefaultAccountEmailDestination = Effect.fn(
 							path: '/account/email',
 							reason: `set_default=${destinationId}`,
 						}),
-				),
 				{ startImmediately: true },
 			)
 			return {
@@ -329,20 +292,13 @@ export const removeAccountEmailDestination = Effect.fn(
 		input,
 		'remove',
 		Effect.fnUntraced(function* () {
-			yield* legacy(
-				'account-email-destinations.removeAccountEmailDestination.deleteEmailNotificationDestination',
-				() =>
-					deleteEmailNotificationDestination({
+			yield* deleteEmailNotificationDestination({
 						db: env.APP_DB,
 						dbUserId: user.userId,
 						destinationId,
-					}),
-			)
+					})
 			yield* Effect.forkDetach(
-				legacy(
-					'account-email-destinations.removeAccountEmailDestination.logAuditEvent',
-					() =>
-						logAuditEvent({
+				logAuditEvent({
 							db: auditDatabaseFromEnv(env),
 							category: 'account',
 							action: 'email_destination',
@@ -352,7 +308,6 @@ export const removeAccountEmailDestination = Effect.fn(
 							path: '/account/email',
 							reason: `remove=${destinationId}`,
 						}),
-				),
 				{ startImmediately: true },
 			)
 			return {

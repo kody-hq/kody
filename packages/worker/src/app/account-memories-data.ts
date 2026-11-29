@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as DateTime from 'effect/DateTime'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -196,20 +195,15 @@ export const loadAccountMemoriesData = Effect.fn(
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const legacyReadOnly = !(yield* legacy(
-		'account-memories-data.isPersonalOrg',
-		() => isPersonalOrg(input.env.APP_DB, userId),
-	))
+	const legacyReadOnly = !(yield* isPersonalOrg(input.env.APP_DB, userId))
 	const { query, includeDeleted, selectedMemoryId } = input
 	const statuses = memoryStatusesForExport(includeDeleted)
 
-	const rows = yield* legacy('account-memories-data.listMemoriesByUserId', () =>
-		listMemoriesByUserId(input.env.APP_DB, userId, {
+	const rows = yield* listMemoriesByUserId(input.env.APP_DB, userId, {
 			includeDeleted,
 			statuses,
 			limit: 100,
-		}),
-	)
+		})
 	const memories = rows
 		.map((row) =>
 			toListItem({
@@ -259,14 +253,12 @@ const resolveSelectedMemory = Effect.fn(
 	memoryId: string
 	includeDeleted: boolean
 }): Effect.fn.Return<AccountMemoryDetail | null, unknown> {
-	const memory = yield* legacy('account-memories-data.getMemory', () =>
-		getMemory({
+	const memory = yield* getMemory({
 			env: input.env,
 			userId: input.userId,
 			memoryId: input.memoryId,
 			includeDeleted: input.includeDeleted,
-		}),
-	)
+		})
 	return memory ? toDetail(memory) : null
 })
 
@@ -285,18 +277,14 @@ export const loadAccountMemoriesExport = Effect.fn(
 	const memories: Array<AccountMemoryDetail> = []
 	let afterId: string | null = null
 	while (true) {
-		const rows = yield* legacy(
-			'account-memories-data.listMemoriesByUserIdPage',
-			() =>
-				listMemoriesByUserIdPage({
+		const rows = yield* listMemoriesByUserIdPage({
 					db: input.env.APP_DB,
 					userId,
 					afterId,
 					statuses,
 					includeDeleted: input.includeDeleted,
 					limit: accountMemoriesExportPageSize,
-				}),
-		)
+				})
 		for (const row of rows) {
 			memories.push(toExportItem(row))
 		}

@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { loadAdminSystemEmailData } from '#worker/admin/system-email-data.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -101,9 +100,7 @@ export const adminSystemEmailListCapability = defineDomainCapability(
 							url.searchParams.set('pageSize', String(args.pageSize))
 						}
 						if (args.view) url.searchParams.set('view', args.view)
-						const data = yield* legacy('loadAdminSystemEmailData', () =>
-							loadAdminSystemEmailData(ctx.env, url.toString()),
-						)
+						const data = yield* loadAdminSystemEmailData(ctx.env, url.toString())
 						return {
 							total: data.total,
 							page: data.page,

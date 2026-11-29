@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { cancelWorkflowRunForUser } from '#worker/package-runtime/package-workflows.ts'
@@ -22,18 +21,14 @@ export const cancelAccountWorkflowRun = Effect.fn(
 		return yield* Effect.fail(new Error('Workflow run id is required.'))
 	}
 
-	const result = yield* legacy(
-		'account-workflows.cancelAccountWorkflowRun.cancelWorkflowRunForUser',
-		() =>
-			cancelWorkflowRunForUser({
+	const result = yield* cancelWorkflowRunForUser({
 				env: input.env,
 				userId: ownerIdFromCaller({
 					request: input.user.request,
 					user: input.user.mcpUser,
 				}),
 				workflowRunId: id,
-			}),
-	)
+			})
 
 	switch (result.outcome) {
 		case 'not_found':

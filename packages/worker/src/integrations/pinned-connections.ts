@@ -9,7 +9,6 @@
  * best effort, so a provider outage never leaves it usable.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	ownerIdFromStored,
@@ -286,26 +285,22 @@ const finishPinnedWipe = Effect.fn(
 	}
 	if (input.audit) {
 		const audit = input.audit
-		yield* legacy('orgs.recordOrgAuditEvent', () =>
-			recordOrgAuditEvent(audit, {
+		yield* recordOrgAuditEvent(audit, {
 				orgId: connection.ownerOrgId,
 				action: pinnedConnectionAuditActions.wiped,
 				resourceType: 'credential',
 				resourceId: connection.credentialId,
 				details,
-			}),
-		)
+			})
 		if (input.reason === 'admin_revoked') {
-			yield* legacy('orgs.recordOrgAuditEvent', () =>
-				recordOrgAuditEvent(audit, {
+			yield* recordOrgAuditEvent(audit, {
 					orgId: connection.pinnedOrgId,
 					action: pinnedConnectionAuditActions.revoked,
 					resourceType: 'credential',
 					resourceId: connection.credentialId,
 					targetUserId: connection.ownerPersonId,
 					details,
-				}),
-			)
+				})
 		}
 	}
 	if (upstream.outcome === 'failed') {
@@ -472,12 +467,10 @@ export const wipePinnedConnectionsForMember = Effect.fn(
 	reason?: PinnedConnectionWipeReason
 	fetchImpl?: typeof fetch
 }) {
-	const ownerOrgId = yield* legacy('orgs.loadPersonalOrgIdForPerson', () =>
-		loadPersonalOrgIdForPerson(
+	const ownerOrgId = yield* loadPersonalOrgIdForPerson(
 			input.env.APP_DB,
 			personIdFromStored(input.personId),
-		),
-	)
+		)
 	const connections = yield* listPinnedConnectionsForOrg({
 		db: input.env.APP_DB,
 		pinnedOrgId: input.orgId,

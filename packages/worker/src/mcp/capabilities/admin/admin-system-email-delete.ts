@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -59,13 +58,11 @@ export const adminSystemEmailDeleteCapability = defineDomainCapability(
 					ctx,
 					'adminSystemEmailDelete',
 					Effect.gen(function* () {
-						const deletion = yield* legacy('deleteSystemEmailMessageById', () =>
-							deleteSystemEmailMessageById({
+						const deletion = yield* deleteSystemEmailMessageById({
 								db: ctx.env.APP_DB,
 								blobs: ctx.env.EMAIL_BLOBS,
 								messageId: args.message_id,
-							}),
-						)
+							})
 						if (!deletion.messageFound) {
 							return yield* Effect.fail(
 								new Error(`System email message not found: ${args.message_id}`),

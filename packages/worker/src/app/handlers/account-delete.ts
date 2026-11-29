@@ -49,8 +49,7 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 		const { confirmation, password } = readDeleteRequestFields(body)
 		if (!confirmation || !isAccountDeletionConfirmation(confirmation)) {
 			yield* Effect.forkDetach(
-				legacy('account-delete.deleteAccount.logAuditEvent', () =>
-					logAuditEvent({
+				logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'account_delete',
@@ -60,7 +59,6 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 						path: url.pathname,
 						reason: 'invalid_confirmation',
 					}),
-				),
 				{ startImmediately: true },
 			)
 			return {
@@ -95,14 +93,10 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 					},
 				}
 			}
-			const passwordValid = yield* legacy(
-				'account-delete.deleteAccount.verifyPassword',
-				() => verifyPassword(password, userRow.password_hash),
-			)
+			const passwordValid = yield* verifyPassword(password, userRow.password_hash)
 			if (!passwordValid) {
 				yield* Effect.forkDetach(
-					legacy('account-delete.deleteAccount.logAuditEvent', () =>
-						logAuditEvent({
+					logAuditEvent({
 							db: auditDatabaseFromEnv(env),
 							category: 'auth',
 							action: 'account_delete',
@@ -112,7 +106,6 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 							path: url.pathname,
 							reason: 'invalid_password',
 						}),
-					),
 					{ startImmediately: true },
 				)
 				return {
@@ -124,17 +117,13 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 
 		let result!: Awaited<ReturnType<typeof softDeleteUserAccount>>
 		const outcome1 = yield* Effect.gen(function* () {
-			result = yield* legacy(
-				'account-delete.deleteAccount.softDeleteUserAccount',
-				() =>
-					softDeleteUserAccount({
+			result = yield* softDeleteUserAccount({
 						env,
 						// Account deletion targets the person, not their personal org.
 						userId: personalOrgId(user.mcpUser.userId),
 						actorUserId: personalOrgId(user.mcpUser.userId),
 						actorUsername: user.username,
-					}),
-			)
+					})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -142,8 +131,7 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 					const error = Cause.squash(cause)
 					if (error instanceof UserDeleteBlockedSoleOwnerError) {
 						yield* Effect.forkDetach(
-							legacy('account-delete.deleteAccount.logAuditEvent', () =>
-								logAuditEvent({
+							logAuditEvent({
 									db: auditDatabaseFromEnv(env),
 									category: 'auth',
 									action: 'account_delete',
@@ -153,7 +141,6 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 									path: url.pathname,
 									reason: 'sole_owner_with_members',
 								}),
-							),
 							{ startImmediately: true },
 						)
 						const orgList = error.blockers
@@ -195,8 +182,7 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 		})
 
 		yield* Effect.forkDetach(
-			legacy('account-delete.deleteAccount.logAuditEvent', () =>
-				logAuditEvent({
+			logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'account_delete',
@@ -206,7 +192,6 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 					path: url.pathname,
 					reason: 'soft_deleted',
 				}),
-			),
 			{ startImmediately: true },
 		)
 
@@ -218,10 +203,7 @@ export const deleteAccount = Effect.fn('account-delete.deleteAccount')(
 				restoreWindowDays: 30,
 				...result,
 			},
-			sessionCookie: yield* legacy(
-				'account-delete.deleteAccount.destroyAuthCookie',
-				() => destroyAuthCookie(isSecureRequest(request)),
-			),
+			sessionCookie: yield* destroyAuthCookie(isSecureRequest(request)),
 		}
 	},
 )

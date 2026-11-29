@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
@@ -48,25 +47,21 @@ export const authorizeSecret = Effect.fn('authorize-secret.authorizeSecret')(
 			catch: (error) => error,
 		})
 		const name = input.name.trim()
-		const found = yield* legacy('findSecret', () =>
-			findSecret({
+		const found = yield* findSecret({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
 				name,
 				scope: input.scope ?? undefined,
 				storageContext: input.storageContext ?? null,
 				includeExpired: true,
-			}),
-		)
-		yield* legacy('authorize', () =>
-			authorize(
+			})
+		yield* authorize(
 				{ env: ctx.env, request },
 				permission,
 				found.credentialId
 					? credentialResource(request.org.id, { id: found.credentialId, name })
 					: missingCredentialResource(request.org.id, name),
-			),
-		)
+			)
 	},
 )
 
@@ -82,58 +77,48 @@ export const authorizeSecretSet = Effect.fn(
 	},
 ) {
 	const name = input.name.trim()
-	const existing = yield* legacy('findSecret', () =>
-		findSecret({
+	const existing = yield* findSecret({
 			env: ctx.env,
 			userId: ownerIdFromCaller(ctx.callerContext),
 			name,
 			scope: input.scope,
 			storageContext: input.storageContext,
 			includeExpired: true,
-		}),
-	)
+		})
 	const credentialId = existing.credentialId
 	if (credentialId) {
-		yield* legacy('authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 				'secret:write',
 				credentialResource(requireMcpRequest(ctx.callerContext).org.id, {
 					id: credentialId,
 					name,
 				}),
-			),
-		)
+			)
 		return
 	}
-	yield* legacy('authorize', () =>
-		authorize(
+	yield* authorize(
 			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 			'secret:create',
-		),
-	)
+		)
 })
 
 export const loadSecretListScope = Effect.fn(
 	'authorize-secret.loadSecretListScope',
 )(function* (ctx: CapabilityContext, permission: SecretPermission) {
-	return yield* legacy('loadResourceListScope', () =>
-		loadResourceListScope(
+	return yield* loadResourceListScope(
 			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 			permission,
 			'credential',
-		),
-	)
+		)
 })
 
 /** Vault provider bindings are org-wide configuration, not one secret. */
 export const authorizeSecretOrgWide = Effect.fn(
 	'authorize-secret.authorizeSecretOrgWide',
 )(function* (ctx: CapabilityContext, permission: SecretPermission) {
-	yield* legacy('authorizeOrgWide', () =>
-		authorizeOrgWide(
+	yield* authorizeOrgWide(
 			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 			permission,
-		),
-	)
+		)
 })

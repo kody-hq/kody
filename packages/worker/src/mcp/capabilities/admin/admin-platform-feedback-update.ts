@@ -7,7 +7,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -176,9 +175,7 @@ const sendOutcomeEmailSafely = Effect.fn(
 	input: Parameters<typeof sendPlatformFeedbackOutcomeEmail>[0],
 ): Effect.fn.Return<PlatformFeedbackOutcomeEmailResult, unknown> {
 	return yield* Effect.gen(function* () {
-		return yield* legacy('sendPlatformFeedbackOutcomeEmail', () =>
-			sendPlatformFeedbackOutcomeEmail(input),
-		)
+		return yield* sendPlatformFeedbackOutcomeEmail(input)
 	}).pipe(
 		catchThrown((error) =>
 			Effect.sync((): PlatformFeedbackOutcomeEmailResult => {
@@ -218,12 +215,10 @@ const runFollowUp = Effect.fn('admin-platform-feedback-update.runFollowUp')(
 		},
 		unknown
 	> {
-		const existing = yield* legacy('getPlatformFeedbackForAdmin', () =>
-			getPlatformFeedbackForAdmin({
+		const existing = yield* getPlatformFeedbackForAdmin({
 				db: input.env.APP_DB,
 				feedbackId: input.feedbackId,
-			}),
-		)
+			})
 		if (!existing)
 			return yield* Effect.fail(
 				new PlatformFeedbackNotFoundError(input.feedbackId),
@@ -249,12 +244,10 @@ const runFollowUp = Effect.fn('admin-platform-feedback-update.runFollowUp')(
 				),
 			)
 		}
-		const contact = yield* legacy('readPlatformFeedbackSubmitterContact', () =>
-			readPlatformFeedbackSubmitterContact({
+		const contact = yield* readPlatformFeedbackSubmitterContact({
 				db: input.env.APP_DB,
 				stableUserId: existing.submitterUserId,
-			}),
-		)
+			})
 		if (!contact.reachable) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -262,18 +255,14 @@ const runFollowUp = Effect.fn('admin-platform-feedback-update.runFollowUp')(
 				),
 			)
 		}
-		const { feedback, followUp } = yield* legacy(
-			'recordPlatformFeedbackFollowUpForAdmin',
-			() =>
-				recordPlatformFeedbackFollowUpForAdmin({
+		const { feedback, followUp } = yield* recordPlatformFeedbackFollowUpForAdmin({
 					db: input.env.APP_DB,
 					feedbackId: input.feedbackId,
 					reviewerUserId: input.reviewerUserId,
 					adminNote: input.adminNote,
 					resolutionNote: input.userMessage,
 					resolutionPrUrls: input.prUrls,
-				}),
-		)
+				})
 		if (!isPlatformFeedbackOutcomeStatus(feedback.status)) {
 			return yield* Effect.fail(
 				new PlatformFeedbackFollowUpError(
@@ -350,32 +339,23 @@ export const adminPlatformFeedbackUpdateCapability = defineDomainCapability(
 										content_warning: platformFeedbackContentWarning,
 									}
 								}
-								const existing = yield* legacy(
-									'getPlatformFeedbackForAdmin',
-									() =>
-										getPlatformFeedbackForAdmin({
+								const existing = yield* getPlatformFeedbackForAdmin({
 											db: ctx.env.APP_DB,
 											feedbackId: args.id,
-										}),
-								)
+										})
 								if (!existing)
 									return yield* Effect.fail(
 										new PlatformFeedbackNotFoundError(args.id),
 									)
 								// Read before writing so a lookup failure cannot mask a stored
 								// (and possibly emailed) outcome.
-								const contact = yield* legacy(
-									'readPlatformFeedbackSubmitterContact',
-									() =>
-										readPlatformFeedbackSubmitterContact({
+								const contact = yield* readPlatformFeedbackSubmitterContact({
 											db: ctx.env.APP_DB,
 											stableUserId: existing.submitterUserId,
-										}),
-								)
+										})
 								const action = args.action
 								const { feedback, didChangeStatus, previousStatus } =
-									yield* legacy('updatePlatformFeedbackForAdmin', () =>
-										updatePlatformFeedbackForAdmin({
+									yield* updatePlatformFeedbackForAdmin({
 											db: ctx.env.APP_DB,
 											feedbackId: args.id,
 											reviewerUserId: admin.stableUserId,
@@ -383,8 +363,7 @@ export const adminPlatformFeedbackUpdateCapability = defineDomainCapability(
 											adminNote: args.admin_note,
 											resolutionNote: args.user_message,
 											resolutionPrUrls: args.pr_urls,
-										}),
-									)
+										})
 								const outcome = {
 									didChangeStatus,
 									status: feedback.status,

@@ -11,7 +11,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
@@ -167,8 +166,7 @@ const softDeleteTeamMemory = Effect.fn(
 		)
 	}
 	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
-	return yield* legacy('account.withAccountWriteLease', () =>
-		withAccountWriteLease<SoftDeleteTeamMemoryResult>({
+	return yield* withAccountWriteLease<SoftDeleteTeamMemoryResult>({
 			db: input.env.APP_DB,
 			stableUserId: ownerId,
 			env: input.env,
@@ -225,8 +223,7 @@ const softDeleteTeamMemory = Effect.fn(
 						} satisfies SoftDeleteTeamMemoryResult
 					}),
 				),
-		}),
-	)
+		})
 })
 
 const isLiveOrgMemory = Effect.fn('memory-personalize-purge.isLiveOrgMemory')(
@@ -375,9 +372,7 @@ const verifyReadersHaveCopies = Effect.fn(
 	const missingReaderPersonIds: Array<string> = []
 	let verifiedCopyCount = 0
 	for (const personId of input.readers) {
-		const personalOrgId = yield* legacy('orgs.loadPersonalOrgIdForPerson', () =>
-			loadPersonalOrgIdForPerson(input.db, personId),
-		)
+		const personalOrgId = yield* loadPersonalOrgIdForPerson(input.db, personId)
 		const skip = yield* findPersonalSkip({
 			db: input.db,
 			personalOrgId,
@@ -722,13 +717,11 @@ export const runMemoryPersonalizePurge = Effect.fn(
 		// plannedPurgeMemoryIds) or the row is no longer live. Live rows that
 		// failed soft-delete, stayed blocked, or were blocked on an earlier
 		// page keep their grants so readers remain visible on retry.
-		const memoryGrants = yield* legacy('orgs.listGrants', () =>
-			listGrants({
+		const memoryGrants = yield* listGrants({
 				db: input.env.APP_DB,
 				orgId: org.id,
 				resourceType: 'memory',
-			}),
-		)
+			})
 		const liveMemoryIds = yield* listLiveOrgMemoryIds({
 			db: input.env.APP_DB,
 			orgId: org.id,
@@ -748,14 +741,12 @@ export const runMemoryPersonalizePurge = Effect.fn(
 				})
 				continue
 			}
-			yield* legacy('orgs.softDeleteGrant', () =>
-				softDeleteGrant({
+			yield* softDeleteGrant({
 					db: input.env.APP_DB,
 					orgId: org.id,
 					grantId: grant.id,
 					audit: input.audit,
-				}),
-			).pipe(
+				}).pipe(
 				Effect.tap(() =>
 					Effect.sync(() => {
 						grantsRevoked += 1

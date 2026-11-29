@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	loadAccountMemoriesExport,
 	readAccountMemoriesIncludeDeleted,
@@ -18,11 +17,9 @@ export function createAccountMemoriesExportHandler(env: Env) {
 		Effect.gen(function* () {
 			// Authenticate the original session against the personal scope. This boundary
 			// validates its explicit download scope below, independent of URL routing.
-			const user = yield* legacy('readAuthenticatedAppUser', () =>
-				readAuthenticatedAppUser(request, env, {
+			const user = yield* readAuthenticatedAppUser(request, env, {
 					resourceRequest: new Request(new URL('/', request.url)),
-				}),
-			)
+				})
 			if (!user) return jsonResponse({ ok: false, error: 'Unauthorized.' }, 401)
 			if (request.method !== 'GET' && request.method !== 'HEAD')
 				return jsonResponse({ ok: false, error: 'Method not allowed.' }, 405)
@@ -31,9 +28,7 @@ export function createAccountMemoriesExportHandler(env: Env) {
 			if (url.searchParams.has('org')) {
 				const slug = readOrgSlugFromUrl(url)
 				const binding = slug
-					? yield* legacy('loadOrgBindingForSlug', () =>
-							loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, slug),
-						)
+					? yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, slug)
 					: null
 				if (!binding || orgSectionDenial(binding, 'memories')) {
 					return jsonResponse(
@@ -50,13 +45,11 @@ export function createAccountMemoriesExportHandler(env: Env) {
 					}),
 				}
 			}
-			const payload = yield* legacy('loadAccountMemoriesExport', () =>
-				loadAccountMemoriesExport({
+			const payload = yield* loadAccountMemoriesExport({
 					env,
 					user: scopedUser,
 					includeDeleted: readAccountMemoriesIncludeDeleted(request.url),
-				}),
-			)
+				})
 			return new Response(
 				request.method === 'HEAD' ? null : JSON.stringify(payload, null, 2),
 				{

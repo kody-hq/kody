@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	AuthorizationError,
@@ -20,10 +19,7 @@ const canReadOrgWideUsage = Effect.fn(
 	'account-connection-usage.canReadOrgWideUsage',
 )(function* (env: Env, request: Parameters<typeof authorize>[0]['request']) {
 	return yield* Effect.gen(function* () {
-		yield* legacy(
-			'account-connection-usage.canReadOrgWideUsage.authorize',
-			() => authorize({ env, request }, 'billing:read'),
-		)
+		yield* authorize({ env, request }, 'billing:read')
 		return true
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -44,20 +40,13 @@ export const loadAccountConnectionUsageData = Effect.fn(
 		request: user.request,
 		user: user.mcpUser,
 	})
-	const access = yield* legacy(
-		'account-connection-usage.loadAccountConnectionUsageData.computeEffectivePermissions',
-		() =>
-			computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 				env,
 				request: user.request,
-			}),
-	)
+			})
 	return yield* Effect.gen(function* () {
 		const argument1 = yield* canReadOrgWideUsage(env, user.request)
-		return yield* legacy(
-			'account-connection-usage.loadAccountConnectionUsageData.loadConnectionUsage',
-			() =>
-				loadConnectionUsage({
+		return yield* loadConnectionUsage({
 					env,
 					orgId,
 					orgSlug: user.request.org.slug ?? user.username,
@@ -68,7 +57,6 @@ export const loadAccountConnectionUsageData = Effect.fn(
 							access,
 							packageResource({ id: packageId, userId: orgId }),
 						),
-				}),
-		)
+				})
 	})
 })

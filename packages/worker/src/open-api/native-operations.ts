@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { z } from 'zod'
 import { mintCliLoginDeviceToken } from '#worker/api-tokens/cli-login-device-token.ts'
@@ -198,8 +197,7 @@ const cliLoginDeviceTokenDefinition: NativeApiOperationDefinition = {
 			}),
 			params,
 		)
-		return yield* legacy('open-api.mintCliLoginDeviceToken', () =>
-			mintCliLoginDeviceToken({
+		return yield* mintCliLoginDeviceToken({
 				ctx,
 				...(input.lifetime === undefined ? {} : { lifetime: input.lifetime }),
 				...(input.idle_ttl_seconds === undefined
@@ -209,8 +207,7 @@ const cliLoginDeviceTokenDefinition: NativeApiOperationDefinition = {
 					? {}
 					: { maxLifetimeSeconds: input.max_lifetime_seconds }),
 				...(input.name === undefined ? {} : { name: input.name }),
-			}),
-		)
+			})
 	}),
 }
 

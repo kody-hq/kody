@@ -1,7 +1,6 @@
 // effect-edge: DurableObjectStorage proxy get, list, and put methods must return Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	isSealedSecretPayload,
@@ -79,14 +78,12 @@ export const sealMcpOAuthStorageValue = Effect.fn(
 }): Effect.fn.Return<unknown, unknown> {
 	const serverId = mcpOAuthSecretServerId(input.key)
 	if (!serverId) return input.value
-	return yield* legacy('secrets.sealPlatformSecret', () =>
-		sealPlatformSecret(
+	return yield* sealPlatformSecret(
 			input.env,
 			'mcp-client-oauth-storage',
 			sealedContext(input.ownerId, serverId, input.key),
 			JSON.stringify(input.value),
-		),
-	)
+		)
 })
 
 export const openMcpOAuthStorageValue = Effect.fn(
@@ -103,14 +100,12 @@ export const openMcpOAuthStorageValue = Effect.fn(
 		return yield* Effect.fail(new Error('Unable to decrypt platform secret.'))
 	}
 	const sealedValue = input.value
-	const plaintext = yield* legacy('secrets.openPlatformSecret', () =>
-		openPlatformSecret(
+	const plaintext = yield* openPlatformSecret(
 			input.env,
 			'mcp-client-oauth-storage',
 			sealedContext(input.ownerId, serverId, input.key),
 			sealedValue,
-		),
-	)
+		)
 	return JSON.parse(plaintext) as unknown
 })
 

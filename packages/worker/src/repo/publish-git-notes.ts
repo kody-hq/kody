@@ -375,9 +375,7 @@ export const readPublishGitNoteFromArtifactsRepo = Effect.fn(
 	},
 	unknown
 > {
-	const repo = yield* legacy('resolveArtifactSourceRepo', () =>
-		resolveArtifactSourceRepo(input.env, input.repoId),
-	)
+	const repo = yield* resolveArtifactSourceRepo(input.env, input.repoId)
 	const info = yield* gitNoteIo('ArtifactRepo.info', () => repo.info())
 	if (!info?.remote) {
 		return yield* Effect.fail(

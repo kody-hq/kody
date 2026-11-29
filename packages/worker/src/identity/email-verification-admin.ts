@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import {
@@ -38,28 +37,19 @@ export const markAdminUserEmailVerified = Effect.fn(
 	db: D1Database,
 	input: AdminUserTarget & { now?: Date },
 ): Effect.fn.Return<AdminUserListItem, unknown> {
-	const existing = yield* legacy(
-		'email-verification-admin.markAdminUserEmailVerified.loadAdminUserByTarget',
-		() => loadAdminUserByTarget(db, input),
-	)
+	const existing = yield* loadAdminUserByTarget(db, input)
 	if (!existing) {
 		return yield* Effect.fail(
 			new AdminEmailVerificationError('not_found', 'User not found.'),
 		)
 	}
-	const existingRow = yield* legacy(
-		'email-verification-admin.markAdminUserEmailVerified.loadAdminUserRowByStableUserId',
-		() => loadAdminUserRowByStableUserId(db, existing.stableUserId),
-	)
+	const existingRow = yield* loadAdminUserRowByStableUserId(db, existing.stableUserId)
 	if (!existingRow) {
 		return yield* Effect.fail(
 			new AdminEmailVerificationError('not_found', 'User not found.'),
 		)
 	}
-	yield* legacy(
-		'email-verification-admin.markAdminUserEmailVerified.assertAccountWritableDb',
-		() => assertAccountWritableDb(db, existing.stableUserId),
-	)
+	yield* assertAccountWritableDb(db, existing.stableUserId)
 
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const verifiedAt = existing.email_verified_at ?? now.toISOString()
@@ -79,19 +69,12 @@ export const markAdminUserEmailVerified = Effect.fn(
 	if ((stamped.meta.changes ?? 0) !== 1) {
 		return yield* Effect.fail(new AccountDeletionInProgressError())
 	}
-	yield* legacy(
-		'email-verification-admin.markAdminUserEmailVerified.clearUserEmailVerificationDelivery',
-		() => clearUserEmailVerificationDelivery(db, existingRow.id),
-	)
+	yield* clearUserEmailVerificationDelivery(db, existingRow.id)
 	yield* deleteEmailVerificationsForUser(db, existingRow.id)
 
-	const updated = yield* legacy(
-		'email-verification-admin.markAdminUserEmailVerified.loadAdminUserByTarget',
-		() =>
-			loadAdminUserByTarget(db, {
+	const updated = yield* loadAdminUserByTarget(db, {
 				stableUserId: existing.stableUserId,
-			}),
-	)
+			})
 	if (!updated) {
 		return yield* Effect.fail(
 			new AdminEmailVerificationError('not_found', 'User not found.'),
@@ -111,10 +94,7 @@ export const mintAdminEmailVerificationUrl = Effect.fn(
 	{ user: AdminUserListItem; verifyUrl: string; expiresAt: number },
 	unknown
 > {
-	const existing = yield* legacy(
-		'email-verification-admin.mintAdminEmailVerificationUrl.loadAdminUserByTarget',
-		() => loadAdminUserByTarget(input.db, input.target),
-	)
+	const existing = yield* loadAdminUserByTarget(input.db, input.target)
 	if (!existing) {
 		return yield* Effect.fail(
 			new AdminEmailVerificationError('not_found', 'User not found.'),
@@ -128,19 +108,13 @@ export const mintAdminEmailVerificationUrl = Effect.fn(
 			),
 		)
 	}
-	const existingRow = yield* legacy(
-		'email-verification-admin.mintAdminEmailVerificationUrl.loadAdminUserRowByStableUserId',
-		() => loadAdminUserRowByStableUserId(input.db, existing.stableUserId),
-	)
+	const existingRow = yield* loadAdminUserRowByStableUserId(input.db, existing.stableUserId)
 	if (!existingRow) {
 		return yield* Effect.fail(
 			new AdminEmailVerificationError('not_found', 'User not found.'),
 		)
 	}
-	yield* legacy(
-		'email-verification-admin.mintAdminEmailVerificationUrl.assertAccountWritableDb',
-		() => assertAccountWritableDb(input.db, existing.stableUserId),
-	)
+	yield* assertAccountWritableDb(input.db, existing.stableUserId)
 
 	const minted = yield* insertEmailVerificationToken({
 		db: input.db,

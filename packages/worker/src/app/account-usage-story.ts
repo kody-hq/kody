@@ -1,6 +1,5 @@
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type {
 	AccountUsageComputeOverage,
@@ -124,16 +123,12 @@ const readWalletForAlarm = Effect.fn('account-usage-story.readWalletForAlarm')(
 	function* (input: { db: D1Database; stableUserId: string; month: string }) {
 		const [wallet, refilledThisMonthCents] = yield* Effect.all(
 			[
-				legacy('account-usage-story.readCreditWallet', () =>
-					readCreditWallet(input.db, input.stableUserId),
-				),
-				legacy('account-usage-story.sumCreditAutoRefillCents', () =>
-					sumCreditAutoRefillCents({
+				readCreditWallet(input.db, input.stableUserId),
+				sumCreditAutoRefillCents({
 						db: input.db,
 						userId: input.stableUserId,
 						month: input.month,
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)

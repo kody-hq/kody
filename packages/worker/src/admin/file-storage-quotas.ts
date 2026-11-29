@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { AuthenticatedAppUser } from '#worker/app/authenticated-user.ts'
 import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -20,7 +19,7 @@ const liveOrgId = Effect.fn('file-storage-quotas.liveOrgId')(function* (
 	value: string,
 ) {
 	const orgId = parseOwnerId(value)
-	if (!orgId || !(yield* legacy('getOrgById', () => getOrgById(db, orgId))))
+	if (!orgId || !(yield* getOrgById(db, orgId)))
 		throw new Error('Organization not found.')
 	return orgId
 })
@@ -56,10 +55,7 @@ export const updateAdminFileQuota = Effect.fn(
 	const fallback = Number(env.FILES_INCLUDED_BYTES ?? 0)
 	const orgId = target ? yield* liveOrgId(db, target) : undefined
 	if (orgId) {
-		const { overrideBytes: previous } = yield* legacy(
-			'readFileStorageQuota',
-			() => readFileStorageQuota(db, fallback, orgId),
-		)
+		const { overrideBytes: previous } = yield* readFileStorageQuota(db, fallback, orgId)
 		const statement =
 			bytes === null
 				? db
@@ -72,8 +68,7 @@ export const updateAdminFileQuota = Effect.fn(
 				VALUES (?, ?) ON CONFLICT (org_id) DO UPDATE SET included_bytes = excluded.included_bytes
 				WHERE included_bytes != excluded.included_bytes`)
 						.bind(orgId, bytes)
-		yield* legacy('runAppDbBatchWithOrgAudit', () =>
-			runAppDbBatchWithOrgAudit({
+		yield* runAppDbBatchWithOrgAudit({
 				appDb: db,
 				audit: orgAuditWriterFromRequest(env, actor.request),
 				statements: [statement],
@@ -90,8 +85,7 @@ export const updateAdminFileQuota = Effect.fn(
 					resourceId: 'file_storage_bytes',
 					details: { previous, next: bytes, reason },
 				},
-			}),
-		)
+			})
 	} else {
 		if (bytes === null) throw new Error('Enter a default quota.')
 		const { meta } = yield* d1('file-storage-quotas.updateAdminFileQuota', () =>
@@ -103,8 +97,7 @@ export const updateAdminFileQuota = Effect.fn(
 				.run(),
 		)
 		if (meta.changes) {
-			yield* legacy('logAuditEvent', () =>
-				logAuditEvent({
+			yield* logAuditEvent({
 					db: env.AUDIT_DB,
 					category: 'admin',
 					action: 'file_storage_default_quota_changed',
@@ -112,8 +105,7 @@ export const updateAdminFileQuota = Effect.fn(
 					email: actor.email,
 					path: '/admin/orgs',
 					reason: JSON.stringify({ bytes, reason }),
-				}),
-			)
+				})
 		}
 	}
 	return readFileStorageQuota(db, fallback, orgId)

@@ -187,20 +187,15 @@ export const aggregateConnectionUsageDaily = Effect.fn(
 		)
 	}
 
-	const stored = yield* outbound(
-		'connection-usage-rollup.aggregateConnectionUsageDaily.runD1WithRetry',
-		() =>
-			runD1WithRetry(() =>
-				env.APP_DB.prepare(
-					`SELECT user_id, day, credential_kind, holder_user_id, credential_id,
+	const stored = yield* runD1WithRetry(() =>
+		env.APP_DB.prepare(
+			`SELECT user_id, day, credential_kind, holder_user_id, credential_id,
 				package_id, event_type, units
 			FROM usage_connection_daily
 			WHERE day IN (?, ?)`,
-				)
-					.bind(yesterday, today)
-					.all<ConnectionUsageRow>(),
-			),
-		{ timeout: Infinity },
+		)
+			.bind(yesterday, today)
+			.all<ConnectionUsageRow>(),
 	)
 	const storedUnits = new Map<string, number>()
 	for (const row of stored.results ?? []) {
@@ -234,24 +229,14 @@ export const aggregateConnectionUsageDaily = Effect.fn(
 	}
 	const writes = [...upserts, ...deletes]
 	for (let index = 0; index < writes.length; index += writeBatchSize) {
-		yield* outbound(
-			'connection-usage-rollup.aggregateConnectionUsageDaily.runD1WithRetry',
-			() =>
-				runD1WithRetry(() =>
-					env.APP_DB.batch(writes.slice(index, index + writeBatchSize)),
-				),
-			{ timeout: Infinity },
+		yield* runD1WithRetry(() =>
+			env.APP_DB.batch(writes.slice(index, index + writeBatchSize)),
 		)
 	}
-	const pruned = yield* outbound(
-		'connection-usage-rollup.aggregateConnectionUsageDaily.runD1WithRetry',
-		() =>
-			runD1WithRetry(() =>
-				env.APP_DB.prepare(`DELETE FROM usage_connection_daily WHERE day < ?`)
-					.bind(connectionUsageRetentionCutoffDay(now))
-					.run(),
-			),
-		{ timeout: Infinity },
+	const pruned = yield* runD1WithRetry(() =>
+		env.APP_DB.prepare(`DELETE FROM usage_connection_daily WHERE day < ?`)
+			.bind(connectionUsageRetentionCutoffDay(now))
+			.run(),
 	)
 	const result = {
 		skipped: false as const,

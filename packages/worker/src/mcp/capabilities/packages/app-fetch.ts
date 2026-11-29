@@ -8,7 +8,6 @@ import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -365,16 +364,14 @@ const appFetchCapabilityNameEffect = Effect.fn(
 	}
 	const request = new Request(target.url, requestInit)
 
-	const response = yield* legacy('servePackageAppRequest', () =>
-		servePackageAppRequest({
+	const response = yield* servePackageAppRequest({
 			request,
 			env: ctx.env,
 			owner: target.owner,
 			visitor: target.visitor,
 			packagePath: target.packagePath,
 			dispatch: { agent: true, synthetic: args.synthetic === true },
-		}),
-	)
+		})
 	yield* assertAppVisitConsent(target, response, request.url)
 
 	const maxBytes = responseBodyCap(target.callerRequest, args.max_bytes)

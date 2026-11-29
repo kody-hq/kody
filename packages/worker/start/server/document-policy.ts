@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { env } from 'cloudflare:workers'
 import { getEnv } from '#app/env.ts'
 import { applyReferralCookie } from '#app/referral-cookie-middleware.ts'
@@ -13,9 +12,7 @@ export const applyDocumentPolicies = Effect.fn(
 	next: () => Promise<T>,
 ): Effect.fn.Return<T | Response, unknown> {
 	const bindings = getEnv(env)
-	const result = yield* legacy('withProtocolAccountWriteLease', () =>
-		withProtocolAccountWriteLease(request, bindings, () => next()),
-	)
+	const result = yield* withProtocolAccountWriteLease(request, bindings, () => next())
 	if (result instanceof Response) return applyReferralCookie(request, result)
 	return { ...result, response: applyReferralCookie(request, result.response) }
 })

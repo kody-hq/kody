@@ -3,7 +3,6 @@ import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import * as Duration from 'effect/Duration'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	handleSecretMaintenanceRequest,
 	MaintenanceFailureError,
@@ -69,8 +68,7 @@ function assertExactRequestKeys(body: Record<string, unknown>) {
 export const handleMailboxImportRequest = Effect.fn(
 	'mailbox-import-maintenance.handleMailboxImportRequest',
 )(function* (request: Request, env: Env): Effect.fn.Return<Response, unknown> {
-	return yield* legacy('handleSecretMaintenanceRequest', () =>
-		handleSecretMaintenanceRequest({
+	return yield* handleSecretMaintenanceRequest({
 			request,
 			secret: env.DR_RESTORE_SECRET,
 			notConfiguredMessage: 'Mailbox import is not configured',
@@ -143,6 +141,5 @@ export const handleMailboxImportRequest = Effect.fn(
 						})
 					}),
 				),
-		}),
-	)
+		})
 })

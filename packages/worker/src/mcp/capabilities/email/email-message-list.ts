@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { resolveReadableEmailInboxFilter } from '#worker/email/authorize-email-message.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -56,18 +55,13 @@ export const emailMessageListCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
 				const ownerId = emailOwnerOrgId(ctx, user)
-				const inboxFilter = yield* legacy(
-					'resolveReadableEmailInboxFilter',
-					() =>
-						resolveReadableEmailInboxFilter({
+				const inboxFilter = yield* resolveReadableEmailInboxFilter({
 							env: ctx.env,
 							request: ctx.callerContext.request,
 							ownerId,
 							inboxId: args.inbox_id ?? null,
-						}),
-				)
-				const messages = yield* legacy('listOwnerEmailMessages', () =>
-					listOwnerEmailMessages({
+						})
+				const messages = yield* listOwnerEmailMessages({
 						env: ctx.env,
 						ownerId,
 						...inboxFilter,
@@ -77,8 +71,7 @@ export const emailMessageListCapability = defineDomainCapability(
 						classification: args.classification ?? null,
 						view: resolveEmailMessageView(args),
 						limit: args.limit,
-					}),
-				)
+					})
 				return { messages: messages.map(toMessageSummary) }
 			})
 		},

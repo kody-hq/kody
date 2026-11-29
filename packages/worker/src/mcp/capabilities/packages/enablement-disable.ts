@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditCauseFromCaller } from '#worker/orgs/org-audit.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -32,15 +31,13 @@ const enablementDisableEffect = Effect.fn(
 	args: InferCapabilitySchema<typeof enablementDisableInputSchema>,
 	ctx: CapabilityContext,
 ) {
-	const enablement = yield* legacy('disableEnablementForCaller', () =>
-		disableEnablementForCaller({
+	const enablement = yield* disableEnablementForCaller({
 			env: ctx.env,
 			request: requireMcpRequest(ctx.callerContext),
 			enablementId: args.enablementId,
 			reason: args.reason,
 			cause: orgAuditCauseFromCaller(ctx.callerContext),
-		}),
-	)
+		})
 	return { enablement: toEnablementOutput(enablement) }
 })
 

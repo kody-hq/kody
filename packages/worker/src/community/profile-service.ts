@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -136,9 +135,7 @@ export type CommunityTeamOrgProfileRecord = {
 export const getCommunityTeamOrgProfileBySlug = Effect.fn(
 	'community.profile-service.getCommunityTeamOrgProfileBySlug',
 )(function* (input: { env: Env; slug: string }) {
-	const org = yield* legacy('loadTeamOrgProfileBySlug', () =>
-		loadTeamOrgProfileBySlug(input.env.APP_DB, input.slug),
-	)
+	const org = yield* loadTeamOrgProfileBySlug(input.env.APP_DB, input.slug)
 	if (!org) return null
 	const base = {
 		orgId: ownerIdFromStored(org.id),
@@ -345,11 +342,9 @@ const attachProfilePackageSignifierCounts = Effect.fn(
 			}).pipe(
 				Effect.catchCause(() => Effect.succeed(new Map<string, number>())),
 			),
-			legacy('countJobsBySourceId', () =>
-				jobsData(input.env).countJobsBySourceId({
+			jobsData(input.env).countJobsBySourceId({
 					userId: input.ownerStableUserId,
-				}),
-			).pipe(Effect.catchCause(() => Effect.succeed([]))),
+				}).pipe(Effect.catchCause(() => Effect.succeed([]))),
 		],
 		{ concurrency: 'unbounded' },
 	)

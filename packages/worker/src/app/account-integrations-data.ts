@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type {
 	AccountIntegrationListItem,
@@ -346,21 +345,11 @@ export const loadAccountIntegrationsData = Effect.fn(
 	const [joined, apps, savedPackages, marks, platformCatalog] =
 		yield* Effect.all(
 			[
-				legacy('account-integrations-data.listJoinedIntegrations', () =>
-					listJoinedIntegrations({ env, userId }),
-				),
-				legacy('account-integrations-data.listOauthApps', () =>
-					listOauthApps({ env, userId }),
-				),
-				legacy('account-integrations-data.listSavedPackagesByUserId', () =>
-					listSavedPackagesByUserId(env.APP_DB, { userId }),
-				),
-				legacy('account-integrations-data.listPlatformProviderMarks', () =>
-					listPlatformProviderMarks({ db: env.APP_DB }),
-				),
-				legacy('account-integrations-data.loadPlatformIntegrationCatalog', () =>
-					loadPlatformIntegrationCatalog({ env, userId }),
-				),
+				listJoinedIntegrations({ env, userId }),
+				listOauthApps({ env, userId }),
+				listSavedPackagesByUserId(env.APP_DB, { userId }),
+				listPlatformProviderMarks({ db: env.APP_DB }),
+				loadPlatformIntegrationCatalog({ env, userId }),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -374,17 +363,13 @@ export const loadAccountIntegrationsData = Effect.fn(
 			return left.name.localeCompare(right.name)
 		})
 
-	yield* legacy(
-		'account-integrations-data.backfillMissingUserOauthAppFavicons',
-		() =>
-			backfillMissingUserOauthAppFavicons({
+	yield* backfillMissingUserOauthAppFavicons({
 				db: env.APP_DB,
 				env,
 				userId,
 				apps,
 				waitUntil: options?.waitUntil,
-			}),
-	)
+			})
 
 	const packageRecords = savedPackages.map((entry) => ({
 		id: entry.id,
@@ -443,18 +428,12 @@ export const loadAccountOauthAppBySlug = Effect.fn(
 		request: user.request,
 		user: user.mcpUser,
 	})
-	const app = yield* legacy('account-integrations-data.getOauthApp', () =>
-		getOauthApp({ env, userId, slug }),
-	)
+	const app = yield* getOauthApp({ env, userId, slug })
 	if (!app) return null
 	const [joined, marks] = yield* Effect.all(
 		[
-			legacy('account-integrations-data.listJoinedIntegrations', () =>
-				listJoinedIntegrations({ env, userId }),
-			),
-			legacy('account-integrations-data.listPlatformProviderMarks', () =>
-				listPlatformProviderMarks({ db: env.APP_DB }),
-			),
+			listJoinedIntegrations({ env, userId }),
+			listPlatformProviderMarks({ db: env.APP_DB }),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -512,18 +491,14 @@ const resolveAccountIntegrationByName = Effect.fn(
 	// discoverable; draft or disabled built-ins reconnect bring-your-own.
 	// This runs before `platform=` so a built-in link never silently converts
 	// a bring-your-own connection that already holds the name.
-	const joined = yield* legacy(
-		'account-integrations-data.getJoinedIntegration',
-		() =>
-			getJoinedIntegration({
+	const joined = yield* getJoinedIntegration({
 				env,
 				userId: ownerIdFromCaller({
 					request: user.request,
 					user: user.mcpUser,
 				}),
 				name,
-			}),
-	)
+			})
 	if (joined) {
 		const record = toAccountIntegrationRecord(joined)
 		if (
@@ -537,42 +512,32 @@ const resolveAccountIntegrationByName = Effect.fn(
 
 	const { platformSlug, appSlug } = options ?? {}
 	if (platformSlug) {
-		const platformApp = yield* legacy(
-			'account-integrations-data.getAvailablePlatformApp',
-			() =>
-				getAvailablePlatformApp({
+		const platformApp = yield* getAvailablePlatformApp({
 					env,
 					slug: platformSlug,
-				}),
-		)
+				})
 		if (platformApp) return toPlatformAppPrefillRecord(platformApp, name)
 	}
 
 	if (appSlug) {
-		const app = yield* legacy('account-integrations-data.getOauthApp', () =>
-			getOauthApp({
+		const app = yield* getOauthApp({
 				env,
 				userId: ownerIdFromCaller({
 					request: user.request,
 					user: user.mcpUser,
 				}),
 				slug: appSlug,
-			}),
-		)
+			})
 		if (app) {
 			return toAppOnlyIntegrationRecord(oauthAppToSetupPrefill(app), name)
 		}
-		const siblings = yield* legacy(
-			'account-integrations-data.listJoinedIntegrations',
-			() =>
-				listJoinedIntegrations({
+		const siblings = yield* listJoinedIntegrations({
 					env,
 					userId: ownerIdFromCaller({
 						request: user.request,
 						user: user.mcpUser,
 					}),
-				}),
-		)
+				})
 		const platformSibling = siblings.find(
 			(entry): entry is Extract<JoinedIntegration, { lane: 'platform' }> =>
 				entry.lane === 'platform' && entry.app.slug === appSlug,
@@ -586,18 +551,14 @@ const resolveAccountIntegrationByName = Effect.fn(
 
 	// 2–3. Exact app slug, else field-wise provider-family prefill (shared
 	// client id across github/github-kent, shared google app, etc.).
-	const prefill = yield* legacy(
-		'account-integrations-data.findOauthAppForProviderSetup',
-		() =>
-			findOauthAppForProviderSetup({
+	const prefill = yield* findOauthAppForProviderSetup({
 				env,
 				userId: ownerIdFromCaller({
 					request: user.request,
 					user: user.mcpUser,
 				}),
 				name,
-			}),
-	)
+			})
 	if (prefill) {
 		return toAppOnlyIntegrationRecord(prefill, name)
 	}
@@ -616,9 +577,7 @@ export const loadAccountIntegrationByName = Effect.fn(
 	const [record, marks] = yield* Effect.all(
 		[
 			resolveAccountIntegrationByName(env, user, name, options),
-			legacy('account-integrations-data.listPlatformProviderMarks', () =>
-				listPlatformProviderMarks({ db: env.APP_DB }),
-			),
+			listPlatformProviderMarks({ db: env.APP_DB }),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -636,18 +595,14 @@ export const loadExistingConnectionSummary = Effect.fn(
 	user: AuthenticatedUser,
 	name: string,
 ): Effect.fn.Return<ConnectOauthExistingConnection | null, unknown> {
-	const joined = yield* legacy(
-		'account-integrations-data.getJoinedIntegration',
-		() =>
-			getJoinedIntegration({
+	const joined = yield* getJoinedIntegration({
 				env,
 				userId: ownerIdFromCaller({
 					request: user.request,
 					user: user.mcpUser,
 				}),
 				name,
-			}),
-	)
+			})
 	if (!joined) return null
 	const connected = Boolean(joined.connection.connectedAt)
 	if (joined.lane === 'platform') {
@@ -689,17 +644,13 @@ export const hasStoredConnectClientSecret = Effect.fn(
 	void name
 	if (record?.hasClientSecret) return true
 	if (!record?.appSlug || record.platform) return false
-	const storedCiphertext = yield* legacy(
-		'account-integrations-data.getOauthAppClientSecretCiphertext',
-		() =>
-			getOauthAppClientSecretCiphertext({
+	const storedCiphertext = yield* getOauthAppClientSecretCiphertext({
 				db: env.APP_DB,
 				userId: ownerIdFromCaller({
 					request: user.request,
 					user: user.mcpUser,
 				}),
 				slug: record.appSlug,
-			}),
-	)
+			})
 	return Boolean(storedCiphertext)
 })

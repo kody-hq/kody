@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -46,19 +45,15 @@ export const adminPlatformFeedbackGetCapability = defineDomainCapability(
 					ctx,
 					'adminPlatformFeedbackGet',
 					Effect.gen(function* () {
-						const feedback = yield* legacy('getPlatformFeedbackForAdmin', () =>
-							getPlatformFeedbackForAdmin({
+						const feedback = yield* getPlatformFeedbackForAdmin({
 								db: ctx.env.APP_DB,
 								feedbackId: args.id,
-							}),
-						)
+							})
 						const submitterContact = feedback
-							? yield* legacy('readPlatformFeedbackSubmitterContact', () =>
-									readPlatformFeedbackSubmitterContact({
+							? yield* readPlatformFeedbackSubmitterContact({
 										db: ctx.env.APP_DB,
 										stableUserId: feedback.submitterUserId,
-									}),
-								)
+									})
 							: null
 						return {
 							feedback: feedback

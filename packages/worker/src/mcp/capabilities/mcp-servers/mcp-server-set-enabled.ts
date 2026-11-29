@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -46,15 +45,13 @@ export const mcpServerSetEnabledCapability = defineDomainCapability(
 					server: args.server,
 				})
 				yield* authorizeMcpServer(ctx, 'integration:write', setting)
-				const updated = yield* legacy('setMcpServerEnabled', () =>
-					setMcpServerEnabled({
+				const updated = yield* setMcpServerEnabled({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						id: setting.id,
 						enabled: args.enabled,
 						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					}),
-				)
+					})
 				return {
 					id: updated.id,
 					name: updated.name,

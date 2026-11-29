@@ -194,20 +194,12 @@ const prepareUserSecretEntries = Effect.fn(
 	let moved = 0
 	for (const row of results ?? []) {
 		if (!row.encrypted_value) continue
-		const plaintext = yield* legacy(
-			'orgs/convert-personal-org.prepareUserSecretEntries.decryptSecretValue',
-			() =>
-				decryptSecretValue(
+		const plaintext = yield* decryptSecretValue(
 					input.env,
 					row.encrypted_value,
 					userSecretContext(input.fromId),
-				),
-		)
-		const ciphertext = yield* legacy(
-			'orgs/convert-personal-org.prepareUserSecretEntries.encryptSecretValue',
-			() =>
-				encryptSecretValue(input.env, plaintext, userSecretContext(input.toId)),
-		)
+				)
+		const ciphertext = yield* encryptSecretValue(input.env, plaintext, userSecretContext(input.toId))
 		statements.push(
 			input.db
 				.prepare(
@@ -279,26 +271,18 @@ const prepareOauthAppsAndIntegrations = Effect.fn(
 		const updates: Array<string> = []
 		const binds: Array<string | number> = []
 		if (row.client_secret_encrypted) {
-			const plain = yield* legacy(
-				'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.decryptUserOauthClientSecret',
-				() =>
-					decryptUserOauthClientSecret(
+			const plain = yield* decryptUserOauthClientSecret(
 						input.env,
 						row.client_secret_encrypted!,
 						userOauthAppCredentialContext(input.fromId, row.slug),
-					),
-			)
+					)
 			updates.push('client_secret_encrypted = ?')
 			binds.push(
-				yield* legacy(
-					'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.encryptUserOauthClientSecret',
-					() =>
-						encryptUserOauthClientSecret(
+				yield* encryptUserOauthClientSecret(
 							input.env,
 							plain,
 							userOauthAppCredentialContext(input.toId, row.slug),
 						),
-				),
 			)
 		}
 		// Keep logo_key on the existing R2 object. Rewriting the owner segment
@@ -319,49 +303,33 @@ const prepareOauthAppsAndIntegrations = Effect.fn(
 		const updates: Array<string> = []
 		const binds: Array<string | number> = []
 		if (row.access_token_encrypted) {
-			const plain = yield* legacy(
-				'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.decryptUserOauthAccessToken',
-				() =>
-					decryptUserOauthAccessToken(
+			const plain = yield* decryptUserOauthAccessToken(
 						input.env,
 						row.access_token_encrypted!,
 						userIntegrationCredentialContext(input.fromId, row.name),
-					),
-			)
+					)
 			updates.push('access_token_encrypted = ?')
 			binds.push(
-				yield* legacy(
-					'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.encryptUserOauthAccessToken',
-					() =>
-						encryptUserOauthAccessToken(
+				yield* encryptUserOauthAccessToken(
 							input.env,
 							plain,
 							userIntegrationCredentialContext(input.toId, row.name),
 						),
-				),
 			)
 		}
 		if (row.refresh_token_encrypted) {
-			const plain = yield* legacy(
-				'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.decryptUserOauthRefreshToken',
-				() =>
-					decryptUserOauthRefreshToken(
+			const plain = yield* decryptUserOauthRefreshToken(
 						input.env,
 						row.refresh_token_encrypted!,
 						userIntegrationCredentialContext(input.fromId, row.name),
-					),
-			)
+					)
 			updates.push('refresh_token_encrypted = ?')
 			binds.push(
-				yield* legacy(
-					'orgs/convert-personal-org.prepareOauthAppsAndIntegrations.encryptUserOauthRefreshToken',
-					() =>
-						encryptUserOauthRefreshToken(
+				yield* encryptUserOauthRefreshToken(
 							input.env,
 							plain,
 							userIntegrationCredentialContext(input.toId, row.name),
 						),
-				),
 			)
 		}
 		// Own-app rows keep pointing at the same (moved) app.
@@ -600,15 +568,9 @@ const retargetOauthGrantMetadata = Effect.fn(
 	toOrgId: OwnerId
 }) {
 	if (!input.env.OAUTH_KV) return 0
-	const helpers = yield* legacy(
-		'orgs/convert-personal-org.retargetOauthGrantMetadata.resolveOAuthHelpers',
-		() => resolveOAuthHelpers(input.env),
-	)
+	const helpers = yield* resolveOAuthHelpers(input.env)
 	if (!helpers || !('listUserGrants' in helpers)) return 0
-	const grants = yield* legacy(
-		'orgs/convert-personal-org.retargetOauthGrantMetadata.listUserOAuthGrants',
-		() => listUserOAuthGrants(helpers, input.personId),
-	)
+	const grants = yield* listUserOAuthGrants(helpers, input.personId)
 	let updated = 0
 	for (const grant of grants) {
 		if (
@@ -660,21 +622,14 @@ const reindexMovedMemories = Effect.fn(
 	let failed = false
 	for (const row of results ?? []) {
 		yield* Effect.gen(function* () {
-			yield* legacy(
-				'orgs/convert-personal-org.reindexMovedMemories.deleteMemoryVector',
-				() => deleteMemoryVector(input.env, row.id),
-			)
-			yield* legacy(
-				'orgs/convert-personal-org.reindexMovedMemories.upsertMemoryVector',
-				() =>
-					upsertMemoryVector(input.env, {
+			yield* deleteMemoryVector(input.env, row.id)
+			yield* upsertMemoryVector(input.env, {
 						memoryId: row.id,
 						userId: input.toId,
 						category: row.category,
 						status: row.status,
 						embedText: buildMemoryEmbedTextFromRow(row),
-					}),
-			)
+					})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.sync(function () {
@@ -714,10 +669,7 @@ export const convertPersonalOrg = Effect.fn(
 			),
 		)
 	}
-	const usernameError = yield* legacy(
-		'orgs/convert-personal-org.convertPersonalOrg.getEffectiveUsernameValidationError',
-		() => getEffectiveUsernameValidationError(newUsername, input.env),
-	)
+	const usernameError = yield* getEffectiveUsernameValidationError(newUsername, input.env)
 	if (usernameError) {
 		return yield* Effect.fail(
 			new ConvertPersonalOrgError(usernameError, 'invalid_handle'),
@@ -786,10 +738,7 @@ export const convertPersonalOrg = Effect.fn(
 		)
 	}
 	if (
-		yield* legacy(
-			'orgs/convert-personal-org.convertPersonalOrg.isUsernameClaimedInIdentity',
-			() => isUsernameClaimedInIdentity(db, newUsername),
-		)
+		yield* isUsernameClaimedInIdentity(db, newUsername)
 	) {
 		return yield* Effect.fail(
 			new ConvertPersonalOrgError(
@@ -983,17 +932,13 @@ export const convertPersonalOrg = Effect.fn(
 
 		if (convertPersonalOrgKeepEmailOnConvertedOrg && emailDomain) {
 			yield* Effect.gen(function* () {
-				const inbox = yield* legacy(
-					'orgs/convert-personal-org.convertPersonalOrg.ensureDefaultEmailInbox',
-					() =>
-						ensureDefaultEmailInbox({
+				const inbox = yield* ensureDefaultEmailInbox({
 							db,
 							userId: newPersonalOrgId,
 							actorPersonId: input.personId,
 							username: newUsername,
 							domain: emailDomain,
-						}),
-				)
+						})
 				if (!inbox) followUpFailures.push('email_inbox')
 			}).pipe(
 				Effect.catchCause((cause) =>

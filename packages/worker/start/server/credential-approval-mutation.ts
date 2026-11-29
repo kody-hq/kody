@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	credentialProposalSchema,
 	packageCredentialChangesSchema,
@@ -33,31 +32,25 @@ export const approvePackageCredentials = createServerFn({ method: 'POST' })
 								'../../src/app/package-credentials-access.ts',
 								() => import('../../src/app/package-credentials-access.ts'),
 							)
-						const scope = yield* legacy(
-							'loadPackageMappingScopeForViewer',
-							() =>
-								loadPackageMappingScopeForViewer({
+						const scope = yield* loadPackageMappingScopeForViewer({
 									env,
 									request,
 									user,
 									username: data.username,
 									kodyId: data.kodyId,
-								}),
-						)
+								})
 						if (!scope)
 							return yield* Effect.fail(new Error('Package not found.'))
 						const { approveCredentialProposal } = yield* loadServerModule(
 							'../../src/credentials/credential-approval.ts',
 							() => import('../../src/credentials/credential-approval.ts'),
 						)
-						const outcome = yield* legacy('approveCredentialProposal', () =>
-							approveCredentialProposal({
+						const outcome = yield* approveCredentialProposal({
 								scope,
 								proposal: data.proposal,
 								fingerprint: data.fingerprint,
 								proposalId: data.proposalId,
-							}),
-						)
+							})
 						if (outcome.status === 'approved')
 							return { ok: true as const, view: outcome.view }
 						return {
@@ -96,29 +89,23 @@ export const savePackageCredentialMappings = createServerFn({ method: 'POST' })
 								'../../src/app/package-credentials-access.ts',
 								() => import('../../src/app/package-credentials-access.ts'),
 							)
-						const scope = yield* legacy(
-							'loadPackageMappingScopeForViewer',
-							() =>
-								loadPackageMappingScopeForViewer({
+						const scope = yield* loadPackageMappingScopeForViewer({
 									env,
 									request,
 									user,
 									username: data.username,
 									kodyId: data.kodyId,
-								}),
-						)
+								})
 						if (!scope)
 							return yield* Effect.fail(new Error('Package not found.'))
 						const { mutatePackageCredentialMappings } = yield* loadServerModule(
 							'../../src/app/handlers/package-credentials.ts',
 							() => import('../../src/app/handlers/package-credentials.ts'),
 						)
-						return (yield* legacy('mutatePackageCredentialMappings', () =>
-							mutatePackageCredentialMappings({
+						return (yield* mutatePackageCredentialMappings({
 								scope,
 								body: { changes: data.changes, enablements: data.enablements },
-							}),
-						)).data
+							})).data
 					}),
 				)
 			}),

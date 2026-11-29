@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -45,9 +44,7 @@ export const adminPackageCodemodRevertCapability = defineDomainCapability(
 						ctx,
 						'adminPackageCodemodRevert',
 						Effect.gen(function* () {
-							const priorRun = yield* legacy('getPackageCodemodRunById', () =>
-								getPackageCodemodRunById(ctx.env.APP_DB, args.revertOfRunId),
-							)
+							const priorRun = yield* getPackageCodemodRunById(ctx.env.APP_DB, args.revertOfRunId)
 							if (!priorRun) {
 								return yield* Effect.fail(
 									new McpCallerError(
@@ -55,8 +52,7 @@ export const adminPackageCodemodRevertCapability = defineDomainCapability(
 									),
 								)
 							}
-							return yield* legacy('runFleetPackageCodemodStep', () =>
-								runFleetPackageCodemodStep(ctx, {
+							return yield* runFleetPackageCodemodStep(ctx, {
 									codemodId: priorRun.codemodId,
 									mode: 'revert',
 									filters: args.filters,
@@ -64,8 +60,7 @@ export const adminPackageCodemodRevertCapability = defineDomainCapability(
 									cursor: args.cursor,
 									limit: args.limit,
 									revertOfRunId: args.revertOfRunId,
-								}),
-							)
+								})
 						}),
 						{
 							successReason: (result) =>

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import {
 	AppStarterError,
@@ -29,12 +28,8 @@ export const loadAdminStarterTemplatesData = Effect.fn(
 ): Effect.fn.Return<AdminStarterTemplatesLoaderData, unknown> {
 	const [entries, candidates] = yield* Effect.all(
 		[
-			legacy('admin-starter-templates-data.listAdminAppStarters', () =>
-				listAdminAppStarters(env),
-			),
-			legacy('admin-starter-templates-data.listAppStarterCandidates', () =>
-				listAppStarterCandidates(env),
-			).pipe(
+			listAdminAppStarters(env),
+			listAppStarterCandidates(env).pipe(
 				Effect.catch((error: unknown) =>
 					Effect.sync(() => {
 						// The picker shows no candidates; the starter list still loads.
@@ -51,10 +46,7 @@ export const loadAdminStarterTemplatesData = Effect.fn(
 	const { candidatePackage } = input
 	if (candidatePackage) {
 		yield* Effect.gen(function* () {
-			const inspection = yield* legacy(
-				'admin-starter-templates-data.inspectAppStarterCandidate',
-				() => inspectAppStarterCandidate(env, candidatePackage),
-			)
+			const inspection = yield* inspectAppStarterCandidate(env, candidatePackage)
 			candidate = {
 				packageName: inspection.packageName,
 				checks: inspection.checks,

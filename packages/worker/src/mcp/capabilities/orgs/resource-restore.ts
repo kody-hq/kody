@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -60,13 +59,11 @@ export const resourceRestoreCapability = defineDomainCapability(
 				{
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
-							yield* legacy('assertActorCanRestoreSoftDeletedOrg', () =>
-								assertActorCanRestoreSoftDeletedOrg({
+							yield* assertActorCanRestoreSoftDeletedOrg({
 									db: ctx.env.APP_DB,
 									orgId: args.orgId as OwnerId,
 									actorUserId: user.userId,
-								}),
-							)
+								})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {
@@ -90,14 +87,12 @@ export const resourceRestoreCapability = defineDomainCapability(
 				{
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
-							return yield* legacy('restoreResourceRow', () =>
-								restoreResourceRow({
+							return yield* restoreResourceRow({
 									env: ctx.env,
 									orgId: args.orgId as OwnerId,
 									resourceType: args.resourceType,
 									resourceId: args.resourceId,
-								}),
-							)
+								})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {

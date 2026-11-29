@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -134,9 +133,7 @@ export const loadMcpClientHubSnapshotOrNull = Effect.fn(
 	{
 		const tryExit = yield* Effect.exit(
 			Effect.gen(function* () {
-				return yield* legacy('getCachedMcpClientHubSnapshot', () =>
-					getCachedMcpClientHubSnapshot(input),
-				)
+				return yield* getCachedMcpClientHubSnapshot(input)
 			}),
 		)
 		if (Exit.isFailure(tryExit)) {
@@ -168,20 +165,16 @@ export const resolveMcpServerSetting: (input: {
 			new McpCallerError('Provide the MCP server id or name in "server".'),
 		)
 	}
-	const byId = yield* legacy('getMcpServerSettingById', () =>
-		getMcpServerSettingById({
+	const byId = yield* getMcpServerSettingById({
 			env: input.env,
 			userId: input.userId,
 			id: identifier,
-		}),
-	)
+		})
 	if (byId) return byId
-	const settings = yield* legacy('listMcpServerSettings', () =>
-		listMcpServerSettings({
+	const settings = yield* listMcpServerSettings({
 			env: input.env,
 			userId: input.userId,
-		}),
-	)
+		})
 	const normalized = normalizeMcpServerName(identifier)
 	const byName = settings.find((setting) => setting.name === normalized)
 	if (byName) return byName
@@ -200,9 +193,7 @@ export const loadMcpClientHubReadSnapshotOrNull = Effect.fn(
 	{
 		const tryExit = yield* Effect.exit(
 			Effect.gen(function* () {
-				return yield* legacy('getCachedMcpClientHubReadSnapshot', () =>
-					getCachedMcpClientHubReadSnapshot(input),
-				)
+				return yield* getCachedMcpClientHubReadSnapshot(input)
 			}),
 		)
 		if (Exit.isFailure(tryExit)) {

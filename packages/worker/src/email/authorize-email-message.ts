@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
@@ -34,26 +33,20 @@ export const authorizeEmailMessageInbox = Effect.fn(
 	const ctx = { env: input.env, request: input.request }
 	const inboxId = input.message.inboxId
 	if (!inboxId) {
-		yield* legacy('authorizeOrgWide', () =>
-			authorizeOrgWide(ctx, input.permission),
-		)
+		yield* authorizeOrgWide(ctx, input.permission)
 		return
 	}
-	const inbox = yield* legacy('getEmailInboxById', () =>
-		getEmailInboxById({
+	const inbox = yield* getEmailInboxById({
 			db: input.env.APP_DB,
 			userId: input.ownerId,
 			id: inboxId,
-		}),
-	)
-	yield* legacy('authorize', () =>
-		authorize(ctx, input.permission, {
+		})
+	yield* authorize(ctx, input.permission, {
 			type: 'email',
 			id: inboxId,
 			orgId: input.ownerId,
 			label: inbox ? `inbox "${inbox.name}"` : 'inbox',
-		}),
-	)
+		})
 })
 
 /**
@@ -69,16 +62,12 @@ export const authorizeEmailMessageChange = Effect.fn(
 	messageId: string
 	permission: EmailMessagePermission
 }): Effect.fn.Return<EmailMessageRecord | null, unknown> {
-	yield* legacy('authorize', () =>
-		authorize({ env: input.env, request: input.request }, input.permission),
-	)
-	const message = yield* legacy('getOwnerEmailMessageById', () =>
-		getOwnerEmailMessageById({
+	yield* authorize({ env: input.env, request: input.request }, input.permission)
+	const message = yield* getOwnerEmailMessageById({
 			env: input.env,
 			ownerId: input.ownerId,
 			messageId: input.messageId,
-		}),
-	)
+		})
 	if (!message) return null
 	yield* authorizeEmailMessageInbox({ ...input, message })
 	return message
@@ -95,9 +84,7 @@ export const loadReadableEmailInboxIds = Effect.fn(
 	env: Env
 	request: RequestContext | null
 }): Effect.fn.Return<Array<string> | null, unknown> {
-	const scope = yield* legacy('loadResourceListScope', () =>
-		loadResourceListScope(ctx, 'email:read', 'email'),
-	)
+	const scope = yield* loadResourceListScope(ctx, 'email:read', 'email')
 	return scope.kind === 'all' ? null : [...scope.ids]
 })
 

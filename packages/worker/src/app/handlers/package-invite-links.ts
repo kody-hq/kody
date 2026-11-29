@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { unmappableCredentialGrantWarnings } from '#mcp/capabilities/access/unmappable-credential-warnings.ts'
 import { resolveGrantPermissions } from '@kody-internal/shared/grant-presets.ts'
@@ -51,10 +50,7 @@ const listView = Effect.fn('package-invite-links.listView')(function* (
 ): Effect.fn.Return<PackageInviteLinksView, unknown> {
 	const links = yield* Effect.gen(function* () {
 		const argument1 = new Date(yield* Clock.currentTimeMillis)
-		return yield* legacy(
-			'package-invite-links.listView.listActiveOrgInviteLinks',
-			() => listActiveOrgInviteLinks(db, orgId, argument1.toISOString(), scope),
-		)
+		return yield* listActiveOrgInviteLinks(db, orgId, argument1.toISOString(), scope)
 	})
 	return { ok: true as const, links: links.flatMap(toView) }
 })
@@ -133,17 +129,13 @@ export const revokePackageInviteLink = Effect.fn(
 		)
 	}
 	const outcome1 = yield* Effect.gen(function* () {
-		yield* legacy(
-			'package-invite-links.revokePackageInviteLink.revokeOrgInviteLink',
-			() =>
-				revokeOrgInviteLink({
+		yield* revokeOrgInviteLink({
 					db,
 					orgId: scope.org.id,
 					linkId,
 					scope: linkScope,
 					audit: orgAuditWriterFromRequest(env, user.request),
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -203,15 +195,9 @@ export const createPackageInviteLink = Effect.fn(
 	}
 	const { allowedEmailDomains, maxUses, expiresAt } = parsedOptions.options
 	const token = generateInviteLinkToken()
-	const tokenHash = yield* legacy(
-		'package-invite-links.createPackageInviteLink.hashInviteLinkToken',
-		() => hashInviteLinkToken(token),
-	)
+	const tokenHash = yield* hashInviteLinkToken(token)
 	return yield* Effect.gen(function* () {
-		const created = yield* legacy(
-			'package-invite-links.createPackageInviteLink.createOrgInviteLink',
-			() =>
-				createOrgInviteLink({
+		const created = yield* createOrgInviteLink({
 					db,
 					orgId: scope.org.id,
 					target: {
@@ -226,12 +212,8 @@ export const createPackageInviteLink = Effect.fn(
 					maxUses,
 					expiresAt,
 					audit: orgAuditWriterFromRequest(env, user.request),
-				}),
-		)
-		const warnings = yield* legacy(
-			'package-invite-links.createPackageInviteLink.unmappableCredentialGrantWarnings',
-			() =>
-				unmappableCredentialGrantWarnings({
+				})
+		const warnings = yield* unmappableCredentialGrantWarnings({
 					env,
 					orgId: scope.org.id,
 					resourceType: 'package',
@@ -242,8 +224,7 @@ export const createPackageInviteLink = Effect.fn(
 						permissions: null,
 					}),
 					changesAllowed: false,
-				}),
-		)
+				})
 		return operationResult({
 			ok: true as const,
 			inviteLink: {

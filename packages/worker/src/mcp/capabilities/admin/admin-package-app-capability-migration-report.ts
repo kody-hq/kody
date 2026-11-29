@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -96,15 +95,11 @@ export const adminPackageAppCapabilityMigrationReportCapability =
 						ctx,
 						'adminPackageAppCapabilityMigrationReport',
 						Effect.gen(function* () {
-							const report = yield* legacy(
-								'buildPackageAppCapabilityMigrationReport',
-								() =>
-									buildPackageAppCapabilityMigrationReport({
+							const report = yield* buildPackageAppCapabilityMigrationReport({
 										db: ctx.env.APP_DB,
 										runId: args.runId,
 										packageId: args.packageId,
-									}),
-							)
+									})
 							if (!report) {
 								return yield* Effect.fail(
 									new Error(

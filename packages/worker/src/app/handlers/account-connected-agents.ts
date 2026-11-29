@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -64,18 +63,11 @@ export const loadAccountConnectedAgentsData = Effect.fn(
 	user: ConnectedAgentsUser
 }): Effect.fn.Return<AccountConnectedAgentsLoaderData, unknown> {
 	const { personId, orgId } = connectedAgentsScope(input.user)
-	const helpers = yield* legacy(
-		'account-connected-agents.loadAccountConnectedAgentsData.resolveOAuthHelpers',
-		() => resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
-	)
-	const state = yield* legacy(
-		'account-connected-agents.loadAccountConnectedAgentsData.loadInboundMcpConnectionState',
-		() =>
-			loadInboundMcpConnectionState(helpers, personId, {
+	const helpers = yield* resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
+	const state = yield* loadInboundMcpConnectionState(helpers, personId, {
 				env: input.env,
 				orgId,
-			}),
-	)
+			})
 
 	return {
 		ok: true as const,
@@ -99,10 +91,7 @@ export const revokeAccountConnectedAgent = Effect.fn(
 	user,
 	clientId,
 }: AgentMutationContext & { clientId: string }) {
-	const helpers = yield* legacy(
-		'account-connected-agents.revokeAccountConnectedAgent.resolveOAuthHelpers',
-		() => resolveOAuthHelpers<OAuthGrantHelpers>(env),
-	)
+	const helpers = yield* resolveOAuthHelpers<OAuthGrantHelpers>(env)
 	if (!helpers) {
 		return operationResult(
 			{
@@ -114,30 +103,22 @@ export const revokeAccountConnectedAgent = Effect.fn(
 	}
 
 	const { personId, orgId } = connectedAgentsScope(user)
-	const revoked = yield* legacy(
-		'account-connected-agents.revokeAccountConnectedAgent.revokeConnectedMcpAgent',
-		() =>
-			revokeConnectedMcpAgent({
+	const revoked = yield* revokeConnectedMcpAgent({
 				helpers,
 				userId: personId,
 				clientId: clientId,
 				orgId,
 				env,
-			}),
-	)
+			})
 	if ('error' in revoked) {
 		// Retry cleanup when grants are already gone but subscription
 		// rows may have survived a prior partial revoke.
 		if (!revoked.clientRemains) {
-			yield* legacy(
-				'account-connected-agents.revokeAccountConnectedAgent.deleteMcpEventSubscriptionsForOauthClient',
-				() =>
-					deleteMcpEventSubscriptionsForOauthClient({
+			yield* deleteMcpEventSubscriptionsForOauthClient({
 						db: env.APP_DB,
 						oauthClientId: clientId,
 						userId: personId,
-					}),
-			)
+					})
 		}
 		return operationResult(
 			{ ok: false as const, error: 'Connected agent not found.' as const },
@@ -145,22 +126,15 @@ export const revokeAccountConnectedAgent = Effect.fn(
 		)
 	}
 	if (!revoked.clientRemains) {
-		yield* legacy(
-			'account-connected-agents.revokeAccountConnectedAgent.deleteMcpEventSubscriptionsForOauthClient',
-			() =>
-				deleteMcpEventSubscriptionsForOauthClient({
+		yield* deleteMcpEventSubscriptionsForOauthClient({
 					db: env.APP_DB,
 					oauthClientId: clientId,
 					userId: personId,
-				}),
-		)
+				})
 	}
 
 	yield* Effect.forkDetach(
-		legacy(
-			'account-connected-agents.revokeAccountConnectedAgent.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'oauth',
 					action: 'mcp_inbound_grant_revoke',
@@ -170,7 +144,6 @@ export const revokeAccountConnectedAgent = Effect.fn(
 					path: new URL(request.url).pathname,
 					clientId: clientId,
 				}),
-		),
 		{ startImmediately: true },
 	)
 	return operationResult({ ok: true as const })

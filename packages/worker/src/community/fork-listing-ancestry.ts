@@ -2,7 +2,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createCacheEntry } from '@epic-web/cachified'
 import { deferWork } from '#worker/deferred-work.ts'
 import { createKvCachifiedCache } from '#worker/kv-cachified.ts'
@@ -97,8 +96,7 @@ export const listingPinIsAncestorOfForkTip = Effect.fn(
 	if (ancestor === descendant) return true
 
 	const cacheKey = buildForkAncestryCacheKey({ ancestor, descendant })
-	const result = yield* legacy('getOrCreate', () =>
-		listingPinAncestryCache.getOrCreate({
+	const result = yield* listingPinAncestryCache.getOrCreate({
 			cacheKey,
 			create: () =>
 				runEdge(
@@ -117,8 +115,7 @@ export const listingPinIsAncestorOfForkTip = Effect.fn(
 						return walked
 					}),
 				),
-		}),
-	)
+		})
 	if (result === null) listingPinAncestryCache.delete(cacheKey)
 	return result
 })
@@ -131,28 +128,21 @@ const walkOriginRepoAncestry = Effect.fn(
 	ancestor: string
 	descendant: string
 }) {
-	const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
-		resolveExistingArtifactSourceRepo(input.env, input.repoId),
-	)
+	const repo = yield* resolveExistingArtifactSourceRepo(input.env, input.repoId)
 	if (!repo) return null
-	const info = yield* legacy('info', () => repo.info())
+	const info = yield* repo.info()
 	if (!info?.remote) return null
 	if (isSnapshotOnlyArtifactsRemote(input.env, info.remote)) return null
 
-	const token = yield* legacy('createToken', () =>
-		repo.createToken('read', 300),
-	)
+	const token = yield* repo.createToken('read', 300)
 	const remote = buildAuthenticatedArtifactsRemote({
 		remote: info.remote,
 		token: token.plaintext,
 	})
 	const auth = buildArtifactsGitAuth({ token: token.plaintext })
-	const { git, http } = yield* legacy('loadIsomorphicGit', () =>
-		loadIsomorphicGit(),
-	)
+	const { git, http } = yield* loadIsomorphicGit()
 	return yield* Effect.gen(function* () {
-		return yield* legacy('runArtifactsGitWithRetry', () =>
-			runArtifactsGitWithRetry(() =>
+		return yield* runArtifactsGitWithRetry(() =>
 				runEdge(
 					Effect.gen(function* () {
 						const workspace = createEphemeralGitWorkspace()
@@ -208,8 +198,7 @@ const walkOriginRepoAncestry = Effect.fn(
 						return commits.some((commit) => commit.oid === input.ancestor)
 					}),
 				),
-			),
-		)
+			)
 	}).pipe(
 		Effect.catchCause(() =>
 			Effect.sync(() => {

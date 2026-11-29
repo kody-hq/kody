@@ -11,7 +11,6 @@ import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -681,9 +680,7 @@ export const startDevRuntime = Effect.fn('devRuntime.start')(function* (
 				`${buildSeedUserSql({
 					email: state.email,
 					username: state.username,
-					passwordHash: yield* legacy('createPasswordHash', () =>
-						createPasswordHash(state.password),
-					),
+					passwordHash: yield* createPasswordHash(state.password),
 				})}\n${token.sql}\n`,
 				{ mode: 0o600 },
 			)

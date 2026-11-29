@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -166,13 +165,11 @@ export const webhookDeliveryListCapability = defineDomainCapability(
 				requireMcpUser(ctx.callerContext)
 				const webhookName = args.webhookName.trim()
 				const packageIdOrKodyId = (args.packageId ?? args.kodyId ?? '').trim()
-				const savedPackage = yield* legacy('resolveSavedPackage', () =>
-					resolveSavedPackage({
+				const savedPackage = yield* resolveSavedPackage({
 						db: ctx.env.APP_DB,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						packageIdOrKodyId,
-					}),
-				)
+					})
 				if (!savedPackage) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -180,21 +177,17 @@ export const webhookDeliveryListCapability = defineDomainCapability(
 						),
 					)
 				}
-				yield* legacy('authorize', () =>
-					authorize(
+				yield* authorize(
 						{ env: ctx.env, request: ctx.callerContext.request },
 						'package:read',
 						packageResource(savedPackage),
-					),
-				)
-				const mint = yield* legacy('getWebhookEndpointByKey', () =>
-					getWebhookEndpointByKey({
+					)
+				const mint = yield* getWebhookEndpointByKey({
 						db: ctx.env.APP_DB,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						packageId: savedPackage.id,
 						webhookName,
-					}),
-				)
+					})
 				if (!mint) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -203,8 +196,7 @@ export const webhookDeliveryListCapability = defineDomainCapability(
 					)
 				}
 				const limit = args.limit ?? 25
-				const page = yield* legacy('listRunRecords', () =>
-					listRunRecords({
+				const page = yield* listRunRecords({
 						env: ctx.env,
 						userId: ownerIdFromCaller(ctx.callerContext),
 						filter: {
@@ -213,8 +205,7 @@ export const webhookDeliveryListCapability = defineDomainCapability(
 							name: webhookName,
 						},
 						limit,
-					}),
-				)
+					})
 				const deliveries = page.runs.map(toDeliveryFromRunRecord)
 				return { deliveries }
 			})

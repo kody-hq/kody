@@ -116,14 +116,10 @@ export const loadMatchingPackageSubscriptions = Effect.fn(
 		if (packageIds.length === 0) {
 			return { subscriptions: [], discoveryErrors: [] }
 		}
-		const savedPackagesAttempt = yield* legacy(
-			'package-registry.listSavedPackagesByIds',
-			() =>
-				listSavedPackagesByIds(input.env.APP_DB, {
+		const savedPackagesAttempt = yield* listSavedPackagesByIds(input.env.APP_DB, {
 					userId: input.userId,
 					packageIds,
-				}),
-		).pipe(
+				}).pipe(
 			Effect.map((value) => ({ ok: true as const, value })),
 			Effect.catch((error) => {
 				if (isMissingSavedPackagesTableError(error)) {
@@ -143,13 +139,9 @@ export const loadMatchingPackageSubscriptions = Effect.fn(
 
 	// Miss or no usable KV: scan every package once. When KV is available,
 	// fill the map from that same scan so a second wake does not rescan.
-	const savedPackagesAttempt = yield* legacy(
-		'package-registry.listSavedPackagesByUserId',
-		() =>
-			listSavedPackagesByUserId(input.env.APP_DB, {
+	const savedPackagesAttempt = yield* listSavedPackagesByUserId(input.env.APP_DB, {
 				userId: input.userId,
-			}),
-	).pipe(
+			}).pipe(
 		Effect.map((value) => ({ ok: true as const, value })),
 		Effect.catch((error) => {
 			if (isMissingSavedPackagesTableError(error)) {
@@ -285,15 +277,11 @@ const loadAdminEnabledPackageSubscriptions = Effect.fn(
 	if (input.adminUserIds.length === 0) {
 		return { subscriptions, discoveryErrors }
 	}
-	const targets = yield* legacy(
-		'enablements.listLiveSubscriptionTargetsForEnablers',
-		() =>
-			listLiveSubscriptionTargetsForEnablers({
+	const targets = yield* listLiveSubscriptionTargetsForEnablers({
 				db: input.env.APP_DB,
 				topic: input.topic,
 				enablerUserIds: input.adminUserIds,
-			}),
-	)
+			})
 	const packageIdsByOrg = new Map<string, Array<string>>()
 	for (const target of targets) {
 		if (input.skipOrgIds.has(target.orgId)) continue
@@ -304,14 +292,10 @@ const loadAdminEnabledPackageSubscriptions = Effect.fn(
 	const orgIds = [...packageIdsByOrg.keys()]
 	const loaded = yield* mapSettledInChunks(orgIds, (orgId) =>
 		Effect.gen(function* () {
-			const savedPackagesAttempt = yield* legacy(
-				'package-registry.listSavedPackagesByIds',
-				() =>
-					listSavedPackagesByIds(input.env.APP_DB, {
+			const savedPackagesAttempt = yield* listSavedPackagesByIds(input.env.APP_DB, {
 						userId: orgId,
 						packageIds: packageIdsByOrg.get(orgId) ?? [],
-					}),
-			).pipe(
+					}).pipe(
 				Effect.map((value) => ({ ok: true as const, value })),
 				Effect.catch((error) => {
 					if (isMissingSavedPackagesTableError(error)) {
@@ -372,9 +356,7 @@ export const dispatchAdminPackageSubscriptionEvent = Effect.fn(
 	retryOnlyPreExecutionInfrastructureFailures?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const adminUserIds = yield* legacy('identity.listAdminStableUserIds', () =>
-		listAdminStableUserIds(input.env.APP_DB),
-	)
+	const adminUserIds = yield* listAdminStableUserIds(input.env.APP_DB)
 	const trustedOrgIds = [...new Set(input.additionalOwnerIds ?? [])]
 	if (adminUserIds.length === 0 && trustedOrgIds.length === 0) {
 		return []
@@ -440,10 +422,7 @@ export const dispatchAdminPackageSubscriptionEvent = Effect.fn(
 	const params = yield* legacy('admin-package-subscriptions.getParams', () =>
 		Promise.resolve(input.getParams()),
 	)
-	const invoked = yield* legacy(
-		'dynamic-worker-evaluation-budget.runQueueableDynamicWorkerWork',
-		() =>
-			runQueueableDynamicWorkerWork(() =>
+	const invoked = yield* runQueueableDynamicWorkerWork(() =>
 				runEdge(
 					mapSettledInChunks(subscriptions, ({ savedPackage, enablerIds }) =>
 						Effect.gen(function* () {
@@ -483,8 +462,7 @@ export const dispatchAdminPackageSubscriptionEvent = Effect.fn(
 						}),
 					),
 				),
-			),
-	)
+			)
 	const invocationInfrastructureErrors: Array<unknown> = []
 	const responses = invoked.map((result, index) => {
 		if (result.status === 'fulfilled') {

@@ -1,5 +1,4 @@
 // effect-edge: Promise callback for a framework or external API
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Cause from 'effect/Cause'
@@ -196,8 +195,7 @@ const loadCommunityIndexDataUncached = Effect.fn(
 			}),
 		),
 	)
-	const cached = yield* legacy('community-data.recordServerTiming', () =>
-		recordServerTiming(
+	const cached = yield* recordServerTiming(
 			'community-listings',
 			() => {
 				return runEdge(
@@ -208,14 +206,10 @@ const loadCommunityIndexDataUncached = Effect.fn(
 							cacheKey,
 							Effect.fnUntraced(function* () {
 								if (overview) {
-									const overviewResult = yield* legacy(
-										'community-data.listCommunityIndexOverview',
-										() =>
-											listCommunityIndexOverview({
+									const overviewResult = yield* listCommunityIndexOverview({
 												env,
 												sort,
-											}),
-									)
+											})
 									return {
 										listings: overviewResult.listings.map(
 											toPublicCommunityListing,
@@ -231,19 +225,14 @@ const loadCommunityIndexDataUncached = Effect.fn(
 								const [rows, categoryCounts] = yield* Effect.all(
 									[
 										query
-											? legacy('community-data.searchCommunityListings', () =>
-													searchCommunityListings({
+											? searchCommunityListings({
 														env,
 														query,
 														limit,
 														sort,
 														category,
-													}),
-												)
-											: legacy(
-													'community-data.listCommunityListingsWithAggregates',
-													() =>
-														listCommunityListingsWithAggregates({
+													})
+											: listCommunityListingsWithAggregates({
 															env,
 															includeDelisted: false,
 															limit,
@@ -251,10 +240,7 @@ const loadCommunityIndexDataUncached = Effect.fn(
 															sort,
 															category,
 														}),
-												),
-										legacy('community-data.getCommunityCategoryCounts', () =>
-											getCommunityCategoryCounts({ env }),
-										),
+										getCommunityCategoryCounts({ env }),
 									],
 									{ concurrency: 'unbounded' },
 								)
@@ -269,13 +255,9 @@ const loadCommunityIndexDataUncached = Effect.fn(
 				)
 			},
 			request,
-		),
-	)
+		)
 
-	const { user, installOwner } = yield* legacy(
-		'community-data.recordServerTiming',
-		() =>
-			recordServerTiming(
+	const { user, installOwner } = yield* recordServerTiming(
 				'viewer-auth',
 				() => {
 					return runEdge(
@@ -285,13 +267,11 @@ const loadCommunityIndexDataUncached = Effect.fn(
 					)
 				},
 				request,
-			),
-	)
+			)
 	const visibleListings = overview
 		? (cached.groups ?? []).flatMap((group) => group.listings)
 		: cached.listings
-	const listings = yield* legacy('community-data.recordServerTiming', () =>
-		recordServerTiming(
+	const listings = yield* recordServerTiming(
 			'viewer-installs',
 			() => {
 				return runEdge(
@@ -307,8 +287,7 @@ const loadCommunityIndexDataUncached = Effect.fn(
 				)
 			},
 			request,
-		),
-	)
+		)
 	const listingById = new Map(listings.map((listing) => [listing.id, listing]))
 	return {
 		ok: true,
@@ -350,14 +329,10 @@ export const loadOnboardingFeaturedListings = Effect.fn(
 			request,
 			cacheKey,
 			Effect.fnUntraced(function* () {
-				const rows = yield* legacy(
-					'community-data.listFeaturedCommunityListingsWithAggregates',
-					() =>
-						listFeaturedCommunityListingsWithAggregates({
+				const rows = yield* listFeaturedCommunityListingsWithAggregates({
 							env,
 							limit: onboardingFeaturedListingLimit,
-						}),
-				)
+						})
 				return rows.map(toOnboardingFeaturedListing)
 			}),
 		)
@@ -399,13 +374,9 @@ export const loadOnboardingMcpChooserListings = Effect.fn(
 			request,
 			buildCommunityOnboardingMcpPackagesCacheKey(),
 			Effect.fnUntraced(function* () {
-				const rows = yield* legacy(
-					'community-data.getCommunityListingsByIds',
-					() =>
-						getCommunityListingsByIds(env.APP_DB, listingIds, {
+				const rows = yield* getCommunityListingsByIds(env.APP_DB, listingIds, {
 							includeDelisted: false,
-						}),
-				)
+						})
 				return rows.map(toOnboardingFeaturedListing)
 			}),
 		)
@@ -494,26 +465,18 @@ function loadCommunityDetailPublicData(
 		request,
 		buildCommunityDetailListingCacheKey(listingId),
 		() =>
-			legacy('community-data.recordServerTiming', () =>
-				recordServerTiming(
+			recordServerTiming(
 					'listing',
 					() => {
 						return runEdge(
 							Effect.gen(function* () {
-								const row = yield* legacy(
-									'community-data.getCommunityListingWithAggregates',
-									() =>
-										getCommunityListingWithAggregates({
+								const row = yield* getCommunityListingWithAggregates({
 											env,
 											listingId,
 											includeDelisted: false,
-										}),
-								)
+										})
 								if (!row) return null
-								const source = yield* legacy(
-									'community-data.getEntitySourceById',
-									() => getEntitySourceById(env.APP_DB, row.sourceId),
-								)
+								const source = yield* getEntitySourceById(env.APP_DB, row.sourceId)
 								return {
 									listing: toPublicCommunityListing(row),
 									sourceRepoId: source?.repo_id ?? null,
@@ -524,7 +487,6 @@ function loadCommunityDetailPublicData(
 					},
 					request,
 				),
-			),
 	)
 }
 
@@ -547,13 +509,9 @@ const withSourceHead = Effect.fn('community-data.withSourceHead')(function* (
 ): Effect.fn.Return<PublicCommunityListing, unknown> {
 	if (!sourceRepoId) return listing
 	return yield* Effect.gen(function* () {
-		const head = yield* legacy(
-			'community-data.resolveCachedArtifactSourceHead',
-			() =>
-				resolveCachedArtifactSourceHead(env, sourceRepoId, {
+		const head = yield* resolveCachedArtifactSourceHead(env, sourceRepoId, {
 					request,
-				}),
-		)
+				})
 		const defaultBranch = head.branch?.trim() || fallbackDefaultBranchName
 		const headCommit = head.commit
 		const publishedPin = publishedCommit?.trim() || listing.pinnedCommit
@@ -594,18 +552,14 @@ const loadCommunityDetailDataUncached = Effect.fn(
 	const [sourceAheadListing, ownerRow, user] = yield* Effect.all(
 		[
 			withSourceHead(env, request, listing, sourceRepoId, publishedCommit),
-			legacy('community-data.getUserSocialRowByUsername', () =>
-				getUserSocialRowByUsername(env.APP_DB, listing.ownerUsername),
-			),
+			getUserSocialRowByUsername(env.APP_DB, listing.ownerUsername),
 			readOptionalAuthenticatedAppUser(request, env),
 		],
 		{ concurrency: 'unbounded' },
 	)
 	const ownerProfilePublic = ownerRow
 		? ownerRow.profile_visibility === 'public'
-		: yield* legacy('community-data.loadOwnerProfilePublic', () =>
-				loadOwnerProfilePublic(env.APP_DB, listing.ownerUsername),
-			)
+		: yield* loadOwnerProfilePublic(env.APP_DB, listing.ownerUsername)
 	const ownerUserId = ownerRow
 		? ownerIdFromStored(ownerRow.stable_user_id)
 		: null
@@ -662,10 +616,7 @@ const loadCommunityDetailDataUncached = Effect.fn(
 	let viewerListing = sourceAheadListing
 	if (viewerPrivateForks.length > 0) {
 		yield* Effect.gen(function* () {
-			const publicCounts = yield* legacy(
-				'community-data.countCommunityForksByListingIds',
-				() => countCommunityForksByListingIds(env.APP_DB, [listing.id]),
-			)
+			const publicCounts = yield* countCommunityForksByListingIds(env.APP_DB, [listing.id])
 			viewerListing = {
 				...sourceAheadListing,
 				forkCount: (publicCounts[listing.id] ?? 0) + viewerPrivateForks.length,
@@ -839,24 +790,16 @@ const loadViewerListingInstalls = Effect.fn(
 		const [packageScope, forks, savedByKody] = yield* Effect.all(
 			[
 				explicitOwnerId
-					? legacy('community-data.getPackageScopeByUserId', () =>
-							getPackageScopeByUserId(input.env.APP_DB, explicitOwnerId),
-						)
-					: legacy('community-data.getMcpUserPackageScope', () =>
-							getMcpUserPackageScope(input.env.APP_DB, user),
-						),
-				legacy('community-data.listCommunityForksByListingIdsAndUser', () =>
-					listCommunityForksByListingIdsAndUser(input.env.APP_DB, {
+					? getPackageScopeByUserId(input.env.APP_DB, explicitOwnerId)
+					: getMcpUserPackageScope(input.env.APP_DB, user),
+				listCommunityForksByListingIdsAndUser(input.env.APP_DB, {
 						listingIds,
 						userId: ownerId,
 					}),
-				),
-				legacy('community-data.listSavedPackagesBySlugs', () =>
-					listSavedPackagesBySlugs(input.env.APP_DB, {
+				listSavedPackagesBySlugs(input.env.APP_DB, {
 						userId: ownerId,
 						slugs,
 					}),
-				),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -875,16 +818,11 @@ const loadViewerListingInstalls = Effect.fn(
 		const savedByForkId =
 			missingPackageIds.length === 0
 				? []
-				: yield* legacy('community-data.listSavedPackagesByIds', () =>
-						listSavedPackagesByIds(input.env.APP_DB, {
+				: yield* listSavedPackagesByIds(input.env.APP_DB, {
 							userId: ownerId,
 							packageIds: missingPackageIds,
-						}),
-					)
-		const listingPinIsAncestorByListingId = yield* legacy(
-			'community-data.recordServerTiming',
-			() =>
-				recordServerTiming(
+						})
+		const listingPinIsAncestorByListingId = yield* recordServerTiming(
 					'fork-ancestry',
 					() => {
 						return runEdge(
@@ -900,8 +838,7 @@ const loadViewerListingInstalls = Effect.fn(
 						)
 					},
 					input.request,
-				),
-		)
+				)
 		const resolved = resolveViewerListingInstalls({
 			listings: input.listings,
 			packageScope,
@@ -979,14 +916,12 @@ const resolveViewerListingAncestry = Effect.fn(
 			}
 			listingPinIsAncestorByListingId.set(
 				listingId,
-				yield* legacy('community-data.resolveListingPinAncestry', () =>
-					resolveListingPinAncestry({
+				yield* resolveListingPinAncestry({
 						env: input.env,
 						listingId,
 						listingPinnedCommit,
 						originCommit,
 					}),
-				),
 			)
 		}),
 		{ concurrency: 'unbounded' },

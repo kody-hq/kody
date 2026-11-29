@@ -7,7 +7,6 @@ import * as Cause from 'effect/Cause'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -122,12 +121,10 @@ const repoGetGitRemoteEffect = Effect.fn(
 		userId: ownerId,
 		args,
 	})
-	const access = yield* legacy('computeEffectivePermissions', () =>
-		computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 			env: ctx.env,
 			request,
-		}),
-	)
+		})
 	// Plain repos are not a grantable resource type. A write grant on one
 	// package must not mint write remotes for every repo in the org, so use
 	// org-wide access.
@@ -140,13 +137,9 @@ const repoGetGitRemoteEffect = Effect.fn(
 	const resourceLabel = `repo ${userRepo.name}`
 	yield* Effect.gen(function* () {
 		if (scope === 'write') {
-			yield* legacy('authorizeOrgWide', () =>
-				authorizeOrgWide(authorizeCtx, 'package:write'),
-			)
+			yield* authorizeOrgWide(authorizeCtx, 'package:write')
 		} else {
-			yield* legacy('authorizeOrgWide', () =>
-				authorizeOrgWide(authorizeCtx, 'package:read'),
-			)
+			yield* authorizeOrgWide(authorizeCtx, 'package:read')
 		}
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -173,12 +166,8 @@ const repoGetGitRemoteEffect = Effect.fn(
 			}),
 		),
 	)
-	const head = yield* legacy('resolveArtifactSourceHead', () =>
-		resolveArtifactSourceHead(ctx.env, source.repo_id),
-	)
-	const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
-		resolveExistingArtifactSourceRepo(ctx.env, source.repo_id),
-	)
+	const head = yield* resolveArtifactSourceHead(ctx.env, source.repo_id)
+	const repo = yield* resolveExistingArtifactSourceRepo(ctx.env, source.repo_id)
 	if (!repo) {
 		return yield* Effect.fail(
 			new Error('Plain repo Artifacts backing store was not found.'),

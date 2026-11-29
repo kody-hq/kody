@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { searchCapabilities } from '#mcp/capabilities/capability-search.ts'
 import type { CapabilitySpec } from '#mcp/capabilities/types.ts'
 import { capabilityApiAvailabilitySummary } from '#worker/open-api/api-capability-surface.ts'
@@ -126,8 +125,7 @@ export const capabilitySearchEntityPlugin = {
 					([, spec]) => spec.source !== 'mcp-server' || Boolean(input.domain),
 				),
 			)
-			const capabilitySearch = yield* legacy('searchCapabilities', () =>
-				searchCapabilities({
+			const capabilitySearch = yield* searchCapabilities({
 					env: input.env,
 					query: input.query,
 					limit: Math.max(1, Object.keys(specs).length),
@@ -136,8 +134,7 @@ export const capabilitySearchEntityPlugin = {
 					...(input.sharedQueryVector
 						? { queryVector: input.sharedQueryVector }
 						: {}),
-				}),
-			)
+				})
 
 			return capabilitySearch.matches
 				.map((match) => {

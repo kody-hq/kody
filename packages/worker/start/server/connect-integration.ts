@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 const scope = z.object({ orgSlug: z.string().optional() })
@@ -26,11 +25,9 @@ export const readConnectIntegration = createServerFn({ method: 'GET' })
 								() => import('../../src/app/account-integrations-data.ts'),
 							)
 							return {
-								integration: yield* legacy('loadAccountIntegrationByName', () =>
-									loadAccountIntegrationByName(env, user, data.name, {
+								integration: yield* loadAccountIntegrationByName(env, user, data.name, {
 										appSlug: data.app,
 									}),
-								),
 							}
 						}),
 				)
@@ -58,15 +55,13 @@ export const readConnectChooser = createServerFn({ method: 'GET' })
 								'../../src/request-context/owner-id.ts',
 								() => import('../../src/request-context/owner-id.ts'),
 							)
-							return yield* legacy('loadConnectOauthChooser', () =>
-								loadConnectOauthChooser({
+							return yield* loadConnectOauthChooser({
 									env,
 									userId: ownerIdFromCaller({
 										request: user.request,
 										user: user.mcpUser,
 									}),
-								}),
-							)
+								})
 						}),
 				)
 			}),

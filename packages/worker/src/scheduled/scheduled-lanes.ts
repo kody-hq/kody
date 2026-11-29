@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
@@ -114,70 +113,42 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 					now: input.scheduledAt,
 				})
 			case 'repo_session_cleanup':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.cleanupRepoSessionBranches',
-					() =>
-						cleanupRepoSessionBranches({
+				return yield* cleanupRepoSessionBranches({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'reconcile_inbound_deliveries':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.sweepStaleInboundDeliveries',
-					() =>
-						sweepStaleInboundDeliveries({
+				return yield* sweepStaleInboundDeliveries({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'system_email_retention':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.pruneSystemEmailRetention',
-					() =>
-						pruneSystemEmailRetention({
+				return yield* pruneSystemEmailRetention({
 							db: input.env.APP_DB,
 							blobs: input.env.EMAIL_BLOBS,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'storage_bucket_estimate_backfill':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.backfillStorageBucketEstimates',
-					() =>
-						backfillStorageBucketEstimates({
+				return yield* backfillStorageBucketEstimates({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'community_listing_behind_backfill':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.backfillCommunityListingsBehindPublished',
-					() =>
-						backfillCommunityListingsBehindPublished({
+				return yield* backfillCommunityListingsBehindPublished({
 							env: input.env,
-						}),
-				)
+						})
 			case 'd1_storage_reconciliation':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.reconcileD1StorageBytes',
-					() =>
-						reconcileD1StorageBytes({
+				return yield* reconcileD1StorageBytes({
 							db: input.env.APP_DB,
 							env: input.env,
 							jobs: jobsData(input.env),
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'second_agent_gift_reconciliation':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.reconcileSecondAgentStandardGifts',
-					() =>
-						reconcileSecondAgentStandardGifts({
+				return yield* reconcileSecondAgentStandardGifts({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'oauth_purge_expired': {
 				const id = input.env.OAUTH_PURGE_COORDINATOR.idFromName('global')
 				const stub = input.env.OAUTH_PURGE_COORDINATOR.get(id)
@@ -187,87 +158,49 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 				).pipe(Effect.mapError(outboundCause))
 			}
 			case 'org_audit_outbox':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.drainOrgAuditOutbox',
-					() =>
-						drainOrgAuditOutbox({
+				return yield* drainOrgAuditOutbox({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'package_app_custom_hostnames_reconcile':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.reconcilePackageAppCustomHostnames',
-					() =>
-						reconcilePackageAppCustomHostnames({
+				return yield* reconcilePackageAppCustomHostnames({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'package_app_host_migration_reminder':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.runPackageAppHostMigrationReminder',
-					() =>
-						runPackageAppHostMigrationReminder({
+				return yield* runPackageAppHostMigrationReminder({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'follow_maintenance':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.runFollowMaintenance',
-					() =>
-						runFollowMaintenance({
+				return yield* runFollowMaintenance({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'retention':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.pruneRetention',
-					() => pruneRetention({ env: input.env, now: input.scheduledAt }),
-				)
+				return yield* pruneRetention({ env: input.env, now: input.scheduledAt })
 			case 'unverified_account_purge': {
-				const unverified = yield* legacy(
-					'scheduled-lanes.runScheduledLane.pruneUnverifiedAccounts',
-					() =>
-						pruneUnverifiedAccounts({
+				const unverified = yield* pruneUnverifiedAccounts({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
-				const guests = yield* legacy(
-					'scheduled-lanes.runScheduledLane.pruneExpiredGuestAccounts',
-					() =>
-						pruneExpiredGuestAccounts({
+						})
+				const guests = yield* pruneExpiredGuestAccounts({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 				return { ...unverified, guests }
 			}
 			case 'soft_delete_purge':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.pruneSoftDeleted',
-					() =>
-						pruneSoftDeleted({
+				return yield* pruneSoftDeleted({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'usage_aggregation': {
-				const result = yield* legacy(
-					'scheduled-lanes.runScheduledLane.aggregateUsageRollups',
-					() => aggregateUsageRollups(input.env, input.scheduledAt),
-				)
+				const result = yield* aggregateUsageRollups(input.env, input.scheduledAt)
 				{
 					const attempt1 = yield* Effect.exit(
 						Effect.gen(function* () {
-							yield* legacy(
-								'scheduled-lanes.runScheduledLane.aggregateCreditAttributionDaily',
-								() =>
-									aggregateCreditAttributionDaily(input.env, input.scheduledAt),
-							)
+							yield* aggregateCreditAttributionDaily(input.env, input.scheduledAt)
 						}),
 					)
 					if (Exit.isFailure(attempt1)) {
@@ -280,11 +213,7 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 				{
 					const attempt2 = yield* Effect.exit(
 						Effect.gen(function* () {
-							yield* legacy(
-								'scheduled-lanes.runScheduledLane.aggregateConnectionUsageDaily',
-								() =>
-									aggregateConnectionUsageDaily(input.env, input.scheduledAt),
-							)
+							yield* aggregateConnectionUsageDaily(input.env, input.scheduledAt)
 						}),
 					)
 					if (Exit.isFailure(attempt2)) {
@@ -295,14 +224,10 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 				}
 				const fleetPackageErrorRate = yield* Effect.catchCause(
 					Effect.gen(function* () {
-						const refreshed = yield* legacy(
-							'scheduled-lanes.runScheduledLane.refreshFleetPackageErrorRateSnapshot',
-							() =>
-								refreshFleetPackageErrorRateSnapshot({
+						const refreshed = yield* refreshFleetPackageErrorRateSnapshot({
 									env: input.env,
 									now: input.scheduledAt,
-								}),
-						)
+								})
 
 						return refreshed.status === 'refreshed'
 							? {
@@ -324,14 +249,10 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 						}),
 				)
 				const packageOwnerErrorSpike = yield* Effect.catchCause(
-					legacy(
-						'scheduled-lanes.runScheduledLane.refreshPackageOwnerErrorSpikesAndMaybeAlert',
-						() =>
-							refreshPackageOwnerErrorSpikesAndMaybeAlert({
+					refreshPackageOwnerErrorSpikesAndMaybeAlert({
 								env: input.env,
 								now: input.scheduledAt,
 							}),
-					),
 					(cause) =>
 						Effect.sync(() => {
 							const error = Cause.squash(cause)
@@ -345,14 +266,10 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 						}),
 				)
 				const sessionAnalytics = yield* Effect.catchCause(
-					legacy(
-						'scheduled-lanes.runScheduledLane.runSessionAnalyticsMaintenance',
-						() =>
-							runSessionAnalyticsMaintenance({
+					runSessionAnalyticsMaintenance({
 								env: input.env,
 								now: input.scheduledAt,
 							}),
-					),
 					(cause) =>
 						Effect.sync(() => {
 							const error = Cause.squash(cause)
@@ -364,14 +281,10 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 				)
 				const runLogSnapshot = yield* Effect.catchCause(
 					Effect.gen(function* () {
-						yield* legacy(
-							'scheduled-lanes.runScheduledLane.refreshAdminInsightsRunLogSnapshot',
-							() =>
-								refreshAdminInsightsRunLogSnapshot({
+						yield* refreshAdminInsightsRunLogSnapshot({
 									env: input.env,
 									now: input.scheduledAt,
-								}),
-						)
+								})
 
 						return { status: 'ok' } as const
 					}),
@@ -387,12 +300,10 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 				// Credits debit only right after a successful recompute, so they
 				// never read rollups older than this hour.
 				const creditDebits = yield* Effect.catchCause(
-					legacy('scheduled-lanes.runScheduledLane.runCreditDebits', () =>
-						runCreditDebits({
+					runCreditDebits({
 							env: input.env,
 							now: input.scheduledAt,
 						}),
-					),
 					(cause) =>
 						Effect.sync(() => {
 							const error = Cause.squash(cause)
@@ -412,28 +323,20 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 				}
 			}
 			case 'durable_object_duration_attribution':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.runDurableObjectDurationAttribution',
-					() =>
-						runDurableObjectDurationAttribution({
+				return yield* runDurableObjectDurationAttribution({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'auth_denial_alert': {
 				// Settled first so an audit-database failure still fails the lane
 				// without skipping the webhook check.
 				const [authDenials] = yield* Effect.all(
 					[
 						Effect.matchCause(
-							legacy(
-								'scheduled-lanes.runScheduledLane.checkAuthDenialBurstAndNotify',
-								() =>
-									checkAuthDenialBurstAndNotify({
+							checkAuthDenialBurstAndNotify({
 										env: input.env,
 										now: input.scheduledAt,
 									}),
-							),
 							{
 								onSuccess: (value) => ({ status: 'fulfilled' as const, value }),
 								onFailure: (cause) => ({
@@ -446,14 +349,10 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 					{ concurrency: 'unbounded' },
 				)
 				const webhookAuthRegressions = yield* Effect.catchCause(
-					legacy(
-						'scheduled-lanes.runScheduledLane.checkWebhookAuthRegressionsAndAlert',
-						() =>
-							checkWebhookAuthRegressionsAndAlert({
+					checkWebhookAuthRegressionsAndAlert({
 								env: input.env,
 								now: input.scheduledAt,
 							}),
-					),
 					(cause) =>
 						Effect.sync(() => {
 							const error = Cause.squash(cause)
@@ -468,33 +367,21 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 				return { ...authDenials.value, webhookAuthRegressions }
 			}
 			case 'email_delivery_alert':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.checkEmailDeliveryBurstAndNotify',
-					() =>
-						checkEmailDeliveryBurstAndNotify({
+				return yield* checkEmailDeliveryBurstAndNotify({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'email_verification_stall_alert':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.checkEmailVerificationStallsAndNotify',
-					() =>
-						checkEmailVerificationStallsAndNotify({
+				return yield* checkEmailVerificationStallsAndNotify({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'usage_entitlement_alert': {
 				const userWarnings = yield* Effect.catchCause(
-					legacy(
-						'scheduled-lanes.runScheduledLane.sendUserEntitlementWarningEmails',
-						() =>
-							sendUserEntitlementWarningEmails({
+					sendUserEntitlementWarningEmails({
 								env: input.env,
 								now: input.scheduledAt,
 							}),
-					),
 					(cause) =>
 						Effect.sync(() => {
 							const error = Cause.squash(cause)
@@ -505,14 +392,10 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 						}),
 				)
 				const errorRateEmails = yield* Effect.catchCause(
-					legacy(
-						'scheduled-lanes.runScheduledLane.sendUserErrorRateEmails',
-						() =>
-							sendUserErrorRateEmails({
+					sendUserErrorRateEmails({
 								env: input.env,
 								now: input.scheduledAt,
 							}),
-					),
 					(cause) =>
 						Effect.sync(() => {
 							const error = Cause.squash(cause)
@@ -523,14 +406,10 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 						}),
 				)
 				const usageCampaign = yield* Effect.catchCause(
-					legacy(
-						'scheduled-lanes.runScheduledLane.sendUserUsageCampaignEmails',
-						() =>
-							sendUserUsageCampaignEmails({
+					sendUserUsageCampaignEmails({
 								env: input.env,
 								now: input.scheduledAt,
 							}),
-					),
 					(cause) =>
 						Effect.sync(() => {
 							const error = Cause.squash(cause)
@@ -540,28 +419,20 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 							return { status: 'failed' } as const
 						}),
 				)
-				const ops = yield* legacy(
-					'scheduled-lanes.runScheduledLane.emitFleetEntitlementCrossingEvents',
-					() =>
-						emitFleetEntitlementCrossingEvents({
+				const ops = yield* emitFleetEntitlementCrossingEvents({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 				return { ...ops, userWarnings, errorRateEmails, usageCampaign }
 			}
 			case 'kit_subscriber_sync': {
 				{
 					const attempt12 = yield* Effect.exit(
 						Effect.gen(function* () {
-							return yield* legacy(
-								'scheduled-lanes.runScheduledLane.reconcileKitSubscribers',
-								() =>
-									reconcileKitSubscribers({
+							return yield* reconcileKitSubscribers({
 										env: input.env,
 										now: input.scheduledAt,
-									}),
-							)
+									})
 						}),
 					)
 					if (Exit.isFailure(attempt12)) {
@@ -577,78 +448,47 @@ export const runScheduledLane = Effect.fn('scheduled-lanes.runScheduledLane')(
 			// access to DR configuration; both ticks exit cheaply with a
 			// `not-configured` result when DR export is disabled.
 			case 'dr_export':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.runDrExportTick',
-					() => runDrExportTick({ env: input.env, now: input.scheduledAt }),
-				)
+				return yield* runDrExportTick({ env: input.env, now: input.scheduledAt })
 			case 'dr_export_watchdog':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.runDrExportWatchdogTick',
-					() =>
-						runDrExportWatchdogTick({
+				return yield* runDrExportWatchdogTick({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'dr_d1_paced_backup':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.runD1PacedBackupTick',
-					() =>
-						runD1PacedBackupTick({
+				return yield* runD1PacedBackupTick({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'dr_d1_paced_backup_watchdog':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.runD1PacedBackupWatchdogTick',
-					() =>
-						runD1PacedBackupWatchdogTick({
+				return yield* runD1PacedBackupWatchdogTick({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'dr_d1_paced_freshness':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.runD1PacedFreshnessTick',
-					() =>
-						runD1PacedFreshnessTick({
+				return yield* runD1PacedFreshnessTick({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'dr_d1_paced_restore_drill':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.runD1PacedRestoreDrillTick',
-					() =>
-						runD1PacedRestoreDrillTick({
+				return yield* runD1PacedRestoreDrillTick({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'dlq_depth_alert':
 				return yield* checkDlqDepthAndAlert({
 					env: input.env,
 					now: input.scheduledAt,
 				})
 			case 'fleet_users_affected_alert':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.refreshFleetUsersAffectedAndMaybeAlert',
-					() =>
-						refreshFleetUsersAffectedAndMaybeAlert({
+				return yield* refreshFleetUsersAffectedAndMaybeAlert({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			case 'd1_replica_read_alert':
-				return yield* legacy(
-					'scheduled-lanes.runScheduledLane.checkD1ReplicaReadsAndAlert',
-					() =>
-						checkD1ReplicaReadsAndAlert({
+				return yield* checkD1ReplicaReadsAndAlert({
 							env: input.env,
 							now: input.scheduledAt,
-						}),
-				)
+						})
 			default: {
 				const exhaustive: never = input.lane
 				return yield* Effect.fail(

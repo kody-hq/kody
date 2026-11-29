@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -240,14 +239,12 @@ export const adminPackageArtifactEvidenceCapability = defineDomainCapability(
 						ctx,
 						'adminPackageArtifactEvidence',
 						Effect.gen(function* () {
-							const result = yield* legacy('loadPackageArtifactEvidence', () =>
-								loadPackageArtifactEvidence({
+							const result = yield* loadPackageArtifactEvidence({
 									env: ctx.env,
 									target,
 									limit: args.limit,
 									cursor: args.cursor ?? null,
-								}),
-							).pipe(
+								}).pipe(
 								Effect.mapError((error: unknown) =>
 									error instanceof PackageArtifactEvidenceCursorError
 										? new McpCallerError(

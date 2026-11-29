@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	optionalOrgAuditWriter,
 	orgAuditCauseFromCaller,
@@ -58,25 +57,20 @@ const packageDeleteEffect = Effect.fn('delete-package.packageDelete')(
 			try: () => requireMcpUser(ctx.callerContext),
 			catch: (error) => error,
 		})
-		const owner = yield* legacy('resolvePackageOwnerContext', () =>
-			resolvePackageOwnerContext(ctx.env, {
+		const owner = yield* resolvePackageOwnerContext(ctx.env, {
 				user,
 				request: requireMcpRequest(ctx.callerContext),
-			}),
-		)
-		const existing = yield* legacy('getSavedPackageById', () =>
-			getSavedPackageById(ctx.env.APP_DB, {
+			})
+		const existing = yield* getSavedPackageById(ctx.env.APP_DB, {
 				userId: owner.ownerUserId,
 				packageId: args.package_id,
-			}),
-		)
+			})
 		if (!existing) {
 			return yield* Effect.fail(
 				new McpCallerError('Saved package not found for this user.'),
 			)
 		}
-		yield* legacy('authorizePackageWrite', () =>
-			authorizePackageWrite(
+		yield* authorizePackageWrite(
 				{ env: ctx.env, request: ctx.callerContext.request },
 				{
 					id: existing.id,
@@ -84,15 +78,13 @@ const packageDeleteEffect = Effect.fn('delete-package.packageDelete')(
 					label: existing.name,
 				},
 				'package:delete',
-			),
-		)
+			)
 		if (args.confirm_name?.trim() !== existing.name) {
 			return yield* Effect.fail(
 				new McpCallerError(createPackageDeleteConfirmNameError(existing.name)),
 			)
 		}
-		yield* legacy('deleteSavedPackageProjection', () =>
-			deleteSavedPackageProjection({
+		yield* deleteSavedPackageProjection({
 				env: ctx.env,
 				userId: owner.ownerUserId,
 				actorUserId: owner.actorUserId,
@@ -102,8 +94,7 @@ const packageDeleteEffect = Effect.fn('delete-package.packageDelete')(
 					ctx.callerContext.request ?? null,
 					orgAuditCauseFromCaller(ctx.callerContext),
 				),
-			}),
-		).pipe(
+			}).pipe(
 			Effect.catch((error) =>
 				Effect.gen(function* () {
 					if (error instanceof PackageStorageCleanupError) {

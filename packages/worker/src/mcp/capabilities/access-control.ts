@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Schedule from 'effect/Schedule'
 import { filesWorkspaceOverride } from '#worker/files/feature.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
@@ -150,8 +150,7 @@ const callerFeatureFlagReadRetry = {
 const loadFreshCallerFeatureFlagResolution = Effect.fn(
 	'accessControl.loadFreshCallerFeatureFlagResolution',
 )(function* (env: Env, stableUserId: string, orgId: string | null) {
-	const row = yield* legacy('runD1WithRetry.resolveFeatureFlagUserId', () =>
-		runD1WithRetry(
+	const row = yield* runD1WithRetry(
 			() =>
 				env.APP_DB.prepare(
 					`SELECT id FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
@@ -159,31 +158,28 @@ const loadFreshCallerFeatureFlagResolution = Effect.fn(
 					.bind(stableUserId)
 					.first<{ id: number }>(),
 			callerFeatureFlagReadRetry,
-		),
-	)
+		)
 	const userId = row?.id ?? null
 	// Do not cache this. A users row can appear in the same TTL window.
 	if (userId === null)
 		return yield* Effect.fail(new UnresolvedFeatureFlagUser())
-	const evaluations = yield* legacy(
-		'runD1WithRetry.getFeatureFlagEvaluationsForUser',
-		() =>
-			runD1WithRetry(
-				() =>
-					getFeatureFlagEvaluationsForUser(
-						env.APP_DB,
-						userId,
-						orgId ? { orgId } : null,
-					),
-				callerFeatureFlagReadRetry,
-			),
-	)
-	yield* legacy('recordFeatureFlagExposures', () =>
-		recordFeatureFlagExposures(env, {
-			stableUserId,
-			evaluations,
+	const evaluations = yield* getFeatureFlagEvaluationsForUser(
+		env.APP_DB,
+		userId,
+		orgId ? { orgId } : null,
+	).pipe(
+		Effect.retry({
+			schedule: Schedule.exponential(
+				`${callerFeatureFlagReadRetry.baseDelayMs} millis`,
+			).pipe(Schedule.jittered),
+			times: callerFeatureFlagReadRetry.maxAttempts - 1,
+			while: isRetryableD1StorageUnavailabilityError,
 		}),
 	)
+	yield* recordFeatureFlagExposures(env, {
+			stableUserId,
+			evaluations,
+		})
 	return {
 		status: 'ok',
 		stableUserId,
@@ -439,15 +435,13 @@ export const assertCallerCanAccessCapability = Effect.fn(
 	const denial = describeCapabilityDenial(callerContext, user, capability)
 	// A denial is the one signal we would have that a principal is walking the
 	// capability surface, so it is recorded even though it is not an error.
-	yield* legacy('recordMcpAuthDenial', () =>
-		recordMcpAuthDenial({
+	yield* recordMcpAuthDenial({
 			db: options.env ? auditDatabaseFromEnv(options.env) : undefined,
 			action: 'mcp_capability_denied',
 			reason: denial.reason,
 			email: callerContext.user?.email,
 			path: capability.name,
-		}),
-	)
+		})
 	return yield* Effect.fail(new Error(denial.message))
 })
 

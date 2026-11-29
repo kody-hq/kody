@@ -3,7 +3,6 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outbound,
@@ -324,10 +323,7 @@ const scheduleResourceChangeEvent = Effect.fn(
 						() => import('#worker/resource-events/dispatch.ts'),
 						{ timeout: outboundTimeoutMs.http },
 					).pipe(Effect.mapError(outboundCause))
-					yield* legacy(
-						'orgs/org-audit-outbox.dispatchResourceChangeEvent',
-						() => dispatchResourceChangeEvent({ env, payload }),
-					)
+					yield* dispatchResourceChangeEvent({ env, payload })
 				}).pipe(Effect.catch((error) => Effect.sync(() => logFailure(error)))),
 			),
 		)

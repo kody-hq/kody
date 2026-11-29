@@ -9,7 +9,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -81,8 +80,7 @@ export const adminUserUpdateCapability = defineDomainCapability(
 								args,
 							)
 							yield* Effect.gen(function* () {
-								yield* legacy('setAdminOrgPlan', () =>
-									setAdminOrgPlan({
+								yield* setAdminOrgPlan({
 										env: ctx.env,
 										audit: {
 											...audit,
@@ -92,8 +90,7 @@ export const adminUserUpdateCapability = defineDomainCapability(
 										plan: resolvePlanWrite(args.plan),
 										reason,
 										platformAudit: false,
-									}),
-								)
+									})
 							}).pipe(
 								catchThrown((error) =>
 									Effect.gen(function* () {

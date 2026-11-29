@@ -69,10 +69,7 @@ export const advanceServingCommit = Effect.fn(
 	'package-capabilities.serving-commit-advance.advanceServingCommit',
 )(function* (input: ServingAdvanceInput) {
 	const { env, ...update } = input
-	const result = yield* legacy(
-		'package-serving-update.updatePackageServing',
-		() => updatePackageServing(env, { kind: 'advance', ...update }),
-	)
+	const result = yield* updatePackageServing(env, { kind: 'advance', ...update })
 	if (result.advanced && result.packageId) {
 		approvedCommitCache.delete(result.packageId)
 	}
@@ -102,13 +99,11 @@ const decideAndAdvance = Effect.fn(
 )(function* (input: ServingAdvanceInput) {
 	let decision = yield* decideServingAdvance(input)
 	if (decision?.hold) {
-		const held = yield* legacy('entity-sources.holdEntitySourceCommit', () =>
-			holdEntitySourceCommit(input.env.APP_DB, {
+		const held = yield* holdEntitySourceCommit(input.env.APP_DB, {
 				id: input.sourceId,
 				userId: input.userId,
 				commit: input.commit,
-			}),
-		)
+			})
 		if (held) {
 			// One notice per held commit: a republish of the same commit holds
 			// it again without telling the owners twice.
@@ -161,17 +156,13 @@ const applyCarriedForwardProfileGrants = Effect.fn(
 			'import.package-app-profile-publish',
 			() => import('#worker/package-runtime/package-app-profile-publish.ts'),
 		)
-		const applied = yield* legacy(
-			'package-app-profile-publish.applyApprovedPackageAppProfileGrants',
-			() =>
-				applyApprovedPackageAppProfileGrants({
+		const applied = yield* applyApprovedPackageAppProfileGrants({
 					env: input.env,
 					orgId: input.userId,
 					packageId: carried.packageId,
 					commit: input.commit,
 					approvedByUserId: carried.approvedByUserId,
-				}),
-		)
+				})
 		if (applied.status === 'missing' || applied.status === 'unavailable') {
 			console.warn('carried-forward-profile-grants-not-applied', {
 				packageId: carried.packageId,
@@ -201,10 +192,7 @@ const advanceToServing = Effect.fn(
 	// pointer write to a newer publish leaves the job rows on the commit that
 	// is serving, with each job's enabled state as it was.
 	if (!(yield* checkJobsOfCommit(input))) return false
-	const advanced = yield* legacy(
-		'entity-sources.advanceEntitySourceServingCommit',
-		() =>
-			advanceEntitySourceServingCommit(
+	const advanced = yield* advanceEntitySourceServingCommit(
 				input.env.APP_DB,
 				{ id: input.sourceId, userId: input.userId, commit: input.commit },
 				decision?.carryForward ? [decision.carryForward] : [],
@@ -217,8 +205,7 @@ const advanceToServing = Effect.fn(
 							}),
 						]
 					: [],
-			),
-	)
+			)
 	if (advanced && decision) {
 		approvedCommitCache.delete(decision.packageId)
 	}
@@ -249,9 +236,7 @@ export const releaseHeldServingCommit = Effect.fn(
 	/** Who approved or turned internet-visible off. */
 	actorUserId?: string | null
 }) {
-	const source = yield* legacy('entity-sources.getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, input.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) return false
 	if (!source.held_commit) {
 		// An earlier release can move the pointer and then fail its job sync.
@@ -291,9 +276,7 @@ export const releaseHeldServingCommit = Effect.fn(
 const checkJobsOfCommit = Effect.fn(
 	'package-capabilities.serving-commit-advance.checkJobsOfCommit',
 )(function* (input: ServingAdvanceInput) {
-	const source = yield* legacy('entity-sources.getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, input.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (
 		!source ||
 		source.user_id !== input.userId ||
@@ -317,9 +300,7 @@ const checkJobsOfCommit = Effect.fn(
 const syncJobsToServingCommit = Effect.fn(
 	'package-capabilities.serving-commit-advance.syncJobsToServingCommit',
 )(function* (input: ServingAdvanceInput) {
-	const source = yield* legacy('entity-sources.getEntitySourceById', () =>
-		getEntitySourceById(input.env.APP_DB, input.sourceId),
-	)
+	const source = yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (
 		!source ||
 		source.user_id !== input.userId ||
@@ -345,8 +326,7 @@ const syncJobs = Effect.fn(
 		'import.jobs-service',
 		() => import('#worker/jobs/service.ts'),
 	)
-	yield* legacy('jobs.syncPublishedPackageJobs', () =>
-		syncPublishedPackageJobs({
+	yield* syncPublishedPackageJobs({
 			env: input.env,
 			userId: input.userId,
 			baseUrl: getAppBaseUrl({ env: input.env }),
@@ -356,8 +336,7 @@ const syncJobs = Effect.fn(
 			checkOnly: target.checkOnly,
 			actorUserId: input.actor?.userId,
 			actorCredential: input.actor?.credential ?? null,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catch((error: unknown) =>
 			Effect.fail(
 				new Error(
@@ -387,8 +366,7 @@ const settleProjection = Effect.fn(
 		'import.package-registry-service',
 		() => import('#worker/package-registry/service.ts'),
 	)
-	yield* legacy('package-registry.refreshSavedPackageProjection', () =>
-		refreshSavedPackageProjection({
+	yield* refreshSavedPackageProjection({
 			env: input.env,
 			baseUrl: getAppBaseUrl({ env: input.env }),
 			userId: input.userId,
@@ -396,8 +374,7 @@ const settleProjection = Effect.fn(
 			sourceId: input.sourceId,
 			rebuildArtifacts: false,
 			audit: null,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.error('held-commit-projection-settle-failed', {
@@ -442,9 +419,7 @@ const decideServingAdvance = Effect.fn(
 	let appPackageId: string | null = null
 	let alreadyHeld = false
 	return yield* Effect.gen(function* () {
-		const source = yield* legacy('entity-sources.getEntitySourceById', () =>
-			getEntitySourceById(db, input.sourceId),
-		)
+		const source = yield* getEntitySourceById(db, input.sourceId)
 		if (
 			!source ||
 			source.user_id !== input.userId ||
@@ -455,14 +430,10 @@ const decideServingAdvance = Effect.fn(
 			return null as ServingAdvanceDecision | null
 		}
 		alreadyHeld = source.held_commit === input.commit
-		const savedPackage = yield* legacy(
-			'package-registry.getSavedPackageById',
-			() =>
-				getSavedPackageById(db, {
+		const savedPackage = yield* getSavedPackageById(db, {
 					userId: input.userId,
 					packageId: source.entity_id,
-				}),
-		)
+				})
 		if (!savedPackage?.hasApp) return null as ServingAdvanceDecision | null
 		appPackageId = savedPackage.id
 		const advance = {

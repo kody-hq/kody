@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import type { OAuthDecisionData } from '../../src/oauth-handlers.ts'
@@ -59,13 +58,11 @@ export const submitOAuthDecision = createServerFn({ method: 'POST' })
 				authorizeUrl.search = data.search
 				// Use the original RPC request for identity, cookies, origin and IP checks.
 				if ('email' in data.fields || 'password' in data.fields) {
-					const protection = yield* legacy('checkPublicFormProtection', () =>
-						checkPublicFormProtection({
+					const protection = yield* checkPublicFormProtection({
 							env,
 							request,
 							body: data.fields,
-						}),
-					)
+						})
 					if (!protection.ok) {
 						if (protection.status) {
 							const { setResponseStatus } = yield* loadServerModule(
@@ -84,11 +81,9 @@ export const submitOAuthDecision = createServerFn({ method: 'POST' })
 				const formData = new FormData()
 				for (const [key, value] of Object.entries(data.fields))
 					formData.set(key, value)
-				const result = yield* legacy('withAccountRequestWriteLease', () =>
-					withAccountRequestWriteLease(request, env, () =>
+				const result = yield* withAccountRequestWriteLease(request, env, () =>
 						decideOAuthAuthorization({ request, env, authorizeUrl, formData }),
-					),
-				)
+					)
 				if (result instanceof Response) {
 					const { setResponseStatus } = yield* loadServerModule(
 						'@tanstack/react-start/server',

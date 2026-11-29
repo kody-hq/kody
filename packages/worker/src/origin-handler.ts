@@ -249,9 +249,7 @@ const handleAppRoutes = Effect.fn('originHandler.handleAppRoutes')(function* (
 	) {
 		const ip = getRequestIp(request) ?? 'unknown'
 		const rateLimitKey = `auth:ip:${ip}`
-		const result = yield* legacy('checkAuthRateLimit', () =>
-			checkAuthRateLimit(env, rateLimitKey),
-		)
+		const result = yield* checkAuthRateLimit(env, rateLimitKey)
 		if (!result.allowed) {
 			if (url.pathname.startsWith('/claim/')) {
 				yield* discardUnreadRequestBody(request)
@@ -328,13 +326,11 @@ const handleAppRoutes = Effect.fn('originHandler.handleAppRoutes')(function* (
 			() => request.clone().json(),
 			{ timeout: Duration.infinity },
 		).pipe(Effect.orElseSucceed(() => ({})))) as Record<string, unknown>
-		const protection = yield* legacy('verifyPublicFormProtection', () =>
-			verifyPublicFormProtection({
+		const protection = yield* verifyPublicFormProtection({
 				env,
 				request,
 				body: typeof body === 'object' && body !== null ? body : {},
-			}),
-		)
+			})
 		if (!protection.ok) {
 			// The clone was the only branch we read. Drain the original
 			// before returning so workerd does not keep a teed body
@@ -381,45 +377,31 @@ const handleAppRoutes = Effect.fn('originHandler.handleAppRoutes')(function* (
 	}
 
 	if (url.pathname === '/__maintenance/dr-restore') {
-		return yield* legacy('handleDrRestoreRequest', () =>
-			handleDrRestoreRequest(request, env),
-		)
+		return yield* handleDrRestoreRequest(request, env)
 	}
 
 	if (url.pathname === '/__maintenance/dr-export') {
-		return yield* legacy('handleDrExportRequest', () =>
-			handleDrExportRequest(request, env),
-		)
+		return yield* handleDrExportRequest(request, env)
 	}
 
 	if (url.pathname === d1PacedStatusPath) {
-		return yield* legacy('handleD1PacedStatusRequest', () =>
-			handleD1PacedStatusRequest(request, env),
-		)
+		return yield* handleD1PacedStatusRequest(request, env)
 	}
 
 	if (url.pathname === d1PacedForceFullBasePath) {
-		return yield* legacy('handleD1PacedForceFullBaseRequest', () =>
-			handleD1PacedForceFullBaseRequest(request, env),
-		)
+		return yield* handleD1PacedForceFullBaseRequest(request, env)
 	}
 
 	if (url.pathname === '/__maintenance/do-pitr') {
-		return yield* legacy('handleDoPitrRequest', () =>
-			handleDoPitrRequest(request, env),
-		)
+		return yield* handleDoPitrRequest(request, env)
 	}
 
 	if (url.pathname === '/__maintenance/dr-mailbox-import') {
-		return yield* legacy('handleMailboxImportRequest', () =>
-			handleMailboxImportRequest(request, env),
-		)
+		return yield* handleMailboxImportRequest(request, env)
 	}
 
 	if (url.pathname === '/__maintenance/status-incidents') {
-		return yield* legacy('handleStatusIncidentEventRequest', () =>
-			handleStatusIncidentEventRequest(request, env, ctx),
-		)
+		return yield* handleStatusIncidentEventRequest(request, env, ctx)
 	}
 
 	if (url.pathname.startsWith('/__maintenance/')) {
@@ -430,9 +412,7 @@ const handleAppRoutes = Effect.fn('originHandler.handleAppRoutes')(function* (
 	}
 
 	if (url.pathname === oauthPaths.authorizeInfo) {
-		return yield* legacy('handleAuthorizeInfo', () =>
-			handleAuthorizeInfo(request, env),
-		).pipe(
+		return yield* handleAuthorizeInfo(request, env).pipe(
 			Effect.catch((error) =>
 				Effect.gen(function* () {
 					Sentry.captureException(error)
@@ -461,9 +441,7 @@ const handleAppRoutes = Effect.fn('originHandler.handleAppRoutes')(function* (
 	}
 
 	if (url.pathname === '/api/me') {
-		return yield* legacy('handleOAuthProtectedApiMe', () =>
-			handleOAuthProtectedApiMe(request, env),
-		)
+		return yield* handleOAuthProtectedApiMe(request, env)
 	}
 
 	// Non-production inline package apps. Production app-origin package paths
@@ -471,9 +449,7 @@ const handleAppRoutes = Effect.fn('originHandler.handleAppRoutes')(function* (
 	// who may run the app). This handler returns 500 in production rather
 	// than executing package code if that routing invariant is broken.
 	if (isPackageAppRequestPath(url.pathname)) {
-		const response = yield* legacy('handlePackageAppRequest', () =>
-			handlePackageAppRequest(request, env),
-		)
+		const response = yield* handlePackageAppRequest(request, env)
 		return stripPackageAppRuntimeRunId(response).response
 	}
 
@@ -535,8 +511,7 @@ const oauthProvidersByResource = new Map<string, OAuthProvider>()
 const mcpApiHandler = {
 	fetch(request: Request, env: Env, ctx: ExecutionContext) {
 		return runEdge(
-			legacy('handleMcpRequest', () =>
-				handleMcpRequest({
+			handleMcpRequest({
 					request,
 					env,
 					ctx,
@@ -553,7 +528,6 @@ const mcpApiHandler = {
 							),
 						),
 				}),
-			),
 		)
 	},
 } satisfies ExportedHandler<Env>
@@ -962,9 +936,7 @@ const workerHandler = {
 	email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext) {
 		return runEdge(
 			runWithDynamicWorkerEvaluationBudget(() =>
-				legacy('handleInboundEmail', () =>
-					handleInboundEmail(message, env, ctx),
-				),
+				handleInboundEmail(message, env, ctx),
 			),
 		)
 	},
@@ -983,9 +955,7 @@ const fetchWithDynamicWorkerBudget = Effect.fn(
 	const url = new URL(request.url)
 
 	if (isLocalDevRequest(env, url)) {
-		yield* legacy('ensureLocalCliClientRegistration', () =>
-			ensureLocalCliClientRegistration(env, url.origin),
-		)
+		yield* ensureLocalCliClientRegistration(env, url.origin)
 		if (isLocalDevApiRequest(env, url)) {
 			return yield* legacy('handleLocalDevApiRequest', () =>
 				handleLocalDevApiRequest({
@@ -1008,19 +978,14 @@ const fetchWithDynamicWorkerBudget = Effect.fn(
 	if (nonCanonicalHost) {
 		// Workers tests and any custom hostname that reaches this script
 		// (instead of the runtime Worker) still need the verified mapping.
-		const customHostname = yield* legacy(
-			'resolveVerifiedCustomHostnameIfEnabled',
-			() => resolveVerifiedCustomHostnameIfEnabled(request, env),
-		)
+		const customHostname = yield* resolveVerifiedCustomHostnameIfEnabled(request, env)
 		if (!customHostname) return nonCanonicalHost
 		// Custom hosts are not in the sync runtime-ownership predicate (D1).
 		// When the binding exists, forward wholesale so handoff HMAC and
 		// package serve stay on kody-runtime.
 		if (env.RUNTIME_WORKER) {
 			const runtimeWorker = env.RUNTIME_WORKER
-			return yield* legacy('forwardRuntimeWorkerFetch', () =>
-				forwardRuntimeWorkerFetch(runtimeWorker, request),
-			)
+			return yield* forwardRuntimeWorkerFetch(runtimeWorker, request)
 		}
 	}
 
@@ -1033,45 +998,34 @@ const fetchWithDynamicWorkerBudget = Effect.fn(
 		// Sentry instruments Fetcher.fetch and rebuilds Requests, dropping the
 		// forbidden Upgrade header. Preserve WebSocket upgrades explicitly.
 		const runtimeWorker = env.RUNTIME_WORKER
-		return yield* legacy('forwardRuntimeWorkerFetch', () =>
-			forwardRuntimeWorkerFetch(runtimeWorker, request),
-		)
+		return yield* forwardRuntimeWorkerFetch(runtimeWorker, request)
 	}
 
 	// Host isolation for hosted package apps before first-party surfaces,
 	// including the public `.git` proxy (which must also stay ahead of the
 	// anonymous HTML edge cache).
-	const packageAppOriginResponse = yield* legacy(
-		'handlePackageAppOriginRequest',
-		() => handlePackageAppOriginRequest(request, env, ctx),
-	)
+	const packageAppOriginResponse = yield* handlePackageAppOriginRequest(request, env, ctx)
 	if (packageAppOriginResponse) return packageAppOriginResponse
 
 	// Public package `.git` smart HTTP must run before the anonymous HTML edge
 	// cache: `/@owner/pkg.git` can otherwise match the community package route
 	// matcher as a visibility-gated HTML path.
 	if (isPublicPackageGitHttpRequest(url.pathname)) {
-		const gitResponse = yield* legacy('handlePublicPackageGitHttpRequest', () =>
-			handlePublicPackageGitHttpRequest(request, env, (promise) =>
+		const gitResponse = yield* handlePublicPackageGitHttpRequest(request, env, (promise) =>
 				ctx.waitUntil(promise),
-			),
-		)
+			)
 		if (gitResponse) return gitResponse
 	}
 
 	// Plain-repo Artifacts git proxy (repoGetGitRemote remotes). Waits out
 	// receive-pack lock contention (bounded) before 503 + Retry-After.
 	if (isPlainRepoGitHttpRequest(url.pathname)) {
-		const gitResponse = yield* legacy('handlePlainRepoGitHttpRequest', () =>
-			handlePlainRepoGitHttpRequest(request, env),
-		)
+		const gitResponse = yield* handlePlainRepoGitHttpRequest(request, env)
 		if (gitResponse) return gitResponse
 	}
 
 	const response = yield* handleOriginAppFetch(request, env, ctx, url)
-	return yield* legacy('deliverAnonymousDocument', () =>
-		deliverAnonymousDocument(request, response),
-	)
+	return yield* deliverAnonymousDocument(request, response)
 })
 
 const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
@@ -1079,16 +1033,11 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 		// Host isolation for hosted package apps runs before every other route:
 		// nothing first-party may be reachable on the package-app origin, and the
 		// app origin must not execute package code once that origin is configured.
-		const packageAppOriginResponse = yield* legacy(
-			'handlePackageAppOriginRequest',
-			() => handlePackageAppOriginRequest(request, env, ctx),
-		)
+		const packageAppOriginResponse = yield* handlePackageAppOriginRequest(request, env, ctx)
 		if (packageAppOriginResponse) return packageAppOriginResponse
 
 		if (isWebhookIngressRequest(url.pathname)) {
-			return yield* legacy('handleWebhookIngressRequest', () =>
-				handleWebhookIngressRequest(request, env, ctx),
-			)
+			return yield* handleWebhookIngressRequest(request, env, ctx)
 		}
 
 		// Domain-migration redirect for safe browser navigation from legacy app
@@ -1133,23 +1082,17 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 				)
 			}
 			return addOAuthDiscoveryCorsHeaders(
-				yield* legacy('handleOidcJwksRequest', () =>
-					handleOidcJwksRequest(request, env),
-				),
+				yield* handleOidcJwksRequest(request, env),
 				request,
 			)
 		}
 
 		if (url.pathname === oauthPaths.userinfo) {
-			return yield* legacy('handleOidcUserinfoRequest', () =>
-				handleOidcUserinfoRequest(request, env),
-			)
+			return yield* handleOidcUserinfoRequest(request, env)
 		}
 
 		if (url.pathname === oauthPaths.logout) {
-			return yield* legacy('handleOidcLogoutRequest', () =>
-				handleOidcLogoutRequest(request, env),
-			)
+			return yield* handleOidcLogoutRequest(request, env)
 		}
 
 		// RFC 9728 PRM for `/mcp` is served by OAuthProvider once
@@ -1173,9 +1116,7 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 			)
 		}
 
-		const meHandleRedirect = yield* legacy('handleMeHandleRedirect', () =>
-			handleMeHandleRedirect(request, env, url),
-		)
+		const meHandleRedirect = yield* handleMeHandleRedirect(request, env, url)
 		if (meHandleRedirect) return meHandleRedirect
 
 		const resource = mcpOAuthResourceUri(appOrigin)
@@ -1221,27 +1162,21 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 					'originHandler.load.identity-endpoint.ts',
 					() => import('#worker/agent-registration/identity-endpoint.ts'),
 				)
-				return yield* legacy('handleAgentIdentityRequest', () =>
-					handleAgentIdentityRequest(request, env),
-				)
+				return yield* handleAgentIdentityRequest(request, env)
 			}
 			if (url.pathname === oauthPaths.agentIdentityClaim) {
 				const { handleAgentClaimRestartRequest } = yield* legacy(
 					'originHandler.load.identity-endpoint.ts',
 					() => import('#worker/agent-registration/identity-endpoint.ts'),
 				)
-				return yield* legacy('handleAgentClaimRestartRequest', () =>
-					handleAgentClaimRestartRequest(request, env),
-				)
+				return yield* handleAgentClaimRestartRequest(request, env)
 			}
 			if (url.pathname === oauthPaths.deviceAuthorization) {
 				const { handleDeviceAuthorizationRequest } = yield* legacy(
 					'originHandler.load.authorization-endpoint.ts',
 					() => import('#worker/oauth-device/authorization-endpoint.ts'),
 				)
-				return yield* legacy('handleDeviceAuthorizationRequest', () =>
-					handleDeviceAuthorizationRequest(request, env),
-				)
+				return yield* handleDeviceAuthorizationRequest(request, env)
 			}
 			if (url.pathname === oauthPaths.discovery && request.method === 'GET') {
 				const { withDeviceGrantDiscovery } = yield* legacy(
@@ -1251,9 +1186,7 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 				const discovery = yield* legacy('oauthProvider.fetch', () =>
 					oauthProvider.fetch(request, env, ctx),
 				)
-				return yield* legacy('withDeviceGrantDiscovery', () =>
-					withDeviceGrantDiscovery(request, env, discovery),
-				)
+				return yield* withDeviceGrantDiscovery(request, env, discovery)
 			}
 			if (url.pathname === oauthPaths.token && request.method === 'POST') {
 				const internalGrant = yield* readInternalTokenGrantForm(request)
@@ -1263,13 +1196,11 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 						'originHandler.load.token-grant.ts',
 						() => import('#worker/agent-registration/token-grant.ts'),
 					)
-					return yield* legacy('handleAgentClaimTokenRequest', () =>
-						handleAgentClaimTokenRequest({
+					return yield* handleAgentClaimTokenRequest({
 							request,
 							env,
 							form: internalGrant.form,
-						}),
-					)
+						})
 				}
 				const deviceForm = internalGrant?.form ?? null
 				if (deviceForm) {
@@ -1280,45 +1211,31 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 					)
 					const fetchProvider = (providerRequest: Request) =>
 						oauthProvider.fetch(providerRequest, env, ctx)
-					const result = yield* legacy('handleDeviceCodeTokenRequest', () =>
-						handleDeviceCodeTokenRequest({
+					const result = yield* handleDeviceCodeTokenRequest({
 							request,
 							env,
 							form: deviceForm,
 							fetchProvider,
-						}),
-					)
+						})
 					if ('response' in result) return result.response
-					const { response, grantType } = yield* legacy(
-						'handleMcpOAuthTokenRequest',
-						() =>
-							handleMcpOAuthTokenRequest({
+					const { response, grantType } = yield* handleMcpOAuthTokenRequest({
 								request: result.providerRequest,
 								env,
 								fetchProvider,
-							}),
-					)
-					return yield* legacy('enrichOAuthTokenResponse', () =>
-						enrichOAuthTokenResponse(result.providerRequest, response, env, {
+							})
+					return yield* enrichOAuthTokenResponse(result.providerRequest, response, env, {
 							grantType,
-						}),
-					)
+						})
 				}
-				const { response, grantType } = yield* legacy(
-					'handleMcpOAuthTokenRequest',
-					() =>
-						handleMcpOAuthTokenRequest({
+				const { response, grantType } = yield* handleMcpOAuthTokenRequest({
 							request,
 							env,
 							fetchProvider: (providerRequest) =>
 								oauthProvider.fetch(providerRequest, env, ctx),
-						}),
-				)
-				return yield* legacy('enrichOAuthTokenResponse', () =>
-					enrichOAuthTokenResponse(request, response, env, {
+						})
+				return yield* enrichOAuthTokenResponse(request, response, env, {
 						grantType,
-					}),
-				)
+					})
 			}
 			if (isMcpResourceOwnedPath(url.pathname) && request.method === 'POST') {
 				const peeked = yield* peekMcpJsonRpcRequestIds(request)

@@ -3,7 +3,6 @@ import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Publish-time half of the package app profile (ADR 0104): the static scan
@@ -90,13 +89,11 @@ export const scanPackageAppForProfile = Effect.fn(
 	const declared = new Set(declaredCapabilitiesOf(input.manifest))
 	const reasons: Array<string> = []
 	const called = new Set<string>()
-	const modulePaths = yield* legacy('listScannableModulePaths', () =>
-		listScannableModulePaths(input.sourceFiles),
-	)
+	const modulePaths = yield* listScannableModulePaths(input.sourceFiles)
 	for (const path of modulePaths.sort()) {
 		const source = input.sourceFiles[path]
 		if (typeof source !== 'string') continue
-		const parsed = yield* legacy('parseModule', () => parseModule(source))
+		const parsed = yield* parseModule(source)
 		if (!parsed) {
 			reasons.push(`\`${path}\` could not be parsed.`)
 			continue
@@ -107,13 +104,11 @@ export const scanPackageAppForProfile = Effect.fn(
 			reasons.push(`\`${path}\` picks capability names at run time.`)
 		}
 	}
-	yield* legacy('scanPackageAppImportClosure', () =>
-		scanPackageAppImportClosure({
+	yield* scanPackageAppImportClosure({
 			appPackageId: input.appPackageId,
 			appFiles: input.sourceFiles,
 			loadPackage: input.loadPackage,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.timeoutOption(Duration.millis(input.budgetMs ?? 5_000)),
 		Effect.flatMap((result) =>
 			Effect.sync(() => {
@@ -203,12 +198,10 @@ export const reconcilePackageAppProfile = Effect.fn(
 	) {
 		return { status: 'skipped' }
 	}
-	const savedPackage = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(db, {
+	const savedPackage = yield* getSavedPackageById(db, {
 			userId: orgId,
 			packageId,
-		}),
-	)
+		})
 	const scan = yield* scanPackageAppForProfile({
 		manifest,
 		sourceFiles: input.files,
@@ -243,23 +236,20 @@ export const reconcilePackageAppProfile = Effect.fn(
 					}),
 				catch: (error) => error,
 			})
-			const closure = yield* legacy('computeCredentialNeedsClosure', () =>
-				computeCredentialNeedsClosure({
+			const closure = yield* computeCredentialNeedsClosure({
 					env,
 					userId: orgId,
 					manifest,
 					files: own.files,
 					visiting: new Set([source.id]),
-				}),
-			)
+				})
 			return closure.needs
 		})
 	const rootCredentialNeeds =
 		typeof own.manifestContent === 'string'
 			? yield* computeRootCredentialNeeds(own.manifestContent)
 			: []
-	const computed = yield* legacy('computePackageCapabilitySet', () =>
-		computePackageCapabilitySet({
+	const computed = yield* computePackageCapabilitySet({
 			env,
 			ownerUserId: orgId as OwnerId,
 			packageId,
@@ -268,9 +258,8 @@ export const reconcilePackageAppProfile = Effect.fn(
 			requestUrl: input.baseUrl,
 			publishedCommit: input.publishedCommit,
 			rootCredentialNeeds,
-		}),
-	)
-	const registry = yield* legacy('getStaticRegistry', () => getStaticRegistry())
+		})
+	const registry = yield* getStaticRegistry()
 	const needs = packageAppProfileNeeds({
 		orgId,
 		packageId,
@@ -343,12 +332,10 @@ export const reconcilePackageAppProfile = Effect.fn(
 	if (approvalReasons) {
 		// Publishing an approved commit again, perhaps by a new publisher, keeps
 		// its approval: the new profile gets the approved grants if live.
-		const approval = yield* legacy('getLatestPackageCapabilityApproval', () =>
-			getLatestPackageCapabilityApproval(db, {
+		const approval = yield* getLatestPackageCapabilityApproval(db, {
 				packageId,
 				ownerUserId: orgId,
-			}),
-		)
+			})
 		if (
 			approval?.publishedCommit === input.publishedCommit &&
 			(yield* Effect.try({
@@ -437,8 +424,7 @@ const auditAddedProfileGrants = Effect.fnUntraced(function* (input: {
 	added: ReadonlyArray<RequestedProfileGrant>
 }) {
 	for (const grant of input.added) {
-		yield* legacy('logOrgAuditEvent', () =>
-			logOrgAuditEvent({
+		yield* logOrgAuditEvent({
 				env: input.env,
 				orgId: input.orgId,
 				action: packageAppProfileGrantAddedAuditAction,
@@ -453,8 +439,7 @@ const auditAddedProfileGrants = Effect.fnUntraced(function* (input: {
 					grantResourceId: grant.resourceId,
 					permissions: grant.permissions,
 				},
-			}),
-		).pipe(
+			}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.error('package-app-profile-audit-failed', error)

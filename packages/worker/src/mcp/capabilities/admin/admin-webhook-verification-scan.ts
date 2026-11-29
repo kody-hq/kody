@@ -2,7 +2,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -114,16 +113,14 @@ export const adminWebhookVerificationScanCapability = defineDomainCapability(
 					'adminWebhookVerificationScan',
 					Effect.gen(function* () {
 						const nowMs = yield* Clock.currentTimeMillis
-						return yield* legacy('scanWebhookVerification', () =>
-							scanWebhookVerification({
+						return yield* scanWebhookVerification({
 								env: ctx.env,
 								since:
 									args.since ??
 									new Date(nowMs - runLogRetentionMs).toISOString(),
 								includeSignature: args.includeSignature,
 								includeDisabled: args.includeDisabled,
-							}),
-						)
+							})
 					}),
 					{
 						successReason: (result) =>

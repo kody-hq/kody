@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import {
@@ -49,10 +48,7 @@ const readAuthenticatedAppUserInternal = Effect.fn(
 	resourceRequest: Request = request,
 ) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const resolved = yield* legacy(
-		'authenticated-user.loadResolvedRequestAuth',
-		() => loadResolvedRequestAuth(request, env),
-	)
+	const resolved = yield* loadResolvedRequestAuth(request, env)
 	if (!resolved.user || !resolved.sessionUserId) return null
 	if (resolved.user.accountDeleting && !allowDeleting) return null
 	// Suspension is a platform kill switch: no surface honors a suspended
@@ -65,12 +61,8 @@ const readAuthenticatedAppUserInternal = Effect.fn(
 	// keep acting on team surfaces. The two reads are independent.
 	const [resolution, personalBinding] = yield* Effect.all(
 		[
-			legacy('authenticated-user.loadRequestOrgResolution', () =>
-				loadRequestOrgResolution(resourceRequest, env, personId),
-			),
-			legacy('authenticated-user.loadOrgBindingForPerson', () =>
-				loadOrgBindingForPerson(env.APP_DB, personId),
-			).pipe(
+			loadRequestOrgResolution(resourceRequest, env, personId),
+			loadOrgBindingForPerson(env.APP_DB, personId).pipe(
 				// Soft-deleted people (or otherwise missing personal-org
 				// membership) must not 500 on every authenticated surface: fail
 				// closed as signed out and destroy the cookie so /login does not
@@ -85,9 +77,7 @@ const readAuthenticatedAppUserInternal = Effect.fn(
 		{ concurrency: 'unbounded' },
 	)
 	if (!personalBinding) {
-		yield* legacy('authenticated-user.markResolvedRequestAuthSignedOut', () =>
-			markResolvedRequestAuthSignedOut(request),
-		)
+		yield* markResolvedRequestAuthSignedOut(request)
 		return null
 	}
 	// Denied resources cannot inherit the personal workspace.

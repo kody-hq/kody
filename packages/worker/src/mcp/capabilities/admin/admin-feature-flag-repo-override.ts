@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -50,17 +49,13 @@ const repoEvaluationSchema = z.object({
 const getRepoSourceByRepoId = Effect.fn(
 	'admin-feature-flag-repo-override.getRepoSourceByRepoId',
 )(function* (db: D1Database, repoId: string) {
-	const repo = yield* legacy('getUserRepoByIdInAnyOrg', () =>
-		getUserRepoByIdInAnyOrg(db, repoId),
-	)
+	const repo = yield* getUserRepoByIdInAnyOrg(db, repoId)
 	if (!repo) return null
-	return yield* legacy('getEntitySourceByEntity', () =>
-		getEntitySourceByEntity(db, {
+	return yield* getEntitySourceByEntity(db, {
 			userId: repo.userId,
 			entityKind: 'repo',
 			entityId: repo.id,
-		}),
-	)
+		})
 })
 
 function repoIdForSource(source: EntitySourceRow) {
@@ -71,7 +66,7 @@ const requireLiveSource = Effect.fn(
 	'admin-feature-flag-repo-override.requireLiveSource',
 )(function* (db: D1Database, id: string) {
 	const source =
-		(yield* legacy('getEntitySourceById', () => getEntitySourceById(db, id))) ??
+		(yield* getEntitySourceById(db, id)) ??
 		(yield* getRepoSourceByRepoId(db, id))
 	if (!source) {
 		return yield* Effect.fail(
@@ -157,14 +152,10 @@ export const adminFeatureFlagRepoOverrideCapability = defineDomainCapability(
 						const source = yield* requireLiveSource(db, args.sourceId)
 						const clear = args.clear === true
 						if (clear) {
-							const cleared = yield* legacy(
-								'clearFeatureFlagRepoOverride',
-								() =>
-									clearFeatureFlagRepoOverride(db, {
+							const cleared = yield* clearFeatureFlagRepoOverride(db, {
 										key,
 										sourceId: source.id,
-									}),
-							)
+									})
 							if (!cleared) {
 								return yield* Effect.fail(
 									new McpCallerError(
@@ -174,29 +165,23 @@ export const adminFeatureFlagRepoOverrideCapability = defineDomainCapability(
 							}
 						} else {
 							const admin = yield* resolveActingAdminPerson(ctx)
-							yield* legacy('setFeatureFlagRepoOverride', () =>
-								setFeatureFlagRepoOverride(db, {
+							yield* setFeatureFlagRepoOverride(db, {
 									key,
 									sourceId: source.id,
 									enabled: args.enabled === true,
 									updatedByStableUserId: admin.stableUserId,
-								}),
-							)
+								})
 						}
 						return {
 							key,
 							sourceId: source.id,
 							repoId: repoIdForSource(source),
 							cleared: clear,
-							evaluation: yield* legacy('evaluateRepoFeatureFlag', () =>
-								evaluateRepoFeatureFlag(db, key, {
+							evaluation: yield* evaluateRepoFeatureFlag(db, key, {
 									sourceId: source.id,
 									ownerId: source.user_id,
 								}),
-							),
-							repoOverrides: yield* legacy('listFeatureFlagRepoOverrides', () =>
-								listFeatureFlagRepoOverrides(db, key),
-							),
+							repoOverrides: yield* listFeatureFlagRepoOverrides(db, key),
 						}
 					}),
 					{
@@ -254,15 +239,11 @@ export const adminFeatureFlagRepoCheckCapability = defineDomainCapability(
 							key,
 							sourceId: source.id,
 							repoId: repoIdForSource(source),
-							evaluation: yield* legacy('evaluateRepoFeatureFlag', () =>
-								evaluateRepoFeatureFlag(db, key, {
+							evaluation: yield* evaluateRepoFeatureFlag(db, key, {
 									sourceId: source.id,
 									ownerId: source.user_id,
 								}),
-							),
-							repoOverrides: yield* legacy('listFeatureFlagRepoOverrides', () =>
-								listFeatureFlagRepoOverrides(db, key),
-							),
+							repoOverrides: yield* listFeatureFlagRepoOverrides(db, key),
 						}
 					}),
 					{

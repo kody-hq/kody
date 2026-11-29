@@ -54,9 +54,7 @@ export const handleSecretMaintenanceRequest = Effect.fn(
 	const bearer = readBearerToken(input.request)
 	if (
 		bearer === null ||
-		!(yield* legacy('timingSafeEqualString', () =>
-			timingSafeEqualString(bearer, secret),
-		))
+		!(yield* timingSafeEqualString(bearer, secret))
 	) {
 		return new Response('Unauthorized', { status: 401 })
 	}

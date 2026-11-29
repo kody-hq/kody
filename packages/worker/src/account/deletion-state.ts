@@ -1121,7 +1121,9 @@ export const repairAccountWriteLease = Effect.fn(
 		}),
 	})
 	if (prepared.prepared) {
-		const now = utcSqliteTimestamp()
+		const now = utcSqliteTimestamp(
+			new Date(yield* Clock.currentTimeMillis),
+		)
 		yield* insertOrVerifyDoRepairAudit({
 			db: input.db,
 			repairId: prepared.repairId,

@@ -1,7 +1,6 @@
 // effect-edge: Fork wait progress callback requires a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
@@ -251,12 +250,10 @@ const existingInstallResult = Effect.fn(
 	fork: CommunityForkRecord,
 	subject: 'listing' | 'package',
 ) {
-	const saved = yield* legacy('getSavedPackageById', () =>
-		getSavedPackageById(input.env.APP_DB, {
+	const saved = yield* getSavedPackageById(input.env.APP_DB, {
 			userId: input.userId,
 			packageId: fork.forkedPackageId,
-		}),
-	)
+		})
 	const packageScope = input.expectedPackageScope.replace(/^@/, '')
 	const targetName = saved?.name ?? `@${packageScope}/${fork.targetKodyId}`
 	const summary: InstallForkSummary = {
@@ -328,8 +325,7 @@ const createCommunityInstall = Effect.fn(
 	})
 	const overlapStartedAt = yield* Clock.currentTimeMillis
 	const persistEffect = persistPreparedCommunityFork(prepared, { claimId })
-	const checksEffect = legacy('runRepoChecks', () =>
-		runRepoChecks({
+	const checksEffect = runRepoChecks({
 			workspace: createSnapshotFilesWorkspace(prepared.files),
 			manifestPath: 'package.json',
 			sourceRoot: '/',
@@ -340,8 +336,7 @@ const createCommunityInstall = Effect.fn(
 			requirePackageDocs: false,
 			// Phase 1 stamp is authoring-publish only; forks stay adaptable (#3836).
 			enforceCredentialStamp: false,
-		}),
-	)
+		})
 	// Overlap is safe only if both sides finish before we return. Promise.all
 	// would reject as soon as checks throw and abandon an in-flight persist,
 	// leaving a fork the client never received (retry then collides).
@@ -399,8 +394,7 @@ const createCommunityInstall = Effect.fn(
 	// projecting so install does not publish different contents than the fork.
 	let checks = checksSettled.value
 	if (fork.files !== prepared.files) {
-		checks = yield* legacy('runRepoChecks', () =>
-			runRepoChecks({
+		checks = yield* runRepoChecks({
 				workspace: createSnapshotFilesWorkspace(fork.files),
 				manifestPath: 'package.json',
 				sourceRoot: '/',
@@ -410,8 +404,7 @@ const createCommunityInstall = Effect.fn(
 				expectedPackageScope: input.expectedPackageScope,
 				requirePackageDocs: false,
 				enforceCredentialStamp: false,
-			}),
-		)
+			})
 	}
 	const summary: InstallForkSummary = {
 		forkId: fork.forkId,
@@ -455,21 +448,16 @@ const createCommunityInstall = Effect.fn(
 	const creatorUserId = input.creatorUserId
 	if (
 		creatorUserId &&
-		(yield* legacy('isProfilesEnabledFor', () =>
-			isProfilesEnabledFor(input.env.APP_DB, creatorUserId, input.userId),
-		))
+		(yield* isProfilesEnabledFor(input.env.APP_DB, creatorUserId, input.userId))
 	) {
-		yield* legacy('recordPackageAppPublish', () =>
-			recordPackageAppPublish({
+		yield* recordPackageAppPublish({
 				db: input.env.APP_DB,
 				scope: { orgId: input.userId, packageId: fork.packageId },
 				personId: creatorUserId,
-			}),
-		)
+			})
 	}
 	const projectionStartedAt = yield* Clock.currentTimeMillis
-	yield* legacy('refreshSavedPackageProjection', () =>
-		refreshSavedPackageProjection({
+	yield* refreshSavedPackageProjection({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			userId: input.userId,
@@ -482,8 +470,7 @@ const createCommunityInstall = Effect.fn(
 			audit: optionalOrgAuditWriter(input.env, {
 				userId: input.creatorUserId ?? null,
 			}),
-		}),
-	)
+		})
 	logInstallPhaseTiming({
 		phase: 'install-projection',
 		durationMs: (yield* Clock.currentTimeMillis) - projectionStartedAt,

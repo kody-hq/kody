@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { showBuildOrigin } from '#worker/publish-offload/policy.ts'
 import { getCommittedPublishBuildOrigin } from '#worker/publish-offload/store.ts'
 import { z } from 'zod'
@@ -68,35 +67,25 @@ const packageGetEffect = Effect.fn('get-package.packageGet')(function* (
 		try: () => requireMcpRequest(ctx.callerContext),
 		catch: (error) => error,
 	})
-	const owner = yield* legacy('resolvePackageOwnerContext', () =>
-		resolvePackageOwnerContext(ctx.env, {
+	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 			user,
 			request,
-		}),
-	)
-	const loadedRecord = yield* legacy(
-		'getSavedPackageWithCommunityProvenanceById',
-		() =>
-			getSavedPackageWithCommunityProvenanceById(ctx.env.APP_DB, {
+		})
+	const loadedRecord = yield* getSavedPackageWithCommunityProvenanceById(ctx.env.APP_DB, {
 				userId: owner.ownerUserId,
 				packageId: args.package_id,
-			}),
-	)
+			})
 	const [saved] = loadedRecord
-		? yield* legacy('applySavedPackageForkListingAncestry', () =>
-				applySavedPackageForkListingAncestry({
+		? yield* applySavedPackageForkListingAncestry({
 					env: ctx.env,
 					records: [loadedRecord],
-				}),
-			)
+				})
 		: [null]
 	if (!saved) {
-		const plainRepo = yield* legacy('findPlainRepoPromotionHint', () =>
-			findPlainRepoPromotionHint(ctx.env.APP_DB, {
+		const plainRepo = yield* findPlainRepoPromotionHint(ctx.env.APP_DB, {
 				userId: owner.ownerUserId,
 				packageIdOrKodyId: args.package_id,
-			}),
-		)
+			})
 		if (plainRepo) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -104,12 +93,10 @@ const packageGetEffect = Effect.fn('get-package.packageGet')(function* (
 				),
 			)
 		}
-		const pendingFork = yield* legacy('findPendingCommunityForkForLookup', () =>
-			findPendingCommunityForkForLookup(ctx.env.APP_DB, {
+		const pendingFork = yield* findPendingCommunityForkForLookup(ctx.env.APP_DB, {
 				forkerUserId: owner.ownerUserId,
 				packageIdOrKodyId: args.package_id,
-			}),
-		)
+			})
 		if (pendingFork) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -124,43 +111,35 @@ const packageGetEffect = Effect.fn('get-package.packageGet')(function* (
 			new McpCallerError('Saved package not found for this user.'),
 		)
 	}
-	yield* legacy('authorize', () =>
-		authorize(
+	yield* authorize(
 			{ env: ctx.env, request },
 			'package:read',
 			packageResource(saved),
-		),
-	)
+		)
 	// A held publish is not live, so the record describes the serving
 	// commit and names the held one beside it.
 	const held =
 		saved.hasApp && saved.isInternetVisible
 			? heldForApprovalFromSource(
-					yield* legacy('getEntitySourceById', () =>
-						getEntitySourceById(ctx.env.APP_DB, saved.sourceId),
-					),
+					yield* getEntitySourceById(ctx.env.APP_DB, saved.sourceId),
 				)
 			: null
-	const loaded = yield* legacy('loadPackageSource', () =>
-		(held ? loadServingPackageSourceBySourceId : loadPackageSourceBySourceId)({
+	const loaded = yield* (held ? loadServingPackageSourceBySourceId : loadPackageSourceBySourceId)({
 			env: ctx.env,
 			baseUrl: ctx.callerContext.baseUrl,
 			userId: owner.ownerUserId,
 			sourceId: saved.sourceId,
-		}),
-	)
+		})
 	// An approval can land between the two reads: trust the loaded row.
 	const servingCommit = servingCommitForSource(loaded.source)
 	const showHeld =
 		held !== null &&
 		servingCommit === held.servingCommit &&
-		(yield* legacy('authorize', () =>
-			authorize(
+		(yield* authorize(
 				{ env: ctx.env, request },
 				'package:write',
 				packageResource(saved),
-			),
-		).pipe(
+			).pipe(
 			Effect.match({
 				onSuccess: () => true,
 				onFailure: (error: unknown) => {
@@ -171,33 +150,22 @@ const packageGetEffect = Effect.fn('get-package.packageGet')(function* (
 		))
 	const projection = buildPackageSearchProjection(loaded.manifest, {
 		files: loaded.files,
-		parser: yield* legacy('loadModuleSourceParser', () =>
-			loadModuleSourceParser(),
-		),
+		parser: yield* loadModuleSourceParser(),
 	})
-	const packageSecretsById = yield* legacy(
-		'listPackageSecretsByPackageIds',
-		() =>
-			listPackageSecretsByPackageIds({
+	const packageSecretsById = yield* listPackageSecretsByPackageIds({
 				env: ctx.env,
 				userId: owner.ownerUserId,
 				packageIds: [saved.id],
-			}),
-	)
+			})
 	const packageSecrets = (packageSecretsById.get(saved.id) ?? []).map(
 		(secret) => toSecretCapabilityOutput(secret),
 	)
-	const suppliersEnabled = yield* legacy(
-		'isPackageCredentialSuppliersEnabled',
-		() =>
-			isPackageCredentialSuppliersEnabled({
+	const suppliersEnabled = yield* isPackageCredentialSuppliersEnabled({
 				db: ctx.env.APP_DB,
 				orgId: owner.ownerUserId,
 				request,
-			}),
-	).pipe(Effect.catch(() => Effect.succeed(false)))
-	const credentialNeeds = yield* legacy('describePackageCredentialNeeds', () =>
-		describePackageCredentialNeeds({
+			}).pipe(Effect.catch(() => Effect.succeed(false)))
+	const credentialNeeds = yield* describePackageCredentialNeeds({
 			env: ctx.env,
 			request,
 			ownerUserId: owner.ownerUserId,
@@ -205,35 +173,28 @@ const packageGetEffect = Effect.fn('get-package.packageGet')(function* (
 			packageId: saved.id,
 			supplierSemanticsEnabled: suppliersEnabled,
 			...(held ? { source: loaded.source } : {}),
-		}),
-	)
+		})
 	const publishedCommit = loaded.source.published_commit ?? null
 	const outsideBuild = showBuildOrigin
-		? yield* legacy('getCommittedPublishBuildOrigin', () =>
-				getCommittedPublishBuildOrigin({
+		? yield* getCommittedPublishBuildOrigin({
 					db: ctx.env.APP_DB,
 					sourceId: saved.sourceId,
 					commit: publishedCommit,
-				}),
-			)
+				})
 		: null
 	// Informational only: a failed read must not fail packageGet.
 	const provenanceArtifacts = publishedCommit
-		? yield* legacy('listPublishedBundleArtifactProvenance', () =>
-				listPublishedBundleArtifactProvenance(ctx.env.APP_DB, {
+		? yield* listPublishedBundleArtifactProvenance(ctx.env.APP_DB, {
 					userId: owner.ownerUserId,
 					sourceId: saved.sourceId,
 					publishedCommit,
-				}),
-			).pipe(Effect.catch(() => Effect.succeed([])))
+				}).pipe(Effect.catch(() => Effect.succeed([])))
 		: []
 	const runsAs = saved.hasApp
-		? yield* legacy('loadPackageAppRunsAs', () =>
-				loadPackageAppRunsAs({
+		? yield* loadPackageAppRunsAs({
 					env: ctx.env,
 					scope: { orgId: owner.ownerUserId, packageId: saved.id },
-				}),
-			).pipe(
+				}).pipe(
 				Effect.catch((error: unknown) =>
 					Effect.sync(() => {
 						console.warn(

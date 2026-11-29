@@ -2,7 +2,6 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
@@ -225,12 +224,10 @@ const resolveLogoutAppSlug = Effect.fn(
 	if (requestHost?.kind === 'app-subdomain') return requestHost.kodyId
 	if (requestHost?.kind === 'user-subdomain') {
 		if (
-			yield* legacy('package-app-profile-host.hasProfilePackageApp', () =>
-				hasProfilePackageApp({
+			yield* hasProfilePackageApp({
 					env: input.env,
 					username: requestHost.username,
-				}),
-			)
+				})
 		) {
 			return requestHost.username
 		}
@@ -250,14 +247,10 @@ const resolveLogoutAppSlug = Effect.fn(
 
 	const hostname = normalizeCustomHostname(input.url.hostname)
 	if (hostname) {
-		const mapping = yield* legacy(
-			'lookup-cache.lookupCachedPackageAppCustomHostname',
-			() =>
-				lookupCachedPackageAppCustomHostname({
+		const mapping = yield* lookupCachedPackageAppCustomHostname({
 					db: input.env.APP_DB,
 					hostname,
-				}),
-		)
+				})
 		if (mapping && isVerifiedAppCustomHostname(mapping)) {
 			return mapping.kodyId.toLowerCase()
 		}
@@ -293,14 +286,10 @@ const resolveHostApp = Effect.fn('package-app-oauth-host-auth.resolveHostApp')(
 		}
 		if (requestHost?.kind === 'user-subdomain') {
 			// A profile package owns the whole host, so `?app=` cannot pick a sibling.
-			const app = (yield* legacy(
-				'package-app-profile-host.hasProfilePackageApp',
-				() =>
-					hasProfilePackageApp({
+			const app = (yield* hasProfilePackageApp({
 						env: input.env,
 						username: requestHost.username,
-					}),
-			))
+					}))
 				? requestHost.username
 				: readAppSlugParam(input.url)
 			if (!app) return null
@@ -314,14 +303,10 @@ const resolveHostApp = Effect.fn('package-app-oauth-host-auth.resolveHostApp')(
 
 		const hostname = normalizeCustomHostname(input.url.hostname)
 		if (hostname) {
-			const mapping = yield* legacy(
-				'lookup-cache.lookupCachedPackageAppCustomHostname',
-				() =>
-					lookupCachedPackageAppCustomHostname({
+			const mapping = yield* lookupCachedPackageAppCustomHostname({
 						db: input.env.APP_DB,
 						hostname,
-					}),
-			)
+					})
 			if (mapping) {
 				if (isVerifiedAppCustomHostname(mapping)) {
 					const resolved = yield* resolveVerifiedHostApp({
@@ -439,9 +424,7 @@ const handleCallback = Effect.fn('package-app-oauth-host-auth.handleCallback')(
 		// `?error=` navigation must not cancel a different pending sign-in.
 		if (
 			!state ||
-			!(yield* legacy('timing-safe.timingSafeEqualString', () =>
-				timingSafeEqualString(state, pkce.state),
-			))
+			!(yield* timingSafeEqualString(state, pkce.state))
 		) {
 			return badRequest('Sign-in state mismatch. Start again from the app.')
 		}
@@ -543,18 +526,13 @@ const endPackageAppRealtimeVisit = Effect.fn(
 		handle: input.ended.session.username,
 	})
 	if (!org) return
-	const lookup = yield* legacy(
-		'module-artifacts.resolveSavedPackageForPackageAppSlug',
-		() =>
-			resolveSavedPackageForPackageAppSlug({
+	const lookup = yield* resolveSavedPackageForPackageAppSlug({
 				db: input.env.APP_DB,
 				userId: org.userId,
 				slug: input.kodyId,
-			}),
-	)
+			})
 	if (!lookup?.savedPackage.hasApp) return
-	yield* legacy('realtime-session.endPackageRealtimeVisitSession', () =>
-		endPackageRealtimeVisitSession({
+	yield* endPackageRealtimeVisitSession({
 			env: input.env,
 			userId: org.userId,
 			packageId: lookup.savedPackage.id,
@@ -563,8 +541,7 @@ const endPackageAppRealtimeVisit = Effect.fn(
 				issuedAt: input.ended.issuedAt,
 				expiresAt: input.ended.expiresAt,
 			},
-		}),
-	)
+		})
 })
 
 const handleLogout = Effect.fn('package-app-oauth-host-auth.handleLogout')(
@@ -737,15 +714,11 @@ const handleMe = Effect.fn('package-app-oauth-host-auth.handleMe')(
 					{ status: 403, headers: { 'Cache-Control': 'no-store' } },
 				)
 			}
-			const lookup = yield* legacy(
-				'module-artifacts.resolveSavedPackageForPackageAppSlug',
-				() =>
-					resolveSavedPackageForPackageAppSlug({
+			const lookup = yield* resolveSavedPackageForPackageAppSlug({
 						db: input.env.APP_DB,
 						userId: org.userId,
 						slug,
-					}),
-			)
+					})
 			const canExecute = yield* viewerCanExecutePackageApp({
 				env: input.env,
 				viewer: {

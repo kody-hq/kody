@@ -2,7 +2,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import {
@@ -413,8 +412,7 @@ export const noticeOneOwner = Effect.fn('owner-notice.noticeOneOwner')(
 		for (const recipient of pending) {
 			const email = input.buildEmail(recipient)
 			const outcome1 = yield* Effect.gen(function* () {
-				const result = yield* legacy('sendGatedTransactionalEmail', () =>
-					sendGatedTransactionalEmail({
+				const result = yield* sendGatedTransactionalEmail({
 						db: input.env.APP_DB,
 						config: {
 							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -430,8 +428,7 @@ export const noticeOneOwner = Effect.fn('owner-notice.noticeOneOwner')(
 							html: email.html,
 							text: email.text,
 						},
-					}),
-				)
+					})
 				if (!result.ok) {
 					console.warn('package-owner-notice-send-skipped', {
 						noticeId: input.noticeId,

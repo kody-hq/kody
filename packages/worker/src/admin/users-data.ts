@@ -8,7 +8,6 @@ import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { updateOrgBillingColumns } from '#worker/orgs/org-billing-columns.ts'
 import { d1ContainsLikePattern } from '#worker/d1-like-pattern.ts'
@@ -556,14 +555,12 @@ export const clearAdminUserEmailOutboundPause = Effect.fn(
 	}
 	const orgId = existing.org_id
 
-	yield* legacy('updateOrgBillingColumns', () =>
-		updateOrgBillingColumns({
+	yield* updateOrgBillingColumns({
 			db,
 			orgId,
 			setClause: 'email_outbound_paused_at = NULL, updated_at = ?',
 			values: [utcSqliteTimestamp()],
-		}),
-	)
+		})
 
 	return yield* loadAdminUserByTarget(db, { stableUserId: input.stableUserId })
 })

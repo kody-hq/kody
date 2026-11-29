@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
@@ -79,10 +78,7 @@ const listMemberCreatedJobs = Effect.fn(
 	memberUserId: string
 }): Effect.fn.Return<Array<{ id: string; name: string }>, unknown> {
 	const jobsStore = jobsData(input.env)
-	const allJobs = yield* legacy(
-		'orgs/offboarding.listMemberCreatedJobs.listJobsForUser',
-		() => jobsStore.listJobsForUser({ userId: input.orgId }),
-	)
+	const allJobs = yield* jobsStore.listJobsForUser({ userId: input.orgId })
 	return allJobs
 		.filter(
 			(row) =>
@@ -106,19 +102,13 @@ export const revokeOAuthGrantsForOrg = Effect.fn(
 	memberUserId: string
 	orgId: OwnerId
 }): Effect.fn.Return<number, unknown> {
-	const grants = yield* legacy(
-		'orgs/offboarding.revokeOAuthGrantsForOrg.listUserOAuthGrants',
-		() => listUserOAuthGrants(input.helpers, input.memberUserId),
-	)
+	const grants = yield* listUserOAuthGrants(input.helpers, input.memberUserId)
 	const matches = grants.filter(
 		(grant) => readOrgIdFromGrantMetadata(grant.metadata) === input.orgId,
 	)
 	let revoked = 0
 	for (const grant of matches) {
-		yield* legacy(
-			'orgs/offboarding.revokeOAuthGrantsForOrg.revokeOAuthGrant',
-			() => revokeOAuthGrant(input.helpers, grant.id, input.memberUserId),
-		)
+		yield* revokeOAuthGrant(input.helpers, grant.id, input.memberUserId)
 		revoked += 1
 	}
 	return revoked
@@ -482,14 +472,10 @@ const applyJobDispositions = Effect.fn('orgs/offboarding.applyJobDispositions')(
 		const jobsStore = jobsData(input.env)
 		const applied: Array<OffboardingJobChoice> = []
 		for (const choice of input.choices) {
-			const job = yield* legacy(
-				'orgs/offboarding.applyJobDispositions.getJobById',
-				() =>
-					jobsStore.getJobById({
+			const job = yield* jobsStore.getJobById({
 						userId: input.orgId,
 						jobId: choice.jobId,
-					}),
-			)
+					})
 			if (!job) continue
 			const createdBy = jobCreatedByUserId({
 				user_id: job.user_id,
@@ -509,18 +495,13 @@ const applyJobDispositions = Effect.fn('orgs/offboarding.applyJobDispositions')(
 							: job.record.disabledReason,
 						updatedAt: input.nowIso,
 					}
-					yield* legacy('orgs/offboarding.applyJobDispositions.updateJob', () =>
-						jobsStore.updateJob({
+					yield* jobsStore.updateJob({
 							userId: input.orgId,
 							job: updated,
 							callerContextJson: job.callerContextJson,
-						}),
-					)
+						})
 					if (job.record.enabled) {
-						yield* legacy(
-							'orgs/offboarding.applyJobDispositions.recordToggleAudit',
-							() =>
-								recordToggleAudit({
+						yield* recordToggleAudit({
 									env: input.env,
 									orgId: input.orgId,
 									resource: 'job',
@@ -531,29 +512,22 @@ const applyJobDispositions = Effect.fn('orgs/offboarding.applyJobDispositions')(
 									source: 'offboarding',
 									actor: automationToggleActor(),
 									reason: offboardingDisabledReason,
-								}),
-						)
+								})
 					}
 					applied.push(choice)
 					break
 				}
 				case 'delete': {
-					yield* legacy('orgs/offboarding.applyJobDispositions.deleteJob', () =>
-						jobsStore.deleteJob({
+					yield* jobsStore.deleteJob({
 							userId: input.orgId,
 							jobId: choice.jobId,
-						}),
-					)
-					yield* legacy(
-						'orgs/offboarding.applyJobDispositions.recordJobAudit',
-						() =>
-							recordJobAudit(optionalOrgAuditWriter(input.env, null), {
+						})
+					yield* recordJobAudit(optionalOrgAuditWriter(input.env, null), {
 								orgId: input.orgId,
 								jobId: job.record.id,
 								name: job.record.name,
 								action: jobAuditActions.deleted,
-							}),
-					)
+							})
 					applied.push(choice)
 					break
 				}
@@ -565,10 +539,7 @@ const applyJobDispositions = Effect.fn('orgs/offboarding.applyJobDispositions')(
 				}
 			}
 		}
-		yield* legacy(
-			'orgs/offboarding.applyJobDispositions.syncJobManagerAlarm',
-			() => syncJobManagerAlarm({ env: input.env, userId: input.orgId }),
-		)
+		yield* syncJobManagerAlarm({ env: input.env, userId: input.orgId })
 		return applied
 	},
 )
@@ -613,16 +584,12 @@ export const offboardOrgMember = Effect.fn(
 	// once they ran so the removal can be retried.
 	let pinnedWipeError: unknown = null
 	yield* Effect.gen(function* () {
-		yield* legacy(
-			'orgs/offboarding.offboardOrgMember.wipePinnedConnectionsForMember',
-			() =>
-				wipePinnedConnectionsForMember({
+		yield* wipePinnedConnectionsForMember({
 					env: input.env,
 					orgId: input.orgId,
 					personId: input.memberUserId,
 					audit: optionalOrgAuditWriter(input.env, null),
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.sync(function () {
@@ -632,33 +599,21 @@ export const offboardOrgMember = Effect.fn(
 			}),
 		),
 	)
-	yield* legacy(
-		'orgs/offboarding.offboardOrgMember.deletePersonalCredentialOrgGrantsForMember',
-		() =>
-			deletePersonalCredentialOrgGrantsForMember({
+	yield* deletePersonalCredentialOrgGrantsForMember({
 				db: input.appDb,
 				orgId: input.orgId,
 				personId: input.memberUserId,
-			}),
-	)
-	yield* legacy(
-		'orgs/offboarding.offboardOrgMember.deleteCredentialMappingsForMember',
-		() =>
-			deleteCredentialMappingsForMember({
+			})
+	yield* deleteCredentialMappingsForMember({
 				db: input.appDb,
 				orgId: input.orgId,
 				personId: input.memberUserId,
-			}),
-	)
-	yield* legacy(
-		'orgs/offboarding.offboardOrgMember.deleteCredentialProposalsForMember',
-		() =>
-			deleteCredentialProposalsForMember({
+			})
+	yield* deleteCredentialProposalsForMember({
 				db: input.appDb,
 				orgId: input.orgId,
 				personId: input.memberUserId,
-			}),
-	)
+			})
 	yield* deleteApprovalBundlesForMember({
 		db: input.appDb,
 		orgId: input.orgId,

@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -118,10 +117,7 @@ const rateLimited = Effect.fn('identity-endpoint.rateLimited')(function* (
 	key: string,
 	config: RateLimitConfig,
 ): Effect.fn.Return<Response | null, unknown> {
-	const limit = yield* legacy(
-		'identity-endpoint.rateLimited.checkRateLimit',
-		() => checkRateLimit(env.APP_DB, key, config),
-	)
+	const limit = yield* checkRateLimit(env.APP_DB, key, config)
 	if (limit.allowed) return null
 	return agentError(
 		'rate_limited',
@@ -225,8 +221,7 @@ export const handleAgentIdentityRequest = Effect.fn(
 		now,
 	})
 	yield* Effect.forkDetach(
-		legacy('identity-endpoint.handleAgentIdentityRequest.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'oauth',
 				action: 'agent_registration',
@@ -234,7 +229,6 @@ export const handleAgentIdentityRequest = Effect.fn(
 				email: claimEmail,
 				ip,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	const row = yield* findAgentRegistrationByClaimTokenHash(

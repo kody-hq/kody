@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import type { AdminProviderMarksLoaderData } from '#universal/loader-data.ts'
 import {
@@ -12,10 +11,7 @@ export const loadAdminProviderMarksData = Effect.fn(
 )(function* (
 	env: Pick<Env, 'APP_DB'>,
 ): Effect.fn.Return<AdminProviderMarksLoaderData, unknown> {
-	const marks = yield* legacy(
-		'admin-provider-marks-data.listPlatformProviderMarks',
-		() => listPlatformProviderMarks({ db: env.APP_DB }),
-	)
+	const marks = yield* listPlatformProviderMarks({ db: env.APP_DB })
 	return {
 		ok: true,
 		marks: marks.map((mark) => ({

@@ -20,7 +20,6 @@ import type {
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadOrgBindingForPerson } from '#worker/orgs/repo.ts'
 
 /** Pure decision: who is billed, given the visit's facts. */
@@ -53,10 +52,7 @@ export const resolvePackageAppBilling = Effect.fn(
 }): Effect.fn.Return<RequestBilling | null> {
 	const { visitor } = input
 	if (!visitor || visitor.role !== null || input.internetVisible) return null
-	const visitorPersonalOrgId: OwnerId | null = yield* legacy(
-		'loadOrgBindingForPerson',
-		() => loadOrgBindingForPerson(input.db, visitor.userId),
-	).pipe(
+	const visitorPersonalOrgId: OwnerId | null = yield* loadOrgBindingForPerson(input.db, visitor.userId).pipe(
 		Effect.map((binding): OwnerId | null => binding.org.id),
 		Effect.catch((error) =>
 			Effect.sync(() => {

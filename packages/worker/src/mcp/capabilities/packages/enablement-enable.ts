@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditCauseFromCaller } from '#worker/orgs/org-audit.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -63,10 +62,7 @@ const enablementEnableEffect = Effect.fn('enablement-enable.enablementEnable')(
 		args: InferCapabilitySchema<typeof enablementEnableInputSchema>,
 		ctx: CapabilityContext,
 	) {
-		const { enablement, job } = yield* legacy(
-			'enableTriggerWithJobForCaller',
-			() =>
-				enableTriggerWithJobForCaller({
+		const { enablement, job } = yield* enableTriggerWithJobForCaller({
 					env: ctx.env,
 					baseUrl: ctx.callerContext.baseUrl,
 					request: requireMcpRequest(ctx.callerContext),
@@ -74,8 +70,7 @@ const enablementEnableEffect = Effect.fn('enablement-enable.enablementEnable')(
 					kind: args.triggerKind,
 					name: args.triggerName,
 					cause: orgAuditCauseFromCaller(ctx.callerContext),
-				}),
-		)
+				})
 		return {
 			enablement: toEnablementOutput(enablement),
 			job: job

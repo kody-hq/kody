@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	personIdFromStored,
@@ -312,10 +311,7 @@ export const buildMcpAuthContextCached = Effect.fn(
 	// to the claiming person and that person's personal org.
 	const guestPersonId = personIdFromGrantProps(input.grantProps)
 	if (!guestPersonId) return null
-	const alias = yield* legacy(
-		'mcp-auth-user-context.buildMcpAuthContextCached.readGuestAlias',
-		() => readGuestAlias(env.APP_DB, guestPersonId),
-	)
+	const alias = yield* readGuestAlias(env.APP_DB, guestPersonId)
 	if (!alias) return null
 	return yield* buildMcpAuthContextCachedForGrant(env, {
 		accessToken: input.accessToken,
@@ -482,9 +478,6 @@ export const resolveGuestAliasedGrantProps = Effect.fn(
 				.first<{ present: number }>(),
 	).pipe(Effect.mapError(outboundCause))
 	if (row) return grantProps
-	const alias = yield* legacy(
-		'mcp-auth-user-context.resolveGuestAliasedGrantProps.readGuestAlias',
-		() => readGuestAlias(env.APP_DB, personId),
-	)
+	const alias = yield* readGuestAlias(env.APP_DB, personId)
 	return alias ? aliasedGuestGrantProps(grantProps, alias) : grantProps
 })

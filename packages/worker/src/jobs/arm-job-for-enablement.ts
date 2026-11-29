@@ -1,5 +1,4 @@
 // effect-edge: Promise callbacks required by existing integrations
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
@@ -52,24 +51,17 @@ export const armJobForEnablement = Effect.fn(
 			write() {
 				return runEdge(
 					Effect.gen(function* () {
-						const row = yield* legacy(
-							'arm-job-for-enablement.armJobForEnablement.getJobById',
-							() =>
-								jobsData(input.env).getJobById({
+						const row = yield* jobsData(input.env).getJobById({
 									userId: input.orgId,
 									jobId: input.jobId,
-								}),
-						)
+								})
 						if (!row) return 'missing'
 						const existing = row.record
 						jobName = existing.name
 						if (existing.enabled) return 'already_on'
 						const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 						if (isJobExpired(existing, now)) return 'expired'
-						const didUpdate = yield* legacy(
-							'arm-job-for-enablement.armJobForEnablement.updateJob',
-							() =>
-								jobsData(input.env).updateJob({
+						const didUpdate = yield* jobsData(input.env).updateJob({
 									userId: input.orgId,
 									job: {
 										...existing,
@@ -82,8 +74,7 @@ export const armJobForEnablement = Effect.fn(
 										}),
 									},
 									callerContextJson: row.callerContextJson,
-								}),
-						)
+								})
 						if (!didUpdate) {
 							return yield* Effect.fail(
 								new Error(`Job "${existing.id}" could not be turned on.`),
@@ -94,10 +85,7 @@ export const armJobForEnablement = Effect.fn(
 				)
 			},
 		}
-		return yield* legacy(
-			'arm-job-for-enablement.armJobForEnablement.withAccountWriteLease',
-			() => withAccountWriteLease(argument1),
-		)
+		return yield* withAccountWriteLease(argument1)
 	})
 	// Also on `already_on`: a retry after a failed sync restores the alarm.
 	if (result === 'armed' || result === 'already_on') {

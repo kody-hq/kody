@@ -22,9 +22,7 @@ export const fileLinkEnabled = Effect.fn('files.fileLinkEnabled')(function* (
 ) {
 	return (
 		filesWorkspaceOverride(env) ??
-		(yield* legacy('files.isFeatureEnabledForAnonymousOrg', () =>
-			isFeatureEnabledForAnonymousOrg(env.APP_DB, 'files-workspace', orgId),
-		))
+		(yield* isFeatureEnabledForAnonymousOrg(env.APP_DB, 'files-workspace', orgId))
 	)
 })
 
@@ -44,11 +42,9 @@ export const fileCollaborationEnabled = Effect.fn(
 			.first<{ id: number }>(),
 	).pipe(Effect.mapError(outboundCause))
 	if (!user) return false
-	return yield* legacy('files.getFeatureFlagEvaluationsForUser', () =>
-		getFeatureFlagEvaluationsForUser(env.APP_DB, user.id, {
+	return yield* getFeatureFlagEvaluationsForUser(env.APP_DB, user.id, {
 			orgId: request.org.id,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.map((flags) => flags['files-workspace'].enabled),
 		Effect.catchCause(() => Effect.succeed(false)),
 	)
@@ -68,9 +64,7 @@ export const fileEffectivePermissions = Effect.fn(
 		'files.loadAuthorize',
 		() => import('#worker/authorization/authorize.ts'),
 	)
-	const effective = yield* legacy('files.computeEffectivePermissions', () =>
-		computeEffectivePermissions({ env, request }),
-	)
+	const effective = yield* computeEffectivePermissions({ env, request })
 	return request.membership?.role === 'member' &&
 		(yield* collaborationEnabled())
 		? {

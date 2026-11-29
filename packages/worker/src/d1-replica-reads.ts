@@ -6,7 +6,6 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
@@ -493,7 +492,7 @@ function takePrimaryRetry(request: Request) {
  */
 export function renderWithReplicaReads(
 	request: Request,
-	render: () => Promise<Response>,
+	render: () => Effect.Effect<Response, unknown>,
 ) {
 	return renderWithPrimaryRetry(request, render).pipe(
 		Effect.onExit((exit) =>
@@ -530,12 +529,14 @@ function recordD1ReplicaRead(request: Request, status: number) {
 
 const renderWithPrimaryRetry = Effect.fn(
 	'd1ReplicaReads.renderWithPrimaryRetry',
-)(function* (request: Request, render: () => Promise<Response>) {
-	const renderOnce = legacy('d1ReplicaReads.render', render)
-	const rendered = yield* Effect.result(renderOnce)
+)(function* (
+	request: Request,
+	render: () => Effect.Effect<Response, unknown>,
+) {
+	const rendered = yield* Effect.result(render())
 	if (Result.isFailure(rendered)) {
 		if (!takePrimaryRetry(request)) return yield* Effect.fail(rendered.failure)
-		return yield* renderOnce
+		return yield* render()
 	}
 	const response = rendered.success
 	if (takePrimaryRetry(request)) {
@@ -544,7 +545,7 @@ const renderWithPrimaryRetry = Effect.fn(
 			yield* outbound('d1ReplicaReads.discardResponse', () => body.cancel(), {
 				timeout: Duration.infinity,
 			}).pipe(Effect.ignore, Effect.forkDetach({ startImmediately: true }))
-		return yield* renderOnce
+		return yield* render()
 	}
 	const state = getRequestContext(request)?.d1ReplicaReads
 	if (state) state.responded = true

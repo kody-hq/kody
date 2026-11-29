@@ -6,7 +6,6 @@ import type {
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -52,12 +51,10 @@ const packageCheckUploadCreateEffect = Effect.fn(
 		try: () => requireMcpUser(ctx.callerContext),
 		catch: (error) => error,
 	})
-	const owner = yield* legacy('resolvePackageOwnerContext', () =>
-		resolvePackageOwnerContext(ctx.env, {
+	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 			user,
 			request: requireMcpRequest(ctx.callerContext),
-		}),
-	)
+		})
 	const uploadId = createPackageCheckUploadId()
 	return {
 		upload_id: uploadId,
@@ -128,12 +125,10 @@ const packageCheckEffect = Effect.fn('package-check.packageCheck')(function* (
 		try: () => requireMcpRequest(ctx.callerContext),
 		catch: (error) => error,
 	})
-	const owner = yield* legacy('resolvePackageOwnerContext', () =>
-		resolvePackageOwnerContext(ctx.env, {
+	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 			user,
 			request,
-		}),
-	)
+		})
 	// Stage and read the tree under the same resolved workspace owner.
 	const upload = yield* outbound(
 		'package-check.artifact.head',
@@ -150,8 +145,7 @@ const packageCheckEffect = Effect.fn('package-check.packageCheck')(function* (
 			),
 		)
 	}
-	const outcome = yield* legacy('dispatchDurableRun', () =>
-		dispatchDurableRun({
+	const outcome = yield* dispatchDurableRun({
 			env: ctx.env,
 			userId: owner.ownerUserId,
 			userEmail: packageOwnerEntitlementEmail(owner),
@@ -175,8 +169,7 @@ const packageCheckEffect = Effect.fn('package-check.packageCheck')(function* (
 				owner_email: packageOwnerEntitlementEmail(owner) ?? null,
 				base_url: ctx.callerContext.baseUrl,
 			},
-		}),
-	)
+		})
 	if (outcome.kind === 'failed') {
 		// Preserve typed errors (EntitlementLimitError, ...) for toApiError.
 		if (outcome.error instanceof Error) return yield* Effect.fail(outcome.error)

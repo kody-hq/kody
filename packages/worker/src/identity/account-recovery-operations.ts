@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
@@ -149,10 +148,7 @@ export const startAccountRecovery = Effect.fn(
 }) {
 	const secure = isSecureRequest(input.request)
 	yield* Effect.forkDetach(
-		legacy(
-			'account-recovery-operations.startAccountRecovery.logAuditEvent',
-			() =>
-				logAuditEvent({
+		logAuditEvent({
 					db: auditDatabaseFromEnv(input.env),
 					category: 'auth',
 					action: 'account_recovery_offered',
@@ -162,14 +158,10 @@ export const startAccountRecovery = Effect.fn(
 					path: new URL(input.request.url).pathname,
 					reason: `proof=${input.proof}`,
 				}),
-		),
 		{ startImmediately: true },
 	)
 	return [
-		yield* legacy(
-			'account-recovery-operations.startAccountRecovery.createAccountRecoveryCookie',
-			() =>
-				createAccountRecoveryCookie(
+		yield* createAccountRecoveryCookie(
 					input.env.COOKIE_SECRET,
 					{
 						stableUserId: input.account.stableUserId,
@@ -179,11 +171,7 @@ export const startAccountRecovery = Effect.fn(
 					},
 					secure,
 				),
-		),
-		yield* legacy(
-			'account-recovery-operations.startAccountRecovery.destroyAuthCookie',
-			() => destroyAuthCookie(secure),
-		),
+		yield* destroyAuthCookie(secure),
 	]
 })
 
@@ -199,15 +187,11 @@ const readRecovery = Effect.fn('account-recovery-operations.readRecovery')(
 		} | null,
 		unknown
 	> {
-		const session = yield* legacy(
-			'account-recovery-operations.readRecovery.readAccountRecoverySession',
-			() =>
-				readAccountRecoverySession(
+		const session = yield* readAccountRecoverySession(
 					input.env.COOKIE_SECRET,
 					input.request,
 					input.now,
-				),
-		)
+				)
 		if (!session) return null
 		const row = yield* d1(
 			'account-recovery-operations.readRecovery.first',
@@ -235,14 +219,10 @@ export const loadAccountRecoveryPage = Effect.fn(
 		return {
 			ok: false as const,
 			redirectTo: routes.login.href(),
-			clearCookie: yield* legacy(
-				'account-recovery-operations.loadAccountRecoveryPage.destroyAccountRecoveryCookie',
-				() =>
-					destroyAccountRecoveryCookie(
+			clearCookie: yield* destroyAccountRecoveryCookie(
 						input.env.COOKIE_SECRET,
 						isSecureRequest(input.request),
 					),
-			),
 		}
 	}
 	return {
@@ -274,10 +254,7 @@ const readRecoveryForAction = Effect.fn(
 	if (
 		!recovery ||
 		!csrf ||
-		!(yield* legacy(
-			'account-recovery-operations.readRecoveryForAction.timingSafeEqualString',
-			() => timingSafeEqualString(csrf, recovery.session.csrf),
-		))
+		!(yield* timingSafeEqualString(csrf, recovery.session.csrf))
 	) {
 		return null
 	}
@@ -300,10 +277,7 @@ export const restoreDeletedAccount = Effect.fn(
 	const { env, request } = input
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const secure = isSecureRequest(request)
-	const clearRecovery = yield* legacy(
-		'account-recovery-operations.restoreDeletedAccount.destroyAccountRecoveryCookie',
-		() => destroyAccountRecoveryCookie(env.COOKIE_SECRET, secure),
-	)
+	const clearRecovery = yield* destroyAccountRecoveryCookie(env.COOKIE_SECRET, secure)
 	const recovery = yield* readRecoveryForAction({ ...input, now })
 	if (!recovery) {
 		return authOperationResult(recoveryExpired, {
@@ -316,17 +290,13 @@ export const restoreDeletedAccount = Effect.fn(
 	const path = new URL(request.url).pathname
 	let restored = true
 	const result1 = yield* Effect.gen(function* () {
-		yield* legacy(
-			'account-recovery-operations.restoreDeletedAccount.restoreUserAccount',
-			() =>
-				restoreUserAccount({
+		yield* restoreUserAccount({
 					env,
 					userId: ownerIdFromStored(account.stableUserId),
 					actorUserId: account.stableUserId,
 					actorUsername: account.username,
 					now,
-				}),
-		)
+				})
 	}).pipe(
 		Effect.catchCause((cause2) =>
 			Cause.hasInterrupts(cause2)
@@ -334,10 +304,7 @@ export const restoreDeletedAccount = Effect.fn(
 				: Effect.gen(function* () {
 						const error = Cause.squash(cause2)
 						yield* Effect.forkDetach(
-							legacy(
-								'account-recovery-operations.restoreDeletedAccount.logAuditEvent',
-								() =>
-									logAuditEvent({
+							logAuditEvent({
 										db: auditDatabaseFromEnv(env),
 										category: 'auth',
 										action: 'account_restore',
@@ -347,7 +314,6 @@ export const restoreDeletedAccount = Effect.fn(
 										path,
 										reason: error instanceof Error ? error.message : 'unknown',
 									}),
-							),
 							{ startImmediately: true },
 						)
 						// The person comes back before their orgs do. When an org fails (the
@@ -381,10 +347,7 @@ export const restoreDeletedAccount = Effect.fn(
 	if (result1) return result1.value
 	if (restored) {
 		yield* Effect.forkDetach(
-			legacy(
-				'account-recovery-operations.restoreDeletedAccount.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'account_restore',
@@ -394,7 +357,6 @@ export const restoreDeletedAccount = Effect.fn(
 						path,
 						reason: `proof=${session.proof}`,
 					}),
-			),
 			{ startImmediately: true },
 		)
 	}
@@ -409,10 +371,7 @@ export const restoreDeletedAccount = Effect.fn(
 		setVerifySessionSecret(env.COOKIE_SECRET)
 		headers.append(
 			'Set-Cookie',
-			yield* legacy(
-				'account-recovery-operations.restoreDeletedAccount.createVerifySessionCookie',
-				() =>
-					createVerifySessionCookie(
+			yield* createVerifySessionCookie(
 						{
 							stableUserId,
 							email: account.email,
@@ -420,7 +379,6 @@ export const restoreDeletedAccount = Effect.fn(
 						},
 						secure,
 					),
-			),
 		)
 		return authOperationResult(
 			{ ok: true as const, redirectTo: routes.verify.href() },
@@ -429,10 +387,7 @@ export const restoreDeletedAccount = Effect.fn(
 	}
 	headers.append(
 		'Set-Cookie',
-		yield* legacy(
-			'account-recovery-operations.restoreDeletedAccount.createAuthCookie',
-			() =>
-				createAuthCookie(
+		yield* createAuthCookie(
 					{
 						stableUserId,
 						email: account.email,
@@ -440,7 +395,6 @@ export const restoreDeletedAccount = Effect.fn(
 					},
 					secure,
 				),
-		),
 	)
 	yield* touchLastActiveAt(env.APP_DB, { stableUserId })
 	return authOperationResult(
@@ -466,11 +420,7 @@ export const leaveAccountRecovery = Effect.fn(
 }) {
 	const { env, request } = input
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
-	const clearRecovery = yield* legacy(
-		'account-recovery-operations.leaveAccountRecovery.destroyAccountRecoveryCookie',
-		() =>
-			destroyAccountRecoveryCookie(env.COOKIE_SECRET, isSecureRequest(request)),
-	)
+	const clearRecovery = yield* destroyAccountRecoveryCookie(env.COOKIE_SECRET, isSecureRequest(request))
 	const headers = { 'Set-Cookie': clearRecovery }
 	if (input.body.startNewAccount !== true) {
 		return authOperationResult(
@@ -491,10 +441,7 @@ export const leaveAccountRecovery = Effect.fn(
 			yield* releaseSoftDeletedAccounts(env.APP_DB, [releasable], now)
 		}
 		yield* Effect.forkDetach(
-			legacy(
-				'account-recovery-operations.leaveAccountRecovery.logAuditEvent',
-				() =>
-					logAuditEvent({
+			logAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'account_recovery_declined',
@@ -504,7 +451,6 @@ export const leaveAccountRecovery = Effect.fn(
 						path: new URL(request.url).pathname,
 						reason: 'released_for_new_account',
 					}),
-			),
 			{ startImmediately: true },
 		)
 	}

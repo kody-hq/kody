@@ -112,14 +112,12 @@ export const loadAdminUserUsageData = Effect.fn(
 	// and the returned stableUserId stay person-scoped.
 	const usageUserId = ownerIdFromStored(orgId)
 	const personStableUserId = row.stable_user_id
-	const entitlement = yield* legacy('resolveUserEntitlementFromRow', () =>
-		resolveUserEntitlementFromRow({
+	const entitlement = yield* resolveUserEntitlementFromRow({
 			db: env.APP_DB,
 			stableUserId: usageUserId,
 			row,
 			now,
-		}),
-	)
+		})
 	const plan = entitlement.plan
 	const includedUniqueWorkerDays = resolvePlanLimits(
 		plan,

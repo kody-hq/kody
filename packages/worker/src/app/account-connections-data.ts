@@ -1,6 +1,5 @@
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AccountConnectionsLoaderData } from '#universal/loader-data.ts'
 import { isDiscordGuildRoleSyncConfigured } from '#worker/discord/guild-role.ts'
 import {
@@ -63,9 +62,7 @@ export const loadAccountConnectionsData = Effect.fn(
 		[
 			listConnections(env.APP_DB, userId),
 			hasUsablePassword(env.APP_DB, userId),
-			legacy('account-connections-data.listPasskeysForUser', () =>
-				listPasskeysForUser(env.APP_DB, userId),
-			),
+			listPasskeysForUser(env.APP_DB, userId),
 		],
 		{ concurrency: 'unbounded' },
 	)

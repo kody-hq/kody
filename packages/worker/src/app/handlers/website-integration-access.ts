@@ -48,10 +48,7 @@ export const requireWebsiteIntegrationPermission = Effect.fn(
 	const request = input.user.request
 	const outcome1 = yield* Effect.gen(function* () {
 		const outcome2 = yield* Effect.gen(function* () {
-			yield* legacy(
-				'website-integration-access.requireWebsiteIntegrationPermission.authorizeOrgWide',
-				() => authorizeOrgWide({ env: input.env, request }, input.permission),
-			)
+			yield* authorizeOrgWide({ env: input.env, request }, input.permission)
 			return { value: undefined }
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -66,19 +63,12 @@ export const requireWebsiteIntegrationPermission = Effect.fn(
 		)
 		if (outcome2) return { value: outcome2.value }
 		const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
-		const credentialId = yield* legacy(
-			'website-integration-access.requireWebsiteIntegrationPermission.findIntegrationCredentialId',
-			() =>
-				findIntegrationCredentialId({
+		const credentialId = yield* findIntegrationCredentialId({
 					env: input.env,
 					userId: orgId,
 					name: input.connectionName!,
-				}),
-		)
-		yield* legacy(
-			'website-integration-access.requireWebsiteIntegrationPermission.authorize',
-			() =>
-				authorize(
+				})
+		yield* authorize(
 					{ env: input.env, request },
 					input.permission,
 					credentialId
@@ -87,8 +77,7 @@ export const requireWebsiteIntegrationPermission = Effect.fn(
 								name: input.connectionName!,
 							})
 						: missingCredentialResource(orgId, input.connectionName!),
-				),
-		)
+				)
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -125,32 +114,24 @@ export const requireWebsiteOauthAppConnectAccess = Effect.fn(
 	clientSecret?: string | null
 }) {
 	if (!input.clientSecret?.trim()) {
-		const reused = yield* legacy(
-			'website-integration-access.requireWebsiteOauthAppConnectAccess.findOauthAppReusedByConfig',
-			() =>
-				findOauthAppReusedByConfig({
+		const reused = yield* findOauthAppReusedByConfig({
 					env: input.env,
 					userId: ownerIdFromCaller({
 						request: input.user.request,
 						user: input.user.mcpUser,
 					}),
 					config: input.config,
-				}),
-		)
+				})
 		if (reused) {
 			const connectionName = canonicalIntegrationName(input.config.name)
-			const existing = yield* legacy(
-				'website-integration-access.requireWebsiteOauthAppConnectAccess.findIntegrationCredentialId',
-				() =>
-					findIntegrationCredentialId({
+			const existing = yield* findIntegrationCredentialId({
 						env: input.env,
 						userId: ownerIdFromCaller({
 							request: input.user.request,
 							user: input.user.mcpUser,
 						}),
 						name: connectionName,
-					}),
-			)
+					})
 			if (!existing) {
 				yield* requireWebsiteCreatePermission({
 					env: input.env,

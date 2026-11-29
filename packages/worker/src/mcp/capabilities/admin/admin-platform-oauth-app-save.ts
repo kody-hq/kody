@@ -6,7 +6,6 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -151,22 +150,19 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 						let renamedSlug: string | null = null
 						return yield* Effect.gen(function* () {
 							if (renameTo) {
-								const renamed = yield* legacy('renamePlatformOauthApp', () =>
-									renamePlatformOauthApp({
+								const renamed = yield* renamePlatformOauthApp({
 										db: ctx.env.APP_DB,
 										env: ctx.env,
 										slug: args.slug,
 										newSlug: renameTo,
-									}),
-								)
+									})
 								renamedSlug = renamed.slug
 							}
 							const targetSlug = renamedSlug ?? args.slug
 							// Omitted optional fields stay `undefined` so the upsert's
 							// retain-on-omit semantics apply: a partial save never
 							// silently clears the scope menu, hosts, or stored secret.
-							let app = yield* legacy('upsertPlatformOauthApp', () =>
-								upsertPlatformOauthApp({
+							let app = yield* upsertPlatformOauthApp({
 									db: ctx.env.APP_DB,
 									env: ctx.env,
 									app: {
@@ -191,19 +187,16 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 										enabled: args.enabled,
 										visibility: args.visibility,
 									},
-								}),
-							)
+								})
 							const logoBase64 = args.logoBase64
 							if (logoBase64 !== undefined) {
-								app = yield* legacy('setPlatformOauthAppLogo', () =>
-									setPlatformOauthAppLogo({
+								app = yield* setPlatformOauthAppLogo({
 										db: ctx.env.APP_DB,
 										env: ctx.env,
 										slug: app.slug,
 										sourceBytes:
 											logoBase64 === null ? null : base64ToBytes(logoBase64),
-									}),
-								)
+									})
 							}
 							return { app: toPlatformOauthAppPublic(app) }
 						}).pipe(
@@ -214,14 +207,12 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 									// under a half-applied slug.
 									const slugToRestore = renamedSlug
 									if (slugToRestore) {
-										yield* legacy('renamePlatformOauthApp', () =>
-											renamePlatformOauthApp({
+										yield* renamePlatformOauthApp({
 												db: ctx.env.APP_DB,
 												env: ctx.env,
 												slug: slugToRestore,
 												newSlug: args.slug,
-											}),
-										).pipe(Effect.ignore)
+											}).pipe(Effect.ignore)
 									}
 									// Staging/enable mistakes (secretless confidential while
 									// enabled, empty required fields) are caller-clearable —

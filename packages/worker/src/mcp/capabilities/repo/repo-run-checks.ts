@@ -6,7 +6,6 @@ import type {
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -31,12 +30,10 @@ const repoRunChecksEffect = Effect.fn('repo-run-checks.repoRunChecks')(
 		args: InferCapabilitySchema<typeof repoSessionIdSchema>,
 		ctx: CapabilityContext,
 	) {
-		const owner = yield* legacy('resolvePackageOwnerContext', () =>
-			resolvePackageOwnerContext(ctx.env, {
+		const owner = yield* resolvePackageOwnerContext(ctx.env, {
 				user: requireMcpUser(ctx.callerContext),
 				request: requireMcpRequest(ctx.callerContext),
-			}),
-		)
+			})
 		yield* authorizeRepoSessionPackageWrite({
 			env: ctx.env,
 			request: ctx.callerContext.request,

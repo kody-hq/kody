@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -145,8 +144,7 @@ export const mintDeviceGrantTokens = Effect.fn(
 		ip: getRequestIp(input.request) ?? undefined,
 	})
 	yield* Effect.forkDetach(
-		legacy('consume-grant.mintDeviceGrantTokens.logAuditEvent', () =>
-			logAuditEvent({
+		logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'oauth',
 				action: 'device_token',
@@ -155,7 +153,6 @@ export const mintDeviceGrantTokens = Effect.fn(
 				ip: getRequestIp(input.request) ?? undefined,
 				clientId: row.client_id,
 			}),
-		),
 		{ startImmediately: true },
 	)
 	const body = new URLSearchParams({

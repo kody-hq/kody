@@ -1,6 +1,5 @@
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -231,14 +230,12 @@ export const loadFleetEntitlementCrossingSnapshots = Effect.fn(
 	yield* Effect.forEach(
 		activeUsers,
 		Effect.fnUntraced(function* (user) {
-			const effective = yield* legacy('resolveUserEntitlementFromRow', () =>
-				resolveUserEntitlementFromRow({
+			const effective = yield* resolveUserEntitlementFromRow({
 					db: input.env.APP_DB,
 					stableUserId: user.org_id,
 					row: user,
 					now: input.now,
-				}),
-			)
+				})
 			const { plan, ladder } = effective
 			const consumption = yield* readAdminEntitlementConsumption({
 				env: input.env,
@@ -562,14 +559,12 @@ const buildEntitlementPressurePanel = Effect.fn(
 	yield* Effect.forEach(
 		activeUsers,
 		Effect.fnUntraced(function* (user) {
-			const entitlement = yield* legacy('resolveUserEntitlementFromRow', () =>
-				resolveUserEntitlementFromRow({
+			const entitlement = yield* resolveUserEntitlementFromRow({
 					db: input.env.APP_DB,
 					stableUserId: user.org_id,
 					row: user,
 					now: input.now,
-				}),
-			)
+				})
 			const plan = toAdminPlanName(entitlement.plan)
 			const consumption = yield* readAdminEntitlementConsumption({
 				env: input.env,

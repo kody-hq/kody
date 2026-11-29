@@ -18,7 +18,6 @@ import {
 	bytesToBase64Url,
 } from '@kody-internal/shared/base64.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -118,9 +117,7 @@ export const signLocalExecutePackageBinding = Effect.fn(
 	const body = bytesToBase64Url(
 		new TextEncoder().encode(JSON.stringify(payload)),
 	)
-	const key = yield* legacy('binding.signingKey', () =>
-		signingKey(input.env.SECRET_STORE_KEY),
-	)
+	const key = yield* signingKey(input.env.SECRET_STORE_KEY)
 	const signature = yield* outbound(
 		'binding.sign',
 		() => crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)),
@@ -199,9 +196,7 @@ export const verifyLocalExecutePackageBindingClaims = Effect.fn(
 	const [body, signature, extra] = token.slice(bindingPrefix.length).split('.')
 	if (!body || !signature || extra !== undefined)
 		return yield* Effect.fail(fail())
-	const key = yield* legacy('binding.signingKey', () =>
-		signingKey(input.env.SECRET_STORE_KEY),
-	).pipe(Effect.mapError(fail))
+	const key = yield* signingKey(input.env.SECRET_STORE_KEY).pipe(Effect.mapError(fail))
 	const valid = yield* outbound(
 		'binding.verify',
 		() =>

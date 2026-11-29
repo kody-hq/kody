@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
@@ -120,18 +119,15 @@ function createCapabilityFromTool(input: {
 				// itself is not checked at the door: client callTool sets
 				// serverName to the credential display name, which can differ.
 				if (packageStamp?.packageId) {
-					yield* legacy('assertCredentialUsesDeclared', () =>
-						assertCredentialUsesDeclared({
+					yield* assertCredentialUsesDeclared({
 							env: ctx.env,
 							request: ctx.callerContext.request,
 							orgId: orgUserId,
 							packageId: packageStamp.packageId,
 							references: [{ use: 'key', key: ref.name }],
-						}),
-					)
+						})
 				}
-				const connection = yield* legacy('resolveCredential', () =>
-					resolveCredential({
+				const connection = yield* resolveCredential({
 						env: ctx.env,
 						orgId: orgUserId,
 						actor: ctx.callerContext.request,
@@ -143,14 +139,12 @@ function createCapabilityFromTool(input: {
 							serverName: ref.name,
 							waitUntil: ctx.waitUntil,
 						},
-					}),
-				)
+					})
 				let wrapped: Record<string, unknown> | undefined
 				{
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
-							yield* legacy('callTool', () =>
-								connection.callTool({
+							yield* connection.callTool({
 									toolName: tool.name,
 									args: (args ?? {}) as Record<string, unknown>,
 									accept(raw) {
@@ -159,8 +153,7 @@ function createCapabilityFromTool(input: {
 											label: `${ref.name}:${tool.name}`,
 										})
 									},
-								}),
-							)
+								})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {
@@ -172,13 +165,11 @@ function createCapabilityFromTool(input: {
 						// (auth, schema drift, provider 5xx) stay on mcp-event.
 						if (error instanceof McpCallerError)
 							return yield* Effect.fail(error)
-						const status = yield* legacy('getMcpServerStatus', () =>
-							getMcpServerStatus({
+						const status = yield* getMcpServerStatus({
 								env: ctx.env,
 								userId: orgUserId,
 								ref,
-							}),
-						).pipe(
+							}).pipe(
 							Effect.catch(() =>
 								Effect.try({ try: () => null, catch: (error) => error }),
 							),

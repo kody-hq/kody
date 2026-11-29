@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -25,9 +24,7 @@ const requireGuest = Effect.fn('account.guest-claim.requireGuest')(
 		callerContext: { user?: { userId: string } | null }
 	}) {
 		const user = requireMcpUser(ctx.callerContext as never)
-		const guest = yield* legacy('readGuestAccountByPerson', () =>
-			readGuestAccountByPerson(ctx.env.APP_DB, user.userId),
-		)
+		const guest = yield* readGuestAccountByPerson(ctx.env.APP_DB, user.userId)
 		if (!guest || guest.claimedAt) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -46,9 +43,7 @@ const requireGuestClaimUrl = Effect.fn(
 	baseUrl: string,
 	guest: Effect.Success<ReturnType<typeof requireGuest>>,
 ) {
-	const claimUrl = yield* legacy('readGuestClaimUrl', () =>
-		readGuestClaimUrl(env, baseUrl, guest),
-	)
+	const claimUrl = yield* readGuestClaimUrl(env, baseUrl, guest)
 	if (!claimUrl) {
 		return yield* Effect.fail(new Error('Guest claim link is unavailable.'))
 	}
@@ -132,16 +127,14 @@ export const guestClaimStartCapability = defineDomainCapability(
 					requestUrl: ctx.callerContext.baseUrl,
 				})
 				const claimUrl = yield* requireGuestClaimUrl(ctx.env, baseUrl, guest)
-				const started = yield* legacy('startGuestClaim', () =>
-					startGuestClaim({
+				const started = yield* startGuestClaim({
 						env: ctx.env,
 						guest,
 						email: args.email,
 						username: args.username ?? null,
 						merge: args.merge ?? false,
 						requestUrl: baseUrl,
-					}),
-				).pipe(
+					}).pipe(
 					Effect.catch((error: unknown) =>
 						Effect.try({
 							try: () => asCallerError(error, claimUrl),
@@ -197,15 +190,13 @@ export const guestClaimFinishCapability = defineDomainCapability(
 					env: ctx.env,
 					requestUrl: ctx.callerContext.baseUrl,
 				})
-				const result = yield* legacy('finishGuestClaim', () =>
-					finishGuestClaim({
+				const result = yield* finishGuestClaim({
 						env: ctx.env,
 						guest,
 						code: args.code,
 						baseUrl,
 						method: 'agent',
-					}),
-				).pipe(
+					}).pipe(
 					Effect.catch((error: unknown) =>
 						Effect.gen(function* () {
 							const claimUrl = yield* requireGuestClaimUrl(

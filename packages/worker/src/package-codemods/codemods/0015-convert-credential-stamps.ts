@@ -7,7 +7,6 @@
  * needs_manual skips — never owner contact, never credential value changes.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	convertCredentialStampFiles,
 	credentialStampConvertCodemodId,
@@ -129,12 +128,10 @@ const detectConvertCredentialStamps = Effect.fn(
 	context: PackageCodemodContext,
 ): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
 	const located = locatePackage(files, context)
-	const result = yield* legacy('convertCredentialStampFiles', () =>
-		convertCredentialStampFiles({
+	const result = yield* convertCredentialStampFiles({
 			files: located.files,
 			packageName: context.packageName,
-		}),
-	)
+		})
 	if (result.skippedHoldout) {
 		return [{ path: null, message: credentialStampConvertMessages.holdout }]
 	}
@@ -160,12 +157,10 @@ const transformConvertCredentialStamps = Effect.fn(
 	context: PackageCodemodContext,
 ): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
 	const located = locatePackage(files, context)
-	const result = yield* legacy('convertCredentialStampFiles', () =>
-		convertCredentialStampFiles({
+	const result = yield* convertCredentialStampFiles({
 			files: located.files,
 			packageName: context.packageName,
-		}),
-	)
+		})
 	if (!result.changed || !result.sealReady) {
 		return {
 			files: { ...files },

@@ -1,7 +1,6 @@
 // effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -197,13 +196,11 @@ export const adminPackageProvenanceCapability = defineDomainCapability(
 						ctx,
 						'adminPackageProvenance',
 						Effect.gen(function* () {
-							const result = yield* legacy('loadPackageProvenance', () =>
-								loadPackageProvenance({
+							const result = yield* loadPackageProvenance({
 									env: ctx.env,
 									target,
 									ancestry: args.ancestry ?? null,
-								}),
-							).pipe(
+								}).pipe(
 								Effect.mapError(
 									(error: unknown) =>
 										new Error(`${targetReason} provenance_read_failed`, {

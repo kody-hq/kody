@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	type AuthenticatedAppUser,
 	readAuthenticatedAppUser,
@@ -58,25 +57,17 @@ export const loadConsentContext = Effect.fn(
 	const { env, request, params } = input
 	const authenticated =
 		input.user ??
-		(yield* legacy(
-			'org-mcp-server-authorize.loadConsentContext.readAuthenticatedAppUser',
-			() =>
-				readAuthenticatedAppUser(request, env, {
+		(yield* readAuthenticatedAppUser(request, env, {
 					// Authenticate the person first; params below own resource authorization.
 					resourceRequest: new Request(new URL('/', request.url)),
-				}),
-		))
+				}))
 	if (!authenticated) return { kind: 'signed-out' as const }
 	const resolution =
-		(yield* legacy(
-			'org-mcp-server-authorize.loadConsentContext.loadOrgBindingForSlug',
-			() =>
-				loadOrgBindingForSlug(
+		(yield* loadOrgBindingForSlug(
 					env.APP_DB,
 					authenticated.mcpUser.userId,
 					params.orgSlug,
-				),
-		)) ?? 'denied'
+				)) ?? 'denied'
 	if (
 		input.user &&
 		typeof resolution !== 'string' &&
@@ -99,9 +90,7 @@ export const loadConsentContext = Effect.fn(
 		}),
 	}
 	const outcome1 = yield* Effect.gen(function* () {
-		yield* legacy('org-mcp-server-authorize.loadConsentContext.authorize', () =>
-			authorize({ env, request: user.request }, 'integration:write'),
-		)
+		yield* authorize({ env, request: user.request }, 'integration:write')
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -123,22 +112,15 @@ export const loadConsentContext = Effect.fn(
 		request: user.request,
 		user: user.mcpUser,
 	})
-	const setting = yield* legacy(
-		'org-mcp-server-authorize.loadConsentContext.getMcpServerSettingById',
-		() =>
-			getMcpServerSettingById({
+	const setting = yield* getMcpServerSettingById({
 				env,
 				userId: ownerId,
 				id: params.serverId,
-			}),
-	)
+			})
 	if (!setting)
 		return { kind: 'not-found' as const, title: 'MCP server not found' }
 	const hub = createMcpClientHubClient({ env, userId: ownerId, waitUntil })
-	const pending = yield* legacy(
-		'org-mcp-server-authorize.loadConsentContext.readPendingAuthorization',
-		() => hub.readPendingAuthorization({ serverId: setting.id }),
-	)
+	const pending = yield* hub.readPendingAuthorization({ serverId: setting.id })
 	return {
 		user,
 		orgSlug: resolution.org.slug ?? params.orgSlug,
@@ -189,14 +171,10 @@ export const buildConsentLoaderData = Effect.fn(
 			? {
 					authorizationServerHost: new URL(pending.authorizationUrl).host,
 					clientMode: pending.clientMode,
-					csrfToken: yield* legacy(
-						'org-mcp-server-authorize.buildConsentLoaderData.createMcpServerAuthorizeConsentToken',
-						() =>
-							createMcpServerAuthorizeConsentToken({
+					csrfToken: yield* createMcpServerAuthorizeConsentToken({
 								secret: env.COOKIE_SECRET,
 								binding: consentTokenBinding(context, pending),
 							}),
-					),
 				}
 			: null,
 		error: input.error ?? null,
@@ -258,15 +236,11 @@ export const continueMcpServerAuthorization = Effect.fn(
 	const valid =
 		typeof token === 'string' &&
 		token.length > 0 &&
-		(yield* legacy(
-			'org-mcp-server-authorize.continueMcpServerAuthorization.verifyMcpServerAuthorizeConsentToken',
-			() =>
-				verifyMcpServerAuthorizeConsentToken({
+		(yield* verifyMcpServerAuthorizeConsentToken({
 					secret: env.COOKIE_SECRET,
 					token,
 					binding: consentTokenBinding(context, pending),
-				}),
-		))
+				}))
 	if (!valid) {
 		return operationResult(
 			{
@@ -306,14 +280,10 @@ export const continueMcpServerAuthorization = Effect.fn(
 		env,
 		userId: context.user.request.org.id,
 	})
-	const bound = yield* legacy(
-		'org-mcp-server-authorize.continueMcpServerAuthorization.bindOAuthAttemptActor',
-		() =>
-			hub.bindOAuthAttemptActor({
+	const bound = yield* hub.bindOAuthAttemptActor({
 				serverId: context.setting.id,
 				actor,
-			}),
-	).pipe(Effect.catch(() => Effect.succeed({ ok: false as const })))
+			}).pipe(Effect.catch(() => Effect.succeed({ ok: false as const })))
 	if (!bound.ok) {
 		return operationResult(
 			{

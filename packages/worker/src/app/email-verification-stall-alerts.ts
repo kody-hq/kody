@@ -1,7 +1,6 @@
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -95,10 +94,7 @@ export const checkEmailVerificationStallsAndNotify = Effect.fn(
 			? `/admin/users/${stableUserId}`
 			: '/admin/users'
 		yield* Effect.gen(function* () {
-			yield* legacy(
-				'email-verification-stall-alerts.dispatchUserEmailVerificationStalledSubscriptionEvent',
-				() =>
-					dispatchUserEmailVerificationStalledSubscriptionEvent({
+			yield* dispatchUserEmailVerificationStalledSubscriptionEvent({
 						env: input.env as Pick<
 							Env,
 							'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
@@ -117,8 +113,7 @@ export const checkEmailVerificationStallsAndNotify = Effect.fn(
 							}),
 							occurredAt: observedAt,
 						}),
-					}),
-			)
+					})
 			notified += 1
 		}).pipe(
 			Effect.catchCause((caughtCause) =>

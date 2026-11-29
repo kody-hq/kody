@@ -157,9 +157,7 @@ export const collectLocalExecutePackageGraphImports = Effect.fn(
 )(function* (code: string) {
 	yield* assertNoLiteralDynamicSavedPackageImports(code)
 	const imports = uniqueSpecifiers(
-		(yield* legacy('collectStaticKodyPackageImportsFromFiles', () =>
-			collectStaticKodyPackageImportsFromFiles({ 'entry.ts': code }),
-		)).map((entry) => entry.specifier),
+		(yield* collectStaticKodyPackageImportsFromFiles({ 'entry.ts': code })).map((entry) => entry.specifier),
 	)
 	// Cached graphs skip the build's source checks, so check the entry here.
 	yield* assertNoKodyVirtualModuleReference('entry.ts', code).pipe(
@@ -211,9 +209,7 @@ export const buildUnsignedLocalExecutePackageGraph = Effect.fn(
 	const {
 		rewriteInlinedLocalExecuteBundleSource,
 		createLocalExecutePackageRuntimeModuleSource,
-	} = yield* legacy('loadLocalExecuteRuntimeSupport', () =>
-		loadLocalExecuteRuntimeSupport(),
-	)
+	} = yield* loadLocalExecuteRuntimeSupport()
 
 	const prepared = yield* prepareKodyGraphFiles({
 		env: input.env,
@@ -376,16 +372,12 @@ export const buildUnsignedLocalExecutePackageGraph = Effect.fn(
 		const packageId =
 			packageIdByModulePath.get(modulePath) ??
 			packageIdForModulePath(modulePath, packageIdsByPrefix)
-		const rewritten = yield* legacy(
-			'rewriteLocalExecuteModuleForSecretAwareFetch',
-			() =>
-				rewriteLocalExecuteModuleForSecretAwareFetch({
+		const rewritten = yield* rewriteLocalExecuteModuleForSecretAwareFetch({
 					modulePath,
 					source,
 					primaryRuntimePath,
 					packageId,
-				}),
-		)
+				})
 		if (rewritten.rewritten) {
 			modulesByName.set(modulePath, rewritten.source)
 		}
@@ -479,9 +471,7 @@ export const buildUnsignedLocalExecutePackageGraph = Effect.fn(
 const describeLocalExecuteWasm = Effect.fn(
 	'local-execute-package-graph.describeLocalExecuteWasm',
 )(function* (env: Env, bytes: Uint8Array) {
-	const sha256 = yield* legacy('sha256Hex', () =>
-		sha256Hex(bytes as Uint8Array<ArrayBuffer>),
-	)
+	const sha256 = yield* sha256Hex(bytes as Uint8Array<ArrayBuffer>)
 	const stored = yield* r2('packageWasm.head', () =>
 		getPackageWasmBucket(env).head(buildPackageWasmR2Key(sha256)),
 	).pipe(Effect.mapError(outboundCause))
@@ -509,10 +499,7 @@ export const signLocalExecutePackageGraph = Effect.fn(
 	subject: { org: string; actor: string | null }
 }) {
 	const { graph } = input
-	const { createLocalExecuteRuntimeShimSource } = yield* legacy(
-		'loadLocalExecuteRuntimeSupport',
-		() => loadLocalExecuteRuntimeSupport(),
-	)
+	const { createLocalExecuteRuntimeShimSource } = yield* loadLocalExecuteRuntimeSupport()
 	const packageBindings = yield* signLocalExecutePackageBindings({
 		env: input.env,
 		packageIds: graph.graphPackageIds,

@@ -176,9 +176,7 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 		}>,
 	) {
 		const { credential } = call
-		const lookup = yield* legacy('findStoredCredential', () =>
-			findStoredCredential(call, credential.credentialId),
-		)
+		const lookup = yield* findStoredCredential(call, credential.credentialId)
 		let inject: CredentialInject | null = null
 		let placeBody: PrepareBodyPlacement | null = null
 		let placePath: ReturnType<typeof preparePathPlacement> | null = null
@@ -236,22 +234,18 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 		})
 		return {
 			authorize: Effect.fn('client-resolver.authorize')(function* () {
-				const found = yield* legacy('authorizeStoredCredential', () =>
-					authorizeStoredCredential(
+				const found = yield* authorizeStoredCredential(
 						call,
 						credential.credentialId,
 						lookup,
 						'secret',
-					),
-				)
+					)
 				assertRequestOnHosts(
 					found.allowedHosts,
 					credential.requestUrl,
 					'This credential',
 				)
-				readValue = yield* legacy('prepareVaultItemRead', () =>
-					prepareVaultItemRead(call, found, lookup!.readValue),
-				)
+				readValue = yield* prepareVaultItemRead(call, found, lookup!.readValue)
 				inject = readCredentialInject(found.injectJson)
 				if (!inject) {
 					return yield* Effect.fail(
@@ -340,9 +334,7 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 							subject.name = 'composition'
 							connections.set(site.credentialId, handle.apply)
 						} else {
-							const login = yield* legacy('findStoredCredential', () =>
-								findStoredCredential(call, site.credentialId),
-							)
+							const login = yield* findStoredCredential(call, site.credentialId)
 							if (
 								login?.found.ownerId !== found.ownerId ||
 								(login.found.packageId !== null &&
@@ -385,17 +377,13 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 							companions: undefined,
 						}
 						;(call.subject.companions ??= []).push(memberSubject)
-						const other = yield* legacy('findStoredCredential', () =>
-							findStoredCredential(call, id),
-						)
-						const member = yield* legacy('authorizeStoredCredential', () =>
-							authorizeStoredCredential(
+						const other = yield* findStoredCredential(call, id)
+						const member = yield* authorizeStoredCredential(
 								{ ...call, subject: memberSubject },
 								id,
 								other,
 								'secret',
-							),
-						)
+							)
 						memberSubject.name = 'composition'
 						if (
 							member.ownerId !== found.ownerId ||
@@ -419,9 +407,7 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 						yield* assertFill(member, sites, true)
 						members.set(
 							id,
-							yield* legacy('prepareVaultItemRead', () =>
-								prepareVaultItemRead(call, member, other!.readValue),
-							),
+							yield* prepareVaultItemRead(call, member, other!.readValue),
 						)
 					}
 					return
@@ -506,9 +492,7 @@ const findOauthConnection = Effect.fn('client-resolver.findOauthConnection')(
 		if (org) return { owner: input.orgId, connection: org }
 		const person = input.actor?.actor?.userId
 		if (!person) return null
-		const owner = yield* legacy('loadPersonalOrgIdForPerson', () =>
-			loadPersonalOrgIdForPerson(input.env.APP_DB, person),
-		)
+		const owner = yield* loadPersonalOrgIdForPerson(input.env.APP_DB, person)
 		const personal = yield* findCredentialById({
 			db: input.env.APP_DB,
 			ownerId: owner,
@@ -562,13 +546,11 @@ const authorizeOauthConnection = Effect.fn(
 const assertConnectionUnchanged = Effect.fn(
 	'client-resolver.assertConnectionUnchanged',
 )(function* (call: ResolverCall, found: OauthConnection) {
-	const current = yield* legacy('findIntegrationCredentialId', () =>
-		findIntegrationCredentialId({
+	const current = yield* findIntegrationCredentialId({
 			env: call.input.env,
 			userId: found.owner,
 			name: found.connection.name,
-		}),
-	)
+		})
 	if (current !== found.connection.id) {
 		return yield* Effect.fail(
 			new Error(
@@ -592,13 +574,11 @@ function oauthHandle(
 			)
 		}),
 		apply: Effect.fn('client-resolver.apply')(function* () {
-			const resolved = yield* legacy('resolveIntegrationAccessToken', () =>
-				resolveIntegrationAccessToken({
+			const resolved = yield* resolveIntegrationAccessToken({
 					env: call.input.env,
 					userId: found!.owner,
 					name: found!.connection.name,
-				}),
-			)
+				})
 			yield* assertConnectionUnchanged(call, found!)
 			if (!resolved?.accessToken) {
 				return yield* Effect.fail(
@@ -662,15 +642,13 @@ export const clientOauthRefreshResolver: CredentialResolver<'client-oauth-refres
 				authorize: () => authorizeOauthConnection(call, found),
 				apply: Effect.fn('client-resolver.apply')(function* () {
 					yield* assertConnectionUnchanged(call, found!)
-					const result = yield* legacy('refreshIntegrationTokens', () =>
-						refreshIntegrationTokens({
+					const result = yield* refreshIntegrationTokens({
 							env: call.input.env,
 							userId: found!.owner,
 							userEmail: call.credential.userEmail,
 							name: found!.connection.name,
 							waitUntil: call.credential.waitUntil,
-						}),
-					)
+						})
 					yield* assertConnectionUnchanged(call, found!)
 					return { refreshed: result.refreshed }
 				}),

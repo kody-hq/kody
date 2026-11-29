@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { readSignupOrgSlug } from '#worker/orgs/signup-org-slug.ts'
 import { buildIntegrationAccountUrl } from './account-identity.ts'
@@ -95,9 +94,7 @@ export const assertCanUseIntegration = Effect.fn(
 	if (joined.connection.allowedPackageIds.includes(packageId)) return
 	const orgSlug =
 		input.orgSlug ??
-		(yield* legacy('orgs.readSignupOrgSlug', () =>
-			readSignupOrgSlug(input.env.APP_DB, input.userId),
-		))
+		(yield* readSignupOrgSlug(input.env.APP_DB, input.userId))
 	const approvalUrl = buildIntegrationPackageApprovalUrl({
 		baseUrl: input.baseUrl,
 		orgSlug,

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -57,18 +56,14 @@ export const webhookListCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
-				const { webhooks, orphanedEndpoints } = yield* legacy(
-					'listWebhooksForUser',
-					() =>
-						listWebhooksForUser({
+				const { webhooks, orphanedEndpoints } = yield* listWebhooksForUser({
 							env: ctx.env,
 							request: requireMcpRequest(ctx.callerContext),
 							baseUrl: ctx.callerContext.baseUrl,
 							userId: ownerIdFromCaller(ctx.callerContext),
 							packageId: args.packageId,
 							kodyId: args.kodyId,
-						}),
-				)
+						})
 				return {
 					webhooks: webhooks.map(toListedWebhookCapability),
 					orphaned_endpoints: orphanedEndpoints.map(

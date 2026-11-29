@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { getStartRequestEnv } from './request-env.ts'
 
@@ -47,12 +46,8 @@ export const loadOAuthPage = createServerFn({ method: 'GET' })
 				const bindings = getStartRequestEnv()
 				const request = getRequest()
 				const url = new URL(`/oauth/authorize${search}`, request.url)
-				const result = yield* legacy('loadOAuthAuthorizeData', () =>
-					loadOAuthAuthorizeData(request, bindings, url),
-				)
-				const { session, setCookie } = yield* legacy('loadSessionInfo', () =>
-					loadSessionInfo(request, bindings),
-				)
+				const result = yield* loadOAuthAuthorizeData(request, bindings, url)
+				const { session, setCookie } = yield* loadSessionInfo(request, bindings)
 				const cookies = [...result.setCookies, setCookie].filter(
 					(cookie): cookie is string => Boolean(cookie),
 				)

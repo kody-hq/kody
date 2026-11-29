@@ -1,7 +1,6 @@
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -46,23 +45,17 @@ const resolveRequestedApp = Effect.fn('app-visit-target.resolveRequestedApp')(
 	): Effect.fn.Return<AppAddress & { label: string }, unknown> {
 		const { app } = args
 		if (app !== undefined) {
-			const address = yield* legacy('resolveAppAddress', () =>
-				resolveAppAddress({
+			const address = yield* resolveAppAddress({
 					env: ctx.env,
 					address: app,
 					appBaseUrl: ctx.callerContext.baseUrl,
-				}),
-			)
+				})
 			return { ...address, label: `at "${args.app}"` }
 		}
 		const label = `with package_id "${args.package_id}"`
-		const saved = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
-			getSavedPackageByIdInAnyOrg(ctx.env.APP_DB, args.package_id ?? ''),
-		)
+		const saved = yield* getSavedPackageByIdInAnyOrg(ctx.env.APP_DB, args.package_id ?? '')
 		const org = saved
-			? yield* legacy('getOrgById', () =>
-					getOrgById(ctx.env.APP_DB, saved.userId),
-				)
+			? yield* getOrgById(ctx.env.APP_DB, saved.userId)
 			: null
 		if (!saved || !org) return yield* Effect.fail(appNotFound(label))
 		return {
@@ -133,14 +126,12 @@ export const resolveAppVisitTarget = Effect.fn(
 	)
 	const restPathOnly = restPath.split(/[?#]/, 1)[0] || '/'
 
-	const visit = yield* legacy('authorizeAppVisit', () =>
-		authorizeAppVisit({
+	const visit = yield* authorizeAppVisit({
 			env: ctx.env,
 			callerRequest,
 			ownerHandle: requested.ownerHandle,
 			appSlug: requested.appSlug,
-		}),
-	)
+		})
 	if (visit.kind === 'not-found')
 		return yield* Effect.fail(appNotFound(requested.label))
 	if (visit.kind === 'forbidden') {

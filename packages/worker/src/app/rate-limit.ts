@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -71,9 +70,7 @@ const checkBoundRateLimit = Effect.fn('rate-limit.checkBoundRateLimit')(
 		config: RateLimitConfig,
 	): Effect.fn.Return<RateLimitResult, unknown> {
 		if (!limiter) {
-			return yield* legacy('rate-limit.checkRateLimit', () =>
-				checkRateLimit(db, key, config),
-			)
+			return yield* checkRateLimit(db, key, config)
 		}
 		const result = yield* outbound(
 			'rate-limit.checkBoundRateLimit.limit',

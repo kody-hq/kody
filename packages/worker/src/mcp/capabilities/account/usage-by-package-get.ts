@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import {
@@ -154,16 +153,13 @@ export const usageByPackageGetCapability = defineDomainCapability(
 					ownerId === personalOrgIdForPerson(user)
 						? null
 						: ctx.callerContext.request?.org.slug?.trim() || null
-				const entitlement = yield* legacy('getUserEntitlement', () =>
-					getUserEntitlement(db, {
+				const entitlement = yield* getUserEntitlement(db, {
 						userId: ownerId,
 						email: entitlementEmailForOwner(ctx.callerContext, ownerId),
-					}),
-				)
+					})
 				const [computeOverage, username] = yield* Effect.all(
 					[
-						legacy('readAccountComputeOverage', () =>
-							readAccountComputeOverage({
+						readAccountComputeOverage({
 								db,
 								stableUserId: ownerId,
 								plan: entitlement.plan,
@@ -172,16 +168,13 @@ export const usageByPackageGetCapability = defineDomainCapability(
 								limitOverrides: entitlement.limitOverrides,
 								now,
 							}),
-						),
 						teamSlug !== null
 							? Effect.succeed(teamSlug)
-							: legacy('resolvePublicUsername', () =>
-									resolvePublicUsername({
+							: resolvePublicUsername({
 										db,
 										username: user.username,
 										email: user.email,
 									}),
-								),
 					],
 					{ concurrency: 'unbounded' },
 				)
@@ -192,15 +185,13 @@ export const usageByPackageGetCapability = defineDomainCapability(
 						),
 					)
 				}
-				const breakdown = yield* legacy('loadCreditAttributionBreakdown', () =>
-					loadCreditAttributionBreakdown({
+				const breakdown = yield* loadCreditAttributionBreakdown({
 						db,
 						stableUserId: ownerId,
 						username,
 						computeOverage,
 						now,
-					}),
-				)
+					})
 				const packageId = args.packageId
 				if (!packageId) return breakdown
 				const row = creditAttributionForPackage(breakdown, packageId)

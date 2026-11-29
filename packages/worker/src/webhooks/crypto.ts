@@ -1,6 +1,5 @@
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	base64ToBytes,
@@ -22,7 +21,7 @@ const unixIntegerPattern = /^\d+$/
 export const hashWebhookUrlSecret = Effect.fn(
 	'webhooks.crypto.hashWebhookUrlSecret',
 )(function* (secret: string) {
-	return yield* legacy('shared.sha256Hex', () => sha256Hex(secret))
+	return yield* sha256Hex(secret)
 })
 
 export const generateWebhookUrlSecret = Effect.fn(
@@ -36,9 +35,7 @@ export const webhookUrlSecretMatches = Effect.fn(
 	'webhooks.crypto.webhookUrlSecretMatches',
 )(function* (input: { candidate: string; storedHash: string }) {
 	const candidateHash = yield* hashWebhookUrlSecret(input.candidate)
-	return yield* legacy('shared.timingSafeEqualString', () =>
-		timingSafeEqualString(candidateHash, input.storedHash),
-	)
+	return yield* timingSafeEqualString(candidateHash, input.storedHash)
 })
 
 /**
@@ -147,9 +144,7 @@ export const verifyWebhookHmacSignature = Effect.fn(
 		encoding: input.encoding,
 		prefix: input.prefix,
 	})
-	return yield* legacy('shared.timingSafeEqualString', () =>
-		timingSafeEqualString(expected, input.provided.trim()),
-	)
+	return yield* timingSafeEqualString(expected, input.provided.trim())
 })
 
 export const verifyStandardWebhookSignature = Effect.fn(
@@ -200,9 +195,7 @@ export const verifyStandardWebhookSignature = Effect.fn(
 	const matches = yield* Effect.forEach(
 		signatures,
 		(signature) =>
-			legacy('shared.timingSafeEqualString', () =>
-				timingSafeEqualString(expected, signature),
-			),
+			timingSafeEqualString(expected, signature),
 		{ concurrency: 'unbounded' },
 	)
 	return matches.includes(true)
@@ -252,11 +245,9 @@ export const buildWebhookDeliveryIdempotencyKey = Effect.fn(
 	webhookName: string
 	deliveryId: string
 }) {
-	return yield* legacy('shared.sha256Hex', () =>
-		sha256Hex(
+	return yield* sha256Hex(
 			`${input.userId}${input.packageId}${input.webhookName}${input.deliveryId}`,
-		),
-	)
+		)
 })
 
 export function isWebhookTimestampWithinTolerance(input: {

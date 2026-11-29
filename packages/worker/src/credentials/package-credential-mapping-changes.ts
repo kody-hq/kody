@@ -2,7 +2,6 @@ import * as Schedule from 'effect/Schedule'
 import * as Result from 'effect/Result'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * The one validator and writer for credential mapping edits: the package
  * Credentials tabs (POST credentials.json) and the approval page's Approve
@@ -677,8 +676,7 @@ export const writeMappingChanges = Effect.fn(
 			const email =
 				trigger.kind === 'subscription' &&
 				isInboundEmailApprovalTopic(trigger.name)
-			const plan = yield* legacy('planTriggerEnablementForCaller', () =>
-				planTriggerEnablementForCaller({
+			const plan = yield* planTriggerEnablementForCaller({
 					env: scope.env,
 					baseUrl: scope.baseUrl,
 					request: scope.request,
@@ -691,8 +689,7 @@ export const writeMappingChanges = Effect.fn(
 						? { endpointId: trigger.instanceId }
 						: {}),
 					...(email ? { sender: options.sender ?? null } : {}),
-				}),
-			).pipe(
+				}).pipe(
 				Effect.mapError((error) =>
 					isMappingWriteRefusal(error)
 						? new MappingWriteRefused(change, error.code, error.message)
@@ -775,8 +772,7 @@ export const writeMappingChanges = Effect.fn(
 				),
 			)
 		}
-		yield* legacy('runNewEnablementPlans', () =>
-			runNewEnablementPlans({
+		yield* runNewEnablementPlans({
 				db,
 				plans: newEnablements,
 				before: guards,
@@ -785,8 +781,7 @@ export const writeMappingChanges = Effect.fn(
 					...auditPlans.map((plan) => orgAuditOutboxInsertStatement(db, plan)),
 					...(options.also ?? []),
 				],
-			}),
-		).pipe(
+			}).pipe(
 			Effect.mapError((error) => {
 				if (isMappingWriteRefusal(error)) {
 					return new MappingWriteRefused(null, error.code, error.message)
@@ -799,9 +794,7 @@ export const writeMappingChanges = Effect.fn(
 		)
 		if (statements.length > 0) noteCredentialMappingWritesCommitted(db)
 		for (const plan of auditPlans) {
-			yield* legacy('commitOrgAuditOutbox', () =>
-				commitOrgAuditOutbox({ ...audit, appDb: db }, plan),
-			)
+			yield* commitOrgAuditOutbox({ ...audit, appDb: db }, plan)
 		}
 		return [...enabledIds, ...newInstanceIds]
 			.filter(([trigger]) => trigger.kind === 'cron')
@@ -825,14 +818,12 @@ export const writeMappingChanges = Effect.fn(
 		),
 	)
 	// Arming is best-effort; retrying the committed write could create a second enablement.
-	yield* legacy('armCronJobsForCallerEnablementIds', () =>
-		armCronJobsForCallerEnablementIds({
+	yield* armCronJobsForCallerEnablementIds({
 			env: scope.env,
 			request: scope.request,
 			orgId: scope.savedPackage.userId,
 			enablementIds: cronEnablementIds,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.error('credential mapping: arming cron jobs failed', {

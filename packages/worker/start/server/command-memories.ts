@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerOnlyFn } from '@tanstack/react-start'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { loadScopedCollection } from './collection-context.ts'
@@ -17,9 +16,7 @@ export const loadCommandMemories = createServerOnlyFn(
 				request: user.request,
 				user: user.mcpUser,
 			})
-			return yield* legacy('searchMemoryMetadata', () =>
-				searchMemoryMetadata(bindings.APP_DB, ownerId, query, preferredIds),
-			)
+			return yield* searchMemoryMetadata(bindings.APP_DB, ownerId, query, preferredIds)
 		},
 	),
 )

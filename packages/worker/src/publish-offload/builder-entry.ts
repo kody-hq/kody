@@ -81,14 +81,12 @@ export const buildPublishTargets = Effect.fn(
 	}
 	const sourceFiles = tree.sourceFiles
 	const manifest = parseAuthoredPackageJson({ content: manifestSource })
-	const typecheck = yield* legacy('repo.runPackageTypecheckForSourceTree', () =>
-		runPackageTypecheckForSourceTree({
+	const typecheck = yield* runPackageTypecheckForSourceTree({
 			sourceFiles,
 			manifest: manifest as Parameters<
 				typeof runPackageTypecheckForSourceTree
 			>[0]['manifest'],
-		}),
-	)
+		})
 	if (!typecheck.ok) {
 		return yield* Effect.fail(
 			new Error(`Typecheck failed:\n${typecheck.message}`),
@@ -131,14 +129,10 @@ export const buildPublishTargets = Effect.fn(
 	}
 	const built = []
 	for (const target of targets) {
-		const bundle = yield* legacy(
-			'published-bundle-artifact-persist.buildPublishedPackageArtifactTargetBundle',
-			() =>
-				buildPublishedPackageArtifactTargetBundle({
+		const bundle = yield* buildPublishedPackageArtifactTargetBundle({
 					...builders,
 					target,
-				}),
-		)
+				})
 		built.push({
 			target,
 			mainModule: bundle.mainModule,

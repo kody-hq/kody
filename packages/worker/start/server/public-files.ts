@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { fileIdSchema } from '#universal/files.ts'
@@ -42,15 +41,13 @@ export const loadPublicFile = createServerFn({ method: 'GET' })
 				setResponseHeader('Referrer-Policy', 'no-referrer')
 				return yield* Effect.catchCause(
 					Effect.gen(function* () {
-						const result = yield* legacy('publicFileScope', () =>
-							publicFileScope(
+						const result = yield* publicFileScope(
 								getStartRequestEnv(),
 								data.orgSlug,
 								data.rootId,
 								data.token,
 								data.itemId,
-							),
-						)
+							)
 						const file = result.file
 						return {
 							ok: true as const,
@@ -108,13 +105,11 @@ export const setFilePublicLink = createServerFn({ method: 'POST' })
 					{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
 					(context) =>
 						Effect.gen(function* () {
-							return yield* legacy('changeFilePublicLink', () =>
-								changeFilePublicLink(
+							return yield* changeFilePublicLink(
 									websiteCapabilityContext(context),
 									data.fileId,
 									data.enabled,
-								),
-							)
+								)
 						}),
 				)
 			}),

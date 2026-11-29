@@ -55,13 +55,11 @@ export const resolveCurrentDynamicPackageArtifact = Effect.fn(
 	}
 	const parsed = parseKodyPackageSpecifier(input.specifier)
 	assertNotSealedSecretProviderExport(parsed.exportName)
-	const resolution = yield* legacy('resolveSavedPackageImport', () =>
-		resolveSavedPackageImport({
+	const resolution = yield* resolveSavedPackageImport({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			specifier: parsed,
-		}),
-	)
+		})
 	if (!resolution) {
 		return yield* Effect.fail(
 			new Error(
@@ -70,14 +68,12 @@ export const resolveCurrentDynamicPackageArtifact = Effect.fn(
 		)
 	}
 	const { row } = resolution
-	const loaded = yield* legacy('loadServingPackageSourceBySourceId', () =>
-		loadServingPackageSourceBySourceId({
+	const loaded = yield* loadServingPackageSourceBySourceId({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			userId: input.userId,
 			sourceId: row.sourceId,
-		}),
-	)
+		})
 	if (!loaded.source.published_commit) {
 		return yield* Effect.fail(
 			new Error(
@@ -90,10 +86,7 @@ export const resolveCurrentDynamicPackageArtifact = Effect.fn(
 		manifest: loaded.manifest,
 		exportName,
 	})
-	const loadedArtifact = yield* legacy(
-		'loadPublishedBundleArtifactByIdentity',
-		() =>
-			loadPublishedBundleArtifactByIdentity({
+	const loadedArtifact = yield* loadPublishedBundleArtifactByIdentity({
 				env: input.env,
 				userId: input.userId,
 				sourceId: row.sourceId,
@@ -101,17 +94,14 @@ export const resolveCurrentDynamicPackageArtifact = Effect.fn(
 				artifactName: exportName,
 				entryPoint,
 				commit: servingArtifactCommitForSource(loaded.source),
-			}),
-	)
+			})
 	const artifact = loadedArtifact?.artifact
 	if (
 		artifact &&
-		!(yield* legacy('publishedArtifactNeedsPackageBindingRebuild', () =>
-			publishedArtifactNeedsPackageBindingRebuild({
+		!(yield* publishedArtifactNeedsPackageBindingRebuild({
 				artifact,
 				sourceFiles: loaded.files,
-			}),
-		))
+			}))
 	) {
 		return artifact
 	}
@@ -127,8 +117,7 @@ export const resolveCurrentDynamicPackageArtifact = Effect.fn(
 		entryPoint,
 		rootPackageId: row.id,
 	})
-	yield* legacy('persistPublishedBundleArtifact', () =>
-		persistPublishedBundleArtifact({
+	yield* persistPublishedBundleArtifact({
 			env: input.env,
 			userId: input.userId,
 			source: loaded.source,
@@ -144,8 +133,7 @@ export const resolveCurrentDynamicPackageArtifact = Effect.fn(
 				kodyId: row.kodyId,
 				sourceId: row.sourceId,
 			},
-		}),
-	)
+		})
 	return yield* createPublishedBundleArtifact({
 		kind: 'importable-module',
 		artifactName: exportName,

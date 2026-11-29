@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { secretAuthorityHeaderName } from '#mcp/secrets/secret-authority.ts'
@@ -178,8 +177,7 @@ export const runCapabilityProxyGatewayFetch = Effect.fn(
 			: call.request.body
 	const headers = new Headers(call.request.headers)
 	headers.delete(secretAuthorityHeaderName)
-	const response = yield* legacy('open-api.executeGatewayFetch', () =>
-		executeGatewayFetch({
+	const response = yield* executeGatewayFetch({
 			env: input.ctx.env,
 			props: {
 				baseUrl: input.ctx.callerContext.baseUrl,
@@ -201,7 +199,6 @@ export const runCapabilityProxyGatewayFetch = Effect.fn(
 				body: requestBody,
 			}),
 			...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
-		}),
-	)
+		})
 	return yield* serializeAuthenticatedFetchResponse(response)
 })

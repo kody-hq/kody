@@ -5,7 +5,6 @@ import type {
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -78,21 +77,17 @@ const repoShowPublishNoteEffect = Effect.fn(
 	args: InferCapabilitySchema<typeof inputSchema>,
 	ctx: CapabilityContext,
 ) {
-	const owner = yield* legacy('resolvePackageOwnerContext', () =>
-		resolvePackageOwnerContext(ctx.env, {
+	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 			user: requireMcpUser(ctx.callerContext),
 			request: requireMcpRequest(ctx.callerContext),
-		}),
-	)
+		})
 	const sourceId = args.source_id
 	const source =
 		sourceId !== undefined
-			? yield* legacy('getEntitySourceByIdForUser', () =>
-					getEntitySourceByIdForUser(ctx.env.APP_DB, {
+			? yield* getEntitySourceByIdForUser(ctx.env.APP_DB, {
 						id: sourceId,
 						userId: owner.ownerUserId,
-					}),
-				)
+					})
 			: (yield* resolveOwnedPackageSource({
 					db: ctx.env.APP_DB,
 					userId: owner.ownerUserId,
@@ -108,16 +103,14 @@ const repoShowPublishNoteEffect = Effect.fn(
 		)
 	}
 	if (source.entity_kind === 'package') {
-		yield* legacy('authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env: ctx.env, request: ctx.callerContext.request },
 				'package:read',
 				packageResource({
 					id: source.entity_id,
 					userId: source.user_id,
 				}),
-			),
-		)
+			)
 	}
 	const commit = args.commit ?? source.published_commit
 	if (!commit) {
@@ -127,13 +120,11 @@ const repoShowPublishNoteEffect = Effect.fn(
 			),
 		)
 	}
-	const result = yield* legacy('readPublishGitNoteFromArtifactsRepo', () =>
-		readPublishGitNoteFromArtifactsRepo({
+	const result = yield* readPublishGitNoteFromArtifactsRepo({
 			env: ctx.env,
 			repoId: source.repo_id,
 			commitOid: commit,
-		}),
-	)
+		})
 	return {
 		found: result.found,
 		commit: result.commit,

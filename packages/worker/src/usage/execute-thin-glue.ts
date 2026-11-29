@@ -15,7 +15,6 @@
  * Unparseable source returns `null` rather than guessing.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { collectLiteralImportNodes } from '#worker/package-runtime/import-specifiers.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 
@@ -69,10 +68,7 @@ function isKodyPackageSpecifier(specifier: string) {
 const getProgramBody = Effect.fn('execute-thin-glue.getProgramBody')(function* (
 	source: string,
 ) {
-	const parsed = (yield* legacy(
-		'execute-thin-glue.getProgramBody.parseModuleSource',
-		() => parseModuleSource(source),
-	)) as unknown as ModuleAstNode
+	const parsed = (yield* parseModuleSource(source)) as unknown as ModuleAstNode
 	const program = parsed.program as { body?: Array<ModuleAstNode> } | undefined
 	const body =
 		program?.body ?? (parsed.body as Array<ModuleAstNode> | undefined)
@@ -104,10 +100,7 @@ const collectPackageImportCount = Effect.fn(
 	'execute-thin-glue.collectPackageImportCount',
 )(function* (source: string) {
 	const specifiers = new Set<string>()
-	for (const node of yield* legacy(
-		'execute-thin-glue.collectPackageImportCount.collectLiteralImportNodes',
-		() => collectLiteralImportNodes(source),
-	)) {
+	for (const node of yield* collectLiteralImportNodes(source)) {
 		if (node.kind !== 'static') continue
 		if (!isKodyPackageSpecifier(node.specifier)) continue
 		specifiers.add(node.specifier)

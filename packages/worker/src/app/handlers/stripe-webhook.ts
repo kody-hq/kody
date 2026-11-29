@@ -1,7 +1,6 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { jsonResponse } from '#worker/json-response.ts'
 import { handleStripeWebhookRequest } from '#worker/billing/stripe-webhooks.ts'
 
@@ -19,10 +18,7 @@ export function createStripeWebhookHandler(env: Env) {
 						405,
 					)
 				}
-				const result = yield* legacy(
-					'stripe-webhook.createStripeWebhookHandler.handleStripeWebhookRequest',
-					() => handleStripeWebhookRequest({ env, request }),
-				)
+				const result = yield* handleStripeWebhookRequest({ env, request })
 				return jsonResponse(result.body, result.status)
 			}),
 		)

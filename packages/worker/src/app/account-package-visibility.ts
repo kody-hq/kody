@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { loadWritableAccountSavedPackage } from '#app/account-package-write-access.ts'
 import {
@@ -78,15 +77,13 @@ export const setAccountPackageVisibility = Effect.fn(
 			// First publish and explicit visibility-public refresh call
 			// publishCommunityListing. Promote also syncs an active listing via
 			// finalizePublishedEntitySource.
-			yield* legacy('account-package-visibility.publishCommunityListing', () =>
-				publishCommunityListing({
+			yield* publishCommunityListing({
 					env: input.env,
 					baseUrl: new URL(input.request.url).origin,
 					userId: ownerUserId,
 					actorUserId,
 					packageId,
-				}),
-			)
+				})
 		} else if (visibility === 'private' && !savedPackage.isPrivate) {
 			if (confirmName !== savedPackage.kodyId) {
 				return {
@@ -100,36 +97,24 @@ export const setAccountPackageVisibility = Effect.fn(
 					),
 				} as const
 			}
-			const listing = yield* legacy(
-				'account-package-visibility.getCommunityListingByOwnerAndPackage',
-				() =>
-					getCommunityListingByOwnerAndPackage(input.env.APP_DB, {
+			const listing = yield* getCommunityListingByOwnerAndPackage(input.env.APP_DB, {
 						ownerUserId,
 						packageId,
-					}),
-			)
+					})
 			if (listing && listing.status === 'active') {
-				yield* legacy(
-					'account-package-visibility.unpublishCommunityListing',
-					() =>
-						unpublishCommunityListing({
+				yield* unpublishCommunityListing({
 							env: input.env,
 							userId: ownerUserId,
 							actorUserId,
 							listingId: listing.id,
-						}),
-				)
+						})
 			} else {
-				const changed = yield* legacy(
-					'account-package-visibility.updateSavedPackage',
-					() =>
-						updateSavedPackage(input.env.APP_DB, {
+				const changed = yield* updateSavedPackage(input.env.APP_DB, {
 							userId: ownerUserId,
 							packageId,
 							isPrivate: true,
 							audit: optionalOrgAuditWriter(input.env, input.user.request),
-						}),
-				)
+						})
 				if (!changed) {
 					return {
 						kind: 'return',

@@ -6,7 +6,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	OwnerId,
@@ -90,14 +89,10 @@ const expandGrantSubjectsToPersonIds = Effect.fn(
 	if (input.subjectType === 'user') return [input.subjectId]
 	if (input.subjectType === 'org') {
 		if (input.subjectId !== input.orgId) return [] as Array<string>
-		const members = yield* legacy('orgs.listOrgMembers', () =>
-			listOrgMembers(input.db, input.orgId),
-		)
+		const members = yield* listOrgMembers(input.db, input.orgId)
 		return members.map((member) => member.userId)
 	}
-	const members = yield* legacy('orgs.listTeamMembers', () =>
-		listTeamMembers(input.db, input.orgId, input.subjectId),
-	)
+	const members = yield* listTeamMembers(input.db, input.orgId, input.subjectId)
 	return members.map((member) => member.userId)
 })
 
@@ -110,23 +105,19 @@ export const listMemoryReadersForOrgMemory = Effect.fn(
 	'memory-personalize.listMemoryReadersForOrgMemory',
 )(function* (input: { db: D1Database; orgId: string; memoryId: string }) {
 	const readers = new Set<string>()
-	const members = yield* legacy('orgs.listOrgMembers', () =>
-		listOrgMembers(input.db, input.orgId),
-	)
+	const members = yield* listOrgMembers(input.db, input.orgId)
 	for (const member of members) {
 		if (member.role === 'owner' || member.role === 'admin') {
 			readers.add(member.userId)
 		}
 	}
 
-	const orgGrants = yield* legacy('orgs.listGrants', () =>
-		listGrants({
+	const orgGrants = yield* listGrants({
 			db: input.db,
 			orgId: input.orgId,
 			resourceType: 'org',
 			resourceId: input.orgId,
-		}),
-	)
+		})
 	for (const grant of orgGrants) {
 		if (!grantIncludesMemoryRead(grant.permissions)) continue
 		const subjectType = grant.subjectType
@@ -141,14 +132,12 @@ export const listMemoryReadersForOrgMemory = Effect.fn(
 		}
 	}
 
-	const memoryGrants = yield* legacy('orgs.listGrants', () =>
-		listGrants({
+	const memoryGrants = yield* listGrants({
 			db: input.db,
 			orgId: input.orgId,
 			resourceType: 'memory',
 			resourceId: input.memoryId,
-		}),
-	)
+		})
 	for (const grant of memoryGrants) {
 		if (!grantIncludesMemoryRead(grant.permissions)) continue
 		const subjectType = grant.subjectType
@@ -180,9 +169,7 @@ export const listTeamOrgsPage = Effect.fn(
 		for (const orgId of input.orgIds) {
 			if (input.afterOrgId && orgId <= input.afterOrgId) continue
 			if (
-				yield* legacy('orgs.isPersonalOrg', () =>
-					isPersonalOrg(input.db, orgId),
-				)
+				yield* isPersonalOrg(input.db, orgId)
 			) {
 				continue
 			}
@@ -307,9 +294,7 @@ const copyOneMemoryToPerson = Effect.fn(
 	personId: PersonId
 	dryRun: boolean
 }) {
-	const toOrgId = yield* legacy('orgs.loadPersonalOrgIdForPerson', () =>
-		loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId),
-	)
+	const toOrgId = yield* loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId)
 	const provenanceUri = legacyOrgMemoryProvenanceUri(
 		input.fromOrgId,
 		input.source.id,
@@ -378,8 +363,7 @@ const copyOneMemoryToPerson = Effect.fn(
 		deleted_at: null,
 	}
 
-	yield* legacy('account.withAccountWriteLease', () =>
-		withAccountWriteLease({
+	yield* withAccountWriteLease({
 			db: input.env.APP_DB,
 			stableUserId: toOrgId,
 			env: input.env,
@@ -391,10 +375,7 @@ const copyOneMemoryToPerson = Effect.fn(
 							input.env.APP_DB,
 							input.personId,
 						)
-						yield* legacy(
-							'entitlements.assertWithinStorageBytesEntitlement',
-							() =>
-								assertWithinStorageBytesEntitlement({
+						yield* assertWithinStorageBytesEntitlement({
 									db: input.env.APP_DB,
 									env: input.env,
 									userId: toOrgId,
@@ -415,8 +396,7 @@ const copyOneMemoryToPerson = Effect.fn(
 										},
 										existing: null,
 									}),
-								}),
-						)
+								})
 						yield* insertMemory(input.env.APP_DB, row)
 						yield* upsertMemoryVector(input.env, {
 							memoryId: row.id,
@@ -427,8 +407,7 @@ const copyOneMemoryToPerson = Effect.fn(
 						})
 					}),
 				),
-		}),
-	)
+		})
 
 	return {
 		sourceMemoryId: input.source.id,

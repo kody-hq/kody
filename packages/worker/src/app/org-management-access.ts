@@ -1,6 +1,5 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadRequestOrgResolution } from '#app/org-request-binding.ts'
 import {
@@ -55,13 +54,11 @@ export const resolveOrgManagementAccess = Effect.fn(
 	>
 }): Effect.fn.Return<OrgManagementAccess, unknown> {
 	const resolution = input.orgSlug
-		? ((yield* legacy('repo.loadOrgBindingForSlug', () =>
-				loadOrgBindingForSlug(
+		? ((yield* loadOrgBindingForSlug(
 					input.env.APP_DB,
 					input.user.mcpUser.userId,
 					input.orgSlug!,
-				),
-			)) ?? 'denied')
+				)) ?? 'denied')
 		: yield* loadRequestOrgResolution(
 				input.request,
 				input.env,
@@ -78,12 +75,10 @@ export const resolveOrgManagementAccess = Effect.fn(
 	}
 	{
 		const outcome1 = yield* Effect.gen(function* () {
-			yield* legacy('authorize.authorize', () =>
-				authorize(
+			yield* authorize(
 					{ env: input.env, request: input.user.request },
 					input.permission,
-				),
-			)
+				)
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -105,9 +100,7 @@ export const resolveOrgManagementAccess = Effect.fn(
 		)
 		if (outcome1) return outcome1[1]
 	}
-	const record = yield* legacy('repo.getOrgById', () =>
-		getOrgById(input.env.APP_DB, resolution.org.id),
-	)
+	const record = yield* getOrgById(input.env.APP_DB, resolution.org.id)
 	if (!record) {
 		return yield* Effect.fail(
 			new Error(`Cannot load organization ${resolution.org.id}.`),
@@ -124,9 +117,7 @@ export const resolveOrgManagementAccess = Effect.fn(
 				slug,
 				avatarKey: record.avatar_key,
 			}),
-			personal: yield* legacy('is-personal-org.isPersonalOrg', () =>
-				isPersonalOrg(input.env.APP_DB, resolution.org.id),
-			),
+			personal: yield* isPersonalOrg(input.env.APP_DB, resolution.org.id),
 			role: resolution.role,
 		},
 	}
@@ -151,9 +142,7 @@ export const orgHasPermission = Effect.fn(
 	>,
 ) {
 	return yield* Effect.gen(function* () {
-		yield* legacy('authorize.authorize', () =>
-			authorize({ env, request: user.request }, permission),
-		)
+		yield* authorize({ env, request: user.request }, permission)
 		return true
 	}).pipe(
 		Effect.catchCause((cause) =>

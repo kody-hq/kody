@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 // soft-delete-read-filter: opt-out
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -121,14 +120,10 @@ export const hardPurgeOrg = Effect.fn('orgs/hard-purge.hardPurgeOrg')(
 				new PersonalOrgPurgesWithPersonError(input.orgId),
 			)
 		}
-		const billing = yield* legacy(
-			'orgs/hard-purge.hardPurgeOrg.cancelKodySubscriptionsForSoftDelete',
-			() =>
-				cancelKodySubscriptionsForSoftDelete({
+		const billing = yield* cancelKodySubscriptionsForSoftDelete({
 					env: input.env,
 					ownerId: input.orgId,
-				}),
-		)
+				})
 		if (billing.failed > 0) {
 			return yield* Effect.fail(
 				new OrgPurgeBillingCancelFailedError(input.orgId),
@@ -138,14 +133,10 @@ export const hardPurgeOrg = Effect.fn('orgs/hard-purge.hardPurgeOrg')(
 		// Team org: collect the same out-of-band keys account deletion collects
 		// for this owner id, delete those objects, then delete D1 rows (including
 		// owner-scoped inventory without deleted_at).
-		yield* legacy(
-			'orgs/hard-purge.hardPurgeOrg.purgeOwnerOutOfBandSurfaces',
-			() =>
-				purgeOwnerOutOfBandSurfaces({
+		yield* purgeOwnerOutOfBandSurfaces({
 					env: input.env,
 					ownerId: input.orgId,
-				}),
-		)
+				})
 		yield* deleteOrgRows({ env: input.env, orgId: input.orgId, mode: 'team' })
 	},
 )
@@ -282,15 +273,11 @@ const wipeOrgPinnedConnections = Effect.fn(
 	// Orgs soft-deleted before soft delete wiped pinned connections still have
 	// them. Wipe and revoke them while the app and its client secret exist;
 	// the inventory deletes any the wipe cannot see (tombstoned rows).
-	yield* legacy(
-		'orgs/hard-purge.wipeOrgPinnedConnections.wipePinnedConnectionsForOrg',
-		() =>
-			wipePinnedConnectionsForOrg({
+	yield* wipePinnedConnectionsForOrg({
 				env,
 				orgId,
 				audit: optionalOrgAuditWriter(env, null),
-			}),
-	)
+			})
 })
 
 const deleteOrgRows = Effect.fn('orgs/hard-purge.deleteOrgRows')(
@@ -353,17 +340,13 @@ const purgePersonAndPersonalOrg = Effect.fn(
 		env: input.env,
 		userId: input.stableUserId,
 	})
-	const result = yield* legacy(
-		'orgs/hard-purge.purgePersonAndPersonalOrg.deleteUserAccount',
-		() =>
-			deleteUserAccount({
+	const result = yield* deleteUserAccount({
 				env: input.env,
 				dbUserId: input.dbUserId,
 				mcpUserId: input.storageOwnerId,
 				personUserId: input.personUserId,
 				purgeSoftDeleted: input.purgeSoftDeleted,
-			}),
-	)
+			})
 	if (input.personalOrgId) {
 		yield* deleteOrgRows({
 			env: input.env,
@@ -399,17 +382,13 @@ export const hardDeleteLivePersonWithOrgs = Effect.fn(
 		personUserId: input.personUserId as OwnerId,
 		personalOrgId: input.personalOrgId,
 	})
-	const result = yield* legacy(
-		'orgs/hard-purge.hardDeleteLivePersonWithOrgs.deleteUserAccount',
-		() =>
-			deleteUserAccount({
+	const result = yield* deleteUserAccount({
 				env: input.env,
 				dbUserId: input.dbUserId,
 				mcpUserId: input.personalOrgId,
 				personUserId: input.personUserId,
 				keepOAuthGrants: input.keepOAuthGrants,
-			}),
-	)
+			})
 	// Account deletion read the Stripe customer from this row, so it goes
 	// last. Tombstoned first: if the row delete fails, the org lane purges it.
 	const db = input.env.APP_DB

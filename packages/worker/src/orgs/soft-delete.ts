@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
@@ -462,10 +461,7 @@ export const softDeleteOrg = Effect.fn('orgs/soft-delete.softDeleteOrg')(
 				.run(),
 		).pipe(Effect.mapError(outboundCause))
 
-		const oauthHelpers = (yield* legacy(
-			'orgs/soft-delete.softDeleteOrg.resolveOAuthHelpers',
-			() => resolveOAuthHelpers(input.env),
-		)) as OAuthGrantHelpers | undefined
+		const oauthHelpers = (yield* resolveOAuthHelpers(input.env)) as OAuthGrantHelpers | undefined
 		if (oauthHelpers) {
 			const members = yield* d1('orgs/soft-delete.softDeleteOrg.all', () =>
 				appDb
@@ -495,44 +491,30 @@ export const softDeleteOrg = Effect.fn('orgs/soft-delete.softDeleteOrg')(
 		}
 
 		// Before the org's apps are tombstoned: upstream revoke needs the live app.
-		yield* legacy(
-			'orgs/soft-delete.softDeleteOrg.wipePinnedConnectionsForOrg',
-			() =>
-				wipePinnedConnectionsForOrg({
+		yield* wipePinnedConnectionsForOrg({
 					env: input.env,
 					orgId: input.orgId,
 					audit: optionalOrgAuditWriter(input.env, {
 						userId: input.actorUserId ?? null,
 						username: input.actorUsername ?? null,
 					}),
-				}),
-		)
+				})
 
 		const resourceRowsSoftDeleted = yield* softDeleteOrgOwnedAppRows({
 			appDb,
 			orgId: input.orgId,
 			deletedAt,
 		})
-		const jobsSoftDeleted = yield* legacy(
-			'orgs/soft-delete.softDeleteOrg.softDeleteJobsForUser',
-			() =>
-				jobsData(input.env).softDeleteJobsForUser({
+		const jobsSoftDeleted = yield* jobsData(input.env).softDeleteJobsForUser({
 					userId: input.orgId,
 					deletedAt,
-				}),
-		)
-		yield* legacy('orgs/soft-delete.softDeleteOrg.syncJobManagerAlarm', () =>
-			syncJobManagerAlarm({ env: input.env, userId: input.orgId }),
-		)
+				})
+		yield* syncJobManagerAlarm({ env: input.env, userId: input.orgId })
 		invalidatePackageAppOwnerCache({ stableUserId: input.orgId })
-		const billing = yield* legacy(
-			'orgs/soft-delete.softDeleteOrg.cancelKodySubscriptionsForSoftDelete',
-			() =>
-				cancelKodySubscriptionsForSoftDelete({
+		const billing = yield* cancelKodySubscriptionsForSoftDelete({
 					env: input.env,
 					ownerId: input.orgId,
-				}),
-		)
+				})
 
 		yield* logOrgAuditEvent({
 			env: input.env,
@@ -947,18 +929,12 @@ export const restoreOrg = Effect.fn('orgs/soft-delete.restoreOrg')(
 				outboundArg1.run(),
 			).pipe(Effect.mapError(outboundCause))
 		})
-		const jobsRestored = yield* legacy(
-			'orgs/soft-delete.restoreOrg.restoreJobsForUser',
-			() =>
-				jobsData(input.env).restoreJobsForUser({
+		const jobsRestored = yield* jobsData(input.env).restoreJobsForUser({
 					userId: input.orgId,
 					deletedAt,
 					restoredAt,
-				}),
-		)
-		yield* legacy('orgs/soft-delete.restoreOrg.syncJobManagerAlarm', () =>
-			syncJobManagerAlarm({ env: input.env, userId: input.orgId }),
-		)
+				})
+		yield* syncJobManagerAlarm({ env: input.env, userId: input.orgId })
 
 		yield* logOrgAuditEvent({
 			env: input.env,
@@ -978,16 +954,12 @@ export const restoreOrg = Effect.fn('orgs/soft-delete.restoreOrg')(
 		const customerId = row.stripe_customer_id
 		if (customerId) {
 			yield* Effect.gen(function* () {
-				yield* legacy(
-					'orgs/soft-delete.restoreOrg.refreshStripePlanForOrg',
-					() =>
-						refreshStripePlanForOrg({
+				yield* refreshStripePlanForOrg({
 							env: input.env,
 							orgId: input.orgId,
 							customerId,
 							now,
-						}),
-				)
+						})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.sync(function () {
@@ -1293,14 +1265,10 @@ export const softDeleteUserAccount = Effect.fn(
 	invalidatePackageAppOwnerCache({ stableUserId: input.userId })
 	// Sole personal org cancel runs inside softDeleteOrg above; this covers
 	// equal-id / resume paths where billing still keys the signup org.
-	yield* legacy(
-		'orgs/soft-delete.softDeleteUserAccount.cancelKodySubscriptionsForSoftDelete',
-		() =>
-			cancelKodySubscriptionsForSoftDelete({
+	yield* cancelKodySubscriptionsForSoftDelete({
 				env: input.env,
 				ownerId: personalOrgId,
-			}),
-	)
+			})
 
 	return { userId: input.userId, deletedAt, deletedOrgIds, resumed }
 })

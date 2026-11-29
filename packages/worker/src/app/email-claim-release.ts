@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
@@ -70,16 +69,12 @@ export const createEmailClaimReleaseVerification = Effect.fn(
 	requestUrl: string | URL
 }) {
 	const email = normalizeEmail(input.email)
-	const releasable = yield* legacy(
-		'email-claim-release.resolveReleasableEmailClaim',
-		() =>
-			resolveReleasableEmailClaim({
+	const releasable = yield* resolveReleasableEmailClaim({
 				db: input.env.APP_DB,
 				userId: input.userId,
 				currentEmail: input.currentEmail,
 				email,
-			}),
-	)
+			})
 	if (!releasable.ok) {
 		return yield* Effect.fail(
 			new EmailClaimReleaseRequestError(releasable.reason),
@@ -135,10 +130,7 @@ const sendEmailClaimReleaseLink = Effect.fn(
 }) {
 	const email = input.email
 	const token = generateEmailClaimReleaseToken()
-	const tokenHash = yield* legacy(
-		'email-claim-release.hashVerificationToken',
-		() => hashVerificationToken(token),
-	)
+	const tokenHash = yield* hashVerificationToken(token)
 	const expiresAt =
 		(yield* Clock.currentTimeMillis) + emailClaimReleaseTokenExpiryMs
 	let restorePrevious: (() => Effect.Effect<void, unknown>) | null = null
@@ -285,10 +277,7 @@ const sendEmailClaimReleaseLink = Effect.fn(
 	{
 		const attempt2 = yield* Effect.exit(
 			Effect.gen(function* () {
-				return yield* legacy(
-					'email-claim-release.sendGatedTransactionalEmail',
-					() =>
-						sendGatedTransactionalEmail({
+				return yield* sendGatedTransactionalEmail({
 							db: input.env.APP_DB,
 							config: {
 								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -304,8 +293,7 @@ const sendEmailClaimReleaseLink = Effect.fn(
 								html: message.html,
 								text: message.text,
 							},
-						}),
-				)
+						})
 			}),
 		)
 		if (Exit.isFailure(attempt2)) {
@@ -360,15 +348,9 @@ export const verifyEmailClaimReleaseToken = Effect.fn(
 	const token = typeof input.token === 'string' ? input.token.trim() : ''
 	if (!token) return { ok: false, reason: 'missing_token' }
 
-	const tokenHash = yield* legacy(
-		'email-claim-release.hashVerificationToken',
-		() => hashVerificationToken(token),
-	)
+	const tokenHash = yield* hashVerificationToken(token)
 	const now = input.now ?? (yield* DateTime.nowAsDate)
-	const deletedAccountRelease = yield* legacy(
-		'email-claim-release.consumeDeletedAccountReleaseToken',
-		() => consumeDeletedAccountReleaseToken(input.db, tokenHash, now),
-	)
+	const deletedAccountRelease = yield* consumeDeletedAccountReleaseToken(input.db, tokenHash, now)
 	if (deletedAccountRelease) return deletedAccountRelease
 	const record = yield* d1('email-claim-release.first', () =>
 		input.db
@@ -400,16 +382,12 @@ export const verifyEmailClaimReleaseToken = Effect.fn(
 		return { ok: false, reason: 'expired_token' }
 	}
 
-	const releasable = yield* legacy(
-		'email-claim-release.resolveReleasableEmailClaim',
-		() =>
-			resolveReleasableEmailClaim({
+	const releasable = yield* resolveReleasableEmailClaim({
 				db: input.db,
 				userId: record.user_id,
 				currentEmail: record.current_email,
 				email: record.email,
-			}),
-	)
+			})
 	if (!releasable.ok) {
 		yield* d1('email-claim-release.run', () =>
 			input.db
@@ -426,26 +404,20 @@ export const verifyEmailClaimReleaseToken = Effect.fn(
 		}
 	}
 
-	const recentReleases = yield* legacy(
-		'email-claim-release.countRecentEmailClaimReleases',
-		() =>
-			countRecentEmailClaimReleases(input.db, {
+	const recentReleases = yield* countRecentEmailClaimReleases(input.db, {
 				userId: record.user_id,
 				windowSeconds: emailClaimReleaseSuccessRateLimitConfig.windowSeconds,
 				now,
-			}),
-	)
+			})
 	if (recentReleases >= emailClaimReleaseSuccessRateLimitConfig.maxRequests) {
 		return { ok: false, reason: 'daily_cap' }
 	}
 
-	yield* legacy('email-claim-release.releaseAccountEmailClaim', () =>
-		releaseAccountEmailClaim(input.db, {
+	yield* releaseAccountEmailClaim(input.db, {
 			userId: record.user_id,
 			email: releasable.email,
 			now,
-		}),
-	)
+		})
 	yield* d1('email-claim-release.run', () =>
 		input.db
 			.prepare(

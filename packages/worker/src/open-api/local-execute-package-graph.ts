@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { z } from 'zod'
 import { runWithRequestPermissions } from '#worker/authorization/authorize.ts'
@@ -201,10 +200,7 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 				input.code ??
 				synthesizeLocalExecutePackageGraphEntry(input.imports ?? [])
 			return yield* Effect.gen(function* () {
-				const { entryPackageIds, ...graph } = yield* legacy(
-					'open-api.runWithRequestPermissions',
-					() =>
-						runWithRequestPermissions(
+				const { entryPackageIds, ...graph } = yield* runWithRequestPermissions(
 							{ env: ctx.env, request: ctx.callerContext.request },
 							() =>
 								serveLocalExecutePackageGraph({
@@ -215,8 +211,7 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 									code,
 									request: ctx.callerContext.request,
 								}),
-						),
-				)
+						)
 				assertClientCanLoadPackageGraph({
 					modules: graph.modules,
 					clientCapabilities: ctx.clientCapabilities,
@@ -228,8 +223,7 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 				) {
 					// Before the response: the run cannot load a package Kody has not recorded.
 					const { ecid, runId } = ctx.principal
-					yield* legacy('open-api.recordRunPackages', () =>
-						withDeadline(
+					yield* withDeadline(
 							{
 								label: 'execution_context.record_run_packages',
 								timeoutMs: outboundTimeoutMs.durableObject,
@@ -240,8 +234,7 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 									entryPackageIds,
 									packageIds,
 								}),
-						),
-					)
+						)
 				}
 				return graph
 			}).pipe(Effect.mapError(toLocalExecutePackageGraphApiError))

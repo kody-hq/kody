@@ -185,9 +185,7 @@ export const highlightWalkthrough = Effect.fn('docs.highlightWalkthrough')(
 		if (snippets.length === 0) return undefined
 		return highlightResultsByKey(
 			snippets,
-			yield* legacy('docs.highlightWalkthrough.highlightSnippets', () =>
-				highlightSnippets(env, snippets, { serverTiming }),
-			),
+			yield* highlightSnippets(env, snippets, { serverTiming }),
 		)
 	},
 )
@@ -199,12 +197,10 @@ export const toDocDetail = Effect.fn('docs.toDocDetail')(function* (
 ): Effect.fn.Return<DocDetailLoaderData, unknown> {
 	const [bodyFences, walkthroughHighlights] = yield* Effect.all(
 		[
-			legacy('docs.toDocDetail.highlightMarkdownFences', () =>
-				highlightMarkdownFences(env, guide.body, {
+			highlightMarkdownFences(env, guide.body, {
 					serverTiming,
 					firstParty: true,
 				}),
-			),
 			highlightWalkthrough(env, guide.slug, serverTiming),
 		],
 		{ concurrency: 'unbounded' },
@@ -278,10 +274,7 @@ export const resolveAccessibleGuide = Effect.fn('docs.resolveAccessibleGuide')(
 		const guide = getGuideBySlug(slug)
 		if (!guide) return null
 		if (!guide.adminOnly) return guide
-		const isAdmin = yield* legacy(
-			'docs.resolveAccessibleGuide.requestIsDocsAdmin',
-			() => requestIsDocsAdmin(request, env),
-		)
+		const isAdmin = yield* requestIsDocsAdmin(request, env)
 		return viewerCanAccessGuide(guide, isAdmin) ? guide : null
 	},
 )
@@ -431,17 +424,13 @@ export function createDocDetailOgImageHandler(env: Env) {
 					'docs.createDocDetailOgImageHandler.import.og-image',
 					() => import('#worker/guides/og-image.ts'),
 				)
-				const png = yield* legacy(
-					'docs.createDocDetailOgImageHandler.renderGuideOgImage',
-					() =>
-						renderGuideOgImage({
+				const png = yield* renderGuideOgImage({
 							title: guide.title,
 							description: guide.summary,
 							imageDataUri,
 							theme,
 							assets: env.ASSETS,
-						}),
-				)
+						})
 
 				return new Response(png, {
 					status: 200 as const,

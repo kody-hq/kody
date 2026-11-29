@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 /**
  * Org audit rows for credential writes that had none: create, value replace,
@@ -88,9 +87,7 @@ export const recordCredentialAudit = Effect.fn(
 		? changes
 		: [changes as CredentialAuditChange]
 	for (const change of list) {
-		yield* legacy('recordOrgAuditEvent', () =>
-			recordOrgAuditEvent(writer, credentialAuditEvent(change)),
-		)
+		yield* recordOrgAuditEvent(writer, credentialAuditEvent(change))
 	}
 	// Every credential create is audited here, so this is where its creator
 	// gets access. Vault bindings are org-wide configuration, never granted.
@@ -100,8 +97,7 @@ export const recordCredentialAudit = Effect.fn(
 		if (change.credential.kind === 'vault' || !env) continue
 		// The credential is stored; adminCreatorAccessBackfill repairs a
 		// missed grant, so it must not fail the create.
-		yield* legacy('grantCreatorAccess', () =>
-			grantCreatorAccess({
+		yield* grantCreatorAccess({
 				env,
 				orgId: change.orgId,
 				creatorUserId: writer.actorUserId,
@@ -114,8 +110,7 @@ export const recordCredentialAudit = Effect.fn(
 						family: credentialPermissionFamily(change.credential.kind),
 					},
 				],
-			}),
-		).pipe(
+			}).pipe(
 			Effect.catch((error: unknown) =>
 				Effect.sync(() => {
 					Sentry.captureException(error, {

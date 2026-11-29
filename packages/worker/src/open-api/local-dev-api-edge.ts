@@ -114,27 +114,23 @@ const localCliClientKvDeadlineMs = 5_000
 export const ensureLocalCliClientRegistration = Effect.fn(
 	'open-api.ensureLocalCliClientRegistration',
 )(function* (env: Env, origin: string) {
-	return yield* legacy('open-api.cachedLocalCliRegistration', () =>
-		seededCliClientOrigins.getOrCreate({
+	return yield* seededCliClientOrigins.getOrCreate({
 			cacheKey: origin,
 			create: () => runEdge(registerLocalCliClient(env, origin)),
-		}),
-	)
+		})
 })
 
 const registerLocalCliClient = Effect.fn('open-api.registerLocalCliClient')(
 	function* (env: Env, origin: string) {
 		const document = buildCliClientIdMetadataDocument(origin)
 		const key = `client:${document.client_id}`
-		const existing = yield* legacy('oauth_kv.get_cli_client', () =>
-			withDeadline(
+		const existing = yield* withDeadline(
 				{
 					label: 'oauth_kv.get_cli_client',
 					timeoutMs: localCliClientKvDeadlineMs,
 				},
 				() => env.OAUTH_KV.get(key),
-			),
-		)
+			)
 		if (existing) return
 		const registration = JSON.stringify({
 			clientId: document.client_id,
@@ -146,14 +142,12 @@ const registerLocalCliClient = Effect.fn('open-api.registerLocalCliClient')(
 			responseTypes: document.response_types,
 			registrationDate: Math.floor((yield* Clock.currentTimeMillis) / 1000),
 		})
-		yield* legacy('oauth_kv.put_cli_client', () =>
-			withDeadline(
+		yield* withDeadline(
 				{
 					label: 'oauth_kv.put_cli_client',
 					timeoutMs: localCliClientKvDeadlineMs,
 				},
 				() => env.OAUTH_KV.put(key, registration),
-			),
-		)
+			)
 	},
 )

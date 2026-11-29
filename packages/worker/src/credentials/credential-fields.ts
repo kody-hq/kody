@@ -10,7 +10,6 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getDomain, getPublicSuffix } from 'tldts'
@@ -437,8 +436,7 @@ export const updateCredentialFields = Effect.fn(
 	if (setsPlacement) {
 		details.placement = { before: before.placement, after: placement }
 	}
-	yield* legacy('runAppDbBatchWithOrgAudit', () =>
-		runAppDbBatchWithOrgAudit({
+	yield* runAppDbBatchWithOrgAudit({
 			appDb: input.db,
 			audit: input.audit,
 			statements: [
@@ -463,8 +461,7 @@ export const updateCredentialFields = Effect.fn(
 				resourceId: credential.id,
 				details,
 			},
-		}),
-	)
+		})
 	return { credential, provider, inject, placement }
 })
 

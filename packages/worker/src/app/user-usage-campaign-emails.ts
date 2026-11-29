@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	buildAdvocateReferralEmail,
@@ -200,9 +199,7 @@ export const openVerifiedNoMcpCampaignEvent = Effect.fn(
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (!input.env.APP_DB) return false
 	return yield* Effect.gen(function* () {
-		const existing = yield* legacy('campaign-ledger.readUsageCampaign', () =>
-			readUsageCampaign(input.env.APP_DB, input.userId),
-		)
+		const existing = yield* readUsageCampaign(input.env.APP_DB, input.userId)
 		const persisted = campaignRowToPersisted(existing)
 		if (persisted.state != null && persisted.state !== 'VerifiedNoMcp') {
 			return false
@@ -210,8 +207,7 @@ export const openVerifiedNoMcpCampaignEvent = Effect.fn(
 		if (persisted.origin === 'event' && persisted.sendCount > 0) {
 			return false
 		}
-		yield* legacy('campaign-ledger.upsertUsageCampaign', () =>
-			upsertUsageCampaign({
+		yield* upsertUsageCampaign({
 				db: input.env.APP_DB,
 				userId: input.userId,
 				state: 'VerifiedNoMcp',
@@ -222,8 +218,7 @@ export const openVerifiedNoMcpCampaignEvent = Effect.fn(
 				coolingTerminal: persisted.coolingTerminal,
 				everActivated: persisted.everActivated,
 				now,
-			}),
-		)
+			})
 		return true
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -251,28 +246,21 @@ export const recordVerifiedNoMcpCampaignSend = Effect.fn(
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (!input.env.APP_DB) return false
 	return yield* Effect.gen(function* () {
-		const existing = yield* legacy('campaign-ledger.readUsageCampaign', () =>
-			readUsageCampaign(input.env.APP_DB, input.userId),
-		)
+		const existing = yield* readUsageCampaign(input.env.APP_DB, input.userId)
 		const persisted = campaignRowToPersisted(existing)
 		if (persisted.state != null && persisted.state !== 'VerifiedNoMcp') {
 			return false
 		}
-		const claimed = yield* legacy(
-			'campaign-ledger.claimUsageCampaignSend',
-			() =>
-				claimUsageCampaignSend({
+		const claimed = yield* claimUsageCampaignSend({
 					db: input.env.APP_DB,
 					userId: input.userId,
 					state: 'VerifiedNoMcp',
 					template: 'verified_no_mcp',
 					sendIndex: 1,
 					now,
-				}),
-		)
+				})
 		if (!claimed) return false
-		yield* legacy('campaign-ledger.upsertUsageCampaign', () =>
-			upsertUsageCampaign({
+		yield* upsertUsageCampaign({
 				db: input.env.APP_DB,
 				userId: input.userId,
 				state: 'VerifiedNoMcp',
@@ -283,8 +271,7 @@ export const recordVerifiedNoMcpCampaignSend = Effect.fn(
 				coolingTerminal: persisted.coolingTerminal,
 				everActivated: persisted.everActivated,
 				now,
-			}),
-		)
+			})
 		return true
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -339,19 +326,13 @@ const evaluateAndMaybeSendOneUser = Effect.fn(
 	now: Date
 }): Effect.fn.Return<boolean, unknown> {
 	return yield* Effect.gen(function* () {
-		const existing = yield* legacy('campaign-ledger.readUsageCampaign', () =>
-			readUsageCampaign(input.env.APP_DB, input.user.stable_user_id),
-		)
+		const existing = yield* readUsageCampaign(input.env.APP_DB, input.user.stable_user_id)
 		const persisted = campaignRowToPersisted(existing)
-		const snapshot = yield* legacy(
-			'campaign-inputs.gatherUsageCampaignSnapshot',
-			() =>
-				gatherUsageCampaignSnapshot({
+		const snapshot = yield* gatherUsageCampaignSnapshot({
 					env: input.env,
 					user: input.user,
 					now: input.now,
-				}),
-		)
+				})
 		const decision = evaluateUsageCampaign(snapshot, persisted)
 		if (decision.action !== 'send') {
 			yield* persistDecision({
@@ -365,12 +346,10 @@ const evaluateAndMaybeSendOneUser = Effect.fn(
 			return false
 		}
 		if (
-			yield* legacy('tips-unsubscribe.isTipsEmailsOptedOut', () =>
-				isTipsEmailsOptedOut({
+			yield* isTipsEmailsOptedOut({
 					db: input.env.APP_DB,
 					userId: input.user.stable_user_id,
-				}),
-			)
+				})
 		) {
 			yield* persistDecision({
 				db: input.env.APP_DB,
@@ -419,16 +398,14 @@ const sendClaimedCampaignEmail = Effect.fn(
 	const sendIndex = input.decision.sendIndex
 	if (template == null || sendIndex == null) return false
 
-	const claimed = yield* legacy('campaign-ledger.claimUsageCampaignSend', () =>
-		claimUsageCampaignSend({
+	const claimed = yield* claimUsageCampaignSend({
 			db: input.env.APP_DB,
 			userId: input.user.stable_user_id,
 			state: input.decision.state,
 			template,
 			sendIndex,
 			now: input.now,
-		}),
-	)
+		})
 	if (!claimed) {
 		// Ledger UNIQUE already holds this send (overlapping sweep or a
 		// later re-entry after LimitAware). Persist evaluation so
@@ -452,14 +429,12 @@ const sendClaimedCampaignEmail = Effect.fn(
 		userId: input.user.stable_user_id,
 	})
 	if (!unsubscribe) {
-		yield* legacy('campaign-ledger.releaseUsageCampaignSend', () =>
-			releaseUsageCampaignSend({
+		yield* releaseUsageCampaignSend({
 				db: input.env.APP_DB,
 				userId: input.user.stable_user_id,
 				state: input.decision.state,
 				sendIndex,
-			}),
-		)
+			})
 		return false
 	}
 	const shareUrl = campaignReferralShareUrl(
@@ -467,19 +442,15 @@ const sendClaimedCampaignEmail = Effect.fn(
 		input.user.username,
 	)
 	if (template === 'advocate_referral_testimonial' && shareUrl == null) {
-		yield* legacy('campaign-ledger.releaseUsageCampaignSend', () =>
-			releaseUsageCampaignSend({
+		yield* releaseUsageCampaignSend({
 				db: input.env.APP_DB,
 				userId: input.user.stable_user_id,
 				state: input.decision.state,
 				sendIndex,
-			}),
-		)
+			})
 		return false
 	}
-	const org = yield* legacy('repo.getOrgById', () =>
-		getOrgById(input.env.APP_DB, input.user.stable_user_id),
-	)
+	const org = yield* getOrgById(input.env.APP_DB, input.user.stable_user_id)
 	const email = buildUsageCampaignEmail({
 		appBaseUrl: input.emailConfig.appBaseUrl,
 		orgSlug: org?.slug,
@@ -506,10 +477,7 @@ const sendClaimedCampaignEmail = Effect.fn(
 	let sendResult!: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
 	{
 		const outcome4 = yield* Effect.gen(function* () {
-			sendResult = yield* legacy(
-				'transactional-send-policy.sendGatedTransactionalEmail',
-				() =>
-					sendGatedTransactionalEmail({
+			sendResult = yield* sendGatedTransactionalEmail({
 						db: input.env.APP_DB,
 						config: {
 							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -526,8 +494,7 @@ const sendClaimedCampaignEmail = Effect.fn(
 							text: email.text,
 							headers: unsubscribe?.headers,
 						},
-					}),
-			)
+					})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -537,14 +504,12 @@ const sendClaimedCampaignEmail = Effect.fn(
 						state: input.decision.state,
 						error,
 					})
-					yield* legacy('campaign-ledger.releaseUsageCampaignSend', () =>
-						releaseUsageCampaignSend({
+					yield* releaseUsageCampaignSend({
 							db: input.env.APP_DB,
 							userId: input.user.stable_user_id,
 							state: input.decision.state,
 							sendIndex,
-						}),
-					)
+						})
 					return ['return', false] as const
 				}),
 			),
@@ -556,14 +521,12 @@ const sendClaimedCampaignEmail = Effect.fn(
 			state: input.decision.state,
 			reason: sendResult.error ?? 'unconfigured',
 		})
-		yield* legacy('campaign-ledger.releaseUsageCampaignSend', () =>
-			releaseUsageCampaignSend({
+		yield* releaseUsageCampaignSend({
 				db: input.env.APP_DB,
 				userId: input.user.stable_user_id,
 				state: input.decision.state,
 				sendIndex,
-			}),
-		)
+			})
 		return false
 	}
 
@@ -593,8 +556,7 @@ const persistDecision = Effect.fn('user-usage-campaign-emails.persistDecision')(
 			now: input.now,
 			sent: input.sent,
 		})
-		yield* legacy('campaign-ledger.upsertUsageCampaign', () =>
-			upsertUsageCampaign({
+		yield* upsertUsageCampaign({
 				db: input.db,
 				userId: input.userId,
 				state: row.state,
@@ -607,8 +569,7 @@ const persistDecision = Effect.fn('user-usage-campaign-emails.persistDecision')(
 				firstActivatedAt: row.firstActivatedAt,
 				advocateSentAt: row.advocateSentAt,
 				now: input.now,
-			}),
-		)
+			})
 	},
 )
 
@@ -616,13 +577,11 @@ const mintCampaignUnsubscribe = Effect.fn(
 	'user-usage-campaign-emails.mintCampaignUnsubscribe',
 )(function* (input: { env: Env; appBaseUrl: string; userId: string }) {
 	return yield* Effect.gen(function* () {
-		const url = yield* legacy('tips-unsubscribe.mintTipsUnsubscribeUrl', () =>
-			mintTipsUnsubscribeUrl({
+		const url = yield* mintTipsUnsubscribeUrl({
 				env: input.env,
 				appBaseUrl: input.appBaseUrl,
 				userId: input.userId,
-			}),
-		)
+			})
 		return {
 			unsubscribe: { label: tipsUnsubscribeLabel, url },
 			headers: tipsUnsubscribeHeaders(url),

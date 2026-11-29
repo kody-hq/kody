@@ -172,15 +172,13 @@ export function defineCapability<
 				yield* assertCallerCanAccessCapability(ctx.callerContext, definition, {
 					env: ctx.env,
 				})
-				yield* legacy('assertGuestCapabilityAllowed', () =>
-					assertGuestCapabilityAllowed({
+				yield* assertGuestCapabilityAllowed({
 						env: ctx.env,
 						callerContext: ctx.callerContext,
 						capabilityName: definition.name,
 						readOnly: definition.readOnly === true,
 						args,
-					}),
-				)
+					})
 				const siteAccessTrigger = requiresSiteAccess(definition)
 					? siteAccessActorTriggerOf(ctx.callerContext)
 					: null
@@ -192,24 +190,20 @@ export function defineCapability<
 						trigger: siteAccessTrigger,
 					})
 				}
-				yield* legacy('authorizeSurface', () =>
-					authorizeSurface(
+				yield* authorizeSurface(
 						{ env: ctx.env, request: ctx.callerContext.request },
 						definition.orgPermission,
-					),
-				)
+					)
 				const guard = definition.walletGuard
 				if (guard) {
 					const ownerId = ownerIdFromCaller(ctx.callerContext)
-					yield* legacy('enforceWalletGuard', () =>
-						enforceWalletGuard({
+					yield* enforceWalletGuard({
 							env: ctx.env,
 							ownerId,
 							email: entitlementEmailForOwner(ctx.callerContext, ownerId),
 							actorUserId: walletGuardActorUserId(ctx.callerContext.request),
 							guard,
-						}),
-					)
+						})
 				}
 
 				const invoke = Effect.fn('defineCapability.invoke')(function* () {

@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	buildCapabilityRegistry,
@@ -124,12 +123,10 @@ const loadEnabledMcpServerRefs = Effect.fn('registry.loadEnabledMcpServerRefs')(
 		// imported into execute can still dispatch kody.mcp["server"].tool —
 		// assertCanUseMcpServer enforces the grant at call time via the
 		// bundler stamp (secret-authority ALS), not via this listing filter.
-		const refs = yield* legacy('listEnabledMcpServerRefsCached', () =>
-			listEnabledMcpServerRefsCached({
+		const refs = yield* listEnabledMcpServerRefsCached({
 				env: input.env,
 				userId: input.userId,
-			}),
-		).pipe(Effect.catch(() => Effect.succeed([])))
+			}).pipe(Effect.catch(() => Effect.succeed([])))
 		return refs.map((ref) => ({
 			serverId: ref.serverId,
 			name: ref.name,
@@ -144,12 +141,10 @@ const loadMcpServerSnapshots = Effect.fn('registry.loadMcpServerSnapshots')(
 		refs: ReadonlyArray<McpServerRef>
 	}) {
 		if (input.refs.length === 0) return []
-		const hubSnapshot = yield* legacy('getCachedMcpClientHubSnapshot', () =>
-			getCachedMcpClientHubSnapshot({
+		const hubSnapshot = yield* getCachedMcpClientHubSnapshot({
 				env: input.env,
 				userId: input.userId,
-			}),
-		).pipe(Effect.catch(() => Effect.succeed(null)))
+			}).pipe(Effect.catch(() => Effect.succeed(null)))
 		return input.refs.map(
 			(ref) =>
 				hubSnapshot?.servers.find(

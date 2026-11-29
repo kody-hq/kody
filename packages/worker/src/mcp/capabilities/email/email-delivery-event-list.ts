@@ -1,7 +1,6 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -76,29 +75,23 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 				const messageId = args.message_id
 				if (messageId) {
 					// Events of one message need read on that message's inbox.
-					yield* legacy('authorizeEmailMessageChange', () =>
-						authorizeEmailMessageChange({
+					yield* authorizeEmailMessageChange({
 							...authorization,
 							ownerId: emailOwnerOrgId(ctx, user),
 							messageId,
 							permission: 'email:read',
-						}),
-					)
+						})
 				} else {
 					// Events across the whole mailbox need read org-wide.
-					yield* legacy('authorizeOrgWide', () =>
-						authorizeOrgWide(authorization, 'email:read'),
-					)
+					yield* authorizeOrgWide(authorization, 'email:read')
 				}
-				const events = yield* legacy('listOwnerEmailDeliveryEvents', () =>
-					listOwnerEmailDeliveryEvents({
+				const events = yield* listOwnerEmailDeliveryEvents({
 						env: ctx.env,
 						ownerId: emailOwnerOrgId(ctx, user),
 						messageId: args.message_id ?? null,
 						eventType: args.event_type ?? null,
 						limit: args.limit,
-					}),
-				)
+					})
 				return {
 					events: events.map((event) => ({
 						id: event.id,

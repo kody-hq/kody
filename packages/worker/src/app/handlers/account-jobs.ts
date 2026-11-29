@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -48,13 +47,11 @@ export const setAccountJobKillSwitch = Effect.fn(
 	if (typeof killSwitchEnabled !== 'boolean') {
 		return yield* Effect.fail(new Error('killSwitchEnabled must be a boolean.'))
 	}
-	yield* legacy('account-jobs.setAccountJobKillSwitch.updateJob', () =>
-		updateJob({
+	yield* updateJob({
 			env: input.env,
 			callerContext: buildCallerContext(input),
 			body: { id, killSwitchEnabled },
-		}),
-	)
+		})
 	return operationResult({ ok: true as const, jobId: id, killSwitchEnabled })
 })
 
@@ -68,17 +65,12 @@ export const runAccountJobNow = Effect.fn('account-jobs.runAccountJobNow')(
 		const id = input.id.trim()
 		if (!id) return yield* Effect.fail(new Error('Job id is required.'))
 		const request = input.user.request
-		yield* legacy('account-jobs.runAccountJobNow.authorize', () =>
-			authorize(
+		yield* authorize(
 				{ env: input.env, request },
 				'job:execute',
 				orgResource(request, 'job', id),
-			),
-		)
-		const result = yield* legacy(
-			'account-jobs.runAccountJobNow.runJobNowViaManager',
-			() =>
-				runJobNowViaManager({
+			)
+		const result = yield* runJobNowViaManager({
 					env: input.env,
 					userId: ownerIdFromCaller({
 						request,
@@ -86,8 +78,7 @@ export const runAccountJobNow = Effect.fn('account-jobs.runAccountJobNow')(
 					}),
 					jobId: id,
 					callerContext: buildCallerContext(input),
-				}),
-		)
+				})
 		const contextRun = result.execution.ok
 			? contextRunFrom((result.execution as { result?: unknown }).result)
 			: null

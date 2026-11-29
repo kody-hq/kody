@@ -15,7 +15,6 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outboundCause,
@@ -55,17 +54,13 @@ const setSignupWelcomeCreditsPending = Effect.fn(
 	pending: boolean
 }): Effect.fn.Return<void, unknown> {
 	const pending = input.pending ? 1 : 0
-	yield* legacy(
-		'signup-welcome-credits.setSignupWelcomeCreditsPending.updateOrgBillingColumns',
-		() =>
-			updateOrgBillingColumns({
+	yield* updateOrgBillingColumns({
 				db: input.db,
 				orgId: input.userId,
 				setClause:
 					'signup_welcome_credits_pending = ?, updated_at = CURRENT_TIMESTAMP',
 				values: [pending],
-			}),
-	)
+			})
 })
 
 const isSignupWelcomeCreditsPending = Effect.fn(

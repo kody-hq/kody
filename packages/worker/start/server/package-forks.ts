@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import { packageAccessInput } from '#universal/package-access-mutations.ts'
@@ -59,9 +58,7 @@ export const loadPackageForks = createServerFn({ method: 'GET' })
 				// Private forks vary by viewer, so this page is never shared-cached.
 				setResponseHeader('Cache-Control', 'private, no-store')
 				setResponseHeader('Vary', 'Cookie')
-				const page = yield* legacy('loadPackagePage', () =>
-					loadPackagePage({ env, request, ...data }),
-				)
+				const page = yield* loadPackagePage({ env, request, ...data })
 				if (page.kind === 'no_access') {
 					const { packageNoAccessResult } = yield* loadServerModule(
 						'./package-no-access.ts',
@@ -81,18 +78,14 @@ export const loadPackageForks = createServerFn({ method: 'GET' })
 					return yield* Effect.fail(notFound())
 				const listing = page.listing?.listing ?? null
 				const viewer = listing
-					? ((yield* legacy('readAuthenticatedAppUser', () =>
-							readAuthenticatedAppUser(request, env),
-						))?.mcpUser ?? null)
+					? ((yield* readAuthenticatedAppUser(request, env))?.mcpUser ?? null)
 					: null
 				const { forks, total } = listing
-					? yield* legacy('loadVisibleCommunityForks', () =>
-							loadVisibleCommunityForks({
+					? yield* loadVisibleCommunityForks({
 								env,
 								listingId: listing.id,
 								viewer,
-							}),
-						)
+							})
 					: { forks: [], total: 0 }
 				const payload: PackageForksLoaderData = {
 					ok: true,

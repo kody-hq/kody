@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 
 function tokenInput(data: {
@@ -62,12 +61,10 @@ export const loadVerifyEmail = createServerFn({ method: 'GET' })
 				const { status, setCookie, ...outcome } = yield* Effect.gen(
 					function* () {
 						const effectValue1 = yield* tokenContext()
-						return yield* legacy('executeVerifyEmail', () =>
-							executeVerifyEmail({
+						return yield* executeVerifyEmail({
 								...effectValue1,
 								...data,
-							}),
-						)
+							})
 					},
 				)
 				yield* applyTokenHeaders({ status, setCookie })
@@ -88,12 +85,10 @@ export const loadVerifyEmailChange = createServerFn({ method: 'GET' })
 				const { status, setCookie, ...outcome } = yield* Effect.gen(
 					function* () {
 						const effectValue2 = yield* tokenContext()
-						return yield* legacy('executeVerifyEmailChange', () =>
-							executeVerifyEmailChange({
+						return yield* executeVerifyEmailChange({
 								...effectValue2,
 								...data,
-							}),
-						)
+							})
 					},
 				)
 				yield* applyTokenHeaders({ status, setCookie })
@@ -114,12 +109,10 @@ export const loadVerifyEmailClaimRelease = createServerFn({ method: 'GET' })
 				const { status, setCookie, ...outcome } = yield* Effect.gen(
 					function* () {
 						const effectValue3 = yield* tokenContext()
-						return yield* legacy('executeVerifyEmailClaimRelease', () =>
-							executeVerifyEmailClaimRelease({
+						return yield* executeVerifyEmailClaimRelease({
 								...effectValue3,
 								...data,
-							}),
-						)
+							})
 					},
 				)
 				yield* applyTokenHeaders({ status, setCookie })
@@ -140,12 +133,10 @@ export const loadVerifyEmailDestination = createServerFn({ method: 'GET' })
 				const { status, setCookie, ...outcome } = yield* Effect.gen(
 					function* () {
 						const effectValue4 = yield* tokenContext()
-						return yield* legacy('executeVerifyEmailDestination', () =>
-							executeVerifyEmailDestination({
+						return yield* executeVerifyEmailDestination({
 								...effectValue4,
 								...data,
-							}),
-						)
+							})
 					},
 				)
 				yield* applyTokenHeaders({ status, setCookie })
@@ -165,12 +156,10 @@ export const loadUnsubscribeTips = createServerFn({ method: 'GET' })
 				)
 				const { status, ...outcome } = yield* Effect.gen(function* () {
 					const effectValue5 = yield* tokenContext()
-					return yield* legacy('executeUnsubscribeTips', () =>
-						executeUnsubscribeTips({
+					return yield* executeUnsubscribeTips({
 							...effectValue5,
 							...data,
-						}),
-					)
+						})
 				})
 				yield* applyTokenHeaders({ status })
 				return outcome

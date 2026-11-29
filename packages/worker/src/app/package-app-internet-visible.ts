@@ -1,7 +1,6 @@
 // effect-edge: Promise callbacks for request infrastructure
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import { approvedCommitCache } from '#worker/package-capabilities/approved-commit-cache.ts'
 import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
@@ -25,24 +24,18 @@ export const resolveInternetVisibleApprovedCommit = Effect.fn(
 }): Effect.fn.Return<string | null, unknown> {
 	const savedPackage = input.lookup?.savedPackage
 	if (!savedPackage?.hasApp || !savedPackage.isInternetVisible) return null
-	return yield* legacy('published-package-cache.getOrCreate', () =>
-		approvedCommitCache.getOrCreate({
+	return yield* approvedCommitCache.getOrCreate({
 			cacheKey: savedPackage.id,
 			create: () =>
 				runEdge(
 					Effect.gen(function* () {
-						const approval = yield* legacy(
-							'capability-approvals-repo.getServedPackageCapabilityApproval',
-							() =>
-								getServedPackageCapabilityApproval(input.env.APP_DB, {
+						const approval = yield* getServedPackageCapabilityApproval(input.env.APP_DB, {
 									packageId: savedPackage.id,
 									ownerUserId: savedPackage.userId,
 									sourceId: savedPackage.sourceId,
-								}),
-						)
+								})
 						return approval?.publishedCommit ?? null
 					}),
 				),
-		}),
-	)
+		})
 })

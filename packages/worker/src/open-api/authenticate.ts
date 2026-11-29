@@ -148,38 +148,22 @@ export const resolveOrgBindingForUserOwnedToken = Effect.fn(
 }): Effect.fn.Return<OrgBinding | null, unknown> {
 	const hint = input.orgHint?.trim() ?? ''
 	if (!hint) {
-		return yield* legacy('open-api.loadOrgBindingForOrg', () =>
-			loadOrgBindingForOrg(input.db, input.userId, input.userId),
-		)
+		return yield* loadOrgBindingForOrg(input.db, input.userId, input.userId)
 	}
-	const bySlug = yield* legacy('open-api.getOrgBySlug', () =>
-		getOrgBySlug(input.db, hint),
-	)
+	const bySlug = yield* getOrgBySlug(input.db, hint)
 	if (bySlug) {
-		return yield* legacy('open-api.loadOrgBindingForOrg', () =>
-			loadOrgBindingForOrg(input.db, input.userId, bySlug.id),
-		)
+		return yield* loadOrgBindingForOrg(input.db, input.userId, bySlug.id)
 	}
-	const byId = yield* legacy('open-api.getOrgById', () =>
-		getOrgById(input.db, hint),
-	)
+	const byId = yield* getOrgById(input.db, hint)
 	if (byId) {
-		return yield* legacy('open-api.loadOrgBindingForOrg', () =>
-			loadOrgBindingForOrg(input.db, input.userId, byId.id),
-		)
+		return yield* loadOrgBindingForOrg(input.db, input.userId, byId.id)
 	}
-	const claimedGuestOrgId = yield* legacy(
-		'open-api.readClaimedGuestOrgForSlug',
-		() =>
-			readClaimedGuestOrgForSlug(input.db, {
+	const claimedGuestOrgId = yield* readClaimedGuestOrgForSlug(input.db, {
 				slug: hint,
 				personId: input.userId,
-			}),
-	)
+			})
 	if (claimedGuestOrgId) {
-		return yield* legacy('open-api.loadOrgBindingForOrg', () =>
-			loadOrgBindingForOrg(input.db, input.userId, claimedGuestOrgId),
-		)
+		return yield* loadOrgBindingForOrg(input.db, input.userId, claimedGuestOrgId)
 	}
 	return null
 })
@@ -200,9 +184,7 @@ const resolveOrgBindingForApiTokenRecord = Effect.fn(
 		})
 	}
 	const orgId = input.record.org_id.trim() || input.record.user_id
-	return yield* legacy('open-api.loadOrgBindingForOrg', () =>
-		loadOrgBindingForOrg(input.db, input.userId, orgId),
-	)
+	return yield* loadOrgBindingForOrg(input.db, input.userId, orgId)
 })
 
 const authenticateWithApiToken = Effect.fn('open-api.authenticateWithApiToken')(
@@ -214,13 +196,11 @@ const authenticateWithApiToken = Effect.fn('open-api.authenticateWithApiToken')(
 		orgHint?: string | null
 	}): Effect.fn.Return<ApiInvocationContext, unknown> {
 		const now = new Date(yield* Clock.currentTimeMillis)
-		const authentication = yield* legacy('open-api.authenticateApiToken', () =>
-			authenticateApiToken({
+		const authentication = yield* authenticateApiToken({
 				db: input.env.APP_DB,
 				token: input.token,
 				now,
-			}),
-		)
+			})
 		if (!authentication.ok) {
 			return yield* Effect.fail(
 				unauthorized(
@@ -233,13 +213,9 @@ const authenticateWithApiToken = Effect.fn('open-api.authenticateWithApiToken')(
 			)
 		}
 		const { record } = authentication
-		const authContext = yield* legacy(
-			'open-api.buildMcpUserContextFromGrantProps',
-			() =>
-				buildMcpUserContextFromGrantProps(input.env, {
+		const authContext = yield* buildMcpUserContextFromGrantProps(input.env, {
 					userId: record.user_id,
-				}),
-		)
+				})
 		if (!authContext)
 			return yield* Effect.fail(
 				unauthorized(
@@ -287,9 +263,7 @@ const authenticateWithApiToken = Effect.fn('open-api.authenticateWithApiToken')(
 		if (slid) {
 			input.waitUntil(
 				runEdge(
-					legacy('open-api.touchApiToken', () =>
-						touchApiToken({ db: input.env.APP_DB, record: slid }),
-					).pipe(
+					touchApiToken({ db: input.env.APP_DB, record: slid }).pipe(
 						Effect.tapError((error) =>
 							Effect.sync(() => {
 								// The request still succeeds; the token keeps its previous idle expiry.
@@ -329,12 +303,10 @@ const authenticateWithApiToken = Effect.fn('open-api.authenticateWithApiToken')(
 					user: authContext.user,
 					profileId: profileId ?? null,
 					profileChain: profileId
-						? (yield* legacy('open-api.loadProfileChain', () =>
-								loadProfileChain(input.env.APP_DB, {
+						? (yield* loadProfileChain(input.env.APP_DB, {
 									orgId: orgBinding.org.id,
 									profileId,
-								}),
-							)).map((row) => row.id)
+								})).map((row) => row.id)
 						: null,
 					orgBinding,
 					scopes: record.scopes,
@@ -354,9 +326,7 @@ const authenticateWithMcpOauth = Effect.fn('open-api.authenticateWithMcpOauth')(
 		appOrigin: string
 		waitUntil: (promise: Promise<unknown>) => void
 	}): Effect.fn.Return<ApiInvocationContext, unknown> {
-		const helpers = yield* legacy('open-api.resolveOAuthHelpers', () =>
-			resolveOAuthHelpers<McpOauthHelpers>(input.env),
-		)
+		const helpers = yield* resolveOAuthHelpers<McpOauthHelpers>(input.env)
 		const tokenSummary = helpers
 			? yield* legacy<Awaited<ReturnType<typeof helpers.unwrapToken>>>(
 					'open-api.unwrapToken',
@@ -375,12 +345,10 @@ const authenticateWithMcpOauth = Effect.fn('open-api.authenticateWithMcpOauth')(
 		// org epochs are read fresh every call, roles and binding come from the
 		// cache while those epochs match. Sequential reads cost one D1 round trip
 		// each on every CLI and package-graph call.
-		const authed = yield* legacy('open-api.buildMcpAuthContextCached', () =>
-			buildMcpAuthContextCached(input.env, {
+		const authed = yield* buildMcpAuthContextCached(input.env, {
 				grantProps: tokenSummary.grant.props as Record<string, unknown>,
 				accessToken: input.token,
-			}),
-		)
+			})
 		if (!authed) {
 			evictMcpAuthCache(input.token)
 			return yield* Effect.fail(unauthorized('Invalid API token.', true))
@@ -504,11 +472,8 @@ const authenticateWithExecutionContextLease = Effect.fn(
 		),
 	)
 	const session = sessionStub(input.env, signature.ec)
-	const bodySha256 = yield* legacy('open-api.sha256Base64Url', () =>
-		sha256Base64Url(body),
-	)
-	const verdict = yield* legacy('execution_context.authorize_run_call', () =>
-		withDeadline<Awaited<ReturnType<typeof session.authorizeRunCall>>>(
+	const bodySha256 = yield* sha256Base64Url(body)
+	const verdict = yield* withDeadline<Awaited<ReturnType<typeof session.authorizeRunCall>>>(
 			{
 				label: 'execution_context.authorize_run_call',
 				timeoutMs: outboundTimeoutMs.durableObject,
@@ -521,8 +486,7 @@ const authenticateWithExecutionContextLease = Effect.fn(
 					pathAndQuery: `${url.pathname}${url.search}`,
 					bodySha256,
 				}),
-		),
-	)
+		)
 	if (!verdict.ok) {
 		return yield* Effect.fail(
 			leaseDenied(
@@ -536,8 +500,7 @@ const authenticateWithExecutionContextLease = Effect.fn(
 	const accessLost = (message: string) => {
 		input.waitUntil(
 			runEdge(
-				legacy('execution_context.end_leases', () =>
-					withDeadline(
+				withDeadline(
 						{
 							label: 'execution_context.end_leases',
 							timeoutMs: outboundTimeoutMs.durableObject,
@@ -547,8 +510,7 @@ const authenticateWithExecutionContextLease = Effect.fn(
 								userIds: [lease.requester.userId],
 								reason: 'access_lost',
 							}),
-					),
-				).pipe(
+					).pipe(
 					Effect.tapError((error) =>
 						Effect.sync(() =>
 							reportHandledError('execution_context.end_leases', error),

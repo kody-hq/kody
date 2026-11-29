@@ -1,7 +1,6 @@
 // effect-edge: device authorization callback must return a Promise
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -81,8 +80,7 @@ export const integrationDeviceConnectPollCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
 				const request = requireMcpRequest(ctx.callerContext)
-				const polled = yield* legacy('pollIntegrationDeviceConnect', () =>
-					pollIntegrationDeviceConnect({
+				const polled = yield* pollIntegrationDeviceConnect({
 						env: ctx.env,
 						request,
 						mcpUser: user,
@@ -94,8 +92,7 @@ export const integrationDeviceConnectPollCapability = defineDomainCapability(
 									canonicalIntegrationName(session.provider),
 								),
 							),
-					}),
-				)
+					})
 				if (!polled.ok) {
 					return {
 						ok: false as const,

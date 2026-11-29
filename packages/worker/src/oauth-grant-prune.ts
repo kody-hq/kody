@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import {
@@ -135,10 +134,7 @@ export const pruneUserClientOAuthGrants = Effect.fn(
 									excess,
 								}),
 							)
-							yield* legacy(
-								'oauth-grant-prune.pruneUserClientOAuthGrants.logAuditEvent',
-								() =>
-									logAuditEvent({
+							yield* logAuditEvent({
 										db: auditDatabaseFromEnv(input.env),
 										category: 'oauth',
 										action: 'connection_pruned',
@@ -150,18 +146,14 @@ export const pruneUserClientOAuthGrants = Effect.fn(
 											excess > 0
 												? `prune_failed;revoked=${excess};excess=${excess}`
 												: 'prune_failed',
-									}),
-							)
+									})
 							return { value: { revoked: excess, excess } } as const
 						}),
 			),
 		)
 		if (result3) return result3
 
-		yield* legacy(
-			'oauth-grant-prune.pruneUserClientOAuthGrants.logAuditEvent',
-			() =>
-				logAuditEvent({
+		yield* logAuditEvent({
 					db: auditDatabaseFromEnv(input.env),
 					category: 'oauth',
 					action: 'connection_pruned',
@@ -170,8 +162,7 @@ export const pruneUserClientOAuthGrants = Effect.fn(
 					ip: input.ip,
 					clientId: input.clientId,
 					reason: `revoked=${selected.length};excess=${excess}`,
-				}),
-		)
+				})
 
 		return { value: { revoked: selected.length, excess } } as const
 	}).pipe(
@@ -187,10 +178,7 @@ export const pruneUserClientOAuthGrants = Effect.fn(
 								message: getErrorMessage(error),
 							}),
 						)
-						yield* legacy(
-							'oauth-grant-prune.pruneUserClientOAuthGrants.logAuditEvent',
-							() =>
-								logAuditEvent({
+						yield* logAuditEvent({
 									db: auditDatabaseFromEnv(input.env),
 									category: 'oauth',
 									action: 'connection_pruned',
@@ -199,8 +187,7 @@ export const pruneUserClientOAuthGrants = Effect.fn(
 									ip: input.ip,
 									clientId: input.clientId,
 									reason: 'prune_failed',
-								}),
-						)
+								})
 						return { value: { revoked: 0, excess: 0 } } as const
 					}),
 		),

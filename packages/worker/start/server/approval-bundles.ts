@@ -5,7 +5,6 @@ import * as Cause from 'effect/Cause'
 import * as Deferred from 'effect/Deferred'
 import * as Queue from 'effect/Queue'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -54,21 +53,17 @@ export const loadApprovalBundle = createServerFn({ method: 'GET' })
 					Effect.suspend(() =>
 						withWebsiteRead({}, ({ request, env, user }) =>
 							Effect.gen(function* () {
-								const viewer = yield* legacy('loadApprovalViewerForSlug', () =>
-									loadApprovalViewerForSlug({
+								const viewer = yield* loadApprovalViewerForSlug({
 										request,
 										env,
 										user,
 										orgSlug: data.orgSlug,
-									}),
-								)
+									})
 								if (!viewer) return yield* Effect.fail(notFound())
-								const result = yield* legacy('loadApprovalBundleView', () =>
-									loadApprovalBundleView({
+								const result = yield* loadApprovalBundleView({
 										viewer,
 										bundleId: data.bundleId,
-									}),
-								)
+									})
 								if ('href' in result)
 									return yield* Effect.fail(redirect({ href: result.href }))
 								setResponseHeader('X-Robots-Tag', 'noindex, nofollow')
@@ -124,22 +119,19 @@ export const decideApprovalBundle = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
-						const viewer = yield* legacy('loadApprovalViewerForSlug', () =>
-							loadApprovalViewerForSlug({
+						const viewer = yield* loadApprovalViewerForSlug({
 								request,
 								env,
 								user,
 								orgSlug: data.orgSlug,
-							}),
-						)
+							})
 						if (!viewer)
 							return {
 								ok: false as const,
 								error: 'Approval bundle not found.',
 								item: null,
 							}
-						const result = yield* legacy('decideApprovalBundleItem', () =>
-							decideApprovalBundleItem({
+						const result = yield* decideApprovalBundleItem({
 								viewer,
 								request,
 								user: { ...user, request: viewer.request },
@@ -149,8 +141,7 @@ export const decideApprovalBundle = createServerFn({ method: 'POST' })
 									item: data.item,
 									fingerprint: data.fingerprint,
 								},
-							}),
-						)
+							})
 						return result.body
 					}),
 				)
@@ -208,18 +199,15 @@ export const approveAllApprovalBundle = createServerFn({ method: 'POST' })
 				const ready = yield* Deferred.make<boolean, unknown>()
 				const run = withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
-						const viewer = yield* legacy('loadApprovalViewerForSlug', () =>
-							loadApprovalViewerForSlug({
+						const viewer = yield* loadApprovalViewerForSlug({
 								request,
 								env,
 								user,
 								orgSlug: data.orgSlug,
-							}),
-						)
+							})
 						yield* Deferred.succeed(ready, viewer !== null)
 						if (!viewer) return
-						yield* legacy('approveApprovalBundleItems', () =>
-							approveApprovalBundleItems({
+						yield* approveApprovalBundleItems({
 								viewer,
 								request,
 								user: { ...user, request: viewer.request },
@@ -228,8 +216,7 @@ export const approveAllApprovalBundle = createServerFn({ method: 'POST' })
 								onEvent: (event) => {
 									Queue.offerUnsafe(events, event)
 								},
-							}),
-						)
+							})
 					}),
 				).pipe(
 					Effect.catchCause((cause) =>

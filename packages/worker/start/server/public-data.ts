@@ -2,7 +2,6 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { CommunityDetailApiPayload } from '../community-types.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound } from '@tanstack/react-router'
@@ -62,9 +61,7 @@ export const loadCommunity = createServerFn({ method: 'GET' })
 				const bindings = getEnv(env)
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				const request = getRequest()
-				const community = yield* legacy('loadCommunityIndexData', () =>
-					loadCommunityIndexData(bindings, request, data),
-				)
+				const community = yield* loadCommunityIndexData(bindings, request, data)
 				return {
 					data: community,
 					head: loadDocumentHead('community', '/community'),
@@ -131,12 +128,10 @@ export const loadProfile = createServerFn({ method: 'GET' })
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				const request = getRequest()
 				const path = `/@${encodeURIComponent(data.username)}`
-				const profile = yield* legacy('loadProfileData', () =>
-					loadProfileData(bindings, request, data.username, undefined, {
+				const profile = yield* loadProfileData(bindings, request, data.username, undefined, {
 						query: data.query,
 						limit: data.limit,
-					}),
-				)
+					})
 				if (!profile) {
 					const member = yield* loadMemberOrgHome(
 						request,
@@ -190,9 +185,7 @@ const loadMemberOrgHome = Effect.fn('public-data.loadMemberOrgHome')(function* (
 		'../../src/app/session-info.ts',
 		() => import('../../src/app/session-info.ts'),
 	)
-	const { session, setCookie } = yield* legacy('loadSessionInfo', () =>
-		loadSessionInfo(request, env),
-	)
+	const { session, setCookie } = yield* loadSessionInfo(request, env)
 	const org =
 		session?.organizations.find(
 			(candidate) => candidate.slug === slug && !candidate.personal,
@@ -309,19 +302,15 @@ export const loadPackage = createServerFn({ method: 'GET' })
 						'../../src/app/community-package-route.ts',
 						() => import('../../src/app/community-package-route.ts'),
 					)
-					const detail = yield* legacy('loadCommunityDetailData', () =>
-						loadCommunityDetailData(bindings, request, listingId, installOrg),
-					)
+					const detail = yield* loadCommunityDetailData(bindings, request, listingId, installOrg)
 					const listing = detail?.listing
 					if (!listing) return yield* Effect.fail(notFound())
-					const canonical = yield* legacy('resolveCanonicalListingPath', () =>
-						resolveCanonicalListingPath({
+					const canonical = yield* resolveCanonicalListingPath({
 							env: bindings,
 							listingId,
 							ownerUsername: listing.ownerUsername,
 							kodyId: listing.kodyId,
-						}),
-					)
+						})
 					if (canonical) {
 						setResponseHeader('Cache-Control', 'public, max-age=3600')
 						return yield* Effect.fail(
@@ -331,19 +320,15 @@ export const loadPackage = createServerFn({ method: 'GET' })
 							}),
 						)
 					}
-					loaded = yield* legacy('loadCommunityDetailPayload', () =>
-						loadCommunityDetailPayload(bindings, request, listingId, detail),
-					)
+					loaded = yield* loadCommunityDetailPayload(bindings, request, listingId, detail)
 				} else
-					loaded = yield* legacy('loadCommunityPackagePayload', () =>
-						loadCommunityPackagePayload({
+					loaded = yield* loadCommunityPackagePayload({
 							env: bindings,
 							request,
 							username: data.username,
 							kodyId: data.kodyId,
 							installOrg,
-						}),
-					)
+						})
 				if (loaded.kind === 'redirect') {
 					const isPublic = loaded.shared
 					setResponseHeader(
@@ -380,9 +365,7 @@ export const loadPackage = createServerFn({ method: 'GET' })
 					(!result.viewerCanManage || !result.ownerPackage)
 				)
 					return yield* Effect.fail(notFound())
-				const { session, setCookie } = yield* legacy('loadSessionInfo', () =>
-					loadSessionInfo(request, bindings),
-				)
+				const { session, setCookie } = yield* loadSessionInfo(request, bindings)
 				if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 				const listing = result.listing
 				const description =
