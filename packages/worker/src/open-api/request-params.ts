@@ -1,4 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
+import * as Effect from 'effect/Effect'
 import { z } from 'zod'
 import { decodeUntrusted } from '#worker/decode-request-body.ts'
 import { parseJsonText } from '#worker/outbound/typed-failure.ts'
@@ -90,11 +92,13 @@ export function readQueryParams(
 	return params
 }
 
-export async function readJsonBody(
+export const readJsonBody = Effect.fn('open-api.readJsonBody')(function* (
 	request: Request,
 	maxBytes = maxApiRequestBodyBytes,
 ) {
-	const read = await readRequestBodyUpTo(request, maxBytes)
+	const read = yield* legacy('open-api.readRequestBodyUpTo', () =>
+		readRequestBodyUpTo(request, maxBytes),
+	)
 	if (!read.ok) {
 		return { kind: 'too_large' as const, byteLength: read.byteLength }
 	}
@@ -106,14 +110,18 @@ export async function readJsonBody(
 	}
 	const parsed = parseJsonText(text)
 	if (parsed.kind === 'invalid_json') {
-		throw invalidRequest('Request body must be valid JSON.')
+		return yield* Effect.fail(
+			invalidRequest('Request body must be valid JSON.'),
+		)
 	}
 	const decoded = decodeUntrusted(jsonObjectBodySchema, parsed.value)
 	if (decoded.kind === 'invalid_shape') {
-		throw invalidRequest('Request body must be a JSON object.')
+		return yield* Effect.fail(
+			invalidRequest('Request body must be a JSON object.'),
+		)
 	}
 	return { kind: 'ok' as const, body: decoded.value }
-}
+})
 
 /** Path params win; a conflicting body/query value is a caller error. */
 export function mergeApiParams(

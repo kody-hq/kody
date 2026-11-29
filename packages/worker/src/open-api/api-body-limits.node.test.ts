@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	maxApiRequestBodyBytes,
@@ -24,7 +25,13 @@ test('a package check upload can carry a tree as large as the publish checks acc
 
 test('origin refuses a JSON body over the general cap', async () => {
 	expect(
-		(await readJsonBody(jsonRequest(maxApiRequestBodyBytes + 1024))).kind,
+		(
+			await Effect.runPromise(
+				readJsonBody(jsonRequest(maxApiRequestBodyBytes + 1024)),
+			)
+		).kind,
 	).toBe('too_large')
-	expect((await readJsonBody(jsonRequest(1024))).kind).toBe('ok')
+	expect((await Effect.runPromise(readJsonBody(jsonRequest(1024)))).kind).toBe(
+		'ok',
+	)
 })

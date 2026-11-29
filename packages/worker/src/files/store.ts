@@ -146,7 +146,10 @@ export class FileStore extends DurableObject<Env> {
 		},
 	)
 	private files() {
-		return Effect.try(() => this.catalog().all())
+		return Effect.try({
+			try: () => this.catalog().all(),
+			catch: (error) => error,
+		})
 	}
 	history(ownerId: OwnerId, fileId: string, cursor?: string) {
 		return runEdge(this.historyEffect(ownerId, fileId, cursor))
@@ -157,7 +160,10 @@ export class FileStore extends DurableObject<Env> {
 			yield* this.scope(ownerId)
 			if (!this.catalog().get(fileId))
 				return yield* Effect.fail(new Error('File not found.'))
-			return yield* Effect.try(() => this.catalog().history(fileId, cursor))
+			return yield* Effect.try({
+				try: () => this.catalog().history(fileId, cursor),
+				catch: (error) => error,
+			})
 		},
 	)
 	revision(ownerId: OwnerId, fileId: string, revisionId: string) {
@@ -189,9 +195,10 @@ export class FileStore extends DurableObject<Env> {
 			includeTrash = false,
 		) {
 			yield* this.scope(ownerId)
-			return yield* Effect.try(() =>
-				this.catalog().page(parentId, cursor, includeTrash),
-			)
+			return yield* Effect.try({
+				try: () => this.catalog().page(parentId, cursor, includeTrash),
+				catch: (error) => error,
+			})
 		},
 	)
 	private provider = Effect.fn('files.store.provider')(
@@ -1343,9 +1350,12 @@ export class FileStore extends DurableObject<Env> {
 					yield* durableObject('files.store.manage.transaction', () =>
 						this.ctx.storage.transaction(() =>
 							runEdge(
-								Effect.try(() => {
-									for (const next of Object.values(updates))
-										this.catalog().put(next)
+								Effect.try({
+									try: () => {
+										for (const next of Object.values(updates))
+											this.catalog().put(next)
+									},
+									catch: (error) => error,
 								}),
 							),
 						),
