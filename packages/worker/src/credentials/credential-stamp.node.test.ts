@@ -1353,3 +1353,31 @@ test('|scope=user names stamp like unscoped names; package and session scopes st
 		'unstampable_pattern',
 	)
 })
+
+test('a token refresh name built at run time must match a hand-written slot', async () => {
+	const source = [
+		"import { kody } from 'kody:runtime'",
+		'export async function refresh(input = {}) {',
+		"	const name = input.account ? 'slack-' + input.account : 'slack'",
+		'	return await kody.integrationTokenRefresh({ name })',
+		'}',
+	].join('\n')
+	const unrelated = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: { github: { description: 'GitHub OAuth.' } },
+		}),
+		'src/index.ts': source,
+	})
+	expect(unrelated.failures.map((failure) => failure.message)).toEqual([
+		expect.stringContaining('that can be "slack", "slack-<account>"'),
+	])
+	const covered = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: {
+				slack: { description: 'Slack OAuth; slack-<team>.', prefix: true },
+			},
+		}),
+		'src/index.ts': source,
+	})
+	expect(covered.failures).toEqual([])
+})

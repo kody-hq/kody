@@ -747,3 +747,39 @@ test('0013 reads a shared helper only through the call it traces', async () => {
 	)
 	expect(Object.keys(declaredSlots(result))).toEqual(['zendeskApiToken'])
 })
+
+test('0013 keeps same-named variables in separate blocks apart', async () => {
+	const result = await transform(
+		[
+			"import { createAuthenticatedFetch } from 'kody:runtime'",
+			'export async function run(input = {}) {',
+			"	if (input.debug) { const name = 'not-a-credential'; console.log(name) }",
+			"	const name = input.account ? 'slack-' + input.account : 'slack'",
+			'	{',
+			'		return await createAuthenticatedFetch(name)',
+			'	}',
+			'}',
+		].join('\n'),
+	)
+	expect(Object.keys(declaredSlots(result))).toEqual(['slack'])
+})
+
+test('0013 reads a helper default only for a call that leaves the argument out', async () => {
+	const passed = await transform(
+		[
+			"import { createAuthenticatedFetch } from 'kody:runtime'",
+			"function pick(name = 'fallback') { return name }",
+			"export async function run() { return await createAuthenticatedFetch(pick('slack')) }",
+		].join('\n'),
+	)
+	expect(Object.keys(declaredSlots(passed))).toEqual(['slack'])
+	const omitted = await transform(
+		[
+			"import { createAuthenticatedFetch } from 'kody:runtime'",
+			"function pick(name = 'slack') { return name }",
+			"export const other = pick('other')",
+			'export async function run() { return await createAuthenticatedFetch(pick()) }',
+		].join('\n'),
+	)
+	expect(Object.keys(declaredSlots(omitted))).toEqual(['slack'])
+})
