@@ -197,6 +197,9 @@ function createTest() {
 	)
 	const kvPut = vi.fn()
 	const kv = {
+		async list() {
+			return { keys: [], list_complete: true }
+		},
 		async get(key: string, type?: 'text' | 'json') {
 			const value = kvStore.get(key)
 			if (value === undefined) return null

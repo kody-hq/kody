@@ -11,26 +11,17 @@ import {
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import {
+	denyPackageWasmSha256s,
+	packageWasmDenylistKvPrefix,
+} from '#worker/package-runtime/package-wasm-denylist.ts'
 import {
 	adminPackageWasmAllowCapability,
 	adminPackageWasmDenyCapability,
 	adminPackageWasmDenylistCapability,
 } from './admin-package-wasm-denylist.ts'
-
-function createMemoryKv() {
-	const store = new Map<string, string>()
-	return {
-		async get(key: string, type?: string) {
-			const raw = store.get(key)
-			if (raw === undefined) return null
-			return type === 'json' ? JSON.parse(raw) : raw
-		},
-		async put(key: string, value: string) {
-			store.set(key, value)
-		},
-	} as unknown as KVNamespace
-}
 
 function createContext(roles: Array<string>, env: Env) {
 	const stableUserId = testStableUserIdFromEmail('admin@example.com')
@@ -49,9 +40,12 @@ function createContext(roles: Array<string>, env: Env) {
 	}
 }
 
-test('a denied Wasm sha256 stops publish writes and loads until it is allowed again', async () => {
+test('a denied Wasm sha256 stops publish writes and running modules until it is allowed again', async () => {
 	const sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(sqlite, new URL('../../../../migrations/', import.meta.url))
+	applyAllMigrations(
+		sqlite,
+		new URL('../../../../migrations/', import.meta.url),
+	)
 	sqlite.exec(`
 		INSERT INTO users (username, email, stable_user_id, password_hash)
 		VALUES ('opslead', 'admin@example.com', ${quoteSqlString(
@@ -60,7 +54,7 @@ test('a denied Wasm sha256 stops publish writes and loads until it is allowed ag
 	`)
 	const env = {
 		APP_DB: createD1FromSqlite(sqlite),
-		BUNDLE_ARTIFACTS_KV: createMemoryKv(),
+		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
 	} as Env
 	const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]).buffer
 	const sha256 = await sha256Hex(bytes)
@@ -91,14 +85,15 @@ test('a denied Wasm sha256 stops publish writes and loads until it is allowed ag
 	expect(denied.denylist).toEqual([
 		expect.objectContaining({ sha256, reason: 'malware' }),
 	])
-	await expect(hydrate()).rejects.toThrow(`Package Wasm module ${sha256} is blocked.`)
+	// Storage reads still work so a replacement publish can load the old version.
+	expect((await hydrate()).get(sha256)?.byteLength).toBe(8)
 	const warmModules = {
 		'index.js': 'export default {}',
 		[`.__kody_wasm__/${sha256}.wasm`]: { wasm: bytes },
 	}
 	await expect(
 		assertWorkerModulesWasmAllowed(env, warmModules),
-	).rejects.toThrow('is blocked')
+	).rejects.toThrow(`Package Wasm module ${sha256} is blocked.`)
 	await expect(
 		writeWasmModuleRecord({ env, bytes, records: {} }),
 	).rejects.toThrow('is blocked')
@@ -108,9 +103,43 @@ test('a denied Wasm sha256 stops publish writes and loads until it is allowed ag
 		adminCtx,
 	)
 	expect(allowed.removed).toEqual([sha256])
+	expect(allowed.restored).toEqual([
+		expect.objectContaining({ sha256, reason: 'malware' }),
+	])
 	expect(
 		(await adminPackageWasmDenylistCapability.handler({}, adminCtx)).denylist,
 	).toEqual([])
 	expect((await hydrate()).get(sha256)?.byteLength).toBe(8)
 	await assertWorkerModulesWasmAllowed(env, warmModules)
+})
+
+test('a deny that reads a stale list keeps entries written elsewhere', async () => {
+	const { kv, store } = createMemoryKvNamespace()
+	const earlier = 'a'.repeat(64)
+	store.set(
+		`${packageWasmDenylistKvPrefix}${earlier}`,
+		JSON.stringify({
+			sha256: earlier,
+			reason: 'first',
+			deniedAt: '2026-11-28T00:00:00.000Z',
+			deniedBy: 'admin',
+		}),
+	)
+	const staleKv = {
+		...kv,
+		get: kv.get.bind(kv),
+		put: kv.put.bind(kv),
+		delete: kv.delete.bind(kv),
+		list: async () => ({ keys: [], list_complete: true, cacheStatus: null }),
+	} as unknown as KVNamespace
+	await denyPackageWasmSha256s({
+		env: { BUNDLE_ARTIFACTS_KV: staleKv },
+		sha256s: ['b'.repeat(64)],
+		reason: 'second',
+		deniedBy: 'admin',
+	})
+	expect([...store.keys()].sort()).toEqual([
+		`${packageWasmDenylistKvPrefix}${earlier}`,
+		`${packageWasmDenylistKvPrefix}${'b'.repeat(64)}`,
+	])
 })
