@@ -135,6 +135,63 @@ test('a check whose scan fails keeps the stored results for the retry', async ()
 	expect([...new Set(retry.walked)]).toEqual(['src/billing.ts'])
 })
 
+test('a check that fails on a later batch keeps both the stored results and the ones it scanned', async () => {
+	const store = memoryStore()
+	await check(packageTree(), store)
+
+	// Two modules change; names.ts keeps its stored result.
+	const changed = packageTree({
+		'src/billing.ts':
+			"import { credential } from 'kody:runtime'\nexport const billing = () => credential('API_TOKEN')\n",
+		'src/index.ts': `${packageTree()['src/index.ts']}\nexport const extra = 1\n`,
+	})
+	const plan = await planCredentialTreeScan({ ...changed }, 1)
+	if ('sizeLimitMessage' in plan) throw new Error(plan.sizeLimitMessage)
+	const batches = plan.stamp.chunks.map((visit) => [
+		{
+			view: 'stamp' as const,
+			modulePaths: plan.stamp.modulePaths,
+			serverPaths: plan.stamp.serverPaths,
+			visit,
+			fetchBodies: true,
+		},
+	])
+	const changedBatches = batches.filter(([request]) =>
+		request!.visit.some((module) => module.path !== 'src/names.ts'),
+	)
+	expect(changedBatches.length).toBe(2)
+	let calls = 0
+	const scanner = cachedCredentialTreeScanner({
+		sourceFiles: changed,
+		store,
+		scanner: {
+			plan: async () => plan,
+			async modules(requests: ReadonlyArray<CredentialTreeChunkRequest>) {
+				calls += 1
+				if (calls > 1) throw new Error('isolate died')
+				return await Promise.all(
+					requests.map((request) =>
+						scanCredentialTreeChunkModules({ ...changed }, request),
+					),
+				)
+			},
+		},
+	})
+	await scanner.chunks(changedBatches[0]!)
+	await expect(scanner.chunks(changedBatches[1]!)).rejects.toThrow(
+		'isolate died',
+	)
+	await scanner.save()
+
+	// The retry walks only the batch that failed: not the unchanged module,
+	// and not the module the failed check had already scanned.
+	const retry = await check(changed, store)
+	expect([...new Set(retry.walked)]).toEqual(
+		changedBatches[1]![0]!.visit.map((module) => module.path),
+	)
+	expect(retry.result).toEqual(await buildCredentialPatternCheck(changed))
+})
+
 test('a changed module is walked again and its old result is dropped', async () => {
 	const store = memoryStore()
 	await check(packageTree(), store)
