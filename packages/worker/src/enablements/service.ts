@@ -39,6 +39,7 @@ import {
 	buildCredentialApprovalHref,
 	isInboundEmailApprovalTopic,
 	type CredentialProposalSender,
+	type NarrowedEmailSender,
 } from '#universal/credential-contracts.ts'
 import { buildWebhookApprovalUrl } from '#worker/webhooks/approval.ts'
 import {
@@ -60,6 +61,7 @@ import {
 	isWebhookOneLiveConflict,
 	listEnablementsForInstance,
 	listEnablementsForOrg,
+	narrowMigratedEmailCatchAll,
 	rebindProfilePausedEnablement,
 } from './repo.ts'
 import {
@@ -1011,6 +1013,107 @@ export async function disableEnablementForCaller(input: {
 		...plannedEnablementToggleStatements(toggle, { onlyIfChanged: true }),
 	])
 	await deliverPlannedEnablementToggle(toggle)
+	const updated = await getEnablementById({ db, orgId, id: enablement.id })
+	if (!updated) throw notFound
+	return updated
+}
+
+/** True for the personal-org email catch-all a person can still narrow. */
+export function isNarrowableEmailCatchAll(
+	enablement: Pick<
+		EnablementRecord,
+		'origin' | 'senderKind' | 'state' | 'triggerKind' | 'triggerName'
+	>,
+) {
+	return (
+		enablement.origin === 'migrated' &&
+		enablement.senderKind === 'any_authenticated' &&
+		enablement.state !== 'off' &&
+		enablement.triggerKind === 'subscription' &&
+		isInboundEmailApprovalTopic(enablement.triggerName)
+	)
+}
+
+/**
+ * Limit the caller's carried-over `any_authenticated` email rule to one
+ * sender. It only removes senders the rule already ran for, so it needs no
+ * new approval. When the caller already holds a live rule for that sender,
+ * the catch-all is turned off instead: one live rule runs for a sender.
+ */
+export async function narrowEmailCatchAllForCaller(input: {
+	env: Env
+	request: RequestContext
+	enablementId: string
+	sender: NarrowedEmailSender
+}): Promise<EnablementRecord> {
+	const actor = requireActor(input.request)
+	const db = input.env.APP_DB
+	const orgId = input.request.org.id
+	const enablement = await getEnablementById({
+		db,
+		orgId,
+		id: input.enablementId,
+	})
+	const notFound = new TriggerEnablementError(
+		'trigger_unknown',
+		`Enablement "${input.enablementId}" was not found.`,
+	)
+	if (!enablement) throw notFound
+	if (String(enablement.enablerUserId) !== String(actor.userId)) throw notFound
+	const notNarrowable = new TriggerEnablementError(
+		'trigger_unknown',
+		'Only an email rule that runs for any authenticated sender can be limited to one sender.',
+	)
+	if (!isNarrowableEmailCatchAll(enablement)) throw notNarrowable
+	const sender = canonicalizeEnablementSender({
+		senderKind: input.sender.kind,
+		senderValue: input.sender.value,
+	})
+	if (
+		!sender.senderKind ||
+		sender.senderKind === 'any_authenticated' ||
+		!sender.senderValue
+	) {
+		throw new TriggerEnablementError(
+			'trigger_unknown',
+			'That sender is not a valid address, domain, or member.',
+		)
+	}
+	const existing = await findLiveEmailSenderEnablement({
+		db,
+		orgId,
+		instanceId: enablement.instanceId,
+		triggerName: enablement.triggerName,
+		senderKind: sender.senderKind,
+		senderValue: sender.senderValue,
+	})
+	const conflict = new TriggerEnablementError(
+		'email_sender_conflict',
+		emailSenderEnablementConflictMessage,
+	)
+	if (existing) {
+		if (String(existing.enablerUserId) !== String(actor.userId)) throw conflict
+		return disableEnablementForCaller({
+			env: input.env,
+			request: input.request,
+			enablementId: enablement.id,
+			reason: 'Limited to a sender that already has its own rule.',
+		})
+	}
+	let narrowed: boolean
+	try {
+		narrowed = await narrowMigratedEmailCatchAll({
+			db,
+			orgId,
+			id: enablement.id,
+			senderKind: sender.senderKind,
+			senderValue: sender.senderValue,
+		})
+	} catch (error) {
+		if (isEmailSenderOneLiveConflict(error)) throw conflict
+		throw error
+	}
+	if (!narrowed) throw notNarrowable
 	const updated = await getEnablementById({ db, orgId, id: enablement.id })
 	if (!updated) throw notFound
 	return updated
