@@ -68,11 +68,11 @@ export function recordLegacyFill(input: {
 					: 'execute'
 	const event = { orgId, action: legacyFillAuditAction, result: input.result }
 	const work = logOrgAuditEvent({
-			...event,
-			db,
-			resourceId: input.packageStamp?.packageId ?? null,
-			details: { surface, mode: input.mode, counts },
-		}).pipe(
+		...event,
+		db,
+		resourceId: input.packageStamp?.packageId ?? null,
+		details: { surface, mode: input.mode, counts },
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				reportOrgAuditWriteFailure(

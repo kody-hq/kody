@@ -43,10 +43,10 @@ export const convertPersonalOrganization = createServerFn({ method: 'POST' })
 						return yield* Effect.catchCause(
 							Effect.gen(function* () {
 								const result = yield* convertPersonalOrg({
-										env,
-										personId: user.mcpUser.userId,
-										newHandle: data.newHandle,
-									})
+									env,
+									personId: user.mcpUser.userId,
+									newHandle: data.newHandle,
+								})
 								return {
 									ok: true as const,
 									convertedSlug: result.convertedSlug,

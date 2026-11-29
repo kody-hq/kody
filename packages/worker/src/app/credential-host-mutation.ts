@@ -41,30 +41,34 @@ export const setCredentialHosts = Effect.fn(
 	const request = input.user.request
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	return yield* Effect.gen(function* () {
-		const credential = yield* getOrgCredential(input.env.APP_DB, orgId, credentialId)
+		const credential = yield* getOrgCredential(
+			input.env.APP_DB,
+			orgId,
+			credentialId,
+		)
 		if (!credential?.live) {
 			yield* authorize(
-					{ env: input.env, request },
-					'secret:write',
-					missingCredentialResource(request.org.id, credentialId),
-				)
+				{ env: input.env, request },
+				'secret:write',
+				missingCredentialResource(request.org.id, credentialId),
+			)
 			return operationResult(
 				{ ok: false, error: 'No credential with that id in this org.' },
 				404,
 			)
 		}
 		yield* authorize(
-				{ env: input.env, request },
-				`${credentialPermissionFamily(credential.kind)}:write`,
-				credentialResource(request.org.id, credential),
-			)
+			{ env: input.env, request },
+			`${credentialPermissionFamily(credential.kind)}:write`,
+			credentialResource(request.org.id, credential),
+		)
 		const updated = yield* updateCredentialHosts({
-					db: input.env.APP_DB,
-					orgId,
-					credentialId: credential.id,
-					hosts: parsed.hosts,
-					audit: orgAuditWriterFromRequest(input.env, request),
-				})
+			db: input.env.APP_DB,
+			orgId,
+			credentialId: credential.id,
+			hosts: parsed.hosts,
+			audit: orgAuditWriterFromRequest(input.env, request),
+		})
 		return operationResult({
 			ok: true,
 			...updated,

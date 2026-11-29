@@ -80,9 +80,12 @@ const listVisibleSkillPackageRecords = Effect.fn(
 	const access = yield* computeEffectivePermissions({ env: input.env, request })
 	// Skills are source-like content: require package `read`, not mere
 	// visibility (execute-only profiles must not pull SKILL.md / assets).
-	const records = yield* listSavedPackagesWithCommunityProvenanceByUserId(input.env.APP_DB, {
-				userId: request.org.id,
-			})
+	const records = yield* listSavedPackagesWithCommunityProvenanceByUserId(
+		input.env.APP_DB,
+		{
+			userId: request.org.id,
+		},
+	)
 	return records.filter(
 		(record) =>
 			!record.hidden &&
@@ -102,16 +105,16 @@ const rebuildPackageSkillsIndex = Effect.fn(
 	const { record } = input
 	return yield* Effect.gen(function* () {
 		const loaded = yield* loadPackageSourceBySourceId({
-					env: input.env,
-					baseUrl: input.callerContext.baseUrl,
-					userId: record.userId,
-					sourceId: record.sourceId,
-				})
+			env: input.env,
+			baseUrl: input.callerContext.baseUrl,
+			userId: record.userId,
+			sourceId: record.sourceId,
+		})
 		const skills = yield* collectPackageSkills({
-				files: loaded.files,
-				// Scoped package.json name (`@owner/slug`), not the leaf kody.id.
-				kodyId: loaded.manifest.name,
-			})
+			files: loaded.files,
+			// Scoped package.json name (`@owner/slug`), not the leaf kody.id.
+			kodyId: loaded.manifest.name,
+		})
 		const index = buildPackageSkillsIndex({
 			packageId: record.id,
 			kodyId: record.name,
@@ -119,10 +122,10 @@ const rebuildPackageSkillsIndex = Effect.fn(
 			skills,
 		})
 		yield* writePackageSkillsIndex({
-				env: input.env,
-				userId: record.userId,
-				index,
-			})
+			env: input.env,
+			userId: record.userId,
+			index,
+		})
 		return index
 	}).pipe(
 		Effect.mapError((error) =>
@@ -152,9 +155,9 @@ export const loadCallerSkillsCatalog = Effect.fn(
 	const records = yield* listVisibleSkillPackageRecords(input)
 	if (records.length === 0) return [] as CallerSkillsCatalog
 	const sources = yield* listEntitySourcesByIds(
-			input.env.APP_DB,
-			records.map((record) => record.sourceId),
-		)
+		input.env.APP_DB,
+		records.map((record) => record.sourceId),
+	)
 	const publishedCommitBySourceId = new Map(
 		sources.map((source) => [source.id, source.published_commit]),
 	)
@@ -165,11 +168,11 @@ export const loadCallerSkillsCatalog = Effect.fn(
 			if (!publishedCommit) return Effect.succeed(null)
 			return Effect.gen(function* () {
 				const existing = yield* readPackageSkillsIndex({
-							env: input.env,
-							userId: record.userId,
-							packageId: record.id,
-							publishedCommit,
-						})
+					env: input.env,
+					userId: record.userId,
+					packageId: record.id,
+					publishedCommit,
+				})
 				const index =
 					existing ??
 					(yield* rebuildPackageSkillsIndex({
@@ -313,11 +316,11 @@ export const readCatalogSkillResource = Effect.fn(
 	if (!match) return yield* Effect.fail(new ResourceNotFoundError(input.uri))
 	const { resource } = match
 	const content = yield* loadPackageSourceBySourceId({
-				env: input.env,
-				baseUrl: input.callerContext.baseUrl,
-				userId: match.package.ownerUserId,
-				sourceId: match.package.sourceId,
-			}).pipe(
+		env: input.env,
+		baseUrl: input.callerContext.baseUrl,
+		userId: match.package.ownerUserId,
+		sourceId: match.package.sourceId,
+	}).pipe(
 		Effect.map((loaded) => loaded.files[resource.packagePath]),
 		Effect.mapError((error) =>
 			skillsInternalError(
@@ -333,7 +336,10 @@ export const readCatalogSkillResource = Effect.fn(
 			),
 		)
 	}
-	const { digest, size, bytes } = yield* digestSnapshotContent(content, resource.packagePath)
+	const { digest, size, bytes } = yield* digestSnapshotContent(
+		content,
+		resource.packagePath,
+	)
 	if (digest !== resource.digest || size !== resource.size) {
 		return yield* Effect.fail(
 			skillsInternalError(

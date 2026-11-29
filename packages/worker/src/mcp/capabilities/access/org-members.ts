@@ -119,14 +119,14 @@ export const orgCreateCapability = defineDomainCapability(
 								'org:write',
 							)
 							const created = yield* createOrg({
-									db,
-									env: ctx.env,
-									slug: args.slug,
-									displayName: args.display_name,
-									profileVisibility: args.profile_visibility,
-									createdByUserId: user.userId,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								db,
+								env: ctx.env,
+								slug: args.slug,
+								displayName: args.display_name,
+								profileVisibility: args.profile_visibility,
+								createdByUserId: user.userId,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 							const org = yield* requireLiveOrg(db, created.id)
 							return {
 								org: {
@@ -266,7 +266,10 @@ export const orgMemberUpdateCapability = defineDomainCapability(
 								)
 							}
 							const roleDenial = roleChangeDenial({
-								actor: yield* computeEffectivePermissions({ env: ctx.env, request }),
+								actor: yield* computeEffectivePermissions({
+									env: ctx.env,
+									request,
+								}),
 								currentRole: membership.role,
 								nextRole: args.role,
 							})
@@ -284,25 +287,25 @@ export const orgMemberUpdateCapability = defineDomainCapability(
 							}
 							if (args.role === 'owner' && membership.role !== 'owner') {
 								yield* assertCanAcceptFreeOrgOwnership({
-										db,
-										orgId: request.org.id,
-										userId,
-									})
-							}
-							yield* updateOrgMemberRole({
 									db,
 									orgId: request.org.id,
 									userId,
-									role: args.role,
-									protectLastOwner: demotingOwner,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
 								})
+							}
+							yield* updateOrgMemberRole({
+								db,
+								orgId: request.org.id,
+								userId,
+								role: args.role,
+								protectLastOwner: demotingOwner,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 							if (seatRole(membership.role) !== seatRole(args.role)) {
 								yield* syncSeatsAfterMembershipChange({
-										db,
-										env: ctx.env,
-										orgId: request.org.id,
-									})
+									db,
+									env: ctx.env,
+									orgId: request.org.id,
+								})
 							}
 							return { user_id: userId, role: args.role }
 						}),
@@ -363,10 +366,10 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 							)
 							if (!membership) {
 								const tombstone = yield* readTombstonedOrgMembership({
-											db,
-											orgId: request.org.id,
-											userId,
-										})
+									db,
+									orgId: request.org.id,
+									userId,
+								})
 								if (!tombstone) {
 									return yield* Effect.fail(
 										new McpCallerError(
@@ -375,30 +378,36 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 									)
 								}
 								const tombstoneDenial = removalDenial({
-									actor: yield* computeEffectivePermissions({ env: ctx.env, request }),
+									actor: yield* computeEffectivePermissions({
+										env: ctx.env,
+										request,
+									}),
 									targetRole: tombstone.role,
 								})
 								if (tombstoneDenial)
 									return yield* Effect.fail(new McpCallerError(tombstoneDenial))
 								yield* onMemberSoftRemoved({
-										env: ctx.env,
-										orgId: request.org.id,
-										userId,
-										deletedAt: tombstone.deletedAt,
-										resume: true,
-										audit: orgAuditWriterFromRequest(ctx.env, request),
-									})
+									env: ctx.env,
+									orgId: request.org.id,
+									userId,
+									deletedAt: tombstone.deletedAt,
+									resume: true,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								})
 								if (seatRole(tombstone.role)) {
 									yield* syncSeatsAfterMembershipChange({
-											db,
-											env: ctx.env,
-											orgId: request.org.id,
-										})
+										db,
+										env: ctx.env,
+										orgId: request.org.id,
+									})
 								}
 								return { user_id: userId, removed: true as const }
 							}
 							const removeDenial = removalDenial({
-								actor: yield* computeEffectivePermissions({ env: ctx.env, request }),
+								actor: yield* computeEffectivePermissions({
+									env: ctx.env,
+									request,
+								}),
 								targetRole: membership.role,
 							})
 							if (removeDenial)
@@ -416,18 +425,18 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 								yield* Clock.currentTimeMillis,
 							).toISOString()
 							yield* onMemberSoftRemoved({
-									env: ctx.env,
-									orgId: request.org.id,
-									userId,
-									deletedAt,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								env: ctx.env,
+								orgId: request.org.id,
+								userId,
+								deletedAt,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 							if (seatRole(membership.role)) {
 								yield* syncSeatsAfterMembershipChange({
-										db,
-										env: ctx.env,
-										orgId: request.org.id,
-									})
+									db,
+									env: ctx.env,
+									orgId: request.org.id,
+								})
 							}
 							return { user_id: userId, removed: true as const }
 						}),

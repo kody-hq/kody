@@ -189,12 +189,12 @@ export const loadAdminSystemEmailMessageById = Effect.fn(
 		text_body: row['text_body'] == null ? null : String(row['text_body']),
 		html_body: row['html_body'] == null ? null : String(row['html_body']),
 		raw_mime: yield* loadRawMime({
-				blobs,
-				message: {
-					rawMimeKey:
-						row['raw_mime_key'] == null ? null : String(row['raw_mime_key']),
-				},
-			}),
+			blobs,
+			message: {
+				rawMimeKey:
+					row['raw_mime_key'] == null ? null : String(row['raw_mime_key']),
+			},
+		}),
 		attachments: yield* listAttachments(db, messageId),
 	}
 })
@@ -240,11 +240,11 @@ export const readAdminSystemEmailData = Effect.fn(
 	const [list, selectedMessage] = yield* Effect.all(
 		[
 			listSystemEmailAdminMessages({
-					db: env.APP_DB,
-					pageSize,
-					offset,
-					view,
-				}),
+				db: env.APP_DB,
+				pageSize,
+				offset,
+				view,
+			}),
 			selectedMessageId
 				? loadAdminSystemEmailMessageById(
 						env.APP_DB,

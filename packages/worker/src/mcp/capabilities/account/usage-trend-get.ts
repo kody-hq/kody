@@ -68,10 +68,10 @@ export const usageTrendGetCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				const trend = yield* readAccountUsageTrend({
-						db: ctx.env.APP_DB,
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-					})
+					db: ctx.env.APP_DB,
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+				})
 				return {
 					days: trend.days.map((day) => ({
 						day: day.day,

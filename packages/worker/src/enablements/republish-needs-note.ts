@@ -35,13 +35,13 @@ export const republishedNeedsNote = Effect.fn(
 	const sourceId = input.sourceId
 	const saved = sourceId
 		? yield* getSavedPackageBySourceId(input.env.APP_DB, {
-					userId: input.userId,
-					sourceId,
-				})
+				userId: input.userId,
+				sourceId,
+			})
 		: yield* getSavedPackageByName(input.env.APP_DB, {
-					userId: input.userId,
-					name: input.packageName,
-				})
+				userId: input.userId,
+				name: input.packageName,
+			})
 	if (!saved) return null
 	const row = yield* d1('enablements.republishedNeedsNoteDb', () =>
 		input.env.APP_DB.prepare(
@@ -55,10 +55,10 @@ export const republishedNeedsNote = Effect.fn(
 	if (live === 0) return null
 	const before = new Set(
 		(yield* loadPublishedCredentialNeeds({
-				env: input.env,
-				userId: saved.userId,
-				sourceId: saved.sourceId,
-			}))
+			env: input.env,
+			userId: saved.userId,
+			sourceId: saved.sourceId,
+		}))
 			.filter((need) => !isSecretProviderNeed(need))
 			.map((need) => need.key),
 	)

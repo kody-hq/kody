@@ -126,15 +126,15 @@ export const capabilitySearchEntityPlugin = {
 				),
 			)
 			const capabilitySearch = yield* searchCapabilities({
-					env: input.env,
-					query: input.query,
-					limit: Math.max(1, Object.keys(specs).length),
-					detail: false,
-					specs,
-					...(input.sharedQueryVector
-						? { queryVector: input.sharedQueryVector }
-						: {}),
-				})
+				env: input.env,
+				query: input.query,
+				limit: Math.max(1, Object.keys(specs).length),
+				detail: false,
+				specs,
+				...(input.sharedQueryVector
+					? { queryVector: input.sharedQueryVector }
+					: {}),
+			})
 
 			return capabilitySearch.matches
 				.map((match) => {

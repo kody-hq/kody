@@ -425,13 +425,13 @@ const resolveWebhookChallengeSecret = Effect.fn(
 	secretName: string
 }) {
 	const resolved = yield* resolveCredential({
-			env: input.env,
-			orgId: input.userId,
-			actor: null,
-			packageStamp: attestedPackageStamp(input.packageId),
-			baseUrl: input.baseUrl,
-			credential: { use: 'webhook-secret', name: input.secretName },
-		}).pipe(
+		env: input.env,
+		orgId: input.userId,
+		actor: null,
+		packageStamp: attestedPackageStamp(input.packageId),
+		baseUrl: input.baseUrl,
+		credential: { use: 'webhook-secret', name: input.secretName },
+	}).pipe(
 		Effect.catch((error: unknown) => {
 			if (error instanceof PackageSecretAccessDeniedError) {
 				return Effect.succeed(null)
@@ -460,17 +460,17 @@ export const handleWebhookIngressRequest = Effect.fn(
 	const receivedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const waitUntil = waitUntilFrom(ctx)
 	const routeOwner = yield* findPublicOwnerIdentityByHandle({
-				db: env.APP_DB,
-				handle: route.username,
-			})
+		db: env.APP_DB,
+		handle: route.username,
+	})
 	if (!routeOwner) return notFoundResponse()
 
 	const savedPackage = yield* resolveSavedPackageRef(env.APP_DB, {
-				userId: routeOwner.ownerId,
-				ref: route.packageKodyId,
-				match: 'slug',
-				followRedirects: true,
-			})
+		userId: routeOwner.ownerId,
+		ref: route.packageKodyId,
+		match: 'slug',
+		followRedirects: true,
+	})
 	if (!savedPackage) return notFoundResponse()
 
 	// Several URLs may share a declared name; match the path secret to the
@@ -488,10 +488,10 @@ export const handleWebhookIngressRequest = Effect.fn(
 		return notFoundResponse()
 	}
 	const enablementPresence = yield* getWebhookEnablementPresence({
-				db: env.APP_DB,
-				orgId: routeOwner.ownerId,
-				endpointId: matched.endpoint.id,
-			})
+		db: env.APP_DB,
+		orgId: routeOwner.ownerId,
+		endpointId: matched.endpoint.id,
+	})
 	if (enablementPresence === 'off') {
 		return notFoundResponse()
 	}
@@ -500,11 +500,11 @@ export const handleWebhookIngressRequest = Effect.fn(
 
 	const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
 	const declared = yield* loadPackageManifestBySourceId({
-				env,
-				baseUrl,
-				userId: routeOwner.ownerId,
-				sourceId: savedPackage.sourceId,
-			}).pipe(
+		env,
+		baseUrl,
+		userId: routeOwner.ownerId,
+		sourceId: savedPackage.sourceId,
+	}).pipe(
 		Effect.map((loaded) =>
 			listPackageWebhooks(loaded.manifest).find(
 				(webhook) => webhook.name === route.webhookName,
@@ -514,10 +514,10 @@ export const handleWebhookIngressRequest = Effect.fn(
 	)
 
 	const rateLimit = yield* checkRateLimit(
-			env.APP_DB,
-			`webhook:user:${liveEndpoint.userId}:endpoint:${liveEndpoint.id}`,
-			webhookRateLimitConfigFor(declared?.rateLimitPerMinute),
-		)
+		env.APP_DB,
+		`webhook:user:${liveEndpoint.userId}:endpoint:${liveEndpoint.id}`,
+		webhookRateLimitConfigFor(declared?.rateLimitPerMinute),
+	)
 	if (!rateLimit.allowed) {
 		return rateLimitedResponse(rateLimit.retryAfterSeconds ?? 60)
 	}
@@ -569,7 +569,10 @@ export const handleWebhookIngressRequest = Effect.fn(
 	const assertOwnerAllowsChallenge = Effect.fn(
 		'webhooks.http.assertOwnerAllowsChallenge',
 	)(function* (): Effect.fn.Return<Response | null, unknown> {
-		const deletionBlock = yield* assertAccountWritable(env, liveEndpoint.userId).pipe(
+		const deletionBlock = yield* assertAccountWritable(
+			env,
+			liveEndpoint.userId,
+		).pipe(
 			Effect.as(null as Response | null),
 			Effect.catch((error) => {
 				if (!(error instanceof AccountDeletionInProgressError)) {
@@ -586,9 +589,9 @@ export const handleWebhookIngressRequest = Effect.fn(
 		)
 		if (deletionBlock) return deletionBlock
 		const suspended = yield* isAccountSuspended({
-				db: env.APP_DB,
-				stableUserId: liveEndpoint.userId,
-			})
+			db: env.APP_DB,
+			stableUserId: liveEndpoint.userId,
+		})
 		if (suspended) {
 			return rejectAccountStateWithoutDelivery({
 				httpStatus: 403,
@@ -657,7 +660,10 @@ export const handleWebhookIngressRequest = Effect.fn(
 		}
 	}
 
-	const deletingResponse = yield* assertAccountWritable(env, liveEndpoint.userId).pipe(
+	const deletingResponse = yield* assertAccountWritable(
+		env,
+		liveEndpoint.userId,
+	).pipe(
 		Effect.as(null as Response | null),
 		Effect.catch((error) => {
 			if (!(error instanceof AccountDeletionInProgressError)) {
@@ -691,9 +697,9 @@ export const handleWebhookIngressRequest = Effect.fn(
 	if (deletingResponse) return deletingResponse
 
 	const suspended = yield* isAccountSuspended({
-			db: env.APP_DB,
-			stableUserId: liveEndpoint.userId,
-		})
+		db: env.APP_DB,
+		stableUserId: liveEndpoint.userId,
+	})
 	if (suspended) {
 		yield* recordWebhookDelivery({
 			env,
@@ -950,11 +956,11 @@ export const handleWebhookIngressRequest = Effect.fn(
 		// Ack mode answers before the queue consumer runs, so the sender learns
 		// here that nothing will run. The consumer checks again.
 		const plan = yield* planEnablementRuns({
-				env,
-				orgId: liveEndpoint.userId,
-				packageId: liveEndpoint.packageId,
-				trigger: { kind: 'webhook', instanceId: liveEndpoint.id },
-			})
+			env,
+			orgId: liveEndpoint.userId,
+			packageId: liveEndpoint.packageId,
+			trigger: { kind: 'webhook', instanceId: liveEndpoint.id },
+		})
 		if (plan.runs.length === 0) {
 			yield* recordWebhookDelivery({
 				env,

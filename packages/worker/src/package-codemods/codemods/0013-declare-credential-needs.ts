@@ -375,24 +375,24 @@ const planDeclarations = Effect.fn(
 	}))
 	const summaries = new Map<string, ModuleNameSummary>()
 	yield* forEachScannableModule(files, (path, parsed, constants) => {
-			// A slot's kind decides what credential() can resolve (no kind means
-			// fetch-capable only), and source cannot say which kind a key takes.
-			const scan: KeyScan = {
-				key: (key) => {
-					if (!Object.hasOwn(declaredSlots, key)) {
-						flag(path, 'undeclaredCredentialKey')
-					}
-				},
-				computed: () => flag(path, 'computed'),
-				indirect: () => flag(path, 'indirectCredential'),
-			}
-			if (parsed) {
-				scanParsedCredentialKeys(parsed, constants, scan)
-				summaries.set(path, summarizeModuleNames(parsed, constants))
-			} else {
-				scanUnparsedCredentialKeys(files[path]!, scan)
-			}
-		})
+		// A slot's kind decides what credential() can resolve (no kind means
+		// fetch-capable only), and source cannot say which kind a key takes.
+		const scan: KeyScan = {
+			key: (key) => {
+				if (!Object.hasOwn(declaredSlots, key)) {
+					flag(path, 'undeclaredCredentialKey')
+				}
+			},
+			computed: () => flag(path, 'computed'),
+			indirect: () => flag(path, 'indirectCredential'),
+		}
+		if (parsed) {
+			scanParsedCredentialKeys(parsed, constants, scan)
+			summaries.set(path, summarizeModuleNames(parsed, constants))
+		} else {
+			scanUnparsedCredentialKeys(files[path]!, scan)
+		}
+	})
 	// A run-time-built name is declared from what the source says it can be:
 	// its literal defaults, and each `<literal>-<suffix>` convention as a
 	// prefix slot. It stays for the owner unless every value it can take is

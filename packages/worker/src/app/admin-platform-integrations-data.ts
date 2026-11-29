@@ -13,9 +13,9 @@ export const loadAdminPlatformIntegrationsData = Effect.fn(
 	env: Env,
 ): Effect.fn.Return<AdminPlatformIntegrationsLoaderData, unknown> {
 	const apps = yield* listPlatformOauthApps({
-				db: env.APP_DB,
-				includeDisabled: true,
-			})
+		db: env.APP_DB,
+		includeDisabled: true,
+	})
 	const withCounts = yield* Effect.forEach(
 		apps,
 		Effect.fnUntraced(function* (app: PlatformOauthApp) {
@@ -42,9 +42,9 @@ export const loadAdminPlatformIntegrationsData = Effect.fn(
 				visibility: app.visibility,
 				logoPath: buildPlatformOauthAppLogoPath(app),
 				connectionCount: yield* countConnectionsForPlatformApp({
-							db: env.APP_DB,
-							slug: app.slug,
-						}),
+					db: env.APP_DB,
+					slug: app.slug,
+				}),
 				createdAt: app.createdAt,
 				updatedAt: app.updatedAt,
 			}

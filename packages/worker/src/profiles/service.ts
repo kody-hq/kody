@@ -300,14 +300,17 @@ const loadSharedAppGrantTargets = Effect.fn(
 	for (const grant of grants) {
 		const key = `app:${grant.resourceId}`
 		if (grant.resourceType !== 'app' || targets.has(key)) continue
-		const app = yield* getSavedPackageByIdInAnyOrg(caller.env.APP_DB, grant.resourceId)
+		const app = yield* getSavedPackageByIdInAnyOrg(
+			caller.env.APP_DB,
+			grant.resourceId,
+		)
 		if (!app || app.userId === caller.orgId) continue
 		const access = yield* checkAppVisitAccess({
-					env: caller.env,
-					callerRequest: caller.request,
-					ownerId: app.userId,
-					appId: app.id,
-				})
+			env: caller.env,
+			callerRequest: caller.request,
+			ownerId: app.userId,
+			appId: app.id,
+		})
 		targets.set(key, {
 			orgId: app.userId,
 			holds: (permission) => access.allowed && access.holds(permission),

@@ -34,27 +34,27 @@ export const emailMessageGetCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
 				const message = yield* getOwnerEmailMessageById({
-						env: ctx.env,
-						ownerId: emailOwnerOrgId(ctx, user),
-						messageId: args.message_id,
-					})
+					env: ctx.env,
+					ownerId: emailOwnerOrgId(ctx, user),
+					messageId: args.message_id,
+				})
 				if (!message) {
 					return yield* Effect.fail(
 						new McpCallerError(`Email message not found: ${args.message_id}`),
 					)
 				}
 				yield* authorizeEmailMessageInbox({
-						env: ctx.env,
-						request: ctx.callerContext.request,
-						ownerId: emailOwnerOrgId(ctx, user),
-						message,
-						permission: 'email:read',
-					})
+					env: ctx.env,
+					request: ctx.callerContext.request,
+					ownerId: emailOwnerOrgId(ctx, user),
+					message,
+					permission: 'email:read',
+				})
 				const attachments = yield* listOwnerEmailAttachmentsForMessage({
-							env: ctx.env,
-							ownerId: emailOwnerOrgId(ctx, user),
-							messageId: message.id,
-						})
+					env: ctx.env,
+					ownerId: emailOwnerOrgId(ctx, user),
+					messageId: message.id,
+				})
 				return toMessageDetail(message, attachments)
 			})
 		},

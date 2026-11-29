@@ -44,9 +44,13 @@ export const loadPendingVerification = createServerFn({ method: 'GET' })
 					],
 					{ concurrency: 'unbounded' },
 				)
-				const user = yield* requireAuthenticatedPageUser(getRequest(), getEnv(env), {
+				const user = yield* requireAuthenticatedPageUser(
+					getRequest(),
+					getEnv(env),
+					{
 						redirectTo: `/pending-verification${search}`,
-					})
+					},
+				)
 				if (user instanceof Response) {
 					const cookie = user.headers.get('Set-Cookie')
 					if (cookie) setResponseHeader('Set-Cookie', cookie)

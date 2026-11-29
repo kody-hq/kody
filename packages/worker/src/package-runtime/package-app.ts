@@ -1840,9 +1840,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				// effect-check: allow Worker Entrypoint bridge methods may return PromiseLike values.
 				return yield* Effect.tryPromise({
 					try: () =>
-						Promise.resolve(
-							call.apply(self, Array.isArray(args) ? args : []),
-						),
+						Promise.resolve(call.apply(self, Array.isArray(args) ? args : [])),
 					catch: (error) => error,
 				}).pipe(
 					Effect.map((value) => ({ ok: true as const, value })),
@@ -2459,19 +2457,17 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 					? ((yield* self.createCallerContext(null, visitTicket)).request ??
 						null)
 					: null
-				return yield* durableObject(
-					'package-app.KodyFetchGateway.fetch',
-					() =>
-						workerExports.KodyFetchGateway!({
-							props: {
-								...gatewayProps,
-								boundPackageId,
-								request: callerRequest,
-								credentialClientBinding: self.credentialBindingFor(visit),
-								changedIntrinsics:
-									normalizeChangedIntrinsicNames(changedIntrinsics),
-							},
-						}).fetch(forwarded),
+				return yield* durableObject('package-app.KodyFetchGateway.fetch', () =>
+					workerExports.KodyFetchGateway!({
+						props: {
+							...gatewayProps,
+							boundPackageId,
+							request: callerRequest,
+							credentialClientBinding: self.credentialBindingFor(visit),
+							changedIntrinsics:
+								normalizeChangedIntrinsicNames(changedIntrinsics),
+						},
+					}).fetch(forwarded),
 				)
 			}),
 		)
@@ -2545,10 +2541,8 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			// stay scoped to the app package even when an import calls them.
 			if (name === 'appRateLimit')
 				return yield* self.appRateLimitEffect(capabilityArgs)
-			if (name === 'appSpendGet')
-				return yield* self.appSpendGetEffect()
-			if (name === 'appPublisherGet')
-				return yield* self.appPublisherGetEffect()
+			if (name === 'appSpendGet') return yield* self.appSpendGetEffect()
+			if (name === 'appPublisherGet') return yield* self.appPublisherGetEffect()
 			const declared = new Set([
 				...(self.ctx.props.declaredCapabilities ?? []),
 				...(self.ctx.props.capabilityAllowance ?? []),
@@ -2865,12 +2859,10 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			Effect.gen(function* () {
 				const storageId = self.assertAppOwnedStorageId(input.storageId)
 				const billedOrgId = yield* self.facetBilledOrgId(input.visitTicket)
-				return yield* packageAppStorageCall(
-					'getValue',
-					() =>
-						self
-							.getStorageRunner(storageId, undefined, billedOrgId)
-							.getValue({ key: input.key }),
+				return yield* packageAppStorageCall('getValue', () =>
+					self
+						.getStorageRunner(storageId, undefined, billedOrgId)
+						.getValue({ key: input.key }),
 				)
 			}),
 		)
@@ -2888,16 +2880,12 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			Effect.gen(function* () {
 				const storageId = self.assertAppOwnedStorageId(input.storageId)
 				const billedOrgId = yield* self.facetBilledOrgId(input.visitTicket)
-				return yield* packageAppStorageCall(
-					'listValues',
-					() =>
-						self
-							.getStorageRunner(storageId, undefined, billedOrgId)
-							.listValues({
-								prefix: input.prefix,
-								pageSize: input.pageSize,
-								startAfter: input.startAfter,
-							}),
+				return yield* packageAppStorageCall('listValues', () =>
+					self.getStorageRunner(storageId, undefined, billedOrgId).listValues({
+						prefix: input.prefix,
+						pageSize: input.pageSize,
+						startAfter: input.startAfter,
+					}),
 				)
 			}),
 		)
@@ -2926,16 +2914,16 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				return yield* self.writeStorageAllowed({
 					storageId: input.storageId,
 					method: 'sqlQueryWithinLimit',
-				write: (maxDatabaseBytes) =>
-					runEdge(
-						packageAppStorageCall('sqlQueryWithinLimit', () =>
-							runner.sqlQueryWithinLimit({
-								query: input.query,
-								params: input.params,
-								maxDatabaseBytes,
-							}),
+					write: (maxDatabaseBytes) =>
+						runEdge(
+							packageAppStorageCall('sqlQueryWithinLimit', () =>
+								runner.sqlQueryWithinLimit({
+									query: input.query,
+									params: input.params,
+									maxDatabaseBytes,
+								}),
+							),
 						),
-					),
 					legacyRequested: () =>
 						estimateEntitlementStorageSqlWriteBytes({
 							query: input.query,
@@ -3705,23 +3693,21 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 							catch: (cause) => cause,
 						})
 						return yield* createRunPackageEventTools({
-								env: self.env,
-								baseUrl: self.ctx.props.baseUrl,
-								callerContext,
-								runPackageContext: {
-									packageId: self.ctx.props.packageId,
-									kodyId: self.ctx.props.kodyId,
-									sourceId: self.ctx.props.sourceId,
-								},
-								loadedPackageIds: new Set(
-									self.ctx.props.packageStorageGrantIds,
-								),
-								parentRunRecord: null,
-								packageInvokeDepth: 0,
-							}).dispatch(
-								(input ?? {}) as Record<string, unknown>,
-								boundPackageId,
-							)
+							env: self.env,
+							baseUrl: self.ctx.props.baseUrl,
+							callerContext,
+							runPackageContext: {
+								packageId: self.ctx.props.packageId,
+								kodyId: self.ctx.props.kodyId,
+								sourceId: self.ctx.props.sourceId,
+							},
+							loadedPackageIds: new Set(self.ctx.props.packageStorageGrantIds),
+							parentRunRecord: null,
+							packageInvokeDepth: 0,
+						}).dispatch(
+							(input ?? {}) as Record<string, unknown>,
+							boundPackageId,
+						)
 					}),
 			})
 		})
@@ -3813,15 +3799,11 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 							// Needs load for anonymous visitors too: an opted-in need is the
 							// only way they reach a credential.
 							runNeeds: () =>
-								runEdge(
-									Effect.map(runNeedEntries, (loaded) => loaded.needs),
-								),
+								runEdge(Effect.map(runNeedEntries, (loaded) => loaded.needs)),
 							// The app package is the entry: a bound dependency's need reads
 							// the app's mappings.
 							runEntries: () =>
-								runEdge(
-									Effect.map(runNeedEntries, (loaded) => loaded.entries),
-								),
+								runEdge(Effect.map(runNeedEntries, (loaded) => loaded.entries)),
 							packageAppAuthority: createPackageAppCredentialAuthority({
 								env: self.env,
 								scope: self.authorityScope(),

@@ -52,9 +52,8 @@ export const loadAdminStarterTemplates = createServerFn({ method: 'GET' })
 					}
 				}
 				const payload = yield* loadAdminStarterTemplatesData(bindings, {
-						candidatePackage:
-							data.view === 'new' ? data.candidatePackage : null,
-					})
+					candidatePackage: data.view === 'new' ? data.candidatePackage : null,
+				})
 				return {
 					forbidden: false as const,
 					payload,

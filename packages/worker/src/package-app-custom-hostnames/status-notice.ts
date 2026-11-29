@@ -125,22 +125,22 @@ export const notifyOwnersOfCustomHostnameStatus = Effect.fn(
 		for (const recipient of recipients) {
 			yield* Effect.gen(function* () {
 				const sent = yield* sendGatedTransactionalEmail({
-						db,
-						config: {
-							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-							apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-							apiToken: input.env.CLOUDFLARE_API_TOKEN,
-						},
-						category: 'holdable',
-						kind: 'custom_domain_status',
-						message: {
-							to: recipient.email,
-							from: emailConfig.fromEmail,
-							subject: email.subject,
-							html: email.html,
-							text: email.text,
-						},
-					})
+					db,
+					config: {
+						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+						apiToken: input.env.CLOUDFLARE_API_TOKEN,
+					},
+					category: 'holdable',
+					kind: 'custom_domain_status',
+					message: {
+						to: recipient.email,
+						from: emailConfig.fromEmail,
+						subject: email.subject,
+						html: email.html,
+						text: email.text,
+					},
+				})
 				if (sent.ok) result.delivered += 1
 				else {
 					console.warn('package-app-custom-hostname-notice-skipped', {

@@ -25,17 +25,17 @@ const loadRepoSessionSource = Effect.fn(
 	input: RepoSessionAuthorizationInput & { allowMissingSession?: boolean },
 ): Effect.fn.Return<EntitySourceRow | null, unknown> {
 	const session = yield* getRepoSessionById(input.env, {
-			userId: input.userId,
-			sessionId: input.sessionId,
-		})
+		userId: input.userId,
+		sessionId: input.sessionId,
+	})
 	if (!session) {
 		if (input.allowMissingSession) return null
 		return yield* Effect.fail(new McpCallerError('Repo session was not found.'))
 	}
 	const source = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
-			id: session.source_id,
-			userId: input.userId,
-		})
+		id: session.source_id,
+		userId: input.userId,
+	})
 	if (!source) {
 		return yield* Effect.fail(
 			new McpCallerError('Repo source was not found for this user.'),
@@ -63,9 +63,9 @@ export const authorizeRepoSessionPackageWrite = Effect.fn(
 	const source = yield* loadRepoSessionSource(input)
 	if (source?.entity_kind !== 'package') return
 	yield* authorizePackageWrite(
-			{ env: input.env, request: input.request },
-			{ id: source.entity_id, userId: source.user_id },
-		)
+		{ env: input.env, request: input.request },
+		{ id: source.entity_id, userId: source.user_id },
+	)
 })
 
 /**
@@ -80,9 +80,9 @@ export const authorizeRepoSessionPackageRead = Effect.fn(
 	const source = yield* loadRepoSessionSource(input)
 	if (source?.entity_kind !== 'package') return null
 	yield* authorize(
-			{ env: input.env, request: input.request },
-			'package:read',
-			packageResource({ id: source.entity_id, userId: source.user_id }),
-		)
+		{ env: input.env, request: input.request },
+		'package:read',
+		packageResource({ id: source.entity_id, userId: source.user_id }),
+	)
 	return source
 })

@@ -60,21 +60,21 @@ const loadTarget = Effect.fn(
 		const jobId = target.jobId
 		if (!jobId) return yield* notFound('Pass jobId for kind "job".')
 		const row = yield* jobsData(caller.env).getJobById({
-				userId: ownerIdFromStored(orgId),
-				jobId,
-			})
+			userId: ownerIdFromStored(orgId),
+			jobId,
+		})
 		if (!row)
 			return yield* notFound(`Job "${jobId}" was not found in this org.`)
 		const declared = yield* loadDeclaredAutomation({
-				env: caller.env,
-				orgId,
-				sourceId: row.record.sourceId,
-				target: {
-					kind: 'job',
-					name: row.record.name,
-					jobId: row.record.id,
-				},
-			})
+			env: caller.env,
+			orgId,
+			sourceId: row.record.sourceId,
+			target: {
+				kind: 'job',
+				name: row.record.name,
+				jobId: row.record.id,
+			},
+		})
 		return {
 			caller,
 			targetId: automationTargetId({ kind: 'job', jobId: row.record.id }),
@@ -86,18 +86,18 @@ const loadTarget = Effect.fn(
 		return yield* notFound(`Pass packageId and name for kind "${target.kind}".`)
 	}
 	const savedPackage = yield* resolveSavedPackageRef(caller.env.APP_DB, {
-			userId: orgId,
-			ref: packageId,
-		})
+		userId: orgId,
+		ref: packageId,
+	})
 	if (!savedPackage) {
 		return yield* notFound(`Package "${packageId}" was not found in this org.`)
 	}
 	const declared = yield* loadDeclaredAutomation({
-			env: caller.env,
-			orgId,
-			sourceId: savedPackage.sourceId,
-			target: { kind, name },
-		})
+		env: caller.env,
+		orgId,
+		sourceId: savedPackage.sourceId,
+		target: { kind, name },
+	})
 	if (!declared.found) {
 		return yield* notFound(
 			`Package "${savedPackage.kodyId}" does not declare ${target.kind} "${target.name}".`,
@@ -117,11 +117,14 @@ const loadTarget = Effect.fn(
 const describe = Effect.fn('execution-contexts.automation-execution.describe')(
 	function* (ctx: CapabilityContext, target: Target) {
 		const loaded = yield* loadTarget(ctx, target)
-		const override = yield* getAutomationExecutionOverride(loaded.caller.env.APP_DB, {
+		const override = yield* getAutomationExecutionOverride(
+			loaded.caller.env.APP_DB,
+			{
 				orgId: loaded.caller.orgId,
 				kind: target.kind,
 				targetId: loaded.targetId,
-			})
+			},
+		)
 		const declared = parseAutomationExecution(loaded.declared.declared)
 		return {
 			kind: target.kind,
@@ -197,12 +200,12 @@ export const automationExecutionSetCapability = defineDomainCapability(domain, {
 				)
 			}
 			yield* setAutomationExecutionOverride(loaded.caller.env.APP_DB, {
-					orgId: loaded.caller.orgId,
-					kind: target.kind,
-					targetId: loaded.targetId,
-					execution,
-					userId: loaded.caller.userId,
-				})
+				orgId: loaded.caller.orgId,
+				kind: target.kind,
+				targetId: loaded.targetId,
+				execution,
+				userId: loaded.caller.userId,
+			})
 			return yield* describe(ctx, target)
 		})
 	},

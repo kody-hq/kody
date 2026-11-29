@@ -320,10 +320,10 @@ export const importRsaSigningKey = Effect.fn(
 	'http-signature.importRsaSigningKey',
 )(function* (pem: string) {
 	return yield* importPrivateKeyPem({
-			value: pem,
-			algorithm: { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-			fits: rsaKeyFits,
-		})
+		value: pem,
+		algorithm: { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+		fits: rsaKeyFits,
+	})
 })
 
 const rsaSha256 = Effect.fn('http-signature.rsaSha256')(function* (

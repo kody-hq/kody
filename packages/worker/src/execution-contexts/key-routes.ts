@@ -304,12 +304,12 @@ export const handleExecutionContextKeyRoute = Effect.fn(
 	}
 
 	const api = yield* authenticateApiRequest({
-				request,
-				env,
-				appOrigin: input.appOrigin,
-				waitUntil: input.waitUntil,
-				allowMcpOauth: true,
-			})
+		request,
+		env,
+		appOrigin: input.appOrigin,
+		waitUntil: input.waitUntil,
+		allowMcpOauth: true,
+	})
 	const caller = api.callerContext.request
 	if (!caller?.actor)
 		return yield* Effect.fail(signatureError('person_required', 403))
@@ -328,9 +328,9 @@ export const handleExecutionContextKeyRoute = Effect.fn(
 		const attempt4 = yield* Effect.exit(
 			Effect.gen(function* () {
 				yield* authorizeOrgWide(
-							{ env, request: caller },
-							'execution_context:create',
-						)
+					{ env, request: caller },
+					'execution_context:create',
+				)
 			}),
 		)
 		if (Exit.isFailure(attempt4)) {
@@ -451,9 +451,9 @@ export const handleExecutionContextKeyRoute = Effect.fn(
 	const [entitlement, seats] = yield* Effect.all(
 		[
 			getCachedUserEntitlement(env.APP_DB, {
-						userId: caller.org.id,
-						email: entitlementEmailForOwner(api.callerContext, caller.org.id),
-					}),
+				userId: caller.org.id,
+				email: entitlementEmailForOwner(api.callerContext, caller.org.id),
+			}),
 			countLiveSeats(env.APP_DB, caller.org.id),
 		],
 		{ concurrency: 'unbounded' },

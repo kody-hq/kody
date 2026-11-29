@@ -51,7 +51,9 @@ export const collectUnbundleableImports = Effect.fn(
 		}
 		const source = input.files[filePath]
 		if (source == null) continue
-		const parsed = yield* collectModuleImportNodes(source, { filePath }).pipe(Effect.result)
+		const parsed = yield* collectModuleImportNodes(source, { filePath }).pipe(
+			Effect.result,
+		)
 		if (Result.isFailure(parsed)) continue
 		for (const node of parsed.success.literalImports) {
 			const { specifier } = node

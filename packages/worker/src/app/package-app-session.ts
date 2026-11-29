@@ -119,7 +119,9 @@ const getDerivedSecret = Effect.fn('package-app-session.getDerivedSecret')(
 		}
 		if (cachedSecret.current?.sourceSecret === secret)
 			return cachedSecret.current.derivedSecret
-		const derivedSecret = yield* sha256Base64Url(`${packageAppSessionSecretPurpose}:${secret}`)
+		const derivedSecret = yield* sha256Base64Url(
+			`${packageAppSessionSecretPurpose}:${secret}`,
+		)
 		cachedSecret.current = { sourceSecret: secret, derivedSecret }
 		cookieCache.clear()
 		return derivedSecret
@@ -129,7 +131,10 @@ const getDerivedSecret = Effect.fn('package-app-session.getDerivedSecret')(
 const packageAppSessionCookieName = Effect.fn(
 	'package-app-session.packageAppSessionCookieName',
 )(function* (slug: string, secure: boolean) {
-	const appTag = (yield* sha256Base64Url(slug.trim().toLowerCase())).slice(0, 12)
+	const appTag = (yield* sha256Base64Url(slug.trim().toLowerCase())).slice(
+		0,
+		12,
+	)
 	return `${secure ? securePackageAppSessionCookiePrefix : insecurePackageAppSessionCookiePrefix}${appTag}`
 })
 

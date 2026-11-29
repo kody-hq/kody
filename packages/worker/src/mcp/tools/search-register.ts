@@ -18,9 +18,9 @@ export const registerSearchTool = Effect.fn('mcp.registerSearchTool')(
 	function* (agent: McpRegistrationAgent) {
 		const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
 		const sessionAnalyticsEnabled = yield* callerOrgSessionAnalyticsEnabled(
-					agent.getEnv(),
-					agent.getCallerContext(),
-				)
+			agent.getEnv(),
+			agent.getCallerContext(),
+		)
 		agent.server.registerTool(
 			searchTool.name,
 			{

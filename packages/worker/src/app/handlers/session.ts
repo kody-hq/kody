@@ -18,7 +18,11 @@ export function createSessionHandler(env: Env) {
 					return jsonResponse({ ok: false as const })
 				}
 
-				const loaded = yield* loadSessionInfo(request, env, sessionOrgPathname(request))
+				const loaded = yield* loadSessionInfo(
+					request,
+					env,
+					sessionOrgPathname(request),
+				)
 				if (!loaded.session) {
 					return jsonResponse(
 						{ ok: false as const },

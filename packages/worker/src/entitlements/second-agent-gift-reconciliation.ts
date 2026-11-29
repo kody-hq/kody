@@ -73,9 +73,9 @@ export const reconcileSecondAgentStandardGifts = Effect.fn(
 					// Match OAuth completion: all of the person's ecosystems count, but
 					// evaluateSecondAgentStandardGift writes only their personal org.
 					const agents = yield* loadInboundMcpAgentKinds(
-								helpers,
-								ownerIdFromStored(row.stable_user_id),
-							)
+						helpers,
+						ownerIdFromStored(row.stable_user_id),
+					)
 					const result = yield* evaluateSecondAgentStandardGift({
 						db: input.env.APP_DB,
 						stableUserId: row.stable_user_id,

@@ -22,7 +22,10 @@ export const oauthAuthorizeDocument = Effect.fn(
 )(function* <T>({ request, next }: { request: Request; next: () => T }) {
 	return yield* Effect.catchCause(
 		Effect.gen(function* () {
-			const response = yield* tryHandleSilentOidcAuthorize(request, getStartRequestEnv())
+			const response = yield* tryHandleSilentOidcAuthorize(
+				request,
+				getStartRequestEnv(),
+			)
 			return response ?? (yield* Effect.sync(() => next()))
 		}),
 		(cause1) => {
@@ -64,10 +67,10 @@ export const handleOAuthAuthorizePost = Effect.fn(
 				)
 				if (formData.has('email') || formData.has('password')) {
 					const protection = yield* verifyPublicFormProtection({
-							env: bindings,
-							request,
-							body: Object.fromEntries(formData),
-						})
+						env: bindings,
+						request,
+						body: Object.fromEntries(formData),
+					})
 					if (!protection.ok) {
 						yield* discardUnreadRequestBody(request)
 						return protection.response
@@ -80,11 +83,11 @@ export const handleOAuthAuthorizePost = Effect.fn(
 			const error = Cause.squash(cause2)
 			return Effect.gen(function* () {
 				Sentry.captureException(error)
-			// effect-check: allow TanStack authorization error handling may return a Promise.
-			return yield* Effect.tryPromise({
-				try: () => Promise.resolve(handleAuthorizeRouteException(request)),
-				catch: (cause) => cause,
-			})
+				// effect-check: allow TanStack authorization error handling may return a Promise.
+				return yield* Effect.tryPromise({
+					try: () => Promise.resolve(handleAuthorizeRouteException(request)),
+					catch: (cause) => cause,
+				})
 			})
 		},
 	)

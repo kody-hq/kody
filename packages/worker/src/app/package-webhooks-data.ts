@@ -77,15 +77,15 @@ const listWebhookItems = Effect.fn('package-webhooks-data.listWebhookItems')(
 			requestUrl: input.requestUrl,
 		})
 		const { webhooks, orphanedEndpoints } = yield* listWebhooksForUser({
-					env: input.env,
-					request: input.user.request,
-					baseUrl,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					kodyId: input.kodyId,
-				})
+			env: input.env,
+			request: input.user.request,
+			baseUrl,
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			kodyId: input.kodyId,
+		})
 		return {
 			webhooks: webhooks.map(toPackageWebhookListItem),
 			orphanedEndpoints: orphanedEndpoints.map((endpoint) => ({

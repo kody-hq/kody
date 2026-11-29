@@ -183,10 +183,7 @@ export const handleD1PacedStatusRequest = Effect.fn(
 		return new Response('DR paced status is not configured', { status: 503 })
 	}
 	const bearer = readBearerToken(request)
-	if (
-		bearer === null ||
-		!(yield* timingSafeEqualString(bearer, secret))
-	) {
+	if (bearer === null || !(yield* timingSafeEqualString(bearer, secret))) {
 		return new Response('Unauthorized', { status: 401 })
 	}
 	const url = new URL(request.url)
@@ -238,10 +235,7 @@ export const handleD1PacedForceFullBaseRequest = Effect.fn(
 		return new Response('DR paced status is not configured', { status: 503 })
 	}
 	const bearer = readBearerToken(request)
-	if (
-		bearer === null ||
-		!(yield* timingSafeEqualString(bearer, secret))
-	) {
+	if (bearer === null || !(yield* timingSafeEqualString(bearer, secret))) {
 		return new Response('Unauthorized', { status: 401 })
 	}
 	const config = readDrBackupS3Config(env)

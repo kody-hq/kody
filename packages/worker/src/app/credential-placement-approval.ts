@@ -132,10 +132,10 @@ export const pinnedCredentialMismatchFor = Effect.fn(
 		user: input.user.mcpUser,
 	})
 	const stored = yield* readStoredCredentialPlacement({
-				db: input.env.APP_DB,
-				orgId,
-				name: names[0]!,
-			})
+		db: input.env.APP_DB,
+		orgId,
+		name: names[0]!,
+	})
 	return pinnedCredentialError({
 		credentialId: input.credentialId,
 		names,
@@ -168,10 +168,10 @@ export const loadCredentialPlacementApprovalView = Effect.fn(
 	}
 	for (const name of names) {
 		const stored = yield* readStoredCredentialPlacement({
-					db: input.env.APP_DB,
-					orgId,
-					name,
-				})
+			db: input.env.APP_DB,
+			orgId,
+			name,
+		})
 		const pinned = pinnedCredentialError({
 			credentialId: input.credentialId,
 			names,
@@ -258,10 +258,10 @@ export const approveCredentialPlacement = Effect.fn(
 				)
 			}
 			yield* authorize(
-					{ env: input.env, request },
-					`${credentialPermissionFamily(credential.kind)}:write`,
-					credentialResource(request.org.id, credential),
-				)
+				{ env: input.env, request },
+				`${credentialPermissionFamily(credential.kind)}:write`,
+				credentialResource(request.org.id, credential),
+			)
 			const optIn = yield* readFillPlacementOptIn(db, credential.id)
 			plans.push({
 				name,
@@ -281,13 +281,13 @@ export const approveCredentialPlacement = Effect.fn(
 				continue
 			}
 			yield* updateCredentialFields({
-						db,
-						orgId,
-						credentialId: entry.credentialId,
-						update: { placement: entry.plan.placement },
-						audit: orgAuditWriterFromRequest(input.env, request),
-						ownerOptIn: entry.plan.optIn,
-					})
+				db,
+				orgId,
+				credentialId: entry.credentialId,
+				update: { placement: entry.plan.placement },
+				audit: orgAuditWriterFromRequest(input.env, request),
+				ownerOptIn: entry.plan.optIn,
+			})
 			approved.push(entry.name)
 		}
 		return operationResult({

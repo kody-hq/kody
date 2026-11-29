@@ -31,22 +31,23 @@ export const loadUnhandledFollowEvents = Effect.fn(
 		const unhandled: Array<FollowEvent> = []
 		for (const event of followEvents) {
 			const topic = followEventCopy[event].topic
-			const { subscriptions, discoveryErrors } = yield* loadMatchingPackageSubscriptions({
-						env: input.env,
-						baseUrl,
-						userId: input.orgId,
-						topic,
-					})
+			const { subscriptions, discoveryErrors } =
+				yield* loadMatchingPackageSubscriptions({
+					env: input.env,
+					baseUrl,
+					userId: input.orgId,
+					topic,
+				})
 			if (discoveryErrors.length > 0) return []
 			let handled = false
 			for (const { savedPackage } of subscriptions) {
 				const enablements = yield* listEnablementsForInstance({
-							db: input.env.APP_DB,
-							orgId: savedPackage.userId,
-							triggerKind: 'subscription',
-							instanceId: savedPackage.id,
-							triggerName: topic,
-						})
+					db: input.env.APP_DB,
+					orgId: savedPackage.userId,
+					triggerKind: 'subscription',
+					instanceId: savedPackage.id,
+					triggerName: topic,
+				})
 				if (enablements.some((enablement) => enablement.state === 'on')) {
 					handled = true
 					break

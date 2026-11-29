@@ -139,12 +139,12 @@ FORMAT JSON
 `.trim()
 	return yield* Effect.gen(function* () {
 		const rows = yield* queryAnalyticsEngineSql<McpEventsClientSupportRow>({
-				accountId,
-				apiToken,
-				baseUrl:
-					env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com',
-				query,
-			})
+			accountId,
+			apiToken,
+			baseUrl:
+				env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com',
+			query,
+		})
 		return buildMcpEventsClientSupportReadout({
 			rows,
 			windowStart: monthStart.toISOString(),

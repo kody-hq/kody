@@ -161,9 +161,9 @@ export const removePackageSkillsIndexEntries = Effect.fn(
 )(function* (input: { env: Env; userId: string; packageId: string }) {
 	if (!hasPackageSkillsKv(input.env)) return
 	yield* deleteKvKeysByPrefix({
-			kv: getSkillsKv(input.env),
-			prefix: buildPackageSkillsIndexPrefix(input),
-		})
+		kv: getSkillsKv(input.env),
+		prefix: buildPackageSkillsIndexPrefix(input),
+	})
 })
 
 /** Deletes every package skills index owned by a user (account deletion). */
@@ -172,7 +172,7 @@ export const deleteAllPackageSkillsIndexEntriesForUser = Effect.fn(
 )(function* (input: { env: Env; userId: string }) {
 	if (!hasPackageSkillsKv(input.env)) return 0
 	return yield* deleteKvKeysByPrefix({
-			kv: getSkillsKv(input.env),
-			prefix: `${skillsIndexCachePrefix}:v${packageSkillsIndexVersion}:${input.userId}:`,
-		})
+		kv: getSkillsKv(input.env),
+		prefix: `${skillsIndexCachePrefix}:v${packageSkillsIndexVersion}:${input.userId}:`,
+	})
 })

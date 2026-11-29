@@ -65,7 +65,10 @@ export const markAdminEmailDestinationVerified = Effect.fn(
 			),
 		)
 	}
-	const existingRow = yield* loadAdminUserRowByStableUserId(input.db, existing.stableUserId)
+	const existingRow = yield* loadAdminUserRowByStableUserId(
+		input.db,
+		existing.stableUserId,
+	)
 	if (!existingRow) {
 		return yield* Effect.fail(
 			new AdminEmailDestinationVerificationError(

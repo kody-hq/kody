@@ -31,12 +31,12 @@ export const listAccountUserStorageIds = Effect.fn(
 	const [jobStorageIds, bucketIds, runRecordStorageIds] = yield* Effect.all(
 		[
 			jobsData(input.env).listJobStorageIdsForUser({
-						userId: input.userId,
-					}),
+				userId: input.userId,
+			}),
 			listUserStorageBucketIds({
-						env: input.env,
-						userId: input.userId,
-					}),
+				env: input.env,
+				userId: input.userId,
+			}),
 			listRunRecordStorageIds({ env: input.env, userId: input.userId }),
 		],
 		{ concurrency: 'unbounded' },

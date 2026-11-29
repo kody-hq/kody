@@ -16,7 +16,12 @@ export const loadCommandMemories = createServerOnlyFn(
 				request: user.request,
 				user: user.mcpUser,
 			})
-			return yield* searchMemoryMetadata(bindings.APP_DB, ownerId, query, preferredIds)
+			return yield* searchMemoryMetadata(
+				bindings.APP_DB,
+				ownerId,
+				query,
+				preferredIds,
+			)
 		},
 	),
 )

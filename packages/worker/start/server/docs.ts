@@ -78,7 +78,11 @@ export const loadDoc = createServerFn({ method: 'GET' })
 				const request = getRequest()
 				// The envelope includes the viewer session, so it must never enter a shared cache.
 				setResponseHeader('Cache-Control', 'private, no-store')
-				const detail = yield* loadAccessibleDocDetail(request, bindings, data.slug)
+				const detail = yield* loadAccessibleDocDetail(
+					request,
+					bindings,
+					data.slug,
+				)
 				if (!detail) return yield* Effect.fail(notFound())
 				const { doc } = detail
 				const { session, setCookie } = yield* loadSessionInfo(request, bindings)

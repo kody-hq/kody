@@ -44,7 +44,10 @@ type OnboardingEnv = {
 export const countUniqueMcpOAuthClients = Effect.fn(
 	'onboarding-data.countUniqueMcpOAuthClients',
 )(function* (env: OnboardingEnv, stableUserId: OwnerId) {
-	const state = yield* loadInboundMcpConnectionState(env.OAUTH_PROVIDER, stableUserId)
+	const state = yield* loadInboundMcpConnectionState(
+		env.OAUTH_PROVIDER,
+		stableUserId,
+	)
 	return state.uniqueClientCount
 })
 
@@ -169,11 +172,17 @@ export const loadOnboardingData = Effect.fn(
 	/** First search, memory, execute, or saved package — a Step 2 win. */
 	hasAccessWin?: boolean
 }): Effect.fn.Return<OnboardingLoaderData, unknown> {
-	const inbound = yield* loadInboundMcpConnectionState(input.env.OAUTH_PROVIDER, input.personId)
+	const inbound = yield* loadInboundMcpConnectionState(
+		input.env.OAUTH_PROVIDER,
+		input.personId,
+	)
 	const connectedAgents = toOnboardingConnectedAgents(inbound.agents)
 	const secondAgentStandardGift =
 		typeof input.env.APP_DB?.prepare === 'function'
-			? yield* loadSecondAgentStandardGift(input.env.APP_DB!, input.personId).pipe(
+			? yield* loadSecondAgentStandardGift(
+					input.env.APP_DB!,
+					input.personId,
+				).pipe(
 					Effect.catch((error: unknown) =>
 						Effect.sync(() => {
 							console.warn('second-agent-standard-gift-read-failed', error)

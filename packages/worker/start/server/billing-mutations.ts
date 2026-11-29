@@ -48,10 +48,10 @@ export const startCheckout = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* startWebsiteCheckout({
-										...context,
-										orgSlug: data.orgSlug,
-										body: data,
-									}),
+									...context,
+									orgSlug: data.orgSlug,
+									body: data,
+								}),
 							)
 						}),
 				)
@@ -91,24 +91,24 @@ export const startCheckoutFromLink = createServerFn({ method: 'POST' })
 							const decision = yield* Effect.gen(function* () {
 								const effectValue1 = yield* Clock.currentTimeMillis
 								return yield* evaluateCheckoutLinkForSession({
-										env: context.env,
-										person: context.user.mcpUser,
-										org: data.orgSlug,
-										plan: 'pro',
-										interval: data.interval,
-										baseUrl: context.request.url,
-										now: new Date(effectValue1),
-									})
+									env: context.env,
+									person: context.user.mcpUser,
+									org: data.orgSlug,
+									plan: 'pro',
+									interval: data.interval,
+									baseUrl: context.request.url,
+									now: new Date(effectValue1),
+								})
 							})
 							if (!decision.ok)
 								return yield* Effect.fail(new Error(decision.reason))
 							const result = requireOperationResult(
 								yield* startWebsiteCheckout({
-										...context,
-										orgSlug: data.orgSlug,
-										body: { plan: 'pro', interval: data.interval },
-										newSubscriptionOnly: true,
-									}),
+									...context,
+									orgSlug: data.orgSlug,
+									body: { plan: 'pro', interval: data.interval },
+									newSubscriptionOnly: true,
+								}),
 							)
 							return { url: result.url }
 						}),
@@ -139,10 +139,10 @@ export const addReferrer = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* attachWebsiteReferral({
-										...context,
-										orgSlug: data.orgSlug,
-										body: data,
-									}),
+									...context,
+									orgSlug: data.orgSlug,
+									body: data,
+								}),
 							)
 						}),
 				)
@@ -172,10 +172,10 @@ export const startCreditTopUp = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* startWebsiteCreditTopUp({
-										...context,
-										orgSlug: data.orgSlug,
-										body: data,
-									}),
+									...context,
+									orgSlug: data.orgSlug,
+									body: data,
+								}),
 							)
 						}),
 				)
@@ -205,10 +205,10 @@ export const saveCreditSettings = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* saveWebsiteCreditSettings({
-										...context,
-										orgSlug: data.orgSlug,
-										body: data,
-									}),
+									...context,
+									orgSlug: data.orgSlug,
+									body: data,
+								}),
 							)
 						}),
 				)
@@ -235,7 +235,10 @@ export const sendCancellationFeedback = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						return requireOperationResult(
-							yield* submitWebsiteCancellationFeedback({ ...context, body: data }),
+							yield* submitWebsiteCancellationFeedback({
+								...context,
+								body: data,
+							}),
 						)
 					}),
 				)
@@ -300,10 +303,10 @@ export const startPlanTransfer = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* startWebsitePlanTransfer({
-										...context,
-										orgSlug: data.orgSlug,
-										body: data,
-									}),
+									...context,
+									orgSlug: data.orgSlug,
+									body: data,
+								}),
 							)
 						}),
 				)
@@ -333,10 +336,10 @@ export const retryPlanTransfer = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* retryWebsitePlanTransfer({
-										...context,
-										orgSlug: data.orgSlug,
-										body: data,
-									}),
+									...context,
+									orgSlug: data.orgSlug,
+									body: data,
+								}),
 							)
 						}),
 				)
@@ -366,10 +369,10 @@ export const cancelPlanTransfer = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* cancelWebsitePlanTransfer({
-										...context,
-										orgSlug: data.orgSlug,
-										body: data,
-									}),
+									...context,
+									orgSlug: data.orgSlug,
+									body: data,
+								}),
 							)
 						}),
 				)

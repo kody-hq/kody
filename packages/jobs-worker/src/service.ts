@@ -41,9 +41,7 @@ export class JobsService
 		job: JobRecord
 		callerContextJson: string
 	}): Promise<void> {
-		return runEdge(
-			jobsStore(this.env).insertJob(input),
-		)
+		return runEdge(jobsStore(this.env).insertJob(input))
 	}
 
 	updateJob(input: {
@@ -51,48 +49,36 @@ export class JobsService
 		job: JobRecord
 		callerContextJson: string
 	}): Promise<boolean> {
-		return runEdge(
-			jobsStore(this.env).updateJob(input),
-		)
+		return runEdge(jobsStore(this.env).updateJob(input))
 	}
 
 	getJobById(input: { userId: string; jobId: string }): Promise<JobRow | null> {
-		return runEdge(
-			jobsStore(this.env).getJobById(input),
-		)
+		return runEdge(jobsStore(this.env).getJobById(input))
 	}
 
 	listJobsForUser(input: { userId: string }): Promise<Array<JobRow>> {
-		return runEdge(
-			jobsStore(this.env).listJobsForUser(input),
-		)
+		return runEdge(jobsStore(this.env).listJobsForUser(input))
 	}
 
 	listJobsPage(input: {
 		afterId: string | null
 		limit: number
 	}): Promise<Array<JobRow>> {
-		return runEdge(
-			jobsStore(this.env).listJobsPage(input),
-		)
+		return runEdge(jobsStore(this.env).listJobsPage(input))
 	}
 
 	listDueJobs(input: {
 		userId: string
 		nowIso: string
 	}): Promise<Array<JobRow>> {
-		return runEdge(
-			jobsStore(this.env).listDueJobs(input),
-		)
+		return runEdge(jobsStore(this.env).listDueJobs(input))
 	}
 
 	getNextRunnableJob(input: {
 		userId: string
 		nowIso: string
 	}): Promise<JobRow | null> {
-		return runEdge(
-			jobsStore(this.env).getNextRunnableJob(input),
-		)
+		return runEdge(jobsStore(this.env).getNextRunnableJob(input))
 	}
 
 	claimJob(input: {
@@ -101,9 +87,7 @@ export class JobsService
 		nowMs: number
 		claimToken: string
 	}): Promise<JobRow | null> {
-		return runEdge(
-			jobsStore(this.env).claimJob(input),
-		)
+		return runEdge(jobsStore(this.env).claimJob(input))
 	}
 
 	renewClaimedJob(input: {
@@ -112,9 +96,7 @@ export class JobsService
 		claimToken: string
 		nowMs: number
 	}): Promise<boolean> {
-		return runEdge(
-			jobsStore(this.env).renewClaimedJob(input),
-		)
+		return runEdge(jobsStore(this.env).renewClaimedJob(input))
 	}
 
 	finalizeClaimedJob(input: {
@@ -123,9 +105,7 @@ export class JobsService
 		claimToken: string
 		scheduledFor: string
 	}): Promise<boolean> {
-		return runEdge(
-			jobsStore(this.env).finalizeClaimedJob(input),
-		)
+		return runEdge(jobsStore(this.env).finalizeClaimedJob(input))
 	}
 
 	retryClaimedJob(input: {
@@ -134,9 +114,7 @@ export class JobsService
 		claimToken: string
 		nextRunAt: string
 	}): Promise<boolean> {
-		return runEdge(
-			jobsStore(this.env).retryClaimedJob(input),
-		)
+		return runEdge(jobsStore(this.env).retryClaimedJob(input))
 	}
 
 	refreshPackageJobIdentity(input: {
@@ -147,9 +125,7 @@ export class JobsService
 		callerContextJson: string
 		updatedAt: string
 	}): Promise<boolean> {
-		return runEdge(
-			jobsStore(this.env).refreshPackageJobIdentity(input),
-		)
+		return runEdge(jobsStore(this.env).refreshPackageJobIdentity(input))
 	}
 
 	recordJobRunNowOutcome(input: {
@@ -162,9 +138,7 @@ export class JobsService
 		scheduleJson: string
 		timezone: string
 	}): Promise<boolean> {
-		return runEdge(
-			jobsStore(this.env).recordJobRunNowOutcome(input),
-		)
+		return runEdge(jobsStore(this.env).recordJobRunNowOutcome(input))
 	}
 
 	repairPackageJobPublishedCommit(input: {
@@ -175,9 +149,7 @@ export class JobsService
 		publishedCommit: string
 		updatedAt: string
 	}): Promise<boolean> {
-		return runEdge(
-			jobsStore(this.env).repairPackageJobPublishedCommit(input),
-		)
+		return runEdge(jobsStore(this.env).repairPackageJobPublishedCommit(input))
 	}
 
 	updateJobCallerContextJson(input: {
@@ -187,85 +159,61 @@ export class JobsService
 		callerContextJson: string
 		updatedAt: string
 	}): Promise<boolean> {
-		return runEdge(
-			jobsStore(this.env).updateJobCallerContextJson(input),
-		)
+		return runEdge(jobsStore(this.env).updateJobCallerContextJson(input))
 	}
 
 	deleteJob(input: { userId: string; jobId: string }): Promise<boolean> {
-		return runEdge(
-			jobsStore(this.env).deleteJob(input),
-		)
+		return runEdge(jobsStore(this.env).deleteJob(input))
 	}
 
 	disableExpiredJobsForUser(input: {
 		userId: string
 		nowIso: string
 	}): Promise<number> {
-		return runEdge(
-			jobsStore(this.env).disableExpiredJobsForUser(input),
-		)
+		return runEdge(jobsStore(this.env).disableExpiredJobsForUser(input))
 	}
 
 	countJobsForUser(input: { userId: string }): Promise<number> {
-		return runEdge(
-			jobsStore(this.env).countJobsForUser(input),
-		)
+		return runEdge(jobsStore(this.env).countJobsForUser(input))
 	}
 
 	countJobsBySourceId(input: {
 		userId: string
 	}): Promise<Array<JobCountBySourceId>> {
-		return runEdge(
-			jobsStore(this.env).countJobsBySourceId(input),
-		)
+		return runEdge(jobsStore(this.env).countJobsBySourceId(input))
 	}
 
 	sumJobsStorageBytesForUser(input: { userId: string }): Promise<number> {
-		return runEdge(
-			jobsStore(this.env).sumJobsStorageBytesForUser(input),
-		)
+		return runEdge(jobsStore(this.env).sumJobsStorageBytesForUser(input))
 	}
 
 	listJobIdsForUser(input: { userId: string }): Promise<Array<string>> {
-		return runEdge(
-			jobsStore(this.env).listJobIdsForUser(input),
-		)
+		return runEdge(jobsStore(this.env).listJobIdsForUser(input))
 	}
 
 	listJobStorageIdsForUser(input: { userId: string }): Promise<Array<string>> {
-		return runEdge(
-			jobsStore(this.env).listJobStorageIdsForUser(input),
-		)
+		return runEdge(jobsStore(this.env).listJobStorageIdsForUser(input))
 	}
 
 	listAllJobStorageOwners(): Promise<
 		Array<{ userId: string; storageId: string }>
 	> {
-		return runEdge(
-			jobsStore(this.env).listAllJobStorageOwners(),
-		)
+		return runEdge(jobsStore(this.env).listAllJobStorageOwners())
 	}
 
 	getJobInsights(): Promise<{ total: number; enabled: number }> {
-		return runEdge(
-			jobsStore(this.env).getJobInsights(),
-		)
+		return runEdge(jobsStore(this.env).getJobInsights())
 	}
 
 	purgeUserJobsData(input: { userId: string }): Promise<void> {
-		return runEdge(
-			jobsStore(this.env).purgeUserJobsData(input),
-		)
+		return runEdge(jobsStore(this.env).purgeUserJobsData(input))
 	}
 
 	softDeleteJobsForUser(input: {
 		userId: string
 		deletedAt: string
 	}): Promise<number> {
-		return runEdge(
-			jobsStore(this.env).softDeleteJobsForUser(input),
-		)
+		return runEdge(jobsStore(this.env).softDeleteJobsForUser(input))
 	}
 
 	restoreJobsForUser(input: {
@@ -273,9 +221,7 @@ export class JobsService
 		deletedAt: string
 		restoredAt: string
 	}): Promise<number> {
-		return runEdge(
-			jobsStore(this.env).restoreJobsForUser(input),
-		)
+		return runEdge(jobsStore(this.env).restoreJobsForUser(input))
 	}
 
 	transferJobsOwner(input: {
@@ -284,9 +230,7 @@ export class JobsService
 		jobs: Array<{ jobId: string; callerContextJson: string }>
 		updatedAt: string
 	}): Promise<{ transferred: number }> {
-		return runEdge(
-			jobsStore(this.env).transferJobsOwner(input),
-		)
+		return runEdge(jobsStore(this.env).transferJobsOwner(input))
 	}
 
 	syncAlarm(input: {

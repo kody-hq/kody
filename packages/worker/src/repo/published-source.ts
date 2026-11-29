@@ -51,9 +51,9 @@ const describeMissingPublishedSnapshot = Effect.fn(
 	let packageLabel = `source "${input.source.id}"`
 	if (input.source.entity_kind === 'package') {
 		const saved = yield* getSavedPackageById(input.env.APP_DB, {
-				userId: input.source.user_id,
-				packageId: input.source.entity_id,
-			}).pipe(Effect.orElseSucceed(() => null))
+			userId: input.source.user_id,
+			packageId: input.source.entity_id,
+		}).pipe(Effect.orElseSucceed(() => null))
 		packageLabel = saved
 			? `package "${saved.name}" (${saved.id})`
 			: `package "${input.source.entity_id}"`
@@ -80,16 +80,16 @@ const loadSourceSnapshotFromArtifacts = Effect.fn(
 	const publishedCommit = yield* assertPublishedCommit(input.source)
 	// Local mock API is optional; fall through to Artifacts git.
 	const mockSnapshot = yield* readArtifactSourceSnapshot({
-			env: input.env,
-			repoId: input.source.repo_id,
-			commit: publishedCommit,
-		}).pipe(Effect.orElseSucceed(() => null))
+		env: input.env,
+		repoId: input.source.repo_id,
+		commit: publishedCommit,
+	}).pipe(Effect.orElseSucceed(() => null))
 	if (mockSnapshot?.files) return mockSnapshot.files
 	const tree = yield* readArtifactTreeAtCommit({
-			env: input.env,
-			repoId: input.source.repo_id,
-			commit: publishedCommit,
-		}).pipe(Effect.result)
+		env: input.env,
+		repoId: input.source.repo_id,
+		commit: publishedCommit,
+	}).pipe(Effect.result)
 	if (
 		Result.isSuccess(tree) &&
 		tree.success &&
@@ -163,10 +163,10 @@ export const loadPublishedEntitySource = Effect.fn(
 	}
 	yield* assertPublishedCommit(source)
 	const storedSnapshot = yield* loadPublishedSourceSnapshot({
-			env: input.env,
-			userId: input.userId,
-			source,
-		})
+		env: input.env,
+		userId: input.userId,
+		source,
+	})
 	const files =
 		storedSnapshot?.files ??
 		(yield* loadSourceSnapshotFromArtifacts({
@@ -175,14 +175,14 @@ export const loadPublishedEntitySource = Effect.fn(
 		}))
 	if (!storedSnapshot) {
 		yield* persistPublishedSourceSnapshot({
-				env: input.env,
-				userId: input.userId,
-				source,
-				snapshot: {
-					files,
-				},
-				recoveredFromArtifacts: true,
-			})
+			env: input.env,
+			userId: input.userId,
+			source,
+			snapshot: {
+				files,
+			},
+			recoveredFromArtifacts: true,
+		})
 	}
 	return {
 		source,
@@ -214,10 +214,10 @@ export const loadPublishedEntityManifest = Effect.fn(
 	}
 	yield* assertPublishedCommit(source)
 	const storedManifest = yield* loadPublishedSourceManifestSnapshot({
-				env: input.env,
-				userId: input.userId,
-				source,
-			})
+		env: input.env,
+		userId: input.userId,
+		source,
+	})
 	if (storedManifest) {
 		return {
 			source,
@@ -233,24 +233,24 @@ export const loadPublishedEntityManifest = Effect.fn(
 		source,
 	})
 	yield* persistPublishedSourceManifestSnapshot({
-			env: input.env,
-			userId: input.userId,
-			source,
-			snapshot: {
-				manifestContent: recovered.content,
-			},
-		})
+		env: input.env,
+		userId: input.userId,
+		source,
+		snapshot: {
+			manifestContent: recovered.content,
+		},
+	})
 	// Also persist the full tree when recovering from artifacts so the next
 	// source load does not pay another git fetch.
 	yield* persistPublishedSourceSnapshot({
-			env: input.env,
-			userId: input.userId,
-			source,
-			snapshot: {
-				files: recovered.files,
-			},
-			recoveredFromArtifacts: true,
-		}).pipe(Effect.ignore)
+		env: input.env,
+		userId: input.userId,
+		source,
+		snapshot: {
+			files: recovered.files,
+		},
+		recoveredFromArtifacts: true,
+	}).pipe(Effect.ignore)
 	return {
 		source,
 		content: recovered.content,

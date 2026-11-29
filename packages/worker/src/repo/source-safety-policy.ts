@@ -286,10 +286,10 @@ export const assertRestorablePackageSourceSnapshot = Effect.fn(
 		)
 	}
 	const snapshot = yield* loadPublishedSourceSnapshot({
-			env: input.env,
-			userId: input.userId,
-			source: input.source,
-		}).pipe(
+		env: input.env,
+		userId: input.userId,
+		source: input.source,
+	}).pipe(
 		Effect.mapError((error) => {
 			const message = getErrorMessage(error)
 			return new Error(
@@ -397,7 +397,10 @@ export const assertPublishedPackageSourceRepoHead = Effect.fn(
 			),
 		)
 	}
-	const repo = yield* resolveExistingArtifactSourceRepo(input.env, input.source.repo_id).pipe(
+	const repo = yield* resolveExistingArtifactSourceRepo(
+		input.env,
+		input.source.repo_id,
+	).pipe(
 		Effect.mapError((error) =>
 			mapPublishedPackageSourceRepoArtifactsError({
 				source: input.source,
@@ -422,17 +425,14 @@ export const assertPublishedPackageSourceRepoHead = Effect.fn(
 		const token = input.accessToken
 		if (token) {
 			const [info, minted] = yield* Effect.all(
-				[
-					repo.info(),
-					repo.createToken(token.scope, token.ttlSeconds),
-				],
+				[repo.info(), repo.createToken(token.scope, token.ttlSeconds)],
 				{ concurrency: 'unbounded' },
 			)
 			const head = yield* resolveArtifactDefaultBranchHead({
-					repo,
-					token: minted.plaintext,
-					info,
-				})
+				repo,
+				token: minted.plaintext,
+				info,
+			})
 			return { head, accessToken: minted }
 		}
 		const head = yield* resolveArtifactDefaultBranchHead({ repo })
@@ -591,10 +591,10 @@ export const loadPriorPackageManifestContent = Effect.fn(
 		return null
 	}
 	const snapshot = yield* loadPublishedSourceSnapshot({
-			env: input.env,
-			userId: input.userId,
-			source: input.source,
-		})
+		env: input.env,
+		userId: input.userId,
+		source: input.source,
+	})
 	if (!snapshot) {
 		return null
 	}

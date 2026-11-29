@@ -57,36 +57,36 @@ export const jobGetCapability = defineDomainCapability(
 				const [inspection, scope] = yield* Effect.all(
 					[
 						getJobInspection({
-								env: ctx.env,
-								userId: ownerIdFromCaller(ctx.callerContext),
-								jobId,
-								includeCode: args.includeCode ?? false,
-							}),
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
+							jobId,
+							includeCode: args.includeCode ?? false,
+						}),
 						loadResourceListScope(
-								{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-								'job:read',
-								'job',
-							),
+							{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+							'job:read',
+							'job',
+						),
 					],
 					{ concurrency: 'unbounded' },
 				)
 				const recentPage = yield* listRunRecords({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						filter: { jobId, surface: 'job' },
-						limit: 10,
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					filter: { jobId, surface: 'job' },
+					limit: 10,
+				})
 				const recentRuns = recentPage.runs.flatMap((run) => {
 					const formatted = formatJobRecentRunFromRecord(run)
 					return formatted ? [formatted] : []
 				})
 				const enablementHint = yield* resolveCronJobEnablementHint({
-							env: ctx.env,
-							orgId: ownerIdFromCaller(ctx.callerContext),
-							jobId: inspection.job.id,
-							jobName: inspection.job.name,
-							enabled: inspection.job.enabled,
-						})
+					env: ctx.env,
+					orgId: ownerIdFromCaller(ctx.callerContext),
+					jobId: inspection.job.id,
+					jobName: inspection.job.name,
+					enabled: inspection.job.enabled,
+				})
 				return {
 					job: buildJobInspectionOutput(inspection.job, {
 						recentRuns,

@@ -89,14 +89,14 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 					)
 				}
 				const feedback = yield* submitPlatformFeedback({
-						db: ctx.env.APP_DB,
-						submitterUserId: user.userId,
-						submitterUsername,
-						submitterEmail: user.email,
-						category: args.category,
-						summary: args.summary,
-						details: args.details,
-					}).pipe(
+					db: ctx.env.APP_DB,
+					submitterUserId: user.userId,
+					submitterUsername,
+					submitterEmail: user.email,
+					category: args.category,
+					summary: args.summary,
+					details: args.details,
+				}).pipe(
 					Effect.mapError((error) => {
 						// Rate limits, active-queue caps, and concurrent conflicts are
 						// caller-clearable; keep them off Sentry as user errors.
@@ -110,9 +110,9 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							yield* enqueuePlatformFeedbackDispatch({
-									queue: ctx.env.PLATFORM_FEEDBACK_DISPATCH_QUEUE,
-									feedbackId: feedback.id,
-								})
+								queue: ctx.env.PLATFORM_FEEDBACK_DISPATCH_QUEUE,
+								feedbackId: feedback.id,
+							})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {

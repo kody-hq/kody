@@ -35,36 +35,36 @@ export const invokeSealedSecretProvider = Effect.fn(
 			? secretProviderCanonicalizeTimeoutMs
 			: secretProviderResolveTimeoutMs
 	const outcome = yield* runSavedPackageModuleOnce({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				actor: {
-					sourceId: 'internal:secret-provider-sealed',
-					orgId: ownerIdFromStored(input.ownerUserId),
-					request: input.request,
-				},
-				savedPackage: input.savedPackage,
-				invocationName: sealedSecretProviderExportName,
-				moduleSelector: {
-					kind: 'export',
-					exportName: sealedSecretProviderExportName,
-				},
-				params: {
-					action: input.action,
-					providerId: input.providerId,
-					ref: input.ref,
-					canonicalRef: input.canonicalRef,
-					doorSecretName: input.doorSecretName,
-					doorSecretValue: input.doorSecretValue,
-					config: input.config,
-				},
-				idempotencyKey: null,
-				invocationId: null,
-				source: sealedSecretProviderInvocationSource,
-				topic: null,
-				notFoundCode: 'export_not_found',
-				executorTimeoutMs: timeoutMs,
-				signal: AbortSignal.timeout(timeoutMs),
-			})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		actor: {
+			sourceId: 'internal:secret-provider-sealed',
+			orgId: ownerIdFromStored(input.ownerUserId),
+			request: input.request,
+		},
+		savedPackage: input.savedPackage,
+		invocationName: sealedSecretProviderExportName,
+		moduleSelector: {
+			kind: 'export',
+			exportName: sealedSecretProviderExportName,
+		},
+		params: {
+			action: input.action,
+			providerId: input.providerId,
+			ref: input.ref,
+			canonicalRef: input.canonicalRef,
+			doorSecretName: input.doorSecretName,
+			doorSecretValue: input.doorSecretValue,
+			config: input.config,
+		},
+		idempotencyKey: null,
+		invocationId: null,
+		source: sealedSecretProviderInvocationSource,
+		topic: null,
+		notFoundCode: 'export_not_found',
+		executorTimeoutMs: timeoutMs,
+		signal: AbortSignal.timeout(timeoutMs),
+	})
 	if (outcome.kind !== 'completed') {
 		return yield* Effect.fail(
 			new SecretProviderError(createProviderErrorMessage(input.providerId), {

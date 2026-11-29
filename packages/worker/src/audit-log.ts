@@ -120,9 +120,9 @@ const persistAuditEvent = Effect.fn('auditLog.persistAuditEvent')(function* (
 ) {
 	if (!db) return
 	yield* runD1WithRetry(() =>
-			db
-				.prepare(
-					`INSERT INTO audit_events (
+		db
+			.prepare(
+				`INSERT INTO audit_events (
 				category,
 				action,
 				result,
@@ -133,20 +133,20 @@ const persistAuditEvent = Effect.fn('auditLog.persistAuditEvent')(function* (
 				reason,
 				timestamp
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				)
-				.bind(
-					payload.category,
-					payload.action,
-					payload.result,
-					payload.emailHash ?? null,
-					payload.ipHash ?? null,
-					payload.clientId ?? null,
-					payload.path ?? null,
-					payload.reason ?? null,
-					payload.timestamp,
-				)
-				.run(),
-		)
+			)
+			.bind(
+				payload.category,
+				payload.action,
+				payload.result,
+				payload.emailHash ?? null,
+				payload.ipHash ?? null,
+				payload.clientId ?? null,
+				payload.path ?? null,
+				payload.reason ?? null,
+				payload.timestamp,
+			)
+			.run(),
+	)
 })
 
 export function auditDatabaseFromEnv(runtimeEnv: {

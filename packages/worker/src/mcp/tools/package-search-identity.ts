@@ -282,20 +282,20 @@ export const resolvePackageIdentitySearch = Effect.fn(
 	const env = input.env
 	const loaded = yield* identity.kind === 'package-id'
 		? getSavedPackageWithCommunityProvenanceById(input.db, {
-					userId,
-					packageId: identity.value,
-				})
+				userId,
+				packageId: identity.value,
+			})
 		: resolveSavedPackageRefWithCommunityProvenance(input.db, {
-					userId,
-					ref: identity.value,
-					match: 'slug',
-				})
+				userId,
+				ref: identity.value,
+				match: 'slug',
+			})
 	const [record] =
 		loaded && env
 			? yield* applySavedPackageForkListingAncestry({
-						env,
-						records: [loaded],
-					})
+					env,
+					records: [loaded],
+				})
 			: [loaded]
 	if (!record) {
 		return identity.authoritative

@@ -52,7 +52,12 @@ export const sealTotpSecret = Effect.fn('two-factor.sealTotpSecret')(function* (
 	target: string,
 	secret: string,
 ) {
-	return yield* sealPlatformSecret(env, 'totp-secret', totpSecretContext(target), secret)
+	return yield* sealPlatformSecret(
+		env,
+		'totp-secret',
+		totpSecretContext(target),
+		secret,
+	)
 })
 
 /** Opens a stored TOTP secret. Anything not sealed fails closed. */
@@ -62,11 +67,11 @@ const openStoredTotpSecret = Effect.fn('two-factor.openStoredTotpSecret')(
 			return yield* Effect.fail(new Error('Unable to decrypt platform secret.'))
 		}
 		return yield* openPlatformSecret(
-					env,
-					'totp-secret',
-					totpSecretContext(target),
-					stored,
-				)
+			env,
+			'totp-secret',
+			totpSecretContext(target),
+			stored,
+		)
 	},
 )
 

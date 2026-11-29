@@ -144,10 +144,10 @@ export const processPlatformOauthAppLogo = Effect.fn(
 		} as const
 	)[format]
 	const processed = yield* processCommunityIcon({
-			path,
-			sourceBytes,
-			images,
-		})
+		path,
+		sourceBytes,
+		images,
+	})
 	return {
 		bytes: processed.bytes,
 		contentType: processed.contentType,

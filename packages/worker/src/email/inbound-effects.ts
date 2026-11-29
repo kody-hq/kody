@@ -57,16 +57,16 @@ const recordUserInboundUsageRollup = Effect.fn(
 	// Keep this aggregate in Analytics Engine; D1 has no USER delivery graph.
 	if (!input.env.USAGE_EVENTS) return 'suppressed' as const
 	yield* recordUsage(input.env, {
-			userId: input.userId,
-			eventType: 'email_received',
-			entityId: input.deliveryId,
-			bytes: input.usageBytes,
-			durationMs: input.usageDurationMs,
-			outcome: 'success',
-			timestamp: input.now.toISOString(),
-			actorUserId: '',
-			automationSource: 'email',
-		})
+		userId: input.userId,
+		eventType: 'email_received',
+		entityId: input.deliveryId,
+		bytes: input.usageBytes,
+		durationMs: input.usageDurationMs,
+		outcome: 'success',
+		timestamp: input.now.toISOString(),
+		actorUserId: '',
+		automationSource: 'email',
+	})
 	return 'recorded' as const
 })
 
@@ -159,11 +159,11 @@ const processUserInboundDeliveryEffectsWithLeaseHeld = Effect.fn(
 			return { outcome: 'missing-message' as const }
 		}
 		yield* dispatchInboundEmailSubscriptionEvents({
-				env: input.env,
-				userId: input.userId,
-				message,
-				waitUntil: input.waitUntil,
-			})
+			env: input.env,
+			userId: input.userId,
+			message,
+			waitUntil: input.waitUntil,
+		})
 		const completed = yield* authority.completeSubscriptionEffect({
 			deliveryId: delivery.deliveryId,
 			subscriptionEffectLease: effectLease,
@@ -220,9 +220,9 @@ const processDedicatedSystemInboundDeliveryEffects = Effect.fn(
 )(function* (input: ProcessInboundDeliveryEffectsInput) {
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const delivery = yield* getSystemInboundDelivery({
-			db: input.env.APP_DB,
-			deliveryId: input.deliveryId,
-		})
+		db: input.env.APP_DB,
+		deliveryId: input.deliveryId,
+	})
 	if (
 		delivery?.state !== 'received' ||
 		(input.expectedFinalizationToken != null &&
@@ -244,50 +244,50 @@ const processDedicatedSystemInboundDeliveryEffects = Effect.fn(
 	const usageDurationMs = delivery.usageDurationMs ?? input.durationMs ?? 0
 	const includeRollup = !input.env.USAGE_EVENTS
 	yield* recordSystemInboundUsageEffect({
-			db: input.env.APP_DB,
-			delivery,
-			usageMonth,
-			usageBytes,
-			usageDurationMs,
-			now,
-			includeRollup,
-		})
+		db: input.env.APP_DB,
+		delivery,
+		usageMonth,
+		usageBytes,
+		usageDurationMs,
+		now,
+		includeRollup,
+	})
 	const lease = yield* claimSystemInboundSubscriptionEffect({
-			db: input.env.APP_DB,
-			deliveryId: delivery.deliveryId,
-			finalizationToken: delivery.finalizationToken,
-			now,
-		})
+		db: input.env.APP_DB,
+		deliveryId: delivery.deliveryId,
+		finalizationToken: delivery.finalizationToken,
+		now,
+	})
 	if (!lease) return { outcome: 'usage-only' as const }
 	return yield* Effect.gen(function* () {
 		if (!message) {
 			const completed = yield* completeSystemInboundSubscriptionEffect({
-						db: input.env.APP_DB,
-						deliveryId: delivery.deliveryId,
-						lease,
-						now,
-						detailField: '$.subscriptionEffectMissingMessageAt',
-					})
+				db: input.env.APP_DB,
+				deliveryId: delivery.deliveryId,
+				lease,
+				now,
+				detailField: '$.subscriptionEffectMissingMessageAt',
+			})
 			if (!completed) return { outcome: 'stale' as const }
 			return { outcome: 'missing-message' as const }
 		}
 		if (message.classification !== 'quarantined') {
 			yield* dispatchSystemInboundEmailSubscriptionEvents({
-					env: input.env,
-					message,
-					waitUntil: input.waitUntil,
-				})
+				env: input.env,
+				message,
+				waitUntil: input.waitUntil,
+			})
 		}
 		const completed = yield* completeSystemInboundSubscriptionEffect({
-					db: input.env.APP_DB,
-					deliveryId: delivery.deliveryId,
-					lease,
-					now,
-					detailField:
-						message.classification === 'quarantined'
-							? '$.subscriptionEffectSuppressedQuarantineAt'
-							: undefined,
-				})
+			db: input.env.APP_DB,
+			deliveryId: delivery.deliveryId,
+			lease,
+			now,
+			detailField:
+				message.classification === 'quarantined'
+					? '$.subscriptionEffectSuppressedQuarantineAt'
+					: undefined,
+		})
 		if (!completed) return { outcome: 'stale' as const }
 		return { outcome: 'complete' as const }
 	}).pipe(
@@ -299,14 +299,14 @@ const processDedicatedSystemInboundDeliveryEffects = Effect.fn(
 					delivery.subscriptionEffectAttemptCount ?? 0,
 				)
 				const failed = yield* failSystemInboundSubscriptionEffect({
-							db: input.env.APP_DB,
-							deliveryId: delivery.deliveryId,
-							lease,
-							error: error instanceof Error ? error.message : String(error),
-							attemptCount: failure.attemptCount,
-							deadLettered: failure.deadLettered,
-							now,
-						})
+					db: input.env.APP_DB,
+					deliveryId: delivery.deliveryId,
+					lease,
+					error: error instanceof Error ? error.message : String(error),
+					attemptCount: failure.attemptCount,
+					deadLettered: failure.deadLettered,
+					now,
+				})
 				if (!failed) return { outcome: 'stale' as const }
 				if (failure.deadLettered) {
 					console.error('inbound-email-subscription-effect-dead-lettered', {
@@ -330,14 +330,14 @@ export const processInboundDeliveryEffects = Effect.fn(
 		return yield* processDedicatedSystemInboundDeliveryEffects(input)
 	}
 	return yield* withAccountWriteLease({
-			db: input.env.APP_DB,
-			stableUserId: input.userId,
-			env: input.env,
-			write: () =>
-				Effect.gen(function* () {
-					return yield* processUserInboundDeliveryEffectsWithLeaseHeld(input)
-				}),
-		})
+		db: input.env.APP_DB,
+		stableUserId: input.userId,
+		env: input.env,
+		write: () =>
+			Effect.gen(function* () {
+				return yield* processUserInboundDeliveryEffectsWithLeaseHeld(input)
+			}),
+	})
 })
 
 export const reconcileInboundDeliveryEffectsForUser = Effect.fn(
@@ -392,10 +392,10 @@ export const reconcileInboundDeliveryEffectsForUser = Effect.fn(
 		return { processed, errors }
 	}
 	const rows = yield* listDueSystemInboundEffects({
-			db: input.env.APP_DB,
-			now,
-			limit: input.limit ?? 20,
-		})
+		db: input.env.APP_DB,
+		now,
+		limit: input.limit ?? 20,
+	})
 	let processed = 0
 	let errors = 0
 	for (const row of rows) {

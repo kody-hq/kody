@@ -10,9 +10,13 @@ export const resolvePackageAppOauth = Effect.fn(
 		'../../src/app/package-app-oauth-authorize.ts',
 		() => import('../../src/app/package-app-oauth-authorize.ts'),
 	)
-	return yield* handlePackageAppOauthAuthorizeRequest(request, getStartRequestEnv(), {
+	return yield* handlePackageAppOauthAuthorizeRequest(
+		request,
+		getStartRequestEnv(),
+		{
 			allowConsentSkip,
-		})
+		},
+	)
 })
 
 /** Only the document protocol dispatch can skip consent and issue a code. */
@@ -72,9 +76,9 @@ export const packageAppOauthHostAuth = Effect.fn(
 	)
 	return (
 		(yield* handlePackageAppOauthHostAuth({
-				env,
-				request,
-				url: new URL(request.url),
-			})) ?? new Response('Not found.', { status: 404 })
+			env,
+			request,
+			url: new URL(request.url),
+		})) ?? new Response('Not found.', { status: 404 })
 	)
 })

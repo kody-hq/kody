@@ -50,10 +50,10 @@ export const loadPackageAppDeviceSignIn = createServerFn({ method: 'GET' })
 				setAuthSessionSecret(env.COOKIE_SECRET)
 				setResponseHeader('Cache-Control', 'private, no-store')
 				return yield* loadPackageAppDeviceSignInView({
-						request: getRequest(),
-						env,
-						error: new URLSearchParams(search).get('error'),
-					})
+					request: getRequest(),
+					env,
+					error: new URLSearchParams(search).get('error'),
+				})
 			}),
 		),
 	)

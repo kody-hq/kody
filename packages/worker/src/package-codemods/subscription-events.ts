@@ -141,56 +141,56 @@ const invokeCodemodSubscriptions = Effect.fn(
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const settled = yield* runQueueableDynamicWorkerWork(() =>
-			runEdge(
-				Effect.gen(function* () {
-					return yield* Effect.forEach(
-						input.subscriptions,
-						({ savedPackage }) =>
-							Effect.gen(function* () {
-								const response = yield* invokePackageSubscription({
-											env: input.env as Env,
-											baseUrl: input.baseUrl,
-											savedPackage,
-											topic: input.topic,
-											params: input.eventPayload as Record<string, unknown>,
-											idempotencyKey: buildSubscriptionIdempotencyKey({
-												itemId: input.itemId,
-												topic: input.topic,
-												packageId: savedPackage.id,
-											}),
-											source: 'package-codemods',
-											request: {
-												kind: 'platform-event',
-												sourceId: 'package-codemods',
-											},
-											waitUntil: input.waitUntil,
-										})
-								const retryableCode =
-									readPreExecutionPackageInvocationInfrastructureCode(response)
-								if (retryableCode) {
-									return yield* Effect.fail(
-										new Error(
-											`Retryable package invocation infrastructure response: ${retryableCode}.`,
-										),
-									)
-								}
-								return response
-							}).pipe(
-								Effect.exit,
-								Effect.map((exit) =>
-									Exit.isSuccess(exit)
-										? { status: 'fulfilled' as const, value: exit.value }
-										: {
-												status: 'rejected' as const,
-												reason: Cause.squash(exit.cause),
-											},
-								),
+		runEdge(
+			Effect.gen(function* () {
+				return yield* Effect.forEach(
+					input.subscriptions,
+					({ savedPackage }) =>
+						Effect.gen(function* () {
+							const response = yield* invokePackageSubscription({
+								env: input.env as Env,
+								baseUrl: input.baseUrl,
+								savedPackage,
+								topic: input.topic,
+								params: input.eventPayload as Record<string, unknown>,
+								idempotencyKey: buildSubscriptionIdempotencyKey({
+									itemId: input.itemId,
+									topic: input.topic,
+									packageId: savedPackage.id,
+								}),
+								source: 'package-codemods',
+								request: {
+									kind: 'platform-event',
+									sourceId: 'package-codemods',
+								},
+								waitUntil: input.waitUntil,
+							})
+							const retryableCode =
+								readPreExecutionPackageInvocationInfrastructureCode(response)
+							if (retryableCode) {
+								return yield* Effect.fail(
+									new Error(
+										`Retryable package invocation infrastructure response: ${retryableCode}.`,
+									),
+								)
+							}
+							return response
+						}).pipe(
+							Effect.exit,
+							Effect.map((exit) =>
+								Exit.isSuccess(exit)
+									? { status: 'fulfilled' as const, value: exit.value }
+									: {
+											status: 'rejected' as const,
+											reason: Cause.squash(exit.cause),
+										},
 							),
-						{ concurrency: 'unbounded' },
-					)
-				}),
-			),
-		)
+						),
+					{ concurrency: 'unbounded' },
+				)
+			}),
+		),
+	)
 	for (const result of settled) {
 		if (result.status === 'rejected') {
 			console.warn('package codemod subscription invoke failed', {

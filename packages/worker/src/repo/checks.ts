@@ -445,11 +445,13 @@ const collectWorkspaceSnapshotFiles = Effect.fn(
 		input.applyKodyIgnore === false
 			? null
 			: createKodyIgnoreMatcher(
-					yield* hostRepoOperation(() => input.workspace.readFile(
+					yield* hostRepoOperation(() =>
+						input.workspace.readFile(
 							normalizedRoot === ''
 								? kodyIgnoreFileName
 								: `${normalizedRoot}/${kodyIgnoreFileName}`,
-						)),
+						),
+					),
 				)
 	const files = yield* hostRepoOperation(() => input.workspace.glob(pattern))
 	const collected: Record<string, string> = {}

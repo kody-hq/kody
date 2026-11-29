@@ -52,9 +52,13 @@ export const loadScopedCollection = createServerOnlyFn(
 			)
 			const bindings = getEnv(env)
 			const request = getRequest()
-			const authenticated = yield* requireAuthenticatedPageUser(request, bindings, {
+			const authenticated = yield* requireAuthenticatedPageUser(
+				request,
+				bindings,
+				{
 					redirectTo: input.returnTo,
-				})
+				},
+			)
 			if (authenticated instanceof Response) {
 				const cookies = authenticated.headers.getSetCookie()
 				if (cookies.length) setResponseHeader('Set-Cookie', cookies)
@@ -66,10 +70,10 @@ export const loadScopedCollection = createServerOnlyFn(
 				)
 			}
 			const binding = yield* loadOrgBindingForSlug(
-					bindings.APP_DB,
-					authenticated.mcpUser.userId,
-					input.orgSlug,
-				)
+				bindings.APP_DB,
+				authenticated.mcpUser.userId,
+				input.orgSlug,
+			)
 			if (
 				!binding ||
 				(input.section !== 'billing' &&
@@ -122,8 +126,8 @@ export const loadPersonalCollection = createServerOnlyFn(
 			const bindings = getEnv(env)
 			const request = getRequest()
 			const user = yield* requireAuthenticatedPageUser(request, bindings, {
-					redirectTo: returnTo,
-				})
+				redirectTo: returnTo,
+			})
 			if (user instanceof Response) {
 				const cookies = user.headers.getSetCookie()
 				if (cookies.length) setResponseHeader('Set-Cookie', cookies)

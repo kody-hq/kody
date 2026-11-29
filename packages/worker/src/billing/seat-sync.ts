@@ -138,14 +138,14 @@ export const syncOrgSeatQuantity = Effect.fn('seat-sync.syncOrgSeatQuantity')(
 					const audit = input.audit
 					if (audit) {
 						yield* recordOrgAuditEvent(audit, {
-									orgId,
-									action: billingSeatQuantitySyncedAction,
-									resourceType: 'org_subscription',
-									details: {
-										previousQuantity,
-										nextQuantity: confirmedQuantity,
-									},
-								})
+							orgId,
+							action: billingSeatQuantitySyncedAction,
+							resourceType: 'org_subscription',
+							details: {
+								previousQuantity,
+								nextQuantity: confirmedQuantity,
+							},
+						})
 					}
 				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 			)

@@ -49,11 +49,11 @@ export const storeIdempotentSystemInboundEmail = Effect.fn(
 		storageLease: delivery.storageLease,
 	}
 	yield* putEmailRawMime({
-				blobs: input.blobs,
-				userId: systemEmailOwnerId,
-				messageId: delivery.messageId,
-				rawMime: parsed.rawMime,
-			})
+		blobs: input.blobs,
+		userId: systemEmailOwnerId,
+		messageId: delivery.messageId,
+		rawMime: parsed.rawMime,
+	})
 
 	let stored = yield* getSystemEmailMessageById({
 		db: input.db,
@@ -78,13 +78,14 @@ export const storeIdempotentSystemInboundEmail = Effect.fn(
 				inboundDeliveryFence,
 			})
 		}
-		const { classification, classificationReason } = yield* resolveInboundEmailClassification({
-					db: input.db,
-					userId: systemEmailOwnerId,
-					fromAddress: parsed.headerFrom,
-					envelopeFrom: parsed.envelopeFrom,
-					authResults: parsed.authResults,
-				})
+		const { classification, classificationReason } =
+			yield* resolveInboundEmailClassification({
+				db: input.db,
+				userId: systemEmailOwnerId,
+				fromAddress: parsed.headerFrom,
+				envelopeFrom: parsed.envelopeFrom,
+				authResults: parsed.authResults,
+			})
 		const attempt1 = yield* Effect.result(
 			Effect.gen(function* () {
 				return yield* insertSystemEmailMessage({

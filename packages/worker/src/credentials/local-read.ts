@@ -147,22 +147,22 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 	if (parsed.kind === 'provider') {
 		const binding = parsed.provider
 			? yield* getSecretProviderBinding(env.APP_DB, {
-						userId: orgId,
-						providerId: parsed.provider,
-					})
+					userId: orgId,
+					providerId: parsed.provider,
+				})
 			: null
 		{
 			const completion1 = yield* Effect.gen(function* () {
 				yield* authorize(
-						{ env, request },
-						'secret:use',
-						binding
-							? credentialResource(orgId, {
-									id: binding.credentialId,
-									name: binding.providerId,
-								})
-							: missingCredentialResource(orgId, parsed.name),
-					)
+					{ env, request },
+					'secret:use',
+					binding
+						? credentialResource(orgId, {
+								id: binding.credentialId,
+								name: binding.providerId,
+							})
+						: missingCredentialResource(orgId, parsed.name),
+				)
 
 				return { kind: 'fallthrough' as const }
 			}).pipe(
@@ -195,24 +195,24 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 			refusal: null,
 			readValue: Effect.fn('local-read.readValue')(function* () {
 				const resolved = yield* resolveProviderSecret({
-						env,
-						baseUrl: input.baseUrl,
-						userId: orgId,
-						request,
-						provider: parsed.provider,
-						binding,
-						ref: parsed.ref,
-						invokeProvider: invokeSealedSecretProvider,
-					})
+					env,
+					baseUrl: input.baseUrl,
+					userId: orgId,
+					request,
+					provider: parsed.provider,
+					binding,
+					ref: parsed.ref,
+					invokeProvider: invokeSealedSecretProvider,
+				})
 				return resolved.value
 			}),
 		}
 	}
 	const orgLookup = yield* findSecretForUse({
-			env,
-			userId: orgId,
-			name: parsed.name,
-		})
+		env,
+		userId: orgId,
+		name: parsed.name,
+	})
 	if (orgLookup.found.found && orgLookup.found.credentialId) {
 		const credentialId = orgLookup.found.credentialId
 		if (orgLookup.found.scope !== 'user') {
@@ -221,10 +221,10 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 		{
 			const completion2 = yield* Effect.gen(function* () {
 				yield* authorize(
-						{ env, request },
-						'secret:use',
-						credentialResource(orgId, { id: credentialId, name: parsed.name }),
-					)
+					{ env, request },
+					'secret:use',
+					credentialResource(orgId, { id: credentialId, name: parsed.name }),
+				)
 
 				return { kind: 'fallthrough' as const }
 			}).pipe(
@@ -252,10 +252,7 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 			ownerSlug: request.org.slug,
 			refusal: null,
 			readValue: Effect.fn('local-read.readValue')(function* () {
-				return (
-					(yield* orgLookup.readValue())
-						.value ?? ''
-				)
+				return (yield* orgLookup.readValue()).value ?? ''
 			}),
 		}
 	}
@@ -264,10 +261,10 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 		const personalOrgId = yield* loadPersonalOrgIdForPerson(env.APP_DB, person)
 		if (personalOrgId !== orgId) {
 			const personal = yield* findSecretForUse({
-					env,
-					userId: personalOrgId,
-					name: parsed.name,
-				})
+				env,
+				userId: personalOrgId,
+				name: parsed.name,
+			})
 			if (personal.found.found && personal.found.credentialId) {
 				const credentialId = personal.found.credentialId
 				if (personal.found.scope !== 'user') {
@@ -277,11 +274,11 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 					const completion3 = yield* Effect.gen(function* () {
 						authorizeCredentialScope(request, 'secret:use')
 						yield* authorizePersonalCredentialUse({
-								db: env.APP_DB,
-								actorPersonId: person,
-								orgId,
-								credentialId,
-							})
+							db: env.APP_DB,
+							actorPersonId: person,
+							orgId,
+							credentialId,
+						})
 
 						return { kind: 'fallthrough' as const }
 					}).pipe(
@@ -307,13 +304,11 @@ const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 					credentialId,
 					ownerOrgId: personalOrgId,
 					ownerSlug:
-						(yield* loadOrgBindingForOrg(env.APP_DB, person, personalOrgId))?.org.slug ?? null,
+						(yield* loadOrgBindingForOrg(env.APP_DB, person, personalOrgId))
+							?.org.slug ?? null,
 					refusal: null,
 					readValue: Effect.fn('local-read.readValue')(function* () {
-						return (
-							(yield* personal.readValue())
-								.value ?? ''
-						)
+						return (yield* personal.readValue()).value ?? ''
 					}),
 				}
 			}
@@ -399,18 +394,18 @@ export const readSecretsLocally = Effect.fn('local-read.readSecretsLocally')(
 		const anyRefused = candidates.some((c) => c.refusal)
 		if (anyRefused) {
 			const limit = yield* checkRateLimit(env.APP_DB, `${rateKey}:refused`, {
-					maxRequests: localReadRateLimits.refusedPerMinute,
-					windowSeconds: 60,
-				})
+				maxRequests: localReadRateLimits.refusedPerMinute,
+				windowSeconds: 60,
+			})
 			if (!limit.allowed) {
 				for (const c of candidates) c.refusal = 'rate_limited'
 			}
 		} else {
 			for (let index = 0; index < candidates.length; index += 1) {
 				const limit = yield* checkRateLimit(env.APP_DB, `${rateKey}:allowed`, {
-						maxRequests: localReadRateLimits.allowedPerMinute,
-						windowSeconds: 60,
-					})
+					maxRequests: localReadRateLimits.allowedPerMinute,
+					windowSeconds: 60,
+				})
 				if (!limit.allowed) {
 					for (const c of candidates) c.refusal = 'rate_limited'
 					break

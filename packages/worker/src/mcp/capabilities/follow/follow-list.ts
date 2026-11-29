@@ -48,9 +48,9 @@ export const followListCapability = defineDomainCapability(
 					[
 						listFollowsForOrg({ db: ctx.env.APP_DB, followerOrgId }),
 						listFollowRecentUpdates(ctx.env.APP_DB, {
-								followerOrgId,
-								limit: followListRecentUpdatesLimit,
-							}),
+							followerOrgId,
+							limit: followListRecentUpdatesLimit,
+						}),
 					],
 					{ concurrency: 'unbounded' },
 				)

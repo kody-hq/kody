@@ -22,7 +22,9 @@ export const assembleMcpServerInstructionsForCaller = Effect.fn(
 	const request = input.callerContext.request
 	const slug = request?.org.slug?.trim()
 	if (!slug || !request) return base
-	const personal = yield* isPersonalOrg(input.env.APP_DB, request.org.id).pipe(Effect.catch(() => Effect.succeed(null)))
+	const personal = yield* isPersonalOrg(input.env.APP_DB, request.org.id).pipe(
+		Effect.catch(() => Effect.succeed(null)),
+	)
 	// Kind unknown: omit the note rather than guessing team.
 	if (personal === null) return base
 	return `${base}

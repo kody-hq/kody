@@ -142,14 +142,14 @@ export const teamCreateCapability = defineDomainCapability(
 									new McpCallerError('Team name is required.'),
 								)
 							const created = yield* createTeam({
-									db,
-									orgId: request.org.id,
-									slug,
-									name,
-									description: args.description,
-									createdByUserId: user.userId,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								db,
+								orgId: request.org.id,
+								slug,
+								name,
+								description: args.description,
+								createdByUserId: user.userId,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 							return {
 								team: {
 									id: created.id,
@@ -216,13 +216,13 @@ export const teamMemberAddCapability = defineDomainCapability(
 								username: args.username,
 							})
 							yield* addTeamMember({
-									db,
-									orgId: request.org.id,
-									teamId,
-									userId,
-									addedByUserId: user.userId,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								db,
+								orgId: request.org.id,
+								teamId,
+								userId,
+								addedByUserId: user.userId,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 							return { team_id: teamId, user_id: userId }
 						}),
 					)
@@ -284,16 +284,16 @@ export const teamMemberRemoveCapability = defineDomainCapability(
 								username: args.username,
 							})
 							yield* removeTeamMember({
-									db,
-									orgId: request.org.id,
-									teamId,
-									userId,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								db,
+								orgId: request.org.id,
+								teamId,
+								userId,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 							yield* endMemberExecutionContextLeases(ctx.env, {
-									orgId: request.org.id,
-									userId,
-								})
+								orgId: request.org.id,
+								userId,
+							})
 							return {
 								team_id: teamId,
 								user_id: userId,
@@ -353,16 +353,16 @@ export const teamDeleteCapability = defineDomainCapability(
 								teamSlug: args.team_slug,
 							})
 							const deleted = yield* deleteTeam({
-									db,
-									orgId: request.org.id,
-									teamId,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								db,
+								orgId: request.org.id,
+								teamId,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 							for (const userId of deleted.memberUserIds) {
 								yield* endMemberExecutionContextLeases(ctx.env, {
-										orgId: request.org.id,
-										userId,
-									})
+									orgId: request.org.id,
+									userId,
+								})
 							}
 							return {
 								team_id: deleted.id,

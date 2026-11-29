@@ -307,10 +307,10 @@ const importPrivateKey = Effect.fn('jwt-signing.importPrivateKey')(function* (
 	algorithm: AsymmetricJwtAlgorithm,
 ) {
 	return yield* importPrivateKeyPem({
-			value: privateKeyPem,
-			algorithm: getImportAlgorithm(algorithm),
-			fits: `${algorithm}, which needs ${privateKeyKindFor(algorithm)}`,
-		})
+		value: privateKeyPem,
+		algorithm: getImportAlgorithm(algorithm),
+		fits: `${algorithm}, which needs ${privateKeyKindFor(algorithm)}`,
+	})
 })
 
 function privateKeyKindFor(algorithm: AsymmetricJwtAlgorithm) {

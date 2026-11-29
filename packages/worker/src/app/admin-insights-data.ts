@@ -400,13 +400,13 @@ FORMAT JSON
 `.trim()
 	return yield* Effect.gen(function* () {
 		const rows = yield* queryAnalyticsEngineSql<EmailAnalyticsRow>({
-					accountId,
-					apiToken,
-					baseUrl:
-						input.env.CLOUDFLARE_API_BASE_URL?.trim() ||
-						'https://api.cloudflare.com',
-					query,
-				})
+			accountId,
+			apiToken,
+			baseUrl:
+				input.env.CLOUDFLARE_API_BASE_URL?.trim() ||
+				'https://api.cloudflare.com',
+			query,
+		})
 		const emailRows: Array<EmailDayRow> = []
 		const deliveryRows: Array<EmailDeliveryDayRow> = []
 		for (const row of rows) {

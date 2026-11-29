@@ -42,16 +42,16 @@ export const recordJobAudit = Effect.fn('job-audit.recordJobAudit')(function* (
 	},
 ) {
 	return yield* recordCommittedOrgAuditEvent(writer, {
-				orgId: input.orgId,
-				action: input.action,
-				resourceType: 'job',
-				resourceId: input.jobId,
-				details: {
-					name: input.name,
-					fields: input.fields ?? [],
-					...(input.enabled === undefined ? {} : { enabled: input.enabled }),
-				},
-			})
+		orgId: input.orgId,
+		action: input.action,
+		resourceType: 'job',
+		resourceId: input.jobId,
+		details: {
+			name: input.name,
+			fields: input.fields ?? [],
+			...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+		},
+	})
 })
 
 /** Who ran a job by hand and whether its run succeeded. */
@@ -61,12 +61,12 @@ export const recordJobRunAudit = Effect.fn('job-audit.recordJobRunAudit')(
 		input: { orgId: string; jobId: string; name: string; ok: boolean },
 	) {
 		return yield* recordCommittedOrgAuditEvent(writer, {
-					orgId: input.orgId,
-					action: jobRunAuditAction,
-					resourceType: 'job',
-					resourceId: input.jobId,
-					details: { name: input.name, trigger: 'manual', ok: input.ok },
-				})
+			orgId: input.orgId,
+			action: jobRunAuditAction,
+			resourceType: 'job',
+			resourceId: input.jobId,
+			details: { name: input.name, trigger: 'manual', ok: input.ok },
+		})
 	},
 )
 

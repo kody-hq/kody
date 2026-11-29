@@ -28,8 +28,8 @@ export const packageSkillReadReceipt = Effect.fn(
 		new URL(`/@${data.username}/${data.kodyId}`, request.url),
 	)
 	const user = yield* readAuthenticatedAppUser(request, env, {
-				resourceRequest,
-			})
+		resourceRequest,
+	})
 	if (!user?.request.actor || !user.request.org.slug) return null
 	const page = yield* loadPackagePage({
 		env,
@@ -46,22 +46,22 @@ export const packageSkillReadReceipt = Effect.fn(
 	const files = Object.fromEntries(data.paths.map((path) => [path, '']))
 	files[path] = data.content
 	const resource = yield* skillFileReadResource({
-				packageId: page.ownerPackage!.id,
-				packageName: `@${data.username}/${data.kodyId}`,
-				packageOwnerId: page.ownerUserId,
-				publishedCommit: data.viewedCommit ?? null,
-				files,
-				path,
-			})
+		packageId: page.ownerPackage!.id,
+		packageName: `@${data.username}/${data.kodyId}`,
+		packageOwnerId: page.ownerUserId,
+		publishedCommit: data.viewedCommit ?? null,
+		files,
+		path,
+	})
 	if (!resource) return null
 	return {
 		orgSlug: user.request.org.slug,
 		receipt: yield* issueSkillReadReceipt(env.COOKIE_SECRET, {
-				resource,
-				actorId: user.request.actor!.userId,
-				orgId: user.request.org.id,
-				channel: 'package-file',
-			}),
+			resource,
+			actorId: user.request.actor!.userId,
+			orgId: user.request.org.id,
+			channel: 'package-file',
+		}),
 	}
 })
 
@@ -103,10 +103,10 @@ export const recordRawSkillRead = Effect.fn(
 		return
 	if (callerContext.request.org.id !== input.resource.packageOwnerId) {
 		const binding = yield* loadOrgBindingForOrg(
-				input.env.APP_DB,
-				callerContext!.user!.userId,
-				input.resource!.packageOwnerId,
-			)
+			input.env.APP_DB,
+			callerContext!.user!.userId,
+			input.resource!.packageOwnerId,
+		)
 		if (!binding) return
 		callerContext = {
 			...callerContext,
@@ -119,9 +119,9 @@ export const recordRawSkillRead = Effect.fn(
 	}
 
 	yield* recordSkillRead({
-			...input,
-			callerContext,
-			channel: 'raw-file',
-			resource: input.resource!,
-		})
+		...input,
+		callerContext,
+		channel: 'raw-file',
+		resource: input.resource!,
+	})
 })

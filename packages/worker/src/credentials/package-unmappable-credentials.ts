@@ -27,7 +27,9 @@ import {
 	maxD1BoundParameters,
 } from '@kody-internal/shared/chunk.ts'
 
-const loadCredentialModule = <A>(load: () => Promise<A>): Effect.Effect<A, unknown> =>
+const loadCredentialModule = <A>(
+	load: () => Promise<A>,
+): Effect.Effect<A, unknown> =>
 	// effect-check: allow Lazy host import keeps Workers-only credential modules out of Node tooling.
 	Effect.tryPromise({ try: load, catch: (cause) => cause })
 
@@ -120,8 +122,8 @@ const describePackage = Effect.fn(
 	if (!source?.published_commit) return []
 	// Loaded lazily: these pull in Workers-only modules, and this module is
 	// reachable from Node tooling (the OpenAPI generator) through capabilities.
-	const { loadPublishedCredentialNeeds } = yield* loadCredentialModule(() =>
-		import('#worker/credentials/credential-needs-closure.ts'),
+	const { loadPublishedCredentialNeeds } = yield* loadCredentialModule(
+		() => import('#worker/credentials/credential-needs-closure.ts'),
 	)
 	const needs = yield* loadPublishedCredentialNeeds({
 		env,
@@ -142,8 +144,8 @@ const describePackage = Effect.fn(
 		for (const id of ids) set.add(id)
 		idsByNeed.set(needKey, set)
 	}
-	const { loadAllCredentialMappingsForPackage } = yield* loadCredentialModule(() =>
-		import('#worker/credentials/credential-mappings.ts'),
+	const { loadAllCredentialMappingsForPackage } = yield* loadCredentialModule(
+		() => import('#worker/credentials/credential-mappings.ts'),
 	)
 	const mappings = yield* loadAllCredentialMappingsForPackage({
 		db: env.APP_DB,
@@ -167,8 +169,8 @@ const describePackage = Effect.fn(
 			}
 		}
 	}
-	const { listOrgCredentialsByIds } = yield* loadCredentialModule(() =>
-		import('#worker/credentials/credential-ids.ts'),
+	const { listOrgCredentialsByIds } = yield* loadCredentialModule(
+		() => import('#worker/credentials/credential-ids.ts'),
 	)
 	const credentials = yield* listOrgCredentialsByIds(
 		env.APP_DB,
@@ -230,8 +232,8 @@ export const loadPackageUnmappableCredentials = Effect.fn(
 			const sourceIds = rows.flatMap((row) =>
 				row.source_id ? [row.source_id] : [],
 			)
-			const { listEntitySourcesByIds } = yield* loadCredentialModule(() =>
-				import('#worker/repo/entity-sources.ts'),
+			const { listEntitySourcesByIds } = yield* loadCredentialModule(
+				() => import('#worker/repo/entity-sources.ts'),
 			)
 			const sourceRows = yield* listEntitySourcesByIds(
 				input.env.APP_DB,

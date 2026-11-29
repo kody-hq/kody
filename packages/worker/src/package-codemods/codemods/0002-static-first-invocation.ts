@@ -260,8 +260,8 @@ const transform = Effect.fn('0002-static-first-invocation.transform')(
 			if (!scannableModuleFilePattern.test(path)) continue
 			if (isTypeDeclarationFilePath(path)) continue
 			const remaining = (yield* collectDeprecatedInvocationUsage({
-					[path]: source ?? '',
-				})).filter((usage) => usage.kind === 'packages.invokeChecked')
+				[path]: source ?? '',
+			})).filter((usage) => usage.kind === 'packages.invokeChecked')
 			if (remaining.length > 0) {
 				needsManual.push({
 					path,

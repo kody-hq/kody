@@ -70,9 +70,11 @@ export const notifyAdminsOfVerificationDeliveryFailure = Effect.fn(
 			}),
 			waitUntil: input.waitUntil,
 		}
-		const dispatchEffect = dispatchUserEmailVerificationFailedSubscriptionEvent({
-					...dispatchInput,
-				}).pipe(
+		const dispatchEffect = dispatchUserEmailVerificationFailedSubscriptionEvent(
+			{
+				...dispatchInput,
+			},
+		).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.warn(

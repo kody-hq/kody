@@ -83,17 +83,17 @@ class RuntimeWorkerServiceEntrypoint
 		return runEdge(
 			runWithDynamicWorkerEvaluationBudget(() =>
 				servePackageAppRequest({
-						request: input.request,
-						env: this.env,
-						owner: input.owner,
-						visitor: input.visitor,
-						identity: input.identity ?? null,
-						consentPrincipal: input.consentPrincipal ?? null,
-						approvedPublishedCommit: input.approvedPublishedCommit,
-						visitSession: input.visitSession ?? null,
-						packagePath: input.packagePath,
-						dispatch: input.dispatch,
-					}),
+					request: input.request,
+					env: this.env,
+					owner: input.owner,
+					visitor: input.visitor,
+					identity: input.identity ?? null,
+					consentPrincipal: input.consentPrincipal ?? null,
+					approvedPublishedCommit: input.approvedPublishedCommit,
+					visitSession: input.visitSession ?? null,
+					packagePath: input.packagePath,
+					dispatch: input.dispatch,
+				}),
 			),
 		)
 	}
@@ -157,16 +157,19 @@ const fetchRuntimeWorkerRequest = Effect.fn('runtimeWorker.fetchRequest')(
 		if (nonCanonicalHost) {
 			// Customer custom hostnames are not in the sync allowlist. Let a
 			// verified app binding through; everything else keeps the 404.
-			const customHostname = yield* resolveVerifiedCustomHostnameIfEnabled(request, env)
+			const customHostname = yield* resolveVerifiedCustomHostnameIfEnabled(
+				request,
+				env,
+			)
 			if (!customHostname) return nonCanonicalHost
 		}
 
 		const packageAppOriginResponse = yield* handlePackageAppOriginRequest(
-					request,
-					env,
-					ctx,
-					receivedAt === undefined ? undefined : { receivedAt },
-				)
+			request,
+			env,
+			ctx,
+			receivedAt === undefined ? undefined : { receivedAt },
+		)
 		if (packageAppOriginResponse) return packageAppOriginResponse
 
 		if (isPackageAppRequestPath(url.pathname)) {

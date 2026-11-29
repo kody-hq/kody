@@ -38,9 +38,9 @@ export const emailSenderRuleListCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
 				const rules = yield* listEmailSenderRules({
-						db: ctx.env.APP_DB,
-						userId: emailOwnerOrgId(ctx, user),
-					})
+					db: ctx.env.APP_DB,
+					userId: emailOwnerOrgId(ctx, user),
+				})
 				return { rules: rules.map(toSenderRule) }
 			})
 		},

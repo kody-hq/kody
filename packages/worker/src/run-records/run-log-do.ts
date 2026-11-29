@@ -2738,8 +2738,8 @@ class RunLogBase extends DurableObject<Env> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
 				return yield* getRecoveryBookmark(this.ctx, input, {
-						environment: this.env,
-					})
+					environment: this.env,
+				})
 			}),
 		)
 	}
@@ -2750,9 +2750,9 @@ class RunLogBase extends DurableObject<Env> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
 				return yield* restoreToBookmark(this.ctx, input, {
-						objectKind: 'run-log',
-						environment: this.env,
-					})
+					objectKind: 'run-log',
+					environment: this.env,
+				})
 			}),
 		)
 	}

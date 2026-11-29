@@ -42,15 +42,15 @@ export const auditSystemEmailAccess = Effect.fn(
 	reason: string
 }) {
 	yield* logAuditEvent({
-			db: auditDatabaseFromEnv(input.env),
-			category: 'admin',
-			action: input.action,
-			result: input.result ?? 'success',
-			email: input.actorEmail ?? undefined,
-			ip: getRequestIp(input.request) ?? undefined,
-			path: new URL(input.request.url).pathname,
-			reason: input.reason,
-		})
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: input.action,
+		result: input.result ?? 'success',
+		email: input.actorEmail ?? undefined,
+		ip: getRequestIp(input.request) ?? undefined,
+		path: new URL(input.request.url).pathname,
+		reason: input.reason,
+	})
 })
 
 export const deleteAdminSystemEmail = Effect.fn(
@@ -75,10 +75,10 @@ export const deleteAdminSystemEmail = Effect.fn(
 
 	const tried = yield* Effect.gen(function* () {
 		const deletion = yield* deleteSystemEmailMessageById({
-				db: env.APP_DB,
-				blobs: env.EMAIL_BLOBS,
-				messageId,
-			})
+			db: env.APP_DB,
+			blobs: env.EMAIL_BLOBS,
+			messageId,
+		})
 		if (!deletion.messageFound) {
 			yield* auditSystemEmailAccess({
 				env,
@@ -172,19 +172,19 @@ export const classifyAdminSystemEmail = Effect.fn(
 
 	const updated: boolean = yield* Effect.gen(function* () {
 		return yield* setEmailMessageClassification({
-				env,
-				db: env.APP_DB,
-				userId: systemEmailOwnerId,
-				messageId,
-				...(classification === undefined
-					? {}
-					: {
-							classification,
-							classificationReason:
-								manualEmailClassificationReason(classification),
-						}),
-				archived,
-			})
+			env,
+			db: env.APP_DB,
+			userId: systemEmailOwnerId,
+			messageId,
+			...(classification === undefined
+				? {}
+				: {
+						classification,
+						classificationReason:
+							manualEmailClassificationReason(classification),
+					}),
+			archived,
+		})
 	}).pipe(
 		recoverThrown((error) =>
 			Effect.gen(function* () {
@@ -253,9 +253,9 @@ export const blockAdminSystemEmailSender = Effect.fn(
 		)
 	}
 	const message = yield* getSystemEmailMessageById({
-			db: env.APP_DB,
-			messageId,
-		})
+		db: env.APP_DB,
+		messageId,
+	})
 	const address =
 		message?.direction === 'inbound' && message.fromAddress
 			? normalizeEmailAddress(message.fromAddress)
@@ -281,13 +281,13 @@ export const blockAdminSystemEmailSender = Effect.fn(
 	}
 	const tried3 = yield* Effect.gen(function* () {
 		const rule = yield* upsertEmailSenderRule({
-				db: env.APP_DB,
-				userId: systemEmailOwnerId,
-				kind: 'address',
-				value: address,
-				effect: 'block',
-				note: `Blocked after marking message ${messageId} as spam.`,
-			})
+			db: env.APP_DB,
+			userId: systemEmailOwnerId,
+			kind: 'address',
+			value: address,
+			effect: 'block',
+			note: `Blocked after marking message ${messageId} as spam.`,
+		})
 		yield* auditSystemEmailAccess({
 			env,
 			request,

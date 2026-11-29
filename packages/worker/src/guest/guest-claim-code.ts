@@ -101,10 +101,10 @@ const latestClaimCodeDeliveryNote = Effect.fn(
 )(function* (db: D1Database, email: string) {
 	return describeClaimCodeDelivery(
 		yield* readLatestSystemEmailSend({
-					db,
-					recipient: email,
-					kind: guestClaimCodeEmailKind,
-				}),
+			db,
+			recipient: email,
+			kind: guestClaimCodeEmailKind,
+		}),
 	)
 })
 
@@ -148,9 +148,9 @@ function isPlausibleEmail(email: string) {
 const enforceClaimLimit = Effect.fn('guest/guest-claim-code.enforceClaimLimit')(
 	function* (db: D1Database, key: string, maxRequests: number) {
 		const result = yield* checkRateLimit(db, key, {
-					maxRequests,
-					windowSeconds: 3600,
-				})
+			maxRequests,
+			windowSeconds: 3600,
+		})
 		if (!result.allowed)
 			return yield* Effect.fail(
 				new GuestClaimCodeError(
@@ -271,10 +271,10 @@ export const startGuestClaim = Effect.fn(
 		)
 	}
 	const startLimit = yield* checkRateLimit(
-				db,
-				`guest-claim-start:${guest.personId}`,
-				guestClaimStartRateLimit,
-			)
+		db,
+		`guest-claim-start:${guest.personId}`,
+		guestClaimStartRateLimit,
+	)
 	if (!startLimit.allowed) {
 		return yield* Effect.fail(
 			new GuestClaimCodeError(
@@ -326,22 +326,22 @@ export const startGuestClaim = Effect.fn(
 	const nonProduction = isNonProductionRuntime(env)
 	const sent = yield* Effect.catch(
 		sendGatedTransactionalEmail({
-					db,
-					config: {
-						accountId: env.CLOUDFLARE_ACCOUNT_ID,
-						apiBaseUrl: env.CLOUDFLARE_API_BASE_URL,
-						apiToken: env.CLOUDFLARE_API_TOKEN,
-					},
-					category: 'essential',
-					kind: guestClaimCodeEmailKind,
-					message: {
-						to: email,
-						from: emailConfig.fromEmail,
-						subject: message.subject,
-						html: message.html,
-						text: message.text,
-					},
-				}),
+			db,
+			config: {
+				accountId: env.CLOUDFLARE_ACCOUNT_ID,
+				apiBaseUrl: env.CLOUDFLARE_API_BASE_URL,
+				apiToken: env.CLOUDFLARE_API_TOKEN,
+			},
+			category: 'essential',
+			kind: guestClaimCodeEmailKind,
+			message: {
+				to: email,
+				from: emailConfig.fromEmail,
+				subject: message.subject,
+				html: message.html,
+				text: message.text,
+			},
+		}),
 		(error: unknown) =>
 			Effect.sync(() => {
 				console.warn('guest-claim-code-send-threw', {
@@ -359,15 +359,15 @@ export const startGuestClaim = Effect.fn(
 				? 'skipped'
 				: 'provider_error'
 	void (yield* logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'guest_claim_code_sent',
-				result: sent.ok ? 'success' : 'failure',
-				email,
-				reason: sent.ok
-					? `mode=${mode};message_id=${providerMessageId ?? 'none'}`
-					: `mode=${mode};error=${failure}`,
-			}))
+		db: auditDatabaseFromEnv(env),
+		category: 'auth',
+		action: 'guest_claim_code_sent',
+		result: sent.ok ? 'success' : 'failure',
+		email,
+		reason: sent.ok
+			? `mode=${mode};message_id=${providerMessageId ?? 'none'}`
+			: `mode=${mode};error=${failure}`,
+	}))
 	if (!sent.ok && !nonProduction) {
 		return yield* Effect.fail(
 			new GuestClaimCodeError(

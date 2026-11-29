@@ -500,13 +500,13 @@ export const pruneUnverifiedAccounts = Effect.fn(
 						})
 						yield* Effect.gen(function* () {
 							yield* logAuditEvent({
-										db: auditDatabaseFromEnv(input.env),
-										category: 'account',
-										action: 'unverified_account_purge_skipped',
-										result: 'failure',
-										email: account.email,
-										reason: soleOwnerWithOtherMembersReason,
-									})
+								db: auditDatabaseFromEnv(input.env),
+								category: 'account',
+								action: 'unverified_account_purge_skipped',
+								result: 'failure',
+								email: account.email,
+								reason: soleOwnerWithOtherMembersReason,
+							})
 						}).pipe(
 							Effect.catchCause((cause) =>
 								Effect.sync(function () {
@@ -557,13 +557,13 @@ export const pruneUnverifiedAccounts = Effect.fn(
 			})
 			yield* Effect.gen(function* () {
 				yield* logAuditEvent({
-							db: auditDatabaseFromEnv(input.env),
-							category: 'account',
-							action: 'unverified_account_purged',
-							result: 'success',
-							email: account.email,
-							reason: `unverified_for_${accountAgeDays}_days`,
-						})
+					db: auditDatabaseFromEnv(input.env),
+					category: 'account',
+					action: 'unverified_account_purged',
+					result: 'success',
+					email: account.email,
+					reason: `unverified_for_${accountAgeDays}_days`,
+				})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.sync(function () {
@@ -630,13 +630,13 @@ export const pruneUnverifiedAccounts = Effect.fn(
 					// purge failed (each is skipped, not fatal, when its sink is down).
 					yield* Effect.gen(function* () {
 						yield* logAuditEvent({
-									db: auditDatabaseFromEnv(input.env),
-									category: 'account',
-									action: 'unverified_account_purge_failed',
-									result: 'failure',
-									email: account.email,
-									reason,
-								})
+							db: auditDatabaseFromEnv(input.env),
+							category: 'account',
+							action: 'unverified_account_purge_failed',
+							result: 'failure',
+							email: account.email,
+							reason,
+						})
 					}).pipe(
 						Effect.catchCause((cause) =>
 							Effect.sync(function () {

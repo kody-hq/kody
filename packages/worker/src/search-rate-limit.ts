@@ -75,9 +75,9 @@ export const consumeSearchRateLimit = Effect.fn('searchRateLimit.consume')(
 		// Abuse ceilings are plan-limit resolution: the shared 60s plan cache
 		// applies, so a search does not pay a users read before its writes.
 		const plan = yield* getCachedUserPlan(input.db, {
-				userId,
-				email: input.email,
-			})
+			userId,
+			email: input.email,
+		})
 		const limits = searchRateLimitByPlan[plan]
 		const burstKey = searchBurstRateLimitKey(userId)
 		const dailyKey = searchDailyRateLimitKey(userId)

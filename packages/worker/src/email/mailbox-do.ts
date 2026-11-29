@@ -141,8 +141,8 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 				unknown
 			> {
 				return yield* getRecoveryBookmark(this.ctx, input, {
-						environment: this.env,
-					})
+					environment: this.env,
+				})
 			}),
 		)
 	}
@@ -156,9 +156,9 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 				unknown
 			> {
 				return yield* restoreToBookmark(this.ctx, input, {
-						objectKind: 'mailbox',
-						environment: this.env,
-					})
+					objectKind: 'mailbox',
+					environment: this.env,
+				})
 			}),
 		)
 	}

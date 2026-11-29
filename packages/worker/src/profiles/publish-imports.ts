@@ -33,9 +33,9 @@ export const assertProfileCanPublishImports = Effect.fn(
 	const access = yield* computeEffectivePermissions({ env: input.env, request })
 	for (const name of names) {
 		const row = yield* getSavedPackageByName(input.env.APP_DB, {
-					userId: input.ownerUserId,
-					name,
-				})
+			userId: input.ownerUserId,
+			name,
+		})
 		// A missing import is not a profile question: saves already accept it and
 		// the run fails with SavedPackageNotFoundError, for profiles and people alike.
 		if (!row) continue

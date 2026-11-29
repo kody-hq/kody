@@ -81,13 +81,13 @@ export const findOwnedSavedPackage = Effect.fn(
 	const savedPackage =
 		package_id !== undefined
 			? yield* getSavedPackageById(input.db, {
-						userId: input.userId,
-						packageId: package_id,
-					})
+					userId: input.userId,
+					packageId: package_id,
+				})
 			: yield* resolveSavedPackageRef(input.db, {
-						userId: input.userId,
-						ref: requestedKodyId ?? '',
-						match: 'slug',
-					})
+					userId: input.userId,
+					ref: requestedKodyId ?? '',
+					match: 'slug',
+				})
 	return { savedPackage, requestedKodyId }
 })

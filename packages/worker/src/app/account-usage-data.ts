@@ -140,10 +140,10 @@ export const loadAccountUsageData = Effect.fn(
 	// Team orgs never receive the signup welcome grant.
 	if (input.org.personal) {
 		yield* reconcileSignupWelcomeCreditsIfPending({
-					db: input.env.APP_DB,
-					userId: usageUserId,
-					now,
-				})
+			db: input.env.APP_DB,
+			userId: usageUserId,
+			now,
+		})
 	}
 	const { creditsEligible } = resolveUserPlanFromRow(row, now)
 	// One credit_wallets read for entitlement balance + Credits section.
@@ -151,30 +151,30 @@ export const loadAccountUsageData = Effect.fn(
 		? yield* readCreditWallet(input.env.APP_DB, usageUserId)
 		: null
 	const entitlement = yield* resolveUserEntitlementFromRow({
-				db: input.env.APP_DB,
-				stableUserId: usageUserId,
-				row,
-				now,
-				...(wallet ? { balanceMicroUsd: wallet.balanceMicroUsd } : {}),
-			})
+		db: input.env.APP_DB,
+		stableUserId: usageUserId,
+		row,
+		now,
+		...(wallet ? { balanceMicroUsd: wallet.balanceMicroUsd } : {}),
+	})
 	const [snapshot, computeOverage] = yield* Effect.all(
 		[
 			readEntitlementUsageSnapshot({
-					db: input.env.APP_DB,
-					env: input.env,
-					usageUserId,
-					entitlement,
-					now,
-				}),
+				db: input.env.APP_DB,
+				env: input.env,
+				usageUserId,
+				entitlement,
+				now,
+			}),
 			readAccountComputeOverage({
-					db: input.env.APP_DB,
-					stableUserId: usageUserId,
-					plan: entitlement.plan,
-					ladder: entitlement.ladder,
-					creditWallet: entitlement.creditWallet,
-					limitOverrides: entitlement.limitOverrides,
-					now,
-				}),
+				db: input.env.APP_DB,
+				stableUserId: usageUserId,
+				plan: entitlement.plan,
+				ladder: entitlement.ladder,
+				creditWallet: entitlement.creditWallet,
+				limitOverrides: entitlement.limitOverrides,
+				now,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -210,12 +210,12 @@ export const loadAccountUsageData = Effect.fn(
 				...(creditsWallet ? { wallet: creditsWallet } : {}),
 			}),
 			loadCreditAttributionBreakdown({
-					db: input.env.APP_DB,
-					stableUserId: usageUserId,
-					username,
-					computeOverage,
-					now,
-				}),
+				db: input.env.APP_DB,
+				stableUserId: usageUserId,
+				username,
+				computeOverage,
+				now,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)

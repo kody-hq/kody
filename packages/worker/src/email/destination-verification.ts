@@ -324,7 +324,10 @@ const refundDestinationVerificationAllowance = Effect.fn(
 	allowance: DestinationVerificationAllowance,
 ) {
 	if (allowance.userDaily) {
-		yield* releaseRateLimit(db, emailDestinationUserDailyRateLimitKey(userId)).pipe(
+		yield* releaseRateLimit(
+			db,
+			emailDestinationUserDailyRateLimitKey(userId),
+		).pipe(
 			Effect.catchCause(() =>
 				Effect.sync(() => {
 					return undefined
@@ -347,7 +350,10 @@ const refundDestinationVerificationAllowance = Effect.fn(
 		)
 	}
 	if (allowance.burst) {
-		yield* releaseRateLimit(db, emailDestinationUserBurstRateLimitKey(userId)).pipe(
+		yield* releaseRateLimit(
+			db,
+			emailDestinationUserBurstRateLimitKey(userId),
+		).pipe(
 			Effect.catchCause(() =>
 				Effect.sync(() => {
 					return undefined
@@ -498,9 +504,9 @@ const sendDestinationVerificationEmail = Effect.fn(
 		}
 
 		const restrictions = yield* getAccountRestrictionsByStableUserId({
-					db: input.env.APP_DB,
-					stableUserId: account.stableUserId,
-				})
+			db: input.env.APP_DB,
+			stableUserId: account.stableUserId,
+		})
 		if (restrictions?.suspendedAt) {
 			return yield* Effect.fail(new McpCallerError(accountSuspendedMessage))
 		}
@@ -518,11 +524,11 @@ const sendDestinationVerificationEmail = Effect.fn(
 			requestUrl: input.requestUrl,
 		})
 		const sender = yield* resolveUserPlatformSender({
-				db: input.env.APP_DB,
-				env: input.env,
-				accountEmail: account.email,
-				userId: account.stableUserId,
-			})
+			db: input.env.APP_DB,
+			env: input.env,
+			accountEmail: account.email,
+			userId: account.stableUserId,
+		})
 		fromForReporting = sender.from
 		const verificationUrl = buildEmailDestinationVerificationUrl({
 			appBaseUrl: linkConfig.appBaseUrl,
@@ -535,31 +541,31 @@ const sendDestinationVerificationEmail = Effect.fn(
 		})
 
 		const gate = yield* gateTransactionalSend({
-				db: input.env.APP_DB,
-				recipient: input.destinationEmail,
-				category: 'essential',
-			})
+			db: input.env.APP_DB,
+			recipient: input.destinationEmail,
+			category: 'essential',
+		})
 		if (!gate.allowed) {
 			return yield* Effect.fail(new Error(gate.message))
 		}
 
 		const sendResult = yield* sendViaCloudflareEmailProvider({
-				env: input.env,
-				from: sender.from,
-				to: [input.destinationEmail],
-				subject: email.subject,
-				html: email.html,
-				text: email.text,
-			})
+			env: input.env,
+			from: sender.from,
+			to: [input.destinationEmail],
+			subject: email.subject,
+			html: email.html,
+			text: email.text,
+		})
 		const providerMessageId = sendResult.messageId
 		if (providerMessageId) {
 			yield* registerTransactionalEmailDelivery({
-					db: input.env.APP_DB,
-					providerMessageId,
-					userId: input.userId,
-					recipient: input.destinationEmail,
-					kind: transactionalEmailDestinationVerificationKind,
-				}).pipe(
+				db: input.env.APP_DB,
+				providerMessageId,
+				userId: input.userId,
+				recipient: input.destinationEmail,
+				kind: transactionalEmailDestinationVerificationKind,
+			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.sync(() => {
 						const error = Cause.squash(cause)

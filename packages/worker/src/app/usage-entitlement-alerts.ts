@@ -140,10 +140,10 @@ export const emitFleetEntitlementCrossingEvents = Effect.fn(
 	const runtimeDurationThresholdMs =
 		input.runtimeDurationThresholdMs ?? fleetRuntimeDurationAlertThresholdMs
 	const snapshots = yield* loadFleetEntitlementCrossingSnapshots({
-				db: input.env.APP_DB,
-				env: input.env as Env,
-				now,
-			})
+		db: input.env.APP_DB,
+		env: input.env as Env,
+		now,
+	})
 	if (snapshots.length === 0) return { status: 'no_pressure' }
 
 	const insightsUrl = joinAppUrl({
@@ -180,12 +180,12 @@ export const emitFleetEntitlementCrossingEvents = Effect.fn(
 		{
 			const outcome1 = yield* Effect.gen(function* () {
 				yield* dispatchFleetEntitlementCrossingSubscriptionEvent({
-							env: input.env as Pick<
-								Env,
-								'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
-							>,
-							event,
-						})
+					env: input.env as Pick<
+						Env,
+						'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
+					>,
+					event,
+				})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.gen(function* () {

@@ -113,7 +113,10 @@ export const runListedPackageCredentialUseDetail = Effect.fn(
 		},
 		nextOffset: null,
 	}
-	const savedPackage = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId)
+	const savedPackage = yield* getSavedPackageByIdInAnyOrg(
+		input.env.APP_DB,
+		input.packageId,
+	)
 	if (!savedPackage) return detail
 	detail.found = true
 	const listed = yield* d1(

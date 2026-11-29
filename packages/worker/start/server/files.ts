@@ -82,14 +82,12 @@ const previewFile = Effect.fn('files.previewFile')(function* (
 		],
 		{ concurrency: 'unbounded' },
 	)
-	if (
-		!(yield* fileCollaborationEnabled(input.env, input.user.request))
-	)
+	if (!(yield* fileCollaborationEnabled(input.env, input.user.request)))
 		return yield* Effect.fail(notFound())
 	return getSchema.parse(
 		yield* getFile(websiteCapabilityContext(input), fileId, revisionId, {
-				streamBinary: true,
-			}),
+			streamBinary: true,
+		}),
 	)
 })
 export const readFilePreview = createServerFn({ method: 'GET' })
@@ -150,9 +148,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 					'../../src/files/feature.ts',
 					() => import('../../src/files/feature.ts'),
 				)
-				if (
-					!(yield* fileCollaborationEnabled(env, user.request))
-				)
+				if (!(yield* fileCollaborationEnabled(env, user.request)))
 					return yield* Effect.fail(notFound())
 				const input = { env, request, user }
 				const [files, selected] = yield* Effect.all(
@@ -438,13 +434,13 @@ export const readPageLinkTitle = createServerFn({ method: 'POST' })
 								{ concurrency: 'unbounded' },
 							)
 						const limit = yield* checkRateLimit(
-								env.APP_DB,
-								`page-link-preview:${user.mcpUser.userId}`,
-								{
-									maxRequests: 30,
-									windowSeconds: 60,
-								},
-							)
+							env.APP_DB,
+							`page-link-preview:${user.mcpUser.userId}`,
+							{
+								maxRequests: 30,
+								windowSeconds: 60,
+							},
+						)
 						return yield* limit.allowed
 							? fetchLinkPreviewTitle(data.url)
 							: Effect.sync(() => null)

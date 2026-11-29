@@ -333,10 +333,10 @@ export const readStoredLoginSession = Effect.fn(
 	} = row
 	return yield* Effect.gen(function* () {
 		const token = yield* decryptLoginCredentialSession(
-				input.env,
-				encrypted,
-				loginCredentialSessionContext(input),
-			)
+			input.env,
+			encrypted,
+			loginCredentialSessionContext(input),
+		)
 		return { sessionId, token, expiresAt }
 	}).pipe(
 		Effect.catchCauseIf(
@@ -458,10 +458,10 @@ const writeSessionUnderLease = Effect.fn(
 		expiresAt === null
 			? null
 			: yield* encryptLoginCredentialSession(
-						input.env,
-						input.session.token,
-						loginCredentialSessionContext({ ...input, revision }),
-					)
+					input.env,
+					input.session.token,
+					loginCredentialSessionContext({ ...input, revision }),
+				)
 	const guard = replacement
 		? `AND EXISTS (SELECT 1 FROM secret_entries WHERE id = ? AND encrypted_value = ?)`
 		: ''

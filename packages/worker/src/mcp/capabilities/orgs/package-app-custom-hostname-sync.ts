@@ -62,11 +62,11 @@ export const packageAppCustomHostnameSyncCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							return yield* syncPackageAppCustomHostname({
-									env: ctx.env,
-									orgId: request.org.id,
-									hostname: args.hostname,
-									id: args.id,
-								})
+								env: ctx.env,
+								orgId: request.org.id,
+								hostname: args.hostname,
+								id: args.id,
+							})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {

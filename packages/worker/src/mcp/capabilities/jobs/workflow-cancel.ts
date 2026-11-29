@@ -67,19 +67,19 @@ export const workflowCancelCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				yield* authorizeOrgWide(
-						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-						'job:execute',
-					)
+					{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+					'job:execute',
+				)
 				const { cancelWorkflowRunForUser } = yield* outbound(
 					'jobs.workflow-cancel.call',
 					() => import('#worker/package-runtime/package-workflows.ts'),
 					{ timeout: Duration.infinity },
 				).pipe(Effect.mapError(outboundCause))
 				const result = yield* cancelWorkflowRunForUser({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						workflowRunId: args.id,
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					workflowRunId: args.id,
+				})
 				switch (result.outcome) {
 					case 'not_found':
 						return yield* Effect.fail(

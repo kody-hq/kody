@@ -276,9 +276,9 @@ const readVerificationSendBlock = Effect.fn(
 		}
 	}
 	const bounce = yield* loadVerificationRecipientHardBounce({
-				db: input.db,
-				recipient: parsed.email,
-			})
+		db: input.db,
+		recipient: parsed.email,
+	})
 	if (bounce) {
 		return {
 			ok: false,
@@ -328,9 +328,9 @@ export const reserveVerificationEmailSend = Effect.fn(
 	const key = yield* verificationEmailCapKey(blocked.email)
 	return yield* Effect.gen(function* () {
 		const result = yield* checkRateLimit(input.db, key, {
-				maxRequests: verificationEmailCapMax,
-				windowSeconds: verificationEmailCapWindowSeconds,
-			})
+			maxRequests: verificationEmailCapMax,
+			windowSeconds: verificationEmailCapWindowSeconds,
+		})
 		if (!result.allowed) {
 			const retryAfterSeconds = yield* retryAfterForKey(
 				input.db,

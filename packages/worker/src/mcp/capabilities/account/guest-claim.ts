@@ -128,13 +128,13 @@ export const guestClaimStartCapability = defineDomainCapability(
 				})
 				const claimUrl = yield* requireGuestClaimUrl(ctx.env, baseUrl, guest)
 				const started = yield* startGuestClaim({
-						env: ctx.env,
-						guest,
-						email: args.email,
-						username: args.username ?? null,
-						merge: args.merge ?? false,
-						requestUrl: baseUrl,
-					}).pipe(
+					env: ctx.env,
+					guest,
+					email: args.email,
+					username: args.username ?? null,
+					merge: args.merge ?? false,
+					requestUrl: baseUrl,
+				}).pipe(
 					Effect.catch((error: unknown) =>
 						Effect.try({
 							try: () => asCallerError(error, claimUrl),
@@ -191,12 +191,12 @@ export const guestClaimFinishCapability = defineDomainCapability(
 					requestUrl: ctx.callerContext.baseUrl,
 				})
 				const result = yield* finishGuestClaim({
-						env: ctx.env,
-						guest,
-						code: args.code,
-						baseUrl,
-						method: 'agent',
-					}).pipe(
+					env: ctx.env,
+					guest,
+					code: args.code,
+					baseUrl,
+					method: 'agent',
+				}).pipe(
 					Effect.catch((error: unknown) =>
 						Effect.gen(function* () {
 							const claimUrl = yield* requireGuestClaimUrl(

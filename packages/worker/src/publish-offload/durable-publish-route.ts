@@ -29,9 +29,9 @@ export const routeDurablePublishBuild = Effect.fn(
 	const actor = request?.actor
 	if (input.requestedContext === 'cloud' || !request || !actor) return null
 	const source = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
-				id: input.sourceId,
-				userId: input.ownerUserId,
-			})
+		id: input.sourceId,
+		userId: input.ownerUserId,
+	})
 	if (!source) return null
 	const route = yield* decidePublishRoute({
 		requestedContext: input.requestedContext,

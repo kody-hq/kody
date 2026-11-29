@@ -1,7 +1,10 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { outbound, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'

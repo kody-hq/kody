@@ -28,23 +28,23 @@ export const loadAccountWaitingData = Effect.fn(
 	const [items, invites] = yield* Effect.all(
 		[
 			deriveWaitingItems({
-					env: input.env,
-					user: {
-						userId: input.user.userId,
-						stableUserId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
-						actorStableUserId: personalOrgIdForPerson(input.user.mcpUser),
-						personId: input.user.mcpUser.userId,
-						email: input.user.email,
-						username: input.user.username,
-						emailVerified: input.user.emailVerified,
-					},
-					orgSlug,
-					now: input.now,
-					waitUntil: input.waitUntil,
-				}),
+				env: input.env,
+				user: {
+					userId: input.user.userId,
+					stableUserId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					actorStableUserId: personalOrgIdForPerson(input.user.mcpUser),
+					personId: input.user.mcpUser.userId,
+					email: input.user.email,
+					username: input.user.username,
+					emailVerified: input.user.emailVerified,
+				},
+				orgSlug,
+				now: input.now,
+				waitUntil: input.waitUntil,
+			}),
 			listPendingInvitesForViewer(input.env, input.user),
 		],
 		{ concurrency: 'unbounded' },

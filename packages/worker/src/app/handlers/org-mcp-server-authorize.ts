@@ -58,16 +58,16 @@ export const loadConsentContext = Effect.fn(
 	const authenticated =
 		input.user ??
 		(yield* readAuthenticatedAppUser(request, env, {
-					// Authenticate the person first; params below own resource authorization.
-					resourceRequest: new Request(new URL('/', request.url)),
-				}))
+			// Authenticate the person first; params below own resource authorization.
+			resourceRequest: new Request(new URL('/', request.url)),
+		}))
 	if (!authenticated) return { kind: 'signed-out' as const }
 	const resolution =
 		(yield* loadOrgBindingForSlug(
-					env.APP_DB,
-					authenticated.mcpUser.userId,
-					params.orgSlug,
-				)) ?? 'denied'
+			env.APP_DB,
+			authenticated.mcpUser.userId,
+			params.orgSlug,
+		)) ?? 'denied'
 	if (
 		input.user &&
 		typeof resolution !== 'string' &&
@@ -113,10 +113,10 @@ export const loadConsentContext = Effect.fn(
 		user: user.mcpUser,
 	})
 	const setting = yield* getMcpServerSettingById({
-				env,
-				userId: ownerId,
-				id: params.serverId,
-			})
+		env,
+		userId: ownerId,
+		id: params.serverId,
+	})
 	if (!setting)
 		return { kind: 'not-found' as const, title: 'MCP server not found' }
 	const hub = createMcpClientHubClient({ env, userId: ownerId, waitUntil })
@@ -172,9 +172,9 @@ export const buildConsentLoaderData = Effect.fn(
 					authorizationServerHost: new URL(pending.authorizationUrl).host,
 					clientMode: pending.clientMode,
 					csrfToken: yield* createMcpServerAuthorizeConsentToken({
-								secret: env.COOKIE_SECRET,
-								binding: consentTokenBinding(context, pending),
-							}),
+						secret: env.COOKIE_SECRET,
+						binding: consentTokenBinding(context, pending),
+					}),
 				}
 			: null,
 		error: input.error ?? null,
@@ -237,10 +237,10 @@ export const continueMcpServerAuthorization = Effect.fn(
 		typeof token === 'string' &&
 		token.length > 0 &&
 		(yield* verifyMcpServerAuthorizeConsentToken({
-					secret: env.COOKIE_SECRET,
-					token,
-					binding: consentTokenBinding(context, pending),
-				}))
+			secret: env.COOKIE_SECRET,
+			token,
+			binding: consentTokenBinding(context, pending),
+		}))
 	if (!valid) {
 		return operationResult(
 			{
@@ -280,10 +280,12 @@ export const continueMcpServerAuthorization = Effect.fn(
 		env,
 		userId: context.user.request.org.id,
 	})
-	const bound = yield* hub.bindOAuthAttemptActor({
-				serverId: context.setting.id,
-				actor,
-			}).pipe(Effect.catch(() => Effect.succeed({ ok: false as const })))
+	const bound = yield* hub
+		.bindOAuthAttemptActor({
+			serverId: context.setting.id,
+			actor,
+		})
+		.pipe(Effect.catch(() => Effect.succeed({ ok: false as const })))
 	if (!bound.ok) {
 		return operationResult(
 			{

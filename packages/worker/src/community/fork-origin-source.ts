@@ -51,10 +51,10 @@ const readPublishedAtCommit = Effect.fn(
 )(function* (input: { env: Env; sourceId: string; commit: string }) {
 	const attempt48 = yield* Effect.gen(function* () {
 		const published = yield* readPublishedSourceSnapshot({
-				env: input.env,
-				sourceId: input.sourceId,
-				publishedCommit: input.commit,
-			})
+			env: input.env,
+			sourceId: input.sourceId,
+			publishedCommit: input.commit,
+		})
 		if (published?.files && Object.keys(published.files).length > 0) {
 			return { value: published.files }
 		}
@@ -82,10 +82,10 @@ const readMockSnapshotAtCommit = Effect.fn(
 )(function* (input: { env: Env; repoId: string; commit: string }) {
 	const attempt71 = yield* Effect.gen(function* () {
 		const treeSnapshot = yield* readArtifactSourceSnapshot({
-				env: input.env,
-				repoId: input.repoId,
-				commit: input.commit,
-			})
+			env: input.env,
+			repoId: input.repoId,
+			commit: input.commit,
+		})
 		if (treeSnapshot?.files && Object.keys(treeSnapshot.files).length > 0) {
 			return { value: treeSnapshot.files }
 		}
@@ -137,10 +137,10 @@ const readGitTreeAtCommit = Effect.fn(
 )(function* (input: { env: Env; repoId: string; commit: string }) {
 	return yield* Effect.gen(function* () {
 		const files = yield* readArtifactTreeAtCommit({
-				env: input.env,
-				repoId: input.repoId,
-				commit: input.commit,
-			})
+			env: input.env,
+			repoId: input.repoId,
+			commit: input.commit,
+		})
 		if (files && Object.keys(files).length > 0) {
 			return { files } satisfies GitTreeRead
 		}

@@ -68,9 +68,9 @@ export function createSentryTunnelHandler(appEnv: SentryTunnelEnv) {
 				}
 
 				const rateLimit = yield* checkSentryTunnelRateLimit(
-							appEnv,
-							`sentry-tunnel:ip:${getRequestIp(request) ?? 'unknown'}`,
-						)
+					appEnv,
+					`sentry-tunnel:ip:${getRequestIp(request) ?? 'unknown'}`,
+				)
 				if (!rateLimit.allowed) {
 					return new Response('Too Many Requests', {
 						status: 429 as const,

@@ -29,30 +29,34 @@ export const renameCredentialFromWebsite = Effect.fn(
 	const { request } = input.user
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	return yield* Effect.gen(function* () {
-		const credential = yield* getOrgCredential(input.env.APP_DB, orgId, input.credentialId)
+		const credential = yield* getOrgCredential(
+			input.env.APP_DB,
+			orgId,
+			input.credentialId,
+		)
 		if (!credential?.live) {
 			yield* authorize(
-					{ env: input.env, request },
-					'secret:write',
-					missingCredentialResource(request.org.id, input.credentialId),
-				)
+				{ env: input.env, request },
+				'secret:write',
+				missingCredentialResource(request.org.id, input.credentialId),
+			)
 			return operationResult(
 				{ ok: false, error: 'No credential with that id in this org.' },
 				404,
 			)
 		}
 		yield* authorize(
-				{ env: input.env, request },
-				`${credentialPermissionFamily(credential.kind)}:write`,
-				credentialResource(request.org.id, credential),
-			)
+			{ env: input.env, request },
+			`${credentialPermissionFamily(credential.kind)}:write`,
+			credentialResource(request.org.id, credential),
+		)
 		const renamed = yield* renameOrgCredential({
-					env: input.env,
-					orgId,
-					credential,
-					name: input.name,
-					audit: orgAuditWriterFromRequest(input.env, request),
-				})
+			env: input.env,
+			orgId,
+			credential,
+			name: input.name,
+			audit: orgAuditWriterFromRequest(input.env, request),
+		})
 		return operationResult({
 			ok: true,
 			name: renamed.name,

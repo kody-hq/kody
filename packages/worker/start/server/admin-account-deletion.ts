@@ -46,10 +46,10 @@ export const readAdminAccountDeletionSummary = createServerFn({ method: 'GET' })
 				return yield* withWebsiteRead({}, ({ env, user }) =>
 					Effect.gen(function* () {
 						return yield* readAdminAccountDeletionSummaryForActor({
-									env,
-									actor: actorFromUser(user),
-									stableUserId: data.stableUserId,
-								})
+							env,
+							actor: actorFromUser(user),
+							stableUserId: data.stableUserId,
+						})
 					}),
 				)
 			}),
@@ -72,12 +72,12 @@ export const deleteAdminUserAccount = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ env, user }) =>
 					Effect.gen(function* () {
 						return yield* deleteAdminUserAccount({
-								env,
-								actor: actorFromUser(user),
-								stableUserId: data.stableUserId,
-								handleConfirmation: data.handleConfirmation,
-								acknowledge: data.acknowledge,
-							})
+							env,
+							actor: actorFromUser(user),
+							stableUserId: data.stableUserId,
+							handleConfirmation: data.handleConfirmation,
+							acknowledge: data.acknowledge,
+						})
 					}),
 				)
 			}),
@@ -126,9 +126,9 @@ export const loadAdminAccountDeletionApproval = createServerFn({
 					}
 				}
 				const approval = yield* readAdminAccountDeletionApproval({
-						env: bindings,
-						approvalId: data.approvalId,
-					})
+					env: bindings,
+					approvalId: data.approvalId,
+				})
 				return {
 					forbidden: false as const,
 					approval,
@@ -159,11 +159,11 @@ export const approveAdminAccountDeletion = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ env, user }) =>
 					Effect.gen(function* () {
 						return yield* approveAdminAccountDeletionForActor({
-								env,
-								actor: actorFromUser(user),
-								approvalId: data.approvalId,
-								acknowledge: data.acknowledge,
-							})
+							env,
+							actor: actorFromUser(user),
+							approvalId: data.approvalId,
+							acknowledge: data.acknowledge,
+						})
 					}),
 				)
 			}),

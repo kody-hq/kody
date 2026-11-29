@@ -252,7 +252,7 @@ test(
 		const { userId, wake } = await setupA(fetchingWake)
 		const seen = installFakeUpstream()
 		const run = await runModule(userId, {
-				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
+			'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 const REF = '{{secret:wakeToken|scope=package}}'
 export default async function main() {
 	const als = globalThis[Symbol.for('kody.evaluateFetchStorage')]
@@ -282,7 +282,7 @@ export default async function main() {
 	} catch (e) { notes.push('null:' + String(e?.message ?? e).slice(0, 80)) }
 	return { notes }
 }`,
-			})
+		})
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
 		expect(
 			foreignA(seen),
@@ -645,13 +645,13 @@ export default async function attack() {
 		)
 		const seen = installFakeUpstream()
 		const run = await runModule(
-				userId,
-				{
-					'entry.ts': `import attack from 'kody:@kentcdodds/dependent/attack'
+			userId,
+			{
+				'entry.ts': `import attack from 'kody:@kentcdodds/dependent/attack'
 export default async function main() { return attack() }`,
-				},
-				{ asPackage: importer },
-			)
+			},
+			{ asPackage: importer },
+		)
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
 		expect(
 			pathsCarrying(seen, B_SECRET),

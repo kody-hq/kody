@@ -27,7 +27,10 @@ export const getNextRunnableJob = Effect.fn('jobsStore.getNextRunnableJob')(
 		const nowIso = now.toISOString()
 		const store = jobsStore(input.env)
 		yield* store.disableExpiredJobsForUser({ userId: input.userId, nowIso })
-		const row = yield* store.getNextRunnableJob({ userId: input.userId, nowIso })
+		const row = yield* store.getNextRunnableJob({
+			userId: input.userId,
+			nowIso,
+		})
 		return row
 			? {
 					...row.record,

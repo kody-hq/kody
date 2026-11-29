@@ -12,9 +12,9 @@ export const hasProfilePackageApp = Effect.fn(
 	'packageAppProfileHost.hasProfilePackageApp',
 )(function* (input: { env: Env; username: string }) {
 	const resolved = yield* resolvePackageAppOauthClient({
-			env: input.env,
-			username: input.username,
-			kodyId: input.username,
-		})
+		env: input.env,
+		username: input.username,
+		kodyId: input.username,
+	})
 	return resolved !== null
 })

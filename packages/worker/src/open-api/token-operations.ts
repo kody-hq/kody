@@ -236,10 +236,10 @@ const assertCallerMayRotate = Effect.fn('open-api.assertCallerMayRotate')(
 		const caller = ctx.principal.token
 		if (caller.id === tokenId) return
 		const target = yield* getApiTokenRecord({
-				db: ctx.env.APP_DB,
-				userId: userIdOf(ctx),
-				tokenId,
-			})
+			db: ctx.env.APP_DB,
+			userId: userIdOf(ctx),
+			tokenId,
+		})
 		if (!target) return
 		const missing = target.scopes.filter(
 			(scope) => !apiTokenScopeIncludes(caller.scopes, scope),
@@ -279,9 +279,9 @@ const profileTokenWithin = Effect.fn('open-api.profileTokenWithin')(function* (
 	const orgId = ctx.callerContext.request?.org.id
 	if (!orgId) return false
 	const chain = yield* loadProfileChain(ctx.env.APP_DB, {
-			orgId,
-			profileId: targetProfileId,
-		})
+		orgId,
+		profileId: targetProfileId,
+	})
 	return chain.some((row) => row.id === input.callerProfileId)
 })
 
@@ -291,10 +291,10 @@ const rotateOrThrow = Effect.fn('open-api.rotateOrThrow')(function* (
 ) {
 	yield* assertCallerMayRotate(ctx, tokenId)
 	const rotated = yield* rotateApiToken({
-			db: ctx.env.APP_DB,
-			userId: userIdOf(ctx),
-			tokenId,
-		})
+		db: ctx.env.APP_DB,
+		userId: userIdOf(ctx),
+		tokenId,
+	})
 	if (!rotated)
 		return yield* Effect.fail(
 			notFound(`Active API token "${tokenId}" not found.`),
@@ -307,10 +307,10 @@ const revokeOrThrow = Effect.fn('open-api.revokeOrThrow')(function* (
 	tokenId: string,
 ) {
 	const revoked = yield* revokeApiToken({
-			db: ctx.env.APP_DB,
-			userId: userIdOf(ctx),
-			tokenId,
-		})
+		db: ctx.env.APP_DB,
+		userId: userIdOf(ctx),
+		tokenId,
+	})
 	if (!revoked)
 		return yield* Effect.fail(
 			notFound(`Active API token "${tokenId}" not found.`),
@@ -390,10 +390,10 @@ export const tokenOperationDefinitions: Record<
 			const input = parseNativeInput(tokenListInputSchema, params)
 			return {
 				tokens: yield* listApiTokens({
-						db: ctx.env.APP_DB,
-						userId: userIdOf(ctx),
-						includeInactive: input.include_inactive ?? false,
-					}),
+					db: ctx.env.APP_DB,
+					userId: userIdOf(ctx),
+					includeInactive: input.include_inactive ?? false,
+				}),
 			}
 		}),
 	},
@@ -445,10 +445,10 @@ export const tokenOperationDefinitions: Record<
 					)
 				}
 				profileTarget = yield* resolveProfileTokenTarget({
-							db: ctx.env.APP_DB,
-							request,
-							profileId: targetProfileId,
-						}).pipe(
+					db: ctx.env.APP_DB,
+					request,
+					profileId: targetProfileId,
+				}).pipe(
 					Effect.mapError((error) => {
 						if (error instanceof ProfileTokenError) {
 							return new ApiError({
@@ -483,22 +483,22 @@ export const tokenOperationDefinitions: Record<
 				)
 			}
 			return yield* mintApiToken({
-					db: ctx.env.APP_DB,
-					userId: userIdOf(ctx),
-					orgId: ctx.callerContext.request?.org.id ?? userIdOf(ctx),
-					orgBinding,
-					name: input.name,
-					scopes: input.scopes,
-					idleTtlSeconds: lifetime.idleTtlSeconds,
-					maxLifetimeSeconds: lifetime.maxLifetimeSeconds,
-					createdVia: ctx.principal.kind === 'token' ? 'api' : 'mcp-api',
-					...(parent ? { parent } : {}),
-					...(ctx.principal.kind === 'token'
-						? { excludeTokenId: ctx.principal.token.id }
-						: {}),
-					profileId: targetProfileId,
-					profileMaxExpiresAt: profileTarget?.maxExpiresAt ?? null,
-				})
+				db: ctx.env.APP_DB,
+				userId: userIdOf(ctx),
+				orgId: ctx.callerContext.request?.org.id ?? userIdOf(ctx),
+				orgBinding,
+				name: input.name,
+				scopes: input.scopes,
+				idleTtlSeconds: lifetime.idleTtlSeconds,
+				maxLifetimeSeconds: lifetime.maxLifetimeSeconds,
+				createdVia: ctx.principal.kind === 'token' ? 'api' : 'mcp-api',
+				...(parent ? { parent } : {}),
+				...(ctx.principal.kind === 'token'
+					? { excludeTokenId: ctx.principal.token.id }
+					: {}),
+				profileId: targetProfileId,
+				profileMaxExpiresAt: profileTarget?.maxExpiresAt ?? null,
+			})
 		}),
 	},
 	tokenGetCurrent: {
@@ -559,10 +559,10 @@ export const tokenOperationDefinitions: Record<
 			const input = parseNativeInput(tokenIdInputSchema, params)
 			const tokenId = resolveTokenIdInput(input)
 			const record = yield* getApiTokenRecord({
-					db: ctx.env.APP_DB,
-					userId: userIdOf(ctx),
-					tokenId,
-				})
+				db: ctx.env.APP_DB,
+				userId: userIdOf(ctx),
+				tokenId,
+			})
 			if (!record)
 				return yield* Effect.fail(notFound(`API token "${tokenId}" not found.`))
 			return toApiTokenView(record)
@@ -619,23 +619,23 @@ export const tokenOperationDefinitions: Record<
 		) {
 			const input = parseNativeInput(profileHandoffInputSchema, params)
 			const caller = yield* requireProfilesCaller({
-					env: ctx.env,
-					callerContext: ctx.callerContext,
-				})
+				env: ctx.env,
+				callerContext: ctx.callerContext,
+			})
 			const profile = yield* createProfile(caller, {
-					name: input.name,
-					parentProfileId:
-						input.parent_profile_id ??
-						ctx.callerContext.request?.credential.profileId ??
-						null,
-					expiresAt: input.expires_at ?? null,
-					grants: (input.grants ?? []).map((grant) => ({
-						resourceType:
-							grant.resource_type as RequestedProfileGrant['resourceType'],
-						resourceId: grant.resource_id,
-						permissions: grant.permissions as Array<OrgPermission>,
-					})),
-				})
+				name: input.name,
+				parentProfileId:
+					input.parent_profile_id ??
+					ctx.callerContext.request?.credential.profileId ??
+					null,
+				expiresAt: input.expires_at ?? null,
+				grants: (input.grants ?? []).map((grant) => ({
+					resourceType:
+						grant.resource_type as RequestedProfileGrant['resourceType'],
+					resourceId: grant.resource_id,
+					permissions: grant.permissions as Array<OrgPermission>,
+				})),
+			})
 			const token = yield* tokenOperationDefinitions.tokenCreate
 				.handler(
 					{
@@ -737,13 +737,13 @@ export const cliCredentialBootstrapRedeemDefinition: NativeApiOperationDefinitio
 				}
 				const input = parseNativeInput(bootstrapRedeemInputSchema, params)
 				const redeemed = yield* redeemCliCredentialBootstrap({
-							db: ctx.env.APP_DB,
-							code: input.code,
-							env: ctx.env,
-							lifetime: input.lifetime,
-							idleTtlSeconds: input.idle_ttl_seconds,
-							maxLifetimeSeconds: input.max_lifetime_seconds,
-						})
+					db: ctx.env.APP_DB,
+					code: input.code,
+					env: ctx.env,
+					lifetime: input.lifetime,
+					idleTtlSeconds: input.idle_ttl_seconds,
+					maxLifetimeSeconds: input.max_lifetime_seconds,
+				})
 				return { ...redeemed.token, login_org: redeemed.loginOrg }
 			},
 		),

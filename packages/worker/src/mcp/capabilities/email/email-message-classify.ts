@@ -88,37 +88,37 @@ export const emailMessageClassifyCapability = defineDomainCapability(
 					archived: args.archived,
 				}
 				const message = yield* authorizeEmailMessageChange({
-						env: ctx.env,
-						request: ctx.callerContext.request,
-						ownerId,
-						messageId: args.message_id,
-						permission: 'email:write',
-					})
+					env: ctx.env,
+					request: ctx.callerContext.request,
+					ownerId,
+					messageId: args.message_id,
+					permission: 'email:write',
+				})
 				const updated = message
 					? yield* setEmailMessageClassification({
-								env: ctx.env,
-								db: ctx.env.APP_DB,
-								userId: ownerId,
-								messageId: args.message_id,
-								...(args.classification === undefined
-									? {}
-									: {
-											classification: args.classification,
-											classificationReason: manualEmailClassificationReason(
-												args.classification,
-											),
-										}),
-								archived: args.archived,
-							})
+							env: ctx.env,
+							db: ctx.env.APP_DB,
+							userId: ownerId,
+							messageId: args.message_id,
+							...(args.classification === undefined
+								? {}
+								: {
+										classification: args.classification,
+										classificationReason: manualEmailClassificationReason(
+											args.classification,
+										),
+									}),
+							archived: args.archived,
+						})
 					: false
 				yield* auditUserEmailMessageTriage({
-						env: ctx.env,
-						actorEmail: user.email,
-						path: '/mcp',
-						result: updated ? 'success' : 'failure',
-						change,
-						outcome: updated ? undefined : 'not_found',
-					})
+					env: ctx.env,
+					actorEmail: user.email,
+					path: '/mcp',
+					result: updated ? 'success' : 'failure',
+					change,
+					outcome: updated ? undefined : 'not_found',
+				})
 				if (!updated) {
 					return yield* Effect.fail(
 						new McpCallerError(`Email message not found: ${args.message_id}`),

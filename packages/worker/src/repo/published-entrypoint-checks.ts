@@ -23,10 +23,7 @@ export const collectEntrypointsMissingDefaultExport = Effect.fn(
 		(path) =>
 			Effect.gen(function* () {
 				const source = input.snapshot.read(path)
-				return (
-					source != null &&
-					!(yield* hasTopLevelDefaultExport(source))
-				)
+				return source != null && !(yield* hasTopLevelDefaultExport(source))
 			}),
 		{ concurrency: 'unbounded' },
 	)

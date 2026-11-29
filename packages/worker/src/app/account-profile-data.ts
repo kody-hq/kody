@@ -96,8 +96,8 @@ export const loadAccountProfileData = Effect.fn(
 		avatarKey: row.avatar_key,
 		profileVisibility: asProfileVisibility(row.profile_visibility),
 		formerEmails: yield* listFormerEmailClaims(env.APP_DB, {
-					userId: user.userId,
-					currentEmail: user.email,
-				}),
+			userId: user.userId,
+			currentEmail: user.email,
+		}),
 	})
 })

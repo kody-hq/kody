@@ -12,9 +12,9 @@ export const resolvePackageForkSource = Effect.fn(
 	'community.package-fork-source.resolvePackageForkSource',
 )(function* (env: Env, input: { ownerHandle: string; kodyId: string }) {
 	const identity = yield* findPublicOwnerIdentityByHandle({
-			db: env.APP_DB,
-			handle: input.ownerHandle,
-		})
+		db: env.APP_DB,
+		handle: input.ownerHandle,
+	})
 	if (!identity) return null
 	const page = yield* resolvePackagePageUrl({
 		db: env.APP_DB,

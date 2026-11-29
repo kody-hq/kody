@@ -56,11 +56,11 @@ export const loadPackageAppConnectedPeople = createServerFn({ method: 'GET' })
 						return yield* withWebsiteRead({}, ({ request, env, user }) =>
 							Effect.gen(function* () {
 								const page = yield* loadPackagePage({
-										env,
-										request,
-										username: data.username,
-										kodyId: data.kodyId,
-									})
+									env,
+									request,
+									username: data.username,
+									kodyId: data.kodyId,
+								})
 								if (page.kind === 'no_access') {
 									const { packageNoAccessResult } = yield* loadServerModule(
 										'./package-no-access.ts',
@@ -82,11 +82,11 @@ export const loadPackageAppConnectedPeople = createServerFn({ method: 'GET' })
 								)
 									return yield* Effect.fail(notFound())
 								const result = yield* readPackageAppConnectedPeople({
-											request,
-											env,
-											user,
-											...data,
-										})
+									request,
+									env,
+									user,
+									...data,
+								})
 								if (!result.data.ok) return yield* Effect.fail(notFound())
 								const payload: PackageAppConnectedPeopleLoaderData = {
 									ok: true,
@@ -165,11 +165,11 @@ export const revokePackageAppConnectedPerson = createServerFn({
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
 						const result = yield* revokePackageAppConnectedPersonForOwner({
-									request,
-									env,
-									user,
-									...data,
-								})
+							request,
+							env,
+							user,
+							...data,
+						})
 						if (!result.data.ok)
 							return yield* Effect.fail(new Error(result.data.error))
 						return result.data

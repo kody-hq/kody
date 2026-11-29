@@ -79,11 +79,11 @@ export const sealMcpOAuthStorageValue = Effect.fn(
 	const serverId = mcpOAuthSecretServerId(input.key)
 	if (!serverId) return input.value
 	return yield* sealPlatformSecret(
-			input.env,
-			'mcp-client-oauth-storage',
-			sealedContext(input.ownerId, serverId, input.key),
-			JSON.stringify(input.value),
-		)
+		input.env,
+		'mcp-client-oauth-storage',
+		sealedContext(input.ownerId, serverId, input.key),
+		JSON.stringify(input.value),
+	)
 })
 
 export const openMcpOAuthStorageValue = Effect.fn(
@@ -101,11 +101,11 @@ export const openMcpOAuthStorageValue = Effect.fn(
 	}
 	const sealedValue = input.value
 	const plaintext = yield* openPlatformSecret(
-			input.env,
-			'mcp-client-oauth-storage',
-			sealedContext(input.ownerId, serverId, input.key),
-			sealedValue,
-		)
+		input.env,
+		'mcp-client-oauth-storage',
+		sealedContext(input.ownerId, serverId, input.key),
+		sealedValue,
+	)
 	return JSON.parse(plaintext) as unknown
 })
 

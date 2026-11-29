@@ -31,11 +31,11 @@ export const loadAnonymousVisitorExposure = Effect.fn(
 		const [summary, executorNeedKeys, connectors] = yield* Effect.all(
 			[
 				loadCapabilityApprovalSummary({
-							env: input.env,
-							ownerUserId: input.record.userId,
-							savedPackage: input.record,
-							requestUrl: input.requestUrl,
-						}),
+					env: input.env,
+					ownerUserId: input.record.userId,
+					savedPackage: input.record,
+					requestUrl: input.requestUrl,
+				}),
 				loadExecutorNeedKeys(input),
 				loadAppConnectorCapabilities(input),
 			],
@@ -98,16 +98,16 @@ const loadExecutorNeedKeys = Effect.fn(
 	'account-package-visitor-exposure.loadExecutorNeedKeys',
 )(function* (input: { env: Env; record: SavedPackageRecord }) {
 	const suppliersEnabled = yield* isPackageCredentialSuppliersEnabled({
-				db: input.env.APP_DB,
-				orgId: input.record.userId,
-			})
+		db: input.env.APP_DB,
+		orgId: input.record.userId,
+	})
 	if (!suppliersEnabled) return new Set<string>()
 	const needs = yield* loadPublishedCredentialNeeds({
-				env: input.env,
-				userId: input.record.userId,
-				sourceId: input.record.sourceId,
-				supplierSemanticsEnabled: true,
-			})
+		env: input.env,
+		userId: input.record.userId,
+		sourceId: input.record.sourceId,
+		supplierSemanticsEnabled: true,
+	})
 	return new Set(
 		needs.flatMap((need) =>
 			need.supplier === 'executor' && need.ownerCredentialForVisitors !== true
@@ -121,16 +121,16 @@ const loadAppConnectorCapabilities = Effect.fn(
 	'account-package-visitor-exposure.loadAppConnectorCapabilities',
 )(function* (input: { env: Env; record: SavedPackageRecord }) {
 	const source = yield* loadPackageSourceRowForUser({
-				env: input.env,
-				userId: input.record.userId,
-				sourceId: input.record.sourceId,
-			})
+		env: input.env,
+		userId: input.record.userId,
+		sourceId: input.record.sourceId,
+	})
 	const published = yield* loadPublishedEntityManifest({
-				env: input.env,
-				userId: input.record.userId,
-				sourceId: input.record.sourceId,
-				source,
-			})
+		env: input.env,
+		userId: input.record.userId,
+		sourceId: input.record.sourceId,
+		source,
+	})
 	const manifest = parseAuthoredPackageJson({
 		content: published.content,
 		manifestPath: source.manifest_path,

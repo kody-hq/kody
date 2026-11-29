@@ -28,16 +28,16 @@ export function createIntegrationLogoHandler(env: Env) {
 				// Disabled apps keep serving their logo: existing connections still
 				// render on account pages after an operator disables new connects.
 				const platformApp = yield* getPlatformOauthAppBySlug({
-							db: env.APP_DB,
-							slug: params.integrationSlug,
-							includeDisabled: true,
-						})
+					db: env.APP_DB,
+					slug: params.integrationSlug,
+					includeDisabled: true,
+				})
 				if (platformApp?.logoKey) {
 					const logo = yield* loadFittedPlatformOauthAppLogo({
-								db: env.APP_DB,
-								env,
-								app: platformApp,
-							})
+						db: env.APP_DB,
+						env,
+						app: platformApp,
+					})
 					if (logo) return logoResponse(logo)
 				}
 
@@ -46,19 +46,19 @@ export function createIntegrationLogoHandler(env: Env) {
 					return new Response('Not found', { status: 404 as const })
 				}
 				const app = yield* getOauthApp({
-							env,
-							userId: user.mcpUser.userId,
-							slug: params.integrationSlug,
-						})
+					env,
+					userId: user.mcpUser.userId,
+					slug: params.integrationSlug,
+				})
 				if (!app?.logoKey) {
 					return new Response('Not found', { status: 404 as const })
 				}
 				const logo = yield* loadFittedUserOauthAppLogo({
-							db: env.APP_DB,
-							env,
-							userId: user.mcpUser.userId,
-							app,
-						})
+					db: env.APP_DB,
+					env,
+					userId: user.mcpUser.userId,
+					app,
+				})
 				if (!logo) {
 					return new Response('Not found', { status: 404 as const })
 				}

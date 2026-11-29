@@ -56,10 +56,10 @@ export const loadSkillsPage = createServerFn({ method: 'GET' })
 					request: user.request,
 				}
 				const catalog = yield* catalogTools.loadCallerSkillsCatalog({
-						env,
-						callerContext,
-						failOnError: true,
-					})
+					env,
+					callerContext,
+					failOnError: true,
+				})
 				const skills = catalogTools
 					.listCatalogSkills(catalog)
 					.map(({ package: pkg, skill }) => ({
@@ -90,11 +90,11 @@ export const loadSkillsPage = createServerFn({ method: 'GET' })
 				if (selected && !file) return yield* Effect.fail(notFound())
 				const content = file
 					? (yield* catalogTools.readCatalogSkillResource({
-								env,
-								callerContext,
-								catalog,
-								uri: file.uri,
-							})).contents[0]
+							env,
+							callerContext,
+							catalog,
+							uri: file.uri,
+						})).contents[0]
 					: null
 				const { issueSkillReadReceipt, catalogReadResource } =
 					yield* loadServerModule(
@@ -110,11 +110,11 @@ export const loadSkillsPage = createServerFn({ method: 'GET' })
 				const readReceipt =
 					match && actor
 						? yield* issueSkillReadReceipt(env.COOKIE_SECRET, {
-									resource: catalogReadResource(match),
-									actorId: actor.userId,
-									orgId: user.request.org.id,
-									channel: 'skills-page',
-								})
+								resource: catalogReadResource(match),
+								actorId: actor.userId,
+								orgId: user.request.org.id,
+								channel: 'skills-page',
+							})
 						: null
 				const { highlightSnippets, highlightMarkdownFences } =
 					yield* loadServerModule(
@@ -130,11 +130,11 @@ export const loadSkillsPage = createServerFn({ method: 'GET' })
 				const highlighted =
 					text !== null && file
 						? ((yield* highlightSnippets(env, [
-									{
-										code: text,
-										lang: languageFromFilePath(file.path) ?? 'plaintext',
-									},
-								]))[0] ?? null)
+								{
+									code: text,
+									lang: languageFromFilePath(file.path) ?? 'plaintext',
+								},
+							]))[0] ?? null)
 						: null
 				const fences =
 					text !== null && file?.path.endsWith('.md')
@@ -206,7 +206,10 @@ export const recordSkillPageRead = createServerFn({ method: 'POST' })
 					section: 'skills',
 					returnTo: `/@${data.orgSlug}/-/skills`,
 				})
-				const receipt = yield* verifySkillReadReceipt(env.COOKIE_SECRET, data.receipt)
+				const receipt = yield* verifySkillReadReceipt(
+					env.COOKIE_SECRET,
+					data.receipt,
+				)
 				if (
 					receipt.orgId !== user.request.org.id ||
 					receipt.actorId !== user.request.actor?.userId
@@ -225,22 +228,22 @@ export const recordSkillPageRead = createServerFn({ method: 'POST' })
 					() => import('#worker/package-registry/repo.ts'),
 				)
 				const pkg = yield* getSavedPackageById(env.APP_DB, {
-						userId: receipt.resource.packageOwnerId,
-						packageId: receipt.resource.packageId,
-					})
+					userId: receipt.resource.packageOwnerId,
+					packageId: receipt.resource.packageId,
+				})
 				if (!pkg) return yield* Effect.fail(notFound())
 				yield* authorize(
-						{ env, request: user.request },
-						'package:read',
-						packageResource(pkg),
-					)
+					{ env, request: user.request },
+					'package:read',
+					packageResource(pkg),
+				)
 				yield* recordSkillRead({
-						env,
-						callerContext,
-						channel: receipt.channel,
-						resource: receipt.resource,
-						eventId: data.eventId,
-					})
+					env,
+					callerContext,
+					channel: receipt.channel,
+					resource: receipt.resource,
+					eventId: data.eventId,
+				})
 				return { ok: true }
 			}),
 		),

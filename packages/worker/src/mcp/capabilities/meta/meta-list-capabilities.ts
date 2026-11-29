@@ -149,10 +149,10 @@ export const metaListCapabilitiesCapability = defineDomainCapability(
 							runtimeRegistry,
 							new Set(
 								(yield* listVisibleEnabledMcpServerRefsCached({
-										env: ctx.env,
-										userId: ownerId,
-										packageId: ctx.callerContext.storageContext?.packageId,
-									}).pipe(
+									env: ctx.env,
+									userId: ownerId,
+									packageId: ctx.callerContext.storageContext?.packageId,
+								}).pipe(
 									Effect.catch(() =>
 										Effect.try({ try: () => [], catch: (error) => error }),
 									),

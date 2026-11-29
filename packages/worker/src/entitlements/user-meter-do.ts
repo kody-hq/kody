@@ -632,8 +632,8 @@ class UserMeterBase extends DurableObject<Env> {
 				unknown
 			> {
 				return yield* getRecoveryBookmark(this.ctx, input, {
-						environment: this.env,
-					})
+					environment: this.env,
+				})
 			}),
 		)
 	}
@@ -647,9 +647,9 @@ class UserMeterBase extends DurableObject<Env> {
 				unknown
 			> {
 				return yield* restoreToBookmark(this.ctx, input, {
-						objectKind: 'user-meter',
-						environment: this.env,
-					})
+					objectKind: 'user-meter',
+					environment: this.env,
+				})
 			}),
 		)
 	}

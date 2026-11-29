@@ -558,70 +558,70 @@ export const refreshSavedPackageProjection = Effect.fn(
 						},
 						buildAppBundle: ({ entryPoint }) =>
 							Effect.gen(function* () {
-									const { buildKodyAppBundle } = yield* outbound(
-										'service.buildAppBundle.import.module-graph',
-										() => import('#worker/package-runtime/module-graph.ts'),
-										{ timeout: '30 seconds' },
-									).pipe(Effect.mapError(outboundCause))
-									// cacheKey is null, which selects the builder's direct path.
-									return yield* buildKodyAppBundle({
-										env: input.env,
-										baseUrl: input.baseUrl,
-										userId: input.userId,
-										sourceFiles: loadedFiles,
-										entryPoint,
-										rootPackageId: savedPackage.id,
-										cacheKey: null,
-										prepareCache,
-									})
-								}),
+								const { buildKodyAppBundle } = yield* outbound(
+									'service.buildAppBundle.import.module-graph',
+									() => import('#worker/package-runtime/module-graph.ts'),
+									{ timeout: '30 seconds' },
+								).pipe(Effect.mapError(outboundCause))
+								// cacheKey is null, which selects the builder's direct path.
+								return yield* buildKodyAppBundle({
+									env: input.env,
+									baseUrl: input.baseUrl,
+									userId: input.userId,
+									sourceFiles: loadedFiles,
+									entryPoint,
+									rootPackageId: savedPackage.id,
+									cacheKey: null,
+									prepareCache,
+								})
+							}),
 						buildAppClientBundle: ({ entryPoint }) =>
 							Effect.gen(function* () {
-									const { buildKodyAppClientBundle } = yield* outbound(
-										'service.buildAppClientBundle.import.module-graph',
-										() => import('#worker/package-runtime/module-graph.ts'),
-										{ timeout: '30 seconds' },
-									).pipe(Effect.mapError(outboundCause))
-									return yield* buildKodyAppClientBundle({
-										env: input.env,
-										sourceFiles: loadedFiles,
-										entryPoint,
-									})
-								}),
+								const { buildKodyAppClientBundle } = yield* outbound(
+									'service.buildAppClientBundle.import.module-graph',
+									() => import('#worker/package-runtime/module-graph.ts'),
+									{ timeout: '30 seconds' },
+								).pipe(Effect.mapError(outboundCause))
+								return yield* buildKodyAppClientBundle({
+									env: input.env,
+									sourceFiles: loadedFiles,
+									entryPoint,
+								})
+							}),
 						buildModuleBundle: ({ entryPoint }) =>
 							Effect.gen(function* () {
-									const { buildKodyModuleBundle } = yield* outbound(
-										'service.buildModuleBundle.import.module-graph',
-										() => import('#worker/package-runtime/module-graph.ts'),
-										{ timeout: '30 seconds' },
-									).pipe(Effect.mapError(outboundCause))
-									return yield* buildKodyModuleBundle({
-										env: input.env,
-										baseUrl: input.baseUrl,
-										userId: input.userId,
-										sourceFiles: loadedFiles,
-										entryPoint,
-										rootPackageId: savedPackage.id,
-										prepareCache,
-									})
-								}),
+								const { buildKodyModuleBundle } = yield* outbound(
+									'service.buildModuleBundle.import.module-graph',
+									() => import('#worker/package-runtime/module-graph.ts'),
+									{ timeout: '30 seconds' },
+								).pipe(Effect.mapError(outboundCause))
+								return yield* buildKodyModuleBundle({
+									env: input.env,
+									baseUrl: input.baseUrl,
+									userId: input.userId,
+									sourceFiles: loadedFiles,
+									entryPoint,
+									rootPackageId: savedPackage.id,
+									prepareCache,
+								})
+							}),
 						buildImportableModuleBundle: ({ entryPoint }) =>
 							Effect.gen(function* () {
-									const { buildKodyImportableModuleBundle } = yield* outbound(
-										'service.buildImportableModuleBundle.import.module-graph',
-										() => import('#worker/package-runtime/module-graph.ts'),
-										{ timeout: '30 seconds' },
-									).pipe(Effect.mapError(outboundCause))
-									return yield* buildKodyImportableModuleBundle({
-										env: input.env,
-										baseUrl: input.baseUrl,
-										userId: input.userId,
-										sourceFiles: loadedFiles,
-										entryPoint,
-										rootPackageId: savedPackage.id,
-										prepareCache,
-									})
-								}),
+								const { buildKodyImportableModuleBundle } = yield* outbound(
+									'service.buildImportableModuleBundle.import.module-graph',
+									() => import('#worker/package-runtime/module-graph.ts'),
+									{ timeout: '30 seconds' },
+								).pipe(Effect.mapError(outboundCause))
+								return yield* buildKodyImportableModuleBundle({
+									env: input.env,
+									baseUrl: input.baseUrl,
+									userId: input.userId,
+									sourceFiles: loadedFiles,
+									entryPoint,
+									rootPackageId: savedPackage.id,
+									prepareCache,
+								})
+							}),
 					})
 					// A complete build that asks for wider capabilities is held, and
 					// holding it already settled the projection to the commit

@@ -41,13 +41,13 @@ export const communityUnpublishCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
 				const owner = yield* resolvePackageOwnerContext(ctx.env, {
-						user,
-						request: requireMcpRequest(ctx.callerContext),
-					})
+					user,
+					request: requireMcpRequest(ctx.callerContext),
+				})
 				const listing = yield* getCommunityListingById(ctx.env.APP_DB, {
-						listingId: args.listing_id,
-						includeDelisted: true,
-					})
+					listingId: args.listing_id,
+					includeDelisted: true,
+				})
 				if (!listing || listing.ownerUserId !== owner.ownerUserId) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -56,14 +56,14 @@ export const communityUnpublishCapability = defineDomainCapability(
 					)
 				}
 				yield* authorizePackageWrite(
-						{ env: ctx.env, request: ctx.callerContext.request },
-						{
-							id: listing.packageId,
-							userId: listing.ownerUserId,
-							label: listing.name,
-						},
-						'package:publish',
-					)
+					{ env: ctx.env, request: ctx.callerContext.request },
+					{
+						id: listing.packageId,
+						userId: listing.ownerUserId,
+						label: listing.name,
+					},
+					'package:publish',
+				)
 				if (args.confirm_name.trim() !== listing.kodyId) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -72,11 +72,11 @@ export const communityUnpublishCapability = defineDomainCapability(
 					)
 				}
 				yield* unpublishCommunityListing({
-						env: ctx.env,
-						userId: owner.ownerUserId,
-						actorUserId: owner.actorUserId,
-						listingId: args.listing_id,
-					})
+					env: ctx.env,
+					userId: owner.ownerUserId,
+					actorUserId: owner.actorUserId,
+					listingId: args.listing_id,
+				})
 				return {
 					listing_id: args.listing_id,
 					unpublished: true as const,

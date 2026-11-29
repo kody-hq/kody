@@ -76,22 +76,22 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 				if (messageId) {
 					// Events of one message need read on that message's inbox.
 					yield* authorizeEmailMessageChange({
-							...authorization,
-							ownerId: emailOwnerOrgId(ctx, user),
-							messageId,
-							permission: 'email:read',
-						})
+						...authorization,
+						ownerId: emailOwnerOrgId(ctx, user),
+						messageId,
+						permission: 'email:read',
+					})
 				} else {
 					// Events across the whole mailbox need read org-wide.
 					yield* authorizeOrgWide(authorization, 'email:read')
 				}
 				const events = yield* listOwnerEmailDeliveryEvents({
-						env: ctx.env,
-						ownerId: emailOwnerOrgId(ctx, user),
-						messageId: args.message_id ?? null,
-						eventType: args.event_type ?? null,
-						limit: args.limit,
-					})
+					env: ctx.env,
+					ownerId: emailOwnerOrgId(ctx, user),
+					messageId: args.message_id ?? null,
+					eventType: args.event_type ?? null,
+					limit: args.limit,
+				})
 				return {
 					events: events.map((event) => ({
 						id: event.id,

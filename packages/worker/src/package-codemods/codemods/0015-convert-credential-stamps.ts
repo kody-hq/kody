@@ -129,9 +129,9 @@ const detectConvertCredentialStamps = Effect.fn(
 ): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
 	const located = locatePackage(files, context)
 	const result = yield* convertCredentialStampFiles({
-			files: located.files,
-			packageName: context.packageName,
-		})
+		files: located.files,
+		packageName: context.packageName,
+	})
 	if (result.skippedHoldout) {
 		return [{ path: null, message: credentialStampConvertMessages.holdout }]
 	}
@@ -158,9 +158,9 @@ const transformConvertCredentialStamps = Effect.fn(
 ): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
 	const located = locatePackage(files, context)
 	const result = yield* convertCredentialStampFiles({
-			files: located.files,
-			packageName: context.packageName,
-		})
+		files: located.files,
+		packageName: context.packageName,
+	})
 	if (!result.changed || !result.sealReady) {
 		return {
 			files: { ...files },

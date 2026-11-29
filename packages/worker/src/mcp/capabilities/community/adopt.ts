@@ -61,19 +61,19 @@ export const communityForkAdoptCapability = defineDomainCapability(
 					communityForkAdoptPackageRuntimeErrorMessage,
 				)
 				const owner = yield* resolvePackageOwnerContext(ctx.env, {
-						user,
-						request: requireMcpRequest(ctx.callerContext),
-					})
+					user,
+					request: requireMcpRequest(ctx.callerContext),
+				})
 				requireExactlyOnePackageIdentity(args)
 				// Authorize before inspect so missing / self-authored / forked
 				// packages do not leak distinct errors or kodyIds to teammates who
 				// only have Use on another package in the bound org.
 				const { savedPackage: saved } = yield* findOwnedSavedPackage({
-							db: ctx.env.APP_DB,
-							userId: owner.ownerUserId,
-							ownerScope: owner.ownerScope,
-							args,
-						})
+					db: ctx.env.APP_DB,
+					userId: owner.ownerUserId,
+					ownerScope: owner.ownerScope,
+					args,
+				})
 				if (!saved) {
 					const missingId = args.package_id ?? args.kody_id
 					return yield* Effect.fail(
@@ -81,15 +81,15 @@ export const communityForkAdoptCapability = defineDomainCapability(
 					)
 				}
 				yield* authorize(
-						{ env: ctx.env, request: ctx.callerContext.request },
-						'package:read',
-						packageResource(saved),
-					)
+					{ env: ctx.env, request: ctx.callerContext.request },
+					'package:read',
+					packageResource(saved),
+				)
 				const state = yield* inspectCommunityForkAdoption({
-						env: ctx.env,
-						userId: owner.ownerUserId,
-						packageId: saved.id,
-					})
+					env: ctx.env,
+					userId: owner.ownerUserId,
+					packageId: saved.id,
+				})
 				const approvalUrl = new URL(
 					buildCommunityForkAdoptionHref({
 						username: state.ownerScope,

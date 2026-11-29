@@ -58,7 +58,9 @@ export const readTombstonedOrgMembership = Effect.fn(
 export const onMemberSoftRemoved = Effect.fn(
 	'orgs/member-offboarding.onMemberSoftRemoved',
 )(function* (input: MemberSoftRemovedInput): Effect.fn.Return<void, unknown> {
-	const oauthHelpers = (yield* resolveOAuthHelpers(input.env)) as OAuthGrantHelpers | undefined
+	const oauthHelpers = (yield* resolveOAuthHelpers(input.env)) as
+		| OAuthGrantHelpers
+		| undefined
 	yield* offboardOrgMember({
 		appDb: input.env.APP_DB,
 		env: input.env,
@@ -70,9 +72,9 @@ export const onMemberSoftRemoved = Effect.fn(
 		resumeDeletedAt: input.resume ? input.deletedAt : undefined,
 	})
 	yield* endMemberExecutionContextLeases(input.env, {
-				orgId: input.orgId,
-				userId: input.userId,
-			})
+		orgId: input.orgId,
+		userId: input.userId,
+	})
 	// ADR 0092: a member who leaves stops acting through their profiles.
 	yield* revokeProfilesForMember(input.env.APP_DB, {
 		orgId: input.orgId,

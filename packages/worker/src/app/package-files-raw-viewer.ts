@@ -43,14 +43,14 @@ export const resolvePackageFileRawViewer = Effect.fn(
 	}
 	return yield* Effect.gen(function* () {
 		const context = yield* authenticateApiRequest({
-				request: input.request,
+			request: input.request,
+			env: input.env,
+			appOrigin: getAppBaseUrl({
 				env: input.env,
-				appOrigin: getAppBaseUrl({
-					env: input.env,
-					requestUrl: input.request.url,
-				}),
-				waitUntil,
-			})
+				requestUrl: input.request.url,
+			}),
+			waitUntil,
+		})
 		if (context.principal.kind !== 'token') {
 			return { kind: 'token', user: null, orgId: null } as const
 		}

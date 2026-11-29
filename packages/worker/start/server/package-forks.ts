@@ -82,10 +82,10 @@ export const loadPackageForks = createServerFn({ method: 'GET' })
 					: null
 				const { forks, total } = listing
 					? yield* loadVisibleCommunityForks({
-								env,
-								listingId: listing.id,
-								viewer,
-							})
+							env,
+							listingId: listing.id,
+							viewer,
+						})
 					: { forks: [], total: 0 }
 				const payload: PackageForksLoaderData = {
 					ok: true,

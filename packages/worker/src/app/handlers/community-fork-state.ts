@@ -28,18 +28,18 @@ export const loadWebsiteCommunityForkState = Effect.fn(
 	const [claim, fork] = yield* Effect.all(
 		[
 			getActiveCommunityForkClaim(env.APP_DB, {
-						ownerIds: [ownerId],
-						listingId,
-					}),
+				ownerIds: [ownerId],
+				listingId,
+			}),
 			findExistingCommunityFork({ env, userId: ownerId, listingId }),
 		],
 		{ concurrency: 'unbounded' },
 	)
 	if (fork) {
 		const saved = yield* getSavedPackageById(env.APP_DB, {
-					userId: ownerId,
-					packageId: fork.forkedPackageId,
-				})
+			userId: ownerId,
+			packageId: fork.forkedPackageId,
+		})
 		// Install writes the fork row before it publishes; while the claim is
 		// still held the fork is not done yet.
 		if (!saved && claim) {

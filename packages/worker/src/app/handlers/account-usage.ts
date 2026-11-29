@@ -11,7 +11,10 @@ import { getOrgById } from '#worker/orgs/repo.ts'
  */
 export const personalUsageSlug = Effect.fn('account-usage.personalUsageSlug')(
 	function* (env: Env, user: AuthenticatedAppUser) {
-		const signupOrg = yield* getOrgById(env.APP_DB, personalOrgIdForPerson(user.mcpUser))
+		const signupOrg = yield* getOrgById(
+			env.APP_DB,
+			personalOrgIdForPerson(user.mcpUser),
+		)
 		return signupOrg?.slug?.trim() || user.username
 	},
 )

@@ -51,7 +51,10 @@ export const completeCreditTopUp = createServerFn({ method: 'POST' })
 					{ scope: { orgSlug: data.orgSlug } },
 					(context) =>
 						Effect.gen(function* () {
-							const result = yield* completeOrgCreditTopUp({ ...context, ...data })
+							const result = yield* completeOrgCreditTopUp({
+								...context,
+								...data,
+							})
 							if (result.kind === 'denied') {
 								if (result.status === 404) return yield* Effect.fail(notFound())
 								setResponseStatus(result.status)

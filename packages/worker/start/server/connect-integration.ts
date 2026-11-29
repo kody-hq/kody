@@ -25,9 +25,14 @@ export const readConnectIntegration = createServerFn({ method: 'GET' })
 								() => import('../../src/app/account-integrations-data.ts'),
 							)
 							return {
-								integration: yield* loadAccountIntegrationByName(env, user, data.name, {
+								integration: yield* loadAccountIntegrationByName(
+									env,
+									user,
+									data.name,
+									{
 										appSlug: data.app,
-									}),
+									},
+								),
 							}
 						}),
 				)
@@ -56,12 +61,12 @@ export const readConnectChooser = createServerFn({ method: 'GET' })
 								() => import('../../src/request-context/owner-id.ts'),
 							)
 							return yield* loadConnectOauthChooser({
-									env,
-									userId: ownerIdFromCaller({
-										request: user.request,
-										user: user.mcpUser,
-									}),
-								})
+								env,
+								userId: ownerIdFromCaller({
+									request: user.request,
+									user: user.mcpUser,
+								}),
+							})
 						}),
 				)
 			}),

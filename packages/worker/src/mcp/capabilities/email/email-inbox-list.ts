@@ -34,9 +34,9 @@ export const emailInboxListCapability = defineDomainCapability(
 					[
 						listEmailInboxesForUser({ db: ctx.env.APP_DB, userId: ownerId }),
 						listEmailInboxAddressesForUser({
-								db: ctx.env.APP_DB,
-								userId: ownerId,
-							}),
+							db: ctx.env.APP_DB,
+							userId: ownerId,
+						}),
 					],
 					{ concurrency: 'unbounded' },
 				)

@@ -318,8 +318,7 @@ export class FileStore extends DurableObject<Env> {
 								: null
 							if (
 								!actual ||
-								(yield* sha256Hex(actual)) !==
-									(yield* sha256Hex(bytes))
+								(yield* sha256Hex(actual)) !== (yield* sha256Hex(bytes))
 							)
 								return yield* Effect.fail(
 									new Error('Storage verification failed.'),
@@ -547,9 +546,7 @@ export class FileStore extends DurableObject<Env> {
 				object.arrayBuffer(),
 			).pipe(Effect.mapError(outboundCause)),
 		)
-		if (
-			(yield* sha256Hex(bytes)) !== revision.collaborationSha256
-		)
+		if ((yield* sha256Hex(bytes)) !== revision.collaborationSha256)
 			return yield* Effect.fail(
 				new Error('Shared checkpoint integrity check failed.'),
 			)
@@ -745,10 +742,7 @@ export class FileStore extends DurableObject<Env> {
 				file.encoding === 'base64'
 					? bytesToBase64(new Uint8Array(data))
 					: new TextDecoder('utf-8', { ignoreBOM: true }).decode(data)
-			if (
-				(yield* sha256Hex(data)) !==
-				revision.sha256
-			)
+			if ((yield* sha256Hex(data)) !== revision.sha256)
 				return yield* Effect.fail(new Error('File integrity check failed.'))
 			return {
 				...publicMetadata(file),
@@ -1048,10 +1042,7 @@ export class FileStore extends DurableObject<Env> {
 								uploaded.arrayBuffer(),
 							).pipe(Effect.mapError(outboundCause))
 						: null
-					if (
-						!uploadedBytes ||
-						(yield* sha256Hex(uploadedBytes)) !== hash
-					)
+					if (!uploadedBytes || (yield* sha256Hex(uploadedBytes)) !== hash)
 						return yield* Effect.fail(
 							new Error(
 								'File upload could not be verified. Retry with the same write id.',
@@ -1059,7 +1050,9 @@ export class FileStore extends DurableObject<Env> {
 						)
 					let checkpointHash: string | undefined
 					if (collaborationState) {
-						checkpointHash = yield* sha256Hex(new Uint8Array(collaborationState))
+						checkpointHash = yield* sha256Hex(
+							new Uint8Array(collaborationState),
+						)
 						const checkpointKey = `${key}/yjs`
 						yield* destination.put(checkpointKey, collaborationState, {
 							httpMetadata: { contentType: 'application/octet-stream' },
@@ -1070,10 +1063,7 @@ export class FileStore extends DurableObject<Env> {
 									checkpoint.arrayBuffer(),
 								).pipe(Effect.mapError(outboundCause))
 							: null
-						if (
-							!actual ||
-							(yield* sha256Hex(actual)) !== checkpointHash
-						)
+						if (!actual || (yield* sha256Hex(actual)) !== checkpointHash)
 							return yield* Effect.fail(
 								new Error('Shared checkpoint could not be verified.'),
 							)

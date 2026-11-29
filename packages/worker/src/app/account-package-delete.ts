@@ -58,12 +58,12 @@ export const deleteAccountPackage = Effect.fn(
 
 	const attempt = yield* Effect.gen(function* () {
 		yield* deleteSavedPackageProjection({
-				env: input.env,
-				userId: ownerUserId,
-				actorUserId,
-				packageId,
-				audit: optionalOrgAuditWriter(input.env, input.user.request),
-			})
+			env: input.env,
+			userId: ownerUserId,
+			actorUserId,
+			packageId,
+			audit: optionalOrgAuditWriter(input.env, input.user.request),
+		})
 
 		return { kind: 'continue' } as const
 	}).pipe(

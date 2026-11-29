@@ -49,7 +49,10 @@ export const packageAppDeviceSignInPost = Effect.fn(
 		'../../src/app/package-app-device-sign-in.ts',
 		() => import('../../src/app/package-app-device-sign-in.ts'),
 	)
-	return yield* startPackageAppDeviceSignIn({ request, env: getStartRequestEnv() })
+	return yield* startPackageAppDeviceSignIn({
+		request,
+		env: getStartRequestEnv(),
+	})
 })
 
 export function rejectPackageAppDeviceMethod() {

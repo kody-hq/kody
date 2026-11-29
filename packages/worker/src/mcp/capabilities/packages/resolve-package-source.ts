@@ -48,9 +48,9 @@ export const resolveOwnedPackageSource = Effect.fn(
 	if (!savedPackage) {
 		const missingId = input.args.package_id ?? input.args.kody_id
 		const pendingFork = yield* findPendingCommunityForkForLookup(input.db, {
-				forkerUserId: input.userId,
-				packageIdOrKodyId: input.args.package_id ?? requestedKodyId ?? '',
-			})
+			forkerUserId: input.userId,
+			packageIdOrKodyId: input.args.package_id ?? requestedKodyId ?? '',
+		})
 		if (pendingFork) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -68,9 +68,9 @@ export const resolveOwnedPackageSource = Effect.fn(
 		)
 	}
 	const source = yield* getEntitySourceByIdForUser(input.db, {
-			id: savedPackage.sourceId,
-			userId: input.userId,
-		})
+		id: savedPackage.sourceId,
+		userId: input.userId,
+	})
 	if (!source) {
 		return yield* Effect.fail(
 			new McpCallerError(

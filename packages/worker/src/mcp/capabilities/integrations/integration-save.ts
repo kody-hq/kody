@@ -61,17 +61,17 @@ export const integrationSaveCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				const existing = yield* getIntegration({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						name: args.name,
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					name: args.name,
+				})
 				if (existing) {
 					yield* authorizeIntegration(ctx, 'integration:write', existing.name)
 				} else {
 					yield* authorize(
-							{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-							'integration:create',
-						)
+						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+						'integration:create',
+					)
 				}
 				// A partial merge onto a platform (built-in) connection would
 				// silently convert it to a user-lane app and break host-side
@@ -96,18 +96,18 @@ export const integrationSaveCapability = defineDomainCapability(
 					})
 				}
 				const integration = yield* upsertIntegration({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						config,
-						...(args.accountLabel !== undefined
-							? { accountLabel: args.accountLabel }
-							: {}),
-						...(args.logoBase64 !== undefined
-							? { logoBase64: args.logoBase64 }
-							: {}),
-						waitUntil: ctx.waitUntil,
-						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					config,
+					...(args.accountLabel !== undefined
+						? { accountLabel: args.accountLabel }
+						: {}),
+					...(args.logoBase64 !== undefined
+						? { logoBase64: args.logoBase64 }
+						: {}),
+					waitUntil: ctx.waitUntil,
+					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+				})
 				return { integration }
 			})
 		},
@@ -159,10 +159,10 @@ const savePlatformConnectionScopes: (input: {
 	}
 	const ownerId = ownerIdFromCaller(ctx.callerContext)
 	const joined = yield* getJoinedIntegration({
-			env: ctx.env,
-			userId: ownerId,
-			name: existing.name,
-		})
+		env: ctx.env,
+		userId: ownerId,
+		name: existing.name,
+	})
 	if (joined?.lane !== 'platform') {
 		return yield* Effect.fail(
 			new McpCallerError(
@@ -186,16 +186,16 @@ const savePlatformConnectionScopes: (input: {
 		)
 	}
 	yield* updatePlatformIntegrationRequestedScopes({
-			db: ctx.env.APP_DB,
-			userId: ownerId,
-			name: joined.connection.name,
-			scopes,
-		})
+		db: ctx.env.APP_DB,
+		userId: ownerId,
+		name: joined.connection.name,
+		scopes,
+	})
 	const saved = yield* getIntegration({
-			env: ctx.env,
-			userId: ownerId,
-			name: joined.connection.name,
-		})
+		env: ctx.env,
+		userId: ownerId,
+		name: joined.connection.name,
+	})
 	if (!saved) {
 		return yield* Effect.fail(
 			new Error(

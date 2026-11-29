@@ -135,18 +135,18 @@ export const pruneUserClientOAuthGrants = Effect.fn(
 								}),
 							)
 							yield* logAuditEvent({
-										db: auditDatabaseFromEnv(input.env),
-										category: 'oauth',
-										action: 'connection_pruned',
-										result: 'failure',
-										email: input.email,
-										ip: input.ip,
-										clientId: input.clientId,
-										reason:
-											excess > 0
-												? `prune_failed;revoked=${excess};excess=${excess}`
-												: 'prune_failed',
-									})
+								db: auditDatabaseFromEnv(input.env),
+								category: 'oauth',
+								action: 'connection_pruned',
+								result: 'failure',
+								email: input.email,
+								ip: input.ip,
+								clientId: input.clientId,
+								reason:
+									excess > 0
+										? `prune_failed;revoked=${excess};excess=${excess}`
+										: 'prune_failed',
+							})
 							return { value: { revoked: excess, excess } } as const
 						}),
 			),
@@ -154,15 +154,15 @@ export const pruneUserClientOAuthGrants = Effect.fn(
 		if (result3) return result3
 
 		yield* logAuditEvent({
-					db: auditDatabaseFromEnv(input.env),
-					category: 'oauth',
-					action: 'connection_pruned',
-					result: 'success',
-					email: input.email,
-					ip: input.ip,
-					clientId: input.clientId,
-					reason: `revoked=${selected.length};excess=${excess}`,
-				})
+			db: auditDatabaseFromEnv(input.env),
+			category: 'oauth',
+			action: 'connection_pruned',
+			result: 'success',
+			email: input.email,
+			ip: input.ip,
+			clientId: input.clientId,
+			reason: `revoked=${selected.length};excess=${excess}`,
+		})
 
 		return { value: { revoked: selected.length, excess } } as const
 	}).pipe(
@@ -179,15 +179,15 @@ export const pruneUserClientOAuthGrants = Effect.fn(
 							}),
 						)
 						yield* logAuditEvent({
-									db: auditDatabaseFromEnv(input.env),
-									category: 'oauth',
-									action: 'connection_pruned',
-									result: 'failure',
-									email: input.email,
-									ip: input.ip,
-									clientId: input.clientId,
-									reason: 'prune_failed',
-								})
+							db: auditDatabaseFromEnv(input.env),
+							category: 'oauth',
+							action: 'connection_pruned',
+							result: 'failure',
+							email: input.email,
+							ip: input.ip,
+							clientId: input.clientId,
+							reason: 'prune_failed',
+						})
 						return { value: { revoked: 0, excess: 0 } } as const
 					}),
 		),

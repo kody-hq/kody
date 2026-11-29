@@ -139,10 +139,8 @@ export const withReceivePackGate = <T>(
 	timeoutMs: number,
 	fn: () => Effect.Effect<T, unknown>,
 ): Effect.Effect<T, unknown> =>
-	Effect.acquireUseRelease(
-		acquireReceivePackGate(key, timeoutMs),
-		fn,
-		() => Effect.sync(() => releaseReceivePackGate(key)),
+	Effect.acquireUseRelease(acquireReceivePackGate(key, timeoutMs), fn, () =>
+		Effect.sync(() => releaseReceivePackGate(key)),
 	)
 
 export function computeReceivePackBusyBackoffMs(

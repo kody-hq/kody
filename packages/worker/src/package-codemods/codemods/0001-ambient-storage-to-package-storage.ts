@@ -629,10 +629,11 @@ const detectAmbientStorage = Effect.fn(
 )(function* (
 	files: Record<string, string>,
 ): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
-	const findings: Array<PackageCodemodFinding> = (yield* collectAmbientStorageImportFiles(files)).map((path) => ({
-		path,
-		message: ambientStorageDetectMessage,
-	}))
+	const findings: Array<PackageCodemodFinding> =
+		(yield* collectAmbientStorageImportFiles(files)).map((path) => ({
+			path,
+			message: ambientStorageDetectMessage,
+		}))
 	for (const path of yield* listParseFailureCandidates(files)) {
 		if (findings.some((finding) => finding.path === path)) continue
 		findings.push({ path, message: manualParseFailureMessage })

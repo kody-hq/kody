@@ -67,22 +67,22 @@ export const notifyOwnersOfJobAutoDisabled = Effect.fn(
 						const attempt2 = yield* Effect.exit(
 							Effect.gen(function* () {
 								const sent = yield* sendGatedTransactionalEmail({
-											db,
-											config: {
-												accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-												apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-												apiToken: input.env.CLOUDFLARE_API_TOKEN,
-											},
-											category: 'holdable',
-											kind: 'job_auto_disabled',
-											message: {
-												to: recipient.email,
-												from: emailConfig.fromEmail,
-												subject: email.subject,
-												html: email.html,
-												text: email.text,
-											},
-										})
+									db,
+									config: {
+										accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+										apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+										apiToken: input.env.CLOUDFLARE_API_TOKEN,
+									},
+									category: 'holdable',
+									kind: 'job_auto_disabled',
+									message: {
+										to: recipient.email,
+										from: emailConfig.fromEmail,
+										subject: email.subject,
+										html: email.html,
+										text: email.text,
+									},
+								})
 								if (sent.ok) result.delivered += 1
 								else {
 									console.warn('job-auto-disabled-email-skipped', {

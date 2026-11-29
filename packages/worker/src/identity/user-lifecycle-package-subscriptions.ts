@@ -24,17 +24,17 @@ export const dispatchUserLifecycleSubscriptionEvent = Effect.fn(
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	return yield* dispatchAdminPackageSubscriptionEvent({
-				env: input.env,
-				baseUrl,
-				topic: input.event.event,
-				getParams: () => input.event as Record<string, unknown>,
-				source: 'user-lifecycle',
-				buildIdempotencyKey: (savedPackage) =>
-					buildUserLifecycleIdempotencyKey({
-						event: input.event,
-						packageId: savedPackage.id,
-					}),
-				actorTokenId: userLifecycleSubscriptionActorTokenId,
-				waitUntil: input.waitUntil,
-			})
+		env: input.env,
+		baseUrl,
+		topic: input.event.event,
+		getParams: () => input.event as Record<string, unknown>,
+		source: 'user-lifecycle',
+		buildIdempotencyKey: (savedPackage) =>
+			buildUserLifecycleIdempotencyKey({
+				event: input.event,
+				packageId: savedPackage.id,
+			}),
+		actorTokenId: userLifecycleSubscriptionActorTokenId,
+		waitUntil: input.waitUntil,
+	})
 })

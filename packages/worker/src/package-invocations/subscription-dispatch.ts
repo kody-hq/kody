@@ -425,25 +425,25 @@ export function createRunPackageEventTools(input: {
 	return {
 		dispatch: (rawInput, emittingPackageId) =>
 			Effect.gen(function* () {
-					const packageId =
-						emittingPackageId?.trim() ||
-						input.runPackageContext?.packageId?.trim() ||
-						null
-					if (!packageId) {
-						return yield* Effect.fail(new Error(nonPackageEventEmitMessage))
-					}
-					const packageContext = yield* resolvePackageContext(packageId)
-					return yield* dispatchPackageEventEffect({
-						env: input.env,
-						baseUrl: input.baseUrl,
-						callerContext: input.callerContext,
-						packageContext,
-						parentRunRecord: input.parentRunRecord ?? null,
-						packageInvokeDepth: input.packageInvokeDepth ?? 0,
-						waitUntil: input.waitUntil,
-						rawInput,
-					})
-				}),
+				const packageId =
+					emittingPackageId?.trim() ||
+					input.runPackageContext?.packageId?.trim() ||
+					null
+				if (!packageId) {
+					return yield* Effect.fail(new Error(nonPackageEventEmitMessage))
+				}
+				const packageContext = yield* resolvePackageContext(packageId)
+				return yield* dispatchPackageEventEffect({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					callerContext: input.callerContext,
+					packageContext,
+					parentRunRecord: input.parentRunRecord ?? null,
+					packageInvokeDepth: input.packageInvokeDepth ?? 0,
+					waitUntil: input.waitUntil,
+					rawInput,
+				})
+			}),
 	}
 }
 

@@ -104,14 +104,14 @@ export const mintPackageWebhook = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
 						return (yield* mintPackageWebhook({
-								request,
-								env,
-								params: { username: data.username, kodyId: data.kodyId },
-								webhookName: data.webhookName,
-								endpointId: data.endpointId,
-								createInstance: data.createInstance,
-								instanceLabel: data.instanceLabel,
-							})).data
+							request,
+							env,
+							params: { username: data.username, kodyId: data.kodyId },
+							webhookName: data.webhookName,
+							endpointId: data.endpointId,
+							createInstance: data.createInstance,
+							instanceLabel: data.instanceLabel,
+						})).data
 					}),
 				)
 			}),
@@ -133,14 +133,14 @@ export const rotatePackageWebhook = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
 						return (yield* rotatePackageWebhook({
-								request,
-								env,
-								params: { username: data.username, kodyId: data.kodyId },
-								webhookName: data.webhookName,
-								endpointId: data.endpointId,
-								createInstance: data.createInstance,
-								instanceLabel: data.instanceLabel,
-							})).data
+							request,
+							env,
+							params: { username: data.username, kodyId: data.kodyId },
+							webhookName: data.webhookName,
+							endpointId: data.endpointId,
+							createInstance: data.createInstance,
+							instanceLabel: data.instanceLabel,
+						})).data
 					}),
 				)
 			}),
@@ -162,14 +162,14 @@ export const revealPackageWebhook = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
 						return (yield* revealPackageWebhook({
-								request,
-								env,
-								params: { username: data.username, kodyId: data.kodyId },
-								webhookName: data.webhookName,
-								endpointId: data.endpointId,
-								createInstance: data.createInstance,
-								instanceLabel: data.instanceLabel,
-							})).data
+							request,
+							env,
+							params: { username: data.username, kodyId: data.kodyId },
+							webhookName: data.webhookName,
+							endpointId: data.endpointId,
+							createInstance: data.createInstance,
+							instanceLabel: data.instanceLabel,
+						})).data
 					}),
 				)
 			}),
@@ -194,11 +194,11 @@ export const removeOrphanedPackageWebhookEndpoint = createServerFn({
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
 						return (yield* removeOrphanedPackageWebhookEndpoint({
-								request,
-								env,
-								params: { username: data.username, kodyId: data.kodyId },
-								endpointId: data.endpointId,
-							})).data
+							request,
+							env,
+							params: { username: data.username, kodyId: data.kodyId },
+							endpointId: data.endpointId,
+						})).data
 					}),
 				)
 			}),

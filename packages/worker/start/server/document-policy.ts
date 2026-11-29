@@ -12,7 +12,9 @@ export const applyDocumentPolicies = Effect.fn(
 	next: () => Promise<T>,
 ): Effect.fn.Return<T | Response, unknown> {
 	const bindings = getEnv(env)
-	const result = yield* withProtocolAccountWriteLease(request, bindings, () => next())
+	const result = yield* withProtocolAccountWriteLease(request, bindings, () =>
+		next(),
+	)
 	if (result instanceof Response) return applyReferralCookie(request, result)
 	return { ...result, response: applyReferralCookie(request, result.response) }
 })

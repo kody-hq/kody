@@ -127,17 +127,17 @@ export const readAdminPlatformFeedbackData = Effect.fn(
 	const [initialList, selectedRecord] = yield* Effect.all(
 		[
 			listPlatformFeedbackForAdmin({
-					db: env.APP_DB,
-					page,
-					pageSize,
-					status: statusFilter ?? undefined,
-					category: categoryFilter ?? undefined,
-				}),
+				db: env.APP_DB,
+				page,
+				pageSize,
+				status: statusFilter ?? undefined,
+				category: categoryFilter ?? undefined,
+			}),
 			feedbackId
 				? getPlatformFeedbackForAdmin({
-								db: env.APP_DB,
-								feedbackId,
-							})
+						db: env.APP_DB,
+						feedbackId,
+					})
 				: Effect.succeed(null),
 		],
 		{ concurrency: 'unbounded' },
@@ -146,12 +146,12 @@ export const readAdminPlatformFeedbackData = Effect.fn(
 	const lastPage = list.total === 0 ? 1 : Math.ceil(list.total / list.pageSize)
 	if (list.page > lastPage) {
 		list = yield* listPlatformFeedbackForAdmin({
-					db: env.APP_DB,
-					page: lastPage,
-					pageSize,
-					status: statusFilter ?? undefined,
-					category: categoryFilter ?? undefined,
-				})
+			db: env.APP_DB,
+			page: lastPage,
+			pageSize,
+			status: statusFilter ?? undefined,
+			category: categoryFilter ?? undefined,
+		})
 	}
 
 	return {

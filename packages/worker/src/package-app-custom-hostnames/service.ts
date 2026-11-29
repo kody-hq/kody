@@ -749,9 +749,7 @@ const applyCloudflareStatus = Effect.fn(
 })
 
 const releaseRateLimitSafe = (db: D1Database, key: string) =>
-	releaseRateLimit(db, key).pipe(
-		Effect.catch(() => Effect.void),
-	)
+	releaseRateLimit(db, key).pipe(Effect.catch(() => Effect.void))
 
 export const addPackageAppCustomHostname = Effect.fn(
 	'package-app-custom-hostnames.service.addPackageAppCustomHostname',
@@ -805,9 +803,9 @@ export const addPackageAppCustomHostname = Effect.fn(
 				)
 			}
 			const saved = yield* getSavedPackageById(input.env.APP_DB, {
-					userId: input.orgId,
-					packageId: resolvedPackageId,
-				})
+				userId: input.orgId,
+				packageId: resolvedPackageId,
+			})
 			if (!saved) {
 				return yield* Effect.fail(
 					new PackageAppCustomHostnameError(
@@ -841,10 +839,10 @@ export const addPackageAppCustomHostname = Effect.fn(
 
 	const rateLimitKey = packageAppCustomHostnameAddRateLimitKey(input.orgId)
 	const rateLimit = yield* checkRateLimit(
-			input.env.APP_DB,
-			rateLimitKey,
-			packageAppCustomHostnameAddRateLimit,
-		)
+		input.env.APP_DB,
+		rateLimitKey,
+		packageAppCustomHostnameAddRateLimit,
+	)
 	if (!rateLimit.allowed) {
 		return yield* Effect.fail(
 			new PackageAppCustomHostnameError(

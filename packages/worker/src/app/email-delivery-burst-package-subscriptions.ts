@@ -23,17 +23,17 @@ export const dispatchEmailDeliveryBurstSubscriptionEvent = Effect.fn(
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	return yield* dispatchAdminPackageSubscriptionEvent({
-				env: input.env,
-				baseUrl,
-				topic: input.event.event,
-				getParams: () => input.event as Record<string, unknown>,
-				source: 'email-delivery-burst',
-				buildIdempotencyKey: (savedPackage) =>
-					buildEmailDeliveryBurstIdempotencyKey({
-						event: input.event,
-						packageId: savedPackage.id,
-					}),
-				actorTokenId: emailDeliveryBurstSubscriptionActorTokenId,
-				waitUntil: input.waitUntil,
-			})
+		env: input.env,
+		baseUrl,
+		topic: input.event.event,
+		getParams: () => input.event as Record<string, unknown>,
+		source: 'email-delivery-burst',
+		buildIdempotencyKey: (savedPackage) =>
+			buildEmailDeliveryBurstIdempotencyKey({
+				event: input.event,
+				packageId: savedPackage.id,
+			}),
+		actorTokenId: emailDeliveryBurstSubscriptionActorTokenId,
+		waitUntil: input.waitUntil,
+	})
 })

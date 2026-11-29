@@ -30,14 +30,17 @@ export const adoptAccountPackageFork = Effect.fn(
 			400,
 		)
 	}
-	const savedPackage = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, packageId)
+	const savedPackage = yield* getSavedPackageByIdInAnyOrg(
+		input.env.APP_DB,
+		packageId,
+	)
 	if (
 		!savedPackage ||
 		!(yield* viewerIsSavedPackageOrgOwner({
-				env: input.env,
-				viewer: input.user.mcpUser,
-				ownerId: savedPackage.userId,
-			}))
+			env: input.env,
+			viewer: input.user.mcpUser,
+			ownerId: savedPackage.userId,
+		}))
 	) {
 		return packageMutationResult(
 			{ ok: false, error: 'Package not found.' },
@@ -47,11 +50,11 @@ export const adoptAccountPackageFork = Effect.fn(
 	const ownerUserId = savedPackage.userId
 	const attempt = yield* Effect.gen(function* () {
 		yield* adoptCommunityFork({
-				env: input.env,
-				userId: ownerUserId,
-				packageId,
-				reviewSummary: input.reviewNote.trim(),
-			})
+			env: input.env,
+			userId: ownerUserId,
+			packageId,
+			reviewSummary: input.reviewNote.trim(),
+		})
 
 		return { kind: 'continue' } as const
 	}).pipe(

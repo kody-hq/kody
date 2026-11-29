@@ -132,10 +132,10 @@ export const planOptInCredentialFields = Effect.fn(
 	const touchesSecurityFields = inject !== undefined || placement !== undefined
 	const existing = touchesSecurityFields
 		? yield* readStoredCredentialPlacement({
-					db: ctx.env.APP_DB,
-					orgId,
-					name: input.input.name.trim(),
-				})
+				db: ctx.env.APP_DB,
+				orgId,
+				name: input.input.name.trim(),
+			})
 		: null
 	const plan = yield* planOptInCredentialFieldsForOrg({
 		db: ctx.env.APP_DB,
@@ -214,10 +214,10 @@ export const planOptInCredentialFieldsForOrg = Effect.fn(
 		)
 	}
 	const existing = yield* readStoredCredentialPlacement({
-			db: input.db,
-			orgId,
-			name,
-		})
+		db: input.db,
+		orgId,
+		name,
+	})
 	if (touchesFields && !hasValue) {
 		if (!existing) {
 			return yield* Effect.fail(
@@ -411,16 +411,16 @@ export const applyCredentialFieldsOnly = Effect.fn(
 	plan: Extract<OptInCredentialPlan, { mode: 'fields-only' }>,
 ): Effect.fn.Return<CredentialReport, unknown> {
 	const updated = yield* updateCredentialFields({
-			db: ctx.env.APP_DB,
-			orgId: ownerIdFromCaller(ctx.callerContext),
-			credentialId: plan.credentialId,
-			update: plan.update,
-			placementOrigin: 'explicit',
-			audit: orgAuditWriterFromRequest(
-				ctx.env,
-				requireMcpRequest(ctx.callerContext),
-			),
-		})
+		db: ctx.env.APP_DB,
+		orgId: ownerIdFromCaller(ctx.callerContext),
+		credentialId: plan.credentialId,
+		update: plan.update,
+		placementOrigin: 'explicit',
+		audit: orgAuditWriterFromRequest(
+			ctx.env,
+			requireMcpRequest(ctx.callerContext),
+		),
+	})
 	return {
 		kind: plan.kind,
 		provider: updated.provider,

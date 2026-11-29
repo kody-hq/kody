@@ -171,12 +171,12 @@ export const loadPlanTransferPageData = Effect.fn(
 		}
 	} else if (selected && !transferOpen) {
 		const result = yield* previewPlanTransfer({
-					env,
-					actorUserId: userId,
-					sourceOrgId: org.id,
-					targetOrgId: selected.id,
-					targetInterval: interval,
-				})
+			env,
+			actorUserId: userId,
+			sourceOrgId: org.id,
+			targetOrgId: selected.id,
+			targetInterval: interval,
+		})
 		if (result.ok) preview = result.preview
 		else blocked = { reason: result.reason, message: result.message }
 	}
@@ -265,15 +265,15 @@ export const startWebsitePlanTransfer = Effect.fn(
 		)
 	}
 	const result = yield* startPlanTransfer({
-				env,
-				actorUserId: user.mcpUser.userId,
-				actorEmail: user.email ?? null,
-				transferId,
-				sourceOrgId: access.org.id,
-				targetOrgId: target.id,
-				targetInterval: interval,
-				origin: new URL(request.url).origin,
-			})
+		env,
+		actorUserId: user.mcpUser.userId,
+		actorEmail: user.email ?? null,
+		transferId,
+		sourceOrgId: access.org.id,
+		targetOrgId: target.id,
+		targetInterval: interval,
+		origin: new URL(request.url).origin,
+	})
 	if (!result.ok) {
 		return operationResult({ ok: false as const, error: result.message }, 409)
 	}
@@ -354,9 +354,9 @@ export const retryWebsitePlanTransfer = Effect.fn(
 		)
 	}
 	const row = yield* advancePlanTransfer({
-				env: input.env,
-				transferId: resolved.row.id,
-			})
+		env: input.env,
+		transferId: resolved.row.id,
+	})
 	return operationResult({ ok: true as const, status: row?.status ?? null })
 })
 
@@ -377,10 +377,10 @@ export const cancelWebsitePlanTransfer = Effect.fn(
 		)
 	}
 	const result = yield* cancelPlanTransfer({
-				env: input.env,
-				actorUserId: input.user.mcpUser.userId,
-				transferId: resolved.row.id,
-			})
+		env: input.env,
+		actorUserId: input.user.mcpUser.userId,
+		transferId: resolved.row.id,
+	})
 	if (!result.ok) {
 		return operationResult(
 			{

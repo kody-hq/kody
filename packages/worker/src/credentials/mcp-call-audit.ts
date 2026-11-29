@@ -150,14 +150,14 @@ export function scheduleMcpCallAudit(input: {
 									new Error('AUDIT_DB binding is not configured.'),
 								)
 							yield* logOrgAuditEvent({
-									db,
-									...event,
-									actorUserId: request?.actor?.userId ?? null,
-									actorUsername: request?.actor?.username ?? null,
-									credentialKind: request?.credential.kind ?? null,
-									credentialId: request?.credential.id ?? null,
-									details,
-								})
+								db,
+								...event,
+								actorUserId: request?.actor?.userId ?? null,
+								actorUsername: request?.actor?.username ?? null,
+								credentialKind: request?.credential.kind ?? null,
+								credentialId: request?.credential.id ?? null,
+								details,
+							})
 						})().pipe(
 							Effect.catch((error) =>
 								Effect.sync(() => {

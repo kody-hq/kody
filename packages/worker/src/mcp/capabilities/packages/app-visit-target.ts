@@ -46,17 +46,18 @@ const resolveRequestedApp = Effect.fn('app-visit-target.resolveRequestedApp')(
 		const { app } = args
 		if (app !== undefined) {
 			const address = yield* resolveAppAddress({
-					env: ctx.env,
-					address: app,
-					appBaseUrl: ctx.callerContext.baseUrl,
-				})
+				env: ctx.env,
+				address: app,
+				appBaseUrl: ctx.callerContext.baseUrl,
+			})
 			return { ...address, label: `at "${args.app}"` }
 		}
 		const label = `with package_id "${args.package_id}"`
-		const saved = yield* getSavedPackageByIdInAnyOrg(ctx.env.APP_DB, args.package_id ?? '')
-		const org = saved
-			? yield* getOrgById(ctx.env.APP_DB, saved.userId)
-			: null
+		const saved = yield* getSavedPackageByIdInAnyOrg(
+			ctx.env.APP_DB,
+			args.package_id ?? '',
+		)
+		const org = saved ? yield* getOrgById(ctx.env.APP_DB, saved.userId) : null
 		if (!saved || !org) return yield* Effect.fail(appNotFound(label))
 		return {
 			ownerHandle: org.slug,
@@ -127,11 +128,11 @@ export const resolveAppVisitTarget = Effect.fn(
 	const restPathOnly = restPath.split(/[?#]/, 1)[0] || '/'
 
 	const visit = yield* authorizeAppVisit({
-			env: ctx.env,
-			callerRequest,
-			ownerHandle: requested.ownerHandle,
-			appSlug: requested.appSlug,
-		})
+		env: ctx.env,
+		callerRequest,
+		ownerHandle: requested.ownerHandle,
+		appSlug: requested.appSlug,
+	})
 	if (visit.kind === 'not-found')
 		return yield* Effect.fail(appNotFound(requested.label))
 	if (visit.kind === 'forbidden') {

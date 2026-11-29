@@ -75,10 +75,10 @@ const loadDependencyStamps = Effect.fn(
 		(packageName) =>
 			Effect.gen(function* () {
 				const resolution = yield* resolveSavedPackageImport({
-						db: input.env.APP_DB,
-						userId: input.userId,
-						specifier: { packageName, exportName: '.' },
-					})
+					db: input.env.APP_DB,
+					userId: input.userId,
+					specifier: { packageName, exportName: '.' },
+				})
 				if (!resolution?.row.sourceId) return null
 				return resolution
 			}),
@@ -93,7 +93,9 @@ const loadDependencyStamps = Effect.fn(
 	const [singleId] = sourceIds
 	const sourceRows =
 		sourceIds.length === 1 && singleId
-			? yield* getEntitySourceById(input.env.APP_DB, singleId).pipe(Effect.map((row) => (row ? [row] : [])))
+			? yield* getEntitySourceById(input.env.APP_DB, singleId).pipe(
+					Effect.map((row) => (row ? [row] : [])),
+				)
 			: yield* listEntitySourcesByIds(input.env.APP_DB, sourceIds)
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
 	const deps = yield* Effect.forEach(
@@ -104,10 +106,10 @@ const loadDependencyStamps = Effect.fn(
 				const publishedCommit = source?.published_commit
 				if (!publishedCommit) return null
 				const stored = yield* readPublishedCredentialStamp({
-						env: input.env,
-						sourceId: resolution.row.sourceId,
-						publishedCommit,
-					})
+					env: input.env,
+					sourceId: resolution.row.sourceId,
+					publishedCommit,
+				})
 				if (!isStoredCredentialStamp(stored)) {
 					// Pre-stamp dependency: pin an empty stamp hash so the root
 					// still records the published commit. Phase 2 republish fills
@@ -156,10 +158,10 @@ export const storePublishedCredentialStamp = Effect.fn(
 		})
 		const scanned = yield* scanCredentialStamp(files, {
 			secretProviders: yield* resolveSecretProviderSlots({
-					env: input.env,
-					userId: input.source.user_id,
-					files,
-				}),
+				env: input.env,
+				userId: input.source.user_id,
+				files,
+			}),
 		})
 		const merged = mergeCredentialStampIntoManifestFiles(files, scanned.keys)
 		const depStamps = yield* loadDependencyStamps({
@@ -173,11 +175,11 @@ export const storePublishedCredentialStamp = Effect.fn(
 			depStamps,
 		})
 		yield* writePublishedCredentialStamp({
-				env: input.env,
-				sourceId: input.source.id,
-				publishedCommit: input.publishedCommit,
-				stamp,
-			})
+			env: input.env,
+			sourceId: input.source.id,
+			publishedCommit: input.publishedCommit,
+			stamp,
+		})
 		return { stamp, files: merged.files }
 	}).pipe(
 		Effect.catchCauseIf(

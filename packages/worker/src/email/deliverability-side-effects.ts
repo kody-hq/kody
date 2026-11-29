@@ -286,9 +286,9 @@ export const applyDeliverabilitySideEffectsOnce = Effect.fn(
 		}
 		const cooldown = yield* prepareEmailRecipientCooldownUpsert(failure)
 		const providers = yield* prepareRejectingProviderUpserts({
-				...failure,
-				fetchImpl: input.fetchImpl,
-			})
+			...failure,
+			fetchImpl: input.fetchImpl,
+		})
 		yield* d1(
 			'deliverability-side-effects.applyDeliverabilitySideEffectsOnce.batch',
 			() =>
@@ -369,16 +369,16 @@ export const applyDeliverabilitySideEffects = Effect.fn(
 			? {
 					ownsEvent: () =>
 						transactionalDeliveryCursorMatches({
-								db: input.db,
-								providerMessageId: confirmCursor.providerMessageId,
-								status: confirmCursor.status,
-								at: confirmCursor.at,
-							}),
+							db: input.db,
+							providerMessageId: confirmCursor.providerMessageId,
+							status: confirmCursor.status,
+							at: confirmCursor.at,
+						}),
 					deliveredWon: () =>
 						transactionalDeliveryCursorIsDelivered({
-								db: input.db,
-								providerMessageId: confirmCursor.providerMessageId,
-							}),
+							db: input.db,
+							providerMessageId: confirmCursor.providerMessageId,
+						}),
 				}
 			: undefined)
 	const cursorStillOwnsEvent = Effect.fn(
@@ -392,49 +392,49 @@ export const applyDeliverabilitySideEffects = Effect.fn(
 
 		if (input.deliveryStatus === 'delivered') {
 			yield* clearEmailRecipientCooldown({
-					db: input.db,
-					recipient: input.recipient,
-				})
+				db: input.db,
+				recipient: input.recipient,
+			})
 			yield* clearRejectingProvidersForRecipient({
-					db: input.db,
-					recipient: input.recipient,
-					now,
-					fetchImpl: input.fetchImpl,
-				})
+				db: input.db,
+				recipient: input.recipient,
+				now,
+				fetchImpl: input.fetchImpl,
+			})
 			yield* clearRecipientSuppression({
-					db: input.db,
-					recipient: input.recipient,
-				})
+				db: input.db,
+				recipient: input.recipient,
+			})
 			return
 		}
 
 		yield* recordEmailRecipientCooldown({
-				db: input.db,
-				recipient: input.recipient,
-				status: input.deliveryStatus,
-				smtpResponse: input.smtpResponse,
-				smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
-				now,
-			})
+			db: input.db,
+			recipient: input.recipient,
+			status: input.deliveryStatus,
+			smtpResponse: input.smtpResponse,
+			smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
+			now,
+		})
 		yield* recordRejectingProvidersForRecipient({
-				db: input.db,
-				recipient: input.recipient,
-				status: input.deliveryStatus,
-				smtpResponse: input.smtpResponse,
-				smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
-				now,
-				fetchImpl: input.fetchImpl,
-			})
+			db: input.db,
+			recipient: input.recipient,
+			status: input.deliveryStatus,
+			smtpResponse: input.smtpResponse,
+			smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
+			now,
+			fetchImpl: input.fetchImpl,
+		})
 		if (input.recordVerificationSuppression) {
 			yield* recordVerificationRecipientHardBounce({
-					db: input.db,
-					recipient: input.recipient,
-					status: input.deliveryStatus,
-					smtpResponse: input.smtpResponse,
-					smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
-					smtpStatusCode: input.smtpStatusCode,
-					now,
-				})
+				db: input.db,
+				recipient: input.recipient,
+				status: input.deliveryStatus,
+				smtpResponse: input.smtpResponse,
+				smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
+				smtpStatusCode: input.smtpStatusCode,
+				now,
+			})
 		}
 
 		// A newer delivered event may have claimed the cursor while we were
@@ -446,19 +446,19 @@ export const applyDeliverabilitySideEffects = Effect.fn(
 			(yield* guard.deliveredWon())
 		) {
 			yield* clearEmailRecipientCooldown({
-					db: input.db,
-					recipient: input.recipient,
-				})
+				db: input.db,
+				recipient: input.recipient,
+			})
 			yield* clearRejectingProvidersForRecipient({
-					db: input.db,
-					recipient: input.recipient,
-					now,
-					fetchImpl: input.fetchImpl,
-				})
+				db: input.db,
+				recipient: input.recipient,
+				now,
+				fetchImpl: input.fetchImpl,
+			})
 			yield* clearRecipientSuppression({
-					db: input.db,
-					recipient: input.recipient,
-				})
+				db: input.db,
+				recipient: input.recipient,
+			})
 		}
 	}).pipe(
 		Effect.catchCause((cause) =>

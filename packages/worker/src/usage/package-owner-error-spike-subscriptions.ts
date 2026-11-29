@@ -23,17 +23,17 @@ export const dispatchPackageOwnerErrorSpikeSubscriptionEvent = Effect.fn(
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	return yield* dispatchAdminPackageSubscriptionEvent({
-				env: input.env,
-				baseUrl,
-				topic: input.event.event,
-				getParams: () => input.event as Record<string, unknown>,
-				source: 'package-owner-error-spike',
-				buildIdempotencyKey: (savedPackage) =>
-					buildPackageOwnerErrorSpikeIdempotencyKey({
-						event: input.event,
-						packageId: savedPackage.id,
-					}),
-				actorTokenId: packageOwnerErrorSpikeSubscriptionActorTokenId,
-				waitUntil: input.waitUntil,
-			})
+		env: input.env,
+		baseUrl,
+		topic: input.event.event,
+		getParams: () => input.event as Record<string, unknown>,
+		source: 'package-owner-error-spike',
+		buildIdempotencyKey: (savedPackage) =>
+			buildPackageOwnerErrorSpikeIdempotencyKey({
+				event: input.event,
+				packageId: savedPackage.id,
+			}),
+		actorTokenId: packageOwnerErrorSpikeSubscriptionActorTokenId,
+		waitUntil: input.waitUntil,
+	})
 })

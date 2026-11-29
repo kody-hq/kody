@@ -22,9 +22,9 @@ export const listPublisherEnablementGaps = Effect.fn(
 	publisherUserId: PersonId
 }): Effect.fn.Return<Array<EnablementHintTrigger>, unknown> {
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.ownerUserId,
-			packageId: input.packageId,
-		})
+		userId: input.ownerUserId,
+		packageId: input.packageId,
+	})
 	if (!savedPackage) return []
 	const triggers = yield* listDeclaredTriggers({
 		env: input.env,

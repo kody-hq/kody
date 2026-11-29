@@ -166,10 +166,10 @@ export const webhookDeliveryListCapability = defineDomainCapability(
 				const webhookName = args.webhookName.trim()
 				const packageIdOrKodyId = (args.packageId ?? args.kodyId ?? '').trim()
 				const savedPackage = yield* resolveSavedPackage({
-						db: ctx.env.APP_DB,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						packageIdOrKodyId,
-					})
+					db: ctx.env.APP_DB,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					packageIdOrKodyId,
+				})
 				if (!savedPackage) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -178,16 +178,16 @@ export const webhookDeliveryListCapability = defineDomainCapability(
 					)
 				}
 				yield* authorize(
-						{ env: ctx.env, request: ctx.callerContext.request },
-						'package:read',
-						packageResource(savedPackage),
-					)
+					{ env: ctx.env, request: ctx.callerContext.request },
+					'package:read',
+					packageResource(savedPackage),
+				)
 				const mint = yield* getWebhookEndpointByKey({
-						db: ctx.env.APP_DB,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						packageId: savedPackage.id,
-						webhookName,
-					})
+					db: ctx.env.APP_DB,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					packageId: savedPackage.id,
+					webhookName,
+				})
 				if (!mint) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -197,15 +197,15 @@ export const webhookDeliveryListCapability = defineDomainCapability(
 				}
 				const limit = args.limit ?? 25
 				const page = yield* listRunRecords({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						filter: {
-							surface: 'webhook',
-							packageId: savedPackage.id,
-							name: webhookName,
-						},
-						limit,
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					filter: {
+						surface: 'webhook',
+						packageId: savedPackage.id,
+						name: webhookName,
+					},
+					limit,
+				})
 				const deliveries = page.runs.map(toDeliveryFromRunRecord)
 				return { deliveries }
 			})

@@ -347,12 +347,12 @@ const debitOneWallet = Effect.fn('credit-debits.debitOneWallet')(
 						recipient: typeof target,
 					) {
 						yield* sendCreditLowBalanceEmail({
-									env: input.env,
-									email: recipient.email,
-									userId: recipient.userId,
-									balanceMicroUsd: nextBalance,
-									now: input.now,
-								})
+							env: input.env,
+							email: recipient.email,
+							userId: recipient.userId,
+							balanceMicroUsd: nextBalance,
+							now: input.now,
+						})
 					})(target),
 			}).pipe(
 				Effect.catch((failure) =>

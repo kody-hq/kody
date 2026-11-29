@@ -52,12 +52,12 @@ export const loadProfilesPage = createServerFn({ method: 'GET' })
 					returnTo: pathname + search,
 				})
 				const payload = yield* loadProfilesPageData({
-						env: bindings,
-						request,
-						user,
-						orgSlug: data.orgSlug,
-						allMembers: data.members === 'all',
-					})
+					env: bindings,
+					request,
+					user,
+					orgSlug: data.orgSlug,
+					allMembers: data.members === 'all',
+				})
 				if ('notFound' in payload) return yield* Effect.fail(notFound())
 				return {
 					payload,
@@ -109,12 +109,12 @@ export const createProfile = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* createProfileForUser({
-								...input,
-								name: data.name,
-								parentProfileId: data.parentProfileId,
-								expiresAt: data.expiresAt,
-								grants: data.grants,
-							})
+							...input,
+							name: data.name,
+							parentProfileId: data.parentProfileId,
+							expiresAt: data.expiresAt,
+							grants: data.grants,
+						})
 					}),
 				)
 			}),
@@ -133,10 +133,10 @@ export const shortenProfileExpiry = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* shortenProfileExpiryForUser({
-								...input,
-								profileId: data.profileId,
-								expiresAt: data.expiresAt,
-							})
+							...input,
+							profileId: data.profileId,
+							expiresAt: data.expiresAt,
+						})
 					}),
 				)
 			}),
@@ -154,7 +154,10 @@ export const revokeProfile = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* revokeProfileForUser({ ...input, profileId: data.profileId })
+						return yield* revokeProfileForUser({
+							...input,
+							profileId: data.profileId,
+						})
 					}),
 				)
 			}),
@@ -173,10 +176,10 @@ export const grantProfileAccess = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* grantProfileAccessForUser({
-								...input,
-								profileId: data.profileId,
-								grant: data.grant,
-							})
+							...input,
+							profileId: data.profileId,
+							grant: data.grant,
+						})
 					}),
 				)
 			}),
@@ -194,7 +197,10 @@ export const revokeProfileGrant = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* revokeProfileGrantForUser({ ...input, grantId: data.grantId })
+						return yield* revokeProfileGrantForUser({
+							...input,
+							grantId: data.grantId,
+						})
 					}),
 				)
 			}),
@@ -221,12 +227,12 @@ export const createProfileToken = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* createProfileTokenForUser({
-								...input,
-								profileId: data.profileId,
-								name: data.name,
-								scopes: data.scopes,
-								lifetime: data.lifetime,
-							})
+							...input,
+							profileId: data.profileId,
+							name: data.name,
+							scopes: data.scopes,
+							lifetime: data.lifetime,
+						})
 					}),
 				)
 			}),
@@ -244,7 +250,10 @@ export const revokeProfileToken = createServerFn({ method: 'POST' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* revokeProfileTokenForUser({ ...input, tokenId: data.tokenId })
+						return yield* revokeProfileTokenForUser({
+							...input,
+							tokenId: data.tokenId,
+						})
 					}),
 				)
 			}),

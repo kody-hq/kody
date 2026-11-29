@@ -34,10 +34,10 @@ const ownerIdForMcpServerLogo = Effect.fn(
 				const slug = orgSlugFromOrgOwnedPath(refererUrl.pathname)
 				if (slug) {
 					const binding = yield* loadOrgBindingForSlug(
-								input.env.APP_DB,
-								input.user.mcpUser.userId,
-								slug,
-							)
+						input.env.APP_DB,
+						input.user.mcpUser.userId,
+						slug,
+					)
 					if (binding) return { value: binding.org.id }
 				}
 			}
@@ -78,23 +78,23 @@ export function createMcpServerLogoHandler(env: Env) {
 				}
 				const userId = yield* ownerIdForMcpServerLogo({ env, user, request })
 				const server = yield* getMcpServerSettingById({
-							env,
-							userId,
-							id: params.serverId,
-						})
+					env,
+					userId,
+					id: params.serverId,
+				})
 				if (!server?.logoKey) {
 					return new Response('Not found', { status: 404 as const })
 				}
 				const logo = yield* loadFittedMcpServerLogo({
-							db: env.APP_DB,
-							env,
-							userId,
-							serverId: server.id,
-							logoKey: server.logoKey!,
-							logoContentType: server.logoContentType,
-							logoSource: server.logoSource,
-							faviconSourceHost: server.faviconSourceHost,
-						})
+					db: env.APP_DB,
+					env,
+					userId,
+					serverId: server.id,
+					logoKey: server.logoKey!,
+					logoContentType: server.logoContentType,
+					logoSource: server.logoSource,
+					faviconSourceHost: server.faviconSourceHost,
+				})
 				if (!logo) {
 					return new Response('Not found', { status: 404 as const })
 				}

@@ -61,10 +61,10 @@ export const loadSignupChooseUsernamePage = createServerFn({
 				setAuthSessionSecret(appEnv.COOKIE_SECRET)
 				setOauthPendingSignupSecret(appEnv.COOKIE_SECRET)
 				const result = yield* loadOauthPendingSignupPage({
-						env: appEnv,
-						request: getRequest(),
-						fallbackRedirectTo: data.redirectTo,
-					})
+					env: appEnv,
+					request: getRequest(),
+					fallbackRedirectTo: data.redirectTo,
+				})
 				if (!result.ok) {
 					if ('clearCookie' in result && result.clearCookie) {
 						setResponseHeader('Set-Cookie', result.clearCookie)

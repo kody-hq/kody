@@ -183,17 +183,17 @@ const analyticsSawAnyHostCalls = Effect.fn(
 		return false
 	}
 	const rows = yield* queryAnalyticsEngineSql<{ calls?: number | string }>({
-			accountId,
-			apiToken,
-			baseUrl:
-				env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com',
-			query: `SELECT SUM(_sample_interval) AS calls
+		accountId,
+		apiToken,
+		baseUrl:
+			env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com',
+		query: `SELECT SUM(_sample_interval) AS calls
 FROM ${resolveJwtSignAnyHostDataset(env)}
 WHERE blob1 = '${jwtSignAnyHostEventKinds.sealed}'
 	AND blob2 = '${caller.ownerId}'
 	AND blob3 = '${caller.packageId}'
 	AND timestamp > NOW() - INTERVAL '${grandfatherLookbackDays}' DAY`,
-		})
+	})
 	return Number(rows[0]?.calls ?? 0) > 0
 })
 

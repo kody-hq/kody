@@ -53,7 +53,9 @@ const countComputedImports = Effect.fn(
 	'package-app-capability-closure.countComputedImports',
 )(function* (source: string) {
 	return yield* Effect.gen(function* () {
-		return (yield* collectModuleImportNodes(source)).dynamicImportExpressions.filter((node) => node.literalSpecifier == null)
+		return (yield* collectModuleImportNodes(
+			source,
+		)).dynamicImportExpressions.filter((node) => node.literalSpecifier == null)
 			.length
 	}).pipe(
 		Effect.catchCause(() =>
@@ -155,10 +157,7 @@ export const scanPackageAppImportClosure = Effect.fn(
 			if (visitedModules.has(key)) continue
 			visitedModules.add(key)
 			const source = dependency.files[path]
-			const parsed =
-				source == null
-					? null
-					: yield* parseModule(source)
+			const parsed = source == null ? null : yield* parseModule(source)
 			if (source == null || !parsed) {
 				unresolvedImports += 1
 				continue

@@ -41,15 +41,15 @@ const dispatch = Effect.fn('session-analytics.weekly.dispatch')(function* (
 ) {
 	yield* Effect.gen(function* () {
 		yield* dispatchAdminPackageSubscriptionEvent({
-				env,
-				baseUrl: getAppBaseUrl({ env }),
-				topic: event.event,
-				getParams: () => event as Record<string, unknown>,
-				source: 'session-analytics',
-				buildIdempotencyKey: (savedPackage) =>
-					`${event.event}:${key}:${savedPackage.id}`,
-				actorTokenId: sessionAnalyticsEventActorTokenId,
-			})
+			env,
+			baseUrl: getAppBaseUrl({ env }),
+			topic: event.event,
+			getParams: () => event as Record<string, unknown>,
+			source: 'session-analytics',
+			buildIdempotencyKey: (savedPackage) =>
+				`${event.event}:${key}:${savedPackage.id}`,
+			actorTokenId: sessionAnalyticsEventActorTokenId,
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.sync(() => {

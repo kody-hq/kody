@@ -21,53 +21,57 @@ export const serveNativeDocument = Effect.fn(
 			new Error('Document cache requires its request nonce'),
 		)
 	const env = getStartRequestEnv()
-	const router = yield* // effect-check: allow TanStack router getter may resolve asynchronously.
+	const router = yield* (
+		// effect-check: allow TanStack router getter may resolve asynchronously.
 		Effect.tryPromise({
 			try: () => Promise.resolve(getRouterInstance()),
 			catch: (cause) => cause,
 		})
+	)
 	const policy = anonymousDocumentCachePolicy(
 		router,
 		new URL(request.url).pathname,
 	)
 	let source: Response | undefined
 	const result = yield* serveAnonymousHtmlFromCache(
-			request,
-			env,
-			{
-				waitUntil: (promise) => {
-					void deferWork('anonymous-document-cache-write-failed', () => promise)
-				},
+		request,
+		env,
+		{
+			waitUntil: (promise) => {
+				void deferWork('anonymous-document-cache-write-failed', () => promise)
 			},
-			() =>
-				runEdge(
-					Effect.gen(function* () {
-						const sourceResponse = yield* // effect-check: allow TanStack route continuation returns a Promise.
-							Effect.tryPromise({ try: next, catch: (cause) => cause })
-						source = sourceResponse
-						const response = secureNativeResponse(
-							request,
-							sourceResponse,
-							env,
-							context.nonce,
-							context.documentFailure,
-							policy,
-						)
-						// Event cookies are merged after route middleware. They disqualify every
-						// content type, including text indexes with an existing public policy.
-						if (getResponseHeaders().has('Set-Cookie'))
-							response.headers.set('Cache-Control', 'no-store')
-						return response
-					}),
-				),
-			{
-				policy:
-					context.documentFailure || getResponseHeaders().has('Set-Cookie')
-						? undefined
-						: policy,
-				nonce: context.nonce,
-			},
-		)
+		},
+		() =>
+			runEdge(
+				Effect.gen(function* () {
+					const sourceResponse = yield* (
+						// effect-check: allow TanStack route continuation returns a Promise.
+						Effect.tryPromise({ try: next, catch: (cause) => cause })
+					)
+					source = sourceResponse
+					const response = secureNativeResponse(
+						request,
+						sourceResponse,
+						env,
+						context.nonce,
+						context.documentFailure,
+						policy,
+					)
+					// Event cookies are merged after route middleware. They disqualify every
+					// content type, including text indexes with an existing public policy.
+					if (getResponseHeaders().has('Set-Cookie'))
+						response.headers.set('Cache-Control', 'no-store')
+					return response
+				}),
+			),
+		{
+			policy:
+				context.documentFailure || getResponseHeaders().has('Set-Cookie')
+					? undefined
+					: policy,
+			nonce: context.nonce,
+		},
+	)
 	// Cloning for cache storage tees the SSR body. Tell Start that the returned
 	// branch still owns its stream, otherwise middleware replacement disposes it.
 	return source?.body && result.body

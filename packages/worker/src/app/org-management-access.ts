@@ -55,10 +55,10 @@ export const resolveOrgManagementAccess = Effect.fn(
 }): Effect.fn.Return<OrgManagementAccess, unknown> {
 	const resolution = input.orgSlug
 		? ((yield* loadOrgBindingForSlug(
-					input.env.APP_DB,
-					input.user.mcpUser.userId,
-					input.orgSlug!,
-				)) ?? 'denied')
+				input.env.APP_DB,
+				input.user.mcpUser.userId,
+				input.orgSlug!,
+			)) ?? 'denied')
 		: yield* loadRequestOrgResolution(
 				input.request,
 				input.env,
@@ -76,9 +76,9 @@ export const resolveOrgManagementAccess = Effect.fn(
 	{
 		const outcome1 = yield* Effect.gen(function* () {
 			yield* authorize(
-					{ env: input.env, request: input.user.request },
-					input.permission,
-				)
+				{ env: input.env, request: input.user.request },
+				input.permission,
+			)
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {

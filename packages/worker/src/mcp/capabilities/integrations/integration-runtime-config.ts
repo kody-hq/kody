@@ -56,11 +56,11 @@ const readGrantedPersonalConfig: (input: {
 	const request = callerContext.request ?? null
 	const orgId = ownerIdFromCaller(callerContext)
 	const lookup = yield* findIntegrationLookupByName({
-			env,
-			orgId,
-			actor: request,
-			name,
-		})
+		env,
+		orgId,
+		actor: request,
+		name,
+	})
 	if (lookup.owner !== 'personal' || !lookup.credentialId) return null
 	requireMcpUser(callerContext)
 	yield* assertCallerCanAccessCapability(callerContext, input.integrationGet, {
@@ -72,12 +72,12 @@ const readGrantedPersonalConfig: (input: {
 				// The gateway resolver's personal checks: integration:use token scope,
 				// live grant to the run org, actor is the owner, live org binding.
 				yield* authorizePersonalIntegrationLookup({
-						env,
-						orgId,
-						actor: request,
-						credentialId: lookup.credentialId,
-						name,
-					})
+					env,
+					orgId,
+					actor: request,
+					credentialId: lookup.credentialId,
+					name,
+				})
 			}),
 		)
 		if (Exit.isFailure(tryExit)) {
@@ -92,12 +92,12 @@ const readGrantedPersonalConfig: (input: {
 		}
 	}
 	yield* assertCanUseIntegration({
-			env,
-			baseUrl: callerContext.baseUrl,
-			userId: lookup.ownerId,
-			name,
-			packageId: input.packageStamp?.packageId ?? null,
-		})
+		env,
+		baseUrl: callerContext.baseUrl,
+		userId: lookup.ownerId,
+		name,
+		packageId: input.packageStamp?.packageId ?? null,
+	})
 	return toRuntimeConfig(
 		yield* getIntegration({ env, userId: lookup.ownerId, name }),
 	)

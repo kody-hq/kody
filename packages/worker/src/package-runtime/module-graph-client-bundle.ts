@@ -314,11 +314,11 @@ function createClientWasmExternalReader(input: {
 				}
 				const env = input.env
 				const files = yield* loadPackageWasmExternalFiles({
-						env,
-						externals: [external],
-						scope,
-						side: 'client',
-					})
+					env,
+					externals: [external],
+					scope,
+					side: 'client',
+				})
 				const content = files[external.path]
 				return content == null
 					? undefined

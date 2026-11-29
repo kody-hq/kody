@@ -79,8 +79,8 @@ export const readFileStorageCredentials = createServerFn({ method: 'GET' })
 					(context) =>
 						Effect.gen(function* () {
 							return yield* listFileStorageCredentialNames(
-									websiteCapabilityContext(context),
-								)
+								websiteCapabilityContext(context),
+							)
 						}),
 				)
 			}),
@@ -120,9 +120,9 @@ export const setFileStorage = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return yield* Effect.map(
 								configureFileStorage(
-										websiteCapabilityContext(context),
-										data.configuration,
-									),
+									websiteCapabilityContext(context),
+									data.configuration,
+								),
 								(result) => fileStorageStatusSchema.parse(result),
 							)
 						}),

@@ -39,9 +39,7 @@ export function addInProcessExecuteBundleIsolates(
 						return structuredClone(
 							rebuildIsolate
 								? await rebuildIsolate(cloned)
-								: await runEdge(
-										runIsolatedModuleArtifactRebuild(env, cloned),
-									),
+								: await runEdge(runIsolatedModuleArtifactRebuild(env, cloned)),
 						)
 					},
 					async buildIsolatedExecuteBundle(

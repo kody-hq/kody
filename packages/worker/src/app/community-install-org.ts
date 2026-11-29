@@ -54,7 +54,11 @@ export const resolveCommunityInstallOwner = Effect.fn(
 		status: 404 as const,
 		error: `Organization @${orgSlug} was not found.`,
 	}
-	const binding = yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, orgSlug)
+	const binding = yield* loadOrgBindingForSlug(
+		env.APP_DB,
+		user.mcpUser.userId,
+		orgSlug,
+	)
 	if (!binding) return notFound
 	const callerContext = createMcpCallerContext({
 		baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),

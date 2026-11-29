@@ -248,22 +248,22 @@ export const updateCredentialHosts = Effect.fn(
 					)
 					.bind(JSON.stringify(after), now, credential.id, input.orgId)
 	const { changed } = yield* runAppDbBatchWithOrgAudit({
-			appDb: input.db,
-			audit: input.audit,
-			statements: [statement],
-			onlyIfChanged: true,
-			event: {
-				orgId: input.orgId,
-				action: 'credential.hosts_updated',
-				resourceType: 'credential',
-				resourceId: credential.id,
-				details: {
-					credentialKind: credential.kind,
-					name: credential.name,
-					hosts: { before: read.stored, after },
-				},
+		appDb: input.db,
+		audit: input.audit,
+		statements: [statement],
+		onlyIfChanged: true,
+		event: {
+			orgId: input.orgId,
+			action: 'credential.hosts_updated',
+			resourceType: 'credential',
+			resourceId: credential.id,
+			details: {
+				credentialKind: credential.kind,
+				name: credential.name,
+				hosts: { before: read.stored, after },
 			},
-		})
+		},
+	})
 	if (!changed) {
 		return yield* Effect.fail(
 			new McpCallerError('No credential with that id in this org.'),

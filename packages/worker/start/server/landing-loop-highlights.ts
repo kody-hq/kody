@@ -25,9 +25,7 @@ export const loadLandingLoopHighlights = createServerFn({
 				],
 				{ concurrency: 'unbounded' },
 			)
-			return (
-				(yield* highlightWalkthrough(getEnv(env), 'how-kody-works')) ?? {}
-			)
+			return (yield* highlightWalkthrough(getEnv(env), 'how-kody-works')) ?? {}
 		}),
 	),
 )

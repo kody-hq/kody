@@ -29,10 +29,10 @@ export const sessionBroadcastCapability = defineDomainCapability(
 					explicitPackageId: args.package_id,
 				})
 				const result = yield* realtime.realtime.broadcast({
-						data: args.data,
-						topic: args.topic ?? null,
-						facet: args.facet ?? null,
-					})
+					data: args.data,
+					topic: args.topic ?? null,
+					facet: args.facet ?? null,
+				})
 				const normalizedResult =
 					result && typeof result === 'object'
 						? (result as {

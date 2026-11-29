@@ -143,9 +143,7 @@ function collectTypeOnlyLocalNames(body: Array<unknown>) {
 
 const collectOwnExports = Effect.fn('module-export-names.collectOwnExports')(
 	function* (source: string) {
-		const parsed = yield* Effect.result(
-			parseModuleSource(source),
-		)
+		const parsed = yield* Effect.result(parseModuleSource(source))
 		if (parsed._tag === 'Failure') return null
 		const program: unknown = parsed.success
 		const names = new Set<string>()

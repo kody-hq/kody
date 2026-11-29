@@ -47,9 +47,12 @@ export function addInProcessPackageGraphIsolates(env: Env) {
 					async buildIsolatedLocalExecutePackageGraph(
 						input: IsolatedLocalExecutePackageGraphRequest,
 					) {
-		return await runEdge(
-			runIsolatedLocalExecutePackageGraphBuild(env, structuredClone(input)),
-		)
+						return await runEdge(
+							runIsolatedLocalExecutePackageGraphBuild(
+								env,
+								structuredClone(input),
+							),
+						)
 					},
 				}
 			},

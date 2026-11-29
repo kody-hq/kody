@@ -11,8 +11,7 @@ import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
 const sdkCall = <A>(
 	operation: string,
 	evaluate: () => PromiseLike<A> | A,
-): Effect.Effect<A, unknown> =>
-	durableObject(operation, evaluate)
+): Effect.Effect<A, unknown> => durableObject(operation, evaluate)
 import {
 	mcpReadSnapshotStorageKey,
 	projectMcpReadSnapshot,

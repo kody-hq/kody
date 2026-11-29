@@ -51,10 +51,10 @@ export function createOrgAvatarHandler(env: Env) {
 					const user = yield* readAuthenticatedAppUser(request, env)
 					const binding = user
 						? yield* loadOrgBindingForSlug(
-										env.APP_DB,
-										user.mcpUser.userId,
-										params.orgSlug,
-									)
+								env.APP_DB,
+								user.mcpUser.userId,
+								params.orgSlug,
+							)
 						: null
 					if (
 						!user ||
@@ -66,9 +66,9 @@ export function createOrgAvatarHandler(env: Env) {
 				}
 
 				const object = yield* getOrgAvatarObject({
-							env,
-							avatarKey: row.avatar_key!,
-						})
+					env,
+					avatarKey: row.avatar_key!,
+				})
 				if (!object) {
 					return new Response('Not found', { status: 404 as const })
 				}

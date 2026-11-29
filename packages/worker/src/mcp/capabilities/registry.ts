@@ -124,9 +124,9 @@ const loadEnabledMcpServerRefs = Effect.fn('registry.loadEnabledMcpServerRefs')(
 		// assertCanUseMcpServer enforces the grant at call time via the
 		// bundler stamp (secret-authority ALS), not via this listing filter.
 		const refs = yield* listEnabledMcpServerRefsCached({
-				env: input.env,
-				userId: input.userId,
-			}).pipe(Effect.catch(() => Effect.succeed([])))
+			env: input.env,
+			userId: input.userId,
+		}).pipe(Effect.catch(() => Effect.succeed([])))
 		return refs.map((ref) => ({
 			serverId: ref.serverId,
 			name: ref.name,
@@ -142,9 +142,9 @@ const loadMcpServerSnapshots = Effect.fn('registry.loadMcpServerSnapshots')(
 	}) {
 		if (input.refs.length === 0) return []
 		const hubSnapshot = yield* getCachedMcpClientHubSnapshot({
-				env: input.env,
-				userId: input.userId,
-			}).pipe(Effect.catch(() => Effect.succeed(null)))
+			env: input.env,
+			userId: input.userId,
+		}).pipe(Effect.catch(() => Effect.succeed(null)))
 		return input.refs.map(
 			(ref) =>
 				hubSnapshot?.servers.find(

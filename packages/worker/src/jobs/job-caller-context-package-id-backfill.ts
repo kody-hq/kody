@@ -129,9 +129,9 @@ export const backfillJobCallerContextPackageIds = Effect.fn(
 		getAppBaseUrl({ env: input.env as Env, requestUrl: null })
 
 	const page = yield* jobsData(input.env).listJobsPage({
-				afterId: cursor,
-				limit,
-			})
+		afterId: cursor,
+		limit,
+	})
 
 	const counts: JobCallerContextPackageIdBackfillCounts = {
 		scanned: page.length,
@@ -212,13 +212,15 @@ export const backfillJobCallerContextPackageIds = Effect.fn(
 					const updatedAt = new Date(
 						yield* Clock.currentTimeMillis,
 					).toISOString()
-					const didUpdate = yield* jobsData(input.env).updateJobCallerContextJson({
-								userId: ownerIdFromStored(orgId),
-								jobId,
-								expectedCallerContextJson: row.caller_context_json,
-								callerContextJson: serializeCallerContext(callerContext),
-								updatedAt,
-							})
+					const didUpdate = yield* jobsData(
+						input.env,
+					).updateJobCallerContextJson({
+						userId: ownerIdFromStored(orgId),
+						jobId,
+						expectedCallerContextJson: row.caller_context_json,
+						callerContextJson: serializeCallerContext(callerContext),
+						updatedAt,
+					})
 					if (!didUpdate) {
 						return yield* Effect.fail(
 							new Error(

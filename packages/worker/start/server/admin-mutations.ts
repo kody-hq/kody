@@ -51,7 +51,11 @@ export const setAdminGlobalFeatureFlag = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* setAdminGlobalFeatureFlag({ request, env, fields: data })
+						return yield* setAdminGlobalFeatureFlag({
+							request,
+							env,
+							fields: data,
+						})
 					}),
 				)
 			}),
@@ -73,7 +77,11 @@ export const setAdminFeatureFlagOverride = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* setAdminFeatureFlagOverride({ request, env, fields: data })
+						return yield* setAdminFeatureFlagOverride({
+							request,
+							env,
+							fields: data,
+						})
 					}),
 				)
 			}),
@@ -95,7 +103,11 @@ export const setAdminFeatureFlagOrgOverride = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* setAdminFeatureFlagOrgOverride({ request, env, fields: data })
+						return yield* setAdminFeatureFlagOrgOverride({
+							request,
+							env,
+							fields: data,
+						})
 					}),
 				)
 			}),
@@ -119,7 +131,11 @@ export const clearAdminFeatureFlagOrgOverride = createServerFn({
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* clearAdminFeatureFlagOrgOverride({ request, env, fields: data })
+						return yield* clearAdminFeatureFlagOrgOverride({
+							request,
+							env,
+							fields: data,
+						})
 					}),
 				)
 			}),
@@ -141,7 +157,11 @@ export const clearAdminFeatureFlagOverride = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* clearAdminFeatureFlagOverride({ request, env, fields: data })
+						return yield* clearAdminFeatureFlagOverride({
+							request,
+							env,
+							fields: data,
+						})
 					}),
 				)
 			}),
@@ -163,7 +183,11 @@ export const deleteAdminStaleFeatureFlag = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* deleteAdminStaleFeatureFlag({ request, env, fields: data })
+						return yield* deleteAdminStaleFeatureFlag({
+							request,
+							env,
+							fields: data,
+						})
 					}),
 				)
 			}),
@@ -186,10 +210,10 @@ export const addAdminReservedUsernames = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
 						return yield* addAdminReservedUsernames({
-								request,
-								env,
-								usernames: data.usernames,
-							})
+							request,
+							env,
+							usernames: data.usernames,
+						})
 					}),
 				)
 			}),
@@ -212,10 +236,10 @@ export const removeAdminReservedUsernames = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
 						return yield* removeAdminReservedUsernames({
-								request,
-								env,
-								usernames: data.usernames,
-							})
+							request,
+							env,
+							usernames: data.usernames,
+						})
 					}),
 				)
 			}),
@@ -271,7 +295,11 @@ export const deleteAdminProviderMark = createServerFn({ method: 'POST' })
 					)
 				return yield* withWebsiteMutation({}, ({ env, request }) =>
 					Effect.gen(function* () {
-						return yield* deleteAdminProviderMark({ env, request, slug: data.slug })
+						return yield* deleteAdminProviderMark({
+							env,
+							request,
+							slug: data.slug,
+						})
 					}),
 				)
 			}),
@@ -329,7 +357,11 @@ export const deleteAdminPlatformIntegration = createServerFn({ method: 'POST' })
 					)
 				return yield* withWebsiteMutation({}, ({ env, request }) =>
 					Effect.gen(function* () {
-						return yield* deleteAdminPlatformIntegration({ env, request, slug: data.slug })
+						return yield* deleteAdminPlatformIntegration({
+							env,
+							request,
+							slug: data.slug,
+						})
 					}),
 				)
 			}),
@@ -584,11 +616,11 @@ export const suspendAdminUser = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
 						return yield* setAdminUserSuspension({
-								env,
-								request,
-								...data,
-								suspended: true,
-							})
+							env,
+							request,
+							...data,
+							suspended: true,
+						})
 					}),
 				)
 			}),
@@ -610,11 +642,11 @@ export const unsuspendAdminUser = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
 						return yield* setAdminUserSuspension({
-								env,
-								request,
-								...data,
-								suspended: false,
-							})
+							env,
+							request,
+							...data,
+							suspended: false,
+						})
 					}),
 				)
 			}),
@@ -677,7 +709,11 @@ export const mintAdminUserVerificationUrl = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* mintAdminUserVerificationUrl({ env, request, ...data })
+						return yield* mintAdminUserVerificationUrl({
+							env,
+							request,
+							...data,
+						})
 					}),
 				)
 			}),
@@ -700,7 +736,11 @@ export const verifyAdminUserEmailDestination = createServerFn({
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* verifyAdminUserEmailDestination({ env, request, ...data })
+						return yield* verifyAdminUserEmailDestination({
+							env,
+							request,
+							...data,
+						})
 					}),
 				)
 			}),
@@ -749,11 +789,11 @@ export const adminCodemodRun = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
 						return yield* adminCodemodsRun({
-								env,
-								request,
-								url: new URL('/admin/codemods', request.url),
-								body: data,
-							})
+							env,
+							request,
+							url: new URL('/admin/codemods', request.url),
+							body: data,
+						})
 					}),
 				)
 			}),
@@ -782,11 +822,11 @@ export const adminCodemodRunStop = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
 						return yield* adminCodemodsRunStop({
-								env,
-								request,
-								url: new URL('/admin/codemods', request.url),
-								body: data,
-							})
+							env,
+							request,
+							url: new URL('/admin/codemods', request.url),
+							body: data,
+						})
 					}),
 				)
 			}),
@@ -874,7 +914,11 @@ export const reorderAdminAppStarters = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* reorderAdminAppStarters({ request, env, fields: data })
+						return yield* reorderAdminAppStarters({
+							request,
+							env,
+							fields: data,
+						})
 					}),
 				)
 			}),

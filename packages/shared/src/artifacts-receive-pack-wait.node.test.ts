@@ -21,29 +21,35 @@ test('FIFO gate runs waiters in arrival order', async () => {
 	let releaseFirst!: () => void
 
 	const first = runEdge(
-		withReceivePackGate(key, 5_000, () => Effect.gen(function* () {
-			order.push('a-start')
-			yield* Effect.callback<void>((resume) => {
-				releaseFirst = () => resume(Effect.void)
-				return Effect.void
-			})
-			order.push('a-end')
-			return 'a'
-		})),
+		withReceivePackGate(key, 5_000, () =>
+			Effect.gen(function* () {
+				order.push('a-start')
+				yield* Effect.callback<void>((resume) => {
+					releaseFirst = () => resume(Effect.void)
+					return Effect.void
+				})
+				order.push('a-end')
+				return 'a'
+			}),
+		),
 	)
 	// Ensure A holds before B/C enqueue.
 	await Promise.resolve()
 	const second = runEdge(
-		withReceivePackGate(key, 5_000, () => Effect.sync(() => {
-			order.push('b')
-			return 'b'
-		})),
+		withReceivePackGate(key, 5_000, () =>
+			Effect.sync(() => {
+				order.push('b')
+				return 'b'
+			}),
+		),
 	)
 	const third = runEdge(
-		withReceivePackGate(key, 5_000, () => Effect.sync(() => {
-			order.push('c')
-			return 'c'
-		})),
+		withReceivePackGate(key, 5_000, () =>
+			Effect.sync(() => {
+				order.push('c')
+				return 'c'
+			}),
+		),
 	)
 
 	releaseFirst()
@@ -75,18 +81,20 @@ test('busy wait retries until a non-busy response', async () => {
 			deadlineMs: Date.now() + 10_000,
 			backoffMs: [5, 5],
 			random: () => 1,
-			sleep: (ms) => Effect.sync(() => {
-				sleeps.push(ms)
-			}),
-			send: () => Effect.sync(() => {
-				attempts += 1
-				if (attempts < 3) {
-					return new Response('remote: artifacts_git_receive_pack_busy\n', {
-						status: 500,
-					})
-				}
-				return new Response('000eunpack ok\n0000', { status: 200 })
-			}),
+			sleep: (ms) =>
+				Effect.sync(() => {
+					sleeps.push(ms)
+				}),
+			send: () =>
+				Effect.sync(() => {
+					attempts += 1
+					if (attempts < 3) {
+						return new Response('remote: artifacts_git_receive_pack_busy\n', {
+							status: 500,
+						})
+					}
+					return new Response('000eunpack ok\n0000', { status: 200 })
+				}),
 			isBusy: (response, bodyText) =>
 				response.status >= 300 &&
 				bodyText.includes('artifacts_git_receive_pack_busy'),
@@ -108,10 +116,11 @@ test('busy wait does not retry unrelated upstream errors', async () => {
 	const result = await runEdge(
 		waitOutReceivePackBusy({
 			deadlineMs: Date.now() + 10_000,
-			send: () => Effect.sync(() => {
-				attempts += 1
-				return new Response('internal blowup', { status: 500 })
-			}),
+			send: () =>
+				Effect.sync(() => {
+					attempts += 1
+					return new Response('internal blowup', { status: 500 })
+				}),
 			isBusy: () => false,
 			readBusyBody: () => Effect.succeed('internal blowup'),
 		}),
@@ -211,14 +220,17 @@ test('busy wait retries HTTP 200 in-band busy results', async () => {
 			deadlineMs: Date.now() + 10_000,
 			backoffMs: [1],
 			sleep: () => Effect.void,
-			send: () => Effect.sync(() => {
-				attempts += 1
-				const body = attempts < 3 ? inBandBusyBody : success
-				return new Response(streamOf(body, 7), {
-					status: 200,
-					headers: { 'Content-Type': 'application/x-git-receive-pack-result' },
-				})
-			}),
+			send: () =>
+				Effect.sync(() => {
+					attempts += 1
+					const body = attempts < 3 ? inBandBusyBody : success
+					return new Response(streamOf(body, 7), {
+						status: 200,
+						headers: {
+							'Content-Type': 'application/x-git-receive-pack-result',
+						},
+					})
+				}),
 			isBusy: () => false,
 			readBusyBody: () =>
 				Effect.fail(
@@ -245,9 +257,10 @@ test('in-band busy until the budget expires returns timeout', async () => {
 			backoffMs: [60],
 			random: () => 1,
 			now: () => now,
-			sleep: (ms) => Effect.sync(() => {
-				now += ms
-			}),
+			sleep: (ms) =>
+				Effect.sync(() => {
+					now += ms
+				}),
 			send: () => Effect.succeed(new Response(inBandBusyBody, { status: 200 })),
 			isBusy: () => false,
 			readBusyBody: () => Effect.succeed(''),
@@ -300,15 +313,17 @@ test('busy attempts are aborted before the retry is sent', async () => {
 		waitOutReceivePackBusy({
 			deadlineMs: Date.now() + 10_000,
 			backoffMs: [1],
-			sleep: () => Effect.sync(() => {
-				expect(signals.at(-1)?.aborted).toBe(true)
-			}),
-			send: (_attempt, signal) => Effect.sync(() => {
-				signals.push(signal)
-				return signals.length < 3
-					? new Response(inBandBusyBody, { status: 200 })
-					: new Response('000eunpack ok\n0000', { status: 200 })
-			}),
+			sleep: () =>
+				Effect.sync(() => {
+					expect(signals.at(-1)?.aborted).toBe(true)
+				}),
+			send: (_attempt, signal) =>
+				Effect.sync(() => {
+					signals.push(signal)
+					return signals.length < 3
+						? new Response(inBandBusyBody, { status: 200 })
+						: new Response('000eunpack ok\n0000', { status: 200 })
+				}),
 			isBusy: () => false,
 			readBusyBody: () => Effect.succeed(''),
 		}),
@@ -339,9 +354,7 @@ test('withReceivePackGate releases after a thrown fn', async () => {
 	const key = `release-${crypto.randomUUID()}`
 	await expect(
 		runEdge(
-			withReceivePackGate(key, 1_000, () =>
-				Effect.fail(new Error('boom')),
-			),
+			withReceivePackGate(key, 1_000, () => Effect.fail(new Error('boom'))),
 		),
 	).rejects.toThrow('boom')
 	await expect(
@@ -366,10 +379,11 @@ test('waitOutReceivePackBusy does not send after the deadline', async () => {
 		waitOutReceivePackBusy({
 			deadlineMs: 0,
 			now: () => 1,
-			send: () => Effect.sync(() => {
-				sends += 1
-				return new Response('ok')
-			}),
+			send: () =>
+				Effect.sync(() => {
+					sends += 1
+					return new Response('ok')
+				}),
 			isBusy: () => true,
 			readBusyBody: () => Effect.succeed(''),
 		}),

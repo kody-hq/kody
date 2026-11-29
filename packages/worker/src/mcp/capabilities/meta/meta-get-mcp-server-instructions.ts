@@ -45,7 +45,10 @@ export const metaGetMcpServerInstructionsCapability = defineDomainCapability(
 		handler(_args, ctx: CapabilityContext) {
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
-				const instructions = yield* getMcpUserServerInstructions(ctx.env.APP_DB, user.userId)
+				const instructions = yield* getMcpUserServerInstructions(
+					ctx.env.APP_DB,
+					user.userId,
+				)
 				const assembly = describeUserMcpServerInstructionOverlay({
 					overlay: instructions,
 				})

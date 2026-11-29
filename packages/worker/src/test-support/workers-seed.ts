@@ -231,20 +231,22 @@ export async function enableSubscriptionForOwner(input: {
 	topic: string
 }) {
 	await runEdge(ensureOrgsTestSchema(input.db))
-	return runEdge(insertEnablement({
-		db: input.db,
-		enablement: {
-			orgId: ownerIdFromStored(input.userId),
-			packageId: input.packageId,
-			triggerKind: 'subscription',
-			triggerName: input.topic,
-			instanceId: input.packageId,
-			enablerUserId: input.userId,
-			origin: 'enabled',
-			...(input.topic === 'email.message.received' ||
-			input.topic === 'email.message.quarantined'
-				? { senderKind: 'any_authenticated' as const }
-				: {}),
-		},
-	}))
+	return runEdge(
+		insertEnablement({
+			db: input.db,
+			enablement: {
+				orgId: ownerIdFromStored(input.userId),
+				packageId: input.packageId,
+				triggerKind: 'subscription',
+				triggerName: input.topic,
+				instanceId: input.packageId,
+				enablerUserId: input.userId,
+				origin: 'enabled',
+				...(input.topic === 'email.message.received' ||
+				input.topic === 'email.message.quarantined'
+					? { senderKind: 'any_authenticated' as const }
+					: {}),
+			},
+		}),
+	)
 }

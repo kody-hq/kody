@@ -36,13 +36,13 @@ export const auditUserEmailMessageTriage = Effect.fn(
 	outcome?: 'not_found'
 }) {
 	yield* logAuditEvent({
-			db: auditDatabaseFromEnv(input.env),
-			category: 'account',
-			action: 'emailMessageClassify',
-			result: input.result,
-			email: input.actorEmail ?? undefined,
-			ip: input.ip ?? undefined,
-			path: input.path,
-			reason: emailMessageTriageAuditReason(input.change, input.outcome),
-		})
+		db: auditDatabaseFromEnv(input.env),
+		category: 'account',
+		action: 'emailMessageClassify',
+		result: input.result,
+		email: input.actorEmail ?? undefined,
+		ip: input.ip ?? undefined,
+		path: input.path,
+		reason: emailMessageTriageAuditReason(input.change, input.outcome),
+	})
 })

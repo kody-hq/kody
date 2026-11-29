@@ -876,10 +876,7 @@ export const startPlanTransfer = Effect.fn('plan-transfer.startPlanTransfer')(
 			yield* markCanceled(db, input.transferId, 'billing_not_configured', now)
 			return blocked('billing_not_configured') as PlanTransferOutcome
 		}
-		const seats = Math.max(
-			1,
-			yield* countLiveSeats(db, target.id),
-		)
+		const seats = Math.max(1, yield* countLiveSeats(db, target.id))
 		const expiresAtUnix =
 			Math.floor(now.valueOf() / 1000) + checkoutLifetimeSeconds
 		{
@@ -1480,20 +1477,20 @@ const auditTransfer = Effect.fn('plan-transfer.auditTransfer')(function* (
 			const attempt = yield* Effect.result(
 				Effect.gen(function* () {
 					yield* logOrgAuditEvent({
-							env,
-							orgId,
-							action: input.action,
-							result: input.result,
-							actorUserId: input.actorUserId,
-							resourceType: 'org_plan_transfer',
-							resourceId: input.transferId,
-							details: {
-								role,
-								sourceOrgId: input.sourceOrgId,
-								targetOrgId: input.targetOrgId,
-								...input.details,
-							},
-						})
+						env,
+						orgId,
+						action: input.action,
+						result: input.result,
+						actorUserId: input.actorUserId,
+						resourceType: 'org_plan_transfer',
+						resourceId: input.transferId,
+						details: {
+							role,
+							sourceOrgId: input.sourceOrgId,
+							targetOrgId: input.targetOrgId,
+							...input.details,
+						},
+					})
 				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 			)
 			if (attempt._tag === 'Failure') {

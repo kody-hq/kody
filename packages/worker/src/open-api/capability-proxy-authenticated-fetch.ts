@@ -215,21 +215,18 @@ export const runCapabilityProxyAuthenticatedFetch = Effect.fn(
 				const headers = new Headers(request.headers)
 				headers.delete(secretAuthorityHeaderName)
 				return yield* executeGatewayFetch({
-						env: input.ctx.env,
-						props: {
-							baseUrl: input.ctx.callerContext.baseUrl,
-							userId: orgUserId,
-							email: entitlementEmailForOwner(
-								input.ctx.callerContext,
-								orgUserId,
-							),
-							request: input.ctx.callerContext.request,
-							storageContext,
-							claimedPackageId: stampedPackageId,
-						},
-						request: new Request(request, { headers }),
-						...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
-					})
+					env: input.ctx.env,
+					props: {
+						baseUrl: input.ctx.callerContext.baseUrl,
+						userId: orgUserId,
+						email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
+						request: input.ctx.callerContext.request,
+						storageContext,
+						claimedPackageId: stampedPackageId,
+					},
+					request: new Request(request, { headers }),
+					...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
+				})
 			}),
 		)
 	const authenticatedFetch = yield* outbound(
@@ -263,9 +260,9 @@ export const serializeAuthenticatedFetchResponse = Effect.fn(
 	response: Response,
 ): Effect.fn.Return<CapabilityProxyAuthenticatedFetchResult, unknown> {
 	const buffer = yield* readBoundedBodyBytes(
-			response,
-			capabilityProxyAuthenticatedFetchMaxBodyBytes,
-		).pipe(
+		response,
+		capabilityProxyAuthenticatedFetchMaxBodyBytes,
+	).pipe(
 		Effect.mapError((error) => {
 			if (error instanceof BoundedBodyTooLargeError) {
 				return invalidRequest(

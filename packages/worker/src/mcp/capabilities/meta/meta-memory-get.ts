@@ -41,10 +41,10 @@ export const metaMemoryGetCapability = defineDomainCapability(
 					args.memory_id,
 				)
 				const memory = yield* getMemory({
-						env: ctx.env,
-						userId: auth.userId,
-						memoryId: args.memory_id,
-					})
+					env: ctx.env,
+					userId: auth.userId,
+					memoryId: args.memory_id,
+				})
 				return memory
 					? {
 							id: memory.id,

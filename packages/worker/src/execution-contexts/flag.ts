@@ -26,11 +26,11 @@ export const isExecutionContextsEnabledFor = Effect.fn(
 				).pipe(Effect.mapError(outboundCause))
 				if (!row) return false
 				return yield* isFeatureEnabled(
-							db,
-							executionContextsFlagKey,
-							row.id,
-							orgId ? { orgId } : null,
-						)
+					db,
+					executionContextsFlagKey,
+					row.id,
+					orgId ? { orgId } : null,
+				)
 			}),
 		)
 		if (Exit.isFailure(attempt1)) {

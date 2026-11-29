@@ -245,11 +245,11 @@ test('a direct call of the owning package export from ad hoc code acts as that p
 	const { userId } = await setupRelay()
 	const seen = installFakeUpstream()
 	const result = await runModule(userId, {
-			'entry.ts': `import { wake } from 'kody:@fixture/relay'
+		'entry.ts': `import { wake } from 'kody:@fixture/relay'
 export default async function main() {
 	return await wake('direct')
 }`,
-		})
+	})
 	expect(result.error, JSON.stringify(result.error)).toBeUndefined()
 	expect(relayAuthorization(seen, 'direct')).toBe(`Bearer ${DUMMY_SECRET}`)
 	expect(JSON.stringify(result.result)).not.toContain(DUMMY_SECRET)
@@ -278,18 +278,18 @@ test('a cross-package kody:@ import uses the dependency package-scoped secret (p
 	void relay
 	const seen = installFakeUpstream()
 	const result = await runModule(
-			userId,
-			{
-				'package.json': manifest(
-					'@fixture/front',
-					{
-						id: 'front',
-						description: 'front fixture',
-						dependencies: { '@fixture/relay': '*' },
-					},
-					{ exports: { '.': './src/index.ts' } },
-				),
-				'entry.ts': `import { wake } from 'kody:@fixture/relay'
+		userId,
+		{
+			'package.json': manifest(
+				'@fixture/front',
+				{
+					id: 'front',
+					description: 'front fixture',
+					dependencies: { '@fixture/relay': '*' },
+				},
+				{ exports: { '.': './src/index.ts' } },
+			),
+			'entry.ts': `import { wake } from 'kody:@fixture/relay'
 export default async function main() {
 	const legit = await wake('cross')
 	// The importer's own placeholder fetch still acts as the importer.
@@ -305,9 +305,9 @@ export default async function main() {
 	}
 	return { legit, importer }
 }`,
-			},
-			{ asPackage: front },
-		)
+		},
+		{ asPackage: front },
+	)
 	expect(result.error, JSON.stringify(result.error)).toBeUndefined()
 	expect(relayAuthorization(seen, 'cross')).toBe(`Bearer ${DUMMY_SECRET}`)
 	const leaked = seen.filter(

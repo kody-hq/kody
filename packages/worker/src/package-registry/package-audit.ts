@@ -40,12 +40,12 @@ export const recordPackageAudit = Effect.fn('package-audit.recordPackageAudit')(
 		},
 	) {
 		return yield* recordCommittedOrgAuditEvent(writer, {
-				orgId: input.orgId,
-				action: input.action,
-				resourceType: 'package',
-				resourceId: input.packageId,
-				details: { name: input.name, fields: [], ...input.details },
-			})
+			orgId: input.orgId,
+			action: input.action,
+			resourceType: 'package',
+			resourceId: input.packageId,
+			details: { name: input.name, fields: [], ...input.details },
+		})
 	},
 )
 

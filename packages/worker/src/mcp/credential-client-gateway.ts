@@ -40,35 +40,35 @@ export function resolveCredentialClientPlacement(input: {
 }) {
 	const inExecution = captureAsyncContext()
 	return inExecution(() =>
-			applyCredentialClient({
-				env: input.env as Env,
-				request: input.props.request,
-				baseUrl: input.props.baseUrl,
-				packageId:
-					input.props.claimedPackageId ??
-					input.props.storageContext?.packageId ??
-					null,
-				binding: input.props.credentialClientBinding,
-				packageAppAuthority: input.props.packageAppAuthority
-					? createPackageAppCredentialAuthority({
-							env: input.env,
-							scope: input.props.packageAppAuthority.scope,
-							grantScope: input.props.packageAppAuthority.grantScope,
-							visitorRequest:
-								input.props.executorVisitorRequest ?? input.props.request,
-							issue: null,
-						})
-					: null,
-				token: input.token,
-				requestUrl: new URL(input.request.url),
-				outboundRequest: input.request,
-				...(input.attestedPackageId
-					? { attestedPackageId: input.attestedPackageId }
-					: {}),
-				rejectedLoginSessionId: input.rejectedLoginSessionId ?? null,
-				registerLogout: input.registerLogout,
-			}),
-		)
+		applyCredentialClient({
+			env: input.env as Env,
+			request: input.props.request,
+			baseUrl: input.props.baseUrl,
+			packageId:
+				input.props.claimedPackageId ??
+				input.props.storageContext?.packageId ??
+				null,
+			binding: input.props.credentialClientBinding,
+			packageAppAuthority: input.props.packageAppAuthority
+				? createPackageAppCredentialAuthority({
+						env: input.env,
+						scope: input.props.packageAppAuthority.scope,
+						grantScope: input.props.packageAppAuthority.grantScope,
+						visitorRequest:
+							input.props.executorVisitorRequest ?? input.props.request,
+						issue: null,
+					})
+				: null,
+			token: input.token,
+			requestUrl: new URL(input.request.url),
+			outboundRequest: input.request,
+			...(input.attestedPackageId
+				? { attestedPackageId: input.attestedPackageId }
+				: {}),
+			rejectedLoginSessionId: input.rejectedLoginSessionId ?? null,
+			registerLogout: input.registerLogout,
+		}),
+	)
 }
 
 /** The code's request with whatever the placement replaces taken out. */

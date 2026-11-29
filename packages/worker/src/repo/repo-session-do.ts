@@ -4596,41 +4596,41 @@ class RepoSessionBase extends DurableObject<Env> {
 				target: input.target,
 				buildAppBundle: ({ entryPoint }) =>
 					buildKodyAppBundle({
-							env: this.env,
-							baseUrl: input.baseUrl ?? input.source.source_root,
-							userId: input.userId,
-							sourceFiles: input.sourceFiles,
-							entryPoint,
-							rootPackageId: input.savedPackage.id,
-							cacheKey: null,
-							prepareCache,
-						}),
+						env: this.env,
+						baseUrl: input.baseUrl ?? input.source.source_root,
+						userId: input.userId,
+						sourceFiles: input.sourceFiles,
+						entryPoint,
+						rootPackageId: input.savedPackage.id,
+						cacheKey: null,
+						prepareCache,
+					}),
 				buildAppClientBundle: ({ entryPoint }) =>
 					buildKodyAppClientBundle({
-							env: this.env,
-							sourceFiles: input.sourceFiles,
-							entryPoint,
-						}),
+						env: this.env,
+						sourceFiles: input.sourceFiles,
+						entryPoint,
+					}),
 				buildModuleBundle: ({ entryPoint }) =>
 					buildKodyModuleBundle({
-							env: this.env,
-							baseUrl: input.baseUrl ?? input.source.source_root,
-							userId: input.userId,
-							sourceFiles: input.sourceFiles,
-							entryPoint,
-							rootPackageId: input.savedPackage.id,
-							prepareCache,
-						}),
+						env: this.env,
+						baseUrl: input.baseUrl ?? input.source.source_root,
+						userId: input.userId,
+						sourceFiles: input.sourceFiles,
+						entryPoint,
+						rootPackageId: input.savedPackage.id,
+						prepareCache,
+					}),
 				buildImportableModuleBundle: ({ entryPoint }) =>
 					buildKodyImportableModuleBundle({
-							env: this.env,
-							baseUrl: input.baseUrl ?? input.source.source_root,
-							userId: input.userId,
-							sourceFiles: input.sourceFiles,
-							entryPoint,
-							rootPackageId: input.savedPackage.id,
-							prepareCache,
-						}),
+						env: this.env,
+						baseUrl: input.baseUrl ?? input.source.source_root,
+						userId: input.userId,
+						sourceFiles: input.sourceFiles,
+						entryPoint,
+						rootPackageId: input.savedPackage.id,
+						prepareCache,
+					}),
 			})
 		})
 	}
@@ -4673,10 +4673,10 @@ class RepoSessionBase extends DurableObject<Env> {
 					buildKodyAppBundle({ ...shared, entryPoint, cacheKey: null }),
 				buildAppClientBundle: ({ entryPoint }) =>
 					buildKodyAppClientBundle({
-							env: this.env,
-							sourceFiles: input.sourceFiles,
-							entryPoint,
-						}),
+						env: this.env,
+						sourceFiles: input.sourceFiles,
+						entryPoint,
+					}),
 				buildModuleBundle: ({ entryPoint }) =>
 					buildKodyModuleBundle({ ...shared, entryPoint }),
 				buildImportableModuleBundle: ({ entryPoint }) =>
@@ -5458,11 +5458,11 @@ class RepoSessionBase extends DurableObject<Env> {
 							secretMountCompat,
 							allowedPackagesPublishNotice,
 						} = yield* work.loadNotices({
-								source,
-								nextCommit: publishedCommit,
-								baseUrl: getAppBaseUrl({ env: this.env }),
-								includePatternNotice: true,
-							})
+							source,
+							nextCommit: publishedCommit,
+							baseUrl: getAppBaseUrl({ env: this.env }),
+							includePatternNotice: true,
+						})
 						const credentialNotice =
 							[patternNotice, secretMountCompat, allowedPackagesPublishNotice]
 								.filter((notice): notice is string => Boolean(notice))
@@ -5490,24 +5490,23 @@ class RepoSessionBase extends DurableObject<Env> {
 							lockedPackage
 								? null
 								: yield* work.requireApproval({
-											source,
-											pendingCommit: publishedCommit,
-											requestedByUserId: input.requestedByUserId,
-											pausedSession: {
-												sessionId: sessionRow.id,
-												force: input.force === true,
-												destructiveOverwriteConfirmed:
-													input.destructiveOverwriteConfirmed === true,
-												privateVisibilityChangeConfirmed:
-													input.privateVisibilityChangeConfirmed === true,
-												...(input.expectedPackageScope !== undefined
-													? {
-															expectedPackageScope: input.expectedPackageScope,
-														}
-													: {}),
-											},
+										source,
+										pendingCommit: publishedCommit,
+										requestedByUserId: input.requestedByUserId,
+										pausedSession: {
+											sessionId: sessionRow.id,
+											force: input.force === true,
+											destructiveOverwriteConfirmed:
+												input.destructiveOverwriteConfirmed === true,
+											privateVisibilityChangeConfirmed:
+												input.privateVisibilityChangeConfirmed === true,
+											...(input.expectedPackageScope !== undefined
+												? {
+														expectedPackageScope: input.expectedPackageScope,
+													}
+												: {}),
 										},
-										)
+									})
 						if (approval) {
 							yield* updateRepoSession(this.env, {
 								id: sessionRow.id,
@@ -5815,15 +5814,15 @@ class RepoSessionBase extends DurableObject<Env> {
 				})
 				const result = yield* Effect.exit(
 					work.runChecks({
-							mode: 'authoring',
-							manifestPath: source.manifest_path,
-							sourceRoot: source.source_root || '/',
-							baseUrl: input.baseUrl ?? source.source_root,
-							sourceId: source.id,
-							...(input.expectedPackageScope !== undefined
-								? { expectedPackageScope: input.expectedPackageScope }
-								: {}),
-						}),
+						mode: 'authoring',
+						manifestPath: source.manifest_path,
+						sourceRoot: source.source_root || '/',
+						baseUrl: input.baseUrl ?? source.source_root,
+						sourceId: source.id,
+						...(input.expectedPackageScope !== undefined
+							? { expectedPackageScope: input.expectedPackageScope }
+							: {}),
+					}),
 				)
 				yield* runner.discard(cloned.stagingKey)
 				if (!runner.isolated) yield* this.clearCheckStep()
@@ -5991,20 +5990,20 @@ class RepoSessionBase extends DurableObject<Env> {
 								runId,
 								isFastForward: ({ previousCommit }) =>
 									Effect.suspend(() => {
-											// Ancestry was settled in the clone isolate against the published
-											// commit read before cloning.
-											if (
-												previousCommit !== source.published_commit ||
-												cloned.isFastForward === null
-											) {
-												return Effect.fail(
-													new Error(
-														buildPublishedCommitMovedDuringPublishMessage(),
-													),
-												)
-											}
-											return Effect.succeed(cloned.isFastForward)
-										}),
+										// Ancestry was settled in the clone isolate against the published
+										// commit read before cloning.
+										if (
+											previousCommit !== source.published_commit ||
+											cloned.isFastForward === null
+										) {
+											return Effect.fail(
+												new Error(
+													buildPublishedCommitMovedDuringPublishMessage(),
+												),
+											)
+										}
+										return Effect.succeed(cloned.isFastForward)
+									}),
 								allowForce: input.allowForce,
 								destructiveOverwriteConfirmed:
 									input.destructiveOverwriteConfirmed,
@@ -6036,35 +6035,37 @@ class RepoSessionBase extends DurableObject<Env> {
 							// snapshot is rewritten only when missing or stale for this tip.
 							const publishedCommit = publishResult.published_commit
 							const { forceArtifactRebuild } = publishedCommit
-								? yield* work.refreshAlreadyPublishedSnapshot({
-												source,
-												publishedCommit,
-											}).pipe(
-										Effect.tapError((error) =>
-											Effect.sync(() => {
-												Sentry.captureException(error, {
-													tags: {
-														scope:
-															'repo.publishFromExternalRef.refresh-already-published-snapshot',
-													},
-													extra: {
-														sourceId: source.id,
-														commit: input.newCommit,
-													},
-												})
-												console.warn(
-													'already_published snapshot refresh failed',
-													{
-														scope:
-															'repo.publishFromExternalRef.refresh-already-published-snapshot',
-														sourceId: source.id,
-														commit: input.newCommit,
-														error: getErrorMessage(error),
-													},
-												)
-											}),
-										),
-									)
+								? yield* work
+										.refreshAlreadyPublishedSnapshot({
+											source,
+											publishedCommit,
+										})
+										.pipe(
+											Effect.tapError((error) =>
+												Effect.sync(() => {
+													Sentry.captureException(error, {
+														tags: {
+															scope:
+																'repo.publishFromExternalRef.refresh-already-published-snapshot',
+														},
+														extra: {
+															sourceId: source.id,
+															commit: input.newCommit,
+														},
+													})
+													console.warn(
+														'already_published snapshot refresh failed',
+														{
+															scope:
+																'repo.publishFromExternalRef.refresh-already-published-snapshot',
+															sourceId: source.id,
+															commit: input.newCommit,
+															error: getErrorMessage(error),
+														},
+													)
+												}),
+											),
+										)
 								: { forceArtifactRebuild: false }
 							// checks_rerun means this request finished the live tip's finalize.
 							// An interrupted publish never attached its note; a stale-checker

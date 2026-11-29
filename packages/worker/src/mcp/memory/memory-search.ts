@@ -58,9 +58,9 @@ export const queryMemoryVectorIds = Effect.fn(
 }) {
 	const index = getCapabilityVectorIndex(input.env)
 	if (!index || !input.userId) return [] as Array<MemoryVectorHit>
-	const queryVector = yield* (input.embedText ?? ((text) => embedTextForVectorize(input.env, text)))(
-			input.query,
-		)
+	const queryVector = yield* (
+		input.embedText ?? ((text) => embedTextForVectorize(input.env, text))
+	)(input.query)
 	const vectorMatches = yield* outbound(
 		'memory-search.vectorQuery',
 		() =>
@@ -108,8 +108,8 @@ export const rankMemoryVectorIdsWithin = Effect.fn(
 	const [queryVector, vectors] = yield* Effect.all(
 		[
 			(input.embedText ?? ((text) => embedTextForVectorize(input.env, text)))(
-					input.query,
-				),
+				input.query,
+			),
 			outbound(
 				'memory-search.vectorGetByIds',
 				() => index.getByIds(input.memoryIds.map((id) => memoryVectorId(id))),
@@ -195,9 +195,9 @@ export const searchMemories = Effect.fn('memory-search.searchMemories')(
 			vectorOrder = sortIdsByScore(ids, (id) => similarityById[id]!)
 		} else {
 			const index = getCapabilityVectorIndex(input.env)!
-			const queryVector = yield* (input.embedText ?? ((text) => embedTextForVectorize(input.env, text)))(
-					query,
-				)
+			const queryVector = yield* (
+				input.embedText ?? ((text) => embedTextForVectorize(input.env, text))
+			)(query)
 			const topK = Math.min(Math.max(ids.length, input.limit * 5), 100)
 			const vectorMatches = yield* outbound(
 				'memory-search.vectorQuery',

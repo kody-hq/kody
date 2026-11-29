@@ -90,22 +90,22 @@ export const grantGrandfatheredPackageAccess = Effect.fn(
 	// The guarded UPDATE and its audit outbox row commit together, so a grant
 	// is never left without its audit row.
 	const { changed } = yield* runAppDbBatchWithOrgAudit({
-			appDb: input.db,
-			audit,
-			statements: [update],
-			onlyIfChanged: true,
-			event: credentialAuditEvent({
-				orgId: ownerIdFromStored(input.ownerId),
-				credential: { id: row.id, kind: 'secret', name: row.name },
-				action: credentialAuditActions.allowedPackagesUpdated,
-				details: {
-					packages: listDelta(before, after),
-					fields: ['allowed_packages'],
-					reason: allowedPackagesGrandfatherReason,
-					source: input.source,
-				},
-			}),
-		})
+		appDb: input.db,
+		audit,
+		statements: [update],
+		onlyIfChanged: true,
+		event: credentialAuditEvent({
+			orgId: ownerIdFromStored(input.ownerId),
+			credential: { id: row.id, kind: 'secret', name: row.name },
+			action: credentialAuditActions.allowedPackagesUpdated,
+			details: {
+				packages: listDelta(before, after),
+				fields: ['allowed_packages'],
+				reason: allowedPackagesGrandfatherReason,
+				source: input.source,
+			},
+		}),
+	})
 	if (!changed) return 'conflict'
 	return 'granted'
 })

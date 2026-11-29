@@ -67,17 +67,17 @@ export const fileCollaborationHttp = Effect.fn(
 						if (!issuedAt)
 							return yield* Effect.fail(new Error('Session expired.'))
 						return yield* connectFileCollaboration(
-								websiteCapabilityContext(context),
-								params.fileId,
-								parsed.data.sessionId,
-								{
+							websiteCapabilityContext(context),
+							params.fileId,
+							parsed.data.sessionId,
+							{
+								issuedAt,
+								expiresAt: getAuthSessionExpiresAtMs({
+									rememberMe: parsedSession.session.rememberMe,
 									issuedAt,
-									expiresAt: getAuthSessionExpiresAtMs({
-										rememberMe: parsedSession.session.rememberMe,
-										issuedAt,
-									}),
-								},
-							)
+								}),
+							},
+						)
 					}),
 			)
 		}),

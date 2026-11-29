@@ -430,23 +430,23 @@ const deliverReservedEmail = Effect.fn('system-outbound.deliverReservedEmail')(
 		const attempt2 = yield* Effect.result(
 			Effect.gen(function* () {
 				return yield* sendCloudflareEmail(
-							{
-								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-								apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-								apiToken: input.env.CLOUDFLARE_API_TOKEN,
-								retryTransportErrors: !newsletter,
-							},
-							{
-								to: to.length === 1 ? to[0]! : to,
-								from,
-								...(newsletter ? { fromName: 'Kent from Kody' } : {}),
-								subject,
-								html: html ?? htmlFromText(text ?? ''),
-								text: text ?? undefined,
-								...(replyTo ? { replyTo } : {}),
-								...(input.headers ? { headers: input.headers } : {}),
-							},
-						)
+					{
+						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+						apiToken: input.env.CLOUDFLARE_API_TOKEN,
+						retryTransportErrors: !newsletter,
+					},
+					{
+						to: to.length === 1 ? to[0]! : to,
+						from,
+						...(newsletter ? { fromName: 'Kent from Kody' } : {}),
+						subject,
+						html: html ?? htmlFromText(text ?? ''),
+						text: text ?? undefined,
+						...(replyTo ? { replyTo } : {}),
+						...(input.headers ? { headers: input.headers } : {}),
+					},
+				)
 			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)
 		if (attempt2._tag === 'Failure') {

@@ -57,15 +57,15 @@ export const loadAdminPlatformFeedback = createServerFn({ method: 'GET' })
 				)
 				const feedbackId = readAdminPlatformFeedbackId(data.feedbackId)
 				yield* auditPlatformFeedbackRead({
-						env: bindings,
-						request,
-						actorEmail: user.email,
-						action: feedbackId
-							? 'adminPlatformFeedbackGet'
-							: 'adminPlatformFeedbackList',
-						feedbackId,
-						notFound: feedbackId !== null && payload.selectedFeedback === null,
-					})
+					env: bindings,
+					request,
+					actorEmail: user.email,
+					action: feedbackId
+						? 'adminPlatformFeedbackGet'
+						: 'adminPlatformFeedbackList',
+					feedbackId,
+					notFound: feedbackId !== null && payload.selectedFeedback === null,
+				})
 				return {
 					forbidden: false as const,
 					payload,

@@ -51,13 +51,13 @@ export const forkReadablePackage = createServerFn({ method: 'POST' })
 										() => import('../../src/app/handlers/community-install.ts'),
 									)
 								return yield* installWebsitePrivatePackageFork({
-										env,
-										request,
-										user,
-										ownerHandle: data.username,
-										kodyId: data.kodyId,
-										body: data.org ? { org: data.org } : {},
-									})
+									env,
+									request,
+									user,
+									ownerHandle: data.username,
+									kodyId: data.kodyId,
+									body: data.org ? { org: data.org } : {},
+								})
 							}),
 						)
 					}),
@@ -91,15 +91,15 @@ export const installCommunityPackage = createServerFn({ method: 'POST' })
 										() => import('../../src/app/handlers/community-install.ts'),
 									)
 								return yield* installWebsiteCommunityPackage({
-										env,
-										request,
-										user,
-										listingId: data.listingId,
-										body: {
-											acknowledged: data.acknowledged,
-											...(data.org ? { org: data.org } : {}),
-										},
-									})
+									env,
+									request,
+									user,
+									listingId: data.listingId,
+									body: {
+										acknowledged: data.acknowledged,
+										...(data.org ? { org: data.org } : {}),
+									},
+								})
 							}),
 						)
 					}),
@@ -123,11 +123,11 @@ export const featureCommunityPackage = createServerFn({ method: 'POST' })
 							() => import('../../src/app/handlers/community-feature.ts'),
 						)
 						return (yield* featureWebsiteCommunityPackage({
-								env,
-								request,
-								listingId: data.listingId,
-								body: { featured: data.featured },
-							})).data
+							env,
+							request,
+							listingId: data.listingId,
+							body: { featured: data.featured },
+						})).data
 					}),
 				)
 			}),
@@ -154,11 +154,11 @@ export const reportCommunityPackage = createServerFn({ method: 'POST' })
 							() => import('../../src/app/handlers/community-detail.ts'),
 						)
 						return (yield* reportWebsiteCommunityPackage({
-								env,
-								user,
-								listingId: data.listingId,
-								body: { reason: data.reason },
-							})).data
+							env,
+							user,
+							listingId: data.listingId,
+							body: { reason: data.reason },
+						})).data
 					}),
 				)
 			}),
@@ -191,19 +191,19 @@ export const loadCommunityForkState = createServerFn({ method: 'GET' })
 								() => import('../../src/app/community-install-org.ts'),
 							)
 							const owner = yield* resolveCommunityInstallOwner({
-									env,
-									request,
-									user,
-									orgSlug: data.org,
-								})
+								env,
+								request,
+								user,
+								orgSlug: data.org,
+							})
 							// The picker only offers orgs that pass; a stale one reads as none.
 							if (!owner.ok) return { state: 'none' as const }
 							return yield* loadWebsiteCommunityForkState({
-									env,
-									user,
-									listingId: data.listingId,
-									ownerId: owner.ownerId,
-								})
+								env,
+								user,
+								listingId: data.listingId,
+								ownerId: owner.ownerId,
+							})
 						}),
 					),
 					(error: unknown) =>
@@ -239,10 +239,10 @@ export const loadCommunityInstallOrgs = createServerFn({ method: 'GET' })
 								() => import('../../src/app/handlers/repository-create.ts'),
 							)
 							const { owners } = yield* loadRepositoryCreateOptions({
-										env,
-										request,
-										user,
-									})
+								env,
+								request,
+								user,
+							})
 							return { owners }
 						}),
 					),

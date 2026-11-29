@@ -73,16 +73,16 @@ const sourcePackageStillExposesTopicOverMcp = Effect.fn(
 }) {
 	return yield* Effect.gen(function* () {
 		const saved = yield* getSavedPackageById(input.env.APP_DB, {
-				userId: input.message.userId,
-				packageId: input.message.source.packageId,
-			})
+			userId: input.message.userId,
+			packageId: input.message.source.packageId,
+		})
 		if (!saved) return false
 		const loaded = yield* loadPackageManifestBySourceId({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.message.userId,
-					sourceId: saved.sourceId,
-				})
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.message.userId,
+			sourceId: saved.sourceId,
+		})
 		return listPackageEmittedEvents(loaded.manifest).some(
 			(event) => event.topic === input.message.topic && event.mcp === true,
 		)
@@ -198,13 +198,13 @@ export const fanOutPackageEventToMcpSubscriptions = Effect.fn(
 		let access = accessByProfile.get(profileKey)
 		if (!access) {
 			access = yield* computeEffectivePermissions({
-					env: input.env,
-					request: deriveRequestContext({
-						user: { userId: personIdFromStored(message.userId as string) },
-						source: { kind: 'mcp-oauth' },
-						profileId: subscription.profileId,
-					}),
-				})
+				env: input.env,
+				request: deriveRequestContext({
+					user: { userId: personIdFromStored(message.userId as string) },
+					source: { kind: 'mcp-oauth' },
+					profileId: subscription.profileId,
+				}),
+			})
 			accessByProfile.set(profileKey, access)
 		}
 		const decision = checkPermission(

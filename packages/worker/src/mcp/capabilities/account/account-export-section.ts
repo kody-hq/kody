@@ -61,22 +61,22 @@ export const accountExportSectionCapability = defineDomainCapability(
 				const ownerUserId = personalOrgIdForPerson(user)
 				const personUserId = user.userId
 				const dbUserId = yield* resolveAccountExportDbUserId({
-						env: ctx.env,
-						personUserId,
-						email: user.email,
-					})
+					env: ctx.env,
+					personUserId,
+					email: user.email,
+				})
 				const result = yield* readAccountExportSection({
-						env: ctx.env,
-						dbUserId,
-						ownerUserId,
-						personUserId,
-						section: args.section,
-						table: args.table,
-						storageId: args.storage_id,
-						kind: args.kind,
-						pageSize: args.page_size,
-						startAfter: args.start_after,
-					})
+					env: ctx.env,
+					dbUserId,
+					ownerUserId,
+					personUserId,
+					section: args.section,
+					table: args.table,
+					storageId: args.storage_id,
+					kind: args.kind,
+					pageSize: args.page_size,
+					startAfter: args.start_after,
+				})
 				return {
 					section: result.section,
 					items: result.items,

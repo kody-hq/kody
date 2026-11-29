@@ -181,10 +181,12 @@ test('a failed native mutation is never dispatched again to render an error', as
 	vi.stubEnv('TSS_SERVER_FN_BASE', '/_serverFn/')
 	try {
 		let committedWrites = 0
-		const render = vi.fn(() => Effect.gen(function* () {
-			committedWrites++
-			return yield* Effect.fail(new Error('failed after commit'))
-		}))
+		const render = vi.fn(() =>
+			Effect.gen(function* () {
+				committedWrites++
+				return yield* Effect.fail(new Error('failed after commit'))
+			}),
+		)
 		const handle = createHttpRequestHandler(render)
 		const response = await handle(
 			new Request('https://example.com/_serverFn/mutation', { method: 'POST' }),
@@ -217,18 +219,17 @@ test.each([200, 301, 403, 500])(
 	async (status) => {
 		vi.stubEnv('TSS_SERVER_FN_BASE', '/_serverFn/')
 		try {
-			const handle = createHttpRequestHandler(
-				() =>
-					Effect.succeed(
-						new Response('serialized result', {
+			const handle = createHttpRequestHandler(() =>
+				Effect.succeed(
+					new Response('serialized result', {
 						status,
 						headers: {
 							'Cache-Control': 'public, max-age=3600',
 							Location: '/community/canonical',
 							'Set-Cookie': 'session=refreshed; HttpOnly',
 						},
-						}),
-					),
+					}),
+				),
 			)
 			const response = await handle(
 				new Request('https://example.com/_serverFn/read'),
@@ -250,8 +251,8 @@ test.each([200, 301, 403, 500])(
 test('RPC responses advertise APP_COMMIT_SHA for deploy skew recovery', async () => {
 	vi.stubEnv('TSS_SERVER_FN_BASE', '/_serverFn/')
 	try {
-		const handle = createHttpRequestHandler(
-			() => Effect.succeed(new Response('serialized result')),
+		const handle = createHttpRequestHandler(() =>
+			Effect.succeed(new Response('serialized result')),
 		)
 		const response = await handle(
 			new Request('https://example.com/_serverFn/read'),
@@ -267,8 +268,8 @@ test('RPC responses advertise APP_COMMIT_SHA for deploy skew recovery', async ()
 test('RPC responses omit X-Kody-Build when APP_COMMIT_SHA is unset', async () => {
 	vi.stubEnv('TSS_SERVER_FN_BASE', '/_serverFn/')
 	try {
-		const handle = createHttpRequestHandler(
-			() => Effect.succeed(new Response('serialized result')),
+		const handle = createHttpRequestHandler(() =>
+			Effect.succeed(new Response('serialized result')),
 		)
 		const response = await handle(
 			new Request('https://example.com/_serverFn/read'),
@@ -281,8 +282,8 @@ test('RPC responses omit X-Kody-Build when APP_COMMIT_SHA is unset', async () =>
 })
 
 test('document responses are not stamped with X-Kody-Build', async () => {
-	const handle = createHttpRequestHandler(
-		() => Effect.succeed(new Response('<html></html>')),
+	const handle = createHttpRequestHandler(() =>
+		Effect.succeed(new Response('<html></html>')),
 	)
 	const response = await handle(
 		new Request('https://example.com/blog'),
@@ -292,17 +293,16 @@ test('document responses are not stamped with X-Kody-Build', async () => {
 })
 
 test('canonical document redirects retain their public cache policy', async () => {
-	const handle = createHttpRequestHandler(
-		() =>
-			Effect.succeed(
-				new Response(null, {
+	const handle = createHttpRequestHandler(() =>
+		Effect.succeed(
+			new Response(null, {
 				status: 301,
 				headers: {
 					'Cache-Control': 'public, max-age=3600',
 					Location: '/community/canonical',
 				},
-				}),
-			),
+			}),
+		),
 	)
 	const response = await handle(
 		new Request('https://example.com/community/old'),
@@ -343,17 +343,12 @@ test('a mutation then a GET in the same browser reads the write; other browsers 
 	try {
 		const d1 = fakeReplicatedD1({ enabled: 1, rollout_percent: null })
 		const handle = createHttpRequestHandler((request, env) =>
-			d1Effect(
-				'httpEntryTest.renderD1State',
-				() => {
-			const sql = new URL(request.url).pathname.endsWith('revoke')
-				? 'UPDATE revoke'
-				: 'SELECT role'
-					return env.APP_DB.prepare(sql).first<{ member: boolean }>()
-				},
-			).pipe(
-				Effect.map((row) => new Response(String(row?.member))),
-			),
+			d1Effect('httpEntryTest.renderD1State', () => {
+				const sql = new URL(request.url).pathname.endsWith('revoke')
+					? 'UPDATE revoke'
+					: 'SELECT role'
+				return env.APP_DB.prepare(sql).first<{ member: boolean }>()
+			}).pipe(Effect.map((row) => new Response(String(row?.member)))),
 		)
 		const env = createEnv({ APP_DB: d1.db })
 		const call = (path: string, init?: RequestInit) =>

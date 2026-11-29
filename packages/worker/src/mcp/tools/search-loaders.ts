@@ -89,89 +89,91 @@ export const loadSearchRowsAndRegistry = Effect.fn(
 			])
 		: () => true
 	return yield* runWithRequestPermissions({ env: input.env, request }, () =>
-			runEdge(
-				Effect.gen(function* () {
-					const [runtimeRegistry, optionalRows] = yield* Effect.all(
-						[
-							getCapabilityRegistryForContext({
-									env: input.env,
-									callerContext: input.callerContext,
-								}),
-							loadOptionalSearchRows({
-								userId: input.userId,
-								loadPackages: Effect.fnUntraced(function* () {
-									if (!input.userId) {
-										return { rows: [], warnings: [] }
-									}
-									// Packages are keyed by the bound org, not the acting person.
-									const ownerId = request?.org.id ?? input.userId
-									const records = yield* listSavedPackagesWithCommunityProvenanceByUserId(
-												input.env.APP_DB,
-												{ userId: ownerId },
-											)
-									const savedPackages = yield* applySavedPackageForkListingAncestry({
-												env: input.env,
-												records,
-											})
-									return yield* buildSavedPackageSearchRows({
+		runEdge(
+			Effect.gen(function* () {
+				const [runtimeRegistry, optionalRows] = yield* Effect.all(
+					[
+						getCapabilityRegistryForContext({
+							env: input.env,
+							callerContext: input.callerContext,
+						}),
+						loadOptionalSearchRows({
+							userId: input.userId,
+							loadPackages: Effect.fnUntraced(function* () {
+								if (!input.userId) {
+									return { rows: [], warnings: [] }
+								}
+								// Packages are keyed by the bound org, not the acting person.
+								const ownerId = request?.org.id ?? input.userId
+								const records =
+									yield* listSavedPackagesWithCommunityProvenanceByUserId(
+										input.env.APP_DB,
+										{ userId: ownerId },
+									)
+								const savedPackages =
+									yield* applySavedPackageForkListingAncestry({
 										env: input.env,
-										baseUrl: input.callerContext.baseUrl,
-										userId: ownerId,
-										records: savedPackages.filter(
-											(pkg) =>
-												(input.includeHiddenPackages ? true : !pkg.hidden) &&
-												reveal(pkg),
-										),
+										records,
 									})
-								}),
-								loadUserSecrets: Effect.fnUntraced(function* () {
-									const userId = input.userId
-									if (!userId) return []
-									const secrets = yield* listUserSecretsForSearch({
-												env: input.env,
-												userId,
-											})
-									return secrets.filter((secret) =>
-										revealSecret(secret.credentialId),
-									)
-								}),
-								loadUserIntegrations: Effect.fnUntraced(function* () {
-									const userId = input.userId
-									if (!userId) return []
-									const integrations = yield* listJoinedIntegrations({
-												env: input.env,
-												userId,
-											})
-									return integrations.filter((entry) =>
-										revealIntegration(entry.connection.credentialId),
-									)
-								}),
+								return yield* buildSavedPackageSearchRows({
+									env: input.env,
+									baseUrl: input.callerContext.baseUrl,
+									userId: ownerId,
+									records: savedPackages.filter(
+										(pkg) =>
+											(input.includeHiddenPackages ? true : !pkg.hidden) &&
+											reveal(pkg),
+									),
+								})
 							}),
-						],
-						{ concurrency: 2 },
-					)
-					// Runtime registry keeps package-locked MCP servers for call-time grants;
-					// search must still hide servers the caller cannot use (execute / other pkgs).
-					const userId = input.userId
-					const registry = userId
-						? filterCapabilityRegistryMcpServersForCaller(
-								runtimeRegistry,
-								new Set(
-									(yield* listVisibleEnabledMcpServerRefsCached({
-											env: input.env,
-											userId,
-											packageId: input.callerContext.storageContext?.packageId,
-										}).pipe(Effect.orElseSucceed(() => [])))
-										.filter((ref) => revealIntegration(ref.serverId))
-										.map((ref) => ref.serverId),
-								),
-							)
-						: runtimeRegistry
-					return {
-						registry,
-						...optionalRows,
-					}
-				}),
-			),
-		)
+							loadUserSecrets: Effect.fnUntraced(function* () {
+								const userId = input.userId
+								if (!userId) return []
+								const secrets = yield* listUserSecretsForSearch({
+									env: input.env,
+									userId,
+								})
+								return secrets.filter((secret) =>
+									revealSecret(secret.credentialId),
+								)
+							}),
+							loadUserIntegrations: Effect.fnUntraced(function* () {
+								const userId = input.userId
+								if (!userId) return []
+								const integrations = yield* listJoinedIntegrations({
+									env: input.env,
+									userId,
+								})
+								return integrations.filter((entry) =>
+									revealIntegration(entry.connection.credentialId),
+								)
+							}),
+						}),
+					],
+					{ concurrency: 2 },
+				)
+				// Runtime registry keeps package-locked MCP servers for call-time grants;
+				// search must still hide servers the caller cannot use (execute / other pkgs).
+				const userId = input.userId
+				const registry = userId
+					? filterCapabilityRegistryMcpServersForCaller(
+							runtimeRegistry,
+							new Set(
+								(yield* listVisibleEnabledMcpServerRefsCached({
+									env: input.env,
+									userId,
+									packageId: input.callerContext.storageContext?.packageId,
+								}).pipe(Effect.orElseSucceed(() => [])))
+									.filter((ref) => revealIntegration(ref.serverId))
+									.map((ref) => ref.serverId),
+							),
+						)
+					: runtimeRegistry
+				return {
+					registry,
+					...optionalRows,
+				}
+			}),
+		),
+	)
 })

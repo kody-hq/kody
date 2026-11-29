@@ -89,9 +89,7 @@ const loadMatchingMcpServerSubscriptions = Effect.fn(
 	userId: string
 	topic: McpServerConnectionEventTopic
 }) {
-	const exit = yield* Effect.exit(
-		loadMatchingPackageSubscriptions(input),
-	)
+	const exit = yield* Effect.exit(loadMatchingPackageSubscriptions(input))
 	if (Exit.isFailure(exit)) {
 		return {
 			subscriptions: [],
@@ -121,9 +119,9 @@ export const dispatchMcpServerConnectionSubscriptionEvents = Effect.fn(
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Effect.fn.Return<
 	{
-		results: Array<
-			Effect.Success<ReturnType<typeof invokePackageSubscription>> | null
-		>
+		results: Array<Effect.Success<
+			ReturnType<typeof invokePackageSubscription>
+		> | null>
 		complete: boolean
 	},
 	unknown
@@ -136,7 +134,11 @@ export const dispatchMcpServerConnectionSubscriptionEvents = Effect.fn(
 			userId: input.userId,
 			topic: input.event.topic,
 		})
-	const orgSlug = yield* readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug)
+	const orgSlug = yield* readSignupOrgSlugOrNull(
+		input.env.APP_DB,
+		input.userId,
+		input.orgSlug,
+	)
 	if (!orgSlug) {
 		if (discoveryErrors.length > 0) {
 			console.warn(
@@ -158,48 +160,46 @@ export const dispatchMcpServerConnectionSubscriptionEvents = Effect.fn(
 		event: input.event,
 	})
 	const settled = yield* runQueueableDynamicWorkerWork(() =>
-				runEdge(
-					Effect.forEach(
-						subscriptions,
-						({ savedPackage }) =>
-							Effect.exit(
-								Effect.gen(function* () {
-									const response = yield* invokePackageSubscription({
-												env: input.env as Env,
-												baseUrl,
-												savedPackage,
-												topic: input.event.topic,
-												params: eventPayload as Record<string, unknown>,
-												idempotencyKey: buildSubscriptionIdempotencyKey({
-													topic: input.event.topic,
-													episodeId: input.event.episodeId,
-													packageId: savedPackage.id,
-												}),
-												source: 'mcp-client',
-												request: {
-													kind: 'platform-event',
-													sourceId: 'mcp-client',
-												},
-												waitUntil: input.waitUntil,
-											})
-									const retryableCode =
-										readPreExecutionPackageInvocationInfrastructureCode(
-											response,
-										)
-									if (retryableCode) {
-										return yield* Effect.fail(
-											new Error(
-												`Retryable package invocation infrastructure response: ${retryableCode}.`,
-											),
-										)
-									}
-									return response
+		runEdge(
+			Effect.forEach(
+				subscriptions,
+				({ savedPackage }) =>
+					Effect.exit(
+						Effect.gen(function* () {
+							const response = yield* invokePackageSubscription({
+								env: input.env as Env,
+								baseUrl,
+								savedPackage,
+								topic: input.event.topic,
+								params: eventPayload as Record<string, unknown>,
+								idempotencyKey: buildSubscriptionIdempotencyKey({
+									topic: input.event.topic,
+									episodeId: input.event.episodeId,
+									packageId: savedPackage.id,
 								}),
-							),
-						{ concurrency: 'unbounded' },
+								source: 'mcp-client',
+								request: {
+									kind: 'platform-event',
+									sourceId: 'mcp-client',
+								},
+								waitUntil: input.waitUntil,
+							})
+							const retryableCode =
+								readPreExecutionPackageInvocationInfrastructureCode(response)
+							if (retryableCode) {
+								return yield* Effect.fail(
+									new Error(
+										`Retryable package invocation infrastructure response: ${retryableCode}.`,
+									),
+								)
+							}
+							return response
+						}),
 					),
-				),
-			)
+				{ concurrency: 'unbounded' },
+			),
+		),
+	)
 	let invokeFailed = false
 	for (const result of settled) {
 		if (Exit.isFailure(result)) {

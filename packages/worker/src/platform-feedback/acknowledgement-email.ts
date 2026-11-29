@@ -118,22 +118,22 @@ export const sendPlatformFeedbackAcknowledgementEmail = Effect.fn(
 		feedbackId: input.feedback.id,
 	})
 	const sendResult = yield* sendGatedTransactionalEmail({
-			db: input.env.APP_DB,
-			config: {
-				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-				apiToken: input.env.CLOUDFLARE_API_TOKEN,
-			},
-			category: 'essential',
-			kind: 'platform_feedback_acknowledgement',
-			message: {
-				to: submitter.email,
-				from: emailConfig.fromEmail,
-				subject: email.subject,
-				html: email.html,
-				text: email.text,
-			},
-		}).pipe(
+		db: input.env.APP_DB,
+		config: {
+			accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+			apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+			apiToken: input.env.CLOUDFLARE_API_TOKEN,
+		},
+		category: 'essential',
+		kind: 'platform_feedback_acknowledgement',
+		message: {
+			to: submitter.email,
+			from: emailConfig.fromEmail,
+			subject: email.subject,
+			html: email.html,
+			text: email.text,
+		},
+	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
 				const failure = Cause.squash(cause)

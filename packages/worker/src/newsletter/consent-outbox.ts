@@ -341,34 +341,34 @@ export const deliverMarketingConsentOutboxRow = Effect.fn(
 		return { delivered: 0 }
 	}
 	const responses = yield* dispatchAdminPackageSubscriptionEvent({
-			env: input.env as Env,
-			baseUrl: getAppBaseUrl({ env: input.env as Env }),
-			topic: marketingConsentChangedTopic,
-			getParams: () => ({
-				event: marketingConsentChangedTopic,
-				event_id: input.outboxId,
-				subscriber: {
-					stable_user_id: row.stable_user_id,
-					email: subscriber.email,
-					username: subscriber.username,
-				},
-				consent: {
-					opted_in: row.opted_in === null ? null : row.opted_in === 1,
-					source: row.source,
-					occurred_at: row.occurred_at,
-				},
-			}),
-			source: 'marketing-consent',
-			// A handler failure is stored against its key, so each attempt gets a
-			// fresh one; handlers dedupe on `event_id`.
-			buildIdempotencyKey: (savedPackage) =>
-				`marketing-consent:${input.outboxId}:${row.attempts}:${savedPackage.id}`,
-			actorTokenId: marketingConsentSubscriptionActorTokenId,
-			additionalOwnerIds: firstPartyOrgIds(input.env as Env),
-			retryDiscoveryFailures: true,
-			retryInvocationInfrastructureFailures: true,
-			waitUntil: input.waitUntil,
-		})
+		env: input.env as Env,
+		baseUrl: getAppBaseUrl({ env: input.env as Env }),
+		topic: marketingConsentChangedTopic,
+		getParams: () => ({
+			event: marketingConsentChangedTopic,
+			event_id: input.outboxId,
+			subscriber: {
+				stable_user_id: row.stable_user_id,
+				email: subscriber.email,
+				username: subscriber.username,
+			},
+			consent: {
+				opted_in: row.opted_in === null ? null : row.opted_in === 1,
+				source: row.source,
+				occurred_at: row.occurred_at,
+			},
+		}),
+		source: 'marketing-consent',
+		// A handler failure is stored against its key, so each attempt gets a
+		// fresh one; handlers dedupe on `event_id`.
+		buildIdempotencyKey: (savedPackage) =>
+			`marketing-consent:${input.outboxId}:${row.attempts}:${savedPackage.id}`,
+		actorTokenId: marketingConsentSubscriptionActorTokenId,
+		additionalOwnerIds: firstPartyOrgIds(input.env as Env),
+		retryDiscoveryFailures: true,
+		retryInvocationInfrastructureFailures: true,
+		waitUntil: input.waitUntil,
+	})
 	const failed = responses.filter(
 		(response) => !response || response.status < 200 || response.status >= 400,
 	)

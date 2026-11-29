@@ -89,11 +89,11 @@ export const authorizePackageAppVisitorForOrg = Effect.fn(
 		username: person.username,
 	}
 	const visit = yield* authorizeAppVisit({
-			env: input.env,
-			callerRequest: visitSessionRequestFor(viewer, credential),
-			ownerHandle: input.handle,
-			appSlug: input.kodyId,
-		})
+		env: input.env,
+		callerRequest: visitSessionRequestFor(viewer, credential),
+		ownerHandle: input.handle,
+		appSlug: input.kodyId,
+	})
 	if (visit.kind === 'not-found') return { kind: 'session-required' }
 	if (visit.kind === 'forbidden') {
 		return {

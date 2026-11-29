@@ -648,16 +648,16 @@ export const scanModuleCredentialReferences = Effect.fn(
 	handlersFor: (path: string, parsed: boolean) => CredentialReferenceHandlers,
 ) {
 	yield* forEachScannableModule(files, (path, parsed, constants) => {
-			const handlers = handlersFor(path, parsed != null)
-			if (parsed) {
-				detectInParsedModule(parsed, { ...handlers, constants })
-			} else {
-				detectInUnparsedModule(files[path]!, {
-					...handlers,
-					constants: new Map(),
-				})
-			}
-		})
+		const handlers = handlersFor(path, parsed != null)
+		if (parsed) {
+			detectInParsedModule(parsed, { ...handlers, constants })
+		} else {
+			detectInUnparsedModule(files[path]!, {
+				...handlers,
+				constants: new Map(),
+			})
+		}
+	})
 })
 
 const detectLegacyCredentialPatterns = Effect.fn(

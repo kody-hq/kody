@@ -113,16 +113,12 @@ export async function setupPackageCredentialMappingFixture(input: {
 		)
 	}
 	const created = await runEdge(
-		createOrganization(
-			db,
-			{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-			{
-				personId: people.bea.personId,
-				audit: createTestOrgAuditWriter(),
-				slug: 'acme-clients',
-				displayName: 'Acme',
-			},
-		),
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
+			personId: people.bea.personId,
+			audit: createTestOrgAuditWriter(),
+			slug: 'acme-clients',
+			displayName: 'Acme',
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db

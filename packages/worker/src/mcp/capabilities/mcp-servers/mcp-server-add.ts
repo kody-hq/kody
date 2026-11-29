@@ -86,16 +86,16 @@ export const mcpServerAddCapability = defineDomainCapability(
 					requestUrl: ctx.callerContext.baseUrl,
 				})
 				const { setting, connection } = yield* addMcpServer({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						personId: ctx.callerContext.user?.userId,
-						name: args.name,
-						url: args.url,
-						baseUrl: oauth.clientOrigin,
-						bearerToken: args.bearerToken,
-						waitUntil: ctx.waitUntil,
-						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					personId: ctx.callerContext.user?.userId,
+					name: args.name,
+					url: args.url,
+					baseUrl: oauth.clientOrigin,
+					bearerToken: args.bearerToken,
+					waitUntil: ctx.waitUntil,
+					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+				})
 				const error = connection.error
 					? enrichMcpOAuthProviderError(connection.error, oauth)
 					: null

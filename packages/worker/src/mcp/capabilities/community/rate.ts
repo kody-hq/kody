@@ -47,16 +47,16 @@ export const communityRateCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
 				yield* rateCommunityListing({
-						env: ctx.env,
-						// The rating is person-keyed (not personal org).
-						userId: personalOrgId(user.userId),
-						// communityFork keys the fork by the bound org.
-						forkOwnerId: ownerIdFromCaller(ctx.callerContext),
-						listingId: args.listing_id,
-						stars: args.stars,
-						adaptationEffort: args.adaptation_effort,
-						note: args.note,
-					})
+					env: ctx.env,
+					// The rating is person-keyed (not personal org).
+					userId: personalOrgId(user.userId),
+					// communityFork keys the fork by the bound org.
+					forkOwnerId: ownerIdFromCaller(ctx.callerContext),
+					listingId: args.listing_id,
+					stars: args.stars,
+					adaptationEffort: args.adaptation_effort,
+					note: args.note,
+				})
 				return {
 					listing_id: args.listing_id,
 					rated: true as const,

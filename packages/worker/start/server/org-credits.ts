@@ -46,10 +46,10 @@ export const loadCreditsPage = createServerFn({ method: 'GET' })
 							({ env, user }) =>
 								Effect.gen(function* () {
 									const payload = yield* loadAuthorizedOrgCredits({
-												env,
-												user,
-												cursor: data.cursor,
-											})
+										env,
+										user,
+										cursor: data.cursor,
+									})
 									if (!payload) return yield* Effect.fail(notFound())
 									return {
 										payload,

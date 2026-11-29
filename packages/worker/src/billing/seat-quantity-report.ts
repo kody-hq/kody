@@ -190,10 +190,7 @@ export const buildSeatQuantityReport = Effect.fn(
 			continue
 		}
 		const stripeQuantity = selected.seatQuantity
-		const liveSeats = Math.max(
-			1,
-			yield* countLiveSeats(input.db, row.id),
-		)
+		const liveSeats = Math.max(1, yield* countLiveSeats(input.db, row.id))
 		checked += 1
 		if (stripeQuantity === liveSeats) {
 			matching += 1

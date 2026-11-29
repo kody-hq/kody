@@ -207,9 +207,7 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 							switch (kind) {
 								case 'membership': {
 									yield* authorize({ env: ctx.env, request }, 'member:write')
-									if (
-										yield* isPersonalOrg(db, request.org.id)
-									) {
+									if (yield* isPersonalOrg(db, request.org.id)) {
 										return yield* Effect.fail(
 											new McpCallerError(
 												'Membership for your personal organization is managed with your account. Create a team organization to invite people.',
@@ -243,9 +241,7 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 								case 'team': {
 									yield* authorize({ env: ctx.env, request }, 'team:write')
 									yield* authorize({ env: ctx.env, request }, 'member:write')
-									if (
-										yield* isPersonalOrg(db, request.org.id)
-									) {
+									if (yield* isPersonalOrg(db, request.org.id)) {
 										return yield* Effect.fail(
 											new McpCallerError(
 												'Teams are not available in a personal organization.',
@@ -309,10 +305,10 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 										)
 									}
 									const savedPackage = yield* resolveSavedPackage({
-												db,
-												userId: request.org.id,
-												packageIdOrKodyId: resourceId.trim(),
-											})
+										db,
+										userId: request.org.id,
+										packageIdOrKodyId: resourceId.trim(),
+									})
 									if (!savedPackage) {
 										return yield* Effect.fail(
 											new McpCallerError(
@@ -342,18 +338,18 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 							const tokenHash = yield* hashInviteLinkToken(token)
 							const createExit = yield* Effect.exit(
 								createOrgInviteLink({
-										db,
-										orgId: request.org.id,
-										target,
-										createdByUserId: user.userId,
-										tokenHash,
-										allowedEmailDomains,
-										teamIds,
-										label: args.label,
-										maxUses,
-										expiresAt,
-										audit: orgAuditWriterFromRequest(ctx.env, request),
-									}),
+									db,
+									orgId: request.org.id,
+									target,
+									createdByUserId: user.userId,
+									tokenHash,
+									allowedEmailDomains,
+									teamIds,
+									label: args.label,
+									maxUses,
+									expiresAt,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
 							)
 							if (Exit.isFailure(createExit)) {
 								if (Cause.hasInterrupts(createExit.cause))
@@ -457,9 +453,14 @@ export const inviteLinkListCapability = defineDomainCapability(
 							const request = requireMcpRequest(ctx.callerContext)
 							yield* authorize({ env: ctx.env, request }, 'member:write')
 							const now = new Date(yield* Clock.currentTimeMillis).toISOString()
-							const links = yield* listActiveOrgInviteLinks(ctx.env.APP_DB, request.org.id, now, {
+							const links = yield* listActiveOrgInviteLinks(
+								ctx.env.APP_DB,
+								request.org.id,
+								now,
+								{
 									kind: 'membership',
-								})
+								},
+							)
 							return {
 								invite_links: links.flatMap((link) => {
 									if (link.target.kind !== 'membership') return []
@@ -525,10 +526,10 @@ export const inviteLinkRevokeCapability = defineDomainCapability(
 							yield* authorize({ env: ctx.env, request }, 'member:write')
 							const db = ctx.env.APP_DB
 							const link = yield* getInviteLinkById({
-									db,
-									orgId: request.org.id,
-									linkId: args.invite_link_id,
-								})
+								db,
+								orgId: request.org.id,
+								linkId: args.invite_link_id,
+							})
 							if (!link || link.target.kind !== 'membership') {
 								return yield* Effect.fail(
 									new McpCallerError(
@@ -540,12 +541,12 @@ export const inviteLinkRevokeCapability = defineDomainCapability(
 								const tryExit = yield* Effect.exit(
 									Effect.gen(function* () {
 										yield* revokeOrgInviteLink({
-												db,
-												orgId: request.org.id,
-												linkId: link.id,
-												scope: { kind: 'membership' },
-												audit: orgAuditWriterFromRequest(ctx.env, request),
-											})
+											db,
+											orgId: request.org.id,
+											linkId: link.id,
+											scope: { kind: 'membership' },
+											audit: orgAuditWriterFromRequest(ctx.env, request),
+										})
 									}),
 								)
 								if (Exit.isFailure(tryExit)) {
@@ -616,21 +617,21 @@ export const inviteLinkAcceptCapability = defineDomainCapability(
 								)
 							}
 							const emailVerified = yield* isAccountEmailVerified({
-										db,
-										email: user.email,
-										stableUserId: user.userId,
-									})
+								db,
+								email: user.email,
+								stableUserId: user.userId,
+							})
 							const result = yield* redeemOrgInviteLink({
-									db,
-									env: ctx.env,
-									link,
-									user: {
-										userId: user.userId,
-										email: user.email,
-										emailVerified,
-									},
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								db,
+								env: ctx.env,
+								link,
+								user: {
+									userId: user.userId,
+									email: user.email,
+									emailVerified,
+								},
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 							if (!result.ok) {
 								return yield* Effect.fail(new McpCallerError(result.error))
 							}

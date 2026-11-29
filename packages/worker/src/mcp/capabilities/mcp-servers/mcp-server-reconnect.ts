@@ -64,20 +64,20 @@ export const mcpServerReconnectCapability = defineDomainCapability(
 					waitUntil: ctx.waitUntil,
 				})
 				const result = yield* hub.reconnectServer({
-						serverId: setting.id,
-						callbackUrl: oauth.callbackUrl,
-						actor: mcpOAuthAttemptActorFromIds({
-							ownerOrgId,
-							personId: ctx.callerContext.user?.userId,
-						}),
-					})
+					serverId: setting.id,
+					callbackUrl: oauth.callbackUrl,
+					actor: mcpOAuthAttemptActorFromIds({
+						ownerOrgId,
+						personId: ctx.callerContext.user?.userId,
+					}),
+				})
 				yield* persistMcpServerLastErrorIfChanged({
-						env: ctx.env,
-						userId: ownerOrgId,
-						id: setting.id,
-						state: result.state,
-						lastError: result.lastError ?? null,
-					})
+					env: ctx.env,
+					userId: ownerOrgId,
+					id: setting.id,
+					state: result.state,
+					lastError: result.lastError ?? null,
+				})
 				return {
 					id: setting.id,
 					name: setting.name,

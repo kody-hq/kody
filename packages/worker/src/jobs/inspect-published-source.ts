@@ -40,11 +40,11 @@ export const resolvePublishedJobSource = Effect.fn(
 	}
 	const row = yield* getEntitySourceById(input.env.APP_DB, input.job.sourceId)
 	const published = yield* loadPublishedEntitySource({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.job.sourceId,
-				...(row ? { source: toServingSourceView(row) } : {}),
-			})
+		env: input.env,
+		userId: input.userId,
+		sourceId: input.job.sourceId,
+		...(row ? { source: toServingSourceView(row) } : {}),
+	})
 	const publishedSource = published.source
 	if (!publishedSource) {
 		return yield* Effect.fail(

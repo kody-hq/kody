@@ -186,20 +186,20 @@ export function createUploadedTargetBuilders(
 		(bundleKind: PublishedPackageArtifactBuildTarget['bundleKind']) =>
 		({ entryPoint }: { entryPoint: string }) =>
 			Effect.gen(function* () {
-					for (const [target, bundle] of prepared) {
-						if (
-							target.bundleKind === bundleKind &&
-							target.entryPoint === entryPoint
-						) {
-							return bundle
-						}
+				for (const [target, bundle] of prepared) {
+					if (
+						target.bundleKind === bundleKind &&
+						target.entryPoint === entryPoint
+					) {
+						return bundle
 					}
-					return yield* Effect.fail(
-						new PublishBuildVerificationError(
-							`no verified ${bundleKind} upload for "${entryPoint}".`,
-						),
-					)
-				})
+				}
+				return yield* Effect.fail(
+					new PublishBuildVerificationError(
+						`no verified ${bundleKind} upload for "${entryPoint}".`,
+					),
+				)
+			})
 	return {
 		buildAppBundle: fromUpload('app'),
 		buildAppClientBundle: fromUpload('app-client'),
@@ -349,12 +349,10 @@ export const persistUploadedPublishBuild = Effect.fn(
 							input.env.APP_DB,
 							input.userId,
 						).pipe(
-							Effect.catch((error) =>
-								Effect.sync(() => {
-									reportHandledError('package_wasm_modules_flag', error)
-									return false
-								}),
-							),
+							Effect.catch((error) => {
+								reportHandledError('package_wasm_modules_flag', error)
+								return Effect.succeed(false)
+							}),
 							Effect.tap((allowed) =>
 								Effect.sync(() => {
 									wasmAllowed = allowed

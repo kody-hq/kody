@@ -53,14 +53,14 @@ export const runSummaryCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				yield* authorizeOrgWide(
-						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-						'job:read',
-					)
+					{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+					'job:read',
+				)
 				const summary = yield* summarizeRunRecords({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						since: args.since ?? null,
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					since: args.since ?? null,
+				})
 				return formatRunRecordSummary(summary)
 			})
 		},

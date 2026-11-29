@@ -22,7 +22,10 @@ export function createProfileAvatarHandler(env: Env) {
 	}) =>
 		runEdge(
 			Effect.gen(function* () {
-				const row = yield* getUserSocialRowByUsername(env.APP_DB, params.username)
+				const row = yield* getUserSocialRowByUsername(
+					env.APP_DB,
+					params.username,
+				)
 				if (!row?.avatar_key) {
 					return new Response('Not found', { status: 404 as const })
 				}
@@ -42,9 +45,9 @@ export function createProfileAvatarHandler(env: Env) {
 				}
 
 				const object = yield* getUserAvatarObject({
-							env,
-							avatarKey: row.avatar_key!,
-						})
+					env,
+					avatarKey: row.avatar_key!,
+				})
 				if (!object) {
 					return new Response('Not found', { status: 404 as const })
 				}

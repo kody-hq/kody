@@ -17,13 +17,13 @@ export const syncSeatsAfterMembershipChange = Effect.fn(
 }): Effect.fn.Return<void, unknown> {
 	yield* Effect.gen(function* () {
 		yield* syncOrgSeatQuantity({
-					db: input.db,
-					env: input.env,
-					orgId: input.orgId,
-					emailEnv: input.env,
-					notifySeatChange: true,
-					audit: optionalOrgAuditWriter(input.env, null),
-				})
+			db: input.db,
+			env: input.env,
+			orgId: input.orgId,
+			emailEnv: input.env,
+			notifySeatChange: true,
+			audit: optionalOrgAuditWriter(input.env, null),
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.sync(function () {

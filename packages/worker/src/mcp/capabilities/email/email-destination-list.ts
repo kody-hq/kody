@@ -35,11 +35,11 @@ export const emailDestinationListCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
 				const destinations = yield* listEmailNotificationDestinations({
-							db: ctx.env.APP_DB,
-							stableUserId: user.userId,
-							accountEmail: user.email,
-							accountEmailVerified: true,
-						})
+					db: ctx.env.APP_DB,
+					stableUserId: user.userId,
+					accountEmail: user.email,
+					accountEmailVerified: true,
+				})
 				const additionalCount = destinations.filter(
 					(destination) => destination.kind === 'additional',
 				).length

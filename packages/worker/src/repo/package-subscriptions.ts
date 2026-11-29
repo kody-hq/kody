@@ -105,9 +105,9 @@ const resolveRepoSubscriptionEntity = Effect.fn(
 		}
 		case 'package': {
 			const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-					userId: input.source.user_id,
-					packageId: input.source.entity_id,
-				})
+				userId: input.source.user_id,
+				packageId: input.source.entity_id,
+			})
 			name = savedPackage?.name ?? null
 			kodyId = savedPackage?.kodyId ?? null
 			break
@@ -293,42 +293,42 @@ export const dispatchRepoSubscriptionEvents = Effect.fn(
 		})
 
 	const settled = yield* runQueueableDynamicWorkerWork(() =>
-			runEdge(
-				Effect.forEach(
-					subscriptions,
-					({ savedPackage }) =>
-						Effect.gen(function* () {
-							const response = yield* invokePackageSubscription({
-									env: input.env,
-									baseUrl,
-									savedPackage,
-									topic,
-									params: eventPayload as unknown as Record<string, unknown>,
-									idempotencyKey: buildSubscriptionIdempotencyKey({
-										topic,
-										repoId: input.source.repo_id,
-										packageId: savedPackage.id,
-										event: input.providerEvent,
-									}),
-									source: 'repo',
-									request: { kind: 'platform-event', sourceId: 'repo' },
-									waitUntil: input.waitUntil,
-								})
-							const retryableCode =
-								readPreExecutionPackageInvocationInfrastructureCode(response)
-							if (retryableCode) {
-								return yield* Effect.fail(
-									new Error(
-										`Retryable package invocation infrastructure response: ${retryableCode}.`,
-									),
-								)
-							}
-							return response
-						}).pipe(Effect.result),
-					{ concurrency: 'unbounded' },
-				),
+		runEdge(
+			Effect.forEach(
+				subscriptions,
+				({ savedPackage }) =>
+					Effect.gen(function* () {
+						const response = yield* invokePackageSubscription({
+							env: input.env,
+							baseUrl,
+							savedPackage,
+							topic,
+							params: eventPayload as unknown as Record<string, unknown>,
+							idempotencyKey: buildSubscriptionIdempotencyKey({
+								topic,
+								repoId: input.source.repo_id,
+								packageId: savedPackage.id,
+								event: input.providerEvent,
+							}),
+							source: 'repo',
+							request: { kind: 'platform-event', sourceId: 'repo' },
+							waitUntil: input.waitUntil,
+						})
+						const retryableCode =
+							readPreExecutionPackageInvocationInfrastructureCode(response)
+						if (retryableCode) {
+							return yield* Effect.fail(
+								new Error(
+									`Retryable package invocation infrastructure response: ${retryableCode}.`,
+								),
+							)
+						}
+						return response
+					}).pipe(Effect.result),
+				{ concurrency: 'unbounded' },
 			),
-		)
+		),
+	)
 
 	for (const result of settled) {
 		if (Result.isFailure(result)) {
@@ -403,14 +403,17 @@ export const processCloudflareArtifactsRepoEvent = Effect.fn(
 	if (providerEvent.type === 'cf.artifacts.repo.pushed') {
 		const event = providerEvent
 		yield* applyArtifactSourcePushToHeadCache({
-				env: input.env,
-				repoId: providerEvent.source.repoName,
-				ref: event.payload.ref,
-				after: event.payload.after,
-			})
+			env: input.env,
+			repoId: providerEvent.source.repoName,
+			ref: event.payload.ref,
+			after: event.payload.after,
+		})
 	}
 
-	const source = yield* getEntitySourceByRepoId(input.env.APP_DB, providerEvent.source.repoName)
+	const source = yield* getEntitySourceByRepoId(
+		input.env.APP_DB,
+		providerEvent.source.repoName,
+	)
 	if (!source) {
 		return { outcome: 'unmatched', providerEvent }
 	}
@@ -423,7 +426,10 @@ export const processCloudflareArtifactsRepoEvent = Effect.fn(
 		let headResolved = false
 		// Live HEAD, not the KV cache: applyArtifactSourcePushToHeadCache
 		// already wrote payload.after into that entry for viewed repos.
-		const liveHead = yield* resolveArtifactSourceHead(input.env, source.repo_id).pipe(Effect.result)
+		const liveHead = yield* resolveArtifactSourceHead(
+			input.env,
+			source.repo_id,
+		).pipe(Effect.result)
 		if (Result.isSuccess(liveHead)) {
 			const head = liveHead.success
 			headResolved = true
@@ -436,7 +442,10 @@ export const processCloudflareArtifactsRepoEvent = Effect.fn(
 				source.repo_id,
 				liveHead.failure,
 			)
-			defaultBranch = yield* readCachedArtifactSourceBranch(input.env, source.repo_id).pipe(
+			defaultBranch = yield* readCachedArtifactSourceBranch(
+				input.env,
+				source.repo_id,
+			).pipe(
 				Effect.catch((fallbackError) =>
 					Effect.sync(() => {
 						console.error(
@@ -463,11 +472,11 @@ export const processCloudflareArtifactsRepoEvent = Effect.fn(
 			onDefaultBranch && headResolved && headCommit === after
 		if (onDefaultBranchTip && source.entity_kind === 'repo') {
 			yield* refreshIdentityIconForSource({
-					env: input.env,
-					source,
-					iconCommit: after,
-					indexLiveHead: true,
-				}).pipe(
+				env: input.env,
+				source,
+				iconCommit: after,
+				indexLiveHead: true,
+			}).pipe(
 				Effect.catch((error) =>
 					Effect.sync(() => {
 						console.error(
@@ -485,10 +494,10 @@ export const processCloudflareArtifactsRepoEvent = Effect.fn(
 		if (onDefaultBranch) {
 			const event = providerEvent
 			yield* recordFollowDefaultBranchPush({
-					env: input.env,
-					source,
-					event,
-				}).pipe(
+				env: input.env,
+				source,
+				event,
+			}).pipe(
 				Effect.catch((error) =>
 					Effect.sync(() => {
 						console.error('follow-push-ingress-failed', source.repo_id, error)

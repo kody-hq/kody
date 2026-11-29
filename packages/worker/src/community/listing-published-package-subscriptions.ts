@@ -22,35 +22,35 @@ export const dispatchCommunityListingPublishedSubscriptionEvent = Effect.fn(
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	return yield* dispatchAdminPackageSubscriptionEvent({
-			env: input.env,
-			baseUrl,
-			topic: communityListingPublishedTopic,
-			getParams: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const listing = yield* getCommunityListingPublishedForAdmin({
-							db: input.env.APP_DB,
-							baseUrl,
-							listingId: input.listingId,
-						})
-						if (!listing) {
-							return yield* Effect.fail(
-								new CommunityListingPublishedDispatchCancelledError(
-									input.listingId,
-								),
-							)
-						}
-						return buildCommunityListingPublishedEvent({
-							eventId: input.eventId,
-							listing,
-						}) as Record<string, unknown>
-					}),
-				),
-			source: 'community-listing-published',
-			buildIdempotencyKey: (savedPackage) =>
-				`community-listing-published:${input.eventId}:${savedPackage.id}:${communityListingPublishedTopic}`,
-			actorTokenId: communityListingPublishedSubscriptionActorTokenId,
-			retryDiscoveryFailures: true,
-			retryInvocationInfrastructureFailures: true,
-		})
+		env: input.env,
+		baseUrl,
+		topic: communityListingPublishedTopic,
+		getParams: () =>
+			runEdge(
+				Effect.gen(function* () {
+					const listing = yield* getCommunityListingPublishedForAdmin({
+						db: input.env.APP_DB,
+						baseUrl,
+						listingId: input.listingId,
+					})
+					if (!listing) {
+						return yield* Effect.fail(
+							new CommunityListingPublishedDispatchCancelledError(
+								input.listingId,
+							),
+						)
+					}
+					return buildCommunityListingPublishedEvent({
+						eventId: input.eventId,
+						listing,
+					}) as Record<string, unknown>
+				}),
+			),
+		source: 'community-listing-published',
+		buildIdempotencyKey: (savedPackage) =>
+			`community-listing-published:${input.eventId}:${savedPackage.id}:${communityListingPublishedTopic}`,
+		actorTokenId: communityListingPublishedSubscriptionActorTokenId,
+		retryDiscoveryFailures: true,
+		retryInvocationInfrastructureFailures: true,
+	})
 })

@@ -56,17 +56,17 @@ export const webhookUrlRotateCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
 				const rotated = yield* rotateWebhookUrlForUser({
-						env: ctx.env,
-						request: requireMcpRequest(ctx.callerContext),
-						userId: ownerIdFromCaller(ctx.callerContext),
-						email: user.email,
-						username: user.username,
-						packageId: args.packageId,
-						kodyId: args.kodyId,
-						webhookName: args.webhookName,
-						endpointId: args.endpointId,
-						requestUrl: ctx.callerContext.baseUrl,
-					})
+					env: ctx.env,
+					request: requireMcpRequest(ctx.callerContext),
+					userId: ownerIdFromCaller(ctx.callerContext),
+					email: user.email,
+					username: user.username,
+					packageId: args.packageId,
+					kodyId: args.kodyId,
+					webhookName: args.webhookName,
+					endpointId: args.endpointId,
+					requestUrl: ctx.callerContext.baseUrl,
+				})
 				return { webhook: toMintedWebhookCapability(rotated) }
 			})
 		},

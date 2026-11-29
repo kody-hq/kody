@@ -69,15 +69,15 @@ export const executeOperationDefinition: NativeApiOperationDefinition = {
 		const startedByLabel =
 			ctx.principal.kind === 'token' ? ctx.principal.token.name : null
 		const result = yield* runExecuteToolCall({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				loopbackExports: ctx.loopbackExports ?? ({} as Cloudflare.Exports),
-				waitUntil: ctx.waitUntil,
-				args,
-				startedByLabel,
-				transportBudgetMs: openApiExecuteTransportBudgetMs,
-				detachedWorkLimitMs: detachedExecuteWorkLimitMs,
-			})
+			env: ctx.env,
+			callerContext: ctx.callerContext,
+			loopbackExports: ctx.loopbackExports ?? ({} as Cloudflare.Exports),
+			waitUntil: ctx.waitUntil,
+			args,
+			startedByLabel,
+			transportBudgetMs: openApiExecuteTransportBudgetMs,
+			detachedWorkLimitMs: detachedExecuteWorkLimitMs,
+		})
 		// A denial-of-wallet ceiling refused the call before any module ran,
 		// so it is a 429 with Retry-After, not a module failure.
 		const rateLimit = (

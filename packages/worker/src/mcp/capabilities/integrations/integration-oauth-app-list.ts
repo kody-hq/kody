@@ -49,13 +49,13 @@ export const integrationOauthAppListCapability = defineDomainCapability(
 				const [apps, joined] = yield* Effect.all(
 					[
 						listOauthApps({
-								env: ctx.env,
-								userId: ownerIdFromCaller(ctx.callerContext),
-							}),
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
+						}),
 						listJoinedIntegrations({
-								env: ctx.env,
-								userId: ownerIdFromCaller(ctx.callerContext),
-							}),
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
+						}),
 					],
 					{ concurrency: 'unbounded' },
 				)

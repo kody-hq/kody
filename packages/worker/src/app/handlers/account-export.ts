@@ -26,11 +26,11 @@ export function createAccountExportHandler(env: Env) {
 					)
 				}
 				const manifest = yield* createAccountExportManifest({
-							env,
-							dbUserId: user.userId,
-							ownerUserId: personalOrgIdForPerson(user.mcpUser),
-							personUserId: user.mcpUser.userId,
-						})
+					env,
+					dbUserId: user.userId,
+					ownerUserId: personalOrgIdForPerson(user.mcpUser),
+					personUserId: user.mcpUser.userId,
+				})
 				const body = JSON.stringify(
 					{
 						manifest,

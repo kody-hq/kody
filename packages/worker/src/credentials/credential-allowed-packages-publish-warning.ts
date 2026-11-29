@@ -182,9 +182,9 @@ export const loadCredentialAllowedPackagesPublishWarningNotice = Effect.fn(
 }): Effect.fn.Return<string | null, unknown> {
 	return yield* Effect.gen(function* () {
 		const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-				userId: input.userId,
-				packageId: input.packageId,
-			})
+			userId: input.userId,
+			packageId: input.packageId,
+		})
 		if (!savedPackage) return null
 		return yield* buildCredentialAllowedPackagesPublishWarningNotice({
 			env: input.env,
@@ -277,12 +277,12 @@ export const buildCredentialAllowedPackagesPublishWarnings = Effect.fn(
 		}> = []
 		for (const name of secretNames) {
 			const found = yield* findSecret({
-					env: input.env,
-					userId: input.userId,
-					name,
-					scope: 'user',
-					storageContext,
-				})
+				env: input.env,
+				userId: input.userId,
+				name,
+				scope: 'user',
+				storageContext,
+			})
 			if (!found.found || found.scope !== 'user') continue
 			if (found.allowedPackages.length === 0) continue
 			if (found.allowedPackages.includes(input.packageId)) continue
@@ -294,9 +294,9 @@ export const buildCredentialAllowedPackagesPublishWarnings = Effect.fn(
 			...new Set(mismatched.flatMap((entry) => entry.allowedPackages)),
 		]
 		const packages = yield* listSavedPackagesByIds(input.env.APP_DB, {
-				userId: input.userId,
-				packageIds: allowedIds,
-			})
+			userId: input.userId,
+			packageIds: allowedIds,
+		})
 		const packagesById = new Map(
 			packages.map((saved) => [
 				saved.id,
@@ -305,10 +305,10 @@ export const buildCredentialAllowedPackagesPublishWarnings = Effect.fn(
 		)
 
 		const orgSlug = yield* resolveSecretPageOrgSlug({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				orgSlug: input.orgSlug,
-			})
+			db: input.env.APP_DB,
+			userId: input.userId,
+			orgSlug: input.orgSlug,
+		})
 		if (!orgSlug) return []
 
 		return mismatched.map((entry) => ({

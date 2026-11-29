@@ -153,9 +153,7 @@ export const describeDurablePublishState = Effect.fn(
 				Effect.result(
 					getEntitySourceByIdForUser(env.APP_DB, { id: sourceId, userId }),
 				),
-				Effect.result(
-					jobsData(env).listJobsForUser({ userId }),
-				),
+				Effect.result(jobsData(env).listJobsForUser({ userId })),
 			],
 			{ concurrency: 'unbounded' },
 		)

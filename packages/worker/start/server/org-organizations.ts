@@ -44,8 +44,8 @@ const accountContext = Effect.fn('org-organizations.accountContext')(
 		const request = getRequest()
 		setResponseHeader('Cache-Control', 'no-store')
 		const user = yield* requireAuthenticatedPageUser(request, bindings, {
-				redirectTo: '/account/organizations',
-			})
+			redirectTo: '/account/organizations',
+		})
 		if (user instanceof Response) {
 			const cookies = user.headers.getSetCookie()
 			if (cookies.length) setResponseHeader('Set-Cookie', cookies)

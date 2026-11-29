@@ -46,11 +46,11 @@ export function createExternalClone(headCommit: string) {
 		releaseGitObjects: vi.fn(() => Effect.void),
 		collectFiles: vi.fn(() =>
 			Effect.succeed({
-			files: {
-				'package.json': '{"name":"@kody/demo"}',
-				'index.ts': 'export const ready = true\n',
-			},
-			ignoredPaths: [],
+				files: {
+					'package.json': '{"name":"@kody/demo"}',
+					'index.ts': 'export const ready = true\n',
+				},
+				ignoredPaths: [],
 			}),
 		),
 	}
@@ -247,9 +247,9 @@ export const repoSessionMockModule = (() => {
 		validatePackageBundles: vi.fn<typeof checksModule.validatePackageBundles>(
 			() =>
 				Effect.succeed({
-				ok: true,
-				message: 'Bundled 2 package target(s) successfully.',
-			}),
+					ok: true,
+					message: 'Bundled 2 package target(s) successfully.',
+				}),
 		),
 		runPackageTypecheckLanguageService: vi.fn<
 			typeof checksModule.runPackageTypecheckLanguageService

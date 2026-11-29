@@ -99,14 +99,16 @@ export const ensureEntitySource = Effect.fn(
 		})
 	}
 	const existing = yield* getEntitySourceByEntity(input.db, {
-			userId: input.userId,
-			entityKind: input.entityKind,
-			entityId: input.entityId,
-		})
+		userId: input.userId,
+		entityKind: input.entityKind,
+		entityId: input.entityId,
+	})
 	if (existing) {
-		const repoReady = yield* pushServerTiming(input.serverTiming, 'artifacts-repo-ready', () =>
-				ensureArtifactRepoReady(input.env, existing.repo_id),
-			)
+		const repoReady = yield* pushServerTiming(
+			input.serverTiming,
+			'artifacts-repo-ready',
+			() => ensureArtifactRepoReady(input.env, existing.repo_id),
+		)
 		const source = repoReady.recreated
 			? {
 					...existing,
@@ -117,11 +119,11 @@ export const ensureEntitySource = Effect.fn(
 			: existing
 		if (repoReady.recreated) {
 			yield* updateEntitySource(input.db, {
-					id: existing.id,
-					userId: existing.user_id,
-					publishedCommit: null,
-					indexedCommit: null,
-				})
+				id: existing.id,
+				userId: existing.user_id,
+				publishedCommit: null,
+				indexedCommit: null,
+			})
 		}
 		return source
 	}
@@ -135,12 +137,14 @@ export const ensureEntitySource = Effect.fn(
 		sourceRoot: input.sourceRoot,
 		now: DateTime.formatIso(yield* DateTime.now),
 	})
-	const repoReady = yield* pushServerTiming(input.serverTiming, 'artifacts-repo-ready', () =>
-			ensureArtifactRepoReady(input.env, row.repo_id),
-		)
+	const repoReady = yield* pushServerTiming(
+		input.serverTiming,
+		'artifacts-repo-ready',
+		() => ensureArtifactRepoReady(input.env, row.repo_id),
+	)
 	yield* pushServerTiming(input.serverTiming, 'entity-source-insert', () =>
-			insertEntitySource(input.db, row),
-		)
+		insertEntitySource(input.db, row),
+	)
 	return {
 		...row,
 		bootstrapAccess: repoReady.recreated ? repoReady.bootstrapAccess : null,

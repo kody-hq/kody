@@ -557,14 +557,16 @@ test('rebuildPublishedPackageArtifacts bundles declared subscription handlers', 
 
 test('rebuildPublishedPackageArtifacts stores app bundles with artifactName null', async () => {
 	stubFreshRebuildPersistence('kv:app')
-	const buildAppBundle = vi.fn(() => Effect.succeed({
-		mainModule: 'dist/app.js',
-		modules: {
-			'dist/app.js':
-				'export default { async fetch() { return new Response("ok") } }',
-		},
-		dependencies: [],
-	}))
+	const buildAppBundle = vi.fn(() =>
+		Effect.succeed({
+			mainModule: 'dist/app.js',
+			modules: {
+				'dist/app.js':
+					'export default { async fetch() { return new Response("ok") } }',
+			},
+			dependencies: [],
+		}),
+	)
 
 	await runEdge(
 		rebuildPublishedPackageArtifacts(

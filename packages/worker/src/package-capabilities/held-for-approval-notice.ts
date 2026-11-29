@@ -37,9 +37,9 @@ export const notifyOwnersOfHeldPublish = Effect.fn(
 			[
 				loadHeldForApproval(input),
 				getSavedPackageById(db, {
-						userId: input.ownerUserId,
-						packageId: input.packageId,
-					}),
+					userId: input.ownerUserId,
+					packageId: input.packageId,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -63,22 +63,22 @@ export const notifyOwnersOfHeldPublish = Effect.fn(
 		result.recipients = recipients.length
 		for (const recipient of recipients) {
 			yield* sendGatedTransactionalEmail({
-					db,
-					config: {
-						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-						apiToken: input.env.CLOUDFLARE_API_TOKEN,
-					},
-					category: 'holdable',
-					kind: 'publish_held_for_approval',
-					message: {
-						to: recipient.email,
-						from: emailConfig.fromEmail,
-						subject: email.subject,
-						html: email.html,
-						text: email.text,
-					},
-				}).pipe(
+				db,
+				config: {
+					accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+					apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+					apiToken: input.env.CLOUDFLARE_API_TOKEN,
+				},
+				category: 'holdable',
+				kind: 'publish_held_for_approval',
+				message: {
+					to: recipient.email,
+					from: emailConfig.fromEmail,
+					subject: email.subject,
+					html: email.html,
+					text: email.text,
+				},
+			}).pipe(
 				Effect.tap((sent) =>
 					Effect.sync(() => {
 						if (sent.ok) result.delivered += 1

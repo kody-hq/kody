@@ -54,7 +54,11 @@ export const loadPackageSessionInsights = createServerFn({ method: 'GET' })
 				const bindings = getEnv(env)
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				setResponseHeader('Cache-Control', 'no-store')
-				const result = yield* readPackageSessionInsightsData(getRequest(), data, bindings)
+				const result = yield* readPackageSessionInsightsData(
+					getRequest(),
+					data,
+					bindings,
+				)
 				if (result.status === 401)
 					return yield* Effect.fail(redirect({ href: '/login' }))
 				if (result.status === 404) return yield* Effect.fail(notFound())

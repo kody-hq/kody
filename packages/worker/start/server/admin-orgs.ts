@@ -130,15 +130,15 @@ export const loadAdminOrgSeatQuantityReport = createServerFn({
 				return yield* Effect.gen(function* () {
 					const effectValue1 = yield* Clock.currentTimeMillis
 					return yield* buildSeatQuantityReport({
-							db: bindings.APP_DB,
-							env: bindings,
-							since: new Date(
-								effectValue1 - 30 * 24 * 60 * 60 * 1000,
-							).toISOString(),
-							checkStripe: data.checkStripe,
-							limit: data.limit,
-							offset: data.offset,
-						})
+						db: bindings.APP_DB,
+						env: bindings,
+						since: new Date(
+							effectValue1 - 30 * 24 * 60 * 60 * 1000,
+						).toISOString(),
+						checkStripe: data.checkStripe,
+						limit: data.limit,
+						offset: data.offset,
+					})
 				})
 			}),
 		),

@@ -21,32 +21,32 @@ export const dispatchPlatformFeedbackSubmittedSubscriptionEvent = Effect.fn(
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	return yield* dispatchAdminPackageSubscriptionEvent({
-			env: input.env,
-			baseUrl,
-			topic: platformFeedbackSubmittedTopic,
-			getParams: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const feedback = yield* getPlatformFeedbackForAdmin({
-							db: input.env.APP_DB,
-							feedbackId: input.feedbackId,
-						})
-						if (!feedback) {
-							return yield* Effect.fail(
-								new PlatformFeedbackDispatchCancelledError(input.feedbackId),
-							)
-						}
-						return buildPlatformFeedbackSubmittedEvent({
-							baseUrl,
-							feedback,
-						}) as Record<string, unknown>
-					}),
-				),
-			source: 'platform-feedback',
-			buildIdempotencyKey: (savedPackage) =>
-				`platform-feedback:${input.feedbackId}:${savedPackage.id}:${platformFeedbackSubmittedTopic}`,
-			actorTokenId: platformFeedbackSubscriptionActorTokenId,
-			retryDiscoveryFailures: true,
-			retryInvocationInfrastructureFailures: true,
-		})
+		env: input.env,
+		baseUrl,
+		topic: platformFeedbackSubmittedTopic,
+		getParams: () =>
+			runEdge(
+				Effect.gen(function* () {
+					const feedback = yield* getPlatformFeedbackForAdmin({
+						db: input.env.APP_DB,
+						feedbackId: input.feedbackId,
+					})
+					if (!feedback) {
+						return yield* Effect.fail(
+							new PlatformFeedbackDispatchCancelledError(input.feedbackId),
+						)
+					}
+					return buildPlatformFeedbackSubmittedEvent({
+						baseUrl,
+						feedback,
+					}) as Record<string, unknown>
+				}),
+			),
+		source: 'platform-feedback',
+		buildIdempotencyKey: (savedPackage) =>
+			`platform-feedback:${input.feedbackId}:${savedPackage.id}:${platformFeedbackSubmittedTopic}`,
+		actorTokenId: platformFeedbackSubscriptionActorTokenId,
+		retryDiscoveryFailures: true,
+		retryInvocationInfrastructureFailures: true,
+	})
 })

@@ -314,10 +314,10 @@ export const upsertPlatformOauthApp = Effect.fn(
 			: input.app.clientSecret === null || input.app.clientSecret.trim() === ''
 				? null
 				: yield* encryptPlatformOauthClientSecret(
-							input.env,
-							input.app.clientSecret!.trim(),
-							platformOauthAppContext(slug),
-						)
+						input.env,
+						input.app.clientSecret!.trim(),
+						platformOauthAppContext(slug),
+					)
 	const enabled =
 		input.app.enabled === undefined
 			? (existing?.enabled ?? 1)
@@ -510,15 +510,15 @@ export const renamePlatformOauthApp = Effect.fn(
 	const reboundSecret = secretRow?.client_secret_encrypted
 		? yield* Effect.gen(function* () {
 				const plaintext = yield* decryptPlatformOauthClientSecret(
-							input.env,
-							secretRow.client_secret_encrypted!,
-							platformOauthAppContext(slug),
-						)
+					input.env,
+					secretRow.client_secret_encrypted!,
+					platformOauthAppContext(slug),
+				)
 				return yield* encryptPlatformOauthClientSecret(
-						input.env,
-						plaintext,
-						platformOauthAppContext(newSlug),
-					)
+					input.env,
+					plaintext,
+					platformOauthAppContext(newSlug),
+				)
 			})
 		: null
 	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
@@ -628,10 +628,10 @@ export const getPlatformOauthAppClientSecret = Effect.fn(
 	const row = yield* getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	if (!row?.client_secret_encrypted) return null
 	return yield* decryptPlatformOauthClientSecret(
-			input.env,
-			row.client_secret_encrypted!,
-			platformOauthAppContext(slug),
-		)
+		input.env,
+		row.client_secret_encrypted!,
+		platformOauthAppContext(slug),
+	)
 })
 
 const getPlatformOauthAppRowBySlug = Effect.fn(

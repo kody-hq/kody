@@ -271,17 +271,17 @@ FORMAT JSON
 	const [exposureRows, usageRows] = yield* Effect.all(
 		[
 			queryAnalyticsEngineSql<AnalyticsExposureRow>({
-					accountId: input.accountId,
-					apiToken: input.apiToken,
-					baseUrl,
-					query: exposuresQuery,
-				}),
+				accountId: input.accountId,
+				apiToken: input.apiToken,
+				baseUrl,
+				query: exposuresQuery,
+			}),
 			queryAnalyticsEngineSql<AnalyticsUsageRow>({
-					accountId: input.accountId,
-					apiToken: input.apiToken,
-					baseUrl,
-					query: usageQuery,
-				}),
+				accountId: input.accountId,
+				apiToken: input.apiToken,
+				baseUrl,
+				query: usageQuery,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)

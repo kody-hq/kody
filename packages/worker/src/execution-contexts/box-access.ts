@@ -220,9 +220,9 @@ export const loadBoxAccess = Effect.fn('box-access.loadBoxAccess')(function* (
 		return { principal, entries: [], profileInactive: false }
 	}
 	const chain = yield* loadProfileChain(db, {
-			orgId,
-			profileId,
-		})
+		orgId,
+		profileId,
+	})
 	const inactive =
 		chain.at(-1)?.id !== principal.profileId ||
 		chain.some((profile) => profile.acting_user_id !== principal.userId) ||
@@ -232,9 +232,9 @@ export const loadBoxAccess = Effect.fn('box-access.loadBoxAccess')(function* (
 		) !== 'active'
 	if (inactive) return { principal, entries: [], profileInactive: true }
 	const grants = yield* loadProfileGrants(db, {
-				orgId,
-				profileIds: chain.map((profile) => profile.id),
-			})
+		orgId,
+		profileIds: chain.map((profile) => profile.id),
+	})
 	const layers = [...chain].reverse().map((profile): Layer => {
 		const orgPermissions = new Set<string>()
 		const resourcePermissions = new Map<string, Set<string>>()

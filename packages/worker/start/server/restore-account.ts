@@ -43,9 +43,9 @@ export const loadRestoreAccountPage = createServerFn({ method: 'GET' }).handler(
 				const appEnv = getEnv(env)
 				setAuthSessionSecret(appEnv.COOKIE_SECRET)
 				const result = yield* loadAccountRecoveryPage({
-						env: appEnv,
-						request: getRequest(),
-					})
+					env: appEnv,
+					request: getRequest(),
+				})
 				if (!result.ok) {
 					setResponseHeader('Set-Cookie', result.clearCookie)
 					return yield* Effect.fail(

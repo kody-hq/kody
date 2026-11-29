@@ -54,16 +54,16 @@ export const loadApprovalBundle = createServerFn({ method: 'GET' })
 						withWebsiteRead({}, ({ request, env, user }) =>
 							Effect.gen(function* () {
 								const viewer = yield* loadApprovalViewerForSlug({
-										request,
-										env,
-										user,
-										orgSlug: data.orgSlug,
-									})
+									request,
+									env,
+									user,
+									orgSlug: data.orgSlug,
+								})
 								if (!viewer) return yield* Effect.fail(notFound())
 								const result = yield* loadApprovalBundleView({
-										viewer,
-										bundleId: data.bundleId,
-									})
+									viewer,
+									bundleId: data.bundleId,
+								})
 								if ('href' in result)
 									return yield* Effect.fail(redirect({ href: result.href }))
 								setResponseHeader('X-Robots-Tag', 'noindex, nofollow')
@@ -120,11 +120,11 @@ export const decideApprovalBundle = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
 						const viewer = yield* loadApprovalViewerForSlug({
-								request,
-								env,
-								user,
-								orgSlug: data.orgSlug,
-							})
+							request,
+							env,
+							user,
+							orgSlug: data.orgSlug,
+						})
 						if (!viewer)
 							return {
 								ok: false as const,
@@ -132,16 +132,16 @@ export const decideApprovalBundle = createServerFn({ method: 'POST' })
 								item: null,
 							}
 						const result = yield* decideApprovalBundleItem({
-								viewer,
-								request,
-								user: { ...user, request: viewer.request },
-								bundleId: data.bundleId,
-								decision: {
-									action: data.action,
-									item: data.item,
-									fingerprint: data.fingerprint,
-								},
-							})
+							viewer,
+							request,
+							user: { ...user, request: viewer.request },
+							bundleId: data.bundleId,
+							decision: {
+								action: data.action,
+								item: data.item,
+								fingerprint: data.fingerprint,
+							},
+						})
 						return result.body
 					}),
 				)
@@ -200,23 +200,23 @@ export const approveAllApprovalBundle = createServerFn({ method: 'POST' })
 				const run = withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
 						const viewer = yield* loadApprovalViewerForSlug({
-								request,
-								env,
-								user,
-								orgSlug: data.orgSlug,
-							})
+							request,
+							env,
+							user,
+							orgSlug: data.orgSlug,
+						})
 						yield* Deferred.succeed(ready, viewer !== null)
 						if (!viewer) return
 						yield* approveApprovalBundleItems({
-								viewer,
-								request,
-								user: { ...user, request: viewer.request },
-								bundleId: data.bundleId,
-								items: data.items,
-								onEvent: (event) => {
-									Queue.offerUnsafe(events, event)
-								},
-							})
+							viewer,
+							request,
+							user: { ...user, request: viewer.request },
+							bundleId: data.bundleId,
+							items: data.items,
+							onEvent: (event) => {
+								Queue.offerUnsafe(events, event)
+							},
+						})
 					}),
 				).pipe(
 					Effect.catchCause((cause) =>

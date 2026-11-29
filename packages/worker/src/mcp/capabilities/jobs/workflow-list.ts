@@ -208,26 +208,26 @@ export const workflowListCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				yield* authorizeOrgWide(
-						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-						'job:read',
-					)
+					{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+					'job:read',
+				)
 				const { listWorkflowRunPageForUser } = yield* outbound(
 					'jobs.workflow-list.call',
 					() => import('#worker/package-runtime/package-workflows.ts'),
 					{ timeout: Duration.infinity },
 				).pipe(Effect.mapError(outboundCause))
 				const page = yield* listWorkflowRunPageForUser({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						limit: args.limit,
-						cursor: args.cursor ?? null,
-						filter: {
-							workflowId: args.workflow_id ?? null,
-							status: args.status ?? null,
-							packageId: args.package_id ?? null,
-							since: args.since ?? null,
-						},
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					limit: args.limit,
+					cursor: args.cursor ?? null,
+					filter: {
+						workflowId: args.workflow_id ?? null,
+						status: args.status ?? null,
+						packageId: args.package_id ?? null,
+						since: args.since ?? null,
+					},
+				})
 				return {
 					next_cursor: page.nextCursor,
 					workflows: page.workflows.map((workflow) => ({

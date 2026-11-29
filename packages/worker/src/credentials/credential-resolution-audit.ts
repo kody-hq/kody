@@ -123,26 +123,24 @@ export function scheduleCredentialResolutionAudit(input: {
 						new Error('AUDIT_DB binding is not configured.'),
 					)
 				yield* logOrgAuditEvent({
-						db,
-						...event,
-						actorUserId: request?.actor?.userId ?? null,
-						actorUsername: request?.actor?.username ?? null,
-						credentialKind: request?.credential.kind ?? null,
-						credentialId: request?.credential.id ?? null,
-						details: {
-							use: subject.use,
-							name: subject.name,
-							actorKind: actorKind(request),
-							ownerKind: 'org',
-							packageStampKind: input.packageStamp?.kind ?? 'none',
-							packageId: input.packageStamp?.packageId ?? null,
-							...(outcome.result === 'success'
-								? {}
-								: { reason: outcome.reason }),
-							...input.details,
-							...subject.details,
-						},
-					})
+					db,
+					...event,
+					actorUserId: request?.actor?.userId ?? null,
+					actorUsername: request?.actor?.username ?? null,
+					credentialKind: request?.credential.kind ?? null,
+					credentialId: request?.credential.id ?? null,
+					details: {
+						use: subject.use,
+						name: subject.name,
+						actorKind: actorKind(request),
+						ownerKind: 'org',
+						packageStampKind: input.packageStamp?.kind ?? 'none',
+						packageId: input.packageStamp?.packageId ?? null,
+						...(outcome.result === 'success' ? {} : { reason: outcome.reason }),
+						...input.details,
+						...subject.details,
+					},
+				})
 			})().pipe(
 				Effect.catch((error) =>
 					Effect.sync(() => {

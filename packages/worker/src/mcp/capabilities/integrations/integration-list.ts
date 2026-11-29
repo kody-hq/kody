@@ -44,9 +44,9 @@ export const integrationListCapability = defineDomainCapability(
 				const [integrations, scope] = yield* Effect.all(
 					[
 						listIntegrations({
-								env: ctx.env,
-								userId: ownerIdFromCaller(ctx.callerContext),
-							}),
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
+						}),
 						loadIntegrationListScope(ctx, 'integration:read'),
 					],
 					{ concurrency: 'unbounded' },

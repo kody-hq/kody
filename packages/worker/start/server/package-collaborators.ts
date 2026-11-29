@@ -76,11 +76,11 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 								)
 									return yield* Effect.fail(notFound())
 								const result = yield* readPackageCollaborators({
-										request,
-										env,
-										user,
-										...data,
-									})
+									request,
+									env,
+									user,
+									...data,
+								})
 								if (!result.data.ok) return yield* Effect.fail(notFound())
 								const payload: PackageCollaboratorsLoaderData = {
 									ok: true,
@@ -153,11 +153,11 @@ export const grantPackageCollaborator = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
 						const result = yield* grantPackageCollaborator({
-								request,
-								env,
-								user,
-								...data,
-							})
+							request,
+							env,
+							user,
+							...data,
+						})
 						if (!result.data.ok)
 							return yield* Effect.fail(new Error(result.data.error))
 						return result.data
@@ -188,11 +188,11 @@ export const revokePackageCollaborator = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
 						const result = yield* revokePackageCollaborator({
-								request,
-								env,
-								user,
-								...data,
-							})
+							request,
+							env,
+							user,
+							...data,
+						})
 						if (!result.data.ok)
 							return yield* Effect.fail(new Error(result.data.error))
 						return result.data
@@ -226,11 +226,11 @@ export const createPackageCollaboratorInvite = createServerFn({
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
 						const result = yield* createPackageCollaboratorInvite({
-									request,
-									env,
-									user,
-									...data,
-								})
+							request,
+							env,
+							user,
+							...data,
+						})
 						if (!result.data.ok)
 							return yield* Effect.fail(new Error(result.data.error))
 						return result.data
@@ -264,11 +264,11 @@ export const revokePackageCollaboratorInvite = createServerFn({
 				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
 					Effect.gen(function* () {
 						const result = yield* revokePackageCollaboratorInvite({
-									request,
-									env,
-									user,
-									...data,
-								})
+							request,
+							env,
+							user,
+							...data,
+						})
 						if (!result.data.ok)
 							return yield* Effect.fail(new Error(result.data.error))
 						return result.data

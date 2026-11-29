@@ -44,11 +44,11 @@ export const followRemoveCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				return yield* removeFollow({
-						env: ctx.env,
-						followerOrgId: ownerIdFromCaller(ctx.callerContext),
-						name: args.name,
-						kind: args.kind,
-					})
+					env: ctx.env,
+					followerOrgId: ownerIdFromCaller(ctx.callerContext),
+					name: args.name,
+					kind: args.kind,
+				})
 			})
 		},
 	},

@@ -505,13 +505,13 @@ export const recordUsage = Effect.fn('record-usage.recordUsage')(function* (
 					db
 				) {
 					const stamp = stampFirstExecute(
-								db,
-								{
-									stableUserId: event.userId,
-									at: timestamp,
-								},
-								env,
-							).pipe(
+						db,
+						{
+							stableUserId: event.userId,
+							at: timestamp,
+						},
+						env,
+					).pipe(
 						Effect.catch((error) =>
 							Effect.sync(() => {
 								console.warn('activation-stamp-execute-failed', error)

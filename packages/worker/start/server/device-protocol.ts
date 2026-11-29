@@ -97,14 +97,14 @@ export const handleDevicePost = Effect.fn('device-protocol.handleDevicePost')(
 			return new Response('Unknown decision', { status: 400 })
 		}
 		const result = yield* decideDeviceAuthorizationForPerson({
-				request,
-				env,
-				user: { personId: user.mcpUser.userId, email: user.email },
-				userCode,
-				decision: decisionValue,
-				orgSlug: orgValue || null,
-				confirmFullAccount: form.get('confirm') === 'full_account',
-			})
+			request,
+			env,
+			user: { personId: user.mcpUser.userId, email: user.email },
+			userCode,
+			decision: decisionValue,
+			orgSlug: orgValue || null,
+			confirmFullAccount: form.get('confirm') === 'full_account',
+		})
 		if (result.kind === 'approved' || result.kind === 'denied') {
 			location.searchParams.set('result', result.kind)
 			if (result.account) location.searchParams.set('kind', 'account')

@@ -196,7 +196,9 @@ export const verifyLocalExecutePackageBindingClaims = Effect.fn(
 	const [body, signature, extra] = token.slice(bindingPrefix.length).split('.')
 	if (!body || !signature || extra !== undefined)
 		return yield* Effect.fail(fail())
-	const key = yield* signingKey(input.env.SECRET_STORE_KEY).pipe(Effect.mapError(fail))
+	const key = yield* signingKey(input.env.SECRET_STORE_KEY).pipe(
+		Effect.mapError(fail),
+	)
 	const valid = yield* outbound(
 		'binding.verify',
 		() =>

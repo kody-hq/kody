@@ -30,18 +30,18 @@ export const acquireScheduledLaneLease = Effect.fn(
 	const nowIso = input.now.toISOString()
 	const expiresAt = new Date(input.now.getTime() + input.leaseMs).toISOString()
 	const result = yield* runD1WithRetry(() =>
-				db
-					.prepare(
-						`INSERT INTO scheduled_lane_leases (lane, holder, expires_at)
+		db
+			.prepare(
+				`INSERT INTO scheduled_lane_leases (lane, holder, expires_at)
 				VALUES (?, ?, ?)
 				ON CONFLICT(lane) DO UPDATE SET
 					holder = excluded.holder,
 					expires_at = excluded.expires_at
 				WHERE scheduled_lane_leases.expires_at <= ?`,
-					)
-					.bind(input.lane, input.holder, expiresAt, nowIso)
-					.run(),
 			)
+			.bind(input.lane, input.holder, expiresAt, nowIso)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
 })
 
@@ -62,14 +62,14 @@ export const renewScheduledLaneLease = Effect.fn(
 ): Effect.fn.Return<boolean, unknown> {
 	const expiresAt = new Date(input.now.getTime() + input.leaseMs).toISOString()
 	const result = yield* runD1WithRetry(() =>
-				db
-					.prepare(
-						`UPDATE scheduled_lane_leases SET expires_at = ?
+		db
+			.prepare(
+				`UPDATE scheduled_lane_leases SET expires_at = ?
 				WHERE lane = ? AND holder = ?`,
-					)
-					.bind(expiresAt, input.lane, input.holder)
-					.run(),
 			)
+			.bind(expiresAt, input.lane, input.holder)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
 })
 
@@ -80,11 +80,11 @@ export const releaseScheduledLaneLease = Effect.fn(
 	input: { lane: ScheduledLaneName; holder: string },
 ) {
 	yield* runD1WithRetry(() =>
-				db
-					.prepare(
-						`DELETE FROM scheduled_lane_leases WHERE lane = ? AND holder = ?`,
-					)
-					.bind(input.lane, input.holder)
-					.run(),
+		db
+			.prepare(
+				`DELETE FROM scheduled_lane_leases WHERE lane = ? AND holder = ?`,
 			)
+			.bind(input.lane, input.holder)
+			.run(),
+	)
 })

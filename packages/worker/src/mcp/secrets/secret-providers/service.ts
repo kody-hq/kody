@@ -125,9 +125,9 @@ const requireOwnedPackage = Effect.fn(
 	'secret-providers-service.requireOwnedPackage',
 )(function* (input: { db: D1Database; userId: OwnerId; packageId: string }) {
 	const savedPackage = yield* getSavedPackageById(input.db, {
-				userId: input.userId,
-				packageId: input.packageId,
-			})
+		userId: input.userId,
+		packageId: input.packageId,
+	})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError('Saved package not found for this user.'),
@@ -280,11 +280,11 @@ const auditVaultBind = Effect.fn('secret-providers-service.auditVaultBind')(
 		}
 		if (!input.before) {
 			yield* recordCredentialAudit(input.audit, {
-					orgId: input.orgId,
-					credential,
-					action: credentialAuditActions.created,
-					details: { fields: [] },
-				})
+				orgId: input.orgId,
+				credential,
+				action: credentialAuditActions.created,
+				details: { fields: [] },
+			})
 			return
 		}
 		const fields: Array<CredentialDetailField> = []
@@ -297,11 +297,11 @@ const auditVaultBind = Effect.fn('secret-providers-service.auditVaultBind')(
 		}
 		if (fields.length === 0) return
 		yield* recordCredentialAudit(input.audit, {
-				orgId: input.orgId,
-				credential,
-				action: credentialAuditActions.detailsUpdated,
-				details: { fields },
-			})
+			orgId: input.orgId,
+			credential,
+			action: credentialAuditActions.detailsUpdated,
+			details: { fields },
+		})
 	},
 )
 
@@ -330,15 +330,15 @@ export const unbindSecretProvider = Effect.fn(
 	})
 	if (before?.credentialId) {
 		yield* recordCredentialAudit(input.audit, {
-				orgId: input.userId,
-				credential: {
-					id: before.credentialId,
-					kind: 'vault',
-					name: providerId,
-				},
-				action: credentialAuditActions.deleted,
-				details: { fields: [] },
-			})
+			orgId: input.userId,
+			credential: {
+				id: before.credentialId,
+				kind: 'vault',
+				name: providerId,
+			},
+			action: credentialAuditActions.deleted,
+			details: { fields: [] },
+		})
 	}
 	clearProviderSecretCacheForBinding({
 		userId: input.userId,
@@ -430,15 +430,15 @@ const auditVaultGrant = Effect.fn('secret-providers-service.auditVaultGrant')(
 		})
 		if (!binding?.credentialId) return
 		yield* recordCredentialAudit(input.audit, {
-				orgId: input.orgId,
-				credential: {
-					id: binding.credentialId,
-					kind: 'vault',
-					name: input.providerId,
-				},
-				action: credentialAuditActions.allowedPackagesUpdated,
-				details: { packages: input.packages, fields: ['allowed_packages'] },
-			})
+			orgId: input.orgId,
+			credential: {
+				id: binding.credentialId,
+				kind: 'vault',
+				name: input.providerId,
+			},
+			action: credentialAuditActions.allowedPackagesUpdated,
+			details: { packages: input.packages, fields: ['allowed_packages'] },
+		})
 	},
 )
 
@@ -607,9 +607,9 @@ export const resolveProviderSecret = Effect.fn(
 		)
 	}
 	const providerPackage = yield* getSavedPackageById(input.env.APP_DB, {
-				userId: ownerUserId,
-				packageId: binding.packageId,
-			})
+		userId: ownerUserId,
+		packageId: binding.packageId,
+	})
 	if (!providerPackage) {
 		return yield* Effect.fail(
 			new SecretProviderError(createMissingProviderBindingMessage(providerId)),
@@ -833,9 +833,9 @@ const assertProviderGrant = Effect.fn(
 	})
 	if (grant) return
 	const savedPackage = yield* getSavedPackageById(input.db, {
-				userId: input.ownerUserId,
-				packageId: input.packageId,
-			})
+		userId: input.ownerUserId,
+		packageId: input.packageId,
+	})
 	const packageName = savedPackage?.kodyId ?? input.packageId
 	const approvalUrl = buildSecretProviderPackageApprovalUrl({
 		baseUrl: input.baseUrl,

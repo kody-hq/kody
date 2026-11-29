@@ -37,9 +37,9 @@ export const emailDestinationRemoveCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
 				const account = yield* loadEmailDestinationAccount({
-						db: ctx.env.APP_DB,
-						stableUserId: user.userId,
-					})
+					db: ctx.env.APP_DB,
+					stableUserId: user.userId,
+				})
 				if (!account) {
 					return yield* Effect.fail(new Error('Account was not found.'))
 				}
@@ -47,10 +47,10 @@ export const emailDestinationRemoveCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							const destinations = yield* removeEmailNotificationDestination({
-										db: ctx.env.APP_DB,
-										dbUserId: account.id,
-										destinationId: args.id,
-									})
+								db: ctx.env.APP_DB,
+								dbUserId: account.id,
+								destinationId: args.id,
+							})
 							return { destinations: destinations.map(toEmailDestination) }
 						}),
 					)

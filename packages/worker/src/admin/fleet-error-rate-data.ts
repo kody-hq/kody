@@ -424,7 +424,8 @@ const loadDailyBreakdown = Effect.fn(
 		billingOwnerIds: input.billingOwnerIds,
 	}
 	const tried = yield* Effect.gen(function* () {
-		const outcomeRows = yield* queryAnalyticsEngineSql<AdminFleetErrorRateOutcomeAnalyticsRow>({
+		const outcomeRows =
+			yield* queryAnalyticsEngineSql<AdminFleetErrorRateOutcomeAnalyticsRow>({
 				accountId,
 				apiToken,
 				baseUrl,
@@ -442,7 +443,8 @@ const loadDailyBreakdown = Effect.fn(
 			}))
 			return { done: true as const, value: { available: true, rows } }
 		}
-		const userRows = yield* queryAnalyticsEngineSql<AdminFleetErrorRateUsersAnalyticsRow>({
+		const userRows =
+			yield* queryAnalyticsEngineSql<AdminFleetErrorRateUsersAnalyticsRow>({
 				accountId,
 				apiToken,
 				baseUrl,
@@ -518,23 +520,19 @@ const loadDailyByErrorName = Effect.fn(
 		const [failedRunRows, staticCallRows] = yield* Effect.all(
 			[
 				queryAnalyticsEngineSql<AdminFleetErrorRateErrorNameAnalyticsRow>({
-						accountId,
-						apiToken,
-						baseUrl,
-						query:
-							buildAdminFleetErrorRateDailyFailedRunByErrorNameQuery(
-								queryInput,
-							),
-					}),
+					accountId,
+					apiToken,
+					baseUrl,
+					query:
+						buildAdminFleetErrorRateDailyFailedRunByErrorNameQuery(queryInput),
+				}),
 				queryAnalyticsEngineSql<AdminFleetErrorRateErrorNameAnalyticsRow>({
-						accountId,
-						apiToken,
-						baseUrl,
-						query:
-							buildAdminFleetErrorRateDailyStaticCallByErrorNameQuery(
-								queryInput,
-							),
-					}),
+					accountId,
+					apiToken,
+					baseUrl,
+					query:
+						buildAdminFleetErrorRateDailyStaticCallByErrorNameQuery(queryInput),
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)

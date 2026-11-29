@@ -83,12 +83,12 @@ export const reindexSavedPackageVectors = Effect.fn(
 			}
 		}
 		const pageResult = yield* reindexVectorCandidates({
-				env,
-				index: vectorIndex,
-				kind: 'saved package',
-				candidates: chunk.candidates,
-				force: input.force,
-			})
+			env,
+			index: vectorIndex,
+			kind: 'saved package',
+			candidates: chunk.candidates,
+			force: input.force,
+		})
 		pageResults.push(pageResult)
 		// Prefer uncapped failedIds (failures is a capped sample for messages).
 		const failedIds = new Set(

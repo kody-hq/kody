@@ -62,10 +62,7 @@ export const listPlatformStorageInventory = Effect.fn(
 	// `user_storage_buckets` registry. Job and archived-artifact storage ids
 	// come from the jobs worker's database.
 	const [jobStorageOwners, registeredBuckets] = yield* Effect.all(
-		[
-			jobs.listAllJobStorageOwners(),
-			listPlatformStorageBuckets({ db }),
-		],
+		[jobs.listAllJobStorageOwners(), listPlatformStorageBuckets({ db })],
 		{ concurrency: 'unbounded' },
 	)
 

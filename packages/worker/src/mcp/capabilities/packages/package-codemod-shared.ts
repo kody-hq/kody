@@ -239,18 +239,18 @@ export const runFleetPackageCodemodStep = Effect.fn(
 				}
 			: undefined
 	const result = yield* runPackageCodemodStep({
-			env: ctx.env,
-			baseUrl: ctx.callerContext.baseUrl,
-			initiatedByUserId: user.userId,
-			codemodId: input.codemodId,
-			mode: input.mode,
-			scope: { kind: 'fleet' },
-			filters,
-			runId: input.runId,
-			cursor: input.cursor,
-			limit: input.limit,
-			revertOfRunId: input.revertOfRunId,
-		})
+		env: ctx.env,
+		baseUrl: ctx.callerContext.baseUrl,
+		initiatedByUserId: user.userId,
+		codemodId: input.codemodId,
+		mode: input.mode,
+		scope: { kind: 'fleet' },
+		filters,
+		runId: input.runId,
+		cursor: input.cursor,
+		limit: input.limit,
+		revertOfRunId: input.revertOfRunId,
+	})
 	return {
 		...result,
 		nextStep: createPackageCodemodNextStep(result),

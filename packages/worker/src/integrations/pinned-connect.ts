@@ -351,25 +351,25 @@ export const savePinnedConnection = Effect.fn(
 	const credentialId = saved.connection.credentialId
 	if (!existing) {
 		yield* recordOrgAuditEvent(audit, {
-				orgId: target.personalOrgId,
-				action: 'credential.created',
-				resourceType: 'credential',
-				resourceId: credentialId,
-				details: {
-					credentialKind: 'integration',
-					name,
-					pinnedOrgId: target.orgId,
-					appSlug: target.app.slug,
-				},
-			})
+			orgId: target.personalOrgId,
+			action: 'credential.created',
+			resourceType: 'credential',
+			resourceId: credentialId,
+			details: {
+				credentialKind: 'integration',
+				name,
+				pinnedOrgId: target.orgId,
+				appSlug: target.app.slug,
+			},
+		})
 	}
 	yield* grantPersonalCredentialToOrg({
-			db,
-			ownerPersonId: target.personId,
-			credentialId,
-			orgId: target.orgId,
-			audit,
-		}).pipe(
+		db,
+		ownerPersonId: target.personId,
+		credentialId,
+		orgId: target.orgId,
+		audit,
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.gen(function* () {
 				// The binding ended mid-connect: nothing pinned outlives it.

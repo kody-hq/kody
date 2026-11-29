@@ -46,9 +46,9 @@ export const preparePublicFileCopy = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						const binding = yield* loadOrgBindingForPerson(
-								context.env.APP_DB,
-								context.user.mcpUser.userId,
-							)
+							context.env.APP_DB,
+							context.user.mcpUser.userId,
+						)
 						const scoped = deriveRequestContext({
 							user: context.user.mcpUser,
 							source: { kind: 'session' },
@@ -59,12 +59,12 @@ export const preparePublicFileCopy = createServerFn({ method: 'POST' })
 							() => import('../../src/files/shared-copy-service.ts'),
 						)
 						return yield* prepareSharedCopy(
-								websiteCapabilityContext({
-									...context,
-									user: { ...context.user, request: scoped },
-								}),
-								data,
-							)
+							websiteCapabilityContext({
+								...context,
+								user: { ...context.user, request: scoped },
+							}),
+							data,
+						)
 					}),
 				)
 			}),
@@ -110,9 +110,9 @@ export const copyPublicFileStep = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						const binding = yield* loadOrgBindingForPerson(
-								context.env.APP_DB,
-								context.user.mcpUser.userId,
-							)
+							context.env.APP_DB,
+							context.user.mcpUser.userId,
+						)
 						const request = deriveRequestContext({
 							user: context.user.mcpUser,
 							source: { kind: 'session' },
@@ -123,12 +123,12 @@ export const copyPublicFileStep = createServerFn({ method: 'POST' })
 							() => import('../../src/files/shared-copy-service.ts'),
 						)
 						return yield* copySharedItem(
-								websiteCapabilityContext({
-									...context,
-									user: { ...context.user, request: request },
-								}),
-								data,
-							)
+							websiteCapabilityContext({
+								...context,
+								user: { ...context.user, request: request },
+							}),
+							data,
+						)
 					}),
 				)
 			}),

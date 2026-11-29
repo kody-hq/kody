@@ -29,14 +29,14 @@ export const serveIdentityIcon = Effect.fn(
 }) {
 	return yield* Effect.gen(function* () {
 		const { descriptor, object } = yield* getIdentityIconObject({
-					env: input.env,
-					repoId: input.repoId,
-					iconCommit: input.iconCommit,
-					ownerUserId: input.ownerUserId,
-					leafName: input.leafName,
-					includePackageAppIcon: input.includePackageAppIcon,
-					isServableCommit: input.isServableCommit,
-				})
+			env: input.env,
+			repoId: input.repoId,
+			iconCommit: input.iconCommit,
+			ownerUserId: input.ownerUserId,
+			leafName: input.leafName,
+			includePackageAppIcon: input.includePackageAppIcon,
+			isServableCommit: input.isServableCommit,
+		})
 		return new Response(object.body, {
 			headers: {
 				'Cache-Control': input.cacheControl ?? identityIconCacheControl,
@@ -54,8 +54,8 @@ export const serveIdentityIcon = Effect.fn(
 				console.error(`${input.logLabel}-load-failed`, input.repoId, error)
 				const outcome2 = yield* Effect.gen(function* () {
 					const fallback = yield* renderCommunityIconFallbackPng(
-								identityIconLeafName(input.leafName),
-							)
+						identityIconLeafName(input.leafName),
+					)
 					return {
 						value: new Response(new Uint8Array(fallback).buffer, {
 							headers: {

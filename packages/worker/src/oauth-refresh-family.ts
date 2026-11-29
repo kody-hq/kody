@@ -635,10 +635,10 @@ const readRefreshFamilySnapshotAtKey = Effect.fn(
 	const result3 = yield* Effect.gen(function* () {
 		const parsed = JSON.parse(
 			yield* decryptSecretValue(
-						env,
-						ciphertext,
-						refreshFamilySecretContext(expected.userId, expected.grantId),
-					),
+				env,
+				ciphertext,
+				refreshFamilySecretContext(expected.userId, expected.grantId),
+			),
 		) as Partial<RefreshFamilySnapshot>
 		if (
 			parsed.userId !== expected.userId ||
@@ -683,10 +683,10 @@ const writeRefreshFamilySnapshot = Effect.fn(
 )(function* (env: Env, snapshot: RefreshFamilySnapshot) {
 	if (!canPersistRefreshFamily(env)) return
 	const ciphertext = yield* encryptSecretValue(
-				env,
-				JSON.stringify(snapshot),
-				refreshFamilySecretContext(snapshot.userId, snapshot.grantId),
-			)
+		env,
+		JSON.stringify(snapshot),
+		refreshFamilySecretContext(snapshot.userId, snapshot.grantId),
+	)
 	yield* kv('oauth-refresh-family.writeRefreshFamilySnapshot.put', () =>
 		env.BUNDLE_ARTIFACTS_KV.put(
 			mcpOAuthRefreshFamilySnapshotKey(snapshot.userId, snapshot.grantId),
@@ -701,10 +701,10 @@ const writeRefreshFamilyReplay = Effect.fn(
 )(function* (env: Env, snapshot: RefreshFamilySnapshot, tokenHash: string) {
 	if (!canPersistRefreshFamily(env)) return
 	const ciphertext = yield* encryptSecretValue(
-				env,
-				JSON.stringify(snapshot),
-				refreshFamilySecretContext(snapshot.userId, snapshot.grantId),
-			)
+		env,
+		JSON.stringify(snapshot),
+		refreshFamilySecretContext(snapshot.userId, snapshot.grantId),
+	)
 	yield* kv('oauth-refresh-family.writeRefreshFamilyReplay.put', () =>
 		env.BUNDLE_ARTIFACTS_KV.put(
 			mcpOAuthRefreshFamilyReplayKey(

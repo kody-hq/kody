@@ -221,10 +221,10 @@ const resolvePackageGraphCacheKey = Effect.fn(
 	> = []
 	for (const specifier of input.imports) {
 		const resolved = yield* resolveSavedPackageImport({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				specifier,
-			})
+			db: input.env.APP_DB,
+			userId: input.userId,
+			specifier,
+		})
 		if (!resolved) {
 			return yield* Effect.fail(
 				new LocalExecutePackageGraphError(
@@ -234,17 +234,17 @@ const resolvePackageGraphCacheKey = Effect.fn(
 			)
 		}
 		const source = yield* loadPackageSourceRowForUser({
-				env: input.env,
-				userId: input.userId,
-				sourceId: resolved.row.sourceId,
-			})
+			env: input.env,
+			userId: input.userId,
+			sourceId: resolved.row.sourceId,
+		})
 		const commit = servingCommitForSource(source)
 		if (!commit) return null
 		const artifacts = yield* listPublishedBundleArtifactsBySourceId(
-					input.env.APP_DB,
-					resolved.row.userId,
-					resolved.row.sourceId,
-				)
+			input.env.APP_DB,
+			resolved.row.userId,
+			resolved.row.sourceId,
+		)
 		parts.push([
 			specifier,
 			resolved.row.id,
@@ -261,14 +261,14 @@ const resolvePackageGraphCacheKey = Effect.fn(
 	}
 	parts.sort(([left], [right]) => left.localeCompare(right))
 	const digest = yield* sha256Hex(
-			JSON.stringify({
-				version: cacheKeyVersion,
-				workerVersion: input.env.CF_VERSION_METADATA?.id ?? null,
-				userId: input.userId,
-				baseUrl: input.baseUrl,
-				packages: parts,
-			}),
-		)
+		JSON.stringify({
+			version: cacheKeyVersion,
+			workerVersion: input.env.CF_VERSION_METADATA?.id ?? null,
+			userId: input.userId,
+			baseUrl: input.baseUrl,
+			packages: parts,
+		}),
+	)
 	return {
 		key: `${cacheKeyPrefix}${digest}`,
 		packageIds: [...new Set(parts.map(([, packageId]) => packageId))],
@@ -377,15 +377,15 @@ export const runIsolatedLocalExecutePackageGraphBuild = Effect.fn(
 )(function* (env: Env, request: IsolatedLocalExecutePackageGraphRequest) {
 	const result = yield* Effect.result(
 		runWithRequestPermissions({ env, request: request.request }, () =>
-				runEdge(
-					buildUnsignedLocalExecutePackageGraph({
-						env,
-						baseUrl: request.baseUrl,
-						userId: request.userId,
-						code: request.code,
-					}),
-				),
+			runEdge(
+				buildUnsignedLocalExecutePackageGraph({
+					env,
+					baseUrl: request.baseUrl,
+					userId: request.userId,
+					code: request.code,
+				}),
 			),
+		),
 	)
 	if (result._tag === 'Failure') {
 		const error = result.failure

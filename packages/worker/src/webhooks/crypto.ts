@@ -194,8 +194,7 @@ export const verifyStandardWebhookSignature = Effect.fn(
 		.filter((signature) => /^v1,[A-Za-z0-9+/]{43}=$/.test(signature))
 	const matches = yield* Effect.forEach(
 		signatures,
-		(signature) =>
-			timingSafeEqualString(expected, signature),
+		(signature) => timingSafeEqualString(expected, signature),
 		{ concurrency: 'unbounded' },
 	)
 	return matches.includes(true)
@@ -246,8 +245,8 @@ export const buildWebhookDeliveryIdempotencyKey = Effect.fn(
 	deliveryId: string
 }) {
 	return yield* sha256Hex(
-			`${input.userId}${input.packageId}${input.webhookName}${input.deliveryId}`,
-		)
+		`${input.userId}${input.packageId}${input.webhookName}${input.deliveryId}`,
+	)
 })
 
 export function isWebhookTimestampWithinTolerance(input: {

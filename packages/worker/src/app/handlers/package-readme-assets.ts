@@ -36,11 +36,11 @@ const servePublishedPackageReadmeAsset = Effect.fn(
 }) {
 	if (!isPackageReadmeImagePath(input.relativePath)) return notFound()
 	const bytes = yield* loadPackageReadmeAssetBytes({
-				env: input.env,
-				sourceId: input.sourceId,
-				commit: input.commit,
-				relativePath: input.relativePath,
-			})
+		env: input.env,
+		sourceId: input.sourceId,
+		commit: input.commit,
+		relativePath: input.relativePath,
+	})
 	if (!bytes) return notFound()
 	const contentType = sniffPackageReadmeImageContentType(
 		bytes,
@@ -76,15 +76,15 @@ export function createCommunityPackageAssetHandler(env: Env) {
 				if (!relativePath) return notFound()
 
 				const publicTarget = yield* resolveCommunityPackageUrl({
-							db: env.APP_DB,
-							username: params.username,
-							kodyId: params.kodyId,
-						})
+					db: env.APP_DB,
+					username: params.username,
+					kodyId: params.kodyId,
+				})
 				if (publicTarget) {
 					const listing = yield* getCommunityListingById(env.APP_DB, {
-								listingId: publicTarget.listingId,
-								includeDelisted: false,
-							})
+						listingId: publicTarget.listingId,
+						includeDelisted: false,
+					})
 					if (!listing) return notFound()
 					return yield* servePublishedPackageReadmeAsset({
 						env,
@@ -96,11 +96,11 @@ export function createCommunityPackageAssetHandler(env: Env) {
 				}
 
 				const page = yield* loadPackagePage({
-							env,
-							request,
-							username: params.username,
-							kodyId: params.kodyId,
-						})
+					env,
+					request,
+					username: params.username,
+					kodyId: params.kodyId,
+				})
 				if (page.kind !== 'page' || !page.ownerPackage || !page.viewerIsOwner) {
 					return notFound()
 				}
@@ -127,9 +127,9 @@ export function createCommunityDetailAssetHandler(env: Env) {
 				if (!relativePath) return notFound()
 
 				const listing = yield* getCommunityListingById(env.APP_DB, {
-							listingId: params.listingId,
-							includeDelisted: false,
-						})
+					listingId: params.listingId,
+					includeDelisted: false,
+				})
 				if (!listing) return notFound()
 
 				return yield* servePublishedPackageReadmeAsset({

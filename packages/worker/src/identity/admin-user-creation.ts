@@ -150,10 +150,10 @@ const deleteUserBestEffort = Effect.fn(
 	personalOrgId?: string
 }) {
 	yield* rollbackPersonalOrgAfterFailedSignup(
-				input.db,
-				input.stableUserId,
-				input.personalOrgId,
-			)
+		input.db,
+		input.stableUserId,
+		input.personalOrgId,
+	)
 	const result1 = yield* Effect.gen(function* () {
 		yield* d1('admin-user-creation.deleteUserBestEffort.run', () =>
 			input.db
@@ -295,13 +295,13 @@ export const adminCreateUserWithPasswordSetup = Effect.fn(
 		}
 		userId = lastRowId
 		yield* provisionPersonalOrgForSignup(input.db, {
-					stableUserId,
-					orgId: personalOrgId,
-					username,
-					createdAt: nowIso,
-					plan: 'free',
-					signupWelcomeCreditsPending: 1,
-				})
+			stableUserId,
+			orgId: personalOrgId,
+			username,
+			createdAt: nowIso,
+			plan: 'free',
+			signupWelcomeCreditsPending: 1,
+		})
 	}).pipe(
 		Effect.catchCause((cause4) =>
 			Cause.hasInterrupts(cause4)
@@ -422,10 +422,10 @@ export const adminCreateUserWithPasswordSetup = Effect.fn(
 	)
 
 	yield* maybeGrantSignupWelcomeCredits({
-				db: input.db,
-				userId: personalOrgId,
-				now,
-			})
+		db: input.db,
+		userId: personalOrgId,
+		now,
+	})
 
 	return {
 		userId: createdUserId,

@@ -973,27 +973,19 @@ test('job attribution repair refuses mismatched, newer, or in-flight state witho
 				t.admin,
 			),
 		)
-	expect(
-		await apply({ expectedRecordedCommit: newerCommit }),
-	).toMatchObject({
+	expect(await apply({ expectedRecordedCommit: newerCommit })).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['recorded_commit_mismatch'],
 	})
-	expect(
-		await apply({ expectedServingCommit: newerCommit }),
-	).toMatchObject({
+	expect(await apply({ expectedServingCommit: newerCommit })).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['serving_commit_mismatch'],
 	})
-	expect(
-		await apply({ jobId: 'job-other-source' }),
-	).toMatchObject({
+	expect(await apply({ jobId: 'job-other-source' })).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: expect.arrayContaining(['job_not_in_package']),
 	})
-	expect(
-		await apply({ jobId: 'job-missing' }),
-	).toMatchObject({
+	expect(await apply({ jobId: 'job-missing' })).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['job_not_found'],
 	})
@@ -1060,16 +1052,14 @@ test('job attribution repair guards CAS mismatch and pointer races at write time
 		repairPackageJobPublishedCommit(
 			input: Parameters<typeof d1Store.repairPackageJobPublishedCommit>[0],
 		) {
-			return d1Store
-				.repairPackageJobPublishedCommit(input)
-				.pipe(
-					Effect.map((wrote) => {
-						if (input.publishedCommit === oldCommit) {
-							t.setSource(newerCommit, newerCommit)
-						}
-						return wrote
-					}),
-				)
+			return d1Store.repairPackageJobPublishedCommit(input).pipe(
+				Effect.map((wrote) => {
+					if (input.publishedCommit === oldCommit) {
+						t.setSource(newerCommit, newerCommit)
+					}
+					return wrote
+				}),
+			)
 		},
 	}
 	expect(await apply()).toMatchObject({

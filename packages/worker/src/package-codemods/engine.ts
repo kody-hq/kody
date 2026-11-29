@@ -550,9 +550,9 @@ const dropOwnersPendingDeletion = Effect.fn('engine.dropOwnersPendingDeletion')(
 	function* (env: Env, packages: Array<SavedPackageRecord>) {
 		if (packages.length === 0) return packages
 		const pending = yield* listOwnerIdsPendingDeletion(
-				env.APP_DB,
-				packages.map((savedPackage) => savedPackage.userId),
-			)
+			env.APP_DB,
+			packages.map((savedPackage) => savedPackage.userId),
+		)
 		if (pending.size === 0) return packages
 		return packages.filter((savedPackage) => !pending.has(savedPackage.userId))
 	},
@@ -731,21 +731,21 @@ const runChecksOnFiles = Effect.fn('engine.runChecksOnFiles')(
 		sourceRoot: string
 	}) {
 		return yield* runRepoChecks({
-				workspace: createSnapshotFilesWorkspace(input.files),
-				manifestPath: input.manifestPath,
-				sourceRoot: input.sourceRoot,
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				requirePackageDocs: false,
-				// The engine already walked the import closure for host facts; the
-				// warn-only capability check would walk it twice more per item.
-				followCapabilityImports: false,
-				// Platform migrations must still transform legacy credential patterns
-				// before phase 2/3 stamp enforcement (#3836).
-				// Remove when: issue #3836 phase 3 enforces credential stamps on every package.
-				enforceCredentialStamp: false,
-			})
+			workspace: createSnapshotFilesWorkspace(input.files),
+			manifestPath: input.manifestPath,
+			sourceRoot: input.sourceRoot,
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			requirePackageDocs: false,
+			// The engine already walked the import closure for host facts; the
+			// warn-only capability check would walk it twice more per item.
+			followCapabilityImports: false,
+			// Platform migrations must still transform legacy credential patterns
+			// before phase 2/3 stamp enforcement (#3836).
+			// Remove when: issue #3836 phase 3 enforces credential stamps on every package.
+			enforceCredentialStamp: false,
+		})
 	},
 )
 
@@ -1168,48 +1168,48 @@ const processPackageForMode = Effect.fn('engine.processPackageForMode')(
 				yield* Effect.gen(function* () {
 					afterCommit = publishedOnlyApply
 						? yield* syncPublishedSourceSnapshotOnly({
-									env: input.env,
-									baseUrl: input.baseUrl,
-									userId: input.savedPackage.userId,
-									sourceId: input.savedPackage.sourceId,
-									files: gated.transformedFiles,
-									expectedPublishedCommit: publishedCommit,
-									promotePublished,
-									...(allowLockedPublish === true
-										? { allowLockedPublish: true }
-										: {}),
-									commitMessage,
-								})
+								env: input.env,
+								baseUrl: input.baseUrl,
+								userId: input.savedPackage.userId,
+								sourceId: input.savedPackage.sourceId,
+								files: gated.transformedFiles,
+								expectedPublishedCommit: publishedCommit,
+								promotePublished,
+								...(allowLockedPublish === true
+									? { allowLockedPublish: true }
+									: {}),
+								commitMessage,
+							})
 						: yield* syncArtifactSourceSnapshot({
-									env: input.env,
-									baseUrl: input.baseUrl,
-									userId: input.savedPackage.userId,
-									sourceId: input.savedPackage.sourceId,
-									files: gated.transformedFiles,
-									// Only the files the codemod changed are written, as a
-									// commit on top of the current one. Rewriting the whole
-									// loaded tree re-encoded binary files as UTF-8, and a
-									// destructive overwrite dropped the parent commit.
-									editPaths: planCodemodApplyWrites({
-										before: loaded.files,
-										after: gated.transformedFiles,
-										expectedChangedPaths: gated.changedPaths,
-									}),
-									// Platform migrations do not wait in the owner approval queue.
-									credentialNeedsApproved: true,
-									promotePublished,
-									...(allowLockedPublish === true
-										? { allowLockedPublish: true }
-										: {}),
-									commitMessage,
-									// Align with runChecksOnFiles preflight (requirePackageDocs:
-									// false, enforceCredentialStamp: false) so legacy packages
-									// without README/AGENTS and pre-stamp credential shapes can
-									// publish approved transforms. Other publish checks still run.
-									// Remove when: issue #3836 phase 3 enforces credential stamps on every package.
-									requirePackageDocs: false,
-									enforceCredentialStamp: false,
-								})
+								env: input.env,
+								baseUrl: input.baseUrl,
+								userId: input.savedPackage.userId,
+								sourceId: input.savedPackage.sourceId,
+								files: gated.transformedFiles,
+								// Only the files the codemod changed are written, as a
+								// commit on top of the current one. Rewriting the whole
+								// loaded tree re-encoded binary files as UTF-8, and a
+								// destructive overwrite dropped the parent commit.
+								editPaths: planCodemodApplyWrites({
+									before: loaded.files,
+									after: gated.transformedFiles,
+									expectedChangedPaths: gated.changedPaths,
+								}),
+								// Platform migrations do not wait in the owner approval queue.
+								credentialNeedsApproved: true,
+								promotePublished,
+								...(allowLockedPublish === true
+									? { allowLockedPublish: true }
+									: {}),
+								commitMessage,
+								// Align with runChecksOnFiles preflight (requirePackageDocs:
+								// false, enforceCredentialStamp: false) so legacy packages
+								// without README/AGENTS and pre-stamp credential shapes can
+								// publish approved transforms. Other publish checks still run.
+								// Remove when: issue #3836 phase 3 enforces credential stamps on every package.
+								requirePackageDocs: false,
+								enforceCredentialStamp: false,
+							})
 				}).pipe(
 					Effect.catchCause((cause) =>
 						Effect.sync(() => {
@@ -1387,9 +1387,9 @@ const processRevertStep = Effect.fn('engine.processRevertStep')(
 				}
 			}
 			const ownersPendingDeletion = yield* listOwnerIdsPendingDeletion(
-						input.env.APP_DB,
-						page.map((priorItem) => priorItem.userId),
-					)
+				input.env.APP_DB,
+				page.map((priorItem) => priorItem.userId),
+			)
 			for (const priorItem of page) {
 				cursor = priorItem.id
 				if (input.scope.kind !== 'user' && input.scope.kind !== 'fleet') {
@@ -1489,7 +1489,10 @@ const processRevertStep = Effect.fn('engine.processRevertStep')(
 										error: `Applied item "${priorItem.id}" is missing afterCommit for revert drift check.`,
 									})
 								} else {
-									const head = yield* resolveArtifactSourceHead(input.env, loaded.source.repo_id)
+									const head = yield* resolveArtifactSourceHead(
+										input.env,
+										loaded.source.repo_id,
+									)
 									const headMatchesAfter = head.commit === priorItem.afterCommit
 									// Aligned apply (HEAD still at afterCommit) must revert via
 									// syncArtifactSourceSnapshot so HEAD and published stay
@@ -1521,17 +1524,18 @@ const processRevertStep = Effect.fn('engine.processRevertStep')(
 											})
 										} else {
 											const locked = isSavedPackageLocked(savedPackage.lockedAt)
-											const afterCommit = yield* syncPublishedSourceSnapshotOnly({
-														env: input.env,
-														baseUrl: input.baseUrl,
-														userId: priorItem.userId,
-														sourceId: savedPackage.sourceId,
-														files: snapshot.files,
-														expectedPublishedCommit: publishedCommit,
-														promotePublished: true,
-														...(locked ? { allowLockedPublish: true } : {}),
-														commitMessage: `revert codemod(${input.codemod.id})`,
-													})
+											const afterCommit =
+												yield* syncPublishedSourceSnapshotOnly({
+													env: input.env,
+													baseUrl: input.baseUrl,
+													userId: priorItem.userId,
+													sourceId: savedPackage.sourceId,
+													files: snapshot.files,
+													expectedPublishedCommit: publishedCommit,
+													promotePublished: true,
+													...(locked ? { allowLockedPublish: true } : {}),
+													commitMessage: `revert codemod(${input.codemod.id})`,
+												})
 											if (afterCommit == null) {
 												return emptyItemResult({
 													itemId,
@@ -1621,27 +1625,27 @@ const processRevertStep = Effect.fn('engine.processRevertStep')(
 												input.codemod,
 											)
 											const afterCommit = yield* syncArtifactSourceSnapshot({
-														env: input.env,
-														baseUrl: input.baseUrl,
-														userId: priorItem.userId,
-														sourceId: savedPackage.sourceId,
-														files: snapshot.files,
-														editPaths: planCodemodApplyWrites({
-															before: loaded.files,
-															after: snapshot.files,
-														}),
-														credentialNeedsApproved: true,
-														promotePublished: publishedOnlyAlignedRevert
-															? true
-															: !locked,
-														...(publishedOnlyAlignedRevert && locked
-															? { allowLockedPublish: true }
-															: {}),
-														commitMessage: `revert codemod(${input.codemod.id})`,
-														// Same docs + stamp exemptions as apply and preflight.
-														requirePackageDocs: false,
-														enforceCredentialStamp: false,
-													})
+												env: input.env,
+												baseUrl: input.baseUrl,
+												userId: priorItem.userId,
+												sourceId: savedPackage.sourceId,
+												files: snapshot.files,
+												editPaths: planCodemodApplyWrites({
+													before: loaded.files,
+													after: snapshot.files,
+												}),
+												credentialNeedsApproved: true,
+												promotePublished: publishedOnlyAlignedRevert
+													? true
+													: !locked,
+												...(publishedOnlyAlignedRevert && locked
+													? { allowLockedPublish: true }
+													: {}),
+												commitMessage: `revert codemod(${input.codemod.id})`,
+												// Same docs + stamp exemptions as apply and preflight.
+												requirePackageDocs: false,
+												enforceCredentialStamp: false,
+											})
 											if (afterCommit == null) {
 												return emptyItemResult({
 													itemId,

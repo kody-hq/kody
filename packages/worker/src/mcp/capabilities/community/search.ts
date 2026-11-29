@@ -73,12 +73,12 @@ export const communitySearchCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				const listings = yield* searchCommunityListings({
-						env: ctx.env,
-						query: args.query,
-						limit: args.limit ?? 10,
-						sort: args.sort ?? defaultCommunityListingSort,
-						category: args.category,
-					})
+					env: ctx.env,
+					query: args.query,
+					limit: args.limit ?? 10,
+					sort: args.sort ?? defaultCommunityListingSort,
+					category: args.category,
+				})
 				const noMatches = Boolean(args.query.trim()) && listings.length === 0
 				return {
 					outcome: noMatches ? ('no_matches' as const) : ('matches' as const),

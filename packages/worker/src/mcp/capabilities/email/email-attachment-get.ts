@@ -41,11 +41,11 @@ export const emailAttachmentGetCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
 				const attachment = yield* getOwnerEmailAttachmentById({
-						env: ctx.env,
-						ownerId: emailOwnerOrgId(ctx, user),
-						blobs: ctx.env.EMAIL_BLOBS,
-						attachmentId: args.attachment_id,
-					})
+					env: ctx.env,
+					ownerId: emailOwnerOrgId(ctx, user),
+					blobs: ctx.env.EMAIL_BLOBS,
+					attachmentId: args.attachment_id,
+				})
 				if (!attachment) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -54,12 +54,12 @@ export const emailAttachmentGetCapability = defineDomainCapability(
 					)
 				}
 				yield* authorizeEmailMessageChange({
-						env: ctx.env,
-						request: ctx.callerContext.request,
-						ownerId: emailOwnerOrgId(ctx, user),
-						messageId: attachment.messageId,
-						permission: 'email:read',
-					})
+					env: ctx.env,
+					request: ctx.callerContext.request,
+					ownerId: emailOwnerOrgId(ctx, user),
+					messageId: attachment.messageId,
+					permission: 'email:read',
+				})
 				if (attachment.contentBase64 == null) {
 					return yield* Effect.fail(
 						new Error(

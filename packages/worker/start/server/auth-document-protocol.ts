@@ -214,17 +214,17 @@ export const loginDocumentPost = Effect.fn(
 	const env = getStartRequestEnv()
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const result = yield* authenticateWebsite({
-			env,
-			request,
-			url: new URL('/login', request.url),
-			body: {
-				email: formString(form, 'email'),
-				password: formString(form, 'password'),
-				mode: 'login',
-				rememberMe: form.get('rememberMe') === 'on',
-				...protectionFields(form),
-			},
-		})
+		env,
+		request,
+		url: new URL('/login', request.url),
+		body: {
+			email: formString(form, 'email'),
+			password: formString(form, 'password'),
+			mode: 'login',
+			rememberMe: form.get('rememberMe') === 'on',
+			...protectionFields(form),
+		},
+	})
 	const cookies = result.headers.getSetCookie()
 	if (result.status >= 400) {
 		const data = result.data as { error?: unknown }
@@ -293,11 +293,11 @@ export const verifyDocumentPost = Effect.fn(
 	}
 	const env = getStartRequestEnv()
 	const result = yield* verifyWebsiteTwoFactor({
-			env,
-			request,
-			url: new URL('/verify', request.url),
-			body: { code: formString(form, 'code'), ...protectionFields(form) },
-		})
+		env,
+		request,
+		url: new URL('/verify', request.url),
+		body: { code: formString(form, 'code'), ...protectionFields(form) },
+	})
 	const cookies = result.headers.getSetCookie()
 	const data = result.data as { ok?: unknown; code?: unknown; error?: unknown }
 	if (result.status >= 400 || data.ok !== true) {
@@ -365,10 +365,10 @@ export const restoreAccountDocumentPost = Effect.fn(
 		intent === 'restore'
 			? yield* restoreDeletedAccount({ env, request, body: { csrf } })
 			: yield* leaveAccountRecovery({
-						env,
-						request,
-						body: { csrf, startNewAccount: intent === 'new-account' },
-					})
+					env,
+					request,
+					body: { csrf, startNewAccount: intent === 'new-account' },
+				})
 	const cookies = result.headers.getSetCookie()
 	const data = result.data as { ok?: unknown; redirectTo?: unknown }
 	if (data.ok !== true || typeof data.redirectTo !== 'string') {

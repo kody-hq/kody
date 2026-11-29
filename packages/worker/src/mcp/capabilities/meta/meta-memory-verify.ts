@@ -76,23 +76,23 @@ export const metaMemoryVerifyCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const { auth, scope } = yield* personalMemoryReadScope(ctx)
 				const result = yield* verifyMemoryCandidate({
-						env: ctx.env,
-						userId: auth.userId,
-						scope,
-						candidate: {
-							category: args.category ?? null,
-							subject: args.subject,
-							summary: args.summary,
-							details: args.details ?? null,
-							tags: args.tags ?? null,
-							sourceUris: args.source_uris ?? null,
-							dedupeKey: args.dedupe_key ?? null,
-						},
-						limit: args.limit,
-						conversationId: args.conversation_id ?? null,
-						includeSuppressedInConversation:
-							args.include_suppressed_in_conversation ?? false,
-					})
+					env: ctx.env,
+					userId: auth.userId,
+					scope,
+					candidate: {
+						category: args.category ?? null,
+						subject: args.subject,
+						summary: args.summary,
+						details: args.details ?? null,
+						tags: args.tags ?? null,
+						sourceUris: args.source_uris ?? null,
+						dedupeKey: args.dedupe_key ?? null,
+					},
+					limit: args.limit,
+					conversationId: args.conversation_id ?? null,
+					includeSuppressedInConversation:
+						args.include_suppressed_in_conversation ?? false,
+				})
 				return {
 					candidate: formatCandidate(result.candidate),
 					related_memories: result.relatedMemories.map((match) =>

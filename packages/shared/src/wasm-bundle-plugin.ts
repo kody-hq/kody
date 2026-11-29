@@ -69,8 +69,8 @@ const collectWasmModule = Effect.fn('wasm-bundle-plugin.collectWasmModule')(
 			'wasm-bundle-plugin.readBytes',
 			() =>
 				input.readBytes({
-				path: input.path,
-				resolveDir: input.resolveDir,
+					path: input.path,
+					resolveDir: input.resolveDir,
 				}),
 			{ timeout: Duration.infinity },
 		)

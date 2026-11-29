@@ -42,9 +42,9 @@ export const loadHeldForApproval = Effect.fn(
 )(function* (input: { env: Env; packageId: string; ownerUserId: string }) {
 	const db = input.env.APP_DB
 	const savedPackage = yield* getSavedPackageById(db, {
-				userId: input.ownerUserId,
-				packageId: input.packageId,
-			})
+		userId: input.ownerUserId,
+		packageId: input.packageId,
+	})
 	if (!savedPackage?.hasApp || !savedPackage.isInternetVisible) return null
 	return heldForApprovalFromSource(
 		yield* getEntitySourceById(db, savedPackage.sourceId),
@@ -77,9 +77,9 @@ export const listHeldForApprovalPackages = Effect.fn(
 	const apps = packages.filter((pkg) => pkg.hasApp && pkg.isInternetVisible)
 	if (apps.length === 0) return [] as Array<HeldForApprovalPackage>
 	const sources = yield* listEntitySourcesByIds(
-			db,
-			apps.map((pkg) => pkg.sourceId),
-		)
+		db,
+		apps.map((pkg) => pkg.sourceId),
+	)
 	const heldBySourceId = new Map(
 		sources.map((source) => [source.id, heldForApprovalFromSource(source)]),
 	)

@@ -42,11 +42,11 @@ export const integrationOauthAppDeleteCapability = defineDomainCapability(
 				requireMcpUser(ctx.callerContext)
 				yield* authorizeIntegrationOrgWide(ctx, 'integration:delete')
 				return yield* deleteOauthAppWithConnections({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						slug: args.slug,
-						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					slug: args.slug,
+					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+				})
 			})
 		},
 	},

@@ -41,10 +41,7 @@ export const handleStatusIncidentEventRequest = Effect.fn(
 	}
 
 	const bearer = readBearerToken(request)
-	if (
-		bearer === null ||
-		!(yield* timingSafeEqualString(bearer, secret))
-	) {
+	if (bearer === null || !(yield* timingSafeEqualString(bearer, secret))) {
 		return new Response('Unauthorized', { status: 401 })
 	}
 

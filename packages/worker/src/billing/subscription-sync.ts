@@ -158,28 +158,28 @@ export const refreshStripePlanForUser = Effect.fn(
 	const stripePlanRefreshedAt = now.toISOString()
 	const stripeCreditsEligible = resolved.creditsEligible ? 1 : 0
 	yield* updateOrgBillingColumns({
-				db: input.env.APP_DB,
-				orgId: previous.org_id,
-				setClause: `stripe_plan = ?, stripe_price_id = ?, stripe_credits_eligible = ?,
+		db: input.env.APP_DB,
+		orgId: previous.org_id,
+		setClause: `stripe_plan = ?, stripe_price_id = ?, stripe_credits_eligible = ?,
 		     stripe_plan_refreshed_at = ?, entitlement_ladder = ?, updated_at = ?`,
-				values: [
-					resolved.stripePlan,
-					resolved.stripePriceId,
-					stripeCreditsEligible,
-					stripePlanRefreshedAt,
-					nextLadder,
-					stripePlanRefreshedAt,
-				],
-				orgWhereSuffix: ' AND stripe_customer_id = ?',
-				orgWhereValues: [input.customerId],
-			})
+		values: [
+			resolved.stripePlan,
+			resolved.stripePriceId,
+			stripeCreditsEligible,
+			stripePlanRefreshedAt,
+			nextLadder,
+			stripePlanRefreshedAt,
+		],
+		orgWhereSuffix: ' AND stripe_customer_id = ?',
+		orgWhereValues: [input.customerId],
+	})
 	waitUntil(
 		runEdge(
 			maybeSyncDiscordGuildRolesForUser({
-						env: input.env,
-						userId: input.userId,
-						stripePlan: resolved.stripePlan,
-					}),
+				env: input.env,
+				userId: input.userId,
+				stripePlan: resolved.stripePlan,
+			}),
 		),
 	)
 	const orgId = previous.org_id
@@ -200,14 +200,17 @@ export const refreshStripePlanForUser = Effect.fn(
 								recipient: typeof target,
 							) {
 								yield* Effect.gen(function* () {
-									const resolved0 = yield* readSignupOrgSlug(input.env.APP_DB, orgId)
+									const resolved0 = yield* readSignupOrgSlug(
+										input.env.APP_DB,
+										orgId,
+									)
 									return yield* sendBillingSuccessEmail({
-												env: input.env,
-												email: recipient.email,
-												userId: recipient.userId,
-												orgSlug: resolved0,
-												planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
-											})
+										env: input.env,
+										email: recipient.email,
+										userId: recipient.userId,
+										orgSlug: resolved0,
+										planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
+									})
 								})
 							})(target),
 					}).pipe(
@@ -239,14 +242,17 @@ export const refreshStripePlanForUser = Effect.fn(
 								recipient: typeof target,
 							) {
 								yield* Effect.gen(function* () {
-									const resolved0 = yield* readSignupOrgSlug(input.env.APP_DB, orgId)
+									const resolved0 = yield* readSignupOrgSlug(
+										input.env.APP_DB,
+										orgId,
+									)
 									return yield* sendPastDueEmail({
-												env: input.env,
-												email: recipient.email,
-												userId: recipient.userId,
-												orgSlug: resolved0,
-												day,
-											})
+										env: input.env,
+										email: recipient.email,
+										userId: recipient.userId,
+										orgSlug: resolved0,
+										day,
+									})
 								})
 							})(target),
 					}).pipe(
@@ -804,11 +810,11 @@ export const linkStripeCustomerFromCheckoutSessionForOrg = Effect.fn(
 		const attempt = yield* Effect.result(
 			Effect.gen(function* () {
 				yield* updateOrgBillingColumns({
-							db: input.env.APP_DB,
-							orgId,
-							setClause: 'stripe_customer_id = ?, updated_at = ?',
-							values: [customerId, updatedAt],
-						})
+					db: input.env.APP_DB,
+					orgId,
+					setClause: 'stripe_customer_id = ?, updated_at = ?',
+					values: [customerId, updatedAt],
+				})
 			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)
 		if (attempt._tag === 'Failure') {
@@ -1118,21 +1124,21 @@ export const refreshStripePlanForOrg = Effect.fn(
 	const stripePlanRefreshedAt = now.toISOString()
 	const stripeCreditsEligible = resolved.creditsEligible ? 1 : 0
 	yield* updateOrgBillingColumns({
-				db: input.env.APP_DB,
-				orgId,
-				setClause: `stripe_plan = ?, stripe_price_id = ?, stripe_credits_eligible = ?,
+		db: input.env.APP_DB,
+		orgId,
+		setClause: `stripe_plan = ?, stripe_price_id = ?, stripe_credits_eligible = ?,
 		     stripe_plan_refreshed_at = ?, entitlement_ladder = ?, updated_at = ?`,
-				values: [
-					resolved.stripePlan,
-					resolved.stripePriceId,
-					stripeCreditsEligible,
-					stripePlanRefreshedAt,
-					nextLadder,
-					stripePlanRefreshedAt,
-				],
-				orgWhereSuffix: ' AND stripe_customer_id = ?',
-				orgWhereValues: [input.customerId],
-			})
+		values: [
+			resolved.stripePlan,
+			resolved.stripePriceId,
+			stripeCreditsEligible,
+			stripePlanRefreshedAt,
+			nextLadder,
+			stripePlanRefreshedAt,
+		],
+		orgWhereSuffix: ' AND stripe_customer_id = ?',
+		orgWhereValues: [input.customerId],
+	})
 
 	const previousPlan = parseStripePlanName(previous.stripe_plan)
 	const nextPlan = resolved.stripePlan
@@ -1150,14 +1156,17 @@ export const refreshStripePlanForOrg = Effect.fn(
 							recipient: typeof target,
 						) {
 							yield* Effect.gen(function* () {
-								const resolved0 = yield* readSignupOrgSlug(input.env.APP_DB, orgId)
+								const resolved0 = yield* readSignupOrgSlug(
+									input.env.APP_DB,
+									orgId,
+								)
 								return yield* sendBillingSuccessEmail({
-											env: input.env,
-											email: recipient.email,
-											userId: recipient.userId,
-											orgSlug: resolved0,
-											planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
-										})
+									env: input.env,
+									email: recipient.email,
+									userId: recipient.userId,
+									orgSlug: resolved0,
+									planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
+								})
 							})
 						})(target),
 				}).pipe(
@@ -1189,14 +1198,17 @@ export const refreshStripePlanForOrg = Effect.fn(
 							recipient: typeof target,
 						) {
 							yield* Effect.gen(function* () {
-								const resolved0 = yield* readSignupOrgSlug(input.env.APP_DB, orgId)
+								const resolved0 = yield* readSignupOrgSlug(
+									input.env.APP_DB,
+									orgId,
+								)
 								return yield* sendPastDueEmail({
-											env: input.env,
-											email: recipient.email,
-											userId: recipient.userId,
-											orgSlug: resolved0,
-											day,
-										})
+									env: input.env,
+									email: recipient.email,
+									userId: recipient.userId,
+									orgSlug: resolved0,
+									day,
+								})
 							})
 						})(target),
 				}).pipe(

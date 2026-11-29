@@ -34,11 +34,12 @@ export const getOrgHandleClaimError = Effect.fn(
 	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
 ) {
 	const normalized = normalizeUsername(slug)
-	const reservedOrFormat = yield* getEffectiveUsernameValidationError(normalized, env)
+	const reservedOrFormat = yield* getEffectiveUsernameValidationError(
+		normalized,
+		env,
+	)
 	if (reservedOrFormat) return reservedOrFormat
-	if (
-		yield* isUsernameClaimedInIdentity(db, normalized)
-	) {
+	if (yield* isUsernameClaimedInIdentity(db, normalized)) {
 		return orgHandleTakenError
 	}
 	return null

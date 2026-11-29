@@ -280,20 +280,20 @@ export const runPackageCheckWorkflow = Effect.fn(
 			'run publish checks',
 			Effect.gen(function* () {
 				const result = yield* bindPublishHeavyWork({
-						runner: workRunner,
-						stagingKey: prepared.stagingKey,
-						userId,
-					}).runChecks({
-						mode: 'authoring',
-						manifestPath: 'package.json',
-						sourceRoot: '',
-						baseUrl: params.base_url,
-						expectedPackageScope: params.owner_scope,
-						...(existing ? { sourceId: existing.source.id } : {}),
-						...(prepared.artifactStagingKey
-							? { deferBundleCheckToRebuild: true }
-							: {}),
-					})
+					runner: workRunner,
+					stagingKey: prepared.stagingKey,
+					userId,
+				}).runChecks({
+					mode: 'authoring',
+					manifestPath: 'package.json',
+					sourceRoot: '',
+					baseUrl: params.base_url,
+					expectedPackageScope: params.owner_scope,
+					...(existing ? { sourceId: existing.source.id } : {}),
+					...(prepared.artifactStagingKey
+						? { deferBundleCheckToRebuild: true }
+						: {}),
+				})
 				return { ok: result.ok, results: result.results }
 			}),
 		)

@@ -55,12 +55,12 @@ const setSignupWelcomeCreditsPending = Effect.fn(
 }): Effect.fn.Return<void, unknown> {
 	const pending = input.pending ? 1 : 0
 	yield* updateOrgBillingColumns({
-				db: input.db,
-				orgId: input.userId,
-				setClause:
-					'signup_welcome_credits_pending = ?, updated_at = CURRENT_TIMESTAMP',
-				values: [pending],
-			})
+		db: input.db,
+		orgId: input.userId,
+		setClause:
+			'signup_welcome_credits_pending = ?, updated_at = CURRENT_TIMESTAMP',
+		values: [pending],
+	})
 })
 
 const isSignupWelcomeCreditsPending = Effect.fn(

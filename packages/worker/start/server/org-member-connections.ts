@@ -32,9 +32,9 @@ export const loadOrgAppMemberConnectionsFn = createServerFn({ method: 'GET' })
 					(context) =>
 						Effect.gen(function* () {
 							return yield* loadOrgAppMemberConnections({
-									...context,
-									appSlug: data.appSlug,
-								})
+								...context,
+								appSlug: data.appSlug,
+							})
 						}),
 				)
 			}),
@@ -75,9 +75,9 @@ export const revokeOrgAppMemberConnectionFn = createServerFn({
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* revokeOrgAppMemberConnection({
-										...context,
-										credentialId: data.credentialId,
-									}),
+									...context,
+									credentialId: data.credentialId,
+								}),
 							)
 						}),
 				)

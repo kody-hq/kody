@@ -83,22 +83,26 @@ export const setCredentialRequestProfile = Effect.fn(
 	}
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	return yield* Effect.gen(function* () {
-		const credential = yield* getOrgCredential(input.env.APP_DB, orgId, input.credentialId)
+		const credential = yield* getOrgCredential(
+			input.env.APP_DB,
+			orgId,
+			input.credentialId,
+		)
 		if (!credential?.live || credential.kind !== 'secret')
 			return operationResult(
 				{ ok: false, error: 'Select a Key in this organization.' },
 				404,
 			)
 		yield* authorize(
-				{ env: input.env, request },
-				'secret:write',
-				credentialResource(request.org.id, credential),
-			)
+			{ env: input.env, request },
+			'secret:write',
+			credentialResource(request.org.id, credential),
+		)
 		if (input.profile === null) {
 			const before = yield* readCredentialFields({
-						db: input.env.APP_DB,
-						credential,
-					})
+				db: input.env.APP_DB,
+				credential,
+			})
 			if (!['body', 'path', 'composition'].includes(before.inject.kind))
 				return operationResult(
 					{ ok: false, error: 'This Key has no approved request profile.' },
@@ -106,12 +110,12 @@ export const setCredentialRequestProfile = Effect.fn(
 				)
 		}
 		yield* updateCredentialFields({
-				db: input.env.APP_DB,
-				orgId,
-				credentialId: input.credentialId,
-				update: { inject },
-				audit: orgAuditWriterFromRequest(input.env, request),
-			})
+			db: input.env.APP_DB,
+			orgId,
+			credentialId: input.credentialId,
+			update: { inject },
+			audit: orgAuditWriterFromRequest(input.env, request),
+		})
 		return operationResult({ ok: true })
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
@@ -157,13 +161,17 @@ export const setCredentialPlacement = Effect.fn(
 	const request = input.user.request
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	return yield* Effect.gen(function* () {
-		const credential = yield* getOrgCredential(input.env.APP_DB, orgId, credentialId)
+		const credential = yield* getOrgCredential(
+			input.env.APP_DB,
+			orgId,
+			credentialId,
+		)
 		if (!credential?.live) {
 			yield* authorize(
-					{ env: input.env, request },
-					'secret:write',
-					missingCredentialResource(request.org.id, credentialId),
-				)
+				{ env: input.env, request },
+				'secret:write',
+				missingCredentialResource(request.org.id, credentialId),
+			)
 			return operationResult(
 				{ ok: false, error: 'No credential with that id in this org.' },
 				404,
@@ -179,24 +187,24 @@ export const setCredentialPlacement = Effect.fn(
 			)
 		}
 		yield* authorize(
-				{ env: input.env, request },
-				`${credentialPermissionFamily(credential.kind)}:write`,
-				credentialResource(request.org.id, credential),
-			)
+			{ env: input.env, request },
+			`${credentialPermissionFamily(credential.kind)}:write`,
+			credentialResource(request.org.id, credential),
+		)
 		const before = yield* readCredentialFields({
-					db: input.env.APP_DB,
-					credential,
-				})
+			db: input.env.APP_DB,
+			credential,
+		})
 		const unchanged =
 			JSON.stringify(before.placement) === JSON.stringify(parsed.data)
 		if (unchanged) {
 			// Saving on the website is the owner's opt-in, even when a package
 			// or code already set the same placement.
 			yield* recordOwnerFillPlacementOptIn({
-						db: input.env.APP_DB,
-						credentialId: credential.id,
-						placement: before.placement,
-					})
+				db: input.env.APP_DB,
+				credentialId: credential.id,
+				placement: before.placement,
+			})
 			return operationResult({
 				ok: true,
 				placement: before.placement,
@@ -204,13 +212,13 @@ export const setCredentialPlacement = Effect.fn(
 			} satisfies SetCredentialPlacementResponse)
 		}
 		const updated = yield* updateCredentialFields({
-					db: input.env.APP_DB,
-					orgId,
-					credentialId: credential.id,
-					update: { placement: parsed.data },
-					audit: orgAuditWriterFromRequest(input.env, request),
-					ownerOptIn: true,
-				})
+			db: input.env.APP_DB,
+			orgId,
+			credentialId: credential.id,
+			update: { placement: parsed.data },
+			audit: orgAuditWriterFromRequest(input.env, request),
+			ownerOptIn: true,
+		})
 		return operationResult({
 			ok: true,
 			placement: updated.placement,

@@ -77,11 +77,11 @@ export function registerPackageSkillsExtension(input: {
 					({ resource }) => resource.uri === request.params.uri,
 				)!
 				yield* recordSkillRead({
-						env,
-						callerContext,
-						channel: 'mcp-resource',
-						resource: catalogReadResource(match),
-					})
+					env,
+					callerContext,
+					channel: 'mcp-resource',
+					resource: catalogReadResource(match),
+				})
 				return result
 			}),
 		)

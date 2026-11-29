@@ -42,12 +42,12 @@ export const loadPublicFile = createServerFn({ method: 'GET' })
 				return yield* Effect.catchCause(
 					Effect.gen(function* () {
 						const result = yield* publicFileScope(
-								getStartRequestEnv(),
-								data.orgSlug,
-								data.rootId,
-								data.token,
-								data.itemId,
-							)
+							getStartRequestEnv(),
+							data.orgSlug,
+							data.rootId,
+							data.token,
+							data.itemId,
+						)
 						const file = result.file
 						return {
 							ok: true as const,
@@ -106,10 +106,10 @@ export const setFilePublicLink = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return yield* changeFilePublicLink(
-									websiteCapabilityContext(context),
-									data.fileId,
-									data.enabled,
-								)
+								websiteCapabilityContext(context),
+								data.fileId,
+								data.enabled,
+							)
 						}),
 				)
 			}),

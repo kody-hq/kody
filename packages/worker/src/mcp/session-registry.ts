@@ -20,31 +20,31 @@ export const registerMcpAgentSession = Effect.fn('mcp.registerMcpAgentSession')(
 	}) {
 		const orgId = input.orgId?.trim() || input.userId
 		yield* runD1WithRetry(() =>
-				input.db
-					.prepare(
-						`INSERT INTO mcp_agent_sessions (do_id, user_id, org_id)
+			input.db
+				.prepare(
+					`INSERT INTO mcp_agent_sessions (do_id, user_id, org_id)
 				VALUES (?, ?, ?)
 				ON CONFLICT(do_id) DO NOTHING`,
-					)
-					.bind(input.doId, input.userId, orgId)
-					.run()
-					.then(() =>
-						input.db
-							.prepare(
-								`SELECT 1 AS owned FROM mcp_agent_sessions
+				)
+				.bind(input.doId, input.userId, orgId)
+				.run()
+				.then(() =>
+					input.db
+						.prepare(
+							`SELECT 1 AS owned FROM mcp_agent_sessions
 				WHERE do_id = ? AND user_id = ?`,
-							)
-							.bind(input.doId, input.userId)
-							.first<{ owned: number }>(),
-					)
-					.then((owned) => {
-						if (owned?.owned !== 1) {
-							throw new Error(
-								'MCP agent session Durable Object ownership conflict.',
-							)
-						}
-					}),
-			)
+						)
+						.bind(input.doId, input.userId)
+						.first<{ owned: number }>(),
+				)
+				.then((owned) => {
+					if (owned?.owned !== 1) {
+						throw new Error(
+							'MCP agent session Durable Object ownership conflict.',
+						)
+					}
+				}),
+		)
 	},
 )
 

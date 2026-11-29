@@ -12,7 +12,10 @@ export const publicAuthContext = Effect.fn(
 	const env = getStartRequestEnv()
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	setResponseHeader('Cache-Control', 'private, no-store')
-	const limit = yield* checkAuthRateLimit(env, `auth:ip:${getRequestIp(request) ?? 'unknown'}`)
+	const limit = yield* checkAuthRateLimit(
+		env,
+		`auth:ip:${getRequestIp(request) ?? 'unknown'}`,
+	)
 	if (!limit.allowed) {
 		setResponseHeader('Retry-After', String(limit.retryAfterSeconds ?? 60))
 		return yield* Effect.fail(

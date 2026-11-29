@@ -52,7 +52,9 @@ export const runExecuteSmokeCheck = Effect.fn(
 		},
 		timeoutMs: 10_000,
 	})
-	const result = yield* executor.execute(executeSmokeCode, [...executeSmokeProviders])
+	const result = yield* executor.execute(executeSmokeCode, [
+		...executeSmokeProviders,
+	])
 	if (result.error) {
 		return yield* Effect.fail(
 			new Error(`Execute smoke check failed: ${result.error}`),

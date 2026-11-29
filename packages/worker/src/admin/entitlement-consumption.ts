@@ -58,12 +58,12 @@ export const readAdminEntitlementConsumption = Effect.fn(
 		adminEntitlementResources,
 		Effect.fnUntraced(function* (resource) {
 			const current = yield* readCurrentEntitlementResourceUsage({
-					db: input.env.APP_DB,
-					env: input.env,
-					userId: input.usageUserId,
-					resource,
-					now: input.now,
-				})
+				db: input.env.APP_DB,
+				env: input.env,
+				userId: input.usageUserId,
+				resource,
+				now: input.now,
+			})
 			const limitEntitlement =
 				resource === 'email_receives_per_day' && input.inboundReceive
 					? input.inboundReceive

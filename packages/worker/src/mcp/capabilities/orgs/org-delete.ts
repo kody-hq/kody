@@ -47,10 +47,10 @@ export const orgDeleteCapability = defineDomainCapability(
 					)
 				}
 				return yield* softDeleteOrg({
-						env: ctx.env,
-						orgId: request.org.id,
-						actorUserId: user.userId,
-					})
+					env: ctx.env,
+					orgId: request.org.id,
+					actorUserId: user.userId,
+				})
 			})
 		},
 	},

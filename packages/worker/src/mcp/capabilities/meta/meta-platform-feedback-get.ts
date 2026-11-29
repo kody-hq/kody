@@ -43,10 +43,10 @@ export const metaPlatformFeedbackGetCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
 				const feedback = yield* getPlatformFeedbackForSubmitter({
-						db: ctx.env.APP_DB,
-						feedbackId: args.feedback_id,
-						submitterUserId: user.userId,
-					})
+					db: ctx.env.APP_DB,
+					feedbackId: args.feedback_id,
+					submitterUserId: user.userId,
+				})
 				return feedback ? formatMetaPlatformFeedbackRecord(feedback) : null
 			})
 		},

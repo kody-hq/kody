@@ -49,20 +49,20 @@ export const loadOrgRepositoriesData = Effect.fn(
 					}>(),
 			).pipe(Effect.mapError(outboundCause)),
 			computeEffectivePermissions({
-					env: input.env,
-					request: deriveRequestContext({
-						user: input.user.mcpUser,
-						source: { kind: 'session' },
-						orgBinding: input.binding,
-					}),
+				env: input.env,
+				request: deriveRequestContext({
+					user: input.user.mcpUser,
+					source: { kind: 'session' },
+					orgBinding: input.binding,
 				}),
+			}),
 			listProfileRepositories({
-					env: input.env,
-					ownerStableUserId: orgId,
-					ownerUsername: slug,
-					...(limit != null && query ? { query } : {}),
-					includePrivate: true,
-				}),
+				env: input.env,
+				ownerStableUserId: orgId,
+				ownerUsername: slug,
+				...(limit != null && query ? { query } : {}),
+				includePrivate: true,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)

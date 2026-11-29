@@ -54,10 +54,10 @@ export const integrationOauthAppRotateCredentialsCapability =
 				requireMcpUser(ctx.callerContext)
 				yield* authorizeIntegrationOrgWide(ctx, 'integration:write')
 				const existing = yield* getOauthApp({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						slug: args.slug,
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					slug: args.slug,
+				})
 				if (!existing) {
 					return yield* Effect.fail(
 						new Error(
@@ -66,15 +66,15 @@ export const integrationOauthAppRotateCredentialsCapability =
 					)
 				}
 				const rotated = yield* rotateOauthAppClientCredentials({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						slug: args.slug,
-						clientId: args.clientId,
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					slug: args.slug,
+					clientId: args.clientId,
+				})
 				const joined = yield* listJoinedIntegrations({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+				})
 				const connections = joined
 					.filter(
 						(entry) => entry.lane === 'user' && entry.app.slug === rotated.slug,

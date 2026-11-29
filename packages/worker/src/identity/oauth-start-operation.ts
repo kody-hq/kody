@@ -45,10 +45,10 @@ export const startWebsiteOAuth = Effect.fn(
 
 	if (!session && !guestClaim) {
 		const protection = yield* checkPublicFormProtection({
-					env,
-					request,
-					body: typeof body === 'object' && body !== null ? body : {},
-				})
+			env,
+			request,
+			body: typeof body === 'object' && body !== null ? body : {},
+		})
 		if (!protection.ok)
 			return authOperationResult({ ok: false, error: protection.error }, 400)
 	}
@@ -72,22 +72,22 @@ export const startWebsiteOAuth = Effect.fn(
 	const state = generateOauthRandomValue()
 	const codeVerifier = generateOauthRandomValue()
 	const authorizeUrl = yield* buildAuthorizeRedirectUrl({
-				env,
-				provider: providerParam,
-				state,
-				codeVerifier,
-				redirectUri: getCallbackRedirectUri(env, url, providerParam),
-			})
+		env,
+		provider: providerParam,
+		state,
+		codeVerifier,
+		redirectUri: getCallbackRedirectUri(env, url, providerParam),
+	})
 	const stateCookie = yield* createOauthLoginStateCookie(
-				{
-					provider: providerParam,
-					state,
-					codeVerifier,
-					redirectTo,
-					guestClaim,
-				},
-				isSecureRequest(request),
-			)
+		{
+			provider: providerParam,
+			state,
+			codeVerifier,
+			redirectTo,
+			guestClaim,
+		},
+		isSecureRequest(request),
+	)
 	return authOperationResult(
 		{ ok: true, authorizeUrl },
 		{ headers: { 'Set-Cookie': stateCookie } },

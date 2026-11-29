@@ -231,11 +231,11 @@ export const loadFleetEntitlementCrossingSnapshots = Effect.fn(
 		activeUsers,
 		Effect.fnUntraced(function* (user) {
 			const effective = yield* resolveUserEntitlementFromRow({
-					db: input.env.APP_DB,
-					stableUserId: user.org_id,
-					row: user,
-					now: input.now,
-				})
+				db: input.env.APP_DB,
+				stableUserId: user.org_id,
+				row: user,
+				now: input.now,
+			})
 			const { plan, ladder } = effective
 			const consumption = yield* readAdminEntitlementConsumption({
 				env: input.env,
@@ -560,11 +560,11 @@ const buildEntitlementPressurePanel = Effect.fn(
 		activeUsers,
 		Effect.fnUntraced(function* (user) {
 			const entitlement = yield* resolveUserEntitlementFromRow({
-					db: input.env.APP_DB,
-					stableUserId: user.org_id,
-					row: user,
-					now: input.now,
-				})
+				db: input.env.APP_DB,
+				stableUserId: user.org_id,
+				row: user,
+				now: input.now,
+			})
 			const plan = toAdminPlanName(entitlement.plan)
 			const consumption = yield* readAdminEntitlementConsumption({
 				env: input.env,

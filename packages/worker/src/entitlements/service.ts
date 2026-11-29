@@ -318,10 +318,7 @@ const readPaidSeats = Effect.fn('service.readPaidSeats')(function* (
 	db: D1Database,
 	orgId: string,
 ): Effect.fn.Return<number, unknown> {
-	return Math.max(
-		1,
-		yield* countLiveSeats(db, orgId),
-	)
+	return Math.max(1, yield* countLiveSeats(db, orgId))
 })
 
 /**
@@ -1652,9 +1649,9 @@ export const readCurrentEntitlementResourceUsage = Effect.fn(
 	}
 	if (input.resource === 'concurrent_workflows') {
 		return yield* countActiveWorkflowProjections({
-					env: input.env as Env,
-					userId: input.userId,
-				})
+			env: input.env as Env,
+			userId: input.userId,
+		})
 	}
 	if (input.resource === 'storage_bytes') {
 		return yield* readStorageBytesFromUserMeter({
@@ -1666,20 +1663,20 @@ export const readCurrentEntitlementResourceUsage = Effect.fn(
 	}
 	if (input.resource === 'stored_email_messages') {
 		return yield* countInternalUserEmailMessages({
-					env: input.env,
-					ownerId: input.userId,
-				})
+			env: input.env,
+			ownerId: input.userId,
+		})
 	}
 	if (input.resource === 'repo_sessions') {
 		return yield* countActiveRepoSessions(input.env, input.userId)
 	}
 	if (input.resource === 'scheduled_jobs') {
 		return yield* jobsData({
-					JOBS: input.env.JOBS,
-					APP_DB: input.db,
-				}).countJobsForUser({
-					userId: input.userId,
-				})
+			JOBS: input.env.JOBS,
+			APP_DB: input.db,
+		}).countJobsForUser({
+			userId: input.userId,
+		})
 	}
 	return yield* readEntitlementResourceUsage({
 		db: input.db,
@@ -1727,7 +1724,9 @@ export const entitlementOrgPaths = Effect.fn('service.entitlementOrgPaths')(
 	): Effect.fn.Return<EntitlementOrgPaths, unknown> {
 		// A test double that does not model orgs still owes the caller a limit
 		// error. Production D1 returns null when the org is missing.
-		const org = yield* getOrgById(db, userId).pipe(Effect.catch(() => Effect.succeed(null)))
+		const org = yield* getOrgById(db, userId).pipe(
+			Effect.catch(() => Effect.succeed(null)),
+		)
 		if (org?.slug) {
 			return {
 				orgSlug: org.slug,

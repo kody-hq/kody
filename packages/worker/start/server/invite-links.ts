@@ -101,9 +101,9 @@ export const loadPackageInviteLinks = createServerFn({ method: 'GET' })
 					Effect.gen(function* () {
 						return requireOperationResult(
 							yield* readPackageInviteLinks({
-									...context,
-									...data,
-								}),
+								...context,
+								...data,
+							}),
 						)
 					}),
 				)
@@ -137,9 +137,9 @@ export const createPackageInviteLink = createServerFn({ method: 'POST' })
 					Effect.gen(function* () {
 						return requireOperationResult(
 							yield* createPackageInviteLink({
-									...context,
-									...data,
-								}),
+								...context,
+								...data,
+							}),
 						)
 					}),
 				)
@@ -168,9 +168,9 @@ export const revokePackageInviteLink = createServerFn({ method: 'POST' })
 					Effect.gen(function* () {
 						return requireOperationResult(
 							yield* revokePackageInviteLink({
-									...context,
-									...data,
-								}),
+								...context,
+								...data,
+							}),
 						)
 					}),
 				)

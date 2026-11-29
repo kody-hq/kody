@@ -46,9 +46,9 @@ export const resolveOwnedUserRepo = Effect.fn(
 					repoIdOrName: input.args.repo_id,
 				})
 			: yield* getUserRepoByName(input.db, {
-						userId: input.userId,
-						name: input.args.name ?? '',
-					})
+					userId: input.userId,
+					name: input.args.name ?? '',
+				})
 	if (!userRepo) {
 		const missingId = input.args.repo_id ?? input.args.name
 		return yield* Effect.fail(
@@ -56,10 +56,10 @@ export const resolveOwnedUserRepo = Effect.fn(
 		)
 	}
 	const source = yield* getEntitySourceByEntity(input.db, {
-			userId: input.userId,
-			entityKind: 'repo',
-			entityId: userRepo.id,
-		})
+		userId: input.userId,
+		entityKind: 'repo',
+		entityId: userRepo.id,
+	})
 	if (!source) {
 		return yield* Effect.fail(
 			new McpCallerError('Repo source was not found for this user.'),
@@ -76,12 +76,12 @@ const resolveUserRepoByIdOrName = Effect.fn(
 	repoIdOrName: string
 }): Effect.fn.Return<UserRepoRecord | null, unknown> {
 	const byId = yield* getUserRepoById(input.db, {
-			userId: input.userId,
-			repoId: input.repoIdOrName,
-		})
+		userId: input.userId,
+		repoId: input.repoIdOrName,
+	})
 	if (byId) return byId
 	return yield* getUserRepoByName(input.db, {
-			userId: input.userId,
-			name: input.repoIdOrName,
-		})
+		userId: input.userId,
+		name: input.repoIdOrName,
+	})
 })

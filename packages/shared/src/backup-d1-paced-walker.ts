@@ -121,9 +121,7 @@ export type PacedD1WalkerOptions = {
 	budgetBytes?: number
 	sleep?: (ms: number) => Effect.Effect<void, unknown>
 	now?: () => number
-	onPage?: (
-		info: PacedD1WalkPageCursor,
-	) => void | Effect.Effect<void, unknown>
+	onPage?: (info: PacedD1WalkPageCursor) => void | Effect.Effect<void, unknown>
 	/** Checked between pages; when true, return a resumable partial result. */
 	shouldStop?: () => boolean
 }

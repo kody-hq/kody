@@ -170,11 +170,11 @@ const loadRecentRunsForJob = Effect.fn(
 	jobId: string
 }): Effect.fn.Return<Array<AccountJobRecentRun>, unknown> {
 	const page = yield* listRunRecords({
-			env: input.env,
-			userId: input.userId,
-			filter: { jobId: input.jobId },
-			limit: recentRunsLimit,
-		})
+		env: input.env,
+		userId: input.userId,
+		filter: { jobId: input.jobId },
+		limit: recentRunsLimit,
+	})
 	return page.runs.map((run) => ({
 		id: run.id,
 		startedAt: run.startedAt,
@@ -250,9 +250,9 @@ export const loadAccountJobsData = Effect.fn(
 	const [inspection, savedPackages] = yield* Effect.all(
 		[
 			inspectJobsForUser({
-					env: input.env,
-					userId,
-				}),
+				env: input.env,
+				userId,
+			}),
 			listSavedPackagesByUserId(input.env.APP_DB, { userId }),
 		],
 		{ concurrency: 'unbounded' },

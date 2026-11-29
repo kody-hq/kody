@@ -269,8 +269,7 @@ async function setUpPublishedJob(input: { withCompleteBundle: boolean }) {
 		)
 		return {
 			rebuildArtifacts: (
-				buildBundle: () =>
-					Effect.Effect<ReturnType<typeof bundleFor>, unknown>,
+				buildBundle: () => Effect.Effect<ReturnType<typeof bundleFor>, unknown>,
 			) =>
 				// effect-migration: needs packages/worker/src/package-runtime/published-bundle-artifacts.ts:rebuildPublishedPackageArtifacts to expose its Effect requirements
 				rebuildPublishedPackageArtifacts({

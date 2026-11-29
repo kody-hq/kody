@@ -37,16 +37,16 @@ export const authorizeEmailMessageInbox = Effect.fn(
 		return
 	}
 	const inbox = yield* getEmailInboxById({
-			db: input.env.APP_DB,
-			userId: input.ownerId,
-			id: inboxId,
-		})
+		db: input.env.APP_DB,
+		userId: input.ownerId,
+		id: inboxId,
+	})
 	yield* authorize(ctx, input.permission, {
-			type: 'email',
-			id: inboxId,
-			orgId: input.ownerId,
-			label: inbox ? `inbox "${inbox.name}"` : 'inbox',
-		})
+		type: 'email',
+		id: inboxId,
+		orgId: input.ownerId,
+		label: inbox ? `inbox "${inbox.name}"` : 'inbox',
+	})
 })
 
 /**
@@ -64,10 +64,10 @@ export const authorizeEmailMessageChange = Effect.fn(
 }): Effect.fn.Return<EmailMessageRecord | null, unknown> {
 	yield* authorize({ env: input.env, request: input.request }, input.permission)
 	const message = yield* getOwnerEmailMessageById({
-			env: input.env,
-			ownerId: input.ownerId,
-			messageId: input.messageId,
-		})
+		env: input.env,
+		ownerId: input.ownerId,
+		messageId: input.messageId,
+	})
 	if (!message) return null
 	yield* authorizeEmailMessageInbox({ ...input, message })
 	return message

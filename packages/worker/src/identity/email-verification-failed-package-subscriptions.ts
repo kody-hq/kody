@@ -24,17 +24,17 @@ export const dispatchUserEmailVerificationFailedSubscriptionEvent = Effect.fn(
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	return yield* dispatchAdminPackageSubscriptionEvent({
-				env: input.env,
-				baseUrl,
-				topic: input.event.event,
-				getParams: () => input.event as Record<string, unknown>,
-				source: 'user-email-verification-failed',
-				buildIdempotencyKey: (savedPackage) =>
-					buildUserEmailVerificationFailedIdempotencyKey({
-						event: input.event,
-						packageId: savedPackage.id,
-					}),
-				actorTokenId: userEmailVerificationFailedSubscriptionActorTokenId,
-				waitUntil: input.waitUntil,
-			})
+		env: input.env,
+		baseUrl,
+		topic: input.event.event,
+		getParams: () => input.event as Record<string, unknown>,
+		source: 'user-email-verification-failed',
+		buildIdempotencyKey: (savedPackage) =>
+			buildUserEmailVerificationFailedIdempotencyKey({
+				event: input.event,
+				packageId: savedPackage.id,
+			}),
+		actorTokenId: userEmailVerificationFailedSubscriptionActorTokenId,
+		waitUntil: input.waitUntil,
+	})
 })

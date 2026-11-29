@@ -48,14 +48,10 @@ export const jobListCapability = defineDomainCapability(
 				const [inspection, scope] = yield* Effect.all(
 					[
 						inspectJobsForUser({
-								env: ctx.env,
-								userId: ownerIdFromCaller(ctx.callerContext),
-							}),
-						loadResourceListScope(
-								{ env: ctx.env, request },
-								'job:read',
-								'job',
-							),
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
+						}),
+						loadResourceListScope({ env: ctx.env, request }, 'job:read', 'job'),
 					],
 					{ concurrency: 'unbounded' },
 				)
@@ -67,12 +63,12 @@ export const jobListCapability = defineDomainCapability(
 					(job) =>
 						Effect.gen(function* () {
 							const enablementHint = yield* resolveCronJobEnablementHint({
-										env: ctx.env,
-										orgId: ownerIdFromCaller(ctx.callerContext),
-										jobId: job.id,
-										jobName: job.name,
-										enabled: job.enabled,
-									})
+								env: ctx.env,
+								orgId: ownerIdFromCaller(ctx.callerContext),
+								jobId: job.id,
+								jobName: job.name,
+								enabled: job.enabled,
+							})
 							return buildJobInspectionOutput(job, {
 								recentRuns: [],
 								enablementHint,

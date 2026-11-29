@@ -288,31 +288,31 @@ const loadUsage = Effect.fn('account-email-data.loadUsage')(function* (input: {
 }): Effect.fn.Return<AccountEmailUsage, unknown> {
 	const now = yield* DateTime.nowAsDate
 	const entitlement = yield* getUserEntitlement(input.db, {
-				userId: input.userId,
-				email: input.email,
-			})
+		userId: input.userId,
+		email: input.email,
+	})
 	const plan: PlanName = entitlement.plan
 	const [storedMessages, sendsToday, receivesToday] = yield* Effect.all(
 		[
 			readCurrentEntitlementResourceUsage({
-					db: input.db,
-					env: input.env,
-					userId: input.userId,
-					resource: 'stored_email_messages',
-					now,
-				}),
+				db: input.db,
+				env: input.env,
+				userId: input.userId,
+				resource: 'stored_email_messages',
+				now,
+			}),
 			readDailyEntitlementResourceUsage({
-					env: input.env,
-					userId: input.userId,
-					resource: 'email_sends_per_day',
-					now,
-				}),
+				env: input.env,
+				userId: input.userId,
+				resource: 'email_sends_per_day',
+				now,
+			}),
 			readDailyEntitlementResourceUsage({
-					env: input.env,
-					userId: input.userId,
-					resource: 'email_receives_per_day',
-					now,
-				}),
+				env: input.env,
+				userId: input.userId,
+				resource: 'email_receives_per_day',
+				now,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -349,10 +349,7 @@ const loadInboxes = Effect.fn('account-email-data.loadInboxes')(
 		userId: OwnerId
 	}): Effect.fn.Return<Array<AccountEmailInbox>, unknown> {
 		const [inboxes, addresses] = yield* Effect.all(
-			[
-				listEmailInboxesForUser(input),
-				listEmailInboxAddressesForUser(input),
-			],
+			[listEmailInboxesForUser(input), listEmailInboxAddressesForUser(input)],
 			{ concurrency: 'unbounded' },
 		)
 		return inboxes.map((inbox) => ({
@@ -398,10 +395,10 @@ const classifyMessageSender = Effect.fn(
 		}
 	}
 	const classified = yield* classifyInboundEmailSender({
-				db: input.db,
-				orgId: input.orgId,
-				message: input.message,
-			})
+		db: input.db,
+		orgId: input.orgId,
+		message: input.message,
+	})
 	switch (classified.kind) {
 		case 'member':
 			return {
@@ -486,10 +483,10 @@ const loadSelectedMessage = Effect.fn('account-email-data.loadSelectedMessage')(
 		readableInboxIds: ReadonlyArray<string> | null
 	}): Effect.fn.Return<AccountEmailMessageDetail | null, unknown> {
 		const message = yield* getOwnerEmailMessageById({
-					env: input.env,
-					ownerId: input.stableUserId,
-					messageId: input.messageId,
-				})
+			env: input.env,
+			ownerId: input.stableUserId,
+			messageId: input.messageId,
+		})
 		if (!message) return null
 		if (
 			input.readableInboxIds &&
@@ -500,16 +497,16 @@ const loadSelectedMessage = Effect.fn('account-email-data.loadSelectedMessage')(
 		const [attachments, deliveryEvents] = yield* Effect.all(
 			[
 				listOwnerEmailAttachmentsForMessage({
-						env: input.env,
-						ownerId: input.stableUserId,
-						messageId: message.id,
-					}),
+					env: input.env,
+					ownerId: input.stableUserId,
+					messageId: message.id,
+				}),
 				listOwnerEmailDeliveryEvents({
-						env: input.env,
-						ownerId: input.stableUserId,
-						messageId: message.id,
-						limit: deliveryEventsLimit,
-					}),
+					env: input.env,
+					ownerId: input.stableUserId,
+					messageId: message.id,
+					limit: deliveryEventsLimit,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -542,11 +539,11 @@ const loadSelectedMessage = Effect.fn('account-email-data.loadSelectedMessage')(
 				: null
 		const narrow_catch_alls = enable_sender
 			? yield* listNarrowableEmailCatchAlls({
-						db: input.env.APP_DB,
-						orgId: input.stableUserId,
-						enablerUserId: input.viewerUserId,
-						topic,
-					})
+					db: input.env.APP_DB,
+					orgId: input.stableUserId,
+					enablerUserId: input.viewerUserId,
+					topic,
+				})
 			: []
 		return {
 			...detail,
@@ -644,7 +641,10 @@ export const loadAccountEmailDetail = Effect.fn(
 	user: AuthenticatedUser
 	messageId: string
 }): Effect.fn.Return<AccountEmailMessageDetail | null, unknown> {
-	yield* authorize({ env: input.env, request: input.user.request }, 'email:read')
+	yield* authorize(
+		{ env: input.env, request: input.user.request },
+		'email:read',
+	)
 	const ownerId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
@@ -652,10 +652,10 @@ export const loadAccountEmailDetail = Effect.fn(
 	const emailVerified =
 		input.user.emailVerified ||
 		(yield* isAccountEmailVerified({
-				db: input.env.APP_DB,
-				email: input.user.email,
-				stableUserId: input.user.mcpUser.userId,
-			}))
+			db: input.env.APP_DB,
+			email: input.user.email,
+			stableUserId: input.user.mcpUser.userId,
+		}))
 	if (
 		!(yield* canReadAccountMailbox({
 			db: input.env.APP_DB,
@@ -672,9 +672,9 @@ export const loadAccountEmailDetail = Effect.fn(
 		orgSlug: orgSlugFor(input.user),
 		messageId: input.messageId,
 		readableInboxIds: yield* loadReadableEmailInboxIds({
-					env: input.env,
-					request: input.user.request,
-				}),
+			env: input.env,
+			request: input.user.request,
+		}),
 	})
 })
 
@@ -717,7 +717,10 @@ export const readAccountEmailData = Effect.fn(
 	view: AccountEmailLoaderData['view']
 	selectedMessageId?: string | null
 }): Effect.fn.Return<AccountEmailLoaderData, unknown> {
-	yield* authorize({ env: input.env, request: input.user.request }, 'email:read')
+	yield* authorize(
+		{ env: input.env, request: input.user.request },
+		'email:read',
+	)
 	const page = Math.max(1, Math.floor(input.page))
 	const pageSize = Math.min(
 		maxPageSize,
@@ -733,10 +736,10 @@ export const readAccountEmailData = Effect.fn(
 	const emailVerified =
 		input.user.emailVerified ||
 		(yield* isAccountEmailVerified({
-				db: input.env.APP_DB,
-				email: input.user.email,
-				stableUserId: input.user.mcpUser.userId,
-			}))
+			db: input.env.APP_DB,
+			email: input.user.email,
+			stableUserId: input.user.mcpUser.userId,
+		}))
 
 	if (
 		!(yield* canReadAccountMailbox({
@@ -759,21 +762,21 @@ export const readAccountEmailData = Effect.fn(
 	const selectedMessageId = input.selectedMessageId?.trim() || null
 	const orgSlug = orgSlugFor(input.user)
 	const readableInboxIds = yield* loadReadableEmailInboxIds({
-				env: input.env,
-				request: input.user.request,
-			})
+		env: input.env,
+		request: input.user.request,
+	})
 	const [listResult, inboxes, usage, selectedMessage, deliveryPause] =
 		yield* Effect.all(
 			[
 				listOwnerEmailMessagesPage({
-						env: input.env,
-						ownerId: userId,
-						query,
-						view,
-						inboxIds: readableInboxIds,
-						pageSize,
-						offset,
-					}),
+					env: input.env,
+					ownerId: userId,
+					query,
+					view,
+					inboxIds: readableInboxIds,
+					pageSize,
+					offset,
+				}),
 				loadInboxes({ db: input.env.APP_DB, userId }).pipe(
 					Effect.map((all) =>
 						readableInboxIds
@@ -798,9 +801,9 @@ export const readAccountEmailData = Effect.fn(
 						})
 					: Effect.succeed(null),
 				loadOutboundDeliveryPause({
-						db: input.env.APP_DB,
-						ownerId: userId,
-					}),
+					db: input.env.APP_DB,
+					ownerId: userId,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)

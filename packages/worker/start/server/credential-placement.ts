@@ -36,13 +36,13 @@ export const saveCredentialPlacement = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* setCredentialPlacement({
-										env,
-										user,
-										body: {
-											credentialId: data.credentialId,
-											placement: data.placement,
-										},
-									}),
+									env,
+									user,
+									body: {
+										credentialId: data.credentialId,
+										placement: data.placement,
+									},
+								}),
 							)
 						}),
 				)
@@ -121,12 +121,12 @@ export const approveCredentialPlacementRequest = createServerFn({
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* approveCredentialPlacement({
-										env,
-										user,
-										names: data.names,
-										parts: data.parts,
-										credentialId: data.credentialId ?? null,
-									}),
+									env,
+									user,
+									names: data.names,
+									parts: data.parts,
+									credentialId: data.credentialId ?? null,
+								}),
 							)
 						}),
 				)

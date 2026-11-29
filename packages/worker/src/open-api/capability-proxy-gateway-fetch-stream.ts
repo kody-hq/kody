@@ -195,22 +195,22 @@ export const runCapabilityProxyGatewayFetchStream = Effect.fn(
 		outboundInit.duplex = 'half'
 	}
 	return yield* executeGatewayFetch({
-			env: input.ctx.env,
-			props: {
-				baseUrl: input.ctx.callerContext.baseUrl,
-				userId: orgUserId,
-				email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
-				request: input.ctx.callerContext.request,
-				storageContext,
-				claimedPackageId: stampedPackageId,
-				legacyCredentialPicks: credentialCallMapToJson(callMap),
-				credentialClientBinding: input.ctx.callerContext.request
-					? capabilityProxyCredentialClientBinding(
-							input.ctx.callerContext.request,
-						)
-					: null,
-			},
-			request: new Request(call.url, outboundInit),
-			...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
-		})
+		env: input.ctx.env,
+		props: {
+			baseUrl: input.ctx.callerContext.baseUrl,
+			userId: orgUserId,
+			email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
+			request: input.ctx.callerContext.request,
+			storageContext,
+			claimedPackageId: stampedPackageId,
+			legacyCredentialPicks: credentialCallMapToJson(callMap),
+			credentialClientBinding: input.ctx.callerContext.request
+				? capabilityProxyCredentialClientBinding(
+						input.ctx.callerContext.request,
+					)
+				: null,
+		},
+		request: new Request(call.url, outboundInit),
+		...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
+	})
 })

@@ -39,7 +39,11 @@ const orgContext = Effect.fn('org-management.orgContext')(function* (
 	} = yield* loadPersonalCollection(
 		`/@${encodeURIComponent(slug)}/-/${section}`,
 	)
-	const binding = yield* loadOrgBindingForSlug(bindings.APP_DB, authenticated.mcpUser.userId, slug)
+	const binding = yield* loadOrgBindingForSlug(
+		bindings.APP_DB,
+		authenticated.mcpUser.userId,
+		slug,
+	)
 	if (!binding) return yield* Effect.fail(notFound())
 	const user = {
 		...authenticated,
@@ -74,9 +78,9 @@ export const loadOrgMembers = createServerFn({ method: 'GET' })
 						{ concurrency: 'unbounded' },
 					)
 				const access = yield* resolveOrgManagementAccess({
-						...input,
-						permission: 'member:read',
-					})
+					...input,
+					permission: 'member:read',
+				})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -113,9 +117,9 @@ export const loadOrgSettings = createServerFn({ method: 'GET' })
 						{ concurrency: 'unbounded' },
 					)
 				const access = yield* resolveOrgManagementAccess({
-						...input,
-						permission: 'org:read',
-					})
+					...input,
+					permission: 'org:read',
+				})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -152,9 +156,9 @@ export const loadOrgSessionInsights = createServerFn({ method: 'GET' })
 						{ concurrency: 'unbounded' },
 					)
 				const access = yield* resolveOrgManagementAccess({
-						...input,
-						permission: 'org:read',
-					})
+					...input,
+					permission: 'org:read',
+				})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -191,9 +195,9 @@ export const loadOrgTeams = createServerFn({ method: 'GET' })
 						{ concurrency: 'unbounded' },
 					)
 				const access = yield* resolveOrgManagementAccess({
-						...input,
-						permission: 'team:read',
-					})
+					...input,
+					permission: 'team:read',
+				})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -230,9 +234,9 @@ export const loadOrgGrants = createServerFn({ method: 'GET' })
 						{ concurrency: 'unbounded' },
 					)
 				const access = yield* resolveOrgManagementAccess({
-						...input,
-						permission: 'member:read',
-					})
+					...input,
+					permission: 'member:read',
+				})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -276,9 +280,9 @@ export const loadOrgSubjectAccess = createServerFn({ method: 'GET' })
 					{ concurrency: 'unbounded' },
 				)
 				const access = yield* resolveOrgManagementAccess({
-						...input,
-						permission: 'member:read',
-					})
+					...input,
+					permission: 'member:read',
+				})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -291,10 +295,10 @@ export const loadOrgSubjectAccess = createServerFn({ method: 'GET' })
 				const subject = parseOrgAccessSubjectKey(data.subject)
 				if (!subject) return yield* Effect.fail(notFound())
 				const loaded = yield* loadOrgSubjectAccessData({
-						...input,
-						org: access.org,
-						subject,
-					})
+					...input,
+					org: access.org,
+					subject,
+				})
 				if (!loaded) return yield* Effect.fail(notFound())
 				return loaded
 			}),
@@ -322,9 +326,9 @@ export const loadOrgCollaborators = createServerFn({ method: 'GET' })
 						{ concurrency: 'unbounded' },
 					)
 				const access = yield* resolveOrgManagementAccess({
-						...input,
-						permission: 'member:read',
-					})
+					...input,
+					permission: 'member:read',
+				})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					const { setResponseStatus } = yield* loadServerModule(
@@ -380,10 +384,10 @@ export const loadOrgInvite = createServerFn({ method: 'GET' })
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				setResponseHeader('Cache-Control', 'no-store')
 				return yield* loadJoinPageData({
-						env: bindings,
-						request: getRequest(),
-						token: data.token,
-					})
+					env: bindings,
+					request: getRequest(),
+					token: data.token,
+				})
 			}),
 		),
 	)
@@ -456,59 +460,59 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 					() => import('#app/run-history-access.ts'),
 				)
 				const canReadRuns = yield* canReadOrgRunHistory({
-						env: input.env,
-						request: input.user.request,
-					})
+					env: input.env,
+					request: input.user.request,
+				})
 				const [skillMetrics, repositories, activity, jobs, charts, usage] =
 					yield* Effect.all(
 						[
 							loadSkillMetrics({
-									env: input.env,
-									callerContext: {
-										...createMcpCallerContext({
-											baseUrl: new URL(input.request.url).origin,
-											user: input.user.mcpUser,
-											source: { kind: 'session' },
-										}),
-										request: input.user.request,
-									},
-									failOnError: false,
-								}),
+								env: input.env,
+								callerContext: {
+									...createMcpCallerContext({
+										baseUrl: new URL(input.request.url).origin,
+										user: input.user.mcpUser,
+										source: { kind: 'session' },
+									}),
+									request: input.user.request,
+								},
+								failOnError: false,
+							}),
 							resolution.org.id === personalOrgIdForPerson(input.user.mcpUser)
 								? loadProfileData(
-											input.env,
-											input.request,
-											input.user.username,
-											undefined,
-											{ query: '', limit: 5 },
-										)
+										input.env,
+										input.request,
+										input.user.username,
+										undefined,
+										{ query: '', limit: 5 },
+									)
 								: loadOrgRepositoriesData({ ...input, query: '', limit: 5 }),
 							canReadRuns
 								? loadAccountActivityData({
-											...input,
-											selectedRunId: null,
-											viewFilter: 'recent',
-											statusFilter: 'all',
-											surfaceFilter: 'all',
-											triageFilter: 'all',
-											cursor: null,
-										})
+										...input,
+										selectedRunId: null,
+										viewFilter: 'recent',
+										statusFilter: 'all',
+										surfaceFilter: 'all',
+										triageFilter: 'all',
+										cursor: null,
+									})
 								: Effect.sync(() => null),
 							loadAccountJobsData({ ...input, selectedJobId: null }),
 							canReadRuns
 								? loadWorkspaceRunCharts({
-											env: input.env,
-											userId: input.user.request.org.id,
-										})
+										env: input.env,
+										userId: input.user.request.org.id,
+									})
 								: Effect.sync(() => null),
 							loadOrgUsagePageResult({
-									...input,
-									orgSlug: slug,
-									credits: null,
-									error: null,
-									topup: null,
-									sessionId: null,
-								}),
+								...input,
+								orgSlug: slug,
+								credits: null,
+								error: null,
+								topup: null,
+								sessionId: null,
+							}),
 						],
 						{ concurrency: 'unbounded' },
 					)
@@ -665,38 +669,38 @@ export const loadOrgApps = createServerFn({ method: 'GET' })
 				const payload =
 					input.binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
 						? yield* loadProfileData(
-									input.env,
-									input.request,
-									input.user.username,
-									undefined,
-									{ query: '' },
-								)
+								input.env,
+								input.request,
+								input.user.username,
+								undefined,
+								{ query: '' },
+							)
 						: yield* loadOrgRepositoriesData({
-									...input,
-									query: '',
-									includeAppGrants: true,
-								})
+								...input,
+								query: '',
+								includeAppGrants: true,
+							})
 				if (!payload) return yield* Effect.fail(notFound())
 				const username = payload.profile.username
 				const apps = yield* mapWithConcurrency(
-						payload.packages.filter((pkg) => pkg.hasApp),
-						6,
-						(pkg) =>
-							runEdge(
-								Effect.gen(function* () {
-									const links = yield* resolvePackageAppLinks({
-											env: input.env,
-											username,
-											kodyId: pkg.kodyId,
-											viewer: input.user.mcpUser,
-											ownerUserId: input.binding.org.id,
-											hasPackage: true,
-											hasApp: true,
-										})
-									return { ...pkg, appHref: links?.packageAppHref ?? null }
-								}),
-							),
-					)
+					payload.packages.filter((pkg) => pkg.hasApp),
+					6,
+					(pkg) =>
+						runEdge(
+							Effect.gen(function* () {
+								const links = yield* resolvePackageAppLinks({
+									env: input.env,
+									username,
+									kodyId: pkg.kodyId,
+									viewer: input.user.mcpUser,
+									ownerUserId: input.binding.org.id,
+									hasPackage: true,
+									hasApp: true,
+								})
+								return { ...pkg, appHref: links?.packageAppHref ?? null }
+							}),
+						),
+				)
 				return { username, apps }
 			}),
 		),

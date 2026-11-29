@@ -104,11 +104,11 @@ export const startAckWebhookDeliveryAttempt = Effect.fn(
 	})
 	const nowMs = yield* Clock.currentTimeMillis
 	const { started } = yield* startWebhookDeliveryAttemptRecord({
-				env: input.env,
-				handle,
-				staleAfter: new Date(nowMs + webhookAckStartedHoldMs).toISOString(),
-				limit: webhookAckOwnerStartedLimit,
-			})
+		env: input.env,
+		handle,
+		staleAfter: new Date(nowMs + webhookAckStartedHoldMs).toISOString(),
+		limit: webhookAckOwnerStartedLimit,
+	})
 	return started
 })
 
@@ -172,10 +172,10 @@ export const markAckWebhookDelivery = Effect.fn(
 	const handle = yield* ackWebhookDeliveryRunHandle(input)
 	const nowMs = yield* Clock.currentTimeMillis
 	const started = yield* ensureRunRecordStarted({
-			env: input.env,
-			handle,
-			staleAfter: new Date(nowMs + input.holdMs).toISOString(),
-		})
+		env: input.env,
+		handle,
+		staleAfter: new Date(nowMs + input.holdMs).toISOString(),
+	})
 	if (!started || input.state === 'accepted') return started
 	return yield* updateRunningRunRecordMetadata({ env: input.env, handle })
 })
@@ -235,37 +235,35 @@ export const recordWebhookDelivery = Effect.fn(
 		}))
 	const invocationId = input.invocationId ?? crypto.randomUUID()
 	const record = yield* recordRunRecord({
-			env: input.env,
-			userId: input.endpoint.userId,
-			request,
-			id: invocationId,
-			context: webhookDeliveryRunContext({
-				endpoint: input.endpoint,
-				kodyId: input.kodyId,
-				invocationId,
-				metadata: {
-					httpStatus: input.httpStatus,
-					payloadBytes: input.payloadBytes,
-					outcome: input.outcome,
-					state: webhookDeliveryStateByOutcome[input.outcome],
-					...(input.attempts ? { attempts: input.attempts } : {}),
-					...(input.receivedAt ? { receivedAt: input.receivedAt } : {}),
-					...(input.invocationErrorCode
-						? { invocationErrorCode: input.invocationErrorCode }
-						: {}),
-					...(input.synthetic === true ? { synthetic: true } : {}),
-				},
-			}),
-			status,
-			error: failure?.error ?? input.error ?? undefined,
-			result: input.result,
-			logs:
-				failure?.log != null
-					? [...(input.logs ?? []), failure.log]
-					: input.logs,
-			startedAt: input.startedAt,
-			waitUntil: input.waitUntil,
-		})
+		env: input.env,
+		userId: input.endpoint.userId,
+		request,
+		id: invocationId,
+		context: webhookDeliveryRunContext({
+			endpoint: input.endpoint,
+			kodyId: input.kodyId,
+			invocationId,
+			metadata: {
+				httpStatus: input.httpStatus,
+				payloadBytes: input.payloadBytes,
+				outcome: input.outcome,
+				state: webhookDeliveryStateByOutcome[input.outcome],
+				...(input.attempts ? { attempts: input.attempts } : {}),
+				...(input.receivedAt ? { receivedAt: input.receivedAt } : {}),
+				...(input.invocationErrorCode
+					? { invocationErrorCode: input.invocationErrorCode }
+					: {}),
+				...(input.synthetic === true ? { synthetic: true } : {}),
+			},
+		}),
+		status,
+		error: failure?.error ?? input.error ?? undefined,
+		result: input.result,
+		logs:
+			failure?.log != null ? [...(input.logs ?? []), failure.log] : input.logs,
+		startedAt: input.startedAt,
+		waitUntil: input.waitUntil,
+	})
 	if (!record && input.requirePersistence) {
 		return yield* Effect.fail(
 			new Error('Webhook delivery record was not persisted.'),
@@ -290,11 +288,11 @@ const resolveWebhookDeliveryRequest = Effect.fn(
 		const enablement =
 			input.enablement ??
 			(yield* planEnablementRuns({
-					env: input.env,
-					orgId: input.endpoint.userId,
-					packageId: input.endpoint.packageId,
-					trigger: { kind: 'webhook', instanceId: input.endpoint.id },
-				})).runs[0]
+				env: input.env,
+				orgId: input.endpoint.userId,
+				packageId: input.endpoint.packageId,
+				trigger: { kind: 'webhook', instanceId: input.endpoint.id },
+			})).runs[0]
 		if (!enablement) return null
 		return yield* webhookRequestForEnablement({
 			env: input.env,
@@ -311,7 +309,10 @@ const webhookRequestForEnablement = Effect.fn(
 	endpoint: Pick<WebhookEndpointRecord, 'id' | 'userId'>
 	enablement: EnablementRun
 }): Effect.fn.Return<RequestContext, unknown> {
-	const user = yield* resolveBackgroundMcpUser(input.env.APP_DB, input.endpoint.userId)
+	const user = yield* resolveBackgroundMcpUser(
+		input.env.APP_DB,
+		input.endpoint.userId,
+	)
 	return deriveRequestContext({
 		user,
 		source: {
@@ -441,11 +442,11 @@ export const dispatchWebhookInvocation = Effect.fn(
 	input: WebhookInvocationInput,
 ): Effect.fn.Return<WebhookInvocationDispatch, unknown> {
 	const plan = yield* planEnablementRuns({
-			env: input.env,
-			orgId: input.endpoint.userId,
-			packageId: input.endpoint.packageId,
-			trigger: { kind: 'webhook', instanceId: input.endpoint.id },
-		})
+		env: input.env,
+		orgId: input.endpoint.userId,
+		packageId: input.endpoint.packageId,
+		trigger: { kind: 'webhook', instanceId: input.endpoint.id },
+	})
 	const [run] = plan.runs
 	if (!run) {
 		const notOn = yield* describeWebhookNotOn({
@@ -488,39 +489,39 @@ const invokeWebhookExport = Effect.fn('webhooks.delivery.invokeWebhookExport')(
 		idempotencyKey: string,
 	) {
 		return yield* invokePackageExport({
-				env: input.env,
-				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
-				token: {
-					tokenId: `internal:webhook:${input.endpoint.id}`,
-					userId: input.endpoint.userId,
-					packageId: input.endpoint.packageId,
-					exportNames: [input.exportName],
-					request: {
-						kind: 'webhook',
-						sourceId: input.endpoint.id,
-						enablement,
-					},
-				},
+			env: input.env,
+			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
+			token: {
+				tokenId: `internal:webhook:${input.endpoint.id}`,
+				userId: input.endpoint.userId,
+				packageId: input.endpoint.packageId,
+				exportNames: [input.exportName],
 				request: {
-					packageIdOrKodyId: input.endpoint.packageId,
-					exportName: input.exportName,
-					params: input.params,
-					idempotencyKey,
-					...(input.idempotencyParamsHash === 'ignore'
-						? { idempotencyParamsHash: 'ignore' as const }
-						: {}),
-					...(input.idempotencyHashParams
-						? { idempotencyHashParams: input.idempotencyHashParams }
-						: {}),
-					...(input.claimOwner ? { claimOwner: input.claimOwner } : {}),
-					source: 'webhook',
-					topic: `webhook:${input.packageKodyId}:${input.endpoint.webhookName}`,
+					kind: 'webhook',
+					sourceId: input.endpoint.id,
+					enablement,
 				},
-				executionTarget: { kind: 'webhook', name: input.endpoint.webhookName },
-				...(input.signal ? { signal: input.signal } : {}),
-				...(input.executorTimeoutMs === undefined
-					? {}
-					: { executorTimeoutMs: input.executorTimeoutMs }),
-			})
+			},
+			request: {
+				packageIdOrKodyId: input.endpoint.packageId,
+				exportName: input.exportName,
+				params: input.params,
+				idempotencyKey,
+				...(input.idempotencyParamsHash === 'ignore'
+					? { idempotencyParamsHash: 'ignore' as const }
+					: {}),
+				...(input.idempotencyHashParams
+					? { idempotencyHashParams: input.idempotencyHashParams }
+					: {}),
+				...(input.claimOwner ? { claimOwner: input.claimOwner } : {}),
+				source: 'webhook',
+				topic: `webhook:${input.packageKodyId}:${input.endpoint.webhookName}`,
+			},
+			executionTarget: { kind: 'webhook', name: input.endpoint.webhookName },
+			...(input.signal ? { signal: input.signal } : {}),
+			...(input.executorTimeoutMs === undefined
+				? {}
+				: { executorTimeoutMs: input.executorTimeoutMs }),
+		})
 	},
 )

@@ -417,14 +417,17 @@ const handleInvoicePaymentFailed = Effect.fn(
 						recipient: typeof target,
 					) {
 						yield* Effect.gen(function* () {
-							const resolved0 = yield* readSignupOrgSlug(input.env.APP_DB, orgId)
+							const resolved0 = yield* readSignupOrgSlug(
+								input.env.APP_DB,
+								orgId,
+							)
 							return yield* sendPaymentFailedEmail({
-										env: input.env,
-										email: recipient.email,
-										userId: recipient.userId,
-										orgSlug: resolved0,
-										day,
-									})
+								env: input.env,
+								email: recipient.email,
+								userId: recipient.userId,
+								orgSlug: resolved0,
+								day,
+							})
 						})
 					})(target),
 			}).pipe(

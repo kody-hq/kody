@@ -78,8 +78,8 @@ const review = Effect.fn('package-review.review')(function* (
 	const request = original
 	setResponseHeader('Cache-Control', 'private, no-store')
 	const user = yield* requireAuthenticatedPageUser(original, bindings, {
-			redirectTo: `${url.pathname}${url.search}`,
-		})
+		redirectTo: `${url.pathname}${url.search}`,
+	})
 	if (user instanceof Response) {
 		const cookies = user.headers.getSetCookie()
 		if (cookies.length) setResponseHeader('Set-Cookie', cookies)
@@ -91,11 +91,11 @@ const review = Effect.fn('package-review.review')(function* (
 		)
 	}
 	const page = yield* loadPackagePage({
-			env: bindings,
-			request: original,
-			username: data.username,
-			kodyId: data.kodyId,
-		})
+		env: bindings,
+		request: original,
+		username: data.username,
+		kodyId: data.kodyId,
+	})
 	if (page.kind === 'redirect') {
 		const destination = new URL(`${page.to}/approve-publish`, url)
 		destination.search = url.search
@@ -108,12 +108,12 @@ const review = Effect.fn('package-review.review')(function* (
 		return yield* Effect.fail(notFound())
 	const packageId = page.ownerPackage.id
 	const payload = yield* loadAccountPackageApprovePublishData({
-			env: bindings,
-			request,
-			user,
-			packageId,
-			commit: data.commit ?? '',
-		})
+		env: bindings,
+		request,
+		user,
+		packageId,
+		commit: data.commit ?? '',
+	})
 	if (!payload.ok) {
 		if (payload.error === fullGitCommitShaRequiredMessage) {
 			return { error: payload.error }

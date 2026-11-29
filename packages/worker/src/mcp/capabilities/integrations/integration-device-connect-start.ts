@@ -92,24 +92,24 @@ export const integrationDeviceConnectStartCapability = defineDomainCapability(
 					canonicalIntegrationName(args.provider),
 				)
 				const started = yield* startIntegrationDeviceConnect({
-						env: ctx.env,
-						request,
-						mcpUser: user,
-						provider: args.provider,
-						platformAppSlug: args.platformAppSlug,
-						tokenUrl: args.tokenUrl,
-						apiBaseUrl: args.apiBaseUrl ?? null,
-						authorizeUrl: args.authorizeUrl,
-						deviceAuthorizationUrl: args.deviceAuthorizationUrl,
-						clientId: args.clientId,
-						clientSecret: args.clientSecret,
-						usePkce: args.usePkce ?? null,
-						scopes: args.scopes ?? [],
-						scopeSeparator: args.scopeSeparator ?? null,
-						extraAuthorizeParams: args.extraAuthorizeParams ?? {},
-						allowedHosts: args.allowedHosts ?? [],
-						tokenExchangeStyle: args.tokenExchangeStyle ?? null,
-					})
+					env: ctx.env,
+					request,
+					mcpUser: user,
+					provider: args.provider,
+					platformAppSlug: args.platformAppSlug,
+					tokenUrl: args.tokenUrl,
+					apiBaseUrl: args.apiBaseUrl ?? null,
+					authorizeUrl: args.authorizeUrl,
+					deviceAuthorizationUrl: args.deviceAuthorizationUrl,
+					clientId: args.clientId,
+					clientSecret: args.clientSecret,
+					usePkce: args.usePkce ?? null,
+					scopes: args.scopes ?? [],
+					scopeSeparator: args.scopeSeparator ?? null,
+					extraAuthorizeParams: args.extraAuthorizeParams ?? {},
+					allowedHosts: args.allowedHosts ?? [],
+					tokenExchangeStyle: args.tokenExchangeStyle ?? null,
+				})
 				if (!started.ok) {
 					return yield* Effect.fail(new McpCallerError(started.error))
 				}

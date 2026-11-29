@@ -25,7 +25,12 @@ export function createAuthHandler(env: Env) {
 						{ status: 400 },
 					)
 				}
-				const result = yield* authenticateWebsite({ env, request, url, body: parsed.body })
+				const result = yield* authenticateWebsite({
+					env,
+					request,
+					url,
+					body: parsed.body,
+				})
 				return Response.json(result.data, {
 					status: result.status,
 					headers: result.headers,

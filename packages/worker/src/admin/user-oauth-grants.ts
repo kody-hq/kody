@@ -66,9 +66,9 @@ export const loadAdminUserOauthGrants = Effect.fn(
 			[
 				listUserOAuthGrants(helpers, stableUserId),
 				listInboundMcpConnectionLastUsed({
-						env: input.env,
-						userId: meterOwnerId,
-					}).pipe(Effect.catch(() => Effect.succeed(new Map<string, string>()))),
+					env: input.env,
+					userId: meterOwnerId,
+				}).pipe(Effect.catch(() => Effect.succeed(new Map<string, string>()))),
 			],
 			{ concurrency: 'unbounded' },
 		)

@@ -54,11 +54,11 @@ export const loadLocalReadsApprovalPage = createServerFn({ method: 'GET' })
 					returnTo: pathname,
 				})
 				const approval = yield* loadLocalReadsApproval({
-						env: bindings,
-						user,
-						orgSlug: data.orgSlug,
-						credentialId: data.credentialId,
-					})
+					env: bindings,
+					user,
+					orgSlug: data.orgSlug,
+					credentialId: data.credentialId,
+				})
 				return {
 					approval,
 					orgSlug: data.orgSlug,
@@ -98,11 +98,11 @@ export const saveCredentialLocalReads = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* setCredentialLocalReads({
-										env,
-										user,
-										credentialId: data.credentialId,
-										enabled: data.enabled,
-									}),
+									env,
+									user,
+									credentialId: data.credentialId,
+									enabled: data.enabled,
+								}),
 							)
 						}),
 				)

@@ -70,11 +70,12 @@ function packageFiles(commit: string) {
 function bundleFor(
 	commit: string,
 ): PublishedPackageArtifactBuilders['buildModuleBundle'] {
-	return () => Effect.succeed({
-		mainModule: 'dist/entry.js',
-		modules: { 'dist/entry.js': `export const bundle = "bundle-${commit}"` },
-		dependencies: [],
-	})
+	return () =>
+		Effect.succeed({
+			mainModule: 'dist/entry.js',
+			modules: { 'dist/entry.js': `export const bundle = "bundle-${commit}"` },
+			dependencies: [],
+		})
 }
 
 async function setUp() {

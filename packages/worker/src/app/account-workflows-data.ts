@@ -150,20 +150,20 @@ export const loadAccountWorkflowsData = Effect.fn(
 	const selectedWorkflowId = input.selectedWorkflowId
 
 	const workflows = (yield* listWorkflowRunsForUser({
-				env: input.env,
-				userId,
-				limit: defaultListLimit,
-			})).map(toListItem)
+		env: input.env,
+		userId,
+		limit: defaultListLimit,
+	})).map(toListItem)
 
 	let selectedWorkflow =
 		workflows.find((workflow) => workflow.id === selectedWorkflowId) ?? null
 
 	if (selectedWorkflowId && !selectedWorkflow) {
 		const projection = yield* getWorkflowProjection({
-					env: input.env,
-					userId,
-					id: selectedWorkflowId,
-				})
+			env: input.env,
+			userId,
+			id: selectedWorkflowId,
+		})
 		if (projection) {
 			selectedWorkflow = {
 				id: projection.id,

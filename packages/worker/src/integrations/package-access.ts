@@ -93,8 +93,7 @@ export const assertCanUseIntegration = Effect.fn(
 	}
 	if (joined.connection.allowedPackageIds.includes(packageId)) return
 	const orgSlug =
-		input.orgSlug ??
-		(yield* readSignupOrgSlug(input.env.APP_DB, input.userId))
+		input.orgSlug ?? (yield* readSignupOrgSlug(input.env.APP_DB, input.userId))
 	const approvalUrl = buildIntegrationPackageApprovalUrl({
 		baseUrl: input.baseUrl,
 		orgSlug,

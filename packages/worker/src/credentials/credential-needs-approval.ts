@@ -279,9 +279,9 @@ export const requireCredentialNeedsApproval = Effect.fn(
 	if (!input.source.published_commit) return null
 	if (input.source.published_commit === input.pendingCommit) return null
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.source.user_id as OwnerId,
-			packageId: input.source.entity_id,
-		})
+		userId: input.source.user_id as OwnerId,
+		packageId: input.source.entity_id,
+	})
 	if (!savedPackage) return null
 	// Private packages: owner publish proceeds without this pause. Credential
 	// needs still surface when the package becomes internet-visible
@@ -303,22 +303,22 @@ export const requireCredentialNeedsApproval = Effect.fn(
 	const changes = diffCredentialNeeds(needs.before, needs.after)
 	if (changes.length === 0) return null
 	const request = yield* enqueuePackageApprovalRequest(input.env.APP_DB, {
-			packageId: savedPackage.id,
-			ownerUserId: input.source.user_id,
-			reason: 'credential_needs_changed',
-			pendingCommit: input.pendingCommit,
-			baseCommit: input.source.published_commit,
-			details: {
-				changes,
-				...(input.pausedSession ? { session: input.pausedSession } : {}),
-				...(input.pausedExternalPublish
-					? { externalPublish: input.pausedExternalPublish }
-					: {}),
-			},
-			requestedByUserId: input.requestedByUserId ?? null,
-			replaceSameCommitDetails:
-				input.pausedExternalPublish?.uploadedBuildId != null,
-		})
+		packageId: savedPackage.id,
+		ownerUserId: input.source.user_id,
+		reason: 'credential_needs_changed',
+		pendingCommit: input.pendingCommit,
+		baseCommit: input.source.published_commit,
+		details: {
+			changes,
+			...(input.pausedSession ? { session: input.pausedSession } : {}),
+			...(input.pausedExternalPublish
+				? { externalPublish: input.pausedExternalPublish }
+				: {}),
+		},
+		requestedByUserId: input.requestedByUserId ?? null,
+		replaceSameCommitDetails:
+			input.pausedExternalPublish?.uploadedBuildId != null,
+	})
 	return {
 		requestId: request.id,
 		packageId: savedPackage.id,

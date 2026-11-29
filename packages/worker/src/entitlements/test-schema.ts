@@ -17,9 +17,9 @@ export const ensureEntitlementTestSchema = Effect.fn(
 	'test-schema.ensureEntitlementTestSchema',
 )(function* (db: D1Database) {
 	yield* ensureUsersTestSchema({
-				db,
-				columns: ['email_verified_at'],
-			})
+		db,
+		columns: ['email_verified_at'],
+	})
 	yield* d1('test-schema.ensureEntitlementTestSchema.run', () =>
 		db
 			.prepare(

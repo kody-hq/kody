@@ -80,16 +80,16 @@ export const loadPackageFollowState = Effect.fn(
 	kind: FollowTargetKindName | undefined
 }): Effect.fn.Return<PackageFollowStatePayload | null, unknown> {
 	const target = yield* resolveFollowTarget(input.env.APP_DB, {
-			name: `@${input.username}/${input.kodyId}`,
-			kind: input.kind,
-		})
+		name: `@${input.username}/${input.kodyId}`,
+		kind: input.kind,
+	})
 	if (!target) return null
 	const personId = input.user.mcpUser.userId
 	const access = yield* loadFollowTargetPermissions({
-			env: input.env,
-			creatorUserId: personId,
-			ownerId: target.ownerId,
-		})
+		env: input.env,
+		creatorUserId: personId,
+		ownerId: target.ownerId,
+	})
 	const decision = followAccessFromPermissions({
 		targetKind: target.kind,
 		isPrivate: target.isPrivate,
@@ -99,24 +99,26 @@ export const loadPackageFollowState = Effect.fn(
 	})
 	if (!decision.canCreate) return null
 	const personalOrgId = personalOrgIdForPerson(input.user.mcpUser)
-	const orgs = (yield* listOrgsForPerson(input.env.APP_DB, personId)).filter((org) => org.role !== null)
+	const orgs = (yield* listOrgsForPerson(input.env.APP_DB, personId)).filter(
+		(org) => org.role !== null,
+	)
 	const workspaces = yield* Effect.forEach(
 		orgs,
 		Effect.fnUntraced(function* (org: PersonOrg) {
 			const follow = yield* getFollowByTarget(input.env.APP_DB, {
-					followerOrgId: org.id,
-					targetKind: target.kind,
-					targetId: target.id,
-				})
+				followerOrgId: org.id,
+				targetKind: target.kind,
+				targetId: target.id,
+			})
 			const [unhandledEvents, recentUpdates] = follow
 				? yield* Effect.all(
 						[
 							loadUnhandledFollowEvents({ env: input.env, orgId: org.id }),
 							listFollowRecentUpdates(input.env.APP_DB, {
-									followerOrgId: org.id,
-									followId: follow.id,
-									limit: packageFollowRecentUpdatesLimit,
-								}),
+								followerOrgId: org.id,
+								followId: follow.id,
+								limit: packageFollowRecentUpdatesLimit,
+							}),
 						],
 						{ concurrency: 'unbounded' },
 					)
@@ -176,9 +178,9 @@ export const loadOrgFollowsData = Effect.fn('follows-web.loadOrgFollowsData')(
 				listFollowsByFollower(input.env.APP_DB, input.org.id),
 				loadUnhandledFollowEvents({ env: input.env, orgId: input.org.id }),
 				listFollowRecentUpdates(input.env.APP_DB, {
-						followerOrgId: input.org.id,
-						limit: orgFollowsRecentUpdatesLimit,
-					}),
+					followerOrgId: input.org.id,
+					limit: orgFollowsRecentUpdatesLimit,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -259,13 +261,13 @@ export function followOrgTarget(
 			unknown
 		> {
 			const follow = yield* addFollow({
-					env: input.env,
-					followerOrgId: input.org.id,
-					creatorUserId: input.user.mcpUser.userId,
-					name: input.name,
-					kind: input.kind,
-					events: input.events,
-				})
+				env: input.env,
+				followerOrgId: input.org.id,
+				creatorUserId: input.user.mcpUser.userId,
+				name: input.name,
+				kind: input.kind,
+				events: input.events,
+			})
 			return {
 				ok: true,
 				name: follow.name,
@@ -283,9 +285,9 @@ export function resumeOrgFollow(input: FollowContext & { id: string }) {
 			unknown
 		> {
 			const record = yield* getFollowForOrg(input.env.APP_DB, {
-					followerOrgId: input.org.id,
-					id: input.id,
-				})
+				followerOrgId: input.org.id,
+				id: input.id,
+			})
 			if (!record)
 				return followError('not_found', 'This follow is already gone.')
 			const live = yield* loadFollowTargetSnapshot(input.env.APP_DB, record)
@@ -309,15 +311,15 @@ export function unfollowOrgTarget(
 		> {
 			if ('id' in input) {
 				const record = yield* getFollowForOrg(input.env.APP_DB, {
-						followerOrgId: input.org.id,
-						id: input.id,
-					})
+					followerOrgId: input.org.id,
+					id: input.id,
+				})
 				if (
 					!record ||
 					!(yield* deleteFollowForOrg(input.env.APP_DB, {
-							followerOrgId: input.org.id,
-							id: input.id,
-						}))
+						followerOrgId: input.org.id,
+						id: input.id,
+					}))
 				)
 					return followError('not_found', 'This follow is already gone.')
 				return {
@@ -328,11 +330,11 @@ export function unfollowOrgTarget(
 				}
 			}
 			const { removed } = yield* removeFollow({
-					env: input.env,
-					followerOrgId: input.org.id,
-					name: input.name,
-					kind: input.kind,
-				})
+				env: input.env,
+				followerOrgId: input.org.id,
+				name: input.name,
+				kind: input.kind,
+			})
 			return { ok: true, name: removed.name, kind: removed.kind, follow: null }
 		}),
 	)

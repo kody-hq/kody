@@ -27,20 +27,23 @@ export const loadViewerPrivateCommunityForks = Effect.fn(
 }): Effect.fn.Return<Array<CommunityForkListRow>, unknown> {
 	const viewer = input.viewer
 	if (!viewer) return []
-	const candidates = yield* listPrivateCommunityForkCandidatesForPerson(input.env.APP_DB, {
-				listingId: input.listingId,
-				personId: viewer.userId,
-			})
+	const candidates = yield* listPrivateCommunityForkCandidatesForPerson(
+		input.env.APP_DB,
+		{
+			listingId: input.listingId,
+			personId: viewer.userId,
+		},
+	)
 	if (candidates.length === 0) return []
 	const readable = yield* Effect.forEach(
 		candidates,
 		(fork) =>
 			viewerCanReadSavedPackage({
-					env: input.env,
-					viewer,
-					ownerId: fork.ownerId,
-					packageId: fork.packageId,
-				}),
+				env: input.env,
+				viewer,
+				ownerId: fork.ownerId,
+				packageId: fork.packageId,
+			}),
 		{ concurrency: 'unbounded' },
 	)
 	return candidates.filter((_, index) => readable[index])
@@ -102,9 +105,9 @@ export const loadVisibleCommunityForks = Effect.fn(
 	const [publicForks, publicCounts, privateForks] = yield* Effect.all(
 		[
 			listPublicCommunityForks(input.env.APP_DB, {
-					listingId: input.listingId,
-					limit,
-				}),
+				listingId: input.listingId,
+				limit,
+			}),
 			countCommunityForksByListingIds(input.env.APP_DB, [input.listingId]),
 			loadViewerPrivateCommunityForks(input).pipe(
 				Effect.catch((error: unknown) =>

@@ -106,17 +106,17 @@ export const resolvePackageAutomationRouting = Effect.fn(
 		target,
 	})
 	return yield* resolveAutomationRouting({
-			db: input.env.APP_DB,
-			orgId: input.orgId,
+		db: input.env.APP_DB,
+		orgId: input.orgId,
+		kind: target.kind,
+		targetId: automationTargetId({
 			kind: target.kind,
-			targetId: automationTargetId({
-				kind: target.kind,
-				packageId: input.packageId,
-				name: target.name,
-				...(target.kind === 'job' ? { jobId: target.jobId } : {}),
-			}),
-			declared: declared.declared,
-			packageName: declared.packageName,
-			exportKey: declared.exportKey,
-		})
+			packageId: input.packageId,
+			name: target.name,
+			...(target.kind === 'job' ? { jobId: target.jobId } : {}),
+		}),
+		declared: declared.declared,
+		packageName: declared.packageName,
+		exportKey: declared.exportKey,
+	})
 })

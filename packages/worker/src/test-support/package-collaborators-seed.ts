@@ -70,16 +70,12 @@ export async function seedPackageCollaborators() {
 		)
 	}
 	const created = await runEdge(
-		createOrganization(
-			db,
-			{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-			{
-				personId: collaboratorPeople.ada.personId,
-				audit: createTestOrgAuditWriter(),
-				slug: 'zeta-co',
-				displayName: 'Zeta Co',
-			},
-		),
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
+			personId: collaboratorPeople.ada.personId,
+			audit: createTestOrgAuditWriter(),
+			slug: 'zeta-co',
+			displayName: 'Zeta Co',
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const orgId = (await db

@@ -52,19 +52,23 @@ export const loadOnboardingAccessWin = Effect.fn('mcp.loadOnboardingAccessWin')(
 		const now = yield* DateTime.nowAsDate
 		const [firstSearch, execute, memories, savedPackages] = yield* Effect.all(
 			[
-				userHasFirstSearch(env.APP_DB, personId).pipe(Effect.orElseSucceed(() => false)),
-				userHasFirstExecute(env.APP_DB, personId).pipe(Effect.orElseSucceed(() => false)),
+				userHasFirstSearch(env.APP_DB, personId).pipe(
+					Effect.orElseSucceed(() => false),
+				),
+				userHasFirstExecute(env.APP_DB, personId).pipe(
+					Effect.orElseSucceed(() => false),
+				),
 				listMemoriesByUserId(env.APP_DB, userId, { limit: 1 }).pipe(
 					Effect.map((rows) => rows.length > 0),
 					Effect.orElseSucceed(() => false),
 				),
 				readCurrentEntitlementResourceUsage({
-						db: env.APP_DB,
-						env,
-						userId,
-						resource: 'saved_packages',
-						now,
-					}).pipe(
+					db: env.APP_DB,
+					env,
+					userId,
+					resource: 'saved_packages',
+					now,
+				}).pipe(
 					Effect.map((count) => count > 0),
 					Effect.orElseSucceed(() => false),
 				),
@@ -86,9 +90,9 @@ export function loadOnboardingAccessWinMemorySubject(
 	userId: OwnerId,
 ) {
 	return listMemoriesByUserId(env.APP_DB, userId, {
-			statuses: ['active'],
-			limit: 1,
-		}).pipe(
+		statuses: ['active'],
+		limit: 1,
+	}).pipe(
 		Effect.map((rows) => rows[0]?.subject.trim() || null),
 		Effect.catchCause(() => Effect.succeed(null)),
 	)
@@ -117,12 +121,12 @@ export const deriveOnboardingChecklist = Effect.fn(
 			input.savedPackageCount !== undefined
 				? Effect.succeed(input.savedPackageCount)
 				: readCurrentEntitlementResourceUsage({
-								db: env.APP_DB,
-								env,
-								userId,
-								resource: 'saved_packages',
-								now,
-							}).pipe(Effect.orElseSucceed(() => 0)),
+						db: env.APP_DB,
+						env,
+						userId,
+						resource: 'saved_packages',
+						now,
+					}).pipe(Effect.orElseSucceed(() => 0)),
 		],
 		{ concurrency: 2 },
 	)

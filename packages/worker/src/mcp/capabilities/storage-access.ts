@@ -90,9 +90,9 @@ export const authorizePackageBucketAccess = Effect.fn(
 	if (!packageId) return undefined
 	const ownerId = ownerIdFromCaller(input.callerContext)
 	const saved = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: ownerId,
-			packageId,
-		})
+		userId: ownerId,
+		packageId,
+	})
 	if (!saved) {
 		if (packageIdFromCanonicalPackageStorageId(input.storageId)) {
 			return yield* Effect.fail(

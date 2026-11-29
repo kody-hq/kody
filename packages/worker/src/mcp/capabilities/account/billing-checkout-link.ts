@@ -115,17 +115,17 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 				)
 				const now = new Date(yield* Clock.currentTimeMillis)
 				const decision = yield* evaluateCheckoutLink({
-						env: ctx.env,
-						userId: user.userId,
-						requestForOrg: (binding) =>
-							binding.org.id === request.org.id ? request : null,
-						org: args.org ?? request.org.slug,
-						plan: args.plan ?? 'pro',
-						interval: args.interval ?? 'month',
-						promoCode: args.promoCode,
-						baseUrl: ctx.callerContext.baseUrl,
-						now,
-					})
+					env: ctx.env,
+					userId: user.userId,
+					requestForOrg: (binding) =>
+						binding.org.id === request.org.id ? request : null,
+					org: args.org ?? request.org.slug,
+					plan: args.plan ?? 'pro',
+					interval: args.interval ?? 'month',
+					promoCode: args.promoCode,
+					baseUrl: ctx.callerContext.baseUrl,
+					now,
+				})
 				if (!decision.ok) {
 					return {
 						ok: false as const,

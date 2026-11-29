@@ -331,9 +331,7 @@ const sealTableArtifacts = Effect.fn('d1-paced-backup-seal.sealTableArtifacts')(
 					expectedSha: dataExpected,
 					label: `${input.source.name}.${input.table} data part ${partIndex}`,
 				})
-				dataPartDigests.push(
-					yield* sha256HexOfBytes(dataPart),
-				)
+				dataPartDigests.push(yield* sha256HexOfBytes(dataPart))
 
 				const indexPart = yield* sealVerifiedStagingBytes({
 					s3: input.s3,
@@ -354,14 +352,16 @@ const sealTableArtifacts = Effect.fn('d1-paced-backup-seal.sealTableArtifacts')(
 					expectedSha: indexExpected,
 					label: `${input.source.name}.${input.table} index part ${partIndex}`,
 				})
-				indexPartDigests.push(
-					yield* sha256HexOfBytes(indexPart),
-				)
+				indexPartDigests.push(yield* sha256HexOfBytes(indexPart))
 				copiedPart = true
 			}
 
-			const dataSha256 = yield* sha256HexOfText(`${dataPartDigests.join('\n')}\n`)
-			const indexSha256 = yield* sha256HexOfText(`${indexPartDigests.join('\n')}\n`)
+			const dataSha256 = yield* sha256HexOfText(
+				`${dataPartDigests.join('\n')}\n`,
+			)
+			const indexSha256 = yield* sha256HexOfText(
+				`${indexPartDigests.join('\n')}\n`,
+			)
 			if (
 				dataSha256 !== input.dataSha256 ||
 				indexSha256 !== input.indexSha256

@@ -27,10 +27,10 @@ export const checkWebsiteUsernameAvailability = Effect.fn(
 }) {
 	const requestIp = getRequestIp(request) ?? 'unknown'
 	const rateLimit = yield* checkRateLimit(
-				env.APP_DB,
-				`username-availability:${requestIp}`,
-				usernameAvailabilityRateLimitConfig,
-			)
+		env.APP_DB,
+		`username-availability:${requestIp}`,
+		usernameAvailabilityRateLimitConfig,
+	)
 	if (!rateLimit.allowed) {
 		return authOperationResult(
 			{

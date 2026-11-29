@@ -34,16 +34,16 @@ export const accountExportManifestCapability = defineDomainCapability(
 				const ownerUserId = personalOrgIdForPerson(user)
 				const personUserId = user.userId
 				const dbUserId = yield* resolveAccountExportDbUserId({
-						env: ctx.env,
-						personUserId,
-						email: user.email,
-					})
+					env: ctx.env,
+					personUserId,
+					email: user.email,
+				})
 				const manifest = yield* createAccountExportManifest({
-						env: ctx.env,
-						dbUserId,
-						ownerUserId,
-						personUserId,
-					})
+					env: ctx.env,
+					dbUserId,
+					ownerUserId,
+					personUserId,
+				})
 				return { manifest }
 			})
 		},

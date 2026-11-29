@@ -261,10 +261,10 @@ export const analyzeCredentialPathSegmentImpact = Effect.fn(
 						{
 							yield* Effect.gen(function* () {
 								const value = yield* decryptSecretValue(
-										input.env,
-										entry.encrypted_value,
-										userSecretContext(entry.ownerId),
-									)
+									input.env,
+									entry.encrypted_value,
+									userSecretContext(entry.ownerId),
+								)
 								credentialName = credentialValueHasPathRoutingCharacters(value)
 									? entry.name
 									: null

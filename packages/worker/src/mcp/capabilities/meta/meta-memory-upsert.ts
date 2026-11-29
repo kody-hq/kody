@@ -110,25 +110,25 @@ export const metaMemoryUpsertCapability = defineDomainCapability(
 					? yield* authorizePersonalMemory(ctx, 'memory:write', args.memory_id)
 					: yield* authorizePersonalMemory(ctx, 'memory:create')
 				const result = yield* upsertMemory({
-						env: ctx.env,
-						userId: auth.userId,
-						userEmail: auth.email,
-						memoryId: args.memory_id ?? null,
-						category: args.category ?? null,
-						subject: args.subject,
-						summary: args.summary,
-						details: args.details ?? '',
-						tags: args.tags ?? [],
-						sourceUris: args.source_uris ?? [],
-						dedupeKey: args.dedupe_key ?? null,
-						status: args.status ?? 'active',
-						verificationReference: args.verification_reference ?? null,
-						audit: optionalOrgAuditWriter(
-							ctx.env,
-							ctx.callerContext.request ?? null,
-							orgAuditCauseFromCaller(ctx.callerContext),
-						),
-					})
+					env: ctx.env,
+					userId: auth.userId,
+					userEmail: auth.email,
+					memoryId: args.memory_id ?? null,
+					category: args.category ?? null,
+					subject: args.subject,
+					summary: args.summary,
+					details: args.details ?? '',
+					tags: args.tags ?? [],
+					sourceUris: args.source_uris ?? [],
+					dedupeKey: args.dedupe_key ?? null,
+					status: args.status ?? 'active',
+					verificationReference: args.verification_reference ?? null,
+					audit: optionalOrgAuditWriter(
+						ctx.env,
+						ctx.callerContext.request ?? null,
+						orgAuditCauseFromCaller(ctx.callerContext),
+					),
+				})
 				return {
 					mode: result.mode,
 					memory: {

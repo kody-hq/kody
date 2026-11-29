@@ -28,7 +28,10 @@ export const sessionEmitCapability = defineDomainCapability(
 					callerContext: ctx.callerContext,
 					explicitPackageId: args.package_id,
 				})
-				const result = yield* realtimeContext.realtime.emit(args.session_id, args.data)
+				const result = yield* realtimeContext.realtime.emit(
+					args.session_id,
+					args.data,
+				)
 				return {
 					delivered: result?.delivered === true,
 					...(typeof result?.reason === 'string'

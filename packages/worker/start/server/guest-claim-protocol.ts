@@ -143,26 +143,26 @@ export const handleGuestClaimPost = Effect.fn(
 			)
 			if (!row) return undefined
 			return yield* createAuthCookie(
-					{
-						stableUserId: personId as never,
-						email: row.email,
-						rememberMe: true,
-					},
-					isSecureRequest(request),
-				)
+				{
+					stableUserId: personId as never,
+					email: row.email,
+					rememberMe: true,
+				},
+				isSecureRequest(request),
+			)
 		})
 	return yield* Effect.catchCause(
 		Effect.gen(function* () {
 			if (action === 'email_start') {
 				const started = yield* startGuestClaim({
-						env,
-						guest,
-						email: field('email'),
-						username: field('username') || null,
-						merge: field('mode') === 'merge',
-						requestUrl: request.url,
-						requestIp: getRequestIp(request),
-					})
+					env,
+					guest,
+					email: field('email'),
+					username: field('username') || null,
+					merge: field('mode') === 'merge',
+					requestUrl: request.url,
+					requestIp: getRequestIp(request),
+				})
 				const next = new URLSearchParams({ step: 'code', email: started.email })
 				if (started.devCode) next.set('dev_code', started.devCode)
 				return seeOther(`${pagePath}?${next}`)
@@ -170,13 +170,13 @@ export const handleGuestClaimPost = Effect.fn(
 			if (action === 'email_finish') {
 				const comesWith = yield* claim.guestComesWithCounts(env, guest)
 				const result = yield* finishGuestClaim({
-						env,
-						guest,
-						code: field('code'),
-						baseUrl,
-						method: 'email_code',
-						requestIp: getRequestIp(request),
-					})
+					env,
+					guest,
+					code: field('code'),
+					baseUrl,
+					method: 'email_code',
+					requestIp: getRequestIp(request),
+				})
 				const setCookie =
 					result.mode === 'new' ? yield* loginAs(result.personId) : undefined
 				return seeOther(
@@ -189,28 +189,31 @@ export const handleGuestClaimPost = Effect.fn(
 				if (!user || user.email.endsWith(`@${guestEmailDomain}`)) {
 					return fail('no_account')
 				}
-				const target = yield* claim.findClaimTargetByDbId(env.APP_DB, user.userId)
+				const target = yield* claim.findClaimTargetByDbId(
+					env.APP_DB,
+					user.userId,
+				)
 				if (!target) return fail('account_unavailable')
 				const comesWith = yield* claim.guestComesWithCounts(env, guest)
 				const result = yield* claim.mergeGuestIntoAccount({
-						env,
-						guest,
-						target,
-						baseUrl,
-						method: 'signed_in_merge',
-					})
+					env,
+					guest,
+					target,
+					baseUrl,
+					method: 'signed_in_merge',
+				})
 				return seeOther(claim.guestClaimDonePath(code, result.mode, comesWith))
 			}
 			if (action === 'provider') {
 				const provider = field('provider')
 				const started = yield* startWebsiteOAuth({
-						env,
-						request,
-						url: new URL(request.url),
-						body: {},
-						provider,
-						guestClaim: { code, username: field('username') || null },
-					})
+					env,
+					request,
+					url: new URL(request.url),
+					body: {},
+					provider,
+					guestClaim: { code, username: field('username') || null },
+				})
 				const data = started.data as { ok: boolean; authorizeUrl?: string }
 				if (!data.ok || !data.authorizeUrl) return fail('provider_unavailable')
 				return seeOther(data.authorizeUrl, started.headers)

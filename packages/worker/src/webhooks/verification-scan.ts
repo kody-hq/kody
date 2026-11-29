@@ -141,11 +141,11 @@ export const scanWebhookVerification = Effect.fn(
 		[...manifestKeys.entries()],
 		([key, source]) =>
 			loadPackageManifestBySourceId({
-					env: input.env,
-					baseUrl,
-					userId: source.userId,
-					sourceId: source.sourceId,
-				}).pipe(
+				env: input.env,
+				baseUrl,
+				userId: source.userId,
+				sourceId: source.sourceId,
+			}).pipe(
 				Effect.tap((loaded) =>
 					Effect.sync(() => {
 						manifests.set(key, listPackageWebhooks(loaded.manifest))

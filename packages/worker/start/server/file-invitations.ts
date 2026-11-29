@@ -40,9 +40,9 @@ export const loadFileInvitation = createServerFn({ method: 'GET' })
 					`/files/invites/${encodeURIComponent(data.token)}`,
 				)
 				return yield* fileInvitationOffer(
-						websiteCapabilityContext({ env, request, user }),
-						data.token,
-					)
+					websiteCapabilityContext({ env, request, user }),
+					data.token,
+				)
 			}),
 		),
 	)
@@ -79,9 +79,9 @@ export const acceptFileInvitation = createServerFn({ method: 'POST' })
 								return {
 									ok: true as const,
 									...(yield* acceptFileInvitation(
-											websiteCapabilityContext(context),
-											data.token,
-										)),
+										websiteCapabilityContext(context),
+										data.token,
+									)),
 								}
 							}),
 							(cause1) => {

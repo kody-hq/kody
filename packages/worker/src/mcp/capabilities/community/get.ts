@@ -68,10 +68,10 @@ export const communityGetCapability = defineDomainCapability(
 				requireMcpUser(ctx.callerContext)
 				const { baseUrl } = callerContextFields(ctx.callerContext)
 				const listing = yield* getCommunityListingWithAggregates({
-						env: ctx.env,
-						listingId: args.listing_id,
-						includeDelisted: false,
-					})
+					env: ctx.env,
+					listingId: args.listing_id,
+					includeDelisted: false,
+				})
 				if (!listing) {
 					// Missing / delisted listing ids are routine agent turns, not
 					// platform defects — keep them on mcp-event and out of Sentry.
@@ -80,7 +80,10 @@ export const communityGetCapability = defineDomainCapability(
 					)
 				}
 				const ownerUsername = resolveCommunityOwnerUsername(listing.name)
-				const ownerRow = yield* getUserSocialRowByUsername(ctx.env.APP_DB, ownerUsername)
+				const ownerRow = yield* getUserSocialRowByUsername(
+					ctx.env.APP_DB,
+					ownerUsername,
+				)
 				const ownerProfilePublic = ownerRow?.profile_visibility === 'public'
 				return {
 					listing_id: listing.id,

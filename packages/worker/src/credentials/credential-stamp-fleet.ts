@@ -273,9 +273,9 @@ const listCandidatePackages = Effect.fn(
 	for (;;) {
 		pagesScanned += 1
 		const page = yield* listSavedPackagesPage(input.env.APP_DB, {
-				afterId: cursor,
-				limit: credentialStampFleetScanPageSize,
-			})
+			afterId: cursor,
+			limit: credentialStampFleetScanPageSize,
+		})
 		if (page.length === 0) {
 			return { packages, nextCursor: null }
 		}
@@ -368,11 +368,11 @@ export const runIsolatedCredentialStampFleetPackage = Effect.fn(
 		unknown
 	> {
 		const loaded = yield* loadPackageSourceBySourceId({
-				env,
-				baseUrl: request.baseUrl,
-				userId: request.ownerUserId,
-				sourceId: request.sourceId,
-			})
+			env,
+			baseUrl: request.baseUrl,
+			userId: request.ownerUserId,
+			sourceId: request.sourceId,
+		})
 		const loadedCommit = loaded.source.published_commit?.trim() || null
 		if (loadedCommit !== publishedCommit) {
 			return yield* Effect.fail(
@@ -414,10 +414,10 @@ export const runIsolatedCredentialStampFleetPackage = Effect.fn(
 			}
 		}
 		const existing = yield* readPublishedCredentialStamp({
-				env,
-				sourceId: loaded.source.id,
-				publishedCommit,
-			})
+			env,
+			sourceId: loaded.source.id,
+			publishedCommit,
+		})
 		const liveDepPins = isStoredCredentialStamp(existing)
 			? yield* resolvePublishedCredentialDepStamps({
 					env,
@@ -448,10 +448,10 @@ export const runIsolatedCredentialStampFleetPackage = Effect.fn(
 			}
 		}
 		const sourceAgain = yield* loadPackageSourceRowForUser({
-				env,
-				userId: request.ownerUserId,
-				sourceId: request.sourceId,
-			})
+			env,
+			userId: request.ownerUserId,
+			sourceId: request.sourceId,
+		})
 		const commitAgain = sourceAgain.published_commit?.trim() || null
 		if (commitAgain !== publishedCommit) {
 			return yield* Effect.fail(
@@ -565,10 +565,10 @@ export const runCredentialStampFleet = Effect.fn(
 		let publishedCommit: string | null = null
 		const scanned = yield* Effect.gen(function* () {
 			const source = yield* loadPackageSourceRowForUser({
-					env: input.env,
-					userId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-				})
+				env: input.env,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})
 			const commit = source.published_commit?.trim() || null
 			publishedCommit = commit
 			if (!commit) {

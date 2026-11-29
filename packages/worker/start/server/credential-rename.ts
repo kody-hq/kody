@@ -34,11 +34,11 @@ export const renameCredential = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* renameCredentialFromWebsite({
-										env,
-										user,
-										credentialId: data.credentialId,
-										name: data.name,
-									}),
+									env,
+									user,
+									credentialId: data.credentialId,
+									name: data.name,
+								}),
 							)
 						}),
 				)

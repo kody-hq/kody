@@ -121,30 +121,30 @@ export const runUpdateBulkCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				yield* authorizeOrgWide(
-						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-						'job:write',
-					)
+					{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+					'job:write',
+				)
 				const errorTriage = args.triage === 'open' ? null : args.triage
 				const result = yield* bulkUpdateRunErrorTriage({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						runIds: args.run_ids ?? null,
-						filter: args.filter
-							? {
-									surface: args.filter.surface ?? null,
-									packageId: args.filter.package_id ?? null,
-									jobId: args.filter.job_id ?? null,
-									name: args.filter.name ?? null,
-									errorName: args.filter.error_name ?? null,
-									errorMessage: args.filter.error_message ?? null,
-									errorTriage: args.filter.error_triage ?? null,
-								}
-							: null,
-						errorTriage,
-						triageNote: args.note,
-						limit: args.limit ?? null,
-						dryRun: args.dry_run ?? false,
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					runIds: args.run_ids ?? null,
+					filter: args.filter
+						? {
+								surface: args.filter.surface ?? null,
+								packageId: args.filter.package_id ?? null,
+								jobId: args.filter.job_id ?? null,
+								name: args.filter.name ?? null,
+								errorName: args.filter.error_name ?? null,
+								errorMessage: args.filter.error_message ?? null,
+								errorTriage: args.filter.error_triage ?? null,
+							}
+						: null,
+					errorTriage,
+					triageNote: args.note,
+					limit: args.limit ?? null,
+					dryRun: args.dry_run ?? false,
+				})
 				if ('reason' in result) {
 					return yield* Effect.fail(
 						new McpCallerError('Run history is unavailable.'),

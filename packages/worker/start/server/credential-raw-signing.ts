@@ -36,11 +36,11 @@ export const saveCredentialRawSigning = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* setCredentialRawSigning({
-										env,
-										user,
-										credentialId: data.credentialId,
-										enabled: data.enabled,
-									}),
+									env,
+									user,
+									credentialId: data.credentialId,
+									enabled: data.enabled,
+								}),
 							)
 						}),
 				)

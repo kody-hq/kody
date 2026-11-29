@@ -72,16 +72,14 @@ export const authMarkdownHttp = ({
 }: {
 	request: Request
 	params: {}
-}) =>
-	createAuthMarkdownHandler(getStartRequestEnv())({ request })
+}) => createAuthMarkdownHandler(getStartRequestEnv())({ request })
 
 export const mcpServerCardHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) =>
-	createMcpServerCardHandler(getStartRequestEnv())({ request })
+}) => createMcpServerCardHandler(getStartRequestEnv())({ request })
 
 export const apiCatalogHttp = ({ request }: { request: Request; params: {} }) =>
 	createApiCatalogHandler(getStartRequestEnv())({ request })
@@ -91,8 +89,7 @@ export const agentSkillsIndexHttp = ({
 }: {
 	request: Request
 	params: {}
-}) =>
-	createAgentSkillsIndexHandler(getStartRequestEnv())({ request })
+}) => createAgentSkillsIndexHandler(getStartRequestEnv())({ request })
 
 export const agentSkillMarkdownHttp = ({
 	params,
@@ -101,32 +98,28 @@ export const agentSkillMarkdownHttp = ({
 	params: { skillId: string }
 }) =>
 	createAgentSkillMarkdownHandler(getStartRequestEnv())({
-				params: { skillId: params.skillId },
-			})
+		params: { skillId: params.skillId },
+	})
 
 export const securityTxtHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) =>
-	createSecurityTxtHandler(getStartRequestEnv())({ request })
+}) => createSecurityTxtHandler(getStartRequestEnv())({ request })
 
 export const openaiAppsChallengeHttp = () =>
 	createOpenaiAppsChallengeHandler(getStartRequestEnv())()
 
 export const appleAppSiteAssociationHttp = () =>
-	runEdge(
-		createAppleAppSiteAssociationHandler()(),
-	)
+	runEdge(createAppleAppSiteAssociationHandler()())
 
 export const desktopDownloadHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) =>
-	createDesktopDownloadHandler()({ request })
+}) => createDesktopDownloadHandler()({ request })
 
 export const healthHttp = ({ request }: { request: Request; params: {} }) =>
 	createHealthHandler(getStartRequestEnv())({ request })
@@ -150,8 +143,7 @@ export const sentryTunnelHttp = ({
 }: {
 	request: Request
 	params: {}
-}) =>
-	createSentryTunnelHandler(getStartRequestEnv())({ request })
+}) => createSentryTunnelHandler(getStartRequestEnv())({ request })
 
 export const ogPageImageHttp = ({
 	request,
@@ -161,9 +153,9 @@ export const ogPageImageHttp = ({
 	params: { page: string }
 }) =>
 	createOgPageImageHandler(getStartRequestEnv())({
-				request,
-				params: { page: params.page },
-			})
+		request,
+		params: { page: params.page },
+	})
 
 export const blogRssHttp = ({ request }: { request: Request; params: {} }) =>
 	createBlogRssHandler(getStartRequestEnv())({ request })
@@ -176,9 +168,9 @@ export const blogCategoryRssHttp = ({
 	params: { category: string }
 }) =>
 	createBlogRssHandler(getStartRequestEnv())({
-				request,
-				category: params.category,
-			})
+		request,
+		category: params.category,
+	})
 
 export const blogPostMarkdownHttp = ({
 	params,
@@ -187,8 +179,8 @@ export const blogPostMarkdownHttp = ({
 	params: { slug: string }
 }) =>
 	createBlogPostMarkdownHandler(getStartRequestEnv())({
-				params: { slug: params.slug },
-			})
+		params: { slug: params.slug },
+	})
 
 export const blogPostOgImageHttp = ({
 	request,
@@ -198,33 +190,30 @@ export const blogPostOgImageHttp = ({
 	params: { slug: string }
 }) =>
 	createBlogPostOgImageHandler(getStartRequestEnv())({
-				request,
-				params: { slug: params.slug },
-			})
+		request,
+		params: { slug: params.slug },
+	})
 
 export const docsMarkdownHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) =>
-	createDocsMarkdownHandler(getStartRequestEnv())({ request })
+}) => createDocsMarkdownHandler(getStartRequestEnv())({ request })
 
 export const docsLlmsTxtHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) =>
-	createDocsLlmsTxtHandler(getStartRequestEnv())({ request })
+}) => createDocsLlmsTxtHandler(getStartRequestEnv())({ request })
 
 export const docsConnectMarkdownHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) =>
-	createDocsConnectMarkdownHandler(getStartRequestEnv())({ request })
+}) => createDocsConnectMarkdownHandler(getStartRequestEnv())({ request })
 
 export const docDetailMarkdownHttp = ({
 	request,
@@ -234,9 +223,9 @@ export const docDetailMarkdownHttp = ({
 	params: { slug: string }
 }) =>
 	createDocDetailMarkdownHandler(getStartRequestEnv())({
-				request,
-				params: { slug: params.slug },
-			})
+		request,
+		params: { slug: params.slug },
+	})
 
 export const docDetailOgImageHttp = ({
 	request,
@@ -246,9 +235,9 @@ export const docDetailOgImageHttp = ({
 	params: { slug: string }
 }) =>
 	createDocDetailOgImageHandler(getStartRequestEnv())({
-				request,
-				params: { slug: params.slug },
-			})
+		request,
+		params: { slug: params.slug },
+	})
 
 export const llmsTxtHttp = ({ request }: { request: Request; params: {} }) =>
 	createLlmsTxtHandler(getStartRequestEnv())({ request })
@@ -261,9 +250,9 @@ export const blogImageHttp = ({
 	params: { slug: string; file: string }
 }) =>
 	createBlogImageHandler(getStartRequestEnv())({
-				request,
-				params: { slug: params.slug, file: params.file },
-			})
+		request,
+		params: { slug: params.slug, file: params.file },
+	})
 
 export const youtubeThumbHttp = ({
 	request,
@@ -273,25 +262,23 @@ export const youtubeThumbHttp = ({
 	params: { videoId: string }
 }) =>
 	createYoutubeThumbHandler(getStartRequestEnv())({
-				request,
-				params: { videoId: params.videoId },
-			})
+		request,
+		params: { videoId: params.videoId },
+	})
 
 export const accountExportHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) =>
-	createAccountExportHandler(getStartRequestEnv())({ request })
+}) => createAccountExportHandler(getStartRequestEnv())({ request })
 
 export const accountPackagesHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) =>
-	createAccountPackagesApiHandler(getStartRequestEnv())({ request })
+}) => createAccountPackagesApiHandler(getStartRequestEnv())({ request })
 
 export const accountMcpServerLogoHttp = ({
 	request,
@@ -301,9 +288,9 @@ export const accountMcpServerLogoHttp = ({
 	params: { serverId: string }
 }) =>
 	createMcpServerLogoHandler(getStartRequestEnv())({
-				request,
-				params: { serverId: params.serverId },
-			})
+		request,
+		params: { serverId: params.serverId },
+	})
 
 export const accountMcpServersOauthCallbackHttp = ({
 	request,
@@ -312,8 +299,8 @@ export const accountMcpServersOauthCallbackHttp = ({
 	params: {}
 }) =>
 	createAccountMcpServersOauthCallbackHandler(getStartRequestEnv())({
-				request,
-			})
+		request,
+	})
 
 export const accountMemoriesExportHttp = ({
 	request,
@@ -331,12 +318,12 @@ export const communityDetailRawHttp = ({
 	params: { listingId: string; _splat?: string }
 }) =>
 	createCommunityDetailRawHandler(getStartRequestEnv())({
-				request,
-				params: {
-					listingId: params.listingId,
-					relativePath: params._splat ?? '',
-				},
-			})
+		request,
+		params: {
+			listingId: params.listingId,
+			relativePath: params._splat ?? '',
+		},
+	})
 
 export const communityPackageRawHttp = ({
 	request,
@@ -346,14 +333,14 @@ export const communityPackageRawHttp = ({
 	params: { username: string; kodyId: string; ref: string; _splat?: string }
 }) =>
 	createCommunityPackageRawHandler(getStartRequestEnv())({
-				request,
-				params: {
-					username: params.username,
-					kodyId: params.kodyId,
-					ref: params.ref,
-					relativePath: params._splat ?? '',
-				},
-			})
+		request,
+		params: {
+			username: params.username,
+			kodyId: params.kodyId,
+			ref: params.ref,
+			relativePath: params._splat ?? '',
+		},
+	})
 
 export const communityPackageAssetHttp = ({
 	request,
@@ -363,13 +350,13 @@ export const communityPackageAssetHttp = ({
 	params: { username: string; kodyId: string; _splat?: string }
 }) =>
 	createCommunityPackageAssetHandler(getStartRequestEnv())({
-				request,
-				params: {
-					username: params.username,
-					kodyId: params.kodyId,
-					relativePath: params._splat ?? '',
-				},
-			})
+		request,
+		params: {
+			username: params.username,
+			kodyId: params.kodyId,
+			relativePath: params._splat ?? '',
+		},
+	})
 
 export const communityDetailAssetHttp = ({
 	params,
@@ -378,11 +365,11 @@ export const communityDetailAssetHttp = ({
 	params: { listingId: string; _splat?: string }
 }) =>
 	createCommunityDetailAssetHandler(getStartRequestEnv())({
-				params: {
-					listingId: params.listingId,
-					relativePath: params._splat ?? '',
-				},
-			})
+		params: {
+			listingId: params.listingId,
+			relativePath: params._splat ?? '',
+		},
+	})
 
 export const communityDetailIconHttp = ({
 	request,
@@ -392,12 +379,12 @@ export const communityDetailIconHttp = ({
 	params: { listingId: string; iconCommit: string }
 }) =>
 	createCommunityIconHandler(getStartRequestEnv())({
-				request,
-				params: {
-					listingId: params.listingId,
-					iconCommit: params.iconCommit,
-				},
-			})
+		request,
+		params: {
+			listingId: params.listingId,
+			iconCommit: params.iconCommit,
+		},
+	})
 
 export const communityPackageIconHttp = ({
 	request,
@@ -407,13 +394,13 @@ export const communityPackageIconHttp = ({
 	params: { username: string; kodyId: string; iconCommit: string }
 }) =>
 	createCommunityPackageIconHandler(getStartRequestEnv())({
-				request,
-				params: {
-					username: params.username,
-					kodyId: params.kodyId,
-					iconCommit: params.iconCommit,
-				},
-			})
+		request,
+		params: {
+			username: params.username,
+			kodyId: params.kodyId,
+			iconCommit: params.iconCommit,
+		},
+	})
 
 export const accountRepoIconHttp = ({
 	request,
@@ -423,12 +410,12 @@ export const accountRepoIconHttp = ({
 	params: { repoId: string; iconCommit: string }
 }) =>
 	createAccountRepoIconHandler(getStartRequestEnv())({
-				request,
-				params: {
-					repoId: params.repoId,
-					iconCommit: params.iconCommit,
-				},
-			})
+		request,
+		params: {
+			repoId: params.repoId,
+			iconCommit: params.iconCommit,
+		},
+	})
 
 export const integrationLogoHttp = ({
 	request,
@@ -438,9 +425,9 @@ export const integrationLogoHttp = ({
 	params: { integrationSlug: string }
 }) =>
 	createIntegrationLogoHandler(getStartRequestEnv())({
-				request,
-				params: { integrationSlug: params.integrationSlug },
-			})
+		request,
+		params: { integrationSlug: params.integrationSlug },
+	})
 
 export const providerMarkLogoHttp = ({
 	params,
@@ -449,8 +436,8 @@ export const providerMarkLogoHttp = ({
 	params: { slug: string }
 }) =>
 	createProviderMarkLogoHandler(getStartRequestEnv())({
-				params: { slug: params.slug },
-			})
+		params: { slug: params.slug },
+	})
 
 export const communityDetailOgImageHttp = ({
 	request,
@@ -460,9 +447,9 @@ export const communityDetailOgImageHttp = ({
 	params: { listingId: string }
 }) =>
 	createCommunityDetailOgImageHandler(getStartRequestEnv())({
-				request,
-				params: { listingId: params.listingId },
-			})
+		request,
+		params: { listingId: params.listingId },
+	})
 
 export const orgAvatarHttp = ({
 	request,
@@ -472,13 +459,13 @@ export const orgAvatarHttp = ({
 	params: { orgSlug: string; hash: string; ext: string }
 }) =>
 	createOrgAvatarHandler(getStartRequestEnv())({
-				request,
-				params: {
-					orgSlug: params.orgSlug,
-					hash: params.hash,
-					ext: params.ext,
-				},
-			})
+		request,
+		params: {
+			orgSlug: params.orgSlug,
+			hash: params.hash,
+			ext: params.ext,
+		},
+	})
 
 export const profileAvatarHttp = ({
 	request,
@@ -488,13 +475,13 @@ export const profileAvatarHttp = ({
 	params: { username: string; hash: string; ext: string }
 }) =>
 	createProfileAvatarHandler(getStartRequestEnv())({
-				request,
-				params: {
-					username: params.username,
-					hash: params.hash,
-					ext: params.ext,
-				},
-			})
+		request,
+		params: {
+			username: params.username,
+			hash: params.hash,
+			ext: params.ext,
+		},
+	})
 
 export const profileOgImageHttp = ({
 	request,
@@ -504,9 +491,9 @@ export const profileOgImageHttp = ({
 	params: { username: string }
 }) =>
 	createProfileOgImageHandler(getStartRequestEnv())({
-				request,
-				params: { username: params.username },
-			})
+		request,
+		params: { username: params.username },
+	})
 
 export const webhookIngressHttp = ({
 	request,
@@ -518,16 +505,14 @@ export const webhookIngressHttp = ({
 		webhookName: string
 		urlSecret: string
 	}
-}) =>
-	createWebhookIngressHandler(getStartRequestEnv())({ request })
+}) => createWebhookIngressHandler(getStartRequestEnv())({ request })
 
 export const stripeWebhookHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) =>
-	createStripeWebhookHandler(getStartRequestEnv())({ request })
+}) => createStripeWebhookHandler(getStartRequestEnv())({ request })
 
 export const authHttp = ({ request }: { request: Request; params: {} }) =>
 	createAuthHandler(getStartRequestEnv())({ request })
@@ -540,9 +525,9 @@ export const authProviderCallbackHttp = ({
 	params: { provider: string }
 }) =>
 	createAuthProviderCallbackHandler(getStartRequestEnv())({
-				request,
-				params: { provider: params.provider },
-			})
+		request,
+		params: { provider: params.provider },
+	})
 
 export const sessionHttp = ({ request }: { request: Request; params: {} }) =>
 	createSessionHandler(getStartRequestEnv())({ request })

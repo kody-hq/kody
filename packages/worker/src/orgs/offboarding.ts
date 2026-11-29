@@ -473,9 +473,9 @@ const applyJobDispositions = Effect.fn('orgs/offboarding.applyJobDispositions')(
 		const applied: Array<OffboardingJobChoice> = []
 		for (const choice of input.choices) {
 			const job = yield* jobsStore.getJobById({
-						userId: input.orgId,
-						jobId: choice.jobId,
-					})
+				userId: input.orgId,
+				jobId: choice.jobId,
+			})
 			if (!job) continue
 			const createdBy = jobCreatedByUserId({
 				user_id: job.user_id,
@@ -496,38 +496,38 @@ const applyJobDispositions = Effect.fn('orgs/offboarding.applyJobDispositions')(
 						updatedAt: input.nowIso,
 					}
 					yield* jobsStore.updateJob({
-							userId: input.orgId,
-							job: updated,
-							callerContextJson: job.callerContextJson,
-						})
+						userId: input.orgId,
+						job: updated,
+						callerContextJson: job.callerContextJson,
+					})
 					if (job.record.enabled) {
 						yield* recordToggleAudit({
-									env: input.env,
-									orgId: input.orgId,
-									resource: 'job',
-									resourceId: job.record.id,
-									name: job.record.name,
-									from: 'on',
-									to: 'off',
-									source: 'offboarding',
-									actor: automationToggleActor(),
-									reason: offboardingDisabledReason,
-								})
+							env: input.env,
+							orgId: input.orgId,
+							resource: 'job',
+							resourceId: job.record.id,
+							name: job.record.name,
+							from: 'on',
+							to: 'off',
+							source: 'offboarding',
+							actor: automationToggleActor(),
+							reason: offboardingDisabledReason,
+						})
 					}
 					applied.push(choice)
 					break
 				}
 				case 'delete': {
 					yield* jobsStore.deleteJob({
-							userId: input.orgId,
-							jobId: choice.jobId,
-						})
+						userId: input.orgId,
+						jobId: choice.jobId,
+					})
 					yield* recordJobAudit(optionalOrgAuditWriter(input.env, null), {
-								orgId: input.orgId,
-								jobId: job.record.id,
-								name: job.record.name,
-								action: jobAuditActions.deleted,
-							})
+						orgId: input.orgId,
+						jobId: job.record.id,
+						name: job.record.name,
+						action: jobAuditActions.deleted,
+					})
 					applied.push(choice)
 					break
 				}
@@ -585,11 +585,11 @@ export const offboardOrgMember = Effect.fn(
 	let pinnedWipeError: unknown = null
 	yield* Effect.gen(function* () {
 		yield* wipePinnedConnectionsForMember({
-					env: input.env,
-					orgId: input.orgId,
-					personId: input.memberUserId,
-					audit: optionalOrgAuditWriter(input.env, null),
-				})
+			env: input.env,
+			orgId: input.orgId,
+			personId: input.memberUserId,
+			audit: optionalOrgAuditWriter(input.env, null),
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.sync(function () {
@@ -600,20 +600,20 @@ export const offboardOrgMember = Effect.fn(
 		),
 	)
 	yield* deletePersonalCredentialOrgGrantsForMember({
-				db: input.appDb,
-				orgId: input.orgId,
-				personId: input.memberUserId,
-			})
+		db: input.appDb,
+		orgId: input.orgId,
+		personId: input.memberUserId,
+	})
 	yield* deleteCredentialMappingsForMember({
-				db: input.appDb,
-				orgId: input.orgId,
-				personId: input.memberUserId,
-			})
+		db: input.appDb,
+		orgId: input.orgId,
+		personId: input.memberUserId,
+	})
 	yield* deleteCredentialProposalsForMember({
-				db: input.appDb,
-				orgId: input.orgId,
-				personId: input.memberUserId,
-			})
+		db: input.appDb,
+		orgId: input.orgId,
+		personId: input.memberUserId,
+	})
 	yield* deleteApprovalBundlesForMember({
 		db: input.appDb,
 		orgId: input.orgId,

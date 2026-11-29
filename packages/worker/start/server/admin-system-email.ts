@@ -52,16 +52,16 @@ export const loadAdminSystemEmail = createServerFn({ method: 'GET' })
 					() => import('../../src/admin/system-email-operations.ts'),
 				)
 				yield* auditSystemEmailAccess({
-						env: bindings,
-						request,
-						actorEmail: user.email,
-						action: payload.selectedMessage
-							? 'adminSystemEmailGet'
-							: 'adminSystemEmailList',
-						reason: payload.selectedMessage
-							? `target_message_id=${payload.selectedMessage.id}`
-							: `system_email_list;view=${payload.view}`,
-					})
+					env: bindings,
+					request,
+					actorEmail: user.email,
+					action: payload.selectedMessage
+						? 'adminSystemEmailGet'
+						: 'adminSystemEmailList',
+					reason: payload.selectedMessage
+						? `target_message_id=${payload.selectedMessage.id}`
+						: `system_email_list;view=${payload.view}`,
+				})
 				return {
 					forbidden: false as const,
 					payload,

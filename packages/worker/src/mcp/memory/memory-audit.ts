@@ -78,14 +78,14 @@ export const recordMemoryAudit = Effect.fn('memory-audit.recordMemoryAudit')(
 		},
 	) {
 		return yield* recordCommittedOrgAuditEvent(writer, {
-				orgId: input.orgId,
-				action: input.action,
-				resourceType: 'memory',
-				resourceId: input.memoryId,
-				details: {
-					name: memoryAuditName(input.subject),
-					fields: input.fields ?? [],
-				},
-			})
+			orgId: input.orgId,
+			action: input.action,
+			resourceType: 'memory',
+			resourceId: input.memoryId,
+			details: {
+				name: memoryAuditName(input.subject),
+				fields: input.fields ?? [],
+			},
+		})
 	},
 )

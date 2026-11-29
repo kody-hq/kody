@@ -175,10 +175,10 @@ const loadManagedPackage = Effect.fn(
 )(function* (ctx: CapabilityContext, packageId: string) {
 	const request = requireMcpRequest(ctx.callerContext)
 	const savedPackage = yield* resolveSavedPackage({
-			db: ctx.env.APP_DB,
-			userId: request.org.id,
-			packageIdOrKodyId: packageId.trim(),
-		})
+		db: ctx.env.APP_DB,
+		userId: request.org.id,
+		packageIdOrKodyId: packageId.trim(),
+	})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError('Package was not found in this organization.'),
@@ -327,12 +327,12 @@ export const setPackageCollaboratorAccess = Effect.fn(
 			)
 		}
 		yield* grantPackageToProfile({
-				env: ctx.env,
-				request: requireMcpRequest(ctx.callerContext),
-				packageId: managed.package.id,
-				profileId,
-				preset,
-			})
+			env: ctx.env,
+			request: requireMcpRequest(ctx.callerContext),
+			packageId: managed.package.id,
+			profileId,
+			preset,
+		})
 		return {
 			managed,
 			subject: { type: 'profile' as const, id: profileId },
@@ -398,10 +398,10 @@ export const packageCollaboratorListCapability = defineDomainCapability(
 						Effect.gen(function* () {
 							const managed = yield* loadManagedPackage(ctx, args.package_id)
 							const listed = yield* listPackageCollaborators({
-									db: ctx.env.APP_DB,
-									orgId: managed.orgId,
-									packageId: managed.package.id,
-								})
+								db: ctx.env.APP_DB,
+								orgId: managed.orgId,
+								packageId: managed.package.id,
+							})
 							const decorated = yield* decorateCollaborators(
 								ctx,
 								managed,
@@ -510,10 +510,10 @@ export const packageCollaboratorSetCapability = defineDomainCapability(
 								yield* setPackageCollaboratorAccess(args, ctx)
 							const db = ctx.env.APP_DB
 							const listed = yield* listPackageCollaborators({
-									db,
-									orgId: managed.orgId,
-									packageId: managed.package.id,
-								})
+								db,
+								orgId: managed.orgId,
+								packageId: managed.package.id,
+							})
 							const collaborator = listed.collaborators.find(
 								(entry) =>
 									entry.subjectType === subject.type &&
@@ -577,18 +577,18 @@ export const packageCollaboratorRemoveCapability = defineDomainCapability(
 						Effect.gen(function* () {
 							const managed = yield* loadManagedPackage(ctx, args.package_id)
 							const grant = yield* getGrantById({
-									db: ctx.env.APP_DB,
-									orgId: managed.orgId,
-									grantId: args.grant_id.trim(),
-								})
+								db: ctx.env.APP_DB,
+								orgId: managed.orgId,
+								grantId: args.grant_id.trim(),
+							})
 							if (
 								!grant &&
 								(yield* removePackageProfileGrant({
-										db: ctx.env.APP_DB,
-										orgId: managed.orgId,
-										packageId: managed.package.id,
-										grantId: args.grant_id.trim(),
-									}))
+									db: ctx.env.APP_DB,
+									orgId: managed.orgId,
+									packageId: managed.package.id,
+									grantId: args.grant_id.trim(),
+								}))
 							) {
 								return {
 									grant_id: args.grant_id.trim(),

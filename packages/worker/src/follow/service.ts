@@ -75,10 +75,10 @@ export const consumeFollowCreateSlot = Effect.fn(
 	'follow/service.consumeFollowCreateSlot',
 )(function* (db: D1Database, followerOrgId: string) {
 	const result = yield* checkRateLimit(
-				db,
-				followCreateRateLimitKey(followerOrgId),
-				followCreateRateLimit,
-			)
+		db,
+		followCreateRateLimitKey(followerOrgId),
+		followCreateRateLimit,
+	)
 	if (!result.allowed) return yield* Effect.fail(new FollowRateLimitError())
 })
 
@@ -214,9 +214,9 @@ export const addFollow = Effect.fn('follow/service.addFollow')(
 						if (raced) {
 							yield* Effect.catch(
 								releaseRateLimit(
-										input.env.APP_DB,
-										followCreateRateLimitKey(input.followerOrgId),
-									),
+									input.env.APP_DB,
+									followCreateRateLimitKey(input.followerOrgId),
+								),
 								() =>
 									Effect.sync(() => {
 										return undefined
@@ -464,9 +464,9 @@ const resolvePackage = Effect.fn('follow/service.resolvePackage')(function* (
 	scopedName: string,
 ): Effect.fn.Return<FollowTargetSnapshot | null, unknown> {
 	const saved = yield* getSavedPackageByName(db, {
-				userId: ownerId,
-				name: scopedName,
-			})
+		userId: ownerId,
+		name: scopedName,
+	})
 	if (!saved) return null
 	return {
 		kind: 'package',

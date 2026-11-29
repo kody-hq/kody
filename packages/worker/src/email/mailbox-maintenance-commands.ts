@@ -163,10 +163,10 @@ export class MailboxMaintenanceCommands {
 			if (!ownerId) return
 			yield* Effect.gen({ self: this }, function* () {
 				yield* syncProviderIndexRepairOwnerHealth({
-						db: this.env.APP_DB,
-						userId: ownerId,
-						status: getMailboxProviderIndexRepairStatus(this.ctx.storage.sql),
-					})
+					db: this.env.APP_DB,
+					userId: ownerId,
+					status: getMailboxProviderIndexRepairStatus(this.ctx.storage.sql),
+				})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.sync(() => {

@@ -85,20 +85,20 @@ export const checkEnablementMappedCredentials = Effect.fn(
 	const { packageId } = input.enablement
 	const picks = yield* loadTriggerPicks(input.env.APP_DB, input.enablement)
 	const suppliersEnabled = yield* isPackageCredentialSuppliersEnabled({
-				db: input.env.APP_DB,
-				orgId: input.request.org.id,
-				request: input.request,
-			})
+		db: input.env.APP_DB,
+		orgId: input.request.org.id,
+		request: input.request,
+	})
 	if (!suppliersEnabled && !picks.some((pick) => pick.ids.length > 0)) {
 		return null
 	}
 	const needs = new Map(
 		(yield* loadPackageNeeds({
-				env: input.env,
-				orgId: input.request.org.id,
-				packageId,
-				request: input.request,
-			})).map((need) => [need.key, need]),
+			env: input.env,
+			orgId: input.request.org.id,
+			packageId,
+			request: input.request,
+		})).map((need) => [need.key, need]),
 	)
 	const requiredExecutorNeeds = suppliersEnabled
 		? [...needs.values()].filter(
@@ -113,22 +113,22 @@ export const checkEnablementMappedCredentials = Effect.fn(
 	const usable = new Map(
 		liveUsableCredentials(
 			yield* listUsableCredentials({
-					...input,
-					packageId,
-				}),
+				...input,
+				packageId,
+			}),
 		).map((credential) => [credential.id, credential]),
 	)
 	const usableCredentials = [...usable.values()]
 	if (requiredExecutorNeeds.length > 0) {
 		const mappings = yield* loadCredentialMappings({
-				db: input.env.APP_DB,
-				orgId: input.request.org.id,
-				packageId,
-				personId: input.request.actor?.userId ?? null,
-				enablementIds: [input.enablement.id],
-				needKey: undefined,
-				request: input.request,
-			})
+			db: input.env.APP_DB,
+			orgId: input.request.org.id,
+			packageId,
+			personId: input.request.actor?.userId ?? null,
+			enablementIds: [input.enablement.id],
+			needKey: undefined,
+			request: input.request,
+		})
 		for (const need of requiredExecutorNeeds) {
 			const rows = mappings.filter((row) => row.needKey === need.key)
 			const mapped = (target: 'enablement' | 'mine') =>

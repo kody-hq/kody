@@ -101,14 +101,14 @@ export const handleAgentClaimPost = Effect.fn(
 		return new Response('Unknown decision', { status: 400 })
 	}
 	const result = yield* decideAgentClaimForPerson({
-			request,
-			env,
-			user: { personId: user.mcpUser.userId, email: user.email },
-			attemptToken: attemptToken || null,
-			userCode: userCode || null,
-			decision: decisionValue,
-			orgSlug: orgValue || null,
-		})
+		request,
+		env,
+		user: { personId: user.mcpUser.userId, email: user.email },
+		attemptToken: attemptToken || null,
+		userCode: userCode || null,
+		decision: decisionValue,
+		orgSlug: orgValue || null,
+	})
 	if (result.kind === 'approved' || result.kind === 'denied') {
 		const done = new URL('/agent/claim', request.url)
 		done.searchParams.set('result', result.kind)

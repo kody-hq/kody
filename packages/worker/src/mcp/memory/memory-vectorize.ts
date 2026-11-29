@@ -45,12 +45,12 @@ export const upsertMemoryVector = Effect.fn(
 	}
 	if (
 		yield* shouldSkipVectorEmbed({
-				env,
-				userId: namespace,
-				vectorId,
-				text: input.embedText,
-				metadata,
-			})
+			env,
+			userId: namespace,
+			vectorId,
+			text: input.embedText,
+			metadata,
+		})
 	) {
 		return
 	}
@@ -69,12 +69,12 @@ export const upsertMemoryVector = Effect.fn(
 		{ timeout: Duration.millis(outboundTimeoutMs.http) },
 	)
 	yield* recordVectorEmbedFingerprint({
-			env,
-			userId: namespace,
-			vectorId,
-			text: input.embedText,
-			metadata,
-		})
+		env,
+		userId: namespace,
+		vectorId,
+		text: input.embedText,
+		metadata,
+	})
 })
 
 export const deleteMemoryVector = Effect.fn(

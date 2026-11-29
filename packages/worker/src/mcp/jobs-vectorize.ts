@@ -36,12 +36,12 @@ export const upsertJobVector = Effect.fn('mcp.upsertJobVector')(function* (
 	const metadata = { kind: 'job', userId: input.userId }
 	if (
 		yield* shouldSkipVectorEmbed({
-				env,
-				userId: namespace,
-				vectorId,
-				text: input.embedText,
-				metadata,
-			})
+			env,
+			userId: namespace,
+			vectorId,
+			text: input.embedText,
+			metadata,
+		})
 	) {
 		return
 	}
@@ -60,12 +60,12 @@ export const upsertJobVector = Effect.fn('mcp.upsertJobVector')(function* (
 		{ timeout: 'Infinity' },
 	).pipe(Effect.mapError(outboundCause))
 	yield* recordVectorEmbedFingerprint({
-			env,
-			userId: namespace,
-			vectorId,
-			text: input.embedText,
-			metadata,
-		})
+		env,
+		userId: namespace,
+		vectorId,
+		text: input.embedText,
+		metadata,
+	})
 })
 
 export const deleteJobVector = Effect.fn('mcp.deleteJobVector')(function* (

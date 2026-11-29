@@ -123,9 +123,9 @@ export const resolvePackageForProvenance = Effect.fn(
 	const owner = yield* findPublicOwnerIdentityByHandle({ db, handle: scope })
 	if (!owner) return null
 	return yield* resolveSavedPackageRef(db, {
-			userId: owner.ownerId,
-			ref: target.packageName,
-		})
+		userId: owner.ownerId,
+		ref: target.packageName,
+	})
 })
 
 const loadOwnerHandle = Effect.fn('package-provenance.loadOwnerHandle')(
@@ -232,11 +232,11 @@ const loadPublishWorkflowRuns = Effect.fn(
 }): Effect.fn.Return<Array<PackageProvenancePublishRun> | null, unknown> {
 	const tried = yield* Effect.gen(function* () {
 		const { projections } = yield* listWorkflowProjections({
-				env: input.env,
-				userId: input.ownerId,
-				packageId: input.packageId,
-				limit: packageProvenanceRecentRunLimit,
-			})
+			env: input.env,
+			userId: input.ownerId,
+			packageId: input.packageId,
+			limit: packageProvenanceRecentRunLimit,
+		})
 		return {
 			done: true as const,
 			value: projections
@@ -299,11 +299,11 @@ export const loadPackageProvenance = Effect.fn(
 			loadPublishWorkflowRuns({ env: input.env, ownerId, packageId: pkg.id }),
 			ancestryInput && source
 				? checkSourceRepoCommitAncestry({
-							env: input.env,
-							repoId: source.repo_id,
-							ancestor: ancestryInput.ancestor,
-							descendant: ancestryInput.descendant,
-						})
+						env: input.env,
+						repoId: source.repo_id,
+						ancestor: ancestryInput.ancestor,
+						descendant: ancestryInput.descendant,
+					})
 				: Effect.succeed(null),
 		],
 		{ concurrency: 'unbounded' },

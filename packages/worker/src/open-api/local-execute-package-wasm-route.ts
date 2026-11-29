@@ -47,10 +47,10 @@ export const handleLocalExecutePackageWasmRoute = Effect.fn(
 	if (
 		!sha256Pattern.test(sha256) ||
 		!(yield* verifyLocalExecuteWasmGrant({
-				env: input.env,
-				token: input.request.headers.get(packageWasmGrantHeader),
-				sha256,
-			}))
+			env: input.env,
+			token: input.request.headers.get(packageWasmGrantHeader),
+			sha256,
+		}))
 	) {
 		return yield* Effect.fail(
 			new ApiError({
@@ -72,10 +72,10 @@ export const handleLocalExecutePackageWasmRoute = Effect.fn(
 		)
 	}
 	const bytes = yield* readPackageWasmObject({
-			env: input.env,
-			key: buildPackageWasmR2Key(sha256),
-			sha256,
-		})
+		env: input.env,
+		key: buildPackageWasmR2Key(sha256),
+		sha256,
+	})
 	return new Response(bytes, {
 		headers: {
 			'Content-Type': 'application/wasm',

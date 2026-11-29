@@ -50,9 +50,9 @@ export const resolveYoutubeWatchAllowedVideoIds = Effect.fn(
 				: Effect.succeed([]),
 			loadPlaylists
 				? loadLandingHeroVideos({
-							env: input.env,
-							playlistId: landingHeroSourcePlaylistId,
-						})
+						env: input.env,
+						playlistId: landingHeroSourcePlaylistId,
+					})
 				: Effect.succeed([]),
 		],
 		{ concurrency: 'unbounded' },

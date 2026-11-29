@@ -56,22 +56,22 @@ export const emailMessageSearchCapability = defineDomainCapability(
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
 				const ownerId = emailOwnerOrgId(ctx, user)
 				const inboxFilter = yield* resolveReadableEmailInboxFilter({
-							env: ctx.env,
-							request: ctx.callerContext.request,
-							ownerId,
-							inboxId: args.inbox_id ?? null,
-						})
+					env: ctx.env,
+					request: ctx.callerContext.request,
+					ownerId,
+					inboxId: args.inbox_id ?? null,
+				})
 				const messages = yield* searchOwnerEmailMessages({
-						env: ctx.env,
-						ownerId,
-						...inboxFilter,
-						query: args.query,
-						direction: args.direction ?? null,
-						processingStatus: args.processing_status ?? null,
-						deliveryStatus: args.delivery_status ?? null,
-						view: resolveEmailMessageView(args),
-						limit: args.limit,
-					})
+					env: ctx.env,
+					ownerId,
+					...inboxFilter,
+					query: args.query,
+					direction: args.direction ?? null,
+					processingStatus: args.processing_status ?? null,
+					deliveryStatus: args.delivery_status ?? null,
+					view: resolveEmailMessageView(args),
+					limit: args.limit,
+				})
 				return { messages: messages.map(toMessageSummary) }
 			})
 		},

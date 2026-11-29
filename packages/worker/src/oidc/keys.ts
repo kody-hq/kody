@@ -158,11 +158,11 @@ export const signOidcJwt = Effect.fn('keys.signOidcJwt')(function* (
 	const privateKeyPem = getOidcSigningPrivateKeyPem(env)
 	const kid = getOidcSigningKeyId(env)
 	return yield* signJwt({
-			algorithm: 'RS256',
-			privateKeyPem,
-			header: { kid, ...header },
-			claims,
-		})
+		algorithm: 'RS256',
+		privateKeyPem,
+		header: { kid, ...header },
+		claims,
+	})
 })
 
 export const verifyOidcJwtSignature = Effect.fn('keys.verifyOidcJwtSignature')(

@@ -37,12 +37,12 @@ export const upsertSavedPackageVector = Effect.fn(
 	}
 	if (
 		yield* shouldSkipVectorEmbed({
-				env,
-				userId: namespace,
-				vectorId,
-				text: input.embedText,
-				metadata,
-			})
+			env,
+			userId: namespace,
+			vectorId,
+			text: input.embedText,
+			metadata,
+		})
 	) {
 		return
 	}
@@ -61,12 +61,12 @@ export const upsertSavedPackageVector = Effect.fn(
 		{ timeout: '30 seconds' },
 	).pipe(Effect.mapError(outboundCause))
 	yield* recordVectorEmbedFingerprint({
-			env,
-			userId: namespace,
-			vectorId,
-			text: input.embedText,
-			metadata,
-		})
+		env,
+		userId: namespace,
+		vectorId,
+		text: input.embedText,
+		metadata,
+	})
 })
 
 export const deleteSavedPackageVector = Effect.fn(

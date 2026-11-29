@@ -44,10 +44,10 @@ const connectedPersonSchema = z.object({
 const loadTarget = Effect.fn('access.package-app-connected-people.loadTarget')(
 	function* (ctx: CapabilityContext, packageId: string) {
 		const loaded = yield* loadConnectedPeopleTarget({
-				env: ctx.env,
-				request: requireMcpRequest(ctx.callerContext),
-				packageIdOrKodyId: packageId,
-			})
+			env: ctx.env,
+			request: requireMcpRequest(ctx.callerContext),
+			packageIdOrKodyId: packageId,
+		})
 		switch (loaded.kind) {
 			case 'ok':
 				return loaded.target
@@ -116,11 +116,11 @@ export const packageAppConnectedPeopleListCapability = defineDomainCapability(
 						Effect.gen(function* () {
 							const target = yield* loadTarget(ctx, args.package_id)
 							const view = yield* listPackageAppConnectedPeople({
-									env: ctx.env,
-									target,
-									page: args.page,
-									pageSize: args.page_size,
-								})
+								env: ctx.env,
+								target,
+								page: args.page,
+								pageSize: args.page_size,
+							})
 							return {
 								package: {
 									id: view.package.id,
@@ -191,11 +191,11 @@ export const packageAppConnectedPersonRevokeCapability = defineDomainCapability(
 						Effect.gen(function* () {
 							const target = yield* loadTarget(ctx, args.package_id)
 							const revoked = yield* revokePackageAppConnectedPerson({
-										env: ctx.env,
-										target,
-										grantId: args.grant_id,
-										audit: { email: ctx.callerContext.user?.email },
-									})
+								env: ctx.env,
+								target,
+								grantId: args.grant_id,
+								audit: { email: ctx.callerContext.user?.email },
+							})
 							if (!revoked) {
 								return yield* Effect.fail(
 									new McpCallerError(

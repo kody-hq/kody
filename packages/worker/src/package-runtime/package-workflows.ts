@@ -2168,9 +2168,8 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				})
 				const runAt = new Date(payload.runAt)
 				if (runAt.getTime() > (yield* Clock.currentTimeMillis)) {
-					yield* workflowCall(
-						'package_workflows.step_sleep_until',
-						() => step.sleepUntil('wait until dynamic workflow runAt', runAt),
+					yield* workflowCall('package_workflows.step_sleep_until', () =>
+						step.sleepUntil('wait until dynamic workflow runAt', runAt),
 					)
 				}
 				const typedStep = step as unknown as DynamicCallableWorkflowStep

@@ -68,13 +68,13 @@ export const loadExecutionContextsPage = createServerFn({ method: 'GET' })
 					returnTo: pathname + search,
 				})
 				const payload = yield* loadExecutionContextsPageData({
-						env: bindings,
-						request,
-						user,
-						orgSlug: data.orgSlug,
-						contextId: data.contextId ?? null,
-						cursor: data.cursor ?? null,
-					})
+					env: bindings,
+					request,
+					user,
+					orgSlug: data.orgSlug,
+					contextId: data.contextId ?? null,
+					cursor: data.cursor ?? null,
+				})
 				if ('notFound' in payload) return yield* Effect.fail(notFound())
 				return {
 					payload,
@@ -123,9 +123,9 @@ export const optIntoExecutionContext = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* optIntoExecutionContextForUser({
-								...input,
-								contextId: data.contextId,
-							})
+							...input,
+							contextId: data.contextId,
+						})
 					}),
 				)
 			}),
@@ -144,9 +144,9 @@ export const deleteExecutionContext = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* deleteExecutionContextForUser({
-								...input,
-								contextId: data.contextId,
-							})
+							...input,
+							contextId: data.contextId,
+						})
 					}),
 				)
 			}),
@@ -165,9 +165,9 @@ export const optOutOfExecutionContext = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* optOutOfExecutionContextForUser({
-								...input,
-								contextId: data.contextId,
-							})
+							...input,
+							contextId: data.contextId,
+						})
 					}),
 				)
 			}),
@@ -189,9 +189,9 @@ export const turnOffExecutionContextCommands = createServerFn({
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* turnOffExecutionContextCommandsForUser({
-								...input,
-								contextId: data.contextId,
-							})
+							...input,
+							contextId: data.contextId,
+						})
 					}),
 				)
 			}),
@@ -221,11 +221,11 @@ export const runExecutionContextDaemonAction = createServerFn({
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* runExecutionContextDaemonActionForUser({
-								...input,
-								contextId: data.contextId,
-								action: data.action,
-								...(data.reason ? { reason: data.reason } : {}),
-							})
+							...input,
+							contextId: data.contextId,
+							action: data.action,
+							...(data.reason ? { reason: data.reason } : {}),
+						})
 					}),
 				)
 			}),
@@ -253,10 +253,10 @@ export const dismissExecutionContextNotice = createServerFn({
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* dismissExecutionContextNoticeForUser({
-								...input,
-								contextId: data.contextId,
-								fingerprint: data.fingerprint,
-							})
+							...input,
+							contextId: data.contextId,
+							fingerprint: data.fingerprint,
+						})
 					}),
 				)
 			}),
@@ -288,10 +288,10 @@ export const previewExecutionContextShare = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* previewExecutionContextShareForUser({
-								...input,
-								contextId: data.contextId,
-								subject: data.subject,
-							})
+							...input,
+							contextId: data.contextId,
+							subject: data.subject,
+						})
 					}),
 				)
 			}),
@@ -317,11 +317,11 @@ export const setExecutionChain = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* setExecutionChainForUser({
-								...input,
-								entries: data.entries,
-								strict: data.strict,
-								ifMatch: data.ifMatch,
-							})
+							...input,
+							entries: data.entries,
+							strict: data.strict,
+							ifMatch: data.ifMatch,
+						})
 					}),
 				)
 			}),
@@ -360,11 +360,11 @@ export const loadExecutionContextRuns = createServerFn({ method: 'GET' })
 					({ env, request, user }) =>
 						Effect.gen(function* () {
 							return yield* listExecutionContextRunsForUser({
-									env,
-									request,
-									user,
-									...data,
-								})
+								env,
+								request,
+								user,
+								...data,
+							})
 						}),
 				)
 			}),
@@ -383,10 +383,10 @@ export const cancelExecutionContextRun = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* cancelExecutionContextRunForUser({
-								...input,
-								contextId: data.contextId,
-								runId: data.runId,
-							})
+							...input,
+							contextId: data.contextId,
+							runId: data.runId,
+						})
 					}),
 				)
 			}),
@@ -423,11 +423,11 @@ export const loadExecutionContextAudit = createServerFn({ method: 'GET' })
 					({ env, request, user }) =>
 						Effect.gen(function* () {
 							return yield* listExecutionContextAuditForUser({
-									env,
-									request,
-									user,
-									...data,
-								})
+								env,
+								request,
+								user,
+								...data,
+							})
 						}),
 				)
 			}),
@@ -463,11 +463,11 @@ export const shareExecutionContext = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* setExecutionContextShareForUser({
-								...input,
-								contextId: data.contextId,
-								subject: data.subject,
-								preset: data.preset,
-							})
+							...input,
+							contextId: data.contextId,
+							subject: data.subject,
+							preset: data.preset,
+						})
 					}),
 				)
 			}),
@@ -486,10 +486,10 @@ export const removeExecutionContextShare = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* removeExecutionContextShareForUser({
-								...input,
-								contextId: data.contextId,
-								grantId: data.grantId,
-							})
+							...input,
+							contextId: data.contextId,
+							grantId: data.grantId,
+						})
 					}),
 				)
 			}),
@@ -529,11 +529,11 @@ export const grantExecutionContextMachineAccess = createServerFn({
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* grantExecutionContextMachineAccessForUser({
-									...input,
-									contextId: data.contextId,
-									capability: data.capability,
-									subject: data.subject,
-								})
+							...input,
+							contextId: data.contextId,
+							capability: data.capability,
+							subject: data.subject,
+						})
 					}),
 				)
 			}),
@@ -555,10 +555,10 @@ export const revokeExecutionContextMachineAccess = createServerFn({
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* revokeExecutionContextMachineAccessForUser({
-									...input,
-									contextId: data.contextId,
-									grantId: data.grantId,
-								})
+							...input,
+							contextId: data.contextId,
+							grantId: data.grantId,
+						})
 					}),
 				)
 			}),
@@ -640,7 +640,10 @@ export const loadAutomationExecution = createServerFn({ method: 'GET' })
 				)
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
-						return yield* getAutomationExecutionForUser({ ...input, target: data.target })
+						return yield* getAutomationExecutionForUser({
+							...input,
+							target: data.target,
+						})
 					}),
 				)
 			}),
@@ -665,10 +668,10 @@ export const setAutomationExecution = createServerFn({ method: 'POST' })
 				return yield* mutate(data.orgSlug, (input) =>
 					Effect.gen(function* () {
 						return yield* setAutomationExecutionForUser({
-								...input,
-								target: data.target,
-								execution: data.execution,
-							})
+							...input,
+							target: data.target,
+							execution: data.execution,
+						})
 					}),
 				)
 			}),
@@ -722,10 +725,10 @@ export const putDesktopExecutionFirst = createServerFn({ method: 'POST' })
 								new Error('Your account changed. Start machine setup again.'),
 							)
 						const page = yield* loadExecutionContextsPageData({
-								...input,
-								contextId: data.contextId,
-								cursor: null,
-							})
+							...input,
+							contextId: data.contextId,
+							cursor: null,
+						})
 						if ('notFound' in page || !page.enabled || !page.personalOrg)
 							return yield* Effect.fail(
 								new Error('Set up this machine in your personal workspace.'),
@@ -746,10 +749,10 @@ export const putDesktopExecutionFirst = createServerFn({ method: 'POST' })
 						if (targetOrgSlug && targetOrgSlug !== data.orgSlug) {
 							chainOrg = { ...input, orgSlug: targetOrgSlug }
 							const target = yield* loadExecutionContextsPageData({
-										...chainOrg,
-										contextId: null,
-										cursor: null,
-									})
+								...chainOrg,
+								contextId: null,
+								cursor: null,
+							})
 							if ('notFound' in target || !target.enabled || target.personalOrg)
 								return yield* Effect.fail(
 									new Error(
@@ -757,23 +760,23 @@ export const putDesktopExecutionFirst = createServerFn({ method: 'POST' })
 									),
 								)
 							const attached = yield* attachExecutionContextForUser({
-										...input,
-										contextId: data.contextId,
-										targetOrgSlug,
-									})
+								...input,
+								contextId: data.contextId,
+								targetOrgSlug,
+							})
 							if (!attached.ok)
 								return yield* Effect.fail(new Error(attached.message))
 							chain = target.chain
 						}
 						const result = yield* setExecutionChainForUser({
-								...chainOrg,
-								...desktopExecutionChain(
-									chain,
-									data.contextId,
-									data.replaceContextId,
-								),
-								ifMatch: chain.updatedAt,
-							})
+							...chainOrg,
+							...desktopExecutionChain(
+								chain,
+								data.contextId,
+								data.replaceContextId,
+							),
+							ifMatch: chain.updatedAt,
+						})
 						if (!result.ok) return yield* Effect.fail(new Error(result.message))
 						return result
 					}),

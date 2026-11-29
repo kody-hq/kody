@@ -127,11 +127,11 @@ const loadMcpEventsForPackage = Effect.fn(
 	savedPackage: SavedPackageRecord
 }) {
 	const loaded = yield* loadPackageManifestBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				sourceId: input.savedPackage.sourceId,
-			})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceId: input.savedPackage.sourceId,
+	})
 	return listPackageEmittedEvents(loaded.manifest)
 		.filter((event) => event.mcp)
 		.map((event): McpEventDefinition => ({

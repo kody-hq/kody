@@ -248,12 +248,12 @@ export const approveSecretAccess = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							const mismatch = yield* pinnedCredentialMismatchFor({
-										env: context.env,
-										user: context.user,
-										names: data.refresh.approval.names,
-										credentialId: data.refresh.placementCredentialId,
-										target: data.refresh.approval,
-									})
+								env: context.env,
+								user: context.user,
+								names: data.refresh.approval.names,
+								credentialId: data.refresh.placementCredentialId,
+								target: data.refresh.approval,
+							})
 							if (mismatch) {
 								return requireOperationResult(
 									operationResult({ ok: false, error: mismatch }, 409),
@@ -469,7 +469,10 @@ export const startDeviceConnect = createServerFn({ method: 'POST' })
 					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
 					(context) =>
 						Effect.gen(function* () {
-							const result = yield* startAccountDeviceConnect({ ...context, ...data })
+							const result = yield* startAccountDeviceConnect({
+								...context,
+								...data,
+							})
 							return result.data
 						}),
 				)
@@ -500,7 +503,10 @@ export const pollDeviceConnect = createServerFn({ method: 'POST' })
 					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
 					(context) =>
 						Effect.gen(function* () {
-							const result = yield* pollAccountDeviceConnect({ ...context, ...data })
+							const result = yield* pollAccountDeviceConnect({
+								...context,
+								...data,
+							})
 							return result.data
 						}),
 				)
@@ -547,10 +553,10 @@ export const deleteAccountMemory = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* deleteAccountMemoryRecord({
-										...context,
-										memoryId: data.memoryId,
-										force: data.force,
-									}),
+									...context,
+									memoryId: data.memoryId,
+									force: data.force,
+								}),
 							)
 						}),
 				)
@@ -594,10 +600,10 @@ export const setJobKillSwitch = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							const result = requireOperationResult(
 								yield* setAccountJobKillSwitch({
-										...context,
-										id: data.id,
-										killSwitchEnabled: data.killSwitchEnabled,
-									}),
+									...context,
+									id: data.id,
+									killSwitchEnabled: data.killSwitchEnabled,
+								}),
 							)
 							return result
 						}),
@@ -739,10 +745,10 @@ export const bindSecretProvider = createServerFn({ method: 'POST' })
 								Effect.gen(function* () {
 									return requireOperationResult(
 										yield* bindAccountSecretProvider({
-												...context,
-												...data,
-												requestUrl: context.request.url,
-											}),
+											...context,
+											...data,
+											requestUrl: context.request.url,
+										}),
 									)
 								}),
 								(cause1) => {
@@ -812,9 +818,9 @@ export const unbindSecretProvider = createServerFn({ method: 'POST' })
 								Effect.gen(function* () {
 									return requireOperationResult(
 										yield* unbindAccountSecretProvider({
-												...context,
-												...data,
-											}),
+											...context,
+											...data,
+										}),
 									)
 								}),
 								(cause2) => {
@@ -888,7 +894,10 @@ export const saveVaultItemCredential = createServerFn({ method: 'POST' })
 							return yield* Effect.catchCause(
 								Effect.gen(function* () {
 									return requireOperationResult(
-										yield* createAccountVaultItemCredential({ ...context, ...data }),
+										yield* createAccountVaultItemCredential({
+											...context,
+											...data,
+										}),
 									)
 								}),
 								(cause3) => {
@@ -960,9 +969,9 @@ export const grantSecretProvider = createServerFn({ method: 'POST' })
 								Effect.gen(function* () {
 									return requireOperationResult(
 										yield* grantAccountSecretProvider({
-												...context,
-												...data,
-											}),
+											...context,
+											...data,
+										}),
 									)
 								}),
 								(cause4) => {
@@ -1034,9 +1043,9 @@ export const revokeSecretProvider = createServerFn({ method: 'POST' })
 								Effect.gen(function* () {
 									return requireOperationResult(
 										yield* revokeAccountSecretProvider({
-												...context,
-												...data,
-											}),
+											...context,
+											...data,
+										}),
 									)
 								}),
 								(cause5) => {
@@ -1103,7 +1112,10 @@ export const rotateOauthAppCredentials = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* rotateAccountOauthAppCredentials({ ...context, ...input }),
+								yield* rotateAccountOauthAppCredentials({
+									...context,
+									...input,
+								}),
 							)
 						}),
 				)
@@ -1152,9 +1164,9 @@ export const disconnectIntegration = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* disconnectAccountIntegration({
-										...context,
-										name: input.name,
-									}),
+									...context,
+									name: input.name,
+								}),
 							)
 						}),
 				)
@@ -1202,7 +1214,10 @@ export const deleteOauthApp = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* deleteAccountOauthApp({ ...context, appSlug: input.appSlug }),
+								yield* deleteAccountOauthApp({
+									...context,
+									appSlug: input.appSlug,
+								}),
 							)
 						}),
 				)
@@ -1298,7 +1313,10 @@ export const approveIntegrationPackage = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* approveAccountIntegrationPackage({ ...context, ...input }),
+								yield* approveAccountIntegrationPackage({
+									...context,
+									...input,
+								}),
 							)
 						}),
 				)
@@ -1372,9 +1390,7 @@ export const syncDiscordMemberRole = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						return requireOperationResult(
-							yield* operation({ ...context }),
-						)
+						return requireOperationResult(yield* operation({ ...context }))
 					}),
 				)
 			}),
@@ -1755,7 +1771,10 @@ export const removeMcpServerOAuthClient = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* removeAccountMcpServerOAuthClient({ ...context, ...data }),
+								yield* removeAccountMcpServerOAuthClient({
+									...context,
+									...data,
+								}),
 							)
 						}),
 				)
@@ -1801,9 +1820,9 @@ export const deleteEmailMessage = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							const result = requireOperationResult(
 								yield* deleteAccountEmailMessage({
-										...context,
-										messageId: data.messageId,
-									}),
+									...context,
+									messageId: data.messageId,
+								}),
 							)
 							return result
 						}),
@@ -1859,11 +1878,11 @@ export const classifyEmailMessage = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							const result = requireOperationResult(
 								yield* classifyAccountEmailMessage({
-										...context,
-										messageId: data.messageId,
-										classification: data.classification,
-										archived: data.archived,
-									}),
+									...context,
+									messageId: data.messageId,
+									classification: data.classification,
+									archived: data.archived,
+								}),
 							)
 							return result
 						}),
@@ -1910,9 +1929,9 @@ export const blockEmailMessageSender = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* blockAccountEmailSender({
-										...context,
-										messageId: data.messageId,
-									}),
+									...context,
+									messageId: data.messageId,
+								}),
 							)
 						}),
 				)
@@ -1955,9 +1974,9 @@ export const addEmailDestination = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						const result = yield* addAccountEmailDestination({
-								...context,
-								email: data.email,
-							})
+							...context,
+							email: data.email,
+						})
 						new Headers(result.headers).forEach((value, key) =>
 							setResponseHeader(key, value),
 						)
@@ -2003,9 +2022,9 @@ export const resendEmailDestination = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						const result = yield* resendAccountEmailDestination({
-								...context,
-								destinationId: data.destinationId,
-							})
+							...context,
+							destinationId: data.destinationId,
+						})
 						new Headers(result.headers).forEach((value, key) =>
 							setResponseHeader(key, value),
 						)
@@ -2051,9 +2070,9 @@ export const setDefaultEmailDestination = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						const result = yield* setDefaultAccountEmailDestination({
-									...context,
-									destinationId: data.destinationId,
-								})
+							...context,
+							destinationId: data.destinationId,
+						})
 						new Headers(result.headers).forEach((value, key) =>
 							setResponseHeader(key, value),
 						)
@@ -2099,9 +2118,9 @@ export const removeEmailDestination = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						const result = yield* removeAccountEmailDestination({
-								...context,
-								destinationId: data.destinationId,
-							})
+							...context,
+							destinationId: data.destinationId,
+						})
 						new Headers(result.headers).forEach((value, key) =>
 							setResponseHeader(key, value),
 						)
@@ -2141,12 +2160,12 @@ export const updateAvatar = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						return yield* updateAccountAvatar({
-								...context,
-								avatar:
-									data.get('remove') === 'true'
-										? null
-										: (data.get('avatar') as File),
-							})
+							...context,
+							avatar:
+								data.get('remove') === 'true'
+									? null
+									: (data.get('avatar') as File),
+						})
 					}),
 				)
 			}),
@@ -2190,9 +2209,9 @@ export const revokeConnectedAgent = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return requireOperationResult(
 								yield* revokeAccountConnectedAgent({
-										...context,
-										clientId: data.clientId,
-									}),
+									...context,
+									clientId: data.clientId,
+								}),
 							)
 						}),
 				)
@@ -2237,9 +2256,9 @@ export const continueMcpAuthorization = createServerFn({ method: 'POST' })
 					(context) =>
 						Effect.gen(function* () {
 							const consent = yield* loadConsentContext({
-									...context,
-									params: { orgSlug: data.orgSlug, serverId: data.serverId },
-								})
+								...context,
+								params: { orgSlug: data.orgSlug, serverId: data.serverId },
+							})
 							if (isConsentRefusal(consent))
 								return yield* Effect.fail(
 									new Error(
@@ -2249,10 +2268,10 @@ export const continueMcpAuthorization = createServerFn({ method: 'POST' })
 									),
 								)
 							return (yield* continueMcpServerAuthorization({
-									env: context.env,
-									context: consent,
-									token: data.token,
-								})).data
+								env: context.env,
+								context: consent,
+								token: data.token,
+							})).data
 						}),
 				)
 			}),
@@ -2341,9 +2360,9 @@ export const updateExperiments = createServerFn({ method: 'POST' })
 					Effect.gen(function* () {
 						return requireOperationResult(
 							yield* saveExperimentsPreference({
-									...context,
-									experimentsOptIn: data.experimentsOptIn,
-								}),
+								...context,
+								experimentsOptIn: data.experimentsOptIn,
+							}),
 						)
 					}),
 				)
@@ -2418,10 +2437,10 @@ export const removeConnectedAppRunApproval = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, ({ env, user }) =>
 					Effect.gen(function* () {
 						yield* removePackageAppRunApproval(
-								env.APP_DB,
-								user.mcpUser.userId,
-								data.packageId,
-							)
+							env.APP_DB,
+							user.mcpUser.userId,
+							data.packageId,
+						)
 						return { ok: true as const }
 					}),
 				)
@@ -2505,9 +2524,9 @@ export const revokeConnectedAppAgent = createServerFn({ method: 'POST' })
 					Effect.gen(function* () {
 						return requireOperationResult(
 							yield* revokeAccountConnectedAppAgent({
-									...context,
-									clientId: data.clientId,
-								}),
+								...context,
+								clientId: data.clientId,
+							}),
 						)
 					}),
 				)

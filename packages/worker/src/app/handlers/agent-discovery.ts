@@ -95,14 +95,9 @@ export function createAgentSkillsIndexHandler(env: Env) {
 		runEdge(
 			Effect.gen(function* () {
 				const origin = discoveryOrigin(env, request)
-				return jsonResponse(
-					yield* buildAgentSkillsIndex(origin),
-					{
-						headers: discoveryDocumentHeaders(
-							'application/json; charset=utf-8',
-						),
-					},
-				)
+				return jsonResponse(yield* buildAgentSkillsIndex(origin), {
+					headers: discoveryDocumentHeaders('application/json; charset=utf-8'),
+				})
 			}),
 		)
 }

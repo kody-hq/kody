@@ -19,10 +19,10 @@ export const markAdminSessionPatternFixed = Effect.fn(
 	yield* requireUserWithRole(input.request, input.env, 'admin')
 	const now = new Date(yield* Clock.currentTimeMillis)
 	yield* markStuckPatternFixed(input.env.APP_DB, {
-			...input.fields,
-			fixedOn: now.toISOString().slice(0, 10),
-			now,
-		})
+		...input.fields,
+		fixedOn: now.toISOString().slice(0, 10),
+		now,
+	})
 	return adminOperationResult({ ok: true as const })
 })
 

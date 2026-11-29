@@ -121,9 +121,9 @@ export const hardPurgeOrg = Effect.fn('orgs/hard-purge.hardPurgeOrg')(
 			)
 		}
 		const billing = yield* cancelKodySubscriptionsForSoftDelete({
-					env: input.env,
-					ownerId: input.orgId,
-				})
+			env: input.env,
+			ownerId: input.orgId,
+		})
 		if (billing.failed > 0) {
 			return yield* Effect.fail(
 				new OrgPurgeBillingCancelFailedError(input.orgId),
@@ -134,9 +134,9 @@ export const hardPurgeOrg = Effect.fn('orgs/hard-purge.hardPurgeOrg')(
 		// for this owner id, delete those objects, then delete D1 rows (including
 		// owner-scoped inventory without deleted_at).
 		yield* purgeOwnerOutOfBandSurfaces({
-					env: input.env,
-					ownerId: input.orgId,
-				})
+			env: input.env,
+			ownerId: input.orgId,
+		})
 		yield* deleteOrgRows({ env: input.env, orgId: input.orgId, mode: 'team' })
 	},
 )
@@ -274,10 +274,10 @@ const wipeOrgPinnedConnections = Effect.fn(
 	// them. Wipe and revoke them while the app and its client secret exist;
 	// the inventory deletes any the wipe cannot see (tombstoned rows).
 	yield* wipePinnedConnectionsForOrg({
-				env,
-				orgId,
-				audit: optionalOrgAuditWriter(env, null),
-			})
+		env,
+		orgId,
+		audit: optionalOrgAuditWriter(env, null),
+	})
 })
 
 const deleteOrgRows = Effect.fn('orgs/hard-purge.deleteOrgRows')(
@@ -341,12 +341,12 @@ const purgePersonAndPersonalOrg = Effect.fn(
 		userId: input.stableUserId,
 	})
 	const result = yield* deleteUserAccount({
-				env: input.env,
-				dbUserId: input.dbUserId,
-				mcpUserId: input.storageOwnerId,
-				personUserId: input.personUserId,
-				purgeSoftDeleted: input.purgeSoftDeleted,
-			})
+		env: input.env,
+		dbUserId: input.dbUserId,
+		mcpUserId: input.storageOwnerId,
+		personUserId: input.personUserId,
+		purgeSoftDeleted: input.purgeSoftDeleted,
+	})
 	if (input.personalOrgId) {
 		yield* deleteOrgRows({
 			env: input.env,
@@ -383,12 +383,12 @@ export const hardDeleteLivePersonWithOrgs = Effect.fn(
 		personalOrgId: input.personalOrgId,
 	})
 	const result = yield* deleteUserAccount({
-				env: input.env,
-				dbUserId: input.dbUserId,
-				mcpUserId: input.personalOrgId,
-				personUserId: input.personUserId,
-				keepOAuthGrants: input.keepOAuthGrants,
-			})
+		env: input.env,
+		dbUserId: input.dbUserId,
+		mcpUserId: input.personalOrgId,
+		personUserId: input.personUserId,
+		keepOAuthGrants: input.keepOAuthGrants,
+	})
 	// Account deletion read the Stripe customer from this row, so it goes
 	// last. Tombstoned first: if the row delete fails, the org lane purges it.
 	const db = input.env.APP_DB

@@ -297,11 +297,11 @@ export const storeDevicePendingSession = Effect.fn(
 		input.session.completion ? DEVICE_COMPLETION_RECEIPT_TTL_SECONDS : 0,
 	)
 	const sealed = yield* sealPlatformSecret(
-			input.env,
-			'integration-device-session',
-			deviceSessionSecretContext(input.session.userId, input.sessionId),
-			JSON.stringify(input.session),
-		)
+		input.env,
+		'integration-device-session',
+		deviceSessionSecretContext(input.session.userId, input.sessionId),
+		JSON.stringify(input.session),
+	)
 	yield* kv('integrations.device-flow.storeSession', () =>
 		oauthKv.put(
 			deviceSessionKvKey(input.session.userId, input.sessionId),
@@ -325,11 +325,11 @@ export const loadDevicePendingSession = Effect.fn(
 	)
 	if (!stored || !isSealedSecretPayload(stored)) return null
 	const raw = yield* openPlatformSecret(
-			input.env,
-			'integration-device-session',
-			deviceSessionSecretContext(input.userId, input.sessionId),
-			stored,
-		).pipe(
+		input.env,
+		'integration-device-session',
+		deviceSessionSecretContext(input.userId, input.sessionId),
+		stored,
+	).pipe(
 		Effect.flatMap((plaintext) => Effect.try(() => JSON.parse(plaintext))),
 		Effect.catch(() => Effect.succeed(null)),
 	)
@@ -473,10 +473,10 @@ export const startDeviceAuthorization = Effect.fn(
 	}
 
 	const rate = yield* checkRateLimit(
-			input.env.APP_DB,
-			`integration-device-start:${input.userId}`,
-			deviceStartRateLimitConfig,
-		)
+		input.env.APP_DB,
+		`integration-device-start:${input.userId}`,
+		deviceStartRateLimitConfig,
+	)
 	if (!rate.allowed) {
 		return {
 			ok: false,

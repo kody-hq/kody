@@ -62,9 +62,9 @@ export const loadVerifyEmail = createServerFn({ method: 'GET' })
 					function* () {
 						const effectValue1 = yield* tokenContext()
 						return yield* executeVerifyEmail({
-								...effectValue1,
-								...data,
-							})
+							...effectValue1,
+							...data,
+						})
 					},
 				)
 				yield* applyTokenHeaders({ status, setCookie })
@@ -86,9 +86,9 @@ export const loadVerifyEmailChange = createServerFn({ method: 'GET' })
 					function* () {
 						const effectValue2 = yield* tokenContext()
 						return yield* executeVerifyEmailChange({
-								...effectValue2,
-								...data,
-							})
+							...effectValue2,
+							...data,
+						})
 					},
 				)
 				yield* applyTokenHeaders({ status, setCookie })
@@ -110,9 +110,9 @@ export const loadVerifyEmailClaimRelease = createServerFn({ method: 'GET' })
 					function* () {
 						const effectValue3 = yield* tokenContext()
 						return yield* executeVerifyEmailClaimRelease({
-								...effectValue3,
-								...data,
-							})
+							...effectValue3,
+							...data,
+						})
 					},
 				)
 				yield* applyTokenHeaders({ status, setCookie })
@@ -134,9 +134,9 @@ export const loadVerifyEmailDestination = createServerFn({ method: 'GET' })
 					function* () {
 						const effectValue4 = yield* tokenContext()
 						return yield* executeVerifyEmailDestination({
-								...effectValue4,
-								...data,
-							})
+							...effectValue4,
+							...data,
+						})
 					},
 				)
 				yield* applyTokenHeaders({ status, setCookie })
@@ -157,9 +157,9 @@ export const loadUnsubscribeTips = createServerFn({ method: 'GET' })
 				const { status, ...outcome } = yield* Effect.gen(function* () {
 					const effectValue5 = yield* tokenContext()
 					return yield* executeUnsubscribeTips({
-							...effectValue5,
-							...data,
-						})
+						...effectValue5,
+						...data,
+					})
 				})
 				yield* applyTokenHeaders({ status })
 				return outcome

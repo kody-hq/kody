@@ -68,12 +68,14 @@ async function blackFridayOfferOrgIds(input: {
 	const orgIds = input.orgIds.slice(0, maxOrgsChecked)
 	if (orgIds.length === 0) return eligible
 	const [claimed, rows] = await Promise.all([
-		runEdge(hasBlockingPromoClaim({
-			db: input.db,
-			userId: input.userId,
-			claimKey,
-			now: input.now,
-		})),
+		runEdge(
+			hasBlockingPromoClaim({
+				db: input.db,
+				userId: input.userId,
+				claimKey,
+				now: input.now,
+			}),
+		),
 		input.db
 			.prepare(
 				`SELECT id, ${userEntitlementColumnsSql()} FROM orgs
@@ -110,11 +112,13 @@ export async function loadBlackFridayBanner(input: {
 		const userId = user.mcpUser.userId
 		const bindings = [
 			...(
-				await runEdge(loadOrgBindingsForSlugs(
-					input.env.APP_DB,
-					userId,
-					organizations.map((org) => org.slug),
-				))
+				await runEdge(
+					loadOrgBindingsForSlugs(
+						input.env.APP_DB,
+						userId,
+						organizations.map((org) => org.slug),
+					),
+				)
 			).entries(),
 		].filter(([, binding]) => binding.role != null)
 		const eligible = await blackFridayOfferOrgIds({
@@ -129,17 +133,19 @@ export async function loadBlackFridayBanner(input: {
 					.filter(([, binding]) => eligible.has(binding.org.id))
 					.map(async ([slug, orgBinding]) => {
 						try {
-							await runEdge(authorize(
-								{
-									env: input.env,
-									request: deriveRequestContext({
-										user: user.mcpUser,
-										source: { kind: 'session' },
-										orgBinding,
-									}),
-								},
-								'billing:write',
-							))
+							await runEdge(
+								authorize(
+									{
+										env: input.env,
+										request: deriveRequestContext({
+											user: user.mcpUser,
+											source: { kind: 'session' },
+											orgBinding,
+										}),
+									},
+									'billing:write',
+								),
+							)
 							return slug
 						} catch (error) {
 							if (error instanceof AuthorizationError) return null
@@ -182,12 +188,14 @@ export async function loadBlackFridayCheckoutOffer(input: {
 			summary: blackFridayCheckoutSummary[input.interval],
 		}
 	}
-	const claimed = await runEdge(hasBlockingPromoClaim({
-		db: input.db,
-		userId: input.userId,
-		claimKey,
-		now: input.now,
-	}))
+	const claimed = await runEdge(
+		hasBlockingPromoClaim({
+			db: input.db,
+			userId: input.userId,
+			claimKey,
+			now: input.now,
+		}),
+	)
 	return {
 		applies: false,
 		reason: claimed
@@ -216,9 +224,9 @@ export async function resolveBlackFridayCodeInterval(input: {
 	try {
 		const resolved = await runEdge(
 			resolveCheckoutPromotionCode(input.env, {
-			code,
-			interval,
-			now: input.now,
+				code,
+				interval,
+				now: input.now,
 			}),
 		)
 		return resolved.ok ? interval : null
@@ -252,9 +260,9 @@ export async function resolveBlackFridayCheckoutPromo(input: {
 	try {
 		const resolved = await runEdge(
 			resolveCheckoutPromotionCode(input.env, {
-			code: promotionCodes[input.interval],
-			interval: input.interval,
-			now: input.now,
+				code: promotionCodes[input.interval],
+				interval: input.interval,
+				now: input.now,
 			}),
 		)
 		if (resolved.ok && resolved.claimKey === claimKey) {

@@ -182,11 +182,11 @@ export const readGuestClaimCode = Effect.fn(
 	if (!guest.claimCodeEncrypted) return null
 	const code = yield* Effect.catch(
 		openPlatformSecret(
-				env,
-				'guest-claim-code',
-				guestClaimCodeContext(guest.personId),
-				guest.claimCodeEncrypted!,
-			),
+			env,
+			'guest-claim-code',
+			guestClaimCodeContext(guest.personId),
+			guest.claimCodeEncrypted!,
+		),
 		() =>
 			Effect.sync(() => {
 				return null
@@ -247,11 +247,7 @@ export const readGuestAccountByClaimCode = Effect.fn(
 				.bind(hash)
 				.first<GuestAccountRow>(),
 	).pipe(Effect.mapError(outboundCause))
-	if (
-		!row ||
-		!(yield* timingSafeEqualString(row.claim_code, hash))
-	)
-		return null
+	if (!row || !(yield* timingSafeEqualString(row.claim_code, hash))) return null
 	return toGuestAccount(row)
 })
 
@@ -357,7 +353,11 @@ export const createGuestAccount = Effect.fn(
 }): Effect.fn.Return<GuestCreateResult, unknown> {
 	const db = input.env.APP_DB
 	const ipKey = input.requestIp?.trim() || 'unknown'
-	const ipLimit = yield* checkRateLimit(db, `guest-create:ip:${ipKey}`, guestCreateIpRateLimit)
+	const ipLimit = yield* checkRateLimit(
+		db,
+		`guest-create:ip:${ipKey}`,
+		guestCreateIpRateLimit,
+	)
 	if (!ipLimit.allowed) {
 		return {
 			ok: false,
@@ -365,7 +365,11 @@ export const createGuestAccount = Effect.fn(
 			retryAfterSeconds: ipLimit.retryAfterSeconds,
 		}
 	}
-	const dailyLimit = yield* checkRateLimit(db, 'guest-create:daily', guestCreateDailyRateLimit)
+	const dailyLimit = yield* checkRateLimit(
+		db,
+		'guest-create:daily',
+		guestCreateDailyRateLimit,
+	)
 	if (!dailyLimit.allowed) {
 		return {
 			ok: false,
@@ -391,7 +395,11 @@ export const createGuestAccount = Effect.fn(
 		const email = `${suffix}@${guestEmailDomain}`
 		const claimCode = mintGuestClaimCode()
 		const claimCodeHash = yield* guestClaimCodeHash(claimCode)
-		const claimCodeEncrypted = yield* sealGuestClaimCode(input.env, personId, claimCode)
+		const claimCodeEncrypted = yield* sealGuestClaimCode(
+			input.env,
+			personId,
+			claimCode,
+		)
 		{
 			const outcome2 = yield* Effect.gen(function* () {
 				const results = yield* Effect.gen(function* () {

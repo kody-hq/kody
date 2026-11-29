@@ -56,10 +56,10 @@ export const readFileCollaboration = createServerFn({ method: 'GET' })
 						Effect.gen(function* () {
 							return roomSnapshotSchema.parse(
 								yield* getFileCollaboration(
-										websiteCapabilityContext(context),
-										data.fileId,
-										data.cursor,
-									),
+									websiteCapabilityContext(context),
+									data.fileId,
+									data.cursor,
+								),
 							)
 						}),
 				)
@@ -98,10 +98,10 @@ export const sendFileComment = createServerFn({ method: 'POST' })
 						Effect.gen(function* () {
 							return commentResult.parse(
 								yield* commentOnFile(
-										websiteCapabilityContext(context),
-										data.fileId,
-										data.command,
-									),
+									websiteCapabilityContext(context),
+									data.fileId,
+									data.command,
+								),
 							)
 						}),
 				)
@@ -139,10 +139,10 @@ export const readFileMovePreview = createServerFn({ method: 'GET' })
 					(context) =>
 						Effect.gen(function* () {
 							return yield* previewFileMove(
-									websiteCapabilityContext(context),
-									data.fileId,
-									data.parentId,
-								)
+								websiteCapabilityContext(context),
+								data.fileId,
+								data.parentId,
+							)
 						}),
 				)
 			}),
@@ -186,11 +186,11 @@ export const readFileThreadComments = createServerFn({ method: 'GET' })
 						Effect.gen(function* () {
 							return threadCommentPageSchema.parse(
 								yield* getFileThreadComments(
-										websiteCapabilityContext(context),
-										data.fileId,
-										data.threadId,
-										data.cursor,
-									),
+									websiteCapabilityContext(context),
+									data.fileId,
+									data.threadId,
+									data.cursor,
+								),
 							)
 						}),
 				)

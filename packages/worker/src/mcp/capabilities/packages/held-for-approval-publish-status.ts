@@ -68,10 +68,10 @@ export const loadHeldForApprovalPublishStatus = Effect.fn(
 	kodyId: string
 }): Effect.fn.Return<HeldForApprovalPublishStatus | null, unknown> {
 	const held = yield* loadHeldForApproval({
-			env: input.env,
-			packageId: input.packageId,
-			ownerUserId: input.ownerUserId,
-		})
+		env: input.env,
+		packageId: input.packageId,
+		ownerUserId: input.ownerUserId,
+	})
 	if (!held) return null
 	return buildHeldForApprovalPublishStatus({
 		held,

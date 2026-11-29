@@ -145,14 +145,14 @@ export const repairPendingMailboxProviderIndexes = Effect.fn(
 	for (const row of rows) {
 		yield* Effect.gen(function* () {
 			yield* upsertOutboundProviderIndexRow({
-					db: input.db,
-					provider: row.provider,
-					providerMessageId: row.provider_message_id,
-					userId: input.ownerId,
-					messageId: row.message_id,
-					inboxId: row.inbox_id,
-					now: now.toISOString(),
-				})
+				db: input.db,
+				provider: row.provider,
+				providerMessageId: row.provider_message_id,
+				userId: input.ownerId,
+				messageId: row.message_id,
+				inboxId: row.inbox_id,
+				now: now.toISOString(),
+			})
 			clearMailboxProviderIndexRepair(input.sql, {
 				provider: row.provider,
 				providerMessageId: row.provider_message_id,

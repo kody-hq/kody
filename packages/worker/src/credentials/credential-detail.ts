@@ -228,9 +228,9 @@ const loadPackageNeeds = Effect.fn('credential-detail.loadPackageNeeds')(
 		{
 			const completion4 = yield* Effect.gen(function* () {
 				const rows = yield* listEntitySourcesByIds(
-						input.env.APP_DB,
-						input.packages.map((pkg) => pkg.sourceId),
-					)
+					input.env.APP_DB,
+					input.packages.map((pkg) => pkg.sourceId),
+				)
 				sourcesById = new Map(rows.map((row) => [row.id, row]))
 
 				return { kind: 'fallthrough' as const }

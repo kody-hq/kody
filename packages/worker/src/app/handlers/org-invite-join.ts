@@ -194,14 +194,8 @@ const settledBlockedLinkForViewer = Effect.fn(
 	if (block !== 'exhausted' && block !== 'expired' && block !== 'revoked') {
 		return null
 	}
-	if (
-		yield* inviteLinkAlreadySatisfied(db, link, viewerId)
-	)
-		return 'satisfied'
-	if (
-		yield* hasRedeemedInviteLink(db, link.id, viewerId)
-	)
-		return 'already_used'
+	if (yield* inviteLinkAlreadySatisfied(db, link, viewerId)) return 'satisfied'
+	if (yield* hasRedeemedInviteLink(db, link.id, viewerId)) return 'already_used'
 	return null
 })
 
@@ -234,10 +228,7 @@ export const loadJoinPageData = Effect.fn('org-invite-join.loadJoinPageData')(
 		if (
 			link.target.kind !== 'membership' &&
 			!(yield* inviteLinkCreatorStillValid(db, link)) &&
-			!(
-				viewerId &&
-				(yield* inviteLinkAlreadySatisfied(db, link, viewerId))
-			)
+			!(viewerId && (yield* inviteLinkAlreadySatisfied(db, link, viewerId)))
 		) {
 			if (viewerId) {
 				yield* clearInviteLinkPending({ db, linkId: link.id, userId: viewerId })
@@ -247,9 +238,7 @@ export const loadJoinPageData = Effect.fn('org-invite-join.loadJoinPageData')(
 		const org = yield* getOrgById(db, link.orgId)
 		if (!org) return failure('invalid')
 		const isMember = viewerId
-			? Boolean(
-					yield* getLiveOrgMembership(db, link.orgId, viewerId),
-				)
+			? Boolean(yield* getLiveOrgMembership(db, link.orgId, viewerId))
 			: false
 		const offer = yield* buildOffer({ db, link, orgSlug: org.slug, isMember })
 		if (!offer) return failure('target_gone')
@@ -266,7 +255,11 @@ export const loadJoinPageData = Effect.fn('org-invite-join.loadJoinPageData')(
 				yield* clearInviteLinkPending({ db, linkId: link.id, userId: viewerId })
 				return failure('already_used')
 			} else {
-				yield* recordInviteLinkPending({ db, linkId: link.id, userId: viewerId })
+				yield* recordInviteLinkPending({
+					db,
+					linkId: link.id,
+					userId: viewerId,
+				})
 			}
 		}
 		return {
@@ -351,16 +344,16 @@ const acceptInviteLink = Effect.fn('org-invite-join.acceptInviteLink')(
 		const db = env.APP_DB
 		const userId = user.mcpUser.userId
 		const result = yield* redeemOrgInviteLink({
-					db,
-					env,
-					link,
-					user: {
-						userId,
-						email: user.email,
-						emailVerified: user.emailVerified,
-					},
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+			db,
+			env,
+			link,
+			user: {
+				userId,
+				email: user.email,
+				emailVerified: user.emailVerified,
+			},
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 		if (!result.ok) {
 			if (result.reason === 'domain' || result.reason === 'unverified_email') {
 				yield* releaseRateLimit(db, input.rateKey)
@@ -395,7 +388,11 @@ const rateLimited = Effect.fn('org-invite-join.rateLimited')(function* (
 	key: string,
 ) {
 	const rateKey = joinRateLimitKey(request, key)
-	const limited = yield* checkRateLimit(env.APP_DB, rateKey, orgInviteJoinRateLimitConfig)
+	const limited = yield* checkRateLimit(
+		env.APP_DB,
+		rateKey,
+		orgInviteJoinRateLimitConfig,
+	)
 	return { rateKey, allowed: limited.allowed }
 })
 
@@ -446,10 +443,10 @@ export const declineWebsiteOrganizationInvite = Effect.fn(
 	const link = yield* getInviteLinkByTokenHash(env.APP_DB, tokenHash)
 	if (!link) return invalidLinkResponse()
 	yield* clearInviteLinkPending({
-				db: env.APP_DB,
-				linkId: link.id,
-				userId: user.mcpUser.userId,
-			})
+		db: env.APP_DB,
+		linkId: link.id,
+		userId: user.mcpUser.userId,
+	})
 	return operationResult({
 		ok: true as const,
 		redirectTo: `${routes.accountOrganizations.href()}#invites`,
@@ -472,10 +469,10 @@ export const acceptWebsiteInviteLink = Effect.fn(
 	if (!limit.allowed) return tooManyAttempts()
 	const link = linkId
 		? yield* getPendingInviteLinkForPerson({
-						db: env.APP_DB,
-						linkId,
-						userId: user.mcpUser.userId,
-					})
+				db: env.APP_DB,
+				linkId,
+				userId: user.mcpUser.userId,
+			})
 		: null
 	if (!link) return invalidLinkResponse()
 	return yield* acceptInviteLink({
@@ -496,10 +493,10 @@ export const declineWebsiteInviteLink = Effect.fn(
 }: InviteOperationContext & { linkId: string }) {
 	const cleared = linkId
 		? yield* clearInviteLinkPending({
-						db: env.APP_DB,
-						linkId,
-						userId: user.mcpUser.userId,
-					})
+				db: env.APP_DB,
+				linkId,
+				userId: user.mcpUser.userId,
+			})
 		: false
 	if (!cleared) return invalidLinkResponse()
 	return operationResult({ ok: true as const })

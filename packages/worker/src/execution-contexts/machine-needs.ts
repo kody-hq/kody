@@ -54,11 +54,11 @@ const servingMachineNeeds = Effect.fn('machine-needs.servingMachineNeeds')(
 		const source = yield* getEntitySourceById(env.APP_DB, saved.sourceId)
 		if (!source) return undefined
 		const published = yield* loadPublishedEntityManifest({
-					env,
-					userId: saved.userId,
-					sourceId: saved.sourceId,
-					source: toServingSourceView(source),
-				})
+			env,
+			userId: saved.userId,
+			sourceId: saved.sourceId,
+			source: toServingSourceView(source),
+		})
 		return published.manifest.kody.machine
 	},
 )

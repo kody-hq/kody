@@ -24,17 +24,17 @@ export const dispatchUserEmailOutboundPausedSubscriptionEvent = Effect.fn(
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	return yield* dispatchAdminPackageSubscriptionEvent({
-				env: input.env,
-				baseUrl,
-				topic: input.event.event,
-				getParams: () => input.event as Record<string, unknown>,
-				source: 'user-email-outbound-paused',
-				buildIdempotencyKey: (savedPackage) =>
-					buildUserEmailOutboundPausedIdempotencyKey({
-						event: input.event,
-						packageId: savedPackage.id,
-					}),
-				actorTokenId: userEmailOutboundPausedSubscriptionActorTokenId,
-				waitUntil: input.waitUntil,
-			})
+		env: input.env,
+		baseUrl,
+		topic: input.event.event,
+		getParams: () => input.event as Record<string, unknown>,
+		source: 'user-email-outbound-paused',
+		buildIdempotencyKey: (savedPackage) =>
+			buildUserEmailOutboundPausedIdempotencyKey({
+				event: input.event,
+				packageId: savedPackage.id,
+			}),
+		actorTokenId: userEmailOutboundPausedSubscriptionActorTokenId,
+		waitUntil: input.waitUntil,
+	})
 })

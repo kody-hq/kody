@@ -39,10 +39,10 @@ const requestContextForOwningOrg = Effect.fn(
 	ownerUserId: string
 }) {
 	const binding = yield* loadOrgBindingForOrg(
-				input.env.APP_DB,
-				input.viewer.userId,
-				input.ownerUserId,
-			)
+		input.env.APP_DB,
+		input.viewer.userId,
+		input.ownerUserId,
+	)
 	if (!binding) return null
 	return deriveRequestContext({
 		user: input.viewer,
@@ -68,7 +68,10 @@ export const loadWritableAccountSavedPackage = Effect.fn(
 	| { ok: false; response: Response },
 	unknown
 > {
-	const savedPackage = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId)
+	const savedPackage = yield* getSavedPackageByIdInAnyOrg(
+		input.env.APP_DB,
+		input.packageId,
+	)
 	if (!savedPackage) {
 		return { ok: false, response: packageNotFoundResponse() }
 	}
@@ -82,14 +85,14 @@ export const loadWritableAccountSavedPackage = Effect.fn(
 	}
 	const attempt = yield* Effect.gen(function* () {
 		yield* authorizePackageWrite(
-				{ env: input.env, request },
-				{
-					id: savedPackage.id,
-					userId: savedPackage.userId,
-					label: savedPackage.name,
-				},
-				input.permission,
-			)
+			{ env: input.env, request },
+			{
+				id: savedPackage.id,
+				userId: savedPackage.userId,
+				label: savedPackage.name,
+			},
+			input.permission,
+		)
 
 		return { kind: 'continue' } as const
 	}).pipe(

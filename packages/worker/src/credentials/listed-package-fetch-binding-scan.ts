@@ -155,7 +155,9 @@ export const scanModulesForGlobalObjectFetch = Effect.fn(
 		if (analysis.directReads === 0) continue
 		scanned.globalReads = true
 		const bound =
-			(yield* rewriteGlobalObjectFetchReads(source, scanProbeName)).split(scanProbeName).length - 1
+			(yield* rewriteGlobalObjectFetchReads(source, scanProbeName)).split(
+				scanProbeName,
+			).length - 1
 		if (bound < analysis.directReads) {
 			unbound.add('globalThis.fetch or self.fetch that the bind leaves alone')
 		}
@@ -243,9 +245,9 @@ export const readStoredBundles = Effect.fn(
 	for (const row of rows) {
 		if (!isRepairableArtifactKind(row.artifact_kind)) continue
 		const stored = yield* readPublishedBundleArtifact({
-				env: input.env,
-				kvKey: row.kv_key,
-			})
+			env: input.env,
+			kvKey: row.kv_key,
+		})
 		if (!stored?.modules) continue
 		bundles.push({ ...stored, kind: stored.kind ?? row.artifact_kind })
 	}
@@ -328,10 +330,10 @@ const scanPackage = Effect.fn('listed-package-fetch-binding-scan.scanPackage')(
 					// No saved source snapshot counts as needing an install: the
 					// scan cannot show that the source builds again on its own.
 					const snapshot = yield* loadPublishedSourceSnapshot({
-							env: input.env,
-							userId: input.userId,
-							source,
-						})
+						env: input.env,
+						userId: input.userId,
+						source,
+					})
 					needsInstall =
 						!snapshot ||
 						listMissingPublishedSourceInstalledDependencies(snapshot.files)
@@ -410,11 +412,11 @@ export const runListedPackageFetchBindingScan = Effect.fn(
 	}
 	if (listedPackageIds.size === 0) return result
 	const { packages, nextCursor } = yield* listCandidatePackages({
-			env: input.env,
-			afterId: start.afterId,
-			limit,
-			packageIds: listedPackageIds,
-		})
+		env: input.env,
+		afterId: start.afterId,
+		limit,
+		packageIds: listedPackageIds,
+	})
 	result.nextCursor = nextCursor
 	let previousId = start.afterId
 	for (const [index, savedPackage] of packages.entries()) {

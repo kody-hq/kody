@@ -125,10 +125,10 @@ const readWalletForAlarm = Effect.fn('account-usage-story.readWalletForAlarm')(
 			[
 				readCreditWallet(input.db, input.stableUserId),
 				sumCreditAutoRefillCents({
-						db: input.db,
-						userId: input.stableUserId,
-						month: input.month,
-					}),
+					db: input.db,
+					userId: input.stableUserId,
+					month: input.month,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)

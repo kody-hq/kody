@@ -41,9 +41,9 @@ export const sessionListCapability = defineDomainCapability(
 					explicitPackageId: args.package_id,
 				})
 				const result = yield* realtimeContext.realtime.listSessions({
-						facet: args.facet ?? null,
-						topic: args.topic ?? null,
-					})
+					facet: args.facet ?? null,
+					topic: args.topic ?? null,
+				})
 				const sessions = Array.isArray(result?.sessions) ? result.sessions : []
 				return {
 					package_id: realtimeContext.savedPackage.id,

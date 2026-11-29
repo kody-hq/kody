@@ -126,12 +126,12 @@ export const readWebhookDeliveries = Effect.fn(
 		const pageCursor: string | null = cursor
 		const result: Effect.Success<ReturnType<typeof listRunRecords>> =
 			yield* listRunRecords({
-					env: input.env,
-					userId: input.ownerId,
-					filter: { ...input.filter, surface: 'webhook', errorTriage: null },
-					limit: runRecordMaxPageSize,
-					cursor: pageCursor,
-				})
+				env: input.env,
+				userId: input.ownerId,
+				filter: { ...input.filter, surface: 'webhook', errorTriage: null },
+				limit: runRecordMaxPageSize,
+				cursor: pageCursor,
+			})
 		for (const run of result.runs) {
 			if (run.status === 'running' || run.metadata['synthetic'] === true) {
 				continue

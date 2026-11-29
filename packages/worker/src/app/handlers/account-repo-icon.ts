@@ -25,16 +25,16 @@ export function createAccountRepoIconHandler(env: Env) {
 				if (!user) return identityIconNotFound()
 
 				const repo = yield* getUserRepoById(env.APP_DB, {
-							userId: user.mcpUser.userId,
-							repoId: params.repoId,
-						})
+					userId: user.mcpUser.userId,
+					repoId: params.repoId,
+				})
 				if (!repo) return identityIconNotFound()
 
 				const source = yield* getEntitySourceByEntity(env.APP_DB, {
-							userId: repo.userId,
-							entityKind: 'repo',
-							entityId: repo.id,
-						})
+					userId: repo.userId,
+					entityKind: 'repo',
+					entityId: repo.id,
+				})
 				if (!source) return identityIconNotFound()
 
 				const iconCommit = identityIconCommitForSource(source)
@@ -52,16 +52,16 @@ export function createAccountRepoIconHandler(env: Env) {
 					cacheControl: ownerIdentityIconCacheControl,
 					isServableCommit: () =>
 						Effect.gen(function* () {
-								const current = yield* getEntitySourceByEntity(env.APP_DB, {
-											userId: repo.userId,
-											entityKind: 'repo',
-											entityId: repo.id,
-										})
-								return (
-									current != null &&
-									identityIconCommitForSource(current) === params.iconCommit
-								)
-							}),
+							const current = yield* getEntitySourceByEntity(env.APP_DB, {
+								userId: repo.userId,
+								entityKind: 'repo',
+								entityId: repo.id,
+							})
+							return (
+								current != null &&
+								identityIconCommitForSource(current) === params.iconCommit
+							)
+						}),
 					logLabel: 'repo-identity-icon',
 				})
 			}),

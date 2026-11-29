@@ -32,9 +32,7 @@ const collectDeprecatedPackagesMemberKinds = Effect.fn(
 	'deprecated-invocation-usage.collectDeprecatedPackagesMemberKinds',
 )(function* (source: string) {
 	const kinds = new Set<DeprecatedInvocationUsageKind>()
-	const parsed = yield* Effect.result(
-		parseModuleSource(source),
-	)
+	const parsed = yield* Effect.result(parseModuleSource(source))
 	if (parsed._tag === 'Failure') return kinds
 	const program: unknown = parsed.success
 

@@ -76,9 +76,7 @@ export const resolveAppAddress = Effect.fn(
 	}
 	if (host?.kind === 'user-subdomain') {
 		// A profile app owns every path on its owner's bare host.
-		if (
-			yield* hasProfilePackageApp({ env, username: host.username })
-		) {
+		if (yield* hasProfilePackageApp({ env, username: host.username })) {
 			const result: AppAddress = {
 				ownerHandle: host.username,
 				appSlug: host.username,
@@ -99,7 +97,10 @@ export const resolveAppAddress = Effect.fn(
 		return result
 	}
 	if (!host) {
-		const custom = yield* resolveVerifiedCustomHostnameIfEnabled(new Request(url), env)
+		const custom = yield* resolveVerifiedCustomHostnameIfEnabled(
+			new Request(url),
+			env,
+		)
 		if (custom?.bindingKind === 'org') {
 			const parsed = parsePackageAppSubdomainPath({
 				pathname: url.pathname,

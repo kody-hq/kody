@@ -214,9 +214,10 @@ test('full night then delta restores exactly, including deletes and schema rebas
 					targetMs: 25,
 					dutyCycle: 0.25,
 					minGapMs: 1,
-					sleep: (ms) => Effect.sync(() => {
-						sleepCalls.push(ms)
-					}),
+					sleep: (ms) =>
+						Effect.sync(() => {
+							sleepCalls.push(ms)
+						}),
 				},
 			}),
 		)
@@ -417,10 +418,11 @@ test('resumable table walk continues from lastRowid', async () => {
 				maxPage: 1,
 				budgetMs: 50,
 				minGapMs: 0,
-				sleep: () => Effect.sync(() => {
-					// After the first page finishes, blow the budget before page 2.
-					nowMs = 100
-				}),
+				sleep: () =>
+					Effect.sync(() => {
+						// After the first page finishes, blow the budget before page 2.
+						nowMs = 100
+					}),
 				now: () => nowMs,
 			},
 		}),
@@ -630,9 +632,10 @@ test('delta resume does not emit false deletes for already-scanned keys', async 
 				maxPage: 1,
 				budgetMs: 50,
 				minGapMs: 0,
-				sleep: () => Effect.sync(() => {
-					nowMs = 100
-				}),
+				sleep: () =>
+					Effect.sync(() => {
+						nowMs = 100
+					}),
 				now: () => nowMs,
 			},
 		}),

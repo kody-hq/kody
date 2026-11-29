@@ -135,28 +135,28 @@ export function createCommunityPackageRawHandler(env: Env) {
 					return rawInvalidCredentials(viewer.error)
 				}
 				const result = yield* loadAccessiblePackageFileRaw({
-							env,
-							request,
-							username: params.username,
-							kodyId: params.kodyId,
-							selectedPath,
-							ref: params.ref,
-							...(viewer.kind === 'token'
-								? { viewer: viewer.user, viewerOrgId: viewer.orgId }
-								: {}),
-						})
+					env,
+					request,
+					username: params.username,
+					kodyId: params.kodyId,
+					selectedPath,
+					ref: params.ref,
+					...(viewer.kind === 'token'
+						? { viewer: viewer.user, viewerOrgId: viewer.orgId }
+						: {}),
+				})
 				if (result.kind === 'ok')
 					yield* recordRawSkillRead({
-								env,
-								request,
-								resource: result.skillReadResource,
-								allowSession: viewer.kind !== 'token',
-								tokenOrgId: viewer.kind === 'token' ? viewer.orgId : undefined,
-								callerContext:
-									viewer.kind === 'token' && viewer.user
-										? viewer.callerContext
-										: undefined,
-							}).pipe(
+						env,
+						request,
+						resource: result.skillReadResource,
+						allowSession: viewer.kind !== 'token',
+						tokenOrgId: viewer.kind === 'token' ? viewer.orgId : undefined,
+						callerContext:
+							viewer.kind === 'token' && viewer.user
+								? viewer.callerContext
+								: undefined,
+					}).pipe(
 						Effect.catch((error: unknown) =>
 							Effect.sync(() => {
 								// Analytics only: never fail a read the caller is authorized for.
@@ -185,11 +185,11 @@ export function createCommunityDetailRawHandler(env: Env) {
 				const selectedPath = readRawSelectedPath(params.relativePath)
 				if (selectedPath == null) return rawNotFound()
 				const result = yield* loadCommunityPackageFileRaw({
-							env,
-							request,
-							listingId: params.listingId,
-							selectedPath,
-						})
+					env,
+					request,
+					listingId: params.listingId,
+					selectedPath,
+				})
 				return respondRaw({ request, result })
 			}),
 		)

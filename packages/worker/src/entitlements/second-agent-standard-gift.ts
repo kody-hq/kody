@@ -202,19 +202,14 @@ export const evaluateSecondAgentStandardGift = Effect.fn(
 		write.kind === 'invoice_credit' ? grantedAt : null
 	const updatedAt = utcSqliteTimestamp(now)
 	const updated = yield* updateOrgBillingColumns({
-				db: input.db,
-				orgId,
-				setClause: `second_agent_standard_gift_granted_at = ?,
+		db: input.db,
+		orgId,
+		setClause: `second_agent_standard_gift_granted_at = ?,
 				     second_agent_standard_gift_expires_at = ?,
 				     second_agent_gift_invoice_credit_requested_at = ?,
 				     updated_at = ?`,
-				values: [
-					grantedAt,
-					write.expiresAt,
-					invoiceCreditRequestedAt,
-					updatedAt,
-				],
-				orgWhereSuffix: ` AND second_agent_standard_gift_granted_at IS NULL
+		values: [grantedAt, write.expiresAt, invoiceCreditRequestedAt, updatedAt],
+		orgWhereSuffix: ` AND second_agent_standard_gift_granted_at IS NULL
 			AND deleting_at IS NULL
 			AND EXISTS (
 				SELECT 1 FROM users u
@@ -222,8 +217,8 @@ export const evaluateSecondAgentStandardGift = Effect.fn(
 				AND ${personalOrgIdSql} = orgs.id
 				${andLiveDeletedAtSql('u')} AND u.deleting_at IS NULL
 			)`,
-				orgWhereValues: [input.stableUserId, input.stableUserId],
-			})
+		orgWhereValues: [input.stableUserId, input.stableUserId],
+	})
 
 	if ((updated?.meta.changes ?? 0) === 0) {
 		const gift = yield* loadSecondAgentStandardGift(

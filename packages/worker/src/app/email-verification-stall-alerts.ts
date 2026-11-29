@@ -95,25 +95,25 @@ export const checkEmailVerificationStallsAndNotify = Effect.fn(
 			: '/admin/users'
 		yield* Effect.gen(function* () {
 			yield* dispatchUserEmailVerificationStalledSubscriptionEvent({
-						env: input.env as Pick<
-							Env,
-							'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
-						>,
-						event: buildUserEmailVerificationStalledEvent({
-							user: {
-								id: stableUserId || row.username,
-								username: row.username,
-								email: row.email,
-							},
-							acceptedAt: row.email_verification_delivery_at,
-							stallAfterMinutes,
-							adminUserUrl: joinAppUrl({
-								env: input.env,
-								path: adminUsersPath,
-							}),
-							occurredAt: observedAt,
-						}),
-					})
+				env: input.env as Pick<
+					Env,
+					'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
+				>,
+				event: buildUserEmailVerificationStalledEvent({
+					user: {
+						id: stableUserId || row.username,
+						username: row.username,
+						email: row.email,
+					},
+					acceptedAt: row.email_verification_delivery_at,
+					stallAfterMinutes,
+					adminUserUrl: joinAppUrl({
+						env: input.env,
+						path: adminUsersPath,
+					}),
+					occurredAt: observedAt,
+				}),
+			})
 			notified += 1
 		}).pipe(
 			Effect.catchCause((caughtCause) =>

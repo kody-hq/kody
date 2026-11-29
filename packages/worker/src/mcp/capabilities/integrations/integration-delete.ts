@@ -48,11 +48,11 @@ export const integrationDeleteCapability = defineDomainCapability(
 					canonicalIntegrationName(args.name),
 				)
 				const deleted = yield* deleteIntegration({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						name: args.name,
-						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					name: args.name,
+					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+				})
 				return { deleted }
 			})
 		},

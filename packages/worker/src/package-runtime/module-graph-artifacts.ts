@@ -198,9 +198,9 @@ export const materializePublishedArtifactModules = Effect.fn(
 			})
 	}
 	if (input.omitRuntimeModules) return materializedModules
-	return (refreshKodyRuntimeModules(materializedModules, {
-			includeDefaultRuntimePath: false,
-		})) as Record<string, string>
+	return refreshKodyRuntimeModules(materializedModules, {
+		includeDefaultRuntimePath: false,
+	}) as Record<string, string>
 })
 
 const linkedArtifactsRoot = joinPath(linkedPackageImportPrefix, 'artifacts')

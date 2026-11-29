@@ -8,7 +8,10 @@ import { UnsubscribeTipsRoute } from '../pages/unsubscribe-tips.tsx'
 
 export const Route = createFileRoute('/unsubscribe/tips')({
 	server: {
-		handlers: { HEAD: rejectActionPageHead, POST: effectRoute(unsubscribeTipsPost) },
+		handlers: {
+			HEAD: rejectActionPageHead,
+			POST: effectRoute(unsubscribeTipsPost),
+		},
 	},
 	preload: false,
 	staleTime: Infinity,

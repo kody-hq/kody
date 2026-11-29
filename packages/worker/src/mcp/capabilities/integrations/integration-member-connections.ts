@@ -61,14 +61,14 @@ export const integrationMemberConnectionListCapability = defineDomainCapability(
 				// Org-wide only: a grant on one integration does not reach every
 				// member's connection.
 				yield* authorizeOrgWide(
-						{ env: ctx.env, request: ctx.callerContext.request ?? null },
-						'integration:manage_access',
-					)
+					{ env: ctx.env, request: ctx.callerContext.request ?? null },
+					'integration:manage_access',
+				)
 				const connections = yield* listPinnedConnectionsForOrg({
-						db: ctx.env.APP_DB,
-						pinnedOrgId: ownerIdFromCaller(ctx.callerContext),
-						...(args.app_slug ? { appSlug: args.app_slug } : {}),
-					})
+					db: ctx.env.APP_DB,
+					pinnedOrgId: ownerIdFromCaller(ctx.callerContext),
+					...(args.app_slug ? { appSlug: args.app_slug } : {}),
+				})
 				return {
 					connections: connections.map((connection) => ({
 						credential_id: connection.credentialId,
@@ -130,14 +130,14 @@ export const integrationMemberConnectionRevokeCapability =
 				// Org-wide only: a grant on one integration does not reach every
 				// member's connection.
 				yield* authorizeOrgWide(
-						{ env: ctx.env, request: ctx.callerContext.request ?? null },
-						'integration:manage_access',
-					)
+					{ env: ctx.env, request: ctx.callerContext.request ?? null },
+					'integration:manage_access',
+				)
 				const [connection] = yield* listPinnedConnectionsForOrg({
-						db: ctx.env.APP_DB,
-						pinnedOrgId: ownerIdFromCaller(ctx.callerContext),
-						credentialId: args.credential_id,
-					})
+					db: ctx.env.APP_DB,
+					pinnedOrgId: ownerIdFromCaller(ctx.callerContext),
+					credentialId: args.credential_id,
+				})
 				if (!connection) {
 					return yield* Effect.fail(
 						new McpCallerError(
@@ -146,11 +146,11 @@ export const integrationMemberConnectionRevokeCapability =
 					)
 				}
 				const result = yield* wipePinnedConnection({
-						env: ctx.env,
-						connection,
-						reason: 'admin_revoked',
-						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					})
+					env: ctx.env,
+					connection,
+					reason: 'admin_revoked',
+					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+				})
 				return { revoked: result.wiped, upstream: result.upstream.outcome }
 			})
 		},

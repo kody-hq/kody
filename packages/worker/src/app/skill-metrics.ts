@@ -28,9 +28,9 @@ export const loadSkillMetrics = Effect.fn('skill-metrics.loadSkillMetrics')(
 		const catalog =
 			input.catalog ??
 			(yield* loadCallerSkillsCatalog({
-					...input,
-					failOnError: input.failOnError ?? true,
-				}))
+				...input,
+				failOnError: input.failOnError ?? true,
+			}))
 		const request = input.callerContext.request
 		if (!request)
 			return yield* Effect.fail(
@@ -40,8 +40,8 @@ export const loadSkillMetrics = Effect.fn('skill-metrics.loadSkillMetrics')(
 			[
 				computeEffectivePermissions({ env: input.env, request }),
 				listSavedPackagesWithCommunityProvenanceByUserId(input.env.APP_DB, {
-						userId: request.org.id,
-					}),
+					userId: request.org.id,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)

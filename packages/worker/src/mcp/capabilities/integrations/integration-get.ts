@@ -50,10 +50,10 @@ export const integrationGetCapability = defineDomainCapability(
 					canonicalIntegrationName(args.name),
 				)
 				const integration = yield* getIntegration({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						name: args.name,
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					name: args.name,
+				})
 				return { integration }
 			})
 		},

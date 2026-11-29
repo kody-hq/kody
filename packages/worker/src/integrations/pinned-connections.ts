@@ -286,21 +286,21 @@ const finishPinnedWipe = Effect.fn(
 	if (input.audit) {
 		const audit = input.audit
 		yield* recordOrgAuditEvent(audit, {
-				orgId: connection.ownerOrgId,
-				action: pinnedConnectionAuditActions.wiped,
-				resourceType: 'credential',
-				resourceId: connection.credentialId,
-				details,
-			})
+			orgId: connection.ownerOrgId,
+			action: pinnedConnectionAuditActions.wiped,
+			resourceType: 'credential',
+			resourceId: connection.credentialId,
+			details,
+		})
 		if (input.reason === 'admin_revoked') {
 			yield* recordOrgAuditEvent(audit, {
-					orgId: connection.pinnedOrgId,
-					action: pinnedConnectionAuditActions.revoked,
-					resourceType: 'credential',
-					resourceId: connection.credentialId,
-					targetUserId: connection.ownerPersonId,
-					details,
-				})
+				orgId: connection.pinnedOrgId,
+				action: pinnedConnectionAuditActions.revoked,
+				resourceType: 'credential',
+				resourceId: connection.credentialId,
+				targetUserId: connection.ownerPersonId,
+				details,
+			})
 		}
 	}
 	if (upstream.outcome === 'failed') {
@@ -468,9 +468,9 @@ export const wipePinnedConnectionsForMember = Effect.fn(
 	fetchImpl?: typeof fetch
 }) {
 	const ownerOrgId = yield* loadPersonalOrgIdForPerson(
-			input.env.APP_DB,
-			personIdFromStored(input.personId),
-		)
+		input.env.APP_DB,
+		personIdFromStored(input.personId),
+	)
 	const connections = yield* listPinnedConnectionsForOrg({
 		db: input.env.APP_DB,
 		pinnedOrgId: input.orgId,

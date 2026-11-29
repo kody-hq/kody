@@ -56,13 +56,13 @@ export const emailSenderRuleSetCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							const rule = yield* upsertEmailSenderRule({
-									db: ctx.env.APP_DB,
-									userId: emailOwnerOrgId(ctx, user),
-									kind: args.kind,
-									value: args.value,
-									effect: args.effect,
-									note: args.note,
-								})
+								db: ctx.env.APP_DB,
+								userId: emailOwnerOrgId(ctx, user),
+								kind: args.kind,
+								value: args.value,
+								effect: args.effect,
+								note: args.note,
+							})
 							return { rule: toSenderRule(rule) }
 						}),
 					)

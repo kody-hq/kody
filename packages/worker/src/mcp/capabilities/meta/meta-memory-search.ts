@@ -66,14 +66,14 @@ export const metaMemorySearchCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const { auth, scope } = yield* personalMemoryReadScope(ctx)
 				const result = yield* searchMemoryRecords({
-						env: ctx.env,
-						userId: auth.userId,
-						scope,
-						query: args.query,
-						category: args.category ?? null,
-						limit: args.limit,
-						includeDeleted: args.include_deleted ?? false,
-					})
+					env: ctx.env,
+					userId: auth.userId,
+					scope,
+					query: args.query,
+					category: args.category ?? null,
+					limit: args.limit,
+					includeDeleted: args.include_deleted ?? false,
+				})
 				return {
 					query: args.query,
 					matches: result.matches.map((match) => ({

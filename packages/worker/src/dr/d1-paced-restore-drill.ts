@@ -230,17 +230,17 @@ const drillOneTable = Effect.fn('d1-paced-restore-drill.drillOneTable')(
 			for (let index = deltaStart; index < input.chain.length; index += 1) {
 				const night = input.chain[index]!
 				yield* streamSealedPacedD1TableLines({
-						reader: pacedD1Reader(input.s3),
-						source: input.source,
-						day: night.manifest.day,
-						table: input.table,
-						tableManifest: night.manifest.tables[input.table]!,
-						onLine: (line) => {
-							const { rowid, hash } = readCompactLine(line)
-							touched.set(rowid, hash)
-						},
-						onPart: sharedOnPart,
-					})
+					reader: pacedD1Reader(input.s3),
+					source: input.source,
+					day: night.manifest.day,
+					table: input.table,
+					tableManifest: night.manifest.tables[input.table]!,
+					onLine: (line) => {
+						const { rowid, hash } = readCompactLine(line)
+						touched.set(rowid, hash)
+					},
+					onPart: sharedOnPart,
+				})
 			}
 
 			yield* onPhase('base')
@@ -261,30 +261,30 @@ const drillOneTable = Effect.fn('d1-paced-restore-drill.drillOneTable')(
 					sum = 0n
 					restoredCount = 0
 					yield* streamSealedPacedD1TableLines({
-							reader: pacedD1Reader(input.s3),
-							source: input.source,
-							day: base.manifest.day,
-							table: input.table,
-							tableManifest: base.manifest.tables[input.table]!,
-							onLine: (line) => {
-								const { rowid, hash } = readCompactLine(line)
-								if (hash === null) {
-									throw new Error(
-										`paced D1 unexpected delete line in full base for ${input.source.name}.${input.table}`,
-									)
-								}
-								if (rowid <= maxRowid) outOfOrder.add(rowid)
-								else maxRowid = rowid
-								if (touched.has(rowid)) return
-								if (repeated?.has(rowid)) {
-									lastLine.set(rowid, hash)
-									return
-								}
-								sum = (sum + hash) & checksumMask
-								restoredCount += 1
-							},
-							onPart: sharedOnPart,
-						})
+						reader: pacedD1Reader(input.s3),
+						source: input.source,
+						day: base.manifest.day,
+						table: input.table,
+						tableManifest: base.manifest.tables[input.table]!,
+						onLine: (line) => {
+							const { rowid, hash } = readCompactLine(line)
+							if (hash === null) {
+								throw new Error(
+									`paced D1 unexpected delete line in full base for ${input.source.name}.${input.table}`,
+								)
+							}
+							if (rowid <= maxRowid) outOfOrder.add(rowid)
+							else maxRowid = rowid
+							if (touched.has(rowid)) return
+							if (repeated?.has(rowid)) {
+								lastLine.set(rowid, hash)
+								return
+							}
+							sum = (sum + hash) & checksumMask
+							restoredCount += 1
+						},
+						onPart: sharedOnPart,
+					})
 					for (const hash of lastLine.values()) {
 						sum = (sum + hash) & checksumMask
 						restoredCount += 1
@@ -470,10 +470,10 @@ const drillSourceSlice = Effect.fn('d1-paced-restore-drill.drillSourceSlice')(
 			return {
 				done: false as const,
 				value: yield* loadVerifiedPacedD1NightChain({
-						reader: pacedD1Reader(input.s3),
-						source: input.source,
-						day: input.day,
-					}),
+					reader: pacedD1Reader(input.s3),
+					source: input.source,
+					day: input.day,
+				}),
 			}
 		}).pipe(
 			recoverThrown((error) =>

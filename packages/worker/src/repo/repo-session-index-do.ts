@@ -379,8 +379,8 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
 				return yield* getRecoveryBookmark(this.ctx, input, {
-						environment: this.env,
-					})
+					environment: this.env,
+				})
 			}).pipe(Effect.withSpan('RepoSessionIndex.getRecoveryBookmark')),
 		)
 	}
@@ -391,9 +391,9 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
 				return yield* restoreToBookmark(this.ctx, input, {
-						objectKind: 'repo_session_index',
-						environment: this.env,
-					})
+					objectKind: 'repo_session_index',
+					environment: this.env,
+				})
 			}).pipe(Effect.withSpan('RepoSessionIndex.restoreToBookmark')),
 		)
 	}

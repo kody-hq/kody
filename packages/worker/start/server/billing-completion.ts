@@ -95,39 +95,46 @@ export const loadBillingCompletion = createServerFn({ method: 'GET' })
 					'../../src/app/account-write-lease-middleware.ts',
 					() => import('../../src/app/account-write-lease-middleware.ts'),
 				)
-				const result = yield* withAccountRequestWriteLease(request, bindings, () =>
-					Effect.gen(function* () {
-								const authenticated = yield* requireAuthenticatedPageUser(request, bindings, {
-											redirectTo: href,
-										})
+				const result = yield* withAccountRequestWriteLease(
+					request,
+					bindings,
+					() =>
+						Effect.gen(function* () {
+							const authenticated = yield* requireAuthenticatedPageUser(
+								request,
+								bindings,
+								{
+									redirectTo: href,
+								},
+							)
 
-								if (authenticated instanceof Response) return authenticated
-								const binding = yield* loadOrgBindingForSlug(
-										bindings.APP_DB,
-										authenticated.mcpUser.userId,
-										data.orgSlug,
-									)
-								if (!binding)
-									return {
-										ok: false as const,
-										status: 404,
-										error: 'Organization unavailable.',
-									}
-								const user = {
-									...authenticated,
-									request: deriveRequestContext({
-										user: authenticated.mcpUser,
-										source: { kind: 'session' },
-										orgBinding: binding,
-									}),
+							if (authenticated instanceof Response) return authenticated
+							const binding = yield* loadOrgBindingForSlug(
+								bindings.APP_DB,
+								authenticated.mcpUser.userId,
+								data.orgSlug,
+							)
+							if (!binding)
+								return {
+									ok: false as const,
+									status: 404,
+									error: 'Organization unavailable.',
 								}
-								return yield* completeOrgBillingCheckout({
-										request,
-										env: bindings,
-										user,
-										...data,
-									})
-					}),
+							const user = {
+								...authenticated,
+								request: deriveRequestContext({
+									user: authenticated.mcpUser,
+									source: { kind: 'session' },
+									orgBinding: binding,
+								}),
+							}
+							return yield* completeOrgBillingCheckout({
+								request,
+								env: bindings,
+								user,
+								...data,
+							})
+						}),
 				)
 
 				if (result instanceof Response) {

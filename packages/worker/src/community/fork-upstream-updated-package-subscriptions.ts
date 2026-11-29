@@ -58,11 +58,11 @@ export const deliverCommunityForkUpstreamUpdatedAlias = Effect.fn(
 	let subscriptions: Array<LoadedPackageSubscription> = []
 	const attempt53 = yield* Effect.gen(function* () {
 		const loaded = yield* loadMatchingPackageSubscriptions({
-				env: input.env,
-				baseUrl,
-				userId: input.alias.fork.forkerUserId,
-				topic: communityForkUpstreamUpdatedTopic,
-			})
+			env: input.env,
+			baseUrl,
+			userId: input.alias.fork.forkerUserId,
+			topic: communityForkUpstreamUpdatedTopic,
+		})
 		if (loaded.discoveryErrors.length > 0) {
 			console.error('community-fork-upstream-updated-discovery-failed', {
 				forkId: input.alias.fork.id,
@@ -99,22 +99,22 @@ export const deliverCommunityForkUpstreamUpdatedAlias = Effect.fn(
 	for (const { savedPackage } of subscriptions) {
 		yield* Effect.gen(function* () {
 			const response = yield* invokePackageSubscription({
-					env: input.env,
-					baseUrl,
-					savedPackage,
-					topic: communityForkUpstreamUpdatedTopic,
-					params: params as unknown as Record<string, unknown>,
-					idempotencyKey: `community-fork-upstream-updated:${input.alias.listing.id}:${input.alias.current.pinnedCommit}:${input.alias.fork.id}:${savedPackage.id}`,
-					source: 'community-fork-upstream-updated',
-					request: {
-						kind: 'platform-event',
-						sourceId: 'community-fork-upstream-updated',
-					},
-					actorTokenId: communityForkUpstreamUpdatedSubscriptionActorTokenId,
-					audience: {
-						resource: { type: 'package', id: input.alias.fork.forkedPackageId },
-					},
-				})
+				env: input.env,
+				baseUrl,
+				savedPackage,
+				topic: communityForkUpstreamUpdatedTopic,
+				params: params as unknown as Record<string, unknown>,
+				idempotencyKey: `community-fork-upstream-updated:${input.alias.listing.id}:${input.alias.current.pinnedCommit}:${input.alias.fork.id}:${savedPackage.id}`,
+				source: 'community-fork-upstream-updated',
+				request: {
+					kind: 'platform-event',
+					sourceId: 'community-fork-upstream-updated',
+				},
+				actorTokenId: communityForkUpstreamUpdatedSubscriptionActorTokenId,
+				audience: {
+					resource: { type: 'package', id: input.alias.fork.forkedPackageId },
+				},
+			})
 			if (response.status === 429) {
 				zeroCredits = true
 				return

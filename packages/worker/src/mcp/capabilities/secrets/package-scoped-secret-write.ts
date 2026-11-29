@@ -66,9 +66,9 @@ export const resolvePackageScopedSecretWriteContext = Effect.fn(
 		)
 	}
 	const savedPackage = yield* getSavedPackageById(ctx.env.APP_DB, {
-			userId: ownerIdFromCaller(ctx.callerContext),
-			packageId,
-		})
+		userId: ownerIdFromCaller(ctx.callerContext),
+		packageId,
+	})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError(`Package "${packageId}" was not found in this org.`),

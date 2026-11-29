@@ -43,7 +43,10 @@ export const markAdminUserEmailVerified = Effect.fn(
 			new AdminEmailVerificationError('not_found', 'User not found.'),
 		)
 	}
-	const existingRow = yield* loadAdminUserRowByStableUserId(db, existing.stableUserId)
+	const existingRow = yield* loadAdminUserRowByStableUserId(
+		db,
+		existing.stableUserId,
+	)
 	if (!existingRow) {
 		return yield* Effect.fail(
 			new AdminEmailVerificationError('not_found', 'User not found.'),
@@ -73,8 +76,8 @@ export const markAdminUserEmailVerified = Effect.fn(
 	yield* deleteEmailVerificationsForUser(db, existingRow.id)
 
 	const updated = yield* loadAdminUserByTarget(db, {
-				stableUserId: existing.stableUserId,
-			})
+		stableUserId: existing.stableUserId,
+	})
 	if (!updated) {
 		return yield* Effect.fail(
 			new AdminEmailVerificationError('not_found', 'User not found.'),
@@ -108,7 +111,10 @@ export const mintAdminEmailVerificationUrl = Effect.fn(
 			),
 		)
 	}
-	const existingRow = yield* loadAdminUserRowByStableUserId(input.db, existing.stableUserId)
+	const existingRow = yield* loadAdminUserRowByStableUserId(
+		input.db,
+		existing.stableUserId,
+	)
 	if (!existingRow) {
 		return yield* Effect.fail(
 			new AdminEmailVerificationError('not_found', 'User not found.'),

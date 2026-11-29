@@ -122,9 +122,9 @@ export const finalizePublishedEntitySource = Effect.fn(
 	// this write succeeds and D1 advances.
 	if (hasPublishedRuntimeArtifacts(input.env)) {
 		const { written } = yield* work.writeSnapshot({
-				source: input.source,
-				publishedCommit: input.publishedCommit,
-			})
+			source: input.source,
+			publishedCommit: input.publishedCommit,
+		})
 		wrotePublishedSnapshot = written
 	}
 	// Before the new code serves.
@@ -149,11 +149,11 @@ export const finalizePublishedEntitySource = Effect.fn(
 		})
 		const profile = publisherId
 			? yield* work.reconcilePackageAppProfile({
-						source: input.source,
-						publishedCommit: input.publishedCommit,
-						publisherId,
-						baseUrl: input.baseUrl ?? input.source.source_root,
-					})
+					source: input.source,
+					publishedCommit: input.publishedCommit,
+					publisherId,
+					baseUrl: input.baseUrl ?? input.source.source_root,
+				})
 			: null
 		if (profile?.status === 'missing') {
 			return yield* Effect.fail(
@@ -268,16 +268,17 @@ export const finalizePublishedEntitySource = Effect.fn(
 	let stamped = false
 	if (wrotePublishedSnapshot) {
 		yield* work.storeCredentialNeeds({
-				source: input.source,
-				publishedCommit: input.publishedCommit,
-			})
+			source: input.source,
+			publishedCommit: input.publishedCommit,
+		})
 		const stampResult = yield* work.storeCredentialStamp({
-					source: input.source,
-					publishedCommit: input.publishedCommit,
-				})
+			source: input.source,
+			publishedCommit: input.publishedCommit,
+		})
 		stamped = stampResult.stamped
 	}
-	yield* work.refreshProjection({
+	yield* work
+		.refreshProjection({
 			source: input.source,
 			baseUrl: input.baseUrl ?? input.source.source_root,
 			rebuildArtifacts: input.rebuildPackageArtifacts ?? true,
@@ -288,38 +289,39 @@ export const finalizePublishedEntitySource = Effect.fn(
 			// new publish, so it writes no audit row.
 			writeAudit: previousPublishedCommit !== input.publishedCommit,
 			auditUserId: input.actorUserId ?? null,
-		}).pipe(
-		Effect.catch((projectionError) =>
-			Effect.gen(function* () {
-				yield* revertEntitySourcePublishedCommitTo(input.env.APP_DB, {
-					id: input.source.id,
-					userId: input.source.user_id,
-					failedCommit: input.publishedCommit,
-					previousCommit: previousPublishedCommit,
-					manifestPath: input.source.manifest_path,
-					sourceRoot: input.source.source_root,
-					externalCheckUntil: input.source.external_check_until,
-				}).pipe(
-					// A commit-keyed orphan is harmless; another finalize may advertise it.
-					Effect.catch((revertError) => {
-						Sentry.captureException(revertError, {
-							tags: {
-								scope:
-									'repo.publishFromExternalRef.revert-after-projection-failure',
-							},
-							extra: {
-								sourceId: input.source.id,
-								previousPublishedCommit,
-								attemptedPublishedCommit: input.publishedCommit,
-							},
-						})
-						return Effect.void
-					}),
-				)
-				return yield* Effect.fail(projectionError)
-			}),
-		),
-	)
+		})
+		.pipe(
+			Effect.catch((projectionError) =>
+				Effect.gen(function* () {
+					yield* revertEntitySourcePublishedCommitTo(input.env.APP_DB, {
+						id: input.source.id,
+						userId: input.source.user_id,
+						failedCommit: input.publishedCommit,
+						previousCommit: previousPublishedCommit,
+						manifestPath: input.source.manifest_path,
+						sourceRoot: input.source.source_root,
+						externalCheckUntil: input.source.external_check_until,
+					}).pipe(
+						// A commit-keyed orphan is harmless; another finalize may advertise it.
+						Effect.catch((revertError) => {
+							Sentry.captureException(revertError, {
+								tags: {
+									scope:
+										'repo.publishFromExternalRef.revert-after-projection-failure',
+								},
+								extra: {
+									sourceId: input.source.id,
+									previousPublishedCommit,
+									attemptedPublishedCommit: input.publishedCommit,
+								},
+							})
+							return Effect.void
+						}),
+					)
+					return yield* Effect.fail(projectionError)
+				}),
+			),
+		)
 	const listingBaseUrl = input.baseUrl ?? input.source.source_root
 	// Best-effort: an active community listing must follow the runtime pin.
 	// Failures must not unwind an otherwise successful publish — the scheduled
@@ -408,18 +410,18 @@ function resolveFinalizeWork(
 
 export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 	function* (input: {
-	env: Env
-	sourceId: string
-	userId: OwnerId
-	newCommit: string
-	isFastForward(input: {
-		previousCommit: string
-	}): Effect.Effect<boolean, unknown>
+		env: Env
+		sourceId: string
+		userId: OwnerId
+		newCommit: string
+		isFastForward(input: {
+			previousCommit: string
+		}): Effect.Effect<boolean, unknown>
 		/**
 		 * Drop ephemeral clone `.git` objects after ancestry is settled and before
 		 * checks, so pack + inflated objects do not stack on the check/staging heap.
 		 */
-	releaseCloneGitObjects?: () => Effect.Effect<void, unknown>
+		releaseCloneGitObjects?: () => Effect.Effect<void, unknown>
 		allowForce?: boolean
 		destructiveOverwriteConfirmed?: boolean
 		/** Inline checks only; ignored when `work` is set. */
@@ -543,19 +545,19 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 		// no approval link is ever issued for a commit that cannot publish.
 		const checks = input.work
 			? yield* input.work!.runChecks({
-						mode: 'authoring',
-						manifestPath: source.manifest_path,
-						sourceRoot: source.source_root || '/',
-						baseUrl: input.baseUrl,
-						sourceId: source.id,
-						...(input.expectedPackageScope !== undefined
-							? { expectedPackageScope: input.expectedPackageScope }
-							: {}),
-						...(deferBundleCheckToRebuild
-							? { deferBundleCheckToRebuild: true }
-							: {}),
-						...(input.uploadedBuildId ? { typecheckRanOffWorker: true } : {}),
-					})
+					mode: 'authoring',
+					manifestPath: source.manifest_path,
+					sourceRoot: source.source_root || '/',
+					baseUrl: input.baseUrl,
+					sourceId: source.id,
+					...(input.expectedPackageScope !== undefined
+						? { expectedPackageScope: input.expectedPackageScope }
+						: {}),
+					...(deferBundleCheckToRebuild
+						? { deferBundleCheckToRebuild: true }
+						: {}),
+					...(input.uploadedBuildId ? { typecheckRanOffWorker: true } : {}),
+				})
 			: yield* runAuthoringPublishChecks({
 					workspace: yield* requireInlineWorkspace(input.workspace),
 					manifestPath: input.manifestPath ?? source.manifest_path,
@@ -617,14 +619,15 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 						}),
 				publishedFilesSourceRoot: source.source_root,
 			})
-		const { secretMountCompat, allowedPackagesPublishNotice } = yield* work.loadNotices({
-					source,
-					nextCommit: input.newCommit,
-					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
-					...(checks.manifest?.kody?.credentials
-						? { slots: checks.manifest.kody.credentials }
-						: {}),
-				})
+		const { secretMountCompat, allowedPackagesPublishNotice } =
+			yield* work.loadNotices({
+				source,
+				nextCommit: input.newCommit,
+				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
+				...(checks.manifest?.kody?.credentials
+					? { slots: checks.manifest.kody.credentials }
+					: {}),
+			})
 		const publishNotices = {
 			...(secretMountCompat ? { secret_mount_compat: secretMountCompat } : {}),
 			...(allowedPackagesPublishNotice
@@ -690,18 +693,18 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 			input.credentialNeedsApproved === true
 				? null
 				: yield* work.requireApproval({
-							source,
-							pendingCommit: input.newCommit,
-							requestedByUserId: input.requestedByUserId,
-							pausedExternalPublish: {
-								allowForce: input.allowForce === true,
-								destructiveOverwriteConfirmed:
-									input.destructiveOverwriteConfirmed === true,
-								...(input.uploadedBuildId
-									? { uploadedBuildId: input.uploadedBuildId }
-									: {}),
-							},
-						})
+						source,
+						pendingCommit: input.newCommit,
+						requestedByUserId: input.requestedByUserId,
+						pausedExternalPublish: {
+							allowForce: input.allowForce === true,
+							destructiveOverwriteConfirmed:
+								input.destructiveOverwriteConfirmed === true,
+							...(input.uploadedBuildId
+								? { uploadedBuildId: input.uploadedBuildId }
+								: {}),
+						},
+					})
 		if (approval) {
 			return {
 				status: 'approval_required',

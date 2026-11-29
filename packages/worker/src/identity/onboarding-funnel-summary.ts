@@ -44,17 +44,17 @@ export const loadOnboardingFunnelSummary = Effect.fn(
 		const [days7Rows, days28Rows] = yield* Effect.all(
 			[
 				queryAnalyticsEngineSql<FunnelCountRow>({
-							accountId,
-							apiToken,
-							baseUrl,
-							query: onboardingFunnelCountQuery({ dataset, days: 7 }),
-						}),
+					accountId,
+					apiToken,
+					baseUrl,
+					query: onboardingFunnelCountQuery({ dataset, days: 7 }),
+				}),
 				queryAnalyticsEngineSql<FunnelCountRow>({
-							accountId,
-							apiToken,
-							baseUrl,
-							query: onboardingFunnelCountQuery({ dataset, days: 28 }),
-						}),
+					accountId,
+					apiToken,
+					baseUrl,
+					query: onboardingFunnelCountQuery({ dataset, days: 28 }),
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)

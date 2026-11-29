@@ -39,7 +39,10 @@ export const loadAdminSessionInsights = createServerFn({
 				forbidden: false as const,
 				payload: yield* Effect.gen(function* () {
 					const effectValue1 = yield* Clock.currentTimeMillis
-					return yield* loadAdminSessionInsights(bindings.APP_DB, new Date(effectValue1))
+					return yield* loadAdminSessionInsights(
+						bindings.APP_DB,
+						new Date(effectValue1),
+					)
 				}),
 				head,
 			}
@@ -68,7 +71,11 @@ export const markAdminSessionPatternFixed = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* markAdminSessionPatternFixed({ request, env, fields: data })
+						return yield* markAdminSessionPatternFixed({
+							request,
+							env,
+							fields: data,
+						})
 					}),
 				)
 			}),
@@ -90,7 +97,11 @@ export const retireAdminSessionCategory = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, ({ request, env }) =>
 					Effect.gen(function* () {
-						return yield* retireAdminSessionCategory({ request, env, fields: data })
+						return yield* retireAdminSessionCategory({
+							request,
+							env,
+							fields: data,
+						})
 					}),
 				)
 			}),

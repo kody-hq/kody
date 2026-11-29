@@ -52,13 +52,13 @@ export const loadEmailList = createServerFn({ method: 'GET' })
 				const result = yield* unlessEmailReadMissing(() =>
 					Effect.gen(function* () {
 						return yield* readAccountEmailData({
-								env: bindings,
-								user,
-								query: data.query,
-								view: data.view,
-								page: data.page,
-								pageSize: data.pageSize,
-							})
+							env: bindings,
+							user,
+							query: data.query,
+							view: data.view,
+							page: data.page,
+							pageSize: data.pageSize,
+						})
 					}),
 				)
 				if ('missingGrant' in result) return result
@@ -100,10 +100,10 @@ export const loadEmailDetail = createServerFn({ method: 'GET' })
 				const detail = yield* unlessEmailReadMissing(() =>
 					Effect.gen(function* () {
 						return yield* loadAccountEmailDetail({
-								env: bindings,
-								user,
-								messageId: data.messageId,
-							})
+							env: bindings,
+							user,
+							messageId: data.messageId,
+						})
 					}),
 				)
 				// The list result carries the missing-grant state for the page.
@@ -132,11 +132,11 @@ export const loadEmailDestinations = createServerFn({ method: 'GET' }).handler(
 				)
 				return buildEmailDestinationsLoaderData(
 					yield* listEmailNotificationDestinations({
-							db: bindings.APP_DB,
-							dbUserId: user.userId,
-							accountEmail: user.email,
-							accountEmailVerified: user.emailVerified,
-						}),
+						db: bindings.APP_DB,
+						dbUserId: user.userId,
+						accountEmail: user.email,
+						accountEmailVerified: user.emailVerified,
+					}),
 				)
 			}),
 		),

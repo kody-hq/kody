@@ -103,10 +103,10 @@ export const loadAgentClaimPage = createServerFn({ method: 'GET' })
 					}
 				}
 				const lookup = yield* lookupAgentClaim({
-						env,
-						user: { personId: user.mcpUser.userId, email: user.email },
-						attemptToken,
-					})
+					env,
+					user: { personId: user.mcpUser.userId, email: user.email },
+					attemptToken,
+				})
 				if (lookup.kind === 'not_found') return { kind: 'not_found' }
 				if (lookup.kind === 'email_mismatch') {
 					return {

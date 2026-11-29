@@ -116,7 +116,11 @@ export const providerObjectStore = Effect.fn('files.providerObjectStore')(
 				).pipe(Effect.mapError(outboundCause))
 			: null
 		const binding = person
-			? yield* loadLiveOrgBindingForOrg(env.APP_DB, person.stable_user_id, ownerId)
+			? yield* loadLiveOrgBindingForOrg(
+					env.APP_DB,
+					person.stable_user_id,
+					ownerId,
+				)
 			: null
 		if (
 			!person ||
@@ -140,20 +144,20 @@ export const providerObjectStore = Effect.fn('files.providerObjectStore')(
 			scopes: ['secret:use'],
 		})
 		const resolved = yield* resolveCredential({
-					env,
-					orgId: ownerId,
-					actor,
-					baseUrl: 'https://kody.codes',
-					auditDetails: { storageConnectionId: config.id },
-					credential: {
-						use: 'secret',
-						orgOnly: true,
-						name: credential.name,
-						scope: 'user',
-						storageContext: { sessionId: null, appId: null },
-						requestHost: endpoint.host,
-					},
-				})
+			env,
+			orgId: ownerId,
+			actor,
+			baseUrl: 'https://kody.codes',
+			auditDetails: { storageConnectionId: config.id },
+			credential: {
+				use: 'secret',
+				orgOnly: true,
+				name: credential.name,
+				scope: 'user',
+				storageContext: { sessionId: null, appId: null },
+				requestHost: endpoint.host,
+			},
+		})
 		if (
 			!resolved.found ||
 			resolved.credentialId !== config.credentialId ||

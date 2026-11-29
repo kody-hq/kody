@@ -42,9 +42,9 @@ export const isAllowedPackagesSafetyWindowActive = Effect.fn(
 	}
 	return yield* Effect.gen(function* () {
 		return yield* isFeatureGloballyEnabled(
-				input.db,
-				credentialAllowedPackagesSafetyWindowFlagKey,
-			)
+			input.db,
+			credentialAllowedPackagesSafetyWindowFlagKey,
+		)
 	}).pipe(
 		Effect.catchCauseIf(
 			(cause) => !Cause.hasInterruptsOnly(cause),

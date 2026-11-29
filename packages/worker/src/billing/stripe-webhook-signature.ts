@@ -132,9 +132,7 @@ export const verifyStripeWebhookSignature = Effect.fn(
 
 	let matched = false
 	for (const candidate of parsed.v1Signatures) {
-		if (
-			yield* timingSafeEqualString(expected, candidate)
-		) {
+		if (yield* timingSafeEqualString(expected, candidate)) {
 			matched = true
 			break
 		}

@@ -163,13 +163,13 @@ const assertHttpApplyDestinationApproved: (input: {
 		const tryExit = yield* Effect.exit(
 			Effect.gen(function* () {
 				const gate = yield* requireWebhookApplyDestinationGrantOrPending({
-							env: input.env,
-							userId: input.userId,
-							orgSlug: input.orgSlug,
-							handle: input.handle,
-							destination: input.destination,
-							baseUrl: input.baseUrl,
-						})
+					env: input.env,
+					userId: input.userId,
+					orgSlug: input.orgSlug,
+					handle: input.handle,
+					destination: input.destination,
+					baseUrl: input.baseUrl,
+				})
 				if (gate.status === 'granted') {
 					return { credentialId: gate.credentialId }
 				}
@@ -247,17 +247,17 @@ export const webhookUrlApplyCapability = defineDomainCapability(
 					baseUrl: ctx.callerContext.baseUrl,
 				})
 				const applied = yield* applyWebhookUrlForUser({
-						env: ctx.env,
-						request: requireMcpRequest(ctx.callerContext),
-						userId,
-						email: user.email,
-						username: user.username,
-						handle: args.handle,
-						destination: toApplyDestination(args.destination),
-						requestUrl: ctx.callerContext.baseUrl,
-						waitUntil: ctx.waitUntil,
-						expectedAuthCredentialId: approved.credentialId,
-					})
+					env: ctx.env,
+					request: requireMcpRequest(ctx.callerContext),
+					userId,
+					email: user.email,
+					username: user.username,
+					handle: args.handle,
+					destination: toApplyDestination(args.destination),
+					requestUrl: ctx.callerContext.baseUrl,
+					waitUntil: ctx.waitUntil,
+					expectedAuthCredentialId: approved.credentialId,
+				})
 				return toAppliedWebhookCapability(applied)
 			})
 		},

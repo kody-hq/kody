@@ -73,12 +73,12 @@ export const billingManageLinkCapability = defineDomainCapability(
 					runtimeCallerErrorMessage,
 				)
 				const access = yield* resolveBillingOrgAccess({
-						env: ctx.env,
-						userId: user.userId,
-						requestForOrg: (binding) =>
-							binding.org.id === request.org.id ? request : null,
-						org: args.org ?? request.org.slug,
-					})
+					env: ctx.env,
+					userId: user.userId,
+					requestForOrg: (binding) =>
+						binding.org.id === request.org.id ? request : null,
+					org: args.org ?? request.org.slug,
+				})
 				if (!access.ok) return { ok: false as const, reason: access.reason }
 				const { slug } = access
 				return {

@@ -42,11 +42,11 @@ export const mcpServerRemoveCapability = defineDomainCapability(
 				})
 				yield* authorizeMcpServer(ctx, 'integration:delete', setting)
 				const removed = yield* deleteMcpServer({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						id: setting.id,
-						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					id: setting.id,
+					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+				})
 				return {
 					removed,
 					id: setting.id,

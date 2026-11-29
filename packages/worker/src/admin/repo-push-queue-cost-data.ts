@@ -316,17 +316,17 @@ export const loadRepoPushQueueCost = Effect.fn(
 	}
 	const tried2 = yield* Effect.gen(function* () {
 		const rows = yield* queryAnalyticsEngineSql<RepoPushQueueCostAnalyticsRow>({
-				accountId,
-				apiToken,
-				baseUrl:
-					input.env.CLOUDFLARE_API_BASE_URL?.trim() ||
-					'https://api.cloudflare.com',
-				query: buildRepoPushQueueCostQuery({
-					dataset: resolveUsageEventsDataset(input.env),
-					startDay: window.startDay,
-					nextDay: window.nextDay,
-				}),
-			})
+			accountId,
+			apiToken,
+			baseUrl:
+				input.env.CLOUDFLARE_API_BASE_URL?.trim() ||
+				'https://api.cloudflare.com',
+			query: buildRepoPushQueueCostQuery({
+				dataset: resolveUsageEventsDataset(input.env),
+				startDay: window.startDay,
+				nextDay: window.nextDay,
+			}),
+		})
 		return {
 			done: true as const,
 			value: {

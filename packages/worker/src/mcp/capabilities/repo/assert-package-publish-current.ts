@@ -14,9 +14,9 @@ export const assertPackagePublishCurrent = Effect.fn(
 	commit: string
 }) {
 	const source = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
-			id: input.sourceId,
-			userId: input.userId,
-		})
+		id: input.sourceId,
+		userId: input.userId,
+	})
 	if (
 		source?.published_commit !== input.commit ||
 		(source.serving_commit !== input.commit &&

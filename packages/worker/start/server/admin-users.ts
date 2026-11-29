@@ -49,14 +49,14 @@ export const loadAdminUsers = createServerFn({ method: 'GET' })
 				return {
 					forbidden: false as const,
 					payload: yield* readAdminUsersData(bindings, {
-							query: data.query,
-							role: data.role,
-							verification: data.verification,
-							status: data.status,
-							pageSize: data.pageSize,
-							selectedStableUserId: data.selectedStableUserId,
-							page: 1,
-						}),
+						query: data.query,
+						role: data.role,
+						verification: data.verification,
+						status: data.status,
+						pageSize: data.pageSize,
+						selectedStableUserId: data.selectedStableUserId,
+						page: 1,
+					}),
 					head,
 				}
 			}),

@@ -39,9 +39,7 @@ export const selectCredentialNeedEnforcementScope = Effect.fn(
 				orgIds,
 				(orgId) =>
 					Effect.gen(function* () {
-						return (yield* isPersonalOrg(db, orgId))
-							? orgId
-							: null
+						return (yield* isPersonalOrg(db, orgId)) ? orgId : null
 					}),
 				{ concurrency: 'unbounded' },
 			).pipe(Effect.map((ids) => new Set(ids.filter((id) => id !== null)))),

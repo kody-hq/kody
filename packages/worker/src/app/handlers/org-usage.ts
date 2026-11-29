@@ -53,10 +53,10 @@ const resolveOrgUsageAccess = Effect.fn('org-usage.resolveOrgUsageAccess')(
 		permission: Extract<OrgPermission, 'billing:read' | 'billing:write'>
 	}): Effect.fn.Return<OrgUsageAccess, unknown> {
 		const resolution = yield* loadOrgBindingForSlug(
-					input.env.APP_DB,
-					input.user.mcpUser.userId,
-					input.orgSlug,
-				)
+			input.env.APP_DB,
+			input.user.mcpUser.userId,
+			input.orgSlug,
+		)
 		if (!resolution || resolution.org.id !== input.user.request.org.id) {
 			return {
 				ok: false as const,
@@ -67,9 +67,9 @@ const resolveOrgUsageAccess = Effect.fn('org-usage.resolveOrgUsageAccess')(
 		const slug = resolution.org.slug ?? input.user.username
 		const outcome1 = yield* Effect.gen(function* () {
 			yield* authorize(
-					{ env: input.env, request: input.user.request },
-					input.permission,
-				)
+				{ env: input.env, request: input.user.request },
+				input.permission,
+			)
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -132,11 +132,11 @@ export const completeOrgCreditTopUp = Effect.fn(
 		yield* Effect.gen(function* () {
 			const argument1 = new Date(yield* Clock.currentTimeMillis)
 			return yield* applyCreditTopUpFromCheckoutSession({
-						env,
-						sessionId: input.sessionId.trim(),
-						expectedOrgId: access.org.id,
-						now: argument1,
-					})
+				env,
+				sessionId: input.sessionId.trim(),
+				expectedOrgId: access.org.id,
+				now: argument1,
+			})
 		})
 		query = { credits: 'added' }
 	}).pipe(
@@ -189,12 +189,12 @@ export const loadOrgUsagePageResult = Effect.fn(
 			error: access.error,
 		}
 	const payload = yield* loadAccountUsageData({
-				env,
-				userId: user.userId,
-				org: access.org,
-				notice: readMessage(creditsNoticeMessages, input.credits),
-				error: readMessage(creditsErrorMessages, input.error),
-			})
+		env,
+		userId: user.userId,
+		org: access.org,
+		notice: readMessage(creditsNoticeMessages, input.credits),
+		error: readMessage(creditsErrorMessages, input.error),
+	})
 	if (!payload)
 		return {
 			kind: 'denied' as const,

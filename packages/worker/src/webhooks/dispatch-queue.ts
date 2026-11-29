@@ -333,22 +333,21 @@ export const handleWebhookDispatchQueue = Effect.fn(
 	'webhooks.dispatch-queue.handleWebhookDispatchQueue',
 )(function* (batch: MessageBatch<unknown>, env: Env) {
 	yield* settleQueueBatch({
-			consumer: 'webhook-dispatch',
-			messages: batch.messages,
-			failureRetryDelaySeconds: webhookDispatchRetryDelaySeconds,
-			decide: (queueMessage) =>
-				runEdge(decideWebhookDispatch(queueMessage, env)),
-			onDecideFailure: (queueMessage, error) =>
-				runEdge(
-					Effect.sync(() => {
-						reportConsumerError('webhook-dispatch-decide-failed', {
-							queueMessageId: queueMessage.id,
-							error,
-						})
-						return retryDispatch
-					}),
-				),
-		})
+		consumer: 'webhook-dispatch',
+		messages: batch.messages,
+		failureRetryDelaySeconds: webhookDispatchRetryDelaySeconds,
+		decide: (queueMessage) => runEdge(decideWebhookDispatch(queueMessage, env)),
+		onDecideFailure: (queueMessage, error) =>
+			runEdge(
+				Effect.sync(() => {
+					reportConsumerError('webhook-dispatch-decide-failed', {
+						queueMessageId: queueMessage.id,
+						error,
+					})
+					return retryDispatch
+				}),
+			),
+	})
 })
 
 const decideWebhookDispatch = Effect.fn(
@@ -510,10 +509,10 @@ const payloadMissing = Effect.fn('webhooks.dispatch-queue.payloadMissing')(
 		const existingResult = yield* withDeadline(
 			runLogDeadline('read run record'),
 			getRunRecord({
-					env,
-					userId: message.endpoint.userId,
-					runId: message.deliveryId,
-				}),
+				env,
+				userId: message.endpoint.userId,
+				runId: message.deliveryId,
+			}),
 		).pipe(
 			Effect.map((value) => ({ ok: true as const, value })),
 			Effect.catch((error) => {

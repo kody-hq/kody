@@ -70,7 +70,10 @@ export const communityProfileUpdateCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
-				const socialRow = yield* getUserSocialRowByStableId(ctx.env.APP_DB, user.userId)
+				const socialRow = yield* getUserSocialRowByStableId(
+					ctx.env.APP_DB,
+					user.userId,
+				)
 				if (!socialRow) {
 					return yield* Effect.fail(
 						new Error(
@@ -80,18 +83,18 @@ export const communityProfileUpdateCapability = defineDomainCapability(
 				}
 
 				yield* updateCommunityProfile({
-						env: ctx.env,
-						numericUserId: socialRow.id,
-						displayName: args.display_name,
-						bio: args.bio,
-						visibility: args.visibility,
-					})
+					env: ctx.env,
+					numericUserId: socialRow.id,
+					displayName: args.display_name,
+					bio: args.bio,
+					visibility: args.visibility,
+				})
 
 				const profile = yield* getCommunityProfileByStableId({
-						env: ctx.env,
-						stableUserId: user.userId,
-						includePrivate: true,
-					})
+					env: ctx.env,
+					stableUserId: user.userId,
+					includePrivate: true,
+				})
 				if (!profile) {
 					return yield* Effect.fail(
 						new Error('Community profile not found after update.'),

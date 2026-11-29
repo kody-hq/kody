@@ -76,7 +76,10 @@ export const updateOrganizationMemberCreation = createServerFn({
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* updateOrganizationMemberCreation({ ...context, ...data }),
+								yield* updateOrganizationMemberCreation({
+									...context,
+									...data,
+								}),
 							)
 						}),
 				)
@@ -138,7 +141,10 @@ export const updateOrganizationSessionAnalytics = createServerFn({
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* updateOrganizationSessionAnalytics({ ...context, ...data }),
+								yield* updateOrganizationSessionAnalytics({
+									...context,
+									...data,
+								}),
 							)
 						}),
 				)
@@ -337,10 +343,10 @@ export const saveOrganizationAvatar = createServerFn({ method: 'POST' })
 					Effect.gen(function* () {
 						return requireOperationResult(
 							yield* saveOrganizationPhoto({
-									...context,
-									orgSlug,
-									avatar: avatar instanceof File ? avatar : null,
-								}),
+								...context,
+								orgSlug,
+								avatar: avatar instanceof File ? avatar : null,
+							}),
 						)
 					}),
 				)
@@ -384,7 +390,10 @@ export const deleteOrganizationSessionInsights = createServerFn({
 					(context) =>
 						Effect.gen(function* () {
 							return requireOperationResult(
-								yield* deleteOrganizationSessionInsights({ ...context, ...data }),
+								yield* deleteOrganizationSessionInsights({
+									...context,
+									...data,
+								}),
 							)
 						}),
 				)

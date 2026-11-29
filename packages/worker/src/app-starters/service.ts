@@ -209,10 +209,10 @@ const inspectStarterPackage = Effect.fn(
 ) {
 	const { files, packageJson } = yield* Effect.gen(function* () {
 		const published = yield* loadPublishedEntitySource({
-				env,
-				userId: savedPackage.userId,
-				sourceId: savedPackage.sourceId,
-			})
+			env,
+			userId: savedPackage.userId,
+			sourceId: savedPackage.sourceId,
+		})
 		const parsed = yield* Effect.try({
 			try: () =>
 				JSON.parse(published.files['package.json'] ?? 'null') as unknown,
@@ -282,9 +282,9 @@ const inspectStarterPackage = Effect.fn(
 		}
 	}
 	const listing = yield* getCommunityListingByOwnerAndPackage(env.APP_DB, {
-				ownerUserId: savedPackage.userId,
-				packageId: savedPackage.id,
-			})
+		ownerUserId: savedPackage.userId,
+		packageId: savedPackage.id,
+	})
 	const listingId = listing?.status === 'active' ? listing.id : null
 	checks.push({
 		id: 'listing',
@@ -316,9 +316,9 @@ const loadEntries = Effect.fn('app-starters.service.loadEntries')(function* (
 	if (rows.length === 0) return [] as Array<AppStarterEntry>
 	const org = yield* loadStarterOrg(env)
 	const packages = yield* listSavedPackagesByIds(env.APP_DB, {
-				userId: org.id,
-				packageIds: rows.map((row) => row.packageId),
-			})
+		userId: org.id,
+		packageIds: rows.map((row) => row.packageId),
+	})
 	const packagesById = new Map(packages.map((pkg) => [pkg.id, pkg]))
 	return yield* Effect.forEach(
 		rows,
@@ -436,9 +436,9 @@ const findStarterPackage = Effect.fn('app-starters.service.findStarterPackage')(
 		const packageName = yield* parseStarterPackageName(packageRef)
 		const org = yield* loadStarterOrg(env)
 		const savedPackage = yield* getSavedPackageByName(env.APP_DB, {
-					userId: org.id,
-					name: packageName,
-				})
+			userId: org.id,
+			name: packageName,
+		})
 		if (!savedPackage) {
 			return yield* Effect.fail(
 				new AppStarterError(`${packageName} was not found.`, 404),

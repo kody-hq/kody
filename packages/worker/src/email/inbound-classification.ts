@@ -27,10 +27,10 @@ export const resolveInboundEmailClassification = Effect.fn(
 		: null
 	const ruleMatch = senderAddress
 		? yield* evaluateEmailSenderRules({
-					db: input.db,
-					userId: input.userId,
-					senderAddress,
-				})
+				db: input.db,
+				userId: input.userId,
+				senderAddress,
+			})
 		: null
 
 	if (ruleMatch) {

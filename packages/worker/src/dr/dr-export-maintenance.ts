@@ -66,42 +66,42 @@ export const handleDrExportRequest = Effect.fn(
 	s3?: DrBackupS3Client,
 ): Effect.fn.Return<Response, unknown> {
 	return yield* handleSecretMaintenanceRequest({
-			request,
-			secret: env.DR_RESTORE_SECRET,
-			notConfiguredMessage: 'DR export maintenance is not configured',
-			run: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const body = (yield* outbound(
-							'dr-export-maintenance.requestJson',
-							() => request.json(),
-							{ timeout: requestBodyTimeout },
-						).pipe(
-							Effect.mapError(
-								() =>
-									new MaintenanceFailureError('Request body must be JSON', {
-										ticks: [],
-									}),
-							),
-						)) as { day?: unknown; maxTicks?: unknown }
-						const day = parseDay(body.day)
-						const maxTicks = parseMaxTicks(body.maxTicks)
-						const ticks: Array<DrExportTickResult> = []
-						for (let tick = 0; tick < maxTicks; tick += 1) {
-							const result = yield* runDrExportTick({ env, day, s3 })
-							ticks.push(result)
-							if (result.summaryWritten || result.skipped) break
-						}
-						const last = ticks[ticks.length - 1]!
-						return {
-							day,
-							summaryWritten: last.summaryWritten,
-							phase: last.phase,
-							skipped: last.skipped,
-							...(last.reason ? { reason: last.reason } : {}),
-							ticks,
-						}
-					}),
-				),
-		})
+		request,
+		secret: env.DR_RESTORE_SECRET,
+		notConfiguredMessage: 'DR export maintenance is not configured',
+		run: () =>
+			runEdge(
+				Effect.gen(function* () {
+					const body = (yield* outbound(
+						'dr-export-maintenance.requestJson',
+						() => request.json(),
+						{ timeout: requestBodyTimeout },
+					).pipe(
+						Effect.mapError(
+							() =>
+								new MaintenanceFailureError('Request body must be JSON', {
+									ticks: [],
+								}),
+						),
+					)) as { day?: unknown; maxTicks?: unknown }
+					const day = parseDay(body.day)
+					const maxTicks = parseMaxTicks(body.maxTicks)
+					const ticks: Array<DrExportTickResult> = []
+					for (let tick = 0; tick < maxTicks; tick += 1) {
+						const result = yield* runDrExportTick({ env, day, s3 })
+						ticks.push(result)
+						if (result.summaryWritten || result.skipped) break
+					}
+					const last = ticks[ticks.length - 1]!
+					return {
+						day,
+						summaryWritten: last.summaryWritten,
+						phase: last.phase,
+						skipped: last.skipped,
+						...(last.reason ? { reason: last.reason } : {}),
+						ticks,
+					}
+				}),
+			),
+	})
 })

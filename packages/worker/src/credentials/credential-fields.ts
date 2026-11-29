@@ -437,31 +437,31 @@ export const updateCredentialFields = Effect.fn(
 		details.placement = { before: before.placement, after: placement }
 	}
 	yield* runAppDbBatchWithOrgAudit({
-			appDb: input.db,
-			audit: input.audit,
-			statements: [
-				statement,
-				...(setsPlacement && input.ownerOptIn
-					? [
-							ownerFillPlacementOptInStatement({
-								db: input.db,
-								credentialId: credential.id,
-								optIn:
-									input.ownerOptIn === true
-										? fillPlacementOptInFromPlacement(placement)
-										: input.ownerOptIn,
-							}),
-						]
-					: []),
-			],
-			event: {
-				orgId: input.orgId,
-				action: 'credential.fields_updated',
-				resourceType: 'credential',
-				resourceId: credential.id,
-				details,
-			},
-		})
+		appDb: input.db,
+		audit: input.audit,
+		statements: [
+			statement,
+			...(setsPlacement && input.ownerOptIn
+				? [
+						ownerFillPlacementOptInStatement({
+							db: input.db,
+							credentialId: credential.id,
+							optIn:
+								input.ownerOptIn === true
+									? fillPlacementOptInFromPlacement(placement)
+									: input.ownerOptIn,
+						}),
+					]
+				: []),
+		],
+		event: {
+			orgId: input.orgId,
+			action: 'credential.fields_updated',
+			resourceType: 'credential',
+			resourceId: credential.id,
+			details,
+		},
+	})
 	return { credential, provider, inject, placement }
 })
 

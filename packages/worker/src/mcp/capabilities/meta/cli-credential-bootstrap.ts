@@ -192,30 +192,28 @@ export const cliCredentialBootstrapCapability = defineDomainCapability(
 				const orgBoundParent =
 					parentToken?.org_binding === 'org' ? parentToken : undefined
 				return yield* mintCliCredentialBootstrap({
-						db: ctx.env.APP_DB,
-						// person-keyed (not personal org): api_tokens.user_id is the person
-						userId: personalOrgId(user.userId),
-						orgId: orgBoundParent
-							? orgBoundParent.org_id
-							: (ctx.callerContext.request?.org.id ??
-								personalOrgIdForPerson(user)),
-						...(orgBoundParent ? { orgBinding: 'org' as const } : {}),
-						...(input.name === undefined ? {} : { name: input.name }),
-						...(input.scopes === undefined ? {} : { scopes: input.scopes }),
-						...(input.lifetime === undefined
-							? {}
-							: { lifetime: input.lifetime }),
-						...(input.idle_ttl_seconds === undefined
-							? {}
-							: { idleTtlSeconds: input.idle_ttl_seconds }),
-						...(input.max_lifetime_seconds === undefined
-							? {}
-							: { maxLifetimeSeconds: input.max_lifetime_seconds }),
-						...(input.redeem_ttl_seconds === undefined
-							? {}
-							: { redeemTtlSeconds: input.redeem_ttl_seconds }),
-						...(parent ? { parent } : {}),
-					})
+					db: ctx.env.APP_DB,
+					// person-keyed (not personal org): api_tokens.user_id is the person
+					userId: personalOrgId(user.userId),
+					orgId: orgBoundParent
+						? orgBoundParent.org_id
+						: (ctx.callerContext.request?.org.id ??
+							personalOrgIdForPerson(user)),
+					...(orgBoundParent ? { orgBinding: 'org' as const } : {}),
+					...(input.name === undefined ? {} : { name: input.name }),
+					...(input.scopes === undefined ? {} : { scopes: input.scopes }),
+					...(input.lifetime === undefined ? {} : { lifetime: input.lifetime }),
+					...(input.idle_ttl_seconds === undefined
+						? {}
+						: { idleTtlSeconds: input.idle_ttl_seconds }),
+					...(input.max_lifetime_seconds === undefined
+						? {}
+						: { maxLifetimeSeconds: input.max_lifetime_seconds }),
+					...(input.redeem_ttl_seconds === undefined
+						? {}
+						: { redeemTtlSeconds: input.redeem_ttl_seconds }),
+					...(parent ? { parent } : {}),
+				})
 			})
 		},
 	},

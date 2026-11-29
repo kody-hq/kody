@@ -64,9 +64,9 @@ export const mcpServerListCapability = defineDomainCapability(
 				const [allSettings, hubSnapshot, scope] = yield* Effect.all(
 					[
 						listMcpServerSettings({
-								env: ctx.env,
-								userId: ownerIdFromCaller(ctx.callerContext),
-							}),
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
+						}),
 						loadMcpClientHubSnapshotOrNull({
 							env: ctx.env,
 							userId: ownerIdFromCaller(ctx.callerContext),
@@ -87,12 +87,12 @@ export const mcpServerListCapability = defineDomainCapability(
 								(server) => server.serverId === setting.id,
 							) ?? null
 						return persistMcpServerLastErrorIfChanged({
-								env: ctx.env,
-								userId: ownerIdFromCaller(ctx.callerContext),
-								id: setting.id,
-								state: snapshot?.state ?? 'disconnected',
-								lastError: snapshot?.lastError ?? null,
-							})
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
+							id: setting.id,
+							state: snapshot?.state ?? 'disconnected',
+							lastError: snapshot?.lastError ?? null,
+						})
 					},
 					{ concurrency: 'unbounded', discard: true },
 				)

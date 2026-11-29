@@ -110,45 +110,45 @@ export const refreshIntegrationTokenForPackage: (input: {
 		{ env },
 	)
 	yield* assertGuestCapabilityAllowed({
-			env,
-			callerContext,
-			capabilityName: integrationTokenRefreshCapability.name,
-			readOnly: false,
-			args: { name },
-		})
+		env,
+		callerContext,
+		capabilityName: integrationTokenRefreshCapability.name,
+		readOnly: false,
+		args: { name },
+	})
 	yield* authorizeSurface(
-			{ env, request: callerContext.request },
-			integrationTokenRefreshCapability.orgPermission,
-		)
+		{ env, request: callerContext.request },
+		integrationTokenRefreshCapability.orgPermission,
+	)
 	const user = requireMcpUser(callerContext)
 	const orgId = ownerIdFromCaller(callerContext)
 	// Webhook 401 retry shares integration-refresh and picks names
 	// that are not stamp keys. Only this capability is package code.
 	if (packageStamp?.packageId && orgId) {
 		yield* assertCredentialUsesDeclared({
-				env,
-				request: callerContext.request,
-				orgId,
-				packageId: packageStamp.packageId,
-				references: [{ use: 'integration', name }],
-			})
+			env,
+			request: callerContext.request,
+			orgId,
+			packageId: packageStamp.packageId,
+			references: [{ use: 'integration', name }],
+		})
 	}
 	{
 		const tryExit = yield* Effect.exit(
 			Effect.gen(function* () {
 				const result = yield* resolveCredential({
-						env,
-						orgId,
-						actor: callerContext.request,
-						packageStamp,
-						baseUrl: callerContext.baseUrl,
-						credential: {
-							use: 'integration-refresh',
-							name,
-							userEmail: user.email,
-							waitUntil: input.waitUntil,
-						},
-					})
+					env,
+					orgId,
+					actor: callerContext.request,
+					packageStamp,
+					baseUrl: callerContext.baseUrl,
+					credential: {
+						use: 'integration-refresh',
+						name,
+						userEmail: user.email,
+						waitUntil: input.waitUntil,
+					},
+				})
 				return {
 					ok: true as const,
 					refreshed: result.refreshed,

@@ -45,31 +45,31 @@ export const communityPublishCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = requireMcpUser(ctx.callerContext)
 				const owner = yield* resolvePackageOwnerContext(ctx.env, {
-						user,
-						request: requireMcpRequest(ctx.callerContext),
-					})
+					user,
+					request: requireMcpRequest(ctx.callerContext),
+				})
 				const existing = yield* getSavedPackageById(ctx.env.APP_DB, {
-						userId: owner.ownerUserId,
-						packageId: args.package_id,
-					})
+					userId: owner.ownerUserId,
+					packageId: args.package_id,
+				})
 				if (existing) {
 					yield* authorizePackageWrite(
-							{ env: ctx.env, request: ctx.callerContext.request },
-							{
-								id: existing.id,
-								userId: existing.userId,
-								label: existing.name,
-							},
-							'package:publish',
-						)
+						{ env: ctx.env, request: ctx.callerContext.request },
+						{
+							id: existing.id,
+							userId: existing.userId,
+							label: existing.name,
+						},
+						'package:publish',
+					)
 				}
 				const listing = yield* publishCommunityListing({
-						env: ctx.env,
-						baseUrl: ctx.callerContext.baseUrl,
-						userId: owner.ownerUserId,
-						actorUserId: owner.actorUserId,
-						packageId: args.package_id,
-					})
+					env: ctx.env,
+					baseUrl: ctx.callerContext.baseUrl,
+					userId: owner.ownerUserId,
+					actorUserId: owner.actorUserId,
+					packageId: args.package_id,
+				})
 				return toCommunityListingSummaryOutput(
 					listing,
 					ctx.callerContext.baseUrl,

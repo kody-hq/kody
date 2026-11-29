@@ -111,9 +111,9 @@ export const readEntitlementUsageSnapshot = Effect.fn(
 				includeStorageBytes: true,
 			}),
 			listUserStorageBucketEstimates({
-						env: input.env,
-						userId: input.usageUserId,
-					}),
+				env: input.env,
+				userId: input.usageUserId,
+			}),
 			Effect.all(
 				nonMeterResources.map(
 					Effect.fn('usage-snapshot.readResourceUsage')(function* (resource) {

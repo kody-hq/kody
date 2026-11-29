@@ -40,8 +40,8 @@ export const loadDiscord = createServerFn({ method: 'GET' }).handler(() =>
 			)
 			const bindings = getEnv(env)
 			const user = yield* readAuthenticatedAppUser(getRequest(), bindings, {
-					prefetchFeatureFlags: true,
-				})
+				prefetchFeatureFlags: true,
+			})
 			return yield* loadDiscordPageData({ env: bindings, userId: user?.userId })
 		}),
 	),

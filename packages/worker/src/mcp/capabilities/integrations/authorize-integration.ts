@@ -31,17 +31,17 @@ export const authorizeIntegration = Effect.fn(
 ) {
 	const request = requireMcpRequest(ctx.callerContext)
 	const credentialId = yield* findIntegrationCredentialId({
-			env: ctx.env,
-			userId: ownerIdFromCaller(ctx.callerContext),
-			name,
-		})
+		env: ctx.env,
+		userId: ownerIdFromCaller(ctx.callerContext),
+		name,
+	})
 	yield* authorize(
-			{ env: ctx.env, request },
-			permission,
-			credentialId
-				? credentialResource(request.org.id, { id: credentialId, name })
-				: missingCredentialResource(request.org.id, name),
-		)
+		{ env: ctx.env, request },
+		permission,
+		credentialId
+			? credentialResource(request.org.id, { id: credentialId, name })
+			: missingCredentialResource(request.org.id, name),
+	)
 })
 
 /**
@@ -52,18 +52,18 @@ export const authorizeIntegrationConnect = Effect.fn(
 	'integrations.authorize-integration.authorizeIntegrationConnect',
 )(function* (ctx: CapabilityContext, name: string) {
 	const credentialId = yield* findIntegrationCredentialId({
-			env: ctx.env,
-			userId: ownerIdFromCaller(ctx.callerContext),
-			name,
-		})
+		env: ctx.env,
+		userId: ownerIdFromCaller(ctx.callerContext),
+		name,
+	})
 	if (credentialId) {
 		yield* authorizeIntegration(ctx, 'integration:write', name)
 		return undefined
 	}
 	yield* authorize(
-			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-			'integration:create',
-		)
+		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+		'integration:create',
+	)
 })
 
 /** An MCP server's row id is its credential id. */
@@ -76,20 +76,20 @@ export const authorizeMcpServer = Effect.fn(
 ) {
 	const request = requireMcpRequest(ctx.callerContext)
 	yield* authorize(
-			{ env: ctx.env, request },
-			permission,
-			credentialResource(request.org.id, server),
-		)
+		{ env: ctx.env, request },
+		permission,
+		credentialResource(request.org.id, server),
+	)
 })
 
 export const loadIntegrationListScope = Effect.fn(
 	'integrations.authorize-integration.loadIntegrationListScope',
 )(function* (ctx: CapabilityContext, permission: IntegrationPermission) {
 	return yield* loadResourceListScope(
-			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-			permission,
-			'credential',
-		)
+		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+		permission,
+		'credential',
+	)
 })
 
 /** OAuth app registrations are org-wide configuration, not one connection. */
@@ -97,7 +97,7 @@ export const authorizeIntegrationOrgWide = Effect.fn(
 	'integrations.authorize-integration.authorizeIntegrationOrgWide',
 )(function* (ctx: CapabilityContext, permission: IntegrationPermission) {
 	yield* authorizeOrgWide(
-			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-			permission,
-		)
+		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+		permission,
+	)
 })

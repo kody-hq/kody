@@ -177,13 +177,13 @@ const applySucceededAutoRefillPaymentIntent = Effect.fn(
 					recipient: typeof target,
 				) {
 					yield* sendCreditAutoRefilledEmail({
-								env: input.env,
-								email: recipient.email,
-								userId: recipient.userId,
-								paymentIntentId: input.intent.id,
-								amountCents: input.intent.amount,
-								balanceMicroUsd: result.balanceMicroUsd,
-							})
+						env: input.env,
+						email: recipient.email,
+						userId: recipient.userId,
+						paymentIntentId: input.intent.id,
+						amountCents: input.intent.amount,
+						balanceMicroUsd: result.balanceMicroUsd,
+					})
 				})(target),
 		}).pipe(
 			Effect.catch((failure) =>
@@ -319,11 +319,11 @@ export const runCreditAutoRefill = Effect.fn(
 							recipient: typeof target,
 						) {
 							yield* sendCreditMonthlyCapEmail({
-										env: input.env,
-										email: recipient.email,
-										userId: recipient.userId,
-										month,
-									})
+								env: input.env,
+								email: recipient.email,
+								userId: recipient.userId,
+								month,
+							})
 						})(target),
 				}).pipe(
 					Effect.catch((failure) =>

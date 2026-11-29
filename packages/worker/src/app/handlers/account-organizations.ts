@@ -28,8 +28,8 @@ export const loadAccountOrganizationsData = Effect.fn(
 	const [snapshot, profile] = yield* Effect.all(
 		[
 			loadAccountOrganizationSnapshot(env, user, {
-						includeRestorable: true,
-					}),
+				includeRestorable: true,
+			}),
 			loadAccountProfileData(user, env),
 		],
 		{ concurrency: 'unbounded' },
@@ -75,12 +75,12 @@ export const createWebsiteOrganization = Effect.fn(
 		),
 	)
 	const result = yield* createOrganization(env.APP_DB, env, {
-				personId: user.mcpUser.userId,
-				audit: orgAuditWriterFromRequest(env, user.request),
-				displayName,
-				slug,
-				profileVisibility,
-			})
+		personId: user.mcpUser.userId,
+		audit: orgAuditWriterFromRequest(env, user.request),
+		displayName,
+		slug,
+		profileVisibility,
+	})
 	if (!result.ok) {
 		if (result.restorableSlug)
 			return {
@@ -100,10 +100,10 @@ export const restoreWebsiteOrganization = Effect.fn(
 	const slug = normalizeUsername(input.orgSlug)
 	const restorable = slug
 		? yield* loadRestorableOrganizationBySlugForPerson({
-						db: input.env.APP_DB,
-						actorUserId: input.user.mcpUser.userId,
-						slug,
-					})
+				db: input.env.APP_DB,
+				actorUserId: input.user.mcpUser.userId,
+				slug,
+			})
 		: null
 	if (!restorable)
 		return yield* Effect.fail(
@@ -113,11 +113,11 @@ export const restoreWebsiteOrganization = Effect.fn(
 		)
 	yield* Effect.gen(function* () {
 		yield* restoreOrg({
-					env: input.env,
-					orgId: restorable.orgId,
-					actorUserId: input.user.mcpUser.userId,
-					actorUsername: input.user.username,
-				})
+			env: input.env,
+			orgId: restorable.orgId,
+			actorUserId: input.user.mcpUser.userId,
+			actorUsername: input.user.username,
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

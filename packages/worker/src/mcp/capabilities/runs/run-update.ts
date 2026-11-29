@@ -67,17 +67,17 @@ export const runUpdateCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				yield* authorizeOrgWide(
-						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-						'job:write',
-					)
+					{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+					'job:write',
+				)
 				const errorTriage = args.triage === 'open' ? null : args.triage
 				const outcome = yield* updateRunErrorTriage({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						runId: args.run_id,
-						errorTriage,
-						triageNote: args.note,
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					runId: args.run_id,
+					errorTriage,
+					triageNote: args.note,
+				})
 				if (!outcome.ok) {
 					switch (outcome.reason) {
 						case 'not_found':

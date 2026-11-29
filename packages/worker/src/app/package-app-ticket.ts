@@ -126,7 +126,10 @@ const getTicketKeys = Effect.fn('package-app-ticket.getTicketKeys')(function* (
 
 const ticketCookieName = Effect.fn('package-app-ticket.ticketCookieName')(
 	function* (slug: string, secure: boolean) {
-		const appTag = (yield* sha256Base64Url(slug.trim().toLowerCase())).slice(0, 12)
+		const appTag = (yield* sha256Base64Url(slug.trim().toLowerCase())).slice(
+			0,
+			12,
+		)
 		return `${secure ? secureTicketCookiePrefix : insecureTicketCookiePrefix}${appTag}`
 	},
 )

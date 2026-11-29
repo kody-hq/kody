@@ -103,10 +103,7 @@ test('other starter refusals reach the caller with their message and skip Sentry
 		},
 		{
 			run: () =>
-				adminAppStarterAddCapability.handler(
-					{ package: '@kody/missing' },
-					ctx,
-				),
+				adminAppStarterAddCapability.handler({ package: '@kody/missing' }, ctx),
 			status: 404,
 			message: '@kody/missing was not found.',
 		},

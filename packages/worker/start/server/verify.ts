@@ -49,9 +49,7 @@ export const loadVerifyPage = createServerFn({ method: 'GET' })
 					{ concurrency: 'unbounded' },
 				)
 				setVerifySessionSecret(getEnv(env).COOKIE_SECRET)
-				if (
-					!(yield* readVerifySession(getRequest()))
-				) {
+				if (!(yield* readVerifySession(getRequest()))) {
 					const target = normalizeRedirectTo(
 						new URLSearchParams(search).get('redirectTo'),
 					)

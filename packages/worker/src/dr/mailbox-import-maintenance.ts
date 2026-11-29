@@ -69,77 +69,77 @@ export const handleMailboxImportRequest = Effect.fn(
 	'mailbox-import-maintenance.handleMailboxImportRequest',
 )(function* (request: Request, env: Env): Effect.fn.Return<Response, unknown> {
 	return yield* handleSecretMaintenanceRequest({
-			request,
-			secret: env.DR_RESTORE_SECRET,
-			notConfiguredMessage: 'Mailbox import is not configured',
-			run: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const value: unknown = yield* outbound(
-							'mailbox-import-maintenance.requestJson',
-							() => request.json(),
-							{ timeout: requestBodyTimeout },
-						).pipe(
-							Effect.mapError(() =>
-								failure('Request body must be a JSON object'),
-							),
+		request,
+		secret: env.DR_RESTORE_SECRET,
+		notConfiguredMessage: 'Mailbox import is not configured',
+		run: () =>
+			runEdge(
+				Effect.gen(function* () {
+					const value: unknown = yield* outbound(
+						'mailbox-import-maintenance.requestJson',
+						() => request.json(),
+						{ timeout: requestBodyTimeout },
+					).pipe(
+						Effect.mapError(() =>
+							failure('Request body must be a JSON object'),
+						),
+					)
+					if (!isRecord(value)) {
+						return yield* Effect.fail(
+							failure('Request body must be a JSON object'),
 						)
-						if (!isRecord(value)) {
-							return yield* Effect.fail(
-								failure('Request body must be a JSON object'),
-							)
-						}
-						const body = value
-						assertExactRequestKeys(body)
-						const day = requireExactNonEmptyString(body['day'], 'day')
-						const owners = parseOwnerSelection(body['owners'])
-						const conflictPolicy =
-							body['conflictPolicy'] === undefined
-								? undefined
-								: body['conflictPolicy']
-						if (
-							conflictPolicy !== undefined &&
-							conflictPolicy !== 'refuse' &&
-							conflictPolicy !== 'replace'
-						) {
-							return yield* Effect.fail(
-								failure('conflictPolicy must be "refuse" or "replace"'),
-							)
-						}
-						if (
-							body['drill'] !== undefined &&
-							typeof body['drill'] !== 'boolean'
-						) {
-							return yield* Effect.fail(failure('drill must be a boolean'))
-						}
-						if (
-							body['replaceConfirmation'] !== undefined &&
-							typeof body['replaceConfirmation'] !== 'string'
-						) {
-							return yield* Effect.fail(
-								failure('replaceConfirmation must be a string'),
-							)
-						}
-						if (
-							body['cursor'] !== undefined &&
-							typeof body['cursor'] !== 'string'
-						) {
-							return yield* Effect.fail(failure('cursor must be a string'))
-						}
-						return yield* runMailboxImportTick({
-							env,
-							day,
-							owners,
-							conflictPolicy: conflictPolicy as
-								| MailboxImportConflictPolicy
-								| undefined,
-							replaceConfirmation: body['replaceConfirmation'] as
-								| string
-								| undefined,
-							drill: body['drill'] as boolean | undefined,
-							cursor: body['cursor'] as string | undefined,
-						})
-					}),
-				),
-		})
+					}
+					const body = value
+					assertExactRequestKeys(body)
+					const day = requireExactNonEmptyString(body['day'], 'day')
+					const owners = parseOwnerSelection(body['owners'])
+					const conflictPolicy =
+						body['conflictPolicy'] === undefined
+							? undefined
+							: body['conflictPolicy']
+					if (
+						conflictPolicy !== undefined &&
+						conflictPolicy !== 'refuse' &&
+						conflictPolicy !== 'replace'
+					) {
+						return yield* Effect.fail(
+							failure('conflictPolicy must be "refuse" or "replace"'),
+						)
+					}
+					if (
+						body['drill'] !== undefined &&
+						typeof body['drill'] !== 'boolean'
+					) {
+						return yield* Effect.fail(failure('drill must be a boolean'))
+					}
+					if (
+						body['replaceConfirmation'] !== undefined &&
+						typeof body['replaceConfirmation'] !== 'string'
+					) {
+						return yield* Effect.fail(
+							failure('replaceConfirmation must be a string'),
+						)
+					}
+					if (
+						body['cursor'] !== undefined &&
+						typeof body['cursor'] !== 'string'
+					) {
+						return yield* Effect.fail(failure('cursor must be a string'))
+					}
+					return yield* runMailboxImportTick({
+						env,
+						day,
+						owners,
+						conflictPolicy: conflictPolicy as
+							| MailboxImportConflictPolicy
+							| undefined,
+						replaceConfirmation: body['replaceConfirmation'] as
+							| string
+							| undefined,
+						drill: body['drill'] as boolean | undefined,
+						cursor: body['cursor'] as string | undefined,
+					})
+				}),
+			),
+	})
 })

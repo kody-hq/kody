@@ -189,15 +189,15 @@ const resolveWebhookUrlOwnerHandle = Effect.fn(
 	username?: string | null
 }) {
 	const preferredHandle = yield* resolvePublicUsername({
-			db: input.db,
-			username: input.username,
-			email: input.email,
-		})
+		db: input.db,
+		username: input.username,
+		email: input.email,
+	})
 	const handle = yield* resolvePublicHandleForOwner({
-			db: input.db,
-			ownerId: input.ownerId,
-			preferredHandle,
-		})
+		db: input.db,
+		ownerId: input.ownerId,
+		preferredHandle,
+	})
 	if (!handle) {
 		return yield* Effect.fail(
 			new Error(
@@ -216,13 +216,13 @@ const authorizeWebhookPackageWrite = Effect.fn(
 	savedPackage: SavedPackageRecord
 }) {
 	yield* authorizePackageWrite(
-			{ env: input.env, request: input.request },
-			{
-				id: input.savedPackage.id,
-				userId: input.savedPackage.userId,
-				label: input.savedPackage.name,
-			},
-		)
+		{ env: input.env, request: input.request },
+		{
+			id: input.savedPackage.id,
+			userId: input.savedPackage.userId,
+			label: input.savedPackage.name,
+		},
+	)
 })
 
 const resolveOwnedPackage = Effect.fn('webhooks.service.resolveOwnedPackage')(
@@ -239,10 +239,10 @@ const resolveOwnedPackage = Effect.fn('webhooks.service.resolveOwnedPackage')(
 			)
 		}
 		const savedPackage = yield* resolveSavedPackage({
-					db: input.db,
-					userId: input.userId,
-					packageIdOrKodyId,
-				})
+			db: input.db,
+			userId: input.userId,
+			packageIdOrKodyId,
+		})
 		if (!savedPackage) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -263,11 +263,11 @@ const loadDeclaredWebhook = Effect.fn('webhooks.service.loadDeclaredWebhook')(
 		webhookName: string
 	}): Effect.fn.Return<PackageWebhookManifestEntry, unknown> {
 		const loaded = yield* loadPackageManifestBySourceId({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.userId,
-					sourceId: input.savedPackage.sourceId,
-				})
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			sourceId: input.savedPackage.sourceId,
+		})
 		const declared = listPackageWebhooks(loaded.manifest).find(
 			(webhook) => webhook.name === input.webhookName,
 		)
@@ -300,12 +300,12 @@ export const listWebhooksForUser = Effect.fn(
 	unknown
 > {
 	const access = yield* computeEffectivePermissions({
-				env: input.env,
-				request: input.request,
-			})
+		env: input.env,
+		request: input.request,
+	})
 	const packages = (yield* listSavedPackagesByUserId(input.env.APP_DB, {
-				userId: input.userId,
-			})).filter(
+		userId: input.userId,
+	})).filter(
 		(entry) =>
 			checkPermission(access, 'package:read', packageResource(entry)).allowed,
 	)
@@ -338,11 +338,11 @@ export const listWebhooksForUser = Effect.fn(
 		filteredPackages,
 		(savedPackage) =>
 			loadPackageManifestBySourceId({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.userId,
-					sourceId: savedPackage.sourceId,
-				}).pipe(
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceId: savedPackage.sourceId,
+			}).pipe(
 				Effect.catch((error) =>
 					Effect.sync(() => {
 						console.warn('Failed to load package manifest for webhooks', {
@@ -363,11 +363,11 @@ export const listWebhooksForUser = Effect.fn(
 		allMints,
 		(mint) =>
 			listEnablementsForInstance({
-					db: input.env.APP_DB,
-					orgId: mint.userId,
-					triggerKind: 'webhook',
-					instanceId: mint.id,
-				}).pipe(
+				db: input.env.APP_DB,
+				orgId: mint.userId,
+				triggerKind: 'webhook',
+				instanceId: mint.id,
+			}).pipe(
 				Effect.tap((enablements) =>
 					Effect.sync(() => {
 						if (enablements.length > 0) approvedEndpointIds.add(mint.id)
@@ -529,11 +529,11 @@ export const deleteOrphanedWebhookEndpointForUser = Effect.fn(
 	}
 	// A manifest that cannot be read throws here, so nothing is removed on a guess.
 	const loaded = yield* loadPackageManifestBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				sourceId: savedPackage.sourceId,
-			})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceId: savedPackage.sourceId,
+	})
 	if (
 		listPackageWebhooks(loaded.manifest).some(
 			(webhook) => webhook.name === endpoint.webhookName,
@@ -648,10 +648,10 @@ export const mintWebhookUrlForUser = Effect.fn(
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const currentEndpointId = endpointId
 		const encrypted = yield* encryptWebhookUrlSecret(
-				input.env,
-				urlSecret,
-				userWebhookUrlSecretContext(input.userId, currentEndpointId),
-			)
+			input.env,
+			urlSecret,
+			userWebhookUrlSecretContext(input.userId, currentEndpointId),
+		)
 		const hmacSecretEncrypted = yield* resolveHmacCiphertextForMint({
 			env: input.env,
 			request: input.request,
@@ -711,13 +711,13 @@ export const mintWebhookUrlForUser = Effect.fn(
 	if (declaredSecretName && !storedRecord.hmacSecretName) {
 		yield* Effect.gen(function* () {
 			const resolved = yield* resolveCredential({
-					env: input.env,
-					orgId: input.userId,
-					actor: input.request,
-					packageStamp: attestedPackageStamp(savedPackage.id),
-					baseUrl,
-					credential: { use: 'webhook-secret', name: declaredSecretName },
-				})
+				env: input.env,
+				orgId: input.userId,
+				actor: input.request,
+				packageStamp: attestedPackageStamp(savedPackage.id),
+				baseUrl,
+				credential: { use: 'webhook-secret', name: declaredSecretName },
+			})
 			if (resolved.found && resolved.value) {
 				const snapshot = yield* encryptWebhookVerificationSnapshot({
 					env: input.env,
@@ -747,11 +747,11 @@ export const mintWebhookUrlForUser = Effect.fn(
 		)
 	}
 	const enablements = yield* listEnablementsForInstance({
-				db: input.env.APP_DB,
-				orgId: savedPackage.userId,
-				triggerKind: 'webhook',
-				instanceId: storedRecord.id,
-			})
+		db: input.env.APP_DB,
+		orgId: savedPackage.userId,
+		triggerKind: 'webhook',
+		instanceId: storedRecord.id,
+	})
 	const now = new Date(yield* Clock.currentTimeMillis)
 
 	return {
@@ -899,10 +899,10 @@ const resolveMintedWebhookUrl = Effect.fn(
 	}
 	const urlSecretEncrypted = endpoint.urlSecretEncrypted
 	const urlSecret = yield* decryptWebhookUrlSecret(
-			input.env,
-			urlSecretEncrypted,
-			userWebhookUrlSecretContext(input.userId, endpoint.id),
-		)
+		input.env,
+		urlSecretEncrypted,
+		userWebhookUrlSecretContext(input.userId, endpoint.id),
+	)
 	const matches = yield* webhookUrlSecretMatches({
 		candidate: urlSecret,
 		storedHash: endpoint.urlSecretHash,
@@ -1156,10 +1156,10 @@ export const dispatchSyntheticWebhookForUser = Effect.fn(
 		kodyId: input.kodyId,
 	})
 	yield* authorize(
-			{ env: input.env, request: input.requestContext },
-			'package:execute',
-			packageResource(savedPackage),
-		)
+		{ env: input.env, request: input.requestContext },
+		'package:execute',
+		packageResource(savedPackage),
+	)
 	const declared = yield* loadDeclaredWebhook({
 		env: input.env,
 		baseUrl: input.baseUrl,

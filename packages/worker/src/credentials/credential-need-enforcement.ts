@@ -260,7 +260,11 @@ const isAuthorsOwnPackage = Effect.fn(
 }) {
 	const person = input.request?.actor
 	if (!person || input.saved.isInternetVisible) return false
-	const personalOrgId = yield* loadPersonalOrgIdForPerson(input.env.APP_DB, person.userId, input.request)
+	const personalOrgId = yield* loadPersonalOrgIdForPerson(
+		input.env.APP_DB,
+		person.userId,
+		input.request,
+	)
 	if (input.saved.userId !== personalOrgId) return false
 	const unadoptedFork = yield* d1(
 		'credential-need-enforcement.isAuthorsOwnPackage.first',
@@ -286,7 +290,10 @@ const loadEnforcedPackage = Effect.fn(
 }): Effect.fn.Return<EnforcedPackage, unknown> {
 	// Needs are a fact about the package. An imported dependency lives in
 	// another org than the run that is using it.
-	const saved = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId)
+	const saved = yield* getSavedPackageByIdInAnyOrg(
+		input.env.APP_DB,
+		input.packageId,
+	)
 	const empty = Effect.succeed([])
 	const stamped = yield* packageCarriesCredentialStamp(input)
 	if (!saved) {
@@ -360,7 +367,10 @@ const flagByRequest = new WeakMap<
 function isEnforcementOn(env: Env, request: RequestContext | null) {
 	// Workers-unit D1 does not apply migrations, so a missing flag table is the
 	// registry default (off).
-	const load = isFeatureGloballyEnabled(env.APP_DB, credentialNeedEnforcementFlagKey).pipe(
+	const load = isFeatureGloballyEnabled(
+		env.APP_DB,
+		credentialNeedEnforcementFlagKey,
+	).pipe(
 		Effect.catch((error) =>
 			isMissingFeatureFlagsTable(error)
 				? Effect.succeed(false)
@@ -424,11 +434,14 @@ const withBoundProviderPackages = Effect.fn(
 			Effect.fn('credential-need-enforcement.boundPackage')(function* () {
 				if (!secretProviderIdPattern.test(id)) return null
 				const binding = yield* getSecretProviderBinding(input.env.APP_DB, {
-						userId: input.orgId,
-						providerId: id,
-					})
+					userId: input.orgId,
+					providerId: id,
+				})
 				if (!binding) return null
-				const bound = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, binding.packageId)
+				const bound = yield* getSavedPackageByIdInAnyOrg(
+					input.env.APP_DB,
+					binding.packageId,
+				)
 				return bound?.name ?? null
 			})(),
 		)

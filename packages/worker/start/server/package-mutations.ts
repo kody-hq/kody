@@ -109,7 +109,10 @@ export const approvePackagePublish = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* approveAccountPackagePublish({ ...context, ...data })
+						const result = yield* approveAccountPackagePublish({
+							...context,
+							...data,
+						})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -153,9 +156,9 @@ export const checkPackagePublishCommit = createServerFn({ method: 'POST' })
 				return yield* withWebsiteRead({}, (context) =>
 					Effect.gen(function* () {
 						const result = yield* checkAccountPackagePublishCommit({
-									...context,
-									...data,
-								})
+							...context,
+							...data,
+						})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -198,7 +201,10 @@ export const setPackageVisibility = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* setAccountPackageVisibility({ ...context, ...data })
+						const result = yield* setAccountPackageVisibility({
+							...context,
+							...data,
+						})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -243,9 +249,9 @@ export const setPackageInternetVisible = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						const result = yield* setAccountPackageInternetVisible({
-									...context,
-									...data,
-								})
+							...context,
+							...data,
+						})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -289,9 +295,9 @@ export const approvePackageCapabilities = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						const result = yield* approveAccountPackageCapabilities({
-									...context,
-									...data,
-								})
+							...context,
+							...data,
+						})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -338,9 +344,9 @@ export const approvePackageCapabilitiesAndGoPublic = createServerFn({
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						const result = yield* approveAccountPackageCapabilitiesAndGoPublic({
-									...context,
-									...data,
-								})
+							...context,
+							...data,
+						})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -384,9 +390,9 @@ export const approvePackageCredentialNeeds = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						const result = yield* approveAccountPackageCredentialNeeds({
-									...context,
-									...data,
-								})
+							...context,
+							...data,
+						})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -430,9 +436,9 @@ export const approvePackageWentPublic = createServerFn({ method: 'POST' })
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
 						const result = yield* approveAccountPackageWentPublic({
-									...context,
-									...data,
-								})
+							...context,
+							...data,
+						})
 						setResponseStatus(result.status)
 						return result.data
 					}),
@@ -510,7 +516,10 @@ export const adoptPackageFork = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* adoptAccountPackageFork({ ...context, ...data })
+						const result = yield* adoptAccountPackageFork({
+							...context,
+							...data,
+						})
 						setResponseStatus(result.status)
 						return result.data
 					}),

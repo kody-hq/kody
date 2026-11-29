@@ -78,12 +78,12 @@ export const setAccountPackageVisibility = Effect.fn(
 			// publishCommunityListing. Promote also syncs an active listing via
 			// finalizePublishedEntitySource.
 			yield* publishCommunityListing({
-					env: input.env,
-					baseUrl: new URL(input.request.url).origin,
-					userId: ownerUserId,
-					actorUserId,
-					packageId,
-				})
+				env: input.env,
+				baseUrl: new URL(input.request.url).origin,
+				userId: ownerUserId,
+				actorUserId,
+				packageId,
+			})
 		} else if (visibility === 'private' && !savedPackage.isPrivate) {
 			if (confirmName !== savedPackage.kodyId) {
 				return {
@@ -97,24 +97,27 @@ export const setAccountPackageVisibility = Effect.fn(
 					),
 				} as const
 			}
-			const listing = yield* getCommunityListingByOwnerAndPackage(input.env.APP_DB, {
-						ownerUserId,
-						packageId,
-					})
+			const listing = yield* getCommunityListingByOwnerAndPackage(
+				input.env.APP_DB,
+				{
+					ownerUserId,
+					packageId,
+				},
+			)
 			if (listing && listing.status === 'active') {
 				yield* unpublishCommunityListing({
-							env: input.env,
-							userId: ownerUserId,
-							actorUserId,
-							listingId: listing.id,
-						})
+					env: input.env,
+					userId: ownerUserId,
+					actorUserId,
+					listingId: listing.id,
+				})
 			} else {
 				const changed = yield* updateSavedPackage(input.env.APP_DB, {
-							userId: ownerUserId,
-							packageId,
-							isPrivate: true,
-							audit: optionalOrgAuditWriter(input.env, input.user.request),
-						})
+					userId: ownerUserId,
+					packageId,
+					isPrivate: true,
+					audit: optionalOrgAuditWriter(input.env, input.user.request),
+				})
 				if (!changed) {
 					return {
 						kind: 'return',

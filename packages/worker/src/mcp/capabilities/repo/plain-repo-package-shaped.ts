@@ -8,11 +8,11 @@ export const isPlainRepoPackageShapedAtCommit = Effect.fn(
 	const { commit } = input
 	if (!commit) return false
 	const bytes = yield* readArtifactFileAtCommit({
-			env: input.env,
-			repoId: input.repoId,
-			commit,
-			filePath: 'package.json',
-		})
+		env: input.env,
+		repoId: input.repoId,
+		commit,
+		filePath: 'package.json',
+	})
 	return bytes != null
 })
 

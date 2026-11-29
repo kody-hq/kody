@@ -45,13 +45,13 @@ export const mcpConnectionResolver: CredentialResolver<'mcp-connection'> = {
 					authorize: Effect.fn('mcp-resolver.authorize')(function* () {
 						yield* authorizeActorUse(call, credential.serverId)
 						yield* assertCanUseMcpServer({
-								env: input.env,
-								baseUrl: input.baseUrl,
-								userId: input.orgId,
-								serverId: credential.serverId,
-								serverName: credential.serverName,
-								packageId: input.packageStamp?.packageId ?? null,
-							})
+							env: input.env,
+							baseUrl: input.baseUrl,
+							userId: input.orgId,
+							serverId: credential.serverId,
+							serverName: credential.serverName,
+							packageId: input.packageStamp?.packageId ?? null,
+						})
 					}),
 					apply: Effect.fn('mcp-resolver.apply')(() =>
 						Effect.sync(() => {
@@ -80,13 +80,13 @@ export const mcpConnectionResolver: CredentialResolver<'mcp-connection'> = {
 											})
 										return yield* Effect.gen(function* () {
 											const result = yield* callMcpServerTool({
-													env: input.env,
-													userId: input.orgId,
-													waitUntil: credential.waitUntil,
-													serverId: credential.serverId,
-													toolName: toolCall.toolName,
-													args: toolCall.args,
-												})
+												env: input.env,
+												userId: input.orgId,
+												waitUntil: credential.waitUntil,
+												serverId: credential.serverId,
+												toolName: toolCall.toolName,
+												args: toolCall.args,
+											})
 											// A caller's accept() can still reject the payload
 											// (malformed or oversized content). That rejection
 											// is the outcome the caller sees, so it is the

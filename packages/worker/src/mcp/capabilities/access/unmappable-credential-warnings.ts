@@ -58,11 +58,11 @@ export const unmappableCredentialGrantWarnings: (input: {
 		return []
 	}
 	const credentials = yield* loadOnePackageUnmappableCredentials({
-			env: input.env,
-			orgId: input.orgId,
-			packageId,
-			request: input.request,
-		})
+		env: input.env,
+		orgId: input.orgId,
+		packageId,
+		request: input.request,
+	})
 	if (credentials.length === 0) return []
 	return [
 		unmappableCredentialShareWarning({
@@ -147,11 +147,11 @@ export const describeCollaboratorUnmappableCredentials = Effect.fn(
 	request?: object | null
 }) {
 	const credentials = yield* loadOnePackageUnmappableCredentials({
-			env: input.env,
-			orgId: input.orgId,
-			packageId: input.packageId,
-			request: input.request,
-		})
+		env: input.env,
+		orgId: input.orgId,
+		packageId: input.packageId,
+		request: input.request,
+	})
 	const packageLabel = `Package "${input.packageName}"`
 	return {
 		collaborators: input.collaborators.map((collaborator) => ({

@@ -33,18 +33,17 @@ export const packageInvocationsRepoMockModule = (() => {
 		),
 		loadPackageManifestForSource: vi.fn<
 			typeof packageSourceModule.loadPackageManifestForSource
-		>(
-			(input) =>
-				Effect.tryPromise({
-					try: () =>
-						Promise.resolve(
-							loadPackageManifestBySourceId({
-								...input,
-								sourceId: input.source.id,
-							}),
-						),
-					catch: (error) => error,
-				}),
+		>((input) =>
+			Effect.tryPromise({
+				try: () =>
+					Promise.resolve(
+						loadPackageManifestBySourceId({
+							...input,
+							sourceId: input.source.id,
+						}),
+					),
+				catch: (error) => error,
+			}),
 		),
 		loadPackageSourceRowsForUser: vi.fn<
 			typeof packageSourceModule.loadPackageSourceRowsForUser

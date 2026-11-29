@@ -41,22 +41,22 @@ export const loadAccountConnectionUsageData = Effect.fn(
 		user: user.mcpUser,
 	})
 	const access = yield* computeEffectivePermissions({
-				env,
-				request: user.request,
-			})
+		env,
+		request: user.request,
+	})
 	return yield* Effect.gen(function* () {
 		const argument1 = yield* canReadOrgWideUsage(env, user.request)
 		return yield* loadConnectionUsage({
-					env,
-					orgId,
-					orgSlug: user.request.org.slug ?? user.username,
-					viewerPersonId: user.mcpUser.userId,
-					includeOrgWide: argument1,
-					canSeePackage: (packageId) =>
-						canSeeResource(
-							access,
-							packageResource({ id: packageId, userId: orgId }),
-						),
-				})
+			env,
+			orgId,
+			orgSlug: user.request.org.slug ?? user.username,
+			viewerPersonId: user.mcpUser.userId,
+			includeOrgWide: argument1,
+			canSeePackage: (packageId) =>
+				canSeeResource(
+					access,
+					packageResource({ id: packageId, userId: orgId }),
+				),
+		})
 	})
 })

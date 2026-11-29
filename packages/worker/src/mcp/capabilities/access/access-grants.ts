@@ -222,15 +222,15 @@ const grantResourceToExistingProfile = Effect.fn(
 	}
 	const caller = yield* requireProfilesCaller(ctx)
 	const { grantId, profile } = yield* grantToProfile(caller, {
-			profileId: input.profileId,
-			grant: {
-				resourceType: input.resourceType,
-				resourceId: input.resourceId,
-				permissions,
-			},
-			preset: input.preset,
-			label: `${input.resourceType} ${input.resourceId}`,
-		})
+		profileId: input.profileId,
+		grant: {
+			resourceType: input.resourceType,
+			resourceId: input.resourceId,
+			permissions,
+		},
+		preset: input.preset,
+		label: `${input.resourceType} ${input.resourceId}`,
+	})
 	const saved = profile.grants.find((grant) => grant.grantId === grantId)
 	const payload = saved ? profileGrantPayload(profile.id, saved) : null
 	if (!payload) return yield* Effect.fail(new Error('Grant was not saved.'))
@@ -283,13 +283,13 @@ export const accessGrantCapability = defineDomainCapability(
 					},
 				)
 				const existing = yield* listGrants({
-						db: ctx.env.APP_DB,
-						orgId: request.org.id,
-						resourceType: 'org',
-						resourceId: args.resource_id,
-						subjectType: subject.type,
-						subjectId: subject.id,
-					})
+					db: ctx.env.APP_DB,
+					orgId: request.org.id,
+					resourceType: 'org',
+					resourceId: args.resource_id,
+					subjectType: subject.type,
+					subjectId: subject.id,
+				})
 				return existing.some(grantChangesMemberOrBilling)
 			}),
 		description:
@@ -428,30 +428,30 @@ export const accessGrantCapability = defineDomainCapability(
 								allow: args.allow_changes_despite_unmappable_credentials,
 							})
 							const written = yield* upsertGrant({
-									db: scoped.db,
-									orgId: scoped.request.org.id,
-									resourceType: target.resourceType,
-									resourceId: target.resourceId,
-									family: scoped.family,
-									subject,
-									preset: args.preset ?? null,
-									permissions: args.preset ? null : [...resolved],
-									createdByUserId: scoped.user.userId,
-									...(expiresAt === undefined ? {} : { expiresAt }),
-									...(args.allow_changes_despite_unmappable_credentials ===
-									undefined
-										? {}
-										: {
-												allowUnmappableCredentialChanges:
-													args.allow_changes_despite_unmappable_credentials,
-											}),
-									audit: orgAuditWriterFromRequest(ctx.env, scoped.request),
-								})
+								db: scoped.db,
+								orgId: scoped.request.org.id,
+								resourceType: target.resourceType,
+								resourceId: target.resourceId,
+								family: scoped.family,
+								subject,
+								preset: args.preset ?? null,
+								permissions: args.preset ? null : [...resolved],
+								createdByUserId: scoped.user.userId,
+								...(expiresAt === undefined ? {} : { expiresAt }),
+								...(args.allow_changes_despite_unmappable_credentials ===
+								undefined
+									? {}
+									: {
+											allowUnmappableCredentialChanges:
+												args.allow_changes_despite_unmappable_credentials,
+										}),
+								audit: orgAuditWriterFromRequest(ctx.env, scoped.request),
+							})
 							const grant = yield* getGrantById({
-									db: scoped.db,
-									orgId: scoped.request.org.id,
-									grantId: written.id,
-								})
+								db: scoped.db,
+								orgId: scoped.request.org.id,
+								grantId: written.id,
+							})
 							if (!grant)
 								return yield* Effect.fail(new Error('Grant was not saved.'))
 							const warnings = yield* unmappableCredentialGrantWarnings({
@@ -492,10 +492,10 @@ export const accessRevokeCapability = defineDomainCapability(
 				const request = ctx.callerContext.request
 				if (!request) return true
 				const grant = yield* getGrantById({
-						db: ctx.env.APP_DB,
-						orgId: request.org.id,
-						grantId: args.grant_id,
-					})
+					db: ctx.env.APP_DB,
+					orgId: request.org.id,
+					grantId: args.grant_id,
+				})
 				if (!grant || !grantChangesMemberOrBilling(grant)) return false
 				yield* authorizeGrantTarget(ctx, 'org', grant.resourceId)
 				return true
@@ -522,16 +522,16 @@ export const accessRevokeCapability = defineDomainCapability(
 							const request = requireMcpRequest(ctx.callerContext)
 							const db = ctx.env.APP_DB
 							const grant = yield* getGrantById({
-									db,
-									orgId: request.org.id,
-									grantId: args.grant_id,
-								})
+								db,
+								orgId: request.org.id,
+								grantId: args.grant_id,
+							})
 							const profileGrant = grant
 								? null
 								: yield* findLiveProfileGrant(db, {
-											orgId: request.org.id,
-											grantId: args.grant_id,
-										})
+										orgId: request.org.id,
+										grantId: args.grant_id,
+									})
 							if (profileGrant) {
 								yield* Effect.gen(function* () {
 									const awaited1 = yield* requireProfilesCaller(ctx)
@@ -555,11 +555,11 @@ export const accessRevokeCapability = defineDomainCapability(
 								grant.resourceId,
 							)
 							yield* softDeleteGrant({
-									db,
-									orgId: request.org.id,
-									grantId: grant.id,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								db,
+								orgId: request.org.id,
+								grantId: grant.id,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 							return { grant_id: grant.id, revoked: true as const }
 						}),
 					)
@@ -633,18 +633,22 @@ export const accessListCapability = defineDomainCapability(
 								const resourceIds = resourceId
 									? new Set(
 											legacyFamily
-												? yield* findCredentialIdsByLegacyName(db, request.org.id, {
+												? yield* findCredentialIdsByLegacyName(
+														db,
+														request.org.id,
+														{
 															type: legacyFamily,
 															name: resourceId,
-														})
+														},
+													)
 												: [resourceId],
 										)
 									: null
 								const profiles = yield* Effect.gen(function* () {
 									const awaited1 = yield* requireProfilesCaller(ctx)
 									return yield* listProfiles(awaited1, {
-											allMembers: false,
-										})
+										allMembers: false,
+									})
 								})
 								return {
 									grants: profiles
@@ -682,14 +686,16 @@ export const accessListCapability = defineDomainCapability(
 								legacyFamily && resourceId
 									? (yield* Effect.forEach(
 											yield* findCredentialIdsByLegacyName(db, request.org.id, {
-													type: legacyFamily,
-													name: resourceId,
-												}),
-											(resourceId) =>
-												listGrants({ ...filter, resourceId }),
+												type: legacyFamily,
+												name: resourceId,
+											}),
+											(resourceId) => listGrants({ ...filter, resourceId }),
 											{ concurrency: 'unbounded' },
 										)).flat()
-									: yield* listGrants({ ...filter, resourceId: args.resource_id })
+									: yield* listGrants({
+											...filter,
+											resourceId: args.resource_id,
+										})
 							const listed = legacyFamily
 								? grants.filter((grant) =>
 										grant.permissions.some((permission) =>

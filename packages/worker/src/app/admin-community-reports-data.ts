@@ -54,9 +54,9 @@ const loadAdminCommunityReports = Effect.fn(
 
 	const status = readReportStatusFilter(statusFilter)
 	const reports = yield* listCommunityReports({
-				env,
-				status,
-			})
+		env,
+		status,
+	})
 	return reports.map(toAdminCommunityReportListItem)
 })
 

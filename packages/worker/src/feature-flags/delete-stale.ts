@@ -20,20 +20,20 @@ export const deleteStaleFeatureFlagWithAudit = Effect.fn(
 	const deleted = yield* deleteStaleFeatureFlag(input.env.APP_DB, input.key)
 	if (totalStaleFeatureFlagRows(deleted) === 0) return null
 	yield* logAuditEvent({
-			db: auditDatabaseFromEnv(input.env),
-			category: 'admin',
-			action: 'feature_flag_delete_stale',
-			result: 'success',
-			email: input.actorEmail,
-			ip: input.ip,
-			path: input.path,
-			reason: [
-				`key=${input.key}`,
-				`global=${deleted.global}`,
-				`user_overrides=${deleted.userOverrides}`,
-				`org_overrides=${deleted.orgOverrides}`,
-				`repo_overrides=${deleted.repoOverrides}`,
-			].join(';'),
-		})
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'feature_flag_delete_stale',
+		result: 'success',
+		email: input.actorEmail,
+		ip: input.ip,
+		path: input.path,
+		reason: [
+			`key=${input.key}`,
+			`global=${deleted.global}`,
+			`user_overrides=${deleted.userOverrides}`,
+			`org_overrides=${deleted.orgOverrides}`,
+			`repo_overrides=${deleted.repoOverrides}`,
+		].join(';'),
+	})
 	return deleted
 })

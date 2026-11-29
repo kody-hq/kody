@@ -103,11 +103,11 @@ export const createStubSavedPackage = Effect.fn(
 		action: 'create',
 	})
 	yield* assertWithinEntitlement({
-			db: input.env.APP_DB,
-			userId: input.owner.ownerUserId,
-			email: packageOwnerEntitlementEmail(input.owner),
-			resource: 'saved_packages',
-		})
+		db: input.env.APP_DB,
+		userId: input.owner.ownerUserId,
+		email: packageOwnerEntitlementEmail(input.owner),
+		resource: 'saved_packages',
+	})
 	const name = `@${input.owner.ownerScope}/${kodyId}`
 	const description = input.description?.trim() || defaultStubPackageDescription
 	yield* Effect.gen(function* () {
@@ -162,44 +162,44 @@ export const createSavedPackageFromFiles = Effect.fn(
 	})
 	const packageId = crypto.randomUUID()
 	const ensuredSource = yield* ensureEntitySource({
-			db: input.env.APP_DB,
-			env: input.env,
-			userId: input.owner.ownerUserId,
-			entityKind: 'package',
-			entityId: packageId,
-			sourceRoot: '/',
-			manifestPath: 'package.json',
-			requirePersistence: true,
-		})
+		db: input.env.APP_DB,
+		env: input.env,
+		userId: input.owner.ownerUserId,
+		entityKind: 'package',
+		entityId: packageId,
+		sourceRoot: '/',
+		manifestPath: 'package.json',
+		requirePersistence: true,
+	})
 	yield* syncArtifactSourceSnapshot({
-			env: input.env,
-			userId: input.owner.ownerUserId,
-			baseUrl: input.baseUrl,
-			sourceId: ensuredSource.id,
-			bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
-			files,
-		})
+		env: input.env,
+		userId: input.owner.ownerUserId,
+		baseUrl: input.baseUrl,
+		sourceId: ensuredSource.id,
+		bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
+		files,
+	})
 	const now = DateTime.formatIso(yield* DateTime.now)
 	const stamped = yield* insertSavedPackage(
-			input.env.APP_DB,
-			{
-				id: packageId,
-				user_id: input.owner.ownerUserId,
-				name: manifest.name,
-				description: manifest.kody.description,
-				tags_json: JSON.stringify(manifest.kody.tags ?? []),
-				search_text: manifest.kody.searchText ?? null,
-				source_id: ensuredSource.id,
-				has_app: manifest.kody.app ? 1 : 0,
-				has_skills: 0,
-				hidden: 0,
-				is_private: 1,
-				created_at: now,
-				updated_at: now,
-			},
-			input.env,
-			{ actorUserId: input.owner.actorUserId },
-		)
+		input.env.APP_DB,
+		{
+			id: packageId,
+			user_id: input.owner.ownerUserId,
+			name: manifest.name,
+			description: manifest.kody.description,
+			tags_json: JSON.stringify(manifest.kody.tags ?? []),
+			search_text: manifest.kody.searchText ?? null,
+			source_id: ensuredSource.id,
+			has_app: manifest.kody.app ? 1 : 0,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 1,
+			created_at: now,
+			updated_at: now,
+		},
+		input.env,
+		{ actorUserId: input.owner.actorUserId },
+	)
 	if (stamped) {
 		scheduleKitSubscriberSync({
 			env: input.env,
@@ -207,23 +207,23 @@ export const createSavedPackageFromFiles = Effect.fn(
 		})
 	}
 	yield* upsertSavedPackageVector(input.env, {
-			packageId,
-			userId: input.owner.ownerUserId,
-			embedText: buildSavedPackageEmbedText(manifest),
-		})
+		packageId,
+		userId: input.owner.ownerUserId,
+		embedText: buildSavedPackageEmbedText(manifest),
+	})
 	yield* refreshSavedPackageProjection({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.owner.ownerUserId,
-			actorUserId: input.owner.actorUserId,
-			userEmail: packageOwnerEntitlementEmail(input.owner),
-			packageId,
-			sourceId: ensuredSource.id,
-			firstPublish: true,
-			creatorUserId: input.owner.actorUserId,
-			audit: optionalOrgAuditWriter(input.env, {
-				userId: input.owner.actorUserId,
-			}),
-		})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.owner.ownerUserId,
+		actorUserId: input.owner.actorUserId,
+		userEmail: packageOwnerEntitlementEmail(input.owner),
+		packageId,
+		sourceId: ensuredSource.id,
+		firstPublish: true,
+		creatorUserId: input.owner.actorUserId,
+		audit: optionalOrgAuditWriter(input.env, {
+			userId: input.owner.actorUserId,
+		}),
+	})
 	return { packageId, kodyId: manifest.kody.id, name: manifest.name }
 })

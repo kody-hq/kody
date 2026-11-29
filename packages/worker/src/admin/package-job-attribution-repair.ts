@@ -65,9 +65,9 @@ const readState = Effect.fn('package-job-attribution-repair.readState')(
 			[
 				getEntitySourceById(input.env.APP_DB, input.sourceId),
 				jobsData(input.env).getJobById({
-						userId: input.ownerId,
-						jobId: input.jobId,
-					}),
+					userId: input.ownerId,
+					jobId: input.jobId,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -245,13 +245,13 @@ export const repairPackageJobAttribution = Effect.fn(
 	const store = jobsData(input.env)
 	const clockMs = yield* Clock.currentTimeMillis
 	const wrote = yield* store.repairPackageJobPublishedCommit({
-			userId: ownerId,
-			jobId: input.jobId,
-			sourceId: pkg.sourceId,
-			expectedPublishedCommit: input.expectedRecordedCommit,
-			publishedCommit: target,
-			updatedAt: new Date(clockMs).toISOString(),
-		})
+		userId: ownerId,
+		jobId: input.jobId,
+		sourceId: pkg.sourceId,
+		expectedPublishedCommit: input.expectedRecordedCommit,
+		publishedCommit: target,
+		updatedAt: new Date(clockMs).toISOString(),
+	})
 	const after = yield* read()
 	if (!wrote) {
 		const retry = decide(after)
@@ -285,13 +285,13 @@ export const repairPackageJobAttribution = Effect.fn(
 	if (!pointerStable) {
 		const clockMs2 = yield* Clock.currentTimeMillis
 		const compensated = yield* store.repairPackageJobPublishedCommit({
-				userId: ownerId,
-				jobId: input.jobId,
-				sourceId: pkg.sourceId,
-				expectedPublishedCommit: target,
-				publishedCommit: input.expectedRecordedCommit,
-				updatedAt: new Date(clockMs2).toISOString(),
-			})
+			userId: ownerId,
+			jobId: input.jobId,
+			sourceId: pkg.sourceId,
+			expectedPublishedCommit: target,
+			publishedCommit: input.expectedRecordedCommit,
+			updatedAt: new Date(clockMs2).toISOString(),
+		})
 		return describe({
 			mode,
 			outcome: 'refused',

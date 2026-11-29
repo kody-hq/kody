@@ -221,23 +221,23 @@ export const searchCapability = defineDomainCapability(
 					{ timeout: Duration.infinity },
 				).pipe(Effect.mapError(outboundCause))
 				const execution = yield* runWithSearchDeadline((signal) =>
-						executeSearchList({
-							signal,
-							env: ctx.env,
-							callerContext: ctx.callerContext,
-							conversationId,
-							query,
-							...(args.query !== undefined ? { memoryQuery: args.query } : {}),
-							limit: normalizeLimit(
-								args.limit,
-								domainFilter && !query ? domainBrowseDefaultLimit : undefined,
-							),
-							userId,
-							includeHiddenPackages,
-							memoryContext: args.memoryContext,
-							...(domainFilter ? { domain: domainFilter } : {}),
-						}),
-					)
+					executeSearchList({
+						signal,
+						env: ctx.env,
+						callerContext: ctx.callerContext,
+						conversationId,
+						query,
+						...(args.query !== undefined ? { memoryQuery: args.query } : {}),
+						limit: normalizeLimit(
+							args.limit,
+							domainFilter && !query ? domainBrowseDefaultLimit : undefined,
+						),
+						userId,
+						includeHiddenPackages,
+						memoryContext: args.memoryContext,
+						...(domainFilter ? { domain: domainFilter } : {}),
+					}),
+				)
 				const contextNotices = yield* searchContextNotices(ctx)
 				const jevRerank = execution.result.telemetry.jevRerank
 				const jevRerankMs = execution.result.phaseTimings.jevRerankMs
@@ -310,10 +310,10 @@ const searchContextNotices = Effect.fn('meta.search.searchContextNotices')(
 						{ timeout: Duration.infinity },
 					).pipe(Effect.mapError(outboundCause))
 					const notices = yield* takeUndeliveredNotices(ctx.env.APP_DB, {
-							userId,
-							orgId: org.id,
-							surface: 'search',
-						})
+						userId,
+						orgId: org.id,
+						surface: 'search',
+					})
 					return notices.map((notice) =>
 						noticePayload(
 							notice,

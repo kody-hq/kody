@@ -49,9 +49,9 @@ export const getInternalEmailMessageById = Effect.fn(
 }): Effect.fn.Return<EmailMessageRecord | null, unknown> {
 	if (isSystemEmailOwner(input.ownerId)) {
 		return yield* getSystemEmailMessageById({
-				db: input.env.APP_DB,
-				messageId: input.messageId,
-			})
+			db: input.env.APP_DB,
+			messageId: input.messageId,
+		})
 	}
 	const message = yield* durableObject(
 		'mailbox-internal-read.getInternalEmailMessageById.mailbox-getMessage',
@@ -75,9 +75,9 @@ export const listInternalEmailAttachmentsForMessage = Effect.fn(
 }): Effect.fn.Return<Array<EmailAttachmentRecord>, unknown> {
 	if (isSystemEmailOwner(input.ownerId)) {
 		return yield* listSystemEmailAttachments({
-				db: input.env.APP_DB,
-				messageId: input.messageId,
-			})
+			db: input.env.APP_DB,
+			messageId: input.messageId,
+		})
 	}
 	const attachments = yield* durableObject(
 		'mailbox-internal-read.listInternalEmailAttachmentsForMessage.mailbox-listAttachmentsForMessage',
@@ -128,8 +128,8 @@ export const countInternalSystemEmailMessages = Effect.fn(
 	env: { APP_DB: D1Database }
 }): Effect.fn.Return<number, unknown> {
 	return yield* countSystemEmailMessages({
-			db: input.env.APP_DB,
-		})
+		db: input.env.APP_DB,
+	})
 })
 
 export const exportInternalUserMailbox = Effect.fn(

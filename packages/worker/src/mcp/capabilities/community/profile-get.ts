@@ -60,15 +60,15 @@ export const communityProfileGetCapability = defineDomainCapability(
 				const profile =
 					requestedUsername === undefined || isSelfByUsername
 						? yield* getCommunityProfileByStableId({
-									env: ctx.env,
-									stableUserId: user.userId,
-									includePrivate: true,
-								})
+								env: ctx.env,
+								stableUserId: user.userId,
+								includePrivate: true,
+							})
 						: yield* getCommunityProfileByUsername({
-									env: ctx.env,
-									username: requestedUsername,
-									includePrivate: false,
-								})
+								env: ctx.env,
+								username: requestedUsername,
+								includePrivate: false,
+							})
 
 				if (!profile) {
 					return {
@@ -81,30 +81,30 @@ export const communityProfileGetCapability = defineDomainCapability(
 
 				// Packages are keyed by personal org id; person id misses post-#3053 orgs.
 				const identity = yield* findPublicOwnerIdentityByHandle({
-						db: ctx.env.APP_DB,
-						handle: profile.username,
-					})
+					db: ctx.env.APP_DB,
+					handle: profile.username,
+				})
 				const ownerOrgId =
 					identity?.ownerId ??
 					(yield* loadPersonalOrgIdForPerson(
-							ctx.env.APP_DB,
-							personIdFromStored(profile.userId),
-						))
+						ctx.env.APP_DB,
+						personIdFromStored(profile.userId),
+					))
 
 				const [packages, recentActivity] = yield* Effect.all(
 					[
 						listPublicProfilePackages({
-								env: ctx.env,
-								ownerStableUserId: ownerOrgId,
-								limit: profilePackageLimit,
-								includePrivate: isSelf,
-							}),
+							env: ctx.env,
+							ownerStableUserId: ownerOrgId,
+							limit: profilePackageLimit,
+							includePrivate: isSelf,
+						}),
 						getProfileActivity({
-								env: ctx.env,
-								actorUserId: profile.userId,
-								limit: profileActivityLimit,
-								isSelf,
-							}),
+							env: ctx.env,
+							actorUserId: profile.userId,
+							limit: profileActivityLimit,
+							isSelf,
+						}),
 					],
 					{ concurrency: 'unbounded' },
 				)

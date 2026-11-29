@@ -81,18 +81,18 @@ export const integrationDeviceConnectPollCapability = defineDomainCapability(
 				const user = requireMcpUser(ctx.callerContext)
 				const request = requireMcpRequest(ctx.callerContext)
 				const polled = yield* pollIntegrationDeviceConnect({
-						env: ctx.env,
-						request,
-						mcpUser: user,
-						sessionId: args.sessionId,
-						authorizePersist: (session) =>
-							runEdge(
-								authorizeIntegrationConnect(
-									ctx,
-									canonicalIntegrationName(session.provider),
-								),
+					env: ctx.env,
+					request,
+					mcpUser: user,
+					sessionId: args.sessionId,
+					authorizePersist: (session) =>
+						runEdge(
+							authorizeIntegrationConnect(
+								ctx,
+								canonicalIntegrationName(session.provider),
 							),
-					})
+						),
+				})
 				if (!polled.ok) {
 					return {
 						ok: false as const,

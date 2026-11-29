@@ -57,12 +57,12 @@ export const renameOrgCredential = Effect.fn(
 	switch (credential.kind) {
 		case 'secret': {
 			const accountSecret = yield* findSecret({
-					env: input.env,
-					userId: input.orgId,
-					name: previousName,
-					scope: 'user',
-					includeExpired: true,
-				})
+				env: input.env,
+				userId: input.orgId,
+				name: previousName,
+				scope: 'user',
+				includeExpired: true,
+			})
 			if (accountSecret.credentialId !== credential.id) {
 				return yield* Effect.fail(
 					new McpCallerError(
@@ -72,13 +72,13 @@ export const renameOrgCredential = Effect.fn(
 			}
 			assertPlaceholderSecretName(toName)
 			const renamed = yield* renameSecret({
-					env: input.env,
-					userId: input.orgId,
-					scope: 'user',
-					fromName: previousName,
-					toName,
-					audit: input.audit,
-				})
+				env: input.env,
+				userId: input.orgId,
+				scope: 'user',
+				fromName: previousName,
+				toName,
+				audit: input.audit,
+			})
 			return {
 				name: renamed.name,
 				previousName,
@@ -86,10 +86,10 @@ export const renameOrgCredential = Effect.fn(
 					previousName === renamed.name
 						? []
 						: yield* listKnownSecretNameReferences({
-									db: input.env.APP_DB,
-									orgId: input.orgId,
-									name: previousName,
-								}),
+								db: input.env.APP_DB,
+								orgId: input.orgId,
+								name: previousName,
+							}),
 				note: secretRenameNameReferencesNote,
 			}
 		}
@@ -98,19 +98,19 @@ export const renameOrgCredential = Effect.fn(
 			let name = toName
 			if (credential.kind === 'integration') {
 				yield* renameIntegrationConnection({
-						env: input.env,
-						userId: input.orgId,
-						credentialId: credential.id,
-						fromName: previousName,
-						toName,
-					})
+					env: input.env,
+					userId: input.orgId,
+					credentialId: credential.id,
+					fromName: previousName,
+					toName,
+				})
 			} else {
 				name = (yield* renameMcpServer({
-						env: input.env,
-						userId: input.orgId,
-						id: credential.id,
-						name: toName,
-					})).name
+					env: input.env,
+					userId: input.orgId,
+					id: credential.id,
+					name: toName,
+				})).name
 			}
 			if (name !== previousName) {
 				bumpUsableCredentialsGeneration(input.env.APP_DB)

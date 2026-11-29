@@ -30,28 +30,27 @@ import type {
 } from '@kody-internal/shared/chat.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 export function mockRepoPersistence() {
-	repoMockModule.ensureEntitySource.mockImplementation(
-		(input) =>
-			Effect.gen(function* () {
-				const { db, id, userId, entityKind, entityId, sourceRoot } = input
+	repoMockModule.ensureEntitySource.mockImplementation((input) =>
+		Effect.gen(function* () {
+			const { db, id, userId, entityKind, entityId, sourceRoot } = input
 			const sourceId =
 				typeof id === 'string' && id.length > 0
 					? id
 					: `${entityKind}-${entityId}`
-				yield* Effect.tryPromise({
-					try: () =>
-						insertPublishedEntitySource({
-							db,
-							userId,
-							sourceId,
-							entityKind,
-							entityId,
-							publishedCommit: 'published-commit-1',
-							manifestPath: 'package.json',
-							sourceRoot: sourceRoot ?? '/',
-						}),
-					catch: (error) => error,
-				})
+			yield* Effect.tryPromise({
+				try: () =>
+					insertPublishedEntitySource({
+						db,
+						userId,
+						sourceId,
+						entityKind,
+						entityId,
+						publishedCommit: 'published-commit-1',
+						manifestPath: 'package.json',
+						sourceRoot: sourceRoot ?? '/',
+					}),
+				catch: (error) => error,
+			})
 			return {
 				id: sourceId,
 				user_id: userId,
@@ -68,14 +67,14 @@ export function mockRepoPersistence() {
 				updated_at: '2026-04-18T00:00:00.000Z',
 				bootstrapAccess: null,
 			}
-			}),
+		}),
 	)
 	repoMockModule.syncArtifactSourceSnapshot.mockImplementation(
 		({ env, userId, sourceId, files }) =>
 			Effect.gen(function* () {
-			if (typeof sourceId !== 'string' || !sourceId) {
-				return 'published-commit-1'
-			}
+				if (typeof sourceId !== 'string' || !sourceId) {
+					return 'published-commit-1'
+				}
 				const existing = yield* Effect.tryPromise({
 					try: () =>
 						(env.APP_DB as ReturnType<typeof createDatabase>)
@@ -84,7 +83,7 @@ export function mockRepoPersistence() {
 							.first<Record<string, unknown>>(),
 					catch: (error) => error,
 				})
-			if (existing) {
+				if (existing) {
 					yield* Effect.tryPromise({
 						try: () =>
 							insertPublishedEntitySource({
@@ -103,44 +102,42 @@ export function mockRepoPersistence() {
 							}),
 						catch: (error) => error,
 					})
-				if (env.BUNDLE_ARTIFACTS_KV) {
+					if (env.BUNDLE_ARTIFACTS_KV) {
 						const { writePublishedSourceSnapshot } = yield* Effect.tryPromise({
 							try: () =>
-								import(
-									'#worker/package-runtime/published-runtime-artifacts.ts'
-								),
+								import('#worker/package-runtime/published-runtime-artifacts.ts'),
 							catch: (error) => error,
 						})
 						yield* writePublishedSourceSnapshot({
-						env,
-						source: {
-							id: sourceId,
-							user_id: ownerIdFromStored(String(existing['user_id'])),
-							entity_kind:
-								(existing['entity_kind'] as EntityKind | undefined) ??
-								'package',
-							entity_id: String(existing['entity_id'] ?? sourceId),
-							repo_id: String(existing['repo_id'] ?? sourceId),
-							published_commit: 'published-commit-1',
-							indexed_commit: null,
-							manifest_path: String(
-								existing['manifest_path'] ?? 'package.json',
-							),
-							source_root: String(existing['source_root'] ?? '/'),
-							last_external_check_at: null,
-							external_check_until: null,
-							created_at: String(
-								existing['created_at'] ?? '2026-04-16T00:00:00.000Z',
-							),
-							updated_at: String(
-								existing['updated_at'] ?? '2026-04-16T00:00:00.000Z',
-							),
-						},
-						files,
-					})
+							env,
+							source: {
+								id: sourceId,
+								user_id: ownerIdFromStored(String(existing['user_id'])),
+								entity_kind:
+									(existing['entity_kind'] as EntityKind | undefined) ??
+									'package',
+								entity_id: String(existing['entity_id'] ?? sourceId),
+								repo_id: String(existing['repo_id'] ?? sourceId),
+								published_commit: 'published-commit-1',
+								indexed_commit: null,
+								manifest_path: String(
+									existing['manifest_path'] ?? 'package.json',
+								),
+								source_root: String(existing['source_root'] ?? '/'),
+								last_external_check_at: null,
+								external_check_until: null,
+								created_at: String(
+									existing['created_at'] ?? '2026-04-16T00:00:00.000Z',
+								),
+								updated_at: String(
+									existing['updated_at'] ?? '2026-04-16T00:00:00.000Z',
+								),
+							},
+							files,
+						})
+					}
 				}
-			}
-			return 'published-commit-1'
+				return 'published-commit-1'
 			}),
 	)
 }
@@ -1147,18 +1144,18 @@ export async function insertPublishedEntitySource(input: {
 			writePublishedSourceSnapshot({
 				env: snapshotEnv,
 				source: {
-				id: input.sourceId,
-				user_id: ownerIdFromStored(input.userId),
-				entity_kind: input.entityKind ?? 'package',
-				entity_id: input.entityId,
-				repo_id: `${input.entityKind ?? 'package'}-${input.entityId}`,
-				published_commit: input.publishedCommit,
-				indexed_commit: null,
-				manifest_path: input.manifestPath ?? 'package.json',
-				source_root: input.sourceRoot ?? '/',
-				last_external_check_at: null,
-				external_check_until: null,
-				created_at: '2026-04-16T00:00:00.000Z',
+					id: input.sourceId,
+					user_id: ownerIdFromStored(input.userId),
+					entity_kind: input.entityKind ?? 'package',
+					entity_id: input.entityId,
+					repo_id: `${input.entityKind ?? 'package'}-${input.entityId}`,
+					published_commit: input.publishedCommit,
+					indexed_commit: null,
+					manifest_path: input.manifestPath ?? 'package.json',
+					source_root: input.sourceRoot ?? '/',
+					last_external_check_at: null,
+					external_check_until: null,
+					created_at: '2026-04-16T00:00:00.000Z',
 					updated_at: '2026-04-16T00:00:00.000Z',
 				},
 				files: input.files,
@@ -1310,21 +1307,21 @@ export async function syncSinglePackageJob(input: {
 			publishedCommit: input.publishedCommit ?? 'package-published-commit',
 			manifest: parseAuthoredPackageJson({
 				content: JSON.stringify({
-				name: `@owner/${input.packageId}`,
-				exports: { '.': './index.ts' },
-				kody: {
-					id: input.packageId,
-					description: 'Package job fixture',
-					jobs: {
-						[input.jobName]: {
-							entry: './job.ts',
-							schedule: input.schedule ?? {
-								type: 'interval',
-								every: '15m',
+					name: `@owner/${input.packageId}`,
+					exports: { '.': './index.ts' },
+					kody: {
+						id: input.packageId,
+						description: 'Package job fixture',
+						jobs: {
+							[input.jobName]: {
+								entry: './job.ts',
+								schedule: input.schedule ?? {
+									type: 'interval',
+									every: '15m',
+								},
 							},
 						},
 					},
-				},
 				}),
 			}),
 		}),

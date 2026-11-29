@@ -94,9 +94,12 @@ const candidateRefs = Effect.fn('approval-bundles/service.candidateRefs')(
 		const { env, request } = viewer
 		const refs: Array<ApprovalItemRef> = []
 		if (wants(filter, 'publish')) {
-			const requests = yield* listPendingPackageApprovalRequestsForOwner(env.APP_DB, {
-						ownerUserId: request.org.id,
-					})
+			const requests = yield* listPendingPackageApprovalRequestsForOwner(
+				env.APP_DB,
+				{
+					ownerUserId: request.org.id,
+				},
+			)
 			refs.push(
 				...requests.map((entry) => ({
 					type: 'publish' as const,
@@ -106,8 +109,8 @@ const candidateRefs = Effect.fn('approval-bundles/service.candidateRefs')(
 		}
 		if (wants(filter, 'capabilities')) {
 			const packages = yield* listSavedPackagesByUserId(env.APP_DB, {
-						userId: request.org.id,
-					})
+				userId: request.org.id,
+			})
 			refs.push(
 				...packages
 					.filter(
@@ -124,10 +127,10 @@ const candidateRefs = Effect.fn('approval-bundles/service.candidateRefs')(
 		const personId = request.actor?.userId
 		if (wants(filter, 'credential-picks') && personId) {
 			const proposals = yield* listPendingCredentialProposals({
-						db: env.APP_DB,
-						orgId: request.org.id,
-						personId,
-					})
+				db: env.APP_DB,
+				orgId: request.org.id,
+				personId,
+			})
 			refs.push(
 				...proposals.map((proposal) => ({
 					type: 'credential-picks' as const,

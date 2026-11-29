@@ -265,16 +265,16 @@ export class CloudflareCustomHostnamesClient {
 				}
 			}
 			const response = yield* self.client.rawRequest({
-					method: 'POST',
-					path: self.collectionPath(),
-					body: {
-						hostname,
-						ssl: {
-							method: sslMethod,
-							type: 'dv',
-						},
+				method: 'POST',
+				path: self.collectionPath(),
+				body: {
+					hostname,
+					ssl: {
+						method: sslMethod,
+						type: 'dv',
 					},
-				})
+				},
+			})
 			return yield* Effect.try({
 				try: () => readCustomHostnameResult(response.body, response.status),
 				catch: (cause) => cause,
@@ -297,9 +297,9 @@ export class CloudflareCustomHostnamesClient {
 				catch: (cause) => cause,
 			})
 			const response = yield* self.client.rawRequest({
-					method: 'GET',
-					path,
-				})
+				method: 'GET',
+				path,
+			})
 			// Cloudflare maps missing custom hostnames to HTTP 404 + error code 1436.
 			if (isMissingCustomHostname404(response)) {
 				return { alreadyGone: true as const }
@@ -331,9 +331,9 @@ export class CloudflareCustomHostnamesClient {
 				catch: (cause) => cause,
 			})
 			const response = yield* self.client.rawRequest({
-					method: 'DELETE',
-					path,
-				})
+				method: 'DELETE',
+				path,
+			})
 			if (isMissingCustomHostname404(response) || response.status === 404) {
 				// Idempotent delete: any 404 after a successful parse path means gone.
 				// Prefer 1436 when present; bare 404 still allows local cleanup.

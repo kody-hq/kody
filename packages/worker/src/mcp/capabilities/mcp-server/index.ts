@@ -120,40 +120,40 @@ function createCapabilityFromTool(input: {
 				// serverName to the credential display name, which can differ.
 				if (packageStamp?.packageId) {
 					yield* assertCredentialUsesDeclared({
-							env: ctx.env,
-							request: ctx.callerContext.request,
-							orgId: orgUserId,
-							packageId: packageStamp.packageId,
-							references: [{ use: 'key', key: ref.name }],
-						})
+						env: ctx.env,
+						request: ctx.callerContext.request,
+						orgId: orgUserId,
+						packageId: packageStamp.packageId,
+						references: [{ use: 'key', key: ref.name }],
+					})
 				}
 				const connection = yield* resolveCredential({
-						env: ctx.env,
-						orgId: orgUserId,
-						actor: ctx.callerContext.request,
-						packageStamp,
-						baseUrl: ctx.callerContext.baseUrl,
-						credential: {
-							use: 'mcp-connection',
-							serverId: binding.serverId,
-							serverName: ref.name,
-							waitUntil: ctx.waitUntil,
-						},
-					})
+					env: ctx.env,
+					orgId: orgUserId,
+					actor: ctx.callerContext.request,
+					packageStamp,
+					baseUrl: ctx.callerContext.baseUrl,
+					credential: {
+						use: 'mcp-connection',
+						serverId: binding.serverId,
+						serverName: ref.name,
+						waitUntil: ctx.waitUntil,
+					},
+				})
 				let wrapped: Record<string, unknown> | undefined
 				{
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							yield* connection.callTool({
-									toolName: tool.name,
-									args: (args ?? {}) as Record<string, unknown>,
-									accept(raw) {
-										wrapped = wrapDownstreamMcpToolResult(raw, {
-											kind: 'mcp-server',
-											label: `${ref.name}:${tool.name}`,
-										})
-									},
-								})
+								toolName: tool.name,
+								args: (args ?? {}) as Record<string, unknown>,
+								accept(raw) {
+									wrapped = wrapDownstreamMcpToolResult(raw, {
+										kind: 'mcp-server',
+										label: `${ref.name}:${tool.name}`,
+									})
+								},
+							})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {
@@ -166,10 +166,10 @@ function createCapabilityFromTool(input: {
 						if (error instanceof McpCallerError)
 							return yield* Effect.fail(error)
 						const status = yield* getMcpServerStatus({
-								env: ctx.env,
-								userId: orgUserId,
-								ref,
-							}).pipe(
+							env: ctx.env,
+							userId: orgUserId,
+							ref,
+						}).pipe(
 							Effect.catch(() =>
 								Effect.try({ try: () => null, catch: (error) => error }),
 							),

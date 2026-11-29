@@ -55,10 +55,10 @@ export const resolveCurrentDynamicPackageArtifact = Effect.fn(
 	const parsed = parseKodyPackageSpecifier(input.specifier)
 	assertNotSealedSecretProviderExport(parsed.exportName)
 	const resolution = yield* resolveSavedPackageImport({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			specifier: parsed,
-		})
+		db: input.env.APP_DB,
+		userId: input.userId,
+		specifier: parsed,
+	})
 	if (!resolution) {
 		return yield* Effect.fail(
 			new Error(
@@ -68,11 +68,11 @@ export const resolveCurrentDynamicPackageArtifact = Effect.fn(
 	}
 	const { row } = resolution
 	const loaded = yield* loadServingPackageSourceBySourceId({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			sourceId: row.sourceId,
-		})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceId: row.sourceId,
+	})
 	if (!loaded.source.published_commit) {
 		return yield* Effect.fail(
 			new Error(
@@ -86,21 +86,21 @@ export const resolveCurrentDynamicPackageArtifact = Effect.fn(
 		exportName,
 	})
 	const loadedArtifact = yield* loadPublishedBundleArtifactByIdentity({
-				env: input.env,
-				userId: input.userId,
-				sourceId: row.sourceId,
-				kind: 'importable-module',
-				artifactName: exportName,
-				entryPoint,
-				commit: servingArtifactCommitForSource(loaded.source),
-			})
+		env: input.env,
+		userId: input.userId,
+		sourceId: row.sourceId,
+		kind: 'importable-module',
+		artifactName: exportName,
+		entryPoint,
+		commit: servingArtifactCommitForSource(loaded.source),
+	})
 	const artifact = loadedArtifact?.artifact
 	if (
 		artifact &&
 		!(yield* publishedArtifactNeedsPackageBindingRebuild({
-				artifact,
-				sourceFiles: loaded.files,
-			}))
+			artifact,
+			sourceFiles: loaded.files,
+		}))
 	) {
 		return artifact
 	}
@@ -117,22 +117,22 @@ export const resolveCurrentDynamicPackageArtifact = Effect.fn(
 		rootPackageId: row.id,
 	})
 	yield* persistPublishedBundleArtifact({
-			env: input.env,
-			userId: input.userId,
-			source: loaded.source,
-			kind: 'importable-module',
-			artifactName: exportName,
-			entryPoint,
-			mainModule: rebuilt.mainModule,
-			modules: rebuilt.modules,
-			dependencies: rebuilt.dependencies,
-			dynamicDependencies: rebuilt.dynamicDependencies,
-			packageContext: {
-				packageId: row.id,
-				kodyId: row.kodyId,
-				sourceId: row.sourceId,
-			},
-		})
+		env: input.env,
+		userId: input.userId,
+		source: loaded.source,
+		kind: 'importable-module',
+		artifactName: exportName,
+		entryPoint,
+		mainModule: rebuilt.mainModule,
+		modules: rebuilt.modules,
+		dependencies: rebuilt.dependencies,
+		dynamicDependencies: rebuilt.dynamicDependencies,
+		packageContext: {
+			packageId: row.id,
+			kodyId: row.kodyId,
+			sourceId: row.sourceId,
+		},
+	})
 	return yield* createPublishedBundleArtifact({
 		kind: 'importable-module',
 		artifactName: exportName,

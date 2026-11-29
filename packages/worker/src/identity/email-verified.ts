@@ -17,16 +17,16 @@ export const onEmailVerified = Effect.fn('email-verified.onEmailVerified')(
 	function* (input: { env: Env; stableUserId: string }) {
 		yield* Effect.gen(function* () {
 			yield* maybeRewardHeldReferralAfterEmailVerified({
-						db: input.env.APP_DB,
-						stableUserId: input.stableUserId,
-						resolveReferrerPaidPeriodEnd: (referrerOrgId) =>
-							runEdge(
-								latestReferrerPaidPeriodEnd({
-											env: input.env,
-											referrerOrgId,
-										}),
-							),
-					})
+				db: input.env.APP_DB,
+				stableUserId: input.stableUserId,
+				resolveReferrerPaidPeriodEnd: (referrerOrgId) =>
+					runEdge(
+						latestReferrerPaidPeriodEnd({
+							env: input.env,
+							referrerOrgId,
+						}),
+					),
+			})
 		}).pipe(
 			Effect.catchCause((cause2) =>
 				Cause.hasInterrupts(cause2)

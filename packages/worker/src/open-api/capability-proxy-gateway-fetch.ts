@@ -178,27 +178,27 @@ export const runCapabilityProxyGatewayFetch = Effect.fn(
 	const headers = new Headers(call.request.headers)
 	headers.delete(secretAuthorityHeaderName)
 	const response = yield* executeGatewayFetch({
-			env: input.ctx.env,
-			props: {
-				baseUrl: input.ctx.callerContext.baseUrl,
-				userId: orgUserId,
-				email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
-				request: input.ctx.callerContext.request,
-				storageContext,
-				claimedPackageId: stampedPackageId,
-				legacyCredentialPicks: credentialCallMapToJson(input.callMap ?? null),
-				credentialClientBinding: input.ctx.callerContext.request
-					? capabilityProxyCredentialClientBinding(
-							input.ctx.callerContext.request,
-						)
-					: null,
-			},
-			request: new Request(call.request.url, {
-				method: call.request.method,
-				headers,
-				body: requestBody,
-			}),
-			...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
-		})
+		env: input.ctx.env,
+		props: {
+			baseUrl: input.ctx.callerContext.baseUrl,
+			userId: orgUserId,
+			email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
+			request: input.ctx.callerContext.request,
+			storageContext,
+			claimedPackageId: stampedPackageId,
+			legacyCredentialPicks: credentialCallMapToJson(input.callMap ?? null),
+			credentialClientBinding: input.ctx.callerContext.request
+				? capabilityProxyCredentialClientBinding(
+						input.ctx.callerContext.request,
+					)
+				: null,
+		},
+		request: new Request(call.request.url, {
+			method: call.request.method,
+			headers,
+			body: requestBody,
+		}),
+		...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
+	})
 	return yield* serializeAuthenticatedFetchResponse(response)
 })

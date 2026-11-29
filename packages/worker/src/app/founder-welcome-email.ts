@@ -64,24 +64,24 @@ export const sendFounderWelcomeEmail = Effect.fn(
 	let failure: unknown = null
 	const attempt = yield* Effect.gen(function* () {
 		const result = yield* sendGatedTransactionalEmail({
-					db,
-					config: {
-						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-						apiToken: input.env.CLOUDFLARE_API_TOKEN,
-					},
-					category: 'essential',
-					kind: 'founder_welcome',
-					message: {
-						to: input.email,
-						from: emailConfig.fromEmail,
-						fromName: founderWelcomeFromName,
-						replyTo: founderWelcomeReplyTo(emailConfig.fromEmail),
-						subject: email.subject,
-						html: email.html,
-						text: email.text,
-					},
-				})
+			db,
+			config: {
+				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+				apiToken: input.env.CLOUDFLARE_API_TOKEN,
+			},
+			category: 'essential',
+			kind: 'founder_welcome',
+			message: {
+				to: input.email,
+				from: emailConfig.fromEmail,
+				fromName: founderWelcomeFromName,
+				replyTo: founderWelcomeReplyTo(emailConfig.fromEmail),
+				subject: email.subject,
+				html: email.html,
+				text: email.text,
+			},
+		})
 		if (result.ok) return { kind: 'return', value: true } as const
 		failure = result.error ?? 'unconfigured'
 

@@ -35,19 +35,19 @@ export const auditPlatformFeedbackRead = Effect.fn(
 	notFound?: boolean
 }) {
 	yield* logAuditEvent({
-			db: auditDatabaseFromEnv(input.env),
-			category: 'admin',
-			action: input.action,
-			result: 'success',
-			email: input.actorEmail ?? undefined,
-			ip: getRequestIp(input.request) ?? undefined,
-			path: new URL(input.request.url).pathname,
-			reason: input.feedbackId
-				? `feedback_id=${sanitizeFeedbackIdForAudit(input.feedbackId)}${
-						input.notFound ? ';not_found' : ''
-					}`
-				: 'platform_feedback_list',
-		})
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: input.action,
+		result: 'success',
+		email: input.actorEmail ?? undefined,
+		ip: getRequestIp(input.request) ?? undefined,
+		path: new URL(input.request.url).pathname,
+		reason: input.feedbackId
+			? `feedback_id=${sanitizeFeedbackIdForAudit(input.feedbackId)}${
+					input.notFound ? ';not_found' : ''
+				}`
+			: 'platform_feedback_list',
+	})
 })
 
 export const readAdminPlatformFeedback = Effect.fn(

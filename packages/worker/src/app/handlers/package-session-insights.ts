@@ -25,22 +25,26 @@ export const readPackageSessionInsightsData = Effect.fn(
 ) {
 	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) return { status: 401 as const }
-	const binding = yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, params.username)
+	const binding = yield* loadOrgBindingForSlug(
+		env.APP_DB,
+		user.mcpUser.userId,
+		params.username,
+	)
 	if (!binding) return { status: 404 as const }
 	const savedPackage = yield* resolveSavedPackage({
-				db: env.APP_DB,
-				userId: binding.org.id,
-				packageIdOrKodyId: params.kodyId.trim(),
-			})
+		db: env.APP_DB,
+		userId: binding.org.id,
+		packageIdOrKodyId: params.kodyId.trim(),
+	})
 	if (!savedPackage) return { status: 404 as const }
 	const access = yield* computeEffectivePermissions({
-				env,
-				request: deriveRequestContext({
-					user: user.mcpUser,
-					source: { kind: 'session' },
-					orgBinding: binding,
-				}),
-			})
+		env,
+		request: deriveRequestContext({
+			user: user.mcpUser,
+			source: { kind: 'session' },
+			orgBinding: binding,
+		}),
+	})
 	if (
 		!checkPermission(access, 'package:read', packageResource(savedPackage))
 			.allowed
@@ -52,9 +56,9 @@ export const readPackageSessionInsightsData = Effect.fn(
 		data: yield* Effect.gen(function* () {
 			const argument1 = new Date(yield* Clock.currentTimeMillis)
 			return yield* loadPackageSessionInsights(env.APP_DB, {
-						packageId: savedPackage.id,
-						now: argument1,
-					})
+				packageId: savedPackage.id,
+				now: argument1,
+			})
 		}),
 	}
 })

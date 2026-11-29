@@ -46,12 +46,12 @@ export const mcpServerSetEnabledCapability = defineDomainCapability(
 				})
 				yield* authorizeMcpServer(ctx, 'integration:write', setting)
 				const updated = yield* setMcpServerEnabled({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						id: setting.id,
-						enabled: args.enabled,
-						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					id: setting.id,
+					enabled: args.enabled,
+					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+				})
 				return {
 					id: updated.id,
 					name: updated.name,

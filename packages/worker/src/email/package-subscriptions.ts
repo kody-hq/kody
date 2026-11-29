@@ -168,7 +168,11 @@ const subscriptionsRunnableBySender = Effect.fn(
 			return input.subscriptions satisfies Array<T>
 		case 'member': {
 			const personId = sender.actor.userId
-			const orgBinding = yield* loadOrgBindingForOrg(input.env.APP_DB, personId, input.orgId)
+			const orgBinding = yield* loadOrgBindingForOrg(
+				input.env.APP_DB,
+				personId,
+				input.orgId,
+			)
 			// Classified as a member, then lost the mailbox org before dispatch.
 			if (!orgBinding) return [] satisfies Array<T>
 			const request = deriveRequestContext({
@@ -177,9 +181,9 @@ const subscriptionsRunnableBySender = Effect.fn(
 				orgBinding,
 			})
 			const access = yield* computeEffectivePermissions({
-						env: input.env as Env,
-						request,
-					})
+				env: input.env as Env,
+				request,
+			})
 			return input.subscriptions.filter(
 				({ savedPackage }) =>
 					checkPermission(
@@ -211,10 +215,10 @@ export const dispatchInboundEmailSubscriptionEvents = Effect.fn(
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const sender = yield* classifyInboundEmailSender({
-				db: input.env.APP_DB,
-				orgId: input.userId,
-				message: input.message,
-			})
+		db: input.env.APP_DB,
+		orgId: input.userId,
+		message: input.message,
+	})
 	if (sender.kind === 'unverified') {
 		console.warn('inbound-email-sender-unverified', {
 			orgId: input.userId,
@@ -234,10 +238,10 @@ export const dispatchInboundEmailSubscriptionEvents = Effect.fn(
 		env: input.env,
 	})
 	const attachments = yield* listInternalEmailAttachmentsForMessage({
-				env: input.env,
-				ownerId: input.userId,
-				messageId: input.message.id,
-			})
+		env: input.env,
+		ownerId: input.userId,
+		messageId: input.message.id,
+	})
 	const topic =
 		input.message.classification === 'quarantined'
 			? inboundEmailQuarantinedTopic
@@ -271,55 +275,52 @@ export const dispatchInboundEmailSubscriptionEvents = Effect.fn(
 		attachments,
 	})
 	const settled = yield* runQueueableDynamicWorkerWork(() =>
-				runEdge(
-					Effect.gen(function* () {
-						return yield* Effect.forEach(
-							runnable,
-							({ savedPackage }) =>
-								Effect.match(
-									Effect.gen(function* () {
-										const response = yield* invokePackageSubscription({
-													env: input.env as Env,
-													baseUrl,
-													savedPackage,
-													topic,
-													params: eventPayload as Record<string, unknown>,
-													idempotencyKey: buildSubscriptionIdempotencyKey({
-														messageId: input.message.id,
-														packageId: savedPackage.id,
-														topic,
-													}),
-													source: 'email',
-													request,
-													inboundFromAddress: input.message.fromAddress,
-													inboundFromAuthenticated,
-													waitUntil: input.waitUntil,
-												})
-										const retryableCode =
-											readPreExecutionPackageInvocationInfrastructureCode(
-												response,
-											)
-										if (retryableCode) {
-											return yield* Effect.fail(
-												new Error(
-													`Retryable package invocation infrastructure response: ${retryableCode}.`,
-												),
-											)
-										}
-										return response
+		runEdge(
+			Effect.gen(function* () {
+				return yield* Effect.forEach(
+					runnable,
+					({ savedPackage }) =>
+						Effect.match(
+							Effect.gen(function* () {
+								const response = yield* invokePackageSubscription({
+									env: input.env as Env,
+									baseUrl,
+									savedPackage,
+									topic,
+									params: eventPayload as Record<string, unknown>,
+									idempotencyKey: buildSubscriptionIdempotencyKey({
+										messageId: input.message.id,
+										packageId: savedPackage.id,
+										topic,
 									}),
-									{
-										onFailure: (reason) =>
-											({ status: 'rejected', reason }) as const,
-										onSuccess: (value) =>
-											({ status: 'fulfilled', value }) as const,
-									},
-								),
-							{ concurrency: 'unbounded' },
-						)
-					}),
-				),
-			)
+									source: 'email',
+									request,
+									inboundFromAddress: input.message.fromAddress,
+									inboundFromAuthenticated,
+									waitUntil: input.waitUntil,
+								})
+								const retryableCode =
+									readPreExecutionPackageInvocationInfrastructureCode(response)
+								if (retryableCode) {
+									return yield* Effect.fail(
+										new Error(
+											`Retryable package invocation infrastructure response: ${retryableCode}.`,
+										),
+									)
+								}
+								return response
+							}),
+							{
+								onFailure: (reason) =>
+									({ status: 'rejected', reason }) as const,
+								onSuccess: (value) => ({ status: 'fulfilled', value }) as const,
+							},
+						),
+					{ concurrency: 'unbounded' },
+				)
+			}),
+		),
+	)
 	const invocationError = settled.find(
 		(result): result is PromiseRejectedResult => result.status === 'rejected',
 	)
@@ -382,36 +383,34 @@ export const dispatchEmailDeliverySubscriptionEvents = Effect.fn(
 		},
 	}
 	const results = yield* runQueueableDynamicWorkerWork(() =>
-				runEdge(
-					Effect.gen(function* () {
-						return yield* Effect.forEach(
-							subscriptions,
-							({ savedPackage }) =>
-								Effect.gen(function* () {
-									const response = yield* invokePackageSubscription({
-												env: input.env as Env,
-												baseUrl,
-												savedPackage,
-												topic: emailDeliveryUpdatedTopic,
-												params: payload,
-												idempotencyKey: `email-delivery:${input.providerEvent.payload.eventId}:${savedPackage.id}`,
-												source: 'email',
-												request: { kind: 'platform-event', sourceId: 'email' },
-												waitUntil: input.waitUntil,
-											})
-									return {
-										response,
-										retryableCode:
-											readPreExecutionPackageInvocationInfrastructureCode(
-												response,
-											),
-									}
-								}),
-							{ concurrency: 'unbounded' },
-						)
-					}),
-				),
-			)
+		runEdge(
+			Effect.gen(function* () {
+				return yield* Effect.forEach(
+					subscriptions,
+					({ savedPackage }) =>
+						Effect.gen(function* () {
+							const response = yield* invokePackageSubscription({
+								env: input.env as Env,
+								baseUrl,
+								savedPackage,
+								topic: emailDeliveryUpdatedTopic,
+								params: payload,
+								idempotencyKey: `email-delivery:${input.providerEvent.payload.eventId}:${savedPackage.id}`,
+								source: 'email',
+								request: { kind: 'platform-event', sourceId: 'email' },
+								waitUntil: input.waitUntil,
+							})
+							return {
+								response,
+								retryableCode:
+									readPreExecutionPackageInvocationInfrastructureCode(response),
+							}
+						}),
+					{ concurrency: 'unbounded' },
+				)
+			}),
+		),
+	)
 	const retryableResult = results.find((result) => result.retryableCode)
 	if (discoveryErrors.length > 0 || retryableResult) {
 		return yield* Effect.fail(
@@ -448,41 +447,41 @@ export const dispatchSystemInboundEmailSubscriptionEvents = Effect.fn(
 		env: input.env,
 	})
 	return yield* dispatchAdminPackageSubscriptionEvent({
-				env: input.env,
-				baseUrl,
-				topic: systemInboundEmailReceiptTopic,
-				getParams() {
-					return runEdge(
-						Effect.gen(function* () {
-							const attachments = yield* listSystemEmailAttachments({
-								db: input.env.APP_DB,
-								messageId: input.message.id,
-							})
-							const eventPayload = {
-								...buildEmailReceiptSubscriptionEnvelope({
-									event: systemInboundEmailReceiptTopic,
-									message: input.message,
-									attachments,
-								}),
-								event: systemInboundEmailReceiptTopic,
-								admin_url: `${baseUrl}/admin/system-email?messageId=${encodeURIComponent(
-									input.message.id,
-								)}`,
-							} satisfies SystemEmailReceiptSubscriptionEnvelope
-							return eventPayload as Record<string, unknown>
-						}),
-					)
-				},
-				source: 'email',
-				retryDiscoveryFailures: true,
-				retryInvocationInfrastructureFailures: true,
-				retryOnlyPreExecutionInfrastructureFailures: true,
-				buildIdempotencyKey: (savedPackage) =>
-					buildSubscriptionIdempotencyKey({
+		env: input.env,
+		baseUrl,
+		topic: systemInboundEmailReceiptTopic,
+		getParams() {
+			return runEdge(
+				Effect.gen(function* () {
+					const attachments = yield* listSystemEmailAttachments({
+						db: input.env.APP_DB,
 						messageId: input.message.id,
-						packageId: savedPackage.id,
-						topic: systemInboundEmailReceiptTopic,
-					}),
-				waitUntil: input.waitUntil,
-			})
+					})
+					const eventPayload = {
+						...buildEmailReceiptSubscriptionEnvelope({
+							event: systemInboundEmailReceiptTopic,
+							message: input.message,
+							attachments,
+						}),
+						event: systemInboundEmailReceiptTopic,
+						admin_url: `${baseUrl}/admin/system-email?messageId=${encodeURIComponent(
+							input.message.id,
+						)}`,
+					} satisfies SystemEmailReceiptSubscriptionEnvelope
+					return eventPayload as Record<string, unknown>
+				}),
+			)
+		},
+		source: 'email',
+		retryDiscoveryFailures: true,
+		retryInvocationInfrastructureFailures: true,
+		retryOnlyPreExecutionInfrastructureFailures: true,
+		buildIdempotencyKey: (savedPackage) =>
+			buildSubscriptionIdempotencyKey({
+				messageId: input.message.id,
+				packageId: savedPackage.id,
+				topic: systemInboundEmailReceiptTopic,
+			}),
+		waitUntil: input.waitUntil,
+	})
 })

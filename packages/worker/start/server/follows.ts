@@ -48,17 +48,20 @@ export const loadOrgFollows = createServerFn({ method: 'GET' })
 					returnTo: `/@${encodeURIComponent(data.orgSlug)}/-/follows`,
 				})
 				const access = yield* resolveOrgManagementAccess({
-						env: context.bindings,
-						request: context.request,
-						user: context.user,
-						orgSlug: data.orgSlug,
-						permission: 'org:read',
-					})
+					env: context.bindings,
+					request: context.request,
+					user: context.user,
+					orgSlug: data.orgSlug,
+					permission: 'org:read',
+				})
 				if (!access.ok) {
 					if (access.status === 404) return yield* Effect.fail(notFound())
 					return yield* Effect.fail(new PermissionDeniedError(access.error))
 				}
-				return yield* loadOrgFollowsData({ env: context.bindings, org: access.org })
+				return yield* loadOrgFollowsData({
+					env: context.bindings,
+					org: access.org,
+				})
 			}),
 		),
 	)
@@ -94,11 +97,11 @@ export const loadPackageFollow = createServerFn({ method: 'GET' })
 					withWebsiteRead({}, ({ env, user }) =>
 						Effect.gen(function* () {
 							const result = yield* loadPackageFollowState({
-									env,
-									user,
-									...data,
-									kind: data.kind,
-								})
+								env,
+								user,
+								...data,
+								kind: data.kind,
+							})
 							if (!result) return yield* Effect.fail(notFound())
 							return result
 						}),
@@ -157,10 +160,10 @@ const write = Effect.fn('follows.write')(function* (
 	return yield* withWebsiteMutation({ scope: { orgSlug } }, (context) =>
 		Effect.gen(function* () {
 			const access = yield* resolveOrgManagementAccess({
-					...context,
-					orgSlug,
-					permission: 'org:read',
-				})
+				...context,
+				orgSlug,
+				permission: 'org:read',
+			})
 			if (!access.ok) {
 				setResponseStatus(access.status)
 				return yield* Effect.fail(
@@ -197,9 +200,9 @@ export const followTarget = createServerFn({ method: 'POST' })
 								() => import('#app/follows-web.ts'),
 							)
 							return yield* effectValue1.followOrgTarget({
-									...context,
-									...data,
-								})
+								...context,
+								...data,
+							})
 						})
 					}),
 				)
@@ -220,9 +223,9 @@ export const resumeFollow = createServerFn({ method: 'POST' })
 								() => import('#app/follows-web.ts'),
 							)
 							return yield* effectValue2.resumeOrgFollow({
-									...context,
-									id: data.id,
-								})
+								...context,
+								id: data.id,
+							})
 						})
 					}),
 				)
@@ -248,9 +251,9 @@ export const unfollowTarget = createServerFn({ method: 'POST' })
 								() => import('#app/follows-web.ts'),
 							)
 							return yield* effectValue3.unfollowOrgTarget({
-									...context,
-									...data,
-								})
+								...context,
+								...data,
+							})
 						})
 					}),
 				)

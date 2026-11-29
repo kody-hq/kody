@@ -81,10 +81,10 @@ const canWrite = Effect.fn('credential-raw-signing.canWrite')(function* (
 ) {
 	return yield* Effect.gen(function* () {
 		yield* authorize(
-				{ env, request },
-				'secret:write',
-				credentialResource(request.org.id, credential),
-			)
+			{ env, request },
+			'secret:write',
+			credentialResource(request.org.id, credential),
+		)
 		return true
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
@@ -126,9 +126,9 @@ export const loadCredentialRawSigningView = Effect.fn(
 	const signatures = Effect.fn('credential-raw-signing.signatures')(
 		function* () {
 			return (yield* listRawSigningEvents({
-					db: env.APP_DB,
-					credentialId: input.credentialId,
-				})).map(toSignatureView)
+				db: env.APP_DB,
+				credentialId: input.credentialId,
+			})).map(toSignatureView)
 		},
 	)
 	if (input.personalOrgSlug !== undefined) {
@@ -147,7 +147,11 @@ export const loadCredentialRawSigningView = Effect.fn(
 			signatures: yield* signatures(),
 		}
 	}
-	const credential = yield* getOrgCredential(env.APP_DB, request.org.id, input.credentialId)
+	const credential = yield* getOrgCredential(
+		env.APP_DB,
+		request.org.id,
+		input.credentialId,
+	)
 	if (!credential?.live || credential.kind !== 'secret') return null
 	if (!(yield* isAccountSigningCredential(env.APP_DB, credential.id))) {
 		return null
@@ -190,13 +194,17 @@ export const setCredentialRawSigning = Effect.fn(
 	}
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	return yield* Effect.gen(function* () {
-		const credential = yield* getOrgCredential(input.env.APP_DB, orgId, input.credentialId)
+		const credential = yield* getOrgCredential(
+			input.env.APP_DB,
+			orgId,
+			input.credentialId,
+		)
 		if (!credential?.live) {
 			yield* authorize(
-					{ env: input.env, request },
-					'secret:write',
-					missingCredentialResource(request.org.id, input.credentialId),
-				)
+				{ env: input.env, request },
+				'secret:write',
+				missingCredentialResource(request.org.id, input.credentialId),
+			)
 			return operationResult(
 				{ ok: false, error: 'Kody could not find that credential here.' },
 				404,
@@ -216,10 +224,10 @@ export const setCredentialRawSigning = Effect.fn(
 			)
 		}
 		yield* authorize(
-				{ env: input.env, request },
-				'secret:write',
-				credentialResource(request.org.id, credential),
-			)
+			{ env: input.env, request },
+			'secret:write',
+			credentialResource(request.org.id, credential),
+		)
 		if (!isWebsiteOwner(request)) {
 			return operationResult(
 				{
@@ -231,21 +239,21 @@ export const setCredentialRawSigning = Effect.fn(
 			)
 		}
 		yield* setRawSigningEnabled({
-				db: input.env.APP_DB,
-				credentialId: credential.id,
-				orgId,
-				enabled: input.enabled,
-				userId: actor.userId,
-			})
+			db: input.env.APP_DB,
+			credentialId: credential.id,
+			orgId,
+			enabled: input.enabled,
+			userId: actor.userId,
+		})
 		yield* recordOrgAuditEvent(orgAuditWriterFromRequest(input.env, request), {
-				orgId,
-				action: input.enabled
-					? 'credential.raw_signing_enabled'
-					: 'credential.raw_signing_disabled',
-				resourceType: 'credential',
-				resourceId: credential.id,
-				details: { name: credential.name, kind: credential.kind },
-			})
+			orgId,
+			action: input.enabled
+				? 'credential.raw_signing_enabled'
+				: 'credential.raw_signing_disabled',
+			resourceType: 'credential',
+			resourceId: credential.id,
+			details: { name: credential.name, kind: credential.kind },
+		})
 		return operationResult({
 			ok: true,
 			enabled: input.enabled,

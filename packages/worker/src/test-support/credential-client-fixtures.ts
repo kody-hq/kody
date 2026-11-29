@@ -75,16 +75,12 @@ export function createCredentialClientFixtures(
 		}
 		// Bea owns Acme; Ann is a member.
 		const created = await runEdge(
-			createOrganization(
-				db,
-				{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-				{
-					personId: people.bea.personId,
-					audit: createTestOrgAuditWriter(),
-					slug: 'acme-clients',
-					displayName: 'Acme',
-				},
-			),
+			createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
+				personId: people.bea.personId,
+				audit: createTestOrgAuditWriter(),
+				slug: 'acme-clients',
+				displayName: 'Acme',
+			}),
 		)
 		if (!created.ok) throw new Error(created.error)
 		const acme = await db
@@ -247,19 +243,17 @@ export function createCredentialClientFixtures(
 export function mockNeeds(
 	needs: Array<Partial<CredentialNeed> & { key: string }>,
 ) {
-	return vi
-		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
-		.mockReturnValue(
-			Effect.succeed(
-				needs.map((need) => ({
-					kind: 'secret',
-					provider: need.key,
-					description: '',
-					multiple: false,
-					...need,
-				})),
-			),
-		)
+	return vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed(
+			needs.map((need) => ({
+				kind: 'secret',
+				provider: need.key,
+				description: '',
+				multiple: false,
+				...need,
+			})),
+		),
+	)
 }
 
 export async function rejection(promise: Promise<unknown>) {

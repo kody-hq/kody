@@ -113,11 +113,14 @@ export const sessionInsightsGetCapability = defineDomainCapability(
 				const owner = yield* ownerFor(ctx, args.scope)
 				const now = new Date(yield* Clock.currentTimeMillis)
 				const view = yield* loadSessionInsights(ctx.env.APP_DB, {
-						owner,
-						now,
-					})
+					owner,
+					now,
+				})
 				return {
-					session_analytics: yield* loadOrgSessionAnalyticsState(ctx.env.APP_DB, owner.orgId),
+					session_analytics: yield* loadOrgSessionAnalyticsState(
+						ctx.env.APP_DB,
+						owner.orgId,
+					),
 					scope: args.scope,
 					window_days: view.windowDays,
 					summary: {
@@ -191,18 +194,18 @@ export const sessionInsightsDeleteCapability = defineDomainCapability(
 				}
 				const owner = yield* ownerFor(ctx, args.scope)
 				const deleted = yield* deleteSessionInsights(ctx.env.APP_DB, {
-						owner,
-						...(args.entry
-							? {
-									entry: {
-										categoryId: args.entry.category_id,
-										outcome: args.entry.outcome,
-										stuckKind: args.entry.stuck_kind ?? null,
-										stuckTool: args.entry.stuck_tool ?? null,
-									},
-								}
-							: {}),
-					})
+					owner,
+					...(args.entry
+						? {
+								entry: {
+									categoryId: args.entry.category_id,
+									outcome: args.entry.outcome,
+									stuckKind: args.entry.stuck_kind ?? null,
+									stuckTool: args.entry.stuck_tool ?? null,
+								},
+							}
+						: {}),
+				})
 				return { scope: args.scope, deleted_rows: deleted.deletedRows }
 			})
 		},
@@ -249,9 +252,9 @@ export const packageSessionInsightsCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const request = requireMcpRequest(ctx.callerContext)
 				const savedPackage = yield* getSavedPackageById(ctx.env.APP_DB, {
-						userId: request.org.id,
-						packageId: args.package_id,
-					})
+					userId: request.org.id,
+					packageId: args.package_id,
+				})
 				const access = savedPackage
 					? yield* computeEffectivePermissions({ env: ctx.env, request })
 					: null
@@ -270,9 +273,9 @@ export const packageSessionInsightsCapability = defineDomainCapability(
 				}
 				const now = new Date(yield* Clock.currentTimeMillis)
 				const insights = yield* loadPackageSessionInsights(ctx.env.APP_DB, {
-						packageId: savedPackage.id,
-						now,
-					})
+					packageId: savedPackage.id,
+					now,
+				})
 				if (!insights.available) {
 					return {
 						available: false,

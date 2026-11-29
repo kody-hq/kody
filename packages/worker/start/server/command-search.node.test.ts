@@ -28,25 +28,27 @@ vi.mock('./account-collections.ts', () => ({ loadJobsPage: state.jobs }))
 import { searchCommands } from './command-search.ts'
 
 test('repository search preserves visibility decisions and the authenticated workspace', async () => {
-	state.repositories.mockReturnValue(Effect.succeed({
-		profile: { username: 'team' },
-		packages: [
-			{
-				name: 'Visible',
-				kodyId: 'visible',
-				description: 'A package',
-				tags: [],
-				canOpenDetail: true,
-			},
-			{
-				name: 'Hidden',
-				kodyId: 'hidden',
-				description: '',
-				tags: [],
-				canOpenDetail: false,
-			},
-		],
-	}))
+	state.repositories.mockReturnValue(
+		Effect.succeed({
+			profile: { username: 'team' },
+			packages: [
+				{
+					name: 'Visible',
+					kodyId: 'visible',
+					description: 'A package',
+					tags: [],
+					canOpenDetail: true,
+				},
+				{
+					name: 'Hidden',
+					kodyId: 'hidden',
+					description: '',
+					tags: [],
+					canOpenDetail: false,
+				},
+			],
+		}),
+	)
 	const results = await searchCommands({
 		data: { orgSlug: 'team', kind: 'repository', query: '' },
 	})
@@ -143,18 +145,20 @@ test('job filters apply before the result cap and expired jobs cannot run', asyn
 })
 
 test('server ranking treats an already parsed resource query as literal text', async () => {
-	state.repositories.mockReturnValue(Effect.succeed({
-		profile: { username: 'team' },
-		packages: [
-			{
-				name: 'job: backup',
-				kodyId: 'backup',
-				description: '',
-				tags: [],
-				canOpenDetail: true,
-			},
-		],
-	}))
+	state.repositories.mockReturnValue(
+		Effect.succeed({
+			profile: { username: 'team' },
+			packages: [
+				{
+					name: 'job: backup',
+					kodyId: 'backup',
+					description: '',
+					tags: [],
+					canOpenDetail: true,
+				},
+			],
+		}),
+	)
 	const results = await searchCommands({
 		data: {
 			orgSlug: 'team',

@@ -42,8 +42,7 @@ export const loadPackageAppRunConsentView = Effect.fn(
 )(function* (request: Request, env: Env) {
 	const url = new URL(request.url)
 	const user = yield* readAuthenticatedAppUser(request, env)
-	if (!user)
-		return yield* redirectToLoginWhenUnauthenticated(request, env)
+	if (!user) return yield* redirectToLoginWhenUnauthenticated(request, env)
 	const returnTo = normalizeRedirectTo(url.searchParams.get('returnTo'))
 	if (!returnTo) return new Response(null, { status: 404, headers })
 	const entry = new URL(returnTo, url.origin)
@@ -52,26 +51,26 @@ export const loadPackageAppRunConsentView = Effect.fn(
 	entry.searchParams.delete(packageAppHandoffQueryParam)
 
 	const org = yield* resolvePackageAppOrgOwnerByHandle({
-			env,
-			handle: target.username,
-		})
+		env,
+		handle: target.username,
+	})
 	const app =
 		org &&
 		(yield* resolveSavedPackageForPackageAppSlug({
-				db: env.APP_DB,
-				userId: org.userId,
-				slug: target.kodyId,
-			}))
+			db: env.APP_DB,
+			userId: org.userId,
+			slug: target.kodyId,
+		}))
 	if (
 		!org ||
 		!app?.savedPackage.hasApp ||
 		app.retired ||
 		!(yield* viewerCanExecutePackageApp({
-				env,
-				viewer: user.mcpUser,
-				ownerId: org.userId,
-				appId: app.savedPackage.id,
-			}))
+			env,
+			viewer: user.mcpUser,
+			ownerId: org.userId,
+			appId: app.savedPackage.id,
+		}))
 	)
 		return new Response(null, { status: 404, headers })
 
@@ -88,11 +87,11 @@ export const loadPackageAppRunConsentView = Effect.fn(
 		let clientId = authorize.searchParams.get('client_id')
 		if (deviceCode) {
 			const device = yield* findPendingPackageAppDeviceAuthorization({
-						request,
-						env,
-						user: { personId, email: user.email },
-						userCode: deviceCode,
-					})
+				request,
+				env,
+				user: { personId, email: user.email },
+				userCode: deviceCode,
+			})
 			if (device.kind !== 'found')
 				return new Response(null, { status: 404, headers })
 			clientId = device.row.client_id
@@ -120,11 +119,11 @@ export const loadPackageAppRunConsentView = Effect.fn(
 		viewerName: user.displayName || user.username,
 		declined: url.searchParams.get('declined') === '1',
 		needsConsent: yield* needsPackageAppRunConsentForPerson({
-				db: env.APP_DB,
-				packageId: app.savedPackage.id,
-				ownerId: org.userId,
-				personId,
-			}),
+			db: env.APP_DB,
+			packageId: app.savedPackage.id,
+			ownerId: org.userId,
+			personId,
+		}),
 	}
 })
 
@@ -158,13 +157,13 @@ export const postPackageAppRunConsent = Effect.fn(
 	}
 	if (view.needsConsent) {
 		yield* withAccountWriteLease({
-				db: env.APP_DB,
-				stableUserId: personalOrgIdForPerson(view.user.mcpUser),
-				holder: 'website:package-app-run-consent',
-				env,
-				write: () =>
-					approvePackageAppRun(env.APP_DB, view.personId, view.packageId),
-			})
+			db: env.APP_DB,
+			stableUserId: personalOrgIdForPerson(view.user.mcpUser),
+			holder: 'website:package-app-run-consent',
+			env,
+			write: () =>
+				approvePackageAppRun(env.APP_DB, view.personId, view.packageId),
+		})
 	}
 	// The resumed app opening or authorization may redirect across origins.
 	// Leave the form submission before that happens (CSP form-action 'self').

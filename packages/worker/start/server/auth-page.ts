@@ -66,7 +66,10 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 				)
 				const appEnv = getEnv(env)
 				setAuthSessionSecret(appEnv.COOKIE_SECRET)
-				const { session, setCookie } = yield* loadSessionInfo(getRequest(), appEnv)
+				const { session, setCookie } = yield* loadSessionInfo(
+					getRequest(),
+					appEnv,
+				)
 				if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 				if (session)
 					return yield* Effect.fail(

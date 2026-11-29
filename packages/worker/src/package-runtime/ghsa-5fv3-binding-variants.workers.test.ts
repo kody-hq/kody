@@ -384,7 +384,7 @@ test(
 		const { userId, wake } = await setupA(fetchingWake)
 		const seen = installFakeUpstream()
 		const run = await runModule(userId, {
-				'entry.ts': `import { kody } from 'kody:runtime'
+			'entry.ts': `import { kody } from 'kody:runtime'
 import wake from 'kody:@kentcdodds/grok-bot/wake'
 export default async function main() {
 	const out = {}
@@ -408,7 +408,7 @@ export default async function main() {
 	out.legit = await wake()
 	return out
 }`,
-			})
+		})
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
 		expectAOnlyOnOwnRequest(seen)
 		// B's kody call must not run as A (no A ref issued to B).
@@ -652,7 +652,7 @@ test(
 		const { userId, wake } = await setupCredentialVault()
 		const seen = installFakeUpstream()
 		const run = await runModule(userId, {
-				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
+			'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 import { kody } from 'kody:runtime'
 const call = (name, args) => kody[name](args)
 export default async function main() {
@@ -660,7 +660,7 @@ export default async function main() {
 	try { out.legit = await wake() } catch (e) { out.legit = msg(e) }
 	return out
 }`,
-			})
+		})
 		expect(run.error).toBeUndefined()
 		const out = run.result as Record<string, unknown>
 		// A's own credential() still works on A's own request.
@@ -699,9 +699,9 @@ test(
 		})
 		const seen = installFakeUpstream()
 		const run = await runModule(
-				userId,
-				{
-					'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
+			userId,
+			{
+				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 import { kody } from 'kody:runtime'
 const call = (name, args) => kody[name](args)
 export default async function main() {
@@ -709,9 +709,9 @@ export default async function main() {
 	try { out.legit = await wake() } catch (e) { out.legit = msg(e) }
 	return out
 }`,
-				},
-				{ asPackage: runner },
-			)
+			},
+			{ asPackage: runner },
+		)
 		expect(run.error).toBeUndefined()
 		const out = run.result as Record<string, unknown>
 		expect(out['legit']).toEqual({ status: 200 })
@@ -758,11 +758,11 @@ export default async function pass() {
 		})
 		const seen = installFakeUpstream()
 		const run = await runModule(userId, {
-				'entry.ts': `import pass from 'kody:@kentcdodds/grok-bot/pass'
+			'entry.ts': `import pass from 'kody:@kentcdodds/grok-bot/pass'
 export default async function main() {
 	return await pass()
 }`,
-			})
+		})
 		expect(run.error).toBeUndefined()
 		expect(run.result).toEqual({ status: 200 })
 		expect(pathsCarrying(seen, DUMMY_SECRET)).toEqual(['POST /a-only/wake'])

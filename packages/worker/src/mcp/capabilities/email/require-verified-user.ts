@@ -21,10 +21,10 @@ export const requireVerifiedEmailAccountUser = Effect.fn(
 )(function* (ctx: CapabilityContext) {
 	const user = requireMcpUser(ctx.callerContext)
 	const verified = yield* isAccountEmailVerified({
-			db: ctx.env.APP_DB,
-			email: user.email,
-			stableUserId: user.userId,
-		})
+		db: ctx.env.APP_DB,
+		email: user.email,
+		stableUserId: user.userId,
+	})
 	if (!verified) {
 		return yield* Effect.fail(
 			new McpCallerError(emailVerificationRequiredMessage),

@@ -270,12 +270,12 @@ export const reportOAuthProviderError = Effect.fn(
 	)
 
 	yield* logAuditEvent({
-				db: undefined,
-				category: 'oauth',
-				action: 'token_error',
-				result: 'failure',
-				clientId,
-				path,
-				reason,
-			})
+		db: undefined,
+		category: 'oauth',
+		action: 'token_error',
+		result: 'failure',
+		clientId,
+		path,
+		reason,
+	})
 })

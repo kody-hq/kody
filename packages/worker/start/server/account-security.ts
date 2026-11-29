@@ -63,9 +63,13 @@ export const loadAccountSecurity = createServerFn({ method: 'GET' })
 				const bindings = getEnv(env)
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				const path = `/account/${page}`
-				const user = yield* requireAuthenticatedPageUser(getRequest(), bindings, {
+				const user = yield* requireAuthenticatedPageUser(
+					getRequest(),
+					bindings,
+					{
 						redirectTo: path,
-					})
+					},
+				)
 				if (user instanceof Response) {
 					const cookie = user.headers.get('Set-Cookie')
 					if (cookie) setResponseHeader('Set-Cookie', cookie)

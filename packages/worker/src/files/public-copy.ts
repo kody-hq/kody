@@ -73,11 +73,11 @@ export const sealPublicCopyPlan = Effect.fn('files.sealPublicCopyPlan')(
 		plan: PublicCopyPlan,
 	) {
 		return yield* sealFileShareValue(
-				env,
-				'copy-plan',
-				`${destinationOwnerId}:${plan.subject}`,
-				JSON.stringify(plan),
-			)
+			env,
+			'copy-plan',
+			`${destinationOwnerId}:${plan.subject}`,
+			JSON.stringify(plan),
+		)
 	},
 )
 export const openPublicCopyPlan = Effect.fn('files.openPublicCopyPlan')(
@@ -90,11 +90,11 @@ export const openPublicCopyPlan = Effect.fn('files.openPublicCopyPlan')(
 		return publicCopyPlanSchema.parse(
 			JSON.parse(
 				yield* openFileShareValue(
-						env,
-						'copy-plan',
-						`${destinationOwnerId}:${subject}`,
-						ticket,
-					),
+					env,
+					'copy-plan',
+					`${destinationOwnerId}:${subject}`,
+					ticket,
+				),
 			),
 		)
 	},

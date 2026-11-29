@@ -15,24 +15,24 @@ type HealthEnv = {
 export function createHealthHandler(appEnv: HealthEnv) {
 	return ({ request }: { request: Request }): Effect.Effect<Response> =>
 		Effect.sync(() => {
-				const report = buildHealthReport(appEnv)
-				const commitSha = report.commitSha ?? 'unknown'
-				const headers = {
-					'Cache-Control': 'no-store',
-					'X-App-Commit-Sha': commitSha,
-				}
-				const forceJson =
-					new URL(request.url).searchParams.get('format') === 'json'
-				if (!forceJson && prefersHtml(request.headers.get('Accept'))) {
-					return new Response(renderHealthHtml(report), {
-						headers: {
-							...headers,
-							'Content-Type': 'text/html; charset=utf-8',
-						},
-					})
-				}
-				return Response.json(report, { headers })
-			})
+			const report = buildHealthReport(appEnv)
+			const commitSha = report.commitSha ?? 'unknown'
+			const headers = {
+				'Cache-Control': 'no-store',
+				'X-App-Commit-Sha': commitSha,
+			}
+			const forceJson =
+				new URL(request.url).searchParams.get('format') === 'json'
+			if (!forceJson && prefersHtml(request.headers.get('Accept'))) {
+				return new Response(renderHealthHtml(report), {
+					headers: {
+						...headers,
+						'Content-Type': 'text/html; charset=utf-8',
+					},
+				})
+			}
+			return Response.json(report, { headers })
+		})
 }
 
 /** Absolute http(s) URL safe for href, otherwise null. */

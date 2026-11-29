@@ -98,19 +98,19 @@ export const recordCredentialAudit = Effect.fn(
 		// The credential is stored; adminCreatorAccessBackfill repairs a
 		// missed grant, so it must not fail the create.
 		yield* grantCreatorAccess({
-				env,
-				orgId: change.orgId,
-				creatorUserId: writer.actorUserId,
-				creatorProfileId: writer.actorProfileId ?? null,
-				audit: writer,
-				resources: [
-					{
-						resourceType: 'credential',
-						resourceId: change.credential.id,
-						family: credentialPermissionFamily(change.credential.kind),
-					},
-				],
-			}).pipe(
+			env,
+			orgId: change.orgId,
+			creatorUserId: writer.actorUserId,
+			creatorProfileId: writer.actorProfileId ?? null,
+			audit: writer,
+			resources: [
+				{
+					resourceType: 'credential',
+					resourceId: change.credential.id,
+					family: credentialPermissionFamily(change.credential.kind),
+				},
+			],
+		}).pipe(
 			Effect.catch((error: unknown) =>
 				Effect.sync(() => {
 					Sentry.captureException(error, {

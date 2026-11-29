@@ -31,8 +31,8 @@ export const listJobs = Effect.fn('inspect.listJobs')(function* (input: {
 	userId: OwnerId
 }) {
 	const rows = yield* jobsData(input.env).listJobsForUser({
-			userId: input.userId,
-		})
+		userId: input.userId,
+	})
 	return yield* hydrateJobViewsFromRunLog({
 		env: input.env,
 		userId: input.userId,
@@ -46,9 +46,9 @@ export const getJob = Effect.fn('inspect.getJob')(function* (input: {
 	jobId: string
 }) {
 	const row = yield* jobsData(input.env).getJobById({
-			userId: input.userId,
-			jobId: input.jobId,
-		})
+		userId: input.userId,
+		jobId: input.jobId,
+	})
 	if (!row) {
 		// Caller-supplied job id that does not resolve for this user — keep it
 		// off Sentry via McpCallerError (agent typos / stale ids are routine).

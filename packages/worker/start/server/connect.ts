@@ -98,11 +98,11 @@ export const readConnectSecrets = createServerOnlyFn(
 		const [selection, placement] = yield* Effect.all(
 			[
 				loadAccountSecretsSelection({
-						env: bindings,
-						user,
-						selectedSecretId: data.selectedSecretId,
-						approval: data.approval,
-					}),
+					env: bindings,
+					user,
+					selectedSecretId: data.selectedSecretId,
+					approval: data.approval,
+				}),
 				path !== '/connect/secrets'
 					? Effect.sync(() => null)
 					: data.approval.scope !== 'user' && data.placement.length > 0
@@ -112,12 +112,12 @@ export const readConnectSecrets = createServerOnlyFn(
 									'Fill placement can only be requested for your own credentials. Ask for a new link without a package or session scope.',
 							}))
 						: loadPlacementApproval({
-									env: bindings,
-									user,
-									names: data.approval.names,
-									parts: data.placement,
-									credentialId: data.placementCredentialId ?? null,
-								}),
+								env: bindings,
+								user,
+								names: data.approval.names,
+								parts: data.placement,
+								credentialId: data.placementCredentialId ?? null,
+							}),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -156,11 +156,11 @@ export const loadConnectWebhookApply = createServerFn({ method: 'GET' })
 					() => import('../../src/app/connect-webhook-apply-data.ts'),
 				)
 				const payload = yield* loadConnectWebhookApplyData({
-						env: bindings,
-						user,
-						handle: data.handle,
-						fingerprint: data.fingerprint,
-					})
+					env: bindings,
+					user,
+					handle: data.handle,
+					fingerprint: data.fingerprint,
+				})
 				return {
 					payload,
 					head: loadDocumentHead(
@@ -228,7 +228,11 @@ export const loadConnectOauth = createServerFn({ method: 'GET' })
 						{ concurrency: 'unbounded' },
 					)
 					setResponseHeader('Cache-Control', 'private, no-store')
-					const payload = yield* loadConnectOauthLoaderData(getEnv(env), getRequest(), data)
+					const payload = yield* loadConnectOauthLoaderData(
+						getEnv(env),
+						getRequest(),
+						data,
+					)
 					const search = new URLSearchParams(data.search).toString()
 					return {
 						payload,
@@ -242,7 +246,12 @@ export const loadConnectOauth = createServerFn({ method: 'GET' })
 				}
 				const { bindings, request, user, loadDocumentHead, search } =
 					yield* context('/connect/oauth', data)
-				const payload = yield* loadConnectOauthLoaderData(bindings, request, data, user)
+				const payload = yield* loadConnectOauthLoaderData(
+					bindings,
+					request,
+					data,
+					user,
+				)
 				if ('pinnedReconnectHref' in payload && payload.pinnedReconnectHref) {
 					return yield* Effect.fail(
 						redirect({ href: payload.pinnedReconnectHref, statusCode: 302 }),
@@ -279,7 +288,12 @@ export const approveWebhookApply = createServerFn({ method: 'POST' })
 					{ scope: orgSlug ? { orgSlug } : undefined },
 					({ env, user }) =>
 						Effect.gen(function* () {
-							return yield* approveConnectWebhookApply({ env, user, handle, fingerprint })
+							return yield* approveConnectWebhookApply({
+								env,
+								user,
+								handle,
+								fingerprint,
+							})
 						}),
 				)
 			}),
@@ -303,7 +317,12 @@ export const rejectWebhookApply = createServerFn({ method: 'POST' })
 					{ scope: orgSlug ? { orgSlug } : undefined },
 					({ env, user }) =>
 						Effect.gen(function* () {
-							return yield* rejectConnectWebhookApply({ env, user, handle, fingerprint })
+							return yield* rejectConnectWebhookApply({
+								env,
+								user,
+								handle,
+								fingerprint,
+							})
 						}),
 				)
 			}),

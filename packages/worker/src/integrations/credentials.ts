@@ -71,7 +71,11 @@ export const persistIntegrationTokens = Effect.fn(
 			})
 		: null
 	const context = userIntegrationCredentialContext(input.userId, input.name)
-	const accessTokenEncrypted = yield* encryptUserOauthAccessToken(input.env, input.accessToken, context)
+	const accessTokenEncrypted = yield* encryptUserOauthAccessToken(
+		input.env,
+		input.accessToken,
+		context,
+	)
 	const refreshToken = input.refreshToken?.trim() || null
 	const refreshTokenEncrypted = refreshToken
 		? yield* encryptUserOauthRefreshToken(input.env, refreshToken, context)
@@ -96,15 +100,15 @@ export const persistIntegrationTokens = Effect.fn(
 	}
 	if (previous?.accessTokenEncrypted) {
 		yield* recordCredentialAudit(input.audit, {
-				orgId: input.userId,
-				credential: {
-					id: previous.credentialId,
-					kind: 'integration',
-					name: input.name,
-				},
-				action: credentialAuditActions.valueReplaced,
-				details: { fields: ['value'] },
-			})
+			orgId: input.userId,
+			credential: {
+				id: previous.credentialId,
+				kind: 'integration',
+				name: input.name,
+			},
+			action: credentialAuditActions.valueReplaced,
+			details: { fields: ['value'] },
+		})
 	}
 	yield* clearIntegrationAuthFailure({
 		db: input.env.APP_DB,
@@ -183,21 +187,29 @@ export const renameIntegrationConnection = Effect.fn(
 	const accessTokenEncrypted = before.accessTokenEncrypted
 		? yield* Effect.gen(function* () {
 				const plaintext = yield* decryptUserOauthAccessToken(
-							input.env,
-							before.accessTokenEncrypted!,
-							fromContext,
-						)
-				return yield* encryptUserOauthAccessToken(input.env, plaintext, toContext)
+					input.env,
+					before.accessTokenEncrypted!,
+					fromContext,
+				)
+				return yield* encryptUserOauthAccessToken(
+					input.env,
+					plaintext,
+					toContext,
+				)
 			})
 		: null
 	const refreshTokenEncrypted = before.refreshTokenEncrypted
 		? yield* Effect.gen(function* () {
 				const plaintext = yield* decryptUserOauthRefreshToken(
-							input.env,
-							before.refreshTokenEncrypted!,
-							fromContext,
-						)
-				return yield* encryptUserOauthRefreshToken(input.env, plaintext, toContext)
+					input.env,
+					before.refreshTokenEncrypted!,
+					fromContext,
+				)
+				return yield* encryptUserOauthRefreshToken(
+					input.env,
+					plaintext,
+					toContext,
+				)
 			})
 		: null
 	const { written } = yield* renameIntegrationConnectionRow({
@@ -227,10 +239,10 @@ export const encryptUserOauthAppClientSecret = Effect.fn(
 	value: string
 }) {
 	return yield* encryptUserOauthClientSecret(
-			input.env,
-			input.value,
-			userOauthAppCredentialContext(input.userId, input.slug),
-		)
+		input.env,
+		input.value,
+		userOauthAppCredentialContext(input.userId, input.slug),
+	)
 })
 
 export const persistUserOauthAppClientSecret = Effect.fn(
@@ -274,10 +286,10 @@ export const resolveIntegrationAccessToken = Effect.fn(
 		credentialId: ciphertexts.credentialId,
 		accessToken: ciphertexts.accessTokenEncrypted
 			? yield* decryptUserOauthAccessToken(
-						input.env,
-						ciphertexts.accessTokenEncrypted!,
-						userIntegrationCredentialContext(input.userId, input.name),
-					)
+					input.env,
+					ciphertexts.accessTokenEncrypted!,
+					userIntegrationCredentialContext(input.userId, input.name),
+				)
 			: null,
 	}
 })
@@ -307,10 +319,10 @@ export const resolveIntegrationRefreshToken = Effect.fn(
 	})
 	if (!ciphertexts?.refreshTokenEncrypted) return null
 	return yield* decryptUserOauthRefreshToken(
-			input.env,
-			ciphertexts.refreshTokenEncrypted!,
-			userIntegrationCredentialContext(input.userId, input.name),
-		)
+		input.env,
+		ciphertexts.refreshTokenEncrypted!,
+		userIntegrationCredentialContext(input.userId, input.name),
+	)
 })
 
 export const resolveIntegrationRefreshTokenForLease = Effect.fn(
@@ -338,10 +350,10 @@ export const resolveIntegrationRefreshTokenForLease = Effect.fn(
 	return {
 		held: true,
 		refreshToken: yield* decryptUserOauthRefreshToken(
-				input.env,
-				read.refreshTokenEncrypted!,
-				userIntegrationCredentialContext(input.userId, input.name),
-			),
+			input.env,
+			read.refreshTokenEncrypted!,
+			userIntegrationCredentialContext(input.userId, input.name),
+		),
 	}
 })
 
@@ -355,8 +367,8 @@ export const resolveUserOauthAppClientSecret = Effect.fn(
 	})
 	if (!encrypted) return null
 	return yield* decryptUserOauthClientSecret(
-			input.env,
-			encrypted,
-			userOauthAppCredentialContext(input.userId, input.slug),
-		)
+		input.env,
+		encrypted,
+		userOauthAppCredentialContext(input.userId, input.slug),
+	)
 })

@@ -130,15 +130,16 @@ export const resolveEntityDetail = Effect.fn('mcp.resolveEntityDetail')(
 		if (ref.type === 'package') {
 			const env = input.agent.getEnv()
 			const userId = input.userId
-			const loadedOwnRecord = yield* resolveSavedPackageRefWithCommunityProvenance(env.APP_DB, {
-						userId,
-						ref: ref.id,
-					})
+			const loadedOwnRecord =
+				yield* resolveSavedPackageRefWithCommunityProvenance(env.APP_DB, {
+					userId,
+					ref: ref.id,
+				})
 			const [record] = loadedOwnRecord
 				? yield* applySavedPackageForkListingAncestry({
-								env,
-								records: [loadedOwnRecord],
-							})
+						env,
+						records: [loadedOwnRecord],
+					})
 				: [null]
 			if (!record) {
 				return yield* Effect.fail(
@@ -146,11 +147,11 @@ export const resolveEntityDetail = Effect.fn('mcp.resolveEntityDetail')(
 				)
 			}
 			const loaded = yield* loadPackageSourceBySourceId({
-						env,
-						baseUrl: input.callerContext.baseUrl,
-						userId,
-						sourceId: record.sourceId,
-					})
+				env,
+				baseUrl: input.callerContext.baseUrl,
+				userId,
+				sourceId: record.sourceId,
+			})
 			const packageAppOrigin = getPackageAppBaseUrl({ env })
 			const ownerUsername = input.username
 			const hostedKodyId = getPackageNameLeaf(record.name)
@@ -173,10 +174,10 @@ export const resolveEntityDetail = Effect.fn('mcp.resolveEntityDetail')(
 				hostedUrl:
 					record.hasApp && ownerUsername
 						? ((yield* resolvePublicPackageAppLocation({
-									env,
-									username: ownerUsername,
-									kodyId: hostedKodyId,
-								}))?.hostedUrl ??
+								env,
+								username: ownerUsername,
+								kodyId: hostedKodyId,
+							}))?.hostedUrl ??
 							resolveHostedPackageAppUrl({
 								packageAppBaseUrl: packageAppOrigin,
 								appBaseUrl: input.callerContext.baseUrl,
@@ -191,10 +192,10 @@ export const resolveEntityDetail = Effect.fn('mcp.resolveEntityDetail')(
 		if (ref.type === 'integration') {
 			const userId = input.userId
 			const joined = yield* getJoinedIntegration({
-					env: input.agent.getEnv(),
-					userId,
-					name: ref.id,
-				})
+				env: input.agent.getEnv(),
+				userId,
+				name: ref.id,
+			})
 			const visible =
 				joined &&
 				input.searchRows.userIntegrationRows.some(

@@ -31,10 +31,10 @@ export const emailSenderRuleDeleteCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
 				const deleted = yield* deleteEmailSenderRule({
-						db: ctx.env.APP_DB,
-						userId: emailOwnerOrgId(ctx, user),
-						ruleId: args.rule_id,
-					})
+					db: ctx.env.APP_DB,
+					userId: emailOwnerOrgId(ctx, user),
+					ruleId: args.rule_id,
+				})
 				if (!deleted) {
 					return yield* Effect.fail(
 						new McpCallerError(`Email sender rule not found: ${args.rule_id}`),

@@ -377,11 +377,11 @@ const scanOnePackage = Effect.fn('credential-inventory.scanOnePackage')(
 	> {
 		return yield* Effect.gen(function* () {
 			const loaded = yield* loadPackageSourceBySourceId({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.savedPackage.userId,
-					sourceId: input.savedPackage.sourceId,
-				})
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.savedPackage.userId,
+				sourceId: input.savedPackage.sourceId,
+			})
 			if (loaded.source.published_commit == null) {
 				return { status: 'unpublished' as const, result: null }
 			}
@@ -459,9 +459,9 @@ export const runCredentialInventoryScanStep = Effect.fn(
 		return { runId: run.id, complete: true, page: statuses }
 	}
 	const packages = yield* listSavedPackagesPage(db, {
-			afterId: run.cursor,
-			limit,
-		})
+		afterId: run.cursor,
+		limit,
+	})
 	const statements: Array<D1PreparedStatement> = []
 	for (const savedPackage of packages) {
 		const item = yield* scanOnePackage({

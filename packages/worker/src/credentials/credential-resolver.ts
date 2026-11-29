@@ -404,12 +404,12 @@ export const authorizeActorUse = Effect.fn(
 	// never reaches package code.
 	if (!input.actor && call.credential.use === 'webhook-secret') return
 	yield* authorize(
-			{ env: input.env, request: input.actor },
-			permissionForUse(call.credential.use),
-			credentialId
-				? credentialResource(input.orgId, { id: credentialId, name: label })
-				: missingCredentialResource(input.orgId, label),
-		)
+		{ env: input.env, request: input.actor },
+		permissionForUse(call.credential.use),
+		credentialId
+			? credentialResource(input.orgId, { id: credentialId, name: label })
+			: missingCredentialResource(input.orgId, label),
+	)
 })
 
 /**
@@ -449,11 +449,11 @@ export const authorizeActorPersonalUse = Effect.fn(
 }) {
 	assertActorScopeAllowsCredential(input, input.permission)
 	yield* authorizePersonalCredentialUse({
-			db: input.env.APP_DB,
-			actorPersonId: input.actor?.actor?.userId ?? null,
-			orgId: input.orgId,
-			credentialId: input.credentialId ?? '',
-		})
+		db: input.env.APP_DB,
+		actorPersonId: input.actor?.actor?.userId ?? null,
+		orgId: input.orgId,
+		credentialId: input.credentialId ?? '',
+	})
 	const actor = input.actor
 	if (!actor?.credential.profileId || !input.credentialId) return
 	const decision = checkProfileChain(

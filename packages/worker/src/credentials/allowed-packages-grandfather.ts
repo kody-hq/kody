@@ -159,16 +159,16 @@ export const scanPackageUserCredentialNames = Effect.fn(
 }): Effect.fn.Return<StaticPackageScan, unknown> {
 	const eligibility = yield* Effect.gen(function* () {
 		const accessKind = yield* savedPackageImplicitUserSecretReadAccessKind({
-					db: input.env.APP_DB,
-					userId: input.savedPackage.userId,
-					savedPackage: input.savedPackage,
-				})
+			db: input.env.APP_DB,
+			userId: input.savedPackage.userId,
+			savedPackage: input.savedPackage,
+		})
 		if (!accessKind) return { status: 'unadopted_fork' as const }
 		const source = yield* loadPackageSourceRowForUser({
-				env: input.env,
-				userId: input.savedPackage.userId,
-				sourceId: input.savedPackage.sourceId,
-			})
+			env: input.env,
+			userId: input.savedPackage.userId,
+			sourceId: input.savedPackage.sourceId,
+		})
 
 		return { status: 'eligible' as const, accessKind, source }
 	}).pipe(
@@ -183,10 +183,10 @@ export const scanPackageUserCredentialNames = Effect.fn(
 	const publishedCommit = source.published_commit?.trim() || null
 	if (!publishedCommit) return { status: 'unpublished' }
 	const snapshot = yield* readPublishedSourceSnapshot({
-			env: input.env,
-			sourceId: source.id,
-			publishedCommit,
-		})
+		env: input.env,
+		sourceId: source.id,
+		publishedCommit,
+	})
 	if (!snapshot) return { status: 'no_snapshot' }
 	const files = packageSourceFiles({ source, files: snapshot.files }).files
 	const scan = yield* scanPackageCredentials({
@@ -285,12 +285,12 @@ export const runAllowedPackagesGrandfather = Effect.fn(
 			? new Set(values.map((value) => value.trim()).filter(Boolean))
 			: undefined
 	const { packages, nextCursor } = yield* listCandidatePackages({
-			env: input.env,
-			afterId: input.afterId ?? null,
-			limit,
-			packageIds: toSet(input.packageIds),
-			ownerUserIds: toSet(input.ownerUserIds),
-		})
+		env: input.env,
+		afterId: input.afterId ?? null,
+		limit,
+		packageIds: toSet(input.packageIds),
+		ownerUserIds: toSet(input.ownerUserIds),
+	})
 	const result: AllowedPackagesGrandfatherResult = {
 		dryRun,
 		scannedPackages: packages.length,

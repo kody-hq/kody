@@ -161,11 +161,11 @@ const loginsNeedingReconnect = Effect.fn(
 					encryptedValue &&
 					injectJson &&
 					(yield* storedCredentialRevision({
-							encryptedValue,
-							configJson: row.config_json,
-							allowedHostsJson: row.allowed_hosts,
-							injectJson,
-						})) === row.login_reconnect_revision
+						encryptedValue,
+						configJson: row.config_json,
+						allowedHostsJson: row.allowed_hosts,
+						injectJson,
+					})) === row.login_reconnect_revision
 					? row.id
 					: null
 			}),
@@ -484,10 +484,10 @@ export const listCredentialsForViewer = Effect.fn(
 				loadResourceListScope(input, 'package:read', 'package'),
 				loadOwnerRows({ db, ownerId: orgId, ids: null, now }),
 				listPersonalCredentialCandidates({
-						db,
-						actorPersonId: actor,
-						orgId: orgId as OwnerId,
-					}),
+					db,
+					actorPersonId: actor,
+					orgId: orgId as OwnerId,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)

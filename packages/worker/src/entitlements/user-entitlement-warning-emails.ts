@@ -248,11 +248,11 @@ const warnOneUserIfNeeded = Effect.fn(
 	const [consumption, computeWarnings] = yield* Effect.all(
 		[
 			readAdminEntitlementConsumption({
-						env: input.env,
-						usageUserId: ownerId,
-						entitlement,
-						now: input.now,
-					}),
+				env: input.env,
+				usageUserId: ownerId,
+				entitlement,
+				now: input.now,
+			}),
 			readComputeOverageWarnings({
 				db: input.env.APP_DB,
 				stableUserId: ownerId,
@@ -416,9 +416,7 @@ const sendThresholdEmailIfNeeded = Effect.fn(
 	now: Date
 }): Effect.fn.Return<boolean, unknown> {
 	if (input.warnings.length === 0) return false
-	if (
-		!(yield* loadOrgUsageWarningsEnabled(input.env.APP_DB, input.ownerId))
-	) {
+	if (!(yield* loadOrgUsageWarningsEnabled(input.env.APP_DB, input.ownerId))) {
 		return false
 	}
 
@@ -450,22 +448,22 @@ const sendThresholdEmailIfNeeded = Effect.fn(
 							function* (recipient) {
 								const attempt = yield* Effect.result(
 									sendGatedTransactionalEmail({
-												db: input.env.APP_DB,
-												config: {
-													accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-													apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-													apiToken: input.env.CLOUDFLARE_API_TOKEN,
-												},
-												category: 'holdable',
-												kind: 'entitlement_warning',
-												message: {
-													to: recipient.email,
-													from: input.emailConfig.fromEmail,
-													subject: email.subject,
-													html: email.html,
-													text: email.text,
-												},
-											}),
+										db: input.env.APP_DB,
+										config: {
+											accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+											apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+											apiToken: input.env.CLOUDFLARE_API_TOKEN,
+										},
+										category: 'holdable',
+										kind: 'entitlement_warning',
+										message: {
+											to: recipient.email,
+											from: input.emailConfig.fromEmail,
+											subject: email.subject,
+											html: email.html,
+											text: email.text,
+										},
+									}),
 								)
 								if (attempt._tag === 'Failure') {
 									console.warn(

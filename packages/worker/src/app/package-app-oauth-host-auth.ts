@@ -225,9 +225,9 @@ const resolveLogoutAppSlug = Effect.fn(
 	if (requestHost?.kind === 'user-subdomain') {
 		if (
 			yield* hasProfilePackageApp({
-					env: input.env,
-					username: requestHost.username,
-				})
+				env: input.env,
+				username: requestHost.username,
+			})
 		) {
 			return requestHost.username
 		}
@@ -248,9 +248,9 @@ const resolveLogoutAppSlug = Effect.fn(
 	const hostname = normalizeCustomHostname(input.url.hostname)
 	if (hostname) {
 		const mapping = yield* lookupCachedPackageAppCustomHostname({
-					db: input.env.APP_DB,
-					hostname,
-				})
+			db: input.env.APP_DB,
+			hostname,
+		})
 		if (mapping && isVerifiedAppCustomHostname(mapping)) {
 			return mapping.kodyId.toLowerCase()
 		}
@@ -287,9 +287,9 @@ const resolveHostApp = Effect.fn('package-app-oauth-host-auth.resolveHostApp')(
 		if (requestHost?.kind === 'user-subdomain') {
 			// A profile package owns the whole host, so `?app=` cannot pick a sibling.
 			const app = (yield* hasProfilePackageApp({
-						env: input.env,
-						username: requestHost.username,
-					}))
+				env: input.env,
+				username: requestHost.username,
+			}))
 				? requestHost.username
 				: readAppSlugParam(input.url)
 			if (!app) return null
@@ -304,9 +304,9 @@ const resolveHostApp = Effect.fn('package-app-oauth-host-auth.resolveHostApp')(
 		const hostname = normalizeCustomHostname(input.url.hostname)
 		if (hostname) {
 			const mapping = yield* lookupCachedPackageAppCustomHostname({
-						db: input.env.APP_DB,
-						hostname,
-					})
+				db: input.env.APP_DB,
+				hostname,
+			})
 			if (mapping) {
 				if (isVerifiedAppCustomHostname(mapping)) {
 					const resolved = yield* resolveVerifiedHostApp({
@@ -422,10 +422,7 @@ const handleCallback = Effect.fn('package-app-oauth-host-auth.handleCallback')(
 		}
 		// Only clear the PKCE cookie when `state` matches — an unauthenticated
 		// `?error=` navigation must not cancel a different pending sign-in.
-		if (
-			!state ||
-			!(yield* timingSafeEqualString(state, pkce.state))
-		) {
+		if (!state || !(yield* timingSafeEqualString(state, pkce.state))) {
 			return badRequest('Sign-in state mismatch. Start again from the app.')
 		}
 		const clearPkce = yield* destroyPackageAppOauthPkceCookie({
@@ -527,21 +524,21 @@ const endPackageAppRealtimeVisit = Effect.fn(
 	})
 	if (!org) return
 	const lookup = yield* resolveSavedPackageForPackageAppSlug({
-				db: input.env.APP_DB,
-				userId: org.userId,
-				slug: input.kodyId,
-			})
+		db: input.env.APP_DB,
+		userId: org.userId,
+		slug: input.kodyId,
+	})
 	if (!lookup?.savedPackage.hasApp) return
 	yield* endPackageRealtimeVisitSession({
-			env: input.env,
-			userId: org.userId,
-			packageId: lookup.savedPackage.id,
-			session: {
-				stableUserId: input.ended.session.stableUserId,
-				issuedAt: input.ended.issuedAt,
-				expiresAt: input.ended.expiresAt,
-			},
-		})
+		env: input.env,
+		userId: org.userId,
+		packageId: lookup.savedPackage.id,
+		session: {
+			stableUserId: input.ended.session.stableUserId,
+			issuedAt: input.ended.issuedAt,
+			expiresAt: input.ended.expiresAt,
+		},
+	})
 })
 
 const handleLogout = Effect.fn('package-app-oauth-host-auth.handleLogout')(
@@ -715,10 +712,10 @@ const handleMe = Effect.fn('package-app-oauth-host-auth.handleMe')(
 				)
 			}
 			const lookup = yield* resolveSavedPackageForPackageAppSlug({
-						db: input.env.APP_DB,
-						userId: org.userId,
-						slug,
-					})
+				db: input.env.APP_DB,
+				userId: org.userId,
+				slug,
+			})
 			const canExecute = yield* viewerCanExecutePackageApp({
 				env: input.env,
 				viewer: {

@@ -113,11 +113,11 @@ export const findAlreadyDispatchedWorkflowRunByIdempotencyKey: (input: {
 
 	// Non-creating RunLog idempotency reader (active/terminal replay).
 	const existing = yield* findWorkflowRunByIdempotencyKey({
-			env,
-			userId: input.userId,
-			idempotencyKey: trimmedKey,
-			bindingName: dynamicCallableWorkflowsBindingName,
-		})
+		env,
+		userId: input.userId,
+		idempotencyKey: trimmedKey,
+		bindingName: dynamicCallableWorkflowsBindingName,
+	})
 	if (existing) {
 		const status = existing.status ?? ''
 		if (!terminalDurableEscalationStatuses.has(status)) {
@@ -133,11 +133,11 @@ export const findAlreadyDispatchedWorkflowRunByIdempotencyKey: (input: {
 	// Creating placeholders are excluded from the non-creating idempotency
 	// reader; use the exact binding+idempotency lookup that includes `creating`.
 	const match = yield* findWorkflowProjectionByBindingIdempotencyKey({
-				env,
-				userId: input.userId,
-				bindingName: dynamicCallableWorkflowsBindingName,
-				idempotencyKey: trimmedKey,
-			})
+		env,
+		userId: input.userId,
+		bindingName: dynamicCallableWorkflowsBindingName,
+		idempotencyKey: trimmedKey,
+	})
 	if (!match) return null
 	const status = match.status ?? ''
 	// Exact lookup includes creating; terminal rows fall through to create()
@@ -275,6 +275,17 @@ export const dispatchDurableRun: (input: {
 					isDeadTerminalWorkflowStatus(status) ||
 					(input.rerunComplete === true && status === 'complete')
 				let workflow = yield* createDynamicCallableWorkflow({
+					env: input.env,
+					userId: input.userId,
+					userEmail: input.userEmail,
+					packageContext: input.packageContext ?? null,
+					enqueuedCommit: input.enqueuedCommit ?? null,
+					body: createBody,
+					lineage: input.lineage,
+				})
+				if (mustRerun(workflow.status)) {
+					const replaced = workflow
+					workflow = yield* createDynamicCallableWorkflow({
 						env: input.env,
 						userId: input.userId,
 						userEmail: input.userEmail,
@@ -282,19 +293,8 @@ export const dispatchDurableRun: (input: {
 						enqueuedCommit: input.enqueuedCommit ?? null,
 						body: createBody,
 						lineage: input.lineage,
+						rerunOf: replaced.id,
 					})
-				if (mustRerun(workflow.status)) {
-					const replaced = workflow
-					workflow = yield* createDynamicCallableWorkflow({
-							env: input.env,
-							userId: input.userId,
-							userEmail: input.userEmail,
-							packageContext: input.packageContext ?? null,
-							enqueuedCommit: input.enqueuedCommit ?? null,
-							body: createBody,
-							lineage: input.lineage,
-							rerunOf: replaced.id,
-						})
 					if (mustRerun(workflow.status)) {
 						return {
 							kind: 'failed',

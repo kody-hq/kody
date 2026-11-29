@@ -77,16 +77,16 @@ export const runGetCapability = defineDomainCapability(
 				const actor = request?.actor
 				const result =
 					(yield* getRunRecord({
-							env: ctx.env,
-							userId: ownerIdFromCaller(ctx.callerContext),
-							runId: args.run_id,
-						})) ??
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						runId: args.run_id,
+					})) ??
 					(request && actor
 						? yield* findStartedContextRun(ctx.env, {
-									orgId: request.org.id,
-									userId: actor.userId,
-									runId: args.run_id,
-								}).pipe(
+								orgId: request.org.id,
+								userId: actor.userId,
+								runId: args.run_id,
+							}).pipe(
 								Effect.flatMap((run) =>
 									run
 										? Effect.try({

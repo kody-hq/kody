@@ -24,8 +24,8 @@ export const readAdminPageContext = Effect.fn(
 	const request = getRequest()
 	const url = new URL(href, request.url)
 	const authenticated = yield* readAuthenticatedAppUser(request, bindings, {
-			prefetchFeatureFlags: true,
-		})
+		prefetchFeatureFlags: true,
+	})
 	if (!authenticated) {
 		const { setCookie } = yield* loadResolvedRequestAuth(request, bindings)
 		if (setCookie) setResponseHeader('Set-Cookie', setCookie)

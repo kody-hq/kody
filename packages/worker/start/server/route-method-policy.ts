@@ -10,11 +10,13 @@ export const rejectUnsupportedRouteMethod = Effect.fn(
 	'route-method-policy.rejectUnsupportedRouteMethod',
 )(function* (request: Request) {
 	const method = request.method.toUpperCase()
-	const router = yield* // effect-check: allow TanStack router getter may resolve asynchronously.
+	const router = yield* (
+		// effect-check: allow TanStack router getter may resolve asynchronously.
 		Effect.tryPromise({
 			try: () => Promise.resolve(getRouterInstance()),
 			catch: (cause) => cause,
 		})
+	)
 	const [, params, route] = router.getMatchedRoutes(
 		new URL(request.url).pathname,
 	)

@@ -42,10 +42,10 @@ export const loadRepositoryCreatePage = createServerFn({ method: 'GET' })
 					returnTo: pathname,
 				})
 				const payload = yield* loadRepositoryCreateOptions({
-						env: bindings,
-						request,
-						user,
-					})
+					env: bindings,
+					request,
+					user,
+				})
 				return {
 					payload,
 					head: loadDocumentHead('orgRepositoryNew', pathname),

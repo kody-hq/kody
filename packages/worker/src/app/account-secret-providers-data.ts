@@ -28,20 +28,20 @@ export const loadAccountSecretProvidersData = Effect.fn(
 	const [bindings, grants, packages, secrets] = yield* Effect.all(
 		[
 			listBoundSecretProviders({
-					env: input.env,
-					userId: input.userId,
-				}),
+				env: input.env,
+				userId: input.userId,
+			}),
 			listAccountSecretProviderGrants({
-						env: input.env,
-						userId: input.userId,
-					}),
+				env: input.env,
+				userId: input.userId,
+			}),
 			listSavedPackagesByUserId(input.env.APP_DB, { userId: input.userId }),
 			listSecrets({
-					env: input.env,
-					userId: input.userId,
-					scope: 'user',
-					storageContext: null,
-				}),
+				env: input.env,
+				userId: input.userId,
+				scope: 'user',
+				storageContext: null,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -102,12 +102,12 @@ const loadApprovalCard = Effect.fn(
 	const canonicalRef = tryCanonicalizeProviderRef(ref) ?? ref
 	return yield* Effect.gen(function* () {
 		const state = yield* inspectSecretProviderPackageGrant({
-					env: input.env,
-					userId: input.userId,
-					providerId: provider,
-					ref: canonicalRef,
-					packageId,
-				})
+			env: input.env,
+			userId: input.userId,
+			providerId: provider,
+			ref: canonicalRef,
+			packageId,
+		})
 		return {
 			provider: state.providerId,
 			canonicalRef: state.canonicalRef,

@@ -76,12 +76,12 @@ const recordCreditId = Effect.fn(
 	now: Date,
 ) {
 	yield* updateOrgBillingColumns({
-				db: env.APP_DB,
-				orgId,
-				setClause: `second_agent_gift_invoice_credit_id = ?, updated_at = ?`,
-				values: [creditId, utcSqliteTimestamp(now)],
-				orgWhereSuffix: ` AND second_agent_gift_invoice_credit_id IS NULL`,
-			})
+		db: env.APP_DB,
+		orgId,
+		setClause: `second_agent_gift_invoice_credit_id = ?, updated_at = ?`,
+		values: [creditId, utcSqliteTimestamp(now)],
+		orgWhereSuffix: ` AND second_agent_gift_invoice_credit_id IS NULL`,
+	})
 })
 
 const applyOne = Effect.fn('second-agent-gift-invoice-credit.applyOne')(
@@ -129,15 +129,15 @@ const applyOne = Effect.fn('second-agent-gift-invoice-credit.applyOne')(
 			now,
 		})
 		yield* updateOrgBillingColumns({
-					db: env.APP_DB,
-					orgId: row.id,
-					setClause: `second_agent_gift_invoice_credit_requested_at = NULL,
+			db: env.APP_DB,
+			orgId: row.id,
+			setClause: `second_agent_gift_invoice_credit_requested_at = NULL,
 		            second_agent_standard_gift_expires_at = ?,
 		            updated_at = ?`,
-					values: [write.expiresAt, utcSqliteTimestamp(now)],
-					orgWhereSuffix: ` AND second_agent_gift_invoice_credit_id IS NULL
+			values: [write.expiresAt, utcSqliteTimestamp(now)],
+			orgWhereSuffix: ` AND second_agent_gift_invoice_credit_id IS NULL
 			AND second_agent_gift_invoice_credit_requested_at IS NOT NULL`,
-				})
+		})
 		return 'fallback'
 	},
 )
@@ -180,13 +180,13 @@ export const applySecondAgentGiftInvoiceCredits = Effect.fn(
 				result.failed += 1
 				console.warn('second-agent-gift-invoice-credit-failed', row.id, error)
 				yield* updateOrgBillingColumns({
-							db: input.env.APP_DB,
-							orgId: row.id,
-							setClause: `second_agent_gift_invoice_credit_requested_at = ?`,
-							values: [input.now.toISOString()],
-							orgWhereSuffix: ` AND second_agent_gift_invoice_credit_id IS NULL
+					db: input.env.APP_DB,
+					orgId: row.id,
+					setClause: `second_agent_gift_invoice_credit_requested_at = ?`,
+					values: [input.now.toISOString()],
+					orgWhereSuffix: ` AND second_agent_gift_invoice_credit_id IS NULL
 					AND second_agent_gift_invoice_credit_requested_at IS NOT NULL`,
-						}).pipe(Effect.ignore)
+				}).pipe(Effect.ignore)
 			}
 		}
 	}

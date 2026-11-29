@@ -223,8 +223,7 @@ export const searchCapabilities = Effect.fn(
 		const vectorIndex = index
 		// Clone at the Vectorize boundary — Workers may mutate the query array.
 		const qVec = [
-			...(input.queryVector ??
-				(yield* embedTextForVectorize(input.env, q))),
+			...(input.queryVector ?? (yield* embedTextForVectorize(input.env, q))),
 		]
 		const topK = Math.min(Math.max(ids.length, input.limit * 5), 100)
 		const vectorScoreMap = new Map<string, number>()

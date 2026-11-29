@@ -236,15 +236,15 @@ const selectIds = Effect.fn('retention.selectIds')(function* (input: {
 }): Effect.fn.Return<Array<IdValue>, unknown> {
 	const column = input.column ?? 'id'
 	const { results } = yield* runD1WithRetry(() =>
-			runEdge(
-				d1('retention.selectIds.all', () =>
-					input.db
-						.prepare(input.sql)
-						.bind(...input.bindings)
-						.all<Record<string, unknown>>(),
-				).pipe(Effect.mapError(outboundCause)),
-			),
-		)
+		runEdge(
+			d1('retention.selectIds.all', () =>
+				input.db
+					.prepare(input.sql)
+					.bind(...input.bindings)
+					.all<Record<string, unknown>>(),
+			).pipe(Effect.mapError(outboundCause)),
+		),
+	)
 	return (results ?? []).map((row) => row[column] as IdValue)
 })
 
@@ -288,18 +288,18 @@ const deleteByIds = Effect.fn('retention.deleteByIds')(function* (input: {
 	) {
 		const ids = input.ids.slice(index, index + retentionDeleteIdsMaxParameters)
 		const result = yield* runD1WithRetry(() =>
-				runEdge(
-					d1('retention.deleteByIds.run', () =>
-						input.db
-							.prepare(
-								`DELETE FROM ${input.table}
+			runEdge(
+				d1('retention.deleteByIds.run', () =>
+					input.db
+						.prepare(
+							`DELETE FROM ${input.table}
 				WHERE ${input.idColumn} IN (${placeholders(ids)})`,
-							)
-							.bind(...ids)
-							.run(),
-					).pipe(Effect.mapError(outboundCause)),
-				),
-			)
+						)
+						.bind(...ids)
+						.run(),
+				).pipe(Effect.mapError(outboundCause)),
+			),
+		)
 		deleted += result.meta.changes ?? 0
 	}
 	return deleted
@@ -317,17 +317,17 @@ const deletePublishedBundleArtifactRowIfStillStale = Effect.fn(
 }) {
 	if (
 		yield* hasActiveRepoSessionForSource(input.env, {
-				userId: input.userId,
-				sourceId: input.sourceId,
-			})
+			userId: input.userId,
+			sourceId: input.sourceId,
+		})
 	) {
 		return 0
 	}
 	const result = yield* runD1WithRetry(() =>
-			runEdge(
-				d1('retention.deletePublishedBundleArtifactRowIfStillStale.run', () =>
-					input.env.APP_DB.prepare(
-						`DELETE FROM published_bundle_artifacts
+		runEdge(
+			d1('retention.deletePublishedBundleArtifactRowIfStillStale.run', () =>
+				input.env.APP_DB.prepare(
+					`DELETE FROM published_bundle_artifacts
 			WHERE id = ?
 				AND kv_key = ?
 				AND created_at < ?
@@ -348,12 +348,12 @@ const deletePublishedBundleArtifactRowIfStillStale = Effect.fn(
 						AND listing.pinned_commit = published_bundle_artifacts.published_commit
 						AND listing.status = 'active'
 				)`,
-					)
-						.bind(input.id, input.kvKey, input.cutoff)
-						.run(),
-				).pipe(Effect.mapError(outboundCause)),
-			),
-		)
+				)
+					.bind(input.id, input.kvKey, input.cutoff)
+					.run(),
+			).pipe(Effect.mapError(outboundCause)),
+		),
+	)
 	return result.meta.changes ?? 0
 })
 
@@ -403,20 +403,20 @@ export const prunePlatformFeedbackForRetention = Effect.fn(
 	for (let index = 0; index < ids.length; index += chunkSize) {
 		const chunk = ids.slice(index, index + chunkSize)
 		const result = yield* runD1WithRetry(() =>
-				runEdge(
-					d1('retention.prunePlatformFeedbackForRetention.run', () =>
-						input.db
-							.prepare(
-								`DELETE FROM platform_feedback
+			runEdge(
+				d1('retention.prunePlatformFeedbackForRetention.run', () =>
+					input.db
+						.prepare(
+							`DELETE FROM platform_feedback
 					WHERE id IN (${placeholders(chunk)})
 						AND status IN ('resolved', 'dismissed')
 						AND updated_at < ?`,
-							)
-							.bind(...chunk, cutoff)
-							.run(),
-					).pipe(Effect.mapError(outboundCause)),
-				),
-			)
+						)
+						.bind(...chunk, cutoff)
+						.run(),
+				).pipe(Effect.mapError(outboundCause)),
+			),
+		)
 		deleted += result.meta.changes ?? 0
 	}
 	return { selected: ids.length, deleted }
@@ -437,10 +437,10 @@ export const prunePublishedBundleArtifactsForRetention = Effect.fn(
 	const batchSize = input.batchSize ?? publishedBundleArtifactRetentionBatchSize
 	const after = input.after
 	const { results } = yield* runD1WithRetry(() =>
-			runEdge(
-				d1('retention.prunePublishedBundleArtifactsForRetention.all', () =>
-					input.env.APP_DB.prepare(
-						`SELECT artifact.id, artifact.kv_key, artifact.source_id, artifact.user_id, artifact.published_commit, artifact.created_at
+		runEdge(
+			d1('retention.prunePublishedBundleArtifactsForRetention.all', () =>
+				input.env.APP_DB.prepare(
+					`SELECT artifact.id, artifact.kv_key, artifact.source_id, artifact.user_id, artifact.published_commit, artifact.created_at
 		FROM published_bundle_artifacts AS artifact
 		WHERE artifact.created_at < ?
 			${after ? 'AND (artifact.created_at > ? OR (artifact.created_at = ? AND artifact.id > ?))' : ''}
@@ -462,23 +462,23 @@ export const prunePublishedBundleArtifactsForRetention = Effect.fn(
 					AND listing.status = 'active'
 			)
 		ORDER BY artifact.created_at ASC, artifact.id ASC LIMIT ?`,
+				)
+					.bind(
+						cutoff,
+						...(after ? [after.createdAt, after.createdAt, after.id] : []),
+						batchSize,
 					)
-						.bind(
-							cutoff,
-							...(after ? [after.createdAt, after.createdAt, after.id] : []),
-							batchSize,
-						)
-						.all<{
-							id: string
-							kv_key: string
-							source_id: string
-							user_id: OwnerId
-							published_commit: string
-							created_at: string
-						}>(),
-				).pipe(Effect.mapError(outboundCause)),
-			),
-		)
+					.all<{
+						id: string
+						kv_key: string
+						source_id: string
+						user_id: OwnerId
+						published_commit: string
+						created_at: string
+					}>(),
+			).pipe(Effect.mapError(outboundCause)),
+		),
+	)
 	const rows = results ?? []
 	let deletedRows = 0
 	let deletedKvKeys = 0
@@ -533,24 +533,22 @@ export const prunePublishedBundleArtifactsForRetention = Effect.fn(
 			// A newer artifact of this commit may remain and still reads its
 			// linked modules, so they go only with the commit's last artifact.
 			const remaining = yield* runD1WithRetry(() =>
-					runEdge(
-						d1(
-							'retention.prunePublishedBundleArtifactsForRetention.first',
-							() =>
-								input.env.APP_DB.prepare(
-									`SELECT 1 FROM published_bundle_artifacts
+				runEdge(
+					d1('retention.prunePublishedBundleArtifactsForRetention.first', () =>
+						input.env.APP_DB.prepare(
+							`SELECT 1 FROM published_bundle_artifacts
 					WHERE source_id = ? AND published_commit = ? LIMIT 1`,
-								)
-									.bind(pair.sourceId, pair.publishedCommit)
-									.first(),
-						).pipe(Effect.mapError(outboundCause)),
-					),
-				)
+						)
+							.bind(pair.sourceId, pair.publishedCommit)
+							.first(),
+					).pipe(Effect.mapError(outboundCause)),
+				),
+			)
 			if (!remaining) {
 				deletedSnapshotKvKeys += yield* deleteLinkedArtifactGroups({
-							kv: input.env.BUNDLE_ARTIFACTS_KV,
-							prefix: linkedArtifactCommitKvPrefix(pair),
-						})
+					kv: input.env.BUNDLE_ARTIFACTS_KV,
+					prefix: linkedArtifactCommitKvPrefix(pair),
+				})
 			}
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -823,10 +821,10 @@ export const pruneRetention = Effect.fn('retention.pruneRetention')(
 				() =>
 					Effect.gen(function* () {
 						const deleted = yield* pruneLocalReadEvents({
-									db,
-									now,
-									batchSize: retentionDefaultBatchSize,
-								})
+							db,
+							now,
+							batchSize: retentionDefaultBatchSize,
+						})
 						return { selected: deleted, deleted }
 					}),
 				(count) => {
@@ -838,10 +836,10 @@ export const pruneRetention = Effect.fn('retention.pruneRetention')(
 				() =>
 					Effect.gen(function* () {
 						const deleted = yield* pruneRawSigningEvents({
-									db,
-									now,
-									batchSize: retentionDefaultBatchSize,
-								})
+							db,
+							now,
+							batchSize: retentionDefaultBatchSize,
+						})
 						return { selected: deleted, deleted }
 					}),
 				(count) => {

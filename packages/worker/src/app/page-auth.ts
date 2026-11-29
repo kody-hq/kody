@@ -41,9 +41,9 @@ export const requireAuthenticatedPageUser = Effect.fn(
 	}
 
 	const user = yield* readAuthenticatedAppUser(request, env, {
-				prefetchFeatureFlags: true,
-				resourceRequest: options.resourceRequest,
-			})
+		prefetchFeatureFlags: true,
+		resourceRequest: options.resourceRequest,
+	})
 	if (user) {
 		return user
 	}

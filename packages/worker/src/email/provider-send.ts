@@ -98,35 +98,35 @@ const sendViaRest = Effect.fn('provider-send.sendViaRest')(function* (
 	const attachments = input.attachments ?? []
 	const headers = input.headers ?? {}
 	const result = yield* sendCloudflareEmail(
-				{
-					accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-					apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-					apiToken: input.env.CLOUDFLARE_API_TOKEN,
-				},
-				{
-					from: input.from,
-					to: input.to.length === 1 ? input.to[0]! : input.to,
-					...(input.cc && input.cc.length > 0 ? { cc: input.cc } : {}),
-					subject: input.subject,
-					html,
-					text: input.text ?? undefined,
-					replyTo: input.replyTo ?? undefined,
-					headers: Object.keys(headers).length > 0 ? headers : undefined,
-					attachments:
-						attachments.length > 0
-							? // The REST API expects base64 string content.
-								attachments.map((attachment) => ({
-									content: attachment.contentBase64,
-									filename: attachment.filename,
-									type: attachment.contentType,
-									disposition: 'attachment' as const,
-									// The inferred schema output type requires this key even
-									// when undefined; JSON.stringify drops it from the payload.
-									contentId: undefined,
-								}))
-							: undefined,
-				},
-			)
+		{
+			accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+			apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+			apiToken: input.env.CLOUDFLARE_API_TOKEN,
+		},
+		{
+			from: input.from,
+			to: input.to.length === 1 ? input.to[0]! : input.to,
+			...(input.cc && input.cc.length > 0 ? { cc: input.cc } : {}),
+			subject: input.subject,
+			html,
+			text: input.text ?? undefined,
+			replyTo: input.replyTo ?? undefined,
+			headers: Object.keys(headers).length > 0 ? headers : undefined,
+			attachments:
+				attachments.length > 0
+					? // The REST API expects base64 string content.
+						attachments.map((attachment) => ({
+							content: attachment.contentBase64,
+							filename: attachment.filename,
+							type: attachment.contentType,
+							disposition: 'attachment' as const,
+							// The inferred schema output type requires this key even
+							// when undefined; JSON.stringify drops it from the payload.
+							contentId: undefined,
+						}))
+					: undefined,
+		},
+	)
 	if (!result.ok) {
 		if (result.skipped) {
 			return yield* Effect.fail(new CloudflareEmailProviderSkippedError())

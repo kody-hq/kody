@@ -44,19 +44,19 @@ class JobsHostEntrypoint
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
 				return yield* runWithDynamicWorkerEvaluationBudget(() =>
-							runEdge(
-								Effect.gen({ self: this }, function* () {
-									return yield* runDueJobsForUser({
-										env: this.env,
-										userId: input.userId,
-										// Host lifecycle owns meter finalization (and other deferred
-										// side effects). Claimed scheduled runs finish the run record
-										// before this RPC returns; waitUntil only retains promises.
-										waitUntil: (promise) => this.ctx.waitUntil(promise),
-									})
-								}),
-							),
-						)
+					runEdge(
+						Effect.gen({ self: this }, function* () {
+							return yield* runDueJobsForUser({
+								env: this.env,
+								userId: input.userId,
+								// Host lifecycle owns meter finalization (and other deferred
+								// side effects). Claimed scheduled runs finish the run record
+								// before this RPC returns; waitUntil only retains promises.
+								waitUntil: (promise) => this.ctx.waitUntil(promise),
+							})
+						}),
+					),
+				)
 			}),
 		)
 	}
@@ -67,15 +67,15 @@ class JobsHostEntrypoint
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
 				return yield* runWithDynamicWorkerEvaluationBudget(() =>
-							runEdge(
-								Effect.gen({ self: this }, function* () {
-									return yield* settleHungDueJobsForUser({
-										env: this.env,
-										userId: input.userId,
-									})
-								}),
-							),
-						)
+					runEdge(
+						Effect.gen({ self: this }, function* () {
+							return yield* settleHungDueJobsForUser({
+								env: this.env,
+								userId: input.userId,
+							})
+						}),
+					),
+				)
 			}),
 		)
 	}
@@ -89,20 +89,19 @@ class JobsHostEntrypoint
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
 				return yield* runWithDynamicWorkerEvaluationBudget(() =>
-							runEdge(
-								Effect.gen({ self: this }, function* () {
-									return yield* runJobNow({
-										env: this.env,
-										userId: input.userId,
-										jobId: input.jobId,
-										callerContext: input.callerContext ?? null,
-										repoCheckPolicyOverride:
-											input.repoCheckPolicyOverride ?? null,
-										waitUntil: (promise) => this.ctx.waitUntil(promise),
-									})
-								}),
-							),
-						)
+					runEdge(
+						Effect.gen({ self: this }, function* () {
+							return yield* runJobNow({
+								env: this.env,
+								userId: input.userId,
+								jobId: input.jobId,
+								callerContext: input.callerContext ?? null,
+								repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
+								waitUntil: (promise) => this.ctx.waitUntil(promise),
+							})
+						}),
+					),
+				)
 			}),
 		)
 	}
@@ -113,15 +112,15 @@ class JobsHostEntrypoint
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
 				return yield* runWithDynamicWorkerEvaluationBudget(() =>
-							runEdge(
-								Effect.gen({ self: this }, function* () {
-									return yield* runScheduledLaneWithFailureIsolation({
-										env: this.env,
-										message,
-									})
-								}),
-							),
-						)
+					runEdge(
+						Effect.gen({ self: this }, function* () {
+							return yield* runScheduledLaneWithFailureIsolation({
+								env: this.env,
+								message,
+							})
+						}),
+					),
+				)
 			}),
 		)
 	}

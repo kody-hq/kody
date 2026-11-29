@@ -46,8 +46,7 @@ import type { McpOAuthClientMode } from '@kody-internal/shared/mcp-servers.ts'
 const sdkCall = <A>(
 	operation: string,
 	evaluate: () => PromiseLike<A> | A,
-): Effect.Effect<A, unknown> =>
-	durableObject(operation, evaluate)
+): Effect.Effect<A, unknown> => durableObject(operation, evaluate)
 
 export const mcpClientIdMetadataPath = '/oauth/client-metadata.json'
 export const mcpServerOAuthCallbackPath = '/account/mcp-servers/oauth/callback'

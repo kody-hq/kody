@@ -166,15 +166,15 @@ export const resolveMcpServerSetting: (input: {
 		)
 	}
 	const byId = yield* getMcpServerSettingById({
-			env: input.env,
-			userId: input.userId,
-			id: identifier,
-		})
+		env: input.env,
+		userId: input.userId,
+		id: identifier,
+	})
 	if (byId) return byId
 	const settings = yield* listMcpServerSettings({
-			env: input.env,
-			userId: input.userId,
-		})
+		env: input.env,
+		userId: input.userId,
+	})
 	const normalized = normalizeMcpServerName(identifier)
 	const byName = settings.find((setting) => setting.name === normalized)
 	if (byName) return byName

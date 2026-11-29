@@ -80,19 +80,19 @@ export const webhookEndpointDeleteCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							const removed = yield* deleteOrphanedWebhookEndpointForUser({
-										env: ctx.env,
-										request: requireMcpRequest(ctx.callerContext),
-										baseUrl: ctx.callerContext.baseUrl,
-										userId: ownerIdFromCaller(ctx.callerContext),
-										packageId: args.packageId,
-										kodyId: args.kodyId,
-										endpointId: args.endpointId,
-									})
+								env: ctx.env,
+								request: requireMcpRequest(ctx.callerContext),
+								baseUrl: ctx.callerContext.baseUrl,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								packageId: args.packageId,
+								kodyId: args.kodyId,
+								endpointId: args.endpointId,
+							})
 							yield* audit(
-									'success',
-									removed.packageKodyId,
-									`webhook=${removed.name}`,
-								)
+								'success',
+								removed.packageKodyId,
+								`webhook=${removed.name}`,
+							)
 							return {
 								deleted: true as const,
 								package_kody_id: removed.packageKodyId,
@@ -107,10 +107,10 @@ export const webhookEndpointDeleteCapability = defineDomainCapability(
 						const error = Cause.squash(tryExit.cause)
 
 						yield* audit(
-								'failure',
-								args.kodyId ?? args.packageId ?? '',
-								error instanceof Error ? error.message : undefined,
-							)
+							'failure',
+							args.kodyId ?? args.packageId ?? '',
+							error instanceof Error ? error.message : undefined,
+						)
 						return yield* Effect.fail(error)
 					} else {
 						return tryExit.value

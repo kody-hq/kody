@@ -255,8 +255,12 @@ const fetchHttpsPublic = Effect.fn(
 		unknown
 	> =
 		input.as === 'text'
-			? readBoundedBody(response, input.maxBytes).pipe(Effect.map((text) => ({ url, text })))
-			: readBoundedBodyBytes(response, input.maxBytes).pipe(Effect.map((bytes) => ({ url, bytes })))
+			? readBoundedBody(response, input.maxBytes).pipe(
+					Effect.map((text) => ({ url, text })),
+				)
+			: readBoundedBodyBytes(response, input.maxBytes).pipe(
+					Effect.map((bytes) => ({ url, bytes })),
+				)
 	return yield* readBody.pipe(
 		Effect.catch((error) => {
 			if (error instanceof BoundedBodyTooLargeError) return Effect.succeed(null)

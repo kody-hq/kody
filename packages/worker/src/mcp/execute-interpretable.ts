@@ -145,7 +145,9 @@ const collectDisqualifiersFromSpecifiers = Effect.fnUntraced(function* (
 	source: string,
 ) {
 	const reasons = new Set<Exclude<ExecuteInterpretableReason, 'glue'>>()
-	for (const specifier of (yield* collectLiteralImportNodes(source)).map((node) => node.specifier)) {
+	for (const specifier of (yield* collectLiteralImportNodes(source)).map(
+		(node) => node.specifier,
+	)) {
 		const reason = classifyImportSpecifier(specifier)
 		if (reason) reasons.add(reason)
 	}

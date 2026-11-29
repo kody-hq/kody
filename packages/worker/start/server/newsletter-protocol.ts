@@ -100,11 +100,11 @@ export const handleNewsletterSignupPost = Effect.fn(
 		{ concurrency: 'unbounded' },
 	)
 	const result = yield* requestNewsletterSignup({
-			env: getStartRequestEnv(),
-			request,
-			form,
-			waitUntil,
-		})
+		env: getStartRequestEnv(),
+		request,
+		form,
+		waitUntil,
+	})
 	return seeOther(
 		request,
 		'/newsletter',
@@ -128,10 +128,10 @@ export const handleNewsletterConfirmPost = Effect.fn(
 		() => import('../../src/newsletter/signup.ts'),
 	)
 	const result = yield* confirmNewsletterSignup({
-			env: getStartRequestEnv(),
-			request,
-			token: form.token ?? null,
-		})
+		env: getStartRequestEnv(),
+		request,
+		token: form.token ?? null,
+	})
 	return seeOther(
 		request,
 		'/newsletter',

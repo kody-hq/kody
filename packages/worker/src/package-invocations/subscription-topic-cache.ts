@@ -209,9 +209,12 @@ export const scanPackageSubscriptionTopicMap = Effect.fn(
 			env: input.env,
 			userId: input.userId,
 		}))
-	const savedPackagesAttempt = yield* listSavedPackagesByUserId(input.env.APP_DB, {
-				userId: input.userId,
-			}).pipe(
+	const savedPackagesAttempt = yield* listSavedPackagesByUserId(
+		input.env.APP_DB,
+		{
+			userId: input.userId,
+		},
+	).pipe(
 		Effect.map((value) => ({ ok: true as const, value })),
 		Effect.catch((error) => {
 			if (isMissingSavedPackagesTableError(error)) {
@@ -489,9 +492,9 @@ export const listSavedPackagesForSubscriptionTopic = Effect.fn(
 		return { savedPackages: [], usedTopicMap: true }
 	}
 	const savedPackages = yield* listSavedPackagesByIds(input.env.APP_DB, {
-				userId: input.userId,
-				packageIds,
-			})
+		userId: input.userId,
+		packageIds,
+	})
 	return { savedPackages, usedTopicMap: true }
 })
 

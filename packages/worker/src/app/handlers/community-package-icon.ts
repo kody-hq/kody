@@ -159,26 +159,26 @@ const servePackageIdentityIcon = Effect.fn(
 		cacheControl: guestVisible ? undefined : ownerIdentityIconCacheControl,
 		isServableCommit: () =>
 			Effect.gen(function* () {
-					const current = yield* readEntitySourceById(env.APP_DB, source.id)
-					if (
-						!current ||
-						current.user_id !== userId ||
-						current.entity_kind !== 'package'
-					) {
-						return false
-					}
-					const currentListing = input.listingId
-						? yield* getCommunityListingById(env.APP_DB, {
-								listingId: input.listingId!,
-								includeDelisted: false,
-							})
-						: null
-					return (
-						input.iconCommit === current.published_commit ||
-						input.iconCommit === currentListing?.iconCommit ||
-						input.iconCommit === currentListing?.pinnedCommit
-					)
-				}),
+				const current = yield* readEntitySourceById(env.APP_DB, source.id)
+				if (
+					!current ||
+					current.user_id !== userId ||
+					current.entity_kind !== 'package'
+				) {
+					return false
+				}
+				const currentListing = input.listingId
+					? yield* getCommunityListingById(env.APP_DB, {
+							listingId: input.listingId!,
+							includeDelisted: false,
+						})
+					: null
+				return (
+					input.iconCommit === current.published_commit ||
+					input.iconCommit === currentListing?.iconCommit ||
+					input.iconCommit === currentListing?.pinnedCommit
+				)
+			}),
 		logLabel: 'package-identity-icon',
 	})
 })
@@ -243,16 +243,16 @@ const servePlainRepoIdentityIcon = Effect.fn(
 		cacheControl: repo.isPrivate ? ownerIdentityIconCacheControl : undefined,
 		isServableCommit: () =>
 			Effect.gen(function* () {
-					const current = yield* getEntitySourceByEntity(input.env.APP_DB, {
-						userId: identity.ownerId,
-						entityKind: 'repo',
-						entityId: repo.id,
-					})
-					return (
-						current != null &&
-						identityIconCommitForSource(current) === input.iconCommit
-					)
-				}),
+				const current = yield* getEntitySourceByEntity(input.env.APP_DB, {
+					userId: identity.ownerId,
+					entityKind: 'repo',
+					entityId: repo.id,
+				})
+				return (
+					current != null &&
+					identityIconCommitForSource(current) === input.iconCommit
+				)
+			}),
 		logLabel: 'repo-identity-icon',
 	})
 })

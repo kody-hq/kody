@@ -115,11 +115,11 @@ const loadDeclaredWebhookIfPresent = Effect.fn(
 	webhookName: string
 }): Effect.fn.Return<PackageWebhookManifestEntry | null, unknown> {
 	const loaded = yield* loadPackageManifestBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				sourceId: input.savedPackage.sourceId,
-			}).pipe(
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceId: input.savedPackage.sourceId,
+	}).pipe(
 		Effect.catch(() =>
 			Effect.fail(
 				new McpCallerError(
@@ -190,9 +190,9 @@ const authorizeApplyRequest = Effect.fn('webhooks.apply.authorizeApplyRequest')(
 		if (secretName) {
 			const host = normalizeHost(new URL(input.url).hostname)
 			const resolved = yield* resolveCredential({
-					...credentialInput,
-					credential: { use: 'webhook-secret', name: secretName },
-				})
+				...credentialInput,
+				credential: { use: 'webhook-secret', name: secretName },
+			})
 			if (!resolved.found || !resolved.value) {
 				return yield* Effect.fail(
 					new McpCallerError(
@@ -261,13 +261,13 @@ const authorizeApplyRequest = Effect.fn('webhooks.apply.authorizeApplyRequest')(
 		})
 		const readToken = Effect.fn('webhooks.apply.readToken')(function* () {
 			const token = yield* resolveCredential({
-					...credentialInput,
-					credential: {
-						use: 'integration-token',
-						name: integrationName,
-						packageKodyId: input.packageKodyId,
-					},
-				})
+				...credentialInput,
+				credential: {
+					use: 'integration-token',
+					name: integrationName,
+					packageKodyId: input.packageKodyId,
+				},
+			})
 			if (!token) {
 				return yield* Effect.fail(
 					new McpCallerError(
@@ -292,15 +292,15 @@ const authorizeApplyRequest = Effect.fn('webhooks.apply.authorizeApplyRequest')(
 			retryAuthorization: () =>
 				Effect.gen(function* () {
 					const refresh = yield* resolveCredential({
-							...credentialInput,
-							credential: {
-								use: 'integration-refresh',
-								name: integrationName,
-								userEmail: input.userEmail ?? undefined,
-								packageKodyId: input.packageKodyId,
-								waitUntil: input.waitUntil,
-							},
-						})
+						...credentialInput,
+						credential: {
+							use: 'integration-refresh',
+							name: integrationName,
+							userEmail: input.userEmail ?? undefined,
+							packageKodyId: input.packageKodyId,
+							waitUntil: input.waitUntil,
+						},
+					})
 					return refresh.refreshed ? yield* readToken() : null
 				}),
 		}

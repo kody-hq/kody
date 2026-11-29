@@ -40,9 +40,9 @@ export const packageAppCustomHostnameListCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							return yield* listPackageAppCustomHostnames({
-									env: ctx.env,
-									orgId: request.org.id,
-								})
+								env: ctx.env,
+								orgId: request.org.id,
+							})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {

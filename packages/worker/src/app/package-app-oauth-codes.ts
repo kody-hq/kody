@@ -110,9 +110,7 @@ export const consumePackageAppOauthCode = Effect.fn(
 	if (record.exp <= now) return null
 	if (record.redirectUri !== input.redirectUri) return null
 	const challenge = yield* sha256Base64Url(input.codeVerifier)
-	if (
-		!(yield* timingSafeEqualString(challenge, record.codeChallenge))
-	) {
+	if (!(yield* timingSafeEqualString(challenge, record.codeChallenge))) {
 		return null
 	}
 	return record

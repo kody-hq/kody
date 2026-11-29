@@ -1,10 +1,7 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import {
-	d1,
-	outboundCause,
-} from '@kody-internal/shared/effect/outbound.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	allowReplicaReads,
@@ -353,18 +350,20 @@ test('a GET that writes after a replica read runs again on the primary', async (
 		beginD1ReplicaReads(request, env)
 		allowReplicaReads(request)
 		return runEdge(
-			renderWithReplicaReads(request, () => Effect.gen(function* () {
-				runs++
-				const row = yield* d1Call('d1ReplicaReads.test.selectRole', () =>
-					env.APP_DB.prepare('SELECT role').first<{ member: boolean }>(),
-				)
-				// The stale replica still grants; the write must not follow it.
-				if (row?.member)
-					yield* d1Call('d1ReplicaReads.test.revoke', () =>
-						env.APP_DB.prepare('UPDATE revoke').run(),
+			renderWithReplicaReads(request, () =>
+				Effect.gen(function* () {
+					runs++
+					const row = yield* d1Call('d1ReplicaReads.test.selectRole', () =>
+						env.APP_DB.prepare('SELECT role').first<{ member: boolean }>(),
 					)
-				return new Response(String(row?.member))
-			})),
+					// The stale replica still grants; the write must not follow it.
+					if (row?.member)
+						yield* d1Call('d1ReplicaReads.test.revoke', () =>
+							env.APP_DB.prepare('UPDATE revoke').run(),
+						)
+					return new Response(String(row?.member))
+				}),
+			),
 		)
 	})
 	expect(await response.text()).toBe('false')
@@ -388,16 +387,18 @@ test('a GET that writes before reading just uses the primary, once', async () =>
 		beginD1ReplicaReads(request, env)
 		allowReplicaReads(request)
 		return runEdge(
-			renderWithReplicaReads(request, () => Effect.gen(function* () {
-				runs++
-				yield* d1Call('d1ReplicaReads.test.revoke', () =>
-					env.APP_DB.batch([env.APP_DB.prepare('UPDATE revoke')]),
-				)
-				yield* d1Call('d1ReplicaReads.test.selectRole', () =>
-					env.APP_DB.prepare('SELECT role').first(),
-				)
-				return new Response('ok')
-			})),
+			renderWithReplicaReads(request, () =>
+				Effect.gen(function* () {
+					runs++
+					yield* d1Call('d1ReplicaReads.test.revoke', () =>
+						env.APP_DB.batch([env.APP_DB.prepare('UPDATE revoke')]),
+					)
+					yield* d1Call('d1ReplicaReads.test.selectRole', () =>
+						env.APP_DB.prepare('SELECT role').first(),
+					)
+					return new Response('ok')
+				}),
+			),
 		)
 	})
 	expect(runs).toBe(1)
@@ -413,12 +414,14 @@ test('a write after the response has been returned runs on the primary', async (
 		beginD1ReplicaReads(request, env)
 		allowReplicaReads(request)
 		await runEdge(
-			renderWithReplicaReads(request, () => Effect.gen(function* () {
-				yield* d1Call('d1ReplicaReads.test.selectRole', () =>
-					env.APP_DB.prepare('SELECT role').first(),
-				)
-				return new Response('ok')
-			})),
+			renderWithReplicaReads(request, () =>
+				Effect.gen(function* () {
+					yield* d1Call('d1ReplicaReads.test.selectRole', () =>
+						env.APP_DB.prepare('SELECT role').first(),
+					)
+					return new Response('ok')
+				}),
+			),
 		)
 		await env.APP_DB.prepare('UPDATE revoke').run()
 		await env.APP_DB.prepare('SELECT role').first()
@@ -442,19 +445,21 @@ test('telemetry marked for the primary writes there without a second run', async
 		beginD1ReplicaReads(request, env)
 		allowReplicaReads(request)
 		return runEdge(
-			renderWithReplicaReads(request, () => Effect.gen(function* () {
-				runs++
-				yield* d1Call('d1ReplicaReads.test.selectRole', () =>
-					env.APP_DB.prepare('SELECT role').first(),
-				)
-				yield* d1Call('d1ReplicaReads.test.primaryRevoke', () =>
-					runOnD1Primary(() => env.APP_DB.prepare('UPDATE revoke').run()),
-				)
-				yield* d1Call('d1ReplicaReads.test.selectRole', () =>
-					env.APP_DB.prepare('SELECT role').first(),
-				)
-				return new Response('ok')
-			})),
+			renderWithReplicaReads(request, () =>
+				Effect.gen(function* () {
+					runs++
+					yield* d1Call('d1ReplicaReads.test.selectRole', () =>
+						env.APP_DB.prepare('SELECT role').first(),
+					)
+					yield* d1Call('d1ReplicaReads.test.primaryRevoke', () =>
+						runOnD1Primary(() => env.APP_DB.prepare('UPDATE revoke').run()),
+					)
+					yield* d1Call('d1ReplicaReads.test.selectRole', () =>
+						env.APP_DB.prepare('SELECT role').first(),
+					)
+					return new Response('ok')
+				}),
+			),
 		)
 	})
 	expect(runs).toBe(1)
@@ -503,29 +508,31 @@ test.each(['first', 'batch', 'caught'] as const)(
 			beginD1ReplicaReads(request, env)
 			allowReplicaReads(request)
 			return runEdge(
-				renderWithReplicaReads(request, () => Effect.gen(function* () {
-					runs++
-					const statement = env.APP_DB.prepare('SELECT role')
-					if (call === 'first') {
-						yield* d1Call('d1ReplicaReads.test.selectRole', () =>
-							statement.first(),
-						)
-					} else if (call === 'batch') {
-						yield* d1Call('d1ReplicaReads.test.batchSelectRole', () =>
-							env.APP_DB.batch([statement]),
-						)
-					} else {
-						const selected = yield* Effect.result(
-							d1Call('d1ReplicaReads.test.selectRole', () =>
+				renderWithReplicaReads(request, () =>
+					Effect.gen(function* () {
+						runs++
+						const statement = env.APP_DB.prepare('SELECT role')
+						if (call === 'first') {
+							yield* d1Call('d1ReplicaReads.test.selectRole', () =>
 								statement.first(),
-							),
-						)
-						if (Result.isFailure(selected)) {
-							return new Response('error page', { status: 500 })
+							)
+						} else if (call === 'batch') {
+							yield* d1Call('d1ReplicaReads.test.batchSelectRole', () =>
+								env.APP_DB.batch([statement]),
+							)
+						} else {
+							const selected = yield* Effect.result(
+								d1Call('d1ReplicaReads.test.selectRole', () =>
+									statement.first(),
+								),
+							)
+							if (Result.isFailure(selected)) {
+								return new Response('error page', { status: 500 })
+							}
 						}
-					}
-					return new Response('ok')
-				})),
+						return new Response('ok')
+					}),
+				),
 			)
 		})
 		expect(await response.text()).toBe('ok')
@@ -611,10 +618,8 @@ test('a document error counts only when the primary rerun still fails', async ()
 			beginD1ReplicaReads(request, env)
 			allowReplicaReads(request)
 			return runEdge(
-				renderWithReplicaReads(
-					request,
-					() =>
-						Effect.gen(function* () {
+				renderWithReplicaReads(request, () =>
+					Effect.gen(function* () {
 						const selected = yield* Effect.result(
 							d1Call('d1ReplicaReads.test.selectRole', () =>
 								env.APP_DB.prepare('SELECT role').first(),
@@ -641,7 +646,7 @@ test('a document error counts only when the primary rerun still fails', async ()
 							return new Response('error page', { status: 500 })
 						}
 						return new Response('ok')
-						}),
+					}),
 				),
 			)
 		})

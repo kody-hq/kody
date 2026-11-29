@@ -94,30 +94,42 @@ export const bundleArtifactSha256 = Effect.fn(
 })
 
 export type PublishedPackageArtifactBuilders = {
-	buildAppBundle: (args: { entryPoint: string }) => Effect.Effect<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}, unknown>
-	buildAppClientBundle: (args: { entryPoint: string }) => Effect.Effect<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}, unknown>
-	buildModuleBundle: (args: { entryPoint: string }) => Effect.Effect<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}, unknown>
-	buildImportableModuleBundle: (args: { entryPoint: string }) => Effect.Effect<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}, unknown>
+	buildAppBundle: (args: { entryPoint: string }) => Effect.Effect<
+		{
+			mainModule: string
+			modules: WorkerLoaderModules
+			dependencies: Array<BundleArtifactDependency>
+			dynamicDependencies?: Array<BundleArtifactDynamicDependency>
+		},
+		unknown
+	>
+	buildAppClientBundle: (args: { entryPoint: string }) => Effect.Effect<
+		{
+			mainModule: string
+			modules: WorkerLoaderModules
+			dependencies: Array<BundleArtifactDependency>
+			dynamicDependencies?: Array<BundleArtifactDynamicDependency>
+		},
+		unknown
+	>
+	buildModuleBundle: (args: { entryPoint: string }) => Effect.Effect<
+		{
+			mainModule: string
+			modules: WorkerLoaderModules
+			dependencies: Array<BundleArtifactDependency>
+			dynamicDependencies?: Array<BundleArtifactDynamicDependency>
+		},
+		unknown
+	>
+	buildImportableModuleBundle: (args: { entryPoint: string }) => Effect.Effect<
+		{
+			mainModule: string
+			modules: WorkerLoaderModules
+			dependencies: Array<BundleArtifactDependency>
+			dynamicDependencies?: Array<BundleArtifactDynamicDependency>
+		},
+		unknown
+	>
 }
 
 export function normalizeArtifactName(artifactName: string | null | undefined) {
@@ -461,16 +473,16 @@ export function memoizePublishedPackageArtifactBuilders(
 		): Build =>
 		(args) =>
 			Effect.gen(function* () {
-			const key = publishedPackageArtifactBuildKey({
-				bundleKind,
-				entryPoint: args.entryPoint,
+				const key = publishedPackageArtifactBuildKey({
+					bundleKind,
+					entryPoint: args.entryPoint,
+				})
+				const pending = built.get(key)
+				if (pending) return yield* pending
+				const cached = yield* Effect.cached(build(args))
+				built.set(key, cached)
+				return yield* cached
 			})
-			const pending = built.get(key)
-			if (pending) return yield* pending
-			const cached = yield* Effect.cached(build(args))
-			built.set(key, cached)
-			return yield* cached
-		})
 	return {
 		buildAppBundle: once('app', builders.buildAppBundle),
 		buildAppClientBundle: once('app-client', builders.buildAppClientBundle),

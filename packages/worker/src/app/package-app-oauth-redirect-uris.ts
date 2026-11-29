@@ -109,19 +109,19 @@ export const listAllowedPackageAppOauthRedirectUris = Effect.fn(
 	}
 
 	const appMapping = yield* lookupVerifiedAppCustomHostnameForPackage({
-				db: input.env.APP_DB,
-				username: input.client.username,
-				kodyId: input.client.kodyId,
-			})
+		db: input.env.APP_DB,
+		username: input.client.username,
+		kodyId: input.client.kodyId,
+	})
 	if (appMapping) {
 		pushCallbackUrls(allowed, `https://${appMapping.hostname}`)
 	}
 
 	const orgMapping = yield* lookupVerifiedOrgCustomHostnameForPackage({
-				db: input.env.APP_DB,
-				username: input.client.username,
-				kodyId: input.client.kodyId,
-			})
+		db: input.env.APP_DB,
+		username: input.client.username,
+		kodyId: input.client.kodyId,
+	})
 	if (orgMapping) {
 		pushCallbackUrls(allowed, `https://${orgMapping.hostname}`)
 	}

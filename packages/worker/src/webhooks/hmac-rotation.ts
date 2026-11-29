@@ -73,10 +73,10 @@ export const encryptWebhookVerificationSnapshot = Effect.fn(
 	plaintext: string
 }): Effect.fn.Return<string, unknown> {
 	return yield* encryptWebhookHmacSecret(
-			input.env,
-			input.plaintext,
-			userWebhookHmacSecretContext(input.userId, input.endpointId),
-		)
+		input.env,
+		input.plaintext,
+		userWebhookHmacSecretContext(input.userId, input.endpointId),
+	)
 })
 
 export const decryptWebhookVerificationSnapshot = Effect.fn(
@@ -88,10 +88,10 @@ export const decryptWebhookVerificationSnapshot = Effect.fn(
 	encrypted: string
 }): Effect.fn.Return<string, unknown> {
 	return yield* decryptWebhookHmacSecret(
-			input.env,
-			input.encrypted,
-			userWebhookHmacSecretContext(input.userId, input.endpointId),
-		)
+		input.env,
+		input.encrypted,
+		userWebhookHmacSecretContext(input.userId, input.endpointId),
+	)
 })
 
 /**

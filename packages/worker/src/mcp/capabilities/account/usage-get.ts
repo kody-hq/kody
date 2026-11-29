@@ -87,27 +87,27 @@ export const usageGetCapability = defineDomainCapability(
 				const db = ctx.env.APP_DB
 				const ownerId = ownerIdFromCaller(ctx.callerContext)
 				const entitlement = yield* getUserEntitlement(db, {
-						userId: ownerId,
-						email: entitlementEmailForOwner(ctx.callerContext, ownerId),
-					})
+					userId: ownerId,
+					email: entitlementEmailForOwner(ctx.callerContext, ownerId),
+				})
 				const now = new Date(yield* Clock.currentTimeMillis)
 				const [snapshot, computeOverage] = yield* Effect.all(
 					[
 						readEntitlementUsageSnapshot({
-								db,
-								env: ctx.env,
-								usageUserId: ownerId,
-								entitlement,
-							}),
+							db,
+							env: ctx.env,
+							usageUserId: ownerId,
+							entitlement,
+						}),
 						readAccountComputeOverage({
-								db,
-								stableUserId: ownerId,
-								plan: entitlement.plan,
-								ladder: entitlement.ladder,
-								creditWallet: entitlement.creditWallet,
-								limitOverrides: entitlement.limitOverrides,
-								now,
-							}),
+							db,
+							stableUserId: ownerId,
+							plan: entitlement.plan,
+							ladder: entitlement.ladder,
+							creditWallet: entitlement.creditWallet,
+							limitOverrides: entitlement.limitOverrides,
+							now,
+						}),
 					],
 					{ concurrency: 'unbounded' },
 				)

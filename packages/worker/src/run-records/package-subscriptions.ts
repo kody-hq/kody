@@ -102,9 +102,9 @@ const loadMatchingRunErrorSubscriptions = Effect.fn(
 		const attempt1 = yield* Effect.exit(
 			Effect.gen(function* () {
 				return yield* loadMatchingPackageSubscriptions({
-							...input,
-							topic: runErrorRecordedTopic,
-						})
+					...input,
+					topic: runErrorRecordedTopic,
+				})
 			}),
 		)
 		if (Exit.isFailure(attempt1)) {
@@ -153,7 +153,11 @@ export const dispatchRunErrorSubscriptionEvents = Effect.fn(
 			baseUrl,
 			userId: input.userId,
 		})
-	const orgSlug = yield* readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug)
+	const orgSlug = yield* readSignupOrgSlugOrNull(
+		input.env.APP_DB,
+		input.userId,
+		input.orgSlug,
+	)
 	if (!orgSlug) {
 		if (discoveryErrors.length > 0) {
 			console.warn(
@@ -176,61 +180,61 @@ export const dispatchRunErrorSubscriptionEvents = Effect.fn(
 		}),
 	})
 	const settled = yield* runQueueableDynamicWorkerWork(() =>
-				runEdge(
-					Effect.gen(function* () {
-						return yield* Effect.all(
-							subscriptions.map(({ savedPackage }) =>
-								Effect.matchCause(
-									(({ savedPackage }) =>
-										Effect.gen(function* () {
-											const response = yield* invokePackageSubscription({
-														env: input.env as Env,
-														baseUrl,
-														savedPackage,
-														topic: runErrorRecordedTopic,
-														params: eventPayload as Record<string, unknown>,
-														idempotencyKey: buildSubscriptionIdempotencyKey({
-															runId: input.run.id,
-															packageId: savedPackage.id,
-														}),
-														source: 'run-records',
-														request: {
-															kind: 'platform-event',
-															sourceId: 'run-records',
-														},
-														audience: runErrorAudience(input.run),
-														waitUntil: input.waitUntil,
-													})
-											const retryableCode =
-												readPreExecutionPackageInvocationInfrastructureCode(
-													response,
-												)
-											if (retryableCode) {
-												return yield* Effect.fail(
-													new Error(
-														`Retryable package invocation infrastructure response: ${retryableCode}.`,
-													),
-												)
-											}
-											return response
-										}))({ savedPackage }),
-									{
-										onSuccess: (value) => ({
-											status: 'fulfilled' as const,
-											value,
+		runEdge(
+			Effect.gen(function* () {
+				return yield* Effect.all(
+					subscriptions.map(({ savedPackage }) =>
+						Effect.matchCause(
+							(({ savedPackage }) =>
+								Effect.gen(function* () {
+									const response = yield* invokePackageSubscription({
+										env: input.env as Env,
+										baseUrl,
+										savedPackage,
+										topic: runErrorRecordedTopic,
+										params: eventPayload as Record<string, unknown>,
+										idempotencyKey: buildSubscriptionIdempotencyKey({
+											runId: input.run.id,
+											packageId: savedPackage.id,
 										}),
-										onFailure: (cause) => ({
-											status: 'rejected' as const,
-											reason: Cause.squash(cause),
-										}),
-									},
-								),
-							),
-							{ concurrency: 'unbounded' },
-						)
-					}),
-				),
-			)
+										source: 'run-records',
+										request: {
+											kind: 'platform-event',
+											sourceId: 'run-records',
+										},
+										audience: runErrorAudience(input.run),
+										waitUntil: input.waitUntil,
+									})
+									const retryableCode =
+										readPreExecutionPackageInvocationInfrastructureCode(
+											response,
+										)
+									if (retryableCode) {
+										return yield* Effect.fail(
+											new Error(
+												`Retryable package invocation infrastructure response: ${retryableCode}.`,
+											),
+										)
+									}
+									return response
+								}))({ savedPackage }),
+							{
+								onSuccess: (value) => ({
+									status: 'fulfilled' as const,
+									value,
+								}),
+								onFailure: (cause) => ({
+									status: 'rejected' as const,
+									reason: Cause.squash(cause),
+								}),
+							},
+						),
+					),
+					{ concurrency: 'unbounded' },
+				)
+			}),
+		),
+	)
 	for (const result of settled) {
 		if (result.status === 'rejected') {
 			console.warn('run.error.recorded package subscription invoke failed', {

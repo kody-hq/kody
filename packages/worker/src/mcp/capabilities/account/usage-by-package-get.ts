@@ -154,27 +154,27 @@ export const usageByPackageGetCapability = defineDomainCapability(
 						? null
 						: ctx.callerContext.request?.org.slug?.trim() || null
 				const entitlement = yield* getUserEntitlement(db, {
-						userId: ownerId,
-						email: entitlementEmailForOwner(ctx.callerContext, ownerId),
-					})
+					userId: ownerId,
+					email: entitlementEmailForOwner(ctx.callerContext, ownerId),
+				})
 				const [computeOverage, username] = yield* Effect.all(
 					[
 						readAccountComputeOverage({
-								db,
-								stableUserId: ownerId,
-								plan: entitlement.plan,
-								ladder: entitlement.ladder,
-								creditWallet: entitlement.creditWallet,
-								limitOverrides: entitlement.limitOverrides,
-								now,
-							}),
+							db,
+							stableUserId: ownerId,
+							plan: entitlement.plan,
+							ladder: entitlement.ladder,
+							creditWallet: entitlement.creditWallet,
+							limitOverrides: entitlement.limitOverrides,
+							now,
+						}),
 						teamSlug !== null
 							? Effect.succeed(teamSlug)
 							: resolvePublicUsername({
-										db,
-										username: user.username,
-										email: user.email,
-									}),
+									db,
+									username: user.username,
+									email: user.email,
+								}),
 					],
 					{ concurrency: 'unbounded' },
 				)
@@ -186,12 +186,12 @@ export const usageByPackageGetCapability = defineDomainCapability(
 					)
 				}
 				const breakdown = yield* loadCreditAttributionBreakdown({
-						db,
-						stableUserId: ownerId,
-						username,
-						computeOverage,
-						now,
-					})
+					db,
+					stableUserId: ownerId,
+					username,
+					computeOverage,
+					now,
+				})
 				const packageId = args.packageId
 				if (!packageId) return breakdown
 				const row = creditAttributionForPackage(breakdown, packageId)

@@ -255,19 +255,19 @@ export const runJobScheduleWatchdogTick = Effect.fn(
 	const overduePage = yield* collectPagedJobRows({
 		page: (afterId) =>
 			listSilentlyOverdueJobRowsPage(input.env.JOBS_DB, {
-					overdueBeforeIso,
-					nowIso,
-					afterId,
-					limit: jobScheduleWatchdogPageSize,
-				}),
+				overdueBeforeIso,
+				nowIso,
+				afterId,
+				limit: jobScheduleWatchdogPageSize,
+			}),
 	})
 	const stuckPage = yield* collectPagedJobRows({
 		page: (afterId) =>
 			listStuckSkippedJobRowsPage(input.env.JOBS_DB, {
-					nowIso,
-					afterId,
-					limit: jobScheduleWatchdogPageSize,
-				}),
+				nowIso,
+				afterId,
+				limit: jobScheduleWatchdogPageSize,
+			}),
 	})
 	const overdueRows = overduePage.rows
 	const stuckRows = stuckPage.rows
@@ -301,12 +301,12 @@ export const runJobScheduleWatchdogTick = Effect.fn(
 				const repaired = yield* withJobsD1Retry(
 					'job watchdog: advance stuck job',
 					advanceStuckSkippedJobNextRunAt({
-							db: input.env.JOBS_DB,
-							userId: row.user_id,
-							jobId: row.id,
-							nextRunAt,
-							updatedAt: nowIso,
-						}),
+						db: input.env.JOBS_DB,
+						userId: row.user_id,
+						jobId: row.id,
+						nextRunAt,
+						updatedAt: nowIso,
+					}),
 				)
 				return { repaired, nextRunAt }
 			}),

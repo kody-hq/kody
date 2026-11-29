@@ -41,7 +41,10 @@ export const readWebsiteSessionInfo = createServerFn({ method: 'GET' }).handler(
 				const bindings = getEnv(env)
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				setResponseHeader('Cache-Control', 'private, no-store')
-				const { session, setCookie } = yield* loadSessionInfo(getRequest(), bindings)
+				const { session, setCookie } = yield* loadSessionInfo(
+					getRequest(),
+					bindings,
+				)
 				if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 				return session
 			}),

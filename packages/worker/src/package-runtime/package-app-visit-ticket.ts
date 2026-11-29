@@ -505,14 +505,16 @@ export const watchPackageAppVisitBody = Effect.fnUntraced(function* (
 	const watched = Option.liftThrowable(() => {
 		const reader = body.getReader()
 		return new ReadableStream<Uint8Array>({
-				pull: (controller) =>
-					runEdge(
-						Effect.gen(function* () {
-							const { done, value } = yield* // effect-check: allow ReadableStream reader API returns a Promise.
-								Effect.tryPromise({
-									try: () => reader.read(),
-									catch: (cause) => cause,
-								})
+			pull: (controller) =>
+				runEdge(
+					Effect.gen(function* () {
+						const { done, value } = yield* (
+							// effect-check: allow ReadableStream reader API returns a Promise.
+							Effect.tryPromise({
+								try: () => reader.read(),
+								catch: (cause) => cause,
+							})
+						)
 						if (done) {
 							yield* settle
 							controller.close()

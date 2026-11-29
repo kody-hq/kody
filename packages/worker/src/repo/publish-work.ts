@@ -483,243 +483,242 @@ export function createInlinePublishHeavyWork(input: {
 	return {
 		runChecks(checksInput) {
 			return Effect.gen(function* () {
-					const workspace =
-						input.checkWorkspace ??
-						createPublishSnapshotCheckWorkspace(publishedFiles)
-					if (!input.userId) {
-						return yield* Effect.fail(
-							new Error('Publish checks need the owning user id.'),
-						)
-					}
-					const phaseTimings: PublishPhaseTimings = {}
-					const common = {
-						workspace,
-						manifestPath: checksInput.manifestPath,
-						sourceRoot: checksInput.sourceRoot,
-						env,
-						baseUrl: checksInput.baseUrl,
-						userId: input.userId,
-						...(checksInput.sourceId ? { sourceId: checksInput.sourceId } : {}),
-						...(checksInput.expectedPackageScope !== undefined
-							? { expectedPackageScope: checksInput.expectedPackageScope }
-							: {}),
-						phaseTimings,
-						...(input.onStep ? { onStep: input.onStep } : {}),
-						...(input.kodyIgnoredDeclarationFiles?.length
-							? {
-									kodyIgnoredDeclarationFiles:
-										input.kodyIgnoredDeclarationFiles,
-								}
-							: {}),
-					}
-					const checks =
-						checksInput.mode === 'authoring'
-							? yield* runAuthoringPublishChecks({
-									...common,
-									...(checksInput.deferBundleCheckToRebuild === true
-										? { deferBundleCheckToRebuild: true }
-										: {}),
-									...(checksInput.typecheckRanOffWorker === true
-										? { typecheckRanOffWorker: true }
-										: {}),
-								})
-							: yield* runRepoChecks({
-									...common,
-									...(checksInput.requirePackageDocs === false
-										? { requirePackageDocs: false }
-										: {}),
-									...(checksInput.enforceCredentialStamp === false
-										? { enforceCredentialStamp: false }
-										: {}),
-								})
-					return {
-						ok: checks.ok,
-						results: checks.results,
-						manifest: checks.manifest,
-						phaseTimings,
-					}
-				})
+				const workspace =
+					input.checkWorkspace ??
+					createPublishSnapshotCheckWorkspace(publishedFiles)
+				if (!input.userId) {
+					return yield* Effect.fail(
+						new Error('Publish checks need the owning user id.'),
+					)
+				}
+				const phaseTimings: PublishPhaseTimings = {}
+				const common = {
+					workspace,
+					manifestPath: checksInput.manifestPath,
+					sourceRoot: checksInput.sourceRoot,
+					env,
+					baseUrl: checksInput.baseUrl,
+					userId: input.userId,
+					...(checksInput.sourceId ? { sourceId: checksInput.sourceId } : {}),
+					...(checksInput.expectedPackageScope !== undefined
+						? { expectedPackageScope: checksInput.expectedPackageScope }
+						: {}),
+					phaseTimings,
+					...(input.onStep ? { onStep: input.onStep } : {}),
+					...(input.kodyIgnoredDeclarationFiles?.length
+						? {
+								kodyIgnoredDeclarationFiles: input.kodyIgnoredDeclarationFiles,
+							}
+						: {}),
+				}
+				const checks =
+					checksInput.mode === 'authoring'
+						? yield* runAuthoringPublishChecks({
+								...common,
+								...(checksInput.deferBundleCheckToRebuild === true
+									? { deferBundleCheckToRebuild: true }
+									: {}),
+								...(checksInput.typecheckRanOffWorker === true
+									? { typecheckRanOffWorker: true }
+									: {}),
+							})
+						: yield* runRepoChecks({
+								...common,
+								...(checksInput.requirePackageDocs === false
+									? { requirePackageDocs: false }
+									: {}),
+								...(checksInput.enforceCredentialStamp === false
+									? { enforceCredentialStamp: false }
+									: {}),
+							})
+				return {
+					ok: checks.ok,
+					results: checks.results,
+					manifest: checks.manifest,
+					phaseTimings,
+				}
+			})
 		},
 		loadNotices(noticesInput) {
 			return Effect.gen(function* () {
-					const { source } = noticesInput
-					if (source.entity_kind !== 'package') {
-						return {
-							patternNotice: null,
-							secretMountCompat: null,
-							allowedPackagesPublishNotice: null,
-						}
-					}
-					const patternNotice = noticesInput.includePatternNotice
-						? yield* credentialPatternNoticeForFiles(
-								publishedFiles,
-								input.publishedFilesSourceRoot ?? source.source_root,
-							)
-						: null
-					const secretMountCompat = yield* loadSecretMountCompatNotice({
-						env,
-						userId: source.user_id,
-						sourceId: source.id,
-						nextCommit: noticesInput.nextCommit,
-						nextFiles: publishedFiles,
-						previousCommit: source.published_commit,
-						sourceRoot: source.source_root,
-					})
-					// Independent of the locked-publish gate: lookup/scan failures
-					// never change lock or approve results.
-					const allowedPackagesPublishNotice =
-						yield* loadCredentialAllowedPackagesPublishWarningNotice({
-							env,
-							baseUrl: noticesInput.baseUrl,
-							userId: source.user_id as OwnerId,
-							packageId: source.entity_id,
-							files: publishedFiles,
-							sourceRoot: input.publishedFilesSourceRoot,
-							...(noticesInput.slots ? { slots: noticesInput.slots } : {}),
-						})
+				const { source } = noticesInput
+				if (source.entity_kind !== 'package') {
 					return {
-						patternNotice,
-						secretMountCompat,
-						allowedPackagesPublishNotice,
+						patternNotice: null,
+						secretMountCompat: null,
+						allowedPackagesPublishNotice: null,
 					}
+				}
+				const patternNotice = noticesInput.includePatternNotice
+					? yield* credentialPatternNoticeForFiles(
+							publishedFiles,
+							input.publishedFilesSourceRoot ?? source.source_root,
+						)
+					: null
+				const secretMountCompat = yield* loadSecretMountCompatNotice({
+					env,
+					userId: source.user_id,
+					sourceId: source.id,
+					nextCommit: noticesInput.nextCommit,
+					nextFiles: publishedFiles,
+					previousCommit: source.published_commit,
+					sourceRoot: source.source_root,
 				})
+				// Independent of the locked-publish gate: lookup/scan failures
+				// never change lock or approve results.
+				const allowedPackagesPublishNotice =
+					yield* loadCredentialAllowedPackagesPublishWarningNotice({
+						env,
+						baseUrl: noticesInput.baseUrl,
+						userId: source.user_id as OwnerId,
+						packageId: source.entity_id,
+						files: publishedFiles,
+						sourceRoot: input.publishedFilesSourceRoot,
+						...(noticesInput.slots ? { slots: noticesInput.slots } : {}),
+					})
+				return {
+					patternNotice,
+					secretMountCompat,
+					allowedPackagesPublishNotice,
+				}
+			})
 		},
 		requireApproval(approvalInput) {
 			return Effect.gen(function* () {
-					return yield* requireCredentialNeedsApproval({
-						env,
-						source: approvalInput.source,
-						pendingCommit: approvalInput.pendingCommit,
-						files: publishedFiles,
-						requestedByUserId: approvalInput.requestedByUserId,
-						...(approvalInput.pausedSession
-							? { pausedSession: approvalInput.pausedSession }
-							: {}),
-						...(approvalInput.pausedExternalPublish
-							? { pausedExternalPublish: approvalInput.pausedExternalPublish }
-							: {}),
-					})
+				return yield* requireCredentialNeedsApproval({
+					env,
+					source: approvalInput.source,
+					pendingCommit: approvalInput.pendingCommit,
+					files: publishedFiles,
+					requestedByUserId: approvalInput.requestedByUserId,
+					...(approvalInput.pausedSession
+						? { pausedSession: approvalInput.pausedSession }
+						: {}),
+					...(approvalInput.pausedExternalPublish
+						? { pausedExternalPublish: approvalInput.pausedExternalPublish }
+						: {}),
 				})
+			})
 		},
 		writeSnapshot(snapshotInput) {
 			return Effect.gen(function* () {
-					if (!hasPublishedRuntimeArtifacts(env)) return { written: false }
-					yield* writePublishedSourceSnapshot({
-						env,
-						source: {
-							...snapshotInput.source,
-							published_commit: snapshotInput.publishedCommit,
-						},
-						files: publishedFiles,
-					})
-					return { written: true }
+				if (!hasPublishedRuntimeArtifacts(env)) return { written: false }
+				yield* writePublishedSourceSnapshot({
+					env,
+					source: {
+						...snapshotInput.source,
+						published_commit: snapshotInput.publishedCommit,
+					},
+					files: publishedFiles,
 				})
+				return { written: true }
+			})
 		},
 		storeCredentialNeeds(needsInput) {
 			return Effect.gen(function* () {
-					yield* storePublishedCredentialNeeds({
-						env,
-						source: needsInput.source,
-						publishedCommit: needsInput.publishedCommit,
-						files: publishedFiles,
-					})
+				yield* storePublishedCredentialNeeds({
+					env,
+					source: needsInput.source,
+					publishedCommit: needsInput.publishedCommit,
+					files: publishedFiles,
 				})
+			})
 		},
 		storeCredentialStamp(stampInput) {
 			return Effect.gen(function* () {
-					const stamp = yield* storePublishedCredentialStamp({
-						env,
-						source: stampInput.source,
-						publishedCommit: stampInput.publishedCommit,
-						files: publishedFiles,
-					})
-					// The checker version is sealed by finalize once the whole publish is
-					// durable, so an interrupted finalize stays resumable.
-					return { stamped: Boolean(stamp) }
+				const stamp = yield* storePublishedCredentialStamp({
+					env,
+					source: stampInput.source,
+					publishedCommit: stampInput.publishedCommit,
+					files: publishedFiles,
 				})
+				// The checker version is sealed by finalize once the whole publish is
+				// durable, so an interrupted finalize stays resumable.
+				return { stamped: Boolean(stamp) }
+			})
 		},
 		refreshProjection(projectionInput) {
 			return Effect.gen(function* () {
-					const { source } = projectionInput
-					yield* refreshSavedPackageProjection({
-						env,
-						baseUrl: projectionInput.baseUrl,
-						userId: source.user_id,
-						// No account email in this publish path; plan lookup fails open per entitlements.md.
-						packageId: source.entity_id,
-						sourceId: source.id,
-						rebuildArtifacts: projectionInput.rebuildArtifacts,
-						// Always pass the published file set so skills indexing runs even
-						// when artifact rebuild is deferred (`rebuildArtifacts: false`).
-						sourceFiles: publishedFiles,
-						firstPublish: projectionInput.firstPublish,
-						creatorUserId: projectionInput.creatorUserId,
-						creatorProfileId: projectionInput.creatorProfileId ?? null,
-						audit: projectionInput.writeAudit
-							? optionalOrgAuditWriter(env, {
-									userId: projectionInput.auditUserId,
-								})
-							: null,
-					})
+				const { source } = projectionInput
+				yield* refreshSavedPackageProjection({
+					env,
+					baseUrl: projectionInput.baseUrl,
+					userId: source.user_id,
+					// No account email in this publish path; plan lookup fails open per entitlements.md.
+					packageId: source.entity_id,
+					sourceId: source.id,
+					rebuildArtifacts: projectionInput.rebuildArtifacts,
+					// Always pass the published file set so skills indexing runs even
+					// when artifact rebuild is deferred (`rebuildArtifacts: false`).
+					sourceFiles: publishedFiles,
+					firstPublish: projectionInput.firstPublish,
+					creatorUserId: projectionInput.creatorUserId,
+					creatorProfileId: projectionInput.creatorProfileId ?? null,
+					audit: projectionInput.writeAudit
+						? optionalOrgAuditWriter(env, {
+								userId: projectionInput.auditUserId,
+							})
+						: null,
 				})
+			})
 		},
 		reconcilePackageAppProfile(profileInput) {
 			return Effect.gen(function* () {
-					const { reconcilePackageAppProfile } = yield* publishIo(
-						'import.package-app-profile-publish',
-						() =>
-							import('#worker/package-runtime/package-app-profile-publish.ts'),
-					)
-					return yield* reconcilePackageAppProfile({
-						env,
-						source: profileInput.source,
-						publishedCommit: profileInput.publishedCommit,
-						publisherId: profileInput.publisherId,
-						files: publishedFiles,
-						baseUrl: profileInput.baseUrl,
-					})
+				const { reconcilePackageAppProfile } = yield* publishIo(
+					'import.package-app-profile-publish',
+					() =>
+						import('#worker/package-runtime/package-app-profile-publish.ts'),
+				)
+				return yield* reconcilePackageAppProfile({
+					env,
+					source: profileInput.source,
+					publishedCommit: profileInput.publishedCommit,
+					publisherId: profileInput.publisherId,
+					files: publishedFiles,
+					baseUrl: profileInput.baseUrl,
 				})
+			})
 		},
 		refreshAlreadyPublishedSnapshot(refreshInput) {
 			return Effect.gen(function* () {
-					// D1 stays a no-op. Rewrite the KV snapshot only when the tip's
-					// files differ from it, so a prior finalize that tagged this commit
-					// with stale files cannot keep winning artifact rebuilds.
-					const { source, publishedCommit } = refreshInput
-					if (!hasPublishedRuntimeArtifacts(env)) {
-						return { forceArtifactRebuild: false }
-					}
-					if (typeof publishedFiles[source.manifest_path] !== 'string') {
-						return { forceArtifactRebuild: false }
-					}
-					const publishedSource = {
-						...source,
-						published_commit: publishedCommit,
-					}
-					const existingSnapshot = yield* loadPublishedSourceSnapshot({
-						env,
-						userId: source.user_id,
-						source: publishedSource,
-					})
-					if (
-						publishedSourceSnapshotFilesMatch(existingSnapshot, publishedFiles)
-					) {
-						return { forceArtifactRebuild: false }
-					}
-					// Missing snapshot is the D1-finalize vs KV-write overlap: keep live
-					// artifacts and do not force. Mismatch means this commit was tagged
-					// with stale files: rewrite it (rebuild reads it) and stamp
-					// invalidateArtifactsBefore so a later already_published cannot skip
-					// leftovers. Rows are kept so invoke stays online.
-					const snapshotExisted = existingSnapshot?.files != null
-					yield* writePublishedSourceSnapshot({
-						env,
-						source: publishedSource,
-						files: publishedFiles,
-						invalidateExistingArtifacts: snapshotExisted,
-					})
-					return { forceArtifactRebuild: snapshotExisted }
+				// D1 stays a no-op. Rewrite the KV snapshot only when the tip's
+				// files differ from it, so a prior finalize that tagged this commit
+				// with stale files cannot keep winning artifact rebuilds.
+				const { source, publishedCommit } = refreshInput
+				if (!hasPublishedRuntimeArtifacts(env)) {
+					return { forceArtifactRebuild: false }
+				}
+				if (typeof publishedFiles[source.manifest_path] !== 'string') {
+					return { forceArtifactRebuild: false }
+				}
+				const publishedSource = {
+					...source,
+					published_commit: publishedCommit,
+				}
+				const existingSnapshot = yield* loadPublishedSourceSnapshot({
+					env,
+					userId: source.user_id,
+					source: publishedSource,
 				})
+				if (
+					publishedSourceSnapshotFilesMatch(existingSnapshot, publishedFiles)
+				) {
+					return { forceArtifactRebuild: false }
+				}
+				// Missing snapshot is the D1-finalize vs KV-write overlap: keep live
+				// artifacts and do not force. Mismatch means this commit was tagged
+				// with stale files: rewrite it (rebuild reads it) and stamp
+				// invalidateArtifactsBefore so a later already_published cannot skip
+				// leftovers. Rows are kept so invoke stays online.
+				const snapshotExisted = existingSnapshot?.files != null
+				yield* writePublishedSourceSnapshot({
+					env,
+					source: publishedSource,
+					files: publishedFiles,
+					invalidateExistingArtifacts: snapshotExisted,
+				})
+				return { forceArtifactRebuild: snapshotExisted }
+			})
 		},
 	}
 }
@@ -1099,72 +1098,72 @@ export function bindPublishHeavyWork(input: {
 	return {
 		runChecks: (checksInput) =>
 			runner.run({
-					op: 'checks',
-					stagingKey,
-					userId,
-					input: checksInput,
-				}),
+				op: 'checks',
+				stagingKey,
+				userId,
+				input: checksInput,
+			}),
 		loadNotices: (noticesInput) =>
 			runner.run({
-					op: 'notices',
-					stagingKey,
-					userId,
-					input: noticesInput,
-				}),
+				op: 'notices',
+				stagingKey,
+				userId,
+				input: noticesInput,
+			}),
 		requireApproval: (approvalInput) =>
 			runner.run({
-					op: 'approval',
-					stagingKey,
-					userId,
-					input: approvalInput,
-				}),
+				op: 'approval',
+				stagingKey,
+				userId,
+				input: approvalInput,
+			}),
 		writeSnapshot: (snapshotInput) =>
 			runner.run({
-					op: 'write-snapshot',
-					stagingKey,
-					userId,
-					input: snapshotInput,
-				}),
+				op: 'write-snapshot',
+				stagingKey,
+				userId,
+				input: snapshotInput,
+			}),
 		storeCredentialNeeds: (needsInput) => {
 			return Effect.gen(function* () {
-					yield* runner.run({
-						op: 'store-credential-needs',
-						stagingKey,
-						userId,
-						input: needsInput,
-					})
+				yield* runner.run({
+					op: 'store-credential-needs',
+					stagingKey,
+					userId,
+					input: needsInput,
 				})
+			})
 		},
 		storeCredentialStamp: (stampInput) =>
 			runner.run({
-					op: 'store-credential-stamp',
-					stagingKey,
-					userId,
-					input: stampInput,
-				}),
+				op: 'store-credential-stamp',
+				stagingKey,
+				userId,
+				input: stampInput,
+			}),
 		refreshProjection: (projectionInput) => {
 			return Effect.gen(function* () {
-					yield* runner.run({
-						op: 'refresh-projection',
-						stagingKey,
-						userId,
-						input: projectionInput,
-					})
+				yield* runner.run({
+					op: 'refresh-projection',
+					stagingKey,
+					userId,
+					input: projectionInput,
 				})
+			})
 		},
 		refreshAlreadyPublishedSnapshot: (refreshInput) =>
 			runner.run({
-					op: 'refresh-already-published-snapshot',
-					stagingKey,
-					userId,
-					input: refreshInput,
-				}),
+				op: 'refresh-already-published-snapshot',
+				stagingKey,
+				userId,
+				input: refreshInput,
+			}),
 		reconcilePackageAppProfile: (profileInput) =>
 			runner.run({
-					op: 'package-app-profile',
-					stagingKey,
-					userId,
-					input: profileInput,
-				}),
+				op: 'package-app-profile',
+				stagingKey,
+				userId,
+				input: profileInput,
+			}),
 	}
 }

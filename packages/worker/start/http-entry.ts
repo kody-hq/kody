@@ -96,9 +96,7 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 					})
 				}
 				const document = await runEdge(render())
-				const freshRead = await runEdge(
-					d1FreshReadSetCookie(request, bindings),
-				)
+				const freshRead = await runEdge(d1FreshReadSetCookie(request, bindings))
 				// An upgraded socket has immutable headers.
 				if (!freshRead || document.status === 101) return document
 				const headers = new Headers(document.headers)
@@ -156,8 +154,6 @@ export const handleRequest = createHttpRequestHandler((...args) =>
 		() => import('./server.ts'),
 		{ timeout: Duration.infinity },
 	).pipe(
-		Effect.flatMap(({ renderNativeDocument }) =>
-			renderNativeDocument(...args),
-		),
+		Effect.flatMap(({ renderNativeDocument }) => renderNativeDocument(...args)),
 	),
 )

@@ -187,22 +187,22 @@ export const runListCapability = defineDomainCapability(
 					yield* authorizeOrgWide(auth, 'job:read')
 				}
 				const page = yield* listRunRecords({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						filter: {
-							surface: args.surface ?? null,
-							status: args.status ?? null,
-							packageId: args.package_id ?? null,
-							jobId: args.job_id ?? null,
-							workflowId: args.workflow_id ?? null,
-							since: args.since ?? null,
-							errorTriage: args.error_triage ?? 'open',
-							startedByUserId: args.started_by ?? null,
-							executionContextId: args.execution_context_id ?? null,
-						},
-						limit: args.limit ?? null,
-						cursor: args.cursor ?? null,
-					})
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					filter: {
+						surface: args.surface ?? null,
+						status: args.status ?? null,
+						packageId: args.package_id ?? null,
+						jobId: args.job_id ?? null,
+						workflowId: args.workflow_id ?? null,
+						since: args.since ?? null,
+						errorTriage: args.error_triage ?? 'open',
+						startedByUserId: args.started_by ?? null,
+						executionContextId: args.execution_context_id ?? null,
+					},
+					limit: args.limit ?? null,
+					cursor: args.cursor ?? null,
+				})
 				return {
 					runs: page.runs.map(formatRunRecord),
 					next_cursor: page.nextCursor,

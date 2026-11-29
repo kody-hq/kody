@@ -97,10 +97,10 @@ const handleMarketingConsentOutboxQueueMessages = Effect.fn(
 			continue
 		}
 		yield* deliverMarketingConsentOutboxRow({
-				env,
-				outboxId: message.outboxId,
-				waitUntil: (promise) => ctx.waitUntil(promise),
-			}).pipe(
+			env,
+			outboxId: message.outboxId,
+			waitUntil: (promise) => ctx.waitUntil(promise),
+		}).pipe(
 			Effect.tap(() => Effect.sync(() => queueMessage.ack())),
 			Effect.catch((error) =>
 				Effect.sync(() => {
@@ -139,10 +139,10 @@ const handleSessionCategoryMergedQueueMessages = Effect.fn(
 			continue
 		}
 		yield* deliverSessionCategoryMerged({
-				env,
-				event: message.event,
-				waitUntil: (promise) => ctx.waitUntil(promise),
-			}).pipe(
+			env,
+			event: message.event,
+			waitUntil: (promise) => ctx.waitUntil(promise),
+		}).pipe(
 			Effect.tap(() => Effect.sync(() => queueMessage.ack())),
 			Effect.catch((error) =>
 				Effect.sync(() => {
@@ -175,13 +175,13 @@ const handleInboundDeliveryEffectsQueueMessage = Effect.fn(
 	// ledger (retry or dead-letter) inside processInboundDeliveryEffects;
 	// only failures before that bookkeeping throw here.
 	yield* processInboundDeliveryEffects({
-			env,
-			userId: message.userId,
-			deliveryId: message.deliveryId,
-			expectedFinalizationToken: message.expectedFinalizationToken,
-			durationMs: message.durationMs,
-			waitUntil: (promise) => ctx.waitUntil(promise),
-		}).pipe(
+		env,
+		userId: message.userId,
+		deliveryId: message.deliveryId,
+		expectedFinalizationToken: message.expectedFinalizationToken,
+		durationMs: message.durationMs,
+		waitUntil: (promise) => ctx.waitUntil(promise),
+	}).pipe(
 		Effect.tap(() => Effect.sync(() => queueMessage.ack())),
 		Effect.catch((error) =>
 			Effect.sync(() => {
@@ -227,12 +227,12 @@ const handlePackageEventsQueueMessages = Effect.fn(
 		}
 		const nowMs = yield* Clock.currentTimeMillis
 		const { claimed } = yield* claimPackageEventSlot({
-				env,
-				userId: message.userId,
-				id: queueMessage.id,
-				limit: packageEventsOwnerInFlightLimit,
-				expiresAt: new Date(nowMs + packageEventSlotTtlMs).toISOString(),
-			})
+			env,
+			userId: message.userId,
+			id: queueMessage.id,
+			limit: packageEventsOwnerInFlightLimit,
+			expiresAt: new Date(nowMs + packageEventSlotTtlMs).toISOString(),
+		})
 		if (!claimed) {
 			yield* deferPackageEvent(queueMessage, message, env)
 			continue
@@ -276,10 +276,10 @@ const handlePackageEventsQueueMessages = Effect.fn(
 			),
 			Effect.ensuring(
 				releasePackageEventSlot({
-						env,
-						userId: message.userId,
-						id: queueMessage.id,
-					}).pipe(Effect.orDie),
+					env,
+					userId: message.userId,
+					id: queueMessage.id,
+				}).pipe(Effect.orDie),
 			),
 		)
 	}

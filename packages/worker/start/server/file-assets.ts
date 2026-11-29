@@ -31,7 +31,10 @@ export const fileAssetHttp = Effect.fn('file-assets.fileAssetHttp')(function* ({
 				(context) =>
 					Effect.gen(function* () {
 						if (
-							!(yield* fileCollaborationEnabled(context.env, context.user.request))
+							!(yield* fileCollaborationEnabled(
+								context.env,
+								context.user.request,
+							))
 						)
 							return new Response('File unavailable', {
 								status: 404,
@@ -45,12 +48,12 @@ export const fileAssetHttp = Effect.fn('file-assets.fileAssetHttp')(function* ({
 							range,
 							object,
 						} = yield* getFileAsset(
-								ctx,
-								id.data,
-								revision.data,
-								request.headers.get('Range'),
-								request.method === 'HEAD',
-							)
+							ctx,
+							id.data,
+							revision.data,
+							request.headers.get('Range'),
+							request.method === 'HEAD',
+						)
 						const type = detectFileMediaType(file.name, file.mediaType)
 
 						const headers = new Headers({

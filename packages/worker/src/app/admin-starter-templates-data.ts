@@ -46,7 +46,10 @@ export const loadAdminStarterTemplatesData = Effect.fn(
 	const { candidatePackage } = input
 	if (candidatePackage) {
 		yield* Effect.gen(function* () {
-			const inspection = yield* inspectAppStarterCandidate(env, candidatePackage)
+			const inspection = yield* inspectAppStarterCandidate(
+				env,
+				candidatePackage,
+			)
 			candidate = {
 				packageName: inspection.packageName,
 				checks: inspection.checks,

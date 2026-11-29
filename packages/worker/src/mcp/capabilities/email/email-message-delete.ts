@@ -42,19 +42,19 @@ export const emailMessageDeleteCapability = defineDomainCapability(
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
 				const ownerId = emailOwnerOrgId(ctx, user)
 				const message = yield* authorizeEmailMessageChange({
-						env: ctx.env,
-						request: ctx.callerContext.request,
-						ownerId,
-						messageId: args.message_id,
-						permission: 'email:delete',
-					})
+					env: ctx.env,
+					request: ctx.callerContext.request,
+					ownerId,
+					messageId: args.message_id,
+					permission: 'email:delete',
+				})
 				const deleted = message
 					? yield* deleteEmailMessage({
-								env: ctx.env,
-								db: ctx.env.APP_DB,
-								userId: ownerId,
-								messageId: args.message_id,
-							})
+							env: ctx.env,
+							db: ctx.env.APP_DB,
+							userId: ownerId,
+							messageId: args.message_id,
+						})
 					: false
 				if (!deleted) {
 					return yield* Effect.fail(

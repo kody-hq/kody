@@ -60,10 +60,10 @@ export const resourceRestoreCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							yield* assertActorCanRestoreSoftDeletedOrg({
-									db: ctx.env.APP_DB,
-									orgId: args.orgId as OwnerId,
-									actorUserId: user.userId,
-								})
+								db: ctx.env.APP_DB,
+								orgId: args.orgId as OwnerId,
+								actorUserId: user.userId,
+							})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {
@@ -88,11 +88,11 @@ export const resourceRestoreCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							return yield* restoreResourceRow({
-									env: ctx.env,
-									orgId: args.orgId as OwnerId,
-									resourceType: args.resourceType,
-									resourceId: args.resourceId,
-								})
+								env: ctx.env,
+								orgId: args.orgId as OwnerId,
+								resourceType: args.resourceType,
+								resourceId: args.resourceId,
+							})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {

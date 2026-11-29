@@ -138,11 +138,11 @@ export const loadAccountSecretsSelection = Effect.fn(
 	const savedPackages =
 		input.savedPackages ??
 		(yield* listSavedPackagesByUserId(input.env.APP_DB, {
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-			}))
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+		}))
 	const packageOptions = input.packageOptions ?? toPackageOptions(savedPackages)
 	const packageLookup = toAllowedPackageLookup(savedPackages)
 	const secrets = yield* listAccountSecrets({
@@ -237,23 +237,23 @@ const listAccountSecrets = Effect.fn('account-secrets-data.listAccountSecrets')(
 		const [userSecrets, packageSecrets] = yield* Effect.all(
 			[
 				listSecrets({
-						env: input.env,
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
-						scope: 'user',
+					env: input.env,
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
 					}),
+					scope: 'user',
+				}),
 				listPackageSecretsByPackageIds({
-						env: input.env,
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
-						packageIds: input.packageOptions.map(
-							(packageOption) => packageOption.id,
-						),
+					env: input.env,
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
 					}),
+					packageIds: input.packageOptions.map(
+						(packageOption) => packageOption.id,
+					),
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -427,10 +427,10 @@ const resolveSecretApprovalView = Effect.fn(
 			return yield* Effect.fail(new Error('Package not found for approval.'))
 		}
 		const secrets = yield* listSecrets({
-				env: input.env,
-				userId: input.userId,
-				scope: 'user',
-			})
+			env: input.env,
+			userId: input.userId,
+			scope: 'user',
+		})
 		const byName = new Map(
 			secrets
 				.filter((secret) => secret.scope === 'user')
@@ -480,11 +480,11 @@ const resolveSecretApprovalView = Effect.fn(
 	}
 	if (approval.kind === 'host_bulk') {
 		const secrets = yield* listSecrets({
-				env: input.env,
-				userId: input.userId,
-				scope: approval.scope,
-				storageContext: approval.storageContext,
-			})
+			env: input.env,
+			userId: input.userId,
+			scope: approval.scope,
+			storageContext: approval.storageContext,
+		})
 		const byName = new Map(
 			secrets
 				.filter((secret) => secret.scope === approval.scope)
@@ -513,11 +513,11 @@ const resolveSecretApprovalView = Effect.fn(
 		} satisfies SecretApprovalView
 	}
 	const secrets = yield* listSecrets({
-			env: input.env,
-			userId: input.userId,
-			scope: approval.scope,
-			storageContext: approval.storageContext,
-		})
+		env: input.env,
+		userId: input.userId,
+		scope: approval.scope,
+		storageContext: approval.storageContext,
+	})
 	const secret = secrets.find(
 		(item) => item.name === approval.name && item.scope === approval.scope,
 	)
@@ -557,13 +557,13 @@ const resolveAccountSecretDetail = Effect.fn(
 	const selected = input.secrets.find((secret) => secret.id === input.secretId)
 	if (!selected) return null
 	const resolved = yield* resolveSecret({
-			env: input.env,
-			userId: input.userId,
-			name: parsed.name,
-			scope: parsed.scope,
-			includeExpired: true,
-			storageContext: getSecretContextForAccountSecret(parsed),
-		})
+		env: input.env,
+		userId: input.userId,
+		name: parsed.name,
+		scope: parsed.scope,
+		includeExpired: true,
+		storageContext: getSecretContextForAccountSecret(parsed),
+	})
 	return {
 		...selected,
 		value: resolved.found && resolved.value != null ? resolved.value : '',

@@ -38,7 +38,10 @@ export const resolveListingPinAncestry = Effect.fn(
 					includeDelisted: false,
 				})
 				if (!listing) return null
-				const source = yield* getEntitySourceById(input.env.APP_DB, listing.sourceId)
+				const source = yield* getEntitySourceById(
+					input.env.APP_DB,
+					listing.sourceId,
+				)
 				return source?.repo_id ?? null
 			}),
 		})

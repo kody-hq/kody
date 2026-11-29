@@ -480,10 +480,10 @@ export const listOrgReachableCredentials = Effect.fn(
 	for (const { user_id } of grantors.results ?? []) {
 		const person = personIdFromStored(user_id)
 		const personal = yield* listPersonalCredentialCandidates({
-				db: input.db,
-				actorPersonId: person,
-				orgId: input.orgId,
-			})
+			db: input.db,
+			actorPersonId: person,
+			orgId: input.orgId,
+		})
 		if (personal.length === 0) continue
 		const personalRows = yield* loadRows({
 			db: input.db,
@@ -623,10 +623,10 @@ const loadUsableCredentials = Effect.fn(
 				secretScope,
 			}),
 			listPersonalCredentialCandidates({
-					db: input.env.APP_DB,
-					actorPersonId: actor,
-					orgId: orgId as OwnerId,
-				}),
+				db: input.env.APP_DB,
+				actorPersonId: actor,
+				orgId: orgId as OwnerId,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -654,9 +654,9 @@ const loadUsableCredentials = Effect.fn(
 		// layer of its chain was granted Use on it.
 		const profileAccess = input.request.credential.profileId
 			? yield* computeEffectivePermissions({
-						env: input.env,
-						request: input.request,
-					})
+					env: input.env,
+					request: input.request,
+				})
 			: null
 		const profileAllows = (row: (typeof personalRows)[number]) =>
 			!profileAccess ||

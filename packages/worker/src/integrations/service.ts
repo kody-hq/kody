@@ -386,11 +386,11 @@ const auditIntegrationUpsert = Effect.fn(
 	}
 	if (!input.before) {
 		yield* recordCredentialAudit(audit, {
-				orgId: input.orgId,
-				credential,
-				action: credentialAuditActions.created,
-				details: { fields: [] },
-			})
+			orgId: input.orgId,
+			credential,
+			action: credentialAuditActions.created,
+			details: { fields: [] },
+		})
 		return
 	}
 	const fields: Array<CredentialDetailField> = []
@@ -411,11 +411,11 @@ const auditIntegrationUpsert = Effect.fn(
 	}
 	if (fields.length === 0) return
 	yield* recordCredentialAudit(audit, {
-			orgId: input.orgId,
-			credential,
-			action: credentialAuditActions.detailsUpdated,
-			details: { fields },
-		})
+		orgId: input.orgId,
+		credential,
+		action: credentialAuditActions.detailsUpdated,
+		details: { fields },
+	})
 })
 
 export const upsertIntegration = Effect.fn(
@@ -484,10 +484,10 @@ export const upsertIntegration = Effect.fn(
 	})
 	if (!existing) {
 		yield* stampFirstIntegration(
-				input.env.APP_DB,
-				{ stableUserId: input.userId, at: now },
-				input.env,
-			)
+			input.env.APP_DB,
+			{ stableUserId: input.userId, at: now },
+			input.env,
+		)
 	}
 
 	if (existing && existing.lane === 'user' && existing.app.slug !== appSlug) {
@@ -606,15 +606,15 @@ export const deleteIntegration = Effect.fn(
 	})
 	if (!deleted) return false
 	yield* recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: {
-				id: existing.connection.credentialId,
-				kind: 'integration',
-				name: existing.connection.name,
-			},
-			action: credentialAuditActions.deleted,
-			details: { fields: [] },
-		})
+		orgId: input.userId,
+		credential: {
+			id: existing.connection.credentialId,
+			kind: 'integration',
+			name: existing.connection.name,
+		},
+		action: credentialAuditActions.deleted,
+		details: { fields: [] },
+	})
 	// Platform apps are operator-owned; deleting a built-in connection never
 	// cleans up the shared app row.
 	if (existing.lane === 'user') {
@@ -699,10 +699,10 @@ export const upsertPlatformIntegration = Effect.fn(
 	})
 	if (!existing) {
 		yield* stampFirstIntegration(
-				input.env.APP_DB,
-				{ stableUserId: input.userId, at: now },
-				input.env,
-			)
+			input.env.APP_DB,
+			{ stableUserId: input.userId, at: now },
+			input.env,
+		)
 	}
 
 	// Converting an existing user-lane connection to the platform lane leaves
@@ -1130,15 +1130,15 @@ export const deleteOauthAppWithConnections = Effect.fn(
 		if (!deleted) continue
 		connectionNames.push(entry.connection.name)
 		yield* recordCredentialAudit(input.audit, {
-				orgId: input.userId,
-				credential: {
-					id: entry.connection.credentialId,
-					kind: 'integration',
-					name: entry.connection.name,
-				},
-				action: credentialAuditActions.deleted,
-				details: { fields: [] },
-			})
+			orgId: input.userId,
+			credential: {
+				id: entry.connection.credentialId,
+				kind: 'integration',
+				name: entry.connection.name,
+			},
+			action: credentialAuditActions.deleted,
+			details: { fields: [] },
+		})
 	}
 
 	// Members' personal connections pinned to this app stop with it.
@@ -1807,9 +1807,9 @@ export const lockIntegrationToPackage = Effect.fn(
 		)
 	}
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-				userId: input.userId,
-				packageId,
-			})
+		userId: input.userId,
+		packageId,
+	})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new Error('Saved package not found for this user.'),

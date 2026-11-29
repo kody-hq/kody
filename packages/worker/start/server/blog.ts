@@ -222,8 +222,8 @@ export const loadBlogPost = createServerFn({ method: 'GET' })
 					ogImage: post.ogImage,
 					body: post.body,
 					bodyFences: yield* highlightMarkdownFences(getEnv(env), post.body, {
-							firstParty: true,
-						}),
+						firstParty: true,
+					}),
 					series: getBlogSeriesNav(post.slug),
 					related: getRelatedBlogPosts(post.slug),
 				}

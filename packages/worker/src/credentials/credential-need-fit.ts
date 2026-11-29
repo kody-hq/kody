@@ -42,9 +42,9 @@ export const loadPackageNeeds = Effect.fn(
 	request?: object | null
 }) {
 	const saved = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.orgId,
-			packageId: input.packageId,
-		})
+		userId: input.orgId,
+		packageId: input.packageId,
+	})
 	if (!saved) return []
 	return savedCredentialNeeds(
 		yield* loadPublishedCredentialNeeds({

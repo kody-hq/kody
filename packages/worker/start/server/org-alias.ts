@@ -58,7 +58,10 @@ export const resolveOrgAlias = createServerFn({ method: 'GET' })
 				const original = getRequest()
 				const destination = new URL(href, original.url)
 				setResponseHeader('Cache-Control', 'no-store')
-				const { session, setCookie } = yield* loadSessionInfo(original, bindings)
+				const { session, setCookie } = yield* loadSessionInfo(
+					original,
+					bindings,
+				)
 				if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 				if (!session)
 					return yield* Effect.fail(

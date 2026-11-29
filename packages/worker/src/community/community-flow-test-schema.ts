@@ -18,9 +18,9 @@ export const ensureCommunityFlowSchema = Effect.fn(
 	'community.community-flow-test-schema.ensureCommunityFlowSchema',
 )(function* (db: D1Database) {
 	yield* ensureUsersTestSchema({
-			db,
-			columns: ['bio', 'avatar_key', 'profile_visibility'],
-		})
+		db,
+		columns: ['bio', 'avatar_key', 'profile_visibility'],
+	})
 	yield* ensureUserStorageBucketsTestSchema(db)
 	yield* ensureSecretBucketsTestSchema(db)
 	const statements = [

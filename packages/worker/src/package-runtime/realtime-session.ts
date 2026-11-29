@@ -1006,12 +1006,10 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			const now = DateTime.nowUnsafe().epochMilliseconds
 			const cached = self.publicAccessLookup
 			if (cached && cached.expiresAt > now) return yield* cached.commit
-			let lookup:
-				| {
-						commit: Effect.Effect<string | null, unknown>
-						expiresAt: number
-				  }
-				| null = null
+			let lookup: {
+				commit: Effect.Effect<string | null, unknown>
+				expiresAt: number
+			} | null = null
 			const commit = yield* Effect.cached(
 				resolvePublicRealtimeCommit({ env: self.env, binding }).pipe(
 					Effect.tapError(() =>

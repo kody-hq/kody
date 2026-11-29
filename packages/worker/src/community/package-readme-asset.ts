@@ -98,10 +98,10 @@ const readPackageReadmeAssetSnapshotBytes = Effect.fn(
 	if (!input.env.BUNDLE_ARTIFACTS_KV) return null
 	const attempt91 = yield* Effect.gen(function* () {
 		const published = yield* readPublishedSourceSnapshot({
-				env: input.env,
-				sourceId: input.sourceId,
-				publishedCommit: input.commit,
-			})
+			env: input.env,
+			sourceId: input.sourceId,
+			publishedCommit: input.commit,
+		})
 		const publishedFile = published?.files[input.relativePath]
 		if (publishedFile != null) {
 			return { value: snapshotStringToBytes(publishedFile, input.relativePath) }
@@ -135,11 +135,11 @@ export const loadPackageReadmeAssetBytes = Effect.fn(
 	if (source?.repo_id) {
 		const attempt121 = yield* Effect.gen(function* () {
 			const bytes = yield* readArtifactFileAtCommit({
-					env: input.env,
-					repoId: source.repo_id,
-					commit: input.commit,
-					filePath: input.relativePath,
-				})
+				env: input.env,
+				repoId: source.repo_id,
+				commit: input.commit,
+				filePath: input.relativePath,
+			})
 			if (bytes) return { value: bytes }
 		}).pipe(
 			Effect.catchCause((cause) =>

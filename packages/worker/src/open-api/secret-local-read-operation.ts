@@ -60,14 +60,14 @@ export const secretLocalReadDefinition: NativeApiOperationDefinition = {
 			return yield* Effect.fail(invalidRequest('An org request is required.'))
 		const input = parseNativeInput(inputSchema, params)
 		const result = yield* readSecretsLocally({
-				env: ctx.env,
-				baseUrl: ctx.callerContext.baseUrl,
-				request,
-				token,
-				names: input.names,
-				command: input.command,
-				ip: ctx.clientIp ?? null,
-			})
+			env: ctx.env,
+			baseUrl: ctx.callerContext.baseUrl,
+			request,
+			token,
+			names: input.names,
+			command: input.command,
+			ip: ctx.clientIp ?? null,
+		})
 		if (!result.ok) {
 			const rateLimited = result.refusals.some(
 				(refusal) => refusal.reason === 'rate_limited',

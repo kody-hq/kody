@@ -129,14 +129,14 @@ export const orgUpdateCapability = defineDomainCapability(
 				}
 				const updated = touchesProfile
 					? yield* updateOrgProfile(ctx.env.APP_DB, {
-								orgId: request.org.id,
-								displayName: args.display_name,
-								slug: args.slug,
-								profileVisibility: args.profile_visibility,
-								...(args.profile_visibility === undefined
-									? {}
-									: { audit: orgAuditWriterFromRequest(ctx.env, request) }),
-							})
+							orgId: request.org.id,
+							displayName: args.display_name,
+							slug: args.slug,
+							profileVisibility: args.profile_visibility,
+							...(args.profile_visibility === undefined
+								? {}
+								: { audit: orgAuditWriterFromRequest(ctx.env, request) }),
+						})
 					: yield* readOrgIdentity(ctx.env.APP_DB, request.org.id)
 				if (!updated.ok) {
 					return yield* Effect.fail(new McpCallerError(updated.error))
@@ -147,11 +147,11 @@ export const orgUpdateCapability = defineDomainCapability(
 					args.members_can_create_credentials === undefined
 						? null
 						: yield* updateOrgMemberCreation(ctx.env.APP_DB, {
-									orgId: request.org.id,
-									packages: args.members_can_create_packages,
-									credentials: args.members_can_create_credentials,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								orgId: request.org.id,
+								packages: args.members_can_create_packages,
+								credentials: args.members_can_create_credentials,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 				if (memberCreation && !memberCreation.ok) {
 					return yield* Effect.fail(new McpCallerError(memberCreation.error))
 				}
@@ -160,10 +160,10 @@ export const orgUpdateCapability = defineDomainCapability(
 					usageWarningsEnabled === undefined
 						? null
 						: yield* updateOrgUsageWarnings(ctx.env.APP_DB, {
-									orgId: request.org.id,
-									enabled: usageWarningsEnabled,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								orgId: request.org.id,
+								enabled: usageWarningsEnabled,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 				if (usageWarnings && !usageWarnings.ok) {
 					return yield* Effect.fail(new McpCallerError(usageWarnings.error))
 				}
@@ -172,10 +172,10 @@ export const orgUpdateCapability = defineDomainCapability(
 					sessionAnalyticsEnabled === undefined
 						? null
 						: yield* updateOrgSessionAnalytics(ctx.env.APP_DB, {
-									orgId: request.org.id,
-									enabled: sessionAnalyticsEnabled,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								orgId: request.org.id,
+								enabled: sessionAnalyticsEnabled,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 				if (sessionAnalytics && !sessionAnalytics.ok) {
 					return yield* Effect.fail(new McpCallerError(sessionAnalytics.error))
 				}
@@ -192,10 +192,16 @@ export const orgUpdateCapability = defineDomainCapability(
 						members_can_create_credentials: settings.credentials,
 						usage_warnings: usageWarnings?.ok
 							? usageWarnings.enabled
-							: yield* loadOrgUsageWarningsEnabled(ctx.env.APP_DB, request.org.id),
+							: yield* loadOrgUsageWarningsEnabled(
+									ctx.env.APP_DB,
+									request.org.id,
+								),
 						session_analytics: sessionAnalytics?.ok
 							? sessionAnalytics.state
-							: yield* loadOrgSessionAnalyticsState(ctx.env.APP_DB, request.org.id),
+							: yield* loadOrgSessionAnalyticsState(
+									ctx.env.APP_DB,
+									request.org.id,
+								),
 					},
 				}
 			})

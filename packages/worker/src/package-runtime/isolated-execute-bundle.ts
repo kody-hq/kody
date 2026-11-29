@@ -153,8 +153,8 @@ export const runIsolatedExecuteBundleBuild = Effect.fn(
 )(function* (env: Env, request: IsolatedExecuteBundleRequest) {
 	const result = yield* Effect.result(
 		runWithRequestPermissions({ env, request: request.request }, () =>
-				runEdge(buildAdHocExecuteBundle(env, request)),
-			),
+			runEdge(buildAdHocExecuteBundle(env, request)),
+		),
 	)
 	if (result._tag === 'Failure') {
 		const error = result.failure

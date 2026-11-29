@@ -787,9 +787,9 @@ export const loadWebhookApplyDestinationApprovalView = Effect.fn(
 	if (!row) return null
 
 	const savedPackage = yield* getSavedPackageById(input.db, {
-				userId: input.userId,
-				packageId: row.package_id,
-			})
+		userId: input.userId,
+		packageId: row.package_id,
+	})
 	if (!savedPackage) return null
 
 	return {

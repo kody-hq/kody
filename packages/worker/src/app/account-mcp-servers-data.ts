@@ -48,9 +48,9 @@ export const loadAccountMcpServersData = Effect.fn(
 	const snapshot =
 		settings.length > 0
 			? yield* loadMcpClientHubReadSnapshotOrNull({
-							env: input.env,
-							userId,
-						})
+					env: input.env,
+					userId,
+				})
 			: null
 	return {
 		ok: true,

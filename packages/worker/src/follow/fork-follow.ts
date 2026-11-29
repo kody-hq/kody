@@ -26,9 +26,9 @@ export const ensureFollowForCommunityFork = Effect.fn(
 	if (!hasAppDb(input.env.APP_DB)) return undefined
 	return yield* Effect.gen(function* () {
 		const listing = yield* getCommunityListingById(input.env.APP_DB, {
-					listingId: input.listingId,
-					includeDelisted: true,
-				})
+			listingId: input.listingId,
+			includeDelisted: true,
+		})
 		if (!listing || !listing.packageId || !listing.name) return undefined
 		const existing = yield* getFollowByTarget(input.env.APP_DB, {
 			followerOrgId: input.followerOrgId,

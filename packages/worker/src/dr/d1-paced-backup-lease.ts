@@ -45,25 +45,24 @@ export const claimD1PacedBackupLease = Effect.fn(
 	const holder = crypto.randomUUID()
 	const clockMs = yield* Clock.currentTimeMillis
 	const acquired = yield* acquireScheduledLaneLease(db, {
-			lane,
-			holder,
-			leaseMs: d1PacedBackupLeaseMs,
-			now: new Date(clockMs),
-		})
+		lane,
+		holder,
+		leaseMs: d1PacedBackupLeaseMs,
+		now: new Date(clockMs),
+	})
 	if (!acquired) return null
 	return {
 		assertHeld: Effect.fnUntraced(function* () {
 			const nowMs = yield* Clock.currentTimeMillis
 			const renewed = yield* renewScheduledLaneLease(db, {
-					lane,
-					holder,
-					leaseMs: d1PacedBackupLeaseMs,
-					now: new Date(nowMs),
-				})
+				lane,
+				holder,
+				leaseMs: d1PacedBackupLeaseMs,
+				now: new Date(nowMs),
+			})
 			if (!renewed) return yield* Effect.fail(new D1PacedBackupLeaseLostError())
 		}),
-		release: () =>
-			releaseScheduledLaneLease(db, { lane, holder }),
+		release: () => releaseScheduledLaneLease(db, { lane, holder }),
 	}
 })
 

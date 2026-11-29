@@ -81,11 +81,9 @@ export const runStorageKvContract = Effect.fn(
 				)
 				break
 			case 'clear':
-				yield* outbound(
-					'storage-kv-contract.clear',
-					() => driver.clear(),
-					{ timeout: Duration.infinity },
-				)
+				yield* outbound('storage-kv-contract.clear', () => driver.clear(), {
+					timeout: Duration.infinity,
+				})
 				break
 			case 'get':
 				results.push({
@@ -116,8 +114,8 @@ export const runStorageKvContract = Effect.fn(
 						'storage-kv-contract.list',
 						() =>
 							driver.list(
-							step.prefix === undefined ? undefined : { prefix: step.prefix },
-						),
+								step.prefix === undefined ? undefined : { prefix: step.prefix },
+							),
 						{ timeout: Duration.infinity },
 					),
 					expected: step.expect,

@@ -93,15 +93,15 @@ export const profileCreateCapability = defineDomainCapability(domain, {
 			return yield* Effect.gen(function* () {
 				const awaited1 = yield* caller(ctx)
 				return yield* createProfile(awaited1, {
-						name: args.name,
-						parentProfileId: args.parent_profile_id ?? null,
-						expiresAt: args.expires_at ?? null,
-						grants: (args.grants ?? []).map((grant) => ({
-							resourceType: grant.resource_type,
-							resourceId: grant.resource_id,
-							permissions: grant.permissions.filter(isOrgPermission),
-						})),
-					})
+					name: args.name,
+					parentProfileId: args.parent_profile_id ?? null,
+					expiresAt: args.expires_at ?? null,
+					grants: (args.grants ?? []).map((grant) => ({
+						resourceType: grant.resource_type,
+						resourceId: grant.resource_id,
+						permissions: grant.permissions.filter(isOrgPermission),
+					})),
+				})
 			})
 		})
 	},
@@ -130,8 +130,8 @@ export const profileListCapability = defineDomainCapability(domain, {
 				profiles: yield* Effect.gen(function* () {
 					const awaited1 = yield* caller(ctx)
 					return yield* listProfiles(awaited1, {
-							allMembers: args.all_members === true,
-						})
+						allMembers: args.all_members === true,
+					})
 				}),
 			}
 		})
@@ -196,12 +196,12 @@ export const profileUpdateCapability = defineDomainCapability(domain, {
 								teamSlug: args.team_slug,
 							})
 			return yield* updateProfile(resolved, {
-					profileId: args.profile_id,
-					...(args.expires_at !== undefined
-						? { expiresAt: args.expires_at }
-						: {}),
-					...(assignedTeamId !== undefined ? { assignedTeamId } : {}),
-				})
+				profileId: args.profile_id,
+				...(args.expires_at !== undefined
+					? { expiresAt: args.expires_at }
+					: {}),
+				...(assignedTeamId !== undefined ? { assignedTeamId } : {}),
+			})
 		})
 	},
 })
@@ -223,8 +223,8 @@ export const profileRevokeCapability = defineDomainCapability(domain, {
 			return yield* Effect.gen(function* () {
 				const awaited1 = yield* caller(ctx)
 				return yield* revokeProfile(awaited1, {
-						profileId: args.profile_id,
-					})
+					profileId: args.profile_id,
+				})
 			})
 		})
 	},

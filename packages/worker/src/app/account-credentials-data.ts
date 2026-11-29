@@ -42,12 +42,14 @@ export const loadAccountCredentialsData = Effect.fn(
 	const [personalOrgSlug, listed, providers, packages] = yield* Effect.all(
 		[
 			teamOrg
-				? loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId).pipe(Effect.map((binding) => binding?.org.slug ?? null))
+				? loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId).pipe(
+						Effect.map((binding) => binding?.org.slug ?? null),
+					)
 				: Effect.succeed(orgSlug),
 			listCredentialsForViewer({
-					env: input.env,
-					request: input.user.request,
-				}),
+				env: input.env,
+				request: input.user.request,
+			}),
 			listCredentialProviderBindings(input.env.APP_DB, orgId),
 			listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
 		],
@@ -59,13 +61,13 @@ export const loadAccountCredentialsData = Effect.fn(
 		: undefined
 	const selected = selectedItem
 		? yield* loadCredentialDetail({
-					env: input.env,
-					request: input.user.request,
-					orgId,
-					ownedByViewer: !teamOrg || selectedItem.scope === 'personal',
-					credential: selectedItem,
-					packages,
-				})
+				env: input.env,
+				request: input.user.request,
+				orgId,
+				ownedByViewer: !teamOrg || selectedItem.scope === 'personal',
+				credential: selectedItem,
+				packages,
+			})
 				.pipe(
 					Effect.map((detail) =>
 						detail &&
@@ -164,11 +166,11 @@ export const loadAccountCredentialsData = Effect.fn(
 		// Soft-fail only here: listLocalReadSettings must still throw for CLI
 		// local reads (missing map entry means off, not "query failed").
 		const settings = yield* listLocalReadSettings(input.env.APP_DB, [
-					...listed
-						.filter((item) => item.kind === 'secret' && item.packageId === null)
-						.map((item) => item.id),
-					...providers.map((binding) => binding.id),
-				])
+			...listed
+				.filter((item) => item.kind === 'secret' && item.packageId === null)
+				.map((item) => item.id),
+			...providers.map((binding) => binding.id),
+		])
 		for (const [credentialId, setting] of settings) {
 			if (setting.enabled) {
 				localReadBadges[credentialId] = { lastReadAt: setting.lastReadAt }

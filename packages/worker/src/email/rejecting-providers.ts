@@ -158,11 +158,11 @@ export const prepareRejectingProviderUpserts = Effect.fn(
 	}
 
 	const mx = yield* resolveRecipientMxProviders({
-				db: input.db,
-				recipientOrDomain: input.recipient,
-				now: input.now,
-				fetchImpl: input.fetchImpl,
-			})
+		db: input.db,
+		recipientOrDomain: input.recipient,
+		now: input.now,
+		fetchImpl: input.fetchImpl,
+	})
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const nowIso = now.toISOString()
 	const statements = mx.providerKeys.map((providerKey) =>
@@ -229,11 +229,11 @@ export const clearRejectingProvidersForRecipient = Effect.fn(
 	const activeKeys = new Set(active.map((row) => row.providerKey))
 
 	const mx = yield* resolveRecipientMxProviders({
-				db: input.db,
-				recipientOrDomain: input.recipient,
-				now: input.now,
-				fetchImpl: input.fetchImpl,
-			})
+		db: input.db,
+		recipientOrDomain: input.recipient,
+		now: input.now,
+		fetchImpl: input.fetchImpl,
+	})
 	const cleared: Array<string> = []
 	for (const providerKey of mx.providerKeys) {
 		if (!activeKeys.has(providerKey)) continue
@@ -269,11 +269,11 @@ export const findActiveRejectingProviderForRecipient = Effect.fn(
 	if (active.length === 0) return null satisfies string | null
 
 	const mx = yield* resolveRecipientMxProviders({
-				db: input.db,
-				recipientOrDomain: input.recipient,
-				now: input.now,
-				fetchImpl: input.fetchImpl,
-			})
+		db: input.db,
+		recipientOrDomain: input.recipient,
+		now: input.now,
+		fetchImpl: input.fetchImpl,
+	})
 	const activeKeys = new Set(active.map((row) => row.providerKey))
 	for (const providerKey of mx.providerKeys) {
 		if (activeKeys.has(providerKey)) return providerKey satisfies string | null

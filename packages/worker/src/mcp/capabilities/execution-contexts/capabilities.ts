@@ -94,9 +94,9 @@ const machineAccessScope: (
 		const tryExit = yield* Effect.exit(
 			Effect.gen(function* () {
 				yield* authorize(
-						{ env: ctx.env, request: ctx.callerContext.request ?? null },
-						'execution_context:manage_access',
-					)
+					{ env: ctx.env, request: ctx.callerContext.request ?? null },
+					'execution_context:manage_access',
+				)
 				return {}
 			}),
 		)
@@ -273,10 +273,10 @@ export const executionContextUpdateCapability = defineDomainCapability(domain, {
 								teamSlug: args.team_slug,
 							})
 			return yield* updateContext(resolved, args.id, {
-					...(args.name ? { name: args.name } : {}),
-					...(args.grant ? { grant: args.grant as never } : {}),
-					...(teamId !== undefined ? { teamId } : {}),
-				})
+				...(args.name ? { name: args.name } : {}),
+				...(args.grant ? { grant: args.grant as never } : {}),
+				...(teamId !== undefined ? { teamId } : {}),
+			})
 		})
 	},
 })
@@ -456,11 +456,11 @@ export const executionContextShareSetCapability = defineDomainCapability(
 					})
 				}
 				return yield* setSharing(resolved, args.id, {
-						add,
-						...(args.all_members === undefined
-							? {}
-							: { allMembers: args.all_members }),
-					})
+					add,
+					...(args.all_members === undefined
+						? {}
+						: { allMembers: args.all_members }),
+				})
 			})
 		},
 	},
@@ -580,11 +580,11 @@ export const executionContextMachineAccessGrantCapability =
 				return yield* Effect.gen(function* () {
 					const awaited1 = yield* machineAccessScope(ctx)
 					return yield* grantMachineAccess(
-							resolved,
-							args.id,
-							{ kind: args.kind, name: args.name, subject },
-							awaited1,
-						)
+						resolved,
+						args.id,
+						{ kind: args.kind, name: args.name, subject },
+						awaited1,
+					)
 				})
 			})
 		},
@@ -607,7 +607,12 @@ export const executionContextMachineAccessRevokeCapability =
 				return yield* Effect.gen(function* () {
 					const awaited1 = yield* caller(ctx)
 					const awaited2 = yield* machineAccessScope(ctx)
-					return yield* revokeMachineAccess(awaited1, args.id, args.grant_id, awaited2)
+					return yield* revokeMachineAccess(
+						awaited1,
+						args.id,
+						args.grant_id,
+						awaited2,
+					)
 				})
 			})
 		},
@@ -638,10 +643,10 @@ export const executionContextMachineAccessPackagesSetCapability =
 				return yield* Effect.gen(function* () {
 					const awaited1 = yield* caller(ctx)
 					return yield* setMachineAccessPackages(awaited1, args.id, {
-							kind: args.kind,
-							name: args.name,
-							packageIds: args.package_ids,
-						})
+						kind: args.kind,
+						name: args.name,
+						packageIds: args.package_ids,
+					})
 				})
 			})
 		},
@@ -856,9 +861,9 @@ export const executionChainSetCapability = defineDomainCapability(domain, {
 			return yield* Effect.gen(function* () {
 				const awaited1 = yield* caller(ctx)
 				return yield* setChain(awaited1, {
-						entries: args.entries,
-						ifMatch: args.ifMatch,
-					})
+					entries: args.entries,
+					ifMatch: args.ifMatch,
+				})
 			})
 		})
 	},
@@ -884,7 +889,11 @@ export const executionContextNoticeDismissCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
 					const awaited1 = yield* caller(ctx)
-					return yield* dismissContextNotice(awaited1, args.id, args.fingerprint)
+					return yield* dismissContextNotice(
+						awaited1,
+						args.id,
+						args.fingerprint,
+					)
 				})
 			})
 		},
@@ -992,9 +1001,9 @@ export const executionContextPauseCapability = defineDomainCapability(domain, {
 			return yield* Effect.gen(function* () {
 				const awaited1 = yield* caller(ctx)
 				return yield* pauseContext(awaited1, args.id, {
-						reason: args.reason ?? null,
-						cancelRuns: args.cancel_runs === true,
-					})
+					reason: args.reason ?? null,
+					cancelRuns: args.cancel_runs === true,
+				})
 			})
 		})
 	},
@@ -1121,11 +1130,11 @@ export const executionContextDaemonConfigCapability = defineDomainCapability(
 				return yield* Effect.gen(function* () {
 					const awaited1 = yield* caller(ctx)
 					return yield* daemonConfig(awaited1, args.id, {
-							...(args.max_concurrent !== undefined
-								? { maxConcurrent: args.max_concurrent }
-								: {}),
-							...(args.auto_update ? { autoUpdate: args.auto_update } : {}),
-						})
+						...(args.max_concurrent !== undefined
+							? { maxConcurrent: args.max_concurrent }
+							: {}),
+						...(args.auto_update ? { autoUpdate: args.auto_update } : {}),
+					})
 				})
 			})
 		},
@@ -1153,10 +1162,10 @@ export const executionContextDaemonLogsCapability = defineDomainCapability(
 				return yield* Effect.gen(function* () {
 					const awaited1 = yield* caller(ctx)
 					return yield* daemonLogs(
-							awaited1,
-							args.id,
-							args.lines ? { lines: args.lines } : {},
-						)
+						awaited1,
+						args.id,
+						args.lines ? { lines: args.lines } : {},
+					)
 				})
 			})
 		},

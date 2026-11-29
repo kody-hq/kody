@@ -5,5 +5,10 @@ export const Route = createFileRoute(
 	'/shared-file-assets_/$orgSlug/$rootId/$token/$itemId',
 )({
 	staticData: { documentNavigation: true },
-	server: { handlers: { GET: effectRoute(publicFileAssetHttp), HEAD: effectRoute(publicFileAssetHttp) } },
+	server: {
+		handlers: {
+			GET: effectRoute(publicFileAssetHttp),
+			HEAD: effectRoute(publicFileAssetHttp),
+		},
+	},
 })

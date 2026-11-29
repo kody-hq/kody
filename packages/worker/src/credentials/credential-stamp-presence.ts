@@ -40,7 +40,10 @@ const readPackageCarriesCredentialStamp = Effect.fn(
 	if (!hasPublishedRuntimeArtifacts(input.env)) return false
 	// The acting org is not the package owner for an imported dependency.
 	// Stamp presence is a fact about the package, like its manifest.
-	const saved = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId)
+	const saved = yield* getSavedPackageByIdInAnyOrg(
+		input.env.APP_DB,
+		input.packageId,
+	)
 	if (!saved) return false
 	const row = yield* getEntitySourceById(input.env.APP_DB, saved.sourceId)
 	// The stamp of the commit the app runs, not one held for approval.
@@ -48,10 +51,10 @@ const readPackageCarriesCredentialStamp = Effect.fn(
 	const publishedCommit = source?.published_commit
 	if (!publishedCommit || source.user_id !== saved.userId) return false
 	const stored = yield* readPublishedCredentialStamp({
-			env: input.env,
-			sourceId: saved.sourceId,
-			publishedCommit,
-		})
+		env: input.env,
+		sourceId: saved.sourceId,
+		publishedCommit,
+	})
 	return storedCredentialStampEnforces(stored)
 })
 

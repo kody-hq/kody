@@ -83,14 +83,14 @@ export const packageAppCustomHostnameAddCapability = defineDomainCapability(
 					const tryExit = yield* Effect.exit(
 						Effect.gen(function* () {
 							return yield* addPackageAppCustomHostname({
-									env: ctx.env,
-									orgId: request.org.id,
-									createdByUserId: actor.userId,
-									bindingKind: args.binding_kind,
-									hostname: args.hostname,
-									packageId: args.package_id,
-									sslMethod: args.ssl_method,
-								})
+								env: ctx.env,
+								orgId: request.org.id,
+								createdByUserId: actor.userId,
+								bindingKind: args.binding_kind,
+								hostname: args.hostname,
+								packageId: args.package_id,
+								sslMethod: args.ssl_method,
+							})
 						}),
 					)
 					if (Exit.isFailure(tryExit)) {

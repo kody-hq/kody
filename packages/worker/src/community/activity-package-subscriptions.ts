@@ -24,36 +24,36 @@ export const dispatchCommunityActivityRecordedSubscriptionEvent = Effect.fn(
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	return yield* dispatchAdminPackageSubscriptionEvent({
-			env: input.env,
-			baseUrl,
-			topic: communityActivityRecordedTopic,
-			getParams: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const activity = yield* getCommunityActivityForAdmin({
-							db: input.env.APP_DB,
-							kind: input.kind,
-							activityId: input.activityId,
-						})
-						if (!activity) {
-							return yield* Effect.fail(
-								new CommunityActivityDispatchCancelledError({
-									kind: input.kind,
-									activityId: input.activityId,
-								}),
-							)
-						}
-						return buildCommunityActivityRecordedEvent({
-							eventId: input.eventId,
-							activity,
-						}) as Record<string, unknown>
-					}),
-				),
-			source: 'community-activity',
-			buildIdempotencyKey: (savedPackage) =>
-				`community-activity:${input.eventId}:${savedPackage.id}:${communityActivityRecordedTopic}`,
-			actorTokenId: communityActivitySubscriptionActorTokenId,
-			retryDiscoveryFailures: true,
-			retryInvocationInfrastructureFailures: true,
-		})
+		env: input.env,
+		baseUrl,
+		topic: communityActivityRecordedTopic,
+		getParams: () =>
+			runEdge(
+				Effect.gen(function* () {
+					const activity = yield* getCommunityActivityForAdmin({
+						db: input.env.APP_DB,
+						kind: input.kind,
+						activityId: input.activityId,
+					})
+					if (!activity) {
+						return yield* Effect.fail(
+							new CommunityActivityDispatchCancelledError({
+								kind: input.kind,
+								activityId: input.activityId,
+							}),
+						)
+					}
+					return buildCommunityActivityRecordedEvent({
+						eventId: input.eventId,
+						activity,
+					}) as Record<string, unknown>
+				}),
+			),
+		source: 'community-activity',
+		buildIdempotencyKey: (savedPackage) =>
+			`community-activity:${input.eventId}:${savedPackage.id}:${communityActivityRecordedTopic}`,
+		actorTokenId: communityActivitySubscriptionActorTokenId,
+		retryDiscoveryFailures: true,
+		retryInvocationInfrastructureFailures: true,
+	})
 })

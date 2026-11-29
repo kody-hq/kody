@@ -125,24 +125,24 @@ export const loadPublishedCredentialNeeds = Effect.fn(
 		? null
 		: readStoredCredentialNeeds(
 				yield* readPublishedCredentialNeeds({
-						env: input.env,
-						sourceId: source.id,
-						publishedCommit,
-					}),
+					env: input.env,
+					sourceId: source.id,
+					publishedCommit,
+				}),
 				{ supplierSemanticsEnabled },
 			)
 	if (stored) return stored
 	const { manifest } = yield* loadPublishedEntityManifest({
-			env: input.env,
-			userId: input.userId,
-			sourceId: source.id,
-			source,
-		})
+		env: input.env,
+		userId: input.userId,
+		sourceId: source.id,
+		source,
+	})
 	const snapshot = yield* readPublishedSourceSnapshot({
-			env: input.env,
-			sourceId: source.id,
-			publishedCommit: source.published_commit,
-		})
+		env: input.env,
+		sourceId: source.id,
+		publishedCommit: source.published_commit,
+	})
 	if (!snapshot) {
 		return ownCredentialNeeds(manifest.kody.credentials, {
 			supplierSemanticsEnabled,
@@ -194,10 +194,10 @@ const loadDependencyCredentialNeeds = Effect.fn(
 		(packageName) =>
 			Effect.gen(function* () {
 				const resolution = yield* resolveSavedPackageImport({
-						db: input.env.APP_DB,
-						userId: input.userId,
-						specifier: { packageName, exportName: '.' },
-					})
+					db: input.env.APP_DB,
+					userId: input.userId,
+					specifier: { packageName, exportName: '.' },
+				})
 				if (!resolution) return null
 				return { packageName, resolution }
 			}),
@@ -211,7 +211,9 @@ const loadDependencyCredentialNeeds = Effect.fn(
 	const [singleId] = sourceIds
 	const sourceRows =
 		sourceIds.length === 1 && singleId
-			? yield* getEntitySourceById(input.env.APP_DB, singleId).pipe(Effect.map((row) => (row ? [row] : [])))
+			? yield* getEntitySourceById(input.env.APP_DB, singleId).pipe(
+					Effect.map((row) => (row ? [row] : [])),
+				)
 			: yield* listEntitySourcesByIds(input.env.APP_DB, sourceIds)
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
 	const dependencies = yield* Effect.forEach(
@@ -316,11 +318,11 @@ export const storePublishedCredentialNeeds = Effect.fn(
 				visiting: new Set([input.source.id]),
 			})
 			yield* writePublishedCredentialNeeds({
-					env: input.env,
-					sourceId: input.source.id,
-					publishedCommit: input.publishedCommit,
-					needs,
-				})
+				env: input.env,
+				sourceId: input.source.id,
+				publishedCommit: input.publishedCommit,
+				needs,
+			})
 
 			return { kind: 'fallthrough' as const }
 		}).pipe(

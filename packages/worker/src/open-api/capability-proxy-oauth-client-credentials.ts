@@ -164,27 +164,24 @@ export const runCapabilityProxyOauthClientCredentials = Effect.fn(
 				const headers = new Headers(request.headers)
 				headers.delete(secretAuthorityHeaderName)
 				return yield* executeGatewayFetch({
-						env: input.ctx.env,
-						props: {
-							baseUrl: input.ctx.callerContext.baseUrl,
-							userId: orgUserId,
-							email: entitlementEmailForOwner(
-								input.ctx.callerContext,
-								orgUserId,
-							),
-							request: input.ctx.callerContext.request,
-							storageContext,
-							claimedPackageId: stampedPackageId,
-							// Same binding as local gatewayFetch, so the sealed token fills there.
-							credentialClientBinding: input.ctx.callerContext.request
-								? capabilityProxyCredentialClientBinding(
-										input.ctx.callerContext.request,
-									)
-								: null,
-						},
-						request: new Request(request, { headers }),
-						...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
-					})
+					env: input.ctx.env,
+					props: {
+						baseUrl: input.ctx.callerContext.baseUrl,
+						userId: orgUserId,
+						email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
+						request: input.ctx.callerContext.request,
+						storageContext,
+						claimedPackageId: stampedPackageId,
+						// Same binding as local gatewayFetch, so the sealed token fills there.
+						credentialClientBinding: input.ctx.callerContext.request
+							? capabilityProxyCredentialClientBinding(
+									input.ctx.callerContext.request,
+								)
+							: null,
+					},
+					request: new Request(request, { headers }),
+					...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
+				})
 			}),
 		)
 

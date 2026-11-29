@@ -391,9 +391,7 @@ const finalizeTableParts = Effect.fn('d1-paced-backup.finalizeTableParts')(
 					`paced D1 missing staging data part ${partIndex} for ${input.databaseName}.${input.table}`,
 				)
 			}
-			dataPartDigests.push(
-				yield* sha256HexOfBytes(dataBytes),
-			)
+			dataPartDigests.push(yield* sha256HexOfBytes(dataBytes))
 
 			const indexBytes = yield* input.s3.getBytes(
 				pacedD1StagingIndexPartKey(
@@ -408,13 +406,13 @@ const finalizeTableParts = Effect.fn('d1-paced-backup.finalizeTableParts')(
 					`paced D1 missing staging index part ${partIndex} for ${input.databaseName}.${input.table}`,
 				)
 			}
-			indexPartDigests.push(
-				yield* sha256HexOfBytes(indexBytes),
-			)
+			indexPartDigests.push(yield* sha256HexOfBytes(indexBytes))
 		}
 
 		const dataSha256 = yield* sha256HexOfText(`${dataPartDigests.join('\n')}\n`)
-		const indexSha256 = yield* sha256HexOfText(`${indexPartDigests.join('\n')}\n`)
+		const indexSha256 = yield* sha256HexOfText(
+			`${indexPartDigests.join('\n')}\n`,
+		)
 		const pointer = `${JSON.stringify({
 			schemaVersion: pacedD1BackupSchemaVersion,
 			kind: 'paced-d1-parts',
@@ -900,30 +898,30 @@ const finalizeSourceNight = Effect.fn('d1-paced-backup.finalizeSourceNight')(
 		)
 		const clockMs = yield* Clock.currentTimeMillis
 		const { manifest } = yield* buildPacedD1NightManifest({
-				databaseName: input.source.name,
-				databaseId: input.source.id,
-				day: input.day,
-				startedAt: input.meta.startedAt,
-				finishedAt: new Date(clockMs).toISOString(),
-				prevDay: input.meta.prevDay,
-				prevManifestSha256: input.meta.prevManifestSha256,
-				schema: {
-					...input.schema,
-					extras: input.meta.extras,
-					sqliteSequence: input.meta.sqliteSequence,
-					schemaHash: input.meta.schemaHash,
-				},
-				schemaStableDuringWalk: input.meta.schemaStableDuringWalk,
-				timeTravelBookmark: input.meta.timeTravelBookmark,
-				tables,
-				stats: summarizePacedQueryMs(input.meta.queryMs, wallMs, {
-					queries: input.meta.queries,
-					rowsRead: input.meta.rowsRead,
-					d1RowsRead: input.meta.d1RowsRead,
-					bytesOut: input.meta.bytesOut,
-				}),
-				shadow: true,
-			})
+			databaseName: input.source.name,
+			databaseId: input.source.id,
+			day: input.day,
+			startedAt: input.meta.startedAt,
+			finishedAt: new Date(clockMs).toISOString(),
+			prevDay: input.meta.prevDay,
+			prevManifestSha256: input.meta.prevManifestSha256,
+			schema: {
+				...input.schema,
+				extras: input.meta.extras,
+				sqliteSequence: input.meta.sqliteSequence,
+				schemaHash: input.meta.schemaHash,
+			},
+			schemaStableDuringWalk: input.meta.schemaStableDuringWalk,
+			timeTravelBookmark: input.meta.timeTravelBookmark,
+			tables,
+			stats: summarizePacedQueryMs(input.meta.queryMs, wallMs, {
+				queries: input.meta.queries,
+				rowsRead: input.meta.rowsRead,
+				d1RowsRead: input.meta.d1RowsRead,
+				bytesOut: input.meta.bytesOut,
+			}),
+			shadow: true,
+		})
 		yield* input.s3.put(
 			pacedD1StagingManifestKey(input.day, input.source.name),
 			`${JSON.stringify(manifest, null, 1)}\n`,
@@ -1257,68 +1255,68 @@ const workSourceTick = Effect.fn('d1-paced-backup.workSourceTick')(
 
 			const hostWalkerOpts = input.walkerOpts ?? {}
 			const result = yield* walkPacedD1Table({
-					db: input.db as PacedD1Database,
-					table,
-					mode,
-					prev:
-						mode === 'delta' && prevTable
-							? {
-									schemaHash: prevTable.schemaHash,
-									openIndex: () =>
-										openPrevIndex({
-												s3: input.s3,
-												source: input.source,
-												prev: prev!,
-												table: table.name,
-												startPart: resumePrevIndexPart,
-											}).pipe(
-												Effect.tap((reader) =>
-													Effect.sync(() => {
-														prevIndex = reader
-													}),
-												),
-											),
-								}
-							: null,
-					writer,
-					startAfterRowid: resuming ? progress.lastRowid : null,
-					initialPageSize: sameTable ? progress.pageSize : undefined,
-					partial: resuming
+				db: input.db as PacedD1Database,
+				table,
+				mode,
+				prev:
+					mode === 'delta' && prevTable
 						? {
-								count: progress.partialCount,
-								checksum: progress.partialChecksum,
-								upserts: progress.partialUpserts,
-								deletes: progress.partialDeletes,
+								schemaHash: prevTable.schemaHash,
+								openIndex: () =>
+									openPrevIndex({
+										s3: input.s3,
+										source: input.source,
+										prev: prev!,
+										table: table.name,
+										startPart: resumePrevIndexPart,
+									}).pipe(
+										Effect.tap((reader) =>
+											Effect.sync(() => {
+												prevIndex = reader
+											}),
+										),
+									),
 							}
-						: undefined,
-					opts: {
-						...hostWalkerOpts,
-						budgetMs: hostWalkerOpts.budgetMs ?? budgetLeft,
-						budgetBytes: hostWalkerOpts.budgetBytes ?? tickByteBudget,
-						shouldStop: () =>
-							stopForByteBudget || hostWalkerOpts.shouldStop?.() === true,
-						onPage: (info) =>
-							Effect.gen(function* () {
-								const hostOnPage = hostWalkerOpts.onPage?.(info)
-								if (Effect.isEffect(hostOnPage)) yield* hostOnPage
-								const overCap = writer.bufferedBytes >= partMaxBytes
-								const beforeFinalize = info.phase === 'before-finalize'
-								if (!overCap && !beforeFinalize) return
-								if (writer.isEmpty()) return
-								if (beforeFinalize) {
-									yield* flushBufferedPart(info, 'walk-complete')
-									return
-								}
-								if (info.lastRowid !== null) {
-									yield* flushBufferedPart(info, 'resume')
-									return
-								}
-								// Empty-table / no-rowid mid-cap edge: flush bytes, then
-								// mark walk-complete so resume does not reset partCount.
+						: null,
+				writer,
+				startAfterRowid: resuming ? progress.lastRowid : null,
+				initialPageSize: sameTable ? progress.pageSize : undefined,
+				partial: resuming
+					? {
+							count: progress.partialCount,
+							checksum: progress.partialChecksum,
+							upserts: progress.partialUpserts,
+							deletes: progress.partialDeletes,
+						}
+					: undefined,
+				opts: {
+					...hostWalkerOpts,
+					budgetMs: hostWalkerOpts.budgetMs ?? budgetLeft,
+					budgetBytes: hostWalkerOpts.budgetBytes ?? tickByteBudget,
+					shouldStop: () =>
+						stopForByteBudget || hostWalkerOpts.shouldStop?.() === true,
+					onPage: (info) =>
+						Effect.gen(function* () {
+							const hostOnPage = hostWalkerOpts.onPage?.(info)
+							if (Effect.isEffect(hostOnPage)) yield* hostOnPage
+							const overCap = writer.bufferedBytes >= partMaxBytes
+							const beforeFinalize = info.phase === 'before-finalize'
+							if (!overCap && !beforeFinalize) return
+							if (writer.isEmpty()) return
+							if (beforeFinalize) {
 								yield* flushBufferedPart(info, 'walk-complete')
-							}),
-					},
-				})
+								return
+							}
+							if (info.lastRowid !== null) {
+								yield* flushBufferedPart(info, 'resume')
+								return
+							}
+							// Empty-table / no-rowid mid-cap edge: flush bytes, then
+							// mark walk-complete so resume does not reset partCount.
+							yield* flushBufferedPart(info, 'walk-complete')
+						}),
+				},
+			})
 
 			meta.queries += result.queries
 			meta.rowsRead += result.rowsRead

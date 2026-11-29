@@ -147,11 +147,11 @@ export const loadAccountCreditsUser = Effect.fn(
 	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
 	const entitlement = yield* resolveUserEntitlementFromRow({
-				db: input.env.APP_DB,
-				stableUserId: input.orgId,
-				row,
-				now: input.now,
-			})
+		db: input.env.APP_DB,
+		stableUserId: input.orgId,
+		row,
+		now: input.now,
+	})
 	const stripeCustomerId = row.stripe_customer_id?.trim() || null
 	return {
 		id: input.userId,
@@ -217,15 +217,15 @@ export const loadAccountUsageCredits = Effect.fn(
 				? Effect.succeed(input.wallet)
 				: readCreditWallet(db, input.stableUserId),
 			sumCreditAutoRefillCents({
-					db,
-					userId: input.stableUserId,
-					month: utcMonthKey(input.now),
-				}),
+				db,
+				userId: input.stableUserId,
+				month: utcMonthKey(input.now),
+			}),
 			listCreditLedgerEntries({
-					db,
-					userId: input.stableUserId,
-					limit: recentLedgerLimit,
-				}),
+				db,
+				userId: input.stableUserId,
+				limit: recentLedgerLimit,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)

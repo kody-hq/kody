@@ -132,22 +132,22 @@ export const sendSeatChangeEmail = Effect.fn(
 				recipient: typeof target,
 			) {
 				const sendResult = yield* sendGatedTransactionalEmail({
-							db: input.db,
-							config: {
-								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-								apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-								apiToken: input.env.CLOUDFLARE_API_TOKEN,
-							},
-							category: 'essential',
-							kind: 'org_billing',
-							message: {
-								to: recipient.email,
-								from: emailConfig.fromEmail,
-								subject,
-								html,
-								text,
-							},
-						})
+					db: input.db,
+					config: {
+						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+						apiToken: input.env.CLOUDFLARE_API_TOKEN,
+					},
+					category: 'essential',
+					kind: 'org_billing',
+					message: {
+						to: recipient.email,
+						from: emailConfig.fromEmail,
+						subject,
+						html,
+						text,
+					},
+				})
 				if (!sendResult.ok) {
 					console.warn('org-seat-change-email-skipped', {
 						orgId: input.orgId,

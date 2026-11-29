@@ -59,10 +59,10 @@ export const resolveWebhookHmacSigningSecret = Effect.fn(
 	}
 	const encrypted = input.endpoint.hmacSecretEncrypted
 	return yield* decryptWebhookHmacSecret(
-			input.env,
-			encrypted,
-			userWebhookHmacSecretContext(input.userId, input.endpoint.id),
-		)
+		input.env,
+		encrypted,
+		userWebhookHmacSecretContext(input.userId, input.endpoint.id),
+	)
 })
 
 export type WebhookHmacVerificationSecret = {
@@ -187,10 +187,10 @@ export const resolveWebhookHmacVerificationSecrets = Effect.fn(
 	if (endpoint.hmacSecretEncrypted) {
 		const hmacEncrypted = endpoint.hmacSecretEncrypted
 		const stored = yield* decryptWebhookHmacSecret(
-				input.env,
-				hmacEncrypted,
-				userWebhookHmacSecretContext(input.userId, endpoint.id),
-			).pipe(
+			input.env,
+			hmacEncrypted,
+			userWebhookHmacSecretContext(input.userId, endpoint.id),
+		).pipe(
 			Effect.catch((error) => {
 				if (secrets.length === 0) return Effect.fail(error)
 				console.warn('webhook-stored-secret-decrypt-failed', {
@@ -229,17 +229,17 @@ const resolveDeclaredWebhookSecret = Effect.fn(
 	unknown
 > {
 	return yield* resolveCredential({
-			env: input.env,
-			orgId: input.userId,
-			actor: null,
-			packageStamp: attestedPackageStamp(input.packageId),
-			baseUrl: getAppBaseUrl({ env: input.env }),
-			credential: {
-				use: 'webhook-secret',
-				name: input.secretName,
-				credentialId: input.credentialId ?? undefined,
-			},
-		}).pipe(
+		env: input.env,
+		orgId: input.userId,
+		actor: null,
+		packageStamp: attestedPackageStamp(input.packageId),
+		baseUrl: getAppBaseUrl({ env: input.env }),
+		credential: {
+			use: 'webhook-secret',
+			name: input.secretName,
+			credentialId: input.credentialId ?? undefined,
+		},
+	}).pipe(
 		Effect.map((resolved) =>
 			resolved.found && resolved.value
 				? { value: resolved.value, credentialId: resolved.credentialId }
@@ -268,10 +268,10 @@ export const mintPackageOwnedWebhookHmacCiphertext = Effect.fn(
 }): Effect.fn.Return<{ plaintext: string; encrypted: string }, unknown> {
 	const plaintext = yield* generateWebhookUrlSecret()
 	const encrypted = yield* encryptWebhookHmacSecret(
-			input.env,
-			plaintext,
-			userWebhookHmacSecretContext(input.userId, input.endpointId),
-		)
+		input.env,
+		plaintext,
+		userWebhookHmacSecretContext(input.userId, input.endpointId),
+	)
 	return { plaintext, encrypted }
 })
 
@@ -311,19 +311,19 @@ export const resolveHmacCiphertextForMint = Effect.fn(
 	}
 
 	const resolved = yield* resolveCredential({
-			env: input.env,
-			orgId: input.userId,
-			actor: input.request,
-			packageStamp: attestedPackageStamp(input.packageId),
-			baseUrl: input.baseUrl,
-			credential: { use: 'webhook-secret', name: secretName },
-		})
+		env: input.env,
+		orgId: input.userId,
+		actor: input.request,
+		packageStamp: attestedPackageStamp(input.packageId),
+		baseUrl: input.baseUrl,
+		credential: { use: 'webhook-secret', name: secretName },
+	})
 	if (!resolved.found || !resolved.value) return undefined
 	const value = resolved.value
 
 	return yield* encryptWebhookHmacSecret(
-			input.env,
-			value,
-			userWebhookHmacSecretContext(input.userId, input.endpointId),
-		)
+		input.env,
+		value,
+		userWebhookHmacSecretContext(input.userId, input.endpointId),
+	)
 })

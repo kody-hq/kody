@@ -112,7 +112,10 @@ export const declinePendingInviteLink = createServerFn({ method: 'POST' })
 					Effect.gen(function* () {
 						return resultWithRedirect(
 							requireOperationResult(
-								yield* declineWebsiteInviteLink({ ...context, linkId: data.id }),
+								yield* declineWebsiteInviteLink({
+									...context,
+									linkId: data.id,
+								}),
 							),
 						)
 					}),

@@ -70,11 +70,11 @@ export const loadAccountPage = createServerFn({ method: 'GET' })
 				pageUrl.pathname = '/account'
 				pageUrl.search = search
 				const user = yield* requireAuthenticatedPageUser(request, appEnv, {
-						redirectTo: accountReturnLocation(
-							request,
-							pageUrl.pathname + pageUrl.search,
-						),
-					})
+					redirectTo: accountReturnLocation(
+						request,
+						pageUrl.pathname + pageUrl.search,
+					),
+				})
 				if (user instanceof Response) {
 					const cookie = user.headers.get('Set-Cookie')
 					if (cookie) setResponseHeader('Set-Cookie', cookie)
@@ -90,28 +90,28 @@ export const loadAccountPage = createServerFn({ method: 'GET' })
 						[
 							loadAccountProfileData(user, appEnv),
 							loadAccountConnectionsData({
-									env: appEnv,
-									userId: user.userId,
-								}),
+								env: appEnv,
+								userId: user.userId,
+							}),
 							loadOnboardingData({
-									env: appEnv,
-									requestUrl: pageUrl.href,
-									personId: personalOrgId(user.mcpUser.userId),
-									username: user.username,
-									emailVerified: user.emailVerified,
-								}),
+								env: appEnv,
+								requestUrl: pageUrl.href,
+								personId: personalOrgId(user.mcpUser.userId),
+								username: user.username,
+								emailVerified: user.emailVerified,
+							}),
 						],
 						{ concurrency: 'unbounded' },
 					)
 				if (user.emailVerified)
 					onboarding.checklist = yield* loadChecklist(
-							appEnv,
-							personalOrgIdForPerson(user.mcpUser),
-							personalOrgId(user.mcpUser.userId),
-							user.username,
-							onboarding.hasMcpClient,
-							{ hasSecondMcpClient: onboarding.hasSecondMcpClient },
-						)
+						appEnv,
+						personalOrgIdForPerson(user.mcpUser),
+						personalOrgId(user.mcpUser.userId),
+						user.username,
+						onboarding.hasMcpClient,
+						{ hasSecondMcpClient: onboarding.hasSecondMcpClient },
+					)
 				const payloads = { accountProfile, accountConnections, onboarding }
 				// Profile, Security and Data share this resource, but own distinct route heads.
 				return { payloads }

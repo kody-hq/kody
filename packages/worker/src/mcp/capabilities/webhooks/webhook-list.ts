@@ -57,13 +57,13 @@ export const webhookListCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				const { webhooks, orphanedEndpoints } = yield* listWebhooksForUser({
-							env: ctx.env,
-							request: requireMcpRequest(ctx.callerContext),
-							baseUrl: ctx.callerContext.baseUrl,
-							userId: ownerIdFromCaller(ctx.callerContext),
-							packageId: args.packageId,
-							kodyId: args.kodyId,
-						})
+					env: ctx.env,
+					request: requireMcpRequest(ctx.callerContext),
+					baseUrl: ctx.callerContext.baseUrl,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					packageId: args.packageId,
+					kodyId: args.kodyId,
+				})
 				return {
 					webhooks: webhooks.map(toListedWebhookCapability),
 					orphaned_endpoints: orphanedEndpoints.map(

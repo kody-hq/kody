@@ -73,11 +73,11 @@ const findSavedPackageForSlug = Effect.fn(
 	'community.package-url.findSavedPackageForSlug',
 )(function* (input: { db: D1Database; ownerUserId: string; slug: string }) {
 	const savedPackage = yield* resolveSavedPackageRef(input.db, {
-			userId: input.ownerUserId,
-			ref: input.slug,
-			match: 'slug',
-			followRedirects: true,
-		})
+		userId: input.ownerUserId,
+		ref: input.slug,
+		match: 'slug',
+		followRedirects: true,
+	})
 	if (!savedPackage) return null
 	return {
 		savedPackage,
@@ -141,9 +141,9 @@ export const resolveCommunityPackageUrl = Effect.fn(
 
 	{
 		const identity = yield* findPublicOwnerIdentityByHandle({
-				db: input.db,
-				handle: username,
-			})
+			db: input.db,
+			handle: username,
+		})
 		if (identity) {
 			const { listingAtSlug, found } = yield* findListingAndSavedPackageForSlug(
 				{
@@ -193,9 +193,9 @@ export const resolvePackagePageUrl = Effect.fn(
 
 	{
 		const identity = yield* findPublicOwnerIdentityByHandle({
-				db: input.db,
-				handle: username,
-			})
+			db: input.db,
+			handle: username,
+		})
 		if (identity) {
 			const ownerUserId = identity.ownerId
 			const { listingAtSlug, found } = yield* findListingAndSavedPackageForSlug(
@@ -219,9 +219,9 @@ export const resolvePackagePageUrl = Effect.fn(
 					: null)
 			if (!savedPackage && listing) {
 				savedPackage = yield* getSavedPackageById(input.db, {
-						userId: ownerUserId,
-						packageId: listing.packageId,
-					})
+					userId: ownerUserId,
+					packageId: listing.packageId,
+				})
 			}
 			const packageId = savedPackage?.id ?? listing?.packageId
 			if (packageId) {

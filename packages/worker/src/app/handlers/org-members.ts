@@ -216,12 +216,12 @@ export const setOrganizationMemberRole = Effect.fn(
 	orgSlug?: string
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'member:write',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'member:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -238,7 +238,11 @@ export const setOrganizationMemberRole = Effect.fn(
 			400,
 		)
 	}
-	const membership = yield* getLiveOrgMembership(env.APP_DB, access.org.id, userId)
+	const membership = yield* getLiveOrgMembership(
+		env.APP_DB,
+		access.org.id,
+		userId,
+	)
 	if (!membership) {
 		return operationResult(
 			{
@@ -272,19 +276,19 @@ export const setOrganizationMemberRole = Effect.fn(
 	const outcome1 = yield* Effect.gen(function* () {
 		if (role === 'owner' && membership.role !== 'owner') {
 			yield* assertCanAcceptFreeOrgOwnership({
-						db: env.APP_DB,
-						orgId: access.org.id,
-						userId,
-					})
+				db: env.APP_DB,
+				orgId: access.org.id,
+				userId,
+			})
 		}
 		yield* updateOrgMemberRole({
-					db: env.APP_DB,
-					orgId: access.org.id,
-					userId,
-					audit: orgAuditWriterFromRequest(env, user.request),
-					role,
-					protectLastOwner: demotingOwner,
-				})
+			db: env.APP_DB,
+			orgId: access.org.id,
+			userId,
+			audit: orgAuditWriterFromRequest(env, user.request),
+			role,
+			protectLastOwner: demotingOwner,
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -303,10 +307,10 @@ export const setOrganizationMemberRole = Effect.fn(
 	if (outcome1) return outcome1.value
 	if (seatRole(membership.role) !== seatRole(role)) {
 		yield* syncSeatsAfterMembershipChange({
-					db: env.APP_DB,
-					env,
-					orgId: access.org.id,
-				})
+			db: env.APP_DB,
+			env,
+			orgId: access.org.id,
+		})
 	}
 	return operationResult({ ok: true as const })
 })
@@ -326,12 +330,12 @@ export const removeOrganizationMember = Effect.fn(
 	orgSlug?: string
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'member:delete',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'member:delete',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -347,7 +351,11 @@ export const removeOrganizationMember = Effect.fn(
 			400,
 		)
 	}
-	const membership = yield* getLiveOrgMembership(env.APP_DB, access.org.id, userId)
+	const membership = yield* getLiveOrgMembership(
+		env.APP_DB,
+		access.org.id,
+		userId,
+	)
 	if (!membership) {
 		return operationResult(
 			{
@@ -381,12 +389,12 @@ export const removeOrganizationMember = Effect.fn(
 		yield* Effect.gen(function* () {
 			const argument1 = new Date(yield* Clock.currentTimeMillis)
 			return yield* onMemberSoftRemoved({
-						env,
-						orgId: access.org.id,
-						userId,
-						deletedAt: argument1.toISOString(),
-						audit: orgAuditWriterFromRequest(env, user.request),
-					})
+				env,
+				orgId: access.org.id,
+				userId,
+				deletedAt: argument1.toISOString(),
+				audit: orgAuditWriterFromRequest(env, user.request),
+			})
 		})
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -406,10 +414,10 @@ export const removeOrganizationMember = Effect.fn(
 	if (outcome2) return outcome2.value
 	if (seatRole(membership.role)) {
 		yield* syncSeatsAfterMembershipChange({
-					db: env.APP_DB,
-					env,
-					orgId: access.org.id,
-				})
+			db: env.APP_DB,
+			env,
+			orgId: access.org.id,
+		})
 	}
 	return operationResult({ ok: true as const })
 })
@@ -432,12 +440,12 @@ export const inviteOrganizationMember = Effect.fn(
 	orgSlug?: string
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'member:write',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'member:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -493,16 +501,16 @@ export const inviteOrganizationMember = Effect.fn(
 	const token = generateInviteToken()
 	const tokenHash = yield* sha256Hex(token)
 	const created = yield* createInvite({
-				db: env.APP_DB,
-				orgId: access.org.id,
-				kind: 'membership',
-				role,
-				inviteeEmail,
-				inviteeUsername,
-				invitedByUserId: user.mcpUser.userId,
-				tokenHash,
-				audit: orgAuditWriterFromRequest(env, user.request),
-			})
+		db: env.APP_DB,
+		orgId: access.org.id,
+		kind: 'membership',
+		role,
+		inviteeEmail,
+		inviteeUsername,
+		invitedByUserId: user.mcpUser.userId,
+		tokenHash,
+		audit: orgAuditWriterFromRequest(env, user.request),
+	})
 	return operationResult({
 		ok: true as const,
 		invite: {
@@ -540,12 +548,12 @@ export const createOrganizationInviteLink = Effect.fn(
 	orgSlug?: string
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'member:write',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'member:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -609,18 +617,18 @@ export const createOrganizationInviteLink = Effect.fn(
 	const tokenHash = yield* hashInviteLinkToken(token)
 	return yield* Effect.gen(function* () {
 		const created = yield* createOrgInviteLink({
-					db: env.APP_DB,
-					orgId: access.org.id,
-					target: { kind: 'membership', role },
-					createdByUserId: user.mcpUser.userId,
-					tokenHash,
-					allowedEmailDomains,
-					teamIds,
-					label,
-					maxUses,
-					expiresAt,
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+			db: env.APP_DB,
+			orgId: access.org.id,
+			target: { kind: 'membership', role },
+			createdByUserId: user.mcpUser.userId,
+			tokenHash,
+			allowedEmailDomains,
+			teamIds,
+			label,
+			maxUses,
+			expiresAt,
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 		return operationResult({
 			ok: true as const,
 			inviteLink: {
@@ -666,12 +674,12 @@ export const revokeOrganizationInviteLink = Effect.fn(
 	orgSlug?: string
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'member:write',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'member:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -694,11 +702,11 @@ export const revokeOrganizationInviteLink = Effect.fn(
 	}
 	const outcome4 = yield* Effect.gen(function* () {
 		yield* revokeOrgInviteLink({
-					db: env.APP_DB,
-					orgId: access.org.id,
-					linkId,
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+			db: env.APP_DB,
+			orgId: access.org.id,
+			linkId,
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -734,12 +742,12 @@ export const revokeOrganizationMemberInvite = Effect.fn(
 	inviteId: string
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'member:write',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'member:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -750,10 +758,10 @@ export const revokeOrganizationMemberInvite = Effect.fn(
 	const inviteId = typeof inviteIdInput === 'string' ? inviteIdInput.trim() : ''
 	const invite = inviteId
 		? yield* getInviteById({
-						db: env.APP_DB,
-						orgId: access.org.id,
-						inviteId,
-					})
+				db: env.APP_DB,
+				orgId: access.org.id,
+				inviteId,
+			})
 		: null
 	if (!invite || invite.kind !== 'membership') {
 		return operationResult(
@@ -784,11 +792,11 @@ export const revokeOrganizationMemberInvite = Effect.fn(
 	}
 	const outcome5 = yield* Effect.gen(function* () {
 		yield* markInviteRevoked({
-					db: env.APP_DB,
-					orgId: access.org.id,
-					inviteId: invite.id,
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+			db: env.APP_DB,
+			orgId: access.org.id,
+			inviteId: invite.id,
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

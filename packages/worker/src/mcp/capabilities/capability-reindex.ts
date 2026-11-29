@@ -33,12 +33,12 @@ export const reindexCapabilityVectors = Effect.fn(
 		}))
 
 	return yield* reindexVectorCandidateList({
-			env,
-			index,
-			kind: 'builtin capability',
-			candidates,
-			afterId: options?.afterId,
-			deadlineMs: options?.deadlineMs,
-			force: options?.force,
-		})
+		env,
+		index,
+		kind: 'builtin capability',
+		candidates,
+		afterId: options?.afterId,
+		deadlineMs: options?.deadlineMs,
+		force: options?.force,
+	})
 })

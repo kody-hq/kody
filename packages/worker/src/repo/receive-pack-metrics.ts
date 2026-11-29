@@ -159,22 +159,22 @@ export const recordReceivePackMetrics = Effect.fn(
 	yield* Effect.all(
 		[
 			recordUsage(input.env, {
-					userId: input.ownerId,
-					eventType: 'git_push',
-					entityId: metrics.path,
-					durationMs: metrics.durationMs,
-					outcome: metrics.outcome.kind === 'ok' ? 'success' : 'error',
-					errorName: metrics.outcome.errorName,
-					waitMs: metrics.waitMs,
-					queueDepth: metrics.queueDepth,
-					attempts: metrics.attempts,
-				}),
+				userId: input.ownerId,
+				eventType: 'git_push',
+				entityId: metrics.path,
+				durationMs: metrics.durationMs,
+				outcome: metrics.outcome.kind === 'ok' ? 'success' : 'error',
+				errorName: metrics.outcome.errorName,
+				waitMs: metrics.waitMs,
+				queueDepth: metrics.queueDepth,
+				attempts: metrics.attempts,
+			}),
 			evaluation
 				? recordRepoPushOwnersFlagExposure({
-							env: input.env,
-							ownerId: input.ownerId,
-							evaluation,
-						})
+						env: input.env,
+						ownerId: input.ownerId,
+						evaluation,
+					})
 				: Effect.void,
 		],
 		{ concurrency: 'unbounded' },

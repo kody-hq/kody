@@ -16,16 +16,16 @@ export function createProviderMarkLogoHandler(env: Env) {
 		runEdge(
 			Effect.gen(function* () {
 				const mark = yield* getPlatformProviderMarkBySlug({
-							db: env.APP_DB,
-							slug: params.slug,
-						})
+					db: env.APP_DB,
+					slug: params.slug,
+				})
 				if (!mark?.logoKey) {
 					return new Response('Not found', { status: 404 as const })
 				}
 				const logo = yield* loadFittedProviderMarkLogo({
-							env,
-							mark,
-						})
+					env,
+					mark,
+				})
 				if (!logo) {
 					return new Response('Not found', { status: 404 as const })
 				}

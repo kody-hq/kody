@@ -60,12 +60,12 @@ export const waitingSummaryCapability = defineDomainCapability(
 				const user = requireMcpUser(ctx.callerContext)
 				const origin = ctx.callerContext.baseUrl.replace(/\/+$/, '')
 				const items = yield* deriveWaitingItemsForStableUser({
-						env: ctx.env,
-						personId: user.userId,
-						orgId: ctx.callerContext.request?.org.id ?? null,
-						email: user.email,
-						waitUntil: ctx.waitUntil,
-					})
+					env: ctx.env,
+					personId: user.userId,
+					orgId: ctx.callerContext.request?.org.id ?? null,
+					email: user.email,
+					waitUntil: ctx.waitUntil,
+				})
 				const orgSlug =
 					ctx.callerContext.request?.org.slug?.trim() ||
 					user.username?.trim() ||

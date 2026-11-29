@@ -118,12 +118,12 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 				if (parsed.kind !== 'account-files') {
 					const request = original
 					const target = yield* resolveCommunityFilesRoute({
-							env: bindings,
-							resource: parsed,
-							pathname: url.pathname,
-							queryRef: data.queryRef,
-							request,
-						})
+						env: bindings,
+						resource: parsed,
+						pathname: url.pathname,
+						queryRef: data.queryRef,
+						request,
+					})
 					if (!target || target.kind === 'invalid-path')
 						return yield* Effect.fail(notFound())
 					if (target.kind === 'no_access') {
@@ -162,29 +162,33 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 					const payload =
 						target.kind === 'package'
 							? yield* loadAccessiblePackageFilesData({
-										env: bindings,
-										request,
-										username: target.username,
-										kodyId: target.kodyId,
-										selectedPath: target.selectedPath,
-										ref: target.ref,
-										installOrg,
-									})
+									env: bindings,
+									request,
+									username: target.username,
+									kodyId: target.kodyId,
+									selectedPath: target.selectedPath,
+									ref: target.ref,
+									installOrg,
+								})
 							: yield* loadListingFilesData({
-										env: bindings,
-										request,
-										listingId: target.listingId,
-										packagePath: target.packagePath,
-										selectedPath: target.selectedPath,
-										ref: target.ref,
-										installOrg,
-									})
+									env: bindings,
+									request,
+									listingId: target.listingId,
+									packagePath: target.packagePath,
+									selectedPath: target.selectedPath,
+									ref: target.ref,
+									installOrg,
+								})
 					if (!payload) return yield* Effect.fail(notFound())
 					const { packageSkillReadReceipt } = yield* loadServerModule(
 						'#app/package-skill-reads.ts',
 						() => import('#app/package-skill-reads.ts'),
 					)
-					payload.skillRead = yield* packageSkillReadReceipt(bindings, request, payload)
+					payload.skillRead = yield* packageSkillReadReceipt(
+						bindings,
+						request,
+						payload,
+					)
 					return {
 						kind: 'page' as const,
 						data: payload,
@@ -204,8 +208,8 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 				if (path == null) return yield* Effect.fail(notFound())
 				const request = original
 				const user = yield* requireAuthenticatedPageUser(request, bindings, {
-						redirectTo: data.location,
-					})
+					redirectTo: data.location,
+				})
 				if (user instanceof Response) {
 					const cookie = user.headers.get('Set-Cookie')
 					if (cookie) setResponseHeader('Set-Cookie', cookie)
@@ -216,22 +220,25 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 						}),
 					)
 				}
-				const saved = yield* getSavedPackageByIdInAnyOrg(bindings.APP_DB, parsed.packageId)
+				const saved = yield* getSavedPackageByIdInAnyOrg(
+					bindings.APP_DB,
+					parsed.packageId,
+				)
 				if (
 					!saved ||
 					!(yield* viewerCanReadSavedPackage({
-							env: bindings,
-							viewer: user.mcpUser,
-							ownerId: saved.userId,
-							packageId: saved.id,
-						}))
+						env: bindings,
+						viewer: user.mcpUser,
+						ownerId: saved.userId,
+						packageId: saved.id,
+					}))
 				)
 					return yield* Effect.fail(notFound())
 				const binding = yield* loadOrgBindingForOrg(
-						bindings.APP_DB,
-						user.mcpUser.userId,
-						saved.userId,
-					)
+					bindings.APP_DB,
+					user.mcpUser.userId,
+					saved.userId,
+				)
 				setResponseHeader('Cache-Control', 'private, no-store')
 				return yield* Effect.fail(
 					redirect({
@@ -300,13 +307,13 @@ export const loadWorkspaceRepoFiles = createServerFn({ method: 'GET' })
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				setResponseHeader('Cache-Control', 'private, no-store')
 				const payload = yield* loadAccessiblePackageFilesData({
-						env: bindings,
-						request: getRequest(),
-						username: data.username,
-						kodyId: data.kodyId,
-						selectedPath: path,
-						ref: data.ref,
-					})
+					env: bindings,
+					request: getRequest(),
+					username: data.username,
+					kodyId: data.kodyId,
+					selectedPath: path,
+					ref: data.ref,
+				})
 				if (!payload) return yield* Effect.fail(notFound())
 				return {
 					paths: payload.paths,

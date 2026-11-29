@@ -103,9 +103,9 @@ export const decidePackageAppOauthConsent = createServerFn({ method: 'POST' })
 								{ concurrency: 'unbounded' },
 							)
 						const limit = yield* checkAuthRateLimit(
-								env,
-								`auth:ip:${getRequestIp(request) ?? 'unknown'}`,
-							)
+							env,
+							`auth:ip:${getRequestIp(request) ?? 'unknown'}`,
+						)
 						if (!limit.allowed) {
 							setResponseStatus(429)
 							setResponseHeader(

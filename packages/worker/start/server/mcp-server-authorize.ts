@@ -56,10 +56,10 @@ export const loadMcpServerAuthorizePage = createServerFn({ method: 'GET' })
 				)
 				const { bindings, request } = yield* loadPersonalCollection(pathname)
 				const result = yield* loadMcpServerAuthorizeData({
-						env: bindings,
-						request,
-						params: data,
-					})
+					env: bindings,
+					request,
+					params: data,
+				})
 				if (result.kind === 'signed-out')
 					return yield* Effect.fail(
 						redirect({

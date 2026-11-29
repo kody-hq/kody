@@ -90,18 +90,18 @@ export const deliverSessionCategoryMerged = Effect.fn(
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	return yield* dispatchAdminPackageSubscriptionEvent({
-			env: input.env,
-			baseUrl: getAppBaseUrl({ env: input.env }),
-			topic: sessionCategoryMergedTopic,
-			getParams: () => input.event as Record<string, unknown>,
-			source: 'session-analytics',
-			buildIdempotencyKey: (savedPackage) =>
-				`${sessionCategoryMergedTopic}:${input.event.from.id}:${savedPackage.id}`,
-			actorTokenId: sessionCategoryMergedActorTokenId,
-			retryDiscoveryFailures: true,
-			retryInvocationInfrastructureFailures: true,
-			waitUntil: input.waitUntil,
-		})
+		env: input.env,
+		baseUrl: getAppBaseUrl({ env: input.env }),
+		topic: sessionCategoryMergedTopic,
+		getParams: () => input.event as Record<string, unknown>,
+		source: 'session-analytics',
+		buildIdempotencyKey: (savedPackage) =>
+			`${sessionCategoryMergedTopic}:${input.event.from.id}:${savedPackage.id}`,
+		actorTokenId: sessionCategoryMergedActorTokenId,
+		retryDiscoveryFailures: true,
+		retryInvocationInfrastructureFailures: true,
+		waitUntil: input.waitUntil,
+	})
 })
 
 /**

@@ -132,11 +132,11 @@ export const loadDevicePage = createServerFn({ method: 'GET' })
 					return { kind: 'enter', userCode: null, error }
 				}
 				const lookup = yield* lookupDeviceAuthorization({
-						request,
-						env,
-						user: { personId: user.mcpUser.userId, email: user.email },
-						userCode,
-					})
+					request,
+					env,
+					user: { personId: user.mcpUser.userId, email: user.email },
+					userCode,
+				})
 				if (lookup.kind === 'package_app') {
 					// App visitor sign-ins are approved on that app's consent screen.
 					const consent = new URL('/oauth/package-app/authorize', request.url)

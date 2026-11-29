@@ -40,9 +40,7 @@ export const loadDesktopLogin = createServerFn({ method: 'GET' })
 				const env = getStartRequestEnv()
 				const request = getRequest()
 				setAuthSessionSecret(env.COOKIE_SECRET)
-				if (
-					!(yield* readAuthenticatedAppUser(request, env))
-				) {
+				if (!(yield* readAuthenticatedAppUser(request, env))) {
 					const returnTo = `/desktop/login?${new URLSearchParams(data)}`
 					return yield* Effect.fail(
 						redirect({
@@ -211,22 +209,22 @@ export const desktopSessionHttp = Effect.fn('desktop-auth.desktopSessionHttp')(
 			return reject()
 		setAuthSessionSecret(env.COOKIE_SECRET)
 		const cookie = yield* createAuthCookie(
-				{
-					stableUserId: grant.person_id,
-					email: user.email,
-					rememberMe: grant.remember_me === 1,
-				},
-				isSecureRequest(request),
-			)
-		yield* logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'login',
-				result: 'success',
+			{
+				stableUserId: grant.person_id,
 				email: user.email,
-				ip: getRequestIp(request) ?? undefined,
-				path: '/desktop/session',
-			})
+				rememberMe: grant.remember_me === 1,
+			},
+			isSecureRequest(request),
+		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'login',
+			result: 'success',
+			email: user.email,
+			ip: getRequestIp(request) ?? undefined,
+			path: '/desktop/session',
+		})
 		return new Response(null, {
 			status: 204,
 			headers: { ...headers, 'Set-Cookie': cookie },

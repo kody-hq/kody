@@ -39,17 +39,23 @@ export const settleFailedPublishRebuild = Effect.fn(
 	unknown
 > {
 	yield* clearPublishedPublishChecksVersion({
-			env: input.env,
-			sourceId: input.sourceId,
-			publishedCommit: input.failedCommit,
-		})
+		env: input.env,
+		sourceId: input.sourceId,
+		publishedCommit: input.failedCommit,
+	})
 	const sourceKey = { id: input.sourceId, userId: input.ownerUserId }
-	let restoredCommit = yield* revertEntitySourcePublishedCommit(input.env.APP_DB, {
+	let restoredCommit = yield* revertEntitySourcePublishedCommit(
+		input.env.APP_DB,
+		{
 			...sourceKey,
 			failedCommit: input.failedCommit,
-		})
+		},
+	)
 	if (!restoredCommit) {
-		const current = yield* getEntitySourceByIdForUser(input.env.APP_DB, sourceKey)
+		const current = yield* getEntitySourceByIdForUser(
+			input.env.APP_DB,
+			sourceKey,
+		)
 		if (current?.published_commit === input.failedCommit) {
 			return { status: 'unchanged' }
 		}
@@ -60,14 +66,14 @@ export const settleFailedPublishRebuild = Effect.fn(
 		restoredCommit = builtCommit
 	}
 	yield* refreshSavedPackageProjection({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.ownerUserId,
-			packageId: input.packageId,
-			sourceId: input.sourceId,
-			rebuildArtifacts: false,
-			audit: null,
-		}).pipe(
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.ownerUserId,
+		packageId: input.packageId,
+		sourceId: input.sourceId,
+		rebuildArtifacts: false,
+		audit: null,
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.gen(function* () {
 				Sentry.captureException(error, {

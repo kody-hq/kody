@@ -199,11 +199,11 @@ export const loadOrgCreditsLedgerPage = Effect.fn(
 	unknown
 > {
 	const page = yield* listCreditLedgerPage({
-			db: input.db,
-			userId: input.orgId,
-			limit: input.limit ?? orgCreditsLedgerPageSize,
-			before: input.before,
-		})
+		db: input.db,
+		userId: input.orgId,
+		limit: input.limit ?? orgCreditsLedgerPageSize,
+		before: input.before,
+	})
 	let balanceAfter = page.balanceMicroUsd - page.newerAmountMicroUsd
 	const entries = page.entries.map((entry): OrgCreditsLedgerEntry => {
 		const row: OrgCreditsLedgerEntry = {
@@ -280,11 +280,7 @@ const loadOrgCreditsBudgets = Effect.fn(
 	const [settings, individual] = yield* Effect.all(
 		[
 			readOrgBudgetSettings(input.env.APP_DB, input.orgId),
-			readUserBudgetMicroUsd(
-					input.env.APP_DB,
-					input.orgId,
-					input.viewerUserId,
-				),
+			readUserBudgetMicroUsd(input.env.APP_DB, input.orgId, input.viewerUserId),
 		],
 		{ concurrency: 'unbounded' },
 	)
