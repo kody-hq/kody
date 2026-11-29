@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
@@ -66,18 +68,16 @@ function selectAutomaticMemories<
 	return selected
 }
 
-async function loadAutomaticMemories(input: {
+function automaticMemorySearchInput(input: {
 	env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'CAPABILITY_VECTOR_INDEX'>>
 	callerContext: McpCallerContext
 	userId: OwnerId
 	query: string
 	conversationId: string
 	limit?: number
-	acknowledgeSurfaced?: boolean
 	embedText?: EmbedTextFn
-	minVectorScore?: number
-}) {
-	const result = await searchMemoryRecords({
+}): Parameters<typeof searchMemoryRecords>[0] {
+	return {
 		env: input.env,
 		userId: input.userId,
 		// Auto-surface reads only the person's own personal org, which they own.
@@ -93,16 +93,20 @@ async function loadAutomaticMemories(input: {
 		limit: Math.max(input.limit ?? 5, automaticMemorySurfaceLimit * 2 + 1),
 		includeSuppressedInConversation: true,
 		...(input.embedText ? { embedText: input.embedText } : {}),
-	})
+	}
+}
+
+function summarizeAutomaticMemories(
+	result: Awaited<ReturnType<typeof searchMemoryRecords>>,
+	minVectorScore?: number,
+): MemoryToolSummary {
 	// Offline ranking uses a hash stand-in with no semantic similarity to floor.
 	const memories = selectAutomaticMemories(
 		result.matches,
-		input.minVectorScore === undefined || result.offline
-			? null
-			: input.minVectorScore,
+		minVectorScore === undefined || result.offline ? null : minVectorScore,
 	)
 	return {
-		memories,
+		memories: memories.map(toMemoryToolSummaryItem),
 		suppressedCount: result.suppressedCount,
 		retrievalQuery: result.query,
 	}
@@ -128,69 +132,70 @@ export async function loadRelevantMemoriesForTool(input: {
 	if (!userId) return null
 	const retrievalQuery = buildMemoryRetrievalQuery(input.memoryContext)
 	if (!retrievalQuery) return null
-	const result = await loadAutomaticMemories({
-		env: input.env,
-		callerContext: input.callerContext,
-		userId,
-		query: retrievalQuery,
-		conversationId: input.conversationId,
-		limit: input.limit,
-		acknowledgeSurfaced: input.acknowledgeSurfaced,
-		minVectorScore: searchMemorySurfaceMinVectorScore,
-		...(input.embedText ? { embedText: input.embedText } : {}),
-	})
-	return {
-		memories: result.memories.map(toMemoryToolSummaryItem),
-		suppressedCount: result.suppressedCount,
-		retrievalQuery: result.retrievalQuery,
-	}
+	const result = await searchMemoryRecords(
+		automaticMemorySearchInput({
+			env: input.env,
+			callerContext: input.callerContext,
+			userId,
+			query: retrievalQuery,
+			conversationId: input.conversationId,
+			limit: input.limit,
+			...(input.embedText ? { embedText: input.embedText } : {}),
+		}),
+	)
+	return summarizeAutomaticMemories(result, searchMemorySurfaceMinVectorScore)
 }
 
-export async function acknowledgeToolMemories(input: {
-	env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'CAPABILITY_VECTOR_INDEX'>>
-	callerContext: McpCallerContext
-	conversationId: string
-	memoryIds: Array<string>
-}) {
-	const userId = input.callerContext.user
-		? personalOrgIdForPerson(input.callerContext.user)
-		: null
-	if (!userId || input.memoryIds.length === 0) return
-	await acknowledgeSurfacedMemories({
-		env: input.env,
-		userId,
-		conversationId: input.conversationId,
-		memoryIds: input.memoryIds,
-	})
-}
+export const acknowledgeToolMemories = Effect.fn('mcp.acknowledgeToolMemories')(
+	function* (input: {
+		env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'CAPABILITY_VECTOR_INDEX'>>
+		callerContext: McpCallerContext
+		conversationId: string
+		memoryIds: Array<string>
+	}) {
+		const userId = input.callerContext.user
+			? personalOrgIdForPerson(input.callerContext.user)
+			: null
+		if (!userId || input.memoryIds.length === 0) return
+		yield* legacy('acknowledgeSurfacedMemories', () =>
+			acknowledgeSurfacedMemories({
+				env: input.env,
+				userId,
+				conversationId: input.conversationId,
+				memoryIds: input.memoryIds,
+			}),
+		)
+	},
+)
 
-export async function surfaceToolMemories(input: {
-	env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'CAPABILITY_VECTOR_INDEX'>>
-	callerContext: McpCallerContext
-	conversationId: string
-	retrievalQuery: string
-	limit?: number
-}) {
-	const userId = input.callerContext.user
-		? personalOrgIdForPerson(input.callerContext.user)
-		: null
-	if (!userId) return null
-	const retrievalQuery = input.retrievalQuery.trim()
-	if (!retrievalQuery) return null
-	const result = await loadAutomaticMemories({
-		env: input.env,
-		callerContext: input.callerContext,
-		userId,
-		query: retrievalQuery,
-		conversationId: input.conversationId,
-		limit: input.limit,
-	})
-	return {
-		memories: result.memories.map(toMemoryToolSummaryItem),
-		suppressedCount: result.suppressedCount,
-		retrievalQuery: result.retrievalQuery,
-	} satisfies MemoryToolSummary
-}
+export const surfaceToolMemories = Effect.fn('mcp.surfaceToolMemories')(
+	function* (input: {
+		env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'CAPABILITY_VECTOR_INDEX'>>
+		callerContext: McpCallerContext
+		conversationId: string
+		retrievalQuery: string
+		limit?: number
+	}) {
+		const userId = input.callerContext.user
+			? personalOrgIdForPerson(input.callerContext.user)
+			: null
+		if (!userId) return null
+		const retrievalQuery = input.retrievalQuery.trim()
+		if (!retrievalQuery) return null
+		const searchInput = automaticMemorySearchInput({
+			env: input.env,
+			callerContext: input.callerContext,
+			userId,
+			query: retrievalQuery,
+			conversationId: input.conversationId,
+			limit: input.limit,
+		})
+		const result = yield* legacy('searchMemoryRecords.automaticMemories', () =>
+			searchMemoryRecords(searchInput),
+		)
+		return summarizeAutomaticMemories(result)
+	},
+)
 
 export function buildMemoryRetrievalQuery(
 	input:

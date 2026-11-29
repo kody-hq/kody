@@ -173,13 +173,11 @@ function mockExecutor(
 	const spy = vi.spyOn(mcpExecutor, 'createExecuteExecutor').mockImplementation(
 		(input) =>
 			({
-				async execute(
-					source: unknown,
-					providers: Providers,
-					invocation?: unknown,
-				) {
-					calls.push({ source: String(source), providers, invocation, input })
-					return await respond(providers)
+				execute(source: unknown, providers: Providers, invocation?: unknown) {
+					return Effect.promise(() => {
+						calls.push({ source: String(source), providers, invocation, input })
+						return respond(providers)
+					})
 				},
 			}) as never,
 	)
@@ -1169,23 +1167,27 @@ export default async function main(params) { return { other: true, ...params } }
 	])
 
 	const mintFromRun = async (call: (typeof executor.calls)[number]) =>
-		await createStableDynamicWorkerId({
-			userId: ownerIdFromStored('user-1'),
-			storageContext: null,
-			workerOptions: {
-				...createDynamicWorkerCompatibilityOptions(),
-				mainModule: 'executor.js',
-				modules: {
-					...(call.input.modules as Record<string, string>),
-					'executor.js': await mcpExecutor.createExecutorModuleSource({
-						code: call.source,
-						providers: [{ name: 'kody', fns: {} }],
-						shadowGlobalThis: false,
-						timeoutMs: 1_000,
-					}),
+		await runEdge(
+			createStableDynamicWorkerId({
+				userId: ownerIdFromStored('user-1'),
+				storageContext: null,
+				workerOptions: {
+					...createDynamicWorkerCompatibilityOptions(),
+					mainModule: 'executor.js',
+					modules: {
+						...(call.input.modules as Record<string, string>),
+						'executor.js': await runEdge(
+							mcpExecutor.createExecutorModuleSource({
+								code: call.source,
+								providers: [{ name: 'kody', fns: {} }],
+								shadowGlobalThis: false,
+								timeoutMs: 1_000,
+							}),
+						),
+					},
 				},
-			},
-		})
+			}),
+		)
 	const ids = await Promise.all(executor.calls.map(mintFromRun))
 	expect(ids.slice(1, 3)).toEqual([ids[0], ids[0]])
 	expect(ids[3]).not.toBe(ids[0])

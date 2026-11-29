@@ -1,3 +1,12 @@
+// effect-edge: sandbox ToolDispatcher and host waitUntil callbacks
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
+import * as Exit from 'effect/Exit'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { createIntrinsicChangeDetectorSource } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
 import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
@@ -292,7 +301,7 @@ export type ClaimWorkerDayAttribution = Pick<
 export type ClaimWorkerDay = (
 	workerId: string,
 	attribution: ClaimWorkerDayAttribution,
-) => Promise<{ created: boolean }>
+) => Effect.Effect<{ created: boolean }, unknown>
 
 export type DynamicWorkerEvaluatePackageContext = {
 	packageId: string
@@ -402,53 +411,18 @@ function throwIfEvaluationDeadlineAborted(signal?: AbortSignal) {
 	throw new Error(executorSandboxTimeoutMessage)
 }
 
-async function waitHostEvaluationKeepAliveMs(ms: number) {
+function hostEvaluationKeepAlive() {
 	if (
 		typeof scheduler !== 'undefined' &&
 		typeof scheduler.wait === 'function'
 	) {
-		await scheduler.wait(ms)
-		return
+		return outbound(
+			'worker.scheduler.wait',
+			(signal) => scheduler.wait(hostEvaluationKeepAliveIntervalMs, { signal }),
+			{ timeout: 'Infinity' },
+		).pipe(Effect.forever, Effect.ignore)
 	}
-	await new Promise<void>((resolve) => {
-		setTimeout(resolve, ms)
-	})
-}
-
-/**
- * Abortable delay so a settled evaluate/timeout can stop the keepalive loop
- * without waiting out the full interval (important for short test budgets).
- */
-async function waitHostEvaluationKeepAliveInterval(
-	ms: number,
-	signal: AbortSignal,
-) {
-	if (signal.aborted) {
-		throw new DOMException('The operation was aborted.', 'AbortError')
-	}
-	await Promise.race([
-		waitHostEvaluationKeepAliveMs(ms),
-		new Promise<never>((_resolve, reject) => {
-			const onAbort = () => {
-				reject(new DOMException('The operation was aborted.', 'AbortError'))
-			}
-			signal.addEventListener('abort', onAbort, { once: true })
-			if (signal.aborted) onAbort()
-		}),
-	])
-}
-
-async function keepHostEvaluationRequestAlive(signal: AbortSignal) {
-	while (!signal.aborted) {
-		try {
-			await waitHostEvaluationKeepAliveInterval(
-				hostEvaluationKeepAliveIntervalMs,
-				signal,
-			)
-		} catch {
-			return
-		}
-	}
+	return Effect.sleep(hostEvaluationKeepAliveIntervalMs).pipe(Effect.forever)
 }
 
 /**
@@ -467,116 +441,91 @@ async function keepHostEvaluationRequestAlive(signal: AbortSignal) {
  * deadline can fire, cancels JobManager's HOST RPC, and leaves the scheduled
  * run stranded as `running` (KODY-AB).
  */
-export async function raceWithHostEvaluationDeadline<T>(
+export const raceWithHostEvaluationDeadline = Effect.fn(
+	'mcp.raceWithHostEvaluationDeadline',
+)(function* <T>(
 	evaluate: (signal: AbortSignal) => Promise<T>,
 	timeoutMs: number,
 	externalSignal?: AbortSignal,
-): Promise<T> {
+): Effect.fn.Return<T, unknown> {
+	const controller = new AbortController()
+	const evaluation = legacy('dynamicWorker.evaluate', () =>
+		evaluate(controller.signal),
+	)
 	if (
 		!externalSignal &&
 		(!Number.isFinite(timeoutMs) || timeoutMs >= maxSupportedExecutorTimeoutMs)
 	) {
-		return await evaluate(new AbortController().signal)
+		return yield* evaluation
 	}
-	const controller = new AbortController()
-	const keepaliveController = new AbortController()
-	let timeoutId: ReturnType<typeof setTimeout> | undefined
-	let rejectDeadline: ((error: Error) => void) | undefined
-	const abortWith = (error: Error) => {
-		if (controller.signal.aborted) return
-		controller.abort(error)
-		rejectDeadline?.(error)
-	}
-	const onExternalAbort = () => {
-		const reason = externalSignal?.reason
-		// A caller disconnect must not be relabeled as the sandbox wall-clock
-		// timeout. Only a real Error reason (AbortError, or an upstream
-		// timeout) is forwarded; a bare abort is the inbound request ending.
-		if (reason instanceof Error) {
-			abortWith(reason)
-			return
-		}
-		abortWith(new DOMException(callerDisconnectedSandboxMessage, 'AbortError'))
-	}
-	const timeoutPromise = new Promise<never>((_resolve, reject) => {
-		rejectDeadline = reject
-		if (
-			Number.isFinite(timeoutMs) &&
-			timeoutMs < maxSupportedExecutorTimeoutMs
-		) {
-			timeoutId = setTimeout(
-				() =>
-					abortWith(
-						new HostEvaluationTimeoutError<T>(
-							createExecutorSandboxTimeoutMessage(timeoutMs),
+	const callerAbort = externalSignal
+		? Effect.callback<never, Error>((resume) => {
+				const onExternalAbort = () => {
+					const reason = externalSignal.reason
+					// A caller disconnect must not be relabeled as the sandbox wall-clock
+					// timeout. Only a real Error reason (AbortError, or an upstream
+					// timeout) is forwarded; a bare abort is the inbound request ending.
+					resume(
+						Effect.fail(
+							reason instanceof Error
+								? reason
+								: new DOMException(
+										callerDisconnectedSandboxMessage,
+										'AbortError',
+									),
+						),
+					)
+				}
+				if (externalSignal.aborted) {
+					onExternalAbort()
+					return
+				}
+				externalSignal.addEventListener('abort', onExternalAbort, {
+					once: true,
+				})
+				return Effect.sync(() =>
+					externalSignal.removeEventListener('abort', onExternalAbort),
+				)
+			})
+		: Effect.never
+	const timeout =
+		Number.isFinite(timeoutMs) && timeoutMs < maxSupportedExecutorTimeoutMs
+			? Effect.sleep(Math.max(1, timeoutMs)).pipe(
+					Effect.andThen(
+						Effect.fail(
+							new HostEvaluationTimeoutError<T>(
+								createExecutorSandboxTimeoutMessage(timeoutMs),
+							),
 						),
 					),
-				Math.max(1, timeoutMs),
-			)
-		}
-		if (externalSignal) {
-			externalSignal.addEventListener('abort', onExternalAbort, { once: true })
-			if (externalSignal.aborted) onExternalAbort()
-		}
-	})
-	const evaluationPromise = Promise.resolve().then(
-		async () => await evaluate(controller.signal),
-	)
-	const keepalivePromise = keepHostEvaluationRequestAlive(
-		keepaliveController.signal,
-	)
-	try {
-		return await Promise.race([evaluationPromise, timeoutPromise])
-	} catch (error) {
-		if (error instanceof HostEvaluationTimeoutError) {
-			const drained = await settleWithin(
-				evaluationPromise,
-				hostEvaluationDrainGraceMs,
-			)
-			if (drained.status === 'fulfilled') {
-				error.evaluationResult = drained.value
-			}
-		}
-		throw error
-	} finally {
-		keepaliveController.abort()
-		await settleWithin(keepalivePromise, hostEvaluationDrainGraceMs)
-		if (timeoutId !== undefined) {
-			clearTimeout(timeoutId)
-		}
-		externalSignal?.removeEventListener('abort', onExternalAbort)
-		rejectDeadline = undefined
-	}
-}
-
-async function settleWithin<T>(
-	promise: Promise<T>,
-	timeoutMs: number,
-): Promise<PromiseSettledResult<T> | { status: 'timed-out' }> {
-	let timeoutId: ReturnType<typeof setTimeout> | undefined
-	try {
-		return await Promise.race([
-			promise.then(
-				(value): PromiseFulfilledResult<T> => ({
-					status: 'fulfilled',
-					value,
-				}),
-				(reason): PromiseRejectedResult => ({
-					status: 'rejected',
-					reason,
-				}),
-			),
-			new Promise<{ status: 'timed-out' }>((resolve) => {
-				timeoutId = setTimeout(
-					() => resolve({ status: 'timed-out' }),
-					timeoutMs,
 				)
+			: Effect.never
+	const running = yield* Effect.forkChild(evaluation, {
+		startImmediately: true,
+	})
+	const keepalive = yield* Effect.forkChild(hostEvaluationKeepAlive(), {
+		startImmediately: true,
+	})
+	const deadline = Effect.raceFirst(callerAbort, timeout).pipe(
+		Effect.tapError((error) => Effect.sync(() => controller.abort(error))),
+	)
+	return yield* Effect.raceFirst(Fiber.join(running), deadline).pipe(
+		Effect.catch((error) =>
+			Effect.gen(function* () {
+				if (error instanceof HostEvaluationTimeoutError) {
+					const drained = yield* Effect.raceFirst(
+						Fiber.await(running),
+						Effect.sleep(hostEvaluationDrainGraceMs).pipe(Effect.as(null)),
+					)
+					if (drained && Exit.isSuccess(drained))
+						error.evaluationResult = drained.value
+				}
+				return yield* Effect.fail(error)
 			}),
-		])
-	} finally {
-		if (timeoutId !== undefined) clearTimeout(timeoutId)
-	}
-}
+		),
+		Effect.ensuring(Fiber.interrupt(keepalive)),
+	)
+})
 
 export function createNamedExecutionError(error: unknown) {
 	const message = getErrorMessage(error)
@@ -668,19 +617,30 @@ export function createKodyRemoteProxy(input: {
 					}
 					// The saved tool list can be older than the server. Kody asks
 					// the server once and calls the tool, or says it is unknown.
-					return async (args: unknown) =>
-						await input.callTool(kodyMcpUnlistedToolDispatchName, {
-							server: connectorName,
-							tool: capabilityName,
-							args,
-						})
+					return (args: unknown) =>
+						runEdge(
+							outbound(
+								'mcp.remote.callTool',
+								() =>
+									input.callTool(kodyMcpUnlistedToolDispatchName, {
+										server: connectorName,
+										tool: capabilityName,
+										args,
+									}),
+								{ timeout: 'Infinity' },
+							),
+						)
 				}
-				return async (args: unknown) => {
-					if (!connector.status.connected || connector.status.toolCount === 0) {
-						throw new Error(connector.status.unavailableMessage)
-					}
-					return await input.callTool(capability.dispatchName, args)
-				}
+				return (args: unknown) =>
+					runEdge(
+						!connector.status.connected || connector.status.toolCount === 0
+							? Effect.fail(new Error(connector.status.unavailableMessage))
+							: outbound(
+									'mcp.remote.callTool',
+									() => input.callTool(capability.dispatchName, args),
+									{ timeout: 'Infinity' },
+								),
+					)
 			},
 		)
 
@@ -794,11 +754,11 @@ export function createExecuteExecutor(input: {
 function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 	const modules = removeReservedExecutorModule(input.modules)
 	return {
-		async execute(
+		execute: Effect.fn('mcp.dynamicWorker.execute')(function* (
 			code: string,
 			providers: Array<ResolvedProvider>,
 			invocation?: DynamicWorkerEvaluateInvocation,
-		): Promise<ExecuteResultWithHostSideEffects> {
+		): Effect.fn.Return<ExecuteResultWithHostSideEffects, unknown> {
 			const sideEffects = createEvaluationSideEffectTracker()
 			const validationError = validateProviders(providers)
 			if (validationError) {
@@ -815,7 +775,10 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				providers,
 				invocation,
 			)
-			const normalizeCode = await loadNormalizeCode()
+			const normalizeCode = yield* legacy(
+				'loadNormalizeCode',
+				loadNormalizeCode,
+			)
 			const executorModule = createExecutorModule({
 				normalizedCode: normalizeCode(code),
 				providers,
@@ -832,7 +795,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				},
 				globalOutbound: input.globalOutbound,
 			}
-			const workerId = await createStableDynamicWorkerId({
+			const workerId = yield* createStableDynamicWorkerId({
 				userId: input.gatewayProps.userId,
 				storageContext: input.gatewayProps.storageContext,
 				workerOptions,
@@ -841,7 +804,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 			// Unique worker days bill on user-owned inputs only, so a Kody
 			// deploy that changes the harness reloads the isolate (new
 			// LOADER id) without billing unchanged user code again that day.
-			const billingWorkerId = await createDynamicWorkerBillingId({
+			const billingWorkerId = yield* createDynamicWorkerBillingId({
 				userId: input.gatewayProps.userId,
 				storageContext: input.gatewayProps.storageContext,
 				code,
@@ -855,20 +818,26 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				...(attributedPackageId ? { packageId: attributedPackageId } : {}),
 				...usageConnectionFieldsFromRequest(input.gatewayProps.request),
 			}
-			let claimedDay: Promise<{ created: boolean } | undefined>
+			let claimedDay: Effect.Effect<{ created: boolean } | undefined, unknown>
 			if (input.claimWorkerDay) {
-				claimedDay = Promise.resolve(
-					await input.claimWorkerDay(billingWorkerId, dayAttribution),
+				claimedDay = Effect.succeed(
+					yield* input.claimWorkerDay(billingWorkerId, dayAttribution),
 				)
 			} else {
-				claimedDay = recordUniqueDynamicWorkerDay({
-					env: input.usageEnv,
-					userId: input.gatewayProps.userId,
-					workerId: billingWorkerId,
-					surface: input.surface ?? 'execute',
-					...dayAttribution,
-				})
-				await runExecuteBookkeeping(
+				const claim = yield* Effect.forkDetach(
+					legacy('recordUniqueDynamicWorkerDay', () =>
+						recordUniqueDynamicWorkerDay({
+							env: input.usageEnv,
+							userId: input.gatewayProps.userId,
+							workerId: billingWorkerId,
+							surface: input.surface ?? 'execute',
+							...dayAttribution,
+						}),
+					),
+					{ startImmediately: true },
+				)
+				claimedDay = Fiber.join(claim)
+				yield* runExecuteBookkeeping(
 					claimedDay,
 					input.waitUntil,
 					'dynamic-worker-day-record-failed',
@@ -881,9 +850,9 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				evaluateInvocation.params,
 			)
 			const executionState = { active: true }
-			const startedAtMs = Date.now()
+			const startedAtMs = yield* Clock.currentTimeMillis
 			let outcome: 'success' | 'error' = 'success'
-			try {
+			return yield* Effect.gen(function* () {
 				const usageUserId = input.gatewayProps.userId
 				const usageTail =
 					usageUserId && input.createUsageTail
@@ -903,11 +872,10 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 							: workerOptions,
 					)
 					.getEntrypoint() as unknown as DynamicWorkerEntrypoint
-				let response: Awaited<ReturnType<DynamicWorkerEntrypoint['evaluate']>>
-				try {
-					response = await raceWithHostEvaluationDeadline(
-						async (signal) =>
-							await withDynamicWorkerEvaluationPermit(async () => {
+				const evaluation = yield* Effect.exit(
+					raceWithHostEvaluationDeadline(
+						(signal) =>
+							withDynamicWorkerEvaluationPermit(() => {
 								throwIfEvaluationDeadlineAborted(signal)
 								// Capture grants into dispatchers: sandbox → host
 								// capability RPC loses AsyncLocalStorage (same gap
@@ -942,16 +910,18 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 										input.createRunFetcher?.() ?? null,
 									)
 								return grantedSecretAuthorityPackageIds
-									? await runWithSecretAuthorityScope(
+									? runWithSecretAuthorityScope(
 											grantedSecretAuthorityPackageIds,
 											evaluate,
 										)
-									: await evaluate()
+									: evaluate()
 							}, signal),
 						input.timeout,
 						input.signal,
-					)
-				} catch (error) {
+					),
+				)
+				if (Exit.isFailure(evaluation)) {
+					const error = Cause.squash(evaluation.cause)
 					const message = getErrorMessage(error)
 					if (isExecutorSandboxTimeoutMessage(message)) {
 						outcome = 'error'
@@ -1012,8 +982,9 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 							sideEffects,
 						)
 					}
-					throw error
+					return yield* evaluation
 				}
+				const response = evaluation.value
 				noteSandboxFetchRecordFailures(
 					response.fetchRecordFailures,
 					sideEffects,
@@ -1041,82 +1012,106 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 					},
 					sideEffects,
 				)
-			} catch (error) {
-				outcome = 'error'
-				if (isTransientDurableObjectResetError(error)) {
-					return attachHostSideEffects(
-						{
-							result: undefined,
-							error: getErrorMessage(error),
-							logs: [],
-						},
-						sideEffects,
-					)
-				}
-				throw error
-			} finally {
-				executionState.active = false
-				const durationMs = Date.now() - startedAtMs
-				if (input.gatewayProps.userId) {
-					await runExecuteBookkeeping(
-						claimedDay.then(async (claimed) => {
-							if (!claimed) return
-							await recordDynamicWorkerInvoke({
-								env: input.usageEnv,
-								userId: input.gatewayProps.userId,
-								durationMs,
-								outcome,
-								surface: input.surface ?? 'execute',
-								cacheReuse: claimed.created ? 'miss' : 'hit',
-								codeChars,
-								paramsChars,
-								executeShape: input.executeShape,
-								...usageAttributionFieldsFromRequest(
-									input.gatewayProps.request,
+			}).pipe(
+				Effect.catchCause((cause) => {
+					outcome = 'error'
+					const error = Cause.squash(cause)
+					if (isTransientDurableObjectResetError(error)) {
+						return Effect.succeed(
+							attachHostSideEffects(
+								{
+									result: undefined,
+									error: getErrorMessage(error),
+									logs: [],
+								},
+								sideEffects,
+							),
+						)
+					}
+					return Effect.failCause(cause)
+				}),
+				Effect.ensuring(
+					Effect.gen(function* () {
+						executionState.active = false
+						const durationMs = (yield* Clock.currentTimeMillis) - startedAtMs
+						if (input.gatewayProps.userId) {
+							yield* runExecuteBookkeeping(
+								claimedDay.pipe(
+									Effect.flatMap((claimed) => {
+										if (!claimed) return Effect.void
+										return legacy('recordDynamicWorkerInvoke', () =>
+											recordDynamicWorkerInvoke({
+												env: input.usageEnv,
+												userId: input.gatewayProps.userId,
+												durationMs,
+												outcome,
+												surface: input.surface ?? 'execute',
+												cacheReuse: claimed.created ? 'miss' : 'hit',
+												codeChars,
+												paramsChars,
+												executeShape: input.executeShape,
+												...usageAttributionFieldsFromRequest(
+													input.gatewayProps.request,
+												),
+												waitUntil: input.waitUntil,
+											}),
+										)
+									}),
 								),
-								waitUntil: input.waitUntil,
-							})
-						}),
-						input.waitUntil,
-						'dynamic-worker-invoke-record-failed',
-					)
-				}
-				if (input.recordExecuteUsage !== false && input.gatewayProps.userId) {
-					await recordUsage(
-						input.usageEnv,
-						{
-							userId: input.gatewayProps.userId,
-							eventType: 'execute',
-							durationMs,
-							outcome,
-							surface: 'execute',
-							...usageAttributionFieldsFromRequest(input.gatewayProps.request),
-							...(input.executeShape
-								? { executeShape: input.executeShape }
-								: {}),
-						},
-						{ waitUntil: input.waitUntil },
-					)
-				}
-			}
-		},
+								input.waitUntil,
+								'dynamic-worker-invoke-record-failed',
+							)
+						}
+						if (
+							input.recordExecuteUsage !== false &&
+							input.gatewayProps.userId
+						) {
+							yield* legacy('recordUsage.dynamicWorkerExecute', () =>
+								recordUsage(
+									input.usageEnv,
+									{
+										userId: input.gatewayProps.userId,
+										eventType: 'execute',
+										durationMs,
+										outcome,
+										surface: 'execute',
+										...usageAttributionFieldsFromRequest(
+											input.gatewayProps.request,
+										),
+										...(input.executeShape
+											? { executeShape: input.executeShape }
+											: {}),
+									},
+									{ waitUntil: input.waitUntil },
+								),
+							).pipe(Effect.orDie)
+						}
+					}),
+				),
+			)
+		}),
 	}
 }
 
-async function runExecuteBookkeeping(
-	work: Promise<unknown>,
+const runExecuteBookkeeping = Effect.fnUntraced(function* (
+	work: Effect.Effect<unknown, unknown>,
 	waitUntil: ((promise: Promise<unknown>) => void) | undefined,
 	warnKey: string,
 ) {
-	const tracked = work.catch((error: unknown) => {
-		console.warn(warnKey, error)
-	})
+	const tracked = work.pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(cause)
+				console.warn(warnKey, error)
+			}),
+		),
+	)
 	if (waitUntil) {
-		waitUntil(tracked)
+		waitUntil(runEdge(Effect.asVoid(tracked)))
 		return
 	}
-	await tracked
-}
+	yield* tracked
+})
 
 function validateProviders(providers: Array<ResolvedProvider>) {
 	const seenNames = new Set<string>()
@@ -1434,7 +1429,9 @@ function createExecutorModule(input: {
 	].join('\n')
 }
 
-export async function createExecutorModuleSource({
+export const createExecutorModuleSource = Effect.fn(
+	'mcp.createExecutorModuleSource',
+)(function* ({
 	code,
 	...input
 }: {
@@ -1444,12 +1441,12 @@ export async function createExecutorModuleSource({
 	timeoutMs: number
 	excludedHostname?: string
 }) {
-	const normalizeCode = await loadNormalizeCode()
+	const normalizeCode = yield* legacy('loadNormalizeCode', loadNormalizeCode)
 	return createExecutorModule({
 		...input,
 		normalizedCode: normalizeCode(code),
 	})
-}
+})
 
 function createProviderProxySource(provider: ResolvedProvider) {
 	if (provider.name === 'kody') {
@@ -1551,49 +1548,55 @@ export function createToolDispatchers(
 				)
 			}
 			rawNamesBySanitizedName.set(sanitizedName, name)
-			sanitizedFns[sanitizedName] = async (...rawArgs) => {
-				// Discard any sandbox-supplied authority field (GHSA-5fv3).
-				const { args } = takeSecretAuthorityFromCapabilityArgs(rawArgs)
-				const requestedPackageId = boundPackageId
-				return await runWithCapturedDynamicWorkerEvaluationContext(
-					capturedEvaluationContext,
-					async () => {
-						if (!executionState.active) {
-							throw new Error('Execution has already completed.')
-						}
-						if (
-							sideEffects &&
-							!isPlatformOnlyHostSideEffectProvider(provider.name)
-						) {
-							sideEffects.recordDispatcherAttempt()
-						}
-						const invoke = () =>
-							abortSignalToolNames.has(name) ? fn(...args, signal) : fn(...args)
-						// Mirror package-app callCapability: restore grants then
-						// stamp. Without grants, a peeled stamp installs an empty
-						// set and resolveCallerSecretAuthority fails closed.
-						const withStamp = () =>
-							runAsSandboxCall(
-								requestedPackageId
-									? null
-									: {
-											surface: 'hosted',
-											pattern: 'shared_capability',
-											loadedPackageIds: capturedGrantedPackageIds
-												? [...capturedGrantedPackageIds]
-												: null,
-										},
-								() => runWithCurrentSecretAuthority(requestedPackageId, invoke),
-							)
-						return capturedGrantedPackageIds
-							? await runWithSecretAuthorityScope(
-									capturedGrantedPackageIds,
-									withStamp,
-								)
-							: await withStamp()
-					},
+			sanitizedFns[sanitizedName] = (...rawArgs) =>
+				runEdge(
+					legacy('runWithCapturedDynamicWorkerEvaluationContext', () => {
+						// Discard any sandbox-supplied authority field (GHSA-5fv3).
+						const { args } = takeSecretAuthorityFromCapabilityArgs(rawArgs)
+						const requestedPackageId = boundPackageId
+						return runWithCapturedDynamicWorkerEvaluationContext(
+							capturedEvaluationContext,
+							() => {
+								if (!executionState.active) {
+									throw new Error('Execution has already completed.')
+								}
+								if (
+									sideEffects &&
+									!isPlatformOnlyHostSideEffectProvider(provider.name)
+								) {
+									sideEffects.recordDispatcherAttempt()
+								}
+								const invoke = () =>
+									abortSignalToolNames.has(name)
+										? fn(...args, signal)
+										: fn(...args)
+								// Mirror package-app callCapability: restore grants then
+								// stamp. Without grants, a peeled stamp installs an empty
+								// set and resolveCallerSecretAuthority fails closed.
+								const withStamp = () =>
+									runAsSandboxCall(
+										requestedPackageId
+											? null
+											: {
+													surface: 'hosted',
+													pattern: 'shared_capability',
+													loadedPackageIds: capturedGrantedPackageIds
+														? [...capturedGrantedPackageIds]
+														: null,
+												},
+										() =>
+											runWithCurrentSecretAuthority(requestedPackageId, invoke),
+									)
+								return capturedGrantedPackageIds
+									? runWithSecretAuthorityScope(
+											capturedGrantedPackageIds,
+											withStamp,
+										)
+									: withStamp()
+							},
+						)
+					}),
 				)
-			}
 		}
 		dispatchers[provider.name] = new ToolDispatcher(sanitizedFns)
 	}
@@ -1856,13 +1859,8 @@ function parseTrustedReconnectLoginHint(
 	for (const match of message.matchAll(/Reconnect at (\S+)/g)) {
 		const raw = match[1]?.replace(/[.)]+$/, '') ?? ''
 		if (!raw.startsWith('/connect/oauth?')) continue
-		let parsed: URL
-		try {
-			parsed = new URL(raw, 'https://kody.invalid')
-		} catch {
-			continue
-		}
-		if (parsed.origin !== 'https://kody.invalid') continue
+		const parsed = URL.parse(raw, 'https://kody.invalid')
+		if (parsed?.origin !== 'https://kody.invalid') continue
 		if (parsed.pathname !== '/connect/oauth') continue
 		if (parsed.searchParams.get('provider') !== integrationName) continue
 		loginHint = parsed.searchParams.get('loginHint')

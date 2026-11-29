@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createExecuteExecutor } from './executor.ts'
@@ -77,17 +78,19 @@ test('createExecuteExecutor records privacy-safe Dynamic Worker reuse on every L
 		invocation: { params?: unknown } | undefined,
 		executeShape?: 'glue',
 	) =>
-		await createExecuteExecutor({
-			env: {
-				...createExecutorTestEnv(createFakeWorkerLoader().loader),
-				...usageBindings,
-			} as Env,
-			exports: gatewayExports as never,
-			gatewayProps: createGatewayProps('usage-user-reuse'),
-			recordExecuteUsage: false,
-			surface: 'job',
-			...(executeShape ? { executeShape } : {}),
-		}).execute(source, providers, invocation)
+		await runEdge(
+			createExecuteExecutor({
+				env: {
+					...createExecutorTestEnv(createFakeWorkerLoader().loader),
+					...usageBindings,
+				} as Env,
+				exports: gatewayExports as never,
+				gatewayProps: createGatewayProps('usage-user-reuse'),
+				recordExecuteUsage: false,
+				surface: 'job',
+				...(executeShape ? { executeShape } : {}),
+			}).execute(source, providers, invocation),
+		)
 
 	await runJob({ params: { token: paramMarker } }, 'glue')
 	const miss = invokes()[0]
@@ -148,11 +151,13 @@ test('createExecuteExecutor attaches the CPU usage tail under its own loader cac
 		exports: Record<string, unknown>,
 	) => {
 		const fake = createFakeWorkerLoader()
-		await createExecuteExecutor({
-			env: { ...createExecutorTestEnv(fake.loader), ...extraEnv } as Env,
-			exports: exports as never,
-			gatewayProps: createGatewayProps('user-1'),
-		}).execute('async () => "ok"', providers)
+		await runEdge(
+			createExecuteExecutor({
+				env: { ...createExecutorTestEnv(fake.loader), ...extraEnv } as Env,
+				exports: exports as never,
+				gatewayProps: createGatewayProps('user-1'),
+			}).execute('async () => "ok"', providers),
+		)
 		const id = fake.ids[0]!
 		return { id, tails: fake.createdOptions.get(id)?.tails }
 	}

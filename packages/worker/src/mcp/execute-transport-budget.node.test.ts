@@ -1,4 +1,6 @@
 import { expect, onTestFinished, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	createDetachableAbortSignal,
 	hostedExecuteTransportBudgetMs,
@@ -62,11 +64,11 @@ test('detachable signal forwards a caller abort until detach', () => {
 
 test('transport budget race prefers a settled or rejected module over the timer', async () => {
 	await expect(
-		raceWithTransportBudget(Promise.resolve('done'), 0),
+		runEdge(raceWithTransportBudget(Promise.resolve('done'), 0)),
 	).resolves.toEqual({ kind: 'settled', value: 'done' })
 	const failure = new Error('bundle failed')
 	await expect(
-		raceWithTransportBudget(Promise.reject(failure), 0),
+		runEdge(raceWithTransportBudget(Promise.reject(failure), 0)),
 	).resolves.toEqual({ kind: 'rejected', error: failure })
 })
 
@@ -79,7 +81,7 @@ test('transport budget race resolves budget while the work promise stays pending
 	const work = new Promise<string>((resolve) => {
 		resolveWork = resolve
 	})
-	const raced = raceWithTransportBudget(work, 45_000)
+	const raced = runEdge(raceWithTransportBudget(work, 45_000))
 	await vi.advanceTimersByTimeAsync(45_000)
 	await expect(raced).resolves.toEqual({ kind: 'budget' })
 	resolveWork('late')
@@ -95,8 +97,9 @@ test('watchExecuteTransport keeps a budget loss pending and records a later sett
 	const work = new Promise<string>((resolve) => {
 		resolveWork = resolve
 	})
-	const watched = watchExecuteTransport(work, 10)
-	const pending = watched.raced
+	const fiber = await runEdge(Effect.forkDetach(Effect.promise(() => work)))
+	const watched = watchExecuteTransport(fiber, 10)
+	const pending = runEdge(watched.raced)
 	await vi.advanceTimersByTimeAsync(10)
 	await expect(pending).resolves.toEqual({ kind: 'budget' })
 	expect(watched.peek()).toBeNull()

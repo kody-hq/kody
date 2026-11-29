@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
+import * as Cause from 'effect/Cause'
+
 /**
  * Hosted MCP clients stop waiting on tools/call after about 60s and surface
  * JSON-RPC -32001 ("Request timed out"). Progress notifications do not reset
@@ -103,32 +108,33 @@ export type TransportBudgetRace<T> =
  * first. The work promise is left running either way. Rejections are returned
  * as `rejected` so a budget win cannot leave a later rejection unhandled.
  */
-export async function raceWithTransportBudget<T>(
+export function raceWithTransportBudget<T>(
 	work: Promise<T>,
 	budgetMs: number,
-): Promise<TransportBudgetRace<T>> {
-	let timer: ReturnType<typeof setTimeout> | undefined
-	const tracked = work.then(
-		(value) => ({ settled: true as const, value }),
-		(error: unknown) => ({ settled: false as const, error }),
+): Effect.Effect<TransportBudgetRace<T>> {
+	const settlement = Effect.callback<
+		Exclude<TransportBudgetRace<T>, { kind: 'budget' }>
+	>((resume) => {
+		void work.then(
+			(value) => resume(Effect.succeed({ kind: 'settled', value })),
+			(error: unknown) => resume(Effect.succeed({ kind: 'rejected', error })),
+		)
+	})
+	return raceTransportSettlement(settlement, budgetMs)
+}
+
+function raceTransportSettlement<T>(
+	settlement: Effect.Effect<
+		Exclude<TransportBudgetRace<T>, { kind: 'budget' }>
+	>,
+	budgetMs: number,
+): Effect.Effect<TransportBudgetRace<T>> {
+	return Effect.raceFirst(
+		settlement,
+		Effect.sleep(Math.max(0, budgetMs)).pipe(
+			Effect.as({ kind: 'budget' as const }),
+		),
 	)
-	try {
-		return await Promise.race([
-			tracked.then((outcome) =>
-				outcome.settled
-					? { kind: 'settled' as const, value: outcome.value }
-					: { kind: 'rejected' as const, error: outcome.error },
-			),
-			new Promise<TransportBudgetRace<T>>((resolve) => {
-				timer = setTimeout(
-					() => resolve({ kind: 'budget' }),
-					Math.max(0, budgetMs),
-				)
-			}),
-		])
-	} finally {
-		if (timer !== undefined) clearTimeout(timer)
-	}
 }
 
 export type TransportWorkPeek<T> =
@@ -139,20 +145,28 @@ export type TransportWorkPeek<T> =
  * Race `work` against the budget and remember a same-turn settlement so the
  * caller can prefer a finished module over a follow handle.
  */
-export function watchExecuteTransport<T>(work: Promise<T>, budgetMs: number) {
-	let latest: TransportWorkPeek<T> | null = null
-	void work.then(
-		(value) => {
-			latest = { ok: true, value }
-		},
-		(error: unknown) => {
-			latest = { ok: false, error }
-		},
-	)
+export function watchExecuteTransport<T, E>(
+	work: Fiber.Fiber<T, E>,
+	budgetMs: number,
+) {
 	return {
-		raced: raceWithTransportBudget(work, budgetMs),
-		peek() {
-			return latest
+		raced: raceTransportSettlement(
+			Fiber.await(work).pipe(
+				Effect.map(
+					(exit): Exclude<TransportBudgetRace<T>, { kind: 'budget' }> =>
+						Exit.isSuccess(exit)
+							? { kind: 'settled', value: exit.value }
+							: { kind: 'rejected', error: Cause.squash(exit.cause) },
+				),
+			),
+			budgetMs,
+		),
+		peek(): TransportWorkPeek<T> | null {
+			const exit = work.pollUnsafe()
+			if (!exit) return null
+			return Exit.isSuccess(exit)
+				? { ok: true, value: exit.value }
+				: { ok: false, error: Cause.squash(exit.cause) }
 		},
 	}
 }

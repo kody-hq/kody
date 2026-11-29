@@ -93,7 +93,9 @@ test(
 			recordExecuteUsage: false,
 		})
 
-		const bareOneFile = await oneFile.execute('async () => kody', providers)
+		const bareOneFile = await runEdge(
+			oneFile.execute('async () => kody', providers),
+		)
 		expect(bareOneFile.error).toMatch(/kody is not defined/)
 		expect(
 			getExecutionErrorDetails(new Error(bareOneFile.error ?? '')),
@@ -103,8 +105,9 @@ test(
 			nextStep: expect.stringContaining("import { kody } from 'kody:runtime'"),
 		})
 
-		const bypass = await oneFile.execute(
-			`async () => {
+		const bypass = await runEdge(
+			oneFile.execute(
+				`async () => {
 				const attempts = []
 				const tryCall = async (label, call) => {
 					try {
@@ -123,7 +126,8 @@ test(
 					dispatcherType: typeof __kodyCallDispatcher,
 				}
 			}`,
-			providers,
+				providers,
+			),
 		)
 		expect(bypass.error).toBeUndefined()
 		expect(bypass.result).toEqual({
@@ -131,13 +135,15 @@ test(
 			dispatcherType: 'undefined',
 		})
 
-		const symbols = await oneFile.execute(
-			`async () => ({
+		const symbols = await runEdge(
+			oneFile.execute(
+				`async () => ({
 				globalKody: typeof globalThis.kody,
 				fetchStorage: typeof globalThis[Symbol.for('kody.evaluateFetchStorage')]?.getStore,
 				fetchPatched: globalThis[Symbol.for('kody.evaluateFetchPatched')] === true,
 			})`,
-			providers,
+				providers,
+			),
 		)
 		expect(symbols.error).toBeUndefined()
 		expect(symbols.result).toEqual({

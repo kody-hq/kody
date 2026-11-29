@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	buildExecuteUsageReport,
 	claimedUsageForNow,
@@ -80,13 +81,15 @@ test('the loop brake key tells credential picks apart and keeps old keys', async
 		params: { day: 'mon' },
 	}
 	const keyFor = async (credentials: CredentialCallMapInput | undefined) =>
-		await executeRepeatKey({
-			...base,
-			credentials: normalizeCredentialCallMap(credentials),
-		})
+		await runEdge(
+			executeRepeatKey({
+				...base,
+				credentials: normalizeCredentialCallMap(credentials),
+			}),
+		)
 	const work = await keyFor({ github: 'work' })
 	expect(work).not.toBe(await keyFor({ github: 'personal' }))
 	expect(await keyFor({ github: ['work'] })).toBe(work)
 	expect(await keyFor({ github: { name: 'work' } })).toBe(work)
-	expect(await keyFor(undefined)).toBe(await executeRepeatKey(base))
+	expect(await keyFor(undefined)).toBe(await runEdge(executeRepeatKey(base)))
 })

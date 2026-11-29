@@ -2145,11 +2145,13 @@ ${runtimeHelperRuntimePropertySource}
 				() =>
 					runWithTransientDurableObjectResetRetry({
 						operation: () =>
-							executor.execute(wrapped, providers, {
-								params,
-								packageContext: options?.packageContext ?? null,
-								packageApps,
-							}),
+							runEdge(
+								executor.execute(wrapped, providers, {
+									params,
+									packageContext: options?.packageContext ?? null,
+									packageApps,
+								}),
+							),
 						retryableResultError: (executeResult) =>
 							executeResult.error ?? null,
 						shouldRetry: ({ result: executeResult }) =>

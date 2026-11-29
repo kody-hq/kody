@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { sha256 } from '@noble/hashes/sha2'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
 import type { StorageContext } from '#mcp/storage.ts'
@@ -35,23 +36,28 @@ export type DynamicWorkerIdOptions = {
  * one-off id that would bill and count as a new worker on every call.
  * Permanent: a platform compatibility setting, not a legacy path.
  */
-export async function createStableDynamicWorkerId(input: {
+export function createStableDynamicWorkerId(input: {
 	userId: string | null
 	storageContext: StorageContext | null
 	workerOptions: DynamicWorkerIdOptions
 	cacheKeyVersion?: number
 }) {
-	const hash = sha256CanonicalJsonBase64Url({
-		version: input.cacheKeyVersion ?? dynamicWorkerCacheKeyVersion,
-		binding: 'LOADER',
-		userId: input.userId,
-		storageContext: input.storageContext,
-		compatibilityDate: input.workerOptions.compatibilityDate,
-		compatibilityFlags: input.workerOptions.compatibilityFlags,
-		mainModule: input.workerOptions.mainModule,
-		modules: input.workerOptions.modules,
+	return Effect.try({
+		try: () => {
+			const hash = sha256CanonicalJsonBase64Url({
+				version: input.cacheKeyVersion ?? dynamicWorkerCacheKeyVersion,
+				binding: 'LOADER',
+				userId: input.userId,
+				storageContext: input.storageContext,
+				compatibilityDate: input.workerOptions.compatibilityDate,
+				compatibilityFlags: input.workerOptions.compatibilityFlags,
+				mainModule: input.workerOptions.mainModule,
+				modules: input.workerOptions.modules,
+			})
+			return `${dynamicWorkerIdPrefix}${hash.slice(0, 43)}`
+		},
+		catch: (error) => error,
 	})
-	return `${dynamicWorkerIdPrefix}${hash.slice(0, 43)}`
 }
 
 /**
@@ -73,21 +79,26 @@ export const dynamicWorkerBillingKeyVersion = 1
  * worker for unchanged user code on the same UTC day.
  * Permanent: a platform compatibility setting, not a legacy path.
  */
-export async function createDynamicWorkerBillingId(input: {
+export function createDynamicWorkerBillingId(input: {
 	userId: string | null
 	storageContext: StorageContext | null
 	code: string
 	userModules: WorkerLoaderModules
 }) {
-	const hash = sha256CanonicalJsonBase64Url({
-		version: dynamicWorkerBillingKeyVersion,
-		binding: 'LOADER:billing',
-		userId: input.userId,
-		storageContext: input.storageContext,
-		code: input.code,
-		modules: input.userModules,
+	return Effect.try({
+		try: () => {
+			const hash = sha256CanonicalJsonBase64Url({
+				version: dynamicWorkerBillingKeyVersion,
+				binding: 'LOADER:billing',
+				userId: input.userId,
+				storageContext: input.storageContext,
+				code: input.code,
+				modules: input.userModules,
+			})
+			return `${dynamicWorkerIdPrefix}${hash.slice(0, 43)}`
+		},
+		catch: (error) => error,
 	})
-	return `${dynamicWorkerIdPrefix}${hash.slice(0, 43)}`
 }
 
 /**

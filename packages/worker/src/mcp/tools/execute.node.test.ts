@@ -82,7 +82,7 @@ vi.mock('#mcp/execute-transport-budget.ts', async () => {
 
 const mockModule = vi.hoisted(() => ({
 	runModuleWithRegistry: vi.fn(),
-	surfaceToolMemories: vi.fn(),
+	surfaceToolMemories: vi.fn(() => Effect.succeed(null)),
 	createPackageEventTools: vi.fn(),
 	getCapabilityRegistryForContext: vi.fn(
 		async (
@@ -1334,9 +1334,12 @@ test('execute tool attaches entitlement metadata on denials and quota, not on su
 		mockModule.runModuleWithRegistry.mockImplementationOnce(
 			async (...args: Array<unknown>) => {
 				const options = args[4] as {
-					claimWorkerDay?: (id: string) => Promise<{ created: boolean }>
+					claimWorkerDay?: (
+						id: string,
+					) => Effect.Effect<{ created: boolean }, unknown>
 				}
-				await options.claimWorkerDay?.(workerId)
+				if (options.claimWorkerDay)
+					await runEdge(options.claimWorkerDay(workerId))
 				sandboxLoads.push(workerId)
 				return { result: { ok: workerId }, logs: [] }
 			},
@@ -1800,11 +1803,10 @@ test('execute returns a follow handle while setup is still running and then star
 	const handler = await getExecuteHandler(transportCaller)
 	mockModule.beginRunRecord.mockReturnValueOnce(handle)
 	let releaseMemories: (value: null) => void = () => {}
-	mockModule.surfaceToolMemories.mockImplementationOnce(
-		() =>
-			new Promise((resolve) => {
-				releaseMemories = resolve
-			}),
+	mockModule.surfaceToolMemories.mockImplementationOnce(() =>
+		Effect.callback<null>((resume) => {
+			releaseMemories = () => resume(Effect.succeed(null))
+		}),
 	)
 	const response = await handler({
 		code: okCode,
@@ -1891,11 +1893,10 @@ test('execute finishes the run when setup fails after the follow response', asyn
 	const handler = await getExecuteHandler(transportCaller)
 	mockModule.beginRunRecord.mockReturnValueOnce(handle)
 	let rejectMemories: (error: Error) => void = () => {}
-	mockModule.surfaceToolMemories.mockImplementationOnce(
-		() =>
-			new Promise((_resolve, reject) => {
-				rejectMemories = reject
-			}),
+	mockModule.surfaceToolMemories.mockImplementationOnce(() =>
+		Effect.callback<never, Error>((resume) => {
+			rejectMemories = (error) => resume(Effect.fail(error))
+		}),
 	)
 	const response = await handler({
 		code: okCode,
