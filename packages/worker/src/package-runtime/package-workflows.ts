@@ -122,6 +122,7 @@ import {
 import { applyDynamicWorkflowSentryScope } from './package-workflows-sentry.ts'
 import {
 	compactDurablePublishResult,
+	durablePublishFailedOnPlatform,
 	durablePublishRefusalReason,
 	describeDurablePublishState,
 	isDurablePublishWorkflowCode,
@@ -2255,7 +2256,9 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 						requestedContext,
 					})
 				} catch (error) {
-					throw terminalWorkflowStepError(getErrorMessage(error), error)
+					throw isAccountSuspendedError(error)
+						? ownerOutcomeWorkflowStepError(error.message, error)
+						: terminalWorkflowStepError(getErrorMessage(error), error)
 				}
 			},
 		)
@@ -2309,7 +2312,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		// A run that did not publish fails, so its idempotency key is released
 		// and the same HEAD can be dispatched again after its retry window.
 		const refusal = reconciledPushRefusalReason(result)
-		if (refusal) throw ownerOutcomeWorkflowStepError(refusal)
+		if (refusal) throw terminalWorkflowStepError(refusal)
 		return result
 	}
 
@@ -2704,7 +2707,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					{ httpMetadata: { contentType: 'application/json' } },
 				)
 				const refusal = durablePublishRefusalReason(value)
-				if (refusal) throw ownerOutcomeWorkflowStepError(refusal)
+				if (refusal) {
+					throw durablePublishFailedOnPlatform(value)
+						? terminalWorkflowStepError(refusal)
+						: ownerOutcomeWorkflowStepError(refusal)
+				}
 				const publish = compactDurablePublishResult(
 					value,
 					payload.enqueuedCommit ?? null,

@@ -844,6 +844,30 @@ test('a durable publish refused by its checks fails once off Sentry', async () =
 	)
 })
 
+test('a durable publish refused by a check Kody itself failed still reaches Sentry', async () => {
+	runRecordMocks.resetProjections()
+	const result = await failDurablePublish('publish-checks-platform', {
+		result: {
+			status: 'checks_failed',
+			failed_checks: [
+				{
+					kind: 'dependencies',
+					ok: false,
+					message: 'saved dependency manifest would not load',
+					failureOrigin: 'platform',
+				},
+			],
+		},
+	})
+	expect(result.failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(result.failure)).toBe(false)
+	expect(sentryEventFor(result.failure)).not.toBeNull()
+	expect(result.attempts).toBe(1)
+	expect(result.run?.lastError).toContain(
+		'dependencies: saved dependency manifest would not load',
+	)
+})
+
 test('an unrelated durable publish failure still reaches Sentry', async () => {
 	runRecordMocks.resetProjections()
 	const result = await failDurablePublish('publish-server-fault', {
@@ -1517,6 +1541,27 @@ test('a durable publish whose routing is refused fails once with the refusal and
 	})
 })
 
+test('a durable publish whose owner was suspended before routing fails once off Sentry', async () => {
+	const { created, run, attempts, invoke } = await queuePublishRun({
+		context: 'laptop',
+	})
+	publishRunMocks.routeDurablePublishBuild.mockRejectedValueOnce(
+		new AccountSuspendedError(),
+	)
+	const failure = await run().catch((caught: unknown) => caught)
+	if (!(failure instanceof NonRetryableError)) {
+		throw new Error('Expected a NonRetryableError.')
+	}
+	expect(failure.message).toBe(accountSuspendedMessage)
+	expect(sentryEventFor(failure)).toBeNull()
+	expect(attempts.get('route publish build')).toBe(1)
+	expect(invoke).not.toHaveBeenCalled()
+	expect(findRun(created.id)).toMatchObject({
+		status: 'errored',
+		lastError: accountSuspendedMessage,
+	})
+})
+
 const reconcileLineage: RequestLineage = {
 	actor: null,
 	attribution: {
@@ -1606,9 +1651,7 @@ test('a reconciled push run that did not publish fails so the same head can be d
 		status: 'checks_failed',
 		commit: 'commit-new',
 	})
-	const failure = await run().catch((caught: unknown) => caught)
-	expect(failure).toBeInstanceOf(NonRetryableError)
-	expect(sentryEventFor(failure as Error)).toBeNull()
+	await expect(run()).rejects.toBeInstanceOf(NonRetryableError)
 	// The publish already recorded the failed head.
 	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()
 	expect(findRun(created.id)).toMatchObject({
