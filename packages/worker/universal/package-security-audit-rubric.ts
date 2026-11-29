@@ -291,11 +291,30 @@ export type PackageSecurityAuditView = {
 	publishedCommit: string
 	rubricVersion: string | null
 	criteria: Array<PackageSecurityAuditGradedCriterion> | null
+	metadata: PackageSecurityAuditPublicMetadata
+}
+
+/** Metadata a public package page may show. */
+export type PackageSecurityAuditPublicMetadata = Pick<
+	PackageSecurityAuditMetadata,
+	| 'publishedCommit'
+	| 'model'
+	| 'harnessName'
+	| 'harnessVersion'
+	| 'sourceCoverage'
+	| 'recordedAt'
+>
+
+/** The view with every recorded metadata field, for the owner. */
+export type PackageSecurityAuditDetailView = Omit<
+	PackageSecurityAuditView,
+	'metadata'
+> & {
 	metadata: Omit<PackageSecurityAuditMetadata, 'rubricVersion' | 'fingerprint'>
 }
 
-/** Owner-facing audit: the public view plus summary and attribution. */
-export type OwnerPackageSecurityAuditView = PackageSecurityAuditView & {
+/** Owner-facing audit: the detail view plus summary and attribution. */
+export type OwnerPackageSecurityAuditView = PackageSecurityAuditDetailView & {
 	summary: string
 	/** Model and harness, an auditor name from before the rubric, or the recorder. */
 	auditor: string

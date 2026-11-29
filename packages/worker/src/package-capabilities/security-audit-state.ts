@@ -5,13 +5,13 @@ import {
 	gradePackageSecurityAuditCriteria,
 	packageSecurityAuditAgentLabel,
 	type OwnerPackageSecurityAuditView,
+	type PackageSecurityAuditDetailView,
 	type PackageSecurityAuditView,
 } from '#universal/package-security-audit-rubric.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
-import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { getServedPackageCapabilityApproval } from './capability-approvals-repo.ts'
 import {
 	getLatestPackageSecurityAudit,
-	getLatestPackageSecurityAuditForCommit,
 	getPreviousAuditedCommit,
 	type PackageSecurityAuditRecord,
 } from './security-audits-repo.ts'
@@ -27,10 +27,10 @@ async function lookupRecorderUsername(db: D1Database, personId: string) {
 	return username ? `@${username}` : null
 }
 
-/** Public-safe view: grades and metadata, no summary or recorder. */
-export function toPackageSecurityAuditView(
+/** Grades and every metadata field, no summary or recorder. */
+export function toPackageSecurityAuditDetailView(
 	audit: PackageSecurityAuditRecord,
-): PackageSecurityAuditView {
+): PackageSecurityAuditDetailView {
 	return {
 		verdict: audit.verdict,
 		publishedCommit: audit.publishedCommit,
@@ -75,7 +75,7 @@ export async function loadCurrentPackageSecurityAudit(
 	const auditor =
 		packageSecurityAuditAgentLabel(audit) ?? audit.auditorLabel ?? recorder
 	return {
-		...toPackageSecurityAuditView(audit),
+		...toPackageSecurityAuditDetailView(audit),
 		summary: audit.summary,
 		auditor,
 		recordedBy: auditor === recorder ? null : recorder,
@@ -84,10 +84,35 @@ export async function loadCurrentPackageSecurityAudit(
 }
 
 /**
- * The audit an internet-visible package shows publicly: the latest audit of
- * its current published commit. Null for any package that is not
- * internet-visible, so a private or unpublished-to-the-internet package
- * never shows one.
+ * Public-safe view: grades plus model, harness, commit, coverage, and date.
+ * Reviewer, request source, start time, and package version stay owner-only.
+ */
+export function toPublicPackageSecurityAuditView(
+	audit: PackageSecurityAuditRecord,
+): PackageSecurityAuditView {
+	return {
+		verdict: audit.verdict,
+		publishedCommit: audit.publishedCommit,
+		rubricVersion: audit.rubricVersion,
+		criteria: audit.grades
+			? gradePackageSecurityAuditCriteria(audit.grades)
+			: null,
+		metadata: {
+			publishedCommit: audit.publishedCommit,
+			model: audit.model,
+			harnessName: audit.harnessName,
+			harnessVersion: audit.harnessVersion,
+			sourceCoverage: audit.sourceCoverage,
+			recordedAt: audit.recordedAt,
+		},
+	}
+}
+
+/**
+ * The audit an internet-visible package shows publicly: the audit of the
+ * exact commit and capability fingerprint its app serves to visitors. Null
+ * for any package that is not internet-visible, so a private package never
+ * shows one, and null when the served version was never audited.
  */
 export async function loadPublicPackageSecurityAudit(
 	db: D1Database,
@@ -97,16 +122,19 @@ export async function loadPublicPackageSecurityAudit(
 	>,
 ): Promise<PackageSecurityAuditView | null> {
 	if (!savedPackage.isInternetVisible) return null
-	const source = await getEntitySourceById(db, savedPackage.sourceId)
-	if (!source?.published_commit || source.user_id !== savedPackage.userId) {
-		return null
-	}
-	const audit = await getLatestPackageSecurityAuditForCommit(db, {
+	const served = await getServedPackageCapabilityApproval(db, {
 		packageId: savedPackage.id,
 		ownerUserId: savedPackage.userId,
-		publishedCommit: source.published_commit,
+		sourceId: savedPackage.sourceId,
 	})
-	return audit ? toPackageSecurityAuditView(audit) : null
+	if (!served) return null
+	const audit = await getLatestPackageSecurityAudit(db, {
+		packageId: savedPackage.id,
+		ownerUserId: savedPackage.userId,
+		publishedCommit: served.publishedCommit,
+		fingerprint: served.fingerprint,
+	})
+	return audit ? toPublicPackageSecurityAuditView(audit) : null
 }
 
 /** Approval-page audit state, with the agent prompt when not yet audited. */
@@ -144,6 +172,7 @@ export async function loadPackageSecurityAuditState(input: {
 		return {
 			status: 'audited',
 			...audit,
+			// Permanent: audits from before the rubric are kept, never regraded.
 			reauditPrompt: audit.criteria ? null : await prompt(),
 		}
 	}

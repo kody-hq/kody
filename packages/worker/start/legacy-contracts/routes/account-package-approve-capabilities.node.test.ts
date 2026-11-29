@@ -7,7 +7,7 @@ import { buildPackageSecurityAuditPrompt } from '#universal/package-security-aud
 import {
 	gradePackageSecurityAuditCriteria,
 	packageSecurityAuditCriterionIds,
-	type PackageSecurityAuditView,
+	type PackageSecurityAuditDetailView,
 } from '#universal/package-security-audit-rubric.ts'
 import {
 	PackageSecurityAuditReport,
@@ -502,7 +502,7 @@ test('a credential shared with app visitors says so in plain language', async ()
 	expect(idMentions(html)).toBe(idMentions(singleEntry))
 })
 
-const gradedAudit: PackageSecurityAuditView = {
+const gradedAudit: PackageSecurityAuditDetailView = {
 	verdict: 'fix_first',
 	publishedCommit,
 	rubricVersion: 'kody-package-audit-2026-11',

@@ -10,8 +10,10 @@ import {
 } from './security-audit.test-support.ts'
 import { insertPackageSecurityAudit } from './security-audits-repo.ts'
 
-const entitySources = vi.hoisted(() => ({ getEntitySourceById: vi.fn() }))
-vi.mock('#worker/repo/entity-sources.ts', () => entitySources)
+const approvals = vi.hoisted(() => ({
+	getServedPackageCapabilityApproval: vi.fn(),
+}))
+vi.mock('./capability-approvals-repo.ts', () => approvals)
 
 const { loadPackageSecurityAuditState, loadPublicPackageSecurityAudit } =
 	await import('./security-audit-state.ts')
@@ -233,12 +235,12 @@ test('the migration keeps legacy rows and turns concerns into fix first', () => 
 	).toThrow(/CHECK/)
 })
 
-test('only an internet-visible package shows its audit publicly, for its published commit', async () => {
+test('only an internet-visible package shows its audit publicly, for the version its app serves', async () => {
 	const { db } = createDb()
 	await insertPackageSecurityAudit(db, gradedPackageSecurityAudit(ids))
-	entitySources.getEntitySourceById.mockResolvedValue({
-		user_id: 'owner-1',
-		published_commit: publishedCommit,
+	approvals.getServedPackageCapabilityApproval.mockResolvedValue({
+		publishedCommit,
+		fingerprint,
 	})
 	const savedPackage = {
 		id: 'pkg-1',
@@ -247,19 +249,29 @@ test('only an internet-visible package shows its audit publicly, for its publish
 		isInternetVisible: true,
 	}
 
-	await expect(
-		loadPublicPackageSecurityAudit(db, savedPackage),
-	).resolves.toMatchObject({
+	const view = await loadPublicPackageSecurityAudit(db, savedPackage)
+	expect(view).toMatchObject({
 		verdict: 'pass',
 		publishedCommit,
 		criteria: expect.arrayContaining([
 			expect.objectContaining({ id: 'credentials', grade: 'pass' }),
 		]),
 	})
-	const view = await loadPublicPackageSecurityAudit(db, savedPackage)
+	expect(Object.keys(view?.metadata ?? {}).sort()).toEqual([
+		'harnessName',
+		'harnessVersion',
+		'model',
+		'publishedCommit',
+		'recordedAt',
+		'sourceCoverage',
+	])
 	expect(view).not.toHaveProperty('summary')
 	expect(view).not.toHaveProperty('recordedBy')
 	expect(view).not.toHaveProperty('prompt')
+	expect(approvals.getServedPackageCapabilityApproval).toHaveBeenCalledWith(
+		db,
+		{ packageId: 'pkg-1', ownerUserId: 'owner-1', sourceId: 'source-1' },
+	)
 
 	await expect(
 		loadPublicPackageSecurityAudit(db, {
@@ -268,10 +280,15 @@ test('only an internet-visible package shows its audit publicly, for its publish
 		}),
 	).resolves.toBeNull()
 
-	entitySources.getEntitySourceById.mockResolvedValue({
-		user_id: 'owner-1',
-		published_commit: 'ffffffffffffffffffffffffffffffffffffffff',
+	approvals.getServedPackageCapabilityApproval.mockResolvedValue({
+		publishedCommit,
+		fingerprint: 'fp-widened',
 	})
+	await expect(
+		loadPublicPackageSecurityAudit(db, savedPackage),
+	).resolves.toBeNull()
+
+	approvals.getServedPackageCapabilityApproval.mockResolvedValue(null)
 	await expect(
 		loadPublicPackageSecurityAudit(db, savedPackage),
 	).resolves.toBeNull()

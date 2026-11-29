@@ -47,7 +47,7 @@ import {
 	gradePackageSecurityAuditCriteria,
 	packageSecurityAuditCriterionIds,
 	packageSecurityAuditRubricVersion,
-	type PackageSecurityAuditView,
+	type PackageSecurityAuditDetailView,
 } from '#universal/package-security-audit-rubric.ts'
 import {
 	visuallyHiddenCss,
@@ -55,7 +55,7 @@ import {
 	type ButtonVariant,
 } from '#universal/styles/style-primitives.ts'
 
-const galleryAudit: PackageSecurityAuditView = {
+const galleryAudit: PackageSecurityAuditDetailView = {
 	verdict: 'fix_first',
 	publishedCommit: '34f338c19f91c698c3a28edd2992e0ab87dcb4e0',
 	rubricVersion: packageSecurityAuditRubricVersion,

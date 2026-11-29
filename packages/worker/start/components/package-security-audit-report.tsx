@@ -8,6 +8,7 @@ import {
 	packageSecurityAuditVerdictLabels,
 	type PackageSecurityAuditGradeValue,
 	type PackageSecurityAuditVerdict,
+	type PackageSecurityAuditDetailView,
 	type PackageSecurityAuditView,
 } from '#universal/package-security-audit-rubric.ts'
 import {
@@ -81,10 +82,11 @@ export function PackageSecurityAuditReport({
 	audit,
 	detail = false,
 }: {
-	audit: PackageSecurityAuditView
+	audit: PackageSecurityAuditView | PackageSecurityAuditDetailView
 	detail?: boolean
 }) {
 	const { metadata } = audit
+	const detailMetadata = detail && 'reviewerActor' in metadata ? metadata : null
 	const rows: Array<[string, ReactNode]> = [
 		[
 			'Model and harness',
@@ -97,21 +99,21 @@ export function PackageSecurityAuditReport({
 			'Source coverage',
 			sourceCoverageLabels[metadata.sourceCoverage] ?? 'Unknown',
 		],
-		...(detail
+		...(detailMetadata
 			? ([
-					['Package version', known(metadata.packageVersion)],
+					['Package version', known(detailMetadata.packageVersion)],
 					[
 						'Reviewer',
-						metadata.reviewerActor === 'unknown'
-							? metadata.requestSource === 'unknown'
+						detailMetadata.reviewerActor === 'unknown'
+							? detailMetadata.requestSource === 'unknown'
 								? 'Unknown'
-								: `Unknown (via ${metadata.requestSource})`
-							: metadata.reviewerActor === 'agent'
+								: `Unknown (via ${detailMetadata.requestSource})`
+							: detailMetadata.reviewerActor === 'agent'
 								? 'Agent'
 								: 'Person',
 					],
-					['Started', knownTime(metadata.startedAt)],
-					['Recorded', knownTime(metadata.recordedAt)],
+					['Started', knownTime(detailMetadata.startedAt)],
+					['Recorded', knownTime(detailMetadata.recordedAt)],
 				] satisfies Array<[string, ReactNode]>)
 			: []),
 	]
@@ -292,8 +294,9 @@ export function PublicPackageSecurityAuditSection({
 				<PackageSecurityAuditVerdictBadge verdict={audit.verdict} />
 			</div>
 			<p css={legacyCss}>
-				An agent review of this published version, graded against Kody's
-				security rubric. Open a row for its evidence and fix.
+				{audit.criteria
+					? "A review of this published version, graded against Kody's security rubric. Open a row for its evidence and fix."
+					: 'A review of this published version, recorded before the graded rubric.'}
 			</p>
 			<PackageSecurityAuditReport audit={audit} />
 		</section>

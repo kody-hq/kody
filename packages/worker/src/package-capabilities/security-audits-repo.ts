@@ -220,21 +220,3 @@ export async function getPreviousAuditedCommit(
 		.first<{ published_commit: string }>()
 	return row?.published_commit ?? null
 }
-
-/** Latest audit of a published commit, whatever fingerprint it reviewed. */
-export async function getLatestPackageSecurityAuditForCommit(
-	db: D1Database,
-	input: { packageId: string; ownerUserId: string; publishedCommit: string },
-): Promise<PackageSecurityAuditRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${selectColumns}
-			FROM package_security_audits
-			WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
-			ORDER BY recorded_at DESC
-			LIMIT 1`,
-		)
-		.bind(input.packageId, input.ownerUserId, input.publishedCommit)
-		.first()
-	return row ? mapRow(row) : null
-}
