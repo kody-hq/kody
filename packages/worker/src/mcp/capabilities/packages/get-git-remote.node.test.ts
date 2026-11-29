@@ -14,8 +14,8 @@ const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
 	getEntitySourceByIdForUser: vi.fn(),
-	markEntitySourcePendingExternalReconcile: vi.fn(),
-	notePackageGitWriteMinter: vi.fn(),
+	markEntitySourcePendingExternalReconcile: vi.fn(() => Effect.succeed(true)),
+	notePackageGitWriteMinter: vi.fn(() => Effect.void),
 	resolveExistingArtifactSourceRepo: vi.fn(),
 	createStubSavedPackage: vi.fn(),
 	resolvePackageOwnerContext: vi.fn(),
@@ -52,15 +52,14 @@ vi.mock('#worker/package-registry/package-owner.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
-	notePackageGitWriteMinter: (...args: Array<unknown>) =>
-		mockModule.notePackageGitWriteMinter(...args),
+	notePackageGitWriteMinter: mockModule.notePackageGitWriteMinter,
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceByIdForUser: (...args: Array<unknown>) =>
 		mockModule.getEntitySourceByIdForUser(...args),
-	markEntitySourcePendingExternalReconcile: (...args: Array<unknown>) =>
-		mockModule.markEntitySourcePendingExternalReconcile(...args),
+	markEntitySourcePendingExternalReconcile:
+		mockModule.markEntitySourcePendingExternalReconcile,
 }))
 
 vi.mock('#worker/repo/artifacts.ts', async () => {
@@ -212,17 +211,19 @@ function mockPackageSource(sourceUserId = 'user-1') {
 				}
 			}),
 	)
-	const createToken = vi.fn(async (scope: 'read' | 'write', ttl: number) => ({
-		id: 'token-1',
-		plaintext: `art_v1_${scope}_token?expires=${Math.floor(Date.now() / 1000) + ttl}`,
-		scope,
-		expiresAt: new Date(Date.now() + ttl * 1000).toISOString(),
-	}))
+	const createToken = vi.fn((scope: 'read' | 'write', ttl: number) =>
+		Effect.sync(() => ({
+			id: 'token-1',
+			plaintext: `art_v1_${scope}_token?expires=${Math.floor(Date.now() / 1000) + ttl}`,
+			scope,
+			expiresAt: new Date(Date.now() + ttl * 1000).toISOString(),
+		})),
+	)
 	const remote =
 		'https://acct.artifacts.cloudflare.net/git/default/package-package-1.git'
 	mockModule.resolveExistingArtifactSourceRepo.mockReturnValue(
 		Effect.succeed({
-			info: vi.fn(async () => ({ remote, defaultBranch: 'main' })),
+			info: vi.fn(() => Effect.succeed({ remote, defaultBranch: 'main' })),
 			createToken,
 		}),
 	)
