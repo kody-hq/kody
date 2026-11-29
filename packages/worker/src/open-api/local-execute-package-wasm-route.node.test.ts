@@ -28,7 +28,7 @@ async function request(env: Env, token: string | null, sha = sha256) {
 		env,
 		url,
 		request: new Request(url, {
-			headers: token ? { 'X-Kody-Package-Wasm-Grant': token } : {},
+			headers: token ? { 'Kody-Package-Wasm-Grant': token } : {},
 		}),
 	})
 }

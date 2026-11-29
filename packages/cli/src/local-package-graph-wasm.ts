@@ -18,7 +18,7 @@ export type PackageGraphWasmRef = {
 const localPackageWasmPath = 'v1/local-execute/package-wasm'
 
 /** Not `Authorization`: execution contexts replace that with their signature. */
-const packageWasmGrantHeader = 'x-kody-package-wasm-grant'
+const packageWasmGrantHeader = 'kody-package-wasm-grant'
 
 function sha256Hex(bytes: Uint8Array) {
 	return createHash('sha256').update(bytes).digest('hex')

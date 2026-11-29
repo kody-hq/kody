@@ -33,7 +33,7 @@ test('loadPackageGraphWasm fetches granted bytes once, then reads the sha256 cac
 	const fetchFn = (async (url: URL, init?: RequestInit) => {
 		requests.push({
 			url: String(url),
-			grant: new Headers(init?.headers).get('x-kody-package-wasm-grant'),
+			grant: new Headers(init?.headers).get('kody-package-wasm-grant'),
 		})
 		return new Response(bytes)
 	}) as typeof fetch

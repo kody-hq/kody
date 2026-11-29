@@ -168,6 +168,8 @@ function buildForwardHeaders(
 		'If-None-Match',
 		'User-Agent',
 		'CF-Connecting-IP',
+		// Local package Wasm grant; origin verifies it per hash.
+		'Kody-Package-Wasm-Grant',
 		...extraNames,
 	]) {
 		const value = headers.get(name)
