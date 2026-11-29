@@ -1,3 +1,15 @@
+// effect-edge: Durable Object purge RPC requires a Promise
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import * as Result from 'effect/Result'
+import * as Semaphore from 'effect/Semaphore'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	durableObject,
+	kv as kvEffect,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { DurableObject } from 'cloudflare:workers'
 
 const oauthPurgeBatchSize = 50
@@ -185,12 +197,18 @@ function isTokenRecord(value: unknown): value is TokenRecord {
 }
 
 function isClientMetadataUrl(clientId: string) {
-	try {
-		const url = new URL(clientId)
-		return url.protocol === 'https:' && url.pathname !== '/'
-	} catch {
+	const result1 = Result.try({
+		try: () => {
+			const url = new URL(clientId)
+			return {
+				value: url.protocol === 'https:' && url.pathname !== '/',
+			} as const
+		},
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result1)) {
 		return false
-	}
+	} else return result1.success.value
 }
 
 export function isInvalidOAuthPurgeCursorError(error: unknown): boolean {
@@ -204,17 +222,38 @@ export function isInvalidOAuthPurgeCursorError(error: unknown): boolean {
 	return isInvalidOAuthPurgeCursorError(error.cause)
 }
 
-export async function listOAuthPurgePage(
-	kv: KVNamespace,
-	options: { prefix: string; cursor?: string },
-) {
-	try {
-		return await kv.list({ ...options, limit: oauthPurgeBatchSize })
-	} catch (error) {
-		if (!options.cursor || !isInvalidOAuthPurgeCursorError(error)) throw error
-		return kv.list({ prefix: options.prefix, limit: oauthPurgeBatchSize })
-	}
-}
+export const listOAuthPurgePage = Effect.fn('oauth-purge.listOAuthPurgePage')(
+	function* (kv: KVNamespace, options: { prefix: string; cursor?: string }) {
+		const result2 = yield* Effect.gen(function* () {
+			return {
+				value: yield* kvEffect('oauth-purge.listOAuthPurgePage.list', () =>
+					kv.list({ ...options, limit: oauthPurgeBatchSize }),
+				).pipe(Effect.mapError(outboundCause)),
+			} as const
+		}).pipe(
+			Effect.catchCause((cause3) =>
+				Cause.hasInterrupts(cause3)
+					? Effect.failCause(cause3)
+					: Effect.gen(function* () {
+							const error = Cause.squash(cause3)
+							if (!options.cursor || !isInvalidOAuthPurgeCursorError(error))
+								return yield* Effect.fail(error)
+							return {
+								value: yield* kvEffect(
+									'oauth-purge.listOAuthPurgePage.list',
+									() =>
+										kv.list({
+											prefix: options.prefix,
+											limit: oauthPurgeBatchSize,
+										}),
+								).pipe(Effect.mapError(outboundCause)),
+							} as const
+						}),
+			),
+		)
+		return result2.value
+	},
+)
 
 function grantRevocationForKey(
 	grantKey: string,
@@ -230,35 +269,45 @@ function grantRevocationForKey(
 	}
 }
 
-type RunBudget = { hasTime: () => boolean }
+type RunBudget = { hasTime: Effect.Effect<boolean> }
 
-function startRunBudget(): RunBudget {
-	const deadline = Date.now() + oauthPurgeRunBudgetMs
-	return { hasTime: () => Date.now() < deadline }
-}
+const startRunBudget = Effect.fn('oauth-purge.startRunBudget')(
+	function* (): Effect.fn.Return<RunBudget> {
+		const deadline = (yield* Clock.currentTimeMillis) + oauthPurgeRunBudgetMs
+		return {
+			hasTime: Effect.map(Clock.currentTimeMillis, (now) => now < deadline),
+		}
+	},
+)
 
 /**
  * Runs `work` over the leading keys in small parallel chunks and stops between
  * chunks once the run is out of time. Results line up with the keys they
  * finished; keys past `results.length` were not touched.
  */
-async function processKeysWithinBudget<T>(
+const processKeysWithinBudget = Effect.fn(
+	'oauth-purge.processKeysWithinBudget',
+)(function* <T, E>(
 	keys: Array<string>,
 	budget: RunBudget,
-	work: (key: string) => Promise<T>,
+	work: (key: string) => Effect.Effect<T, E>,
 ) {
 	const results = new Array<T>()
-	while (results.length < keys.length && budget.hasTime()) {
+	while (results.length < keys.length && (yield* budget.hasTime)) {
 		const chunk = keys.slice(
 			results.length,
 			results.length + oauthPurgeKeyConcurrency,
 		)
-		results.push(...(await Promise.all(chunk.map(work))))
+		results.push(
+			...(yield* Effect.forEach(chunk, work, {
+				concurrency: oauthPurgeKeyConcurrency,
+			})),
+		)
 	}
 	return results
-}
+})
 
-async function scanGrantPage(
+const scanGrantPage = Effect.fn('oauth-purge.scanGrantPage')(function* (
 	kv: KVNamespace,
 	continuation: PurgeContinuation,
 	now: number,
@@ -266,7 +315,7 @@ async function scanGrantPage(
 ) {
 	let page = continuation.pendingGrantPage
 	if (!page) {
-		const listed = await listOAuthPurgePage(kv, {
+		const listed = yield* listOAuthPurgePage(kv, {
 			prefix: 'grant:',
 			cursor: continuation.grantCursor,
 		})
@@ -279,30 +328,40 @@ async function scanGrantPage(
 		continuation.pendingGrantPage = page
 	}
 	const unscannedKeys = page.unscannedKeys ?? []
-	const clients = new Map<string, Promise<boolean>>()
-	const clientExists = (clientId: string) => {
-		let exists = clients.get(clientId)
-		if (!exists) {
-			exists = kv
-				.get(`client:${clientId}`, { type: 'json' })
-				.then((client) => client !== null)
-			clients.set(clientId, exists)
-		}
-		return exists
-	}
+	const clients = new Map<string, Effect.Effect<boolean, unknown>>()
+	const clientExists = Effect.fn('oauth-purge.scanGrantPage.clientExists')(
+		function* (clientId: string) {
+			let exists = clients.get(clientId)
+			if (!exists) {
+				exists = yield* Effect.cached(
+					kvEffect('oauth-purge.scanGrantPage.clientExists.get', () =>
+						kv.get(`client:${clientId}`, { type: 'json' }),
+					).pipe(
+						Effect.mapError(outboundCause),
+						Effect.map((client) => client !== null),
+					),
+				)
+				clients.set(clientId, exists)
+			}
+			return yield* exists
+		},
+	)
 
-	const scanned = await processKeysWithinBudget(
+	const scanned = yield* processKeysWithinBudget(
 		unscannedKeys,
 		budget,
-		async (grantKey) => {
-			const grant = await kv.get(grantKey, { type: 'json' })
+		Effect.fn('oauth-purge.scanGrantPage.callback')(function* (grantKey) {
+			const grant = yield* kvEffect(
+				'oauth-purge.scanGrantPage.callback.get',
+				() => kv.get(grantKey, { type: 'json' }),
+			).pipe(Effect.mapError(outboundCause))
 			if (!isGrantRecord(grant)) return undefined
 			const shouldPurge =
 				(typeof grant.expiresAt === 'number' && now >= grant.expiresAt) ||
 				(!isClientMetadataUrl(grant.clientId) &&
-					!(await clientExists(grant.clientId)))
+					!(yield* clientExists(grant.clientId)))
 			return shouldPurge ? grantRevocationForKey(grantKey) : undefined
-		},
+		}),
 	)
 	for (const revocation of scanned) {
 		if (revocation) page.revocations.push(revocation)
@@ -310,7 +369,7 @@ async function scanGrantPage(
 	const remaining = unscannedKeys.slice(scanned.length)
 	page.unscannedKeys = remaining.length > 0 ? remaining : undefined
 	return scanned.length
-}
+})
 
 function finishGrantPage(continuation: PurgeContinuation) {
 	const page = continuation.pendingGrantPage
@@ -319,69 +378,78 @@ function finishGrantPage(continuation: PurgeContinuation) {
 	continuation.pendingGrantPage = undefined
 }
 
-async function revokeNextPendingGrant(
-	kv: KVNamespace,
-	continuation: PurgeContinuation,
-	budget: RunBudget,
-) {
-	const pending = continuation.pendingGrantPage?.revocations[0]
-	if (!pending || continuation.pendingGrantPage?.unscannedKeys) {
-		return { grantsPurged: 0, tokensPurged: 0 }
-	}
-	if (!budget.hasTime()) return { grantsPurged: 0, tokensPurged: 0 }
-
-	let tokenPage = pending.tokenPage
-	if (!tokenPage) {
-		const listed = await listOAuthPurgePage(kv, {
-			prefix: pending.tokenPrefix,
-			cursor: pending.tokenCursor,
-		})
-		tokenPage = {
-			complete: listed.list_complete,
-			nextCursor: listed.list_complete ? undefined : listed.cursor,
-			unscannedKeys: listed.keys.map((key) => key.name),
+const revokeNextPendingGrant = Effect.fn('oauth-purge.revokeNextPendingGrant')(
+	function* (
+		kv: KVNamespace,
+		continuation: PurgeContinuation,
+		budget: RunBudget,
+	) {
+		const pending = continuation.pendingGrantPage?.revocations[0]
+		if (!pending || continuation.pendingGrantPage?.unscannedKeys) {
+			return { grantsPurged: 0, tokensPurged: 0 }
 		}
-		pending.tokenPage = tokenPage
-	}
-	const deleted = await processKeysWithinBudget(
-		tokenPage.unscannedKeys,
-		budget,
-		(key) => kv.delete(key),
-	)
-	tokenPage.unscannedKeys = tokenPage.unscannedKeys.slice(deleted.length)
-	if (tokenPage.unscannedKeys.length > 0) {
-		return { grantsPurged: 0, tokensPurged: deleted.length }
-	}
-	if (!tokenPage.complete) {
-		pending.tokenCursor = tokenPage.nextCursor
-		pending.tokenPage = undefined
-		return { grantsPurged: 0, tokensPurged: deleted.length }
-	}
-	if (!budget.hasTime()) {
-		return { grantsPurged: 0, tokensPurged: deleted.length }
-	}
-	await kv.delete(pending.grantKey)
-	continuation.pendingGrantPage?.revocations.shift()
-	return { grantsPurged: 1, tokensPurged: deleted.length }
-}
+		if (!(yield* budget.hasTime)) return { grantsPurged: 0, tokensPurged: 0 }
 
-async function purgeGrantPhase(
+		let tokenPage = pending.tokenPage
+		if (!tokenPage) {
+			const listed = yield* listOAuthPurgePage(kv, {
+				prefix: pending.tokenPrefix,
+				cursor: pending.tokenCursor,
+			})
+			tokenPage = {
+				complete: listed.list_complete,
+				nextCursor: listed.list_complete ? undefined : listed.cursor,
+				unscannedKeys: listed.keys.map((key) => key.name),
+			}
+			pending.tokenPage = tokenPage
+		}
+		const deleted = yield* processKeysWithinBudget(
+			tokenPage.unscannedKeys,
+			budget,
+			Effect.fn('oauth-purge.revokeNextPendingGrant.callback')(function* (key) {
+				return yield* kvEffect(
+					'oauth-purge.revokeNextPendingGrant.callback.delete',
+					() => kv.delete(key),
+				).pipe(Effect.mapError(outboundCause))
+			}),
+		)
+		tokenPage.unscannedKeys = tokenPage.unscannedKeys.slice(deleted.length)
+		if (tokenPage.unscannedKeys.length > 0) {
+			return { grantsPurged: 0, tokensPurged: deleted.length }
+		}
+		if (!tokenPage.complete) {
+			pending.tokenCursor = tokenPage.nextCursor
+			pending.tokenPage = undefined
+			return { grantsPurged: 0, tokensPurged: deleted.length }
+		}
+		if (!(yield* budget.hasTime)) {
+			return { grantsPurged: 0, tokensPurged: deleted.length }
+		}
+		yield* kvEffect('oauth-purge.revokeNextPendingGrant.delete', () =>
+			kv.delete(pending.grantKey),
+		).pipe(Effect.mapError(outboundCause))
+		continuation.pendingGrantPage?.revocations.shift()
+		return { grantsPurged: 1, tokensPurged: deleted.length }
+	},
+)
+
+const purgeGrantPhase = Effect.fn('oauth-purge.purgeGrantPhase')(function* (
 	kv: KVNamespace,
 	continuation: PurgeContinuation,
 	now: number,
 	budget: RunBudget,
-): Promise<OAuthPurgeResult> {
+): Effect.fn.Return<OAuthPurgeResult, unknown> {
 	const pendingPage = continuation.pendingGrantPage
 	const checked =
 		!pendingPage || pendingPage.unscannedKeys
-			? await scanGrantPage(kv, continuation, now, budget)
+			? yield* scanGrantPage(kv, continuation, now, budget)
 			: 0
 	let grantsPurged = 0
 	let tokensPurged = 0
 	// Keep revoking while the budget allows; a revocation that returns 0 grants
 	// ran out of budget or still has token keys to page through.
 	for (;;) {
-		const revoked = await revokeNextPendingGrant(kv, continuation, budget)
+		const revoked = yield* revokeNextPendingGrant(kv, continuation, budget)
 		grantsPurged += revoked.grantsPurged
 		tokensPurged += revoked.tokensPurged
 		if (revoked.grantsPurged === 0) break
@@ -398,18 +466,18 @@ async function purgeGrantPhase(
 		grantsPurged,
 		tokensPurged,
 		phaseComplete,
-		budgetExhausted: !budget.hasTime(),
+		budgetExhausted: !(yield* budget.hasTime),
 	}
-}
+})
 
-async function purgeTokenPhase(
+const purgeTokenPhase = Effect.fn('oauth-purge.purgeTokenPhase')(function* (
 	kv: KVNamespace,
 	continuation: PurgeContinuation,
 	budget: RunBudget,
-): Promise<OAuthPurgeResult> {
+): Effect.fn.Return<OAuthPurgeResult, unknown> {
 	let page = continuation.pendingTokenPage
 	if (!page) {
-		const listed = await listOAuthPurgePage(kv, {
+		const listed = yield* listOAuthPurgePage(kv, {
 			prefix: 'token:',
 			cursor: continuation.tokenCursor,
 		})
@@ -420,28 +488,42 @@ async function purgeTokenPhase(
 		}
 		continuation.pendingTokenPage = page
 	}
-	const grants = new Map<string, Promise<boolean>>()
-	const grantExists = (grantKey: string) => {
-		let exists = grants.get(grantKey)
-		if (!exists) {
-			exists = kv.get(grantKey).then((grant) => grant !== null)
-			grants.set(grantKey, exists)
-		}
-		return exists
-	}
+	const grants = new Map<string, Effect.Effect<boolean, unknown>>()
+	const grantExists = Effect.fn('oauth-purge.purgeTokenPhase.grantExists')(
+		function* (grantKey: string) {
+			let exists = grants.get(grantKey)
+			if (!exists) {
+				exists = yield* Effect.cached(
+					kvEffect('oauth-purge.purgeTokenPhase.grantExists.get', () =>
+						kv.get(grantKey),
+					).pipe(
+						Effect.mapError(outboundCause),
+						Effect.map((grant) => grant !== null),
+					),
+				)
+				grants.set(grantKey, exists)
+			}
+			return yield* exists
+		},
+	)
 
-	const scanned = await processKeysWithinBudget(
+	const scanned = yield* processKeysWithinBudget(
 		page.unscannedKeys,
 		budget,
-		async (tokenKey) => {
-			const token = await kv.get(tokenKey, { type: 'json' })
+		Effect.fn('oauth-purge.purgeTokenPhase.callback')(function* (tokenKey) {
+			const token = yield* kvEffect(
+				'oauth-purge.purgeTokenPhase.callback.get',
+				() => kv.get(tokenKey, { type: 'json' }),
+			).pipe(Effect.mapError(outboundCause))
 			if (!isTokenRecord(token)) return false
-			if (await grantExists(`grant:${token.userId}:${token.grantId}`)) {
+			if (yield* grantExists(`grant:${token.userId}:${token.grantId}`)) {
 				return false
 			}
-			await kv.delete(tokenKey)
+			yield* kvEffect('oauth-purge.purgeTokenPhase.callback.delete', () =>
+				kv.delete(tokenKey),
+			).pipe(Effect.mapError(outboundCause))
 			return true
-		},
+		}),
 	)
 	page.unscannedKeys = page.unscannedKeys.slice(scanned.length)
 	if (page.unscannedKeys.length === 0) {
@@ -457,49 +539,55 @@ async function purgeTokenPhase(
 		phaseComplete:
 			continuation.pendingTokenPage === undefined &&
 			continuation.tokenCursor === undefined,
-		budgetExhausted: !budget.hasTime(),
+		budgetExhausted: !(yield* budget.hasTime),
 	}
-}
+})
 
-async function continueOAuthPurge(
-	kv: KVNamespace,
-	storage: DurableObjectStorage,
-	now: number,
-): Promise<OAuthPurgeResult> {
-	const budget = startRunBudget()
-	const continuation = parseContinuation(
-		await storage.get(oauthPurgeContinuationStorageKey),
-	)
-	const result =
-		continuation.nextPhase === 'grants'
-			? await purgeGrantPhase(kv, continuation, now, budget)
-			: await purgeTokenPhase(kv, continuation, budget)
-	await storage.put(oauthPurgeContinuationStorageKey, continuation)
-	return result
-}
+const continueOAuthPurge = Effect.fn('oauth-purge.continueOAuthPurge')(
+	function* (
+		kv: KVNamespace,
+		storage: DurableObjectStorage,
+		now: number,
+	): Effect.fn.Return<OAuthPurgeResult, unknown> {
+		const budget = yield* startRunBudget()
+		const continuation = parseContinuation(
+			yield* durableObject('oauth-purge.continueOAuthPurge.get', () =>
+				storage.get(oauthPurgeContinuationStorageKey),
+			).pipe(Effect.mapError(outboundCause)),
+		)
+		const result =
+			continuation.nextPhase === 'grants'
+				? yield* purgeGrantPhase(kv, continuation, now, budget)
+				: yield* purgeTokenPhase(kv, continuation, budget)
+		yield* durableObject('oauth-purge.continueOAuthPurge.put', () =>
+			storage.put(oauthPurgeContinuationStorageKey, continuation),
+		).pipe(Effect.mapError(outboundCause))
+		return result
+	},
+)
 
 /**
  * A single global instance serializes purge invocations and stores continuation
  * in strongly consistent Durable Object storage. KV remains only the provider's
  * data plane; it is not used as a lock or continuation-state authority.
  *
- * Runs queue on an in-object promise chain instead of `blockConcurrencyWhile`:
+ * Runs queue on an in-object semaphore instead of `blockConcurrencyWhile`:
  * KV awaits let other RPCs in, and `blockConcurrencyWhile` resets the whole
  * object (dropping the unsaved continuation) when a slow KV window outlasts
  * its ~30s limit.
  */
 export class OAuthPurgeCoordinator extends DurableObject<Env> {
-	#previousRun: Promise<unknown> = Promise.resolve()
+	#runs = Semaphore.makeUnsafe(1)
 
 	run(input: { scheduledAt: number }): Promise<OAuthPurgeResult> {
-		const result = this.#previousRun.then(() =>
-			continueOAuthPurge(
-				this.env.OAUTH_KV,
-				this.ctx.storage,
-				Math.floor(input.scheduledAt / 1000),
+		return runEdge(
+			this.#runs.withPermit(
+				continueOAuthPurge(
+					this.env.OAUTH_KV,
+					this.ctx.storage,
+					Math.floor(input.scheduledAt / 1000),
+				),
 			),
 		)
-		this.#previousRun = result.catch(() => {})
-		return result
 	}
 }

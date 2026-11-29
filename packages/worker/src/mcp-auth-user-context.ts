@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	personIdFromStored,
 	type PersonId,
@@ -116,20 +120,22 @@ function grantUserStatement(env: Env, userId: PersonId) {
 	).bind(userId)
 }
 
-async function contextFromGrantUserRow(input: {
+const contextFromGrantUserRow = Effect.fn(
+	'mcp-auth-user-context.contextFromGrantUserRow',
+)(function* (input: {
 	env: Env
 	grantProps: NonNullable<McpOAuthGrantProps>
 	userId: PersonId
 	row: GrantUserRow | null
-}): Promise<McpAuthUserContext | null> {
+}): Effect.fn.Return<McpAuthUserContext | null, unknown> {
 	const { row } = input
 	if (!row || row.deleting_at) return null
-	const { roles, permissions } = await getUserRolesAndPermissions(
+	const { roles, permissions } = yield* getUserRolesAndPermissions(
 		input.env.APP_DB,
 		row.id,
 	)
 	return contextFromGrantUserRowAndRoles({ ...input, row, roles, permissions })
-}
+})
 
 function contextFromGrantUserRowAndRoles(input: {
 	grantProps: NonNullable<McpOAuthGrantProps>
@@ -173,24 +179,39 @@ function contextFromGrantUserRowAndRoles(input: {
 	}
 }
 
-export async function buildMcpUserContextFromGrantProps(
+export const buildMcpUserContextFromGrantProps = Effect.fn(
+	'mcp-auth-user-context.buildMcpUserContextFromGrantProps',
+)(function* (
 	env: Env,
 	grantProps: McpOAuthGrantProps,
-): Promise<McpAuthUserContext | null> {
+): Effect.fn.Return<McpAuthUserContext | null, unknown> {
 	if (!grantProps) return null
 	const userId = personIdFromGrantProps(grantProps)
 	if (!userId) return null
 
 	// Fail closed on transient D1 errors so a deleting or reassigned account can
 	// never continue through stale OAuth grant metadata.
-	try {
-		const row = await grantUserStatement(env, userId).first<GrantUserRow>()
-		return await contextFromGrantUserRow({ env, grantProps, userId, row })
-	} catch (error) {
-		console.error('Failed to load MCP auth user context:', error)
-		throw error
-	}
-}
+	const result1 = yield* Effect.gen(function* () {
+		const row = yield* d1(
+			'mcp-auth-user-context.buildMcpUserContextFromGrantProps.first',
+			() => grantUserStatement(env, userId).first<GrantUserRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		return {
+			value: yield* contextFromGrantUserRow({ env, grantProps, userId, row }),
+		} as const
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause2)
+						console.error('Failed to load MCP auth user context:', error)
+						return yield* Effect.fail(error)
+					}),
+		),
+	)
+	return result1.value
+})
 
 /**
  * {@link buildMcpUserContextFromGrantProps} plus the grant's org binding, read
@@ -200,45 +221,59 @@ export async function buildMcpUserContextFromGrantProps(
  * the identity it is paired with. `orgBinding` is null when the person is not
  * bound to the grant's org (or has no live personal-org membership).
  */
-export async function buildMcpUserContextWithOrgBindingFromGrantProps(
+export const buildMcpUserContextWithOrgBindingFromGrantProps = Effect.fn(
+	'mcp-auth-user-context.buildMcpUserContextWithOrgBindingFromGrantProps',
+)(function* (
 	env: Env,
 	grantProps: McpOAuthGrantProps,
-): Promise<{
-	context: McpAuthUserContext
-	orgBinding: OrgBinding | null
-} | null> {
+): Effect.fn.Return<
+	{
+		context: McpAuthUserContext
+		orgBinding: OrgBinding | null
+	} | null,
+	unknown
+> {
 	if (!grantProps) return null
 	const userId = personIdFromGrantProps(grantProps)
 	if (!userId) return null
 
 	// Fail closed on transient D1 errors, same as the context-only loader.
-	try {
+	const result3 = yield* Effect.gen(function* () {
 		const plan: OrgBindingPlan = planOrgBindingFromGrantProps({
 			db: env.APP_DB,
 			personId: userId,
 			grantProps,
 		})
-		const [userResult, ...bindingResults] = await env.APP_DB.batch([
-			grantUserStatement(env, userId),
-			...plan.statements,
-		])
+		const [userResult, ...bindingResults] = yield* d1(
+			'mcp-auth-user-context.buildMcpUserContextWithOrgBindingFromGrantProps.batch',
+			() =>
+				env.APP_DB.batch([grantUserStatement(env, userId), ...plan.statements]),
+		).pipe(Effect.mapError(outboundCause))
 		const row = (userResult?.results[0] ?? null) as GrantUserRow | null
-		const context = await contextFromGrantUserRow({
+		const context = yield* contextFromGrantUserRow({
 			env,
 			grantProps,
 			userId,
 			row,
 		})
-		if (!context) return null
+		if (!context) return { value: null } as const
 		const orgBinding = plan.resolve(
 			bindingResults.map((result) => result.results[0] ?? null),
 		)
-		return { context, orgBinding }
-	} catch (error) {
-		console.error('Failed to load MCP auth user context:', error)
-		throw error
-	}
-}
+		return { value: { context, orgBinding } } as const
+	}).pipe(
+		Effect.catchCause((cause4) =>
+			Cause.hasInterrupts(cause4)
+				? Effect.failCause(cause4)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause4)
+						console.error('Failed to load MCP auth user context:', error)
+						return yield* Effect.fail(error)
+					}),
+		),
+	)
+	return result3.value
+})
 
 type McpAuthContextWithBinding = {
 	context: McpAuthUserContext
@@ -265,28 +300,35 @@ function isMissingOrgsTableError(error: unknown) {
  * stored (still one round trip, one more than a hit only when a stale entry
  * had to be discarded).
  */
-export async function buildMcpAuthContextCached(
+export const buildMcpAuthContextCached = Effect.fn(
+	'mcp-auth-user-context.buildMcpAuthContextCached',
+)(function* (
 	env: Env,
 	input: { grantProps: McpOAuthGrantProps; accessToken: string | null },
-): Promise<McpAuthContextWithBinding | null> {
-	const direct = await buildMcpAuthContextCachedForGrant(env, input)
+): Effect.fn.Return<McpAuthContextWithBinding | null, unknown> {
+	const direct = yield* buildMcpAuthContextCachedForGrant(env, input)
 	if (direct || !input.grantProps) return direct
 	// A guest merged into an existing account keeps its grants: they resolve
 	// to the claiming person and that person's personal org.
 	const guestPersonId = personIdFromGrantProps(input.grantProps)
 	if (!guestPersonId) return null
-	const alias = await readGuestAlias(env.APP_DB, guestPersonId)
+	const alias = yield* legacy(
+		'mcp-auth-user-context.buildMcpAuthContextCached.readGuestAlias',
+		() => readGuestAlias(env.APP_DB, guestPersonId),
+	)
 	if (!alias) return null
-	return await buildMcpAuthContextCachedForGrant(env, {
+	return yield* buildMcpAuthContextCachedForGrant(env, {
 		accessToken: input.accessToken,
 		grantProps: aliasedGuestGrantProps(input.grantProps, alias),
 	})
-}
+})
 
-async function buildMcpAuthContextCachedForGrant(
+const buildMcpAuthContextCachedForGrant = Effect.fn(
+	'mcp-auth-user-context.buildMcpAuthContextCachedForGrant',
+)(function* (
 	env: Env,
 	input: { grantProps: McpOAuthGrantProps; accessToken: string | null },
-): Promise<McpAuthContextWithBinding | null> {
+): Effect.fn.Return<McpAuthContextWithBinding | null, unknown> {
 	const { grantProps, accessToken } = input
 	if (!grantProps) return null
 	const userId = personIdFromGrantProps(grantProps)
@@ -302,20 +344,20 @@ async function buildMcpAuthContextCachedForGrant(
 	}
 
 	const cached = accessToken ? readMcpAuthCache(accessToken) : null
-	try {
+	const result5 = yield* Effect.gen(function* () {
 		const epochStatements = [
 			orgEpochStatement(db, userId),
 			...(boundOrgId === userId ? [] : [orgEpochStatement(db, boundOrgId)]),
 		]
 		if (cached && cached.boundOrgId === boundOrgId) {
-			const [userResult, ...epochResults] = await db.batch([
-				grantUserStatement(env, userId),
-				...epochStatements,
-			])
+			const [userResult, ...epochResults] = yield* d1(
+				'mcp-auth-user-context.buildMcpAuthContextCachedForGrant.batch',
+				() => db.batch([grantUserStatement(env, userId), ...epochStatements]),
+			).pipe(Effect.mapError(outboundCause))
 			const row = firstRow<GrantUserRow>(userResult)
 			if (!row || row.deleting_at) {
 				evictMcpAuthCache(accessToken)
-				return null
+				return { value: null } as const
 			}
 			const { personalOrg, boundOrg } = readEpochs(epochResults)
 			if (
@@ -328,15 +370,17 @@ async function buildMcpAuthContextCachedForGrant(
 				})
 			) {
 				return {
-					context: contextFromGrantUserRowAndRoles({
-						grantProps,
-						userId,
-						row,
-						roles: cached.roles,
-						permissions: cached.permissions,
-					}),
-					orgBinding: cached.orgBinding,
-				}
+					value: {
+						context: contextFromGrantUserRowAndRoles({
+							grantProps,
+							userId,
+							row,
+							roles: cached.roles,
+							permissions: cached.permissions,
+						}),
+						orgBinding: cached.orgBinding,
+					},
+				} as const
 			}
 			evictMcpAuthCache(accessToken)
 		}
@@ -346,14 +390,18 @@ async function buildMcpAuthContextCachedForGrant(
 			personId: userId,
 			grantProps,
 		})
-		const [userResult, ...rest] = await db.batch([
-			grantUserStatement(env, userId),
-			...epochStatements,
-			...plan.statements,
-			userRolesAndPermissionsByStableIdStatement(db, userId),
-		])
+		const [userResult, ...rest] = yield* d1(
+			'mcp-auth-user-context.buildMcpAuthContextCachedForGrant.batch',
+			() =>
+				db.batch([
+					grantUserStatement(env, userId),
+					...epochStatements,
+					...plan.statements,
+					userRolesAndPermissionsByStableIdStatement(db, userId),
+				]),
+		).pipe(Effect.mapError(outboundCause))
 		const row = firstRow<GrantUserRow>(userResult)
-		if (!row || row.deleting_at) return null
+		if (!row || row.deleting_at) return { value: null } as const
 		const epochResults = rest.slice(0, epochStatements.length)
 		const bindingResults = rest.slice(
 			epochStatements.length,
@@ -387,36 +435,56 @@ async function buildMcpAuthContextCachedForGrant(
 				orgBinding,
 			})
 		}
-		return { context, orgBinding }
-	} catch (error) {
-		if (isMissingOrgsTableError(error)) {
-			// Pre-Teams test databases have no orgs table and nothing to key a
-			// cache on; serve them the uncached read.
-			return await buildMcpUserContextWithOrgBindingFromGrantProps(
-				env,
-				grantProps,
-			)
-		}
-		console.error('Failed to load MCP auth user context:', error)
-		throw error
-	}
-}
+		return { value: { context, orgBinding } } as const
+	}).pipe(
+		Effect.catchCause((cause6) =>
+			Cause.hasInterrupts(cause6)
+				? Effect.failCause(cause6)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause6)
+						if (isMissingOrgsTableError(error)) {
+							// Pre-Teams test databases have no orgs table and nothing to key a
+							// cache on; serve them the uncached read.
+							return {
+								value: yield* buildMcpUserContextWithOrgBindingFromGrantProps(
+									env,
+									grantProps,
+								),
+							} as const
+						}
+						console.error('Failed to load MCP auth user context:', error)
+						return yield* Effect.fail(error)
+					}),
+		),
+	)
+	return result5.value
+})
 
 /**
  * Grant props for authentication: a merged guest's grant (its users row is
  * gone) is rebound to the person it was claimed into.
  */
-export async function resolveGuestAliasedGrantProps<
-	T extends Record<string, unknown>,
->(env: Env, grantProps: T): Promise<T> {
+export const resolveGuestAliasedGrantProps = Effect.fn(
+	'mcp-auth-user-context.resolveGuestAliasedGrantProps',
+)(function* <T extends Record<string, unknown>>(
+	env: Env,
+	grantProps: T,
+): Effect.fn.Return<T, unknown> {
 	const personId = personIdFromGrantProps(grantProps)
 	if (!personId) return grantProps
-	const row = await env.APP_DB.prepare(
-		`SELECT 1 AS present FROM users WHERE stable_user_id = ? AND deleted_at IS NULL`,
-	)
-		.bind(personId)
-		.first<{ present: number }>()
+	const row = yield* d1(
+		'mcp-auth-user-context.resolveGuestAliasedGrantProps.first',
+		() =>
+			env.APP_DB.prepare(
+				`SELECT 1 AS present FROM users WHERE stable_user_id = ? AND deleted_at IS NULL`,
+			)
+				.bind(personId)
+				.first<{ present: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (row) return grantProps
-	const alias = await readGuestAlias(env.APP_DB, personId)
+	const alias = yield* legacy(
+		'mcp-auth-user-context.resolveGuestAliasedGrantProps.readGuestAlias',
+		() => readGuestAlias(env.APP_DB, personId),
+	)
 	return alias ? aliasedGuestGrantProps(grantProps, alias) : grantProps
-}
+})

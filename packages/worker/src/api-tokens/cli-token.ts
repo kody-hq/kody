@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	mintApiToken,
@@ -21,30 +22,32 @@ export const cliTokenScopes = orgPermissions
  * explicitly asked for one. A `parent` caps scopes and absolute expiry so a
  * child never outranks or outlives it.
  */
-export async function mintCliToken(input: {
-	db: D1Database
-	userId: string
-	orgId?: string
-	orgBinding: ApiTokenOrgBinding
-	name: string
-	scopes?: ReadonlyArray<unknown>
-	idleTtlSeconds: number
-	maxLifetimeSeconds: number
-	createdVia: 'cli-login' | 'cli-bootstrap'
-	parent?: ApiTokenMintParent
-	now?: Date
-}): Promise<ApiTokenSecretView> {
-	return mintApiToken({
-		db: input.db,
-		userId: input.userId,
-		...(input.orgId ? { orgId: input.orgId } : {}),
-		orgBinding: input.orgBinding,
-		name: input.name,
-		scopes: input.scopes ?? cliTokenScopes,
-		idleTtlSeconds: input.idleTtlSeconds,
-		maxLifetimeSeconds: input.maxLifetimeSeconds,
-		createdVia: input.createdVia,
-		...(input.parent ? { parent: input.parent } : {}),
-		...(input.now ? { now: input.now } : {}),
-	})
-}
+export const mintCliToken = Effect.fn('cli-token.mintCliToken')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		orgId?: string
+		orgBinding: ApiTokenOrgBinding
+		name: string
+		scopes?: ReadonlyArray<unknown>
+		idleTtlSeconds: number
+		maxLifetimeSeconds: number
+		createdVia: 'cli-login' | 'cli-bootstrap'
+		parent?: ApiTokenMintParent
+		now?: Date
+	}): Effect.fn.Return<ApiTokenSecretView, unknown> {
+		return yield* mintApiToken({
+			db: input.db,
+			userId: input.userId,
+			...(input.orgId ? { orgId: input.orgId } : {}),
+			orgBinding: input.orgBinding,
+			name: input.name,
+			scopes: input.scopes ?? cliTokenScopes,
+			idleTtlSeconds: input.idleTtlSeconds,
+			maxLifetimeSeconds: input.maxLifetimeSeconds,
+			createdVia: input.createdVia,
+			...(input.parent ? { parent: input.parent } : {}),
+			...(input.now ? { now: input.now } : {}),
+		})
+	},
+)

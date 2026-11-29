@@ -1,10 +1,23 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { adminCreateUserWithPasswordSetup } from './admin-user-creation.ts'
 import { adminPasswordSetupTokenExpiryMs } from './password-reset-tokens.ts'
 import { getUsernameValidationError } from './username.ts'
+
+vi.mock(import('./mail-domain-acceptance.ts'), async (importOriginal) => {
+	const actual = await importOriginal()
+	return {
+		...actual,
+		lookupMailDomainAcceptance: (domain, fetchImpl) =>
+			fetchImpl === globalThis.fetch
+				? Effect.succeed({ ok: true })
+				: actual.lookupMailDomainAcceptance(domain, fetchImpl),
+	}
+})
 
 const setupLinkOrigin = 'https://kody.example/admin/users'
 
@@ -28,11 +41,13 @@ test('adminCreateUserWithPasswordSetup rejects duplicate email', async () => {
 	`)
 
 	await expect(
-		adminCreateUserWithPasswordSetup({
-			db,
-			email: 'existing@example.com',
-			setupLinkOrigin,
-		}),
+		runEdge(
+			adminCreateUserWithPasswordSetup({
+				db,
+				email: 'existing@example.com',
+				setupLinkOrigin,
+			}),
+		),
 	).rejects.toMatchObject({
 		code: 'email_exists',
 		message: 'Email already registered.',
@@ -44,13 +59,15 @@ test('adminCreateUserWithPasswordSetup creates verified user and seven-day setup
 	const now = new Date('2026-07-05T16:00:00.000Z')
 	const { sqlite, db } = createDb()
 
-	const created = await adminCreateUserWithPasswordSetup({
-		db,
-		email: 'Person+Launch@Example.com',
-		username: null,
-		setupLinkOrigin,
-		now,
-	})
+	const created = await runEdge(
+		adminCreateUserWithPasswordSetup({
+			db,
+			email: 'Person+Launch@Example.com',
+			username: null,
+			setupLinkOrigin,
+			now,
+		}),
+	)
 
 	expect(created.email).toBe('person+launch@example.com')
 	expect(created.username).toBe('person-launch')
@@ -132,12 +149,14 @@ test('adminCreateUserWithPasswordSetup creates verified user and seven-day setup
 test('adminCreateUserWithPasswordSetup rejects explicit reserved usernames and skips reserved generated ones', async () => {
 	const explicit = createDb()
 	await expect(
-		adminCreateUserWithPasswordSetup({
-			db: explicit.db,
-			email: 'person@example.com',
-			username: 'postmaster',
-			setupLinkOrigin,
-		}),
+		runEdge(
+			adminCreateUserWithPasswordSetup({
+				db: explicit.db,
+				email: 'person@example.com',
+				username: 'postmaster',
+				setupLinkOrigin,
+			}),
+		),
 	).rejects.toMatchObject({
 		code: 'invalid_username',
 		message: 'This username is reserved.',
@@ -146,12 +165,14 @@ test('adminCreateUserWithPasswordSetup rejects explicit reserved usernames and s
 
 	// A generated username derived from a reserved email local part must not
 	// keep that token (`support-2` still contains `support`).
-	const created = await adminCreateUserWithPasswordSetup({
-		db: createDb().db,
-		email: 'support@example.com',
-		username: null,
-		setupLinkOrigin,
-	})
+	const created = await runEdge(
+		adminCreateUserWithPasswordSetup({
+			db: createDb().db,
+			email: 'support@example.com',
+			username: null,
+			setupLinkOrigin,
+		}),
+	)
 	expect(created.username.includes('support')).toBe(false)
 	expect(getUsernameValidationError(created.username)).toBeNull()
 })
@@ -160,33 +181,39 @@ test('adminCreateUserWithPasswordSetup rejects malformed, mistyped, and disposab
 	const { db, count } = createDb()
 
 	await expect(
-		adminCreateUserWithPasswordSetup({
-			db,
-			email: 'jjenzz',
-			setupLinkOrigin,
-		}),
+		runEdge(
+			adminCreateUserWithPasswordSetup({
+				db,
+				email: 'jjenzz',
+				setupLinkOrigin,
+			}),
+		),
 	).rejects.toMatchObject({
 		code: 'invalid_email',
 		message: 'Enter a valid email address, like name@gmail.com.',
 	})
 
 	await expect(
-		adminCreateUserWithPasswordSetup({
-			db,
-			email: 'ada@gmial.com',
-			setupLinkOrigin,
-		}),
+		runEdge(
+			adminCreateUserWithPasswordSetup({
+				db,
+				email: 'ada@gmial.com',
+				setupLinkOrigin,
+			}),
+		),
 	).rejects.toMatchObject({
 		code: 'email_typo',
 		message: 'That email domain looks mistyped. Did you mean ada@gmail.com?',
 	})
 
 	await expect(
-		adminCreateUserWithPasswordSetup({
-			db,
-			email: 'ada@mail.mailinator.com',
-			setupLinkOrigin,
-		}),
+		runEdge(
+			adminCreateUserWithPasswordSetup({
+				db,
+				email: 'ada@mail.mailinator.com',
+				setupLinkOrigin,
+			}),
+		),
 	).rejects.toMatchObject({ code: 'disposable_email' })
 
 	expect(count('users')).toBe(0)
@@ -197,12 +224,14 @@ test('adminCreateUserWithPasswordSetup rejects domains that definitively cannot 
 	const fetchImpl = (async () => Response.json({ Status: 3 })) as typeof fetch
 
 	await expect(
-		adminCreateUserWithPasswordSetup({
-			db,
-			email: 'ada@missing.test',
-			setupLinkOrigin,
-			fetchImpl,
-		}),
+		runEdge(
+			adminCreateUserWithPasswordSetup({
+				db,
+				email: 'ada@missing.test',
+				setupLinkOrigin,
+				fetchImpl,
+			}),
+		),
 	).rejects.toMatchObject({ code: 'email_domain_nxdomain' })
 	expect(count('users')).toBe(0)
 })

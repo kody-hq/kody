@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -347,12 +348,14 @@ async function callMcp(
 		waitUntil: drain.waitUntil,
 		passThroughOnException: () => undefined,
 	}
-	const response = await handleMcpRequest({
-		request,
-		env: mcpEnv,
-		ctx: ctx as unknown as ExecutionContext,
-		fetchMcp,
-	})
+	const response = await runEdge(
+		handleMcpRequest({
+			request,
+			env: mcpEnv,
+			ctx: ctx as unknown as ExecutionContext,
+			fetchMcp,
+		}),
+	)
 	await drain.drain()
 	return response
 }

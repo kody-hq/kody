@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	applyD1Migrations,
 	createExecutionContext,
@@ -178,32 +179,36 @@ test('registration returns spec fields; the claim mints one kody_at_ token', asy
 
 	const attemptToken = attemptTokenFrom(registration)
 	await expect(
-		lookupAgentClaim({ env, user: person, attemptToken }),
+		runEdge(lookupAgentClaim({ env, user: person, attemptToken })),
 	).resolves.toMatchObject({
 		kind: 'found',
 		request: { claimEmail: person.email },
 	})
 	await expect(
-		decideAgentClaimForPerson({
-			request: claimRequest(),
-			env,
-			user: person,
-			attemptToken,
-			userCode: 'BBBB-BBBB',
-			decision: 'approve',
-			orgSlug: null,
-		}),
+		runEdge(
+			decideAgentClaimForPerson({
+				request: claimRequest(),
+				env,
+				user: person,
+				attemptToken,
+				userCode: 'BBBB-BBBB',
+				decision: 'approve',
+				orgSlug: null,
+			}),
+		),
 	).resolves.toEqual({ kind: 'invalid_code' })
 	await expect(
-		decideAgentClaimForPerson({
-			request: claimRequest(),
-			env,
-			user: person,
-			attemptToken,
-			userCode: registration.claim.user_code.toLowerCase(),
-			decision: 'approve',
-			orgSlug: null,
-		}),
+		runEdge(
+			decideAgentClaimForPerson({
+				request: claimRequest(),
+				env,
+				user: person,
+				attemptToken,
+				userCode: registration.claim.user_code.toLowerCase(),
+				decision: 'approve',
+				orgSlug: null,
+			}),
+		),
 	).resolves.toEqual({ kind: 'approved' })
 
 	await allowNextPoll()
@@ -235,18 +240,20 @@ test('a different signed-in email cannot claim', async () => {
 	const registration = await register(owner.email)
 	const attemptToken = attemptTokenFrom(registration)
 	await expect(
-		lookupAgentClaim({ env, user: other, attemptToken }),
+		runEdge(lookupAgentClaim({ env, user: other, attemptToken })),
 	).resolves.toEqual({ kind: 'email_mismatch', claimEmail: owner.email })
 	await expect(
-		decideAgentClaimForPerson({
-			request: claimRequest(),
-			env,
-			user: other,
-			attemptToken,
-			userCode: registration.claim.user_code,
-			decision: 'approve',
-			orgSlug: null,
-		}),
+		runEdge(
+			decideAgentClaimForPerson({
+				request: claimRequest(),
+				env,
+				user: other,
+				attemptToken,
+				userCode: registration.claim.user_code,
+				decision: 'approve',
+				orgSlug: null,
+			}),
+		),
 	).resolves.toEqual({ kind: 'email_mismatch', claimEmail: owner.email })
 })
 
@@ -254,15 +261,17 @@ test('an unverified email cannot claim', async () => {
 	const person = await seedPerson(null)
 	const registration = await register(person.email)
 	await expect(
-		decideAgentClaimForPerson({
-			request: claimRequest(),
-			env,
-			user: person,
-			attemptToken: attemptTokenFrom(registration),
-			userCode: registration.claim.user_code,
-			decision: 'approve',
-			orgSlug: null,
-		}),
+		runEdge(
+			decideAgentClaimForPerson({
+				request: claimRequest(),
+				env,
+				user: person,
+				attemptToken: attemptTokenFrom(registration),
+				userCode: registration.claim.user_code,
+				decision: 'approve',
+				orgSlug: null,
+			}),
+		),
 	).resolves.toEqual({ kind: 'email_unverified' })
 })
 
@@ -270,15 +279,17 @@ test('deny, fresh attempts, and expiry', async () => {
 	const person = await seedPerson()
 	const denied = await register(person.email)
 	await expect(
-		decideAgentClaimForPerson({
-			request: claimRequest(),
-			env,
-			user: person,
-			attemptToken: attemptTokenFrom(denied),
-			userCode: null,
-			decision: 'deny',
-			orgSlug: null,
-		}),
+		runEdge(
+			decideAgentClaimForPerson({
+				request: claimRequest(),
+				env,
+				user: person,
+				attemptToken: attemptTokenFrom(denied),
+				userCode: null,
+				decision: 'deny',
+				orgSlug: null,
+			}),
+		),
 	).resolves.toEqual({ kind: 'denied' })
 	expect((await poll(denied.claim_token)).body.error).toBe('access_denied')
 
@@ -299,18 +310,22 @@ test('deny, fresh attempts, and expiry', async () => {
 	}
 	expect(freshBody.status).toBe('initiated')
 	await expect(
-		lookupAgentClaim({
-			env,
-			user: person,
-			attemptToken: attemptTokenFrom(restarted),
-		}),
+		runEdge(
+			lookupAgentClaim({
+				env,
+				user: person,
+				attemptToken: attemptTokenFrom(restarted),
+			}),
+		),
 	).resolves.toEqual({ kind: 'not_found' })
 	await expect(
-		lookupAgentClaim({
-			env,
-			user: person,
-			attemptToken: attemptTokenFrom({ claim: freshBody.claim_attempt }),
-		}),
+		runEdge(
+			lookupAgentClaim({
+				env,
+				user: person,
+				attemptToken: attemptTokenFrom({ claim: freshBody.claim_attempt }),
+			}),
+		),
 	).resolves.toMatchObject({ kind: 'found' })
 
 	await env.APP_DB.prepare(

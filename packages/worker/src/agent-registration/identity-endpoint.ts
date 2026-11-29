@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { cliCredentialBootstrapNarrowScopes } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import { resolveApiTokenLifetime } from '#worker/api-tokens/service.ts'
@@ -65,14 +72,22 @@ function methodNotAllowed() {
 	})
 }
 
-async function readJsonObject(request: Request) {
+const readJsonObject = Effect.fn('identity-endpoint.readJsonObject')(function* (
+	request: Request,
+) {
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	if (contentType !== 'application/json') return null
-	const body = (await request.json().catch(() => null)) as unknown
+	const body = (yield* outbound(
+		'identity-endpoint.readJsonObject.json',
+		() => request.json(),
+		{ timeout: 5000 },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(Effect.catch(() => Effect.sync(() => (() => null)())))) as unknown
 	return body && typeof body === 'object' && !Array.isArray(body)
 		? (body as Record<string, unknown>)
 		: null
-}
+})
 
 /** The bare address, lowercased, or null for anything else. */
 export function readLoginHintEmail(value: unknown) {
@@ -98,34 +113,36 @@ function claimBlock(appOrigin: string, attempt: AgentClaimAttempt) {
 	}
 }
 
-async function rateLimited(
+const rateLimited = Effect.fn('identity-endpoint.rateLimited')(function* (
 	env: Env,
 	key: string,
 	config: RateLimitConfig,
-): Promise<Response | null> {
-	const limit = await checkRateLimit(env.APP_DB, key, config)
+): Effect.fn.Return<Response | null, unknown> {
+	const limit = yield* legacy(
+		'identity-endpoint.rateLimited.checkRateLimit',
+		() => checkRateLimit(env.APP_DB, key, config),
+	)
 	if (limit.allowed) return null
 	return agentError(
 		'rate_limited',
 		'Too many agent registration requests. Back off and try again later.',
 		429,
 	)
-}
+})
 
 /** `POST /agent/identity` (auth.md registration, `service_auth` only). */
-export async function handleAgentIdentityRequest(
-	request: Request,
-	env: Env,
-): Promise<Response> {
+export const handleAgentIdentityRequest = Effect.fn(
+	'identity-endpoint.handleAgentIdentityRequest',
+)(function* (request: Request, env: Env): Effect.fn.Return<Response, unknown> {
 	if (request.method !== 'POST') return methodNotAllowed()
 	const ip = getRequestIp(request) ?? 'unknown'
-	const ipLimited = await rateLimited(
+	const ipLimited = yield* rateLimited(
 		env,
 		`agent-identity:ip:${ip}`,
 		agentIdentityIpRateLimit,
 	)
 	if (ipLimited) return ipLimited
-	const body = await readJsonObject(request)
+	const body = yield* readJsonObject(request)
 	if (!body) {
 		return agentError(
 			'invalid_request',
@@ -154,9 +171,9 @@ export async function handleAgentIdentityRequest(
 			'login_hint must be the email address of the person you are acting for.',
 		)
 	}
-	const emailLimited = await rateLimited(
+	const emailLimited = yield* rateLimited(
 		env,
-		`agent-identity:email:${await hashAgentRegistrationSecret(claimEmail)}`,
+		`agent-identity:email:${yield* hashAgentRegistrationSecret(claimEmail)}`,
 		agentIdentityEmailRateLimit,
 	)
 	if (emailLimited) return emailLimited
@@ -168,46 +185,61 @@ export async function handleAgentIdentityRequest(
 			: idleTtlSeconds === undefined && maxLifetimeSeconds === undefined
 				? agentRegistrationDefaultLifetime
 				: undefined
-	let lifetime: ReturnType<typeof resolveApiTokenLifetime>
-	try {
+	let lifetime!: ReturnType<typeof resolveApiTokenLifetime>
+	const result1 = yield* Effect.sync(() => {
 		lifetime = resolveApiTokenLifetime({
 			lifetime: lifetimeInput,
 			idleTtlSeconds,
 			maxLifetimeSeconds,
 		})
-	} catch (error) {
-		if (error instanceof McpCallerError) {
-			return agentError('invalid_request', error.message)
-		}
-		throw error
-	}
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause2)
+						if (error instanceof McpCallerError) {
+							return {
+								value: agentError('invalid_request', error.message),
+							} as const
+						}
+						return yield* Effect.fail(error)
+					}),
+		),
+	)
+	if (result1) return result1.value
 
 	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
-	const now = nowSeconds()
-	await purgeExpiredAgentRegistrations(env.APP_DB, now)
+	const now = yield* nowSeconds()
+	yield* purgeExpiredAgentRegistrations(env.APP_DB, now)
 	const id = crypto.randomUUID()
 	const claimToken = generateClaimToken()
-	const attempt = await createClaimAttempt(now)
-	await insertAgentRegistration(env.APP_DB, {
+	const attempt = yield* createClaimAttempt(now)
+	yield* insertAgentRegistration(env.APP_DB, {
 		id,
-		claimTokenHash: await hashAgentRegistrationSecret(claimToken),
+		claimTokenHash: yield* hashAgentRegistrationSecret(claimToken),
 		claimEmail,
 		attempt,
 		idleTtlSeconds: lifetime.idleTtlSeconds,
 		maxLifetimeSeconds: lifetime.maxLifetimeSeconds,
 		now,
 	})
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'oauth',
-		action: 'agent_registration',
-		result: 'success',
-		email: claimEmail,
-		ip,
-	})
-	const row = await findAgentRegistrationByClaimTokenHash(
+	yield* Effect.forkDetach(
+		legacy('identity-endpoint.handleAgentIdentityRequest.logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'oauth',
+				action: 'agent_registration',
+				result: 'success',
+				email: claimEmail,
+				ip,
+			}),
+		),
+		{ startImmediately: true },
+	)
+	const row = yield* findAgentRegistrationByClaimTokenHash(
 		env.APP_DB,
-		await hashAgentRegistrationSecret(claimToken),
+		yield* hashAgentRegistrationSecret(claimToken),
 	)
 	return jsonResponse(
 		{
@@ -223,32 +255,31 @@ export async function handleAgentIdentityRequest(
 		},
 		{ headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' } },
 	)
-}
+})
 
 /** `POST /agent/identity/claim`: a fresh claim attempt for the same email. */
-export async function handleAgentClaimRestartRequest(
-	request: Request,
-	env: Env,
-): Promise<Response> {
+export const handleAgentClaimRestartRequest = Effect.fn(
+	'identity-endpoint.handleAgentClaimRestartRequest',
+)(function* (request: Request, env: Env): Effect.fn.Return<Response, unknown> {
 	if (request.method !== 'POST') return methodNotAllowed()
 	const ip = getRequestIp(request) ?? 'unknown'
-	const limited = await rateLimited(
+	const limited = yield* rateLimited(
 		env,
 		`agent-identity:claim:ip:${ip}`,
 		agentClaimRestartRateLimit,
 	)
 	if (limited) return limited
-	const body = await readJsonObject(request)
+	const body = yield* readJsonObject(request)
 	const claimToken =
 		typeof body?.claim_token === 'string' ? body.claim_token : null
 	if (!body || !claimToken) {
 		return agentError('invalid_request', 'claim_token and email are required.')
 	}
-	const row = await findAgentRegistrationByClaimTokenHash(
+	const row = yield* findAgentRegistrationByClaimTokenHash(
 		env.APP_DB,
-		await hashAgentRegistrationSecret(claimToken),
+		yield* hashAgentRegistrationSecret(claimToken),
 	)
-	const now = nowSeconds()
+	const now = yield* nowSeconds()
 	if (!row) {
 		return agentError(
 			'invalid_claim_token',
@@ -274,8 +305,8 @@ export async function handleAgentClaimRestartRequest(
 			'email must match the login_hint sent at registration.',
 		)
 	}
-	const attempt = await createClaimAttempt(now)
-	const replaced = await replaceClaimAttempt(env.APP_DB, row.id, attempt, now)
+	const attempt = yield* createClaimAttempt(now)
+	const replaced = yield* replaceClaimAttempt(env.APP_DB, row.id, attempt, now)
 	if (!replaced) {
 		return agentError(
 			'claimed_or_in_flight',
@@ -293,4 +324,4 @@ export async function handleAgentClaimRestartRequest(
 		},
 		{ headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' } },
 	)
-}
+})

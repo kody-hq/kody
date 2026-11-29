@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import type { DatabaseSync } from 'node:sqlite'
 import {
 	createOauthPendingSignupCookie,
 	readOauthPendingSignup,
@@ -125,14 +127,16 @@ test('completeOauthPendingSignup creates the account once and rejects bad csrf',
 		redirectTo: '/oauth/authorize?client_id=c&prompt=login&state=s',
 	})
 
-	const bad = await completeOauthPendingSignup({
-		env,
-		request: new Request('http://example.com/signup/choose-username', {
-			method: 'POST',
-			headers: { Cookie: getCookiePair(cookie) },
+	const bad = await runEdge(
+		completeOauthPendingSignup({
+			env,
+			request: new Request('http://example.com/signup/choose-username', {
+				method: 'POST',
+				headers: { Cookie: getCookiePair(cookie) },
+			}),
+			body: { username: 'chosen-handle', csrf: 'wrong' },
 		}),
-		body: { username: 'chosen-handle', csrf: 'wrong' },
-	})
+	)
 	expect(bad.status).toBe(403)
 	expect(countUsers(sqlite)).toBe(0)
 
@@ -141,14 +145,16 @@ test('completeOauthPendingSignup creates the account once and rejects bad csrf',
 		suggestedUsername: 'chosen-handle',
 		redirectTo: '/oauth/authorize?client_id=c&prompt=login&state=s',
 	})
-	const ok = await completeOauthPendingSignup({
-		env,
-		request: new Request('http://example.com/signup/choose-username', {
-			method: 'POST',
-			headers: { Cookie: getCookiePair(cookieAgain) },
+	const ok = await runEdge(
+		completeOauthPendingSignup({
+			env,
+			request: new Request('http://example.com/signup/choose-username', {
+				method: 'POST',
+				headers: { Cookie: getCookiePair(cookieAgain) },
+			}),
+			body: { username: 'chosen-handle', csrf },
 		}),
-		body: { username: 'chosen-handle', csrf },
-	})
+	)
 	expect(ok.status).toBe(200)
 	expect(ok.data).toMatchObject({
 		ok: true,
@@ -192,25 +198,29 @@ test('completeOauthPendingSignup rejects taken and reserved usernames without cr
 	const csrf = 'csrf-taken'
 	const cookie = await pendingCookie({ csrf, email: 'new@example.com' })
 
-	const taken = await completeOauthPendingSignup({
-		env,
-		request: new Request('http://example.com/x', {
-			method: 'POST',
-			headers: { Cookie: getCookiePair(cookie) },
+	const taken = await runEdge(
+		completeOauthPendingSignup({
+			env,
+			request: new Request('http://example.com/x', {
+				method: 'POST',
+				headers: { Cookie: getCookiePair(cookie) },
+			}),
+			body: { username: 'taken-handle', csrf },
 		}),
-		body: { username: 'taken-handle', csrf },
-	})
+	)
 	expect(taken.status).toBe(409)
 	expect(countUsers(sqlite)).toBe(1)
 
-	const reserved = await completeOauthPendingSignup({
-		env,
-		request: new Request('http://example.com/x', {
-			method: 'POST',
-			headers: { Cookie: getCookiePair(cookie) },
+	const reserved = await runEdge(
+		completeOauthPendingSignup({
+			env,
+			request: new Request('http://example.com/x', {
+				method: 'POST',
+				headers: { Cookie: getCookiePair(cookie) },
+			}),
+			body: { username: 'support', csrf },
 		}),
-		body: { username: 'support', csrf },
-	})
+	)
 	expect(reserved.status).toBe(400)
 	expect(countUsers(sqlite)).toBe(1)
 })
@@ -228,22 +238,26 @@ test('username availability endpoint reports status and rate limits', async () =
 		headers: { 'CF-Connecting-IP': '203.0.113.50' },
 	})
 
-	const available = await checkWebsiteUsernameAvailability({
-		env,
-		request,
-		body: { username: 'open-name', email: 'open@example.com' },
-	})
+	const available = await runEdge(
+		checkWebsiteUsernameAvailability({
+			env,
+			request,
+			body: { username: 'open-name', email: 'open@example.com' },
+		}),
+	)
 	expect(available.data).toMatchObject({
 		ok: true,
 		status: 'available',
 		username: 'open-name',
 	})
 
-	const taken = await checkWebsiteUsernameAvailability({
-		env,
-		request,
-		body: { username: 'busy-name', email: 'open@example.com' },
-	})
+	const taken = await runEdge(
+		checkWebsiteUsernameAvailability({
+			env,
+			request,
+			body: { username: 'busy-name', email: 'open@example.com' },
+		}),
+	)
 	expect(taken.data).toMatchObject({ ok: true, status: 'taken' })
 	expect(
 		(taken.data as { suggestions: Array<string> }).suggestions.length,
@@ -253,23 +267,27 @@ test('username availability endpoint reports status and rate limits', async () =
 		headers: { 'CF-Connecting-IP': '203.0.113.77' },
 	})
 	for (let i = 0; i < usernameAvailabilityRateLimitConfig.maxRequests; i += 1) {
-		const result = await checkWebsiteUsernameAvailability({
-			env,
-			request: limitedRequest,
-			body: { username: `probe-${i}` },
-		})
+		const result = await runEdge(
+			checkWebsiteUsernameAvailability({
+				env,
+				request: limitedRequest,
+				body: { username: `probe-${i}` },
+			}),
+		)
 		expect(result.status).toBe(200)
 	}
-	const limited = await checkWebsiteUsernameAvailability({
-		env,
-		request: limitedRequest,
-		body: { username: 'after-limit' },
-	})
+	const limited = await runEdge(
+		checkWebsiteUsernameAvailability({
+			env,
+			request: limitedRequest,
+			body: { username: 'after-limit' },
+		}),
+	)
 	expect(limited.status).toBe(429)
 	expect(limited.data).toMatchObject({ ok: false, code: 'rate_limited' })
 })
 
-function countUsers(sqlite: import('node:sqlite').DatabaseSync) {
+function countUsers(sqlite: DatabaseSync) {
 	return (
 		sqlite.prepare(`SELECT COUNT(*) AS n FROM users`).get() as { n: number }
 	).n

@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { jsonResponse } from '#worker/json-response.ts'
 import { isAccountEmailVerified } from '#worker/identity/email-verification-state.ts'
 import type { OidcGrantProps } from '#worker/oidc/id-token.ts'
@@ -29,20 +34,30 @@ function readBearerToken(request: Request) {
 	return token || null
 }
 
-async function readAccessToken(request: Request) {
+const readAccessToken = Effect.fn('userinfo.readAccessToken')(function* (
+	request: Request,
+) {
 	const bearer = readBearerToken(request)
 	if (bearer) return bearer
 	if (request.method !== 'POST') return null
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	if (contentType !== 'application/x-www-form-urlencoded') return null
-	const formData = await request.formData().catch(() => null)
+	const formData = yield* outbound(
+		'userinfo.readAccessToken.formData',
+		() => request.formData(),
+		{ timeout: 5000 },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(Effect.catch(() => Effect.sync(() => (() => null)())))
 	const accessToken = formData?.get('access_token')
 	return typeof accessToken === 'string' && accessToken.trim()
 		? accessToken.trim()
 		: null
-}
+})
 
-export async function handleOidcUserinfoRequest(request: Request, env: Env) {
+export const handleOidcUserinfoRequest = Effect.fn(
+	'userinfo.handleOidcUserinfoRequest',
+)(function* (request: Request, env: Env) {
 	if (
 		request.method !== 'GET' &&
 		request.method !== 'HEAD' &&
@@ -51,7 +66,7 @@ export async function handleOidcUserinfoRequest(request: Request, env: Env) {
 		return new Response('Method not allowed', { status: 405 })
 	}
 
-	const token = await readAccessToken(request)
+	const token = yield* readAccessToken(request)
 	if (!token) {
 		return jsonResponse(
 			{
@@ -64,7 +79,7 @@ export async function handleOidcUserinfoRequest(request: Request, env: Env) {
 
 	// UserInfo is served before `oauthProvider.fetch`, so the library never
 	// injects `env.OAUTH_PROVIDER` here. Build the same helpers over OAUTH_KV.
-	const helpers = await resolveOAuthHelpers<OidcUserinfoOAuthHelpers>(
+	const helpers = yield* resolveOAuthHelpers<OidcUserinfoOAuthHelpers>(
 		env as OAuthEnv,
 	)
 	if (!helpers) {
@@ -76,7 +91,11 @@ export async function handleOidcUserinfoRequest(request: Request, env: Env) {
 			{ status: 401 },
 		)
 	}
-	const tokenSummary = await helpers.unwrapToken<OidcGrantProps>(token)
+	const tokenSummary = yield* outbound(
+		'userinfo.handleOidcUserinfoRequest.unwrapToken',
+		() => helpers.unwrapToken<OidcGrantProps>(token),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
 	if (!tokenSummary) {
 		return jsonResponse(
 			{
@@ -98,7 +117,7 @@ export async function handleOidcUserinfoRequest(request: Request, env: Env) {
 	}
 
 	const props = tokenSummary.grant.props
-	const emailVerified = await isAccountEmailVerified({
+	const emailVerified = yield* isAccountEmailVerified({
 		db: env.APP_DB,
 		email: props.email,
 		stableUserId: props.userId,
@@ -133,4 +152,4 @@ export async function handleOidcUserinfoRequest(request: Request, env: Env) {
 		return new Response(null, { status: 200, headers })
 	}
 	return jsonResponse(claims, { headers })
-}
+})

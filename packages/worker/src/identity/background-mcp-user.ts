@@ -1,3 +1,9 @@
+// effect-edge: framework callbacks and background work cross the Promise boundary
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out — person lookup reads `users.deleted_at`
  * so a tombstoned person cannot fall through to a leftover personal org row.
@@ -45,41 +51,52 @@ function isMissingOrgsTableError(error: unknown) {
  * each decide between a person and an org. A person id still wins: a deleting
  * or soft-deleted user is missing even when a personal org remains.
  */
-async function loadBackgroundTeamOrg(
+const loadBackgroundTeamOrg = Effect.fn(
+	'background-mcp-user.loadBackgroundTeamOrg',
+)(function* (
 	db: D1Database,
 	ownerId: string,
-): Promise<McpUserContext> {
-	let org: {
+): Effect.fn.Return<McpUserContext, unknown> {
+	let org!: {
 		slug: string
 		display_name: string | null
 		suspended_at: string | null
 		deleting_at: string | null
 	} | null
-	try {
-		org = await db
-			.prepare(
-				`SELECT slug, display_name, suspended_at, deleting_at
+	yield* Effect.gen(function* () {
+		org = yield* d1('background-mcp-user.loadBackgroundTeamOrg.first', () =>
+			db
+				.prepare(
+					`SELECT slug, display_name, suspended_at, deleting_at
 				 FROM orgs
 				 WHERE id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(ownerId)
-			.first<{
-				slug: string
-				display_name: string | null
-				suspended_at: string | null
-				deleting_at: string | null
-			}>()
-	} catch (error) {
-		if (isMissingOrgsTableError(error)) {
-			throw backgroundMcpUserNotFound(ownerId)
-		}
-		throw error
-	}
+				)
+				.bind(ownerId)
+				.first<{
+					slug: string
+					display_name: string | null
+					suspended_at: string | null
+					deleting_at: string | null
+				}>(),
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause2)
+						if (isMissingOrgsTableError(error)) {
+							return yield* Effect.fail(backgroundMcpUserNotFound(ownerId))
+						}
+						return yield* Effect.fail(error)
+					}),
+		),
+	)
 	if (!org || org.deleting_at) {
-		throw backgroundMcpUserNotFound(ownerId)
+		return yield* Effect.fail(backgroundMcpUserNotFound(ownerId))
 	}
 	if (org.suspended_at) {
-		throw new AccountSuspendedError()
+		return yield* Effect.fail(new AccountSuspendedError())
 	}
 	const displayName = org.display_name?.trim() || org.slug
 	return {
@@ -90,40 +107,46 @@ async function loadBackgroundTeamOrg(
 		roles: ['user'],
 		permissions: [],
 	}
-}
+})
 
-async function loadBackgroundMcpUser(
+const loadBackgroundMcpUser = Effect.fn(
+	'background-mcp-user.loadBackgroundMcpUser',
+)(function* (
 	db: D1Database,
 	userId: string,
-): Promise<McpUserContext> {
-	const user = await db
-		.prepare(
-			`SELECT id, email, username, display_name, stable_user_id,
+): Effect.fn.Return<McpUserContext, unknown> {
+	const user = yield* d1(
+		'background-mcp-user.loadBackgroundMcpUser.first',
+		() =>
+			db
+				.prepare(
+					`SELECT id, email, username, display_name, stable_user_id,
 				personal_org_id, suspended_at, deleting_at, deleted_at, guest_expires_at
 			 FROM users
 			 WHERE stable_user_id = ? OR personal_org_id = ?`,
-		)
-		.bind(userId, userId)
-		.first<{
-			id: number
-			email: string
-			username: string
-			display_name: string | null
-			stable_user_id: string
-			personal_org_id: string | null
-			suspended_at: string | null
-			deleting_at: string | null
-			deleted_at: string | null
-			guest_expires_at?: string | null
-		}>()
+				)
+				.bind(userId, userId)
+				.first<{
+					id: number
+					email: string
+					username: string
+					display_name: string | null
+					stable_user_id: string
+					personal_org_id: string | null
+					suspended_at: string | null
+					deleting_at: string | null
+					deleted_at: string | null
+					guest_expires_at?: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!user) {
-		return await loadBackgroundTeamOrg(db, userId)
+		return yield* loadBackgroundTeamOrg(db, userId)
 	}
 	if (user.deleting_at || user.deleted_at) {
-		throw backgroundMcpUserNotFound(userId)
+		return yield* Effect.fail(backgroundMcpUserNotFound(userId))
 	}
 	if (user.suspended_at) {
-		throw new AccountSuspendedError()
+		return yield* Effect.fail(new AccountSuspendedError())
 	}
 	const profileDisplayName = user.display_name?.trim()
 
@@ -131,26 +154,40 @@ async function loadBackgroundMcpUser(
 	// Omitting roles hides admin_* tools as "not found" even for admin owners.
 	let roles: McpUserContext['roles'] = []
 	let permissions: McpUserContext['permissions'] = []
-	try {
-		;({ roles, permissions } = await getUserRolesAndPermissions(db, user.id))
-	} catch (error) {
-		if (!isMissingRbacTableError(error)) {
-			console.error('Failed to load roles for background MCP user:', error)
-		}
-	}
+	yield* Effect.gen(function* () {
+		;({ roles, permissions } = yield* getUserRolesAndPermissions(db, user.id))
+	}).pipe(
+		Effect.catchCause((cause4) =>
+			Cause.hasInterrupts(cause4)
+				? Effect.failCause(cause4)
+				: Effect.sync(() => {
+						const error = Cause.squash(cause4)
+						if (!isMissingRbacTableError(error)) {
+							console.error(
+								'Failed to load roles for background MCP user:',
+								error,
+							)
+						}
+					}),
+		),
+	)
 	// Some test / pre-RBAC schemas have roles + user_roles but no permission
 	// tables; still surface role membership for capability filtering.
 	if ((roles?.length ?? 0) === 0) {
-		try {
-			const roleResult = await db
-				.prepare(
-					`SELECT DISTINCT r.name AS role_name
+		yield* Effect.gen(function* () {
+			const roleResult = yield* d1(
+				'background-mcp-user.loadBackgroundMcpUser.all',
+				() =>
+					db
+						.prepare(
+							`SELECT DISTINCT r.name AS role_name
 					 FROM user_roles ur
 					 INNER JOIN roles r ON r.id = ur.role_id
 					 WHERE ur.user_id = ?`,
-				)
-				.bind(user.id)
-				.all<{ role_name: string }>()
+						)
+						.bind(user.id)
+						.all<{ role_name: string }>(),
+			).pipe(Effect.mapError(outboundCause))
 			roles = (roleResult.results ?? [])
 				.map((row) => row.role_name)
 				.filter(
@@ -158,14 +195,21 @@ async function loadBackgroundMcpUser(
 						name === 'user' || name === 'admin',
 				)
 				.sort()
-		} catch (error) {
-			if (!isMissingRbacTableError(error)) {
-				console.error(
-					'Failed to load role names for background MCP user:',
-					error,
-				)
-			}
-		}
+		}).pipe(
+			Effect.catchCause((cause6) =>
+				Cause.hasInterrupts(cause6)
+					? Effect.failCause(cause6)
+					: Effect.sync(() => {
+							const error = Cause.squash(cause6)
+							if (!isMissingRbacTableError(error)) {
+								console.error(
+									'Failed to load role names for background MCP user:',
+									error,
+								)
+							}
+						}),
+			),
+		)
 	}
 
 	const personId = personIdFromStored(user.stable_user_id)
@@ -187,7 +231,7 @@ async function loadBackgroundMcpUser(
 		roles,
 		permissions,
 	}
-}
+})
 
 /**
  * Resolve account identity for background execution from an owner id.
@@ -208,12 +252,23 @@ async function loadBackgroundMcpUser(
  * cached the account within the cache TTL. Rejected reads (including
  * suspension) are evicted immediately, so unsuspending takes effect at once.
  */
-export async function resolveBackgroundMcpUser(
+export const resolveBackgroundMcpUser = Effect.fn(
+	'background-mcp-user.resolveBackgroundMcpUser',
+)(function* (
 	db: D1Database,
 	userId: string,
-): Promise<McpUserContext> {
-	return await backgroundMcpUserCaches.for(db).getOrCreate({
-		cacheKey: userId,
-		create: () => loadBackgroundMcpUser(db, userId),
-	})
-}
+): Effect.fn.Return<McpUserContext, unknown> {
+	return yield* legacy(
+		'background-mcp-user.resolveBackgroundMcpUser.getOrCreate',
+		() =>
+			backgroundMcpUserCaches.for(db).getOrCreate({
+				cacheKey: userId,
+				create: () =>
+					runEdge(
+						Effect.gen(function* () {
+							return yield* loadBackgroundMcpUser(db, userId)
+						}),
+					),
+			}),
+	)
+})

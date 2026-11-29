@@ -1,3 +1,10 @@
+// effect-edge: framework callbacks and background work cross the Promise boundary
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 // Type-only namespace import: fully erased, so the provider (and its
 // `cloudflare:workers` import) stays off the platform/runtime startup path
 // and out of node unit tests until `resolveOAuthHelpers` actually needs it.
@@ -17,7 +24,13 @@ type OAuthHelpers = WorkersOAuthProvider.OAuthHelpers
  */
 const inertHandler = {
 	fetch() {
-		return Promise.resolve(new Response('Not Found', { status: 404 }))
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* Effect.sync(
+					() => new Response('Not Found', { status: 404 }),
+				)
+			}),
+		)
 	},
 } satisfies ExportedHandler<Env>
 
@@ -50,14 +63,19 @@ const inertHandler = {
  * Grant listing/revocation and unwrap do not re-check that audience; token
  * minting on the request path uses a per-origin provider instead.
  */
-export async function resolveOAuthHelpers<Helpers extends object>(
+export const resolveOAuthHelpers = Effect.fn(
+	'oauth-helpers.resolveOAuthHelpers',
+)(function* <Helpers extends object>(
 	env: Env & { OAUTH_PROVIDER?: Helpers },
 	options: { requestUrl?: string } = {},
-): Promise<Helpers | OAuthHelpers | undefined> {
+): Effect.fn.Return<Helpers | OAuthHelpers | undefined, unknown> {
 	if (env.OAUTH_PROVIDER) return env.OAUTH_PROVIDER
 	if (!env.OAUTH_KV) return undefined
-	const { getOAuthApi } =
-		await import('./node_modules/.kody-generated/oauth-provider.mjs')
+	const { getOAuthApi } = yield* outbound(
+		'oauth-helpers.resolveOAuthHelpers.loadModule',
+		() => import('./node_modules/.kody-generated/oauth-provider.mjs'),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
 	// A request-path caller that mints grants (the device grant on
 	// `/oauth/token`) passes its URL so the audience matches that origin.
 	const resource = mcpOAuthResourceUri(
@@ -74,4 +92,4 @@ export async function resolveOAuthHelpers<Helpers extends object>(
 		},
 		env,
 	)
-}
+})

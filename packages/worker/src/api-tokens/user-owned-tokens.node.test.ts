@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -27,32 +28,36 @@ test('mintApiToken defaults to org-bound; org_binding user is additive', async (
 	const userId = ownerIdFromStored(
 		testStableUserIdFromEmail('mint@example.com'),
 	)
-	const orgBound = await mintApiToken({
-		db,
-		userId,
-		name: 'org-bound',
-		scopes: ['org:read', 'package:read'],
-		idleTtlSeconds: shortLife.idleTtlSeconds,
-		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
-		createdVia: 'api',
-		orgId: userId,
-		now: start,
-	})
+	const orgBound = await runEdge(
+		mintApiToken({
+			db,
+			userId,
+			name: 'org-bound',
+			scopes: ['org:read', 'package:read'],
+			idleTtlSeconds: shortLife.idleTtlSeconds,
+			maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
+			createdVia: 'api',
+			orgId: userId,
+			now: start,
+		}),
+	)
 	expect(orgBound.org_binding).toBe('org')
 	expect(orgBound.org_id).toBe(userId)
 
-	const userOwned = await mintApiToken({
-		db,
-		userId,
-		name: 'user-owned',
-		scopes: ['org:read', 'package:read'],
-		idleTtlSeconds: shortLife.idleTtlSeconds,
-		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
-		createdVia: 'api',
-		orgBinding: 'user',
-		orgId: 'team-should-be-ignored',
-		now: start,
-	})
+	const userOwned = await runEdge(
+		mintApiToken({
+			db,
+			userId,
+			name: 'user-owned',
+			scopes: ['org:read', 'package:read'],
+			idleTtlSeconds: shortLife.idleTtlSeconds,
+			maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
+			createdVia: 'api',
+			orgBinding: 'user',
+			orgId: 'team-should-be-ignored',
+			now: start,
+		}),
+	)
 	expect(userOwned.org_binding).toBe('user')
 	expect(userOwned.org_id).toBe(userId)
 })
@@ -149,39 +154,47 @@ test('new CLI bootstrap redeem mints user-owned tokens; org-bound codes stay org
 		username: 'boot',
 		createdAt: start.toISOString(),
 	})
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		lifetime: 'short',
-		now: start,
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			lifetime: 'short',
+			now: start,
+		}),
+	)
 	const row = sqlite
 		.prepare(`SELECT org_binding FROM cli_credential_bootstrap_codes LIMIT 1`)
 		.get() as { org_binding: string }
 	expect(row.org_binding).toBe('user')
 
-	const redeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: minted.bootstrap_code,
-		lifetime: 'short',
-		now: start,
-	})
+	const redeemed = await runEdge(
+		redeemCliCredentialBootstrap({
+			db,
+			code: minted.bootstrap_code,
+			lifetime: 'short',
+			now: start,
+		}),
+	)
 	expect(redeemed.token.org_binding).toBe('user')
 
-	const orgCode = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		orgBinding: 'org',
-		orgId: userId,
-		lifetime: 'short',
-		now: new Date(start.getTime() + 1000),
-	})
-	const orgRedeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: orgCode.bootstrap_code,
-		lifetime: 'short',
-		now: new Date(start.getTime() + 1000),
-	})
+	const orgCode = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			orgBinding: 'org',
+			orgId: userId,
+			lifetime: 'short',
+			now: new Date(start.getTime() + 1000),
+		}),
+	)
+	const orgRedeemed = await runEdge(
+		redeemCliCredentialBootstrap({
+			db,
+			code: orgCode.bootstrap_code,
+			lifetime: 'short',
+			now: new Date(start.getTime() + 1000),
+		}),
+	)
 	expect(orgRedeemed.token.org_binding).toBe('org')
 	expect(orgRedeemed.token.org_id).toBe(userId)
 })

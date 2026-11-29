@@ -1,3 +1,10 @@
+// effect-edge: account write lease accepts a Promise callback
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
@@ -121,9 +128,14 @@ export function parseCliBootstrapCode(
 	return { codeId, secret }
 }
 
-async function hashBootstrapCode(code: string) {
-	return sha256Hex(code.trim())
-}
+const hashBootstrapCode = Effect.fn(
+	'cli-credential-bootstrap.hashBootstrapCode',
+)(function* (code: string) {
+	return yield* legacy(
+		'cli-credential-bootstrap.hashBootstrapCode.sha256Hex',
+		() => sha256Hex(code.trim()),
+	)
+})
 
 function readTokenName(name: string) {
 	const trimmed = name.trim()
@@ -156,51 +168,54 @@ function readRequiredInteger(input: {
 	return input.value
 }
 
-async function countOutstandingBootstrapCodes(input: {
-	db: D1Database
-	userId: OwnerId
-	now: Date
-}) {
-	const row = await input.db
-		.prepare(
-			`SELECT COUNT(*) AS count, MIN(expires_at) AS oldest_expires_at
+const countOutstandingBootstrapCodes = Effect.fn(
+	'cli-credential-bootstrap.countOutstandingBootstrapCodes',
+)(function* (input: { db: D1Database; userId: OwnerId; now: Date }) {
+	const row = yield* d1(
+		'cli-credential-bootstrap.countOutstandingBootstrapCodes.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT COUNT(*) AS count, MIN(expires_at) AS oldest_expires_at
 			 FROM cli_credential_bootstrap_codes
 			 WHERE user_id = ?
 			   AND consumed_at IS NULL
 			   AND expires_at > ?`,
-		)
-		.bind(input.userId, input.now.toISOString())
-		.first<{ count: number; oldest_expires_at: string | null }>()
+				)
+				.bind(input.userId, input.now.toISOString())
+				.first<{ count: number; oldest_expires_at: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		count: row?.count ?? 0,
 		oldestExpiresAt: row?.oldest_expires_at ?? null,
 	}
-}
+})
 
-async function pruneExpiredBootstrapCodes(input: {
-	db: D1Database
-	userId: OwnerId
-	now: Date
-}) {
-	await input.db
-		.prepare(
-			`DELETE FROM cli_credential_bootstrap_codes
+const pruneExpiredBootstrapCodes = Effect.fn(
+	'cli-credential-bootstrap.pruneExpiredBootstrapCodes',
+)(function* (input: { db: D1Database; userId: OwnerId; now: Date }) {
+	yield* d1('cli-credential-bootstrap.pruneExpiredBootstrapCodes.run', () =>
+		input.db
+			.prepare(
+				`DELETE FROM cli_credential_bootstrap_codes
 			 WHERE user_id = ?
 			   AND (
 			     (consumed_at IS NOT NULL AND consumed_at < ?)
 			     OR (consumed_at IS NULL AND expires_at < ?)
 			   )`,
-		)
-		.bind(
-			input.userId,
-			new Date(
-				input.now.getTime() - apiTokenPolicy.inactiveRetentionSeconds * 1000,
-			).toISOString(),
-			input.now.toISOString(),
-		)
-		.run()
-		.catch(() => undefined)
-}
+			)
+			.bind(
+				input.userId,
+				new Date(
+					input.now.getTime() - apiTokenPolicy.inactiveRetentionSeconds * 1000,
+				).toISOString(),
+				input.now.toISOString(),
+			)
+			.run(),
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
+})
 
 function hasExplicitLifetime(input: {
 	lifetime?: string | null
@@ -275,7 +290,9 @@ function resolveBootstrapLifetime(input: {
  * Mint a one-shot bootstrap code for the CLI. Does **not** return a
  * `kody_at_` — the CLI redeems the code over HTTPS.
  */
-export async function mintCliCredentialBootstrap(input: {
+export const mintCliCredentialBootstrap = Effect.fn(
+	'cli-credential-bootstrap.mintCliCredentialBootstrap',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	/**
@@ -299,15 +316,15 @@ export async function mintCliCredentialBootstrap(input: {
 	redeemTtlSeconds?: number
 	parent?: ApiTokenMintParent
 	now?: Date
-}): Promise<CliCredentialBootstrapView> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<CliCredentialBootstrapView, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const name = readTokenName(
 		input.name ?? cliCredentialBootstrapPolicy.defaultName,
 	)
 	const parent = input.parent
 	const requestedScopesExplicitly = input.scopes !== undefined
-	let scopes: Array<ApiTokenScope>
-	try {
+	let scopes!: Array<ApiTokenScope>
+	yield* Effect.sync(() => {
 		const requested = normalizeApiTokenScopes(
 			input.scopes ?? [...cliCredentialBootstrapPolicy.defaultScopes],
 		)
@@ -321,21 +338,34 @@ export async function mintCliCredentialBootstrap(input: {
 						apiTokenScopeIncludes(parent.scopes, scope),
 					)
 				: requested
-	} catch (error) {
-		throw new McpCallerError(
-			error instanceof Error ? error.message : String(error),
-		)
-	}
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause2)
+						return yield* Effect.fail(
+							new McpCallerError(
+								error instanceof Error ? error.message : String(error),
+							),
+						)
+					}),
+		),
+	)
 	if (scopes.length === 0) {
-		throw new McpCallerError('At least one scope is required.')
+		return yield* Effect.fail(
+			new McpCallerError('At least one scope is required.'),
+		)
 	}
 	if (parent && requestedScopesExplicitly) {
 		const missing = scopes.filter(
 			(scope) => !apiTokenScopeIncludes(parent.scopes, scope),
 		)
 		if (missing.length > 0) {
-			throw new McpCallerError(
-				`A token cannot grant scopes it does not hold: ${missing.join(', ')}.`,
+			return yield* Effect.fail(
+				new McpCallerError(
+					`A token cannot grant scopes it does not hold: ${missing.join(', ')}.`,
+				),
 			)
 		}
 	}
@@ -347,8 +377,10 @@ export async function mintCliCredentialBootstrap(input: {
 		parentRemainingSeconds !== null &&
 		parentRemainingSeconds < cliCredentialBootstrapPolicy.minIdleTtlSeconds
 	) {
-		throw new McpCallerError(
-			'The calling API token expires too soon to mint a CLI bootstrap code.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'The calling API token expires too soon to mint a CLI bootstrap code.',
+			),
 		)
 	}
 
@@ -367,12 +399,12 @@ export async function mintCliCredentialBootstrap(input: {
 		field: 'redeem_ttl_seconds',
 	})
 
-	await pruneExpiredBootstrapCodes({
+	yield* pruneExpiredBootstrapCodes({
 		db: input.db,
 		userId: input.userId,
 		now,
 	})
-	const outstanding = await countOutstandingBootstrapCodes({
+	const outstanding = yield* countOutstandingBootstrapCodes({
 		db: input.db,
 		userId: input.userId,
 		now,
@@ -388,15 +420,17 @@ export async function mintCliCredentialBootstrap(input: {
 					),
 				)
 			: null
-		throw new McpCallerError(
-			`This account already has ${cliCredentialBootstrapPolicy.maxOutstandingCodesPerUser} outstanding CLI bootstrap codes. Redeem one, or retry after the oldest expires${waitSeconds === null ? '' : ` in ${String(waitSeconds)}s (${outstanding.oldestExpiresAt})`}.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`This account already has ${cliCredentialBootstrapPolicy.maxOutstandingCodesPerUser} outstanding CLI bootstrap codes. Redeem one, or retry after the oldest expires${waitSeconds === null ? '' : ` in ${String(waitSeconds)}s (${outstanding.oldestExpiresAt})`}.`,
+			),
 		)
 	}
 
 	const codeId = generateBootstrapCodeId()
 	const secret = generateBootstrapCodeSecret()
 	const bootstrapCode = formatCliBootstrapCode({ codeId, secret })
-	const codeHash = await hashBootstrapCode(bootstrapCode)
+	const codeHash = yield* hashBootstrapCode(bootstrapCode)
 	const nowIso = now.toISOString()
 	const expiresAt = new Date(
 		now.getTime() + redeemTtlSeconds * 1000,
@@ -407,27 +441,29 @@ export async function mintCliCredentialBootstrap(input: {
 	// User-owned codes keep the minting session's org so redeem can report it
 	// as `login_org`, like `kody login`. The token itself is still user-owned.
 	const orgId = input.orgId?.trim() || input.userId
-	await input.db
-		.prepare(
-			`INSERT INTO cli_credential_bootstrap_codes (
+	yield* d1('cli-credential-bootstrap.mintCliCredentialBootstrap.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO cli_credential_bootstrap_codes (
 				id, user_id, org_id, org_binding, code_hash, name, scopes_json,
 				idle_ttl_seconds, max_lifetime_seconds, expires_at, created_at, consumed_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-		)
-		.bind(
-			codeId,
-			input.userId,
-			orgId,
-			orgBinding,
-			codeHash,
-			name,
-			JSON.stringify(scopes),
-			lifetime.idleTtlSeconds,
-			lifetime.maxLifetimeSeconds,
-			expiresAt,
-			nowIso,
-		)
-		.run()
+			)
+			.bind(
+				codeId,
+				input.userId,
+				orgId,
+				orgBinding,
+				codeHash,
+				name,
+				JSON.stringify(scopes),
+				lifetime.idleTtlSeconds,
+				lifetime.maxLifetimeSeconds,
+				expiresAt,
+				nowIso,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 
 	return {
 		bootstrap_code: bootstrapCode,
@@ -441,7 +477,7 @@ export async function mintCliCredentialBootstrap(input: {
 		idle_ttl_seconds: lifetime.idleTtlSeconds,
 		max_lifetime_seconds: lifetime.maxLifetimeSeconds,
 	}
-}
+})
 
 /** Stored bootstrap codes must name an org. Do not fall back to user_id. */
 function requireBootstrapOrgId(orgId: unknown): string {
@@ -459,7 +495,9 @@ function requireBootstrapOrgId(orgId: unknown): string {
  * lifetime cannot exceed the idle/max authorized when the code was minted.
  * Pass `env` on the HTTP path so reclaim+mint run under the account write lease.
  */
-export async function redeemCliCredentialBootstrap(input: {
+export const redeemCliCredentialBootstrap = Effect.fn(
+	'cli-credential-bootstrap.redeemCliCredentialBootstrap',
+)(function* (input: {
 	db: D1Database
 	code: string
 	lifetime?: string | null
@@ -467,15 +505,18 @@ export async function redeemCliCredentialBootstrap(input: {
 	maxLifetimeSeconds?: number
 	env?: UserMeterEnv
 	now?: Date
-}): Promise<{
-	token: ApiTokenSecretView
-	userId: OwnerId
-	loginOrg: { slug: string } | null
-}> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<
+	{
+		token: ApiTokenSecretView
+		userId: OwnerId
+		loginOrg: { slug: string } | null
+	},
+	unknown
+> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const parsed = parseCliBootstrapCode(input.code)
 	if (!parsed) {
-		throw new McpCallerError('Invalid CLI bootstrap code.')
+		return yield* Effect.fail(new McpCallerError('Invalid CLI bootstrap code.'))
 	}
 	// No lifetime on redeem means the lifetime the code was minted for, which
 	// defaults to the `kody login` lifetime. Older CLIs still send one.
@@ -487,38 +528,50 @@ export async function redeemCliCredentialBootstrap(input: {
 				missingError: apiTokenLifetimeMissingError('cli'),
 			})
 		: null
-	const codeHash = await hashBootstrapCode(input.code.trim())
-	const row = await input.db
-		.prepare(
-			`SELECT id, user_id, org_id, org_binding, code_hash, name, scopes_json,
+	const codeHash = yield* hashBootstrapCode(input.code.trim())
+	const row = yield* d1(
+		'cli-credential-bootstrap.redeemCliCredentialBootstrap.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, user_id, org_id, org_binding, code_hash, name, scopes_json,
 			        idle_ttl_seconds, max_lifetime_seconds, expires_at, created_at, consumed_at
 			 FROM cli_credential_bootstrap_codes
 			 WHERE id = ?`,
-		)
-		.bind(parsed.codeId)
-		.first<{
-			id: string
-			user_id: OwnerId
-			org_id: string
-			org_binding: string | null
-			code_hash: string
-			name: string
-			scopes_json: string
-			idle_ttl_seconds: number
-			max_lifetime_seconds: number
-			expires_at: string
-			created_at: string
-			consumed_at: string | null
-		}>()
+				)
+				.bind(parsed.codeId)
+				.first<{
+					id: string
+					user_id: OwnerId
+					org_id: string
+					org_binding: string | null
+					code_hash: string
+					name: string
+					scopes_json: string
+					idle_ttl_seconds: number
+					max_lifetime_seconds: number
+					expires_at: string
+					created_at: string
+					consumed_at: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 
-	if (!row || !(await timingSafeEqualString(row.code_hash, codeHash))) {
-		throw new McpCallerError('Invalid CLI bootstrap code.')
+	if (
+		!row ||
+		!(yield* legacy(
+			'cli-credential-bootstrap.redeemCliCredentialBootstrap.timingSafeEqualString',
+			() => timingSafeEqualString(row.code_hash, codeHash),
+		))
+	) {
+		return yield* Effect.fail(new McpCallerError('Invalid CLI bootstrap code.'))
 	}
 	if (row.consumed_at) {
-		throw new McpCallerError('CLI bootstrap code was already redeemed.')
+		return yield* Effect.fail(
+			new McpCallerError('CLI bootstrap code was already redeemed.'),
+		)
 	}
 	if (Date.parse(row.expires_at) <= now.getTime()) {
-		throw new McpCallerError('CLI bootstrap code expired.')
+		return yield* Effect.fail(new McpCallerError('CLI bootstrap code expired.'))
 	}
 	const requested = explicitLifetime ?? {
 		idleTtlSeconds: row.idle_ttl_seconds,
@@ -528,8 +581,10 @@ export async function redeemCliCredentialBootstrap(input: {
 		requested.idleTtlSeconds > row.idle_ttl_seconds ||
 		requested.maxLifetimeSeconds > row.max_lifetime_seconds
 	) {
-		throw new McpCallerError(
-			`Redeem lifetime cannot exceed the bootstrap code's authorized idle_ttl_seconds (${row.idle_ttl_seconds}) and max_lifetime_seconds (${row.max_lifetime_seconds}). Call cliCredentialBootstrap again with a longer lifetime if needed.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Redeem lifetime cannot exceed the bootstrap code's authorized idle_ttl_seconds (${row.idle_ttl_seconds}) and max_lifetime_seconds (${row.max_lifetime_seconds}). Call cliCredentialBootstrap again with a longer lifetime if needed.`,
+			),
 		)
 	}
 	// Absolute expiry is anchored to code created_at + authorized max. Reject
@@ -538,8 +593,10 @@ export async function redeemCliCredentialBootstrap(input: {
 	const authorizedMaxExpiresAtMs =
 		Date.parse(row.created_at) + row.max_lifetime_seconds * 1000
 	if (authorizedMaxExpiresAtMs <= now.getTime()) {
-		throw new McpCallerError(
-			`The bootstrap code's authorized token lifetime window has already ended. Call cliCredentialBootstrap again.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`The bootstrap code's authorized token lifetime window has already ended. Call cliCredentialBootstrap again.`,
+			),
 		)
 	}
 	// Reject before burning so a code with no org binding can be repaired.
@@ -547,19 +604,25 @@ export async function redeemCliCredentialBootstrap(input: {
 	const orgBinding: ApiTokenOrgBinding =
 		row.org_binding === 'user' ? 'user' : 'org'
 
-	const burnAndMint = async () => {
-		const user = await input.db
-			.prepare(
-				`SELECT deleting_at, suspended_at, password_changed_at
+	const burnAndMint = Effect.fn(
+		'cli-credential-bootstrap.redeemCliCredentialBootstrap.burnAndMint',
+	)(function* () {
+		const user = yield* d1(
+			'cli-credential-bootstrap.redeemCliCredentialBootstrap.burnAndMint.first',
+			() =>
+				input.db
+					.prepare(
+						`SELECT deleting_at, suspended_at, password_changed_at
 				 FROM users
 				 WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(row.user_id)
-			.first<{
-				deleting_at: string | null
-				suspended_at: string | null
-				password_changed_at: string | null
-			}>()
+					)
+					.bind(row.user_id)
+					.first<{
+						deleting_at: string | null
+						suspended_at: string | null
+						password_changed_at: string | null
+					}>(),
+		).pipe(Effect.mapError(outboundCause))
 		const invalidated =
 			!user ||
 			Boolean(user.deleting_at) ||
@@ -570,31 +633,47 @@ export async function redeemCliCredentialBootstrap(input: {
 			})
 
 		const consumedAt = now.toISOString()
-		const burned = await input.db
-			.prepare(
-				`UPDATE cli_credential_bootstrap_codes
+		const burned = yield* d1(
+			'cli-credential-bootstrap.redeemCliCredentialBootstrap.burnAndMint.run',
+			() =>
+				input.db
+					.prepare(
+						`UPDATE cli_credential_bootstrap_codes
 				 SET consumed_at = ?
 				 WHERE id = ? AND consumed_at IS NULL AND expires_at > ?`,
-			)
-			.bind(consumedAt, row.id, consumedAt)
-			.run()
+					)
+					.bind(consumedAt, row.id, consumedAt)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
 		if ((burned.meta.changes ?? 0) !== 1) {
-			throw new McpCallerError('CLI bootstrap code was already redeemed.')
+			return yield* Effect.fail(
+				new McpCallerError('CLI bootstrap code was already redeemed.'),
+			)
 		}
 		if (invalidated) {
-			throw new McpCallerError('Invalid CLI bootstrap code.')
+			return yield* Effect.fail(
+				new McpCallerError('Invalid CLI bootstrap code.'),
+			)
 		}
 
-		let scopes: Array<ApiTokenScope>
-		try {
+		let scopes!: Array<ApiTokenScope>
+		yield* Effect.sync(() => {
 			scopes = normalizeApiTokenScopes(
 				JSON.parse(row.scopes_json) as Array<unknown>,
 			)
-		} catch {
-			throw new McpCallerError('Stored bootstrap scopes are invalid.')
-		}
+		}).pipe(
+			Effect.catchCause((cause4) =>
+				Cause.hasInterrupts(cause4)
+					? Effect.failCause(cause4)
+					: Effect.gen(function* () {
+							return yield* Effect.fail(
+								new McpCallerError('Stored bootstrap scopes are invalid.'),
+							)
+						}),
+			),
+		)
 
-		const token = await mintCliToken({
+		const token = yield* mintCliToken({
 			db: input.db,
 			userId: row.user_id,
 			orgId,
@@ -615,23 +694,34 @@ export async function redeemCliCredentialBootstrap(input: {
 		// Personal orgs may have no `orgs` row; their slug is the username.
 		// Without a slug the CLI parks the token as pending behind the older login.
 		const loginOrgSlug =
-			(await loadOrgSlug(input.db, orgId).catch(() => null)) ??
-			(await loadOrgUsernameFallback(input.db, orgId).catch(() => null))
+			(yield* legacy(
+				'cli-credential-bootstrap.redeemCliCredentialBootstrap.burnAndMint.loadOrgSlug',
+				() => loadOrgSlug(input.db, orgId),
+			).pipe(Effect.catch(() => Effect.sync(() => (() => null)())))) ??
+			(yield* legacy(
+				'cli-credential-bootstrap.redeemCliCredentialBootstrap.burnAndMint.loadOrgUsernameFallback',
+				() => loadOrgUsernameFallback(input.db, orgId),
+			).pipe(Effect.catch(() => Effect.sync(() => (() => null)()))))
 		return {
 			token,
 			userId: row.user_id,
 			loginOrg: loginOrgSlug ? { slug: loginOrgSlug } : null,
 		}
-	}
+	})
 
-	if (input.env) {
-		return withAccountWriteLease({
-			db: input.db,
-			stableUserId: row.user_id,
-			holder: 'api:cliCredentialBootstrapRedeem',
-			env: input.env,
-			write: burnAndMint,
-		})
+	const env = input.env
+	if (env) {
+		return yield* legacy(
+			'cli-credential-bootstrap.redeemCliCredentialBootstrap.withAccountWriteLease',
+			() =>
+				withAccountWriteLease({
+					db: input.db,
+					stableUserId: row.user_id,
+					holder: 'api:cliCredentialBootstrapRedeem',
+					env,
+					write: () => runEdge(burnAndMint()),
+				}),
+		)
 	}
-	return burnAndMint()
-}
+	return yield* burnAndMint()
+})

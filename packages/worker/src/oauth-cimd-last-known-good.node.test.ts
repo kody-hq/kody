@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	cimdFallbackDecision,
@@ -27,8 +28,8 @@ test('isCimdClientIdUrl matches HTTPS client ids with a path', () => {
 })
 
 test('cimdLastKnownGoodKey hashes the client id under the derived cache prefix', async () => {
-	const key = await cimdLastKnownGoodKey(
-		'https://vscode.dev/oauth/client-metadata.json',
+	const key = await runEdge(
+		cimdLastKnownGoodKey('https://vscode.dev/oauth/client-metadata.json'),
 	)
 	expect(key).toMatch(
 		/^derived-cache:v1:oauth-cimd-last-known-good:[0-9a-f]{64}$/,

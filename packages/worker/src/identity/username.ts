@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 export {
 	orgSlugPermanentError,
 	usernamePermanentError,
@@ -99,12 +100,11 @@ export function getUsernameValidationError(username: string) {
 	)
 }
 
-export async function getEffectiveUsernameValidationError(
-	username: string,
-	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-) {
+export const getEffectiveUsernameValidationError = Effect.fn(
+	'username.getEffectiveUsernameValidationError',
+)(function* (username: string, env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>) {
 	return (
-		(await getEffectiveReservedUsernameError(username, env)) ??
+		(yield* getEffectiveReservedUsernameError(username, env)) ??
 		getUsernameFormatValidationError(username)
 	)
-}
+})

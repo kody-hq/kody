@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { expect, test, vi } from 'vitest'
@@ -49,7 +50,9 @@ test('refresh family keys and token parsing stay grant-scoped', async () => {
 	expect(mcpOAuthRefreshFamilyReplayKey('user-1', 'grant-1', 'abc')).toBe(
 		'derived-cache:v1:mcp-oauth-refresh-replay:user-1:grant-1:abc',
 	)
-	expect(await hashOAuthToken('user-1:grant-1:rt1')).toMatch(/^[0-9a-f]{64}$/)
+	expect(await runEdge(hashOAuthToken('user-1:grant-1:rt1'))).toMatch(
+		/^[0-9a-f]{64}$/,
+	)
 })
 
 test('refresh family returns current tokens on previous reuse and rejects stale replay', () => {
@@ -120,18 +123,20 @@ function refresher(
 	fetchProvider: (request: Request) => Promise<Response>,
 ) {
 	return (refreshToken: string) =>
-		handleMcpOAuthTokenRequest({
-			request: new Request('https://heykody.dev/oauth/token', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-				body: new URLSearchParams({
-					grant_type: 'refresh_token',
-					refresh_token: refreshToken,
+		runEdge(
+			handleMcpOAuthTokenRequest({
+				request: new Request('https://heykody.dev/oauth/token', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+					body: new URLSearchParams({
+						grant_type: 'refresh_token',
+						refresh_token: refreshToken,
+					}),
 				}),
+				env,
+				fetchProvider,
 			}),
-			env,
-			fetchProvider,
-		})
+		)
 }
 
 async function presentedRefreshToken(request: Request) {
@@ -241,7 +246,7 @@ test('refresh family isolate memory does not survive grant revoke', async () => 
 	})
 
 	expect((await refresh('user-rev:grant-rev:rt1')).response.status).toBe(200)
-	await forgetRefreshFamilyGrant('user-rev', 'grant-rev')
+	await runEdge(forgetRefreshFamilyGrant('user-rev', 'grant-rev'))
 
 	const afterRevoke = await refresh('user-rev:grant-rev:rt1')
 	expect(afterRevoke.response.status).toBe(400)
@@ -275,7 +280,7 @@ test('refresh family forget wins over an in-flight persist', async () => {
 
 	const currentRefresh = refresh('user-race:grant-race:rt2')
 	await currentRefreshEntered.opened
-	const forget = forgetRefreshFamilyGrant('user-race', 'grant-race')
+	const forget = runEdge(forgetRefreshFamilyGrant('user-race', 'grant-race'))
 	const reuseDuringLockWait = refresh('user-race:grant-race:rt1')
 	const reuseWhileLocked = await Promise.race([
 		reuseDuringLockWait.then((result) => ({ kind: 'returned', result })),

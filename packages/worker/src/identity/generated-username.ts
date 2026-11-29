@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -10,13 +12,17 @@ import {
 	usernameFromEmail,
 } from '#worker/identity/username.ts'
 
-export async function userExistsByUsername(db: D1Database, username: string) {
-	const row = await db
-		.prepare(`SELECT id FROM users WHERE username = ?`)
-		.bind(username)
-		.first<{ id: number }>()
+export const userExistsByUsername = Effect.fn(
+	'generated-username.userExistsByUsername',
+)(function* (db: D1Database, username: string) {
+	const row = yield* d1('generated-username.userExistsByUsername.first', () =>
+		db
+			.prepare(`SELECT id FROM users WHERE username = ?`)
+			.bind(username)
+			.first<{ id: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return Boolean(row)
-}
+})
 
 /**
  * Whether a username is already claimed on `users`, a live or retired
@@ -25,7 +31,9 @@ export async function userExistsByUsername(db: D1Database, username: string) {
  * Pass `exceptStableUserId` when the caller is reclaiming their own retired
  * handle or personal org slug (rename-back).
  */
-export async function isUsernameClaimedInIdentity(
+export const isUsernameClaimedInIdentity = Effect.fn(
+	'generated-username.isUsernameClaimedInIdentity',
+)(function* (
 	db: D1Database,
 	username: string,
 	options?: { exceptStableUserId?: string; exceptOrgId?: string },
@@ -35,15 +43,19 @@ export async function isUsernameClaimedInIdentity(
 	const except = options?.exceptStableUserId?.trim() || null
 	const exceptOrg = options?.exceptOrgId?.trim() || except
 	if (except) {
-		const otherUser = await db
-			.prepare(
-				`SELECT 1 AS present FROM users
+		const otherUser = yield* d1(
+			'generated-username.isUsernameClaimedInIdentity.first',
+			() =>
+				db
+					.prepare(
+						`SELECT 1 AS present FROM users
 				 WHERE username = ? AND stable_user_id != ?`,
-			)
-			.bind(normalized, except)
-			.first<{ present: number }>()
+					)
+					.bind(normalized, except)
+					.first<{ present: number }>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (otherUser) return true
-	} else if (await userExistsByUsername(db, normalized)) {
+	} else if (yield* userExistsByUsername(db, normalized)) {
 		return true
 	}
 
@@ -51,9 +63,12 @@ export async function isUsernameClaimedInIdentity(
 		// Own live handle (user_id) or own org-held retired handle (org_id)
 		// may be reclaimed. Express foreign claims positively so null/null
 		// historical redirects stay claimed (no SQL three-valued DROP).
-		const foreignHandle = await db
-			.prepare(
-				`SELECT 1 AS present FROM handles
+		const foreignHandle = yield* d1(
+			'generated-username.isUsernameClaimedInIdentity.first',
+			() =>
+				db
+					.prepare(
+						`SELECT 1 AS present FROM handles
 				 WHERE handle = ?
 				   AND (
 				     (user_id IS NULL AND org_id IS NULL)
@@ -64,31 +79,44 @@ export async function isUsernameClaimedInIdentity(
 				       AND org_id != ?
 				     )
 				   )`,
-			)
-			.bind(normalized, except, exceptOrg)
-			.first<{ present: number }>()
+					)
+					.bind(normalized, except, exceptOrg)
+					.first<{ present: number }>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (foreignHandle) return true
-		const foreignOrg = await db
-			.prepare(
-				`SELECT 1 AS present FROM orgs
+		const foreignOrg = yield* d1(
+			'generated-username.isUsernameClaimedInIdentity.first',
+			() =>
+				db
+					.prepare(
+						`SELECT 1 AS present FROM orgs
 				 WHERE slug = ? AND id != ?`,
-			)
-			.bind(normalized, exceptOrg)
-			.first<{ present: number }>()
+					)
+					.bind(normalized, exceptOrg)
+					.first<{ present: number }>(),
+		).pipe(Effect.mapError(outboundCause))
 		return Boolean(foreignOrg)
 	}
 
-	const handleRow = await db
-		.prepare(`SELECT 1 AS present FROM handles WHERE handle = ?`)
-		.bind(normalized)
-		.first<{ present: number }>()
+	const handleRow = yield* d1(
+		'generated-username.isUsernameClaimedInIdentity.first',
+		() =>
+			db
+				.prepare(`SELECT 1 AS present FROM handles WHERE handle = ?`)
+				.bind(normalized)
+				.first<{ present: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (handleRow) return true
-	const orgSlug = await db
-		.prepare(`SELECT 1 AS present FROM orgs WHERE slug = ?`)
-		.bind(normalized)
-		.first<{ present: number }>()
+	const orgSlug = yield* d1(
+		'generated-username.isUsernameClaimedInIdentity.first',
+		() =>
+			db
+				.prepare(`SELECT 1 AS present FROM orgs WHERE slug = ?`)
+				.bind(normalized)
+				.first<{ present: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return Boolean(orgSlug)
-}
+})
 
 /**
  * Find an available username starting from a preferred base (for example a
@@ -97,7 +125,9 @@ export async function isUsernameClaimedInIdentity(
  * eligibility still collides after `-2`. Otherwise a random compact candidate
  * is drawn until one is claimable.
  */
-export async function getAvailableUsernameFromBase(
+export const getAvailableUsernameFromBase = Effect.fn(
+	'generated-username.getAvailableUsernameFromBase',
+)(function* (
 	db: D1Database,
 	base: string,
 	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
@@ -111,12 +141,12 @@ export async function getAvailableUsernameFromBase(
 		.replace(/[^a-z0-9]+$/g, '')
 
 	const baseError = normalizedBase
-		? await getEffectiveUsernameValidationError(normalizedBase, env)
+		? yield* getEffectiveUsernameValidationError(normalizedBase, env)
 		: 'Username is required.'
 	if (
 		normalizedBase &&
 		!baseError &&
-		!(await isUsernameClaimedInIdentity(db, normalizedBase))
+		!(yield* isUsernameClaimedInIdentity(db, normalizedBase))
 	) {
 		return normalizedBase
 	}
@@ -126,8 +156,8 @@ export async function getAvailableUsernameFromBase(
 		for (let suffix = 2; suffix <= 100; suffix += 1) {
 			const candidate = `${prefix}-${suffix}`
 			if (
-				!(await getEffectiveUsernameValidationError(candidate, env)) &&
-				!(await isUsernameClaimedInIdentity(db, candidate))
+				!(yield* getEffectiveUsernameValidationError(candidate, env)) &&
+				!(yield* isUsernameClaimedInIdentity(db, candidate))
 			) {
 				return candidate
 			}
@@ -144,20 +174,24 @@ export async function getAvailableUsernameFromBase(
 			.toLowerCase()
 		const candidate = `n${random}`
 		if (
-			!(await getEffectiveUsernameValidationError(candidate, env)) &&
-			!(await isUsernameClaimedInIdentity(db, candidate))
+			!(yield* getEffectiveUsernameValidationError(candidate, env)) &&
+			!(yield* isUsernameClaimedInIdentity(db, candidate))
 		) {
 			return candidate
 		}
 	}
 
-	throw new Error('Unable to generate an available username.')
-}
+	return yield* Effect.fail(
+		new Error('Unable to generate an available username.'),
+	)
+})
 
-export async function getAvailableGeneratedUsername(
+export const getAvailableGeneratedUsername = Effect.fn(
+	'generated-username.getAvailableGeneratedUsername',
+)(function* (
 	db: D1Database,
 	email: string,
 	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
 ) {
-	return getAvailableUsernameFromBase(db, usernameFromEmail(email), env)
-}
+	return yield* getAvailableUsernameFromBase(db, usernameFromEmail(email), env)
+})

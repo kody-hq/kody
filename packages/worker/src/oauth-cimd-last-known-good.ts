@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import * as Result from 'effect/Result'
+import {
+	kv,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import {
 	builtInFallbackCimdDocument,
@@ -67,31 +76,39 @@ type LastKnownGood = {
  * path). The provider runs its own stricter validation on every lookup.
  */
 export function isCimdClientIdUrl(clientId: string) {
-	try {
-		const url = new URL(clientId)
-		return (
-			url.protocol === 'https:' &&
-			!url.username &&
-			!url.password &&
-			!url.hash &&
-			url.pathname !== '/' &&
-			url.pathname !== ''
-		)
-	} catch {
+	const result1 = Result.try({
+		try: () => {
+			const url = new URL(clientId)
+			return {
+				value:
+					url.protocol === 'https:' &&
+					!url.username &&
+					!url.password &&
+					!url.hash &&
+					url.pathname !== '/' &&
+					url.pathname !== '',
+			} as const
+		},
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result1)) {
 		return false
-	}
+	} else return result1.success.value
 }
 
-export async function cimdLastKnownGoodKey(clientId: string) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(clientId),
-	)
+export const cimdLastKnownGoodKey = Effect.fn(
+	'oauth-cimd-last-known-good.cimdLastKnownGoodKey',
+)(function* (clientId: string) {
+	const digest = yield* outbound(
+		'oauth-cimd-last-known-good.cimdLastKnownGoodKey.digest',
+		() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(clientId)),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
 	const hex = Array.from(new Uint8Array(digest), (byte) =>
 		byte.toString(16).padStart(2, '0'),
 	).join('')
 	return `${lastKnownGoodKeyPrefix}${hex}`
-}
+})
 
 export type CimdFetchFailure =
 	| { type: 'http'; status: number }
@@ -159,20 +176,25 @@ const resolvedStash = isolateCollection(
 )
 
 /** Provider hook: remember a document that just validated (memory only). */
-export function noteResolvedCimdDocument(input: {
-	metadataUrl: string
-	document: unknown
-	now?: number
-}) {
+export const noteResolvedCimdDocument = Effect.fn(
+	'oauth-cimd-last-known-good.noteResolvedCimdDocument',
+)(function* (input: { metadataUrl: string; document: unknown; now?: number }) {
 	if (!isCimdClientIdUrl(input.metadataUrl)) return
-	let text: string
-	try {
+	let text!: string
+	const result2 = yield* Effect.sync(() => {
 		text = JSON.stringify(input.document)
-	} catch {
-		return
-	}
+	}).pipe(
+		Effect.catchCause((cause3) =>
+			Cause.hasInterrupts(cause3)
+				? Effect.failCause(cause3)
+				: Effect.sync(() => {
+						return { value: undefined } as const
+					}),
+		),
+	)
+	if (result2) return result2.value
 	if (!text || text.length > cimdMaxDocumentBytes) return
-	const now = input.now ?? Date.now()
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	resolvedStash.delete(input.metadataUrl)
 	resolvedStash.set(input.metadataUrl, { document: text, at: now })
 	while (resolvedStash.size > resolvedStashMaxEntries) {
@@ -180,72 +202,98 @@ export function noteResolvedCimdDocument(input: {
 		if (oldest === undefined) break
 		resolvedStash.delete(oldest)
 	}
-}
+})
 
-async function readLastKnownGood(env: Env, key: string) {
-	try {
-		const stored = await env.BUNDLE_ARTIFACTS_KV.get<LastKnownGood>(key, 'json')
+const readLastKnownGood = Effect.fn(
+	'oauth-cimd-last-known-good.readLastKnownGood',
+)(function* (env: Env, key: string) {
+	const result4 = yield* Effect.gen(function* () {
+		const stored = yield* kv(
+			'oauth-cimd-last-known-good.readLastKnownGood.get',
+			() => env.BUNDLE_ARTIFACTS_KV.get<LastKnownGood>(key, 'json'),
+		).pipe(Effect.mapError(outboundCause))
 		if (
 			!stored ||
 			typeof stored.document !== 'string' ||
 			typeof stored.storedAt !== 'number'
 		) {
-			return null
+			return { value: null } as const
 		}
-		return stored
-	} catch {
-		return null
-	}
-}
+		return { value: stored } as const
+	}).pipe(
+		Effect.catchCause((cause5) =>
+			Cause.hasInterrupts(cause5)
+				? Effect.failCause(cause5)
+				: Effect.sync(() => {
+						return { value: null } as const
+					}),
+		),
+	)
+	return result4.value
+})
 
 /**
  * After a successful flow, persist the document this isolate last resolved
  * live for `clientId`. Never throws. A document served from a fallback was
  * never stashed, so a fallback can never refresh its own age.
  */
-export async function rememberCimdLastKnownGood(input: {
+export const rememberCimdLastKnownGood = Effect.fn(
+	'oauth-cimd-last-known-good.rememberCimdLastKnownGood',
+)(function* (input: {
 	env: Env
 	clientId: string | null | undefined
 	now?: number
 }) {
 	const clientId = input.clientId
 	if (!clientId || !isCimdClientIdUrl(clientId)) return
-	const now = input.now ?? Date.now()
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const stashed = resolvedStash.get(clientId)
 	if (!stashed || now - stashed.at > resolvedStashTtlMs) return
-	try {
-		const key = await cimdLastKnownGoodKey(clientId)
-		const existing = await readLastKnownGood(input.env, key)
+	const result6 = yield* Effect.gen(function* () {
+		const key = yield* cimdLastKnownGoodKey(clientId)
+		const existing = yield* readLastKnownGood(input.env, key)
 		if (
 			existing?.document === stashed.document &&
 			now - existing.storedAt < lastKnownGoodRewriteAfterMs
 		) {
-			return
+			return { value: undefined } as const
 		}
-		await input.env.BUNDLE_ARTIFACTS_KV.put(
-			key,
-			JSON.stringify({
-				document: stashed.document,
-				storedAt: stashed.at,
-			} satisfies LastKnownGood),
-			{ expirationTtl: cimdLastKnownGoodTtlSeconds },
-		)
-	} catch (error) {
-		console.warn('oauth-cimd-last-known-good-write-failed', error)
-	}
-}
+		yield* kv('oauth-cimd-last-known-good.rememberCimdLastKnownGood.put', () =>
+			input.env.BUNDLE_ARTIFACTS_KV.put(
+				key,
+				JSON.stringify({
+					document: stashed.document,
+					storedAt: stashed.at,
+				} satisfies LastKnownGood),
+				{ expirationTtl: cimdLastKnownGoodTtlSeconds },
+			),
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((cause7) =>
+			Cause.hasInterrupts(cause7)
+				? Effect.failCause(cause7)
+				: Effect.sync(() => {
+						const error = Cause.squash(cause7)
+						console.warn('oauth-cimd-last-known-good-write-failed', error)
+					}),
+		),
+	)
+	if (result6) return result6.value
+})
 
 /**
  * Provider hook: a document to resolve from when the live fetch failed, or
  * null. Order: last known good copy (at most 14 days old), then a built-in
  * document for a known client. Logs one `oauth-cimd-fallback` line.
  */
-export async function recallCimdLastKnownGood(input: {
+export const recallCimdLastKnownGood = Effect.fn(
+	'oauth-cimd-last-known-good.recallCimdLastKnownGood',
+)(function* (input: {
 	env: Env
 	metadataUrl: string
 	error: unknown
 	now?: number
-}): Promise<unknown> {
+}): Effect.fn.Return<unknown, unknown> {
 	const clientId = input.metadataUrl
 	const failure = classifyCimdFetchError(input.error)
 	const decision = cimdFallbackDecision({ clientId, failure })
@@ -254,19 +302,25 @@ export async function recallCimdLastKnownGood(input: {
 	let ageSeconds: number | undefined
 	let document: unknown = null
 	if (decision.allowed) {
-		const now = input.now ?? Date.now()
-		const stored = await readLastKnownGood(
+		const now = input.now ?? (yield* Clock.currentTimeMillis)
+		const stored = yield* readLastKnownGood(
 			input.env,
-			await cimdLastKnownGoodKey(clientId),
+			yield* cimdLastKnownGoodKey(clientId),
 		)
 		if (stored && now - stored.storedAt < cimdLastKnownGoodTtlSeconds * 1000) {
-			try {
+			yield* Effect.sync(() => {
 				document = JSON.parse(stored.document) as unknown
 				source = 'last_known_good'
 				ageSeconds = Math.round((now - stored.storedAt) / 1000)
-			} catch {
-				document = null
-			}
+			}).pipe(
+				Effect.catchCause((cause9) =>
+					Cause.hasInterrupts(cause9)
+						? Effect.failCause(cause9)
+						: Effect.sync(() => {
+								document = null
+							}),
+				),
+			)
 		}
 		if (document === null) {
 			const builtIn = builtInFallbackCimdDocument(clientId)
@@ -288,4 +342,4 @@ export async function recallCimdLastKnownGood(input: {
 		}),
 	)
 	return document
-}
+})

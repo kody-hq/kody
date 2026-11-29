@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -48,12 +49,14 @@ test('admin mark verified and mint verify url cover the operator unblock path', 
 		createAdminVerifyTestDb()
 	const now = new Date('2026-08-28T00:00:00.000Z')
 
-	const minted = await mintAdminEmailVerificationUrl({
-		db,
-		appBaseUrl,
-		target: { email },
-		now,
-	})
+	const minted = await runEdge(
+		mintAdminEmailVerificationUrl({
+			db,
+			appBaseUrl,
+			target: { email },
+			now,
+		}),
+	)
 	expect(minted.user.email_verified).toBe(false)
 	expect(minted.verifyUrl).toMatch(
 		/^https:\/\/kody.codes\/verify-email\?token=/,
@@ -65,27 +68,31 @@ test('admin mark verified and mint verify url cover the operator unblock path', 
 		sqlite
 			.prepare(`SELECT token_hash FROM email_verifications WHERE user_id = 1`)
 			.all(),
-	).toEqual([{ token_hash: await hashVerificationToken(token!) }])
+	).toEqual([{ token_hash: await runEdge(hashVerificationToken(token!)) }])
 
-	const verified = await markAdminUserEmailVerified(db, { stableUserId, now })
+	const verified = await runEdge(
+		markAdminUserEmailVerified(db, { stableUserId, now }),
+	)
 	expect(verified.email_verified).toBe(true)
 	expect(verified.email_verified_at).toBe(now.toISOString())
 	expect(verified.email_verification_delivery).toBeNull()
 	expect(verificationCount()).toBe(0)
 
 	await expect(
-		mintAdminEmailVerificationUrl({
-			db,
-			appBaseUrl,
-			target: { username: 'member' },
-		}),
+		runEdge(
+			mintAdminEmailVerificationUrl({
+				db,
+				appBaseUrl,
+				target: { username: 'member' },
+			}),
+		),
 	).rejects.toBeInstanceOf(AdminEmailVerificationError)
 
-	const again = await markAdminUserEmailVerified(db, { email })
+	const again = await runEdge(markAdminUserEmailVerified(db, { email }))
 	expect(again.email_verified_at).toBe(now.toISOString())
 
 	await expect(
-		markAdminUserEmailVerified(db, { email: 'missing@example.com' }),
+		runEdge(markAdminUserEmailVerified(db, { email: 'missing@example.com' })),
 	).rejects.toMatchObject({ code: 'not_found' })
 })
 
@@ -97,10 +104,12 @@ test('admin mark verified and mint verify url refuse a fenced account', async ()
 		.run(deletingAt)
 
 	await expect(
-		markAdminUserEmailVerified(db, { email }),
+		runEdge(markAdminUserEmailVerified(db, { email })),
 	).rejects.toBeInstanceOf(AccountDeletionInProgressError)
 	await expect(
-		mintAdminEmailVerificationUrl({ db, appBaseUrl, target: { email } }),
+		runEdge(
+			mintAdminEmailVerificationUrl({ db, appBaseUrl, target: { email } }),
+		),
 	).rejects.toBeInstanceOf(AccountDeletionInProgressError)
 	expect(readUser()).toEqual({
 		email_verified_at: null,
@@ -152,9 +161,11 @@ function withDeletingAtAfterWritableCheck(db: D1Database): D1Database {
 test('admin mark verified and mint verify url refuse a purge claim that lands after the writable check', async () => {
 	const marking = createAdminVerifyTestDb()
 	await expect(
-		markAdminUserEmailVerified(withDeletingAtAfterWritableCheck(marking.db), {
-			email: marking.email,
-		}),
+		runEdge(
+			markAdminUserEmailVerified(withDeletingAtAfterWritableCheck(marking.db), {
+				email: marking.email,
+			}),
+		),
 	).rejects.toBeInstanceOf(AccountDeletionInProgressError)
 	expect(marking.readUser()).toEqual({
 		email_verified_at: null,
@@ -163,11 +174,13 @@ test('admin mark verified and mint verify url refuse a purge claim that lands af
 
 	const minting = createAdminVerifyTestDb()
 	await expect(
-		mintAdminEmailVerificationUrl({
-			db: withDeletingAtAfterWritableCheck(minting.db),
-			appBaseUrl,
-			target: { email: minting.email },
-		}),
+		runEdge(
+			mintAdminEmailVerificationUrl({
+				db: withDeletingAtAfterWritableCheck(minting.db),
+				appBaseUrl,
+				target: { email: minting.email },
+			}),
+		),
 	).rejects.toBeInstanceOf(AccountDeletionInProgressError)
 	expect(minting.verificationCount()).toBe(0)
 })

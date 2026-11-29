@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -42,11 +43,13 @@ function at(seconds: number) {
 
 test('bootstrap mint defaults to the kody login scopes and lifetime', async () => {
 	const { db } = createDb()
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		now: start,
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			now: start,
+		}),
+	)
 
 	expect(minted.bootstrap_code.startsWith(cliBootstrapCodePrefix)).toBe(true)
 	// Older CLIs refuse to redeem without lifetime flags, so the command keeps them.
@@ -76,42 +79,52 @@ test('bootstrap redeem reports the minting session org as login_org', async () =
 			 VALUES (?, 'bootstrap-team', 'Bootstrap Team', ?, ?)`,
 		)
 		.run(orgId, start.toISOString(), start.toISOString())
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		orgId,
-		now: start,
-	})
-	const redeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: minted.bootstrap_code,
-		now: at(10),
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			orgId,
+			now: start,
+		}),
+	)
+	const redeemed = await runEdge(
+		redeemCliCredentialBootstrap({
+			db,
+			code: minted.bootstrap_code,
+			now: at(10),
+		}),
+	)
 	expect(redeemed.token.org_binding).toBe('user')
 	expect(redeemed.loginOrg).toEqual({ slug: 'bootstrap-team' })
 })
 
 test('bootstrap redeem reports a personal org with no orgs row by username', async () => {
 	const { db } = createDb()
-	const minted = await mintCliCredentialBootstrap({ db, userId, now: start })
-	const redeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: minted.bootstrap_code,
-		now: at(10),
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({ db, userId, now: start }),
+	)
+	const redeemed = await runEdge(
+		redeemCliCredentialBootstrap({
+			db,
+			code: minted.bootstrap_code,
+			now: at(10),
+		}),
+	)
 	expect(redeemed.loginOrg).toEqual({ slug: 'bootstrap-user' })
 })
 
 test('bootstrap mint narrows only when scopes or lifetime are explicit', async () => {
 	const { db } = createDb()
 	const requested = [...cliCredentialBootstrapNarrowScopes]
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		lifetime: 'short',
-		scopes: [...requested],
-		now: start,
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			lifetime: 'short',
+			scopes: [...requested],
+			now: start,
+		}),
+	)
 	expect(minted.cli_command).toBe(
 		`npx @kodycodes/cli auth bootstrap --code ${minted.bootstrap_code} --lifetime short`,
 	)
@@ -126,17 +139,21 @@ test('bootstrap mint narrows only when scopes or lifetime are explicit', async (
 
 test('bootstrap redeem without a lifetime yields a kody login equivalent token', async () => {
 	const { db } = createDb()
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		now: start,
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			now: start,
+		}),
+	)
 
-	const redeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: minted.bootstrap_code,
-		now: at(30),
-	})
+	const redeemed = await runEdge(
+		redeemCliCredentialBootstrap({
+			db,
+			code: minted.bootstrap_code,
+			now: at(30),
+		}),
+	)
 	expect(redeemed.userId).toBe(userId)
 	expect(redeemed.token.created_via).toBe('cli-bootstrap')
 	expect(redeemed.token.org_binding).toBe('user')
@@ -152,59 +169,71 @@ test('bootstrap redeem without a lifetime yields a kody login equivalent token',
 	expect(redeemed.token.max_expires_at).toBe(
 		at(loginMaxLifetimeSeconds).toISOString(),
 	)
-	const auth = await authenticateApiToken({
-		db,
-		token: redeemed.token.token,
-		now: at(60),
-	})
+	const auth = await runEdge(
+		authenticateApiToken({
+			db,
+			token: redeemed.token.token,
+			now: at(60),
+		}),
+	)
 	expect(auth.ok && auth.record.user_id).toBe(userId)
 
 	await expect(
-		redeemCliCredentialBootstrap({
-			db,
-			code: minted.bootstrap_code,
-			lifetime: 'short',
-			now: at(90),
-		}),
+		runEdge(
+			redeemCliCredentialBootstrap({
+				db,
+				code: minted.bootstrap_code,
+				lifetime: 'short',
+				now: at(90),
+			}),
+		),
 	).rejects.toBeInstanceOf(McpCallerError)
 })
 
 test('bootstrap redeem rejects a lifetime longer than the code authorized', async () => {
 	const { db } = createDb()
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		lifetime: 'short',
-		now: start,
-	})
-	await expect(
-		redeemCliCredentialBootstrap({
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
 			db,
-			code: minted.bootstrap_code,
-			lifetime: 'long',
-			now: at(30),
+			userId,
+			lifetime: 'short',
+			now: start,
 		}),
+	)
+	await expect(
+		runEdge(
+			redeemCliCredentialBootstrap({
+				db,
+				code: minted.bootstrap_code,
+				lifetime: 'long',
+				now: at(30),
+			}),
+		),
 	).rejects.toThrow(/cannot exceed the bootstrap code's authorized/)
 })
 
 test('bootstrap redeem rejects when the authorized absolute window already ended', async () => {
 	const { db, sqlite } = createDb()
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		idleTtlSeconds: 60,
-		maxLifetimeSeconds: 60,
-		redeemTtlSeconds: 600,
-		now: start,
-	})
-	await expect(
-		redeemCliCredentialBootstrap({
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
 			db,
-			code: minted.bootstrap_code,
+			userId,
 			idleTtlSeconds: 60,
 			maxLifetimeSeconds: 60,
-			now: at(61),
+			redeemTtlSeconds: 600,
+			now: start,
 		}),
+	)
+	await expect(
+		runEdge(
+			redeemCliCredentialBootstrap({
+				db,
+				code: minted.bootstrap_code,
+				idleTtlSeconds: 60,
+				maxLifetimeSeconds: 60,
+				now: at(61),
+			}),
+		),
 	).rejects.toThrow(/authorized token lifetime window has already ended/)
 	expect(
 		sqlite
@@ -217,23 +246,27 @@ test('bootstrap redeem rejects when the authorized absolute window already ended
 
 test('bootstrap redeem accepts explicit idle and max lifetime values', async () => {
 	const { db } = createDb()
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		idleTtlSeconds: 180,
-		maxLifetimeSeconds: 900,
-		now: start,
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			idleTtlSeconds: 180,
+			maxLifetimeSeconds: 900,
+			now: start,
+		}),
+	)
 	expect(minted.cli_command).toContain('--idle-ttl-seconds 180')
 	expect(minted.cli_command).toContain('--max-lifetime-seconds 900')
 
-	const redeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: minted.bootstrap_code,
-		idleTtlSeconds: 120,
-		maxLifetimeSeconds: 600,
-		now: at(30),
-	})
+	const redeemed = await runEdge(
+		redeemCliCredentialBootstrap({
+			db,
+			code: minted.bootstrap_code,
+			idleTtlSeconds: 120,
+			maxLifetimeSeconds: 600,
+			now: at(30),
+		}),
+	)
 	expect(redeemed.token.idle_ttl_seconds).toBe(120)
 	expect(redeemed.token.max_expires_at).toBe(at(30 + 600).toISOString())
 })
@@ -241,81 +274,97 @@ test('bootstrap redeem accepts explicit idle and max lifetime values', async () 
 test('bootstrap rejects idle or max lifetime values above the policy caps', async () => {
 	const { db } = createDb()
 	await expect(
-		mintCliCredentialBootstrap({
-			db,
-			userId,
-			idleTtlSeconds: apiTokenPolicy.maxIdleTtlSeconds + 1,
-			maxLifetimeSeconds: apiTokenPolicy.maxMaxLifetimeSeconds,
-			now: start,
-		}),
+		runEdge(
+			mintCliCredentialBootstrap({
+				db,
+				userId,
+				idleTtlSeconds: apiTokenPolicy.maxIdleTtlSeconds + 1,
+				maxLifetimeSeconds: apiTokenPolicy.maxMaxLifetimeSeconds,
+				now: start,
+			}),
+		),
 	).rejects.toThrow(/idle_ttl_seconds/)
 	await expect(
-		mintCliCredentialBootstrap({
-			db,
-			userId,
-			idleTtlSeconds: 120,
-			maxLifetimeSeconds: apiTokenPolicy.maxMaxLifetimeSeconds + 1,
-			now: start,
-		}),
+		runEdge(
+			mintCliCredentialBootstrap({
+				db,
+				userId,
+				idleTtlSeconds: 120,
+				maxLifetimeSeconds: apiTokenPolicy.maxMaxLifetimeSeconds + 1,
+				now: start,
+			}),
+		),
 	).rejects.toThrow(/max_lifetime_seconds/)
 })
 
 test('bootstrap redeem rejects a code whose secret does not match', async () => {
 	const { db } = createDb()
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		lifetime: 'short',
-		now: start,
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			lifetime: 'short',
+			now: start,
+		}),
+	)
 	const parsed = parseCliBootstrapCode(minted.bootstrap_code)
 	if (!parsed) throw new Error('Expected a parseable bootstrap code.')
 	const wrongSecret = `${cliBootstrapCodePrefix}${parsed.codeId}_${'A'.repeat(32)}`
 	expect(wrongSecret).not.toBe(minted.bootstrap_code)
 	await expect(
+		runEdge(
+			redeemCliCredentialBootstrap({
+				db,
+				code: wrongSecret,
+				lifetime: 'short',
+				now: start,
+			}),
+		),
+	).rejects.toThrow('Invalid CLI bootstrap code.')
+	const redeemed = await runEdge(
 		redeemCliCredentialBootstrap({
 			db,
-			code: wrongSecret,
+			code: minted.bootstrap_code,
 			lifetime: 'short',
 			now: start,
 		}),
-	).rejects.toThrow('Invalid CLI bootstrap code.')
-	const redeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: minted.bootstrap_code,
-		lifetime: 'short',
-		now: start,
-	})
+	)
 	expect(redeemed.token.created_via).toBe('cli-bootstrap')
 })
 
 test('bootstrap redeem rejects expired codes', async () => {
 	const { db } = createDb()
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		lifetime: 'short',
-		redeemTtlSeconds: 60,
-		now: start,
-	})
-	await expect(
-		redeemCliCredentialBootstrap({
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
 			db,
-			code: minted.bootstrap_code,
+			userId,
 			lifetime: 'short',
-			now: at(120),
+			redeemTtlSeconds: 60,
+			now: start,
 		}),
+	)
+	await expect(
+		runEdge(
+			redeemCliCredentialBootstrap({
+				db,
+				code: minted.bootstrap_code,
+				lifetime: 'short',
+				now: at(120),
+			}),
+		),
 	).rejects.toThrow(/expired/i)
 })
 
 test('bootstrap codes issued before a password change are burned and rejected', async () => {
 	const { db, sqlite } = createDb()
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		lifetime: 'short',
-		now: start,
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			lifetime: 'short',
+			now: start,
+		}),
+	)
 	sqlite
 		.prepare(
 			'UPDATE users SET password_changed_at = ? WHERE stable_user_id = ?',
@@ -323,12 +372,14 @@ test('bootstrap codes issued before a password change are burned and rejected', 
 		.run(at(30).toISOString(), userId)
 
 	await expect(
-		redeemCliCredentialBootstrap({
-			db,
-			code: minted.bootstrap_code,
-			lifetime: 'short',
-			now: at(60),
-		}),
+		runEdge(
+			redeemCliCredentialBootstrap({
+				db,
+				code: minted.bootstrap_code,
+				lifetime: 'short',
+				now: at(60),
+			}),
+		),
 	).rejects.toThrow('Invalid CLI bootstrap code.')
 	expect(
 		sqlite
@@ -346,41 +397,49 @@ test('bootstrap codes issued after a password change can be redeemed', async () 
 			'UPDATE users SET password_changed_at = ? WHERE stable_user_id = ?',
 		)
 		.run(at(30).toISOString(), userId)
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		lifetime: 'short',
-		now: at(60),
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			lifetime: 'short',
+			now: at(60),
+		}),
+	)
 
-	const redeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: minted.bootstrap_code,
-		lifetime: 'short',
-		now: at(90),
-	})
+	const redeemed = await runEdge(
+		redeemCliCredentialBootstrap({
+			db,
+			code: minted.bootstrap_code,
+			lifetime: 'short',
+			now: at(90),
+		}),
+	)
 	expect(redeemed.userId).toBe(userId)
 })
 
 test('bootstrap codes for suspended users are burned and rejected generically', async () => {
 	const { db, sqlite } = createDb()
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		lifetime: 'short',
-		now: start,
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			lifetime: 'short',
+			now: start,
+		}),
+	)
 	sqlite
 		.prepare('UPDATE users SET suspended_at = ? WHERE stable_user_id = ?')
 		.run(at(30).toISOString(), userId)
 
 	await expect(
-		redeemCliCredentialBootstrap({
-			db,
-			code: minted.bootstrap_code,
-			lifetime: 'short',
-			now: at(60),
-		}),
+		runEdge(
+			redeemCliCredentialBootstrap({
+				db,
+				code: minted.bootstrap_code,
+				lifetime: 'short',
+				now: at(60),
+			}),
+		),
 	).rejects.toThrow('Invalid CLI bootstrap code.')
 	expect(
 		sqlite
@@ -394,43 +453,49 @@ test('bootstrap codes for suspended users are burned and rejected generically', 
 test('bootstrap respects parent token scopes', async () => {
 	const { db } = createDb()
 	await expect(
+		runEdge(
+			mintCliCredentialBootstrap({
+				db,
+				userId,
+				lifetime: 'short',
+				scopes: ['org:execute', 'package:write'],
+				parent: {
+					scopes: ['token:delete', 'org:execute', 'org:read'],
+					maxExpiresAt: at(24 * 60 * 60).toISOString(),
+				},
+				now: start,
+			}),
+		),
+	).rejects.toThrow(/scopes it does not hold/)
+})
+
+test('bootstrap without explicit scopes takes the parent token scopes', async () => {
+	const { db } = createDb()
+	const minted = await runEdge(
 		mintCliCredentialBootstrap({
 			db,
 			userId,
 			lifetime: 'short',
-			scopes: ['org:execute', 'package:write'],
 			parent: {
 				scopes: ['token:delete', 'org:execute', 'org:read'],
 				maxExpiresAt: at(24 * 60 * 60).toISOString(),
 			},
 			now: start,
 		}),
-	).rejects.toThrow(/scopes it does not hold/)
-})
-
-test('bootstrap without explicit scopes takes the parent token scopes', async () => {
-	const { db } = createDb()
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		lifetime: 'short',
-		parent: {
-			scopes: ['token:delete', 'org:execute', 'org:read'],
-			maxExpiresAt: at(24 * 60 * 60).toISOString(),
-		},
-		now: start,
-	})
+	)
 	expect(minted.scopes).toEqual(['org:execute', 'org:read', 'token:delete'])
 
-	const withoutExecute = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		parent: {
-			scopes: ['execution_context:read', 'org:read'],
-			maxExpiresAt: at(24 * 60 * 60).toISOString(),
-		},
-		now: start,
-	})
+	const withoutExecute = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			parent: {
+				scopes: ['execution_context:read', 'org:read'],
+				maxExpiresAt: at(24 * 60 * 60).toISOString(),
+			},
+			now: start,
+		}),
+	)
 	expect(withoutExecute.scopes).toEqual(['execution_context:read', 'org:read'])
 	expect(withoutExecute.max_lifetime_seconds).toBe(24 * 60 * 60)
 })
@@ -438,16 +503,18 @@ test('bootstrap without explicit scopes takes the parent token scopes', async ()
 test('bootstrap long lifetime clamps absolute max to a shorter API-token parent', async () => {
 	const { db } = createDb()
 	const parentRemainingSeconds = 30 * 24 * 60 * 60
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		lifetime: 'long',
-		parent: {
-			scopes: ['token:delete', 'org:execute', 'org:read', 'package:execute'],
-			maxExpiresAt: at(parentRemainingSeconds).toISOString(),
-		},
-		now: start,
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			lifetime: 'long',
+			parent: {
+				scopes: ['token:delete', 'org:execute', 'org:read', 'package:execute'],
+				maxExpiresAt: at(parentRemainingSeconds).toISOString(),
+			},
+			now: start,
+		}),
+	)
 	expect(minted.idle_ttl_seconds).toBe(loginIdleTtlSeconds)
 	expect(minted.max_lifetime_seconds).toBe(parentRemainingSeconds)
 	expect(minted.max_lifetime_seconds).toBeLessThan(loginMaxLifetimeSeconds)
@@ -457,13 +524,15 @@ test('bootstrap long lifetime clamps absolute max to a shorter API-token parent'
 	expect(maxFlag).toBe(String(parentRemainingSeconds))
 	expect(minted.cli_command).not.toMatch(/--lifetime\s+long/)
 
-	const redeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: minted.bootstrap_code,
-		idleTtlSeconds: Number(idleFlag),
-		maxLifetimeSeconds: Number(maxFlag),
-		now: start,
-	})
+	const redeemed = await runEdge(
+		redeemCliCredentialBootstrap({
+			db,
+			code: minted.bootstrap_code,
+			idleTtlSeconds: Number(idleFlag),
+			maxLifetimeSeconds: Number(maxFlag),
+			now: start,
+		}),
+	)
 	expect(redeemed.token.idle_ttl_seconds).toBe(loginIdleTtlSeconds)
 	expect(redeemed.token.max_expires_at).toBe(
 		at(parentRemainingSeconds).toISOString(),
@@ -473,31 +542,37 @@ test('bootstrap long lifetime clamps absolute max to a shorter API-token parent'
 test('bootstrap redeem keeps the stored org_id and rejects a missing one', async () => {
 	const { db, sqlite } = createDb()
 	const orgId = ownerIdFromStored('org-bootstrap-team')
-	const minted = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		orgBinding: 'org',
-		orgId: `  ${orgId}  `,
-		lifetime: 'short',
-		now: start,
-	})
-	const redeemed = await redeemCliCredentialBootstrap({
-		db,
-		code: minted.bootstrap_code,
-		lifetime: 'short',
-		now: at(10),
-	})
+	const minted = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			orgBinding: 'org',
+			orgId: `  ${orgId}  `,
+			lifetime: 'short',
+			now: start,
+		}),
+	)
+	const redeemed = await runEdge(
+		redeemCliCredentialBootstrap({
+			db,
+			code: minted.bootstrap_code,
+			lifetime: 'short',
+			now: at(10),
+		}),
+	)
 	expect(redeemed.token.org_id).toBe(orgId)
 	expect(redeemed.token.org_binding).toBe('org')
 
-	const missing = await mintCliCredentialBootstrap({
-		db,
-		userId,
-		orgBinding: 'org',
-		orgId,
-		lifetime: 'short',
-		now: start,
-	})
+	const missing = await runEdge(
+		mintCliCredentialBootstrap({
+			db,
+			userId,
+			orgBinding: 'org',
+			orgId,
+			lifetime: 'short',
+			now: start,
+		}),
+	)
 	const missingId = parseCliBootstrapCode(missing.bootstrap_code)?.codeId
 	if (!missingId) throw new Error('expected a bootstrap code id')
 	sqlite
@@ -506,12 +581,14 @@ test('bootstrap redeem keeps the stored org_id and rejects a missing one', async
 		)
 		.run(missingId)
 	await expect(
-		redeemCliCredentialBootstrap({
-			db,
-			code: missing.bootstrap_code,
-			lifetime: 'short',
-			now: at(20),
-		}),
+		runEdge(
+			redeemCliCredentialBootstrap({
+				db,
+				code: missing.bootstrap_code,
+				lifetime: 'short',
+				now: at(20),
+			}),
+		),
 	).rejects.toThrow(/missing an org binding/)
 	expect(
 		sqlite
@@ -527,12 +604,14 @@ test('bootstrap redeem keeps the stored org_id and rejects a missing one', async
 		)
 		.run(missingId)
 	await expect(
-		redeemCliCredentialBootstrap({
-			db,
-			code: missing.bootstrap_code,
-			lifetime: 'short',
-			now: at(30),
-		}),
+		runEdge(
+			redeemCliCredentialBootstrap({
+				db,
+				code: missing.bootstrap_code,
+				lifetime: 'short',
+				now: at(30),
+			}),
+		),
 	).rejects.toThrow(/missing an org binding/)
 	expect(
 		sqlite.prepare(`SELECT COUNT(*) AS count FROM api_tokens`).get() as {
@@ -547,17 +626,24 @@ test('bootstrap redeem keeps the stored org_id and rejects a missing one', async
 test('bootstrap still rejects an explicit idle TTL longer than the parent', async () => {
 	const { db } = createDb()
 	await expect(
-		mintCliCredentialBootstrap({
-			db,
-			userId,
-			idleTtlSeconds: 14 * 24 * 60 * 60,
-			maxLifetimeSeconds: 14 * 24 * 60 * 60,
-			parent: {
-				scopes: ['token:delete', 'org:execute', 'org:read', 'package:execute'],
-				maxExpiresAt: at(6 * 24 * 60 * 60).toISOString(),
-			},
-			now: start,
-		}),
+		runEdge(
+			mintCliCredentialBootstrap({
+				db,
+				userId,
+				idleTtlSeconds: 14 * 24 * 60 * 60,
+				maxLifetimeSeconds: 14 * 24 * 60 * 60,
+				parent: {
+					scopes: [
+						'token:delete',
+						'org:execute',
+						'org:read',
+						'package:execute',
+					],
+					maxExpiresAt: at(6 * 24 * 60 * 60).toISOString(),
+				},
+				now: start,
+			}),
+		),
 	).rejects.toThrow(/expires too soon/)
 })
 
@@ -568,21 +654,25 @@ test('bootstrap mint at the outstanding cap says when the oldest code expires', 
 		index < cliCredentialBootstrapPolicy.maxOutstandingCodesPerUser;
 		index += 1
 	) {
-		await mintCliCredentialBootstrap({
-			db,
-			userId,
-			lifetime: 'short',
-			redeemTtlSeconds: 600,
-			now: at(index),
-		})
+		await runEdge(
+			mintCliCredentialBootstrap({
+				db,
+				userId,
+				lifetime: 'short',
+				redeemTtlSeconds: 600,
+				now: at(index),
+			}),
+		)
 	}
 	await expect(
-		mintCliCredentialBootstrap({
-			db,
-			userId,
-			lifetime: 'short',
-			now: at(10),
-		}),
+		runEdge(
+			mintCliCredentialBootstrap({
+				db,
+				userId,
+				lifetime: 'short',
+				now: at(10),
+			}),
+		),
 	).rejects.toThrow(
 		`retry after the oldest expires in 590s (${at(600).toISOString()})`,
 	)

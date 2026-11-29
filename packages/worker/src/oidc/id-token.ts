@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { signOidcJwt } from '#worker/oidc/keys.ts'
 import { oidcSubject } from '#worker/oidc/subject.ts'
@@ -14,7 +16,7 @@ export type OidcGrantProps = {
 
 const idTokenLifetimeSeconds = 60 * 60
 
-export async function mintIdToken(input: {
+export const mintIdToken = Effect.fn('id-token.mintIdToken')(function* (input: {
 	env: Env
 	request: Request
 	clientId: string
@@ -26,7 +28,7 @@ export async function mintIdToken(input: {
 		env: input.env,
 		requestUrl: input.request.url,
 	})
-	const now = Math.floor(Date.now() / 1000)
+	const now = Math.floor((yield* Clock.currentTimeMillis) / 1000)
 	const claims: Record<string, unknown> = {
 		iss: issuer,
 		sub: oidcSubject(input.props),
@@ -46,5 +48,5 @@ export async function mintIdToken(input: {
 	if (input.includeNonce && input.props.nonce) {
 		claims.nonce = input.props.nonce
 	}
-	return signOidcJwt(input.env, claims)
-}
+	return yield* signOidcJwt(input.env, claims)
+})

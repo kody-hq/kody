@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
@@ -31,9 +32,13 @@ test('generated usernames suffix taken claimable bases and redraw reserved bases
 		);
 	`)
 
-	expect(await getAvailableUsernameFromBase(db, 'alice')).toBe('alice-2')
+	expect(await runEdge(getAvailableUsernameFromBase(db, 'alice'))).toBe(
+		'alice-2',
+	)
 
-	const fromReserved = await getAvailableUsernameFromBase(db, 'support')
+	const fromReserved = await runEdge(
+		getAvailableUsernameFromBase(db, 'support'),
+	)
 	expect(fromReserved).not.toBe('support')
 	expect(fromReserved.includes('support')).toBe(false)
 	expect(fromReserved.startsWith('user-')).toBe(false)
@@ -74,16 +79,20 @@ test('isUsernameClaimedInIdentity allows reclaiming own retired handle and org s
 		.bind('newname', stableUserId, '2026-01-02T00:00:00.000Z')
 		.run()
 
-	expect(await isUsernameClaimedInIdentity(db, 'oldname')).toBe(true)
+	expect(await runEdge(isUsernameClaimedInIdentity(db, 'oldname'))).toBe(true)
 	expect(
-		await isUsernameClaimedInIdentity(db, 'oldname', {
-			exceptStableUserId: stableUserId,
-		}),
+		await runEdge(
+			isUsernameClaimedInIdentity(db, 'oldname', {
+				exceptStableUserId: stableUserId,
+			}),
+		),
 	).toBe(false)
 	expect(
-		await isUsernameClaimedInIdentity(db, 'oldname', {
-			exceptStableUserId: 'someone-else',
-		}),
+		await runEdge(
+			isUsernameClaimedInIdentity(db, 'oldname', {
+				exceptStableUserId: 'someone-else',
+			}),
+		),
 	).toBe(true)
 
 	await db
@@ -94,8 +103,10 @@ test('isUsernameClaimedInIdentity allows reclaiming own retired handle and org s
 		.bind('retired-redirect', '2026-01-03T00:00:00.000Z')
 		.run()
 	expect(
-		await isUsernameClaimedInIdentity(db, 'retired-redirect', {
-			exceptStableUserId: stableUserId,
-		}),
+		await runEdge(
+			isUsernameClaimedInIdentity(db, 'retired-redirect', {
+				exceptStableUserId: stableUserId,
+			}),
+		),
 	).toBe(true)
 })

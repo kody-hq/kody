@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import {
 	checkUsernameAvailability,
@@ -13,7 +15,9 @@ export const usernameAvailabilityRateLimitConfig: RateLimitConfig = {
 	windowSeconds: 60,
 }
 
-export async function checkWebsiteUsernameAvailability({
+export const checkWebsiteUsernameAvailability = Effect.fn(
+	'username-availability-operations.checkWebsiteUsernameAvailability',
+)(function* ({
 	env,
 	request,
 	body,
@@ -23,10 +27,14 @@ export async function checkWebsiteUsernameAvailability({
 	body: Record<string, unknown>
 }) {
 	const requestIp = getRequestIp(request) ?? 'unknown'
-	const rateLimit = await checkRateLimit(
-		env.APP_DB,
-		`username-availability:${requestIp}`,
-		usernameAvailabilityRateLimitConfig,
+	const rateLimit = yield* legacy(
+		'username-availability-operations.checkWebsiteUsernameAvailability.checkRateLimit',
+		() =>
+			checkRateLimit(
+				env.APP_DB,
+				`username-availability:${requestIp}`,
+				usernameAvailabilityRateLimitConfig,
+			),
 	)
 	if (!rateLimit.allowed) {
 		return authOperationResult(
@@ -52,7 +60,7 @@ export async function checkWebsiteUsernameAvailability({
 		displayName: typeof body.displayName === 'string' ? body.displayName : null,
 	}
 
-	const result = await checkUsernameAvailability({
+	const result = yield* checkUsernameAvailability({
 		db: env.APP_DB,
 		username,
 		env,
@@ -63,4 +71,4 @@ export async function checkWebsiteUsernameAvailability({
 		ok: true as const,
 		...result,
 	})
-}
+})

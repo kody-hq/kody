@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -22,12 +25,17 @@ import {
  * internal authorization_code request the caller must send through the
  * provider so the success path is the provider's own token response.
  */
-export async function handleDeviceCodeTokenRequest(input: {
+export const handleDeviceCodeTokenRequest = Effect.fn(
+	'token-grant.handleDeviceCodeTokenRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	form: FormData
 	fetchProvider: (request: Request) => Promise<Response>
-}): Promise<{ response: Response } | { providerRequest: Request }> {
+}): Effect.fn.Return<
+	{ response: Response } | { providerRequest: Request },
+	unknown
+> {
 	const { env, form } = input
 	const appOrigin = getAppBaseUrl({ env, requestUrl: input.request.url })
 	const clientId = readFormValue(form, 'client_id')
@@ -49,9 +57,9 @@ export async function handleDeviceCodeTokenRequest(input: {
 			),
 		}
 	}
-	const row = await findDeviceAuthorizationByDeviceCodeHash(
+	const row = yield* findDeviceAuthorizationByDeviceCodeHash(
 		env.APP_DB,
-		await hashDeviceCode(deviceCode),
+		yield* hashDeviceCode(deviceCode),
 	)
 	if (!row || row.client_id !== clientId || row.kind !== 'cli') {
 		return {
@@ -62,15 +70,20 @@ export async function handleDeviceCodeTokenRequest(input: {
 		}
 	}
 	if (row.status === 'consumed') {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'oauth',
-			action: 'device_token',
-			result: 'failure',
-			ip,
-			clientId,
-			reason: 'device_code_reused',
-		})
+		yield* Effect.forkDetach(
+			legacy('token-grant.handleDeviceCodeTokenRequest.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'device_token',
+					result: 'failure',
+					ip,
+					clientId,
+					reason: 'device_code_reused',
+				}),
+			),
+			{ startImmediately: true },
+		)
 		return {
 			response: oauthErrorResponse(
 				'invalid_grant',
@@ -78,7 +91,7 @@ export async function handleDeviceCodeTokenRequest(input: {
 			),
 		}
 	}
-	const now = nowSeconds()
+	const now = yield* nowSeconds()
 	if (row.expires_at <= now) {
 		return {
 			response: oauthErrorResponse(
@@ -87,7 +100,7 @@ export async function handleDeviceCodeTokenRequest(input: {
 			),
 		}
 	}
-	const poll = await recordDevicePoll(env.APP_DB, row, now)
+	const poll = yield* recordDevicePoll(env.APP_DB, row, now)
 	if (poll.tooFast) {
 		return {
 			response: oauthErrorResponse(
@@ -111,7 +124,7 @@ export async function handleDeviceCodeTokenRequest(input: {
 			),
 		}
 	}
-	if (!(await consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
+	if (!(yield* consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
 		return {
 			response: oauthErrorResponse(
 				'invalid_grant',
@@ -119,22 +132,34 @@ export async function handleDeviceCodeTokenRequest(input: {
 			),
 		}
 	}
-	try {
+	const result1 = yield* Effect.gen(function* () {
 		return {
-			providerRequest: await mintDeviceGrantTokens({
-				request: input.request,
-				env,
-				row,
-				fetchProvider: input.fetchProvider,
-			}),
-		}
-	} catch (error) {
-		Sentry.captureException(error)
-		return {
-			response: oauthErrorResponse(
-				'invalid_grant',
-				'The approved sign-in could not be completed. Start a new sign-in.',
-			),
-		}
-	}
-}
+			value: {
+				providerRequest: yield* mintDeviceGrantTokens({
+					request: input.request,
+					env,
+					row,
+					fetchProvider: input.fetchProvider,
+				}),
+			},
+		} as const
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.sync(() => {
+						const error = Cause.squash(cause2)
+						Sentry.captureException(error)
+						return {
+							value: {
+								response: oauthErrorResponse(
+									'invalid_grant',
+									'The approved sign-in could not be completed. Start a new sign-in.',
+								),
+							},
+						} as const
+					}),
+		),
+	)
+	return result1.value
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	isInvalidOAuthPurgeCursorError,
@@ -22,10 +23,12 @@ test('OAuth purge restarts invalid cursors and preserves unrelated list errors',
 	const kv = { list } as unknown as KVNamespace
 
 	await expect(
-		listOAuthPurgePage(kv, {
-			prefix: 'grant:',
-			cursor: 'expired-cursor',
-		}),
+		runEdge(
+			listOAuthPurgePage(kv, {
+				prefix: 'grant:',
+				cursor: 'expired-cursor',
+			}),
+		),
 	).resolves.toBe(recoveredPage)
 	expect(list).toHaveBeenNthCalledWith(1, {
 		prefix: 'grant:',
@@ -41,10 +44,12 @@ test('OAuth purge restarts invalid cursors and preserves unrelated list errors',
 	list.mockReset()
 	list.mockRejectedValueOnce(unrelatedError)
 	await expect(
-		listOAuthPurgePage(kv, {
-			prefix: 'token:',
-			cursor: 'still-present',
-		}),
+		runEdge(
+			listOAuthPurgePage(kv, {
+				prefix: 'token:',
+				cursor: 'still-present',
+			}),
+		),
 	).rejects.toBe(unrelatedError)
 	expect(list).toHaveBeenCalledTimes(1)
 

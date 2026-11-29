@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { object, parseSafe, string } from 'remix/data-schema'
 import {
@@ -49,7 +56,9 @@ function releaseRequestErrorMessage(
 	}
 }
 
-export async function requestWebsiteEmailRelease({
+export const requestWebsiteEmailRelease = Effect.fn(
+	'account-email-claim-release-operations.requestWebsiteEmailRelease',
+)(function* ({
 	env,
 	request,
 	url,
@@ -61,7 +70,10 @@ export async function requestWebsiteEmailRelease({
 	body: Record<string, unknown>
 }) {
 	const db = createDb(env.APP_DB)
-	const user = await readAuthenticatedAppUser(request, env)
+	const user = yield* legacy(
+		'account-email-claim-release-operations.requestWebsiteEmailRelease.readAuthenticatedAppUser',
+		() => readAuthenticatedAppUser(request, env),
+	)
 	if (!user) {
 		return authOperationResult({ ok: false, error: 'Unauthorized.' }, 401)
 	}
@@ -74,37 +86,56 @@ export async function requestWebsiteEmailRelease({
 		? getEmailValidationError(email)
 		: 'Invalid request body.'
 	if (validationError) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_claim_release_request',
-			result: 'failure',
-			email: user.email,
-			ip: requestIp,
-			path: url.pathname,
-			reason: 'invalid_payload',
-		})
+		yield* Effect.forkDetach(
+			legacy(
+				'account-email-claim-release-operations.requestWebsiteEmailRelease.logAuditEvent',
+				() =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'account',
+						action: 'email_claim_release_request',
+						result: 'failure',
+						email: user.email,
+						ip: requestIp,
+						path: url.pathname,
+						reason: 'invalid_payload',
+					}),
+			),
+			{ startImmediately: true },
+		)
 		return authOperationResult({ ok: false, error: validationError }, 400)
 	}
 
-	const userRecord = await db.findOne(usersTable, {
-		where: { id: user.userId },
-	})
+	const userRecord = yield* outbound(
+		'account-email-claim-release-operations.requestWebsiteEmailRelease.findOne',
+		() =>
+			db.findOne(usersTable, {
+				where: { id: user.userId },
+			}),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
 	if (!userRecord) {
 		return authOperationResult({ ok: false, error: 'Unauthorized.' }, 401)
 	}
 
 	if (!userRecord.email_verified_at) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_claim_release_request',
-			result: 'failure',
-			email: user.email,
-			ip: requestIp,
-			path: url.pathname,
-			reason: 'email_unverified',
-		})
+		yield* Effect.forkDetach(
+			legacy(
+				'account-email-claim-release-operations.requestWebsiteEmailRelease.logAuditEvent',
+				() =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'account',
+						action: 'email_claim_release_request',
+						result: 'failure',
+						email: user.email,
+						ip: requestIp,
+						path: url.pathname,
+						reason: 'email_unverified',
+					}),
+			),
+			{ startImmediately: true },
+		)
 		return authOperationResult(
 			{
 				ok: false,
@@ -116,22 +147,33 @@ export async function requestWebsiteEmailRelease({
 	}
 
 	const requestLimitKey = `email-claim-release-request:user:${user.userId}`
-	const requestLimit = await checkRateLimit(
-		env.APP_DB,
-		requestLimitKey,
-		emailClaimReleaseRequestRateLimitConfig,
+	const requestLimit = yield* legacy(
+		'account-email-claim-release-operations.requestWebsiteEmailRelease.checkRateLimit',
+		() =>
+			checkRateLimit(
+				env.APP_DB,
+				requestLimitKey,
+				emailClaimReleaseRequestRateLimitConfig,
+			),
 	)
 	if (!requestLimit.allowed) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_claim_release_request',
-			result: 'rate_limited',
-			email: user.email,
-			ip: requestIp,
-			path: url.pathname,
-			reason: 'request_window',
-		})
+		yield* Effect.forkDetach(
+			legacy(
+				'account-email-claim-release-operations.requestWebsiteEmailRelease.logAuditEvent',
+				() =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'account',
+						action: 'email_claim_release_request',
+						result: 'rate_limited',
+						email: user.email,
+						ip: requestIp,
+						path: url.pathname,
+						reason: 'request_window',
+					}),
+			),
+			{ startImmediately: true },
+		)
 		return authOperationResult(
 			{
 				ok: false,
@@ -146,22 +188,32 @@ export async function requestWebsiteEmailRelease({
 		)
 	}
 
-	const recentReleases = await countRecentEmailClaimReleases(env.APP_DB, {
+	const recentReleases = yield* countRecentEmailClaimReleases(env.APP_DB, {
 		userId: user.userId,
 		windowSeconds: emailClaimReleaseSuccessRateLimitConfig.windowSeconds,
 	})
 	if (recentReleases >= emailClaimReleaseSuccessRateLimitConfig.maxRequests) {
-		await releaseRateLimit(env.APP_DB, requestLimitKey).catch(() => undefined)
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_claim_release_request',
-			result: 'rate_limited',
-			email: user.email,
-			ip: requestIp,
-			path: url.pathname,
-			reason: 'daily_cap',
-		})
+		yield* legacy(
+			'account-email-claim-release-operations.requestWebsiteEmailRelease.releaseRateLimit',
+			() => releaseRateLimit(env.APP_DB, requestLimitKey),
+		).pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
+		yield* Effect.forkDetach(
+			legacy(
+				'account-email-claim-release-operations.requestWebsiteEmailRelease.logAuditEvent',
+				() =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'account',
+						action: 'email_claim_release_request',
+						result: 'rate_limited',
+						email: user.email,
+						ip: requestIp,
+						path: url.pathname,
+						reason: 'daily_cap',
+					}),
+			),
+			{ startImmediately: true },
+		)
 		return authOperationResult(
 			{
 				ok: false,
@@ -172,18 +224,28 @@ export async function requestWebsiteEmailRelease({
 		)
 	}
 
-	const passwordValid = await verifyPassword(password, userRecord.password_hash)
+	const passwordValid = yield* legacy(
+		'account-email-claim-release-operations.requestWebsiteEmailRelease.verifyPassword',
+		() => verifyPassword(password, userRecord.password_hash),
+	)
 	if (!passwordValid) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_claim_release_request',
-			result: 'failure',
-			email: user.email,
-			ip: requestIp,
-			path: url.pathname,
-			reason: 'invalid_password',
-		})
+		yield* Effect.forkDetach(
+			legacy(
+				'account-email-claim-release-operations.requestWebsiteEmailRelease.logAuditEvent',
+				() =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'account',
+						action: 'email_claim_release_request',
+						result: 'failure',
+						email: user.email,
+						ip: requestIp,
+						path: url.pathname,
+						reason: 'invalid_password',
+					}),
+			),
+			{ startImmediately: true },
+		)
 		return authOperationResult(
 			{
 				ok: false,
@@ -194,65 +256,108 @@ export async function requestWebsiteEmailRelease({
 		)
 	}
 
-	try {
-		await createEmailClaimReleaseVerification({
-			env,
-			userId: user.userId,
-			currentEmail: user.email,
-			email,
-			requestUrl: url,
-		})
-	} catch (error) {
-		if (error instanceof EmailClaimReleaseRequestError) {
-			void logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'account',
-				action: 'email_claim_release_request',
-				result: 'failure',
-				email: user.email,
-				ip: requestIp,
-				path: url.pathname,
-				reason: error.reason,
-			})
-			return authOperationResult(
-				{ ok: false, error: releaseRequestErrorMessage(error.reason) },
-				error.reason === 'current_email' ? 400 : 404,
-			)
-		}
-		console.error('Failed to request email claim release:', error)
-		await releaseRateLimit(env.APP_DB, requestLimitKey).catch(() => undefined)
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_claim_release_request',
-			result: 'failure',
-			email: user.email,
-			ip: requestIp,
-			path: url.pathname,
-			reason: 'send_failed',
-		})
-		return authOperationResult(
-			{
-				ok: false,
-				error:
-					'Unable to send the release verification. Please try again later.',
-			},
-			502,
+	const result1 = yield* Effect.gen(function* () {
+		yield* legacy(
+			'account-email-claim-release-operations.requestWebsiteEmailRelease.createEmailClaimReleaseVerification',
+			() =>
+				createEmailClaimReleaseVerification({
+					env,
+					userId: user.userId,
+					currentEmail: user.email,
+					email,
+					requestUrl: url,
+				}),
 		)
-	}
+	}).pipe(
+		Effect.catchCause((cause2) =>
+			Cause.hasInterrupts(cause2)
+				? Effect.failCause(cause2)
+				: Effect.gen(function* () {
+						const error = Cause.squash(cause2)
+						if (error instanceof EmailClaimReleaseRequestError) {
+							yield* Effect.forkDetach(
+								legacy(
+									'account-email-claim-release-operations.requestWebsiteEmailRelease.logAuditEvent',
+									() =>
+										logAuditEvent({
+											db: auditDatabaseFromEnv(env),
+											category: 'account',
+											action: 'email_claim_release_request',
+											result: 'failure',
+											email: user.email,
+											ip: requestIp,
+											path: url.pathname,
+											reason: error.reason,
+										}),
+								),
+								{ startImmediately: true },
+							)
+							return {
+								value: authOperationResult(
+									{
+										ok: false,
+										error: releaseRequestErrorMessage(error.reason),
+									},
+									error.reason === 'current_email' ? 400 : 404,
+								),
+							} as const
+						}
+						console.error('Failed to request email claim release:', error)
+						yield* legacy(
+							'account-email-claim-release-operations.requestWebsiteEmailRelease.releaseRateLimit',
+							() => releaseRateLimit(env.APP_DB, requestLimitKey),
+						).pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
+						yield* Effect.forkDetach(
+							legacy(
+								'account-email-claim-release-operations.requestWebsiteEmailRelease.logAuditEvent',
+								() =>
+									logAuditEvent({
+										db: auditDatabaseFromEnv(env),
+										category: 'account',
+										action: 'email_claim_release_request',
+										result: 'failure',
+										email: user.email,
+										ip: requestIp,
+										path: url.pathname,
+										reason: 'send_failed',
+									}),
+							),
+							{ startImmediately: true },
+						)
+						return {
+							value: authOperationResult(
+								{
+									ok: false,
+									error:
+										'Unable to send the release verification. Please try again later.',
+								},
+								502,
+							),
+						} as const
+					}),
+		),
+	)
+	if (result1) return result1.value
 
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'account',
-		action: 'email_claim_release_request',
-		result: 'success',
-		email: user.email,
-		ip: requestIp,
-		path: url.pathname,
-		reason: 'release_requested',
-	})
+	yield* Effect.forkDetach(
+		legacy(
+			'account-email-claim-release-operations.requestWebsiteEmailRelease.logAuditEvent',
+			() =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'account',
+					action: 'email_claim_release_request',
+					result: 'success',
+					email: user.email,
+					ip: requestIp,
+					path: url.pathname,
+					reason: 'release_requested',
+				}),
+		),
+		{ startImmediately: true },
+	)
 	return authOperationResult({
 		ok: true,
 		message: 'Verification email sent to that former address.',
 	})
-}
+})

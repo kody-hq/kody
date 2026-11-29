@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import * as Sentry from '@sentry/cloudflare'
 import {
@@ -577,9 +578,11 @@ function jsonResponse(body: unknown) {
 }
 
 test('authorize info, denial, approval, and default scopes follow the OAuth workflow', async () => {
-	const successResponse = await handleAuthorizeInfo(
-		new Request(exampleOAuthUrl('authorize-info', baseAuthorizeParams)),
-		createEnv(createHelpers()),
+	const successResponse = await runEdge(
+		handleAuthorizeInfo(
+			new Request(exampleOAuthUrl('authorize-info', baseAuthorizeParams)),
+			createEnv(createHelpers()),
+		),
 	)
 	expect(successResponse.status).toBe(200)
 	await expect(successResponse.json()).resolves.toEqual({
@@ -594,11 +597,13 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 	})
 
 	// Initial HTML and social controls are covered by oauth-documents.mcp-e2e.
-	const signedInInfo = await handleAuthorizeInfo(
-		new Request(exampleOAuthUrl('authorize-info', baseAuthorizeParams), {
-			headers: { ...jsonAccept, Cookie: await sessionCookie() },
-		}),
-		createEnv(createHelpers(), await createDatabase('password123')),
+	const signedInInfo = await runEdge(
+		handleAuthorizeInfo(
+			new Request(exampleOAuthUrl('authorize-info', baseAuthorizeParams), {
+				headers: { ...jsonAccept, Cookie: await sessionCookie() },
+			}),
+			createEnv(createHelpers(), await createDatabase('password123')),
+		),
 	)
 	expect(signedInInfo.status).toBe(200)
 	await expect(signedInInfo.json()).resolves.toMatchObject({
@@ -608,18 +613,20 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 		requiredOrgSlug: null,
 	})
 
-	const resourceOrgInfo = await handleAuthorizeInfo(
-		new Request(exampleOAuthUrl('authorize-info', baseAuthorizeParams), {
-			headers: { ...jsonAccept, Cookie: await sessionCookie() },
-		}),
-		createEnv(
-			createHelpers({
-				parseAuthRequest: async () => ({
-					...baseAuthRequest,
-					resource: `${mcpResource}?org=test-user`,
-				}),
+	const resourceOrgInfo = await runEdge(
+		handleAuthorizeInfo(
+			new Request(exampleOAuthUrl('authorize-info', baseAuthorizeParams), {
+				headers: { ...jsonAccept, Cookie: await sessionCookie() },
 			}),
-			await createDatabase('password123'),
+			createEnv(
+				createHelpers({
+					parseAuthRequest: async () => ({
+						...baseAuthRequest,
+						resource: `${mcpResource}?org=test-user`,
+					}),
+				}),
+				await createDatabase('password123'),
+			),
 		),
 	)
 	expect(resourceOrgInfo.status).toBe(200)
@@ -629,22 +636,24 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 		requiredOrgSlug: 'test-user',
 	})
 
-	const orgMismatchInfo = await handleAuthorizeInfo(
-		new Request(
-			exampleOAuthUrl('authorize-info', {
-				...baseAuthorizeParams,
-				org: 'test-user',
-			}),
-			{ headers: { ...jsonAccept, Cookie: await sessionCookie() } },
-		),
-		createEnv(
-			createHelpers({
-				parseAuthRequest: async () => ({
-					...baseAuthRequest,
-					resource: `${mcpResource}?org=other-org`,
+	const orgMismatchInfo = await runEdge(
+		handleAuthorizeInfo(
+			new Request(
+				exampleOAuthUrl('authorize-info', {
+					...baseAuthorizeParams,
+					org: 'test-user',
 				}),
-			}),
-			await createDatabase('password123'),
+				{ headers: { ...jsonAccept, Cookie: await sessionCookie() } },
+			),
+			createEnv(
+				createHelpers({
+					parseAuthRequest: async () => ({
+						...baseAuthRequest,
+						resource: `${mcpResource}?org=other-org`,
+					}),
+				}),
+				await createDatabase('password123'),
+			),
 		),
 	)
 	expect(orgMismatchInfo.status).toBe(400)
@@ -653,21 +662,23 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 		error: expect.stringMatching(/do not match/i),
 	})
 
-	const mismatchResponse = await handleAuthorizeInfo(
-		new Request(
-			exampleOAuthUrl('authorize-info', {
-				response_type: 'code',
-				client_id: 'client-123',
-				redirect_uri: callbackUri,
-				error_description: invalidClientIdMismatchMessage,
-			}),
-		),
-		createEnv(
-			createHelpers({
-				parseAuthRequest: async () => {
-					throw new Error(invalidClientIdMismatchMessage)
-				},
-			}),
+	const mismatchResponse = await runEdge(
+		handleAuthorizeInfo(
+			new Request(
+				exampleOAuthUrl('authorize-info', {
+					response_type: 'code',
+					client_id: 'client-123',
+					redirect_uri: callbackUri,
+					error_description: invalidClientIdMismatchMessage,
+				}),
+			),
+			createEnv(
+				createHelpers({
+					parseAuthRequest: async () => {
+						throw new Error(invalidClientIdMismatchMessage)
+					},
+				}),
+			),
 		),
 	)
 	expect(mismatchResponse.status).toBe(400)
@@ -684,9 +695,11 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 	expect(mismatchResponse.headers.getSetCookie()[1]).toContain('Path=/oauth')
 	expect(mismatchResponse.headers.getSetCookie()[1]).toContain('Max-Age=0')
 
-	const denyResponse = await handleAuthorizeRequest(
-		formRequest({ decision: 'deny' }),
-		createEnv(createHelpers()),
+	const denyResponse = await runEdge(
+		handleAuthorizeRequest(
+			formRequest({ decision: 'deny' }),
+			createEnv(createHelpers()),
+		),
 	)
 	expect(denyResponse.status).toBe(302)
 	const location = denyResponse.headers.get('Location')
@@ -696,9 +709,14 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 		state: 'demo',
 	})
 
-	const missingPasswordResponse = await handleAuthorizeRequest(
-		formRequest({ decision: 'approve', email: 'user@example.com' }, jsonAccept),
-		createEnv(createHelpers()),
+	const missingPasswordResponse = await runEdge(
+		handleAuthorizeRequest(
+			formRequest(
+				{ decision: 'approve', email: 'user@example.com' },
+				jsonAccept,
+			),
+			createEnv(createHelpers()),
+		),
 	)
 	expect(missingPasswordResponse.status).toBe(400)
 	await expect(missingPasswordResponse.json()).resolves.toEqual({
@@ -710,14 +728,16 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 	const sessionCompletion = completingWith(
 		'https://example.com/callback?code=session',
 	)
-	const sessionResponse = await handleAuthorizeRequest(
-		formRequest(
-			{ decision: 'approve' },
-			{ ...jsonAccept, Cookie: await sessionCookie() },
-		),
-		createEnv(
-			createHelpers({ completeAuthorization: sessionCompletion }),
-			await createDatabase('password123'),
+	const sessionResponse = await runEdge(
+		handleAuthorizeRequest(
+			formRequest(
+				{ decision: 'approve' },
+				{ ...jsonAccept, Cookie: await sessionCookie() },
+			),
+			createEnv(
+				createHelpers({ completeAuthorization: sessionCompletion }),
+				await createDatabase('password123'),
+			),
 		),
 	)
 	await expectApprovedRedirect(sessionResponse, callbackUri, {
@@ -739,14 +759,16 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 	const defaultScopeCompletion = completingWith(
 		'https://example.com/callback?code=ok',
 	)
-	const defaultScopeResponse = await handleAuthorizeRequest(
-		formRequest(approveWithPassword),
-		createEnv(
-			createHelpers({
-				parseAuthRequest: async () => ({ ...baseAuthRequest, scope: [] }),
-				completeAuthorization: defaultScopeCompletion,
-			}),
-			await createDatabase('password123'),
+	const defaultScopeResponse = await runEdge(
+		handleAuthorizeRequest(
+			formRequest(approveWithPassword),
+			createEnv(
+				createHelpers({
+					parseAuthRequest: async () => ({ ...baseAuthRequest, scope: [] }),
+					completeAuthorization: defaultScopeCompletion,
+				}),
+				await createDatabase('password123'),
+			),
 		),
 	)
 	expect(defaultScopeResponse.status).toBe(302)
@@ -769,11 +791,13 @@ test('inline OAuth password login with 2FA challenges through /verify and strips
 		id_token_hint: 'stale.hint.value',
 		prompt: 'login',
 	})
-	const response = await handleAuthorizeRequest(
-		formRequest(approveWithPassword, jsonAccept, authorizeUrl),
-		createEnv(
-			createHelpers(),
-			await createDatabase('password123', { twoFactorEnabled: true }),
+	const response = await runEdge(
+		handleAuthorizeRequest(
+			formRequest(approveWithPassword, jsonAccept, authorizeUrl),
+			createEnv(
+				createHelpers(),
+				await createDatabase('password123', { twoFactorEnabled: true }),
+			),
 		),
 	)
 	expect(response.status).toBe(200)
@@ -816,9 +840,11 @@ test('Gemini-shaped authorize requests default resource to /mcp when omitted', a
 		lookupClient: async () => geminiClient,
 		completeAuthorization: completion,
 	})
-	const postResponse = await handleAuthorizeRequest(
-		formRequest(approveWithPassword, jsonAccept, geminiAuthorizeUrl),
-		createEnv(helpers, await createDatabase('password123')),
+	const postResponse = await runEdge(
+		handleAuthorizeRequest(
+			formRequest(approveWithPassword, jsonAccept, geminiAuthorizeUrl),
+			createEnv(helpers, await createDatabase('password123')),
+		),
 	)
 	await expectApprovedRedirect(
 		postResponse,
@@ -838,9 +864,14 @@ test('session approval uses stable user id when cookie email is stale', async ()
 	)
 	const cookie = await sessionCookie(`old-${currentEmail}`, currentEmail)
 
-	const response = await handleAuthorizeRequest(
-		formRequest({ decision: 'approve' }, { ...jsonAccept, Cookie: cookie }),
-		createEnv(createHelpers({ completeAuthorization: completion }), env.APP_DB),
+	const response = await runEdge(
+		handleAuthorizeRequest(
+			formRequest({ decision: 'approve' }, { ...jsonAccept, Cookie: cookie }),
+			createEnv(
+				createHelpers({ completeAuthorization: completion }),
+				env.APP_DB,
+			),
+		),
 	)
 
 	const refreshedCookie = response.headers.get('Set-Cookie')
@@ -879,9 +910,11 @@ test('authorize rejects unverified accounts before creating a grant', async () =
 			await createDatabase('password123', { emailVerifiedAt: null }),
 		)
 
-	const unverifiedResponse = await handleAuthorizeRequest(
-		formRequest(approveWithPassword, jsonAccept),
-		await unverifiedEnv(),
+	const unverifiedResponse = await runEdge(
+		handleAuthorizeRequest(
+			formRequest(approveWithPassword, jsonAccept),
+			await unverifiedEnv(),
+		),
 	)
 	expect(unverifiedResponse.status).toBe(403)
 	await expect(unverifiedResponse.json()).resolves.toEqual({
@@ -892,9 +925,11 @@ test('authorize rejects unverified accounts before creating a grant', async () =
 	expect(completeAuthorization).not.toHaveBeenCalled()
 
 	const cookie = await sessionCookie()
-	const sessionUnverifiedResponse = await handleAuthorizeRequest(
-		formRequest({ decision: 'approve' }, { ...jsonAccept, Cookie: cookie }),
-		await unverifiedEnv(),
+	const sessionUnverifiedResponse = await runEdge(
+		handleAuthorizeRequest(
+			formRequest({ decision: 'approve' }, { ...jsonAccept, Cookie: cookie }),
+			await unverifiedEnv(),
+		),
 	)
 	expect(sessionUnverifiedResponse.status).toBe(403)
 	await expect(sessionUnverifiedResponse.json()).resolves.toMatchObject({
@@ -903,11 +938,13 @@ test('authorize rejects unverified accounts before creating a grant', async () =
 	})
 	expect(completeAuthorization).not.toHaveBeenCalled()
 
-	const authorizeInfo = await handleAuthorizeInfo(
-		new Request(exampleOAuthUrl('authorize-info', baseAuthorizeParams), {
-			headers: { ...jsonAccept, Cookie: cookie },
-		}),
-		await unverifiedEnv(),
+	const authorizeInfo = await runEdge(
+		handleAuthorizeInfo(
+			new Request(exampleOAuthUrl('authorize-info', baseAuthorizeParams), {
+				headers: { ...jsonAccept, Cookie: cookie },
+			}),
+			await unverifiedEnv(),
+		),
 	)
 	expect(authorizeInfo.status).toBe(200)
 	await expect(authorizeInfo.json()).resolves.toMatchObject({
@@ -918,9 +955,11 @@ test('authorize rejects unverified accounts before creating a grant', async () =
 	completeAuthorization.mockImplementation(async () => ({
 		redirectTo: 'https://example.com/callback?code=verified-ok',
 	}))
-	const verifiedResponse = await handleAuthorizeRequest(
-		formRequest(approveWithPassword, jsonAccept),
-		createEnv(helpers, await createDatabase('password123')),
+	const verifiedResponse = await runEdge(
+		handleAuthorizeRequest(
+			formRequest(approveWithPassword, jsonAccept),
+			createEnv(helpers, await createDatabase('password123')),
+		),
 	)
 	await expectApprovedRedirect(verifiedResponse, callbackUri, {
 		code: 'verified-ok',
@@ -959,20 +998,24 @@ test.for([
 				await createDatabase('password123', { passwordChangedAt }),
 			)
 
-		const info = await handleAuthorizeInfo(
-			new Request(exampleOAuthUrl('authorize-info', baseAuthorizeParams), {
-				headers: { ...jsonAccept, Cookie: cookie },
-			}),
-			await caseEnv(),
+		const info = await runEdge(
+			handleAuthorizeInfo(
+				new Request(exampleOAuthUrl('authorize-info', baseAuthorizeParams), {
+					headers: { ...jsonAccept, Cookie: cookie },
+				}),
+				await caseEnv(),
+			),
 		)
 		await expect(info.json()).resolves.toMatchObject({
 			ok: true,
 			requireCredentials: true,
 		})
 
-		const decision = await handleAuthorizeRequest(
-			formRequest({ decision: 'approve' }, { ...jsonAccept, Cookie: cookie }),
-			await caseEnv(),
+		const decision = await runEdge(
+			handleAuthorizeRequest(
+				formRequest({ decision: 'approve' }, { ...jsonAccept, Cookie: cookie }),
+				await caseEnv(),
+			),
 		)
 		expect(decision.status).toBe(400)
 		await expect(decision.json()).resolves.toMatchObject({
@@ -980,12 +1023,14 @@ test.for([
 			error: 'Email and password are required.',
 		})
 
-		const silent = await tryHandleSilentOidcAuthorize(
-			new Request(
-				`${exampleOAuthUrl('authorize', { ...baseAuthorizeParams, scope: 'openid' })}&prompt=none`,
-				{ headers: { Cookie: cookie } },
+		const silent = await runEdge(
+			tryHandleSilentOidcAuthorize(
+				new Request(
+					`${exampleOAuthUrl('authorize', { ...baseAuthorizeParams, scope: 'openid' })}&prompt=none`,
+					{ headers: { Cookie: cookie } },
+				),
+				await caseEnv(),
 			),
-			await caseEnv(),
 		)
 		expect(silent?.status).toBe(302)
 		expectRedirect(silent?.headers.get('Location') ?? '', callbackUri, {
@@ -1381,7 +1426,7 @@ test('VS Code-shaped no-store CIMD refresh survives a metadata host outage', asy
 	await expect(refresh()).resolves.toMatchObject({ status: 200 })
 	expect(metadataFetches).toBe(1)
 	await expect(
-		env.BUNDLE_ARTIFACTS_KV.get(await cimdLastKnownGoodKey(clientId)),
+		env.BUNDLE_ARTIFACTS_KV.get(await runEdge(cimdLastKnownGoodKey(clientId))),
 	).resolves.toContain('Visual Studio Code')
 
 	// The host is down. The last known good copy keeps the refresh working
@@ -1418,7 +1463,9 @@ test('VS Code-shaped no-store CIMD refresh survives a metadata host outage', asy
 	)
 
 	// With no last known good copy an outage still fails, as before.
-	await env.BUNDLE_ARTIFACTS_KV.delete(await cimdLastKnownGoodKey(clientId))
+	await env.BUNDLE_ARTIFACTS_KV.delete(
+		await runEdge(cimdLastKnownGoodKey(clientId)),
+	)
 	metadataHost = 'unavailable'
 	await expect(refresh()).resolves.toMatchObject({
 		status: 401,
@@ -1430,7 +1477,7 @@ test('VS Code-shaped no-store CIMD refresh survives a metadata host outage', asy
 	refreshToken = 'not-a-user:not-a-grant:not-a-secret'
 	await expect(refresh()).resolves.toMatchObject({ status: 400 })
 	await expect(
-		env.BUNDLE_ARTIFACTS_KV.get(await cimdLastKnownGoodKey(clientId)),
+		env.BUNDLE_ARTIFACTS_KV.get(await runEdge(cimdLastKnownGoodKey(clientId))),
 	).resolves.toBeNull()
 })
 
@@ -1615,7 +1662,7 @@ test('authorize and refresh use the last known good CIMD copy for up to 14 days 
 	const infoUrl = new URL(authorizeUrl)
 	infoUrl.pathname = '/oauth/authorize-info'
 	const { code } = await workerApprove(authorizeUrl, email, '203.0.113.72')
-	const lkgKey = await cimdLastKnownGoodKey(clientId)
+	const lkgKey = await runEdge(cimdLastKnownGoodKey(clientId))
 	await expect(env.BUNDLE_ARTIFACTS_KV.get(lkgKey)).resolves.toContain(
 		'ChatGPT',
 	)
@@ -1989,13 +2036,15 @@ function resetClientHelpers(
 }
 
 function postResetClient(url: string, workerEnv: Env, cookie?: string) {
-	return handleAuthorizeRequest(
-		formRequest(
-			{ decision: 'reset-client' },
-			cookie ? { ...jsonAccept, Cookie: cookie } : jsonAccept,
-			url,
+	return runEdge(
+		handleAuthorizeRequest(
+			formRequest(
+				{ decision: 'reset-client' },
+				cookie ? { ...jsonAccept, Cookie: cookie } : jsonAccept,
+				url,
+			),
+			workerEnv,
 		),
-		workerEnv,
 	)
 }
 
@@ -2074,14 +2123,16 @@ test("reset client revokes only this user's matching grants and deletes only own
 		redirect_uri: callbackUri,
 		error_description: invalidClientIdMismatchMessage,
 	}
-	const authorizeInfoResponse = await handleAuthorizeInfo(
-		new Request(
-			exampleOAuthUrl('authorize-info', {
-				response_type: 'code',
-				...mismatchParams,
-			}),
+	const authorizeInfoResponse = await runEdge(
+		handleAuthorizeInfo(
+			new Request(
+				exampleOAuthUrl('authorize-info', {
+					response_type: 'code',
+					...mismatchParams,
+				}),
+			),
+			createEnv(clientMismatch.helpers, sharedClientDb),
 		),
-		createEnv(clientMismatch.helpers, sharedClientDb),
 	)
 	const resetVerificationCookie =
 		authorizeInfoResponse.headers.get('Set-Cookie') ?? ''
@@ -2094,20 +2145,22 @@ test("reset client revokes only this user's matching grants and deletes only own
 		),
 	).toEqual(resetSucceeded(revokedAccount, ['grant-1', 'grant-2']))
 
-	const rpcReset = await decideOAuthAuthorization({
-		request: new Request('https://example.com/_serverFn/reset', {
-			method: 'POST',
-			headers: {
-				Cookie: `${getCookiePair(cookie)}; ${getCookiePair(resetVerificationCookie)}`,
-			},
+	const rpcReset = await runEdge(
+		decideOAuthAuthorization({
+			request: new Request('https://example.com/_serverFn/reset', {
+				method: 'POST',
+				headers: {
+					Cookie: `${getCookiePair(cookie)}; ${getCookiePair(resetVerificationCookie)}`,
+				},
+			}),
+			env: createEnv(clientMismatch.helpers, sharedClientDb),
+			authorizeUrl: new URL(exampleOAuthUrl('authorize', mismatchParams)),
+			formData: await new Request('https://example.com', {
+				method: 'POST',
+				body: new URLSearchParams({ decision: 'reset-client' }),
+			}).formData(),
 		}),
-		env: createEnv(clientMismatch.helpers, sharedClientDb),
-		authorizeUrl: new URL(exampleOAuthUrl('authorize', mismatchParams)),
-		formData: await new Request('https://example.com', {
-			method: 'POST',
-			body: new URLSearchParams({ decision: 'reset-client' }),
-		}).formData(),
-	})
+	)
 	expect(rpcReset.status).toBe(200)
 	expect(rpcReset.data.ok).toBe(true)
 	const clearedCookies = rpcReset.headers
@@ -2311,9 +2364,11 @@ test('malformed max_age returns an OAuth error for silent authorization', async 
 	})
 
 	// Interactive recovery HTML is covered by the compiled native document test.
-	const silent = await tryHandleSilentOidcAuthorize(
-		new Request(`${authorizeUrl}&prompt=none`),
-		createEnv(createHelpers()),
+	const silent = await runEdge(
+		tryHandleSilentOidcAuthorize(
+			new Request(`${authorizeUrl}&prompt=none`),
+			createEnv(createHelpers()),
+		),
 	)
 	expect(silent?.status).toBe(302)
 	const silentLocation = silent?.headers.get('Location')
@@ -2329,24 +2384,26 @@ test('malformed max_age returns an OAuth error for silent authorization', async 
 
 test('authorize-info treats only parsed loopback hosts as port-flexible redirects', async () => {
 	async function allowsClientReset(registered: string, requested: string) {
-		const response = await handleAuthorizeInfo(
-			new Request(
-				exampleOAuthUrl('authorize-info', {
-					response_type: 'code',
-					client_id: 'client-123',
-					redirect_uri: requested,
-				}),
-			),
-			createEnv(
-				createHelpers({
-					parseAuthRequest: async () => {
-						throw new Error('Invalid redirect URI')
-					},
-					lookupClient: async () => ({
-						...baseClient,
-						redirectUris: [registered],
+		const response = await runEdge(
+			handleAuthorizeInfo(
+				new Request(
+					exampleOAuthUrl('authorize-info', {
+						response_type: 'code',
+						client_id: 'client-123',
+						redirect_uri: requested,
 					}),
-				}),
+				),
+				createEnv(
+					createHelpers({
+						parseAuthRequest: async () => {
+							throw new Error('Invalid redirect URI')
+						},
+						lookupClient: async () => ({
+							...baseClient,
+							redirectUris: [registered],
+						}),
+					}),
+				),
 			),
 		)
 		const body = (await response.json()) as { allowClientReset?: boolean }
@@ -2382,11 +2439,13 @@ test('authorize recovers when a pre-hydration submit clobbers the OAuth query', 
 	)
 
 	// Pre-hydration recovery HTML is covered by the compiled native document test.
-	const infoResponse = await handleAuthorizeInfo(
-		new Request(
-			`https://example.com/oauth/authorize-info?${honeypotFieldName}=`,
+	const infoResponse = await runEdge(
+		handleAuthorizeInfo(
+			new Request(
+				`https://example.com/oauth/authorize-info?${honeypotFieldName}=`,
+			),
+			envWithHelpers,
 		),
-		envWithHelpers,
 	)
 	expect(infoResponse.status).toBe(400)
 	await expect(infoResponse.json()).resolves.toEqual({
@@ -2395,9 +2454,11 @@ test('authorize recovers when a pre-hydration submit clobbers the OAuth query', 
 		allowClientReset: false,
 	})
 
-	const postResponse = await handleAuthorizeRequest(
-		formRequest({ decision: 'approve', [honeypotFieldName]: '' }, jsonAccept),
-		envWithHelpers,
+	const postResponse = await runEdge(
+		handleAuthorizeRequest(
+			formRequest({ decision: 'approve', [honeypotFieldName]: '' }, jsonAccept),
+			envWithHelpers,
+		),
 	)
 	expect(postResponse.status).toBe(400)
 	await expect(postResponse.json()).resolves.toMatchObject({
@@ -2432,14 +2493,16 @@ test('website authorization uses explicit protocol parameters with the original 
 	const formData = new FormData()
 	for (const [key, value] of Object.entries(approveWithPassword))
 		formData.set(key, value)
-	const result = await decideOAuthAuthorization({
-		request,
-		env: bindings,
-		authorizeUrl: new URL(
-			`https://example.com/oauth/authorize?client_id=${baseAuthRequest.clientId}`,
-		),
-		formData,
-	})
+	const result = await runEdge(
+		decideOAuthAuthorization({
+			request,
+			env: bindings,
+			authorizeUrl: new URL(
+				`https://example.com/oauth/authorize?client_id=${baseAuthRequest.clientId}`,
+			),
+			formData,
+		}),
+	)
 	expect(result.status).toBe(200)
 	expect(result.data.ok).toBe(true)
 	expect(new URL(result.data.redirectTo!).searchParams.get('code')).toBe(
@@ -2466,20 +2529,24 @@ test('website authorization rejects foreign context and preserves OIDC gate befo
 		'https://example.com/not-authorize',
 	]) {
 		await expect(
-			decideOAuthAuthorization({
-				request,
-				env: bindings,
-				authorizeUrl: new URL(url),
-				formData,
-			}),
+			runEdge(
+				decideOAuthAuthorization({
+					request,
+					env: bindings,
+					authorizeUrl: new URL(url),
+					formData,
+				}),
+			),
 		).rejects.toThrow('Invalid authorization URL')
 	}
-	const result = await decideOAuthAuthorization({
-		request,
-		env: bindings,
-		authorizeUrl: new URL('https://example.com/oauth/authorize?max_age=bad'),
-		formData,
-	})
+	const result = await runEdge(
+		decideOAuthAuthorization({
+			request,
+			env: bindings,
+			authorizeUrl: new URL('https://example.com/oauth/authorize?max_age=bad'),
+			formData,
+		}),
+	)
 	expect(result).toMatchObject({
 		status: 400,
 		data: {
@@ -2508,17 +2575,19 @@ test('website authorization binds org to the document query rather than the RPC 
 	const formData = new FormData()
 	for (const [key, value] of Object.entries(approveWithPassword))
 		formData.set(key, value)
-	const result = await decideOAuthAuthorization({
-		request: new Request(
-			`https://example.com/_serverFn/decision?${field}=trusted`,
-			{ method: 'POST' },
-		),
-		env: bindings,
-		authorizeUrl: new URL(
-			`https://example.com/oauth/authorize?client_id=${baseAuthRequest.clientId}&${field}=different`,
-		),
-		formData,
-	})
+	const result = await runEdge(
+		decideOAuthAuthorization({
+			request: new Request(
+				`https://example.com/_serverFn/decision?${field}=trusted`,
+				{ method: 'POST' },
+			),
+			env: bindings,
+			authorizeUrl: new URL(
+				`https://example.com/oauth/authorize?client_id=${baseAuthRequest.clientId}&${field}=different`,
+			),
+			formData,
+		}),
+	)
 	expect(result.data.ok).toBe(false)
 	expect(result.data.error).toMatch(/do not match/i)
 	expect(completion).not.toHaveBeenCalled()
@@ -2535,15 +2604,17 @@ test('native inline 2FA reconnect resumes authorize rather than the RPC transpor
 		jsonAccept,
 		'https://example.com/_serverFn/oauth?untrusted=transport',
 	)
-	const result = await decideOAuthAuthorization({
-		request: transport,
-		env: createEnv(
-			createHelpers(),
-			await createDatabase('password123', { twoFactorEnabled: true }),
-		),
-		authorizeUrl: new URL(authorizeUrl),
-		formData: await transport.clone().formData(),
-	})
+	const result = await runEdge(
+		decideOAuthAuthorization({
+			request: transport,
+			env: createEnv(
+				createHelpers(),
+				await createDatabase('password123', { twoFactorEnabled: true }),
+			),
+			authorizeUrl: new URL(authorizeUrl),
+			formData: await transport.clone().formData(),
+		}),
+	)
 	expect(result.status).toBe(200)
 	expect(result.data).toMatchObject({ ok: true, requiresTwoFactor: true })
 	const resume = new URL(

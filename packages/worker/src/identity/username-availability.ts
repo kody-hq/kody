@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -92,32 +93,38 @@ export function collectUsernameSuggestionCandidates(
 	return out
 }
 
-async function isClaimableUsername(
+const isClaimableUsername = Effect.fn(
+	'username-availability.isClaimableUsername',
+)(function* (
 	db: D1Database,
 	username: string,
 	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
 ) {
-	if (await getEffectiveUsernameValidationError(username, env)) return false
-	if (await isUsernameClaimedInIdentity(db, username)) return false
+	if (yield* getEffectiveUsernameValidationError(username, env)) return false
+	if (yield* isUsernameClaimedInIdentity(db, username)) return false
 	return true
-}
+})
 
 /**
  * Validate a username with the same rules signup uses, and when it is taken
  * or reserved return a few clickable alternatives that are already verified
  * available.
  */
-export async function checkUsernameAvailability(input: {
+export const checkUsernameAvailability = Effect.fn(
+	'username-availability.checkUsernameAvailability',
+)(function* (input: {
 	db: D1Database
 	username: string
 	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>
 	seeds?: UsernameSuggestionSeeds
 	suggestionLimit?: number
-}): Promise<UsernameAvailabilityResult> {
+}): Effect.fn.Return<UsernameAvailabilityResult, unknown> {
 	const username = normalizeUsername(input.username)
 	const suggestionLimit = input.suggestionLimit ?? 3
 
-	async function suggestionsExcluding(exclude: string) {
+	const suggestionsExcluding = Effect.fn(
+		'username-availability.checkUsernameAvailability.suggestionsExcluding',
+	)(function* (exclude: string) {
 		const maxCandidatesChecked = 12
 		const candidates = collectUsernameSuggestionCandidates(
 			exclude || input.username,
@@ -126,25 +133,25 @@ export async function checkUsernameAvailability(input: {
 		const available: Array<string> = []
 		for (const candidate of candidates) {
 			if (candidate === exclude) continue
-			if (!(await isClaimableUsername(input.db, candidate, input.env))) {
+			if (!(yield* isClaimableUsername(input.db, candidate, input.env))) {
 				continue
 			}
 			available.push(candidate)
 			if (available.length >= suggestionLimit) break
 		}
 		return available
-	}
+	})
 
 	if (!username) {
 		return {
 			username: '',
 			status: 'invalid',
 			reason: 'Username is required.',
-			suggestions: await suggestionsExcluding(''),
+			suggestions: yield* suggestionsExcluding(''),
 		}
 	}
 
-	const validationError = await getEffectiveUsernameValidationError(
+	const validationError = yield* getEffectiveUsernameValidationError(
 		username,
 		input.env,
 	)
@@ -154,16 +161,16 @@ export async function checkUsernameAvailability(input: {
 			username,
 			status: reserved ? 'reserved' : 'invalid',
 			reason: validationError,
-			suggestions: await suggestionsExcluding(username),
+			suggestions: yield* suggestionsExcluding(username),
 		}
 	}
 
-	if (await isUsernameClaimedInIdentity(input.db, username)) {
+	if (yield* isUsernameClaimedInIdentity(input.db, username)) {
 		return {
 			username,
 			status: 'taken',
 			reason: usernameTakenError(username),
-			suggestions: await suggestionsExcluding(username),
+			suggestions: yield* suggestionsExcluding(username),
 		}
 	}
 
@@ -173,4 +180,4 @@ export async function checkUsernameAvailability(input: {
 		reason: null,
 		suggestions: [],
 	}
-}
+})

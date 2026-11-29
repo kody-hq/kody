@@ -1,3 +1,6 @@
+// effect-edge: OAuth provider callbacks and their waitUntil tasks require Promises
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 // `import type * as` is fully erased under verbatimModuleSyntax; a named
 // `{ type X }` import would keep a side-effect import of the provider (and its
 // `cloudflare:workers` dependency) on the platform/runtime startup path.
@@ -76,9 +79,18 @@ export function createSharedOAuthProviderOptions(
 		// oauth-known-cimd-clients.ts and oauth-cimd-last-known-good.ts.
 		clientIdMetadataDocuments: pinnedCimdDocument,
 		clientIdMetadataDocumentFallback: ({ env, metadataUrl, error }) =>
-			recallCimdLastKnownGood({ env: env as Env, metadataUrl, error }),
-		onClientIdMetadataDocumentResolved: ({ metadataUrl, document }) =>
-			noteResolvedCimdDocument({ metadataUrl, document }),
+			runEdge(
+				Effect.gen(function* () {
+					return yield* recallCimdLastKnownGood({
+						env: env as Env,
+						metadataUrl,
+						error,
+					})
+				}),
+			),
+		onClientIdMetadataDocumentResolved: ({ metadataUrl, document }) => {
+			waitUntil(runEdge(noteResolvedCimdDocument({ metadataUrl, document })))
+		},
 		// Provider defaults are 30-day refresh tokens and 90-day DCR clients.
 		// Explicit `undefined` disables those expiries (omitting the option keeps
 		// the defaults). Access tokens stay at the 1-hour default.
@@ -108,9 +120,15 @@ export function createSharedOAuthProviderOptions(
 			// client-id lookup + audit are not dropped when the OAuth response
 			// returns first.
 			waitUntil(
-				reportOAuthProviderError(error).catch((reportError) => {
-					console.warn('oauth-provider-error-report-failed', reportError)
-				}),
+				runEdge(
+					reportOAuthProviderError(error).pipe(
+						Effect.catch((reportError) =>
+							Effect.sync(() => {
+								console.warn('oauth-provider-error-report-failed', reportError)
+							}),
+						),
+					),
+				),
 			)
 		},
 		// v1.2 removed allowPlainPKCE / allowImplicitFlow (S256 + auth code only).

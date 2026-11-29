@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
 import { cliClientIdMetadataPath } from '#worker/cli-client-metadata.ts'
 
@@ -85,19 +90,26 @@ export function generateDeviceCode() {
 	return `kody_dc_${bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`
 }
 
-export async function hashDeviceCode(deviceCode: string) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(deviceCode),
-	)
-	return bytesToBase64Url(new Uint8Array(digest))
-}
+export const hashDeviceCode = Effect.fn('device-grant.hashDeviceCode')(
+	function* (deviceCode: string) {
+		const digest = yield* outbound(
+			'device-grant.hashDeviceCode.digest',
+			() =>
+				crypto.subtle.digest('SHA-256', new TextEncoder().encode(deviceCode)),
+			{ timeout: 5000 },
+		).pipe(Effect.mapError(outboundCause))
+		return bytesToBase64Url(new Uint8Array(digest))
+	},
+)
 
-export async function createServerPkcePair() {
+export const createServerPkcePair = Effect.fn(
+	'device-grant.createServerPkcePair',
+)(function* () {
 	const verifier = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(verifier),
-	)
+	const digest = yield* outbound(
+		'device-grant.createServerPkcePair.digest',
+		() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
+		{ timeout: 5000 },
+	).pipe(Effect.mapError(outboundCause))
 	return { verifier, challenge: bytesToBase64Url(new Uint8Array(digest)) }
-}
+})

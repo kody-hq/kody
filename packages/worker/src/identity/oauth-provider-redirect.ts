@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import type { OauthProviderId } from '#app/oauth-providers.ts'
 import { parseLegacyHosts } from '#worker/app-legacy-redirect.ts'
 export function getCallbackRedirectUri(
@@ -13,13 +14,14 @@ export function getCallbackRedirectUri(
 	// using the configured canonical callback as before.
 	// Permanent: saved MCP client configs keep pointing at legacy app hosts, so those hosts keep serving.
 	const base = (() => {
-		if (!env.APP_BASE_URL) return url
-		let canonical: URL
-		try {
-			canonical = new URL(env.APP_BASE_URL)
-		} catch {
-			return url
-		}
+		const baseUrl = env.APP_BASE_URL
+		if (!baseUrl) return url
+		const parsed = Result.try({
+			try: () => new URL(baseUrl),
+			catch: (error) => error,
+		})
+		if (Result.isFailure(parsed)) return url
+		const canonical = parsed.success
 		const requestHost = url.hostname.toLowerCase()
 		if (
 			requestHost === canonical.hostname.toLowerCase() ||

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
@@ -52,26 +53,32 @@ test('email claims reserve former addresses without reminting identity', async (
 	})
 	const currentEmail = 'work@example.com'
 	const formerClaims = () =>
-		listFormerEmailClaims(db, { userId: 1, currentEmail })
+		runEdge(listFormerEmailClaims(db, { userId: 1, currentEmail }))
 	const releasable = (email: string) =>
-		resolveReleasableEmailClaim({
-			db,
-			userId: 1,
-			currentEmail,
-			email,
-		})
-	await claimAccountEmail(db, { userId: 1, email: 'first@example.com' })
+		runEdge(
+			resolveReleasableEmailClaim({
+				db,
+				userId: 1,
+				currentEmail,
+				email,
+			}),
+		)
+	await runEdge(
+		claimAccountEmail(db, { userId: 1, email: 'first@example.com' }),
+	)
 
 	sqlite.exec(`UPDATE users SET email = 'work@example.com' WHERE id = 1`)
-	await claimAccountEmail(db, { userId: 1, email: currentEmail })
+	await runEdge(claimAccountEmail(db, { userId: 1, email: currentEmail }))
 
 	expect(await formerClaims()).toEqual([
 		{ email: 'first@example.com', claimedAt: expect.any(String) },
 	])
-	expect(await isEmailReservedForOtherAccount(db, 'first@example.com')).toBe(
-		true,
-	)
-	expect(await allocateSignupIdentity(db, 'first@example.com')).toEqual({
+	expect(
+		await runEdge(isEmailReservedForOtherAccount(db, 'first@example.com')),
+	).toBe(true)
+	expect(
+		await runEdge(allocateSignupIdentity(db, 'first@example.com')),
+	).toEqual({
 		ok: false,
 		reason: 'former_email_claimed',
 	})
@@ -80,13 +87,17 @@ test('email claims reserve former addresses without reminting identity', async (
 		email: 'first@example.com',
 	})
 
-	await releaseAccountEmailClaim(db, { userId: 1, email: 'first@example.com' })
-	expect(await formerClaims()).toEqual([])
-	expect(await isEmailReservedForOtherAccount(db, 'first@example.com')).toBe(
-		false,
+	await runEdge(
+		releaseAccountEmailClaim(db, { userId: 1, email: 'first@example.com' }),
 	)
+	expect(await formerClaims()).toEqual([])
+	expect(
+		await runEdge(isEmailReservedForOtherAccount(db, 'first@example.com')),
+	).toBe(false)
 
-	const allocated = await allocateSignupIdentity(db, 'first@example.com')
+	const allocated = await runEdge(
+		allocateSignupIdentity(db, 'first@example.com'),
+	)
 	if (!allocated.ok) throw new Error('expected allocation')
 	expect(allocated.stableUserId).not.toBe(originalStableUserId)
 	expect(allocated.stableUserId).toMatch(/^[a-f0-9]{64}$/)
@@ -114,27 +125,31 @@ test('a legacy email-hash id does not reserve its original signup address', asyn
 		stableUserId: testStableUserIdFromEmail(originalEmail),
 	})
 
-	expect(await isEmailReservedForOtherAccount(db, originalEmail)).toBe(false)
-	const allocated = await allocateSignupIdentity(db, originalEmail)
+	expect(await runEdge(isEmailReservedForOtherAccount(db, originalEmail))).toBe(
+		false,
+	)
+	const allocated = await runEdge(allocateSignupIdentity(db, originalEmail))
 	if (!allocated.ok) throw new Error('expected allocation')
 	expect(allocated.stableUserId).not.toBe(
 		testStableUserIdFromEmail(originalEmail),
 	)
 	expect(
-		await resolveReleasableEmailClaim({
-			db,
-			userId: 2,
-			currentEmail: 'now@example.com',
-			email: originalEmail,
-		}),
+		await runEdge(
+			resolveReleasableEmailClaim({
+				db,
+				userId: 2,
+				currentEmail: 'now@example.com',
+				email: originalEmail,
+			}),
+		),
 	).toEqual({ ok: false, reason: 'not_claimed' })
 })
 
 test('signup identity is random and never the email hash', async () => {
 	const { db } = createMigratedDb()
 	const email = 'fresh@example.com'
-	const first = await allocateSignupIdentity(db, email)
-	const second = await allocateSignupIdentity(db, email)
+	const first = await runEdge(allocateSignupIdentity(db, email))
+	const second = await runEdge(allocateSignupIdentity(db, email))
 	if (!first.ok || !second.ok) throw new Error('expected allocation')
 	expect(first.stableUserId).toMatch(/^[a-f0-9]{64}$/)
 	expect(first.stableUserId).not.toBe(testStableUserIdFromEmail(email))
@@ -150,13 +165,13 @@ test('re-signup after a legacy account is deleted never reuses its email-hash id
 		username: 'returning',
 	})
 	expect(legacyStableUserId).toBe(testStableUserIdFromEmail(email))
-	expect(await allocateSignupIdentity(db, email)).toEqual({
+	expect(await runEdge(allocateSignupIdentity(db, email))).toEqual({
 		ok: false,
 		reason: 'current_email',
 	})
 
 	sqlite.exec(`DELETE FROM users WHERE id = 3`)
-	const allocated = await allocateSignupIdentity(db, email)
+	const allocated = await runEdge(allocateSignupIdentity(db, email))
 	if (!allocated.ok) throw new Error('expected allocation')
 	expect(allocated.stableUserId).not.toBe(legacyStableUserId)
 })

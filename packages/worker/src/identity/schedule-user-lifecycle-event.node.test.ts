@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { afterEach, expect, test, vi } from 'vitest'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import {
@@ -65,23 +67,27 @@ const claimInput = {
 }
 
 function scheduleAll() {
-	scheduleUserCreatedEvent({
-		env,
-		user: identity,
-		source: 'guest',
-		createdAt: '2026-11-04T07:00:00.000Z',
-		guest: {
-			client_name: 'Agent',
-			expires_at: '2026-11-05T07:00:00.000Z',
-			delete_at: '2026-11-12T07:00:00.000Z',
-		},
-	})
+	runEdge(
+		scheduleUserCreatedEvent({
+			env,
+			user: identity,
+			source: 'guest',
+			createdAt: '2026-11-04T07:00:00.000Z',
+			guest: {
+				client_name: 'Agent',
+				expires_at: '2026-11-05T07:00:00.000Z',
+				delete_at: '2026-11-12T07:00:00.000Z',
+			},
+		}),
+	)
 	scheduleGuestClaimedEvent({ env, ...claimInput })
-	scheduleUserDeletedEvent({
-		env,
-		user: identity,
-		createdAt: '2026-11-04T07:00:00.000Z',
-	})
+	runEdge(
+		scheduleUserDeletedEvent({
+			env,
+			user: identity,
+			createdAt: '2026-11-04T07:00:00.000Z',
+		}),
+	)
 }
 
 afterEach(() => {
@@ -90,7 +96,7 @@ afterEach(() => {
 })
 
 test('guest events dispatch the documented payloads without waiting on delivery', () => {
-	mocks.dispatch.mockReturnValue(new Promise(() => {}))
+	mocks.dispatch.mockReturnValue(Effect.never)
 	scheduleAll()
 	expect(mocks.waitUntil).toHaveBeenCalledTimes(3)
 	return vi.waitFor(() => {
@@ -128,7 +134,7 @@ test('a throwing, rejecting, or unavailable dispatch never throws to the caller'
 		throw new Error('sync boom')
 	})
 	expect(scheduleAll).not.toThrow()
-	mocks.dispatch.mockRejectedValue(new Error('async boom'))
+	mocks.dispatch.mockReturnValue(Effect.fail(new Error('async boom')))
 	expect(scheduleAll).not.toThrow()
 	mocks.waitUntil.mockImplementationOnce(() => {
 		throw new Error('no request context')

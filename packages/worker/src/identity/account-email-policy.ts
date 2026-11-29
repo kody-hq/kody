@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Shared rules for an address that will be stored as an account email.
  * Syntax and common typos are synchronous. The disposable list loads from an
@@ -137,8 +139,13 @@ function isAcceptedEmailTld(tld: string) {
 	return /^xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?$/u.test(tld)
 }
 
-export async function isDisposableEmailDomain(domain: string) {
-	const disposableEmailDomains = await loadDisposableEmailDomains()
+export const isDisposableEmailDomain = Effect.fn(
+	'account-email-policy.isDisposableEmailDomain',
+)(function* (domain: string) {
+	const disposableEmailDomains = yield* legacy(
+		'account-email-policy.isDisposableEmailDomain.loadDisposableEmailDomains',
+		() => loadDisposableEmailDomains(),
+	)
 	let current = domain.trim().toLowerCase().replace(/\.$/u, '')
 	while (current.includes('.')) {
 		if (protectedEmailDomains.has(current)) return false
@@ -147,7 +154,7 @@ export async function isDisposableEmailDomain(domain: string) {
 		current = current.slice(dot + 1)
 	}
 	return false
-}
+})
 
 function suggestedDomain(domain: string): string | null {
 	const direct = emailDomainTypos[domain]
@@ -203,32 +210,35 @@ function disposableRejection(): AccountEmailRejection {
  * Login must not call this: existing accounts with a malformed address can
  * still sign in.
  */
-export async function assessAccountEmailSyntax(
-	email: string,
-): Promise<AccountEmailAssessment> {
+export const assessAccountEmailSyntax = Effect.fn(
+	'account-email-policy.assessAccountEmailSyntax',
+)(function* (email: string): Effect.fn.Return<AccountEmailAssessment, unknown> {
 	const parsed = parseAccountEmail(email)
 	if (!parsed) return invalidEmailRejection()
 	const suggestion = accountEmailTypoSuggestion(parsed.email)
 	if (suggestion) {
 		const suggestedDomainName = suggestion.split('@').at(1) ?? ''
-		if (await isDisposableEmailDomain(suggestedDomainName)) {
+		if (yield* isDisposableEmailDomain(suggestedDomainName)) {
 			return disposableRejection()
 		}
 		return typoRejection(suggestion)
 	}
-	if (await isDisposableEmailDomain(parsed.domain)) return disposableRejection()
+	if (yield* isDisposableEmailDomain(parsed.domain))
+		return disposableRejection()
 	return { ok: true, email: parsed.email }
-}
+})
 
 /**
  * Full account-email check, including mail-domain DNS over HTTPS. Pass
  * `fetchImpl` to control the DNS transport.
  */
-export async function assessAccountEmail(
+export const assessAccountEmail = Effect.fn(
+	'account-email-policy.assessAccountEmail',
+)(function* (
 	email: string,
 	options?: { fetchImpl?: typeof fetch; allowExampleDomain?: boolean },
-): Promise<AccountEmailAssessment> {
-	const syntax = await assessAccountEmailSyntax(email)
+): Effect.fn.Return<AccountEmailAssessment, unknown> {
+	const syntax = yield* assessAccountEmailSyntax(email)
 	if (!syntax.ok) return syntax
 	// example.com publishes a null MX.
 	// Local dev, preview, and Playwright permit that fixture only; production
@@ -236,10 +246,10 @@ export async function assessAccountEmail(
 	if (options?.allowExampleDomain && syntax.email.endsWith('@example.com')) {
 		return syntax
 	}
-	const lookup: MailDomainLookup = await lookupMailDomainAcceptance(
+	const lookup: MailDomainLookup = yield* lookupMailDomainAcceptance(
 		syntax.email.split('@').at(1) ?? '',
 		options?.fetchImpl ?? fetch,
 	)
 	if (!lookup.ok) return lookup
 	return syntax
-}
+})

@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	sqlSourcesOf,
 	parseState,
@@ -68,9 +71,9 @@ const restoreGuard = sqlSourcesOf(agentRegistrationState, 'RESTORE', [
 	'consumed',
 ])
 
-export function nowSeconds() {
-	return Math.floor(Date.now() / 1000)
-}
+export const nowSeconds = Effect.fn('store.nowSeconds')(function* () {
+	return Math.floor((yield* Clock.currentTimeMillis) / 1000)
+})
 
 function randomSecret(prefix: string) {
 	return `${prefix}${bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`
@@ -83,32 +86,35 @@ export function generateClaimToken() {
 /** SHA-256 (base64url) of a claim token, attempt token, or user code. */
 export const hashAgentRegistrationSecret = hashDeviceCode
 
-export async function createClaimAttempt(
-	now = nowSeconds(),
-): Promise<AgentClaimAttempt> {
-	const attemptToken = randomSecret('kody_cla_')
-	const userCode = generateUserCode()
-	return {
-		attemptId: crypto.randomUUID(),
-		attemptToken,
-		attemptTokenHash: await hashAgentRegistrationSecret(attemptToken),
-		userCode,
-		userCodeHash: await hashAgentRegistrationSecret(userCode),
-		attemptExpiresAt: now + agentClaimAttemptTtlSeconds,
-	}
-}
+export const createClaimAttempt = Effect.fn('store.createClaimAttempt')(
+	function* (now = nowSeconds()): Effect.fn.Return<AgentClaimAttempt, unknown> {
+		const attemptToken = randomSecret('kody_cla_')
+		const userCode = generateUserCode()
+		return {
+			attemptId: crypto.randomUUID(),
+			attemptToken,
+			attemptTokenHash: yield* hashAgentRegistrationSecret(attemptToken),
+			userCode,
+			userCodeHash: yield* hashAgentRegistrationSecret(userCode),
+			attemptExpiresAt: now + agentClaimAttemptTtlSeconds,
+		}
+	},
+)
 
-export async function purgeExpiredAgentRegistrations(
-	db: D1Database,
-	now = nowSeconds(),
-) {
-	await db
-		.prepare(`DELETE FROM ${table} WHERE expires_at < ?`)
-		.bind(now - agentRegistrationRetentionSeconds)
-		.run()
-}
+export const purgeExpiredAgentRegistrations = Effect.fn(
+	'store.purgeExpiredAgentRegistrations',
+)(function* (db: D1Database, now = nowSeconds()) {
+	yield* d1('store.purgeExpiredAgentRegistrations.run', () =>
+		db
+			.prepare(`DELETE FROM ${table} WHERE expires_at < ?`)
+			.bind(now - agentRegistrationRetentionSeconds)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function insertAgentRegistration(
+export const insertAgentRegistration = Effect.fn(
+	'store.insertAgentRegistration',
+)(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -120,91 +126,102 @@ export async function insertAgentRegistration(
 		now: number
 	},
 ) {
-	await db
-		.prepare(
-			`INSERT INTO ${table} (
+	yield* d1('store.insertAgentRegistration.run', () =>
+		db
+			.prepare(
+				`INSERT INTO ${table} (
 				id, claim_token_hash, claim_email, status, attempt_id,
 				attempt_token_hash, user_code_hash, attempt_expires_at,
 				interval_seconds, idle_ttl_seconds, max_lifetime_seconds,
 				created_at, expires_at
 			)
 			VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			input.id,
-			input.claimTokenHash,
-			input.claimEmail,
-			input.attempt.attemptId,
-			input.attempt.attemptTokenHash,
-			input.attempt.userCodeHash,
-			input.attempt.attemptExpiresAt,
-			agentClaimPollIntervalSeconds,
-			input.idleTtlSeconds,
-			input.maxLifetimeSeconds,
-			input.now,
-			input.now + agentRegistrationTtlSeconds,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.id,
+				input.claimTokenHash,
+				input.claimEmail,
+				input.attempt.attemptId,
+				input.attempt.attemptTokenHash,
+				input.attempt.userCodeHash,
+				input.attempt.attemptExpiresAt,
+				agentClaimPollIntervalSeconds,
+				input.idleTtlSeconds,
+				input.maxLifetimeSeconds,
+				input.now,
+				input.now + agentRegistrationTtlSeconds,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function findAgentRegistrationByClaimTokenHash(
-	db: D1Database,
-	claimTokenHash: string,
-) {
-	const row = await db
-		.prepare(`SELECT * FROM ${table} WHERE claim_token_hash = ?`)
-		.bind(claimTokenHash)
-		.first<AgentRegistrationRow>()
+export const findAgentRegistrationByClaimTokenHash = Effect.fn(
+	'store.findAgentRegistrationByClaimTokenHash',
+)(function* (db: D1Database, claimTokenHash: string) {
+	const row = yield* d1(
+		'store.findAgentRegistrationByClaimTokenHash.first',
+		() =>
+			db
+				.prepare(`SELECT * FROM ${table} WHERE claim_token_hash = ?`)
+				.bind(claimTokenHash)
+				.first<AgentRegistrationRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row
 		? { ...row, status: parseState(agentRegistrationState, row.status) }
 		: null
-}
+})
 
 /** A pending registration whose current attempt and outer window are open. */
-export async function findOpenAgentRegistrationByAttemptTokenHash(
-	db: D1Database,
-	attemptTokenHash: string,
-	now = nowSeconds(),
-) {
-	const row = await db
-		.prepare(
-			`SELECT * FROM ${table}
+export const findOpenAgentRegistrationByAttemptTokenHash = Effect.fn(
+	'store.findOpenAgentRegistrationByAttemptTokenHash',
+)(function* (db: D1Database, attemptTokenHash: string, now = nowSeconds()) {
+	const row = yield* d1(
+		'store.findOpenAgentRegistrationByAttemptTokenHash.first',
+		() =>
+			db
+				.prepare(
+					`SELECT * FROM ${table}
 			WHERE attempt_token_hash = ? AND status = 'pending'
 				AND attempt_expires_at > ? AND expires_at > ?`,
-		)
-		.bind(attemptTokenHash, now, now)
-		.first<AgentRegistrationRow>()
+				)
+				.bind(attemptTokenHash, now, now)
+				.first<AgentRegistrationRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row
 		? { ...row, status: parseState(agentRegistrationState, row.status) }
 		: null
-}
+})
 
 /** Replaces the claim attempt; the previous verification URI stops working. */
-export async function replaceClaimAttempt(
-	db: D1Database,
-	id: string,
-	attempt: AgentClaimAttempt,
-	now = nowSeconds(),
-) {
-	const result = await db
-		.prepare(
-			`UPDATE ${table}
+export const replaceClaimAttempt = Effect.fn('store.replaceClaimAttempt')(
+	function* (
+		db: D1Database,
+		id: string,
+		attempt: AgentClaimAttempt,
+		now = nowSeconds(),
+	) {
+		const result = yield* d1('store.replaceClaimAttempt.run', () =>
+			db
+				.prepare(
+					`UPDATE ${table}
 			SET attempt_id = ?, attempt_token_hash = ?, user_code_hash = ?,
 				attempt_expires_at = ?, interval_seconds = ?, last_polled_at = NULL
 			WHERE id = ? AND status = 'pending' AND expires_at > ?`,
-		)
-		.bind(
-			attempt.attemptId,
-			attempt.attemptTokenHash,
-			attempt.userCodeHash,
-			attempt.attemptExpiresAt,
-			agentClaimPollIntervalSeconds,
-			id,
-			now,
-		)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
+				)
+				.bind(
+					attempt.attemptId,
+					attempt.attemptTokenHash,
+					attempt.userCodeHash,
+					attempt.attemptExpiresAt,
+					agentClaimPollIntervalSeconds,
+					id,
+					now,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
 /**
  * Records one poll against the row the caller just read. A poll sooner than
@@ -212,43 +229,54 @@ export async function replaceClaimAttempt(
  * conditional on the `last_polled_at` that was read, so racing polls cannot
  * both count as on time.
  */
-export async function recordAgentClaimPoll(
-	db: D1Database,
-	row: Pick<AgentRegistrationRow, 'id' | 'last_polled_at' | 'interval_seconds'>,
-	now = nowSeconds(),
-): Promise<{ tooFast: boolean; intervalSeconds: number }> {
-	const tooFast =
-		row.last_polled_at !== null &&
-		now - row.last_polled_at < row.interval_seconds
-	const intervalSeconds = tooFast
-		? row.interval_seconds + agentClaimSlowDownIncrementSeconds
-		: row.interval_seconds
-	const result = await db
-		.prepare(
-			`UPDATE ${table}
+export const recordAgentClaimPoll = Effect.fn('store.recordAgentClaimPoll')(
+	function* (
+		db: D1Database,
+		row: Pick<
+			AgentRegistrationRow,
+			'id' | 'last_polled_at' | 'interval_seconds'
+		>,
+		now = nowSeconds(),
+	): Effect.fn.Return<{ tooFast: boolean; intervalSeconds: number }, unknown> {
+		const tooFast =
+			row.last_polled_at !== null &&
+			now - row.last_polled_at < row.interval_seconds
+		const intervalSeconds = tooFast
+			? row.interval_seconds + agentClaimSlowDownIncrementSeconds
+			: row.interval_seconds
+		const result = yield* d1('store.recordAgentClaimPoll.run', () =>
+			db
+				.prepare(
+					`UPDATE ${table}
 			SET interval_seconds = ?, last_polled_at = ?
 			WHERE id = ? AND last_polled_at IS ?`,
-		)
-		.bind(intervalSeconds, now, row.id, row.last_polled_at)
-		.run()
-	if ((result.meta.changes ?? 0) === 0) {
-		await db
-			.prepare(
-				`UPDATE ${table} SET interval_seconds = interval_seconds + ?
+				)
+				.bind(intervalSeconds, now, row.id, row.last_polled_at)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		if ((result.meta.changes ?? 0) === 0) {
+			yield* d1('store.recordAgentClaimPoll.run', () =>
+				db
+					.prepare(
+						`UPDATE ${table} SET interval_seconds = interval_seconds + ?
 				WHERE id = ?`,
-			)
-			.bind(agentClaimSlowDownIncrementSeconds, row.id)
-			.run()
-		return {
-			tooFast: true,
-			intervalSeconds:
-				row.interval_seconds + agentClaimSlowDownIncrementSeconds,
+					)
+					.bind(agentClaimSlowDownIncrementSeconds, row.id)
+					.run(),
+			).pipe(Effect.mapError(outboundCause))
+			return {
+				tooFast: true,
+				intervalSeconds:
+					row.interval_seconds + agentClaimSlowDownIncrementSeconds,
+			}
 		}
-	}
-	return { tooFast, intervalSeconds }
-}
+		return { tooFast, intervalSeconds }
+	},
+)
 
-export async function decideAgentRegistration(
+export const decideAgentRegistration = Effect.fn(
+	'store.decideAgentRegistration',
+)(function* (
 	db: D1Database,
 	input:
 		| {
@@ -261,53 +289,56 @@ export async function decideAgentRegistration(
 		| { id: string; attemptId: string; decision: 'denied'; userId: string },
 	now = nowSeconds(),
 ) {
-	const result = await db
-		.prepare(
-			`UPDATE ${table}
+	const result = yield* d1('store.decideAgentRegistration.run', () =>
+		db
+			.prepare(
+				`UPDATE ${table}
 			SET status = ?, user_id = ?, org_id = ?, claimed_at = ?
 			WHERE id = ? AND attempt_id = ? AND status IN ${decisionGuard}
 				AND attempt_expires_at > ? AND expires_at > ?`,
-		)
-		.bind(
-			input.decision,
-			input.userId,
-			input.decision === 'claimed' ? input.orgId : null,
-			now,
-			input.id,
-			input.attemptId,
-			now,
-			now,
-		)
-		.run()
+			)
+			.bind(
+				input.decision,
+				input.userId,
+				input.decision === 'claimed' ? input.orgId : null,
+				now,
+				input.id,
+				input.attemptId,
+				now,
+				now,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 /** Moves a claimed row to consumed. Only one poll can win. */
-export async function consumeClaimedAgentRegistration(
-	db: D1Database,
-	id: string,
-	now = nowSeconds(),
-) {
-	const result = await db
-		.prepare(
-			`UPDATE ${table} SET status = 'consumed', consumed_at = ?
+export const consumeClaimedAgentRegistration = Effect.fn(
+	'store.consumeClaimedAgentRegistration',
+)(function* (db: D1Database, id: string, now = nowSeconds()) {
+	const result = yield* d1('store.consumeClaimedAgentRegistration.run', () =>
+		db
+			.prepare(
+				`UPDATE ${table} SET status = 'consumed', consumed_at = ?
 			WHERE id = ? AND status IN ${consumeGuard} AND expires_at > ?`,
-		)
-		.bind(now, id, now)
-		.run()
+			)
+			.bind(now, id, now)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 /** Undo a consume when the token mint failed, so the next poll can retry. */
-export async function restoreClaimedAgentRegistration(
-	db: D1Database,
-	id: string,
-) {
-	await db
-		.prepare(
-			`UPDATE ${table} SET status = 'claimed', consumed_at = NULL
+export const restoreClaimedAgentRegistration = Effect.fn(
+	'store.restoreClaimedAgentRegistration',
+)(function* (db: D1Database, id: string) {
+	yield* d1('store.restoreClaimedAgentRegistration.run', () =>
+		db
+			.prepare(
+				`UPDATE ${table} SET status = 'claimed', consumed_at = NULL
 			WHERE id = ? AND status IN ${restoreGuard}`,
-		)
-		.bind(id)
-		.run()
-}
+			)
+			.bind(id)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})

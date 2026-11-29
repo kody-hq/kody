@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { verifyOidcJwtSignature } from '#worker/oidc/keys.ts'
 import { oidcSubjectBelongsToUser } from '#worker/oidc/subject.ts'
@@ -86,26 +88,26 @@ export function getUnsupportedOidcResponseTypeError(responseType: string) {
  * need not be checked. Accept any signature-valid hint from this issuer so
  * ChatGPT-style reconnects with a stale token still recognize the session.
  */
-async function readIdTokenHintSubject(input: {
-	env: Env
-	request: Request
-	idTokenHint: string
-}) {
+const readIdTokenHintSubject = Effect.fn(
+	'authorize-oidc.readIdTokenHintSubject',
+)(function* (input: { env: Env; request: Request; idTokenHint: string }) {
 	const issuer = getAppBaseUrl({
 		env: input.env,
 		requestUrl: input.request.url,
 	})
-	const payload = await verifyOidcJwtSignature(input.env, input.idTokenHint)
+	const payload = yield* verifyOidcJwtSignature(input.env, input.idTokenHint)
 	if (!payload || payload.iss !== issuer) return null
 	return typeof payload.sub === 'string' ? payload.sub : null
-}
+})
 
-export async function evaluateOidcAuthorizeGate(input: {
+export const evaluateOidcAuthorizeGate = Effect.fn(
+	'authorize-oidc.evaluateOidcAuthorizeGate',
+)(function* (input: {
 	params: OidcAuthorizeParams
 	session: OidcAuthorizeSessionContext
 	request: Request
 	env: Env
-}): Promise<OidcAuthorizeGateResult> {
+}): Effect.fn.Return<OidcAuthorizeGateResult, unknown> {
 	const responseTypeError = getUnsupportedOidcResponseTypeError(
 		input.params.responseType,
 	)
@@ -151,7 +153,7 @@ export async function evaluateOidcAuthorizeGate(input: {
 			signedIn = false
 		} else {
 			const authTimeSeconds = Math.floor(input.session.sessionIssuedAt / 1000)
-			const nowSeconds = Math.floor(Date.now() / 1000)
+			const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000)
 			if (nowSeconds - authTimeSeconds > input.params.maxAge) {
 				signedIn = false
 			}
@@ -159,7 +161,7 @@ export async function evaluateOidcAuthorizeGate(input: {
 	}
 
 	if (input.params.idTokenHint && signedIn) {
-		const hintSubject = await readIdTokenHintSubject({
+		const hintSubject = yield* readIdTokenHintSubject({
 			env: input.env,
 			request: input.request,
 			idTokenHint: input.params.idTokenHint,
@@ -204,4 +206,4 @@ export async function evaluateOidcAuthorizeGate(input: {
 		forbidInlineLogin: wantsNone,
 		requireConsent: wantsConsent,
 	}
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	buildUserCreatedEvent,
@@ -56,14 +57,18 @@ test('user lifecycle dispatch fans identity snapshots through admin package fan-
 		BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
 		APP_BASE_URL: 'https://heykody.dev',
 	}
-	const createdResult = await dispatchUserLifecycleSubscriptionEvent({
-		env,
-		event: created,
-	})
-	const deletedResult = await dispatchUserLifecycleSubscriptionEvent({
-		env,
-		event: deleted,
-	})
+	const createdResult = await runEdge(
+		dispatchUserLifecycleSubscriptionEvent({
+			env,
+			event: created,
+		}),
+	)
+	const deletedResult = await runEdge(
+		dispatchUserLifecycleSubscriptionEvent({
+			env,
+			event: deleted,
+		}),
+	)
 
 	expect(createdResult[0]).toMatchObject({
 		params: created,

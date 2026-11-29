@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
@@ -70,17 +71,19 @@ test('listUserOAuthGrants keeps createdAt, redirectUri, and metadata across page
 		{ items: [pageGrants[0]!], cursor: 'page-2' },
 		{ items: [pageGrants[1]!] },
 	])
-	await expect(listUserOAuthGrants(helpers, 'user-1')).resolves.toEqual(
-		pageGrants,
-	)
+	await expect(
+		runEdge(listUserOAuthGrants(helpers, 'user-1')),
+	).resolves.toEqual(pageGrants)
 
 	await expect(
-		listUserOAuthGrants(
-			staticGrants([
-				grant('skip-me', '', { scope: ['mcp'] }),
-				grant('keep-me', ' client-c ', { scope: ['mcp'] }),
-			]),
-			'user-1',
+		runEdge(
+			listUserOAuthGrants(
+				staticGrants([
+					grant('skip-me', '', { scope: ['mcp'] }),
+					grant('keep-me', ' client-c ', { scope: ['mcp'] }),
+				]),
+				'user-1',
+			),
 		),
 	).resolves.toEqual([
 		{ id: 'skip-me', clientId: '', scope: ['mcp'] },
@@ -98,14 +101,16 @@ test('revokeAllOAuthGrantsForUser pages grants and revokes every id, including b
 	])
 
 	await expect(
-		revokeAllOAuthGrantsForUser({
-			helpers,
-			userId: ownerIdFromStored('user-1'),
-		}),
+		runEdge(
+			revokeAllOAuthGrantsForUser({
+				helpers,
+				userId: ownerIdFromStored('user-1'),
+			}),
+		),
 	).resolves.toBe(4)
 	expect(revoked).toEqual(['grant-1', 'grant-blank', 'grant-2', 'grant-3'])
 	expect(
-		await listUserOAuthGrantsForClient(helpers, 'user-1', 'client-a'),
+		await runEdge(listUserOAuthGrantsForClient(helpers, 'user-1', 'client-a')),
 	).toEqual([])
 })
 
@@ -125,48 +130,56 @@ test('revokeAllOAuthGrantsForUser revokes a grant created during the first pass'
 	}
 
 	await expect(
-		revokeAllOAuthGrantsForUser({
-			helpers,
-			userId: ownerIdFromStored('user-1'),
-		}),
+		runEdge(
+			revokeAllOAuthGrantsForUser({
+				helpers,
+				userId: ownerIdFromStored('user-1'),
+			}),
+		),
 	).resolves.toBe(2)
 	expect(revoked).toEqual(['grant-a', 'grant-interleaved'])
 })
 
 test('revokeAllOAuthGrantsForUser fails closed when grants remain after max passes', async () => {
 	await expect(
-		revokeAllOAuthGrantsForUser({
-			helpers: staticGrants([grant('grant-stuck')]),
-			userId: ownerIdFromStored('user-1'),
-		}),
+		runEdge(
+			revokeAllOAuthGrantsForUser({
+				helpers: staticGrants([grant('grant-stuck')]),
+				userId: ownerIdFromStored('user-1'),
+			}),
+		),
 	).rejects.toThrow('oauth_grants_still_present')
 })
 
 test('revokeAllOAuthGrantsBestEffort records listing and revoke failures', async () => {
 	const warnings: Array<string> = []
-	const listingFailure = await revokeAllOAuthGrantsBestEffort({
-		helpers: {
-			async listUserGrants() {
-				throw new Error('kv list failed')
+	const listingFailure = await runEdge(
+		revokeAllOAuthGrantsBestEffort({
+			helpers: {
+				async listUserGrants() {
+					throw new Error('kv list failed')
+				},
+				async revokeGrant() {
+					throw new Error('should not run')
+				},
 			},
-			async revokeGrant() {
-				throw new Error('should not run')
-			},
-		},
-		userId: ownerIdFromStored('user-1'),
-		warnings,
-	})
+			userId: ownerIdFromStored('user-1'),
+			warnings,
+		}),
+	)
 	expect(listingFailure).toBe(0)
 	expect(warnings[0]).toContain('kv list failed')
 
 	const revokeWarnings: Array<string> = []
-	const revoked = await revokeAllOAuthGrantsBestEffort({
-		helpers: staticGrants([grant('ok'), grant('bad')], async (grantId) => {
-			if (grantId === 'bad') throw new Error('revoke boom')
+	const revoked = await runEdge(
+		revokeAllOAuthGrantsBestEffort({
+			helpers: staticGrants([grant('ok'), grant('bad')], async (grantId) => {
+				if (grantId === 'bad') throw new Error('revoke boom')
+			}),
+			userId: ownerIdFromStored('user-1'),
+			warnings: revokeWarnings,
 		}),
-		userId: ownerIdFromStored('user-1'),
-		warnings: revokeWarnings,
-	})
+	)
 	expect(revoked).toBe(1)
 	expect(revokeWarnings[0]).toContain('grant bad')
 	expect(revokeWarnings[0]).toContain('revoke boom')

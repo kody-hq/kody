@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -95,8 +96,12 @@ test('first search emits once even when the stamp is repeated', async () => {
 		},
 	} as unknown as D1Database
 	const env = { ONBOARDING_FUNNEL_EVENTS: { writeDataPoint } }
-	expect(await stampFirstSearch(db, { stableUserId: userId }, env)).toBe(true)
-	expect(await stampFirstSearch(db, { stableUserId: userId }, env)).toBe(false)
+	expect(
+		await runEdge(stampFirstSearch(db, { stableUserId: userId }, env)),
+	).toBe(true)
+	expect(
+		await runEdge(stampFirstSearch(db, { stableUserId: userId }, env)),
+	).toBe(false)
 	expect(writeDataPoint).toHaveBeenCalledOnce()
 	expect(writeDataPoint.mock.calls[0]?.[0]).toMatchObject({
 		blobs: ['first_search', '', '', ''],

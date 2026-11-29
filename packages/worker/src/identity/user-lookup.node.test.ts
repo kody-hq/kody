@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
@@ -42,13 +43,13 @@ test('findPublicOwnerIdentityByHandle resolves team org handles without a users 
 		.run()
 
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'kody' }),
+		runEdge(findPublicOwnerIdentityByHandle({ db, handle: 'kody' })),
 	).resolves.toEqual({
 		handle: 'kody',
 		ownerId: ownerIdFromStored('org-kody'),
 	})
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'Kody' }),
+		runEdge(findPublicOwnerIdentityByHandle({ db, handle: 'Kody' })),
 	).resolves.toEqual({
 		handle: 'kody',
 		ownerId: ownerIdFromStored('org-kody'),
@@ -80,12 +81,12 @@ test('findPublicOwnerIdentityByHandle skips reserved and suspended orgs', async 
 		.run()
 
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'reserved' }),
+		runEdge(findPublicOwnerIdentityByHandle({ db, handle: 'reserved' })),
 	).resolves.toBeNull()
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'suspended' }),
+		runEdge(findPublicOwnerIdentityByHandle({ db, handle: 'suspended' })),
 	).resolves.toBeNull()
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'missing' }),
+		runEdge(findPublicOwnerIdentityByHandle({ db, handle: 'missing' })),
 	).resolves.toBeNull()
 })

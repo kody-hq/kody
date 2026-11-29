@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { enrichOAuthTokenResponse } from '#worker/oidc/token-enrichment.ts'
@@ -53,10 +54,12 @@ test('token enrichment mints id_token from helpers and skips when they are missi
 		}),
 	}
 
-	const enriched = await enrichOAuthTokenResponse(
-		request,
-		jsonResponse(tokenBody),
-		createOidcEnv({ OAUTH_PROVIDER: helpers }),
+	const enriched = await runEdge(
+		enrichOAuthTokenResponse(
+			request,
+			jsonResponse(tokenBody),
+			createOidcEnv({ OAUTH_PROVIDER: helpers }),
+		),
 	)
 	expect(enriched.status).toBe(200)
 	const payload = (await enriched.json()) as {
@@ -65,9 +68,8 @@ test('token enrichment mints id_token from helpers and skips when they are missi
 	}
 	expect(payload.access_token).toBe('opaque-access-token')
 	expect(typeof payload.id_token).toBe('string')
-	const claims = await verifyOidcJwtSignature(
-		createOidcEnv(),
-		payload.id_token ?? '',
+	const claims = await runEdge(
+		verifyOidcJwtSignature(createOidcEnv(), payload.id_token ?? ''),
 	)
 	expect(claims).toMatchObject({
 		sub: 'user-stable-id',
@@ -78,18 +80,18 @@ test('token enrichment mints id_token from helpers and skips when they are missi
 
 	// Production `/oauth/token` never injects OAUTH_PROVIDER. Missing helpers
 	// must not throw (that was KODY-6G / KODY-6Q) — return the token body.
-	const skipped = await enrichOAuthTokenResponse(
-		request,
-		jsonResponse(tokenBody),
-		createOidcEnv(),
+	const skipped = await runEdge(
+		enrichOAuthTokenResponse(request, jsonResponse(tokenBody), createOidcEnv()),
 	)
 	expect(skipped.status).toBe(200)
 	await expect(skipped.json()).resolves.toEqual(tokenBody)
 
-	const withoutOpenid = await enrichOAuthTokenResponse(
-		request,
-		jsonResponse({ access_token: 'opaque-access-token', scope: 'profile' }),
-		createOidcEnv({ OAUTH_PROVIDER: helpers }),
+	const withoutOpenid = await runEdge(
+		enrichOAuthTokenResponse(
+			request,
+			jsonResponse({ access_token: 'opaque-access-token', scope: 'profile' }),
+			createOidcEnv({ OAUTH_PROVIDER: helpers }),
+		),
 	)
 	expect(withoutOpenid.status).toBe(200)
 	await expect(withoutOpenid.json()).resolves.not.toHaveProperty('id_token')
@@ -139,46 +141,55 @@ test('org connections have distinct subjects that agree across token exchange, r
 				},
 			},
 		})
-		const userinfo = await handleOidcUserinfoRequest(
-			new Request('https://heykody.dev/oauth/userinfo', {
-				headers: { Authorization: 'Bearer access-token' },
-			}),
-			env,
+		const userinfo = await runEdge(
+			handleOidcUserinfoRequest(
+				new Request('https://heykody.dev/oauth/userinfo', {
+					headers: { Authorization: 'Bearer access-token' },
+				}),
+				env,
+			),
 		)
 		expect(userinfo.status).toBe(200)
 		const identity = (await userinfo.json()) as { sub: string }
 		subjects.push(identity.sub)
 		for (const grantType of ['authorization_code', 'refresh_token']) {
-			const response = await enrichOAuthTokenResponse(
-				new Request('https://heykody.dev/oauth/token', {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-					body: new URLSearchParams({ grant_type: grantType }),
-				}),
-				jsonResponse({ access_token: 'access-token', scope: scope.join(' ') }),
-				env,
+			const response = await runEdge(
+				enrichOAuthTokenResponse(
+					new Request('https://heykody.dev/oauth/token', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+						body: new URLSearchParams({ grant_type: grantType }),
+					}),
+					jsonResponse({
+						access_token: 'access-token',
+						scope: scope.join(' '),
+					}),
+					env,
+				),
 			)
 			const body = (await response.json()) as { id_token: string }
-			const claims = await verifyOidcJwtSignature(env, body.id_token)
+			const claims = await runEdge(verifyOidcJwtSignature(env, body.id_token))
 			expect(claims?.sub).toBe(identity.sub)
 			expect(claims?.nonce).toBe(
 				grantType === 'authorization_code' ? 'nonce-123' : undefined,
 			)
 			for (const sessionUserId of [userId, 'unrelated-user']) {
-				const gate = await evaluateOidcAuthorizeGate({
-					params: {
-						responseType: 'code',
-						prompt: 'none',
-						idTokenHint: body.id_token,
-					},
-					session: {
-						sessionEmail: 'user@example.com',
-						sessionStableUserId: sessionUserId,
-						sessionIssuedAt: Date.now(),
-					},
-					request: new Request('https://heykody.dev/oauth/authorize'),
-					env,
-				})
+				const gate = await runEdge(
+					evaluateOidcAuthorizeGate({
+						params: {
+							responseType: 'code',
+							prompt: 'none',
+							idTokenHint: body.id_token,
+						},
+						session: {
+							sessionEmail: 'user@example.com',
+							sessionStableUserId: sessionUserId,
+							sessionIssuedAt: Date.now(),
+						},
+						request: new Request('https://heykody.dev/oauth/authorize'),
+						env,
+					}),
+				)
 				expect(gate.ok).toBe(sessionUserId === userId)
 			}
 		}

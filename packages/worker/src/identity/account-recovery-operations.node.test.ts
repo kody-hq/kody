@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { setOauthPendingSignupSecret } from '#app/oauth-pending-signup.ts'
 import * as JobManager from '#worker/jobs/manager-client.ts'
@@ -149,10 +150,12 @@ function recoveryRequest(cookie: string) {
 async function startPasswordRecovery(env: Env) {
 	const login = await passwordLogin(env)
 	const cookie = recoveryCookieFrom(login.headers)
-	const page = await loadAccountRecoveryPage({
-		env,
-		request: recoveryRequest(cookie),
-	})
+	const page = await runEdge(
+		loadAccountRecoveryPage({
+			env,
+			request: recoveryRequest(cookie),
+		}),
+	)
 	if (!page.ok) throw new Error('expected the restore page')
 	return { login, cookie, page }
 }
@@ -241,11 +244,13 @@ test('restore brings the account back and signs the person in', async () => {
 	const { sqlite, env, stableUserId } = await seedDeletedAccount()
 	const { cookie, page } = await startPasswordRecovery(env)
 
-	const restored = await restoreDeletedAccount({
-		env,
-		request: recoveryRequest(cookie),
-		body: { csrf: page.csrf },
-	})
+	const restored = await runEdge(
+		restoreDeletedAccount({
+			env,
+			request: recoveryRequest(cookie),
+			body: { csrf: page.csrf },
+		}),
+	)
 
 	expect(restored.status).toBe(200)
 	expect(restored.data).toEqual({ ok: true, redirectTo: '/account' })
@@ -265,10 +270,12 @@ test('restore brings the account back and signs the person in', async () => {
 	expect(session.parsed?.session.stableUserId).toBe(stableUserId)
 
 	// The spent recovery cookie no longer matches a deleted account.
-	const again = await loadAccountRecoveryPage({
-		env,
-		request: recoveryRequest(cookie),
-	})
+	const again = await runEdge(
+		loadAccountRecoveryPage({
+			env,
+			request: recoveryRequest(cookie),
+		}),
+	)
 	expect(again).toMatchObject({ ok: false, redirectTo: '/login' })
 })
 
@@ -276,11 +283,13 @@ test('restore needs the page csrf token', async () => {
 	const { sqlite, env, deletedAt } = await seedDeletedAccount()
 	const { cookie } = await startPasswordRecovery(env)
 
-	const restored = await restoreDeletedAccount({
-		env,
-		request: recoveryRequest(cookie),
-		body: { csrf: 'wrong' },
-	})
+	const restored = await runEdge(
+		restoreDeletedAccount({
+			env,
+			request: recoveryRequest(cookie),
+			body: { csrf: 'wrong' },
+		}),
+	)
 
 	expect(restored.status).toBe(401)
 	expect(restored.data).toMatchObject({ ok: false, code: 'recovery_expired' })
@@ -290,11 +299,13 @@ test('restore needs the page csrf token', async () => {
 test('restore without a recovery cookie is refused', async () => {
 	const { sqlite, env, deletedAt } = await seedDeletedAccount()
 
-	const restored = await restoreDeletedAccount({
-		env,
-		request: recoveryRequest(''),
-		body: { csrf: '' },
-	})
+	const restored = await runEdge(
+		restoreDeletedAccount({
+			env,
+			request: recoveryRequest(''),
+			body: { csrf: '' },
+		}),
+	)
 
 	expect(restored.status).toBe(401)
 	expect(deletedAtOf(sqlite)).toBe(deletedAt.toISOString())
@@ -304,11 +315,13 @@ test('sign out clears the recovery cookie and leaves the account deleted', async
 	const { sqlite, env, deletedAt } = await seedDeletedAccount()
 	const { cookie, page } = await startPasswordRecovery(env)
 
-	const left = await leaveAccountRecovery({
-		env,
-		request: recoveryRequest(cookie),
-		body: { csrf: page.csrf },
-	})
+	const left = await runEdge(
+		leaveAccountRecovery({
+			env,
+			request: recoveryRequest(cookie),
+			body: { csrf: page.csrf },
+		}),
+	)
 
 	expect(left.data).toEqual({ ok: true, redirectTo: '/login' })
 	expect(cookiePairs(left.headers)).toEqual(['kody_account_recovery='])
@@ -319,11 +332,13 @@ test('a password proof cannot release the deleted account for a new one', async 
 	const { sqlite, env } = await seedDeletedAccount()
 	const { cookie, page } = await startPasswordRecovery(env)
 
-	await leaveAccountRecovery({
-		env,
-		request: recoveryRequest(cookie),
-		body: { csrf: page.csrf, startNewAccount: true },
-	})
+	await runEdge(
+		leaveAccountRecovery({
+			env,
+			request: recoveryRequest(cookie),
+			body: { csrf: page.csrf, startNewAccount: true },
+		}),
+	)
 
 	expect(
 		sqlite.prepare(`SELECT email, username FROM users WHERE id = 7`).get(),
@@ -338,10 +353,12 @@ test('google sign-in inside the restore window opens the restore page instead of
 	expect(callback.status).toBe(302)
 	expect(callback.headers.get('Location')).toBe('/restore-account')
 	const cookie = recoveryCookieFrom(callback.headers)
-	const page = await loadAccountRecoveryPage({
-		env,
-		request: recoveryRequest(cookie),
-	})
+	const page = await runEdge(
+		loadAccountRecoveryPage({
+			env,
+			request: recoveryRequest(cookie),
+		}),
+	)
 	expect(page).toMatchObject({ ok: true, email, canStartNewAccount: true })
 	expect(deletedAtOf(sqlite)).toBe(deletedAt.toISOString())
 	expect(
@@ -353,17 +370,21 @@ test('a google proof can give up the deleted account and start a new one', async
 	const { sqlite, env } = await seedDeletedAccount()
 	const first = await googleSignIn(env)
 	const cookie = recoveryCookieFrom(first.headers)
-	const page = await loadAccountRecoveryPage({
-		env,
-		request: recoveryRequest(cookie),
-	})
+	const page = await runEdge(
+		loadAccountRecoveryPage({
+			env,
+			request: recoveryRequest(cookie),
+		}),
+	)
 	if (!page.ok) throw new Error('expected the restore page')
 
-	const left = await leaveAccountRecovery({
-		env,
-		request: recoveryRequest(cookie),
-		body: { csrf: page.csrf, startNewAccount: true },
-	})
+	const left = await runEdge(
+		leaveAccountRecovery({
+			env,
+			request: recoveryRequest(cookie),
+			body: { csrf: page.csrf, startNewAccount: true },
+		}),
+	)
 
 	expect(left.data).toEqual({ ok: true, redirectTo: '/signup' })
 	const tombstone = sqlite
@@ -382,10 +403,12 @@ test('the plain form post gives up the deleted account and clears the recovery c
 	const { sqlite, env } = await seedDeletedAccount()
 	const first = await googleSignIn(env)
 	const cookie = recoveryCookieFrom(first.headers)
-	const page = await loadAccountRecoveryPage({
-		env,
-		request: recoveryRequest(cookie),
-	})
+	const page = await runEdge(
+		loadAccountRecoveryPage({
+			env,
+			request: recoveryRequest(cookie),
+		}),
+	)
 	if (!page.ok) throw new Error('expected the restore page')
 	startRequest.env = env
 
@@ -419,11 +442,13 @@ test('restore with two-factor on issues the code challenge, not a session', asyn
 	`)
 	const { cookie, page } = await startPasswordRecovery(env)
 
-	const restored = await restoreDeletedAccount({
-		env,
-		request: recoveryRequest(cookie),
-		body: { csrf: page.csrf },
-	})
+	const restored = await runEdge(
+		restoreDeletedAccount({
+			env,
+			request: recoveryRequest(cookie),
+			body: { csrf: page.csrf },
+		}),
+	)
 
 	expect(restored.data).toEqual({ ok: true, redirectTo: '/verify' })
 	expect(deletedAtOf(sqlite)).toBeNull()
@@ -451,17 +476,21 @@ test('restore keeps the "Keep me signed in" choice from the sign-in', async () =
 		}),
 	})
 	const cookie = recoveryCookieFrom(login.headers)
-	const page = await loadAccountRecoveryPage({
-		env,
-		request: recoveryRequest(cookie),
-	})
+	const page = await runEdge(
+		loadAccountRecoveryPage({
+			env,
+			request: recoveryRequest(cookie),
+		}),
+	)
 	if (!page.ok) throw new Error('expected the restore page')
 
-	const restored = await restoreDeletedAccount({
-		env,
-		request: recoveryRequest(cookie),
-		body: { csrf: page.csrf },
-	})
+	const restored = await runEdge(
+		restoreDeletedAccount({
+			env,
+			request: recoveryRequest(cookie),
+			body: { csrf: page.csrf },
+		}),
+	)
 
 	const sessionCookie = restored.headers
 		.getSetCookie()
