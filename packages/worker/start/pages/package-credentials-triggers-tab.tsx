@@ -21,7 +21,7 @@ import {
 	type PackageTriggerInstanceView,
 	type PackageTriggerView,
 	buildCredentialApprovalHref,
-	normalizeProposalSenderValue,
+	normalizeNarrowedEmailSenderValue,
 } from '#universal/credential-contracts.ts'
 import {
 	canToggleTriggerEnablement,
@@ -461,7 +461,7 @@ function NarrowEmailSenderForm(props: {
 				const kind =
 					fields.get('senderKind') === 'domain' ? 'domain' : 'address'
 				const raw = fields.get('senderValue')
-				const value = normalizeProposalSenderValue(
+				const value = normalizeNarrowedEmailSenderValue(
 					kind,
 					typeof raw === 'string' ? raw : '',
 				)
@@ -479,8 +479,8 @@ function NarrowEmailSenderForm(props: {
 		>
 			<p css={{ margin: 0 }}>
 				This rule came from your earlier inbox setup. You can limit it to one
-				address or one domain. Mail from anyone else then stays in the inbox and
-				runs nothing.
+				address or one domain. This rule then stops running for mail from anyone
+				else.
 			</p>
 			<div css={{ ...rowCss, alignItems: 'end' }}>
 				<Field label="Limit to">

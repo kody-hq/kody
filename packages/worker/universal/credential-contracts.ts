@@ -894,6 +894,25 @@ export function normalizeProposalSenderValue(
 }
 
 /**
+ * The sender value for narrowing a live rule. Stricter than a proposal: the
+ * text must be exactly one address, hostname, or person id, because a value
+ * that matches nobody would silently stop the rule.
+ */
+export function normalizeNarrowedEmailSenderValue(
+	kind: NarrowedEmailSender['kind'],
+	value: string,
+) {
+	const text = value.trim().toLowerCase()
+	const normalized = normalizeProposalSenderValue(kind, text)
+	if (!normalized) return null
+	if (kind === 'address') return normalized === text ? normalized : null
+	if (kind === 'domain') {
+		return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(normalized) ? normalized : null
+	}
+	return normalized
+}
+
+/**
  * `sender_kind` plus `sender_value`. Absent params are no sender. A kind
  * without a usable value, or a value without a kind, is an error.
  * `any_authenticated` ignores `sender_value`.

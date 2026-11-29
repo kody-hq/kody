@@ -6,6 +6,7 @@ import {
 	maxCredentialProposalValues,
 	maxCredentialProposalReasonLength,
 	narrowedEmailSenderKinds,
+	normalizeNarrowedEmailSenderValue,
 	normalizeProposalSenderValue,
 } from './credential-contracts.ts'
 const credentialTriggerRefSchema = z
@@ -104,7 +105,7 @@ const enablementActionSchema = z.strictObject({
 			value: z.string(),
 		})
 		.transform((sender, context) => {
-			const value = normalizeProposalSenderValue(sender.kind, sender.value)
+			const value = normalizeNarrowedEmailSenderValue(sender.kind, sender.value)
 			if (!value) {
 				context.addIssue({
 					code: 'custom',

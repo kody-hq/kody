@@ -160,6 +160,10 @@ export function AccountEmailPage({
 	const setMessage = (text: string | null) =>
 		setNotice(text ? { href: currentHref, text } : null)
 	const [deleteArmedId, setDeleteArmedId] = useState<string | null>(null)
+	const [narrowArmed, setNarrowArmed] = useState<{
+		messageId: string
+		enablementId: string
+	} | null>(null)
 	const deleteArmed =
 		deleteArmedId !== null && deleteArmedId === data.selectedMessage?.id
 	const runResendActor = useActorRef(submissionGateState)
@@ -776,6 +780,16 @@ export function AccountEmailPage({
 													? narrowMutation.error.message
 													: null,
 										},
+										narrowArmedId:
+											narrowArmed?.messageId === selectedMessage.id
+												? narrowArmed.enablementId
+												: null,
+										onNarrowArm: (enablementId) =>
+											setNarrowArmed(
+												enablementId
+													? { messageId: selectedMessage.id, enablementId }
+													: null,
+											),
 										onNarrowCatchAll: (rule) => {
 											const enableSender = selectedMessage.enable_sender
 											if (!enableSender || narrowMutation.isPending) return

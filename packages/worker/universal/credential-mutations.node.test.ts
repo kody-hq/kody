@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import {
 	credentialMappingChangesSchema,
 	credentialProposalSchema,
+	packageCredentialChangesSchema,
 } from './credential-mutations.ts'
 import { parseCredentialApprovalQuery } from './credential-contracts.ts'
 
@@ -100,4 +101,32 @@ test('mapping inputs retain the selected webhook endpoint without accepting call
 			],
 		}).success,
 	).toBe(false)
+})
+
+test('narrowing a live email rule accepts only one exact address or hostname', () => {
+	const narrow = (kind: 'address' | 'domain', value: string) =>
+		packageCredentialChangesSchema.safeParse({
+			enablements: [
+				{
+					trigger: { kind: 'subscription', name: 'email.message.received' },
+					state: 'on',
+					enablementId: 'rule-a',
+					narrowTo: { kind, value },
+				},
+			],
+		})
+	const narrowed = (kind: 'address' | 'domain', value: string) =>
+		narrow(kind, value).data?.enablements?.[0]?.narrowTo?.value
+	expect(narrowed('address', ' Ada@Shop.Example ')).toBe('ada@shop.example')
+	expect(narrowed('domain', '@Shop.Example')).toBe('shop.example')
+	for (const [kind, value] of [
+		['domain', 'https://shop.example/orders'],
+		['domain', 'shop.example/orders'],
+		['domain', 'shop.example:443'],
+		['address', 'ada@shop.example, bob@shop.example'],
+		['address', 'Ada <ada@shop.example>'],
+		['address', 'shop.example'],
+	] as const) {
+		expect(narrow(kind, value).success, value).toBe(false)
+	}
 })
