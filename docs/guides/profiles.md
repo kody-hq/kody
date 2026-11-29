@@ -4,7 +4,7 @@ title: Profiles
 summary:
   Give an agent or bot its own scoped identity in an org, with a snapshot of
   your access, an expiry that only shortens, and sub-profiles for the agents it
-  starts. An experiment you turn on at /account/experiments.
+  starts.
 category: platform
 audience: agents
 ---
@@ -20,10 +20,8 @@ holds more than you and its parents hold.
 > [!WATCH] https://www.youtube.com/watch?v=fNMqSD2NB9w Watch: Kody agent
 > profiles: scoped access for every agent
 
-Profiles are an experiment. Turn them on at `/account/experiments` or with
-`experimentSet({ experiment: "profiles", enabled: true })`. You can create,
-list, shorten, and revoke profiles, share packages with them, and mint tokens
-that let an agent act as one (see
+You can create, list, shorten, and revoke profiles, share packages with them,
+and mint tokens that let an agent act as one (see
 [Hand a sub-agent its own token](#hand-a-sub-agent-its-own-token)).
 
 The **Agent profiles** page at `/account/profiles` (or `/@{org}/-/profiles` in a
