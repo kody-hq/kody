@@ -166,7 +166,6 @@ export async function ensureSecretBucketsTestSchema(db: D1Database) {
 			`CREATE TABLE IF NOT EXISTS package_app_authority (
 				package_id TEXT PRIMARY KEY NOT NULL,
 				owner_id TEXT NOT NULL,
-				runs_as_person_id TEXT,
 				published_by_person_id TEXT,
 				publisher_unknown INTEGER NOT NULL DEFAULT 0,
 				updated_at TEXT NOT NULL
