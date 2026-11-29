@@ -14,7 +14,7 @@ const outputSchema = z.object({
 		.int()
 		.nonnegative()
 		.describe(
-			'Live app packages whose Owner-picked runs-as person is not their last publisher. They now act as the publisher.',
+			'Live app packages whose stored runs-as pick is not their last publisher. They switch to acting as the publisher (or fail closed with no publisher) once the pick is removed.',
 		),
 	apps: z
 		.array(
@@ -34,7 +34,7 @@ const outputSchema = z.object({
 					),
 			}),
 		)
-		.describe('One row per switched app, for the migration report.'),
+		.describe('One row per app that switches, for the migration report.'),
 })
 
 export type PackageAppRunsAsMigrationReport = z.infer<typeof outputSchema>
