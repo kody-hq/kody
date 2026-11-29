@@ -80,7 +80,7 @@ const handWrittenSubjectMatches: Record<
 	'package-runtime/package-app-profile.ts': {
 		count: 1,
 		reason:
-			"Profile subject identity (ADR 0103): replaces a package app profile's own grants at publish.",
+			"Profile subject identity (ADR 0104): replaces a package app profile's own grants at publish.",
 	},
 	'profiles/package-grants.ts': {
 		count: 4,

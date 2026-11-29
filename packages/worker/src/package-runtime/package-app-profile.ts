@@ -1,5 +1,5 @@
 /**
- * The hidden profile a package app acts as (ADR 0103). Every app acts as one
+ * The hidden profile a package app acts as (ADR 0104). Every app acts as one
  * profile in its owning org, derived from its publisher: the profile's acting
  * person is the publisher, so it never reaches more than the publisher holds
  * live. Nobody picks or sees it. Publish keeps its grants equal to what the

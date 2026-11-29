@@ -191,7 +191,7 @@ async function loadAuthorizedChain(
 		orgId: caller.orgId,
 		profileId,
 	})
-	// A package app's profile is hidden (ADR 0103): no profile surface reaches it.
+	// A package app's profile is hidden (ADR 0104): no profile surface reaches it.
 	if (chain.length === 0 || chain.some((row) => row.package_app_id)) notFound()
 	if (!canActOnProfile({ actor: caller.actor, targetChain: chain, action })) {
 		// Reading someone else's profile is indistinguishable from a miss.

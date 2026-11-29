@@ -1,5 +1,5 @@
 /**
- * Publish-time half of the package app profile (ADR 0103): the static scan
+ * Publish-time half of the package app profile (ADR 0104): the static scan
  * that may grant access, and the reconcile finalize runs before a version
  * serves. Kept apart from the runtime half so the app runtime does not load
  * the scanner and the capability-set builder.

@@ -52,7 +52,7 @@ Add new steering records to the steering list, not a catch-all numbered dump.
 
 ## Steering list
 
-- [0103: Package apps act as a hidden publisher profile](./0103-package-apps-act-as-a-publisher-profile.md)
+- [0104: Package apps act as a hidden publisher profile](./0104-package-apps-act-as-a-publisher-profile.md)
 
 - [0102: Newsletter consent and a dedicated sender](./0102-whats-new-email.md)
 

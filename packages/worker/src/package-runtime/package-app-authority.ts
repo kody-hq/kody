@@ -159,7 +159,7 @@ export async function loadPackageAppRunsAs(input: {
 type Candidate = {
 	personId: string
 	source: PackageAppRunsAsSource
-	/** Set when the app acts as its hidden profile (ADR 0103). */
+	/** Set when the app acts as its hidden profile (ADR 0104). */
 	profiled?: true
 }
 

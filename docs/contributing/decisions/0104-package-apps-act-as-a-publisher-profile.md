@@ -1,4 +1,4 @@
-# 0103: Package apps act as a hidden profile derived from their publisher
+# 0104: Package apps act as a hidden profile derived from their publisher
 
 - **Status:** accepted (rolling out behind the `profiles` flag)
 - **Date:** 2026-11-28
