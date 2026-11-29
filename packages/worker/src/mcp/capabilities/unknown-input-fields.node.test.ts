@@ -12,6 +12,19 @@ test('only an object schema that drops unknown keys reports its fields', () => {
 		'package_id',
 	])
 	expect(knownInputFields(z.object({ a: z.string() }).strict())).toBeNull()
+	expect(
+		knownInputFields(
+			z.intersection(
+				z.object({ org: z.string() }).refine(() => true),
+				z.object({ reason: z.string(), org: z.string() }),
+			),
+		),
+	).toEqual(['org', 'reason'])
+	expect(
+		knownInputFields(
+			z.intersection(z.object({ a: z.string() }), z.looseObject({})),
+		),
+	).toBeNull()
 	expect(knownInputFields(z.looseObject({ a: z.string() }))).toBeNull()
 	expect(
 		knownInputFields(z.object({ a: z.string() }).catchall(z.string())),

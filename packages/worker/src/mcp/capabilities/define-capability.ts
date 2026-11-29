@@ -62,9 +62,11 @@ export function defineCapability<
 		assertKodyRuntimeIdentifier('capability', definition.name)
 	}
 	const inputParser = createSchemaParser(definition.inputSchema)
-	let knownInputFieldsMemo: Array<string> | null | undefined
+	let knownInputFieldsMemo: { fields: Array<string> | null } | undefined
 	const inputFields = () =>
-		(knownInputFieldsMemo ??= knownInputFields(definition.inputSchema))
+		(knownInputFieldsMemo ??= {
+			fields: knownInputFields(definition.inputSchema),
+		}).fields
 	const outputParser = definition.outputSchema
 		? createSchemaParser(definition.outputSchema)
 		: null
@@ -341,6 +343,10 @@ function livePersonMode(
  * only read-only and admin capabilities reject them; the rest still drop
  * them and log the field names as `ignoredInputFields` on the `mcp-event`
  * line, so callers that send extras can be found first (kody-hq/kody#4337).
+ *
+ * Remove when: 2026-12-14 (America/Denver) has passed. Delete this date,
+ * `capabilityRejectsUnknownInputFields`, and `ignoredInputFields`, and reject
+ * unknown fields on every capability.
  */
 export const unknownInputFieldsRejectedEverywhereDate = '2026-12-14'
 const unknownInputFieldsRejectedEverywhereAt = Date.parse(

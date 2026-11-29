@@ -9,10 +9,20 @@ import { z } from 'zod'
 import type { CapabilitySchemaDefinition } from './types.ts'
 
 /**
- * The fields of a Zod object schema that drops unknown keys, or null for
- * any other schema (strict and passthrough objects decide for themselves).
+ * The fields of a Zod object schema that drops unknown keys (or of an
+ * intersection of such objects), or null for any other schema (strict and
+ * passthrough objects decide for themselves).
  */
-export function knownInputFields(schema: CapabilitySchemaDefinition) {
+export function knownInputFields(
+	schema: CapabilitySchemaDefinition,
+): Array<string> | null {
+	if (schema instanceof z.ZodIntersection) {
+		const { left, right } = schema._zod.def
+		const leftFields = knownInputFields(left as z.ZodType)
+		const rightFields = knownInputFields(right as z.ZodType)
+		if (!leftFields || !rightFields) return null
+		return [...new Set([...leftFields, ...rightFields])]
+	}
 	if (!(schema instanceof z.ZodObject)) return null
 	const { shape, catchall } = schema._zod.def
 	if (catchall) return null

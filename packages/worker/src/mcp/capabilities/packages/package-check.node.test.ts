@@ -114,7 +114,10 @@ test('packageCheck with an inline tree is refused with upgrade_required and the 
 	const { env, head } = setup()
 	const error = await packageCheckCapability
 		.handler(
-			{ files: { 'package.json': '{}' } },
+			{
+				files: { 'package.json': '{}' },
+				binary_contents: { 'logo.png': 'AAAA' },
+			},
 			{ env, callerContext: callerContext() },
 		)
 		.catch((caught: unknown) => caught)

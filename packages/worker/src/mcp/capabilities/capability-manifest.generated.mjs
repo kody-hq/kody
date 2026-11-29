@@ -61333,7 +61333,7 @@ export const capabilityManifest = {
 								"description": "Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`."
 							}
 						},
-						"additionalProperties": false
+						"additionalProperties": {}
 					},
 					"outputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -61373,7 +61373,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageCheckInput = {\n\t/** Id returned by `POST /v1/packages/check-uploads` for the uploaded tree. Required. */\n\tupload_id?: string\n\t/** Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`. */\n\tfiles?: unknown\n}",
+					"inputTypeDefinition": "type PackageCheckInput = {\n\t/** Id returned by `POST /v1/packages/check-uploads` for the uploaded tree. Required. */\n\tupload_id?: string\n\t/** Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`. */\n\tfiles?: unknown\n\t[key: string]: unknown\n}",
 					"outputTypeDefinition": "type PackageCheckOutput = {\n\tstatus: \"dispatched\"\n\t/** Poll with packageRunResult({ workflow_id }). */\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n}"
 				},
 				{
