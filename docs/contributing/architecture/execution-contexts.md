@@ -562,7 +562,9 @@ preview (see the TEST ONLY rule below).
   the chain, or Kody cloud), and metadata lists the dropped context as a `lost`
   attempt. With no later target the run ends `execution_context_lost`. A run
   that may have started (the daemon said `run.ready`, or it is an older daemon
-  that starts on `run.commit`) is never sent anywhere else.
+  that starts on `run.commit`) is never sent anywhere else. A queued run has no
+  waiting caller to send it anywhere, so Kody commits it without `startAck`: the
+  daemon starts it on `run.commit`, and a drop records the loss.
 - A daemon runs up to `--max-concurrent` runs at once (or
   `KODY_CONTEXT_MAX_CONCURRENT`; default 2, max 8), capped by the grant's
   `limits.maxConcurrent`. It advertises that number in `capabilities` and in

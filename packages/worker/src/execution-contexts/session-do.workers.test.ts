@@ -10,6 +10,7 @@ import {
 	ecpDefaultGrant,
 	ecpHttpSignaturePrefix,
 	ecpPingFrame,
+	ecpLostAfterDeadlineMs,
 	ecpRunReadyWindowMs,
 	ecpRunStartAckFeature,
 	importEd25519PrivateKey,
@@ -576,7 +577,9 @@ test('an unanswered run offer reads the context offline until its next heartbeat
 test('a run queued behind an unanswered offer is rechecked soon and redispatched once heartbeats resume', async () => {
 	const ecid = 'ec_unanswered_queue'
 	await seedRunnableContext(ecid)
-	const { stub, next, send, ws } = await connect(ecid)
+	const { stub, next, send, ws } = await connect(ecid, {
+		capabilities: { features: [ecpRunStartAckFeature] },
+	})
 	expect(
 		await stub.dispatch({
 			request: { ...runRequest('run_asleep'), acceptBy: Date.now() + 100 },
@@ -615,9 +618,22 @@ test('a run queued behind an unanswered offer is rechecked soon and redispatched
 	expect(offered.body).toMatchObject({ runId: 'run_waiting' })
 	await send('run.accept', { runId: 'run_waiting' }, { re: offered.seq })
 	await drained
-	expect((await next('run.commit')).body.runId).toBe('run_waiting')
+	// A queued run has no waiting caller to send it elsewhere, so there is
+	// no startAck: the daemon starts on run.commit and a drop records the loss.
+	expect((await next('run.commit')).body).toEqual({ runId: 'run_waiting' })
 	expect(await stub.listQueued()).toEqual([])
 	ws.close()
+	await runInDurableObject(stub, async (instance, state) => {
+		state.storage.sql.exec(
+			`UPDATE runs SET deadline = ? WHERE run_id = 'run_waiting'`,
+			Date.now() - ecpLostAfterDeadlineMs - 1,
+		)
+		await instance.alarm()
+	})
+	expect(await stub.awaitResult({ runId: 'run_waiting', waitMs: 0 })).toEqual({
+		state: 'lost',
+		mayHaveStarted: true,
+	})
 }, 60_000)
 
 test('runs awaiting the daemon hold a slot, so a third concurrent dispatch at maxConcurrent 2 is busy', async () => {
@@ -1187,23 +1203,6 @@ test('a daemon that confirms it is ready starts on run.start, and a run it never
 	})
 	await send('run.ready', { runId: 'run_slow' })
 	expect((await next('run.abort')).body).toEqual({ runId: 'run_slow' })
-
-	// A run nobody waits on starts on run.commit, so its loss is recorded here.
-	const unattended = stub.dispatch({
-		request: runRequest('run_unattended'),
-		lease: lease(ecid, 'run_unattended'),
-		runRecord: null,
-		position: 1,
-		unattended: true,
-	})
-	const unattendedRequest = await next('run.request')
-	await send(
-		'run.accept',
-		{ runId: 'run_unattended' },
-		{ re: unattendedRequest.seq },
-	)
-	expect((await unattended).outcome).toBe('committed')
-	expect((await next('run.commit')).body).toEqual({ runId: 'run_unattended' })
 
 	// A run.ready after the window is refused even before the alarm runs.
 	await commit('run_late')
