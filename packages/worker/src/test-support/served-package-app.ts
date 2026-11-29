@@ -3,6 +3,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import { env } from 'cloudflare:workers'
 import { expect } from 'vitest'
@@ -248,29 +249,33 @@ export async function setupServedPackageApp(input: {
 			scopes: ReadonlyArray<string>
 		} | null
 	}) {
-		const callerContext = await createPackageAppCallerContext({
-			baseUrl: 'https://kody.dev',
-			owner,
-			visitor: input.visitor,
-			packageId: savedPackage.id,
-		})
-		const appWorker = await buildPackageAppWorker({
-			env,
-			baseUrl: 'https://kody.dev',
-			userId: owner.userId,
-			surface: 'app_fetch',
-			savedPackage,
-			source,
-			sourceFiles,
-			waitUntil: (promise) => {
-				void promise.catch(() => {})
-			},
-			runtime: {
-				callerContext,
-				servingUsername: appSlug,
-				executorVisit: input.executorVisit ?? null,
-			},
-		})
+		const callerContext = await runEdge(
+			createPackageAppCallerContext({
+				baseUrl: 'https://kody.dev',
+				owner,
+				visitor: input.visitor,
+				packageId: savedPackage.id,
+			}),
+		)
+		const appWorker = await runEdge(
+			buildPackageAppWorker({
+				env,
+				baseUrl: 'https://kody.dev',
+				userId: owner.userId,
+				surface: 'app_fetch',
+				savedPackage,
+				source,
+				sourceFiles,
+				waitUntil: (promise) => {
+					void promise.catch(() => {})
+				},
+				runtime: {
+					callerContext,
+					servingUsername: appSlug,
+					executorVisit: input.executorVisit ?? null,
+				},
+			}),
+		)
 		const inbound = new Request(`https://${appSlug}.packages.isolated.test/`, {
 			headers: input.inboundHeaders,
 		})

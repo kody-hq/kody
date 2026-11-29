@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { runInNewContext } from 'node:vm'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -153,7 +154,9 @@ async function userFor(person: Person, orgSlug: string) {
 		email: `${person}@example.com`,
 		displayName: person,
 	}
-	const orgBinding = await loadOrgBindingForSlug(env.APP_DB, personId, orgSlug)
+	const orgBinding = await runEdge(
+		loadOrgBindingForSlug(env.APP_DB, personId, orgSlug),
+	)
 	if (!orgBinding) throw new Error(`${person} cannot reach ${orgSlug}`)
 	return {
 		sessionUserId: String(id),
@@ -191,15 +194,17 @@ async function checkout(
 	orgSlug: string,
 	body: { interval: 'month' | 'year'; promoCode?: string },
 ) {
-	const response = await startWebsiteCheckout({
-		env,
-		request: new Request(`https://example.com/@${orgSlug}/-/billing`, {
-			method: 'POST',
+	const response = await runEdge(
+		startWebsiteCheckout({
+			env,
+			request: new Request(`https://example.com/@${orgSlug}/-/billing`, {
+				method: 'POST',
+			}),
+			user: await userFor(person, orgSlug),
+			orgSlug,
+			body: { plan: 'pro', ...body },
 		}),
-		user: await userFor(person, orgSlug),
-		orgSlug,
-		body: { plan: 'pro', ...body },
-	})
+	)
 	const session = mocks.createCheckoutSession.mock.lastCall?.[1] as
 		| { priceId: string; promotionCodeId?: string }
 		| undefined

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { vi } from 'vitest'
 import type { Workspace } from '@cloudflare/shell'
 import type isomorphicGit from 'isomorphic-git'
@@ -255,30 +256,30 @@ export const repoSessionMockModule = (() => {
 		})),
 		isPublishedPackageArtifactBuiltForCommit: vi.fn<
 			typeof publishedBundleArtifactsModule.isPublishedPackageArtifactBuiltForCommit
-		>(async () => false),
+		>(() => Effect.succeed(false)),
 		loadPublishedBundleArtifactsForPackageTargets: vi.fn<
 			typeof publishedBundleArtifactsModule.loadPublishedBundleArtifactsForPackageTargets
-		>(async () => new Map()),
+		>(() => Effect.succeed(new Map())),
 		publishedBundleArtifactForPackageTarget: vi.fn<
 			typeof publishedBundleArtifactsModule.publishedBundleArtifactForPackageTarget
 		>(() => null),
 		persistPublishedPackageArtifactTarget: vi.fn<
 			typeof publishedBundleArtifactsModule.persistPublishedPackageArtifactTarget
-		>(async () => 'kv:artifact'),
+		>(() => Effect.succeed('kv:artifact')),
 		deletePublishedArtifactsForSource: vi.fn<
 			typeof publishedBundleArtifactsModule.deletePublishedArtifactsForSource
-		>(async () => undefined),
+		>(() => Effect.void),
 		registerStorageBucketAndWait: vi.fn<
 			typeof storageBucketsModule.registerStorageBucketAndWait
-		>(async () => undefined),
+		>(() => Effect.void),
 		maybeRefreshStorageBucketEstimate:
 			vi.fn<typeof storageBucketsModule.maybeRefreshStorageBucketEstimate>(),
 		deleteStorageBucketInventory: vi.fn<
 			typeof storageBucketsModule.deleteStorageBucketInventory
-		>(async () => true),
+		>(() => Effect.succeed(true)),
 		storageBucketInventoryExists: vi.fn<
 			typeof storageBucketsModule.storageBucketInventoryExists
-		>(async () => false),
+		>(() => Effect.succeed(false)),
 		getSavedPackageById: vi.fn(
 			async (
 				..._args: Parameters<typeof savedPackageRepoModule.getSavedPackageById>
@@ -373,12 +374,16 @@ export function restoreRepoSessionMockBaseline() {
 	mocks.maybeRefreshStorageBucketEstimate.mockClear()
 	mocks.deleteStorageBucketInventory.mockClear()
 	mocks.storageBucketInventoryExists.mockClear()
-	mocks.storageBucketInventoryExists.mockResolvedValue(false)
-	mocks.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(false)
-	mocks.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
-		new Map(),
+	mocks.storageBucketInventoryExists.mockReturnValue(Effect.succeed(false))
+	mocks.isPublishedPackageArtifactBuiltForCommit.mockReturnValue(
+		Effect.succeed(false),
 	)
-	mocks.publishedBundleArtifactForPackageTarget.mockReturnValue(null)
+	mocks.loadPublishedBundleArtifactsForPackageTargets.mockReturnValue(
+		Effect.succeed(new Map()),
+	)
+	mocks.publishedBundleArtifactForPackageTarget.mockReturnValue(
+		Effect.succeed(null),
+	)
 
 	mocks.workspaceExists.mockResolvedValue(false)
 	mocks.workspaceStat.mockResolvedValue(null)
@@ -387,8 +392,8 @@ export function restoreRepoSessionMockBaseline() {
 		if (text == null) return null
 		return new TextEncoder().encode(text)
 	})
-	mocks.cloneExternalPublishWorkspace.mockImplementation(async () =>
-		createExternalClone(gitState.headCommit),
+	mocks.cloneExternalPublishWorkspace.mockImplementation(() =>
+		Effect.succeed(createExternalClone(gitState.headCommit)),
 	)
 	mocks.rawResolveRef.mockImplementation(async () => gitState.headCommit)
 	mocks.rawFetch.mockImplementation(async () => ({
@@ -419,10 +424,12 @@ export function restoreRepoSessionMockBaseline() {
 		}
 		return { ok: true, error: null, refs: {} }
 	})
-	mocks.listArtifactServerRefs.mockImplementation(async (input) =>
-		[...gitState.remoteRefs.entries()]
-			.filter(([ref]) => !input.prefix || ref.startsWith(input.prefix))
-			.map(([ref, oid]) => ({ ref, oid })),
+	mocks.listArtifactServerRefs.mockImplementation((input) =>
+		Effect.succeed(
+			[...gitState.remoteRefs.entries()]
+				.filter(([ref]) => !input.prefix || ref.startsWith(input.prefix))
+				.map(([ref, oid]) => ({ ref, oid })),
+		),
 	)
 	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue({
 		info: vi.fn(async () => ({
@@ -589,16 +596,16 @@ export function stubPackageSourceForOpenSession({
 			: vi.fn(),
 	})
 	if (headCommit === null) {
-		repoSessionMockModule.resolveArtifactDefaultBranchHead.mockResolvedValueOnce(
-			null,
+		repoSessionMockModule.resolveArtifactDefaultBranchHead.mockReturnValueOnce(
+			Effect.succeed(null),
 		)
 	} else {
-		repoSessionMockModule.resolveArtifactDefaultBranchHead.mockResolvedValueOnce(
-			{
+		repoSessionMockModule.resolveArtifactDefaultBranchHead.mockReturnValueOnce(
+			Effect.succeed({
 				defaultBranch,
 				commit: headCommit,
 				remote,
-			},
+			}),
 		)
 	}
 	return { remote }
@@ -622,7 +629,7 @@ export function sessionRow(overrides: Record<string, unknown> = {}) {
 export function setCommonSessionFixtures() {
 	restoreRepoSessionMockBaseline()
 	// Callers auto-mock package-app-authority.ts.
-	vi.mocked(packageAppProfileIsCurrent).mockResolvedValue(true)
+	vi.mocked(packageAppProfileIsCurrent).mockReturnValue(Effect.succeed(true))
 	repoSessionMockModule.getRepoSessionById.mockResolvedValue(sessionRow())
 	repoSessionMockModule.getEntitySourceById.mockResolvedValue({
 		id: 'source-1',

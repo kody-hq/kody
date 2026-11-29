@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { decryptSecretValue, encryptSecretValue } from '#mcp/secrets/crypto.ts'
@@ -120,10 +119,10 @@ export const prepareVaultItemRead = Effect.fn(
 )(function* (
 	call: ResolverCall<CredentialTargetFor<'client-key'>>,
 	found: StoredCredential,
-	readStoredValue: () => Promise<string>,
+	readStoredValue: () => Effect.Effect<string, unknown>,
 ): Effect.fn.Return<() => Effect.Effect<string, unknown>, unknown> {
 	const config = readVaultItemConfig(found.configJson)
-	if (!config) return () => legacy('readStoredValue', readStoredValue)
+	if (!config) return readStoredValue
 	const { input, credential } = call
 	const request = input.actor
 	const packageId = credential.attestedPackageId

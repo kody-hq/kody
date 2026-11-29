@@ -28,7 +28,7 @@ export const readAdminFileQuota = Effect.fn(
 	'file-storage-quotas.readAdminFileQuota',
 )(function* (env: Env, target?: string) {
 	const orgId = target ? yield* liveOrgId(env.APP_DB, target) : undefined
-	return readFileStorageQuota(
+	return yield* readFileStorageQuota(
 		env.APP_DB,
 		Number(env.FILES_INCLUDED_BYTES ?? 0),
 		orgId,
@@ -55,7 +55,11 @@ export const updateAdminFileQuota = Effect.fn(
 	const fallback = Number(env.FILES_INCLUDED_BYTES ?? 0)
 	const orgId = target ? yield* liveOrgId(db, target) : undefined
 	if (orgId) {
-		const { overrideBytes: previous } = yield* readFileStorageQuota(db, fallback, orgId)
+		const { overrideBytes: previous } = yield* readFileStorageQuota(
+			db,
+			fallback,
+			orgId,
+		)
 		const statement =
 			bytes === null
 				? db
@@ -69,23 +73,23 @@ export const updateAdminFileQuota = Effect.fn(
 				WHERE included_bytes != excluded.included_bytes`)
 						.bind(orgId, bytes)
 		yield* runAppDbBatchWithOrgAudit({
-				appDb: db,
-				audit: orgAuditWriterFromRequest(env, actor.request),
-				statements: [statement],
-				onlyIfChanged: true,
-				event: {
-					orgId,
-					action:
-						bytes === null
-							? orgLimitOverrideAuditActions.removed
-							: previous === null
-								? orgLimitOverrideAuditActions.set
-								: orgLimitOverrideAuditActions.changed,
-					resourceType: 'limit_override',
-					resourceId: 'file_storage_bytes',
-					details: { previous, next: bytes, reason },
-				},
-			})
+			appDb: db,
+			audit: orgAuditWriterFromRequest(env, actor.request),
+			statements: [statement],
+			onlyIfChanged: true,
+			event: {
+				orgId,
+				action:
+					bytes === null
+						? orgLimitOverrideAuditActions.removed
+						: previous === null
+							? orgLimitOverrideAuditActions.set
+							: orgLimitOverrideAuditActions.changed,
+				resourceType: 'limit_override',
+				resourceId: 'file_storage_bytes',
+				details: { previous, next: bytes, reason },
+			},
+		})
 	} else {
 		if (bytes === null) throw new Error('Enter a default quota.')
 		const { meta } = yield* d1('file-storage-quotas.updateAdminFileQuota', () =>
@@ -98,15 +102,15 @@ export const updateAdminFileQuota = Effect.fn(
 		)
 		if (meta.changes) {
 			yield* logAuditEvent({
-					db: env.AUDIT_DB,
-					category: 'admin',
-					action: 'file_storage_default_quota_changed',
-					result: 'success',
-					email: actor.email,
-					path: '/admin/orgs',
-					reason: JSON.stringify({ bytes, reason }),
-				})
+				db: env.AUDIT_DB,
+				category: 'admin',
+				action: 'file_storage_default_quota_changed',
+				result: 'success',
+				email: actor.email,
+				path: '/admin/orgs',
+				reason: JSON.stringify({ bytes, reason }),
+			})
 		}
 	}
-	return readFileStorageQuota(db, fallback, orgId)
+	return yield* readFileStorageQuota(db, fallback, orgId)
 })

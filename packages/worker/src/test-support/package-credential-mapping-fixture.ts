@@ -3,6 +3,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { vi, type Mock } from 'vitest'
 import { saveSecret } from '#mcp/secrets/service.ts'
@@ -201,10 +202,12 @@ export async function setupPackageCredentialMappingFixture(input: {
 		null,
 		{ stamp: false },
 	)
-	const savedPackage = (await getSavedPackageById(db, {
-		userId: acmeId,
-		packageId,
-	}))!
+	const savedPackage = (await runEdge(
+		getSavedPackageById(db, {
+			userId: acmeId,
+			packageId,
+		}),
+	))!
 	const grantPackageUse = async (person: MappingFixturePerson) => {
 		await upsertGrant({
 			db,

@@ -1,4 +1,6 @@
 import { expect, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 
 const { renderStart } = vi.hoisted(() => ({
 	renderStart: vi.fn(
@@ -88,7 +90,9 @@ test('Start preserves each provider binding object across overlapping requests',
 test('documents report the ssr phase and loader phases in Server-Timing', async () => {
 	const { recordServerTiming } = await import('../src/request-context.ts')
 	renderStart.mockImplementationOnce(async (request: Request) => {
-		await recordServerTiming('session', async () => null, request)
+		await runEdge(
+			recordServerTiming('session', () => Effect.succeed(null), request),
+		)
 		return new Response('<html></html>', {
 			headers: { 'Content-Type': 'text/html' },
 		})

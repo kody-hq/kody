@@ -27,7 +27,6 @@ import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import {
 	parseJsonText,
 	reportHandledError,
@@ -354,19 +353,11 @@ export const persistUploadedPublishBuild = Effect.fn(
 							input.env.APP_DB,
 							input.userId,
 						).pipe(
-							// effect-migration: needs packages/worker/src/package-runtime/package-wasm-flag.ts:isPackageWasmModulesEnabledForOwner yield the converted flag lookup and handle its failure
-							Effect.flatMap((allowed) =>
-								(Effect.isEffect(allowed)
-									? allowed
-									: Effect.succeed(allowed)
-								).pipe(
-									recoverThrown((error) =>
-										Effect.sync(() => {
-											reportHandledError('package_wasm_modules_flag', error)
-											return false
-										}),
-									),
-								),
+							Effect.catch((error) =>
+								Effect.sync(() => {
+									reportHandledError('package_wasm_modules_flag', error)
+									return false
+								}),
 							),
 							Effect.tap((allowed) =>
 								Effect.sync(() => {

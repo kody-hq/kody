@@ -94,7 +94,7 @@ export const durableObject = <A>(
 
 export const http = (
 	operation: string,
-	input: RequestInfo | URL,
+	input: Request | string | URL,
 	init?: RequestInit,
 ): Effect.Effect<Response, OutboundCallError> =>
 	withDeadline('http', operation, (signal) => fetch(input, { ...init, signal }))

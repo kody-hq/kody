@@ -1,4 +1,5 @@
 import { vi } from 'vitest'
+import * as Effect from 'effect/Effect'
 import * as secretService from '#mcp/secrets/service.ts'
 
 /**
@@ -10,9 +11,12 @@ import * as secretService from '#mcp/secrets/service.ts'
 export function lookupSecretsThroughResolveSecret() {
 	return vi
 		.spyOn(secretService, 'findSecretForUse')
-		.mockImplementation(async (input) => {
-			const resolved = await secretService.resolveSecret(input)
-			const { value: _value, ...found } = resolved
-			return { found, readValue: async () => resolved }
-		})
+		.mockImplementation((input) =>
+			secretService.resolveSecret(input).pipe(
+				Effect.map((resolved) => {
+					const { value: _value, ...found } = resolved
+					return { found, readValue: () => Effect.succeed(resolved) }
+				}),
+			),
+		)
 }

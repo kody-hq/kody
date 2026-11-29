@@ -48,7 +48,11 @@ export const withProtocolAccountWriteLease = Effect.fn(
 			{ timeout: Infinity },
 		).pipe(Effect.mapError(outboundCause))
 	}
-	return yield* withAccountRequestWriteLease(request, env, next)
+	return yield* withAccountRequestWriteLease(request, env, () =>
+		outbound('account-write-lease-middleware.next', () => next(), {
+			timeout: Infinity,
+		}).pipe(Effect.mapError(outboundCause)),
+	)
 })
 
 /** Share deletion fencing between explicit native writes and HTTP protocols. */
@@ -57,17 +61,12 @@ export const withAccountRequestWriteLease = Effect.fn(
 )(function* <T>(
 	request: Request,
 	env: Env,
-	write: () => Promise<T>,
+	write: () => Effect.Effect<T, unknown>,
 ): Effect.fn.Return<T | Response, unknown> {
 	const url = new URL(request.url)
 	const auth = yield* loadResolvedRequestAuth(request, env)
 	const { user } = auth
-	if (!user)
-		return yield* outbound(
-			'account-write-lease-middleware.write',
-			() => write(),
-			{ timeout: Infinity },
-		).pipe(Effect.mapError(outboundCause))
+	if (!user) return yield* write()
 	if (user.accountDeleting) return accountDeletingResponse(409)
 	if (url.pathname.startsWith('/account/')) {
 		const held = yield* guestHoldWriteError({
@@ -84,10 +83,7 @@ export const withAccountRequestWriteLease = Effect.fn(
 			stableUserId: personalOrgIdForPerson(user.mcpUser),
 			holder: `web:${request.method} ${url.pathname}`,
 			env,
-			write: () =>
-				outbound('account-write-lease-middleware.write', write, {
-					timeout: Infinity,
-				}).pipe(Effect.mapError(outboundCause)),
+			write,
 		})
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
