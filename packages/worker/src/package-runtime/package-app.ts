@@ -4696,7 +4696,10 @@ export async function buildPackageAppWorker(input: {
 				}
 			},
 		})
-		await assertWorkerModulesWasmAllowed(input.env, build.template.options.modules)
+		await assertWorkerModulesWasmAllowed(
+			input.env,
+			build.template.options.modules,
+		)
 		// Acquire the request-bound stub before claiming the day. A failed
 		// `APP_LOADER.get()` must not persist a (day, workerId) that a retry
 		// would then skip without a `dynamic_worker_day` event. The loopback
