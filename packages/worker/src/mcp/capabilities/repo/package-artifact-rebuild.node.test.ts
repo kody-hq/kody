@@ -1,17 +1,23 @@
 import * as Effect from 'effect/Effect'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	type OwnerId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as IsolatedArtifactRebuildModule from '#worker/repo/isolated-artifact-rebuild.ts'
 
-import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
-
 vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 	const { advanceEntitySourceServingCommit } =
 		await import('#worker/repo/entity-sources.ts')
 	return {
-		advanceServingCommit: (input: Parameters<typeof advanceServingCommit>[0]) =>
+		advanceServingCommit: (input: {
+			env: Env
+			sourceId: string
+			userId: OwnerId
+			commit: string
+		}) =>
 			advanceEntitySourceServingCommit(input.env.APP_DB, {
 				id: input.sourceId,
 				userId: input.userId,
@@ -97,8 +103,8 @@ const isolatedEnv = {
 } as unknown as Env
 
 beforeEach(() => {
-	mockModule.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
-		new Map(),
+	mockModule.loadPublishedBundleArtifactsForPackageTargets.mockReturnValue(
+		Effect.succeed(new Map()),
 	)
 	mockModule.publishedBundleArtifactForPackageTarget.mockImplementation(
 		(input: {
@@ -128,10 +134,14 @@ function setup({
 	stageKey?: string | null
 } = {}) {
 	for (const mock of Object.values(mockModule)) mock.mockReset()
-	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(false)
-	mockModule.reusePublishedPackageArtifactIfUnchanged.mockResolvedValue(false)
-	mockModule.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
-		new Map(),
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockReturnValue(
+		Effect.succeed(false),
+	)
+	mockModule.reusePublishedPackageArtifactIfUnchanged.mockReturnValue(
+		Effect.succeed(false),
+	)
+	mockModule.loadPublishedBundleArtifactsForPackageTargets.mockReturnValue(
+		Effect.succeed(new Map()),
 	)
 	mockModule.publishedBundleArtifactForPackageTarget.mockImplementation(
 		(input: {
@@ -290,7 +300,9 @@ test('isolated rebuild skips already-built or unchanged targets and does not sta
 	}
 
 	const { run, discard } = setup()
-	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockReturnValue(
+		Effect.succeed(true),
+	)
 
 	const alreadyCurrent = await rebuild()
 
@@ -306,7 +318,9 @@ test('isolated rebuild skips already-built or unchanged targets and does not sta
 	// already_published.artifacts_rebuilt stays truthful.
 	const reusedTargets = sampleTargets.slice(0, 3)
 	setup({ targets: reusedTargets })
-	mockModule.reusePublishedPackageArtifactIfUnchanged.mockResolvedValue(true)
+	mockModule.reusePublishedPackageArtifactIfUnchanged.mockReturnValue(
+		Effect.succeed(true),
+	)
 	expect(await rebuild({ publishedCommit: 'commit-2' })).toEqual({
 		rebuiltTargetCount: 3,
 	})
@@ -315,7 +329,9 @@ test('isolated rebuild skips already-built or unchanged targets and does not sta
 
 test('force rebuilds already-built targets so already_published can repair stale same-commit artifacts', async () => {
 	const { run, discard } = setup()
-	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockReturnValue(
+		Effect.succeed(true),
+	)
 
 	await rebuild({ force: true })
 

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -89,21 +90,23 @@ function createContext() {
 }
 
 test('mcp-server tool and availability failures throw McpCallerError', async () => {
-	mocks.assertCanUseMcpServer.mockResolvedValue(undefined)
+	mocks.assertCanUseMcpServer.mockReturnValue(Effect.succeed(undefined))
 	mocks.callTool.mockRejectedValueOnce(
 		new Error(
 			"ProtocolError: Structured content does not match the tool's output schema",
 		),
 	)
-	mocks.getMcpServerStatus.mockResolvedValueOnce({
-		state: 'ready',
-		serverId: 'server-1',
-		name: 'supermemory',
-		ready: true,
-		toolCount: 1,
-		message: 'connected',
-		error: null,
-	})
+	mocks.getMcpServerStatus.mockReturnValueOnce(
+		Effect.succeed({
+			state: 'ready',
+			serverId: 'server-1',
+			name: 'supermemory',
+			ready: true,
+			toolCount: 1,
+			message: 'connected',
+			error: null,
+		}),
+	)
 
 	const synthesized = synthesizeMcpServerToolDomain({
 		ref,
@@ -126,15 +129,17 @@ test('mcp-server tool and availability failures throw McpCallerError', async () 
 	expect((protocolError as Error).message).toContain('Structured content')
 
 	mocks.callTool.mockRejectedValueOnce(new Error('fetch failed'))
-	mocks.getMcpServerStatus.mockResolvedValueOnce({
-		state: 'disconnected',
-		serverId: 'server-1',
-		name: 'supermemory',
-		ready: false,
-		toolCount: 0,
-		message: 'The MCP server "supermemory" is not connected.',
-		error: null,
-	})
+	mocks.getMcpServerStatus.mockReturnValueOnce(
+		Effect.succeed({
+			state: 'disconnected',
+			serverId: 'server-1',
+			name: 'supermemory',
+			ready: false,
+			toolCount: 0,
+			message: 'The MCP server "supermemory" is not connected.',
+			error: null,
+		}),
+	)
 
 	const disconnected = await runCapabilityEffect(
 		capability!.handler({}, createContext()),
@@ -146,8 +151,8 @@ test('mcp-server tool and availability failures throw McpCallerError', async () 
 	expect(disconnected).toBeInstanceOf(McpCallerError)
 	expect((disconnected as Error).message).toMatch(/not connected/)
 
-	mocks.assertCanUseMcpServer.mockRejectedValueOnce(
-		new McpCallerError('package-locked'),
+	mocks.assertCanUseMcpServer.mockReturnValueOnce(
+		Effect.fail(new McpCallerError('package-locked')),
 	)
 	const denied = await runCapabilityEffect(
 		capability!.handler({}, createContext()),

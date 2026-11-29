@@ -132,10 +132,12 @@ test('credential supplier report skips a failed package and advances the page cu
 		sourceId: `source-${id}`,
 	})
 	packageSourceMocks.listSavedPackagesPage
-		.mockResolvedValueOnce([savedPackage('failed'), savedPackage('next')])
+		.mockReturnValueOnce(
+			Effect.succeed([savedPackage('failed'), savedPackage('next')]),
+		)
 		.mockResolvedValueOnce([savedPackage('next')])
 	packageSourceMocks.loadPackageSourceBySourceId
-		.mockRejectedValueOnce(new Error('source unavailable'))
+		.mockReturnValueOnce(Effect.fail(new Error('source unavailable')))
 		.mockResolvedValueOnce({
 			files: {
 				'package.json': JSON.stringify({
@@ -170,21 +172,23 @@ test('credential supplier report skips a failed package and advances the page cu
 test('credential supplier mapping queries chunk need keys for D1 parameter limits', async () => {
 	packageSourceMocks.listSavedPackagesPage.mockReset()
 	packageSourceMocks.loadPackageSourceBySourceId.mockReset()
-	packageSourceMocks.listSavedPackagesPage.mockResolvedValueOnce([
-		{ id: 'pkg', userId: 'owner', sourceId: 'source' },
-	])
+	packageSourceMocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([{ id: 'pkg', userId: 'owner', sourceId: 'source' }]),
+	)
 	const credentials = Object.fromEntries(
 		Array.from({ length: 120 }, (_, index) => [
 			`need-${index}`,
 			{ ownerCredentialForVisitors: true },
 		]),
 	)
-	packageSourceMocks.loadPackageSourceBySourceId.mockResolvedValueOnce({
-		files: {
-			'package.json': JSON.stringify({ kody: { credentials } }),
-		},
-		source: { manifest_path: 'package.json' },
-	})
+	packageSourceMocks.loadPackageSourceBySourceId.mockReturnValueOnce(
+		Effect.succeed({
+			files: {
+				'package.json': JSON.stringify({ kody: { credentials } }),
+			},
+			source: { manifest_path: 'package.json' },
+		}),
+	)
 	const boundCounts: Array<number> = []
 	const db = {
 		prepare() {

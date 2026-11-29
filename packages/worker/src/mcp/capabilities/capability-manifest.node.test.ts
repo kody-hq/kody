@@ -1,4 +1,3 @@
-// effect-migration: blocked searchUnified still derives its registry type from the old Promise signature outside S04.
 import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { writeFile } from 'node:fs/promises'
@@ -187,6 +186,7 @@ test('search returns the same results from the manifest registry', async () => {
 			env: {} as Env,
 			query,
 			limit: 10,
+			// effect-migration: needs packages/worker/src/mcp/tools/search-core.ts:searchUnified to accept the resolved registry rather than Effect
 			registry,
 			optionalRows: {
 				packageRows: [],

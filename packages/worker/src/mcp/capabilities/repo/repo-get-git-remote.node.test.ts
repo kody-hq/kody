@@ -138,14 +138,18 @@ function mockRepoRemote() {
 			},
 		}),
 	)
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		oid: 'commit-1',
-	})
-	mockModule.resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: vi.fn(async () => ({ remote, defaultBranch: 'main' })),
-		createToken,
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			oid: 'commit-1',
+		}),
+	)
+	mockModule.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: vi.fn(async () => ({ remote, defaultBranch: 'main' })),
+			createToken,
+		}),
+	)
 	return { createToken, remote }
 }
 
@@ -159,7 +163,7 @@ async function getRemote(
 		scopes?: Array<OrgPermission> | null
 	},
 ) {
-	mockModule.computeEffectivePermissions.mockResolvedValue(access)
+	mockModule.computeEffectivePermissions.mockReturnValue(Effect.succeed(access))
 	return repoGetGitRemoteCapability.handler(args, {
 		env: { APP_DB: {} } as unknown as Env,
 		callerContext: callerContextWithScopes(scopes),

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -60,13 +61,15 @@ test('admin orphan package storage cleanup enforces admin role, previews by defa
 		packageId: '11111111-1111-4111-8111-111111111111',
 		estimatedBytes: 2048,
 	}
-	mocks.cleanupOrphanedPackageStorageBuckets.mockResolvedValueOnce({
-		applied: false,
-		clearedCount: 0,
-		failedCount: 0,
-		skippedCount: 0,
-		orphans: [orphan],
-	})
+	mocks.cleanupOrphanedPackageStorageBuckets.mockReturnValueOnce(
+		Effect.succeed({
+			applied: false,
+			clearedCount: 0,
+			failedCount: 0,
+			skippedCount: 0,
+			orphans: [orphan],
+		}),
+	)
 	await runCapabilityEffect(
 		adminOrphanPackageStorageCleanupCapability.handler(
 			{},
@@ -79,13 +82,15 @@ test('admin orphan package storage cleanup enforces admin role, previews by defa
 		limit: undefined,
 	})
 
-	mocks.cleanupOrphanedPackageStorageBuckets.mockResolvedValueOnce({
-		applied: true,
-		clearedCount: 1,
-		failedCount: 0,
-		skippedCount: 0,
-		orphans: [orphan],
-	})
+	mocks.cleanupOrphanedPackageStorageBuckets.mockReturnValueOnce(
+		Effect.succeed({
+			applied: true,
+			clearedCount: 1,
+			failedCount: 0,
+			skippedCount: 0,
+			orphans: [orphan],
+		}),
+	)
 	const result = await runCapabilityEffect(
 		adminOrphanPackageStorageCleanupCapability.handler(
 			{ apply: true, limit: 5 },
@@ -120,13 +125,15 @@ test('admin orphan package storage cleanup enforces admin role, previews by defa
 
 test('admin orphan package storage cleanup audits partial failures as failure', async () => {
 	logAuditEventSpy.mockClear()
-	mocks.cleanupOrphanedPackageStorageBuckets.mockResolvedValueOnce({
-		applied: true,
-		clearedCount: 0,
-		failedCount: 1,
-		skippedCount: 0,
-		orphans: [],
-	})
+	mocks.cleanupOrphanedPackageStorageBuckets.mockReturnValueOnce(
+		Effect.succeed({
+			applied: true,
+			clearedCount: 0,
+			failedCount: 1,
+			skippedCount: 0,
+			orphans: [],
+		}),
+	)
 	await runCapabilityEffect(
 		adminOrphanPackageStorageCleanupCapability.handler(
 			{ apply: true },

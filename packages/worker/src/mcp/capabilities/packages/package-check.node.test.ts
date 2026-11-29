@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -62,11 +63,13 @@ function callerContext() {
 function setup(staged: Record<string, { etag: string }> = {}) {
 	mockModule.resolvePackageOwnerContext.mockReset()
 	mockModule.dispatchDurableRun.mockReset()
-	mockModule.resolvePackageOwnerContext.mockResolvedValue(owner)
-	mockModule.dispatchDurableRun.mockResolvedValue({
-		kind: 'dispatched',
-		handle,
-	})
+	mockModule.resolvePackageOwnerContext.mockReturnValue(Effect.succeed(owner))
+	mockModule.dispatchDurableRun.mockReturnValue(
+		Effect.succeed({
+			kind: 'dispatched',
+			handle,
+		}),
+	)
 	const head = vi.fn(async (key: string) => staged[key] ?? null)
 	const env = { APP_DB: {}, REPO_SESSION_BLOBS: { head } } as unknown as Env
 	return { env, head }
@@ -165,10 +168,12 @@ test('packageCheck surfaces a dispatch failure instead of a handle', async () =>
 		[`package-runs/uploads/user-1/${uploadId}.json`]: { etag: 'etag-1' },
 	})
 	const failure = new Error('Missing DYNAMIC_CALLABLE_WORKFLOWS binding.')
-	mockModule.dispatchDurableRun.mockResolvedValue({
-		kind: 'failed',
-		error: failure,
-	})
+	mockModule.dispatchDurableRun.mockReturnValue(
+		Effect.succeed({
+			kind: 'failed',
+			error: failure,
+		}),
+	)
 	await expect(
 		runCapabilityEffect(
 			packageCheckCapability.handler(

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -79,8 +80,8 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 		),
 	).rejects.toThrow(/lacks required role/)
 
-	mockModule.runPackageCodemodStep.mockResolvedValue(
-		stepResult('fleet-scan-1', 'scan'),
+	mockModule.runPackageCodemodStep.mockReturnValue(
+		Effect.succeed(stepResult('fleet-scan-1', 'scan')),
 	)
 
 	await expect(
@@ -115,8 +116,8 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 		}),
 	)
 
-	mockModule.runPackageCodemodStep.mockResolvedValue(
-		stepResult('fleet-apply-1', 'apply'),
+	mockModule.runPackageCodemodStep.mockReturnValue(
+		Effect.succeed(stepResult('fleet-apply-1', 'apply')),
 	)
 	await expect(
 		runCapabilityEffect(
@@ -140,8 +141,8 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 			initiatedByUserId: 'admin-1',
 		}),
 	)
-	mockModule.runPackageCodemodStep.mockResolvedValue(
-		stepResult('fleet-apply-1', 'apply', 'cursor-2'),
+	mockModule.runPackageCodemodStep.mockReturnValue(
+		Effect.succeed(stepResult('fleet-apply-1', 'apply', 'cursor-2')),
 	)
 	await expect(
 		runCapabilityEffect(
@@ -170,20 +171,22 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 		}),
 	)
 
-	mockModule.getPackageCodemodRunById.mockResolvedValue({
-		id: 'fleet-apply-1',
-		codemodId,
-		mode: 'apply',
-		scopeUserId: null,
-		initiatedByUserId: 'admin-1',
-		filtersJson: '{}',
-		status: 'completed',
-		revertOfRunId: null,
-		createdAt: '2026-01-01T00:00:00.000Z',
-		updatedAt: '2026-01-01T00:00:00.000Z',
-	})
-	mockModule.runPackageCodemodStep.mockResolvedValue(
-		stepResult('fleet-revert-1', 'revert'),
+	mockModule.getPackageCodemodRunById.mockReturnValue(
+		Effect.succeed({
+			id: 'fleet-apply-1',
+			codemodId,
+			mode: 'apply',
+			scopeUserId: null,
+			initiatedByUserId: 'admin-1',
+			filtersJson: '{}',
+			status: 'completed',
+			revertOfRunId: null,
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z',
+		}),
+	)
+	mockModule.runPackageCodemodStep.mockReturnValue(
+		Effect.succeed(stepResult('fleet-revert-1', 'revert')),
 	)
 	await expect(
 		runCapabilityEffect(

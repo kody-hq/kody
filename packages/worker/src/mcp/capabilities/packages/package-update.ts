@@ -535,6 +535,7 @@ export const packageUpdateCapability = defineDomainCapability(
 					'Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead.',
 				),
 		}),
+		// effect-migration: needs packages/worker/src/package-capabilities/self-publish.ts:attemptSelfPublish to resolve the propagated unknown Effect requirement
 		handler: (args, ctx) => packageUpdateEffect(args, ctx),
 	},
 )

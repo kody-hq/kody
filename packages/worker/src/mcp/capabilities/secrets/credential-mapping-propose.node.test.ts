@@ -82,6 +82,7 @@ test('credentialMappingPropose returns an approval URL and the view, writing not
 	expect(result.view).toMatchObject({
 		canApprove: true,
 		reason: 'Daily digest',
+		// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture to run the package insert and lookup Effects
 		package: { id: t.savedPackage.id, kodyId: 'digest' },
 	})
 	expect(result.view.changes.map((change) => change.willEnable)).toEqual([
@@ -104,6 +105,7 @@ test('credentialMappingPropose reports what to fix and refuses package code and 
 	const t = await setup()
 	const fixable = await runCapabilityEffect(
 		credentialMappingProposeCapability.handler(
+			// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture to run the package insert and lookup Effects
 			{ packageId: t.savedPackage.id, mine: { mail: { name: 'missing' } } },
 			t.caller('bea', 'owner'),
 		),
@@ -127,6 +129,7 @@ test('credentialMappingPropose reports what to fix and refuses package code and 
 		runCapabilityEffect(
 			credentialMappingProposeCapability.handler(
 				{ kodyId: 'digest', mine: { mail: [] } },
+				// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture to run the package insert and lookup Effects
 				t.caller('bea', 'owner', t.savedPackage.id),
 			),
 		),

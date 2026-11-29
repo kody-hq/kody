@@ -1,4 +1,4 @@
-import type * as Effect from 'effect/Effect'
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -47,8 +47,8 @@ const mockModule = vi.hoisted(() => ({
 	deleteEntitySource: vi.fn(),
 	loadPriorPackageManifestContent: vi.fn(),
 	insertSavedPackage: vi.fn(),
-	loadHeldForApproval: vi.fn(
-		async (..._args: Array<unknown>): Promise<unknown> => null,
+	loadHeldForApproval: vi.fn((..._args: Array<unknown>): Promise<unknown> =>
+		Effect.sync(() => null),
 	),
 	realInsertSavedPackage: null as
 		| null
@@ -90,7 +90,9 @@ vi.mock('#worker/repo/source-safety-policy.ts', async (importOriginal) => {
 		...actual,
 		loadPriorPackageManifestContent: (...args: Array<unknown>) =>
 			mockModule.loadPriorPackageManifestContent(...args),
-		assertPackageSourceOverwriteAllowed: vi.fn(async () => undefined),
+		assertPackageSourceOverwriteAllowed: vi.fn(() =>
+			Effect.sync(() => undefined),
+		),
 	}
 })
 
@@ -110,7 +112,7 @@ vi.mock(
 		...(await importOriginal<
 			typeof import('#worker/credentials/package-unmappable-credentials.ts')
 		>()),
-		loadPackageUnmappableCredentials: async () => new Map(),
+		loadPackageUnmappableCredentials: () => Effect.sync(() => new Map()),
 	}),
 )
 
@@ -328,39 +330,46 @@ async function setup({
 	]) {
 		mock.mockReset()
 	}
-	mockModule.loadHeldForApproval.mockResolvedValue(null)
-	mockModule.ensureEntitySource.mockImplementation(async (input) => ({
-		...sourceRow(input),
-		bootstrapAccess: null,
-	}))
-	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('published-commit-1')
+	mockModule.loadHeldForApproval.mockReturnValue(Effect.succeed(null))
+	mockModule.ensureEntitySource.mockImplementation((input) =>
+		Effect.sync(() => ({
+			...sourceRow(input),
+			bootstrapAccess: null,
+		})),
+	)
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('published-commit-1'),
+	)
 	mockModule.refreshSavedPackageProjection.mockImplementation(
-		async ({ packageId, userId }) => ({
-			record: {
-				id: packageId,
-				userId,
-				name: '@planned/pkg',
-				kodyId: 'pkg',
-				description: 'Package pkg',
-				tags: [],
-				searchText: null,
-				sourceId: `source-${packageId}`,
-				hasApp: false,
-				hidden: false,
-				isPrivate: false,
-				isInternetVisible: false,
-				lockedAt: null,
-				createdAt: now,
-				updatedAt: now,
-			},
-		}),
+		({ packageId, userId }) =>
+			Effect.sync(() => ({
+				record: {
+					id: packageId,
+					userId,
+					name: '@planned/pkg',
+					kodyId: 'pkg',
+					description: 'Package pkg',
+					tags: [],
+					searchText: null,
+					sourceId: `source-${packageId}`,
+					hasApp: false,
+					hidden: false,
+					isPrivate: false,
+					isInternetVisible: false,
+					lockedAt: null,
+					createdAt: now,
+					updatedAt: now,
+				},
+			})),
 	)
-	mockModule.upsertSavedPackageVector.mockResolvedValue(undefined)
-	mockModule.getEntitySourceByEntity.mockImplementation(async (input) =>
-		sourceRow(input),
+	mockModule.upsertSavedPackageVector.mockReturnValue(Effect.succeed(undefined))
+	mockModule.getEntitySourceByEntity.mockImplementation((input) =>
+		Effect.sync(() => sourceRow(input)),
 	)
-	mockModule.deleteEntitySource.mockResolvedValue(true)
-	mockModule.loadPriorPackageManifestContent.mockResolvedValue(null)
+	mockModule.deleteEntitySource.mockReturnValue(Effect.succeed(true))
+	mockModule.loadPriorPackageManifestContent.mockReturnValue(
+		Effect.succeed(null),
+	)
 
 	const userId = testStableUserIdFromEmail(email)
 	const ownerUserId = teamOrg ? ownerIdFromStored(teamOrg.id) : userId
@@ -679,7 +688,9 @@ test('packageSave rolls back a new package when its jobs fail plan validation, b
 		minIntervalMs: 15 * 60_000,
 	})
 	const create = await setup({ email: 'rollback@example.com' })
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(intervalError)
+	mockModule.refreshSavedPackageProjection.mockReturnValueOnce(
+		Effect.fail(intervalError),
+	)
 	const created = await rejection(
 		create.save({
 			files: buildPackageFiles('pkg', { private: true }),
@@ -703,7 +714,9 @@ test('packageSave rolls back a new package when its jobs fail plan validation, b
 			}),
 		],
 	})
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(intervalError)
+	mockModule.refreshSavedPackageProjection.mockReturnValueOnce(
+		Effect.fail(intervalError),
+	)
 	expect(
 		await rejection(
 			update.save({
@@ -774,13 +787,15 @@ test('packageSave keeps new packages private unless an explicit private:false is
 			}),
 		],
 	})
-	mockModule.loadPriorPackageManifestContent.mockResolvedValue(
-		JSON.stringify({
-			name: '@visibility/new-package',
-			private: true,
-			exports: { '.': './src/index.ts' },
-			kody: { id: 'new-package', description: 'Package new-package' },
-		}),
+	mockModule.loadPriorPackageManifestContent.mockReturnValue(
+		Effect.succeed(
+			JSON.stringify({
+				name: '@visibility/new-package',
+				private: true,
+				exports: { '.': './src/index.ts' },
+				kody: { id: 'new-package', description: 'Package new-package' },
+			}),
+		),
 	)
 	await runCapabilityEffect(
 		resave.save({
@@ -798,8 +813,8 @@ test('packageSave maps failed publish checks to McpCallerError (live and DO RPC 
 		"src/receive.js(12,3): Argument of type 'string' is not assignable to parameter of type 'EmailMessage'."
 
 	const live = await setup({ plan: 'max' })
-	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(
-		new RepoChecksFailedError(diagnostic),
+	mockModule.syncArtifactSourceSnapshot.mockReturnValueOnce(
+		Effect.fail(new RepoChecksFailedError(diagnostic)),
 	)
 	const liveError = await rejection(
 		live.save({ files: buildPackageFiles('checks-failed-live') }),
@@ -808,8 +823,8 @@ test('packageSave maps failed publish checks to McpCallerError (live and DO RPC 
 	expect((liveError as Error).message).toContain('EmailMessage')
 
 	const rpcFlattened = await setup({ plan: 'max' })
-	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(
-		new Error(`${repoChecksFailedErrorName}: ${diagnostic}`),
+	mockModule.syncArtifactSourceSnapshot.mockReturnValueOnce(
+		Effect.fail(new Error(`${repoChecksFailedErrorName}: ${diagnostic}`)),
 	)
 	const rpcError = await rejection(
 		rpcFlattened.save({ files: buildPackageFiles('checks-failed-rpc') }),
@@ -818,16 +833,18 @@ test('packageSave maps failed publish checks to McpCallerError (live and DO RPC 
 	expect((rpcError as Error).message).toContain('EmailMessage')
 
 	const checksPlatform = await setup({ plan: 'max' })
-	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(
-		createRepoChecksError([
-			{
-				kind: 'bundle',
-				ok: false,
-				failureOrigin: 'platform',
-				message:
-					'Isolated check phase staging data expired or is missing; run the checks again.',
-			},
-		]),
+	mockModule.syncArtifactSourceSnapshot.mockReturnValueOnce(
+		Effect.fail(
+			createRepoChecksError([
+				{
+					kind: 'bundle',
+					ok: false,
+					failureOrigin: 'platform',
+					message:
+						'Isolated check phase staging data expired or is missing; run the checks again.',
+				},
+			]),
+		),
 	)
 	const checksPlatformError = await rejection(
 		checksPlatform.save({ files: buildPackageFiles('checks-platform') }),
@@ -839,8 +856,8 @@ test('packageSave maps failed publish checks to McpCallerError (live and DO RPC 
 	)
 
 	const unrelated = await setup({ plan: 'max' })
-	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(
-		new Error('bundle artifact KV write failed'),
+	mockModule.syncArtifactSourceSnapshot.mockReturnValueOnce(
+		Effect.fail(new Error('bundle artifact KV write failed')),
 	)
 	const platformError = await rejection(
 		unrelated.save({ files: buildPackageFiles('checks-failed-platform') }),
@@ -862,13 +879,15 @@ test('packageSave lock approval keeps the stored kody id during a rename', async
 			}),
 		],
 	})
-	mockModule.syncArtifactSourceSnapshot.mockRejectedValue(
-		new PackagePublishLockedError({
-			packageId: 'package-existing',
-			packageName: '@planned/current-package',
-			pendingCommit: 'abc1234',
-			currentPublishedCommit: 'def5678',
-		}),
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.fail(
+			new PackagePublishLockedError({
+				packageId: 'package-existing',
+				packageName: '@planned/current-package',
+				pendingCommit: 'abc1234',
+				currentPublishedCommit: 'def5678',
+			}),
+		),
 	)
 
 	const error = await rejection(
@@ -944,10 +963,12 @@ test('packageSave reports a held publish as held_for_approval, not published', a
 
 	const servingCommit = 'approved0deadbeef'
 	const heldCommit = 'heldnew1cafebabe'
-	mockModule.loadHeldForApproval.mockResolvedValueOnce({
-		servingCommit,
-		heldCommit,
-	})
+	mockModule.loadHeldForApproval.mockReturnValueOnce(
+		Effect.succeed({
+			servingCommit,
+			heldCommit,
+		}),
+	)
 	const held = await runCapabilityEffect(
 		save({ files: buildPackageFiles('held-package') }),
 	)

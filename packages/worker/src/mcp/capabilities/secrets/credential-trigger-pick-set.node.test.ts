@@ -140,8 +140,9 @@ test('an agent sets a trigger pick back to a value it proposed and the person ap
 	await t.approve(approvalUrl)
 	expect(await t.dailyChatPick()).toEqual([t.team])
 
+	// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture to resolve and write mapping changes inside apply
 	await runCapabilityEffect(
-		t.apply('bea', 'owner', [
+		await t.apply('bea', 'owner', [
 			{ target: daily, needKey: 'chat', credentials: [{ name: 'ops-slack' }] },
 		]),
 	)
@@ -273,6 +274,7 @@ test('credentialTriggerPickSet refuses sessions, package code, and a trigger tha
 		runCapabilityEffect(
 			t.setPick(
 				'team-slack',
+				// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture to run the package insert and lookup Effects
 				t.caller('bea', { packageId: t.savedPackage.id }),
 			),
 		),

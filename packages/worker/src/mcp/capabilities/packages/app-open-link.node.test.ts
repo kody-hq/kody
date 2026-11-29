@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ensureOpenLinkTestSchema } from '#worker/app-visit/open-link-test-schema.ts'
@@ -50,7 +51,7 @@ vi.mock('#worker/app-visit/address.ts', async (original) => {
 })
 
 vi.mock('#worker/package-app-profile-host.ts', () => ({
-	hasProfilePackageApp: async () => false,
+	hasProfilePackageApp: () => Effect.sync(() => false),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -131,24 +132,26 @@ function openLink(args: Record<string, unknown>, input: ContextInput = {}) {
 }
 
 function allowVisit(overrides: Record<string, unknown> = {}) {
-	mockModule.authorizeAppVisit.mockResolvedValue({
-		kind: 'ok',
-		owner: { userId: 'org-acme', username: 'acme', displayName: 'Acme' },
-		app: {
-			id: 'package-1',
-			userId: 'org-acme',
-			name: '@acme/demo-app',
-			kodyId: 'demo-app',
-			hasApp: true,
-			isInternetVisible: false,
-		},
-		retiredSlug: false,
-		visitor: { userId: personId, username: 'kody', role: null },
-		billedOrgId: personId,
-		needsRunConsent: false,
-		epoch: 1,
-		...overrides,
-	})
+	mockModule.authorizeAppVisit.mockReturnValue(
+		Effect.succeed({
+			kind: 'ok',
+			owner: { userId: 'org-acme', username: 'acme', displayName: 'Acme' },
+			app: {
+				id: 'package-1',
+				userId: 'org-acme',
+				name: '@acme/demo-app',
+				kodyId: 'demo-app',
+				hasApp: true,
+				isInternetVisible: false,
+			},
+			retiredSlug: false,
+			visitor: { userId: personId, username: 'kody', role: null },
+			billedOrgId: personId,
+			needsRunConsent: false,
+			epoch: 1,
+			...overrides,
+		}),
+	)
 }
 
 /** What opening the link on its own host would exchange it for. */
@@ -166,8 +169,8 @@ async function exchange(url: string) {
 beforeEach(() => {
 	vi.clearAllMocks()
 	mockModule.customDomainAddress.mockImplementation(() => null)
-	mockModule.servePackageAppRequest.mockImplementation(
-		async () => new Response(null, { status: 204 }),
+	mockModule.servePackageAppRequest.mockImplementation(() =>
+		Effect.sync(() => new Response(null, { status: 204 })),
 	)
 })
 
@@ -249,12 +252,16 @@ test('appOpenLink carries the calling profile chain and token scopes into the li
 
 test('appOpenLink resolves package_id and hosted URLs to the app host', async () => {
 	allowVisit()
-	mockModule.getSavedPackageByIdInAnyOrg.mockResolvedValue({
-		id: 'package-1',
-		userId: 'org-acme',
-		name: '@acme/demo-app',
-	})
-	mockModule.getOrgById.mockResolvedValue({ id: 'org-acme', slug: 'acme' })
+	mockModule.getSavedPackageByIdInAnyOrg.mockReturnValue(
+		Effect.succeed({
+			id: 'package-1',
+			userId: 'org-acme',
+			name: '@acme/demo-app',
+		}),
+	)
+	mockModule.getOrgById.mockReturnValue(
+		Effect.succeed({ id: 'org-acme', slug: 'acme' }),
+	)
 	for (const args of [
 		{ package_id: 'package-1' },
 		{ app: 'https://heykody.dev/@acme/demo-app' },
@@ -390,18 +397,22 @@ test('appOpenLink mints for the host each hosted URL form is served on', async (
 
 test('appOpenLink mints nothing for a refused app, a blocked profile, or a missing consent', async () => {
 	silenceExpectedConsoleWarns(['Package app open link rejected.'])
-	mockModule.authorizeAppVisit.mockResolvedValue({ kind: 'not-found' })
+	mockModule.authorizeAppVisit.mockReturnValue(
+		Effect.succeed({ kind: 'not-found' }),
+	)
 	await expect(
 		runCapabilityEffect(openLink({ app: '@acme/demo-app' })),
 	).rejects.toThrow(/No app at "@acme\/demo-app" that you can run/)
-	mockModule.authorizeAppVisit.mockResolvedValue({
-		kind: 'forbidden',
-		owner: { userId: 'org-acme', username: 'acme', displayName: 'Acme' },
-		app: null,
-		error: Object.assign(new Error('The profile has no Use on this app.'), {
-			code: 'profile_grant',
+	mockModule.authorizeAppVisit.mockReturnValue(
+		Effect.succeed({
+			kind: 'forbidden',
+			owner: { userId: 'org-acme', username: 'acme', displayName: 'Acme' },
+			app: null,
+			error: Object.assign(new Error('The profile has no Use on this app.'), {
+				code: 'profile_grant',
+			}),
 		}),
-	})
+	)
 	await expect(
 		runCapabilityEffect(
 			openLink({ app: '@acme/demo-app' }, { profileId: 'prf_research' }),
@@ -427,11 +438,16 @@ test('appOpenLink mints nothing for a refused app, a blocked profile, or a missi
 	allowVisit()
 	const consentUrl =
 		'https://demo-app--acme.apps.example.com/-/auth/login?app=demo-app&scope=profile+need%3Agithub'
-	mockModule.servePackageAppRequest.mockResolvedValue(
-		new Response(JSON.stringify({ need: 'github', consent_url: consentUrl }), {
-			status: 403,
-			headers: { 'X-Kody-Visitor-Consent': 'required' },
-		}),
+	mockModule.servePackageAppRequest.mockReturnValue(
+		Effect.succeed(
+			new Response(
+				JSON.stringify({ need: 'github', consent_url: consentUrl }),
+				{
+					status: 403,
+					headers: { 'X-Kody-Visitor-Consent': 'required' },
+				},
+			),
+		),
 	)
 	const need = await runCapabilityEffect(
 		openLink({ app: '@acme/demo-app' }),
@@ -444,11 +460,13 @@ test('appOpenLink mints nothing for a refused app, a blocked profile, or a missi
 	})
 
 	// Run as me withdrawn between the check and the preflight.
-	mockModule.servePackageAppRequest.mockResolvedValue(
-		new Response(null, {
-			status: 403,
-			headers: { 'X-Kody-Run-As-Me': 'required' },
-		}),
+	mockModule.servePackageAppRequest.mockReturnValue(
+		Effect.succeed(
+			new Response(null, {
+				status: 403,
+				headers: { 'X-Kody-Run-As-Me': 'required' },
+			}),
+		),
 	)
 	await expect(
 		runCapabilityEffect(openLink({ app: '@acme/demo-app' })),
@@ -457,8 +475,8 @@ test('appOpenLink mints nothing for a refused app, a blocked profile, or a missi
 	})
 
 	// The package is there but serves no app.
-	mockModule.servePackageAppRequest.mockResolvedValue(
-		new Response('not found', { status: 404 }),
+	mockModule.servePackageAppRequest.mockReturnValue(
+		Effect.succeed(new Response('not found', { status: 404 })),
 	)
 	await expect(
 		runCapabilityEffect(openLink({ app: '@acme/demo-app' })),
@@ -469,10 +487,12 @@ test('appOpenLink mints nothing when the app host would refuse the browser, and 
 	// A refusal with no consent to give, such as a profile credential the
 	// profile cannot use.
 	allowVisit()
-	mockModule.servePackageAppRequest.mockResolvedValue(
-		new Response('This app needs a credential the profile cannot use.', {
-			status: 403,
-		}),
+	mockModule.servePackageAppRequest.mockReturnValue(
+		Effect.succeed(
+			new Response('This app needs a credential the profile cannot use.', {
+				status: 403,
+			}),
+		),
 	)
 	await expect(
 		runCapabilityEffect(openLink({ app: '@acme/demo-app' })),
@@ -494,8 +514,8 @@ test('appOpenLink mints nothing when the app host would refuse the browser, and 
 
 	// A static asset is served without running the app: still a page to open.
 	for (const path of ['/_assets/logo.svg', '/robots.txt', '/_kody/help']) {
-		mockModule.servePackageAppRequest.mockResolvedValue(
-			new Response('asset', { status: 200 }),
+		mockModule.servePackageAppRequest.mockReturnValue(
+			Effect.succeed(new Response('asset', { status: 200 })),
 		)
 		const result = await runCapabilityEffect(
 			openLink({ app: '@acme/demo-app', path }),

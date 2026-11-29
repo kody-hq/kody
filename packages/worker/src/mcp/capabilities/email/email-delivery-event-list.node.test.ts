@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -12,7 +13,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/email/owner-email-reader.ts', () => ({
 	listOwnerEmailDeliveryEvents: mocks.listOwnerEmailDeliveryEvents,
-	getOwnerEmailMessageById: async () => ({ id: 'message-1', inboxId: null }),
+	getOwnerEmailMessageById: () =>
+		Effect.sync(() => ({ id: 'message-1', inboxId: null })),
 }))
 
 const { emailDeliveryEventListCapability } =
@@ -44,22 +46,24 @@ function createContext() {
 }
 
 test('emailDeliveryEventList returns parsed events scoped to the signed-in user', async () => {
-	mocks.listOwnerEmailDeliveryEvents.mockResolvedValueOnce([
-		{
-			id: 'event-1',
-			messageId: 'message-1',
-			userId: ownerIdFromStored('user-1'),
-			inboxId: null,
-			eventType: 'bounced',
-			provider: 'cloudflare-email',
-			providerMessageId: 'provider-1',
-			providerEventId: 'provider-event-1',
-			detailJson: JSON.stringify({
-				delivery: { status: 'bounced', smtpStatusCode: '550' },
-			}),
-			createdAt: '2026-07-17T20:00:00.000Z',
-		},
-	])
+	mocks.listOwnerEmailDeliveryEvents.mockReturnValueOnce(
+		Effect.succeed([
+			{
+				id: 'event-1',
+				messageId: 'message-1',
+				userId: ownerIdFromStored('user-1'),
+				inboxId: null,
+				eventType: 'bounced',
+				provider: 'cloudflare-email',
+				providerMessageId: 'provider-1',
+				providerEventId: 'provider-event-1',
+				detailJson: JSON.stringify({
+					delivery: { status: 'bounced', smtpStatusCode: '550' },
+				}),
+				createdAt: '2026-07-17T20:00:00.000Z',
+			},
+		]),
+	)
 
 	const context = createContext()
 	const result = await runCapabilityEffect(

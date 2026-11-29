@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -16,9 +17,10 @@ vi.mock('#worker/email/service.ts', () => ({
 }))
 
 vi.mock('#worker/email/authorize-email-message.ts', () => ({
-	authorizeEmailMessageChange: async (input: { messageId: string }) => ({
-		id: input.messageId,
-	}),
+	authorizeEmailMessageChange: (input: { messageId: string }) =>
+		Effect.sync(() => ({
+			id: input.messageId,
+		})),
 }))
 
 const { emailMessageDeleteCapability } =
@@ -86,7 +88,7 @@ test('emailMessageDelete requires a signed-in, verified owner and deletes that m
 	expect(mocks.deleteEmailMessage).not.toHaveBeenCalled()
 
 	const env = createEnv()
-	mocks.deleteEmailMessage.mockResolvedValueOnce(true)
+	mocks.deleteEmailMessage.mockReturnValueOnce(Effect.succeed(true))
 	await expect(
 		runCapabilityEffect(
 			emailMessageDeleteCapability.handler(
@@ -108,7 +110,7 @@ test('emailMessageDelete requires a signed-in, verified owner and deletes that m
 
 test('emailMessageDelete fails fast on missing or foreign message ids', async () => {
 	const env = createEnv()
-	mocks.deleteEmailMessage.mockResolvedValueOnce(false)
+	mocks.deleteEmailMessage.mockReturnValueOnce(Effect.succeed(false))
 
 	await expect(
 		runCapabilityEffect(

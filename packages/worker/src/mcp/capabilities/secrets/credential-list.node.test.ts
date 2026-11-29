@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -9,7 +10,7 @@ const listed = vi.hoisted(() => ({ items: [] as Array<unknown> }))
 
 vi.mock('#worker/credentials/credential-list.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
-	listCredentialsForViewer: async () => listed.items,
+	listCredentialsForViewer: () => Effect.sync(() => listed.items),
 }))
 
 const item = (

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -15,19 +16,19 @@ const mockModule = vi.hoisted(() => ({
 	resolvePackageOwnerContext: vi.fn(),
 	listPackageSecretsByPackageIds: vi.fn<
 		typeof SecretsService.listPackageSecretsByPackageIds
-	>(async () => new Map()),
+	>(() => Effect.succeed(new Map())),
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
-	loadPackageAppRunsAs: async () => ({ status: 'ready' }),
+	loadPackageAppRunsAs: () => Effect.sync(() => ({ status: 'ready' })),
 }))
 
 vi.mock('#worker/community/fork-listing-relation.ts', () => ({
-	applySavedPackageForkListingAncestry: async ({
+	applySavedPackageForkListingAncestry: ({
 		records,
 	}: {
 		records: Array<unknown>
-	}) => records,
+	}) => Effect.sync(() => records),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -64,13 +65,15 @@ function getPackage(
 	args: Record<string, unknown> = {},
 	owner?: { ownerUserId: string; ownerScope: string; ownerEmail: string },
 ) {
-	mockModule.resolvePackageOwnerContext.mockResolvedValue({
-		ownerUserId: ownerIdFromStored('user-1'),
-		ownerScope: 'kody',
-		ownerEmail: 'kody@example.com',
-		actorUserId: 'user-1',
-		...owner,
-	})
+	mockModule.resolvePackageOwnerContext.mockReturnValue(
+		Effect.succeed({
+			ownerUserId: ownerIdFromStored('user-1'),
+			ownerScope: 'kody',
+			ownerEmail: 'kody@example.com',
+			actorUserId: 'user-1',
+			...owner,
+		}),
+	)
 	return getPackageCapability.handler(
 		{ package_id: 'package-1', ...args },
 		{
@@ -112,36 +115,38 @@ function stubSavedPackage(input?: {
 	forkListingRelation?: 'synced' | 'outdated' | 'ahead'
 }) {
 	const forked = input?.sourceListingId !== null
-	mockModule.getSavedPackageWithCommunityProvenanceById.mockResolvedValue({
-		id: 'package-1',
-		userId: input?.userId ?? 'user-1',
-		name: input?.name ?? '@kentcdodds/discord-gateway',
-		kodyId: input?.kodyId ?? 'discord-gateway',
-		description: 'Discord helpers',
-		tags: ['discord'],
-		searchText: null,
-		sourceId: 'source-1',
-		hasApp: input?.hasApp ?? true,
-		hidden: false,
-		isPrivate: false,
-		isInternetVisible: input?.isInternetVisible ?? false,
-		lockedAt: null,
-		sourceListingId: forked ? 'listing-1' : null,
-		listingCurrent: forked ? true : null,
-		listingKodyId: forked ? 'upstream-discord-gateway' : null,
-		listingName: forked ? '@kentcdodds/discord-gateway' : null,
-		originCommit: forked ? (input?.originCommit ?? 'commit-origin') : null,
-		listingPinnedCommit: forked
-			? (input?.listingPinnedCommit ?? 'commit-origin')
-			: null,
-		listingPublishedAt: forked ? '2026-04-20T00:00:00.000Z' : null,
-		listingAhead: forked ? false : null,
-		forkListingRelation: forked
-			? (input?.forkListingRelation ?? 'synced')
-			: null,
-		createdAt: '2026-04-25T00:00:00.000Z',
-		updatedAt: '2026-04-26T00:00:00.000Z',
-	})
+	mockModule.getSavedPackageWithCommunityProvenanceById.mockReturnValue(
+		Effect.succeed({
+			id: 'package-1',
+			userId: input?.userId ?? 'user-1',
+			name: input?.name ?? '@kentcdodds/discord-gateway',
+			kodyId: input?.kodyId ?? 'discord-gateway',
+			description: 'Discord helpers',
+			tags: ['discord'],
+			searchText: null,
+			sourceId: 'source-1',
+			hasApp: input?.hasApp ?? true,
+			hidden: false,
+			isPrivate: false,
+			isInternetVisible: input?.isInternetVisible ?? false,
+			lockedAt: null,
+			sourceListingId: forked ? 'listing-1' : null,
+			listingCurrent: forked ? true : null,
+			listingKodyId: forked ? 'upstream-discord-gateway' : null,
+			listingName: forked ? '@kentcdodds/discord-gateway' : null,
+			originCommit: forked ? (input?.originCommit ?? 'commit-origin') : null,
+			listingPinnedCommit: forked
+				? (input?.listingPinnedCommit ?? 'commit-origin')
+				: null,
+			listingPublishedAt: forked ? '2026-04-20T00:00:00.000Z' : null,
+			listingAhead: forked ? false : null,
+			forkListingRelation: forked
+				? (input?.forkListingRelation ?? 'synced')
+				: null,
+			createdAt: '2026-04-25T00:00:00.000Z',
+			updatedAt: '2026-04-26T00:00:00.000Z',
+		}),
+	)
 }
 
 function stubSource(
@@ -149,15 +154,17 @@ function stubSource(
 	exports: Record<string, unknown>,
 	files?: Record<string, string>,
 ) {
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		source: { id: 'source-1', published_commit: null },
-		manifest: {
-			name,
-			exports,
-			kody: { id: name.split('/')[1], description: 'Helpers' },
-		},
-		files,
-	})
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			source: { id: 'source-1', published_commit: null },
+			manifest: {
+				name,
+				exports,
+				kody: { id: name.split('/')[1], description: 'Helpers' },
+			},
+			files,
+		}),
+	)
 }
 
 test('getPackageCapability returns export metadata for personal and org-bound owners', async () => {
@@ -274,22 +281,24 @@ test('getPackageCapability returns export metadata for personal and org-bound ow
 
 test('getPackageCapability shows published credential slots that fail validation', async () => {
 	stubSavedPackage()
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		source: { id: 'source-1', published_commit: null },
-		manifest: {
-			name: '@kentcdodds/discord-gateway',
-			exports: { '.': './src/index.ts' },
-			kody: {
-				id: 'discord-gateway',
-				description: 'Helpers',
-				credentials: {},
-				invalidCredentialSlots: {
-					TOKEN: 'kody.credentials.TOKEN.raw: Invalid input',
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			source: { id: 'source-1', published_commit: null },
+			manifest: {
+				name: '@kentcdodds/discord-gateway',
+				exports: { '.': './src/index.ts' },
+				kody: {
+					id: 'discord-gateway',
+					description: 'Helpers',
+					credentials: {},
+					invalidCredentialSlots: {
+						TOKEN: 'kody.credentials.TOKEN.raw: Invalid input',
+					},
 				},
 			},
-		},
-		files: {},
-	})
+			files: {},
+		}),
+	)
 
 	const result = await runCapabilityEffect(getPackage())
 
@@ -457,22 +466,26 @@ test('packageGet reports the serving commit apart from a commit held for approva
 		isInternetVisible: true,
 	})
 	// The raw row: the tip is the held commit, the approved one still serves.
-	mockModule.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		published_commit: 'commit-held',
-		serving_commit: 'commit-live',
-		held_commit: 'commit-held',
-	})
-	mockModule.loadServingPackageSourceBySourceId.mockResolvedValue({
-		source: {
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
 			id: 'source-1',
-			published_commit: 'commit-live',
+			published_commit: 'commit-held',
 			serving_commit: 'commit-live',
 			held_commit: 'commit-held',
-		},
-		manifest,
-		files: {},
-	})
+		}),
+	)
+	mockModule.loadServingPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			source: {
+				id: 'source-1',
+				published_commit: 'commit-live',
+				serving_commit: 'commit-live',
+				held_commit: 'commit-held',
+			},
+			manifest,
+			files: {},
+		}),
+	)
 
 	const held = await runCapabilityEffect(getPackage())
 	expect(held).toMatchObject({
@@ -483,22 +496,26 @@ test('packageGet reports the serving commit apart from a commit held for approva
 	})
 
 	// After approval the row serves the commit that was held.
-	mockModule.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		published_commit: 'commit-held',
-		serving_commit: 'commit-held',
-		held_commit: null,
-	})
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		source: {
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
 			id: 'source-1',
 			published_commit: 'commit-held',
 			serving_commit: 'commit-held',
 			held_commit: null,
-		},
-		manifest,
-		files: {},
-	})
+		}),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			source: {
+				id: 'source-1',
+				published_commit: 'commit-held',
+				serving_commit: 'commit-held',
+				held_commit: null,
+			},
+			manifest,
+			files: {},
+		}),
+	)
 	expect(await runCapabilityEffect(getPackage())).toMatchObject({
 		published_commit: 'commit-held',
 		serving_commit: 'commit-held',

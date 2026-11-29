@@ -11,10 +11,12 @@ const inboundEmailReceiptTopic = 'email.message.received'
 const mocks = vi.hoisted(() => ({
 	invokePackageSubscription: vi.fn<
 		typeof PackageInvocations.invokePackageSubscription
-	>(async () => ({
-		status: 200,
-		body: { result: { ok: true } },
-	})),
+	>(() =>
+		Effect.succeed({
+			status: 200,
+			body: { result: { ok: true } },
+		}),
+	),
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
 	resolvePackageOwnerContext: vi.fn(),
@@ -93,12 +95,14 @@ function createCtx(
 		} | null
 	}>,
 ) {
-	mocks.resolvePackageOwnerContext.mockResolvedValue({
-		ownerUserId: ownerIdFromStored('user-1'),
-		ownerScope: 'user',
-		ownerEmail: 'user@example.com',
-		actorUserId: 'user-1',
-	})
+	mocks.resolvePackageOwnerContext.mockReturnValue(
+		Effect.succeed({
+			ownerUserId: ownerIdFromStored('user-1'),
+			ownerScope: 'user',
+			ownerEmail: 'user@example.com',
+			actorUserId: 'user-1',
+		}),
+	)
 	return {
 		env: { APP_DB: {} } as Env,
 		callerContext: {
@@ -132,7 +136,7 @@ function dispatch(
 }
 
 function mockDeclaredSubscription(topic = inboundEmailReceiptTopic) {
-	mocks.resolveSavedPackageRef.mockResolvedValue(savedPackage)
+	mocks.resolveSavedPackageRef.mockReturnValue(Effect.succeed(savedPackage))
 	mocks.loadPackageManifestBySourceId.mockResolvedValue({
 		manifest: {
 			name: '@user/demo',
@@ -149,24 +153,26 @@ function mockStoredEmail(
 	id: string,
 	classification: 'accepted' | 'quarantined',
 ) {
-	mocks.getInternalEmailMessageById.mockResolvedValue({
-		id,
-		inboxId: 'inbox-1',
-		fromAddress: 'sender@example.com',
-		envelopeFrom: 'sender@example.com',
-		toAddresses: ['user@inbox.example.com'],
-		ccAddresses: [],
-		replyToAddresses: [],
-		subject: 'Hello',
-		messageIdHeader: `<${id}@example.com>`,
-		inReplyToHeader: null,
-		references: [],
-		processingStatus: 'received',
-		classification,
-		classificationReason: classification === 'accepted' ? null : 'test',
-		receivedAt: '2026-01-01T00:00:00.000Z',
-		createdAt: '2026-01-01T00:00:00.000Z',
-	})
+	mocks.getInternalEmailMessageById.mockReturnValue(
+		Effect.succeed({
+			id,
+			inboxId: 'inbox-1',
+			fromAddress: 'sender@example.com',
+			envelopeFrom: 'sender@example.com',
+			toAddresses: ['user@inbox.example.com'],
+			ccAddresses: [],
+			replyToAddresses: [],
+			subject: 'Hello',
+			messageIdHeader: `<${id}@example.com>`,
+			inReplyToHeader: null,
+			references: [],
+			processingStatus: 'received',
+			classification,
+			classificationReason: classification === 'accepted' ? null : 'test',
+			receivedAt: '2026-01-01T00:00:00.000Z',
+			createdAt: '2026-01-01T00:00:00.000Z',
+		}),
+	)
 }
 
 test('packageSubscriptionDispatch sends synthetic params envelopes to one package', async () => {
@@ -224,19 +230,21 @@ test('packageSubscriptionDispatch bounds oversized handler results', async () =>
 test('packageSubscriptionDispatch replays stored inbound email envelopes and rejects topic mismatches', async () => {
 	mockDeclaredSubscription()
 	mockStoredEmail('message-1', 'accepted')
-	mocks.listInternalEmailAttachmentsForMessage.mockResolvedValue([
-		{
-			id: 'attachment-1',
-			filename: 'note.txt',
-			contentType: 'text/plain',
-			contentId: null,
-			disposition: null,
-			size: 4,
-			storageKind: 'blob',
-			storageKey: 'blob-1',
-			createdAt: '2026-01-01T00:00:00.000Z',
-		},
-	])
+	mocks.listInternalEmailAttachmentsForMessage.mockReturnValue(
+		Effect.succeed([
+			{
+				id: 'attachment-1',
+				filename: 'note.txt',
+				contentType: 'text/plain',
+				contentId: null,
+				disposition: null,
+				size: 4,
+				storageKind: 'blob',
+				storageKey: 'blob-1',
+				createdAt: '2026-01-01T00:00:00.000Z',
+			},
+		]),
+	)
 	const replay = { topic: inboundEmailReceiptTopic, params: undefined }
 
 	const result = await runCapabilityEffect(
@@ -301,12 +309,14 @@ test('packageSubscriptionDispatch rejects runtime callers and undeclared topics'
 test('packageSubscriptionDispatch resolves the package in the request org like packageGet', async () => {
 	mockDeclaredSubscription('repo.pushed')
 	const ctx = createCtx()
-	mocks.resolvePackageOwnerContext.mockResolvedValue({
-		ownerUserId: ownerIdFromStored('org-owner'),
-		ownerScope: 'acme',
-		ownerEmail: 'acme@example.com',
-		actorUserId: 'user-1',
-	})
+	mocks.resolvePackageOwnerContext.mockReturnValue(
+		Effect.succeed({
+			ownerUserId: ownerIdFromStored('org-owner'),
+			ownerScope: 'acme',
+			ownerEmail: 'acme@example.com',
+			actorUserId: 'user-1',
+		}),
+	)
 
 	await runCapabilityEffect(dispatch({}, ctx))
 

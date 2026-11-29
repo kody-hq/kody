@@ -797,6 +797,7 @@ export const rebuildPublishedPackageArtifactsViaRepoSession = Effect.fn(
 				}),
 		),
 	)
+	// effect-migration: needs packages/worker/src/package-capabilities/serving-commit-advance.ts:advanceServingCommit to annotate the Effect and break the projection inference cycle
 	return yield* Effect.gen(function* () {
 		const result =
 			yield* rebuildPublishedPackageArtifactsViaRepoSessionOnce(input)

@@ -59,15 +59,21 @@ function resetMocks() {
 	for (const fn of Object.values(mockModule)) {
 		fn.mockReset()
 	}
-	mockModule.assertWithinEntitlement.mockResolvedValue(undefined)
-	mockModule.ensureEntitySource.mockResolvedValue({
-		id: 'source-new',
-		bootstrapAccess: null,
-	})
-	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-1')
-	mockModule.insertSavedPackage.mockResolvedValue(true)
-	mockModule.upsertSavedPackageVector.mockResolvedValue(undefined)
-	mockModule.refreshSavedPackageProjection.mockResolvedValue({ record: {} })
+	mockModule.assertWithinEntitlement.mockReturnValue(Effect.succeed(undefined))
+	mockModule.ensureEntitySource.mockReturnValue(
+		Effect.succeed({
+			id: 'source-new',
+			bootstrapAccess: null,
+		}),
+	)
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('commit-1'),
+	)
+	mockModule.insertSavedPackage.mockReturnValue(Effect.succeed(true))
+	mockModule.upsertSavedPackageVector.mockReturnValue(Effect.succeed(undefined))
+	mockModule.refreshSavedPackageProjection.mockReturnValue(
+		Effect.succeed({ record: {} }),
+	)
 }
 
 const owner: PackageOwnerContext = {
@@ -85,6 +91,7 @@ function create(
 ) {
 	resetMocks()
 	return Effect.runPromise(
+		// effect-migration: needs packages/worker/src/package-registry/service.ts:refreshSavedPackageProjection to resolve the inferred unknown Effect environment
 		createStubSavedPackage({
 			env: { APP_DB: {} } as Env,
 			baseUrl: 'https://heykody.dev',
@@ -224,8 +231,9 @@ test('createStubSavedPackage rejects invalid kody ids and registers stubs for pe
 
 test('createStubSavedPackage skips Kit sync when the actor was already stamped', async () => {
 	resetMocks()
-	mockModule.insertSavedPackage.mockResolvedValueOnce(false)
+	mockModule.insertSavedPackage.mockReturnValueOnce(Effect.succeed(false))
 	await Effect.runPromise(
+		// effect-migration: needs packages/worker/src/package-registry/service.ts:refreshSavedPackageProjection to resolve the inferred unknown Effect environment
 		createStubSavedPackage({
 			env: { APP_DB: {} } as Env,
 			baseUrl: 'https://example.test',

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -135,10 +136,12 @@ const userEmail = 'repo-create@test.invalid'
 const stableUserId = testStableUserIdFromEmail(userEmail)
 
 test('repoCreate creates within entitlement, rejects duplicates, and gates side effects at the repos ceiling', async () => {
-	mockModule.ensureEntitySource.mockResolvedValue({
-		id: 'source-1',
-		repo_id: 'repo-artifacts-1',
-	})
+	mockModule.ensureEntitySource.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			repo_id: 'repo-artifacts-1',
+		}),
+	)
 	const db = createDatabase({
 		users: [{ email: userEmail, plan: 'free', stable_user_id: stableUserId }],
 	})

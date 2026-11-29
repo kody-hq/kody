@@ -359,6 +359,7 @@ export const getGitRemoteCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: getGitRemoteInputSchema,
 		outputSchema,
+		// effect-migration: needs packages/worker/src/package-registry/service.ts:refreshSavedPackageProjection to resolve the Effect requirement propagated by createStubSavedPackage
 		handler: (args, ctx) => packageGetGitRemoteEffect(args, ctx),
 	},
 )

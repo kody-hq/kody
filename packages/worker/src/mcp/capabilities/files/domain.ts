@@ -14,7 +14,6 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	getFileStorage,
-	// effect-migration: needs packages/worker/src/files/storage-settings.ts:configureFileStorage to expose the resolved lease write result
 	configureFileStorage,
 } from '#worker/files/storage-settings.ts'
 import {
@@ -56,7 +55,6 @@ import {
 	listFileDirectory,
 	previewFileMove,
 	getFileCollaboration,
-	// effect-migration: needs packages/worker/src/files/service.ts:commentOnFile,deleteFile,manageFile,patchPage,writeFile to expose the resolved lease write results
 	commentOnFile,
 	deleteFile,
 	manageFile,
@@ -131,6 +129,7 @@ export const filesDomain = defineDomain({
 				Effect.gen(function* () {
 					const files = []
 					for (const item of items) {
+						// effect-migration: needs packages/worker/src/files/service.ts:writeFile to return the resolved lease write result
 						const result = yield* writeFile(ctx, item)
 						if (!result.ok)
 							return yield* Effect.fail(
@@ -290,6 +289,7 @@ export const filesDomain = defineDomain({
 				configuration: fileStorageConfigSchema.nullable(),
 			}),
 			outputSchema: fileStorageStatusSchema,
+			// effect-migration: needs packages/worker/src/files/storage-settings.ts:configureFileStorage to return the resolved lease write result
 			handler: (args, ctx) => configureFileStorage(ctx, args.configuration),
 		}),
 		defineDomainCapability(domain, {
@@ -481,6 +481,7 @@ export const filesDomain = defineDomain({
 				nextCursor: z.string().nullable(),
 				commentCursors: z.record(z.string(), z.string().nullable()),
 			}),
+			// effect-migration: needs packages/worker/src/files/service.ts:commentOnFile to return the resolved lease write result
 			handler: (args, ctx) => commentOnFile(ctx, args.file_id, args.command),
 		}),
 
@@ -528,6 +529,7 @@ export const filesDomain = defineDomain({
 				'Create a private file, up to 64 KiB for text or 16 MiB for binary. Set encoding to base64 for raw bytes. For a directory, use media_type application/vnd.kody.directory and empty content. Set parent_id to nest inside a directory or page. Supply unique file_id and write_id UUIDs. Reuse both for a retry of the same creation.',
 			inputSchema: fileCreateSchema,
 			outputSchema: fileWriteOutputSchema,
+			// effect-migration: needs packages/worker/src/files/service.ts:writeFile to return the resolved lease write result
 			handler: (args, ctx) => writeFile(ctx, args),
 		}),
 		defineDomainCapability(domain, {
@@ -540,6 +542,7 @@ export const filesDomain = defineDomain({
 				'Save a new immutable revision, up to 64 KiB for text or 16 MiB for binary. Supply the current base_revision_id and a unique write_id. Match the encoding returned by fileGet. Conflicts return current and proposed contents without overwriting either.',
 			inputSchema: fileWriteSchema,
 			outputSchema: fileWriteOutputSchema,
+			// effect-migration: needs packages/worker/src/files/service.ts:writeFile to return the resolved lease write result
 			handler: (args, ctx) => writeFile(ctx, args),
 		}),
 		defineDomainCapability(domain, {
@@ -552,6 +555,7 @@ export const filesDomain = defineDomain({
 				'Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first, supply its headVersion (or revisionId when absent) as base_revision_id and a unique write_id. A null after_id inserts or moves to the beginning. Replacement retains the supplied block ID. Stale bases return a revision conflict without overwriting newer work. Reuse the same write_id and operations when retrying.',
 			inputSchema: pagePatchSchema,
 			outputSchema: fileWriteOutputSchema,
+			// effect-migration: needs packages/worker/src/files/service.ts:patchPage to return the resolved lease write result
 			handler: (args, ctx) => patchPage(ctx, args),
 		}),
 		defineDomainCapability(domain, {
@@ -564,6 +568,7 @@ export const filesDomain = defineDomain({
 				'Rename, move, trash, restore, or set an item’s inherited/restricted access policy. Access policy changes require manage_access. Use fileMovePreview before moving and include its token when inherited access changes. Use metadataVersion (or zero) as expected_version and a unique operation_id for safe retries. Folder trash and restore include descendants. Moves preserve existing grants and stable IDs.',
 			inputSchema: fileManageSchema,
 			outputSchema: z.object({ file: fileMetadataSchema }),
+			// effect-migration: needs packages/worker/src/files/service.ts:manageFile to return the resolved lease write result
 			handler: (args, ctx) => manageFile(ctx, args),
 		}),
 		defineDomainCapability(domain, {
@@ -576,6 +581,7 @@ export const filesDomain = defineDomain({
 				'Permanently delete a file and all its revisions. Its id cannot be reused.',
 			inputSchema: z.object({ file_id: fileIdSchema }),
 			outputSchema: z.object({ ok: z.literal(true) }),
+			// effect-migration: needs packages/worker/src/files/service.ts:deleteFile to return the resolved lease write result
 			handler: (args, ctx) => deleteFile(ctx, args.file_id),
 		}),
 	],

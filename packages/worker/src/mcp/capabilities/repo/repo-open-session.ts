@@ -1,8 +1,10 @@
+// effect-edge: entitlement usage override is a Promise callback
 import * as Duration from 'effect/Duration'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
 import * as Schedule from 'effect/Schedule'
 import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -131,8 +133,8 @@ const repoOpenSessionEffect = Effect.fn('repo-open-session.repoOpenSession')(
 			userId: owner.ownerUserId,
 			email: packageOwnerEntitlementEmail(owner),
 			resource: 'repo_sessions',
-			// effect-migration: needs packages/worker/src/entitlements/service.ts:assertWithinEntitlement to yield its Effect-returning usage callback
-			getCurrent: () => countActiveRepoSessions(ctx.env, owner.ownerUserId),
+			getCurrent: () =>
+				runEdge(countActiveRepoSessions(ctx.env, owner.ownerUserId)),
 		})
 
 		// Opaque Cloudflare platform internals (KODY-CLOUDFLARE-4H) are brief

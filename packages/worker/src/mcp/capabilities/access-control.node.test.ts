@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import { OutboundCallError } from '@kody-internal/shared/effect/outbound.ts'
 import { filesDomain } from './files/domain.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -488,6 +489,17 @@ test('one MCP request records flag exposures once and reuses the request evaluat
 	}
 })
 
+function failFlagRead(cause: Error) {
+	return Effect.fail(
+		new OutboundCallError({
+			operation: 'feature-flags.service.getFeatureFlagEvaluationsForUser.all',
+			reason: 'failed',
+			message: cause.message,
+			cause,
+		}),
+	)
+}
+
 test('flag evaluation failure fails closed, skips exposures, and is not cached', async () => {
 	const stableUserId = testStableUserIdFromEmail('flag-eval-fail@example.com')
 	const env = createFlagResolveEnv(7)
@@ -495,7 +507,7 @@ test('flag evaluation failure fails closed, skips exposures, and is not cached',
 	flagMocks.recordFeatureFlagExposures.mockClear()
 	const d1Error = new Error('d1 down')
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
-		Effect.fail(d1Error),
+		failFlagRead(d1Error),
 	)
 	const caller = () =>
 		createMcpCallerContext({
@@ -552,7 +564,7 @@ test('an overloaded D1 flag read is retried and the call proceeds', async () => 
 	const env = createFlagResolveEnv(8)
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.getFeatureFlagEvaluationsForUser
-		.mockReturnValueOnce(Effect.fail(d1OverloadedError()))
+		.mockReturnValueOnce(failFlagRead(d1OverloadedError()))
 		.mockReturnValueOnce(Effect.succeed(createEvaluations({ profiles: true })))
 
 	const context = flagCaller('flag-overload-once@example.com')
@@ -573,7 +585,7 @@ test('persistent D1 overload refuses as a transient d1 hiccup, not a generic fai
 	flagMocks.reportInfraHiccup.mockClear()
 	const overloaded = d1OverloadedError()
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
-		Effect.fail(overloaded),
+		failFlagRead(overloaded),
 	)
 
 	const context = flagCaller('flag-overload-persistent@example.com')
@@ -631,7 +643,7 @@ test('non-transient flag failures are not retried and stay a generic error', asy
 		'D1_ERROR: no such table: feature_flags: SQLITE_ERROR',
 	)
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
-		Effect.fail(badSql),
+		failFlagRead(badSql),
 	)
 
 	const context = flagCaller('flag-bad-sql@example.com')

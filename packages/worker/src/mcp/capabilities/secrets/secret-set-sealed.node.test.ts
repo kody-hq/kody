@@ -453,7 +453,7 @@ test('package code that tries to keep a sealed token is pointed at a login crede
 			),
 	]
 	for (const attempt of attempts) {
-		const error = await runCapabilityEffect(attempt()).catch(
+		const error = await runCapabilityEffect<unknown, unknown>(attempt()).catch(
 			(caught: unknown) => caught,
 		)
 		expect(error).toBeInstanceOf(Error)

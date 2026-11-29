@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
 import {
@@ -1118,7 +1119,7 @@ test('failed-publish settlement resumes after a refresh failure and restores old
 			sentryScope: 'test',
 		})
 	mocks.refreshSavedPackageProjection
-		.mockRejectedValueOnce(new Error('projection refresh failed'))
+		.mockReturnValueOnce(Effect.fail(new Error('projection refresh failed')))
 		.mockImplementation(projectionRefreshThatSyncsJobPins(t.env))
 
 	await expect(runCapabilityEffect(settle())).rejects.toThrow(

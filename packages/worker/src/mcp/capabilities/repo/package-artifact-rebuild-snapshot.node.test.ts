@@ -1,17 +1,23 @@
 import * as Effect from 'effect/Effect'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	type OwnerId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
 import type * as PublishedBundleArtifactRepo from '#worker/repo/published-bundle-artifacts-repo.ts'
 import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
 
-import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
-
 vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 	const { advanceEntitySourceServingCommit } =
 		await import('#worker/repo/entity-sources.ts')
 	return {
-		advanceServingCommit: (input: Parameters<typeof advanceServingCommit>[0]) =>
+		advanceServingCommit: (input: {
+			env: Env
+			sourceId: string
+			userId: OwnerId
+			commit: string
+		}) =>
 			advanceEntitySourceServingCommit(input.env.APP_DB, {
 				id: input.sourceId,
 				userId: input.userId,
@@ -138,52 +144,56 @@ test('external artifact rebuild reads the published snapshot once per rebuild an
 	mockModule.listPublishedPackageArtifactTargets.mockResolvedValue(targets)
 	mockModule.rebuildPublishedPackageArtifact.mockResolvedValue({ ok: true })
 	mockModule.getPublishedBundleArtifactByIdentity.mockImplementation(
-		async (
+		(
 			_db: unknown,
 			query: { entryPoint: string; artifactName: string | null },
-		) => ({
-			id: `row-${query.entryPoint}`,
-			userId: ownerIdFromStored('user-1'),
-			sourceId,
-			publishedCommit,
-			artifactKind: 'module',
-			artifactName: query.artifactName,
-			entryPoint: query.entryPoint,
-			kvKey: `kv:${query.entryPoint}`,
-			dependenciesJson: '[]',
-			createdAt,
-			updatedAt: createdAt,
-		}),
-	)
-	mockModule.readPublishedBundleArtifact.mockImplementation(
-		async (input: { kvKey: string }) => {
-			const entryPoint = input.kvKey.slice('kv:'.length)
-			const target = targets.find((item) => item.entryPoint === entryPoint)
-			return {
-				version: 1,
-				kind: 'module',
-				artifactName: target?.artifactName ?? '.',
+		) =>
+			Effect.sync(() => ({
+				id: `row-${query.entryPoint}`,
+				userId: ownerIdFromStored('user-1'),
 				sourceId,
 				publishedCommit,
-				entryPoint,
-				mainModule: 'dist/mod.js',
-				modules: { 'dist/mod.js': 'export default {}' },
-				dependencies: [],
+				artifactKind: 'module',
+				artifactName: query.artifactName,
+				entryPoint: query.entryPoint,
+				kvKey: `kv:${query.entryPoint}`,
+				dependenciesJson: '[]',
 				createdAt,
-			}
-		},
+				updatedAt: createdAt,
+			})),
+	)
+	mockModule.readPublishedBundleArtifact.mockImplementation(
+		(input: { kvKey: string }) =>
+			Effect.sync(() => {
+				const entryPoint = input.kvKey.slice('kv:'.length)
+				const target = targets.find((item) => item.entryPoint === entryPoint)
+				return {
+					version: 1,
+					kind: 'module',
+					artifactName: target?.artifactName ?? '.',
+					sourceId,
+					publishedCommit,
+					entryPoint,
+					mainModule: 'dist/mod.js',
+					modules: { 'dist/mod.js': 'export default {}' },
+					dependencies: [],
+					createdAt,
+				}
+			}),
 	)
 	let reads = 0
-	mockModule.readPublishedSourceSnapshot.mockImplementation(async () => {
-		const cutoff = cutoffs[reads] ?? cutoffs[0]
-		reads += 1
-		return {
-			sourceId,
-			publishedCommit,
-			files: {},
-			invalidateArtifactsBefore: cutoff,
-		}
-	})
+	mockModule.readPublishedSourceSnapshot.mockImplementation(() =>
+		Effect.sync(() => {
+			const cutoff = cutoffs[reads] ?? cutoffs[0]
+			reads += 1
+			return {
+				sourceId,
+				publishedCommit,
+				files: {},
+				invalidateArtifactsBefore: cutoff,
+			}
+		}),
+	)
 
 	const rebuild = () =>
 		Effect.runPromise(
@@ -217,8 +227,8 @@ test('external artifact rebuild reads the published snapshot once per rebuild an
 
 test('empty artifact target list skips the published snapshot read', async () => {
 	mockModule.listPublishedPackageArtifactTargets.mockResolvedValue([])
-	mockModule.readPublishedSourceSnapshot.mockRejectedValue(
-		new Error('transient kv get failed'),
+	mockModule.readPublishedSourceSnapshot.mockReturnValue(
+		Effect.fail(new Error('transient kv get failed')),
 	)
 
 	await Effect.runPromise(

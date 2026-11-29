@@ -756,6 +756,7 @@ export const savePackageCapability = defineDomainCapability(
 					'Set with held_for_approval: what is held and how to approve.',
 				),
 		}),
+		// effect-migration: needs packages/worker/src/package-registry/service.ts:refreshSavedPackageProjection to resolve the propagated unknown Effect requirement
 		handler: (args, ctx) => packageSaveEffect(args, ctx),
 	},
 )

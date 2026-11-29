@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -269,15 +270,17 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 	const { ctx } = setup(['user'])
 	for (const capability of [list, set, send, events]) {
 		await expect(
-			runCapabilityEffect(capability.handler({}, ctx)),
+			runCapabilityEffect<unknown, unknown>(capability.handler({}, ctx)),
 		).rejects.toThrow('lacks required role')
 	}
 	const admin = setup().ctx
-	mocks.sendNewsletterEmail.mockResolvedValue({
-		from: 'news@kody.example.com',
-		to: ['reader@example.com'],
-		providerMessageId: 'message-1',
-	})
+	mocks.sendNewsletterEmail.mockReturnValue(
+		Effect.succeed({
+			from: 'news@kody.example.com',
+			to: ['reader@example.com'],
+			providerMessageId: 'message-1',
+		}),
+	)
 	const input = {
 		to: 'reader@example.com',
 		subject: "What's New",
@@ -307,12 +310,14 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 			send.handler({ to: input.to, subject: 'Empty' }, admin),
 		),
 	).rejects.toThrow('Email text or HTML')
-	mocks.sendNewsletterEmail.mockResolvedValueOnce({
-		from: 'news@kody.example.com',
-		to: [input.to],
-		providerMessageId: 'message-1',
-		replayed: true,
-	})
+	mocks.sendNewsletterEmail.mockReturnValueOnce(
+		Effect.succeed({
+			from: 'news@kody.example.com',
+			to: [input.to],
+			providerMessageId: 'message-1',
+			replayed: true,
+		}),
+	)
 	expect(
 		await runCapabilityEffect(
 			send.handler({ ...input, idempotency_key: 'campaign:user' }, admin),
@@ -325,15 +330,19 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 		'idempotency_key',
 	)
 	expect(logAuditEventSpy.mock.calls.at(-1)?.[0].reason).toContain('replayed')
-	mocks.sendNewsletterEmail.mockRejectedValueOnce(new Error('Provider failed'))
+	mocks.sendNewsletterEmail.mockReturnValueOnce(
+		Effect.fail(new Error('Provider failed')),
+	)
 	await expect(runCapabilityEffect(send.handler(input, admin))).rejects.toThrow(
 		'Provider failed',
 	)
-	mocks.sendNewsletterEmail.mockResolvedValueOnce({
-		from: 'news@example.com',
-		to: [input.to],
-		providerMessageId: null,
-	})
+	mocks.sendNewsletterEmail.mockReturnValueOnce(
+		Effect.succeed({
+			from: 'news@example.com',
+			to: [input.to],
+			providerMessageId: null,
+		}),
+	)
 	expect(await runCapabilityEffect(send.handler(input, admin))).toMatchObject({
 		provider_message_id: null,
 		send_id: null,

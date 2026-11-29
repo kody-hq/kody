@@ -1,25 +1,30 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
+	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 
-import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
-
 // These fixtures have no owner or package rows, so no profile package exists.
 vi.mock('#worker/package-app-profile-host.ts', () => ({
-	hasProfilePackageApp: async () => false,
+	hasProfilePackageApp: () => Effect.sync(() => false),
 }))
 
 vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 	const { advanceEntitySourceServingCommit } =
 		await import('#worker/repo/entity-sources.ts')
 	return {
-		advanceServingCommit: (input: Parameters<typeof advanceServingCommit>[0]) =>
+		advanceServingCommit: (input: {
+			env: Env
+			sourceId: string
+			userId: OwnerId
+			commit: string
+		}) =>
 			advanceEntitySourceServingCommit(input.env.APP_DB, {
 				id: input.sourceId,
 				userId: input.userId,
@@ -30,8 +35,8 @@ vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 
 const mockModule = vi.hoisted(() => ({
 	notePackageAppPublishRequester: vi.fn(async (_input: unknown) => {}),
-	loadHeldForApproval: vi.fn(
-		async (..._args: Array<unknown>): Promise<unknown> => null,
+	loadHeldForApproval: vi.fn((..._args: Array<unknown>): Promise<unknown> =>
+		Effect.sync(() => null),
 	),
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
@@ -48,13 +53,16 @@ const mockModule = vi.hoisted(() => ({
 	getCommunityListingByOwnerAndPackage: vi.fn(),
 	dispatchDurableRun: vi.fn(),
 	listPublisherEnablementGaps: vi.fn(),
-	clearPublishedPublishChecksVersion: vi.fn(
-		async (..._args: Array<unknown>) => {},
+	clearPublishedPublishChecksVersion: vi.fn((..._args: Array<unknown>) =>
+		Effect.sync(() => {}),
 	),
 	revertEntitySourcePublishedCommit: vi.fn(
-		async (..._args: Array<unknown>): Promise<string | null> => 'commit-old',
+		(..._args: Array<unknown>): Promise<string | null> =>
+			Effect.sync(() => 'commit-old'),
 	),
-	refreshSavedPackageProjection: vi.fn(async (..._args: Array<unknown>) => {}),
+	refreshSavedPackageProjection: vi.fn((..._args: Array<unknown>) =>
+		Effect.sync(() => {}),
+	),
 }))
 
 vi.mock('#worker/package-registry/service.ts', () => ({
@@ -89,7 +97,7 @@ vi.mock('#worker/enablements/publisher-enablement-gaps.ts', () => ({
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
-	advanceEntitySourceServingCommit: async () => true,
+	advanceEntitySourceServingCommit: () => Effect.sync(() => true),
 	getEntitySourceByIdForUser: (...args: Array<unknown>) =>
 		mockModule.getEntitySourceByIdForUser(...args),
 	revertEntitySourcePublishedCommit: (...args: Array<unknown>) =>
@@ -106,8 +114,8 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 		publishFromExternalRef: async (...args: Array<unknown>) => {
 			const result = await mockModule.publishFromExternalRef(...args)
 			if (result?.status === 'published' && result.published_commit) {
-				mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-					sourceRow(result.published_commit),
+				mockModule.getEntitySourceByIdForUser.mockReturnValue(
+					Effect.succeed(sourceRow(result.published_commit)),
 				)
 			}
 			return result
@@ -245,42 +253,56 @@ function setupDefaultMocks({
 	targets?: Array<unknown>
 } = {}) {
 	for (const mock of Object.values(mockModule)) mock.mockReset()
-	mockModule.loadHeldForApproval.mockResolvedValue(null)
-	mockModule.listPublisherEnablementGaps.mockResolvedValue([])
-	mockModule.getSavedPackageById.mockResolvedValue({
-		id: 'package-1',
-		userId: ownerIdFromStored('user-1'),
-		kodyId: 'demo-package',
-		name: '@kentcdodds/demo-package',
-		sourceId: 'source-1',
-		hasApp,
-	})
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(sourceRow())
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: head,
-	})
+	mockModule.loadHeldForApproval.mockReturnValue(Effect.succeed(null))
+	mockModule.listPublisherEnablementGaps.mockReturnValue(Effect.succeed([]))
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed({
+			id: 'package-1',
+			userId: ownerIdFromStored('user-1'),
+			kodyId: 'demo-package',
+			name: '@kentcdodds/demo-package',
+			sourceId: 'source-1',
+			hasApp,
+		}),
+	)
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(sourceRow()),
+	)
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: head,
+		}),
+	)
 	if (publish) mockModule.publishFromExternalRef.mockResolvedValue(publish)
-	mockModule.getStaticPackageDependentsSummary.mockResolvedValue({
-		total: 0,
-		stale: 0,
-		truncated: false,
-		items: [],
-		recommended_next_action:
-			'No published bundle artifacts declare a static dependency on this package.',
-	})
-	mockModule.getCommunityListingByOwnerAndPackage.mockResolvedValue(null)
+	mockModule.getStaticPackageDependentsSummary.mockReturnValue(
+		Effect.succeed({
+			total: 0,
+			stale: 0,
+			truncated: false,
+			items: [],
+			recommended_next_action:
+				'No published bundle artifacts declare a static dependency on this package.',
+		}),
+	)
+	mockModule.getCommunityListingByOwnerAndPackage.mockReturnValue(
+		Effect.succeed(null),
+	)
 	mockModule.listPublishedPackageArtifactTargets.mockResolvedValue(targets)
-	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(false)
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockReturnValue(
+		Effect.succeed(false),
+	)
 	mockModule.rebuildPublishedPackageArtifact.mockResolvedValue({
 		ok: true,
 		target: moduleTarget,
 		kvKey: 'bundle-key',
 	})
-	mockModule.dispatchDurableRun.mockResolvedValue({
-		kind: 'dispatched',
-		handle: dispatchedHandle,
-	})
+	mockModule.dispatchDurableRun.mockReturnValue(
+		Effect.succeed({
+			kind: 'dispatched',
+			handle: dispatchedHandle,
+		}),
+	)
 }
 
 const dispatchedHandle = {
@@ -360,9 +382,11 @@ test('publishExternalPush publishes HEAD and rebuilds bundle artifacts per targe
 			},
 		}),
 	})
-	mockModule.listPublisherEnablementGaps.mockResolvedValue([
-		{ kind: 'cron', name: 'inbox-refresh', reason: 'missing' },
-	])
+	mockModule.listPublisherEnablementGaps.mockReturnValue(
+		Effect.succeed([
+			{ kind: 'cron', name: 'inbox-refresh', reason: 'missing' },
+		]),
+	)
 
 	const publishedFirst = await runCapabilityEffect(publish())
 
@@ -440,10 +464,12 @@ test('a publish that renames the package links the app at its new name', async (
 		hasApp: true,
 	}
 	let renamed = false
-	mockModule.getSavedPackageById.mockImplementation(async () =>
-		renamed
-			? { ...savedPackage, kodyId: 'new-name', name: '@user/new-name' }
-			: savedPackage,
+	mockModule.getSavedPackageById.mockImplementation(() =>
+		Effect.sync(() =>
+			renamed
+				? { ...savedPackage, kodyId: 'new-name', name: '@user/new-name' }
+				: savedPackage,
+		),
 	)
 	// The publish refreshes the saved package from the new package.json name.
 	mockModule.publishFromExternalRef.mockImplementation(async () => {
@@ -472,12 +498,14 @@ test('publishExternalPush includes listing hint when the public catalog pin lags
 			manifest: { version: '1.5.0', name: '@user/demo-package' },
 		}),
 	})
-	mockModule.getCommunityListingByOwnerAndPackage.mockResolvedValue({
-		id: 'listing-1',
-		status: 'active',
-		pinnedCommit: 'commit-old',
-		version: '1.4.0',
-	})
+	mockModule.getCommunityListingByOwnerAndPackage.mockReturnValue(
+		Effect.succeed({
+			id: 'listing-1',
+			status: 'active',
+			pinnedCommit: 'commit-old',
+			version: '1.4.0',
+		}),
+	)
 
 	const published = await runCapabilityEffect(publish())
 	expect(published.status).toBe('published')
@@ -496,10 +524,12 @@ test('a publish held for capability approval reports held_for_approval, never pu
 	setupDefaultMocks({ hasApp: true, publish: publishedResult() })
 	const servingCommit = 'approved0deadbeef'
 	const heldCommit = 'heldnew1cafebabe'
-	mockModule.loadHeldForApproval.mockResolvedValue({
-		servingCommit,
-		heldCommit,
-	})
+	mockModule.loadHeldForApproval.mockReturnValue(
+		Effect.succeed({
+			servingCommit,
+			heldCommit,
+		}),
+	)
 
 	const notice = await runCapabilityEffect(publish())
 	expect(notice.status).toBe('held_for_approval')
@@ -528,10 +558,12 @@ test('publishing a commit that is already held again still reports held_for_appr
 		hasApp: true,
 		publish: { status: 'already_published', published_commit: 'commit-old' },
 	})
-	mockModule.loadHeldForApproval.mockResolvedValue({
-		servingCommit: 'commit-approved',
-		heldCommit: 'commit-old',
-	})
+	mockModule.loadHeldForApproval.mockReturnValue(
+		Effect.succeed({
+			servingCommit: 'commit-approved',
+			heldCommit: 'commit-old',
+		}),
+	)
 
 	const result = await runCapabilityEffect(publish())
 	expect(result).toMatchObject({
@@ -584,7 +616,9 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 		publish: alreadyPublishedOld,
 		targets: [jobTarget],
 	})
-	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockReturnValue(
+		Effect.succeed(true),
+	)
 	const skippedRebuild = await runCapabilityEffect(publish())
 	expect(skippedRebuild).toEqual(
 		expect.objectContaining({
@@ -599,7 +633,9 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 		publish: { ...alreadyPublishedOld, force_artifact_rebuild: true },
 		targets: [jobTarget],
 	})
-	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockReturnValue(
+		Effect.succeed(true),
+	)
 	const forcedRebuild = await runCapabilityEffect(publish())
 	expect(forcedRebuild).toEqual(
 		expect.objectContaining({
@@ -621,28 +657,30 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 	expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()
 
 	setupDefaultMocks({ publish: publishedResult() })
-	mockModule.getStaticPackageDependentsSummary.mockResolvedValue({
-		total: 1,
-		stale: 1,
-		truncated: false,
-		items: [
-			{
-				package_id: 'package-b',
-				kody_id: 'package-b',
-				name: '@kentcdodds/package-b',
-				source_id: 'source-b',
-				published_commit: 'commit-b',
-				stale: true,
-				artifact_count: 1,
-				entrypoints: ['src/index.ts'],
-				entrypoints_truncated: false,
-				bundled_dependency_commit: 'commit-a-old',
-				current_dependency_commit: 'commit-new',
-				recommended_action: 'Inspect this dependent package.',
-			},
-		],
-		recommended_next_action: 'Inspect stale static dependents.',
-	})
+	mockModule.getStaticPackageDependentsSummary.mockReturnValue(
+		Effect.succeed({
+			total: 1,
+			stale: 1,
+			truncated: false,
+			items: [
+				{
+					package_id: 'package-b',
+					kody_id: 'package-b',
+					name: '@kentcdodds/package-b',
+					source_id: 'source-b',
+					published_commit: 'commit-b',
+					stale: true,
+					artifact_count: 1,
+					entrypoints: ['src/index.ts'],
+					entrypoints_truncated: false,
+					bundled_dependency_commit: 'commit-a-old',
+					current_dependency_commit: 'commit-new',
+					recommended_action: 'Inspect this dependent package.',
+				},
+			],
+			recommended_next_action: 'Inspect stale static dependents.',
+		}),
+	)
 	expect(await runCapabilityEffect(publish())).toEqual(
 		expect.objectContaining({
 			status: 'published',
@@ -723,7 +761,9 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 		publish: alreadyPublishedOld,
 		targets: [moduleTarget],
 	})
-	mockModule.revertEntitySourcePublishedCommit.mockResolvedValueOnce(null)
+	mockModule.revertEntitySourcePublishedCommit.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	mockModule.rebuildPublishedPackageArtifact.mockRejectedValueOnce(
 		new Error('No matching default export for import "default"'),
 	)
@@ -852,10 +892,12 @@ test('an interactive publish returns the dispatched handle with the baseline sta
 		run_status: 'queued',
 		message: 'dispatched',
 	}
-	mockModule.dispatchDurableRun.mockResolvedValue({
-		kind: 'dispatched',
-		handle,
-	})
+	mockModule.dispatchDurableRun.mockReturnValue(
+		Effect.succeed({
+			kind: 'dispatched',
+			handle,
+		}),
+	)
 
 	expect(await runCapabilityEffect(publish({}, 'interactive'))).toEqual({
 		...handle,
@@ -922,8 +964,8 @@ test('an external publish superseded during artifact rebuild cannot report succe
 	setupDefaultMocks({ publish: publishedResult(), targets: [moduleTarget] })
 	mockModule.rebuildPublishedPackageArtifact.mockImplementationOnce(
 		async () => {
-			mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-				sourceRow('commit-newer'),
+			mockModule.getEntitySourceByIdForUser.mockReturnValue(
+				Effect.succeed(sourceRow('commit-newer')),
 			)
 			return { ok: true, target: moduleTarget, kvKey: 'bundle-key' }
 		},
@@ -948,8 +990,8 @@ test('durable re-entry remaps RepoSession already_published to published when ti
 		targets: [moduleTarget],
 	})
 	// Tip in D1 already matches HEAD (as after the overlapping inline promote).
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-		sourceRow('commit-new'),
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(sourceRow('commit-new')),
 	)
 
 	const remapped = await runCapabilityEffect(
@@ -1022,8 +1064,8 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 	setupDefaultMocks({
 		publish: { status: 'already_published', published_commit: 'commit-new' },
 	})
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-		sourceRow('commit-new'),
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(sourceRow('commit-new')),
 	)
 	mockModule.persistUploadedPublishBuild.mockResolvedValue({
 		ok: true,
@@ -1156,29 +1198,35 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 test('durable escalation keys team-org publishes to the owning org, not the actor personal org', async () => {
 	const teamOrgId = ownerIdFromStored('org-kody')
 	setupDefaultMocks()
-	mockModule.getSavedPackageById.mockResolvedValue({
-		id: 'package-1',
-		userId: teamOrgId,
-		kodyId: 'agent-mail',
-		name: '@kody/agent-mail',
-		sourceId: 'source-1',
-		hasApp: false,
-	})
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue({
-		...sourceRow(),
-		user_id: teamOrgId,
-	})
-	mockModule.dispatchDurableRun.mockResolvedValue({
-		kind: 'dispatched',
-		handle: {
-			status: 'dispatched',
-			workflow_id: 'dynwf-team-1',
-			workflow_name: 'packagePublishExternalPush',
-			idempotency_key: 'org-kody:publish',
-			run_status: 'queued',
-			message: 'dispatched',
-		},
-	})
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed({
+			id: 'package-1',
+			userId: teamOrgId,
+			kodyId: 'agent-mail',
+			name: '@kody/agent-mail',
+			sourceId: 'source-1',
+			hasApp: false,
+		}),
+	)
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed({
+			...sourceRow(),
+			user_id: teamOrgId,
+		}),
+	)
+	mockModule.dispatchDurableRun.mockReturnValue(
+		Effect.succeed({
+			kind: 'dispatched',
+			handle: {
+				status: 'dispatched',
+				workflow_id: 'dynwf-team-1',
+				workflow_name: 'packagePublishExternalPush',
+				idempotency_key: 'org-kody:publish',
+				run_status: 'queued',
+				message: 'dispatched',
+			},
+		}),
+	)
 
 	const ctx = {
 		env: {
@@ -1240,16 +1288,16 @@ test('publishExternalPush recovers from transient Durable Object resets', async 
 	expect(consoleWarn).toHaveBeenCalledTimes(1)
 
 	setupDefaultMocks()
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-		sourceRow('commit-old'),
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(sourceRow('commit-old')),
 	)
 	mockModule.publishFromExternalRef
 		.mockRejectedValueOnce(
 			new Error('Durable Object reset because its code was updated.'),
 		)
 		.mockImplementationOnce(async () => {
-			mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-				sourceRow('commit-new'),
+			mockModule.getEntitySourceByIdForUser.mockReturnValue(
+				Effect.succeed(sourceRow('commit-new')),
 			)
 			return {
 				status: 'already_published',

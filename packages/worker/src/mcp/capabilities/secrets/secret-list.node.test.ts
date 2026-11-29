@@ -21,7 +21,7 @@ import { secretListCapability } from './secret-list.ts'
 const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
 	getCommunityForkByForkedPackageId: vi.fn(),
-	safetyWindowActive: vi.fn(async () => false),
+	safetyWindowActive: vi.fn(() => Effect.sync(() => false)),
 }))
 
 vi.mock(
@@ -169,8 +169,10 @@ test('secretList matches implicit user-secret read access and still lists packag
 		{ label: 'missing package', pkg: null, fork: null, names: grantedOnly },
 	]
 	for (const { label, pkg, fork, names } of packageCases) {
-		mockModule.getSavedPackageById.mockResolvedValueOnce(pkg)
-		mockModule.getCommunityForkByForkedPackageId.mockResolvedValueOnce(fork)
+		mockModule.getSavedPackageById.mockReturnValueOnce(Effect.succeed(pkg))
+		mockModule.getCommunityForkByForkedPackageId.mockReturnValueOnce(
+			Effect.succeed(fork),
+		)
 		const listed = await runCapabilityEffect(
 			secretListCapability.handler({}, packageContext),
 		)
@@ -413,8 +415,10 @@ test('secretList hides user secrets whose non-empty list excludes even an implic
 		).secrets.map((secret) => secret.name)
 	const pkg = { ...savedPackage, createdAt: '2026-01-01T00:00:00.000Z' }
 
-	mockModule.getSavedPackageById.mockResolvedValueOnce(pkg)
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValueOnce(null)
+	mockModule.getSavedPackageById.mockReturnValueOnce(Effect.succeed(pkg))
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	expect(await names()).toEqual([
 		'BraveSearch',
 		'GrantedSearch',
@@ -423,9 +427,11 @@ test('secretList hides user secrets whose non-empty list excludes even an implic
 
 	// Safety window: nothing is refused while it is open, so every locked
 	// secret stays listed.
-	mockModule.safetyWindowActive.mockResolvedValueOnce(true)
-	mockModule.getSavedPackageById.mockResolvedValue(pkg)
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValueOnce(null)
+	mockModule.safetyWindowActive.mockReturnValueOnce(Effect.succeed(true))
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(pkg))
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	expect(await names()).toEqual([
 		'BraveSearch',
 		'GrantedSearch',

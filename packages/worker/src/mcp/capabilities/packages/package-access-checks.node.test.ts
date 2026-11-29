@@ -57,21 +57,20 @@ vi.mock('#worker/repo/source-safety-policy.ts', async (importOriginal) => {
 	const actual = await importOriginal<Record<string, unknown>>()
 	return {
 		...actual,
-		assertRestorablePackageSourceSnapshot: async () => undefined,
-		assertPublishedPackageSourceRepoHead: async (input: {
-			source: { id: string }
-		}) => ({
-			sourceId: input.source.id,
-			publishedCommit: 'commit-1',
-			commit: 'commit-1',
-			defaultBranch: 'main',
-			remote: `https://artifacts.example.com/${input.source.id}.git`,
-			repo: {},
-			accessToken: {
-				plaintext: 'token-secret?expires=1',
-				expiresAt: '2026-10-11T01:00:00.000Z',
-			},
-		}),
+		assertRestorablePackageSourceSnapshot: () => Effect.sync(() => undefined),
+		assertPublishedPackageSourceRepoHead: (input: { source: { id: string } }) =>
+			Effect.sync(() => ({
+				sourceId: input.source.id,
+				publishedCommit: 'commit-1',
+				commit: 'commit-1',
+				defaultBranch: 'main',
+				remote: `https://artifacts.example.com/${input.source.id}.git`,
+				repo: {},
+				accessToken: {
+					plaintext: 'token-secret?expires=1',
+					expiresAt: '2026-10-11T01:00:00.000Z',
+				},
+			})),
 	}
 })
 
@@ -79,18 +78,19 @@ vi.mock('#worker/package-registry/source.ts', async (importOriginal) => {
 	const actual = await importOriginal<Record<string, unknown>>()
 	return {
 		...actual,
-		loadPackageManifestBySourceId: async () => ({
-			manifest: {
-				name: '@owner/pkg',
-				exports: { '.': './src/index.ts' },
-				kody: {
-					id: 'pkg',
-					description: 'pkg',
-					subscriptions: { 'repo.pushed': { handler: './on-push' } },
-					webhooks: [{ name: 'hook', export: './hook', responseMode: 'ack' }],
+		loadPackageManifestBySourceId: () =>
+			Effect.sync(() => ({
+				manifest: {
+					name: '@owner/pkg',
+					exports: { '.': './src/index.ts' },
+					kody: {
+						id: 'pkg',
+						description: 'pkg',
+						subscriptions: { 'repo.pushed': { handler: './on-push' } },
+						webhooks: [{ name: 'hook', export: './hook', responseMode: 'ack' }],
+					},
 				},
-			},
-		}),
+			})),
 	}
 })
 

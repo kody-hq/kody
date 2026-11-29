@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -26,60 +27,65 @@ test('metaListCapabilities keeps team MCP tools when visibility uses the bound o
 	vi.spyOn(
 		settingsService,
 		'listEnabledMcpServerRefsCached',
-	).mockImplementation(async (input) => {
-		if (input.userId !== teamOrgId) return []
-		return [
-			{
-				serverId: teamServerId,
-				name: teamServerName,
-				usageMode: 'any',
-				allowedPackageIds: [],
-			},
-		]
-	})
+	).mockImplementation((input) =>
+		Effect.sync(() => {
+			if (input.userId !== teamOrgId) return []
+			return [
+				{
+					serverId: teamServerId,
+					name: teamServerName,
+					usageMode: 'any' as const,
+					allowedPackageIds: [],
+				},
+			]
+		}),
+	)
 	vi.spyOn(
 		settingsService,
 		'listVisibleEnabledMcpServerRefsCached',
-	).mockImplementation(async (input) => {
-		visibilityOwnerIds.push(input.userId)
-		if (input.userId !== teamOrgId) return []
-		return [
-			{
-				serverId: teamServerId,
-				name: teamServerName,
-				usageMode: 'any',
-				allowedPackageIds: [],
-			},
-		]
-	})
+	).mockImplementation((input) =>
+		Effect.sync(() => {
+			visibilityOwnerIds.push(input.userId)
+			if (input.userId !== teamOrgId) return []
+			return [
+				{
+					serverId: teamServerId,
+					name: teamServerName,
+					usageMode: 'any' as const,
+					allowedPackageIds: [],
+				},
+			]
+		}),
+	)
 	vi.spyOn(hubClient, 'getCachedMcpClientHubSnapshot').mockImplementation(
-		async (input) => {
-			if (input.userId !== teamOrgId) {
-				return { servers: [] }
-			}
-			return {
-				servers: [
-					{
-						serverId: teamServerId,
-						name: teamServerName,
-						url: 'https://mcp.exa.ai/mcp',
-						state: 'ready' as const,
-						tools: [
-							{
-								name: teamToolName,
-								description: 'Search the web',
-								inputSchema: { type: 'object', properties: {} },
-							},
-						],
-						error: null,
-						lastError: null,
-						instructions: null,
-						hasRefreshToken: true,
-						authorizationPending: false,
-					},
-				],
-			}
-		},
+		(input) =>
+			Effect.sync(() => {
+				if (input.userId !== teamOrgId) {
+					return { servers: [] }
+				}
+				return {
+					servers: [
+						{
+							serverId: teamServerId,
+							name: teamServerName,
+							url: 'https://mcp.exa.ai/mcp',
+							state: 'ready' as const,
+							tools: [
+								{
+									name: teamToolName,
+									description: 'Search the web',
+									inputSchema: { type: 'object', properties: {} },
+								},
+							],
+							error: null,
+							lastError: null,
+							instructions: null,
+							hasRefreshToken: true,
+							authorizationPending: false,
+						},
+					],
+				}
+			}),
 	)
 
 	const capabilityName = mcpServerCapabilityId({

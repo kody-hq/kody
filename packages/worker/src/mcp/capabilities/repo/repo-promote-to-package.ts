@@ -481,6 +481,7 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 			published_commit: z.string(),
 			message: z.string().optional(),
 		}),
+		// effect-migration: needs packages/worker/src/package-registry/service.ts:refreshSavedPackageProjection to resolve the propagated unknown Effect requirement
 		handler: (args, ctx) => repoPromoteToPackageEffect(args, ctx),
 	},
 )

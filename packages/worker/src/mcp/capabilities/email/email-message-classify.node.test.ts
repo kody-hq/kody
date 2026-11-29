@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -18,9 +19,10 @@ vi.mock('#worker/email/service.ts', () => ({
 }))
 
 vi.mock('#worker/email/authorize-email-message.ts', () => ({
-	authorizeEmailMessageChange: async (input: { messageId: string }) => ({
-		id: input.messageId,
-	}),
+	authorizeEmailMessageChange: (input: { messageId: string }) =>
+		Effect.sync(() => ({
+			id: input.messageId,
+		})),
 }))
 
 const { emailMessageClassifyCapability, emailMessageTriageInputSchema } =
@@ -53,7 +55,7 @@ function createContext() {
 
 test('emailMessageClassify sets classification reasons and maps missing messages', async () => {
 	const context = createContext()
-	mocks.setEmailMessageClassification.mockResolvedValueOnce(true)
+	mocks.setEmailMessageClassification.mockReturnValueOnce(Effect.succeed(true))
 
 	await runCapabilityEffect(
 		emailMessageClassifyCapability.handler(
@@ -68,7 +70,7 @@ test('emailMessageClassify sets classification reasons and maps missing messages
 		}),
 	)
 
-	mocks.setEmailMessageClassification.mockResolvedValueOnce(true)
+	mocks.setEmailMessageClassification.mockReturnValueOnce(Effect.succeed(true))
 	await runCapabilityEffect(
 		emailMessageClassifyCapability.handler(
 			{ message_id: 'message-1', classification: 'accepted' },
@@ -79,7 +81,7 @@ test('emailMessageClassify sets classification reasons and maps missing messages
 		expect.objectContaining({ classificationReason: null }),
 	)
 
-	mocks.setEmailMessageClassification.mockResolvedValueOnce(false)
+	mocks.setEmailMessageClassification.mockReturnValueOnce(Effect.succeed(false))
 	await expect(
 		runCapabilityEffect(
 			emailMessageClassifyCapability.handler(
@@ -96,7 +98,7 @@ test('emailMessageClassify sets classification reasons and maps missing messages
 
 test('emailMessageClassify marks spam, archives independently, and audits each change', async () => {
 	const context = createContext()
-	mocks.setEmailMessageClassification.mockResolvedValue(true)
+	mocks.setEmailMessageClassification.mockReturnValue(Effect.succeed(true))
 
 	await expect(
 		runCapabilityEffect(
@@ -154,7 +156,7 @@ test('emailMessageClassify marks spam, archives independently, and audits each c
 		}),
 	)
 
-	mocks.setEmailMessageClassification.mockResolvedValueOnce(false)
+	mocks.setEmailMessageClassification.mockReturnValueOnce(Effect.succeed(false))
 	await expect(
 		runCapabilityEffect(
 			emailMessageClassifyCapability.handler(

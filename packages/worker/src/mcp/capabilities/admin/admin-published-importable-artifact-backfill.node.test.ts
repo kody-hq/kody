@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -60,20 +61,22 @@ test('admin published importable artifact backfill enforces admin and defaults t
 		}),
 	)
 
-	mocks.runPublishedImportableArtifactBackfill.mockResolvedValue({
-		dryRun: true,
-		scannedPackages: 2,
-		publishedPackages: 2,
-		packagesNeedingRebuild: 1,
-		missingImportableArtifacts: 3,
-		packagesMissingSubpathImportable: 1,
-		rebuiltPackages: 0,
-		failedPackages: 0,
-		alreadyBuiltPackages: 1,
-		skippedUnpublished: 0,
-		nextCursor: null,
-		outcomes: [],
-	})
+	mocks.runPublishedImportableArtifactBackfill.mockReturnValue(
+		Effect.succeed({
+			dryRun: true,
+			scannedPackages: 2,
+			publishedPackages: 2,
+			packagesNeedingRebuild: 1,
+			missingImportableArtifacts: 3,
+			packagesMissingSubpathImportable: 1,
+			rebuiltPackages: 0,
+			failedPackages: 0,
+			alreadyBuiltPackages: 1,
+			skippedUnpublished: 0,
+			nextCursor: null,
+			outcomes: [],
+		}),
+	)
 
 	const result = await runCapabilityEffect(
 		adminPublishedImportableArtifactBackfillCapability.handler(

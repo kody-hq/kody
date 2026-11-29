@@ -101,13 +101,18 @@ function createEcKeyPair(namedCurve: 'prime256v1' | 'secp384r1' | 'secp521r1') {
 function stubSecret(value: string | null) {
 	return vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
 		Effect.succeed({
-			credentialId: value === null ? null : 'cred-signing-key',
-			found: value !== null,
-			value,
-			scope: value === null ? null : 'user',
+			...(value === null
+				? { found: false, value: null, credentialId: null, scope: null }
+				: {
+						found: true,
+						value,
+						credentialId: 'cred-signing-key',
+						scope: 'user',
+					}),
 			allowedHosts: [],
 			allowedPackages: [],
 			placement: null,
+			placementOrigin: null,
 		}),
 	)
 }
@@ -722,6 +727,7 @@ test('secretJwtSign records the signing secret and its approved hosts on the sea
 			allowedHosts: ['run.googleapis.com', 'sqladmin.googleapis.com'],
 			allowedPackages: [],
 			placement: null,
+			placementOrigin: null,
 		}),
 	)
 	const seal = vi.spyOn(sealedToken, 'sealToken')

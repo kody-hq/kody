@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -80,29 +81,31 @@ test('emailMessageSearch requires a signed-in, verified user and forwards the qu
 	expect(mockModule.searchOwnerEmailMessages).not.toHaveBeenCalled()
 
 	const env = createEnv()
-	mockModule.searchOwnerEmailMessages.mockResolvedValueOnce([
-		{
-			id: 'message-1',
-			direction: 'inbound',
-			inboxId: 'inbox-1',
-			threadId: null,
-			fromAddress: 'billing@acme.example',
-			envelopeFrom: 'bounce@acme.example',
-			toAddresses: ['alias@example.com'],
-			subject: 'Invoice #123',
-			messageIdHeader: '<invoice@acme.example>',
-			processingStatus: 'stored',
-			classification: 'accepted',
-			classificationReason: null,
-			archivedAt: null,
-			providerMessageId: null,
-			error: null,
-			receivedAt: '2026-07-01T00:00:00.000Z',
-			sentAt: null,
-			createdAt: '2026-07-01T00:00:00.000Z',
-			updatedAt: '2026-07-01T00:00:00.000Z',
-		},
-	])
+	mockModule.searchOwnerEmailMessages.mockReturnValueOnce(
+		Effect.succeed([
+			{
+				id: 'message-1',
+				direction: 'inbound',
+				inboxId: 'inbox-1',
+				threadId: null,
+				fromAddress: 'billing@acme.example',
+				envelopeFrom: 'bounce@acme.example',
+				toAddresses: ['alias@example.com'],
+				subject: 'Invoice #123',
+				messageIdHeader: '<invoice@acme.example>',
+				processingStatus: 'stored',
+				classification: 'accepted',
+				classificationReason: null,
+				archivedAt: null,
+				providerMessageId: null,
+				error: null,
+				receivedAt: '2026-07-01T00:00:00.000Z',
+				sentAt: null,
+				createdAt: '2026-07-01T00:00:00.000Z',
+				updatedAt: '2026-07-01T00:00:00.000Z',
+			},
+		]),
+	)
 
 	const result = await runCapabilityEffect(
 		emailMessageSearchCapability.handler(

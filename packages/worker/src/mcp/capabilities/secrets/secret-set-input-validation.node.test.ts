@@ -28,7 +28,7 @@ async function expectParseInputCallerError(args: {
 	input: Record<string, unknown>
 }) {
 	const logSpy = vi.spyOn(observability, 'logMcpEvent')
-	const error = await runCapabilityEffect(
+	const error = await runCapabilityEffect<unknown, unknown>(
 		args.capability.handler(args.input, createCapabilityContext()),
 	).catch((caught: unknown) => caught)
 

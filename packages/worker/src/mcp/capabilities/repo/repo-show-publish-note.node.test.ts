@@ -48,7 +48,7 @@ function resetMocks() {
 	for (const fn of Object.values(mockModule)) {
 		fn.mockReset()
 	}
-	mockModule.getMcpUserPackageScope.mockResolvedValue('kent')
+	mockModule.getMcpUserPackageScope.mockReturnValue(Effect.succeed('kent'))
 }
 
 function createContext(userId = 'user-1') {
@@ -100,13 +100,17 @@ const sampleNote = {
 
 test('repoShowPublishNote reads notes by source or package identity and rejects cross-user access', async () => {
 	resetMocks()
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(sampleSource)
-	mockModule.readPublishGitNoteFromArtifactsRepo.mockResolvedValue({
-		found: true,
-		commit: 'commit-published',
-		rawNote: JSON.stringify(sampleNote),
-		note: sampleNote,
-	})
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(sampleSource),
+	)
+	mockModule.readPublishGitNoteFromArtifactsRepo.mockReturnValue(
+		Effect.succeed({
+			found: true,
+			commit: 'commit-published',
+			rawNote: JSON.stringify(sampleNote),
+			note: sampleNote,
+		}),
+	)
 
 	const bySource = await runCapabilityEffect(
 		repoShowPublishNoteCapability.handler(
@@ -130,12 +134,14 @@ test('repoShowPublishNote reads notes by source or package identity and rejects 
 		name: '@kent/demo',
 		source: sampleSource,
 	})
-	mockModule.readPublishGitNoteFromArtifactsRepo.mockResolvedValue({
-		found: false,
-		commit: 'commit-old',
-		rawNote: null,
-		note: null,
-	})
+	mockModule.readPublishGitNoteFromArtifactsRepo.mockReturnValue(
+		Effect.succeed({
+			found: false,
+			commit: 'commit-old',
+			rawNote: null,
+			note: null,
+		}),
+	)
 
 	const byPackage = await runCapabilityEffect(
 		repoShowPublishNoteCapability.handler(
@@ -150,7 +156,7 @@ test('repoShowPublishNote reads notes by source or package identity and rejects 
 	// Another user's source is filtered out by the query itself, so the lookup
 	// returns nothing rather than returning a row we then have to reject.
 	resetMocks()
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(null)
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(Effect.succeed(null))
 	await expect(
 		runCapabilityEffect(
 			repoShowPublishNoteCapability.handler(

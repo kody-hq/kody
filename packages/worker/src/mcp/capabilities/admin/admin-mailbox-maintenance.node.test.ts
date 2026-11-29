@@ -102,8 +102,8 @@ function createAdminCtx() {
 }
 
 test('adminMailboxMaintenance deletes the system mail graph and audits the result', async () => {
-	mockModule.runAdminMailboxMaintenanceDeleteMessage.mockResolvedValue(
-		emptyDeleteResult,
+	mockModule.runAdminMailboxMaintenanceDeleteMessage.mockReturnValue(
+		Effect.succeed(emptyDeleteResult),
 	)
 	const ctx = createAdminCtx()
 	const stableUserId = testStableUserIdFromEmail('target@example.com')
@@ -163,8 +163,8 @@ test('adminMailboxMaintenance deletes the system mail graph and audits the resul
 		stableUserId: ownerIdFromStored(stableUserId),
 		messageId: 'already-gone',
 	})
-	mockModule.runAdminMailboxMaintenanceDeleteMessage.mockRejectedValueOnce(
-		notFound,
+	mockModule.runAdminMailboxMaintenanceDeleteMessage.mockReturnValueOnce(
+		Effect.fail(notFound),
 	)
 	await expect(
 		runCapabilityEffect(

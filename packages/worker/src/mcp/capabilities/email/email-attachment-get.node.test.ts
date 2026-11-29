@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -12,7 +13,8 @@ const mockModule = vi.hoisted(() => ({
 vi.mock('#worker/email/owner-email-reader.ts', () => ({
 	getOwnerEmailAttachmentById: (...args: Array<unknown>) =>
 		mockModule.getOwnerEmailAttachmentById(...args),
-	getOwnerEmailMessageById: async () => ({ id: 'message-1', inboxId: null }),
+	getOwnerEmailMessageById: () =>
+		Effect.sync(() => ({ id: 'message-1', inboxId: null })),
 }))
 
 const { emailAttachmentGetCapability } =
@@ -73,19 +75,21 @@ test('email capabilities require a signed-in user and return attachment content 
 	).rejects.toThrow(/Account email is not verified/)
 	expect(mockModule.getOwnerEmailAttachmentById).not.toHaveBeenCalled()
 
-	mockModule.getOwnerEmailAttachmentById.mockResolvedValueOnce({
-		id: 'attachment-1',
-		messageId: 'message-1',
-		filename: 'note.txt',
-		contentType: 'text/plain',
-		contentId: null,
-		disposition: 'attachment',
-		size: 12,
-		storageKind: 'raw-mime',
-		storageKey: null,
-		createdAt: '2026-04-30T00:00:00.000Z',
-		contentBase64: 'QXR0YWNobWVudCB0ZXh0',
-	})
+	mockModule.getOwnerEmailAttachmentById.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'attachment-1',
+			messageId: 'message-1',
+			filename: 'note.txt',
+			contentType: 'text/plain',
+			contentId: null,
+			disposition: 'attachment',
+			size: 12,
+			storageKind: 'raw-mime',
+			storageKey: null,
+			createdAt: '2026-04-30T00:00:00.000Z',
+			contentBase64: 'QXR0YWNobWVudCB0ZXh0',
+		}),
+	)
 
 	const result = await runCapabilityEffect(
 		emailAttachmentGetCapability.handler(
@@ -111,7 +115,9 @@ test('email capabilities require a signed-in user and return attachment content 
 		data_base64: 'QXR0YWNobWVudCB0ZXh0',
 	})
 
-	mockModule.getOwnerEmailAttachmentById.mockResolvedValueOnce(null)
+	mockModule.getOwnerEmailAttachmentById.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 
 	await expect(
 		runCapabilityEffect(

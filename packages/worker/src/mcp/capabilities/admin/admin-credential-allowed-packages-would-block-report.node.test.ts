@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -93,7 +94,9 @@ test('allowed-packages would-block report is admin-only and read-only', async ()
 		}),
 	)
 
-	mocks.buildAllowedPackagesWouldBlockReport.mockResolvedValueOnce(report)
+	mocks.buildAllowedPackagesWouldBlockReport.mockReturnValueOnce(
+		Effect.succeed(report),
+	)
 	const result = await runCapabilityEffect(
 		adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
 			{ since: '2026-10-16', ownerLimit: 100 },
@@ -108,7 +111,9 @@ test('allowed-packages would-block report is admin-only and read-only', async ()
 		ownerLimit: 100,
 	})
 
-	mocks.buildAllowedPackagesWouldBlockReport.mockResolvedValueOnce(report)
+	mocks.buildAllowedPackagesWouldBlockReport.mockReturnValueOnce(
+		Effect.succeed(report),
+	)
 	await runCapabilityEffect(
 		adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
 			{ ownerLimit: 100 },

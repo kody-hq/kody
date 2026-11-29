@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -46,28 +47,30 @@ function createSignedInCapabilityContext() {
 }
 
 test('memory capabilities support a verify-first mutation workflow', async () => {
-	mockModule.searchMemoryRecords.mockResolvedValueOnce({
-		query: 'theme preference',
-		matches: [
-			{
-				id: 'memory-1',
-				category: 'preference',
-				status: 'active',
-				subject: 'Preferred editor theme',
-				summary: 'User prefers a dark editor theme.',
-				details: '',
-				tags: ['theme'],
-				sourceUris: ['https://docs.example.com/preferences/editor-theme'],
-				dedupeKey: 'pref:editor-theme',
-				createdAt: '2026-01-01T00:00:00.000Z',
-				updatedAt: '2026-01-02T00:00:00.000Z',
-				lastAccessedAt: null,
-				deletedAt: null,
-				score: 0.98,
-			},
-		],
-		suppressedCount: 0,
-	})
+	mockModule.searchMemoryRecords.mockReturnValueOnce(
+		Effect.succeed({
+			query: 'theme preference',
+			matches: [
+				{
+					id: 'memory-1',
+					category: 'preference',
+					status: 'active',
+					subject: 'Preferred editor theme',
+					summary: 'User prefers a dark editor theme.',
+					details: '',
+					tags: ['theme'],
+					sourceUris: ['https://docs.example.com/preferences/editor-theme'],
+					dedupeKey: 'pref:editor-theme',
+					createdAt: '2026-01-01T00:00:00.000Z',
+					updatedAt: '2026-01-02T00:00:00.000Z',
+					lastAccessedAt: null,
+					deletedAt: null,
+					score: 0.98,
+				},
+			],
+			suppressedCount: 0,
+		}),
+	)
 
 	const searchResult = await runCapabilityEffect(
 		metaMemorySearchCapability.handler(
@@ -91,35 +94,38 @@ test('memory capabilities support a verify-first mutation workflow', async () =>
 		}),
 	])
 
-	mockModule.verifyMemoryCandidate.mockResolvedValueOnce({
-		candidate: {
-			subject: 'Editor theme preference',
-			summary: 'User prefers dark mode in editors.',
-			details: 'Long supporting details that should stay out of verify output.',
-			category: 'preference',
-			tags: ['theme'],
-			source_uris: ['https://docs.example.com/preferences/editor-theme'],
-			dedupe_key: 'pref:editor-theme',
-		},
-		relatedMemories: [
-			{
-				memory: {
-					id: 'memory-1',
-					category: 'preference',
-					status: 'active',
-					subject: 'Preferred editor theme',
-					summary: 'User prefers a dark theme in editors.',
-					details:
-						'Existing stored details should also stay out of verify output.',
-					tags: ['theme', 'dark-mode'],
-					sourceUris: ['https://docs.example.com/preferences/editor-theme'],
-					dedupeKey: 'pref:editor-theme',
-				},
-				score: 0.98,
+	mockModule.verifyMemoryCandidate.mockReturnValueOnce(
+		Effect.succeed({
+			candidate: {
+				subject: 'Editor theme preference',
+				summary: 'User prefers dark mode in editors.',
+				details:
+					'Long supporting details that should stay out of verify output.',
+				category: 'preference',
+				tags: ['theme'],
+				source_uris: ['https://docs.example.com/preferences/editor-theme'],
+				dedupe_key: 'pref:editor-theme',
 			},
-		],
-		suppressedCount: 0,
-	})
+			relatedMemories: [
+				{
+					memory: {
+						id: 'memory-1',
+						category: 'preference',
+						status: 'active',
+						subject: 'Preferred editor theme',
+						summary: 'User prefers a dark theme in editors.',
+						details:
+							'Existing stored details should also stay out of verify output.',
+						tags: ['theme', 'dark-mode'],
+						sourceUris: ['https://docs.example.com/preferences/editor-theme'],
+						dedupeKey: 'pref:editor-theme',
+					},
+					score: 0.98,
+				},
+			],
+			suppressedCount: 0,
+		}),
+	)
 
 	const verifyResult = await runCapabilityEffect(
 		metaMemoryVerifyCapability.handler(
@@ -186,13 +192,15 @@ test('memory capabilities support a verify-first mutation workflow', async () =>
 		lastAccessedAt: null,
 		deletedAt: null,
 	}
-	mockModule.getMemory.mockResolvedValueOnce(storedMemory)
-	mockModule.deleteMemory.mockResolvedValueOnce({
-		...storedMemory,
-		status: 'deleted',
-		updatedAt: '2026-01-03T00:00:00.000Z',
-		deletedAt: '2026-01-03T00:00:00.000Z',
-	})
+	mockModule.getMemory.mockReturnValueOnce(Effect.succeed(storedMemory))
+	mockModule.deleteMemory.mockReturnValueOnce(
+		Effect.succeed({
+			...storedMemory,
+			status: 'deleted',
+			updatedAt: '2026-01-03T00:00:00.000Z',
+			deletedAt: '2026-01-03T00:00:00.000Z',
+		}),
+	)
 
 	const deleteResult = await runCapabilityEffect(
 		metaMemoryDeleteCapability.handler(

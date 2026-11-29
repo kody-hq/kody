@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -70,47 +71,49 @@ test('adminFleetErrorRate rejects non-admins and returns private-safe aggregates
 		runCapabilityEffect(adminFleetErrorRateCapability.handler({}, userCtx)),
 	).rejects.toThrow('lacks required role "admin"')
 
-	loadMocks.loadAdminFleetErrorRateData.mockResolvedValue({
-		snapshot: {
-			available: true,
-			updatedAt: '2026-10-20T12:00:00.000Z',
-			environment: 'production',
-			day: null,
-			hour: null,
-			lastAlertAt: null,
-			concentration: null,
-		},
-		days: 7,
-		startDay: '2026-10-14',
-		endDay: '2026-10-20',
-		dailyAvailable: true,
-		daily: [
-			{
-				day: '2026-10-20',
-				errorCount: 4,
-				caughtCount: 11,
-				usersWithErrors: 2,
+	loadMocks.loadAdminFleetErrorRateData.mockReturnValue(
+		Effect.succeed({
+			snapshot: {
+				available: true,
+				updatedAt: '2026-10-20T12:00:00.000Z',
+				environment: 'production',
+				day: null,
+				hour: null,
+				lastAlertAt: null,
+				concentration: null,
 			},
-		],
-		byErrorName: {
-			available: true,
-			failedRuns: [
+			days: 7,
+			startDay: '2026-10-14',
+			endDay: '2026-10-20',
+			dailyAvailable: true,
+			daily: [
 				{
 					day: '2026-10-20',
-					errorName: 'credential_need_undeclared',
-					count: 3,
+					errorCount: 4,
+					caughtCount: 11,
+					usersWithErrors: 2,
 				},
 			],
-			staticCalls: [
-				{
-					day: '2026-10-20',
-					errorName: 'credential_need_undeclared',
-					count: 40,
-				},
-			],
-		},
-		filter: null,
-	})
+			byErrorName: {
+				available: true,
+				failedRuns: [
+					{
+						day: '2026-10-20',
+						errorName: 'credential_need_undeclared',
+						count: 3,
+					},
+				],
+				staticCalls: [
+					{
+						day: '2026-10-20',
+						errorName: 'credential_need_undeclared',
+						count: 40,
+					},
+				],
+			},
+			filter: null,
+		}),
+	)
 
 	const adminCtx = createContext(['admin'], db)
 	const result = await runCapabilityEffect(

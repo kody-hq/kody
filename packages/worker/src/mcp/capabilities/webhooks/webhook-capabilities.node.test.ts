@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -82,15 +83,17 @@ function createCapabilityContext(
 }
 
 function mockSavedWebhook(webhookName = 'sentry') {
-	mockModule.resolveSavedPackage.mockResolvedValue({
-		id: 'pkg-1',
-		kodyId: 'sentry-bridge',
-		name: '@user/sentry-bridge',
-		userId: ownerIdFromStored('user-1'),
-		sourceId: 'src-1',
-	})
-	mockModule.getWebhookEndpointByKey.mockResolvedValue(
-		endpoint({ webhookName }),
+	mockModule.resolveSavedPackage.mockReturnValue(
+		Effect.succeed({
+			id: 'pkg-1',
+			kodyId: 'sentry-bridge',
+			name: '@user/sentry-bridge',
+			userId: ownerIdFromStored('user-1'),
+			sourceId: 'src-1',
+		}),
+	)
+	mockModule.getWebhookEndpointByKey.mockReturnValue(
+		Effect.succeed(endpoint({ webhookName })),
 	)
 }
 
@@ -170,81 +173,87 @@ test('webhook capabilities expose mint once and never leak secrets on list', asy
 		rateLimitPerMinute: 60,
 		replay: null,
 	}
-	mockModule.listWebhooksForUser.mockResolvedValue({
-		orphanedEndpoints: [],
-		webhooks: [
-			{
-				...listedRow,
-				...mintedUrl(),
-				exportName: './handle-sentry-webhook',
-				verification: {
-					type: 'hmac-sha256',
-					header: 'sentry-hook-signature',
-					secretName: 'sentryWebhookSecret',
-					encoding: 'hex',
-				},
-				challenge: {
-					type: 'subscription-challenge',
-					method: 'GET',
-					challenge: { in: 'query', key: 'hub.challenge' },
-					when: { query: { 'hub.mode': 'subscribe' } },
-					prove: {
-						kind: 'verify-token',
-						in: 'query',
-						key: 'hub.verify_token',
-						secretName: 'metaVerify',
-						required: true,
+	mockModule.listWebhooksForUser.mockReturnValue(
+		Effect.succeed({
+			orphanedEndpoints: [],
+			webhooks: [
+				{
+					...listedRow,
+					...mintedUrl(),
+					exportName: './handle-sentry-webhook',
+					verification: {
+						type: 'hmac-sha256',
+						header: 'sentry-hook-signature',
+						secretName: 'sentryWebhookSecret',
+						encoding: 'hex',
 					},
-					respond: { as: 'text' },
+					challenge: {
+						type: 'subscription-challenge',
+						method: 'GET',
+						challenge: { in: 'query', key: 'hub.challenge' },
+						when: { query: { 'hub.mode': 'subscribe' } },
+						prove: {
+							kind: 'verify-token',
+							in: 'query',
+							key: 'hub.verify_token',
+							secretName: 'metaVerify',
+							required: true,
+						},
+						respond: { as: 'text' },
+					},
+					minted: true,
+					approved: false,
 				},
-				minted: true,
-				approved: false,
-			},
-			{
-				...listedRow,
-				name: 'unchallenged',
-				exportName: './handle-unchallenged',
-				verification: null,
-				challenge: null,
-				minted: false,
-				endpointId: null,
-				instanceLabel: null,
-				handle: null,
-				urlHost: null,
-				createdAt: null,
-				rotatedAt: null,
-				previousUrlActiveUntil: null,
-				approved: false,
-				approvalUrl: null,
-			},
-		],
-	})
-	mockModule.mintWebhookUrlForUser.mockResolvedValue(mintedUrl())
-	mockModule.rotateWebhookUrlForUser.mockResolvedValue(
-		mintedUrl({
-			rotatedAt: '2026-07-24T01:00:00.000Z',
-			previousUrlActiveUntil: '2026-07-25T01:00:00.000Z',
+				{
+					...listedRow,
+					name: 'unchallenged',
+					exportName: './handle-unchallenged',
+					verification: null,
+					challenge: null,
+					minted: false,
+					endpointId: null,
+					instanceLabel: null,
+					handle: null,
+					urlHost: null,
+					createdAt: null,
+					rotatedAt: null,
+					previousUrlActiveUntil: null,
+					approved: false,
+					approvalUrl: null,
+				},
+			],
 		}),
 	)
+	mockModule.mintWebhookUrlForUser.mockReturnValue(Effect.succeed(mintedUrl()))
+	mockModule.rotateWebhookUrlForUser.mockReturnValue(
+		Effect.succeed(
+			mintedUrl({
+				rotatedAt: '2026-07-24T01:00:00.000Z',
+				previousUrlActiveUntil: '2026-07-25T01:00:00.000Z',
+			}),
+		),
+	)
 	mockSavedWebhook()
-	mockModule.listRunRecords.mockResolvedValue({
-		runs: [
-			{
-				...makeWebhookRun({
-					id: 'del-1',
-					startedAt: '2026-07-24T01:00:00.000Z',
-					metadata: {
-						outcome: 'delivered',
-						http_status: 202,
-						payload_bytes: 10,
-					},
-				}),
-				finishedAt: '2026-07-24T01:00:01.000Z',
-				durationMs: 1000,
-			},
-		],
-		nextCursor: null,
-	})
+	mockModule.listRunRecords.mockReturnValue(
+		Effect.succeed({
+			runs: [
+				{
+					...makeWebhookRun({
+						id: 'del-1',
+						startedAt: '2026-07-24T01:00:00.000Z',
+						metadata: {
+							outcome: 'delivered',
+							http_status: 202,
+							payload_bytes: 10,
+						},
+					}),
+					finishedAt: '2026-07-24T01:00:01.000Z',
+					durationMs: 1000,
+				},
+			],
+			nextCursor: null,
+		}),
+	)
 
 	const ctx = createCapabilityContext()
 	const listed = await runCapabilityEffect(
@@ -289,13 +298,15 @@ test('webhook capabilities expose mint once and never leak secrets on list', asy
 	)
 	expect(rotated.webhook).not.toHaveProperty('url_secret')
 
-	mockModule.applyWebhookUrlForUser.mockResolvedValue({
-		ok: true,
-		urlHost: 'heykody.dev',
-		httpStatus: 201,
-		remoteId: '4242',
-		error: null,
-	})
+	mockModule.applyWebhookUrlForUser.mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			urlHost: 'heykody.dev',
+			httpStatus: 201,
+			remoteId: '4242',
+			error: null,
+		}),
+	)
 	const githubHooksDestination = {
 		type: 'http' as const,
 		url: 'https://api.github.com/repos/acme/api/hooks',
@@ -318,11 +329,13 @@ test('webhook capabilities expose mint once and never leak secrets on list', asy
 		}),
 		integration: 'github',
 	}
-	approvalMock.requireWebhookApplyDestinationGrantOrPending.mockResolvedValue({
-		status: 'granted',
-		fingerprint: 'fp-github-hooks',
-		credentialId: null,
-	})
+	approvalMock.requireWebhookApplyDestinationGrantOrPending.mockReturnValue(
+		Effect.succeed({
+			status: 'granted',
+			fingerprint: 'fp-github-hooks',
+			credentialId: null,
+		}),
+	)
 	await expect(
 		runCapabilityEffect(
 			webhookUrlApplyCapability.handler(
@@ -393,17 +406,19 @@ test('webhookDeliveryList pushes the name filter, round-trips outcomes, and trea
 	const ctx = createCapabilityContext()
 	mockSavedWebhook('alpha')
 	const limit = 10
-	mockModule.listRunRecords.mockResolvedValue({
-		runs: Array.from({ length: limit }, (_, index) =>
-			makeWebhookRun({
-				id: `alpha-${index}`,
-				name: 'alpha',
-				startedAt: `2026-07-24T02:${String(index).padStart(2, '0')}:00.000Z`,
-				metadata: { outcome: 'delivered', httpStatus: 202, payloadBytes: 8 },
-			}),
-		),
-		nextCursor: null,
-	})
+	mockModule.listRunRecords.mockReturnValue(
+		Effect.succeed({
+			runs: Array.from({ length: limit }, (_, index) =>
+				makeWebhookRun({
+					id: `alpha-${index}`,
+					name: 'alpha',
+					startedAt: `2026-07-24T02:${String(index).padStart(2, '0')}:00.000Z`,
+					metadata: { outcome: 'delivered', httpStatus: 202, payloadBytes: 8 },
+				}),
+			),
+			nextCursor: null,
+		}),
+	)
 	const page = await runCapabilityEffect(
 		webhookDeliveryListCapability.handler(
 			{ kodyId: 'sentry-bridge', webhookName: 'alpha', limit },
@@ -423,22 +438,24 @@ test('webhookDeliveryList pushes the name filter, round-trips outcomes, and trea
 	)
 
 	mockSavedWebhook()
-	mockModule.listRunRecords.mockResolvedValue({
-		runs: [
-			['delivered-1', 'delivered', 202, '03', null],
-			['rejected-1', 'rejected', 401, '02', 'invalid_signature'],
-			['failed-1', 'failed', 502, '01', 'invocation_failed'],
-		].map(([id, outcome, httpStatus, hour, errorMessage]) =>
-			makeWebhookRun({
-				id: String(id),
-				status: errorMessage ? 'error' : 'success',
-				startedAt: `2026-07-24T${hour}:00:00.000Z`,
-				metadata: { outcome, httpStatus, payloadBytes: 1 },
-				errorMessage: errorMessage as string | null,
-			}),
-		),
-		nextCursor: null,
-	})
+	mockModule.listRunRecords.mockReturnValue(
+		Effect.succeed({
+			runs: [
+				['delivered-1', 'delivered', 202, '03', null],
+				['rejected-1', 'rejected', 401, '02', 'invalid_signature'],
+				['failed-1', 'failed', 502, '01', 'invocation_failed'],
+			].map(([id, outcome, httpStatus, hour, errorMessage]) =>
+				makeWebhookRun({
+					id: String(id),
+					status: errorMessage ? 'error' : 'success',
+					startedAt: `2026-07-24T${hour}:00:00.000Z`,
+					metadata: { outcome, httpStatus, payloadBytes: 1 },
+					errorMessage: errorMessage as string | null,
+				}),
+			),
+			nextCursor: null,
+		}),
+	)
 	const outcomes = await runCapabilityEffect(
 		webhookDeliveryListCapability.handler({ ...sentry, limit: 50 }, ctx),
 	)
@@ -448,43 +465,49 @@ test('webhookDeliveryList pushes the name filter, round-trips outcomes, and trea
 		['failed-1', 'failed'],
 	])
 
-	mockModule.listRunRecords.mockResolvedValue({
-		runs: [
-			['accepted-1', 'running', { state: 'accepted' }, null],
-			[
-				'queued-1',
-				'running',
-				{
-					state: 'queued',
-					attempts: 2,
-					lastError: 'artifact_preparation_failed',
-				},
-				null,
-			],
-			['started-1', 'running', { state: 'started', attempts: 1 }, null],
-			[
-				'killed-1',
-				'error',
-				{ state: 'started', attempts: 1 },
-				'Run interrupted before it finished.',
-			],
-			[
-				'succeeded-1',
-				'success',
-				{ state: 'succeeded', outcome: 'delivered' },
-				null,
-			],
-		].map(([id, status, metadata, errorMessage]) =>
-			makeWebhookRun({
-				id: String(id),
-				status: status as 'running' | 'success' | 'error',
-				startedAt: '2026-07-24T04:00:00.000Z',
-				metadata: { httpStatus: 202, payloadBytes: 1, ...(metadata as object) },
-				errorMessage: errorMessage as string | null,
-			}),
-		),
-		nextCursor: null,
-	})
+	mockModule.listRunRecords.mockReturnValue(
+		Effect.succeed({
+			runs: [
+				['accepted-1', 'running', { state: 'accepted' }, null],
+				[
+					'queued-1',
+					'running',
+					{
+						state: 'queued',
+						attempts: 2,
+						lastError: 'artifact_preparation_failed',
+					},
+					null,
+				],
+				['started-1', 'running', { state: 'started', attempts: 1 }, null],
+				[
+					'killed-1',
+					'error',
+					{ state: 'started', attempts: 1 },
+					'Run interrupted before it finished.',
+				],
+				[
+					'succeeded-1',
+					'success',
+					{ state: 'succeeded', outcome: 'delivered' },
+					null,
+				],
+			].map(([id, status, metadata, errorMessage]) =>
+				makeWebhookRun({
+					id: String(id),
+					status: status as 'running' | 'success' | 'error',
+					startedAt: '2026-07-24T04:00:00.000Z',
+					metadata: {
+						httpStatus: 202,
+						payloadBytes: 1,
+						...(metadata as object),
+					},
+					errorMessage: errorMessage as string | null,
+				}),
+			),
+			nextCursor: null,
+		}),
+	)
 	const lifecycle = await runCapabilityEffect(
 		webhookDeliveryListCapability.handler(sentry, ctx),
 	)
@@ -506,7 +529,7 @@ test('webhookDeliveryList pushes the name filter, round-trips outcomes, and trea
 
 	mockModule.listRunRecords.mockClear()
 	mockModule.getWebhookEndpointByKey.mockClear()
-	mockModule.resolveSavedPackage.mockResolvedValue(null)
+	mockModule.resolveSavedPackage.mockReturnValue(Effect.succeed(null))
 	await expect(
 		runCapabilityEffect(
 			webhookDeliveryListCapability.handler(
@@ -519,7 +542,7 @@ test('webhookDeliveryList pushes the name filter, round-trips outcomes, and trea
 	expect(mockModule.listRunRecords).not.toHaveBeenCalled()
 
 	mockSavedWebhook()
-	mockModule.getWebhookEndpointByKey.mockResolvedValue(null)
+	mockModule.getWebhookEndpointByKey.mockReturnValue(Effect.succeed(null))
 	await expect(
 		runCapabilityEffect(webhookDeliveryListCapability.handler(sentry, ctx)),
 	).rejects.toBeInstanceOf(McpCallerError)
@@ -540,22 +563,24 @@ test('webhookUrlApply http destination requires owner website approval before ou
 	expect(webhookUrlApplyDestinationSchema.safeParse(destination).success).toBe(
 		true,
 	)
-	approvalMock.requireWebhookApplyDestinationGrantOrPending.mockResolvedValue({
-		status: 'approval_required',
-		fingerprint: 'fp-1',
-		approvalUrl,
-		destination: {
-			method: 'POST',
-			url: destination.url,
-			headers: [{ name: 'Content-Type', value: 'application/json' }],
-			body: destination.body,
-			secretName: destination.secretName,
-			integration: null,
-			injectionSites: ['body'],
-			auth: 'secretName=hooksRegistrationToken',
-		},
-		message: `HTTP webhookUrlApply requires owner approval\n\napproval_url: ${approvalUrl}\nmethod: POST\nurl: ${destination.url}`,
-	})
+	approvalMock.requireWebhookApplyDestinationGrantOrPending.mockReturnValue(
+		Effect.succeed({
+			status: 'approval_required',
+			fingerprint: 'fp-1',
+			approvalUrl,
+			destination: {
+				method: 'POST',
+				url: destination.url,
+				headers: [{ name: 'Content-Type', value: 'application/json' }],
+				body: destination.body,
+				secretName: destination.secretName,
+				integration: null,
+				injectionSites: ['body'],
+				auth: 'secretName=hooksRegistrationToken',
+			},
+			message: `HTTP webhookUrlApply requires owner approval\n\napproval_url: ${approvalUrl}\nmethod: POST\nurl: ${destination.url}`,
+		}),
+	)
 	const input = { handle: 'whh_ep-1', destination }
 
 	const approvalRequired = await runCapabilityEffect(
@@ -577,18 +602,22 @@ test('webhookUrlApply http destination requires owner website approval before ou
 	).rejects.toThrow(/interactive/)
 	expect(mockModule.applyWebhookUrlForUser).not.toHaveBeenCalled()
 
-	approvalMock.requireWebhookApplyDestinationGrantOrPending.mockResolvedValue({
-		status: 'granted',
-		fingerprint: 'fp-1',
-		credentialId: null,
-	})
-	mockModule.applyWebhookUrlForUser.mockResolvedValue({
-		ok: true,
-		urlHost: 'heykody.dev',
-		httpStatus: 200,
-		remoteId: 'reg-1',
-		error: null,
-	})
+	approvalMock.requireWebhookApplyDestinationGrantOrPending.mockReturnValue(
+		Effect.succeed({
+			status: 'granted',
+			fingerprint: 'fp-1',
+			credentialId: null,
+		}),
+	)
+	mockModule.applyWebhookUrlForUser.mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			urlHost: 'heykody.dev',
+			httpStatus: 200,
+			remoteId: 'reg-1',
+			error: null,
+		}),
+	)
 	await expect(
 		runCapabilityEffect(
 			webhookUrlApplyCapability.handler(input, createCapabilityContext()),
@@ -609,18 +638,22 @@ test('webhookUrlApply http destination requires owner website approval before ou
 })
 
 test('webhookUrlApply binds the approval link to the caller org', async () => {
-	approvalMock.requireWebhookApplyDestinationGrantOrPending.mockResolvedValue({
-		status: 'granted',
-		fingerprint: 'fp-team',
-		credentialId: null,
-	})
-	mockModule.applyWebhookUrlForUser.mockResolvedValue({
-		ok: true,
-		urlHost: 'hooks.example',
-		httpStatus: 200,
-		remoteId: 'reg-team',
-		error: null,
-	})
+	approvalMock.requireWebhookApplyDestinationGrantOrPending.mockReturnValue(
+		Effect.succeed({
+			status: 'granted',
+			fingerprint: 'fp-team',
+			credentialId: null,
+		}),
+	)
+	mockModule.applyWebhookUrlForUser.mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			urlHost: 'hooks.example',
+			httpStatus: 200,
+			remoteId: 'reg-team',
+			error: null,
+		}),
+	)
 	const ctx = createCapabilityContext()
 	const teamCtx = {
 		...ctx,

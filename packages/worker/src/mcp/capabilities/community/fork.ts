@@ -1,4 +1,6 @@
+// effect-edge: the fork claim's waiting callback accepts a Promise
 import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { authorizePackageCreate } from '#worker/authorization/authorize.ts'
 import { forkCommunityListing } from '#worker/community/service.ts'
@@ -128,14 +130,15 @@ export const communityForkCapability = defineDomainCapability(
 					listingId: args.listing_id,
 					kodyId,
 					actor: 'agent',
-					// effect-migration: needs packages/worker/src/community/service.ts:forkCommunityListing to yield its Effect-returning progress callback
 					onWaiting: () =>
-						reportCapabilityProgress(ctx.reportProgress, {
-							progress: 1,
-							total: 2,
-							message:
-								'A fork of this listing is already in progress for this account; waiting for it instead of starting another.',
-						}),
+						runEdge(
+							reportCapabilityProgress(ctx.reportProgress, {
+								progress: 1,
+								total: 2,
+								message:
+									'A fork of this listing is already in progress for this account; waiting for it instead of starting another.',
+							}),
+						),
 				})
 				yield* reportCapabilityProgress(ctx.reportProgress, {
 					progress: 2,

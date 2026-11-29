@@ -104,11 +104,13 @@ test('adminSystemEmailSend is admin-gated, validates input, and audits a redacte
 	).rejects.toThrow('Invalid input for capability "adminSystemEmailSend"')
 	expect(mockModule.sendSystemEmail).not.toHaveBeenCalled()
 
-	mockModule.sendSystemEmail.mockResolvedValue({
-		from: 'support@heykody.dev',
-		to: ['reporter@example.com'],
-		providerMessageId: 'provider-1',
-	})
+	mockModule.sendSystemEmail.mockReturnValue(
+		Effect.succeed({
+			from: 'support@heykody.dev',
+			to: ['reporter@example.com'],
+			providerMessageId: 'provider-1',
+		}),
+	)
 
 	const result = await runCapabilityEffect(
 		adminSystemEmailSendCapability.handler(

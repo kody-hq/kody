@@ -1,4 +1,6 @@
+// effect-edge: published commit ref repair invokes the rebuild via a Promise callback
 import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -132,16 +134,17 @@ export const adminPublishedCommitRefRepairCapability = defineDomainCapability(
 							afterId: args.cursor ?? null,
 							limit: args.limit,
 							packageIds: args.packageIds,
-							// effect-migration: needs packages/worker/src/repo/published-commit-ref-repair.ts:runPublishedCommitRefRepair to yield its Effect-returning rebuild callback
 							rebuildArtifacts: ({ sourceId, userId, publishedCommit }) =>
-								rebuildPublishedPackageArtifactsViaRepoSession({
-									env: ctx.env,
-									rpcSessionId: `source-ref-repair-${sourceId}`,
-									sourceId,
-									userId,
-									publishedCommit,
-									baseUrl,
-								}).pipe(Effect.asVoid),
+								runEdge(
+									rebuildPublishedPackageArtifactsViaRepoSession({
+										env: ctx.env,
+										rpcSessionId: `source-ref-repair-${sourceId}`,
+										sourceId,
+										userId,
+										publishedCommit,
+										baseUrl,
+									}).pipe(Effect.asVoid),
+								),
 						})
 					}),
 					{

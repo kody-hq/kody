@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
@@ -414,30 +415,31 @@ test('ancestry is computed platform-side for ancestor, not ancestor, and unknown
 	const t = createTest()
 	const missing = 'f'.repeat(40)
 	mocks.checkSourceRepoCommitAncestry.mockImplementation(
-		async (input: {
+		(input: {
 			ancestor: string
 			descendant: string
-		}): Promise<CommitAncestryResult> => {
-			const base = {
-				ancestor: input.ancestor,
-				descendant: input.descendant,
-			}
-			if (input.ancestor === missing) {
+		}): Promise<CommitAncestryResult> =>
+			Effect.sync(() => {
+				const base = {
+					ancestor: input.ancestor,
+					descendant: input.descendant,
+				}
+				if (input.ancestor === missing) {
+					return {
+						...base,
+						result: 'unknown_commit',
+						isAncestor: null,
+						unknownCommits: [missing],
+					}
+				}
+				const isAncestor = input.ancestor === older
 				return {
 					...base,
-					result: 'unknown_commit',
-					isAncestor: null,
-					unknownCommits: [missing],
+					result: isAncestor ? 'ancestor' : 'not_ancestor',
+					isAncestor,
+					unknownCommits: [],
 				}
-			}
-			const isAncestor = input.ancestor === older
-			return {
-				...base,
-				result: isAncestor ? 'ancestor' : 'not_ancestor',
-				isAncestor,
-				unknownCommits: [],
-			}
-		},
+			}),
 	)
 
 	const ancestor = await runCapabilityEffect(
@@ -531,8 +533,8 @@ test('missing packages and ambiguous targets fail and the failure is audited', a
 
 test('an unreadable owner RunLog marks publish runs incomplete', async () => {
 	const t = createTest()
-	mocks.listWorkflowProjections.mockRejectedValue(
-		new Error(`RunLog unavailable ${secretMarker}`),
+	mocks.listWorkflowProjections.mockReturnValue(
+		Effect.fail(new Error(`RunLog unavailable ${secretMarker}`)),
 	)
 
 	const result = await runCapabilityEffect(

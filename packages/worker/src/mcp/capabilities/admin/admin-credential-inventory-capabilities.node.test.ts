@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -147,11 +148,13 @@ test('credential inventory scan is admin-only and returns the report once the ru
 		}),
 	)
 
-	mocks.runCredentialInventoryScanStep.mockResolvedValueOnce({
-		runId: 'run-1',
-		complete: false,
-		page: { scanned: 25, unpublished: 0, failed: 0 },
-	})
+	mocks.runCredentialInventoryScanStep.mockReturnValueOnce(
+		Effect.succeed({
+			runId: 'run-1',
+			complete: false,
+			page: { scanned: 25, unpublished: 0, failed: 0 },
+		}),
+	)
 	const page = await runCapabilityEffect(
 		adminCredentialInventoryScanCapability.handler(
 			{},
@@ -168,16 +171,20 @@ test('credential inventory scan is admin-only and returns the report once the ru
 		limit: undefined,
 	})
 
-	mocks.runCredentialInventoryScanStep.mockResolvedValueOnce({
-		runId: 'run-1',
-		complete: true,
-		page: { scanned: 3, unpublished: 0, failed: 0 },
-	})
-	mocks.getCredentialInventoryReport.mockResolvedValueOnce({
-		runId: 'run-1',
-		complete: true,
-		report: fullReport,
-	})
+	mocks.runCredentialInventoryScanStep.mockReturnValueOnce(
+		Effect.succeed({
+			runId: 'run-1',
+			complete: true,
+			page: { scanned: 3, unpublished: 0, failed: 0 },
+		}),
+	)
+	mocks.getCredentialInventoryReport.mockReturnValueOnce(
+		Effect.succeed({
+			runId: 'run-1',
+			complete: true,
+			report: fullReport,
+		}),
+	)
 	const last = await runCapabilityEffect(
 		adminCredentialInventoryScanCapability.handler(
 			{ runId: 'run-1' },
@@ -220,12 +227,13 @@ test('credential backfill is admin-only and defaults to a dry run', async () => 
 		},
 	}
 	mocks.runCredentialBackfill.mockImplementation(
-		async (input: { runId: string; dryRun: boolean }) => ({
-			runId: input.runId,
-			dryRun: input.dryRun,
-			counts,
-			writtenRows: 0,
-		}),
+		(input: { runId: string; dryRun: boolean }) =>
+			Effect.sync(() => ({
+				runId: input.runId,
+				dryRun: input.dryRun,
+				counts,
+				writtenRows: 0,
+			})),
 	)
 	const dryRun = await runCapabilityEffect(
 		adminCredentialBackfillCapability.handler(

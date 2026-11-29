@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -40,23 +41,25 @@ function stubPackages(
 		subscriptions?: Subscriptions | Error
 	}>,
 ) {
-	mockModule.listSavedPackagesByUserId.mockResolvedValue(
-		packages.map(({ id, kodyId, sourceId }) => ({
-			id,
-			userId: ownerIdFromStored('user-1'),
-			name: `@kentcdodds/${kodyId}`,
-			kodyId,
-			description: `${kodyId} package`,
-			tags: [],
-			searchText: null,
-			sourceId,
-			hasApp: false,
-			hidden: false,
-			isPrivate: false,
-			isInternetVisible: false,
-			createdAt: '2026-04-25T00:00:00.000Z',
-			updatedAt: '2026-04-25T00:00:00.000Z',
-		})),
+	mockModule.listSavedPackagesByUserId.mockReturnValue(
+		Effect.succeed(
+			packages.map(({ id, kodyId, sourceId }) => ({
+				id,
+				userId: ownerIdFromStored('user-1'),
+				name: `@kentcdodds/${kodyId}`,
+				kodyId,
+				description: `${kodyId} package`,
+				tags: [],
+				searchText: null,
+				sourceId,
+				hasApp: false,
+				hidden: false,
+				isPrivate: false,
+				isInternetVisible: false,
+				createdAt: '2026-04-25T00:00:00.000Z',
+				updatedAt: '2026-04-25T00:00:00.000Z',
+			})),
+		),
 	)
 	mockModule.loadPackageManifestBySourceId.mockImplementation(
 		async (input: { sourceId: string }) => {

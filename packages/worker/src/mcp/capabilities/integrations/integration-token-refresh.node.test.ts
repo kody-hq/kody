@@ -61,11 +61,13 @@ async function refresh(name: string) {
 }
 
 test('integrationTokenRefresh on a stamped package requires a declared integration', async () => {
-	resolveCredential.mockResolvedValue({
-		refreshed: true,
-		refreshedAt: '2026-10-16T00:00:00.000Z',
-		refreshTokenRotated: false,
-	})
+	resolveCredential.mockReturnValue(
+		Effect.succeed({
+			refreshed: true,
+			refreshedAt: '2026-10-16T00:00:00.000Z',
+			refreshTokenRotated: false,
+		}),
+	)
 	const stamp = vi
 		.spyOn(stampPresence, 'packageCarriesCredentialStamp')
 		.mockReturnValue(Effect.succeed(true))

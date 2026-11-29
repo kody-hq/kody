@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -29,9 +30,11 @@ test('workflowRunCancel maps service outcomes for the signed-in user', async () 
 		},
 	})
 
-	mockModule.cancelWorkflowRunForUser.mockResolvedValueOnce({
-		outcome: 'not_found',
-	})
+	mockModule.cancelWorkflowRunForUser.mockReturnValueOnce(
+		Effect.succeed({
+			outcome: 'not_found',
+		}),
+	)
 	await expect(
 		runCapabilityEffect(
 			workflowCancelCapability.handler(
@@ -46,13 +49,15 @@ test('workflowRunCancel maps service outcomes for the signed-in user', async () 
 		workflowRunId: 'dynwf-missing',
 	})
 
-	mockModule.cancelWorkflowRunForUser.mockResolvedValueOnce({
-		outcome: 'cancelled',
-		run: {
-			id: 'dynwf-123',
-			status: 'cancelled',
-		},
-	})
+	mockModule.cancelWorkflowRunForUser.mockReturnValueOnce(
+		Effect.succeed({
+			outcome: 'cancelled',
+			run: {
+				id: 'dynwf-123',
+				status: 'cancelled',
+			},
+		}),
+	)
 	const cancelled = await runCapabilityEffect(
 		workflowCancelCapability.handler(
 			{ id: 'dynwf-123' },
@@ -67,13 +72,15 @@ test('workflowRunCancel maps service outcomes for the signed-in user', async () 
 		message: 'Workflow run cancelled.',
 	})
 
-	mockModule.cancelWorkflowRunForUser.mockResolvedValueOnce({
-		outcome: 'already_terminal',
-		run: {
-			id: 'dynwf-done',
-			status: 'complete',
-		},
-	})
+	mockModule.cancelWorkflowRunForUser.mockReturnValueOnce(
+		Effect.succeed({
+			outcome: 'already_terminal',
+			run: {
+				id: 'dynwf-done',
+				status: 'complete',
+			},
+		}),
+	)
 	const alreadyTerminal = await runCapabilityEffect(
 		workflowCancelCapability.handler(
 			{ id: 'dynwf-done' },

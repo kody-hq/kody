@@ -18,14 +18,17 @@ vi.mock(
 	'#worker/credentials/package-unmappable-credentials.ts',
 	async (importOriginal) => ({
 		...(await importOriginal<typeof UnmappableCredentialsModule>()),
-		loadPackageUnmappableCredentials: async (input: {
+		loadPackageUnmappableCredentials: (input: {
 			packageIds: ReadonlyArray<string>
 		}) =>
-			new Map(
-				input.packageIds.flatMap((id) => {
-					const credentials = mocks.byPackage.get(id)
-					return credentials ? [[id, credentials] as const] : []
-				}),
+			Effect.sync(
+				() =>
+					new Map(
+						input.packageIds.flatMap((id) => {
+							const credentials = mocks.byPackage.get(id)
+							return credentials ? [[id, credentials] as const] : []
+						}),
+					),
 			),
 	}),
 )

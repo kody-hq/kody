@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -73,30 +74,32 @@ test('adminOrgResourceTransfer is admin-only, destructive, and audited', async (
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.runOrgResourceTransfer).not.toHaveBeenCalled()
 
-	mocks.runOrgResourceTransfer.mockResolvedValue({
-		mode: 'apply',
-		outcome: 'applied',
-		applied: true,
-		summary,
-		fingerprint: 'f'.repeat(64),
-		refusals: [],
-		failure: null,
-		backupKey: 'org-resource-transfers/org-a/org-b/x.json',
-		storage: [{ storageId: 'package:p1', kvEntries: 1, sqlRows: {} }],
-		leftovers: {},
-		postCommitWarnings: [],
-		mcpConnections: [
-			{
-				id: 'server-1',
-				name: 'linear',
-				source_removed: true,
-				state: 'authenticating',
-				needs_authorization: true,
-				authorize_url:
-					'https://heykody.dev/@haveman/-/mcp-servers/server-1/authorize',
-			},
-		],
-	})
+	mocks.runOrgResourceTransfer.mockReturnValue(
+		Effect.succeed({
+			mode: 'apply',
+			outcome: 'applied',
+			applied: true,
+			summary,
+			fingerprint: 'f'.repeat(64),
+			refusals: [],
+			failure: null,
+			backupKey: 'org-resource-transfers/org-a/org-b/x.json',
+			storage: [{ storageId: 'package:p1', kvEntries: 1, sqlRows: {} }],
+			leftovers: {},
+			postCommitWarnings: [],
+			mcpConnections: [
+				{
+					id: 'server-1',
+					name: 'linear',
+					source_removed: true,
+					state: 'authenticating',
+					needs_authorization: true,
+					authorize_url:
+						'https://heykody.dev/@haveman/-/mcp-servers/server-1/authorize',
+				},
+			],
+		}),
+	)
 	const result = await runCapabilityEffect(
 		adminOrgResourceTransferCapability.handler(
 			{
@@ -142,26 +145,28 @@ test('adminOrgResourceTransfer is admin-only, destructive, and audited', async (
 })
 
 test('refused and failed outcomes come back as structured results', async () => {
-	mocks.runOrgResourceTransfer.mockResolvedValue({
-		mode: 'apply',
-		outcome: 'failed',
-		applied: false,
-		summary,
-		fingerprint: 'a'.repeat(64),
-		refusals: [],
-		failure: {
-			committed: false,
-			failed_step: 'storage_copy',
-			failed_undo: ['storage package:p1'],
-			backup_key: 'org-resource-transfers/org-a/org-b/y.json',
-			message: 'Storage package:p1 copy did not verify.',
-		},
-		backupKey: 'org-resource-transfers/org-a/org-b/y.json',
-		storage: [],
-		leftovers: {},
-		postCommitWarnings: [],
-		mcpConnections: [],
-	})
+	mocks.runOrgResourceTransfer.mockReturnValue(
+		Effect.succeed({
+			mode: 'apply',
+			outcome: 'failed',
+			applied: false,
+			summary,
+			fingerprint: 'a'.repeat(64),
+			refusals: [],
+			failure: {
+				committed: false,
+				failed_step: 'storage_copy',
+				failed_undo: ['storage package:p1'],
+				backup_key: 'org-resource-transfers/org-a/org-b/y.json',
+				message: 'Storage package:p1 copy did not verify.',
+			},
+			backupKey: 'org-resource-transfers/org-a/org-b/y.json',
+			storage: [],
+			leftovers: {},
+			postCommitWarnings: [],
+			mcpConnections: [],
+		}),
+	)
 	const failed = await runCapabilityEffect(
 		adminOrgResourceTransferCapability.handler(
 			{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
@@ -181,20 +186,22 @@ test('refused and failed outcomes come back as structured results', async () => 
 		}),
 	)
 
-	mocks.runOrgResourceTransfer.mockResolvedValue({
-		mode: 'apply',
-		outcome: 'refused',
-		applied: false,
-		summary,
-		fingerprint: 'b'.repeat(64),
-		refusals: [{ code: 'plan_drifted', message: 'The plan changed.' }],
-		failure: null,
-		backupKey: null,
-		storage: [],
-		leftovers: {},
-		postCommitWarnings: [],
-		mcpConnections: [],
-	})
+	mocks.runOrgResourceTransfer.mockReturnValue(
+		Effect.succeed({
+			mode: 'apply',
+			outcome: 'refused',
+			applied: false,
+			summary,
+			fingerprint: 'b'.repeat(64),
+			refusals: [{ code: 'plan_drifted', message: 'The plan changed.' }],
+			failure: null,
+			backupKey: null,
+			storage: [],
+			leftovers: {},
+			postCommitWarnings: [],
+			mcpConnections: [],
+		}),
+	)
 	const refused = await runCapabilityEffect(
 		adminOrgResourceTransferCapability.handler(
 			{

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -60,18 +61,20 @@ test('admin published source snapshot backfill enforces admin and defaults to dr
 		}),
 	)
 
-	mocks.runPublishedSourceSnapshotBackfill.mockResolvedValue({
-		dryRun: true,
-		scannedPackages: 2,
-		publishedPackages: 2,
-		packagesNeedingRebuild: 1,
-		rebuiltPackages: 0,
-		failedPackages: 0,
-		alreadyPresentPackages: 1,
-		skippedUnpublished: 0,
-		nextCursor: null,
-		outcomes: [],
-	})
+	mocks.runPublishedSourceSnapshotBackfill.mockReturnValue(
+		Effect.succeed({
+			dryRun: true,
+			scannedPackages: 2,
+			publishedPackages: 2,
+			packagesNeedingRebuild: 1,
+			rebuiltPackages: 0,
+			failedPackages: 0,
+			alreadyPresentPackages: 1,
+			skippedUnpublished: 0,
+			nextCursor: null,
+			outcomes: [],
+		}),
+	)
 
 	const result = await runCapabilityEffect(
 		adminPublishedSourceSnapshotBackfillCapability.handler(

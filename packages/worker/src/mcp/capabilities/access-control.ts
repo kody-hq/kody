@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Schedule from 'effect/Schedule'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { filesWorkspaceOverride } from '#worker/files/feature.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
@@ -175,6 +176,7 @@ const loadFreshCallerFeatureFlagResolution = Effect.fn(
 			times: callerFeatureFlagReadRetry.maxAttempts - 1,
 			while: isRetryableD1StorageUnavailabilityError,
 		}),
+		Effect.mapError(outboundCause),
 	)
 	yield* recordFeatureFlagExposures(env, {
 		stableUserId,

@@ -12,12 +12,14 @@ const mockModule = vi.hoisted(() => ({
 	d1StorageReconciliationBatchSize: 8,
 	reconcileD1StorageBytes: vi.fn<
 		typeof D1StorageReconciliation.reconcileD1StorageBytes
-	>(async () => ({
-		scanned: 2,
-		updated: 1,
-		failed: 1,
-		deferred: 0,
-	})),
+	>(() =>
+		Effect.succeed({
+			scanned: 2,
+			updated: 1,
+			failed: 1,
+			deferred: 0,
+		}),
+	),
 	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
 		Effect.succeed({ persisted: false, failedSinks: [] }),
 	),

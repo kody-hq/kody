@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -65,7 +66,7 @@ function createContext() {
 }
 
 test('storageExport denies exact package: buckets when the saved package row is missing', async () => {
-	mocks.getSavedPackageById.mockResolvedValue(null)
+	mocks.getSavedPackageById.mockReturnValue(Effect.succeed(null))
 	mocks.exportStorage.mockResolvedValue({
 		entries: [],
 		estimatedBytes: 0,
@@ -90,7 +91,7 @@ test('storageExport denies exact package: buckets when the saved package row is 
 })
 
 test('storageQuery denies exact package: buckets when the saved package row is missing', async () => {
-	mocks.getSavedPackageById.mockResolvedValue(null)
+	mocks.getSavedPackageById.mockReturnValue(Effect.succeed(null))
 	mocks.sqlQuery.mockResolvedValue({
 		columns: ['id'],
 		rows: [],
@@ -119,7 +120,7 @@ test('storageQuery denies exact package: buckets when the saved package row is m
 })
 
 test('storageExport keeps plain UUID buckets reachable when no package row exists', async () => {
-	mocks.getSavedPackageById.mockResolvedValue(null)
+	mocks.getSavedPackageById.mockReturnValue(Effect.succeed(null))
 	mocks.exportStorage.mockResolvedValue({
 		entries: [{ key: 'notes', value: {} }],
 		estimatedBytes: 12,
@@ -143,7 +144,7 @@ test('storageExport keeps plain UUID buckets reachable when no package row exist
 })
 
 test('storageQuery keeps plain UUID buckets reachable when no package row exists', async () => {
-	mocks.getSavedPackageById.mockResolvedValue(null)
+	mocks.getSavedPackageById.mockReturnValue(Effect.succeed(null))
 	mocks.sqlQuery.mockResolvedValue({
 		columns: ['ok'],
 		rows: [{ ok: 1 }],

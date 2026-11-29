@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -52,23 +53,25 @@ test('admin orphan fork cleanup enforces admin role, previews by default, and ap
 		}),
 	)
 
-	mocks.cleanupOrphanedCommunityForks.mockResolvedValue({
-		applied: true,
-		deletedCount: 1,
-		orphans: [
-			{
-				forkId: 'fork-orphan',
-				listingId: 'listing-1',
-				listingName: '@kody/plaid',
-				listingKodyId: 'plaid',
-				forkerUserId: 'user-kent',
-				forkedPackageId: 'package-missing',
-				forkedSourceId: 'source-missing',
-				targetKodyId: 'plaid-fork-test-cleanup',
-				createdAt: '2026-09-10T00:00:00.000Z',
-			},
-		],
-	})
+	mocks.cleanupOrphanedCommunityForks.mockReturnValue(
+		Effect.succeed({
+			applied: true,
+			deletedCount: 1,
+			orphans: [
+				{
+					forkId: 'fork-orphan',
+					listingId: 'listing-1',
+					listingName: '@kody/plaid',
+					listingKodyId: 'plaid',
+					forkerUserId: 'user-kent',
+					forkedPackageId: 'package-missing',
+					forkedSourceId: 'source-missing',
+					targetKodyId: 'plaid-fork-test-cleanup',
+					createdAt: '2026-09-10T00:00:00.000Z',
+				},
+			],
+		}),
+	)
 
 	const result = await runCapabilityEffect(
 		adminCommunityOrphanForksCleanupCapability.handler(

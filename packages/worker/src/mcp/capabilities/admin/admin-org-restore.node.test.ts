@@ -46,7 +46,7 @@ test('adminOrgRestore maps org_restore_race to a caller error', async () => {
 	const prepare = vi.fn(() => ({
 		bind: vi.fn(() => ({ first })),
 	}))
-	mocks.restoreOrg.mockRejectedValue(new Error('org_restore_race'))
+	mocks.restoreOrg.mockReturnValue(Effect.fail(new Error('org_restore_race')))
 	await expect(
 		runCapabilityEffect(
 			adminOrgRestoreCapability.handler({ org_id: orgId, reason }, {

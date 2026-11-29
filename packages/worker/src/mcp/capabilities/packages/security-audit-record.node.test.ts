@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -62,12 +63,14 @@ const publishedCommit = '34f338c19f91c698c3a28edd2992e0ab87dcb4e0'
 const fingerprint = 'fp-current'
 
 function createCtx(userId = 'user-1') {
-	mockModule.resolvePackageOwnerContext.mockResolvedValue({
-		ownerUserId: userId,
-		ownerScope: 'user',
-		ownerEmail: 'user@example.com',
-		actorUserId: userId,
-	})
+	mockModule.resolvePackageOwnerContext.mockReturnValue(
+		Effect.succeed({
+			ownerUserId: userId,
+			ownerScope: 'user',
+			ownerEmail: 'user@example.com',
+			actorUserId: userId,
+		}),
+	)
 	return {
 		env: { APP_DB: {} } as Env,
 		callerContext: createMcpCallerContext({
@@ -104,16 +107,21 @@ function createSavedPackage() {
 }
 
 function mockCurrentVersion(commit: string | null = publishedCommit) {
-	mockModule.getSavedPackageById.mockResolvedValue(createSavedPackage())
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		publishedCommit: commit,
-		capabilitySet: { entries: [], fingerprint },
-	})
-	mockModule.insertPackageSecurityAudit.mockImplementation(
-		async (_db: unknown, record: Record<string, unknown>) => ({
-			...record,
-			createdAt: record['recordedAt'],
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed(createSavedPackage()),
+	)
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			publishedCommit: commit,
+			capabilitySet: { entries: [], fingerprint },
 		}),
+	)
+	mockModule.insertPackageSecurityAudit.mockImplementation(
+		(_db: unknown, record: Record<string, unknown>) =>
+			Effect.sync(() => ({
+				...record,
+				createdAt: record['recordedAt'],
+			})),
 	)
 }
 
@@ -161,13 +169,17 @@ test('packageSecurityAuditRecord stores the audit for the current version, audit
 
 test('packageSecurityAuditRecord re-evaluates a pending internet-visible request on a pass', async () => {
 	mockCurrentVersion()
-	mockModule.getPendingWentPublicApproval.mockResolvedValue({
-		id: 'request-1',
-		baseCommit: publishedCommit,
-	})
-	mockModule.attemptSelfPublish.mockResolvedValueOnce({
-		status: 'self_published',
-	})
+	mockModule.getPendingWentPublicApproval.mockReturnValue(
+		Effect.succeed({
+			id: 'request-1',
+			baseCommit: publishedCommit,
+		}),
+	)
+	mockModule.attemptSelfPublish.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'self_published',
+		}),
+	)
 
 	const published = await runCapabilityEffect(
 		packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
@@ -181,17 +193,19 @@ test('packageSecurityAuditRecord re-evaluates a pending internet-visible request
 		}),
 	)
 
-	mockModule.attemptSelfPublish.mockResolvedValueOnce({
-		status: 'blocked',
-		blocker: 'declares_credentials',
-		reasons: [{ kind: 'credential_entry', via: ['notes'] }],
-		detail: {
+	mockModule.attemptSelfPublish.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'blocked',
 			blocker: 'declares_credentials',
 			reasons: [{ kind: 'credential_entry', via: ['notes'] }],
-			message:
-				'Capability set lists credential a credential. Owner approves at https://heykody.dev/@user/notes/approve-capabilities.',
-		},
-	})
+			detail: {
+				blocker: 'declares_credentials',
+				reasons: [{ kind: 'credential_entry', via: ['notes'] }],
+				message:
+					'Capability set lists credential a credential. Owner approves at https://heykody.dev/@user/notes/approve-capabilities.',
+			},
+		}),
+	)
 	const blocked = await runCapabilityEffect(
 		packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
 	)
@@ -207,7 +221,7 @@ test('packageSecurityAuditRecord re-evaluates a pending internet-visible request
 			createCtx(),
 		),
 	)
-	mockModule.getPendingWentPublicApproval.mockResolvedValue(null)
+	mockModule.getPendingWentPublicApproval.mockReturnValue(Effect.succeed(null))
 	await runCapabilityEffect(
 		packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
 	)
@@ -217,14 +231,18 @@ test('packageSecurityAuditRecord re-evaluates a pending internet-visible request
 
 test('packageSecurityAuditRecord does not bind self-publish to a pending request for an older publish', async () => {
 	mockCurrentVersion()
-	mockModule.getPendingWentPublicApproval.mockResolvedValue({
-		id: 'stale-request',
-		baseCommit: 'commit-older',
-	})
+	mockModule.getPendingWentPublicApproval.mockReturnValue(
+		Effect.succeed({
+			id: 'stale-request',
+			baseCommit: 'commit-older',
+		}),
+	)
 	mockModule.attemptSelfPublish.mockReset()
-	mockModule.attemptSelfPublish.mockResolvedValueOnce({
-		status: 'self_published',
-	})
+	mockModule.attemptSelfPublish.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'self_published',
+		}),
+	)
 	try {
 		await runCapabilityEffect(
 			packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
@@ -239,11 +257,15 @@ test('packageSecurityAuditRecord does not bind self-publish to a pending request
 
 test('packageSecurityAuditRecord keeps a recorded audit when the self-publish re-evaluation throws', async () => {
 	mockCurrentVersion()
-	mockModule.getPendingWentPublicApproval.mockResolvedValue({
-		id: 'request-1',
-		baseCommit: publishedCommit,
-	})
-	mockModule.attemptSelfPublish.mockRejectedValueOnce(new Error('D1 down'))
+	mockModule.getPendingWentPublicApproval.mockReturnValue(
+		Effect.succeed({
+			id: 'request-1',
+			baseCommit: publishedCommit,
+		}),
+	)
+	mockModule.attemptSelfPublish.mockReturnValueOnce(
+		Effect.fail(new Error('D1 down')),
+	)
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 	try {
 		const result = await runCapabilityEffect(
@@ -310,7 +332,7 @@ test('packageSecurityAuditRecord refuses unpublished and missing packages', asyn
 		),
 	).rejects.toThrow(/has no published version to audit/)
 
-	mockModule.getSavedPackageById.mockResolvedValueOnce(null)
+	mockModule.getSavedPackageById.mockReturnValueOnce(Effect.succeed(null))
 	await expect(
 		runCapabilityEffect(
 			packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),

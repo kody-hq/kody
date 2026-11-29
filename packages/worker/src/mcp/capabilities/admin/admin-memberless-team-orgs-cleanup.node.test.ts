@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -60,13 +61,15 @@ test('memberless team org cleanup needs the admin role, lists by default, and pu
 		creatorDeleted: true,
 		packageCount: 2,
 	}
-	mocks.cleanupMemberlessTeamOrgs.mockResolvedValue({
-		dryRun: true,
-		total: 1,
-		orgs: [org],
-		purgedOrgIds: [],
-		failures: [],
-	})
+	mocks.cleanupMemberlessTeamOrgs.mockReturnValue(
+		Effect.succeed({
+			dryRun: true,
+			total: 1,
+			orgs: [org],
+			purgedOrgIds: [],
+			failures: [],
+		}),
+	)
 	expect(
 		await runCapabilityEffect(
 			adminMemberlessTeamOrgsCleanupCapability.handler(
@@ -93,13 +96,15 @@ test('memberless team org cleanup needs the admin role, lists by default, and pu
 		expect.objectContaining({ dryRun: undefined }),
 	)
 
-	mocks.cleanupMemberlessTeamOrgs.mockResolvedValue({
-		dryRun: false,
-		total: 1,
-		orgs: [org],
-		purgedOrgIds: ['org-1'],
-		failures: [],
-	})
+	mocks.cleanupMemberlessTeamOrgs.mockReturnValue(
+		Effect.succeed({
+			dryRun: false,
+			total: 1,
+			orgs: [org],
+			purgedOrgIds: ['org-1'],
+			failures: [],
+		}),
+	)
 	const applied = await runCapabilityEffect(
 		adminMemberlessTeamOrgsCleanupCapability.handler(
 			{ dryRun: false, org_ids: ['org-1'] },

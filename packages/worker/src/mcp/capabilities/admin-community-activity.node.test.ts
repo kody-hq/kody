@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -49,24 +50,26 @@ test('admin community activity list enforces admin role, filters, paginates, and
 		}),
 	)
 
-	mocks.listCommunityActivityForAdmin.mockResolvedValue({
-		total: 3,
-		page: 2,
-		pageSize: 2,
-		items: [
-			{
-				id: 'rating-1',
-				kind: 'rating',
-				listingId: 'listing-1',
-				listingName: '@owner/package',
-				listingKodyId: 'package',
-				actingUsername: 'rater',
-				occurredAt: '2026-07-20T01:00:00.000Z',
-				stars: 5,
-				adaptationEffort: 2,
-			},
-		],
-	})
+	mocks.listCommunityActivityForAdmin.mockReturnValue(
+		Effect.succeed({
+			total: 3,
+			page: 2,
+			pageSize: 2,
+			items: [
+				{
+					id: 'rating-1',
+					kind: 'rating',
+					listingId: 'listing-1',
+					listingName: '@owner/package',
+					listingKodyId: 'package',
+					actingUsername: 'rater',
+					occurredAt: '2026-07-20T01:00:00.000Z',
+					stars: 5,
+					adaptationEffort: 2,
+				},
+			],
+		}),
+	)
 
 	const result = await runCapabilityEffect(
 		adminCommunityActivityListCapability.handler(

@@ -24,7 +24,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 const mockModule = vi.hoisted(() => ({
 	getActiveRepoSessionByConversation: vi.fn(),
 	countActiveRepoSessions: vi.fn<typeof RepoSessions.countActiveRepoSessions>(
-		async () => 0,
+		() => Effect.succeed(0),
 	),
 	getEntitySourceByIdForUser: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
@@ -174,12 +174,14 @@ async function setup({
 	mockModule.countActiveRepoSessions.mockReturnValue(
 		Effect.succeed(activeSessions ?? 0),
 	)
-	mockModule.getActiveRepoSessionByConversation.mockResolvedValue(null)
-	mockModule.resolveSavedPackageRef.mockResolvedValue(
-		createSavedPackageRow(userId),
+	mockModule.getActiveRepoSessionByConversation.mockReturnValue(
+		Effect.succeed(null),
 	)
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-		createPackageSourceRow(userId),
+	mockModule.resolveSavedPackageRef.mockReturnValue(
+		Effect.succeed(createSavedPackageRow(userId)),
+	)
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(createPackageSourceRow(userId)),
 	)
 	const rpc = { openSession: vi.fn(), getSessionInfo: vi.fn() }
 	mockModule.repoSessionRpc.mockReturnValue(rpc)
@@ -303,10 +305,12 @@ test('repoOpenSession resumes an existing active session without enforcing the r
 		email: 'planned@example.com',
 		activeSessions: limit,
 	})
-	mockModule.getActiveRepoSessionByConversation.mockResolvedValueOnce({
-		id: 'session-existing',
-		source_id: 'source-package-1',
-	})
+	mockModule.getActiveRepoSessionByConversation.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'session-existing',
+			source_id: 'source-package-1',
+		}),
+	)
 	rpc.getSessionInfo.mockResolvedValueOnce(
 		createOpenSessionResult('session-existing'),
 	)

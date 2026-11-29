@@ -126,7 +126,7 @@ test('adminRunLogSqlBilling is admin-only and returns content-free schema stats'
 	expect(mockModule.inspectRunLogSqlBilling).not.toHaveBeenCalled()
 
 	const ctx = createCtx(['admin'])
-	mockModule.loadAdminUserByTarget.mockResolvedValueOnce(null)
+	mockModule.loadAdminUserByTarget.mockReturnValueOnce(Effect.succeed(null))
 	const missing = await runCapabilityEffect(
 		adminRunLogSqlBillingCapability.handler({ username: 'missing' }, ctx),
 	)
@@ -140,12 +140,16 @@ test('adminRunLogSqlBilling is admin-only and returns content-free schema stats'
 		}),
 	)
 
-	mockModule.loadAdminUserByTarget.mockResolvedValueOnce({
-		stableUserId: targetStableUserId,
-		username: 'kentcdodds',
-		email: 'kent@example.com',
-	})
-	mockModule.inspectRunLogSqlBilling.mockResolvedValueOnce(inspectionFixture())
+	mockModule.loadAdminUserByTarget.mockReturnValueOnce(
+		Effect.succeed({
+			stableUserId: targetStableUserId,
+			username: 'kentcdodds',
+			email: 'kent@example.com',
+		}),
+	)
+	mockModule.inspectRunLogSqlBilling.mockReturnValueOnce(
+		Effect.succeed(inspectionFixture()),
+	)
 	const present = await runCapabilityEffect(
 		adminRunLogSqlBillingCapability.handler({ username: 'kentcdodds' }, ctx),
 	)

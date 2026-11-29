@@ -194,6 +194,25 @@ const outputSchema = z.discriminatedUnion('action', [
 	}),
 ])
 
+type MailboxStatus = z.infer<typeof statusSchema>
+type ProviderIndexRepair = MailboxStatus['providerIndexRepair']
+
+const resolveMailboxStatus = Effect.fn('adminMailboxMaintenance.resolveStatus')(
+	function* (
+		status: Omit<MailboxStatus, 'providerIndexRepair'> & {
+			providerIndexRepair:
+				| ProviderIndexRepair
+				| Effect.Effect<ProviderIndexRepair, unknown>
+		},
+	) {
+		const repair = status.providerIndexRepair
+		return {
+			...status,
+			providerIndexRepair: Effect.isEffect(repair) ? yield* repair : repair,
+		}
+	},
+)
+
 export const adminMailboxMaintenanceCapability = defineDomainCapability(
 	capabilityDomainNames.admin,
 	{
@@ -222,11 +241,13 @@ export const adminMailboxMaintenanceCapability = defineDomainCapability(
 				Effect.gen(function* () {
 					switch (args.action) {
 						case 'status': {
-							// effect-migration: needs packages/worker/src/admin/mailbox-maintenance.ts:AdminMailboxMaintenanceStatus to type providerIndexRepair as the resolved health report
 							const status = yield* loadAdminMailboxMaintenanceStatus({
 								db: ctx.env.APP_DB,
 							})
-							return { action: 'status' as const, status }
+							return {
+								action: 'status' as const,
+								status: yield* resolveMailboxStatus(status),
+							}
 						}
 						case 'retention': {
 							const result = yield* runAdminMailboxMaintenanceRetention({
@@ -239,7 +260,7 @@ export const adminMailboxMaintenanceCapability = defineDomainCapability(
 								metrics: result.metrics,
 								nextStartAfter: result.nextStartAfter,
 								truncated: result.truncated,
-								status: result.status,
+								status: yield* resolveMailboxStatus(result.status),
 							}
 						}
 						case 'delete_message': {
