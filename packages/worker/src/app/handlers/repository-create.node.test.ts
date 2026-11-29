@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -33,42 +34,61 @@ function bindingFor(slug: string) {
 }
 
 vi.mock('#worker/orgs/repo.ts', () => ({
-	listOrganizationsForPerson: async () => state.organizations,
-	loadOrgBindingForSlug: async (
-		_db: unknown,
-		_personId: string,
-		slug: string,
-	) => bindingFor(slug),
-	loadOrgBindingsForSlugs: async (
+	listOrganizationsForPerson: () =>
+		Effect.tryPromise({
+			try: async () => state.organizations,
+			catch: (error) => error as never,
+		}),
+	loadOrgBindingForSlug: (_db: unknown, _personId: string, slug: string) =>
+		Effect.tryPromise({
+			try: async () => bindingFor(slug),
+			catch: (error) => error as never,
+		}),
+	loadOrgBindingsForSlugs: (
 		_db: unknown,
 		_personId: string,
 		slugs: Array<string>,
 	) =>
-		new Map(
-			slugs.flatMap((slug) => {
-				const binding = bindingFor(slug)
-				return binding ? [[slug, binding] as const] : []
-			}),
-		),
+		Effect.tryPromise({
+			try: async () =>
+				new Map(
+					slugs.flatMap((slug) => {
+						const binding = bindingFor(slug)
+						return binding ? [[slug, binding] as const] : []
+					}),
+				),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/authorization/access-compile.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof AccessCompileModule>()),
-	compileAccessForRequests: async () => [],
+	compileAccessForRequests: () =>
+		Effect.tryPromise({
+			try: async () => [],
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/orgs/is-personal-org.ts', () => ({
-	isPersonalOrg: async (_db: unknown, orgId: string) =>
-		state.personalOrgIds.has(orgId),
+	isPersonalOrg: (_db: unknown, orgId: string) =>
+		Effect.tryPromise({
+			try: async () => state.personalOrgIds.has(orgId),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof AuthorizeModule>()
 	return {
 		...actual,
-		computeEffectivePermissions: async (input: {
+		computeEffectivePermissions: (input: {
 			request: { org: { slug: string | null } }
-		}) => ({ slug: input.request.org.slug }),
+		}) =>
+			Effect.tryPromise({
+				try: async () => ({ slug: input.request.org.slug }),
+				catch: (error) => error as never,
+			}),
 		checkPermission: (access: { slug: string }, permission: string) => ({
 			allowed:
 				permission === 'package:create' && state.creatable.has(access.slug),

@@ -35,25 +35,22 @@ export const executeUnsubscribeTips = Effect.fn(
 	token: string | null
 }): Effect.fn.Return<TipsUnsubscribeResult, unknown> {
 	const claims = yield* verifyTipsUnsubscribeToken({
-				env,
-				token,
-			})
+		env,
+		token,
+	})
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!claims) {
 		const reason = token?.trim() ? 'invalid_token' : 'missing_token'
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'tips_unsubscribe',
-					result: 'failure',
-					ip: requestIp,
-					path: '/unsubscribe/tips',
-					reason,
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'tips_unsubscribe',
+			result: 'failure',
+			ip: requestIp,
+			path: '/unsubscribe/tips',
+			reason,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return {
 			title: 'Unsubscribe from tips',
 			status: 400 as const,
@@ -63,25 +60,22 @@ export const executeUnsubscribeTips = Effect.fn(
 	}
 
 	const result = yield* optOutTipsEmails({
-				db: env.APP_DB,
-				userId: claims.userId,
-			})
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'tips_unsubscribe',
-				result: result.optedOut ? 'success' : 'failure',
-				ip: requestIp,
-				path: '/unsubscribe/tips',
-				reason: result.alreadyOptedOut
-					? 'already_opted_out'
-					: result.optedOut
-						? 'opted_out'
-						: 'user_not_found',
-			}),
-		{ startImmediately: true },
-	)
+		db: env.APP_DB,
+		userId: claims.userId,
+	})
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'auth',
+		action: 'tips_unsubscribe',
+		result: result.optedOut ? 'success' : 'failure',
+		ip: requestIp,
+		path: '/unsubscribe/tips',
+		reason: result.alreadyOptedOut
+			? 'already_opted_out'
+			: result.optedOut
+				? 'opted_out'
+				: 'user_not_found',
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	if (!result.optedOut) {
 		return {

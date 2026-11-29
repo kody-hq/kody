@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AuthenticatedUser from '#app/authenticated-user.ts'
@@ -65,25 +66,44 @@ const mockModule = vi.hoisted(() => ({
 vi.mock('#app/authenticated-user.ts', () => ({
 	readAuthenticatedAppUser: (
 		...args: Parameters<typeof AuthenticatedUser.readAuthenticatedAppUser>
-	) => mockModule.readAuthenticatedAppUser(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.readAuthenticatedAppUser(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/page-auth.ts', () => ({
 	requireAuthenticatedPageUser: (
 		...args: Parameters<typeof PageAuth.requireAuthenticatedPageUser>
-	) => mockModule.requireAuthenticatedPageUser(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.requireAuthenticatedPageUser(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/package-page.ts', () => ({
 	loadPackagePage: (...args: Parameters<typeof PackagePage.loadPackagePage>) =>
-		mockModule.loadPackagePage(...args),
+		Effect.tryPromise({
+			try: () => mockModule.loadPackagePage(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/community-package-route.ts', () => ({
 	resolveCommunityFilesRoute: (
 		...args: Parameters<typeof CommunityPackageRoute.resolveCommunityFilesRoute>
-	) => mockModule.resolveCommunityFilesRoute(...args),
-	resolveCanonicalFilesPath: async () => null,
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.resolveCommunityFilesRoute(...args),
+			catch: (error) => error as never,
+		}),
+	resolveCanonicalFilesPath: () =>
+		Effect.tryPromise({
+			try: async () => null,
+			catch: (error) => error as never,
+		}),
 	treeHrefFromPackageHome: (
 		packageHref: string,
 		input: { ref?: string; relativePath?: string },
@@ -97,33 +117,61 @@ vi.mock('#app/community-package-route.ts', () => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	getSavedPackageByIdInAnyOrg: async () => ({
-		id: 'pkg-1',
-		userId: ownerIdFromStored('stable-user-1'),
-		kodyId: 'demo',
-	}),
+	getSavedPackageByIdInAnyOrg: () =>
+		Effect.tryPromise({
+			try: async () => ({
+				id: 'pkg-1',
+				userId: ownerIdFromStored('stable-user-1'),
+				kodyId: 'demo',
+			}),
+			catch: (error) => error as never,
+		}),
 	getSavedPackageById: (
 		...args: Parameters<typeof PackageRegistryRepo.getSavedPackageById>
-	) => mockModule.getSavedPackageById(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.getSavedPackageById(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/package-viewer-access.ts', () => ({
-	viewerCanReadSavedPackage: async () => true,
+	viewerCanReadSavedPackage: () =>
+		Effect.tryPromise({
+			try: async () => true,
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({
-	loadOrgBindingForOrg: async () => ({ org: { slug: 'owner' } }),
+	loadOrgBindingForOrg: () =>
+		Effect.tryPromise({
+			try: async () => ({ org: { slug: 'owner' } }),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/package-files-data.ts', () => ({
 	loadListingFilesData: (
 		...args: Parameters<typeof PackageFilesData.loadListingFilesData>
-	) => mockModule.loadListingFilesData(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.loadListingFilesData(...args),
+			catch: (error) => error as never,
+		}),
 	loadAccountPackageFilesData: (
 		...args: Parameters<typeof PackageFilesData.loadAccountPackageFilesData>
-	) => mockModule.loadAccountPackageFilesData(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.loadAccountPackageFilesData(...args),
+			catch: (error) => error as never,
+		}),
 	loadAccessiblePackageFilesData: (
 		...args: Parameters<typeof PackageFilesData.loadAccessiblePackageFilesData>
-	) => mockModule.loadAccessiblePackageFilesData(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.loadAccessiblePackageFilesData(...args),
+			catch: (error) => error as never,
+		}),
 	readPackageFilesSelectedPath: (requestUrl: string) => {
 		const url = new URL(requestUrl, 'http://localhost')
 		const raw = url.searchParams.get('path')

@@ -5,7 +5,10 @@ import {
 	checkPermission,
 	computeEffectivePermissions,
 } from '#worker/authorization/authorize.ts'
-import { websiteCapabilityContext } from '#worker/app/website-capability.ts'
+import {
+	type WebsiteCapabilityCaller,
+	websiteCapabilityContext,
+} from '#worker/app/website-capability.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import {
@@ -28,8 +31,8 @@ async function createSeed(): Promise<Seed> {
 	const sqlite = new DatabaseSync(':memory:')
 	const queries: Array<string> = []
 	const db = createD1FromSqlite(sqlite, { queries, maxBindings: 100 })
-	await ensureUsersTestSchema({ db })
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureUsersTestSchema({ db }))
+	await runEdge(ensureOrgsTestSchema(db))
 	await db
 		.prepare(
 			`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
@@ -37,11 +40,13 @@ async function createSeed(): Promise<Seed> {
 		)
 		.bind(personId, personId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: personId,
-		username: 'jane',
-		createdAt: now,
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: personId,
+			username: 'jane',
+			createdAt: now,
+		}),
+	)
 	return { db, sqlite, queries }
 }
 
@@ -188,18 +193,21 @@ function inRequest<Result>(run: () => Promise<Result>) {
 /** The owners the page listed before batching: one binding and check per org. */
 async function ownersCheckedOneByOne(db: D1Database) {
 	const input = caller(db)
-	const organizations = await listOrganizationsForPerson(db, personId)
+	const organizations = await runEdge(listOrganizationsForPerson(db, personId))
 	const owners = []
 	for (const organization of organizations) {
-		const binding = await loadOrgBindingForSlug(db, personId, organization.slug)
+		const binding = await runEdge(
+			loadOrgBindingForSlug(db, personId, organization.slug),
+		)
 		if (!binding) continue
+		// effect-migration: needs packages/worker/src/app/website-capability.ts:WebsiteUser it types the user as Awaited<ReturnType> of an Effect; should be Effect.Success
 		const { request } = websiteCapabilityContext({
 			...input,
 			orgBinding: binding,
-		}).callerContext
+		} as unknown as WebsiteCapabilityCaller).callerContext
 		if (!request) continue
 		const access = await inRequest(() =>
-			computeEffectivePermissions({ env: input.env, request }),
+			runEdge(computeEffectivePermissions({ env: input.env, request })),
 		)
 		if (!checkPermission(access, 'package:create').allowed) continue
 		owners.push({

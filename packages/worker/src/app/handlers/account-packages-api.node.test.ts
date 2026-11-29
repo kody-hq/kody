@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -11,20 +12,35 @@ const state = vi.hoisted(() => ({
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: async () => state.user,
+	readAuthenticatedAppUser: () =>
+		Effect.tryPromise({
+			try: async () => state.user,
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#app/request-auth-cache.ts', () => ({
-	loadResolvedRequestAuth: async () => state.auth,
+	loadResolvedRequestAuth: () =>
+		Effect.tryPromise({
+			try: async () => state.auth,
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/account/deletion-state.ts', () => ({
-	withAccountWriteLease: async (input: { write: () => Promise<Response> }) =>
-		state.leaseWrite(input.write),
+	withAccountWriteLease: (input: { write: () => Promise<Response> }) =>
+		Effect.tryPromise({
+			try: async () => state.leaseWrite(input.write),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/orgs/personal-org-id.ts', () => ({
 	personalOrgIdForPerson: () => 'stable-user-1',
 }))
 vi.mock('#app/account-packages-data.ts', () => ({
-	loadAccountPackagesData: async () => ({ ok: true, packages: [] }),
+	loadAccountPackagesData: () =>
+		Effect.tryPromise({
+			try: async () => ({ ok: true, packages: [] }),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#app/account-package-publish-lock.ts', () => ({
 	lockAccountPackage: state.lock,

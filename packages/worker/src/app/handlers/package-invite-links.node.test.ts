@@ -20,7 +20,11 @@ vi.mock('#worker/orgs/invite-links.ts', async (original) => ({
 	revokeOrgInviteLink: mocks.revoke,
 	listActiveOrgInviteLinks: mocks.list,
 	generateInviteLinkToken: () => 'one-time-token',
-	hashInviteLinkToken: async () => 'token-hash',
+	hashInviteLinkToken: () =>
+		Effect.tryPromise({
+			try: async () => 'token-hash',
+			catch: (error) => error as never,
+		}),
 }))
 import {
 	createPackageInviteLink,

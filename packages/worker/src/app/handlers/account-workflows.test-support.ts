@@ -10,20 +10,22 @@ export * from './account-workflows.ts'
 export function testAccountWorkflowsApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
 
 			if (request.method === 'GET') {
 				return operationResult(
-					await loadAccountWorkflowsData({
-						env,
-						selectedWorkflowId: readAccountWorkflowsSelectedWorkflowId(
-							request.url,
-						),
-						user,
-					}),
+					await runEdge(
+						loadAccountWorkflowsData({
+							env,
+							selectedWorkflowId: readAccountWorkflowsSelectedWorkflowId(
+								request.url,
+							),
+							user,
+						}),
+					),
 				)
 			}
 

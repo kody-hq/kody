@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { HttpResponse, http } from 'msw'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
@@ -123,13 +124,15 @@ function countConnections(
 
 async function sessionCookieFor(email: string) {
 	return getCookiePair(
-		await createAuthCookie(
-			{
-				stableUserId: testStableUserIdFromEmail(email),
-				email,
-				rememberMe: false,
-			},
-			false,
+		await runEdge(
+			createAuthCookie(
+				{
+					stableUserId: testStableUserIdFromEmail(email),
+					email,
+					rememberMe: false,
+				},
+				false,
+			),
 		),
 	)
 }

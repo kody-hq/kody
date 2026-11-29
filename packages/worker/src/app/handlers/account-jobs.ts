@@ -9,7 +9,7 @@ import { updateJob } from '#worker/jobs/service.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 function buildCallerContext(input: {
@@ -48,10 +48,10 @@ export const setAccountJobKillSwitch = Effect.fn(
 		return yield* Effect.fail(new Error('killSwitchEnabled must be a boolean.'))
 	}
 	yield* updateJob({
-			env: input.env,
-			callerContext: buildCallerContext(input),
-			body: { id, killSwitchEnabled },
-		})
+		env: input.env,
+		callerContext: buildCallerContext(input),
+		body: { id, killSwitchEnabled },
+	})
 	return operationResult({ ok: true as const, jobId: id, killSwitchEnabled })
 })
 
@@ -66,19 +66,19 @@ export const runAccountJobNow = Effect.fn('account-jobs.runAccountJobNow')(
 		if (!id) return yield* Effect.fail(new Error('Job id is required.'))
 		const request = input.user.request
 		yield* authorize(
-				{ env: input.env, request },
-				'job:execute',
-				orgResource(request, 'job', id),
-			)
+			{ env: input.env, request },
+			'job:execute',
+			orgResource(request, 'job', id),
+		)
 		const result = yield* runJobNowViaManager({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request,
-						user: input.user.mcpUser,
-					}),
-					jobId: id,
-					callerContext: buildCallerContext(input),
-				})
+			env: input.env,
+			userId: ownerIdFromCaller({
+				request,
+				user: input.user.mcpUser,
+			}),
+			jobId: id,
+			callerContext: buildCallerContext(input),
+		})
 		const contextRun = result.execution.ok
 			? contextRunFrom((result.execution as { result?: unknown }).result)
 			: null

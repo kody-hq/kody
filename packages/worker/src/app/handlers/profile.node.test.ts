@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { loadProfileData } from '#app/profile-data.ts'
@@ -103,10 +105,16 @@ vi.mock('@tanstack/react-start/server', () => ({
 vi.mock('#app/env.ts', () => ({ getEnv: () => native.env }))
 
 vi.mock('#app/session-info.ts', () => ({
-	loadSessionInfo: async () => ({
-		session: { organizations: await mockModule.listOrganizationsForPerson() },
-		setCookie: undefined,
-	}),
+	loadSessionInfo: () =>
+		Effect.tryPromise({
+			try: async () => ({
+				session: {
+					organizations: await mockModule.listOrganizationsForPerson(),
+				},
+				setCookie: undefined,
+			}),
+			catch: (error) => error as never,
+		}),
 }))
 async function nativeProfile(username: string) {
 	native.env = {
@@ -179,20 +187,30 @@ type ProfileResponseBody = {
 const env = {} as Env
 
 function setupPublicProfileMocks() {
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
-	mockModule.getCommunityProfileByUsername.mockResolvedValue(publicProfile)
-	mockModule.getCommunityTeamOrgProfileBySlug.mockResolvedValue(null)
-	mockModule.listProfileRepositories.mockResolvedValue(packageFixture)
-	mockModule.getProfileActivity.mockResolvedValue(activityFixture)
-	mockModule.findPublicOwnerIdentityByHandle.mockResolvedValue({
-		handle: 'alice',
-		ownerId: ownerIdFromStored(aliceOrgId),
-	})
-	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
-	mockModule.computeEffectivePermissions.mockResolvedValue({
-		isOwner: false,
-		permissions: new Set(),
-	})
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
+	mockModule.getCommunityProfileByUsername.mockReturnValue(
+		Effect.succeed(publicProfile),
+	)
+	mockModule.getCommunityTeamOrgProfileBySlug.mockReturnValue(
+		Effect.succeed(null),
+	)
+	mockModule.listProfileRepositories.mockReturnValue(
+		Effect.succeed(packageFixture),
+	)
+	mockModule.getProfileActivity.mockReturnValue(Effect.succeed(activityFixture))
+	mockModule.findPublicOwnerIdentityByHandle.mockReturnValue(
+		Effect.succeed({
+			handle: 'alice',
+			ownerId: ownerIdFromStored(aliceOrgId),
+		}),
+	)
+	mockModule.loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
+	mockModule.computeEffectivePermissions.mockReturnValue(
+		Effect.succeed({
+			isOwner: false,
+			permissions: new Set(),
+		}),
+	)
 	mockModule.canSeeResource.mockReturnValue(false)
 	mockModule.checkPermission.mockReturnValue({ allowed: false })
 }
@@ -200,12 +218,8 @@ function setupPublicProfileMocks() {
 async function call(path: string, username = 'alice') {
 	mockModule.listProfileRepositories.mockClear()
 	const url = new URL(`https://example.com${path}`)
-	const data = await loadProfileData(
-		env,
-		new Request(url),
-		username,
-		undefined,
-		{
+	const data = await runEdge(
+		loadProfileData(env, new Request(url), username, undefined, {
 			query: url.searchParams.get('q')?.trim() ?? '',
 			limit: (() => {
 				const value = Number.parseInt(url.searchParams.get('limit') ?? '', 10)
@@ -213,7 +227,7 @@ async function call(path: string, username = 'alice') {
 					? Math.min(100, value)
 					: undefined
 			})(),
-		},
+		}),
 	)
 	return {
 		status: data ? 200 : 404,
@@ -266,35 +280,45 @@ test('profile API respects visibility, ignores owner-only filters for guests, an
 		limit: 10,
 	})
 
-	mockModule.getCommunityProfileByUsername.mockResolvedValue({
-		...publicProfile,
-		visibility: 'private',
-	})
+	mockModule.getCommunityProfileByUsername.mockReturnValue(
+		Effect.succeed({
+			...publicProfile,
+			visibility: 'private',
+		}),
+	)
 	const hidden = await call('/profiles/alice.json')
 	expect(hidden.status).toBe(404)
 
-	mockModule.getCommunityProfileByUsername.mockResolvedValueOnce(null)
+	mockModule.getCommunityProfileByUsername.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	const unknown = await call('/profiles/missing.json', 'missing')
 	expect(unknown.status).toBe(404)
 
 	// Own private profile is visible to self, including private packages.
 	// Inventory is keyed by personal org id (distinct from person id).
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		userId: 1,
-		mcpUser: { userId: ownerIdFromStored(alicePersonId) },
-	})
-	mockModule.loadOrgBindingForOrg.mockResolvedValue({
-		org: { id: ownerIdFromStored(aliceOrgId), slug: 'alice' },
-		role: 'owner',
-	})
-	mockModule.computeEffectivePermissions.mockResolvedValue({
-		isOwner: true,
-		permissions: new Set(),
-	})
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			userId: 1,
+			mcpUser: { userId: ownerIdFromStored(alicePersonId) },
+		}),
+	)
+	mockModule.loadOrgBindingForOrg.mockReturnValue(
+		Effect.succeed({
+			org: { id: ownerIdFromStored(aliceOrgId), slug: 'alice' },
+			role: 'owner',
+		}),
+	)
+	mockModule.computeEffectivePermissions.mockReturnValue(
+		Effect.succeed({
+			isOwner: true,
+			permissions: new Set(),
+		}),
+	)
 	mockModule.canSeeResource.mockReturnValue(true)
 	mockModule.checkPermission.mockReturnValue({ allowed: true })
-	mockModule.listProfileRepositories.mockResolvedValue([])
-	mockModule.getProfileActivity.mockResolvedValue([])
+	mockModule.listProfileRepositories.mockReturnValue(Effect.succeed([]))
+	mockModule.getProfileActivity.mockReturnValue(Effect.succeed([]))
 	const own = await call(
 		'/profiles/alice.json?visibility=private&listing=ahead&hidden=yes',
 	)
@@ -328,8 +352,8 @@ test('profile page shell embeds the person and the unfiltered package list, or 4
 		packages: [expect.objectContaining({ name: '@alice/helper' })],
 	})
 
-	mockModule.getCommunityProfileByUsername.mockResolvedValue(null)
-	mockModule.listOrganizationsForPerson.mockResolvedValue([])
+	mockModule.getCommunityProfileByUsername.mockReturnValue(Effect.succeed(null))
+	mockModule.listOrganizationsForPerson.mockReturnValue(Effect.succeed([]))
 	await expect(nativeProfile('missing')).rejects.toMatchObject({
 		isNotFound: true,
 	})
@@ -337,16 +361,20 @@ test('profile page shell embeds the person and the unfiltered package list, or 4
 
 test('an organization handle is a home for everyone its switcher lists and a 404 for everyone else', async () => {
 	setupPublicProfileMocks()
-	mockModule.getCommunityProfileByUsername.mockResolvedValue(null)
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		userId: 1,
-		mcpUser: { userId: ownerIdFromStored('stable-alice') },
-	})
-	mockModule.listOrganizationsForPerson.mockResolvedValue([
-		{ slug: 'alice', displayName: null, role: 'owner', personal: true },
-		{ slug: 'acme', displayName: 'Acme', role: 'member', personal: false },
-		{ slug: 'globex', displayName: 'Globex', role: null, personal: false },
-	])
+	mockModule.getCommunityProfileByUsername.mockReturnValue(Effect.succeed(null))
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			userId: 1,
+			mcpUser: { userId: ownerIdFromStored('stable-alice') },
+		}),
+	)
+	mockModule.listOrganizationsForPerson.mockReturnValue(
+		Effect.succeed([
+			{ slug: 'alice', displayName: null, role: 'owner', personal: true },
+			{ slug: 'acme', displayName: 'Acme', role: 'member', personal: false },
+			{ slug: 'globex', displayName: 'Globex', role: null, personal: false },
+		]),
+	)
 
 	const member = await nativeProfile('acme')
 	expect(member).toMatchObject({
@@ -365,21 +393,25 @@ test('an organization handle is a home for everyone its switcher lists and a 404
 
 test('organization homes and public profiles never remember an org in a cookie', async () => {
 	setupPublicProfileMocks()
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		userId: 1,
-		mcpUser: { userId: ownerIdFromStored('stable-alice') },
-	})
-	mockModule.listOrganizationsForPerson.mockResolvedValue([
-		{ slug: 'alice', displayName: null, role: 'owner', personal: true },
-		{ slug: 'acme', displayName: 'Acme', role: 'member', personal: false },
-	])
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			userId: 1,
+			mcpUser: { userId: ownerIdFromStored('stable-alice') },
+		}),
+	)
+	mockModule.listOrganizationsForPerson.mockReturnValue(
+		Effect.succeed([
+			{ slug: 'alice', displayName: null, role: 'owner', personal: true },
+			{ slug: 'acme', displayName: 'Acme', role: 'member', personal: false },
+		]),
+	)
 	native.setResponseHeader.mockClear()
 	await nativeProfile('alice')
 	expect(native.setResponseHeader).not.toHaveBeenCalledWith(
 		'Set-Cookie',
 		expect.anything(),
 	)
-	mockModule.getCommunityProfileByUsername.mockResolvedValue(null)
+	mockModule.getCommunityProfileByUsername.mockReturnValue(Effect.succeed(null))
 	await nativeProfile('acme')
 	expect(native.setResponseHeader).not.toHaveBeenCalledWith(
 		'Set-Cookie',
@@ -400,10 +432,12 @@ test('explicit repository filters ignore RPC URL state and remain distinct in th
 	const request = new Request(
 		'https://example.com/_serverFn/profile?q=wrong&limit=99',
 	)
-	const first = await loadProfileData(env, request, 'alice', undefined, {
-		query: 'first',
-		limit: 2,
-	})
+	const first = await runEdge(
+		loadProfileData(env, request, 'alice', undefined, {
+			query: 'first',
+			limit: 2,
+		}),
+	)
 	expect(first?.query).toBe('first')
 	expect(lastPackagesQuery()).toMatchObject({
 		query: 'first',
@@ -411,10 +445,12 @@ test('explicit repository filters ignore RPC URL state and remain distinct in th
 		includePrivate: false,
 		ownerStableUserId: aliceOrgId,
 	})
-	const second = await loadProfileData(env, request, 'alice', undefined, {
-		query: 'second',
-		limit: 3,
-	})
+	const second = await runEdge(
+		loadProfileData(env, request, 'alice', undefined, {
+			query: 'second',
+			limit: 3,
+		}),
+	)
 	expect(second?.query).toBe('second')
 	expect(lastPackagesQuery()).toMatchObject({
 		query: 'second',
@@ -471,25 +507,31 @@ const teamOrgPackages = [
 
 function setupTeamOrgMocks(visibility: 'public' | 'private') {
 	setupPublicProfileMocks()
-	mockModule.getCommunityProfileByUsername.mockResolvedValue(null)
-	mockModule.getCommunityTeamOrgProfileBySlug.mockResolvedValue(
-		teamOrgProfile(visibility),
+	mockModule.getCommunityProfileByUsername.mockReturnValue(Effect.succeed(null))
+	mockModule.getCommunityTeamOrgProfileBySlug.mockReturnValue(
+		Effect.succeed(teamOrgProfile(visibility)),
 	)
-	mockModule.listProfileRepositories.mockResolvedValue(teamOrgPackages)
+	mockModule.listProfileRepositories.mockReturnValue(
+		Effect.succeed(teamOrgPackages),
+	)
 	mockModule.getProfileActivity.mockClear()
-	mockModule.listOrganizationsForPerson.mockResolvedValue([])
+	mockModule.listOrganizationsForPerson.mockReturnValue(Effect.succeed([]))
 	native.setResponseHeader.mockClear()
 }
 
 function signIn(organizations: Array<Record<string, unknown>>) {
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		userId: 1,
-		mcpUser: { userId: ownerIdFromStored('stable-alice') },
-	})
-	mockModule.listOrganizationsForPerson.mockResolvedValue([
-		{ slug: 'alice', displayName: null, role: 'owner', personal: true },
-		...organizations,
-	])
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			userId: 1,
+			mcpUser: { userId: ownerIdFromStored('stable-alice') },
+		}),
+	)
+	mockModule.listOrganizationsForPerson.mockReturnValue(
+		Effect.succeed([
+			{ slug: 'alice', displayName: null, role: 'owner', personal: true },
+			...organizations,
+		]),
+	)
 }
 
 test('a public team org page shows only public, non-hidden packages and no members or activity to a signed-out visitor', async () => {
@@ -536,7 +578,9 @@ test('a private team org 404s exactly like an unknown handle for visitors and no
 	const privateError = await nativeProfile('acme-team').catch(
 		(error: unknown) => error,
 	)
-	mockModule.getCommunityTeamOrgProfileBySlug.mockResolvedValue(null)
+	mockModule.getCommunityTeamOrgProfileBySlug.mockReturnValue(
+		Effect.succeed(null),
+	)
 	const missingError = await nativeProfile('nobody-here').catch(
 		(error: unknown) => error,
 	)

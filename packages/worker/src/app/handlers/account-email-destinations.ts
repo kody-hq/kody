@@ -52,7 +52,7 @@ function destinationVerificationHttpStatus(
 type DestinationContext = {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 }
 type DestinationPayload = { ok: true; message: string }
 const runDestinationOperation = Effect.fn(
@@ -65,19 +65,16 @@ const runDestinationOperation = Effect.fn(
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!user.emailVerified) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: 'email_destination',
-						result: 'failure',
-						email: user.email,
-						ip: requestIp,
-						path: '/account/email',
-						reason: 'email_unverified',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'email_destination',
+			result: 'failure',
+			email: user.email,
+			ip: requestIp,
+			path: '/account/email',
+			reason: 'email_unverified',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return operationResult(
 			{
 				ok: false as const,
@@ -103,25 +100,20 @@ const runDestinationOperation = Effect.fn(
 						error.code === 'recipient_daily_cap' ||
 						error.code === 'account_too_new'
 					) {
-						yield* Effect.forkDetach(
-							logAuditEvent({
-										db: auditDatabaseFromEnv(env),
-										category: 'account',
-										action: 'email_destination',
-										result:
-											error.code === 'account_too_new'
-												? 'failure'
-												: 'rate_limited',
-										email: user.email,
-										ip: requestIp,
-										path: '/account/email',
-										reason:
-											error.code === 'rate_limited'
-												? action
-												: `${action}:${error.code}`,
-									}),
-							{ startImmediately: true },
-						)
+						yield* logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'account',
+							action: 'email_destination',
+							result:
+								error.code === 'account_too_new' ? 'failure' : 'rate_limited',
+							email: user.email,
+							ip: requestIp,
+							path: '/account/email',
+							reason:
+								error.code === 'rate_limited'
+									? action
+									: `${action}:${error.code}`,
+						}).pipe(Effect.forkDetach({ startImmediately: true }))
 					}
 					const headers =
 						error.retryAfterSeconds == null
@@ -144,19 +136,16 @@ const runDestinationOperation = Effect.fn(
 					)
 				}
 				console.error('Failed to update email destinations:', error)
-				yield* Effect.forkDetach(
-					logAuditEvent({
-								db: auditDatabaseFromEnv(env),
-								category: 'account',
-								action: 'email_destination',
-								result: 'failure',
-								email: user.email,
-								ip: requestIp,
-								path: '/account/email',
-								reason: 'send_failed',
-							}),
-					{ startImmediately: true },
-				)
+				yield* logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'account',
+					action: 'email_destination',
+					result: 'failure',
+					email: user.email,
+					ip: requestIp,
+					path: '/account/email',
+					reason: 'send_failed',
+				}).pipe(Effect.forkDetach({ startImmediately: true }))
 				return operationResult(
 					{
 						ok: false as const,
@@ -181,24 +170,21 @@ export const addAccountEmailDestination = Effect.fn(
 		'add',
 		Effect.fnUntraced(function* () {
 			const result = yield* createEmailDestinationVerification({
-						env,
-						userId: user.userId,
-						email,
-						requestUrl: new URL(request.url),
-					})
-			yield* Effect.forkDetach(
-				logAuditEvent({
-							db: auditDatabaseFromEnv(env),
-							category: 'account',
-							action: 'email_destination',
-							result: 'success',
-							email: user.email,
-							ip: requestIp,
-							path: '/account/email',
-							reason: `add=${result.destination.email}`,
-						}),
-				{ startImmediately: true },
-			)
+				env,
+				userId: user.userId,
+				email,
+				requestUrl: new URL(request.url),
+			})
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'account',
+				action: 'email_destination',
+				result: 'success',
+				email: user.email,
+				ip: requestIp,
+				path: '/account/email',
+				reason: `add=${result.destination.email}`,
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return {
 				ok: true as const,
 				message: result.created
@@ -220,24 +206,21 @@ export const resendAccountEmailDestination = Effect.fn(
 		'resend',
 		Effect.fnUntraced(function* () {
 			const destination = yield* resendEmailDestinationVerification({
-						env,
-						userId: user.userId,
-						destinationId,
-						requestUrl: new URL(request.url),
-					})
-			yield* Effect.forkDetach(
-				logAuditEvent({
-							db: auditDatabaseFromEnv(env),
-							category: 'account',
-							action: 'email_destination',
-							result: 'success',
-							email: user.email,
-							ip: requestIp,
-							path: '/account/email',
-							reason: `resend=${destination.email}`,
-						}),
-				{ startImmediately: true },
-			)
+				env,
+				userId: user.userId,
+				destinationId,
+				requestUrl: new URL(request.url),
+			})
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'account',
+				action: 'email_destination',
+				result: 'success',
+				email: user.email,
+				ip: requestIp,
+				path: '/account/email',
+				reason: `resend=${destination.email}`,
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return {
 				ok: true as const,
 				message: 'Verification email sent again.',
@@ -257,23 +240,20 @@ export const setDefaultAccountEmailDestination = Effect.fn(
 		'setDefault',
 		Effect.fnUntraced(function* () {
 			yield* changeDefaultEmailNotificationDestination({
-						db: env.APP_DB,
-						dbUserId: user.userId,
-						destinationId,
-					})
-			yield* Effect.forkDetach(
-				logAuditEvent({
-							db: auditDatabaseFromEnv(env),
-							category: 'account',
-							action: 'email_destination',
-							result: 'success',
-							email: user.email,
-							ip: requestIp,
-							path: '/account/email',
-							reason: `set_default=${destinationId}`,
-						}),
-				{ startImmediately: true },
-			)
+				db: env.APP_DB,
+				dbUserId: user.userId,
+				destinationId,
+			})
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'account',
+				action: 'email_destination',
+				result: 'success',
+				email: user.email,
+				ip: requestIp,
+				path: '/account/email',
+				reason: `set_default=${destinationId}`,
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return {
 				ok: true as const,
 				message: 'Default email destination updated.',
@@ -293,23 +273,20 @@ export const removeAccountEmailDestination = Effect.fn(
 		'remove',
 		Effect.fnUntraced(function* () {
 			yield* deleteEmailNotificationDestination({
-						db: env.APP_DB,
-						dbUserId: user.userId,
-						destinationId,
-					})
-			yield* Effect.forkDetach(
-				logAuditEvent({
-							db: auditDatabaseFromEnv(env),
-							category: 'account',
-							action: 'email_destination',
-							result: 'success',
-							email: user.email,
-							ip: requestIp,
-							path: '/account/email',
-							reason: `remove=${destinationId}`,
-						}),
-				{ startImmediately: true },
-			)
+				db: env.APP_DB,
+				dbUserId: user.userId,
+				destinationId,
+			})
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'account',
+				action: 'email_destination',
+				result: 'success',
+				email: user.email,
+				ip: requestIp,
+				path: '/account/email',
+				reason: `remove=${destinationId}`,
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return {
 				ok: true as const,
 				message: 'Email destination removed.',

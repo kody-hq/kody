@@ -1,3 +1,4 @@
+import type * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -52,7 +53,7 @@ vi.mock(
 )
 
 type WebsiteUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 const now = '2026-10-12T00:00:00.000Z'
@@ -84,21 +85,21 @@ async function setup() {
 		member: testStableUserIdFromEmail('team-member@example.com'),
 	}
 	for (const [username, stableUserId] of Object.entries(people)) {
-		await provisionPersonalOrg(db, {
-			stableUserId,
-			username: `test-${username}`,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId,
+				username: `test-${username}`,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: personIdFromStored(people.owner),
 			audit: createTestOrgAuditWriter(),
 			slug: teamSlug,
 			displayName: 'Test Team',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const team = await db
@@ -299,21 +300,27 @@ test('an OAuth app saved in one org is never prefilled or returned for another o
 	const personalOrgId = memberPersonal.request!.org.id
 
 	expect(
-		await findOauthAppForProviderSetup({ env, userId: teamId, name: 'github' }),
+		await runEdge(
+			findOauthAppForProviderSetup({ env, userId: teamId, name: 'github' }),
+		),
 	).toMatchObject({ clientId: githubApp.clientId })
 	for (const name of ['github', 'github-work']) {
 		expect(
-			await findOauthAppForProviderSetup({
-				env,
-				userId: personalOrgId,
-				name,
-			}),
+			await runEdge(
+				findOauthAppForProviderSetup({
+					env,
+					userId: personalOrgId,
+					name,
+				}),
+			),
 		).toBeNull()
 	}
 	expect(
-		await loadAccountIntegrationByName(env, teamOwner, 'github-work', {
-			appSlug: 'github',
-		}),
+		await runEdge(
+			loadAccountIntegrationByName(env, teamOwner, 'github-work', {
+				appSlug: 'github',
+			}),
+		),
 	).toMatchObject({ clientId: githubApp.clientId })
 	const ownerPersonal = {
 		...teamOwner,
@@ -323,9 +330,11 @@ test('an OAuth app saved in one org is never prefilled or returned for another o
 		}),
 	} as WebsiteUser
 	for (const user of [ownerPersonal, memberPersonal]) {
-		const found = await loadAccountIntegrationByName(env, user, 'github-work', {
-			appSlug: 'github',
-		})
+		const found = await runEdge(
+			loadAccountIntegrationByName(env, user, 'github-work', {
+				appSlug: 'github',
+			}),
+		)
 		expect(found?.clientId ?? null).not.toBe(githubApp.clientId)
 	}
 })
@@ -338,33 +347,35 @@ test('a device poll rechecks connect access before persisting tokens', async () 
 	)
 	const sessionId = 'member-device-session'
 	// Started while allowed; the team's app or connection changed before approval.
-	await storeDevicePendingSession({
-		env,
-		sessionId,
-		session: {
-			userId: teamId,
-			deviceCode: 'device-code',
-			intervalSeconds: 5,
-			expiresAtMs: Date.now() + 600_000,
-			nextPollAtMs: 0,
-			provider: 'github',
-			platformAppSlug: null,
-			tokenUrl: githubApp.tokenUrl,
-			apiBaseUrl: githubApp.apiBaseUrl,
-			authorizeUrl: null,
-			deviceAuthorizationUrl: 'https://github.com/login/device/code',
-			flow: 'device',
-			usePkce: null,
-			clientId: 'member-device-client',
-			tokenExchangeStyle: null,
-			allowedHosts: ['api.github.com'],
-			scopes: ['repo'],
-			scopeSeparator: null,
-			extraAuthorizeParams: {},
-			clientSecret: null,
-			approvedTokenPayload: { access_token: 'member-device-token' },
-		},
-	})
+	await runEdge(
+		storeDevicePendingSession({
+			env,
+			sessionId,
+			session: {
+				userId: teamId,
+				deviceCode: 'device-code',
+				intervalSeconds: 5,
+				expiresAtMs: Date.now() + 600_000,
+				nextPollAtMs: 0,
+				provider: 'github',
+				platformAppSlug: null,
+				tokenUrl: githubApp.tokenUrl,
+				apiBaseUrl: githubApp.apiBaseUrl,
+				authorizeUrl: null,
+				deviceAuthorizationUrl: 'https://github.com/login/device/code',
+				flow: 'device',
+				usePkce: null,
+				clientId: 'member-device-client',
+				tokenExchangeStyle: null,
+				allowedHosts: ['api.github.com'],
+				scopes: ['repo'],
+				scopeSeparator: null,
+				extraAuthorizeParams: {},
+				clientSecret: null,
+				approvedTokenPayload: { access_token: 'member-device-token' },
+			},
+		}),
+	)
 
 	await expectDenied(
 		runEdge(
@@ -377,7 +388,7 @@ test('a device poll rechecks connect access before persisting tokens', async () 
 		'integration:write',
 	)
 	expect(
-		await loadDevicePendingSession({ env, userId: teamId, sessionId }),
+		await runEdge(loadDevicePendingSession({ env, userId: teamId, sessionId })),
 	).toMatchObject({
 		approvedTokenPayload: { access_token: 'member-device-token' },
 	})
@@ -396,35 +407,37 @@ test('a device poll does not write a start-time app secret over a rotated one', 
 		saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp }),
 	)
 	const sessionId = 'owner-device-session'
-	await storeDevicePendingSession({
-		env,
-		sessionId,
-		session: {
-			userId: teamId,
-			deviceCode: 'device-code',
-			intervalSeconds: 5,
-			expiresAtMs: Date.now() + 600_000,
-			nextPollAtMs: 0,
-			provider: 'github',
-			platformAppSlug: null,
-			tokenUrl: githubApp.tokenUrl,
-			apiBaseUrl: githubApp.apiBaseUrl,
-			authorizeUrl: null,
-			deviceAuthorizationUrl: 'https://github.com/login/device/code',
-			flow: 'device',
-			usePkce: null,
-			clientId: githubApp.clientId,
-			tokenExchangeStyle: null,
-			allowedHosts: ['api.github.com'],
-			scopes: ['repo'],
-			scopeSeparator: null,
-			extraAuthorizeParams: {},
-			// Read from the saved app at start; the owner rotated it since.
-			clientSecret: 'stale-start-secret',
-			clientSecretFromInput: false,
-			approvedTokenPayload: { access_token: 'owner-device-token' },
-		},
-	})
+	await runEdge(
+		storeDevicePendingSession({
+			env,
+			sessionId,
+			session: {
+				userId: teamId,
+				deviceCode: 'device-code',
+				intervalSeconds: 5,
+				expiresAtMs: Date.now() + 600_000,
+				nextPollAtMs: 0,
+				provider: 'github',
+				platformAppSlug: null,
+				tokenUrl: githubApp.tokenUrl,
+				apiBaseUrl: githubApp.apiBaseUrl,
+				authorizeUrl: null,
+				deviceAuthorizationUrl: 'https://github.com/login/device/code',
+				flow: 'device',
+				usePkce: null,
+				clientId: githubApp.clientId,
+				tokenExchangeStyle: null,
+				allowedHosts: ['api.github.com'],
+				scopes: ['repo'],
+				scopeSeparator: null,
+				extraAuthorizeParams: {},
+				// Read from the saved app at start; the owner rotated it since.
+				clientSecret: 'stale-start-secret',
+				clientSecretFromInput: false,
+				approvedTokenPayload: { access_token: 'owner-device-token' },
+			},
+		}),
+	)
 
 	await runEdge(
 		pollAccountDeviceConnect({
@@ -434,13 +447,15 @@ test('a device poll does not write a start-time app secret over a rotated one', 
 		}),
 	)
 	expect(
-		await resolveTokenEndpointClientSecret({
-			env,
-			userId: teamId,
-			provider: 'github',
-			clientId: githubApp.clientId,
-			tokenUrl: githubApp.tokenUrl,
-		}),
+		await runEdge(
+			resolveTokenEndpointClientSecret({
+				env,
+				userId: teamId,
+				provider: 'github',
+				clientId: githubApp.clientId,
+				tokenUrl: githubApp.tokenUrl,
+			}),
+		),
 	).toBe(githubApp.clientSecret)
 })
 
@@ -493,11 +508,13 @@ test('Members add team secrets and OAuth connections unless an Owner turns membe
 		packageId: null,
 	})
 
-	const turnedOff = await updateOrgMemberCreation(db, {
-		orgId: teamId,
-		credentials: false,
-		audit: createTestOrgAuditWriter({ appDb: db }),
-	})
+	const turnedOff = await runEdge(
+		updateOrgMemberCreation(db, {
+			orgId: teamId,
+			credentials: false,
+			audit: createTestOrgAuditWriter({ appDb: db }),
+		}),
+	)
 	expect(turnedOff).toMatchObject({ ok: true, changed: true })
 	// A request context keeps the access it compiled, so take a new one, as
 	// the next website request would.
@@ -562,26 +579,30 @@ test('a stored client secret only resolves for its own client id and token URL',
 			clientSecret: fields.clientSecret ?? null,
 		})
 
-	expect(await resolve({})).toBe(githubApp.clientSecret)
-	expect(await resolve({ tokenUrl: 'https://elsewhere.example/token' })).toBe(
-		null,
-	)
-	expect(await resolve({ clientId: 'other-client' })).toBe(null)
-	expect(await resolve({ provider: 'github-work' })).toBe(
+	expect(await runEdge(resolve({}))).toBe(githubApp.clientSecret)
+	expect(
+		await runEdge(resolve({ tokenUrl: 'https://elsewhere.example/token' })),
+	).toBe(null)
+	expect(await runEdge(resolve({ clientId: 'other-client' }))).toBe(null)
+	expect(await runEdge(resolve({ provider: 'github-work' }))).toBe(
 		githubApp.clientSecret,
 	)
-	expect(await resolve({ clientSecret: 'inline-secret' })).toBe('inline-secret')
+	expect(await runEdge(resolve({ clientSecret: 'inline-secret' }))).toBe(
+		'inline-secret',
+	)
 	// The app was saved with no device authorization endpoint, so its secret
 	// never goes to one.
 	expect(
-		await resolveTokenEndpointClientSecret({
-			env,
-			userId: teamId,
-			provider: 'github',
-			clientId: githubApp.clientId,
-			tokenUrl: githubApp.tokenUrl,
-			deviceAuthorizationUrl: 'https://elsewhere.example/device',
-		}),
+		await runEdge(
+			resolveTokenEndpointClientSecret({
+				env,
+				userId: teamId,
+				provider: 'github',
+				clientId: githubApp.clientId,
+				tokenUrl: githubApp.tokenUrl,
+				deviceAuthorizationUrl: 'https://elsewhere.example/device',
+			}),
+		),
 	).toBe(null)
 })
 
@@ -648,7 +669,9 @@ test('re-saving an unchanged OAuth app keeps its stored client secret', async ()
 		ok: true,
 		app: { slug: 'github', hasClientSecret: true },
 	})
-	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
+	expect(await runEdge(secretFor(githubApp.tokenUrl))).toBe(
+		githubApp.clientSecret,
+	)
 })
 
 test('changing a saved app token URL drops its stored secret until it is entered again', async () => {
@@ -656,13 +679,15 @@ test('changing a saved app token URL drops its stored secret until it is entered
 	expect(
 		await save({ ...githubAppWithoutSecret, tokenUrl: otherTokenUrl }),
 	).toMatchObject({ ok: true, app: { slug: 'github', hasClientSecret: false } })
-	expect(await secretFor(otherTokenUrl)).toBe(null)
+	expect(await runEdge(secretFor(otherTokenUrl))).toBe(null)
 
 	expect(await save(githubApp)).toMatchObject({
 		ok: true,
 		app: { slug: 'github', hasClientSecret: true },
 	})
-	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
+	expect(await runEdge(secretFor(githubApp.tokenUrl))).toBe(
+		githubApp.clientSecret,
+	)
 })
 
 test('a new app saved under a provider name does not inherit another app secret', async () => {
@@ -675,8 +700,10 @@ test('a new app saved under a provider name does not inherit another app secret'
 			replaceLiveConnection: true,
 		}),
 	).toMatchObject({ ok: true, app: { hasClientSecret: false } })
-	expect(await secretFor(otherTokenUrl)).toBe(null)
-	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
+	expect(await runEdge(secretFor(otherTokenUrl))).toBe(null)
+	expect(await runEdge(secretFor(githubApp.tokenUrl))).toBe(
+		githubApp.clientSecret,
+	)
 })
 
 test('connecting through another token URL does not copy a stored secret onto that app', async () => {
@@ -686,8 +713,10 @@ test('connecting through another token URL does not copy a stored secret onto th
 	expect(
 		await connect({ tokenUrl: otherTokenUrl, replaceLiveConnection: true }),
 	).toMatchObject({ ok: true })
-	expect(await secretFor(otherTokenUrl)).toBe(null)
-	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
+	expect(await runEdge(secretFor(otherTokenUrl))).toBe(null)
+	expect(await runEdge(secretFor(githubApp.tokenUrl))).toBe(
+		githubApp.clientSecret,
+	)
 })
 
 test('rotating an app client id keeps only a secret entered with it', async () => {
@@ -696,9 +725,9 @@ test('rotating an app client id keeps only a secret entered with it', async () =
 		ok: true,
 		app: { clientId: 'rotated-github-client', hasClientSecret: false },
 	})
-	expect(await secretFor(githubApp.tokenUrl, 'rotated-github-client')).toBe(
-		null,
-	)
+	expect(
+		await runEdge(secretFor(githubApp.tokenUrl, 'rotated-github-client')),
+	).toBe(null)
 	expect(
 		await rotate({
 			clientId: 'next-github-client',
@@ -708,9 +737,9 @@ test('rotating an app client id keeps only a secret entered with it', async () =
 		ok: true,
 		app: { clientId: 'next-github-client', hasClientSecret: true },
 	})
-	expect(await secretFor(githubApp.tokenUrl, 'next-github-client')).toBe(
-		'next-github-secret',
-	)
+	expect(
+		await runEdge(secretFor(githubApp.tokenUrl, 'next-github-client')),
+	).toBe('next-github-secret')
 })
 
 test('a saved client secret only backs the authorization_code exchange', async () => {

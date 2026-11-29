@@ -19,7 +19,7 @@ import {
 type ConnectionContext = {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 }
 export const syncAccountDiscordRole = Effect.fn(
 	'account-connections.syncAccountDiscordRole',
@@ -41,25 +41,22 @@ export const syncAccountDiscordRole = Effect.fn(
 		)
 	}
 	const summary = yield* maybeSyncDiscordGuildRolesForUser({
-				env,
-				userId: user.userId,
-				discordUserId: connection.provider_id,
-			})
+		env,
+		userId: user.userId,
+		discordUserId: connection.provider_id,
+	})
 	const result =
 		'status' in summary ? summary : summarizeDiscordGuildRoleSync(summary)
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'discord_member_role_sync',
-				result: result.status === 'assigned' ? 'success' : 'failure',
-				email: user.email,
-				ip: getRequestIp(request) ?? undefined,
-				path: new URL(request.url).pathname,
-				reason: `status=${result.status}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'auth',
+		action: 'discord_member_role_sync',
+		result: result.status === 'assigned' ? 'success' : 'failure',
+		email: user.email,
+		ip: getRequestIp(request) ?? undefined,
+		path: new URL(request.url).pathname,
+		reason: `status=${result.status}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return operationResult({
 		ok: true as const,
 		discordMemberRole: result,
@@ -134,23 +131,20 @@ export const disconnectAccountProvider = Effect.fn(
 
 	if (provider === 'discord') {
 		yield* maybeRemoveDiscordGuildRoles({
-					env,
-					discordUserId: existing.provider_id,
-				})
+			env,
+			discordUserId: existing.provider_id,
+		})
 	}
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'oauth_connection_removed',
-				result: 'success',
-				email: user.email,
-				ip: getRequestIp(request) ?? undefined,
-				path: new URL(request.url).pathname,
-				reason: `provider=${provider}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'auth',
+		action: 'oauth_connection_removed',
+		result: 'success',
+		email: user.email,
+		ip: getRequestIp(request) ?? undefined,
+		path: new URL(request.url).pathname,
+		reason: `provider=${provider}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return operationResult({ ok: true as const })
 })

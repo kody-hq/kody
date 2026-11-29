@@ -71,25 +71,22 @@ export const executeVerifyEmailChange = Effect.fn(
 }): Effect.fn.Return<EmailVerificationResult, unknown> {
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const result = yield* verifyEmailChangeToken({
-				db: env.APP_DB,
-				token: token,
-				allowExampleDomain: isNonProductionRuntime(env),
-			})
+		db: env.APP_DB,
+		token: token,
+		allowExampleDomain: isNonProductionRuntime(env),
+	})
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'email_change_verify',
-					result: 'failure',
-					ip: requestIp,
-					path: '/verify-email-change',
-					reason: result.reason,
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'email_change_verify',
+			result: 'failure',
+			ip: requestIp,
+			path: '/verify-email-change',
+			reason: result.reason,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return {
 			title: 'Verify email change',
 			status: 400 as const,
@@ -102,53 +99,50 @@ export const executeVerifyEmailChange = Effect.fn(
 	const setCookie =
 		session?.stableUserId === result.stableUserId
 			? yield* createAuthCookie(
-							{
-								stableUserId: session.stableUserId,
-								email: result.newEmail,
-								rememberMe: session.rememberMe,
-							},
-							isSecureRequest(request),
-						)
+					{
+						stableUserId: session.stableUserId,
+						email: result.newEmail,
+						rememberMe: session.rememberMe,
+					},
+					isSecureRequest(request),
+				)
 			: null
 
 	// Newsletter subscribers keep their choice; the ledger learns the new address.
 	waitUntil(
 		runEdge(
 			recordMarketingVerifiedAccount({
-						env,
-						stableUserId: result.stableUserId,
-					}),
+				env,
+				stableUserId: result.stableUserId,
+			}),
 		),
 	)
 	yield* onEmailVerified({ env, stableUserId: result.stableUserId })
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'account',
-				action: 'email_change_verify',
-				result: 'success',
-				email: result.newEmail,
-				ip: requestIp,
-				path: '/verify-email-change',
-				reason: `old_email=${result.oldEmail}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: 'email_change_verify',
+		result: 'success',
+		email: result.newEmail,
+		ip: requestIp,
+		path: '/verify-email-change',
+		reason: `old_email=${result.oldEmail}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	// The change already committed; a slow security-notice send must not hold
 	// up the success response.
 	waitUntil(
 		runEdge(
 			notifyFormerAddressOfEmailChange({
-						env,
-						requestUrl: request.url,
-						oldEmail: result.oldEmail,
-						newEmail: result.newEmail,
-						ip: requestIp,
-						userAgent: request.headers.get('user-agent'),
-						country: getRequestCountry(request),
-					}),
+				env,
+				requestUrl: request.url,
+				oldEmail: result.oldEmail,
+				newEmail: result.newEmail,
+				ip: requestIp,
+				userAgent: request.headers.get('user-agent'),
+				country: getRequestCountry(request),
+			}),
 		),
 	)
 

@@ -7,16 +7,18 @@ export * from './org-grants.ts'
 export function testOrgGrantsApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
-			const access = await resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				permission: 'member:read',
-			})
+			const access = await runEdge(
+				resolveOrgManagementAccess({
+					request,
+					env,
+					user,
+					permission: 'member:read',
+				}),
+			)
 			if (!access.ok) {
 				return operationResult(
 					{ ok: false, error: access.error },
@@ -33,7 +35,7 @@ export function testOrgGrantsApiHandler(env: Env) {
 export function testOrgGrantsRevokePostHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}

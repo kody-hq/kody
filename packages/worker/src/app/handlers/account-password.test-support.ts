@@ -5,7 +5,7 @@ import { changeAccountPassword } from './account-password.ts'
 export function testAccountPasswordHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}

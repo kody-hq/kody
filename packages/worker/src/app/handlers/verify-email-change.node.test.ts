@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -44,7 +45,11 @@ vi.mock('#worker/newsletter/consent-outbox.ts', () => ({
 vi.mock('#app/email/cloudflare-email.ts', () => ({
 	sendCloudflareEmail: (
 		...args: Parameters<typeof CloudflareEmail.sendCloudflareEmail>
-	) => mockSendCloudflareEmail(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockSendCloudflareEmail(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 const { executeVerifyEmailChange } =
@@ -65,7 +70,7 @@ async function seedVerifiedUser(
 	sqlite: DatabaseSync,
 	input: { id: number; email: string; username: string },
 ) {
-	const passwordHash = await createPasswordHash('correct-password')
+	const passwordHash = await runEdge(createPasswordHash('correct-password'))
 	const stableUserId = testStableUserIdFromEmail(input.email)
 	sqlite.exec(`
 		INSERT INTO users (
@@ -120,7 +125,7 @@ test('successful email change notifies the previous address with masked new emai
 		username: 'old-user',
 	})
 	const token = 'a'.repeat(64)
-	const tokenHash = await hashVerificationToken(token)
+	const tokenHash = await runEdge(hashVerificationToken(token))
 	const expiresAt = Date.now() + 60_000
 	sqlite.exec(`
 		INSERT INTO pending_email_changes (user_id, new_email, token_hash, expires_at)
@@ -131,13 +136,15 @@ test('successful email change notifies the previous address with masked new emai
 		`https://kody.codes/verify-email-change?token=${token}`,
 		{
 			headers: {
-				Cookie: await createAuthCookie(
-					{
-						stableUserId,
-						email: oldEmail,
-						rememberMe: false,
-					},
-					false,
+				Cookie: await runEdge(
+					createAuthCookie(
+						{
+							stableUserId,
+							email: oldEmail,
+							rememberMe: false,
+						},
+						false,
+					),
 				),
 				'CF-Connecting-IP': '203.0.113.10',
 				'User-Agent': 'KodySecurityTest/1.0',
@@ -226,7 +233,7 @@ test('security notice send failure does not undo a committed email change', asyn
 		username: 'keep-change',
 	})
 	const token = 'b'.repeat(64)
-	const tokenHash = await hashVerificationToken(token)
+	const tokenHash = await runEdge(hashVerificationToken(token))
 	sqlite.exec(`
 		INSERT INTO pending_email_changes (user_id, new_email, token_hash, expires_at)
 		VALUES (1, ${quoteSqlString(newEmail)}, ${quoteSqlString(tokenHash)}, ${Date.now() + 60_000});
@@ -266,7 +273,7 @@ test('a stalled security notice send does not hold up the success response', asy
 		username: 'stalled-old',
 	})
 	const token = 'c'.repeat(64)
-	const tokenHash = await hashVerificationToken(token)
+	const tokenHash = await runEdge(hashVerificationToken(token))
 	sqlite.exec(`
 		INSERT INTO pending_email_changes (user_id, new_email, token_hash, expires_at)
 		VALUES (1, ${quoteSqlString(newEmail)}, ${quoteSqlString(tokenHash)}, ${Date.now() + 60_000});
@@ -305,15 +312,17 @@ test('a session cookie revoked by a password change is not refreshed', async () 
 		username: 'revoked-cookie',
 	})
 	const token = 'd'.repeat(64)
-	const tokenHash = await hashVerificationToken(token)
+	const tokenHash = await runEdge(hashVerificationToken(token))
 	sqlite.exec(`
 		INSERT INTO pending_email_changes (user_id, new_email, token_hash, expires_at)
 		VALUES (1, ${quoteSqlString(newEmail)}, ${quoteSqlString(tokenHash)}, ${Date.now() + 60_000});
 	`)
-	const cookie = await createAuthCookie(
-		{ stableUserId, email: oldEmail, rememberMe: false },
-		false,
-		Date.now() - 60_000,
+	const cookie = await runEdge(
+		createAuthCookie(
+			{ stableUserId, email: oldEmail, rememberMe: false },
+			false,
+			Date.now() - 60_000,
+		),
 	)
 	sqlite
 		.prepare(`UPDATE users SET password_changed_at = ? WHERE id = 1`)

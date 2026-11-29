@@ -57,17 +57,21 @@ function callHandler(iconCommit = 'idx-1') {
 }
 
 test('repo identity icon serves the indexed commit for the owner', async () => {
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('user-1') },
-	})
-	mocks.getUserRepoById.mockResolvedValue({
-		id: 'repo-1',
-		userId: ownerIdFromStored('user-1'),
-		name: 'notes',
-	})
-	mocks.getEntitySourceByEntity.mockResolvedValue(source)
-	mocks.serveIdentityIcon.mockResolvedValue(
-		new Response('icon', { status: 200 }),
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			mcpUser: { userId: ownerIdFromStored('user-1') },
+		}),
+	)
+	mocks.getUserRepoById.mockReturnValue(
+		Effect.succeed({
+			id: 'repo-1',
+			userId: ownerIdFromStored('user-1'),
+			name: 'notes',
+		}),
+	)
+	mocks.getEntitySourceByEntity.mockReturnValue(Effect.succeed(source))
+	mocks.serveIdentityIcon.mockReturnValue(
+		Effect.succeed(new Response('icon', { status: 200 })),
 	)
 
 	const response = await callHandler()
@@ -84,17 +88,21 @@ test('repo identity icon serves the indexed commit for the owner', async () => {
 })
 
 test('repo identity icon rejects guests and stale commits', async () => {
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	expect((await callHandler()).status).toBe(404)
 
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('user-1') },
-	})
-	mocks.getUserRepoById.mockResolvedValue({
-		id: 'repo-1',
-		userId: ownerIdFromStored('user-1'),
-		name: 'notes',
-	})
-	mocks.getEntitySourceByEntity.mockResolvedValue(source)
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			mcpUser: { userId: ownerIdFromStored('user-1') },
+		}),
+	)
+	mocks.getUserRepoById.mockReturnValue(
+		Effect.succeed({
+			id: 'repo-1',
+			userId: ownerIdFromStored('user-1'),
+			name: 'notes',
+		}),
+	)
+	mocks.getEntitySourceByEntity.mockReturnValue(Effect.succeed(source))
 	expect((await callHandler('old-commit')).status).toBe(404)
 })

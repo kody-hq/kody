@@ -1,5 +1,4 @@
 // effect-edge: server timing invokes Promise callbacks
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -82,14 +81,14 @@ export const loadChecklist = Effect.fn('onboarding.loadChecklist')(function* (
 	const [checklist, dismissed] = yield* Effect.all(
 		[
 			deriveOnboardingChecklist({
-					env,
-					userId,
-					personId,
-					emailVerified: true,
-					hasMcpClient,
-					hasAccessWin: options?.hasAccessWin,
-					hasSecondMcpClient: options?.hasSecondMcpClient,
-				}),
+				env,
+				userId,
+				personId,
+				emailVerified: true,
+				hasMcpClient,
+				hasAccessWin: options?.hasAccessWin,
+				hasSecondMcpClient: options?.hasSecondMcpClient,
+			}),
 			readOnboardingChecklistDismissed({ env, personId }),
 		],
 		{ concurrency: 'unbounded' },
@@ -269,10 +268,10 @@ export const loadOnboardingChooserFields = Effect.fn(
 				loadOnboardingFeaturedListings(env, request),
 				loadOnboardingChooserMcpState(env, request, userId),
 				loadPlatformIntegrationCatalog({
-							env,
-							userId: userId ?? null,
-							order: onboardingFeaturedPlatformIntegrationSlugs,
-						}),
+					env,
+					userId: userId ?? null,
+					order: onboardingFeaturedPlatformIntegrationSlugs,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -319,8 +318,8 @@ export const redirectOnboardingIndex = Effect.fn(
 )(function* (env: Env, request: Request) {
 	const requestUrl = new URL(request.url)
 	const user = yield* readAuthenticatedAppUser(request, env, {
-				prefetchFeatureFlags: true,
-			})
+		prefetchFeatureFlags: true,
+	})
 	if (!user) {
 		return Response.redirect(
 			new URL(onboardingIndexRedirectHref(requestUrl.search), request.url),
@@ -381,9 +380,10 @@ export const readOnboardingPageData = Effect.fn(
 	const serverTiming: Array<ServerTimingEntry> = []
 	const user = yield* readAuthenticatedAppUser(request, env)
 	if (!user) {
-		const { persistContext: _persistContext, ...chooser } = yield* pushServerTiming(serverTiming, 'listings', () =>
-					runEdge(loadOnboardingChooserFields(env, request)),
-				)
+		const { persistContext: _persistContext, ...chooser } =
+			yield* pushServerTiming(serverTiming, 'listings', () =>
+				loadOnboardingChooserFields(env, request),
+			)
 		const payload = yield* withOnboardingHighlights(
 			env,
 			{
@@ -404,23 +404,21 @@ export const readOnboardingPageData = Effect.fn(
 	// Keep unverified callers' setup fields empty until verification succeeds.
 	const chooser = user.emailVerified
 		? yield* pushServerTiming(serverTiming, 'listings', () =>
-					runEdge(
-						loadOnboardingChooserFields(
-							env,
-							request,
-							personalOrgIdForPerson(user.mcpUser),
-						),
-					),
-				)
+				loadOnboardingChooserFields(
+					env,
+					request,
+					personalOrgIdForPerson(user.mcpUser),
+				),
+			)
 		: null
 	const onboarding = yield* loadOnboardingData({
-				env,
-				requestUrl: request.url,
-				personId: personalOrgId(user.mcpUser.userId),
-				username: user.username,
-				emailVerified: user.emailVerified,
-				...chooser,
-			})
+		env,
+		requestUrl: request.url,
+		personId: personalOrgId(user.mcpUser.userId),
+		username: user.username,
+		emailVerified: user.emailVerified,
+		...chooser,
+	})
 	if (user.emailVerified)
 		yield* attachOnboardingProgress(
 			env,

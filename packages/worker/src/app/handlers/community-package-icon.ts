@@ -65,10 +65,10 @@ export function createCommunityPackageIconHandler(env: Env) {
 				const [target, user] = yield* Effect.all(
 					[
 						resolvePackagePageUrl({
-									db: env.APP_DB,
-									username: params.username,
-									kodyId: params.kodyId,
-								}),
+							db: env.APP_DB,
+							username: params.username,
+							kodyId: params.kodyId,
+						}),
 						readAuthenticatedAppUser(request, env),
 					],
 					{ concurrency: 'unbounded' },
@@ -103,7 +103,7 @@ const servePackageIdentityIcon = Effect.fn(
 	'community-package-icon.servePackageIdentityIcon',
 )(function* (input: {
 	env: Env
-	user: Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	user: Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 	userId: OwnerId
 	savedPackage: SavedPackageRecord
 	listingId: string | null
@@ -112,19 +112,19 @@ const servePackageIdentityIcon = Effect.fn(
 	const { env, user, userId, savedPackage } = input
 	const listing = input.listingId
 		? yield* getCommunityListingById(env.APP_DB, {
-						listingId: input.listingId!,
-						includeDelisted: false,
-					})
+				listingId: input.listingId!,
+				includeDelisted: false,
+			})
 		: null
 	const guestVisible = Boolean(listing) || isGuestVisiblePackage(savedPackage)
 	if (
 		!guestVisible &&
 		!(yield* viewerCanReadSavedPackage({
-					env,
-					viewer: user?.mcpUser ?? null,
-					ownerId: userId,
-					packageId: savedPackage.id,
-				}))
+			env,
+			viewer: user?.mcpUser ?? null,
+			ownerId: userId,
+			packageId: savedPackage.id,
+		}))
 	) {
 		return identityIconNotFound()
 	}
@@ -170,9 +170,9 @@ const servePackageIdentityIcon = Effect.fn(
 					}
 					const currentListing = input.listingId
 						? yield* getCommunityListingById(env.APP_DB, {
-										listingId: input.listingId!,
-										includeDelisted: false,
-									})
+								listingId: input.listingId!,
+								includeDelisted: false,
+							})
 						: null
 					return (
 						input.iconCommit === current.published_commit ||
@@ -193,7 +193,7 @@ const servePlainRepoIdentityIcon = Effect.fn(
 	'community-package-icon.servePlainRepoIdentityIcon',
 )(function* (input: {
 	env: Env
-	user: Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	user: Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 	username: string
 	kodyId: string
 	iconCommit: string
@@ -203,15 +203,15 @@ const servePlainRepoIdentityIcon = Effect.fn(
 	if (!username || !slug) return identityIconNotFound()
 
 	const identity = yield* findPublicOwnerIdentityByHandle({
-				db: input.env.APP_DB,
-				handle: username,
-			})
+		db: input.env.APP_DB,
+		handle: username,
+	})
 	if (!identity) return identityIconNotFound()
 
 	const repo = yield* getUserRepoByName(input.env.APP_DB, {
-				userId: identity.ownerId,
-				name: slug,
-			})
+		userId: identity.ownerId,
+		name: slug,
+	})
 	if (!repo) return identityIconNotFound()
 
 	const viewer = input.user?.mcpUser ?? null
@@ -224,10 +224,10 @@ const servePlainRepoIdentityIcon = Effect.fn(
 	if (!canAccess) return identityIconNotFound()
 
 	const source = yield* getEntitySourceByEntity(input.env.APP_DB, {
-				userId: identity.ownerId,
-				entityKind: 'repo',
-				entityId: repo.id,
-			})
+		userId: identity.ownerId,
+		entityKind: 'repo',
+		entityId: repo.id,
+	})
 	if (!source) return identityIconNotFound()
 
 	const iconCommit = identityIconCommitForSource(source)
@@ -247,10 +247,10 @@ const servePlainRepoIdentityIcon = Effect.fn(
 			runEdge(
 				Effect.gen(function* () {
 					const current = yield* getEntitySourceByEntity(input.env.APP_DB, {
-								userId: identity.ownerId,
-								entityKind: 'repo',
-								entityId: repo.id,
-							})
+						userId: identity.ownerId,
+						entityKind: 'repo',
+						entityId: repo.id,
+					})
 					return (
 						current != null &&
 						identityIconCommitForSource(current) === input.iconCommit

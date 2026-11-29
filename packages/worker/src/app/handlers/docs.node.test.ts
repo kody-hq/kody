@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -9,7 +10,12 @@ import {
 import { resolveLegacyGuidesLocation } from './legacy-guides-redirect.ts'
 
 vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: vi.fn(async () => null),
+	readAuthenticatedAppUser: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => null,
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 const env = { APP_BASE_URL: 'https://kody.example' } as Env
@@ -47,9 +53,11 @@ async function readDetail(
 }
 
 function asAdminOnce() {
-	vi.mocked(readAuthenticatedAppUser).mockResolvedValueOnce({
-		roles: ['admin', 'user'],
-	} as never)
+	vi.mocked(readAuthenticatedAppUser).mockReturnValueOnce(
+		Effect.succeed({
+			roles: ['admin', 'user'],
+		} as never),
+	)
 }
 
 test('legacy /guides URLs resolve to their /docs twins and merged doc slugs 308 on every twin', async () => {

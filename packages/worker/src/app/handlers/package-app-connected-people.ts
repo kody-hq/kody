@@ -11,7 +11,9 @@ import {
 } from '#worker/package-app-connected-people.ts'
 import { operationResult } from '../operation-result.ts'
 
-type AppUser = NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+type AppUser = NonNullable<
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+>
 
 type ConnectedPeopleInput = {
 	env: Env
@@ -26,10 +28,10 @@ const authorizedTarget = Effect.fn(
 	'package-app-connected-people.authorizedTarget',
 )(function* (input: ConnectedPeopleInput) {
 	const binding = yield* loadOrgBindingForSlug(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				input.username,
-			)
+		input.env.APP_DB,
+		input.user.mcpUser.userId,
+		input.username,
+	)
 	const callerContext = binding
 		? createMcpCallerContext({
 				baseUrl: getAppBaseUrl({
@@ -44,10 +46,10 @@ const authorizedTarget = Effect.fn(
 		: null
 	const loaded = callerContext?.request
 		? yield* loadConnectedPeopleTarget({
-						env: input.env,
-						request: callerContext.request!,
-						packageIdOrKodyId: input.kodyId,
-					})
+				env: input.env,
+				request: callerContext.request!,
+				packageIdOrKodyId: input.kodyId,
+			})
 		: ({ kind: 'not_found' } as const)
 	switch (loaded.kind) {
 		case 'ok':
@@ -81,10 +83,10 @@ export const readPackageAppConnectedPeople = Effect.fn(
 	if (loaded.error) return loaded.error
 	return operationResult(
 		yield* listPackageAppConnectedPeople({
-					env: input.env,
-					target: loaded.target,
-					page: input.page,
-				}),
+			env: input.env,
+			target: loaded.target,
+			page: input.page,
+		}),
 	)
 })
 
@@ -94,15 +96,15 @@ export const revokePackageAppConnectedPersonForOwner = Effect.fn(
 	const loaded = yield* authorizedTarget(input)
 	if (loaded.error) return loaded.error
 	const revoked = yield* revokePackageAppConnectedPerson({
-				env: input.env,
-				target: loaded.target,
-				grantId: input.grantId,
-				audit: {
-					email: input.user.email,
-					ip: getRequestIp(input.request) ?? undefined,
-					path: new URL(input.request.url).pathname,
-				},
-			})
+		env: input.env,
+		target: loaded.target,
+		grantId: input.grantId,
+		audit: {
+			email: input.user.email,
+			ip: getRequestIp(input.request) ?? undefined,
+			path: new URL(input.request.url).pathname,
+		},
+	})
 	if (!revoked)
 		return operationResult(
 			{

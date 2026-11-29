@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -22,7 +23,7 @@ const mockModule = vi.hoisted(() => ({
 	listSavedPackagesByUserId: vi.fn(),
 	loadOnboardingAccessWin: vi.fn<
 		typeof OnboardingChecklist.loadOnboardingAccessWin
-	>(async () => false),
+	>(() => Effect.succeed(false)),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -31,9 +32,24 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#worker/community/service.ts', () => ({
-	listFeaturedCommunityListingsWithAggregates: vi.fn(async () => []),
-	getCommunityListingWithAggregates: vi.fn(async () => null),
-	getCommunityListingsByIds: vi.fn(async () => []),
+	listFeaturedCommunityListingsWithAggregates: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => [],
+			catch: (error) => error as never,
+		}),
+	),
+	getCommunityListingWithAggregates: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => null,
+			catch: (error) => error as never,
+		}),
+	),
+	getCommunityListingsByIds: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => [],
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#worker/mcp-client/settings-service.ts', () => ({
@@ -71,11 +87,13 @@ function makeEnv(overrides: Record<string, unknown> = {}) {
 }
 
 function signIn(emailVerified = true) {
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		username: 'u-b',
-		emailVerified,
-		mcpUser: { userId: ownerIdFromStored('user-1') },
-	})
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			username: 'u-b',
+			emailVerified,
+			mcpUser: { userId: ownerIdFromStored('user-1') },
+		}),
+	)
 }
 
 function fetchApi(env: Env) {
@@ -121,7 +139,7 @@ function expectDisconnectedFeaturedCatalog(
 }
 
 test('anonymous onboarding API is publicly cacheable and varies by cookie', async () => {
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	const response = await fetchApi(makeEnv())
 	expect(new Headers(response.headers).get('Cache-Control')).toBe(
 		'public, max-age=60, stale-while-revalidate=300',
@@ -159,7 +177,7 @@ test('signed-in /onboarding resumes at the unfinished wizard step', async () => 
 	})
 	expect(await resume()).toBe('/onboarding/step-2')
 
-	mockModule.loadOnboardingAccessWin.mockResolvedValue(true)
+	mockModule.loadOnboardingAccessWin.mockReturnValue(Effect.succeed(true))
 	expect(await resume('?redirectTo=%2F')).toBe(
 		'/onboarding/step-3?redirectTo=%2F',
 	)
@@ -179,11 +197,13 @@ test('signed-in /onboarding resumes at the unfinished wizard step', async () => 
 
 test('onboarding featured MCP servers overlay Notion and Linear connection state', async () => {
 	const env = {} as Env
-	mockModule.listMcpServerSettings.mockResolvedValue([
-		mcpServer('srv-linear', 'linear', 'https://mcp.linear.app/mcp'),
-	])
-	mockModule.loadMcpClientHubReadSnapshotOrNull.mockResolvedValue(
-		hubReady('srv-linear', 'list_issues'),
+	mockModule.listMcpServerSettings.mockReturnValue(
+		Effect.succeed([
+			mcpServer('srv-linear', 'linear', 'https://mcp.linear.app/mcp'),
+		]),
+	)
+	mockModule.loadMcpClientHubReadSnapshotOrNull.mockReturnValue(
+		Effect.succeed(hubReady('srv-linear', 'list_issues')),
 	)
 
 	expectDisconnectedFeaturedCatalog(
@@ -210,7 +230,9 @@ test('onboarding featured MCP servers overlay Notion and Linear connection state
 		userId: ownerIdFromStored('viewer-1'),
 	})
 
-	mockModule.listMcpServerSettings.mockRejectedValue(new Error('d1 blip'))
+	mockModule.listMcpServerSettings.mockReturnValue(
+		Effect.fail(new Error('d1 blip')),
+	)
 	expectDisconnectedFeaturedCatalog(
 		await runEdge(
 			loadOnboardingFeaturedMcpServers(env, ownerIdFromStored('viewer-1')),
@@ -220,12 +242,14 @@ test('onboarding featured MCP servers overlay Notion and Linear connection state
 
 test('onboarding custom MCP servers exclude featured remotes', async () => {
 	const env = {} as Env
-	mockModule.listMcpServerSettings.mockResolvedValue([
-		mcpServer('srv-linear', 'linear', 'https://mcp.linear.app/mcp'),
-		mcpServer('srv-acme', 'acme', 'https://mcp.acme.example/mcp'),
-	])
-	mockModule.loadMcpClientHubReadSnapshotOrNull.mockResolvedValue(
-		hubReady('srv-acme', 'ping'),
+	mockModule.listMcpServerSettings.mockReturnValue(
+		Effect.succeed([
+			mcpServer('srv-linear', 'linear', 'https://mcp.linear.app/mcp'),
+			mcpServer('srv-acme', 'acme', 'https://mcp.acme.example/mcp'),
+		]),
+	)
+	mockModule.loadMcpClientHubReadSnapshotOrNull.mockReturnValue(
+		Effect.succeed(hubReady('srv-acme', 'ping')),
 	)
 
 	await expect(runEdge(loadOnboardingCustomMcpServers(env))).resolves.toEqual(
@@ -250,10 +274,12 @@ test('onboarding persist chrome uses the newest saved-package name in the privat
 	const env = makeEnv({ APP_DB: {} })
 	const newest = { name: '@u-b/morning-digest', kodyId: 'morning-digest' }
 
-	mockModule.listSavedPackagesByUserId.mockResolvedValue([
-		newest,
-		{ name: '@u-b/older-package', kodyId: 'older-package' },
-	])
+	mockModule.listSavedPackagesByUserId.mockReturnValue(
+		Effect.succeed([
+			newest,
+			{ name: '@u-b/older-package', kodyId: 'older-package' },
+		]),
+	)
 	await expect(
 		runEdge(loadPersistedPackageName(env, ownerIdFromStored('user-1'))),
 	).resolves.toBe(newest.name)
@@ -262,18 +288,20 @@ test('onboarding persist chrome uses the newest saved-package name in the privat
 		{ userId: ownerIdFromStored('user-1') },
 	)
 
-	mockModule.listSavedPackagesByUserId.mockResolvedValue([])
+	mockModule.listSavedPackagesByUserId.mockReturnValue(Effect.succeed([]))
 	await expect(
 		runEdge(loadPersistedPackageName(env, ownerIdFromStored('user-1'))),
 	).resolves.toBeNull()
 
-	mockModule.listSavedPackagesByUserId.mockRejectedValue(new Error('d1 blip'))
+	mockModule.listSavedPackagesByUserId.mockReturnValue(
+		Effect.fail(new Error('d1 blip')),
+	)
 	await expect(
 		runEdge(loadPersistedPackageName(env, ownerIdFromStored('user-1'))),
 	).resolves.toBeNull()
 
-	mockModule.listSavedPackagesByUserId.mockResolvedValue([newest])
-	mockModule.listMcpServerSettings.mockResolvedValue([])
+	mockModule.listSavedPackagesByUserId.mockReturnValue(Effect.succeed([newest]))
+	mockModule.listMcpServerSettings.mockReturnValue(Effect.succeed([]))
 	for (const [emailVerified, persistedPackageName] of [
 		[false, null],
 		[true, newest.name],

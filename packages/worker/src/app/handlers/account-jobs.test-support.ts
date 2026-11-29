@@ -11,7 +11,7 @@ export * from './account-jobs.ts'
 export function testAccountJobsApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
@@ -19,12 +19,14 @@ export function testAccountJobsApiHandler(env: Env) {
 			if (request.method === 'GET') {
 				const serverTiming: Array<ServerTimingEntry> = []
 				return operationResult(
-					await loadAccountJobsData({
-						env,
-						selectedJobId: readAccountJobsSelectedJobId(request.url),
-						user,
-						serverTiming,
-					}),
+					await runEdge(
+						loadAccountJobsData({
+							env,
+							selectedJobId: readAccountJobsSelectedJobId(request.url),
+							user,
+							serverTiming,
+						}),
+					),
 				)
 			}
 

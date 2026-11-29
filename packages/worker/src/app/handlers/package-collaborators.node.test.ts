@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as UnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
 import type * as PackageRegistryRepoModule from '#worker/package-registry/repo.ts'
@@ -42,10 +43,14 @@ const prodDb = [
 
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageRegistryRepoModule>()),
-	getSavedPackageById: async (_db: unknown, input: { packageId: string }) => ({
-		id: input.packageId,
-		name: 'demo-package',
-	}),
+	getSavedPackageById: (_db: unknown, input: { packageId: string }) =>
+		Effect.tryPromise({
+			try: async () => ({
+				id: input.packageId,
+				name: 'demo-package',
+			}),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock(
@@ -54,17 +59,24 @@ vi.mock(
 		const actual = await importOriginal<typeof UnmappableCredentialsModule>()
 		return {
 			...actual,
-			loadPackageUnmappableCredentials: async (input: {
+			loadPackageUnmappableCredentials: (input: {
 				packageIds: ReadonlyArray<string>
 			}) =>
-				new Map(
-					input.packageIds
-						.filter((id) => mocks.unmappableLocked.has(id))
-						.map((id) => [id, prodDb]),
-				),
-			loadOnePackageUnmappableCredentials: async (input: {
-				packageId: string
-			}) => (mocks.unmappableLocked.has(input.packageId) ? prodDb : []),
+				Effect.tryPromise({
+					try: async () =>
+						new Map(
+							input.packageIds
+								.filter((id) => mocks.unmappableLocked.has(id))
+								.map((id) => [id, prodDb]),
+						),
+					catch: (error) => error as never,
+				}),
+			loadOnePackageUnmappableCredentials: (input: { packageId: string }) =>
+				Effect.tryPromise({
+					try: async () =>
+						mocks.unmappableLocked.has(input.packageId) ? prodDb : [],
+					catch: (error) => error as never,
+				}),
 		}
 	},
 )
@@ -112,13 +124,17 @@ beforeEach(async () => {
 	mocks.unmappableLocked = new Set()
 	mocks.resolveSavedPackage.mockReset()
 	mocks.resolveSavedPackage.mockImplementation(
-		async (input: { userId: string; packageIdOrKodyId: string }) =>
-			seed.savedPackages.find(
-				(savedPackage) =>
-					savedPackage.userId === input.userId &&
-					(savedPackage.id === input.packageIdOrKodyId ||
-						savedPackage.kodyId === input.packageIdOrKodyId),
-			) ?? null,
+		(input: { userId: string; packageIdOrKodyId: string }) =>
+			Effect.tryPromise({
+				try: async () =>
+					seed.savedPackages.find(
+						(savedPackage) =>
+							savedPackage.userId === input.userId &&
+							(savedPackage.id === input.packageIdOrKodyId ||
+								savedPackage.kodyId === input.packageIdOrKodyId),
+					) ?? null,
+				catch: (error) => error as never,
+			}),
 	)
 })
 

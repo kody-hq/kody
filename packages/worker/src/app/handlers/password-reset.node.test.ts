@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type * as CloudflareEmail from '#app/email/cloudflare-email.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
@@ -27,9 +29,11 @@ const mockModule = vi.hoisted(() => ({
 		},
 	),
 	sendCloudflareEmail: vi.fn(
-		async (
-			..._args: Parameters<typeof CloudflareEmail.sendCloudflareEmail>
-		) => ({ ok: true }),
+		(..._args: Parameters<typeof CloudflareEmail.sendCloudflareEmail>) =>
+			Effect.tryPromise({
+				try: async () => ({ ok: true }),
+				catch: (error) => error as never,
+			}),
 	),
 }))
 
@@ -122,15 +126,17 @@ async function requestReset(
 ) {
 	const bindings = createEnv(env, options)
 	const deferred = new Array<Promise<unknown>>()
-	const response = await runWithDeferredWork(
-		(promise) => deferred.push(promise),
-		() =>
-			requestWebsitePasswordReset({
-				env: bindings,
-				request: new Request(url),
-				url: new URL(url),
-				body,
-			}),
+	const response = await runEdge(
+		runWithDeferredWork(
+			(promise) => deferred.push(promise),
+			() =>
+				requestWebsitePasswordReset({
+					env: bindings,
+					request: new Request(url),
+					url: new URL(url),
+					body,
+				}),
+		),
 	)
 	return { response, flush: () => Promise.all(deferred) }
 }
@@ -297,7 +303,7 @@ test('password reset confirm revokes MCP grants before stamping password_changed
 		{ id: 'grant-1', clientId: 'client-a' },
 		{ id: 'grant-2', clientId: 'client-b' },
 	])
-	const response = await confirm(helpers)
+	const response = await runEdge(confirm(helpers))
 
 	expect(response.status).toBe(200)
 	expect(await Promise.resolve(response.data)).toEqual({ ok: true })
@@ -335,7 +341,7 @@ test('password reset confirm revokes a grant created between first revoke and pa
 	mockModule.update.mockImplementationOnce(async () => {
 		liveGrants.push({ id: 'grant-raced', clientId: 'client-b' })
 	})
-	const response = await confirm(helpers)
+	const response = await runEdge(confirm(helpers))
 
 	expect(response.status).toBe(200)
 	expect(revokedGrantIds).toEqual(['grant-a', 'grant-raced'])
@@ -344,14 +350,16 @@ test('password reset confirm revokes a grant created between first revoke and pa
 })
 
 test('password reset confirm fails closed when MCP grants cannot be revoked', async () => {
-	const response = await confirm({
-		listUserGrants: async () => ({
-			items: [{ id: 'grant-1', clientId: 'client-a' }],
+	const response = await runEdge(
+		confirm({
+			listUserGrants: async () => ({
+				items: [{ id: 'grant-1', clientId: 'client-a' }],
+			}),
+			revokeGrant: async () => {
+				throw new Error('kv unavailable')
+			},
 		}),
-		revokeGrant: async () => {
-			throw new Error('kv unavailable')
-		},
-	})
+	)
 
 	expect(response.status).toBe(500)
 	expect(await Promise.resolve(response.data)).toEqual({
@@ -404,7 +412,9 @@ test('password reset confirmation skips a hard-bounced address without consuming
 	const { helpers } = createTrackingGrantHelpers([
 		{ id: 'grant-1', clientId: 'client-a' },
 	])
-	const response = await confirm(helpers, { hardBounce: true, queries })
+	const response = await runEdge(
+		confirm(helpers, { hardBounce: true, queries }),
+	)
 	expect(response.status).toBe(200)
 	expect(await Promise.resolve(response.data)).toEqual({ ok: true })
 	expect(mockModule.sendCloudflareEmail).not.toHaveBeenCalled()

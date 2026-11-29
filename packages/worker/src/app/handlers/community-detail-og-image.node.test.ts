@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type { CommunityListingWithAggregates } from '#worker/community/types.ts'
@@ -79,22 +80,26 @@ const tinyPng = Uint8Array.from([
 ])
 
 test('community detail OG image embeds PNG icons and converts WebP for satori', async () => {
-	mocks.getCommunityListingWithAggregates.mockResolvedValue(listing)
-	mocks.getCommunityIconObject.mockResolvedValue({
-		descriptor: {
-			version: 1,
-			listingId: listing.id,
-			iconCommit: listing.iconCommit,
-			r2Key: 'community-icon:v1/listing-1/def456/asset',
-			contentType: 'image/png',
-			sourcePath: 'community-icon.png',
-			byteLength: tinyPng.byteLength,
-		},
-		object: {
-			arrayBuffer: async () => tinyPng.buffer.slice(0),
-		},
-	})
-	mocks.renderCommunityOgImage.mockResolvedValue(tinyPng)
+	mocks.getCommunityListingWithAggregates.mockReturnValue(
+		Effect.succeed(listing),
+	)
+	mocks.getCommunityIconObject.mockReturnValue(
+		Effect.succeed({
+			descriptor: {
+				version: 1,
+				listingId: listing.id,
+				iconCommit: listing.iconCommit,
+				r2Key: 'community-icon:v1/listing-1/def456/asset',
+				contentType: 'image/png',
+				sourcePath: 'community-icon.png',
+				byteLength: tinyPng.byteLength,
+			},
+			object: {
+				arrayBuffer: async () => tinyPng.buffer.slice(0),
+			},
+		}),
+	)
+	mocks.renderCommunityOgImage.mockReturnValue(Effect.succeed(tinyPng))
 
 	const handler = createCommunityDetailOgImageHandler({} as Env)
 	const pngResponse = await handler({
@@ -116,22 +121,24 @@ test('community detail OG image embeds PNG icons and converts WebP for satori', 
 
 	mocks.renderCommunityOgImage.mockClear()
 	mocks.renderCommunityIconFallbackPng.mockClear()
-	mocks.convertIconRasterToPng.mockResolvedValue(tinyPng)
-	mocks.getCommunityIconObject.mockResolvedValue({
-		descriptor: {
-			version: 2,
-			listingId: listing.id,
-			iconCommit: listing.iconCommit,
-			r2Key: 'community-icon:v2/listing-1/def456/asset',
-			contentType: 'image/webp',
-			sourcePath: 'community-icon.webp',
-			byteLength: 12,
-		},
-		object: {
-			arrayBuffer: async () => new ArrayBuffer(12),
-		},
-	})
-	mocks.renderCommunityOgImage.mockResolvedValue(tinyPng)
+	mocks.convertIconRasterToPng.mockReturnValue(Effect.succeed(tinyPng))
+	mocks.getCommunityIconObject.mockReturnValue(
+		Effect.succeed({
+			descriptor: {
+				version: 2,
+				listingId: listing.id,
+				iconCommit: listing.iconCommit,
+				r2Key: 'community-icon:v2/listing-1/def456/asset',
+				contentType: 'image/webp',
+				sourcePath: 'community-icon.webp',
+				byteLength: 12,
+			},
+			object: {
+				arrayBuffer: async () => new ArrayBuffer(12),
+			},
+		}),
+	)
+	mocks.renderCommunityOgImage.mockReturnValue(Effect.succeed(tinyPng))
 
 	const webpResponse = await handler({
 		request: new Request('https://example.com/community/listing-1/og.png'),

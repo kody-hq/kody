@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import type * as authSession from '#app/auth-session.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
@@ -48,32 +49,39 @@ const mockModule = await vi.hoisted(async () => {
 	return {
 		epoch,
 		hubOwners: [] as Array<string>,
-		getMcpServerOwnerId: vi.fn<typeof settingsRepo.getMcpServerOwnerId>(
-			async () => null,
+		getMcpServerOwnerId: vi.fn<typeof settingsRepo.getMcpServerOwnerId>(() =>
+			Effect.succeed(null),
 		),
-		loadOrgBindingForOrg: vi.fn<typeof orgsRepo.loadOrgBindingForOrg>(
-			async () => null,
+		loadOrgBindingForOrg: vi.fn<typeof orgsRepo.loadOrgBindingForOrg>(() =>
+			Effect.succeed(null),
 		),
-		authorize: vi.fn<typeof authorizeModule.authorize>(async () => {}),
+		authorize: vi.fn<typeof authorizeModule.authorize>(() =>
+			Effect.tryPromise({
+				try: async () => {},
+				catch: (error) => error as never,
+			}),
+		),
 		waitUntil: vi.fn<typeof CloudflareWorkers.waitUntil>(),
 		readAuthenticatedAppUser: vi.fn<
 			typeof authenticatedUserModule.readAuthenticatedAppUser
-		>(async () => ({
-			sessionUserId: '42',
-			userId: 42,
-			username: 'test-user',
-			email: 'user@example.com',
-			emailVerified: true,
-			emailVerificationDelivery: null,
-			displayName: 'user',
-			roles: ['user'],
-			permissions: [],
-			artifactOwnerIds: [],
-			mcpUser,
-			request: sessionRequestContext(mcpUser.userId),
-		})),
-		readAuthSessionResult: vi.fn<typeof authSession.readAuthSessionResult>(
-			async () => ({
+		>(() =>
+			Effect.succeed({
+				sessionUserId: '42',
+				userId: 42,
+				username: 'test-user',
+				email: 'user@example.com',
+				emailVerified: true,
+				emailVerificationDelivery: null,
+				displayName: 'user',
+				roles: ['user'],
+				permissions: [],
+				artifactOwnerIds: [],
+				mcpUser,
+				request: sessionRequestContext(mcpUser.userId),
+			}),
+		),
+		readAuthSessionResult: vi.fn<typeof authSession.readAuthSessionResult>(() =>
+			Effect.succeed({
 				session: {
 					stableUserId: ownerIdFromStored('stable-user-1'),
 					email: 'user@example.com',
@@ -83,62 +91,67 @@ const mockModule = await vi.hoisted(async () => {
 			}),
 		),
 		listMcpServerSettings: vi.fn<typeof settingsService.listMcpServerSettings>(
-			async () => [setting()],
+			() => Effect.succeed([setting()]),
 		),
 		getMcpServerSettingById: vi.fn<
 			typeof settingsService.getMcpServerSettingById
-		>(async () => setting()),
-		addMcpServer: vi.fn<typeof settingsService.addMcpServer>(async () => ({
-			setting: setting({
-				id: 'server-2',
-				name: 'notion',
-				url: 'https://mcp.notion.example/mcp',
+		>(() => Effect.succeed(setting())),
+		addMcpServer: vi.fn<typeof settingsService.addMcpServer>(() =>
+			Effect.succeed({
+				setting: setting({
+					id: 'server-2',
+					name: 'notion',
+					url: 'https://mcp.notion.example/mcp',
+				}),
+				connection: {
+					serverId: 'server-2',
+					state: 'authenticating',
+					authorizationPending: true,
+					error: null,
+					toolCount: 0,
+				},
 			}),
-			connection: {
-				serverId: 'server-2',
-				state: 'authenticating',
-				authorizationPending: true,
-				error: null,
-				toolCount: 0,
-			},
-		})),
-		setMcpServerEnabled: vi.fn<typeof settingsService.setMcpServerEnabled>(
-			async () => setting({ enabled: false }),
 		),
-		setMcpServerUsage: vi.fn<typeof settingsService.setMcpServerUsage>(
-			async () =>
+		setMcpServerEnabled: vi.fn<typeof settingsService.setMcpServerEnabled>(() =>
+			Effect.succeed(setting({ enabled: false })),
+		),
+		setMcpServerUsage: vi.fn<typeof settingsService.setMcpServerUsage>(() =>
+			Effect.succeed(
 				setting({ usageMode: 'packages', allowedPackageIds: ['pkg-drafts'] }),
+			),
 		),
-		deleteMcpServer: vi.fn<typeof settingsService.deleteMcpServer>(
-			async () => true,
+		deleteMcpServer: vi.fn<typeof settingsService.deleteMcpServer>(() =>
+			Effect.succeed(true),
 		),
 		setMcpServerLastError: vi.fn<typeof settingsService.setMcpServerLastError>(
-			async () => true,
+			() => Effect.succeed(true),
 		),
 		persistMcpServerLastErrorIfChanged: vi.fn<
 			typeof settingsService.persistMcpServerLastErrorIfChanged
-		>(async () => undefined),
+		>(() => Effect.succeed(undefined)),
 		getCachedMcpClientHubReadSnapshot: vi.fn<
 			typeof hubClient.getCachedMcpClientHubReadSnapshot
-		>(async () => ({
-			servers: [
-				{
-					serverId: 'server-1',
-					name: 'linear',
-					url: 'https://mcp.example.com/mcp',
-					state: 'ready',
-					authorizationPending: false,
-					error: null,
-					instructions: null,
-					tools: [
-						{ name: 'create_issue', inputSchema: { type: 'object' } },
-						{ name: 'list_issues', inputSchema: { type: 'object' } },
-					],
-				},
-			],
-		})),
-		handleOAuthCallback: vi.fn<McpClientHubClient['handleOAuthCallback']>(
-			async () => ({
+		>(() =>
+			Effect.succeed({
+				servers: [
+					{
+						serverId: 'server-1',
+						name: 'linear',
+						url: 'https://mcp.example.com/mcp',
+						state: 'ready',
+						authorizationPending: false,
+						error: null,
+						instructions: null,
+						tools: [
+							{ name: 'create_issue', inputSchema: { type: 'object' } },
+							{ name: 'list_issues', inputSchema: { type: 'object' } },
+						],
+					},
+				],
+			}),
+		),
+		handleOAuthCallback: vi.fn<McpClientHubClient['handleOAuthCallback']>(() =>
+			Effect.succeed({
 				serverId: 'server-1',
 				authSuccess: true,
 				authError: null,
@@ -147,13 +160,15 @@ const mockModule = await vi.hoisted(async () => {
 				lastError: null,
 			}),
 		),
-		reconnectServer: vi.fn<McpClientHubClient['reconnectServer']>(async () => ({
-			serverId: 'server-1',
-			state: 'authenticating',
-			authorizationPending: true,
-			error: null,
-			toolCount: 0,
-		})),
+		reconnectServer: vi.fn<McpClientHubClient['reconnectServer']>(() =>
+			Effect.succeed({
+				serverId: 'server-1',
+				state: 'authenticating',
+				authorizationPending: true,
+				error: null,
+				toolCount: 0,
+			}),
+		),
 	}
 })
 
@@ -180,7 +195,11 @@ vi.mock('#app/auth-session.ts', () => ({
 
 vi.mock('#app/auth-redirect.ts', () => ({
 	redirectToLogin: () => new Response(null, { status: 302 }),
-	redirectToLoginWhenUnauthenticated: () => new Response(null, { status: 302 }),
+	redirectToLoginWhenUnauthenticated: () =>
+		Effect.try({
+			try: () => new Response(null, { status: 302 }),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/mcp-client/settings-service.ts', () => ({
@@ -228,16 +247,22 @@ vi.mock('#worker/mcp-client/settings-service.ts', () => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: async () => [
-		{ id: 'pkg-drafts', kodyId: 'gmail-drafts' },
-	],
+	listSavedPackagesByUserId: () =>
+		Effect.tryPromise({
+			try: async () => [{ id: 'pkg-drafts', kodyId: 'gmail-drafts' }],
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/integrations/provider-marks.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof ProviderMarks>()
 	return {
 		...actual,
-		listPlatformProviderMarks: async () => [],
+		listPlatformProviderMarks: () =>
+			Effect.tryPromise({
+				try: async () => [],
+				catch: (error) => error as never,
+			}),
 	}
 })
 
@@ -391,8 +416,8 @@ test('MCP servers API lists, adds, reconnects, disables, and deletes with user s
 		mockModule.listMcpServerSettings.getMockImplementation()!
 	// Accepted writes must not depend on rebuilding the settings page.
 	mockModule.listMcpServerSettings.mockClear()
-	mockModule.listMcpServerSettings.mockRejectedValue(
-		new Error('List unavailable'),
+	mockModule.listMcpServerSettings.mockReturnValue(
+		Effect.fail(new Error('List unavailable')),
 	)
 
 	const addResponse = await post({
@@ -430,14 +455,16 @@ test('MCP servers API lists, adds, reconnects, disables, and deletes with user s
 	})
 
 	const hung = discoveryFailure('attempt-reconnect')
-	mockModule.reconnectServer.mockResolvedValueOnce({
-		serverId: 'server-1',
-		state: 'connected',
-		authorizationPending: false,
-		error: hung.message,
-		toolCount: 0,
-		lastError: hung.lastError,
-	})
+	mockModule.reconnectServer.mockReturnValueOnce(
+		Effect.succeed({
+			serverId: 'server-1',
+			state: 'connected',
+			authorizationPending: false,
+			error: hung.message,
+			toolCount: 0,
+			lastError: hung.lastError,
+		}),
+	)
 	const hungReconnect = await post({ action: 'reconnect', id: 'server-1' })
 	expect(hungReconnect.status).toBe(200)
 	expect(mockModule.persistMcpServerLastErrorIfChanged).toHaveBeenCalledWith(
@@ -526,28 +553,32 @@ test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcom
 		},
 	})
 
-	mockModule.handleOAuthCallback.mockResolvedValueOnce({
-		serverId: null,
-		authSuccess: false,
-		authError: 'Invalid state.',
-		serverName: null,
-		authorizationNeeded: false,
-		lastError: null,
-	})
+	mockModule.handleOAuthCallback.mockReturnValueOnce(
+		Effect.succeed({
+			serverId: null,
+			authSuccess: false,
+			authError: 'Invalid state.',
+			serverName: null,
+			authorizationNeeded: false,
+			lastError: null,
+		}),
+	)
 	const failure = await callback('error=access_denied')
 	expect(failure.response.status).toBe(303)
 	expect(failure.location.pathname).toBe('/@test-user/-/mcp-servers')
 	expect(failure.location.searchParams.get('auth')).toBe('error')
 	expect(failure.location.searchParams.get('reason')).toBe('Invalid state.')
 
-	mockModule.handleOAuthCallback.mockResolvedValueOnce({
-		serverId: 'server-1',
-		authSuccess: false,
-		authError: 'Invalid origin uri https://example.com',
-		serverName: 'linear',
-		authorizationNeeded: false,
-		lastError: null,
-	})
+	mockModule.handleOAuthCallback.mockReturnValueOnce(
+		Effect.succeed({
+			serverId: 'server-1',
+			authSuccess: false,
+			authError: 'Invalid origin uri https://example.com',
+			serverName: 'linear',
+			authorizationNeeded: false,
+			lastError: null,
+		}),
+	)
 	const originFailure = await callback('error=invalid_origin')
 	expect(originFailure.response.status).toBe(303)
 	expect(originFailure.location.searchParams.get('auth')).toBe('error')
@@ -557,28 +588,32 @@ test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcom
 
 	const authorizationNeeded =
 		'Authorization needed. Reconnect the MCP server and approve access once more.'
-	mockModule.handleOAuthCallback.mockResolvedValueOnce({
-		serverId: 'server-1',
-		authSuccess: false,
-		authError: authorizationNeeded,
-		serverName: 'linear',
-		authorizationNeeded: true,
-		lastError: null,
-	})
+	mockModule.handleOAuthCallback.mockReturnValueOnce(
+		Effect.succeed({
+			serverId: 'server-1',
+			authSuccess: false,
+			authError: authorizationNeeded,
+			serverName: 'linear',
+			authorizationNeeded: true,
+			lastError: null,
+		}),
+	)
 	const recovery = await callback('code=abc&state=used.server-1')
 	expect(recovery.response.status).toBe(303)
 	expect(recovery.location.pathname).toBe('/@test-user/-/mcp-servers/server-1')
 	expect(recovery.location.searchParams.get('auth')).toBe('required')
 	expect(recovery.location.searchParams.has('reason')).toBe(false)
 
-	mockModule.handleOAuthCallback.mockResolvedValueOnce({
-		serverId: null,
-		authSuccess: false,
-		authError: authorizationNeeded,
-		serverName: null,
-		authorizationNeeded: true,
-		lastError: null,
-	})
+	mockModule.handleOAuthCallback.mockReturnValueOnce(
+		Effect.succeed({
+			serverId: null,
+			authSuccess: false,
+			authError: authorizationNeeded,
+			serverName: null,
+			authorizationNeeded: true,
+			lastError: null,
+		}),
+	)
 	const unknownRecovery = await callback('error=access_denied')
 	expect(unknownRecovery.location.pathname).toBe('/@test-user/-/mcp-servers')
 	expect(unknownRecovery.location.searchParams.get('auth')).toBe('retry')
@@ -588,14 +623,16 @@ test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcom
 		'attempt-1',
 		' Reconnect it from /@test-user/-/mcp-servers.',
 	)
-	mockModule.handleOAuthCallback.mockResolvedValueOnce({
-		serverId: 'server-1',
-		authSuccess: false,
-		authError: settle.message,
-		serverName: 'linear',
-		authorizationNeeded: false,
-		lastError: settle.lastError,
-	})
+	mockModule.handleOAuthCallback.mockReturnValueOnce(
+		Effect.succeed({
+			serverId: 'server-1',
+			authSuccess: false,
+			authError: settle.message,
+			serverName: 'linear',
+			authorizationNeeded: false,
+			lastError: settle.lastError,
+		}),
+	)
 	const settleFailure = await callback('code=abc&state=ok.server-1')
 	expect(settleFailure.location.searchParams.get('auth')).toBe('error')
 	expect(settleFailure.location.searchParams.get('reason')).toContain(
@@ -617,11 +654,13 @@ test('the OAuth callback finishes in the org that owns the server when the perso
 		await import('#worker/authorization/authorize.ts')
 	const acmeId = ownerIdFromStored('org-acme')
 	const callback = createCallbackClient()
-	mockModule.getMcpServerOwnerId.mockResolvedValue(acmeId)
-	mockModule.loadOrgBindingForOrg.mockResolvedValue({
-		org: { id: acmeId, slug: 'acme' },
-		role: 'member',
-	})
+	mockModule.getMcpServerOwnerId.mockReturnValue(Effect.succeed(acmeId))
+	mockModule.loadOrgBindingForOrg.mockReturnValue(
+		Effect.succeed({
+			org: { id: acmeId, slug: 'acme' },
+			role: 'member',
+		}),
+	)
 	mockModule.hubOwners.length = 0
 	mockModule.setMcpServerLastError.mockClear()
 
@@ -650,21 +689,25 @@ test('the OAuth callback finishes in the org that owns the server when the perso
 
 	// Without integration:write there, or without access to the org, the
 	// callback stays in the session's org, as before.
-	mockModule.authorize.mockRejectedValueOnce(
-		new AuthorizationError({
-			code: 'missing_permission',
-			permission: 'integration:write',
-			orgId: acmeId,
-			resource: null,
-			message: 'Missing integration:write',
-		}),
+	mockModule.authorize.mockReturnValueOnce(
+		Effect.fail(
+			new AuthorizationError({
+				code: 'missing_permission',
+				permission: 'integration:write',
+				orgId: acmeId,
+				resource: null,
+				message: 'Missing integration:write',
+			}),
+		),
 	)
 	await callback('code=abc&state=nonce.server-1')
-	mockModule.loadOrgBindingForOrg.mockResolvedValueOnce(null)
+	mockModule.loadOrgBindingForOrg.mockReturnValueOnce(Effect.succeed(null))
 	await callback('code=abc&state=nonce.server-1')
-	mockModule.getMcpServerOwnerId.mockResolvedValueOnce(null)
+	mockModule.getMcpServerOwnerId.mockReturnValueOnce(Effect.succeed(null))
 	const unknown = await callback('code=abc&state=nonce.server-9')
-	mockModule.getMcpServerOwnerId.mockRejectedValueOnce(new Error('D1 down'))
+	mockModule.getMcpServerOwnerId.mockReturnValueOnce(
+		Effect.fail(new Error('D1 down')),
+	)
 	const lookupFailed = await callback('code=abc&state=nonce.server-1')
 	expect(mockModule.hubOwners.slice(1)).toEqual([
 		userScope.userId,
@@ -678,6 +721,6 @@ test('the OAuth callback finishes in the org that owns the server when the perso
 		'/@test-user/-/mcp-servers/server-1',
 	)
 
-	mockModule.getMcpServerOwnerId.mockResolvedValue(null)
-	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
+	mockModule.getMcpServerOwnerId.mockReturnValue(Effect.succeed(null))
+	mockModule.loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
 })

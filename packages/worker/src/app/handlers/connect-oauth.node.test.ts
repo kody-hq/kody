@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { connectOauthInput } from '../../../start/connect-input.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -16,7 +17,11 @@ vi.mock('#app/handlers/connect-oauth.ts', async (importOriginal) => {
 		...actual,
 		loadConnectOauthLoaderData: (
 			...args: Parameters<typeof actual.loadConnectOauthLoaderData>
-		) => runEdge(actual.loadConnectOauthLoaderData(...args)),
+		) =>
+			Effect.tryPromise({
+				try: () => runEdge(actual.loadConnectOauthLoaderData(...args)),
+				catch: (error) => error as never,
+			}),
 	}
 })
 
@@ -42,13 +47,17 @@ const mockModule = vi.hoisted(() => ({
 		vi.fn<typeof AccountIntegrationsData.hasStoredConnectClientSecret>(),
 	loadConnectOauthChooser: vi.fn<
 		typeof ConnectOauthChooser.loadConnectOauthChooser
-	>(async () => ({ options: [] })),
+	>(() => Effect.succeed({ options: [] })),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
 	readAuthenticatedAppUser: (
 		...args: Parameters<typeof AuthenticatedUser.readAuthenticatedAppUser>
-	) => mockModule.readAuthenticatedAppUser(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.readAuthenticatedAppUser(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/page-auth.ts', () => ({
@@ -67,14 +76,22 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<
 		typeof import('#worker/authorization/authorize.ts')
 	>()),
-	loadResourceListScope: async () => ({ kind: 'all' }),
+	loadResourceListScope: () =>
+		Effect.tryPromise({
+			try: async () => ({ kind: 'all' }),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/integrations/pinned-connect.ts', async (importOriginal) => ({
 	...(await importOriginal<
 		typeof import('#worker/integrations/pinned-connect.ts')
 	>()),
-	pinnedReconnectHref: async () => null,
+	pinnedReconnectHref: () =>
+		Effect.tryPromise({
+			try: async () => null,
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/account-integrations-data.ts', () => ({
@@ -82,7 +99,11 @@ vi.mock('#app/account-integrations-data.ts', () => ({
 		...args: Parameters<
 			typeof AccountIntegrationsData.loadAccountIntegrationByName
 		>
-	) => mockModule.loadAccountIntegrationByName(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.loadAccountIntegrationByName(...args),
+			catch: (error) => error as never,
+		}),
 	loadExistingConnectionSummary: (
 		...args: Parameters<
 			typeof AccountIntegrationsData.loadExistingConnectionSummary
@@ -147,7 +168,7 @@ async function visit(search = '') {
 }
 
 function signIn() {
-	mockModule.requirePageSession.mockResolvedValue(null)
+	mockModule.requirePageSession.mockReturnValue(Effect.succeed(null))
 	mockModule.readAuthenticatedAppUser.mockResolvedValue({
 		mcpUser: { userId: ownerIdFromStored('user-1') },
 	})
@@ -172,10 +193,12 @@ test('bare and provider visits require a session; signed-in bare visits render t
 		expect({ search, isBare }).toEqual({ search, isBare: expected })
 	}
 
-	mockModule.requirePageSession.mockResolvedValue(
-		Response.redirect(
-			'https://example.com/login?redirectTo=%2Fconnect%2Foauth',
-			302,
+	mockModule.requirePageSession.mockReturnValue(
+		Effect.succeed(
+			Response.redirect(
+				'https://example.com/login?redirectTo=%2Fconnect%2Foauth',
+				302,
+			),
 		),
 	)
 	for (const search of ['', '?provider=github']) {
@@ -197,7 +220,7 @@ test('bare and provider visits require a session; signed-in bare visits render t
 
 test('the chooser lists connections saved in the selected org, not the personal org', async () => {
 	const teamOrgId = ownerIdFromStored('org-team')
-	mockModule.requirePageSession.mockResolvedValue(null)
+	mockModule.requirePageSession.mockReturnValue(Effect.succeed(null))
 	mockModule.readAuthenticatedAppUser.mockResolvedValue({
 		mcpUser: { userId: ownerIdFromStored('user-1') },
 		request: { org: { id: teamOrgId } },
@@ -216,8 +239,8 @@ test('provider visits embed SSR loader data with explicit app and platform selec
 	signIn()
 	const record = { name: 'github', platform: true }
 	mockModule.loadAccountIntegrationByName.mockResolvedValue(record)
-	mockModule.loadExistingConnectionSummary.mockResolvedValue(null)
-	mockModule.hasStoredConnectClientSecret.mockResolvedValue(true)
+	mockModule.loadExistingConnectionSummary.mockReturnValue(Effect.succeed(null))
+	mockModule.hasStoredConnectClientSecret.mockReturnValue(Effect.succeed(true))
 
 	await visit('?provider=GitHub')
 	expect(mockModule.loadAccountIntegrationByName).toHaveBeenCalledWith(
@@ -240,7 +263,7 @@ test('provider visits embed SSR loader data with explicit app and platform selec
 		name: 'google',
 		platform: true,
 	})
-	mockModule.hasStoredConnectClientSecret.mockResolvedValue(false)
+	mockModule.hasStoredConnectClientSecret.mockReturnValue(Effect.succeed(false))
 	const lookups = [
 		['?provider=google&platform=1', 'google', undefined, '1'],
 		['?provider=google-2&platform=google', 'google-2', undefined, 'google'],
@@ -260,7 +283,7 @@ test('provider visits embed SSR loader data with explicit app and platform selec
 test.each(['?code=auth-code&state=abc', '?error=access_denied&state=abc'])(
 	'callback %s embeds only the redirect URI without an account lookup',
 	async (search) => {
-		mockModule.requirePageSession.mockResolvedValue(null)
+		mockModule.requirePageSession.mockReturnValue(Effect.succeed(null))
 
 		await visit(search)
 		expect(mockModule.readAuthenticatedAppUser).not.toHaveBeenCalled()

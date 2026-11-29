@@ -97,11 +97,11 @@ const loadAccessSubject = Effect.fn('org-subject-access.loadAccessSubject')(
 		}
 		if (subject.role) return subject
 		const grants = yield* listGrants({
-					db,
-					orgId,
-					subjectType: 'user',
-					subjectId: userId,
-				})
+			db,
+			orgId,
+			subjectType: 'user',
+			subjectId: userId,
+		})
 		return grants.length > 0 ? subject : null
 	},
 )
@@ -313,9 +313,9 @@ const loadGrantOptions = Effect.fn('org-subject-access.loadGrantOptions')(
 				.map((grant) => `${grant.resourceType}:${grant.resourceId}`),
 		)
 		const access = yield* computeEffectivePermissions({
-					env: input.env,
-					request: input.user.request,
-				})
+			env: input.env,
+			request: input.user.request,
+		})
 		const packageRows = yield* d1(
 			'org-subject-access.loadGrantOptions.all',
 			() =>
@@ -377,19 +377,19 @@ const loadCredentialOptions = Effect.fn(
 	direct: ReadonlySet<string>,
 ): Effect.fn.Return<Array<OrgSubjectAccessOption>, unknown> {
 	const listed = (yield* listCredentialsForViewer({
-				env: input.env,
-				request: input.user.request,
-			})).filter(
+		env: input.env,
+		request: input.user.request,
+	})).filter(
 		(item) =>
 			item.scope === 'org' &&
 			item.packageId === null &&
 			!direct.has(`credential:${item.id}`),
 	)
 	const rows = yield* listOrgCredentialsByIds(
-				input.env.APP_DB,
-				input.org.id,
-				listed.map((item) => item.id),
-			)
+		input.env.APP_DB,
+		input.org.id,
+		listed.map((item) => item.id),
+	)
 	const options: Array<OrgSubjectAccessOption> = []
 	for (const item of listed) {
 		const credential = rows.get(item.id)
@@ -461,19 +461,19 @@ export const grantOrganizationSubjectAccess = Effect.fn(
 }: {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	orgSlug?: string
 	userId?: string
 	subject?: string
 	items: ReadonlyArray<OrgSubjectAccessItem>
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'member:write',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'member:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -522,15 +522,15 @@ export const grantOrganizationSubjectAccess = Effect.fn(
 	for (const item of items) {
 		yield* Effect.gen(function* () {
 			const saved = yield* accessGrantCapability.handler(
-						{
-							resource_type: item.resourceType,
-							resource_id: item.resourceId,
-							subject_type: target.subjectType,
-							subject_id: target.subjectId,
-							preset: item.preset,
-						},
-						ctx,
-					)
+				{
+					resource_type: item.resourceType,
+					resource_id: item.resourceId,
+					subject_type: target.subjectType,
+					subject_id: target.subjectId,
+					preset: item.preset,
+				},
+				ctx,
+			)
 			results.push({
 				...item,
 				ok: true,

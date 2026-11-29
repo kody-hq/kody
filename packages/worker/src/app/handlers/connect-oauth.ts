@@ -54,7 +54,9 @@ export const loadConnectOauthLoaderData = Effect.fn(
 		platformSlug?: string
 		mode?: string
 	},
-	authenticatedUser?: Awaited<ReturnType<typeof readAuthenticatedAppUser>>,
+	authenticatedUser?: Effect.Success<
+		ReturnType<typeof readAuthenticatedAppUser>
+	>,
 ): Effect.fn.Return<ConnectOauthLoaderData, unknown> {
 	const redirectUri = joinAppUrl({
 		env,
@@ -71,8 +73,8 @@ export const loadConnectOauthLoaderData = Effect.fn(
 		const user =
 			authenticatedUser ??
 			(yield* readAuthenticatedAppUser(request, env, {
-						prefetchFeatureFlags: true,
-					}))
+				prefetchFeatureFlags: true,
+			}))
 		if (!user) {
 			return {
 				ok: true as const,
@@ -101,8 +103,8 @@ export const loadConnectOauthLoaderData = Effect.fn(
 		const user =
 			authenticatedUser ??
 			(yield* readAuthenticatedAppUser(request, env, {
-						prefetchFeatureFlags: true,
-					}))
+				prefetchFeatureFlags: true,
+			}))
 		return {
 			ok: true as const,
 			provider: null,
@@ -111,27 +113,27 @@ export const loadConnectOauthLoaderData = Effect.fn(
 			chooser: user
 				? yield* Effect.gen(function* () {
 						const argument1 = yield* loadResourceListScope(
-									{ env, request: user.request },
-									'integration:read',
-									'credential',
-								)
+							{ env, request: user.request },
+							'integration:read',
+							'credential',
+						)
 						const orgApps = input.orgSlug
 							? (yield* listPinnedConnectableApps({
-											env,
-											request: user.request,
-											mcpUser: user.mcpUser,
-										}))?.apps
+									env,
+									request: user.request,
+									mcpUser: user.mcpUser,
+								}))?.apps
 							: undefined
 						return yield* loadConnectOauthChooser({
-									env,
-									userId: ownerIdFromCaller({
-										request: user.request,
-										user: user.mcpUser,
-									}),
-									listScope: argument1,
-									orgSlug: input.orgSlug,
-									orgApps,
-								})
+							env,
+							userId: ownerIdFromCaller({
+								request: user.request,
+								user: user.mcpUser,
+							}),
+							listScope: argument1,
+							orgSlug: input.orgSlug,
+							orgApps,
+						})
 					})
 				: { options: [] },
 		}
@@ -139,17 +141,17 @@ export const loadConnectOauthLoaderData = Effect.fn(
 	const user =
 		authenticatedUser ??
 		(yield* readAuthenticatedAppUser(request, env, {
-					prefetchFeatureFlags: true,
-				}))
+			prefetchFeatureFlags: true,
+		}))
 	if (!user) {
 		return { ok: true as const, provider: null, integration: null, redirectUri }
 	}
 	const pinnedReconnect = yield* pinnedReconnectHref({
-				env,
-				request: user.request,
-				mcpUser: user.mcpUser,
-				name: providerKey,
-			})
+		env,
+		request: user.request,
+		mcpUser: user.mcpUser,
+		name: providerKey,
+	})
 	if (pinnedReconnect) {
 		return {
 			ok: true as const,
@@ -161,14 +163,19 @@ export const loadConnectOauthLoaderData = Effect.fn(
 	}
 	// `app=<slug>` reuses a saved bring-your-own app under `provider`.
 	// Explicit platform intent uses the same visibility rules as the integration resolver.
-	const integration = yield* loadAccountIntegrationByName(env, user, providerKey, {
-				appSlug: input.appSlug?.trim()
-					? (normalizeProviderKey(input.appSlug.trim()) ?? undefined)
-					: undefined,
-				platformSlug: input.platformSlug?.trim()
-					? (normalizeProviderKey(input.platformSlug.trim()) ?? undefined)
-					: undefined,
-			})
+	const integration = yield* loadAccountIntegrationByName(
+		env,
+		user,
+		providerKey,
+		{
+			appSlug: input.appSlug?.trim()
+				? (normalizeProviderKey(input.appSlug.trim()) ?? undefined)
+				: undefined,
+			platformSlug: input.platformSlug?.trim()
+				? (normalizeProviderKey(input.platformSlug.trim()) ?? undefined)
+				: undefined,
+		},
+	)
 	const [existingConnection, hasStoredClientSecret] = yield* Effect.all(
 		[
 			loadExistingConnectionSummary(env, user, providerKey),
@@ -202,18 +209,18 @@ const loadPinnedConnectLoaderData = Effect.fn(
 	redirectUri,
 }: {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	appSlug: string
 	/** The `provider` the page shows; the saved name is `connectionName`. */
 	displayName: string
 	redirectUri: string
 }): Effect.fn.Return<ConnectOauthLoaderData, unknown> {
 	const target = yield* resolvePinnedConnectTarget({
-				env,
-				request: user.request,
-				mcpUser: user.mcpUser,
-				appSlug,
-			})
+		env,
+		request: user.request,
+		mcpUser: user.mcpUser,
+		appSlug,
+	})
 	if (!target.ok) {
 		return {
 			ok: true as const,

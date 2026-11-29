@@ -121,11 +121,11 @@ export const loadOrgTeamsData = Effect.fn('org-teams.loadOrgTeamsData')(
 					? Effect.gen(function* () {
 							const argument1 = new Date(yield* Clock.currentTimeMillis)
 							return yield* listActiveOrgInviteLinks(
-										input.env.APP_DB,
-										input.org.id,
-										argument1.toISOString(),
-										{ kind: 'team' },
-									)
+								input.env.APP_DB,
+								input.org.id,
+								argument1.toISOString(),
+								{ kind: 'team' },
+							)
 						})
 					: Effect.succeed([]),
 			],
@@ -176,19 +176,19 @@ export const createOrganizationTeam = Effect.fn(
 }: {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	slug?: unknown
 	name?: unknown
 	description?: unknown
 	orgSlug?: string
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'team:write',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'team:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -215,14 +215,14 @@ export const createOrganizationTeam = Effect.fn(
 	}
 	const outcome1 = yield* Effect.gen(function* () {
 		yield* createTeam({
-				db: env.APP_DB,
-				orgId: access.org.id,
-				slug,
-				name,
-				description,
-				createdByUserId: user.mcpUser.userId,
-				audit: orgAuditWriterFromRequest(env, user.request),
-			})
+			db: env.APP_DB,
+			orgId: access.org.id,
+			slug,
+			name,
+			description,
+			createdByUserId: user.mcpUser.userId,
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -261,18 +261,18 @@ export const addOrganizationTeamMember = Effect.fn(
 }: {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	teamId?: unknown
 	userId?: unknown
 	orgSlug?: string
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'team:write',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'team:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -291,13 +291,13 @@ export const addOrganizationTeamMember = Effect.fn(
 	}
 	const outcome2 = yield* Effect.gen(function* () {
 		yield* addTeamMember({
-				db: env.APP_DB,
-				orgId: access.org.id,
-				teamId,
-				userId,
-				addedByUserId: user.mcpUser.userId,
-				audit: orgAuditWriterFromRequest(env, user.request),
-			})
+			db: env.APP_DB,
+			orgId: access.org.id,
+			teamId,
+			userId,
+			addedByUserId: user.mcpUser.userId,
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -327,18 +327,18 @@ export const removeOrganizationTeamMember = Effect.fn(
 }: {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	teamId?: unknown
 	userId?: unknown
 	orgSlug?: string
 }) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				orgSlug,
-				env,
-				user,
-				permission: 'team:write',
-			})
+		request,
+		orgSlug,
+		env,
+		user,
+		permission: 'team:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -357,16 +357,16 @@ export const removeOrganizationTeamMember = Effect.fn(
 	}
 	const outcome3 = yield* Effect.gen(function* () {
 		yield* removeTeamMember({
-					db: env.APP_DB,
-					orgId: access.org.id,
-					teamId,
-					userId,
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+			db: env.APP_DB,
+			orgId: access.org.id,
+			teamId,
+			userId,
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 		yield* endMemberExecutionContextLeases(env, {
-					orgId: access.org.id,
-					userId,
-				})
+			orgId: access.org.id,
+			userId,
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

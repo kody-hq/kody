@@ -128,18 +128,18 @@ export const collectHealthComponents = Effect.fn(
 						'app_db',
 						appDb
 							? runD1WithRetry(
-										() => appDb.prepare('SELECT 1').first(),
-										d1CheckRetryOptions,
-									)
+									() => appDb.prepare('SELECT 1').first(),
+									d1CheckRetryOptions,
+								)
 							: null,
 					),
 					runComponentCheck(
 						'audit_db',
 						auditDb
 							? runD1WithRetry(
-										() => auditDb.prepare('SELECT 1').first(),
-										d1CheckRetryOptions,
-									)
+									() => auditDb.prepare('SELECT 1').first(),
+									d1CheckRetryOptions,
+								)
 							: null,
 					),
 					runComponentCheck(
@@ -178,7 +178,9 @@ const readExecuteEvidence = Effect.fn('health-components.readExecuteEvidence')(
 	function* (
 		env: HealthComponentsEnv,
 	): Effect.fn.Return<HealthExecuteEvidence> {
-		return yield* readFleetExecuteLastSuccess({ kv: env.BUNDLE_ARTIFACTS_KV }).pipe(
+		return yield* readFleetExecuteLastSuccess({
+			kv: env.BUNDLE_ARTIFACTS_KV,
+		}).pipe(
 			Effect.map((outcome) => ({
 				lastSuccessAt: outcome ? new Date(outcome.at).toISOString() : null,
 			})),
@@ -206,9 +208,9 @@ export function createHealthComponentsHandler(appEnv: HealthComponentsEnv) {
 		runEdge(
 			Effect.gen(function* () {
 				const report = yield* reports.getOrCreate({
-						cacheKey: 'report',
-						create: () => runEdge(collectHealthComponents(appEnv)),
-					})
+					cacheKey: 'report',
+					create: () => collectHealthComponents(appEnv),
+				})
 				return Response.json(report, {
 					status: report.ok ? 200 : 503,
 					headers: { 'Cache-Control': 'no-store' },

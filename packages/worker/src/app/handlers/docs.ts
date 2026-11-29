@@ -1,7 +1,7 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outbound,
@@ -198,9 +198,9 @@ export const toDocDetail = Effect.fn('docs.toDocDetail')(function* (
 	const [bodyFences, walkthroughHighlights] = yield* Effect.all(
 		[
 			highlightMarkdownFences(env, guide.body, {
-					serverTiming,
-					firstParty: true,
-				}),
+				serverTiming,
+				firstParty: true,
+			}),
 			highlightWalkthrough(env, guide.slug, serverTiming),
 		],
 		{ concurrency: 'unbounded' },
@@ -420,17 +420,18 @@ export function createDocDetailOgImageHandler(env: Env) {
 
 				// Deployment requires this lazy boundary: eagerly importing Satori and
 				// Resvg makes the main Worker exceed Cloudflare's startup CPU limit.
-				const { renderGuideOgImage } = yield* legacy(
+				const { renderGuideOgImage } = yield* outbound(
 					'docs.createDocDetailOgImageHandler.import.og-image',
 					() => import('#worker/guides/og-image.ts'),
-				)
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
 				const png = yield* renderGuideOgImage({
-							title: guide.title,
-							description: guide.summary,
-							imageDataUri,
-							theme,
-							assets: env.ASSETS,
-						})
+					title: guide.title,
+					description: guide.summary,
+					imageDataUri,
+					theme,
+					assets: env.ASSETS,
+				})
 
 				return new Response(png, {
 					status: 200 as const,

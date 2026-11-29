@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	agentSkills,
@@ -54,7 +55,7 @@ test('openai apps challenge stays unauthenticated and returns exact token bytes'
 })
 
 test('agent-skills index includes kody-cli with a matching body digest', async () => {
-	const index = await buildAgentSkillsIndex('https://kody.example')
+	const index = await runEdge(buildAgentSkillsIndex('https://kody.example'))
 	const names = index.skills.map((skill) => skill.name)
 	expect(names).toEqual(
 		expect.arrayContaining(['connect-kody', 'what-is-kody', 'kody-cli']),
@@ -66,7 +67,7 @@ test('agent-skills index includes kody-cli with a matching body digest', async (
 	})
 	const skill = getAgentSkill('kody-cli')
 	expect(skill).not.toBeNull()
-	expect(cli?.digest).toBe(`sha256:${await sha256Hex(skill!.body)}`)
+	expect(cli?.digest).toBe(`sha256:${await runEdge(sha256Hex(skill!.body))}`)
 	expect(skill!.body).toMatch(/execute --local/)
 	expect(skill!.body).toMatch(/cliCredentialBootstrap/)
 	expect(agentSkills.some((entry) => entry.name === 'kody-cli')).toBe(true)

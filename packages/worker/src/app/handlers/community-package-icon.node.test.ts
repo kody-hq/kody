@@ -122,18 +122,20 @@ function callHandler(iconCommit = 'pub-1') {
 }
 
 test('package identity icon serves the published commit for guest-visible packages', async () => {
-	mocks.resolvePackagePageUrl.mockResolvedValue({
-		kind: 'package',
-		username: 'kent',
-		kodyId: 'notes',
-		userId: ownerIdFromStored('owner-1'),
-		savedPackage: publicPackage,
-		listingId: null,
-	})
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
-	mocks.getEntitySourceById.mockResolvedValue(source)
-	mocks.serveIdentityIcon.mockResolvedValue(
-		new Response('icon', { status: 200 }),
+	mocks.resolvePackagePageUrl.mockReturnValue(
+		Effect.succeed({
+			kind: 'package',
+			username: 'kent',
+			kodyId: 'notes',
+			userId: ownerIdFromStored('owner-1'),
+			savedPackage: publicPackage,
+			listingId: null,
+		}),
+	)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
+	mocks.getEntitySourceById.mockReturnValue(Effect.succeed(source))
+	mocks.serveIdentityIcon.mockReturnValue(
+		Effect.succeed(new Response('icon', { status: 200 })),
 	)
 
 	const response = await callHandler()
@@ -150,22 +152,26 @@ test('package identity icon serves the published commit for guest-visible packag
 })
 
 test('a publish that retires the commit while the icon renders is seen by the post-write check', async () => {
-	mocks.resolvePackagePageUrl.mockResolvedValue({
-		kind: 'package',
-		username: 'kent',
-		kodyId: 'notes',
-		userId: ownerIdFromStored('owner-1'),
-		savedPackage: publicPackage,
-		listingId: null,
-	})
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
-	mocks.getEntitySourceById.mockResolvedValue(source)
-	mocks.readEntitySourceById.mockResolvedValue({
-		...source,
-		published_commit: 'pub-2',
-	})
-	mocks.serveIdentityIcon.mockResolvedValue(
-		new Response('icon', { status: 200 }),
+	mocks.resolvePackagePageUrl.mockReturnValue(
+		Effect.succeed({
+			kind: 'package',
+			username: 'kent',
+			kodyId: 'notes',
+			userId: ownerIdFromStored('owner-1'),
+			savedPackage: publicPackage,
+			listingId: null,
+		}),
+	)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
+	mocks.getEntitySourceById.mockReturnValue(Effect.succeed(source))
+	mocks.readEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			...source,
+			published_commit: 'pub-2',
+		}),
+	)
+	mocks.serveIdentityIcon.mockReturnValue(
+		Effect.succeed(new Response('icon', { status: 200 })),
 	)
 
 	await callHandler()
@@ -182,20 +188,24 @@ test('private package identity icons use a private cache for the owner and 404 f
 		isPrivate: true,
 		isInternetVisible: false,
 	}
-	mocks.resolvePackagePageUrl.mockResolvedValue({
-		kind: 'package',
-		username: 'kent',
-		kodyId: 'notes',
-		userId: ownerIdFromStored('owner-1'),
-		savedPackage: privatePackage,
-		listingId: null,
-	})
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('owner-1') },
-	})
-	mocks.getEntitySourceById.mockResolvedValue(source)
-	mocks.serveIdentityIcon.mockResolvedValue(
-		new Response('icon', { status: 200 }),
+	mocks.resolvePackagePageUrl.mockReturnValue(
+		Effect.succeed({
+			kind: 'package',
+			username: 'kent',
+			kodyId: 'notes',
+			userId: ownerIdFromStored('owner-1'),
+			savedPackage: privatePackage,
+			listingId: null,
+		}),
+	)
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			mcpUser: { userId: ownerIdFromStored('owner-1') },
+		}),
+	)
+	mocks.getEntitySourceById.mockReturnValue(Effect.succeed(source))
+	mocks.serveIdentityIcon.mockReturnValue(
+		Effect.succeed(new Response('icon', { status: 200 })),
 	)
 
 	expect((await callHandler()).status).toBe(200)
@@ -207,65 +217,79 @@ test('private package identity icons use a private cache for the owner and 404 f
 
 	// A member without a grant on the package cannot see it.
 	mocks.serveIdentityIcon.mockClear()
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('other-1') },
-	})
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			mcpUser: { userId: ownerIdFromStored('other-1') },
+		}),
+	)
 	expect((await callHandler()).status).toBe(404)
 	expect(mocks.serveIdentityIcon).not.toHaveBeenCalled()
 })
 
 test('package identity icon rejects stale commits and hidden private packages', async () => {
-	mocks.resolvePackagePageUrl.mockResolvedValue({
-		kind: 'package',
-		username: 'kent',
-		kodyId: 'notes',
-		userId: ownerIdFromStored('owner-1'),
-		savedPackage: { ...publicPackage, hidden: true, isPrivate: true },
-		listingId: null,
-	})
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.resolvePackagePageUrl.mockReturnValue(
+		Effect.succeed({
+			kind: 'package',
+			username: 'kent',
+			kodyId: 'notes',
+			userId: ownerIdFromStored('owner-1'),
+			savedPackage: { ...publicPackage, hidden: true, isPrivate: true },
+			listingId: null,
+		}),
+	)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	expect((await callHandler()).status).toBe(404)
 
-	mocks.resolvePackagePageUrl.mockResolvedValue({
-		kind: 'package',
-		username: 'kent',
-		kodyId: 'notes',
-		userId: ownerIdFromStored('owner-1'),
-		savedPackage: publicPackage,
-		listingId: null,
-	})
-	mocks.getEntitySourceById.mockResolvedValue(source)
+	mocks.resolvePackagePageUrl.mockReturnValue(
+		Effect.succeed({
+			kind: 'package',
+			username: 'kent',
+			kodyId: 'notes',
+			userId: ownerIdFromStored('owner-1'),
+			savedPackage: publicPackage,
+			listingId: null,
+		}),
+	)
+	mocks.getEntitySourceById.mockReturnValue(Effect.succeed(source))
 	expect((await callHandler('old-commit')).status).toBe(404)
 })
 
 test('private team package icons follow what the viewer can see in the team org', async () => {
 	const teamPackage = { ...publicPackage, isPrivate: true }
-	mocks.resolvePackagePageUrl.mockResolvedValue({
-		kind: 'package',
-		username: 'acme',
-		kodyId: 'notes',
-		userId: ownerIdFromStored('org-acme'),
-		savedPackage: teamPackage,
-		listingId: null,
-	})
-	mocks.getEntitySourceById.mockResolvedValue({
-		...source,
-		user_id: ownerIdFromStored('org-acme'),
-	})
-	mocks.serveIdentityIcon.mockResolvedValue(
-		new Response('icon', { status: 200 }),
+	mocks.resolvePackagePageUrl.mockReturnValue(
+		Effect.succeed({
+			kind: 'package',
+			username: 'acme',
+			kodyId: 'notes',
+			userId: ownerIdFromStored('org-acme'),
+			savedPackage: teamPackage,
+			listingId: null,
+		}),
+	)
+	mocks.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			...source,
+			user_id: ownerIdFromStored('org-acme'),
+		}),
+	)
+	mocks.serveIdentityIcon.mockReturnValue(
+		Effect.succeed(new Response('icon', { status: 200 })),
 	)
 
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('owner-1') },
-	})
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			mcpUser: { userId: ownerIdFromStored('owner-1') },
+		}),
+	)
 	expect((await callHandler()).status).toBe(200)
 
 	// A member without a grant on the package cannot see it.
 	mocks.serveIdentityIcon.mockClear()
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('other-1') },
-	})
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			mcpUser: { userId: ownerIdFromStored('other-1') },
+		}),
+	)
 	expect((await callHandler()).status).toBe(404)
 	expect(mocks.serveIdentityIcon).not.toHaveBeenCalled()
 })
@@ -274,31 +298,37 @@ function stubPlainRepoLookup(input?: {
 	isPrivate?: boolean
 	indexedCommit?: string | null
 }) {
-	mocks.resolvePackagePageUrl.mockResolvedValue(null)
-	mocks.findPublicOwnerIdentityByHandle.mockResolvedValue({
-		ownerId: ownerIdFromStored('owner-1'),
-		handle: 'kent',
-	})
-	mocks.getUserRepoByName.mockResolvedValue({
-		id: 'user-repo-1',
-		name: 'notes',
-		isPrivate: input?.isPrivate ?? false,
-	})
-	mocks.getEntitySourceByEntity.mockResolvedValue({
-		...plainRepoSource,
-		indexed_commit:
-			input?.indexedCommit === undefined
-				? plainRepoSource.indexed_commit
-				: input.indexedCommit,
-	})
-	mocks.serveIdentityIcon.mockResolvedValue(
-		new Response('icon', { status: 200 }),
+	mocks.resolvePackagePageUrl.mockReturnValue(Effect.succeed(null))
+	mocks.findPublicOwnerIdentityByHandle.mockReturnValue(
+		Effect.succeed({
+			ownerId: ownerIdFromStored('owner-1'),
+			handle: 'kent',
+		}),
+	)
+	mocks.getUserRepoByName.mockReturnValue(
+		Effect.succeed({
+			id: 'user-repo-1',
+			name: 'notes',
+			isPrivate: input?.isPrivate ?? false,
+		}),
+	)
+	mocks.getEntitySourceByEntity.mockReturnValue(
+		Effect.succeed({
+			...plainRepoSource,
+			indexed_commit:
+				input?.indexedCommit === undefined
+					? plainRepoSource.indexed_commit
+					: input.indexedCommit,
+		}),
+	)
+	mocks.serveIdentityIcon.mockReturnValue(
+		Effect.succeed(new Response('icon', { status: 200 })),
 	)
 }
 
 test('plain repo identity icons fall back when the slug is not a package', async () => {
 	stubPlainRepoLookup()
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 
 	const response = await callHandler('idx-1')
 	expect(response.status).toBe(200)
@@ -316,9 +346,11 @@ test('plain repo identity icons fall back when the slug is not a package', async
 
 test('private plain repo icons require org membership and use a private cache', async () => {
 	stubPlainRepoLookup({ isPrivate: true })
-	mocks.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('owner-1') },
-	})
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			mcpUser: { userId: ownerIdFromStored('owner-1') },
+		}),
+	)
 	expect((await callHandler('idx-1')).status).toBe(200)
 	expect(mocks.serveIdentityIcon).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -327,14 +359,14 @@ test('private plain repo icons require org membership and use a private cache', 
 	)
 
 	mocks.serveIdentityIcon.mockClear()
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	expect((await callHandler('idx-1')).status).toBe(404)
 	expect(mocks.serveIdentityIcon).not.toHaveBeenCalled()
 })
 
 test('plain repo identity icons reject stale commits', async () => {
 	stubPlainRepoLookup()
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	expect((await callHandler('old-commit')).status).toBe(404)
 	expect(mocks.serveIdentityIcon).not.toHaveBeenCalled()
 })

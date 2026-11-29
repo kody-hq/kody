@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { providerMarkSaveSchema } from '#universal/admin-provider-mutations.ts'
 import type * as AuthenticatedUser from '#app/authenticated-user.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
@@ -88,7 +90,9 @@ function createMarksClient() {
 			COMMUNITY_ASSETS: storage ? communityAssets : undefined,
 			IMAGES: images,
 		}) as unknown as Env
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(createActor(['admin']))
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(createActor(['admin'])),
+	)
 	const url = new URL('https://example.com/admin/provider-marks')
 	const call = (
 		body?: Record<string, unknown>,
@@ -100,22 +104,24 @@ function createMarksClient() {
 				headers: { Accept: 'application/json' },
 			})
 			if (body)
-				return body.action === 'delete'
-					? deleteAdminProviderMark({
-							env,
-							request,
-							slug: String(body.slug ?? ''),
-						})
-					: saveAdminProviderMark({
-							env,
-							request,
-							data: providerMarkSaveSchema.parse(body),
-						})
+				return runEdge(
+					body.action === 'delete'
+						? deleteAdminProviderMark({
+								env,
+								request,
+								slug: String(body.slug ?? ''),
+							})
+						: saveAdminProviderMark({
+								env,
+								request,
+								data: providerMarkSaveSchema.parse(body),
+							}),
+				)
 			const { requireUserWithRole } = await import('#app/permissions-server.ts')
-			await requireUserWithRole(request, env, 'admin')
+			await runEdge(requireUserWithRole(request, env, 'admin'))
 			const { loadAdminProviderMarksData } =
 				await import('#app/admin-provider-marks-data.ts')
-			return loadAdminProviderMarksData(env)
+			return runEdge(loadAdminProviderMarksData(env))
 		})
 	const listSlugs = async () => {
 		const response = await call()

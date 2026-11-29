@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { platformIntegrationSaveSchema } from '#universal/admin-provider-mutations.ts'
 import type * as AuthenticatedUser from '#app/authenticated-user.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
@@ -87,25 +89,29 @@ function createHarness() {
 		} as unknown as R2Bucket,
 		IMAGES: createFakeImagesBinding(),
 	} as unknown as Env
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(createActor(['admin']))
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(createActor(['admin'])),
+	)
 	const url = new URL('https://example.com/admin/platform-integrations')
 	const invoke = (body: Record<string, unknown>) =>
 		adminOperationOutcome(() =>
-			body.action === 'delete'
-				? deleteAdminPlatformIntegration({
-						env,
-						request: new Request(url, {
-							headers: { Accept: 'application/json' },
+			runEdge(
+				body.action === 'delete'
+					? deleteAdminPlatformIntegration({
+							env,
+							request: new Request(url, {
+								headers: { Accept: 'application/json' },
+							}),
+							slug: String(body.slug ?? ''),
+						})
+					: saveAdminPlatformIntegration({
+							env,
+							request: new Request(url, {
+								headers: { Accept: 'application/json' },
+							}),
+							data: platformIntegrationSaveSchema.parse(body),
 						}),
-						slug: String(body.slug ?? ''),
-					})
-				: saveAdminPlatformIntegration({
-						env,
-						request: new Request(url, {
-							headers: { Accept: 'application/json' },
-						}),
-						data: platformIntegrationSaveSchema.parse(body),
-					}),
+			),
 		)
 	const connectGithubUser = () =>
 		sqlite
@@ -118,7 +124,7 @@ function createHarness() {
 	const read = async () => {
 		const { loadAdminPlatformIntegrationsData } =
 			await import('#app/admin-platform-integrations-data.ts')
-		return loadAdminPlatformIntegrationsData(env)
+		return runEdge(loadAdminPlatformIntegrationsData(env))
 	}
 	return { sqlite, invoke, connectGithubUser, read }
 }
@@ -147,8 +153,8 @@ const editGithubBody = {
 test('admin save and delete require admin and return HTTP shapes without echoing secrets', async () => {
 	const { sqlite, invoke, connectGithubUser, read } = createHarness()
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(
-		createActor(['user']),
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed(createActor(['user'])),
 	)
 	expect((await invoke(saveGithubBody)).status).toBe(403)
 

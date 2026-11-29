@@ -43,7 +43,9 @@ import {
 	type PackageCollaboratorSubjectType,
 } from '#universal/package-collaborators.ts'
 
-type AppUser = NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+type AppUser = NonNullable<
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+>
 
 export type CollaboratorsScope = {
 	ctx: CapabilityContext
@@ -79,13 +81,17 @@ export const loadCollaboratorsScope = Effect.fn(
 	unknown
 > {
 	const { env, user } = input
-	const binding = yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, input.username)
+	const binding = yield* loadOrgBindingForSlug(
+		env.APP_DB,
+		user.mcpUser.userId,
+		input.username,
+	)
 	if (!binding) return { kind: 'not_found' as const }
 	const savedPackage = yield* resolveSavedPackage({
-				db: env.APP_DB,
-				userId: binding.org.id,
-				packageIdOrKodyId: input.kodyId.trim(),
-			})
+		db: env.APP_DB,
+		userId: binding.org.id,
+		packageIdOrKodyId: input.kodyId.trim(),
+	})
 	if (!savedPackage) return { kind: 'not_found' as const }
 	const callerContext = createMcpCallerContext({
 		baseUrl: getAppBaseUrl({ env, requestUrl: input.request.url }),
@@ -96,9 +102,9 @@ export const loadCollaboratorsScope = Effect.fn(
 	})
 	if (!callerContext.request) return { kind: 'not_found' as const }
 	const access = yield* computeEffectivePermissions({
-				env,
-				request: callerContext.request!,
-			})
+		env,
+		request: callerContext.request!,
+	})
 	const resource = packageResource({
 		id: savedPackage.id,
 		userId: savedPackage.userId,
@@ -139,16 +145,13 @@ const buildCollaboratorsView = Effect.fn(
 	const [listed, invites, profileOptions] = yield* Effect.all(
 		[
 			listPackageCollaborators(target),
-			scope.personal
-				? listPendingPackageInvites(target)
-				: Effect.succeed([]),
-			viewerId &&
-			(yield* isProfilesEnabledFor(db, viewerId, scope.org.id))
+			scope.personal ? listPendingPackageInvites(target) : Effect.succeed([]),
+			viewerId && (yield* isProfilesEnabledFor(db, viewerId, scope.org.id))
 				? listGrantableProfiles({
-								db,
-								orgId: scope.org.id,
-								actingUserId: viewerId,
-							})
+						db,
+						orgId: scope.org.id,
+						actingUserId: viewerId,
+					})
 				: Effect.succeed(null),
 		],
 		{ concurrency: 'unbounded' },
@@ -158,14 +161,14 @@ const buildCollaboratorsView = Effect.fn(
 		? yield* computeEffectivePermissions({ env: scope.ctx.env, request })
 		: null
 	const described = yield* describeCollaboratorUnmappableCredentials({
-				env: scope.ctx.env,
-				orgId: scope.org.id,
-				packageId: scope.savedPackage.id,
-				packageName: scope.savedPackage.name,
-				collaborators: listed.collaborators,
-				viewerIsOwner: access ? hasOwnerAuthority(access) : false,
-				request,
-			})
+		env: scope.ctx.env,
+		orgId: scope.org.id,
+		packageId: scope.savedPackage.id,
+		packageName: scope.savedPackage.name,
+		collaborators: listed.collaborators,
+		viewerIsOwner: access ? hasOwnerAuthority(access) : false,
+		request,
+	})
 	return {
 		ok: true as const,
 		package: scope.savedPackage,
@@ -237,19 +240,19 @@ export function grantPackageCollaborator(
 				input.subjectId,
 			)
 			const { warnings } = yield* setPackageCollaboratorAccess(
-						{
-							package_id: savedPackage.id,
-							...subject,
-							...presetOrPermissionsArgs(input),
-							...(input.allowUnmappableCredentialChanges === undefined
-								? {}
-								: {
-										allow_changes_despite_unmappable_credentials:
-											input.allowUnmappableCredentialChanges,
-									}),
-						},
-						ctx,
-					)
+				{
+					package_id: savedPackage.id,
+					...subject,
+					...presetOrPermissionsArgs(input),
+					...(input.allowUnmappableCredentialChanges === undefined
+						? {}
+						: {
+								allow_changes_despite_unmappable_credentials:
+									input.allowUnmappableCredentialChanges,
+							}),
+				},
+				ctx,
+			)
 			return { warnings }
 		}),
 	)
@@ -298,9 +301,9 @@ export function revokePackageCollaborator(
 		input,
 		Effect.fnUntraced(function* ({ ctx, savedPackage }) {
 			yield* packageCollaboratorRemoveCapability.handler(
-						{ package_id: savedPackage.id, grant_id: input.grantId },
-						ctx,
-					)
+				{ package_id: savedPackage.id, grant_id: input.grantId },
+				ctx,
+			)
 		}),
 	)
 }
@@ -333,15 +336,15 @@ export function createPackageCollaboratorInvite(
 		Effect.fnUntraced(function* (scope) {
 			yield* requirePersonalOrg(scope)
 			const created = yield* inviteCreateCapability.handler(
-						{
-							kind: 'grant',
-							...readPackageCollaboratorInvitee(input.invitee),
-							resource_type: 'package',
-							resource_id: scope.savedPackage.id,
-							...presetOrPermissionsArgs(input),
-						},
-						scope.ctx,
-					)
+				{
+					kind: 'grant',
+					...readPackageCollaboratorInvitee(input.invitee),
+					resource_type: 'package',
+					resource_id: scope.savedPackage.id,
+					...presetOrPermissionsArgs(input),
+				},
+				scope.ctx,
+			)
 			return {
 				invite: {
 					id: created.invite.id,
@@ -367,10 +370,10 @@ export function revokePackageCollaboratorInvite(
 		Effect.fnUntraced(function* (scope) {
 			yield* requirePersonalOrg(scope)
 			const invite = yield* getInviteById({
-						db: scope.ctx.env.APP_DB,
-						orgId: scope.org.id,
-						inviteId: input.inviteId,
-					})
+				db: scope.ctx.env.APP_DB,
+				orgId: scope.org.id,
+				inviteId: input.inviteId,
+			})
 			if (
 				!invite ||
 				invite.kind !== 'grant' ||

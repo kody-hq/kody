@@ -32,7 +32,7 @@ import {
 
 type EmailMutationContext = {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	/** Present on website mutations; used only for the audit IP. */
 	request?: Request
 	messageId: string
@@ -51,19 +51,19 @@ export const deleteAccountEmailMessage = Effect.fn(
 		user: user.mcpUser,
 	})
 	const message = yield* authorizeEmailMessageChange({
-				env,
-				request: user.request,
-				ownerId,
-				messageId,
-				permission: 'email:delete',
-			})
+		env,
+		request: user.request,
+		ownerId,
+		messageId,
+		permission: 'email:delete',
+	})
 	const deleted = message
 		? yield* deleteEmailMessage({
-						env,
-						db: env.APP_DB,
-						userId: ownerId,
-						messageId,
-					})
+				env,
+				db: env.APP_DB,
+				userId: ownerId,
+				messageId,
+			})
 		: false
 	if (!deleted) {
 		return operationResult(
@@ -126,37 +126,37 @@ export const classifyAccountEmailMessage = Effect.fn(
 			403,
 		)
 	const message = yield* authorizeEmailMessageChange({
-				env,
-				request: user.request,
-				ownerId,
-				messageId,
-				permission: 'email:write',
-			})
+		env,
+		request: user.request,
+		ownerId,
+		messageId,
+		permission: 'email:write',
+	})
 	const updated = message
 		? yield* setEmailMessageClassification({
-						env,
-						db: env.APP_DB,
-						userId: ownerId,
-						messageId,
-						...(classification === undefined
-							? {}
-							: {
-									classification,
-									classificationReason:
-										manualEmailClassificationReason(classification),
-								}),
-						archived,
-					})
+				env,
+				db: env.APP_DB,
+				userId: ownerId,
+				messageId,
+				...(classification === undefined
+					? {}
+					: {
+							classification,
+							classificationReason:
+								manualEmailClassificationReason(classification),
+						}),
+				archived,
+			})
 		: false
 	yield* auditUserEmailMessageTriage({
-				env,
-				actorEmail: user.email,
-				path: '/account/email',
-				ip: request ? getRequestIp(request) : null,
-				result: updated ? 'success' : 'failure',
-				change: { messageId, classification, archived },
-				outcome: updated ? undefined : 'not_found',
-			})
+		env,
+		actorEmail: user.email,
+		path: '/account/email',
+		ip: request ? getRequestIp(request) : null,
+		result: updated ? 'success' : 'failure',
+		change: { messageId, classification, archived },
+		outcome: updated ? undefined : 'not_found',
+	})
 	if (!updated) {
 		return operationResult(
 			{
@@ -201,10 +201,10 @@ export const blockAccountEmailSender = Effect.fn(
 			403,
 		)
 	const message = yield* getOwnerEmailMessageById({
-				env,
-				ownerId,
-				messageId,
-			})
+		env,
+		ownerId,
+		messageId,
+	})
 	const address =
 		message?.direction === 'inbound' && message.fromAddress
 			? normalizeEmailAddress(message.fromAddress)
@@ -222,23 +222,23 @@ export const blockAccountEmailSender = Effect.fn(
 	}
 	return yield* Effect.gen(function* () {
 		const rule = yield* upsertEmailSenderRule({
-					db: env.APP_DB,
-					userId: ownerId,
-					kind: 'address',
-					value: address,
-					effect: 'block',
-					note: `Blocked after marking message ${messageId} as spam.`,
-				})
+			db: env.APP_DB,
+			userId: ownerId,
+			kind: 'address',
+			value: address,
+			effect: 'block',
+			note: `Blocked after marking message ${messageId} as spam.`,
+		})
 		yield* logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'account',
-				action: 'emailSenderRuleSet',
-				result: 'success',
-				email: user.email,
-				ip: request ? (getRequestIp(request) ?? undefined) : undefined,
-				path: '/account/email',
-				reason: `rule_id=${rule.id};kind=${rule.kind};effect=${rule.effect};target_message_id=${messageId}`,
-			})
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'emailSenderRuleSet',
+			result: 'success',
+			email: user.email,
+			ip: request ? (getRequestIp(request) ?? undefined) : undefined,
+			path: '/account/email',
+			reason: `rule_id=${rule.id};kind=${rule.kind};effect=${rule.effect};target_message_id=${messageId}`,
+		})
 		return operationResult({
 			ok: true as const,
 			messageId,
@@ -269,11 +269,11 @@ export const resumeAccountOutboundDelivery = Effect.fn(
 )(function* ({ env, user }: Omit<EmailMutationContext, 'messageId'>) {
 	yield* authorize({ env, request: user.request }, 'email:write')
 	yield* clearOutboundDeliveryPause({
-				db: env.APP_DB,
-				ownerId: ownerIdFromCaller({
-					request: user.request,
-					user: user.mcpUser,
-				}),
-			})
+		db: env.APP_DB,
+		ownerId: ownerIdFromCaller({
+			request: user.request,
+			user: user.mcpUser,
+		}),
+	})
 	return operationResult({ ok: true as const })
 })

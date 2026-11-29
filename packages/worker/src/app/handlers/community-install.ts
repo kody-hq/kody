@@ -72,9 +72,9 @@ export const installWebsiteCommunityPackage = Effect.fn(
 			400,
 		)
 	const listing = yield* getCommunityListingById(env.APP_DB, {
-				listingId: listingId,
-				includeDelisted: false,
-			})
+		listingId: listingId,
+		includeDelisted: false,
+	})
 	if (!listing) {
 		return installResult(
 			{ ok: false as const, error: 'Catalog entry not found.' as const },
@@ -96,11 +96,11 @@ export const installWebsiteCommunityPackage = Effect.fn(
 
 	return yield* Effect.gen(function* () {
 		const installOwner = yield* resolveCommunityInstallOwner({
-					env,
-					request,
-					user,
-					orgSlug: parsed.data.org,
-				})
+			env,
+			request,
+			user,
+			orgSlug: parsed.data.org,
+		})
 		if (!installOwner.ok) {
 			return installResult(
 				{ ok: false as const, error: installOwner.error },
@@ -110,7 +110,10 @@ export const installWebsiteCommunityPackage = Effect.fn(
 		// Only the body `org` picks another org; URL params and the last-org
 		// cookie never redirect an install away from the personal org.
 		const installOwnerId = installOwner.ownerId
-		const expectedPackageScope = yield* getPackageScopeByUserId(env.APP_DB, installOwnerId)
+		const expectedPackageScope = yield* getPackageScopeByUserId(
+			env.APP_DB,
+			installOwnerId,
+		)
 		let expectedPinnedCommit = listing.pinnedCommit
 		if (listing.sourceId) {
 			const [source, isStarter] = yield* Effect.all(
@@ -139,25 +142,25 @@ export const installWebsiteCommunityPackage = Effect.fn(
 			}
 		}
 		const result = yield* installCommunityListing({
-					env,
-					baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
-					userId: installOwnerId,
-					followerOrgId: installOwnerId,
-					creatorUserId: user.mcpUser.userId,
-					userEmail: entitlementEmailForOwner(
-						{ user: { ...user.mcpUser, email: user.email } },
-						installOwnerId,
-					),
-					expectedPackageScope,
-					listingId: listing.id,
-					kodyId: parsed.data.kody_id,
-					// Bind the install to origin HEAD (the commit the fork copies)
-					// so a concurrent push cannot activate content the user never saw.
-					expectedPinnedCommit,
-					// Search-index upsert can run after the install response; without
-					// waitUntil it stretches one-click / onboarding latency.
-					waitUntil,
-				})
+			env,
+			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
+			userId: installOwnerId,
+			followerOrgId: installOwnerId,
+			creatorUserId: user.mcpUser.userId,
+			userEmail: entitlementEmailForOwner(
+				{ user: { ...user.mcpUser, email: user.email } },
+				installOwnerId,
+			),
+			expectedPackageScope,
+			listingId: listing.id,
+			kodyId: parsed.data.kody_id,
+			// Bind the install to origin HEAD (the commit the fork copies)
+			// so a concurrent push cannot activate content the user never saw.
+			expectedPinnedCommit,
+			// Search-index upsert can run after the install response; without
+			// waitUntil it stretches one-click / onboarding latency.
+			waitUntil,
+		})
 		return installResultPayload(result)
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -197,23 +200,23 @@ export const installWebsitePrivatePackageFork = Effect.fn(
 		404,
 	)
 	const sourcePackage = yield* resolvePackageForkSource(env, {
-				ownerHandle: input.ownerHandle,
-				kodyId: input.kodyId,
-			})
+		ownerHandle: input.ownerHandle,
+		kodyId: input.kodyId,
+	})
 	if (!sourcePackage) return notFound
 	const readable = yield* loadReadablePrivateForkSource({
-				env,
-				reader: user.mcpUser,
-				sourcePackage,
-			})
+		env,
+		reader: user.mcpUser,
+		sourcePackage,
+	})
 	if (!readable) return notFound
 	return yield* Effect.gen(function* () {
 		const installOwner = yield* resolveCommunityInstallOwner({
-					env,
-					request,
-					user,
-					orgSlug: parsed.data.org,
-				})
+			env,
+			request,
+			user,
+			orgSlug: parsed.data.org,
+		})
 		if (!installOwner.ok) {
 			return installResult(
 				{ ok: false as const, error: installOwner.error },
@@ -221,23 +224,26 @@ export const installWebsitePrivatePackageFork = Effect.fn(
 			)
 		}
 		const installOwnerId = installOwner.ownerId
-		const expectedPackageScope = yield* getPackageScopeByUserId(env.APP_DB, installOwnerId)
+		const expectedPackageScope = yield* getPackageScopeByUserId(
+			env.APP_DB,
+			installOwnerId,
+		)
 		const result = yield* installPrivatePackageFork({
-					env,
-					baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
-					userId: installOwnerId,
-					followerOrgId: installOwnerId,
-					creatorUserId: user.mcpUser.userId,
-					userEmail: entitlementEmailForOwner(
-						{ user: { ...user.mcpUser, email: user.email } },
-						installOwnerId,
-					),
-					expectedPackageScope,
-					sourcePackage,
-					reader: user.mcpUser,
-					kodyId: parsed.data.kody_id,
-					waitUntil,
-				})
+			env,
+			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
+			userId: installOwnerId,
+			followerOrgId: installOwnerId,
+			creatorUserId: user.mcpUser.userId,
+			userEmail: entitlementEmailForOwner(
+				{ user: { ...user.mcpUser, email: user.email } },
+				installOwnerId,
+			),
+			expectedPackageScope,
+			sourcePackage,
+			reader: user.mcpUser,
+			kodyId: parsed.data.kody_id,
+			waitUntil,
+		})
 		return installResultPayload(result)
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -257,7 +263,7 @@ export const installWebsitePrivatePackageFork = Effect.fn(
 })
 
 function installResultPayload(
-	result: Awaited<ReturnType<typeof installCommunityListing>>,
+	result: Effect.Success<ReturnType<typeof installCommunityListing>>,
 ) {
 	if (result.status === 'adaptation_required') {
 		return installResult({

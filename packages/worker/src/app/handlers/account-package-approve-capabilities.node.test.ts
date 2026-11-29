@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -27,15 +28,30 @@ vi.mock('#app/page-auth.ts', () => ({
 		mockModule.requireAuthenticatedPageUser(...args),
 }))
 vi.mock('#app/package-viewer-access.ts', () => ({
-	viewerCanManageSavedPackage: vi.fn(async () => true),
-	viewerCanReadSavedPackage: vi.fn(async () => true),
+	viewerCanManageSavedPackage: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => true,
+			catch: (error) => error as never,
+		}),
+	),
+	viewerCanReadSavedPackage: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => true,
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#worker/orgs/repo.ts', () => ({
-	loadOrgBindingForOrg: vi.fn(async () => ({
-		org: { id: ownerIdFromStored('user-1'), slug: 'kentcdodds' },
-		role: 'owner' as const,
-	})),
+	loadOrgBindingForOrg: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => ({
+				org: { id: ownerIdFromStored('user-1'), slug: 'kentcdodds' },
+				role: 'owner' as const,
+			}),
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -89,12 +105,14 @@ const user = {
 }
 
 test('legacy package approval links redirect and the canonical owner URL renders', async () => {
-	mockModule.requireAuthenticatedPageUser.mockResolvedValue(user)
-	mockModule.getSavedPackageByIdInAnyOrg.mockResolvedValue({
-		id: 'pkg-1',
-		userId: ownerIdFromStored('user-1'),
-		kodyId: 'github-triage',
-	})
+	mockModule.requireAuthenticatedPageUser.mockReturnValue(Effect.succeed(user))
+	mockModule.getSavedPackageByIdInAnyOrg.mockReturnValue(
+		Effect.succeed({
+			id: 'pkg-1',
+			userId: ownerIdFromStored('user-1'),
+			kodyId: 'github-triage',
+		}),
+	)
 	native.env = {
 		APP_DB: {},
 		COOKIE_SECRET: 'test-cookie-secret-0123456789abcdef0123456789',
@@ -127,28 +145,34 @@ test('legacy package approval links redirect and the canonical owner URL renders
 				search: '?fingerprint=abc1234',
 			},
 		})
-	mockModule.loadAccountPackageApproveCapabilitiesData.mockResolvedValue({
-		ok: true,
-		package: ownerPackage,
-	})
+	mockModule.loadAccountPackageApproveCapabilitiesData.mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			package: ownerPackage,
+		}),
+	)
 
-	mockModule.loadPackagePage.mockResolvedValue({
-		kind: 'page',
-		viewerIsOwner: true,
-		viewerCanManage: false,
-		ownerPackage,
-	})
+	mockModule.loadPackagePage.mockReturnValue(
+		Effect.succeed({
+			kind: 'page',
+			viewerIsOwner: true,
+			viewerCanManage: false,
+			ownerPackage,
+		}),
+	)
 	await expect(requestApproval()).rejects.toMatchObject({ isNotFound: true })
 	expect(
 		mockModule.loadAccountPackageApproveCapabilitiesData,
 	).not.toHaveBeenCalled()
 
-	mockModule.loadPackagePage.mockResolvedValue({
-		kind: 'page',
-		viewerIsOwner: true,
-		viewerCanManage: true,
-		ownerPackage,
-	})
+	mockModule.loadPackagePage.mockReturnValue(
+		Effect.succeed({
+			kind: 'page',
+			viewerIsOwner: true,
+			viewerCanManage: true,
+			ownerPackage,
+		}),
+	)
 	const canonical = await requestApproval()
 	expect(canonical.payload.ok).toBe(true)
 	expect(mockModule.requireAuthenticatedPageUser).toHaveBeenLastCalledWith(
@@ -181,11 +205,13 @@ test('legacy package approval links redirect and the canonical owner URL renders
 })
 
 test('capability review preserves the review fingerprint across a canonical rename', async () => {
-	mockModule.requireAuthenticatedPageUser.mockResolvedValue(user)
-	mockModule.loadPackagePage.mockResolvedValue({
-		kind: 'redirect',
-		to: '/@team/new-name',
-	})
+	mockModule.requireAuthenticatedPageUser.mockReturnValue(Effect.succeed(user))
+	mockModule.loadPackagePage.mockReturnValue(
+		Effect.succeed({
+			kind: 'redirect',
+			to: '/@team/new-name',
+		}),
+	)
 	await expect(
 		loadCapabilityReview({
 			data: {

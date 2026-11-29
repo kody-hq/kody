@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 /**
  * Profile package list is filtered by the viewer's real org access: personal
  * org id (not person id), canSeeResource for owners/members/grants, and
@@ -179,45 +181,49 @@ async function loadAs(
 	env: Env,
 	viewer: { personId: string; username: string } | null,
 ) {
-	mocks.readAuthenticatedAppUser.mockResolvedValue(
-		viewer
-			? {
-					username: viewer.username,
-					mcpUser: {
-						userId: personIdFromStored(viewer.personId),
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(
+			viewer
+				? {
 						username: viewer.username,
-						personalOrgId: ownerIdFromStored(
-							viewer.personId === ownerPersonId
-								? ownerOrgId
-								: viewer.personId === grantPersonId
-									? grantOrgId
-									: viewer.personId === billingPersonId
-										? billingOrgId
-										: otherOrgId,
-						),
-					},
-				}
-			: null,
+						mcpUser: {
+							userId: personIdFromStored(viewer.personId),
+							username: viewer.username,
+							personalOrgId: ownerIdFromStored(
+								viewer.personId === ownerPersonId
+									? ownerOrgId
+									: viewer.personId === grantPersonId
+										? grantOrgId
+										: viewer.personId === billingPersonId
+											? billingOrgId
+											: otherOrgId,
+							),
+						},
+					}
+				: null,
+		),
 	)
-	return loadProfileData(
-		env,
-		new Request('https://example.com/@owner'),
-		'owner',
-		undefined,
-		{
-			query: '',
-		},
+	return runEdge(
+		loadProfileData(
+			env,
+			new Request('https://example.com/@owner'),
+			'owner',
+			undefined,
+			{
+				query: '',
+			},
+		),
 	)
 }
 
 function packageIds(
-	data: Awaited<ReturnType<typeof loadProfileData>>,
+	data: Effect.Success<ReturnType<typeof loadProfileData>>,
 ): Array<string> {
 	return (data?.packages ?? []).map((pkg) => pkg.kodyId).sort()
 }
 
 function packagePayload(
-	data: Awaited<ReturnType<typeof loadProfileData>>,
+	data: Effect.Success<ReturnType<typeof loadProfileData>>,
 ): Array<{ kodyId: string; isPrivate?: boolean }> {
 	return (data?.packages ?? []).map((pkg) => ({
 		kodyId: pkg.kodyId,

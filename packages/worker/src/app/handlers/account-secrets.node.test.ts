@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as AllowedHosts from '#mcp/secrets/allowed-hosts.ts'
@@ -20,46 +21,38 @@ import { expect, test, vi } from 'vitest'
 const mockModule = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn<
 		typeof authenticatedUserModule.readAuthenticatedAppUser
-	>(async () => ({
-		sessionUserId: '42',
-		userId: 42,
-		username: 'test-user',
-		email: 'user@example.com',
-		emailVerified: true,
-		emailVerificationDelivery: null,
-		displayName: 'user',
-		roles: ['user'],
-		permissions: [],
-		artifactOwnerIds: [],
-		mcpUser: {
-			userId: personIdFromStored('stable-user-1'),
+	>(() =>
+		Effect.succeed({
+			sessionUserId: '42',
+			userId: 42,
+			username: 'test-user',
 			email: 'user@example.com',
+			emailVerified: true,
+			emailVerificationDelivery: null,
 			displayName: 'user',
-		},
-		request: sessionRequestContext('stable-user-1'),
-	})),
-	readAuthSessionResult: async () => ({ session: null, setCookie: null }),
-	saveSecret: vi.fn<typeof secretsService.saveSecret>(async () => ({
-		name: 'githubAccessToken',
-		scope: 'user',
-		description: '',
-		packageId: null,
-		allowedHosts: [],
-		allowedPackages: [],
-		placement: null,
-		disconnected: false,
-		createdAt: new Date(0).toISOString(),
-		updatedAt: new Date(0).toISOString(),
-		expiresAt: null,
-		ttlMs: null,
-	})),
-	setSecretAllowedHosts: vi.fn<typeof secretsService.setSecretAllowedHosts>(
-		async (input) => ({
-			name: input.name,
-			scope: input.scope,
+			roles: ['user'],
+			permissions: [],
+			artifactOwnerIds: [],
+			mcpUser: {
+				userId: personIdFromStored('stable-user-1'),
+				email: 'user@example.com',
+				displayName: 'user',
+			},
+			request: sessionRequestContext('stable-user-1'),
+		}),
+	),
+	readAuthSessionResult: () =>
+		Effect.tryPromise({
+			try: async () => ({ session: null, setCookie: null }),
+			catch: (error) => error as never,
+		}),
+	saveSecret: vi.fn<typeof secretsService.saveSecret>(() =>
+		Effect.succeed({
+			name: 'githubAccessToken',
+			scope: 'user',
 			description: '',
 			packageId: null,
-			allowedHosts: input.allowedHosts,
+			allowedHosts: [],
 			allowedPackages: [],
 			placement: null,
 			disconnected: false,
@@ -69,14 +62,14 @@ const mockModule = vi.hoisted(() => ({
 			ttlMs: null,
 		}),
 	),
-	setSecretsAllowedHosts: vi.fn<typeof secretsService.setSecretsAllowedHosts>(
-		async (input) =>
-			input.updates.map((update) => ({
-				name: update.name,
+	setSecretAllowedHosts: vi.fn<typeof secretsService.setSecretAllowedHosts>(
+		(input) =>
+			Effect.succeed({
+				name: input.name,
 				scope: input.scope,
 				description: '',
 				packageId: null,
-				allowedHosts: update.allowedHosts,
+				allowedHosts: input.allowedHosts,
 				allowedPackages: [],
 				placement: null,
 				disconnected: false,
@@ -84,7 +77,26 @@ const mockModule = vi.hoisted(() => ({
 				updatedAt: new Date(0).toISOString(),
 				expiresAt: null,
 				ttlMs: null,
-			})),
+			}),
+	),
+	setSecretsAllowedHosts: vi.fn<typeof secretsService.setSecretsAllowedHosts>(
+		(input) =>
+			Effect.succeed(
+				input.updates.map((update) => ({
+					name: update.name,
+					scope: input.scope,
+					description: '',
+					packageId: null,
+					allowedHosts: update.allowedHosts,
+					allowedPackages: [],
+					placement: null,
+					disconnected: false,
+					createdAt: new Date(0).toISOString(),
+					updatedAt: new Date(0).toISOString(),
+					expiresAt: null,
+					ttlMs: null,
+				})),
+			),
 	),
 	buildSecretHostApprovalUrl: vi.fn<
 		typeof HostApproval.buildSecretHostApprovalUrl
@@ -94,188 +106,212 @@ const mockModule = vi.hoisted(() => ({
 	),
 	listSavedPackagesByUserId: vi.fn<
 		typeof packageRepo.listSavedPackagesByUserId
-	>(async () => []),
-	listSecrets: vi.fn<typeof secretsService.listSecrets>(async () => []),
+	>(() => Effect.succeed([])),
+	listSecrets: vi.fn<typeof secretsService.listSecrets>(() =>
+		Effect.succeed([]),
+	),
 	listPackageSecretsByPackageIds: vi.fn<
 		typeof secretsService.listPackageSecretsByPackageIds
-	>(async () => new Map()),
-	resolveSecret: vi.fn<typeof secretsService.resolveSecret>(async () => ({
-		credentialId: null,
-		found: false,
-		value: null,
-		scope: null,
-		allowedHosts: [],
-		allowedPackages: [],
-		placement: null,
-	})),
-	deleteSecret: vi.fn<typeof secretsService.deleteSecret>(async () => false),
-	renameSecret: vi.fn<typeof secretsService.renameSecret>(async (input) => ({
-		name: input.toName,
-		scope: input.scope,
-		description: '',
-		packageId: null,
-		allowedHosts: [],
-		allowedPackages: [],
-		placement: null,
-		disconnected: false,
-		createdAt: new Date(0).toISOString(),
-		updatedAt: new Date(0).toISOString(),
-		expiresAt: null,
-		ttlMs: null,
-	})),
-	findSecret: vi.fn<typeof secretsService.findSecret>(async () => ({
-		found: true,
-		credentialId: 'cred-saved',
-		scope: 'user',
-		allowedHosts: [],
-		allowedPackages: [],
-		placement: null,
-	})),
-	updateCredentialFields: vi.fn<typeof CredentialFields.updateCredentialFields>(
-		async () => ({}) as never,
+	>(() => Effect.succeed(new Map())),
+	resolveSecret: vi.fn<typeof secretsService.resolveSecret>(() =>
+		Effect.succeed({
+			credentialId: null,
+			found: false,
+			value: null,
+			scope: null,
+			allowedHosts: [],
+			allowedPackages: [],
+			placement: null,
+			placementOrigin: null,
+		}),
 	),
-	readStoredCredentialPlacement: vi.fn<
-		typeof CredentialFields.readStoredCredentialPlacement
-	>(async () => null),
-	setSecretAllowedPackages: vi.fn<
-		typeof secretsService.setSecretAllowedPackages
-	>(async (input) => ({
-		name: input.name,
-		scope: input.scope,
-		description: '',
-		packageId: null,
-		allowedHosts: [],
-		allowedPackages: input.allowedPackages,
-		placement: null,
-		disconnected: false,
-		createdAt: new Date(0).toISOString(),
-		updatedAt: new Date(0).toISOString(),
-		expiresAt: null,
-		ttlMs: null,
-	})),
-	setSecretsAllowedPackages: vi.fn<
-		typeof secretsService.setSecretsAllowedPackages
-	>(async (input) =>
-		input.updates.map((update) => ({
-			name: update.name,
+	deleteSecret: vi.fn<typeof secretsService.deleteSecret>(() =>
+		Effect.succeed(false),
+	),
+	renameSecret: vi.fn<typeof secretsService.renameSecret>((input) =>
+		Effect.succeed({
+			name: input.toName,
 			scope: input.scope,
 			description: '',
 			packageId: null,
 			allowedHosts: [],
-			allowedPackages: update.allowedPackages,
+			allowedPackages: [],
 			placement: null,
 			disconnected: false,
 			createdAt: new Date(0).toISOString(),
 			updatedAt: new Date(0).toISOString(),
 			expiresAt: null,
 			ttlMs: null,
-		})),
+		}),
+	),
+	findSecret: vi.fn<typeof secretsService.findSecret>(() =>
+		Effect.succeed({
+			found: true,
+			credentialId: 'cred-saved',
+			scope: 'user',
+			allowedHosts: [],
+			allowedPackages: [],
+			placement: null,
+			placementOrigin: null,
+		}),
+	),
+	updateCredentialFields: vi.fn<typeof CredentialFields.updateCredentialFields>(
+		() => Effect.succeed({} as never),
+	),
+	readStoredCredentialPlacement: vi.fn<
+		typeof CredentialFields.readStoredCredentialPlacement
+	>(() => Effect.succeed(null)),
+	setSecretAllowedPackages: vi.fn<
+		typeof secretsService.setSecretAllowedPackages
+	>((input) =>
+		Effect.succeed({
+			name: input.name,
+			scope: input.scope,
+			description: '',
+			packageId: null,
+			allowedHosts: [],
+			allowedPackages: input.allowedPackages,
+			placement: null,
+			disconnected: false,
+			createdAt: new Date(0).toISOString(),
+			updatedAt: new Date(0).toISOString(),
+			expiresAt: null,
+			ttlMs: null,
+		}),
+	),
+	setSecretsAllowedPackages: vi.fn<
+		typeof secretsService.setSecretsAllowedPackages
+	>((input) =>
+		Effect.succeed(
+			input.updates.map((update) => ({
+				name: update.name,
+				scope: input.scope,
+				description: '',
+				packageId: null,
+				allowedHosts: [],
+				allowedPackages: update.allowedPackages,
+				placement: null,
+				disconnected: false,
+				createdAt: new Date(0).toISOString(),
+				updatedAt: new Date(0).toISOString(),
+				expiresAt: null,
+				ttlMs: null,
+			})),
+		),
 	),
 	upsertIntegration: vi.fn<typeof IntegrationsService.upsertIntegration>(
-		async (input) => ({
-			...input.config,
-			name: String(input.config.name).toLowerCase(),
-		}),
+		(input) =>
+			Effect.succeed({
+				...input.config,
+				name: String(input.config.name).toLowerCase(),
+			}),
 	),
 	upsertOauthAppWithoutConnection: vi.fn<
 		typeof IntegrationsService.upsertOauthAppWithoutConnection
-	>(async (input) => ({
-		userId: ownerIdFromStored('stable-user-1'),
-		slug: String(input.config.name).toLowerCase().replace(/\s+/g, '-'),
-		provider:
-			String(input.config.name)
-				.toLowerCase()
-				.replace(/\s+/g, '-')
-				.split('-')[0] ?? '',
-		label: null,
-		clientId: input.config.clientId,
-		hasClientSecret: false,
-		tokenUrl: input.config.tokenUrl,
-		authorizeUrl: null,
-		deviceAuthorizationUrl: null,
-		apiBaseUrl: input.config.apiBaseUrl ?? null,
-		flow: input.config.flow,
-		usePkce: input.config.usePkce ?? null,
-		tokenExchangeStyle: input.config.tokenExchangeStyle ?? null,
-		scopeSeparator: null,
-		extraAuthorizeParams: {},
-		createdAt: new Date(0).toISOString(),
-		updatedAt: new Date(0).toISOString(),
-	})),
+	>((input) =>
+		Effect.succeed({
+			userId: ownerIdFromStored('stable-user-1'),
+			slug: String(input.config.name).toLowerCase().replace(/\s+/g, '-'),
+			provider:
+				String(input.config.name)
+					.toLowerCase()
+					.replace(/\s+/g, '-')
+					.split('-')[0] ?? '',
+			label: null,
+			clientId: input.config.clientId,
+			hasClientSecret: false,
+			tokenUrl: input.config.tokenUrl,
+			authorizeUrl: null,
+			deviceAuthorizationUrl: null,
+			apiBaseUrl: input.config.apiBaseUrl ?? null,
+			flow: input.config.flow,
+			usePkce: input.config.usePkce ?? null,
+			tokenExchangeStyle: input.config.tokenExchangeStyle ?? null,
+			scopeSeparator: null,
+			extraAuthorizeParams: {},
+			createdAt: new Date(0).toISOString(),
+			updatedAt: new Date(0).toISOString(),
+		}),
+	),
 	getAvailablePlatformApp: vi.fn<
 		typeof IntegrationsService.getAvailablePlatformApp
-	>(async () => null),
+	>(() => Effect.succeed(null)),
 	upsertPlatformIntegration: vi.fn<
 		typeof IntegrationsService.upsertPlatformIntegration
-	>(async (input) => ({
-		name: String(input.name ?? input.platformAppSlug).toLowerCase(),
-		tokenUrl: 'https://example.com/oauth/token',
-		flow: 'confidential',
-		clientId: 'platform-client-id',
-		platform: true,
-	})),
+	>((input) =>
+		Effect.succeed({
+			name: String(input.name ?? input.platformAppSlug).toLowerCase(),
+			tokenUrl: 'https://example.com/oauth/token',
+			flow: 'confidential',
+			clientId: 'platform-client-id',
+			platform: true,
+		}),
+	),
 	getPlatformOauthAppClientSecret: vi.fn<
 		typeof platformApps.getPlatformOauthAppClientSecret
-	>(async () => null),
+	>(() => Effect.succeed(null)),
 	dispatchIntegrationAuthSucceededSubscriptionEvents: vi.fn<
 		typeof packageSubscriptions.dispatchIntegrationAuthSucceededSubscriptionEvents
-	>(async () => []),
+	>(() => Effect.succeed([])),
 	persistIntegrationTokens: vi.fn<
 		typeof IntegrationsCredentials.persistIntegrationTokens
-	>(async () => undefined),
+	>(() => Effect.succeed(undefined)),
 	persistUserOauthAppClientSecret: vi.fn<
 		typeof IntegrationsCredentials.persistUserOauthAppClientSecret
-	>(async () => undefined),
+	>(() => Effect.succeed(undefined)),
 	resolveUserOauthAppClientSecret: vi.fn<
 		typeof IntegrationsCredentials.resolveUserOauthAppClientSecret
-	>(async () => null),
-	getOauthApp: vi.fn<typeof IntegrationsService.getOauthApp>(async () => null),
+	>(() => Effect.succeed(null)),
+	getOauthApp: vi.fn<typeof IntegrationsService.getOauthApp>(() =>
+		Effect.succeed(null),
+	),
 	findOauthAppForProviderSetup: vi.fn<
 		typeof IntegrationsService.findOauthAppForProviderSetup
-	>(async () => null),
+	>(() => Effect.succeed(null)),
 	getJoinedIntegration: vi.fn<typeof IntegrationsService.getJoinedIntegration>(
-		async (input) => {
-			const name = String(input.name).toLowerCase()
-			return {
-				lane: 'user',
-				app: {
-					userId: ownerIdFromStored('stable-user-1'),
-					slug: name,
-					provider: name,
-					label: null,
-					clientId: `${name}-client-id`,
-					hasClientSecret: false,
-					tokenUrl: 'https://example.com/oauth/token',
-					authorizeUrl: null,
-					deviceAuthorizationUrl: null,
-					apiBaseUrl: null,
-					flow: 'pkce',
-					usePkce: null,
-					tokenExchangeStyle: null,
-					scopeSeparator: null,
-					extraAuthorizeParams: {},
-					createdAt: new Date(0).toISOString(),
-					updatedAt: new Date(0).toISOString(),
-				},
-				connection: {
-					userId: ownerIdFromStored('stable-user-1'),
-					credentialId: 'cred-integration',
-					name,
-					appSlug: name,
-					platformAppSlug: null,
-					accountLabel: null,
-					description: '',
-					scopes: [],
-					requiredHosts: [],
-					usageMode: 'any',
-					allowedPackageIds: [],
-					connectedAt: null,
-					tokenRefreshedAt: null,
-					createdAt: new Date(0).toISOString(),
-					updatedAt: new Date(0).toISOString(),
-				},
-			}
-		},
+		(input) =>
+			Effect.sync(() => {
+				const name = String(input.name).toLowerCase()
+				return {
+					lane: 'user',
+					app: {
+						userId: ownerIdFromStored('stable-user-1'),
+						slug: name,
+						provider: name,
+						label: null,
+						clientId: `${name}-client-id`,
+						hasClientSecret: false,
+						tokenUrl: 'https://example.com/oauth/token',
+						authorizeUrl: null,
+						deviceAuthorizationUrl: null,
+						apiBaseUrl: null,
+						flow: 'pkce',
+						usePkce: null,
+						tokenExchangeStyle: null,
+						scopeSeparator: null,
+						extraAuthorizeParams: {},
+						createdAt: new Date(0).toISOString(),
+						updatedAt: new Date(0).toISOString(),
+					},
+					connection: {
+						userId: ownerIdFromStored('stable-user-1'),
+						credentialId: 'cred-integration',
+						name,
+						appSlug: name,
+						platformAppSlug: null,
+						accountLabel: null,
+						description: '',
+						scopes: [],
+						requiredHosts: [],
+						usageMode: 'any',
+						allowedPackageIds: [],
+						connectedAt: null,
+						tokenRefreshedAt: null,
+						createdAt: new Date(0).toISOString(),
+						updatedAt: new Date(0).toISOString(),
+					},
+				}
+			}),
 	),
 }))
 
@@ -336,7 +372,11 @@ vi.mock('#worker/credentials/credential-fields.ts', async (importOriginal) => {
 
 vi.mock('#worker/orgs/org-audit.ts', () => ({
 	orgAuditWriterFromRequest: () => ({ audit: 'writer' }),
-	recordOrgAuditEvent: async () => {},
+	recordOrgAuditEvent: () =>
+		Effect.tryPromise({
+			try: async () => {},
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/integrations/service.ts', async (importOriginal) => {
@@ -349,7 +389,11 @@ vi.mock('#worker/integrations/service.ts', async (importOriginal) => {
 		getJoinedIntegration: mockModule.getJoinedIntegration,
 		getOauthApp: mockModule.getOauthApp,
 		findOauthAppForProviderSetup: mockModule.findOauthAppForProviderSetup,
-		findOauthAppReusedByConfig: async () => null,
+		findOauthAppReusedByConfig: () =>
+			Effect.tryPromise({
+				try: async () => null,
+				catch: (error) => error as never,
+			}),
 		// Real scope validation so handler ordering tests exercise the actual
 		// allowlist semantics.
 		assertScopesAllowedForPlatformApp: actual.assertScopesAllowedForPlatformApp,
@@ -359,7 +403,12 @@ vi.mock('#worker/integrations/service.ts', async (importOriginal) => {
 vi.mock('#worker/integrations/package-subscriptions.ts', () => ({
 	dispatchIntegrationAuthSucceededSubscriptionEvents:
 		mockModule.dispatchIntegrationAuthSucceededSubscriptionEvents,
-	dispatchIntegrationAuthFailedSubscriptionEvents: vi.fn(async () => []),
+	dispatchIntegrationAuthFailedSubscriptionEvents: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => [],
+			catch: (error) => error as never,
+		}),
+	),
 	integrationAuthFailedTopic: 'integration.auth.failed',
 	integrationAuthSucceededTopic: 'integration.auth.succeeded',
 }))
@@ -380,8 +429,16 @@ vi.mock('#worker/integrations/credentials.ts', async (importOriginal) => {
 
 vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof IntegrationsRepo>()),
-	listOauthAppsByTokenEndpoint: async () => [],
-	recordIntegrationGrantedScopes: async () => {},
+	listOauthAppsByTokenEndpoint: () =>
+		Effect.tryPromise({
+			try: async () => [],
+			catch: (error) => error as never,
+		}),
+	recordIntegrationGrantedScopes: () =>
+		Effect.tryPromise({
+			try: async () => {},
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -435,9 +492,11 @@ function makeSecret(name: string, overrides: Record<string, unknown> = {}) {
 }
 
 function mockSecretsListing(secrets: Array<unknown>) {
-	mockModule.listSecrets.mockResolvedValue(secrets as never)
-	mockModule.listSavedPackagesByUserId.mockResolvedValue([])
-	mockModule.listPackageSecretsByPackageIds.mockResolvedValue(new Map())
+	mockModule.listSecrets.mockReturnValue(Effect.succeed(secrets as never))
+	mockModule.listSavedPackagesByUserId.mockReturnValue(Effect.succeed([]))
+	mockModule.listPackageSecretsByPackageIds.mockReturnValue(
+		Effect.succeed(new Map()),
+	)
 }
 
 test('save_oauth_app refuses a missing token URL, an unsafe token URL, or a missing client id', async () => {
@@ -665,10 +724,12 @@ test('connect oauth saves tokens via the secret store and persists app+connectio
 	)
 
 	const spotifyHosts = ['api.spotify.com', 'accounts.spotify.com']
-	mockModule.listSecrets.mockResolvedValueOnce([
-		makeSecret('spotifyAccessToken', { allowedHosts: spotifyHosts }),
-		makeSecret('spotifyRefreshToken', { allowedHosts: spotifyHosts }),
-	] as never)
+	mockModule.listSecrets.mockReturnValueOnce(
+		Effect.succeed([
+			makeSecret('spotifyAccessToken', { allowedHosts: spotifyHosts }),
+			makeSecret('spotifyRefreshToken', { allowedHosts: spotifyHosts }),
+		] as never),
+	)
 	mockModule.upsertIntegration.mockClear()
 	const spotifyReconnect = await call(
 		postRequest({
@@ -696,10 +757,12 @@ test('connect oauth saves tokens via the secret store and persists app+connectio
 		'fleet-api.prd.na.vn.cloud.tesla.com',
 		'fleet-auth.prd.vn.cloud.tesla.com',
 	]
-	mockModule.listSecrets.mockResolvedValueOnce([
-		makeSecret('teslaAccessToken', { allowedHosts: teslaHosts }),
-		makeSecret('teslaRefreshToken', { allowedHosts: teslaHosts }),
-	] as never)
+	mockModule.listSecrets.mockReturnValueOnce(
+		Effect.succeed([
+			makeSecret('teslaAccessToken', { allowedHosts: teslaHosts }),
+			makeSecret('teslaRefreshToken', { allowedHosts: teslaHosts }),
+		] as never),
+	)
 
 	const teslaResponse = await call(
 		postRequest({
@@ -758,15 +821,21 @@ test('connect oauth rejects invalid authorization metadata', async () => {
 })
 
 test('account secrets API loads selected secret values and deletes the selected user secret', async () => {
-	mockModule.listSecrets.mockResolvedValueOnce([
-		makeSecret('myApiKey', { description: 'API key' }),
-	] as never)
-	mockModule.listSavedPackagesByUserId.mockResolvedValueOnce([])
-	mockModule.listPackageSecretsByPackageIds.mockResolvedValueOnce(new Map())
-	mockModule.resolveSecret.mockResolvedValueOnce({
-		found: true,
-		value: 'seeded-secret-value',
-	} as never)
+	mockModule.listSecrets.mockReturnValueOnce(
+		Effect.succeed([
+			makeSecret('myApiKey', { description: 'API key' }),
+		] as never),
+	)
+	mockModule.listSavedPackagesByUserId.mockReturnValueOnce(Effect.succeed([]))
+	mockModule.listPackageSecretsByPackageIds.mockReturnValueOnce(
+		Effect.succeed(new Map()),
+	)
+	mockModule.resolveSecret.mockReturnValueOnce(
+		Effect.succeed({
+			found: true,
+			value: 'seeded-secret-value',
+		} as never),
+	)
 
 	const call = createHandler()
 	const getResponse = await call(getRequest('?selected=user::::myApiKey'))
@@ -790,10 +859,12 @@ test('account secrets API loads selected secret values and deletes the selected 
 		}),
 	)
 
-	mockModule.deleteSecret.mockResolvedValueOnce(true)
-	mockModule.listSavedPackagesByUserId.mockResolvedValueOnce([])
-	mockModule.listSecrets.mockResolvedValueOnce([])
-	mockModule.listPackageSecretsByPackageIds.mockResolvedValueOnce(new Map())
+	mockModule.deleteSecret.mockReturnValueOnce(Effect.succeed(true))
+	mockModule.listSavedPackagesByUserId.mockReturnValueOnce(Effect.succeed([]))
+	mockModule.listSecrets.mockReturnValueOnce(Effect.succeed([]))
+	mockModule.listPackageSecretsByPackageIds.mockReturnValueOnce(
+		Effect.succeed(new Map()),
+	)
 
 	const deleteResponse = await call(
 		postRequest({ action: 'delete', currentId: 'user::::myApiKey' }),
@@ -816,15 +887,19 @@ test('account secrets API loads selected secret values and deletes the selected 
 })
 
 test('account secrets save returns the new secret after a successful write', async () => {
-	mockModule.listSavedPackagesByUserId.mockResolvedValue([])
-	mockModule.listPackageSecretsByPackageIds.mockResolvedValue(new Map())
+	mockModule.listSavedPackagesByUserId.mockReturnValue(Effect.succeed([]))
+	mockModule.listPackageSecretsByPackageIds.mockReturnValue(
+		Effect.succeed(new Map()),
+	)
 	mockModule.listSecrets
-		.mockResolvedValueOnce([])
-		.mockResolvedValueOnce([makeSecret('newApiKey')])
-	mockModule.resolveSecret.mockResolvedValueOnce({
-		found: true,
-		value: 'fresh-secret',
-	} as never)
+		.mockReturnValueOnce(Effect.succeed([]))
+		.mockReturnValueOnce(Effect.succeed([makeSecret('newApiKey')]))
+	mockModule.resolveSecret.mockReturnValueOnce(
+		Effect.succeed({
+			found: true,
+			value: 'fresh-secret',
+		} as never),
+	)
 
 	const call = createHandler()
 	const response = await call(
@@ -874,8 +949,8 @@ test('account secrets save sets the provider from a creation link on org Keys on
 			}),
 		)
 
-	mockModule.updateCredentialFields.mockRejectedValueOnce(
-		new Error('credential provider update failed'),
+	mockModule.updateCredentialFields.mockReturnValueOnce(
+		Effect.fail(new Error('credential provider update failed')),
 	)
 	const linkFailed = await save({ scope: 'user', provider: 'resend' })
 	expect(linkFailed.status).toBe(200)
@@ -909,24 +984,26 @@ test('account secrets save sets the provider from a creation link on org Keys on
 	expect((await save({ scope: 'user' })).status).toBe(200)
 	expect((await save({ scope: 'user', provider: null })).status).toBe(200)
 	expect(mockModule.updateCredentialFields).not.toHaveBeenCalled()
-	mockModule.listSavedPackagesByUserId.mockResolvedValueOnce([
-		{
-			id: 'pkg-1',
-			userId: ownerIdFromStored('stable-user-1'),
-			name: '@kentcdodds/mailer',
-			kodyId: 'mailer',
-			description: '',
-			tags: [],
-			searchText: null,
-			sourceId: 'source-1',
-			hasApp: false,
-			hidden: false,
-			isPrivate: false,
-			isInternetVisible: false,
-			createdAt: epoch,
-			updatedAt: epoch,
-		},
-	] as never)
+	mockModule.listSavedPackagesByUserId.mockReturnValueOnce(
+		Effect.succeed([
+			{
+				id: 'pkg-1',
+				userId: ownerIdFromStored('stable-user-1'),
+				name: '@kentcdodds/mailer',
+				kodyId: 'mailer',
+				description: '',
+				tags: [],
+				searchText: null,
+				sourceId: 'source-1',
+				hasApp: false,
+				hidden: false,
+				isPrivate: false,
+				isInternetVisible: false,
+				createdAt: epoch,
+				updatedAt: epoch,
+			},
+		] as never),
+	)
 	expect(
 		(await save({ scope: 'package', packageId: 'pkg-1', provider: 'resend' }))
 			.status,
@@ -1024,15 +1101,21 @@ test('account secrets save stores url, login, and signing credentials with their
 
 test('account secrets save clears an opt-in credential provider sent empty', async () => {
 	mockSecretsListing([makeSecret('webhook')])
-	mockModule.readStoredCredentialPlacement.mockResolvedValue({
-		id: 'cred-webhook',
-		kind: 'url',
-		allowedHosts: ['hooks.example.com'],
-		loginExchange: null,
-		provider: 'slack',
-		inject: { kind: 'header', name: 'Authorization', format: 'Bearer {value}' },
-		placement: null,
-	})
+	mockModule.readStoredCredentialPlacement.mockReturnValue(
+		Effect.succeed({
+			id: 'cred-webhook',
+			kind: 'url',
+			allowedHosts: ['hooks.example.com'],
+			loginExchange: null,
+			provider: 'slack',
+			inject: {
+				kind: 'header',
+				name: 'Authorization',
+				format: 'Bearer {value}',
+			},
+			placement: null,
+		}),
+	)
 	const save = (provider?: string) =>
 		createHandler()(
 			postRequest({
@@ -1060,8 +1143,8 @@ test('account secrets save clears an opt-in credential provider sent empty', asy
 			provider: 'slack',
 		})
 	} finally {
-		mockModule.readStoredCredentialPlacement.mockImplementation(
-			async () => null,
+		mockModule.readStoredCredentialPlacement.mockImplementation(() =>
+			Effect.succeed(null),
 		)
 	}
 })
@@ -1158,15 +1241,21 @@ test('account secrets save refuses opt-in kinds without a typed value, hosts, or
 
 test('account secrets save keeps an opt-in credential hosts when the form sends no kind', async () => {
 	mockSecretsListing([makeSecret('webhook')])
-	mockModule.readStoredCredentialPlacement.mockResolvedValueOnce({
-		id: 'cred-webhook',
-		kind: 'url',
-		allowedHosts: ['hooks.example.com'],
-		loginExchange: null,
-		provider: null,
-		inject: { kind: 'header', name: 'Authorization', format: 'Bearer {value}' },
-		placement: null,
-	})
+	mockModule.readStoredCredentialPlacement.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'cred-webhook',
+			kind: 'url',
+			allowedHosts: ['hooks.example.com'],
+			loginExchange: null,
+			provider: null,
+			inject: {
+				kind: 'header',
+				name: 'Authorization',
+				format: 'Bearer {value}',
+			},
+			placement: null,
+		}),
+	)
 	mockModule.setSecretAllowedHosts.mockClear()
 	const response = await createHandler()(
 		postRequest({
@@ -1214,7 +1303,9 @@ test('account secrets save refuses to re-host an opt-in credential without its k
 	mockModule.saveSecret.mockClear()
 
 	mockSecretsListing([makeSecret('webhook')])
-	mockModule.readStoredCredentialPlacement.mockResolvedValueOnce(placement)
+	mockModule.readStoredCredentialPlacement.mockReturnValueOnce(
+		Effect.succeed(placement),
+	)
 	const rehosted = await save({
 		name: 'webhook',
 		allowedHosts: ['other.example.com'],
@@ -1226,7 +1317,9 @@ test('account secrets save refuses to re-host an opt-in credential without its k
 	expect(mockModule.saveSecret).not.toHaveBeenCalled()
 
 	mockSecretsListing([makeSecret('webhook')])
-	mockModule.readStoredCredentialPlacement.mockResolvedValueOnce(placement)
+	mockModule.readStoredCredentialPlacement.mockReturnValueOnce(
+		Effect.succeed(placement),
+	)
 	const unchanged = await save({
 		name: 'webhook',
 		allowedHosts: ['HOOKS.example.com'],
@@ -1235,11 +1328,13 @@ test('account secrets save refuses to re-host an opt-in credential without its k
 })
 
 test('account secrets save does not reload metadata after write', async () => {
-	mockModule.listSavedPackagesByUserId.mockResolvedValue([])
-	mockModule.listPackageSecretsByPackageIds.mockResolvedValue(new Map())
+	mockModule.listSavedPackagesByUserId.mockReturnValue(Effect.succeed([]))
+	mockModule.listPackageSecretsByPackageIds.mockReturnValue(
+		Effect.succeed(new Map()),
+	)
 	mockModule.listSecrets
-		.mockResolvedValueOnce([])
-		.mockRejectedValueOnce(new Error('metadata reload failed'))
+		.mockReturnValueOnce(Effect.succeed([]))
+		.mockReturnValueOnce(Effect.fail(new Error('metadata reload failed')))
 
 	const call = createHandler()
 	const response = await call(
@@ -1278,25 +1373,29 @@ test('account secrets save outcome uses the saved record metadata', async () => 
 	const expiresAt = new Date(
 		Date.now() + 30 * 24 * 60 * 60 * 1000,
 	).toISOString()
-	mockModule.listSavedPackagesByUserId.mockResolvedValue([])
-	mockModule.listPackageSecretsByPackageIds.mockResolvedValue(new Map())
+	mockModule.listSavedPackagesByUserId.mockReturnValue(Effect.succeed([]))
+	mockModule.listPackageSecretsByPackageIds.mockReturnValue(
+		Effect.succeed(new Map()),
+	)
 	mockModule.listSecrets
-		.mockResolvedValueOnce([existing])
-		.mockRejectedValueOnce(new Error('metadata reload failed'))
-	mockModule.saveSecret.mockResolvedValueOnce({
-		name: 'renamedApiKey',
-		scope: 'user',
-		description: '',
-		packageId: null,
-		allowedHosts: [],
-		allowedPackages: [],
-		placement: null,
-		disconnected: false,
-		createdAt: savedAt,
-		updatedAt: savedAt,
-		expiresAt,
-		ttlMs: 2_592_000_000,
-	} as never)
+		.mockReturnValueOnce(Effect.succeed([existing]))
+		.mockReturnValueOnce(Effect.fail(new Error('metadata reload failed')))
+	mockModule.saveSecret.mockReturnValueOnce(
+		Effect.succeed({
+			name: 'renamedApiKey',
+			scope: 'user',
+			description: '',
+			packageId: null,
+			allowedHosts: [],
+			allowedPackages: [],
+			placement: null,
+			disconnected: false,
+			createdAt: savedAt,
+			updatedAt: savedAt,
+			expiresAt,
+			ttlMs: 2_592_000_000,
+		} as never),
+	)
 
 	const call = createHandler()
 	const response = await call(
@@ -1535,11 +1634,11 @@ test('platform oauth exchange reports the reason the provider gave and logs it w
 	const fetchMock = vi.fn()
 	vi.stubGlobal('fetch', fetchMock)
 	consoleWarn.mockImplementation(() => {})
-	mockModule.getAvailablePlatformApp.mockResolvedValue(
-		publishedGithubPlatformApp,
+	mockModule.getAvailablePlatformApp.mockReturnValue(
+		Effect.succeed(publishedGithubPlatformApp),
 	)
-	mockModule.getPlatformOauthAppClientSecret.mockResolvedValue(
-		'shared-platform-secret',
+	mockModule.getPlatformOauthAppClientSecret.mockReturnValue(
+		Effect.succeed('shared-platform-secret'),
 	)
 	const call = createHandler()
 	const exchange = () =>
@@ -1624,7 +1723,7 @@ test('platform oauth exchange reports the reason the provider gave and logs it w
 test('platform-lane oauth exchange and connect reject apps that are not discoverable', async () => {
 	const fetchMock = vi.fn()
 	vi.stubGlobal('fetch', fetchMock)
-	mockModule.getAvailablePlatformApp.mockResolvedValue(null)
+	mockModule.getAvailablePlatformApp.mockReturnValue(Effect.succeed(null))
 	mockModule.persistIntegrationTokens.mockClear()
 	const call = createHandler()
 	const unavailable = {
@@ -1670,11 +1769,11 @@ test('published platform apps exchange with the app row credentials and connect 
 			}),
 	)
 	vi.stubGlobal('fetch', fetchMock)
-	mockModule.getAvailablePlatformApp.mockResolvedValue(
-		publishedGithubPlatformApp,
+	mockModule.getAvailablePlatformApp.mockReturnValue(
+		Effect.succeed(publishedGithubPlatformApp),
 	)
-	mockModule.getPlatformOauthAppClientSecret.mockResolvedValue(
-		'shared-platform-secret',
+	mockModule.getPlatformOauthAppClientSecret.mockReturnValue(
+		Effect.succeed('shared-platform-secret'),
 	)
 	mockModule.persistIntegrationTokens.mockClear()
 	mockModule.persistUserOauthAppClientSecret.mockClear()
@@ -1774,7 +1873,9 @@ test('published platform apps exchange with the app row credentials and connect 
 		}),
 	)
 
-	mockModule.getAvailablePlatformApp.mockResolvedValue(null)
-	mockModule.getPlatformOauthAppClientSecret.mockResolvedValue(null)
+	mockModule.getAvailablePlatformApp.mockReturnValue(Effect.succeed(null))
+	mockModule.getPlatformOauthAppClientSecret.mockReturnValue(
+		Effect.succeed(null),
+	)
 	vi.unstubAllGlobals()
 })

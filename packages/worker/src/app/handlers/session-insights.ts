@@ -16,7 +16,9 @@ import {
 import type { OrgSessionInsightsLoaderData } from '#universal/loader-data.ts'
 import type { SessionInsightsScope } from '#universal/session-analytics.ts'
 
-type AppUser = NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+type AppUser = NonNullable<
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+>
 
 /**
  * The insights Kody staff see, limited to this org: the member's own data,
@@ -36,9 +38,9 @@ export const loadOrgSessionInsightsData = Effect.fn(
 		[
 			loadOrgSessionAnalyticsState(db, input.org.id),
 			loadSessionInsights(db, {
-						owner: { orgId: input.org.id, userId: input.user.mcpUser.userId },
-						now,
-					}),
+				owner: { orgId: input.org.id, userId: input.user.mcpUser.userId },
+				now,
+			}),
 			canSeeOrg
 				? loadSessionInsights(db, { owner: { orgId: input.org.id }, now })
 				: Effect.sync(() => null),
@@ -69,12 +71,12 @@ export const deleteOrganizationSessionInsights = Effect.fn(
 }) {
 	const { env, request, user } = input
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				orgSlug: input.orgSlug,
-				permission: input.scope === 'org' ? 'org:write' : 'org:read',
-			})
+		request,
+		env,
+		user,
+		orgSlug: input.orgSlug,
+		permission: input.scope === 'org' ? 'org:write' : 'org:read',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -82,12 +84,12 @@ export const deleteOrganizationSessionInsights = Effect.fn(
 		)
 	}
 	const deleted = yield* deleteSessionInsights(env.APP_DB, {
-				owner:
-					input.scope === 'org'
-						? { orgId: access.org.id }
-						: { orgId: access.org.id, userId: user.mcpUser.userId },
-				...(input.entry ? { entry: input.entry } : {}),
-			})
+		owner:
+			input.scope === 'org'
+				? { orgId: access.org.id }
+				: { orgId: access.org.id, userId: user.mcpUser.userId },
+		...(input.entry ? { entry: input.entry } : {}),
+	})
 	return operationResult({
 		ok: true as const,
 		deletedRows: deleted.deletedRows,

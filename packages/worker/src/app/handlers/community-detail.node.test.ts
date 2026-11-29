@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -23,9 +24,11 @@ vi.mock('#worker/community/service.ts', () => ({
 const env = {} as Env
 
 test('community report POST enforces auth, validation, and error mapping', async () => {
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('stable-reporter-id') },
-	})
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			mcpUser: { userId: ownerIdFromStored('stable-reporter-id') },
+		}),
+	)
 	const invalidReason = await runEdge(
 		reportWebsiteCommunityPackage({
 			env,
@@ -47,7 +50,9 @@ test('community report POST enforces auth, validation, and error mapping', async
 	expect((invalidReason.data as { ok: boolean }).ok).toBe(false)
 	expect(mockModule.reportCommunityListing).not.toHaveBeenCalled()
 
-	mockModule.reportCommunityListing.mockResolvedValue({ id: 'report-1' })
+	mockModule.reportCommunityListing.mockReturnValue(
+		Effect.succeed({ id: 'report-1' }),
+	)
 	const success = await runEdge(
 		reportWebsiteCommunityPackage({
 			env,
@@ -74,8 +79,10 @@ test('community report POST enforces auth, validation, and error mapping', async
 		reason: 'Unsafe imports',
 	})
 
-	mockModule.reportCommunityListing.mockRejectedValue(
-		new CommunityActionError('banned from community participation'),
+	mockModule.reportCommunityListing.mockReturnValue(
+		Effect.fail(
+			new CommunityActionError('banned from community participation'),
+		),
 	)
 	const userFacingError = await runEdge(
 		reportWebsiteCommunityPackage({
@@ -101,7 +108,9 @@ test('community report POST enforces auth, validation, and error mapping', async
 	})
 
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-	mockModule.reportCommunityListing.mockRejectedValue(new Error('db timeout'))
+	mockModule.reportCommunityListing.mockReturnValue(
+		Effect.fail(new Error('db timeout')),
+	)
 	const serverError = await runEdge(
 		reportWebsiteCommunityPackage({
 			env,

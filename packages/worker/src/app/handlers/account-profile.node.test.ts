@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeAll, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -168,13 +170,15 @@ function createProfileClient(
 	const { execute } = testAccountProfileApiHandler(env)
 	const email = `${usernames[0]}@example.com`
 	const send = async (body?: Record<string, unknown>) => {
-		const cookie = await createAuthCookie(
-			{
-				stableUserId: testStableUserIdFromEmail(email),
-				email,
-				rememberMe: false,
-			},
-			false,
+		const cookie = await runEdge(
+			createAuthCookie(
+				{
+					stableUserId: testStableUserIdFromEmail(email),
+					email,
+					rememberMe: false,
+				},
+				false,
+			),
 		)
 		const request = new Request('http://example.com/account/profile.json', {
 			method: body ? 'POST' : 'GET',
@@ -250,7 +254,7 @@ test('account profile API treats an unchanged username as a no-op so grandfather
 	// 'kody' is on the reserved username list; an account that already holds
 	// it must still be able to save display name / bio / visibility.
 	const { post, username } = createProfileClient(['kody'])
-	mocks.updateCommunityProfile.mockResolvedValue(undefined)
+	mocks.updateCommunityProfile.mockReturnValue(Effect.succeed(undefined))
 
 	const response = await post({
 		username: 'kody',
@@ -277,21 +281,25 @@ test('account profile API round trips and validates displayName, bio, and visibi
 	const { testDb, env, get, post } = createProfileClient(['current-user'])
 	const trimmedOrNull = (value: string) => value.trim() || null
 	mocks.updateCommunityProfile.mockImplementation(
-		async (input: {
+		(input: {
 			displayName?: string
 			bio?: string
 			visibility?: 'public' | 'private'
-		}) => {
-			const user = testDb.users.get(1)
-			if (!user) return
-			if (input.displayName !== undefined) {
-				user.display_name = trimmedOrNull(input.displayName)
-			}
-			if (input.bio !== undefined) user.bio = trimmedOrNull(input.bio)
-			if (input.visibility !== undefined) {
-				user.profile_visibility = input.visibility
-			}
-		},
+		}) =>
+			Effect.tryPromise({
+				try: async () => {
+					const user = testDb.users.get(1)
+					if (!user) return
+					if (input.displayName !== undefined) {
+						user.display_name = trimmedOrNull(input.displayName)
+					}
+					if (input.bio !== undefined) user.bio = trimmedOrNull(input.bio)
+					if (input.visibility !== undefined) {
+						user.profile_visibility = input.visibility
+					}
+				},
+				catch: (error) => error as never,
+			}),
 	)
 
 	const response = await post({
@@ -324,8 +332,10 @@ test('account profile API round trips and validates displayName, bio, and visibi
 		error: 'Profile visibility is invalid.',
 	})
 
-	mocks.updateCommunityProfile.mockRejectedValue(
-		new CommunityActionError('Display name must be at most 50 characters.'),
+	mocks.updateCommunityProfile.mockReturnValue(
+		Effect.fail(
+			new CommunityActionError('Display name must be at most 50 characters.'),
+		),
 	)
 	const invalidDisplayName = await post({ displayName: 'x'.repeat(51) })
 	expect(invalidDisplayName.status).toBe(400)
@@ -338,11 +348,16 @@ test('account profile API round trips and validates displayName, bio, and visibi
 test('a committed profile save does not depend on reloading account data', async () => {
 	const { env, post } = createProfileClient(['current-user'])
 	const prepare = vi.spyOn(env.APP_DB, 'prepare')
-	mocks.updateCommunityProfile.mockImplementation(async () => {
-		prepare.mockImplementation(() => {
-			throw new Error('Post-write account reads are unavailable')
-		})
-	})
+	mocks.updateCommunityProfile.mockImplementation(() =>
+		Effect.tryPromise({
+			try: async () => {
+				prepare.mockImplementation(() => {
+					throw new Error('Post-write account reads are unavailable')
+				})
+			},
+			catch: (error) => error as never,
+		}),
+	)
 	try {
 		const response = await post({ displayName: 'Updated name' })
 		expect(response.status).toBe(200)
@@ -363,13 +378,17 @@ test('clearing displayName persists null and acknowledges the committed native s
 
 	const trimmedOrNull = (value: string) => value.trim() || null
 	mocks.updateCommunityProfile.mockImplementation(
-		async (input: { displayName?: string }) => {
-			const row = testDb.users.get(1)
-			if (!row) return
-			if (input.displayName !== undefined) {
-				row.display_name = trimmedOrNull(input.displayName)
-			}
-		},
+		(input: { displayName?: string }) =>
+			Effect.tryPromise({
+				try: async () => {
+					const row = testDb.users.get(1)
+					if (!row) return
+					if (input.displayName !== undefined) {
+						row.display_name = trimmedOrNull(input.displayName)
+					}
+				},
+				catch: (error) => error as never,
+			}),
 	)
 
 	const response = await post({ displayName: '' })

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
@@ -46,8 +47,8 @@ let db: D1Database
 async function seed() {
 	const sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
+	await runEdge(ensureOrgsTestSchema(db))
+	await runEdge(ensureUsersTestSchema({ db, columns: ['avatar_key'] }))
 	sqlite
 		.prepare(
 			`INSERT INTO users (id, username, email, password_hash, stable_user_id)
@@ -101,28 +102,30 @@ function signIn() {
 			},
 		}),
 	} as AuthenticatedAppUser
-	mocks.readAuthenticatedAppUser.mockResolvedValue(user)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(user))
 	return user
 }
 
 beforeEach(async () => {
 	mocks.readAuthenticatedAppUser.mockReset()
 	mocks.authorize.mockReset()
-	mocks.authorize.mockResolvedValue(undefined)
+	mocks.authorize.mockReturnValue(Effect.succeed(undefined))
 	await seed()
 })
 
 test('web create organization POST requires org:write like MCP orgCreate', async () => {
 	const { AuthorizationError } =
 		await import('#worker/authorization/authorize.ts')
-	mocks.authorize.mockRejectedValue(
-		new AuthorizationError({
-			code: 'missing_permission',
-			permission: 'org:write',
-			orgId: ownerIdFromStored(personId),
-			resource: null,
-			message: 'Missing org:write',
-		}),
+	mocks.authorize.mockReturnValue(
+		Effect.fail(
+			new AuthorizationError({
+				code: 'missing_permission',
+				permission: 'org:write',
+				orgId: ownerIdFromStored(personId),
+				resource: null,
+				message: 'Missing org:write',
+			}),
+		),
 	)
 	signIn()
 	const request = new Request('https://kody.test/account/organizations/new', {
@@ -178,12 +181,14 @@ test('web create organization form enforces the free-org ownership cap', async (
 		APP_DB: D1Database
 	}
 	expect(
-		await createOrganization(env.APP_DB, env, {
-			personId,
-			audit: createTestOrgAuditWriter(),
-			slug: 'team-one',
-			displayName: 'Team One',
-		}),
+		await runEdge(
+			createOrganization(env.APP_DB, env, {
+				personId,
+				audit: createTestOrgAuditWriter(),
+				slug: 'team-one',
+				displayName: 'Team One',
+			}),
+		),
 	).toEqual({ ok: true, slug: 'team-one' })
 
 	const request = new Request('https://kody.test/account/organizations/new', {

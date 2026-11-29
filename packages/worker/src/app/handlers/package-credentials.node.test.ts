@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -11,7 +12,11 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: async () => mocks.user,
+	readAuthenticatedAppUser: () =>
+		Effect.tryPromise({
+			try: async () => mocks.user,
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/package-credentials-access.ts', () => ({
@@ -19,15 +24,27 @@ vi.mock('#app/package-credentials-access.ts', () => ({
 }))
 
 vi.mock('#worker/credentials/package-credential-mappings.ts', () => ({
-	buildPackageCredentialsView: async () => ({ ok: true, view: 'fresh' }),
-	loadPackageMappingScope: async () => mocks.scope,
+	buildPackageCredentialsView: () =>
+		Effect.tryPromise({
+			try: async () => ({ ok: true, view: 'fresh' }),
+			catch: (error) => error as never,
+		}),
+	loadPackageMappingScope: () =>
+		Effect.tryPromise({
+			try: async () => mocks.scope,
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock(
 	'#worker/credentials/package-credential-mapping-changes.ts',
 	async (importOriginal) => ({
 		...(await importOriginal<object>()),
-		resolveMappingChanges: async () => mocks.resolved,
+		resolveMappingChanges: () =>
+			Effect.tryPromise({
+				try: async () => mocks.resolved,
+				catch: (error) => error as never,
+			}),
 		writeMappingChanges: mocks.write,
 	}),
 )

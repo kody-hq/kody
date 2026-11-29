@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -46,37 +48,47 @@ const mockModule = vi.hoisted(() => {
 		memoryDbRow,
 		readAuthenticatedAppUser: vi.fn<
 			typeof authenticatedUserModule.readAuthenticatedAppUser
-		>(async () => ({
-			sessionUserId: '42',
-			userId: 42,
-			username: 'test-user',
-			email: 'user@example.com',
-			emailVerified: true,
-			emailVerificationDelivery: null,
-			displayName: 'user',
-			roles: ['user'],
-			permissions: [],
-			artifactOwnerIds: [],
-			mcpUser: {
-				userId: personIdFromStored('stable-user-1'),
-				email: 'user@example.com',
+		>(() =>
+			Effect.succeed({
+				sessionUserId: '42',
+				userId: 42,
 				username: 'test-user',
+				email: 'user@example.com',
+				emailVerified: true,
+				emailVerificationDelivery: null,
 				displayName: 'user',
-			},
-			request: sessionRequestContext('stable-user-1'),
-		})),
-		readAuthSessionResult: async () => ({ session: null, setCookie: null }),
-		listMemoriesByUserId: vi.fn<typeof memoryRepo.listMemoriesByUserId>(
-			async () => [memoryDbRow],
+				roles: ['user'],
+				permissions: [],
+				artifactOwnerIds: [],
+				mcpUser: {
+					userId: personIdFromStored('stable-user-1'),
+					email: 'user@example.com',
+					username: 'test-user',
+					displayName: 'user',
+				},
+				request: sessionRequestContext('stable-user-1'),
+			}),
+		),
+		readAuthSessionResult: () =>
+			Effect.tryPromise({
+				try: async () => ({ session: null, setCookie: null }),
+				catch: (error) => error as never,
+			}),
+		listMemoriesByUserId: vi.fn<typeof memoryRepo.listMemoriesByUserId>(() =>
+			Effect.succeed([memoryDbRow]),
 		),
 		listMemoriesByUserIdPage: vi.fn<typeof memoryRepo.listMemoriesByUserIdPage>(
-			async () => [memoryDbRow],
+			() => Effect.succeed([memoryDbRow]),
 		),
-		getMemory: vi.fn<typeof memoryService.getMemory>(async () => memoryRow),
-		deleteMemory: vi.fn<typeof memoryService.deleteMemory>(async () => ({
-			...memoryRow,
-			status: 'deleted' as const,
-		})),
+		getMemory: vi.fn<typeof memoryService.getMemory>(() =>
+			Effect.succeed(memoryRow),
+		),
+		deleteMemory: vi.fn<typeof memoryService.deleteMemory>(() =>
+			Effect.succeed({
+				...memoryRow,
+				status: 'deleted' as const,
+			}),
+		),
 	}
 })
 
@@ -94,7 +106,11 @@ vi.mock('#app/auth-session.ts', () => ({
 
 vi.mock('#app/auth-redirect.ts', () => ({
 	redirectToLogin: () => new Response(null, { status: 302 }),
-	redirectToLoginWhenUnauthenticated: () => new Response(null, { status: 302 }),
+	redirectToLoginWhenUnauthenticated: () =>
+		Effect.try({
+			try: () => new Response(null, { status: 302 }),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#mcp/memory/repo.ts', () => ({
@@ -114,8 +130,11 @@ vi.mock('#mcp/memory/service.ts', () => ({
 }))
 
 vi.mock('#worker/orgs/is-personal-org.ts', () => ({
-	isPersonalOrg: async (_db: unknown, orgId: string) =>
-		orgId === 'stable-user-1',
+	isPersonalOrg: (_db: unknown, orgId: string) =>
+		Effect.tryPromise({
+			try: async () => orgId === 'stable-user-1',
+			catch: (error) => error as never,
+		}),
 }))
 
 const { testAccountMemoriesApiHandler } =
@@ -258,18 +277,20 @@ test('memories API soft/force deletes and rejects invalid delete requests', asyn
 	] as const
 	for (const [body, status] of rejections) {
 		if (status === 404)
-			mockModule.deleteMemory.mockResolvedValueOnce(null as never)
+			mockModule.deleteMemory.mockReturnValueOnce(Effect.succeed(null as never))
 		const response = await request('', postJson(body))
 		expect([body, response.status]).toEqual([body, status])
 	}
 })
 
 test('memories export supports authenticated HEAD without a response body', async () => {
-	const response = await createAccountMemoriesExportHandler(env)({
-		request: new Request('https://example.com/account/memories-export.json', {
-			method: 'HEAD',
+	const response = await runEdge(
+		createAccountMemoriesExportHandler(env)({
+			request: new Request('https://example.com/account/memories-export.json', {
+				method: 'HEAD',
+			}),
 		}),
-	})
+	)
 	expect(response.status).toBe(200)
 	expect(response.headers.get('Cache-Control')).toBe('no-store')
 	expect(response.headers.get('Content-Disposition')).toContain('attachment;')
@@ -282,10 +303,12 @@ test('memories export downloads the signed-in user memories as JSON', async () =
 		'/account/memories-export.json',
 	)
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null as never)
-	expect((await request()).status).toBe(401)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
+	expect((await runEdge(request())).status).toBe(401)
 
-	const defaultExport = await request()
+	const defaultExport = await runEdge(request())
 	expect(defaultExport.status).toBe(200)
 	expect(defaultExport.headers.get('Cache-Control')).toBe('no-store')
 	expect(defaultExport.headers.get('Content-Type')).toBe(
@@ -336,7 +359,7 @@ test('memories export downloads the signed-in user memories as JSON', async () =
 	expect(payload.memories[0]).not.toHaveProperty('user_id')
 	expect(payload.memories[0]).not.toHaveProperty('userId')
 
-	const withDeleted = await request('?includeDeleted=true')
+	const withDeleted = await runEdge(request('?includeDeleted=true'))
 	expect(withDeleted.status).toBe(200)
 	expect(mockModule.listMemoriesByUserIdPage).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -354,9 +377,11 @@ test('memories export downloads the signed-in user memories as JSON', async () =
 		id: `page-1-${String(index).padStart(3, '0')}`,
 	}))
 	mockModule.listMemoriesByUserIdPage
-		.mockResolvedValueOnce(firstPage)
-		.mockResolvedValueOnce([{ ...mockModule.memoryDbRow, id: 'page-2-000' }])
-	const pagedPayload = (await (await request()).json()) as {
+		.mockReturnValueOnce(Effect.succeed(firstPage))
+		.mockReturnValueOnce(
+			Effect.succeed([{ ...mockModule.memoryDbRow, id: 'page-2-000' }]),
+		)
+	const pagedPayload = (await (await runEdge(request())).json()) as {
 		memories: Array<{ id: string }>
 	}
 	expect(pagedPayload.memories).toHaveLength(201)
@@ -368,7 +393,7 @@ test('memories export downloads the signed-in user memories as JSON', async () =
 		}),
 	)
 
-	expect((await request('', { method: 'POST' })).status).toBe(405)
+	expect((await runEdge(request('', { method: 'POST' }))).status).toBe(405)
 })
 
 function createExportClient(
@@ -389,14 +414,16 @@ test('accepted memory deletion does not depend on listing memories', async () =>
 		'/account/memories.json',
 	)
 	const original = mockModule.listMemoriesByUserId.getMockImplementation()
-	mockModule.listMemoriesByUserId.mockRejectedValue(
-		new Error('Page unavailable'),
+	mockModule.listMemoriesByUserId.mockReturnValue(
+		Effect.fail(new Error('Page unavailable')) as never,
 	)
 	mockModule.listMemoriesByUserId.mockClear()
-	mockModule.deleteMemory.mockResolvedValueOnce({
-		...memoryRow,
-		status: 'deleted',
-	})
+	mockModule.deleteMemory.mockReturnValueOnce(
+		Effect.succeed({
+			...memoryRow,
+			status: 'deleted',
+		}),
+	)
 	try {
 		const response = await request(
 			'',
@@ -421,11 +448,11 @@ test('memories download rejects invalid, missing, and grant-only explicit org sc
 	]) {
 		exportOrgBinding.mockResolvedValueOnce(binding)
 		mockModule.listMemoriesByUserIdPage.mockClear()
-		expect((await request('?org=team')).status).toBe(404)
+		expect((await runEdge(request('?org=team'))).status).toBe(404)
 		expect(mockModule.listMemoriesByUserIdPage).not.toHaveBeenCalled()
 	}
 	mockModule.listMemoriesByUserIdPage.mockClear()
-	expect((await request('?org=%20')).status).toBe(404)
+	expect((await runEdge(request('?org=%20'))).status).toBe(404)
 	expect(mockModule.listMemoriesByUserIdPage).not.toHaveBeenCalled()
 })
 test('memories download explicitly binds a normalized member org, without relying on auth URL binding', async () => {
@@ -437,9 +464,9 @@ test('memories download explicitly binds a normalized member org, without relyin
 		createAccountMemoriesExportHandler,
 		'/account/memories-export.json',
 	)
-	expect((await request('?org=%20TEAM%20&includeDeleted=true')).status).toBe(
-		200,
-	)
+	expect(
+		(await runEdge(request('?org=%20TEAM%20&includeDeleted=true'))).status,
+	).toBe(200)
 	expect(exportOrgBinding).toHaveBeenLastCalledWith(
 		env.APP_DB,
 		'stable-user-1',
@@ -461,7 +488,8 @@ test('memories download authenticates the original session independently of the 
 	)
 	exportOrgBinding.mockResolvedValueOnce(null)
 	expect(
-		(await createAccountMemoriesExportHandler(env)({ request })).status,
+		(await runEdge(createAccountMemoriesExportHandler(env)({ request })))
+			.status,
 	).toBe(404)
 	const args = mockModule.readAuthenticatedAppUser.mock.calls.at(-1)!
 	expect(args[0]).toBe(request)

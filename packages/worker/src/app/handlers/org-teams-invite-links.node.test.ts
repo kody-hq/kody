@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as InviteLinks from '#worker/orgs/invite-links.ts'
 import { expect, test, vi } from 'vitest'
@@ -16,11 +17,19 @@ vi.mock('#app/handlers/org-teams.ts', () => ({
 	},
 }))
 vi.mock('#app/org-management-access.ts', () => ({
-	resolveOrgManagementAccess: async () => ({
-		ok: true,
-		org: { id: 'org-a', slug: 'team-a', personal: false },
-	}),
-	orgHasPermission: async () => true,
+	resolveOrgManagementAccess: () =>
+		Effect.tryPromise({
+			try: async () => ({
+				ok: true,
+				org: { id: 'org-a', slug: 'team-a', personal: false },
+			}),
+			catch: (error) => error as never,
+		}),
+	orgHasPermission: () =>
+		Effect.tryPromise({
+			try: async () => true,
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/orgs/org-audit.ts', () => ({
 	orgAuditWriterFromRequest: () => undefined,

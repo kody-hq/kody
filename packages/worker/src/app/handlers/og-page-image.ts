@@ -1,7 +1,11 @@
 // effect-edge: framework callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getPublicOgPage } from '#universal/og-pages.ts'
 import { parseOgTheme } from '#worker/og/palette.ts'
 
@@ -33,16 +37,17 @@ export function createOgPageImageHandler(env: Env) {
 				// the OG renderer pulls in satori and @resvg/resvg-wasm plus two wasm
 				// binaries, which would otherwise bloat isolate cold starts for a
 				// route that is only hit by social-media crawlers.
-				const { renderPageOgImage } = yield* legacy(
+				const { renderPageOgImage } = yield* outbound(
 					'og-page-image.createOgPageImageHandler.import.page-image',
 					() => import('#worker/og/page-image.ts'),
-				)
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
 				const png = yield* renderPageOgImage({
-							page,
-							theme,
-							assets: env.ASSETS,
-							homeOg,
-						})
+					page,
+					theme,
+					assets: env.ASSETS,
+					homeOg,
+				})
 
 				return new Response(png, {
 					status: 200 as const,

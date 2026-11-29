@@ -44,7 +44,7 @@ export const saveAccountProfile = Effect.fn(
 }: {
 	env: Env
 	request: Request
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	body: Record<string, unknown>
 }) {
 	const record = body
@@ -78,14 +78,14 @@ export const saveAccountProfile = Effect.fn(
 	if (hasProfileFields) {
 		yield* Effect.gen(function* () {
 			yield* updateCommunityProfile({
-						env,
-						numericUserId: user.userId,
-						...(displayName !== undefined ? { displayName } : {}),
-						...(bio !== undefined ? { bio } : {}),
-						...(profileVisibility !== undefined
-							? { visibility: profileVisibility }
-							: {}),
-					})
+				env,
+				numericUserId: user.userId,
+				...(displayName !== undefined ? { displayName } : {}),
+				...(bio !== undefined ? { bio } : {}),
+				...(profileVisibility !== undefined
+					? { visibility: profileVisibility }
+					: {}),
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -99,18 +99,15 @@ export const saveAccountProfile = Effect.fn(
 			),
 		)
 
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'update_profile',
-					result: 'success',
-					email: user.email,
-					ip: requestIp,
-					path: new URL(request.url).pathname,
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'update_profile',
+			result: 'success',
+			email: user.email,
+			ip: requestIp,
+			path: new URL(request.url).pathname,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 	}
 
 	return { ok: true as const }

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -38,7 +39,7 @@ async function seedUser(
 	sqlite: DatabaseSync,
 	input: { id: number; email: string; username: string; password: string },
 ) {
-	const passwordHash = await createPasswordHash(input.password)
+	const passwordHash = await runEdge(createPasswordHash(input.password))
 	const stableUserId = testStableUserIdFromEmail(input.email)
 	sqlite.exec(`
 		INSERT INTO users (

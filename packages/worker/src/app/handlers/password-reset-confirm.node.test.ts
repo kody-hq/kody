@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -21,7 +23,11 @@ const mockSendCloudflareEmail = vi.fn(
 vi.mock('#app/email/cloudflare-email.ts', () => ({
 	sendCloudflareEmail: (
 		...args: Parameters<typeof CloudflareEmail.sendCloudflareEmail>
-	) => mockSendCloudflareEmail(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockSendCloudflareEmail(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 const { confirmWebsitePasswordReset } =
@@ -39,10 +45,10 @@ function createMigratedDb() {
 test('password reset confirm clears TOTP, passkeys, and linked providers', async () => {
 	const { sqlite, db } = createMigratedDb()
 	const email = 'reset-owner@example.com'
-	const passwordHash = await createPasswordHash('old-password-ok')
+	const passwordHash = await runEdge(createPasswordHash('old-password-ok'))
 	const stableUserId = testStableUserIdFromEmail(email)
 	const token = 'b'.repeat(64)
-	const tokenHash = await hashPasswordResetToken(token)
+	const tokenHash = await runEdge(hashPasswordResetToken(token))
 	sqlite.exec(`
 		INSERT INTO users (
 			id, username, email, stable_user_id, password_hash, email_verified_at
@@ -94,18 +100,20 @@ test('password reset confirm clears TOTP, passkeys, and linked providers', async
 		},
 	} as unknown as Env
 
-	const response = await confirmWebsitePasswordReset({
-		env,
-		body: { token, password: 'brand-new-password' },
-		request: new Request('https://kody.codes/password-reset/confirm', {
-			method: 'POST',
-			body: JSON.stringify({
-				token,
-				password: 'brand-new-password',
+	const response = await runEdge(
+		confirmWebsitePasswordReset({
+			env,
+			body: { token, password: 'brand-new-password' },
+			request: new Request('https://kody.codes/password-reset/confirm', {
+				method: 'POST',
+				body: JSON.stringify({
+					token,
+					password: 'brand-new-password',
+				}),
 			}),
+			url: new URL('https://kody.codes/password-reset/confirm'),
 		}),
-		url: new URL('https://kody.codes/password-reset/confirm'),
-	})
+	)
 
 	expect(response.status).toBe(200)
 	expect(response.data).toEqual({ ok: true })
@@ -114,10 +122,12 @@ test('password reset confirm clears TOTP, passkeys, and linked providers', async
 	const row = sqlite
 		.prepare(`SELECT password_hash FROM users WHERE id = 1`)
 		.get() as { password_hash: string }
-	expect(await verifyPassword('brand-new-password', row.password_hash)).toBe(
-		true,
-	)
-	expect(await verifyPassword('old-password-ok', row.password_hash)).toBe(false)
+	expect(
+		await runEdge(verifyPassword('brand-new-password', row.password_hash)),
+	).toBe(true)
+	expect(
+		await runEdge(verifyPassword('old-password-ok', row.password_hash)),
+	).toBe(false)
 	expect(
 		sqlite.prepare(`SELECT COUNT(*) AS count FROM password_resets`).get(),
 	).toEqual({ count: 0 })

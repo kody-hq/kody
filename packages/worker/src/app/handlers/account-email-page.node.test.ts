@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as EmailDestinations from '#worker/email/destinations.ts'
@@ -77,34 +78,38 @@ test('email server resources return independent message lists and actor destinat
 		},
 	}
 	state.authenticate.mockResolvedValue(user)
-	vi.mocked(readAccountEmailData).mockResolvedValue({
-		ok: true,
-		emailVerified: true,
-		email: 'user@example.com',
-		username: 'test-user',
-		inboxAddress: 'test-user@inbox.example.com',
-		verificationMessage: null,
-		outboundDeliveryPausedAt: null,
-		inboxes: [],
-		messages: [],
-		selectedMessage: null,
-		usage: null,
-		page: 1,
-		pageSize: 25,
-		total: 0,
-		query: '',
-		view: 'inbox',
-	})
-	vi.mocked(listEmailNotificationDestinations).mockResolvedValue([
-		{
-			id: identityEmailDestinationId,
+	vi.mocked(readAccountEmailData).mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			emailVerified: true,
 			email: 'user@example.com',
-			kind: 'identity',
-			verified: true,
-			isDefault: true,
-			canRemove: false,
-		},
-	])
+			username: 'test-user',
+			inboxAddress: 'test-user@inbox.example.com',
+			verificationMessage: null,
+			outboundDeliveryPausedAt: null,
+			inboxes: [],
+			messages: [],
+			selectedMessage: null,
+			usage: null,
+			page: 1,
+			pageSize: 25,
+			total: 0,
+			query: '',
+			view: 'inbox',
+		}),
+	)
+	vi.mocked(listEmailNotificationDestinations).mockReturnValue(
+		Effect.succeed([
+			{
+				id: identityEmailDestinationId,
+				email: 'user@example.com',
+				kind: 'identity',
+				verified: true,
+				isDefault: true,
+				canRemove: false,
+			},
+		]),
+	)
 
 	const [payload, destinations] = await Promise.all([
 		loadEmailList({
@@ -158,9 +163,11 @@ test('org inbox passes explicit filters and never derives selection from a reque
 		user: { userId: 42 },
 		request: new Request('https://example.com/_serverFn/read?selected=other'),
 	})
-	vi.mocked(readAccountEmailData).mockResolvedValue({
-		selectedMessage: null,
-	} as Awaited<ReturnType<typeof readAccountEmailData>>)
+	vi.mocked(readAccountEmailData).mockReturnValue(
+		Effect.succeed({
+			selectedMessage: null,
+		} as Effect.Success<ReturnType<typeof readAccountEmailData>>),
+	)
 	await loadEmailList({
 		data: {
 			org: 'team',

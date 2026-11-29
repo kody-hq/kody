@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeAll, expect, test } from 'vitest'
@@ -46,7 +47,7 @@ async function seedUser(
 		verified?: boolean
 	},
 ) {
-	const passwordHash = await createPasswordHash(input.password)
+	const passwordHash = await runEdge(createPasswordHash(input.password))
 	const stableUserId = testStableUserIdFromEmail(input.email)
 	sqlite.exec(`
 		INSERT INTO users (
@@ -94,18 +95,20 @@ function createEmailChangeClient(db: D1Database, currentEmail: string) {
 			{
 				method: 'POST',
 				headers: {
-					Cookie: await createAuthCookie(session, false),
+					Cookie: await runEdge(createAuthCookie(session, false)),
 					'Content-Type': 'application/json',
 				},
 				body: JSON.stringify({ email, password }),
 			},
 		)
-		return requestWebsiteEmailChange({
-			env,
-			request,
-			url: new URL(request.url),
-			body: { email, password },
-		})
+		return runEdge(
+			requestWebsiteEmailChange({
+				env,
+				request,
+				url: new URL(request.url),
+				body: { email, password },
+			}),
+		)
 	}
 }
 
@@ -240,7 +243,7 @@ test('email change verification updates email and preserves stable user id', asy
 		verified: false,
 	})
 	const token = 'verify-email-change-token'
-	const tokenHash = await hashVerificationToken(token)
+	const tokenHash = await runEdge(hashVerificationToken(token))
 	const now = new Date('2026-07-06T00:00:00.000Z')
 	const expiresAt = now.getTime() + 60_000
 	sqlite.exec(`
@@ -250,7 +253,7 @@ test('email change verification updates email and preserves stable user id', asy
 		VALUES (1, 'new@example.com', ${quoteSqlString(tokenHash)}, ${expiresAt});
 	`)
 
-	const result = await verifyEmailChangeToken({ db, token, now })
+	const result = await runEdge(verifyEmailChangeToken({ db, token, now }))
 	expect(result).toEqual({
 		ok: true,
 		userId: 1,

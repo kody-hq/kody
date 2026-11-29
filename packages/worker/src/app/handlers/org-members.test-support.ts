@@ -15,16 +15,18 @@ export * from './org-members.ts'
 export function testOrgMembersApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
-			const access = await resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				permission: 'member:read',
-			})
+			const access = await runEdge(
+				resolveOrgManagementAccess({
+					request,
+					env,
+					user,
+					permission: 'member:read',
+				}),
+			)
 			if (!access.ok) {
 				return operationResult(
 					{ ok: false, error: access.error },
@@ -41,7 +43,7 @@ export function testOrgMembersApiHandler(env: Env) {
 export function testOrgMembersRolePostHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
@@ -61,7 +63,7 @@ export function testOrgMembersRolePostHandler(env: Env) {
 export function testOrgMembersRemovePostHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
@@ -81,7 +83,7 @@ export function testOrgMembersRemovePostHandler(env: Env) {
 export function testOrgMembersInvitePostHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
@@ -101,7 +103,7 @@ export function testOrgMembersInvitePostHandler(env: Env) {
 export function testOrgMembersInviteLinksPostHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
@@ -121,7 +123,7 @@ export function testOrgMembersInviteLinksPostHandler(env: Env) {
 export function testOrgMembersInviteLinksRevokePostHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
@@ -147,7 +149,7 @@ async function readJsonObject(request: Request) {
 export function testOrgMembersInviteRevokePostHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = await readJsonObject(request)

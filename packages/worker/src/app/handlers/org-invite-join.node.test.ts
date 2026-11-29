@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -56,11 +57,13 @@ async function seed() {
 	sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
 	auditDb = createAuditTestDb()
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({
-		db,
-		columns: ['email_verified_at', 'avatar_key'],
-	})
+	await runEdge(ensureOrgsTestSchema(db))
+	await runEdge(
+		ensureUsersTestSchema({
+			db,
+			columns: ['email_verified_at', 'avatar_key'],
+		}),
+	)
 	const now = '2026-01-01T00:00:00.000Z'
 	for (const [username, person, email] of [
 		['ada', owner, 'ada@example.com'],
@@ -74,35 +77,37 @@ async function seed() {
 				 ) VALUES (?, ?, ?, 'x', ?, ?, ?)`,
 			)
 			.run(person.id, username, email, person.personId, username, now)
-		await provisionPersonalOrg(db, {
-			stableUserId: person.personId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.personId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: owner.personId,
 			audit: createTestOrgAuditWriter({ db: auditDb }),
 			slug: 'join-co',
 			displayName: 'Join Co',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	orgId = (await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'join-co'`)
 		.first<{ id: string }>())!.id
 	token = generateInviteLinkToken()
-	await createOrgInviteLink({
-		db,
-		orgId,
-		target: { kind: 'membership', role: 'member' },
-		createdByUserId: owner.personId,
-		tokenHash: await hashInviteLinkToken(token),
-		audit: createTestOrgAuditWriter({ db: auditDb }),
-	})
+	await runEdge(
+		createOrgInviteLink({
+			db,
+			orgId,
+			target: { kind: 'membership', role: 'member' },
+			createdByUserId: owner.personId,
+			tokenHash: await runEdge(hashInviteLinkToken(token)),
+			audit: createTestOrgAuditWriter({ db: auditDb }),
+		}),
+	)
 }
 
 function createEnv() {
@@ -131,7 +136,7 @@ function signInJoiner(emailVerified = true) {
 			},
 		}),
 	} as AuthenticatedAppUser
-	mocks.readAuthenticatedAppUser.mockResolvedValue(user)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(user))
 }
 
 beforeEach(async () => {
@@ -141,7 +146,7 @@ beforeEach(async () => {
 })
 
 test('join page shows org confirmation without members for a valid link', async () => {
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	const response = await readJoin({
 		env: createEnv(),
 		user: await mocks.readAuthenticatedAppUser(),
@@ -195,7 +200,7 @@ test('expired links show a clear error on the join page', async () => {
 			`UPDATE org_invite_links SET expires_at = '2020-01-01T00:00:00.000Z'`,
 		)
 		.run()
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	const response = await readJoin({
 		env: createEnv(),
 		user: await mocks.readAuthenticatedAppUser(),
@@ -229,20 +234,22 @@ async function createPackageLink(options: { maxUses?: number } = {}) {
 		)
 		.run(owner.personId)
 	const packageToken = generateInviteLinkToken()
-	const created = await createOrgInviteLink({
-		db,
-		orgId: owner.personId,
-		target: {
-			kind: 'resource',
-			resourceType: 'package',
-			resourceId: 'pkg-weather',
-			preset: 'contribute',
-		},
-		createdByUserId: owner.personId,
-		tokenHash: await hashInviteLinkToken(packageToken),
-		maxUses: options.maxUses ?? null,
-		audit: createTestOrgAuditWriter({ db: auditDb }),
-	})
+	const created = await runEdge(
+		createOrgInviteLink({
+			db,
+			orgId: owner.personId,
+			target: {
+				kind: 'resource',
+				resourceType: 'package',
+				resourceId: 'pkg-weather',
+				preset: 'contribute',
+			},
+			createdByUserId: owner.personId,
+			tokenHash: await runEdge(hashInviteLinkToken(packageToken)),
+			maxUses: options.maxUses ?? null,
+			audit: createTestOrgAuditWriter({ db: auditDb }),
+		}),
+	)
 	return { token: packageToken, id: created.id }
 }
 
@@ -439,7 +446,7 @@ test('reopening a used-up package link you accepted shows your access', async ()
 		orgInviteJoin: { ok: false, reason: 'already_used' },
 	})
 
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	const stranger = await reopen()
 	expect(stranger.data).toMatchObject({
 		orgInviteJoin: { ok: false, reason: 'exhausted' },
@@ -478,7 +485,7 @@ test('reopening an accepted link after its creator lost access shows your access
 		orgInviteJoin: { ok: true, alreadyMember: true },
 	})
 
-	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	expect((await reopen()).data).toMatchObject({
 		orgInviteJoin: { ok: false, reason: 'inviter_gone' },
 	})

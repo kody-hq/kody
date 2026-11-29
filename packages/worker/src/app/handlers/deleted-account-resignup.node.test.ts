@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { setOauthPendingSignupSecret } from '#app/oauth-pending-signup.ts'
 import { emptyPublicFormProtection } from '#universal/public-form-protection.ts'
@@ -41,11 +43,13 @@ vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsService: () => null,
 }))
 
-vi.spyOn(JobManager, 'syncJobManagerAlarm').mockResolvedValue({
-	ok: true,
-	userId: ownerIdFromStored('mock'),
-	nextRunAt: null,
-})
+vi.spyOn(JobManager, 'syncJobManagerAlarm').mockReturnValue(
+	Effect.succeed({
+		ok: true,
+		userId: ownerIdFromStored('mock'),
+		nextRunAt: null,
+	}),
+)
 
 const { createAuthHandler } = await import('#app/handlers/auth.ts')
 const { createAuthProviderCallbackHandler } =
@@ -103,11 +107,13 @@ async function seedDeletedGoogleAccount() {
 		INSERT INTO oauth_connections (provider_name, provider_id, user_id)
 		VALUES ('google', '${googleSub}', 7);
 	`)
-	await softDeleteUserAccount({
-		env,
-		userId: ownerIdFromStored(stableUserId),
-		now: deletedAt,
-	})
+	await runEdge(
+		softDeleteUserAccount({
+			env,
+			userId: ownerIdFromStored(stableUserId),
+			now: deletedAt,
+		}),
+	)
 	expect(
 		count(
 			sqlite,
@@ -240,23 +246,27 @@ test('google sign-in after deleting the account starts a fresh account that recl
 			.getSetCookie()
 			.map(getCookiePair)
 			.find((cookie) => cookie.startsWith('kody_oauth_pending=')) ?? ''
-	const loaded = await loadOauthPendingSignupPage({
-		env,
-		request: new Request('http://example.com/signup/choose-username', {
-			headers: { Cookie: pendingCookie },
+	const loaded = await runEdge(
+		loadOauthPendingSignupPage({
+			env,
+			request: new Request('http://example.com/signup/choose-username', {
+				headers: { Cookie: pendingCookie },
+			}),
 		}),
-	})
+	)
 	if (!loaded.ok) throw new Error('expected pending signup')
 	expect(loaded.suggestedUsername).toBe(handle)
 
-	const completed = await completeOauthPendingSignup({
-		env,
-		request: new Request('http://example.com/signup/choose-username', {
-			method: 'POST',
-			headers: { Cookie: pendingCookie },
+	const completed = await runEdge(
+		completeOauthPendingSignup({
+			env,
+			request: new Request('http://example.com/signup/choose-username', {
+				method: 'POST',
+				headers: { Cookie: pendingCookie },
+			}),
+			body: { username: handle, csrf: loaded.csrf },
 		}),
-		body: { username: handle, csrf: loaded.csrf },
-	})
+	)
 	expect(completed.status).toBe(200)
 	expect(completed.data).toMatchObject({ ok: true })
 	expectFreshAccountOwnsHandle(sqlite, stableUserId)
@@ -310,13 +320,15 @@ test('password signup mails a release link before superseding a deleted account'
 			`UPDATE pending_email_claim_releases SET token_hash = ?
 			 WHERE user_id = 7 AND email = ?`,
 		)
-		.run(await hashVerificationToken(releaseToken), email)
+		.run(await runEdge(hashVerificationToken(releaseToken)), email)
 	expect(pending.changes).toBe(1)
 
-	const released = await verifyEmailClaimReleaseToken({
-		db,
-		token: releaseToken,
-	})
+	const released = await runEdge(
+		verifyEmailClaimReleaseToken({
+			db,
+			token: releaseToken,
+		}),
+	)
 	expect(released).toMatchObject({ ok: true, supersededDeletedAccount: true })
 
 	const second = await passwordSignup(db, { email, username: handle })
@@ -327,10 +339,12 @@ test('password signup mails a release link before superseding a deleted account'
 test('a deleted account keeps its handle reserved until its address is proven', async () => {
 	const { sqlite, db, stableUserId } = await seedDeletedGoogleAccount()
 
-	const availability = await checkUsernameAvailability({
-		db,
-		username: handle,
-	})
+	const availability = await runEdge(
+		checkUsernameAvailability({
+			db,
+			username: handle,
+		}),
+	)
 	expect(availability.status).toBe('taken')
 
 	const response = await passwordSignup(db, {
@@ -348,13 +362,15 @@ test('a deleted account keeps its handle reserved until its address is proven', 
 test('admin create with the deleted account email and handle succeeds', async () => {
 	const { sqlite, db, stableUserId } = await seedDeletedGoogleAccount()
 
-	const created = await adminCreateUserWithPasswordSetup({
-		db,
-		email,
-		username: handle,
-		setupLinkOrigin: 'https://kody.example/admin/users',
-		allowExampleDomain: true,
-	})
+	const created = await runEdge(
+		adminCreateUserWithPasswordSetup({
+			db,
+			email,
+			username: handle,
+			setupLinkOrigin: 'https://kody.example/admin/users',
+			allowExampleDomain: true,
+		}),
+	)
 	expect(created).toMatchObject({ email, username: handle })
 	expectFreshAccountOwnsHandle(sqlite, stableUserId)
 })
@@ -364,15 +380,17 @@ test('password reset for a soft-deleted account mails the release link, not a re
 	consoleWarn.mockImplementation(() => {})
 	const url = new URL('http://example.com/reset-password')
 	const deferred: Array<Promise<unknown>> = []
-	const response = await runWithDeferredWork(
-		(promise) => deferred.push(promise),
-		() =>
-			requestWebsitePasswordReset({
-				env,
-				request: new Request(url, { method: 'POST' }),
-				url,
-				body: { email, ...emptyPublicFormProtection() },
-			}),
+	const response = await runEdge(
+		runWithDeferredWork(
+			(promise) => deferred.push(promise),
+			() =>
+				requestWebsitePasswordReset({
+					env,
+					request: new Request(url, { method: 'POST' }),
+					url,
+					body: { email, ...emptyPublicFormProtection() },
+				}),
+		),
 	)
 	await Promise.all(deferred)
 	expect(response.status).toBe(200)
@@ -421,12 +439,17 @@ test('a release link for another address never supersedes a deleted account', as
 			`INSERT INTO pending_email_claim_releases (user_id, email, token_hash, expires_at)
 			 VALUES (7, 'former-address@example.com', ?, ?)`,
 		)
-		.run(await hashVerificationToken(releaseToken), Date.now() + 60_000)
+		.run(
+			await runEdge(hashVerificationToken(releaseToken)),
+			Date.now() + 60_000,
+		)
 
-	const result = await verifyEmailClaimReleaseToken({
-		db,
-		token: releaseToken,
-	})
+	const result = await runEdge(
+		verifyEmailClaimReleaseToken({
+			db,
+			token: releaseToken,
+		}),
+	)
 	expect(result).toMatchObject({ ok: false })
 	expect(
 		sqlite

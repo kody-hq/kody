@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -10,10 +12,15 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn(),
-	loadOrgCreditsData: vi.fn(async (input: Record<string, unknown>) => ({
-		ok: true,
-		input,
-	})),
+	loadOrgCreditsData: vi.fn((input: Record<string, unknown>) =>
+		Effect.tryPromise({
+			try: async () => ({
+				ok: true,
+				input,
+			}),
+			catch: (error) => error as never,
+		}),
+	),
 	env: {} as Env,
 	request: new Request('https://example.com/_serverFn/credits'),
 }))
@@ -75,7 +82,7 @@ let db: D1Database
 async function seed() {
 	sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
-	await ensureUsersTestSchema({ db })
+	await runEdge(ensureUsersTestSchema({ db }))
 	for (const [username, person] of Object.entries(people)) {
 		sqlite
 			.prepare(
@@ -132,7 +139,9 @@ function signInAs(person: Person | null) {
 			email: `${person}@example.com`,
 			displayName: person,
 		}
-		const resolution = await loadRequestOrgResolution(request, env, personId)
+		const resolution = await runEdge(
+			loadRequestOrgResolution(request, env, personId),
+		)
 		const orgBinding =
 			typeof resolution === 'string'
 				? {

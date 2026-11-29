@@ -39,26 +39,23 @@ export const executeVerifyEmailDestination = Effect.fn(
 	token: string | null
 }): Effect.fn.Return<EmailVerificationResult, unknown> {
 	const result = yield* verifyEmailDestinationToken({
-				db: env.APP_DB,
-				token: token,
-				consume: true,
-			})
+		db: env.APP_DB,
+		token: token,
+		consume: true,
+	})
 
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: 'email_destination_verify',
-						result: 'failure',
-						ip: requestIp,
-						path: '/verify-email-destination',
-						reason: result.reason,
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'email_destination_verify',
+			result: 'failure',
+			ip: requestIp,
+			path: '/verify-email-destination',
+			reason: result.reason,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return {
 			title: 'Verify email destination',
 			status: 400 as const,
@@ -71,18 +68,15 @@ export const executeVerifyEmailDestination = Effect.fn(
 		}
 	}
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'email_destination_verify',
-					result: 'success',
-					email: result.email,
-					ip: requestIp,
-					path: '/verify-email-destination',
-				}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: 'email_destination_verify',
+		result: 'success',
+		email: result.email,
+		ip: requestIp,
+		path: '/verify-email-destination',
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return {
 		title: 'Email destination verified',
 		ok: true as const,

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -57,11 +58,13 @@ async function seed() {
 	sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
 	auditDb = createAuditTestDb()
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({
-		db,
-		columns: ['email_verified_at', 'avatar_key'],
-	})
+	await runEdge(ensureOrgsTestSchema(db))
+	await runEdge(
+		ensureUsersTestSchema({
+			db,
+			columns: ['email_verified_at', 'avatar_key'],
+		}),
+	)
 	const now = '2026-01-01T00:00:00.000Z'
 	for (const person of [owner, joiner]) {
 		sqlite
@@ -79,21 +82,21 @@ async function seed() {
 				person.username,
 				now,
 			)
-		await provisionPersonalOrg(db, {
-			stableUserId: person.personId,
-			username: person.username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.personId,
+				username: person.username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: owner.personId,
 			audit: audit(),
 			slug: 'zeta-works',
 			displayName: 'Zeta Works',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	teamOrgId = (await db
@@ -117,33 +120,37 @@ async function seed() {
 }
 
 async function inviteJoinerToTeamOrg(options: { byEmail?: boolean } = {}) {
-	const created = await createInvite({
-		db,
-		orgId: teamOrgId,
-		kind: 'membership',
-		role: 'member',
-		inviteeEmail: options.byEmail === false ? null : 'bob@example.com',
-		inviteeUsername: options.byEmail === false ? 'bob' : null,
-		invitedByUserId: owner.personId,
-		tokenHash: crypto.randomUUID(),
-		audit: audit(),
-	})
+	const created = await runEdge(
+		createInvite({
+			db,
+			orgId: teamOrgId,
+			kind: 'membership',
+			role: 'member',
+			inviteeEmail: options.byEmail === false ? null : 'bob@example.com',
+			inviteeUsername: options.byEmail === false ? 'bob' : null,
+			invitedByUserId: owner.personId,
+			tokenHash: crypto.randomUUID(),
+			audit: audit(),
+		}),
+	)
 	return created.id
 }
 
 async function inviteJoinerToPackage() {
-	const created = await createInvite({
-		db,
-		orgId: owner.personId,
-		kind: 'grant',
-		resourceType: 'package',
-		resourceId: 'pkg-weather',
-		preset: 'contribute',
-		inviteeUsername: 'bob',
-		invitedByUserId: owner.personId,
-		tokenHash: crypto.randomUUID(),
-		audit: audit(),
-	})
+	const created = await runEdge(
+		createInvite({
+			db,
+			orgId: owner.personId,
+			kind: 'grant',
+			resourceType: 'package',
+			resourceId: 'pkg-weather',
+			preset: 'contribute',
+			inviteeUsername: 'bob',
+			invitedByUserId: owner.personId,
+			tokenHash: crypto.randomUUID(),
+			audit: audit(),
+		}),
+	)
 	return created.id
 }
 
@@ -176,7 +183,7 @@ function signIn(
 			},
 		}),
 	} as AuthenticatedAppUser
-	mocks.readAuthenticatedAppUser.mockResolvedValue(user)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(user))
 	return user
 }
 
@@ -221,13 +228,13 @@ test('only recipients see their addressed invites', async () => {
 	const membershipId = await inviteJoinerToTeamOrg()
 	const packageId = await inviteJoinerToPackage()
 	const user = signIn(joiner)
-	const pending = await listPendingInvitesForViewer(createEnv(), user)
+	const pending = await runEdge(listPendingInvitesForViewer(createEnv(), user))
 	expect(pending.map(({ id }) => id).sort()).toEqual(
 		[membershipId, packageId].sort(),
 	)
-	expect(await listPendingInvitesForViewer(createEnv(), signIn(owner))).toEqual(
-		[],
-	)
+	expect(
+		await runEdge(listPendingInvitesForViewer(createEnv(), signIn(owner))),
+	).toEqual([])
 })
 
 test('accepting an addressed membership invite joins the org', async () => {
@@ -278,7 +285,9 @@ test('declining closes the invite and records who declined', async () => {
 		body: { ok: true },
 	})
 	expect(inviteStatus(inviteId)).toBe('revoked')
-	expect(await listPendingInvitesForViewer(createEnv(), user)).toEqual([])
+	expect(await runEdge(listPendingInvitesForViewer(createEnv(), user))).toEqual(
+		[],
+	)
 	expect(
 		await auditDb
 			.prepare(

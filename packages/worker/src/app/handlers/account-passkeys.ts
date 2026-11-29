@@ -60,7 +60,11 @@ export const deleteAccountPasskey = Effect.fn(
 	passkeyId: string
 }) {
 	const requestIp = getRequestIp(request) ?? undefined
-	const deleted = yield* deletePasskeyForUser(env.APP_DB, passkeyId, user.userId)
+	const deleted = yield* deletePasskeyForUser(
+		env.APP_DB,
+		passkeyId,
+		user.userId,
+	)
 	if (!deleted) {
 		return {
 			ok: false as const,
@@ -69,18 +73,15 @@ export const deleteAccountPasskey = Effect.fn(
 		}
 	}
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'account',
-				action: 'passkey_delete',
-				result: 'success',
-				email: user.email,
-				ip: requestIp,
-				path: '/account/passkeys',
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: 'passkey_delete',
+		result: 'success',
+		email: user.email,
+		ip: requestIp,
+		path: '/account/passkeys',
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return { ok: true as const }
 })
 export const renameAccountPasskey = Effect.fn(
@@ -104,7 +105,12 @@ export const renameAccountPasskey = Effect.fn(
 		return { ok: false as const, error: validated.error }
 	}
 
-	const renamed = yield* renamePasskeyForUser(env.APP_DB, passkeyId, user.userId, validated.name)
+	const renamed = yield* renamePasskeyForUser(
+		env.APP_DB,
+		passkeyId,
+		user.userId,
+		validated.name,
+	)
 	if (!renamed) {
 		return {
 			ok: false as const,
@@ -113,17 +119,14 @@ export const renameAccountPasskey = Effect.fn(
 		}
 	}
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'account',
-				action: 'passkey_rename',
-				result: 'success',
-				email: user.email,
-				ip: requestIp,
-				path: '/account/passkeys',
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: 'passkey_rename',
+		result: 'success',
+		email: user.email,
+		ip: requestIp,
+		path: '/account/passkeys',
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return { ok: true as const }
 })

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	createAuthCookie,
@@ -76,10 +77,12 @@ test('session handler only renews remembered sessions after the renewal window',
 		{ ageDays: 15, renewed: true },
 		{ ageDays: 13, renewed: false },
 	]) {
-		const cookie = await createAuthCookie(
-			rememberedSession,
-			false,
-			now - 1000 * 60 * 60 * 24 * ageDays,
+		const cookie = await runEdge(
+			createAuthCookie(
+				rememberedSession,
+				false,
+				now - 1000 * 60 * 60 * 24 * ageDays,
+			),
 		)
 		const response = await fetchSession(cookie)
 		expect(response.status).toBe(200)
@@ -113,7 +116,9 @@ test('session handler clears cookies for unknown stable user ids', async () => {
 		['e'.repeat(64), 'user@example.com'],
 	] as const) {
 		const response = await fetchSession(
-			await createAuthCookie({ stableUserId, email, rememberMe: false }, false),
+			await runEdge(
+				createAuthCookie({ stableUserId, email, rememberMe: false }, false),
+			),
 		)
 		expect(response.status).toBe(200)
 		expect(await response.json()).toEqual({ ok: false })

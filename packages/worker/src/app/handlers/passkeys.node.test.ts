@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import { testAccountPasskeysApiHandler } from '#app/handlers/account-passkeys.test-support.ts'
 import {
@@ -120,7 +121,7 @@ test('account passkeys API lists labels/dates, renames owned keys, and deletes w
 	seedPasskey({ id: 'passkey-user-2', userId: 2, name: 'Other user' })
 
 	const handler = testAccountPasskeysApiHandler(env)
-	const cookie = await userOneCookie()
+	const cookie = await runEdge(userOneCookie())
 	const post = async (body: Record<string, string>) => {
 		const response = await run(handler, '/account/passkeys.json', {
 			cookie,
@@ -211,11 +212,11 @@ test('registration options require authentication and exclude existing credentia
 			url: new URL('http://example.com/webauthn/registration'),
 			body: {},
 		})
-	expect((await options()).status).toBe(401)
+	expect((await runEdge(options())).status).toBe(401)
 
 	await seedUser(1, 'one')
 	seedPasskey({ id: 'passkey-user-1', userId: 1 })
-	const response = await options(await userOneCookie())
+	const response = await runEdge(options(await runEdge(userOneCookie())))
 	expect(response.status).toBe(200)
 	const payload = (await Promise.resolve(response.data)) as {
 		ok: boolean
@@ -239,12 +240,14 @@ test('registration options require authentication and exclude existing credentia
 test('authentication issues challenge options and rejects unknown passkeys', async () => {
 	const env = setup().env
 	const url = new URL('http://example.com/webauthn/authentication')
-	const options = await webauthnAuthenticationOptions({
-		env,
-		request: new Request(url),
-		url,
-		body: {},
-	})
+	const options = await runEdge(
+		webauthnAuthenticationOptions({
+			env,
+			request: new Request(url),
+			url,
+			body: {},
+		}),
+	)
 	expect(options.status).toBe(200)
 	const optionsPayload = (await Promise.resolve(options.data)) as {
 		ok: boolean
@@ -255,14 +258,16 @@ test('authentication issues challenge options and rejects unknown passkeys', asy
 	const challengeCookie = options.headers.get('Set-Cookie')?.split(';')[0] ?? ''
 	expect(challengeCookie).toContain('kody_webauthn_challenge=')
 
-	const response = await webauthnAuthenticationVerify({
-		env,
-		request: new Request(url, { headers: { Cookie: challengeCookie } }),
-		url,
-		body: {
-			response: { id: 'unknown-passkey', rawId: 'unknown-passkey' } as never,
-		},
-	})
+	const response = await runEdge(
+		webauthnAuthenticationVerify({
+			env,
+			request: new Request(url, { headers: { Cookie: challengeCookie } }),
+			url,
+			body: {
+				response: { id: 'unknown-passkey', rawId: 'unknown-passkey' } as never,
+			},
+		}),
+	)
 	expect(response.status).toBe(401)
 	expect(await Promise.resolve(response.data)).toMatchObject({ ok: false })
 })
@@ -277,12 +282,14 @@ test.each([
 		await seedUser(1, 'deleted-passkey-user')
 		seedPasskey({ id: 'deleted-passkey', userId: 1 })
 		const url = new URL('http://example.com/webauthn/authentication')
-		const options = await webauthnAuthenticationOptions({
-			env,
-			request: new Request(url),
-			url,
-			body: {},
-		})
+		const options = await runEdge(
+			webauthnAuthenticationOptions({
+				env,
+				request: new Request(url),
+				url,
+				body: {},
+			}),
+		)
 		const cookie = options.headers.get('Set-Cookie')!.split(';')[0]!
 		sqlite
 			.prepare(`UPDATE users SET deleted_at = ?, deleting_at = ? WHERE id = 1`)
@@ -294,14 +301,19 @@ test.each([
 			verified: true,
 			authenticationInfo: { newCounter: 1 },
 		} as never)
-		const result = await webauthnAuthenticationVerify({
-			env,
-			request: new Request(url, { headers: { Cookie: cookie } }),
-			url,
-			body: {
-				response: { id: 'deleted-passkey', rawId: 'deleted-passkey' } as never,
-			},
-		})
+		const result = await runEdge(
+			webauthnAuthenticationVerify({
+				env,
+				request: new Request(url, { headers: { Cookie: cookie } }),
+				url,
+				body: {
+					response: {
+						id: 'deleted-passkey',
+						rawId: 'deleted-passkey',
+					} as never,
+				},
+			}),
+		)
 		expect(verifyAuthenticationResponse).toHaveBeenCalledOnce()
 		expect(result.status).toBe(401)
 		expect(result.data).toEqual({ ok: false, error: 'Passkey sign-in failed.' })
@@ -324,12 +336,14 @@ test('a verified passkey for an account deleted inside the restore window opens 
 	await seedUser(1, 'restorable-passkey-user')
 	seedPasskey({ id: 'restorable-passkey', userId: 1 })
 	const url = new URL('http://example.com/webauthn/authentication')
-	const options = await webauthnAuthenticationOptions({
-		env,
-		request: new Request(url),
-		url,
-		body: {},
-	})
+	const options = await runEdge(
+		webauthnAuthenticationOptions({
+			env,
+			request: new Request(url),
+			url,
+			body: {},
+		}),
+	)
 	const cookie = options.headers.get('Set-Cookie')!.split(';')[0]!
 	sqlite
 		.prepare(`UPDATE users SET deleted_at = ? WHERE id = 1`)
@@ -338,17 +352,19 @@ test('a verified passkey for an account deleted inside the restore window opens 
 		verified: true,
 		authenticationInfo: { newCounter: 1 },
 	} as never)
-	const result = await webauthnAuthenticationVerify({
-		env,
-		request: new Request(url, { headers: { Cookie: cookie } }),
-		url,
-		body: {
-			response: {
-				id: 'restorable-passkey',
-				rawId: 'restorable-passkey',
-			} as never,
-		},
-	})
+	const result = await runEdge(
+		webauthnAuthenticationVerify({
+			env,
+			request: new Request(url, { headers: { Cookie: cookie } }),
+			url,
+			body: {
+				response: {
+					id: 'restorable-passkey',
+					rawId: 'restorable-passkey',
+				} as never,
+			},
+		}),
+	)
 	expect(result.status).toBe(200)
 	expect(result.data).toEqual({ ok: true, accountRestoreRequired: true })
 	const cookies = result.headers.getSetCookie()

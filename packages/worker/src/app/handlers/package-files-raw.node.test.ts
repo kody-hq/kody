@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PackageFilesData from '#app/package-files-data.ts'
@@ -66,15 +67,19 @@ function expectInertHeaders(response: Response) {
 }
 
 test("signed-in owner reads Kent's private /raw/main/ source file as text/plain", async () => {
-	mockModule.resolvePackageFileRawViewer.mockResolvedValue({ kind: 'session' })
-	mockModule.loadAccessiblePackageFileRaw.mockResolvedValue({
-		kind: 'ok',
-		bytes: new TextEncoder().encode(skillGetSource),
-		contentType: 'text/plain; charset=utf-8',
-		disposition: 'inline',
-		filename: 'skill-get.ts',
-		isPrivate: true,
-	})
+	mockModule.resolvePackageFileRawViewer.mockReturnValue(
+		Effect.succeed({ kind: 'session' }),
+	)
+	mockModule.loadAccessiblePackageFileRaw.mockReturnValue(
+		Effect.succeed({
+			kind: 'ok',
+			bytes: new TextEncoder().encode(skillGetSource),
+			contentType: 'text/plain; charset=utf-8',
+			disposition: 'inline',
+			filename: 'skill-get.ts',
+			isPrivate: true,
+		}),
+	)
 
 	const response = await requestPackageRaw(
 		kentSkillGetUrl,
@@ -101,10 +106,14 @@ test("signed-in owner reads Kent's private /raw/main/ source file as text/plain"
 })
 
 test('raw 404s with inert headers for viewers without access and unauthenticated requests', async () => {
-	mockModule.resolvePackageFileRawViewer.mockResolvedValue({ kind: 'session' })
-	mockModule.loadAccessiblePackageFileRaw.mockResolvedValue({
-		kind: 'not-found',
-	})
+	mockModule.resolvePackageFileRawViewer.mockReturnValue(
+		Effect.succeed({ kind: 'session' }),
+	)
+	mockModule.loadAccessiblePackageFileRaw.mockReturnValue(
+		Effect.succeed({
+			kind: 'not-found',
+		}),
+	)
 
 	const anonymous = await requestPackageRaw(kentSkillGetUrl, {
 		relativePath: 'src/skill-get.ts',
@@ -129,19 +138,23 @@ test('raw accepts a kody_at_ bearer and rejects invalid credentials before looku
 		username: 'kentcdodds',
 		displayName: 'Kent',
 	}
-	mockModule.resolvePackageFileRawViewer.mockResolvedValue({
-		kind: 'token',
-		user: tokenUser,
-		orgId: 'team-a',
-	})
-	mockModule.loadAccessiblePackageFileRaw.mockResolvedValue({
-		kind: 'ok',
-		bytes: new TextEncoder().encode(skillGetSource),
-		contentType: 'text/plain; charset=utf-8',
-		disposition: 'inline',
-		filename: 'skill-get.ts',
-		isPrivate: false,
-	})
+	mockModule.resolvePackageFileRawViewer.mockReturnValue(
+		Effect.succeed({
+			kind: 'token',
+			user: tokenUser,
+			orgId: 'team-a',
+		}),
+	)
+	mockModule.loadAccessiblePackageFileRaw.mockReturnValue(
+		Effect.succeed({
+			kind: 'ok',
+			bytes: new TextEncoder().encode(skillGetSource),
+			contentType: 'text/plain; charset=utf-8',
+			disposition: 'inline',
+			filename: 'skill-get.ts',
+			isPrivate: false,
+		}),
+	)
 	const withToken = await requestPackageRaw(
 		kentSkillGetUrl,
 		{ relativePath: 'src/skill-get.ts' },
@@ -155,15 +168,17 @@ test('raw accepts a kody_at_ bearer and rejects invalid credentials before looku
 	)
 
 	mockModule.loadAccessiblePackageFileRaw.mockClear()
-	mockModule.resolvePackageFileRawViewer.mockResolvedValue({
-		kind: 'invalid',
-		error: new ApiError({
-			status: 401,
-			code: 'unauthorized',
-			message: 'Invalid API token.',
-			headers: { 'WWW-Authenticate': 'Bearer realm="kody-api"' },
+	mockModule.resolvePackageFileRawViewer.mockReturnValue(
+		Effect.succeed({
+			kind: 'invalid',
+			error: new ApiError({
+				status: 401,
+				code: 'unauthorized',
+				message: 'Invalid API token.',
+				headers: { 'WWW-Authenticate': 'Bearer realm="kody-api"' },
+			}),
 		}),
-	})
+	)
 	const invalid = await requestPackageRaw(
 		kentSkillGetUrl,
 		{ relativePath: 'src/skill-get.ts' },
@@ -176,15 +191,19 @@ test('raw accepts a kody_at_ bearer and rejects invalid credentials before looku
 })
 
 test('raw serves images inline, binaries as downloads, and rejects traversal', async () => {
-	mockModule.resolvePackageFileRawViewer.mockResolvedValue({ kind: 'session' })
-	mockModule.loadAccessiblePackageFileRaw.mockResolvedValue({
-		kind: 'ok',
-		bytes: pngBytes,
-		contentType: 'image/png',
-		disposition: 'inline',
-		filename: 'logo.png',
-		isPrivate: false,
-	})
+	mockModule.resolvePackageFileRawViewer.mockReturnValue(
+		Effect.succeed({ kind: 'session' }),
+	)
+	mockModule.loadAccessiblePackageFileRaw.mockReturnValue(
+		Effect.succeed({
+			kind: 'ok',
+			bytes: pngBytes,
+			contentType: 'image/png',
+			disposition: 'inline',
+			filename: 'logo.png',
+			isPrivate: false,
+		}),
+	)
 	const image = await requestPackageRaw(
 		'https://kody.codes/@kentcdodds/skills/raw/main/docs/logo.png',
 		{ relativePath: 'docs/logo.png' },
@@ -195,14 +214,16 @@ test('raw serves images inline, binaries as downloads, and rejects traversal', a
 	expectInertHeaders(image)
 	expect(new Uint8Array(await image.arrayBuffer())).toEqual(pngBytes)
 
-	mockModule.loadAccessiblePackageFileRaw.mockResolvedValue({
-		kind: 'ok',
-		bytes: Uint8Array.from([0, 97, 115, 109]),
-		contentType: 'application/octet-stream',
-		disposition: 'attachment',
-		filename: 'app.wasm',
-		isPrivate: false,
-	})
+	mockModule.loadAccessiblePackageFileRaw.mockReturnValue(
+		Effect.succeed({
+			kind: 'ok',
+			bytes: Uint8Array.from([0, 97, 115, 109]),
+			contentType: 'application/octet-stream',
+			disposition: 'attachment',
+			filename: 'app.wasm',
+			isPrivate: false,
+		}),
+	)
 	const binary = await requestPackageRaw(
 		'https://kody.codes/@kentcdodds/skills/raw/main/app.wasm',
 		{ relativePath: 'app.wasm' },
@@ -231,14 +252,16 @@ test('raw serves images inline, binaries as downloads, and rejects traversal', a
 
 test('listing raw serves public files and 404s unknown listings', async () => {
 	const handler = createCommunityDetailRawHandler({} as Env)
-	mockModule.loadCommunityPackageFileRaw.mockResolvedValue({
-		kind: 'ok',
-		bytes: new TextEncoder().encode('<html><script>alert(1)</script></html>'),
-		contentType: 'text/plain; charset=utf-8',
-		disposition: 'inline',
-		filename: 'index.html',
-		isPrivate: false,
-	})
+	mockModule.loadCommunityPackageFileRaw.mockReturnValue(
+		Effect.succeed({
+			kind: 'ok',
+			bytes: new TextEncoder().encode('<html><script>alert(1)</script></html>'),
+			contentType: 'text/plain; charset=utf-8',
+			disposition: 'inline',
+			filename: 'index.html',
+			isPrivate: false,
+		}),
+	)
 	const html = await handler({
 		request: new Request(
 			'https://kody.codes/community/listing-1/raw/index.html',
@@ -250,9 +273,11 @@ test('listing raw serves public files and 404s unknown listings', async () => {
 	expect(html.headers.get('Content-Type')).toBe('text/plain; charset=utf-8')
 	expectInertHeaders(html)
 
-	mockModule.loadCommunityPackageFileRaw.mockResolvedValue({
-		kind: 'not-found',
-	})
+	mockModule.loadCommunityPackageFileRaw.mockReturnValue(
+		Effect.succeed({
+			kind: 'not-found',
+		}),
+	)
 	const missing = await handler({
 		request: new Request('https://kody.codes/community/nope/raw/index.html'),
 		params: { listingId: 'nope', relativePath: 'index.html' },

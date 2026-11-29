@@ -12,16 +12,18 @@ export * from './org-teams.ts'
 export function testOrgTeamsApiHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user) {
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			}
-			const access = await resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				permission: 'team:read',
-			})
+			const access = await runEdge(
+				resolveOrgManagementAccess({
+					request,
+					env,
+					user,
+					permission: 'team:read',
+				}),
+			)
 			if (!access.ok) {
 				return operationResult(
 					{ ok: false, error: access.error },
@@ -38,7 +40,7 @@ export function testOrgTeamsApiHandler(env: Env) {
 export function testOrgTeamsCreatePostHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
@@ -58,7 +60,7 @@ export function testOrgTeamsCreatePostHandler(env: Env) {
 export function testOrgTeamsMemberAddPostHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
@@ -78,7 +80,7 @@ export function testOrgTeamsMemberAddPostHandler(env: Env) {
 export function testOrgTeamsMemberRemovePostHandler(env: Env) {
 	return {
 		async execute({ request }: { request: Request }) {
-			const user = await readAuthenticatedAppUser(request, env)
+			const user = await runEdge(readAuthenticatedAppUser(request, env))
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}

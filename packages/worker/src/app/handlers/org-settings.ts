@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -120,8 +119,7 @@ export const loadOrgSettingsData = Effect.fn(
 		canManage,
 		canManageDomains: canWrite,
 		canDelete:
-			teamOrg &&
-			(yield* orgHasPermission(input.env, input.user, 'org:delete')),
+			teamOrg && (yield* orgHasPermission(input.env, input.user, 'org:delete')),
 		profileVisibility: teamOrg
 			? yield* loadOrgProfileVisibility(input.env.APP_DB, input.org.id)
 			: null,
@@ -131,9 +129,15 @@ export const loadOrgSettingsData = Effect.fn(
 		memberCreation: teamOrg
 			? yield* loadOrgMemberCreation(input.env.APP_DB, input.org.id)
 			: null,
-		usageWarnings: yield* loadOrgUsageWarningsEnabled(input.env.APP_DB, input.org.id),
+		usageWarnings: yield* loadOrgUsageWarningsEnabled(
+			input.env.APP_DB,
+			input.org.id,
+		),
 		sessionAnalytics: {
-			state: yield* loadOrgSessionAnalyticsState(input.env.APP_DB, input.org.id),
+			state: yield* loadOrgSessionAnalyticsState(
+				input.env.APP_DB,
+				input.org.id,
+			),
 			canChange: canWrite,
 		},
 	}
@@ -154,7 +158,7 @@ const readFileBytes = Effect.fn('org-settings.readFileBytes')(function* (
 type OrganizationWriteContext = {
 	env: Env
 	request: Request
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	orgSlug?: string
 }
 
@@ -169,12 +173,12 @@ export const updateOrganizationProfile = Effect.fn(
 ) {
 	const { env, request, user } = input
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				orgSlug: input.orgSlug,
-				permission: 'org:write',
-			})
+		request,
+		env,
+		user,
+		orgSlug: input.orgSlug,
+		permission: 'org:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -192,14 +196,14 @@ export const updateOrganizationProfile = Effect.fn(
 		)
 	}
 	const updated = yield* updateOrgProfile(env.APP_DB, {
-				orgId: access.org.id,
-				displayName: input.displayName,
-				slug: input.slug,
-				profileVisibility: input.profileVisibility,
-				...(input.profileVisibility === undefined
-					? {}
-					: { audit: orgAuditWriterFromRequest(env, user.request) }),
-			})
+		orgId: access.org.id,
+		displayName: input.displayName,
+		slug: input.slug,
+		profileVisibility: input.profileVisibility,
+		...(input.profileVisibility === undefined
+			? {}
+			: { audit: orgAuditWriterFromRequest(env, user.request) }),
+	})
 	if (!updated.ok) {
 		return operationResult({ ok: false as const, error: updated.error }, 400)
 	}
@@ -226,12 +230,12 @@ export const updateOrganizationMemberCreation = Effect.fn(
 ) {
 	const { env, request, user } = input
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				orgSlug: input.orgSlug,
-				permission: 'org:write',
-			})
+		request,
+		env,
+		user,
+		orgSlug: input.orgSlug,
+		permission: 'org:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -248,11 +252,11 @@ export const updateOrganizationMemberCreation = Effect.fn(
 		)
 	}
 	const updated = yield* updateOrgMemberCreation(env.APP_DB, {
-				orgId: access.org.id,
-				packages: input.packages,
-				credentials: input.credentials,
-				audit: orgAuditWriterFromRequest(env, user.request),
-			})
+		orgId: access.org.id,
+		packages: input.packages,
+		credentials: input.credentials,
+		audit: orgAuditWriterFromRequest(env, user.request),
+	})
 	if (!updated.ok) {
 		return operationResult(
 			{ ok: false as const, error: updated.error },
@@ -274,12 +278,12 @@ export const updateOrganizationUsageWarnings = Effect.fn(
 )(function* (input: OrganizationWriteContext & { enabled: boolean }) {
 	const { env, request, user } = input
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				orgSlug: input.orgSlug,
-				permission: 'org:write',
-			})
+		request,
+		env,
+		user,
+		orgSlug: input.orgSlug,
+		permission: 'org:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -287,10 +291,10 @@ export const updateOrganizationUsageWarnings = Effect.fn(
 		)
 	}
 	const updated = yield* updateOrgUsageWarnings(env.APP_DB, {
-				orgId: access.org.id,
-				enabled: input.enabled,
-				audit: orgAuditWriterFromRequest(env, user.request),
-			})
+		orgId: access.org.id,
+		enabled: input.enabled,
+		audit: orgAuditWriterFromRequest(env, user.request),
+	})
 	if (!updated.ok) {
 		return operationResult(
 			{ ok: false as const, error: updated.error },
@@ -305,12 +309,12 @@ export const updateOrganizationSessionAnalytics = Effect.fn(
 )(function* (input: OrganizationWriteContext & { enabled: boolean }) {
 	const { env, request, user } = input
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				orgSlug: input.orgSlug,
-				permission: 'org:write',
-			})
+		request,
+		env,
+		user,
+		orgSlug: input.orgSlug,
+		permission: 'org:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -318,10 +322,10 @@ export const updateOrganizationSessionAnalytics = Effect.fn(
 		)
 	}
 	const updated = yield* updateOrgSessionAnalytics(env.APP_DB, {
-				orgId: access.org.id,
-				enabled: input.enabled,
-				audit: orgAuditWriterFromRequest(env, user.request),
-			})
+		orgId: access.org.id,
+		enabled: input.enabled,
+		audit: orgAuditWriterFromRequest(env, user.request),
+	})
 	if (!updated.ok) {
 		return operationResult(
 			{ ok: false as const, error: updated.error },
@@ -339,12 +343,12 @@ export const removeOrganizationPhoto = Effect.fn(
 )(function* (input: OrganizationWriteContext) {
 	const { env, request, user } = input
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				orgSlug: input.orgSlug,
-				permission: 'org:write',
-			})
+		request,
+		env,
+		user,
+		orgSlug: input.orgSlug,
+		permission: 'org:write',
+	})
 	if (!access.ok)
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -370,12 +374,12 @@ export const saveOrganizationPhoto = Effect.fn(
 )(function* (input: OrganizationWriteContext & { avatar: File | null }) {
 	const { env, request, user } = input
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				orgSlug: input.orgSlug,
-				permission: 'org:write',
-			})
+		request,
+		env,
+		user,
+		orgSlug: input.orgSlug,
+		permission: 'org:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -440,11 +444,11 @@ export const saveOrganizationPhoto = Effect.fn(
 	if (outcome3) return outcome3.value
 	return yield* Effect.gen(function* () {
 		const avatarKey = yield* saveOrgAvatar({
-					env,
-					orgId: access.org.id,
-					bytes: processed.bytes,
-					contentType: processed.contentType,
-				})
+			env,
+			orgId: access.org.id,
+			bytes: processed.bytes,
+			contentType: processed.contentType,
+		})
 		return operationResult({
 			ok: true as const,
 			org: {
@@ -471,12 +475,12 @@ export const deleteOrganization = Effect.fn('org-settings.deleteOrganization')(
 	function* (input: OrganizationWriteContext & { confirmation: string }) {
 		const { env, request, user } = input
 		const access = yield* resolveOrgManagementAccess({
-					request,
-					env,
-					user,
-					orgSlug: input.orgSlug,
-					permission: 'org:delete',
-				})
+			request,
+			env,
+			user,
+			orgSlug: input.orgSlug,
+			permission: 'org:delete',
+		})
 		if (!access.ok) {
 			return operationResult(
 				{ ok: false as const, error: access.error },
@@ -505,10 +509,10 @@ export const deleteOrganization = Effect.fn('org-settings.deleteOrganization')(
 		}
 		const outcome5 = yield* Effect.gen(function* () {
 			yield* softDeleteOrg({
-					env,
-					orgId: access.org.id,
-					actorUserId: user.mcpUser.userId,
-				})
+				env,
+				orgId: access.org.id,
+				actorUserId: user.mcpUser.userId,
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -541,16 +545,16 @@ const writeOrganizationDomain = Effect.fn(
 	write: (access: {
 		orgId: string
 		createdByUserId: string
-	}) => Promise<unknown>,
+	}) => Effect.Effect<unknown, unknown>,
 ) {
 	const { env, request, user } = input
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				orgSlug: input.orgSlug,
-				permission: 'org:write',
-			})
+		request,
+		env,
+		user,
+		orgSlug: input.orgSlug,
+		permission: 'org:write',
+	})
 	if (!access.ok) {
 		return operationResult(
 			{ ok: false as const, error: access.error },
@@ -558,12 +562,10 @@ const writeOrganizationDomain = Effect.fn(
 		)
 	}
 	const outcome6 = yield* Effect.gen(function* () {
-		yield* legacy('org-settings.writeOrganizationDomain.write', () =>
-			write({
-				orgId: access.org.id,
-				createdByUserId: user.mcpUser.userId,
-			}),
-		)
+		yield* write({
+			orgId: access.org.id,
+			createdByUserId: user.mcpUser.userId,
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

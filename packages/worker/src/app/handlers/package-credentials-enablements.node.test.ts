@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
@@ -37,8 +38,16 @@ vi.mock('#worker/credentials/package-credential-mapping-changes.ts', () => ({
 	MappingWriteRefused: class extends Error {},
 }))
 vi.mock('#worker/credentials/package-credential-mappings.ts', () => ({
-	loadPackageMappingScope: async (input: unknown) => input,
-	buildPackageCredentialsView: async () => ({ ok: true }),
+	loadPackageMappingScope: (input: unknown) =>
+		Effect.tryPromise({
+			try: async () => input,
+			catch: (error) => error as never,
+		}),
+	buildPackageCredentialsView: () =>
+		Effect.tryPromise({
+			try: async () => ({ ok: true }),
+			catch: (error) => error as never,
+		}),
 }))
 import { mutatePackageCredentialMappings } from './package-credentials.ts'
 const scope = {

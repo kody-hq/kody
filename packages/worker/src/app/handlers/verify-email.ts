@@ -47,24 +47,21 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 		redirectTo?: string | null
 	}): Effect.fn.Return<EmailVerificationResult, unknown> {
 		const result = yield* verifyEmailToken({
-					db: env.APP_DB,
-					token: token,
-				})
+			db: env.APP_DB,
+			token: token,
+		})
 		const requestIp = getRequestIp(request) ?? undefined
 
 		if (!result.ok) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'email_verify',
-						result: 'failure',
-						ip: requestIp,
-						path: '/verify-email',
-						reason: result.reason,
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'email_verify',
+				result: 'failure',
+				ip: requestIp,
+				path: '/verify-email',
+				reason: result.reason,
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return {
 				title: 'Verify email',
 				status: 400 as const,
@@ -74,18 +71,15 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 			}
 		}
 
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'email_verify',
-					result: 'success',
-					email: result.email,
-					ip: requestIp,
-					path: '/verify-email',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'email_verify',
+			result: 'success',
+			email: result.email,
+			ip: requestIp,
+			path: '/verify-email',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		if (result.newlyVerified) {
 			recordOnboardingFunnelEvent(env, {
 				stage: 'email_verified',
@@ -97,9 +91,9 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 			waitUntil(
 				runEdge(
 					recordMarketingVerifiedAccount({
-								env,
-								stableUserId: result.stableUserId,
-							}),
+						env,
+						stableUserId: result.stableUserId,
+					}),
 				),
 			)
 			// Kent's welcome goes out now; the connect-agent tip waits for the
@@ -108,11 +102,11 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 			waitUntil(
 				runEdge(
 					sendFounderWelcomeEmail({
-								env,
-								email: result.email,
-								stableUserId: result.stableUserId,
-								requestUrl: request.url,
-							}).pipe(
+						env,
+						email: result.email,
+						stableUserId: result.stableUserId,
+						requestUrl: request.url,
+					}).pipe(
 						Effect.catch((error) =>
 							Effect.sync(() => {
 								console.warn('founder-welcome-email-failed', error)
@@ -124,9 +118,9 @@ export const executeVerifyEmail = Effect.fn('verify-email.executeVerifyEmail')(
 			waitUntil(
 				runEdge(
 					openVerifiedNoMcpCampaignEvent({
-								env,
-								userId: result.stableUserId,
-							}),
+						env,
+						userId: result.stableUserId,
+					}),
 				),
 			)
 			scheduleKitSubscriberSync({

@@ -39,10 +39,12 @@ test('unsubscribe-tips operation validates token and applies idempotent opt-out'
 	await insertUser(db)
 	const env = createEnv(db)
 
-	const token = await createTipsUnsubscribeToken({
-		env,
-		userId: ownerIdFromStored('user-tips'),
-	})
+	const token = await runEdge(
+		createTipsUnsubscribeToken({
+			env,
+			userId: ownerIdFromStored('user-tips'),
+		}),
+	)
 
 	const missing = await runEdge(
 		executeUnsubscribeTips({
@@ -71,7 +73,9 @@ test('unsubscribe-tips operation validates token and applies idempotent opt-out'
 		message: expect.stringContaining('unsubscribed from Kody tips'),
 	})
 	expect(
-		await isTipsEmailsOptedOut({ db, userId: ownerIdFromStored('user-tips') }),
+		await runEdge(
+			isTipsEmailsOptedOut({ db, userId: ownerIdFromStored('user-tips') }),
+		),
 	).toBe(true)
 
 	const again = await runEdge(

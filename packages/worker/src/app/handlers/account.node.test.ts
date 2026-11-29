@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -18,59 +20,74 @@ import { featureFlagMap } from '#worker/test-support/feature-flag-map.ts'
 const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 
 vi.mock('#app/account-profile-data.ts', () => ({
-	loadAccountProfileData: vi.fn(async () => ({
-		ok: true,
-		email: 'account@example.com',
-		emailVerified: false,
-		username: 'account-user',
-		displayName: 'account-user',
-		bio: null,
-		avatarUrl: null,
-		profileVisibility: 'public',
-		formerEmails: [],
-	})),
+	loadAccountProfileData: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => ({
+				ok: true,
+				email: 'account@example.com',
+				emailVerified: false,
+				username: 'account-user',
+				displayName: 'account-user',
+				bio: null,
+				avatarUrl: null,
+				profileVisibility: 'public',
+				formerEmails: [],
+			}),
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#app/account-connections-data.ts', () => ({
-	loadAccountConnectionsData: vi.fn(async () => ({
-		ok: true,
-		connections: [],
-		canDisconnect: false,
-		hasUsablePassword: true,
-		availableProviders: [],
-		canSyncDiscordRoles: false,
-	})),
+	loadAccountConnectionsData: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => ({
+				ok: true,
+				connections: [],
+				canDisconnect: false,
+				hasUsablePassword: true,
+				availableProviders: [],
+				canSyncDiscordRoles: false,
+			}),
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 vi.mock('#app/onboarding-data.ts', () => ({
-	loadOnboardingData: vi.fn(async () => ({
-		ok: true,
-		loggedIn: true,
-		username: 'account-user',
-		mcpServerUrl: 'https://example.com/mcp',
-		setupPrompt: '',
-		discoveryPrompt: '',
-		persistPrompt: '',
-		hasAccessWin: false,
-		hasSecondMcpClient: false,
-		hasMcpClient: false,
-		connectedAgents: [],
-		secondAgentStandardGift: {
-			received: false,
-			active: false,
-			status: 'none',
-			expiresAt: null,
-			grantedAt: null,
-		},
-		emailVerified: false,
-		needsOnboarding: true,
-		featuredListings: [],
-		featuredMcpServers: [],
-		customMcpServers: [],
-		persistedPackageName: null,
-		accessWinMemorySubject: null,
-		checklist: null,
-	})),
+	loadOnboardingData: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => ({
+				ok: true,
+				loggedIn: true,
+				username: 'account-user',
+				mcpServerUrl: 'https://example.com/mcp',
+				setupPrompt: '',
+				discoveryPrompt: '',
+				persistPrompt: '',
+				hasAccessWin: false,
+				hasSecondMcpClient: false,
+				hasMcpClient: false,
+				connectedAgents: [],
+				secondAgentStandardGift: {
+					received: false,
+					active: false,
+					status: 'none',
+					expiresAt: null,
+					grantedAt: null,
+				},
+				emailVerified: false,
+				needsOnboarding: true,
+				featuredListings: [],
+				featuredMcpServers: [],
+				customMcpServers: [],
+				persistedPackageName: null,
+				accessWinMemorySubject: null,
+				checklist: null,
+			}),
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 const native = vi.hoisted(() => ({
@@ -182,7 +199,7 @@ function createAccountEnv(
 
 async function getAccount(env: Env, session: AuthSession) {
 	setAuthSessionSecret(testCookieSecret)
-	const cookie = await createAuthCookie(session, false)
+	const cookie = await runEdge(createAuthCookie(session, false))
 	native.env = env
 	native.request = new Request('https://example.com/account', {
 		headers: { Cookie: cookie },
@@ -265,7 +282,7 @@ test('native account and session reads batch user/role, flag, and organization r
 		email,
 		rememberMe: false,
 	})
-	const body = await loadSessionInfo(native.request, env)
+	const body = await runEdge(loadSessionInfo(native.request, env))
 	expect(body.session?.username).toBe('account-user')
 	expect(body.session?.roles).toEqual(['user'])
 	expect(body.session?.permissions).toEqual(['read:user:own'])

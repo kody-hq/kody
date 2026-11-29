@@ -25,7 +25,7 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { OrgAppMemberConnectionsData } from '#universal/loader-data.ts'
 
 type WebsiteUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 const canManageMemberConnections = Effect.fn(
@@ -33,9 +33,9 @@ const canManageMemberConnections = Effect.fn(
 )(function* (env: Env, user: WebsiteUser) {
 	return yield* Effect.gen(function* () {
 		yield* authorizeOrgWide(
-					{ env, request: user.request },
-					'integration:manage_access',
-				)
+			{ env, request: user.request },
+			'integration:manage_access',
+		)
 		return true
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -71,9 +71,7 @@ export const loadOrgAppMemberConnections = Effect.fn(
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	if (
-		yield* isPersonalOrg(input.env.APP_DB, orgId)
-	) {
+	if (yield* isPersonalOrg(input.env.APP_DB, orgId)) {
 		return {
 			teamOrg: false,
 			canConnectOwn: false,
@@ -86,17 +84,17 @@ export const loadOrgAppMemberConnections = Effect.fn(
 	const [target, canManage, all] = yield* Effect.all(
 		[
 			resolvePinnedConnectTarget({
-						env: input.env,
-						request: input.user.request,
-						mcpUser: input.user.mcpUser,
-						appSlug: input.appSlug,
-					}),
+				env: input.env,
+				request: input.user.request,
+				mcpUser: input.user.mcpUser,
+				appSlug: input.appSlug,
+			}),
 			canManageMemberConnections(input.env, input.user),
 			listPinnedConnectionsForOrg({
-						db: input.env.APP_DB,
-						pinnedOrgId: orgId,
-						appSlug: input.appSlug,
-					}),
+				db: input.env.APP_DB,
+				pinnedOrgId: orgId,
+				appSlug: input.appSlug,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -120,10 +118,10 @@ export const revokeOrgAppMemberConnection = Effect.fn(
 		user: input.user.mcpUser,
 	})
 	const [connection] = yield* listPinnedConnectionsForOrg({
-				db: input.env.APP_DB,
-				pinnedOrgId: orgId,
-				credentialId: input.credentialId,
-			})
+		db: input.env.APP_DB,
+		pinnedOrgId: orgId,
+		credentialId: input.credentialId,
+	})
 	if (!connection) {
 		return operationResult(
 			{ ok: false as const, error: 'Connection not found.' as const },
@@ -143,11 +141,11 @@ export const revokeOrgAppMemberConnection = Effect.fn(
 		)
 	}
 	const result = yield* wipePinnedConnection({
-				env: input.env,
-				connection,
-				reason: yours ? 'owner_disconnected' : 'admin_revoked',
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		env: input.env,
+		connection,
+		reason: yours ? 'owner_disconnected' : 'admin_revoked',
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	return operationResult({
 		ok: true as const,
 		revoked: result.wiped,

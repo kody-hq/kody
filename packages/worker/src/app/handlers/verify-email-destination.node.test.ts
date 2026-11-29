@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { executeVerifyEmailDestination } from '#app/handlers/verify-email-destination.ts'
@@ -14,11 +15,13 @@ vi.mock('#worker/audit-log.ts', () => ({
 }))
 
 test('verified destination CTA returns to the email inbox destinations panel', async () => {
-	vi.mocked(verifyEmailDestinationToken).mockResolvedValue({
-		ok: true,
-		userId: 1,
-		email: 'pager@example.com',
-	})
+	vi.mocked(verifyEmailDestinationToken).mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			userId: 1,
+			email: 'pager@example.com',
+		}),
+	)
 	const env = {
 		APP_DB: {} as D1Database,
 	} as Env
@@ -40,10 +43,12 @@ test('verified destination CTA returns to the email inbox destinations panel', a
 
 test('destination verification failures offer a resend path', async () => {
 	const env = { APP_DB: {} as D1Database } as Env
-	vi.mocked(verifyEmailDestinationToken).mockResolvedValue({
-		ok: false,
-		reason: 'invalid_token',
-	})
+	vi.mocked(verifyEmailDestinationToken).mockReturnValue(
+		Effect.succeed({
+			ok: false,
+			reason: 'invalid_token',
+		}),
+	)
 	const failed = await runEdge(
 		executeVerifyEmailDestination({
 			request: new Request('https://example.com/verify-email-destination'),

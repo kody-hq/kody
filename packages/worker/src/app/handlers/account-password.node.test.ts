@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	createAuthCookie,
 	readParsedAuthSession,
@@ -41,7 +42,8 @@ async function seedUser(
 	},
 ) {
 	const passwordHash =
-		input.passwordHash ?? (await createPasswordHash(input.password ?? ''))
+		input.passwordHash ??
+		(await runEdge(createPasswordHash(input.password ?? '')))
 	const stableUserId = testStableUserIdFromEmail(input.email)
 	sqlite.exec(`
 		INSERT INTO users (
@@ -99,7 +101,7 @@ function createPasswordClient(db: D1Database, session: AuthSession) {
 		createAppEnv(db, { OAUTH_PROVIDER: helpers }),
 	)
 	const post = async (body: unknown, signedIn = true) => {
-		const cookie = await createAuthCookie(session, false)
+		const cookie = await runEdge(createAuthCookie(session, false))
 		const request = new Request('http://example.com/account/password.json', {
 			method: 'POST',
 			headers: {
@@ -195,7 +197,7 @@ test('signed-in password change requires the current password, revokes MCP grant
 	}
 
 	const { cookie: oldCookie, response } = await post(change)
-	const oldSession = await readSession(oldCookie)
+	const oldSession = await runEdge(readSession(oldCookie))
 	expect(response.status).toBe(200)
 	expect(response.data).toMatchObject({
 		ok: true,
@@ -223,16 +225,18 @@ test('signed-in password change requires the current password, revokes MCP grant
 			`SELECT password_hash, password_changed_at FROM users WHERE id = 1`,
 		)
 		.get() as { password_hash: string; password_changed_at: string }
-	expect(await verifyPassword('brand-new-password', row.password_hash)).toBe(
-		true,
-	)
-	expect(await verifyPassword('correct-password', row.password_hash)).toBe(
-		false,
-	)
+	expect(
+		await runEdge(verifyPassword('brand-new-password', row.password_hash)),
+	).toBe(true)
+	expect(
+		await runEdge(verifyPassword('correct-password', row.password_hash)),
+	).toBe(false)
 
 	const setCookie = new Headers(response.headers).get('Set-Cookie')
 	expect(setCookie).toContain('kody_session=')
-	const newSession = await readSession(setCookie?.split(';', 1)[0] ?? '')
+	const newSession = await runEdge(
+		readSession(setCookie?.split(';', 1)[0] ?? ''),
+	)
 	expect(newSession?.session.rememberMe).toBe(true)
 	expect(
 		isCredentialInvalidatedByStoredPasswordChange({
@@ -277,9 +281,9 @@ test('oauth-only accounts can set a first password without a current password', 
 	const row = sqlite
 		.prepare(`SELECT password_hash FROM users WHERE id = 2`)
 		.get() as { password_hash: string }
-	expect(await verifyPassword('first-password-ok', row.password_hash)).toBe(
-		true,
-	)
+	expect(
+		await runEdge(verifyPassword('first-password-ok', row.password_hash)),
+	).toBe(true)
 	expect(new Headers(response.headers).get('Set-Cookie')).toContain(
 		'kody_session=',
 	)

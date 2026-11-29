@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeAll, expect, test } from 'vitest'
@@ -39,7 +40,7 @@ async function seedUser(
 		stableUserId?: string
 	},
 ) {
-	const passwordHash = await createPasswordHash(input.password)
+	const passwordHash = await runEdge(createPasswordHash(input.password))
 	const stableUserId =
 		input.stableUserId ?? testStableUserIdFromEmail(input.email)
 	sqlite.exec(`
@@ -77,18 +78,20 @@ function createReleaseClient(env: Env, session: AuthSession) {
 			{
 				method: 'POST',
 				headers: {
-					Cookie: await createAuthCookie(session, false),
+					Cookie: await runEdge(createAuthCookie(session, false)),
 					'Content-Type': 'application/json',
 				},
 				body: JSON.stringify({ email, password: 'correct-password' }),
 			},
 		)
-		return requestWebsiteEmailRelease({
-			env,
-			request,
-			url: new URL(request.url),
-			body: { email, password: 'correct-password' },
-		})
+		return runEdge(
+			requestWebsiteEmailRelease({
+				env,
+				request,
+				url: new URL(request.url),
+				body: { email, password: 'correct-password' },
+			}),
+		)
 	}
 }
 
@@ -164,14 +167,14 @@ test('release re-verifies a former address then allows a new account without rem
 	).toEqual({ token_hash: expect.any(String) })
 
 	const token = 'release-former-email-token'
-	const tokenHash = await hashVerificationToken(token)
+	const tokenHash = await runEdge(hashVerificationToken(token))
 	sqlite.exec(`
 		UPDATE pending_email_claim_releases
 		SET token_hash = ${quoteSqlString(tokenHash)}
 		WHERE user_id = 1
 	`)
 
-	expect(await verifyEmailClaimReleaseToken({ db, token })).toEqual({
+	expect(await runEdge(verifyEmailClaimReleaseToken({ db, token }))).toEqual({
 		ok: true,
 		userId: 1,
 		email: formerEmail,

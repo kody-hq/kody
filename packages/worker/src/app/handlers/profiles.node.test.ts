@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
@@ -29,12 +30,16 @@ vi.mock('#app/website-capability.ts', () => ({
 	) => mocks.capability(capability.name, args),
 }))
 vi.mock('#mcp/capabilities/registry.ts', () => ({
-	getStaticRegistry: async () => ({
-		capabilityMap: new Proxy(
-			{},
-			{ get: (_target, name) => ({ name: String(name) }) },
-		),
-	}),
+	getStaticRegistry: () =>
+		Effect.tryPromise({
+			try: async () => ({
+				capabilityMap: new Proxy(
+					{},
+					{ get: (_target, name) => ({ name: String(name) }) },
+				),
+			}),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#worker/open-api/context.ts', () => ({
 	createApiInvocationContext: () => ({}),

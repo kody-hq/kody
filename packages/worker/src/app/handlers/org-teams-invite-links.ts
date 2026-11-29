@@ -32,12 +32,12 @@ const resolveTeamLinkAccess = Effect.fn(
 	orgSlug: string,
 ) {
 	const access = yield* resolveOrgManagementAccess({
-				request,
-				env,
-				user,
-				permission: 'team:write',
-				orgSlug,
-			})
+		request,
+		env,
+		user,
+		permission: 'team:write',
+		orgSlug,
+	})
 	if (!access.ok) {
 		return {
 			ok: false as const,
@@ -50,9 +50,7 @@ const resolveTeamLinkAccess = Effect.fn(
 	if (access.org.personal) {
 		return { ok: false as const, response: personalOrgTeamWriteResponse() }
 	}
-	if (
-		!(yield* orgHasPermission(env, user, 'member:write'))
-	) {
+	if (!(yield* orgHasPermission(env, user, 'member:write'))) {
 		return {
 			ok: false as const,
 			response: operationResult(
@@ -107,16 +105,16 @@ export const createTeamInviteLink = Effect.fn(
 	const tokenHash = yield* hashInviteLinkToken(token)
 	return yield* Effect.gen(function* () {
 		const created = yield* createOrgInviteLink({
-					db: env.APP_DB,
-					orgId: org.id,
-					target: { kind: 'team', teamId },
-					createdByUserId: user.mcpUser.userId,
-					tokenHash,
-					allowedEmailDomains,
-					maxUses,
-					expiresAt,
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+			db: env.APP_DB,
+			orgId: org.id,
+			target: { kind: 'team', teamId },
+			createdByUserId: user.mcpUser.userId,
+			tokenHash,
+			allowedEmailDomains,
+			maxUses,
+			expiresAt,
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 		return operationResult({
 			ok: true as const,
 			inviteLink: {
@@ -176,12 +174,12 @@ export const revokeTeamInviteLink = Effect.fn(
 	}
 	const outcome2 = yield* Effect.gen(function* () {
 		yield* revokeOrgInviteLink({
-					db: env.APP_DB,
-					orgId: org.id,
-					linkId,
-					scope: { kind: 'team' },
-					audit: orgAuditWriterFromRequest(env, user.request),
-				})
+			db: env.APP_DB,
+			orgId: org.id,
+			linkId,
+			scope: { kind: 'team' },
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -209,5 +207,5 @@ export const revokeTeamInviteLink = Effect.fn(
 type InviteOperationContext = {
 	env: Env
 	request: Request
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 }

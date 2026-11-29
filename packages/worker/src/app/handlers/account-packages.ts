@@ -82,44 +82,38 @@ export function createAccountPackagesApiHandler(env: Env) {
 				}
 
 				return yield* withAccountWriteLease({
-							db: env.APP_DB,
-							stableUserId: personalOrgIdForPerson(user.mcpUser),
-							holder: 'website:account-packages-json',
-							env,
-							write: () =>
-								runEdge(
-									Effect.gen(function* () {
-										const body = yield* outbound(
-											'account-packages.createAccountPackagesApiHandler.json',
-											() => request.json(),
-											{ timeout: 5_000 },
-										)
-											.pipe(Effect.mapError(outboundCause))
-											.pipe(Effect.catch(() => Effect.succeed(null)))
-										if (
-											!body ||
-											typeof body !== 'object' ||
-											Array.isArray(body)
-										) {
-											return jsonResponse(
-												{
-													ok: false as const,
-													error: 'Invalid request body.' as const,
-												},
-												400,
-											)
-										}
+					db: env.APP_DB,
+					stableUserId: personalOrgIdForPerson(user.mcpUser),
+					holder: 'website:account-packages-json',
+					env,
+					write: () =>
+						Effect.gen(function* () {
+							const body = yield* outbound(
+								'account-packages.createAccountPackagesApiHandler.json',
+								() => request.json(),
+								{ timeout: 5_000 },
+							)
+								.pipe(Effect.mapError(outboundCause))
+								.pipe(Effect.catch(() => Effect.succeed(null)))
+							if (!body || typeof body !== 'object' || Array.isArray(body)) {
+								return jsonResponse(
+									{
+										ok: false as const,
+										error: 'Invalid request body.' as const,
+									},
+									400,
+								)
+							}
 
-										const result = yield* dispatchAccountPackageAction({
-											env,
-											request,
-											user,
-											body,
-										})
-										return jsonResponse(result.data, result.status)
-									}),
-								),
-						})
+							const result = yield* dispatchAccountPackageAction({
+								env,
+								request,
+								user,
+								body,
+							})
+							return jsonResponse(result.data, result.status)
+						}),
+				})
 			}),
 		)
 }
@@ -129,7 +123,7 @@ const dispatchAccountPackageAction = Effect.fn(
 )(function* (input: {
 	env: Env
 	request: Request
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	body: object
 }): Effect.fn.Return<PackageMutationResult, unknown> {
 	const action = readTrimmedStringOrEmpty(input.body, 'action')
@@ -148,9 +142,9 @@ const dispatchAccountPackageAction = Effect.fn(
 			return yield* unlockAccountPackage(context)
 		case 'approve-publish':
 			return yield* approveAccountPackagePublish({
-						...context,
-						commit: readTrimmedStringOrEmpty(input.body, 'commit'),
-					})
+				...context,
+				commit: readTrimmedStringOrEmpty(input.body, 'commit'),
+			})
 		case 'set-visibility': {
 			const visibility = readTrimmedStringOrEmpty(input.body, 'visibility')
 			if (visibility !== 'public' && visibility !== 'private') {
@@ -163,52 +157,52 @@ const dispatchAccountPackageAction = Effect.fn(
 				)
 			}
 			return yield* setAccountPackageVisibility({
-						...context,
-						visibility,
-						confirmName: readTrimmedStringOrEmpty(input.body, 'confirmName'),
-					})
+				...context,
+				visibility,
+				confirmName: readTrimmedStringOrEmpty(input.body, 'confirmName'),
+			})
 		}
 		case 'set-internet-visible':
 			return yield* setAccountPackageInternetVisible({
-						...context,
-						internetVisible:
-							'internetVisible' in input.body &&
-							input.body.internetVisible === true,
-						confirmName: readTrimmedStringOrEmpty(input.body, 'confirmName'),
-					})
+				...context,
+				internetVisible:
+					'internetVisible' in input.body &&
+					input.body.internetVisible === true,
+				confirmName: readTrimmedStringOrEmpty(input.body, 'confirmName'),
+			})
 		case 'approve-capabilities':
 			return yield* approveAccountPackageCapabilities({
-						...context,
-						fingerprint: readTrimmedStringOrEmpty(input.body, 'fingerprint'),
-					})
+				...context,
+				fingerprint: readTrimmedStringOrEmpty(input.body, 'fingerprint'),
+			})
 		case 'approve-capabilities-and-go-public':
 			return yield* approveAccountPackageCapabilitiesAndGoPublic({
-						...context,
-						fingerprint: readTrimmedStringOrEmpty(input.body, 'fingerprint'),
-						requestId: readTrimmedStringOrEmpty(input.body, 'requestId'),
-					})
+				...context,
+				fingerprint: readTrimmedStringOrEmpty(input.body, 'fingerprint'),
+				requestId: readTrimmedStringOrEmpty(input.body, 'requestId'),
+			})
 		case 'approve-credential-needs':
 			return yield* approveAccountPackageCredentialNeeds({
-						...context,
-						requestId: readTrimmedStringOrEmpty(input.body, 'requestId'),
-					})
+				...context,
+				requestId: readTrimmedStringOrEmpty(input.body, 'requestId'),
+			})
 		case 'approve-went-public':
 			return yield* approveAccountPackageWentPublic({
-						...context,
-						requestId: readTrimmedStringOrEmpty(input.body, 'requestId'),
-					})
+				...context,
+				requestId: readTrimmedStringOrEmpty(input.body, 'requestId'),
+			})
 		case 'delete':
 			return yield* deleteAccountPackage({
-						env: input.env,
-						user: input.user,
-						packageId,
-						confirmName: readTrimmedStringOrEmpty(input.body, 'confirmName'),
-					})
+				env: input.env,
+				user: input.user,
+				packageId,
+				confirmName: readTrimmedStringOrEmpty(input.body, 'confirmName'),
+			})
 		case 'adopt-community-fork':
 			return yield* adoptAccountPackageFork({
-						...context,
-						reviewNote: readTrimmedStringOrEmpty(input.body, 'reviewNote'),
-					})
+				...context,
+				reviewNote: readTrimmedStringOrEmpty(input.body, 'reviewNote'),
+			})
 		case 'absorb-listing': {
 			if (!packageId) {
 				return packageMutationResult(
@@ -217,11 +211,11 @@ const dispatchAccountPackageAction = Effect.fn(
 				)
 			}
 			const resolved = yield* loadWritableAccountSavedPackage({
-						env: input.env,
-						user: input.user,
-						packageId,
-						permission: 'package:write',
-					})
+				env: input.env,
+				user: input.user,
+				packageId,
+				permission: 'package:write',
+			})
 			if (!resolved.ok) {
 				return packageMutationResult(
 					{ ok: false as const, error: 'Package not found.' as const },
@@ -230,11 +224,11 @@ const dispatchAccountPackageAction = Effect.fn(
 			}
 			const outcome1 = yield* Effect.gen(function* () {
 				yield* absorbCommunityForkUpstream({
-							env: input.env,
-							userId: resolved.package.ownerUserId,
-							packageId,
-							reader: input.user.mcpUser,
-						})
+					env: input.env,
+					userId: resolved.package.ownerUserId,
+					packageId,
+					reader: input.user.mcpUser,
+				})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.gen(function* () {

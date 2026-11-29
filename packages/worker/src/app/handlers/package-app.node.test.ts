@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -38,19 +39,21 @@ const mockModule = vi.hoisted(() => ({
 		setContext: vi.fn(),
 	},
 	readAuthenticatedAppUser: vi.fn(
-		async (
-			..._args: Parameters<typeof AuthenticatedUser.readAuthenticatedAppUser>
-		) => ({
-			username: 'test-user',
-			email: 'user@example.com',
-			displayName: 'User',
-			mcpUser: {
-				userId: ownerIdFromStored('user-1'),
-				email: 'user@example.com',
-				username: 'test-user',
-				displayName: 'User',
-			},
-		}),
+		(..._args: Parameters<typeof AuthenticatedUser.readAuthenticatedAppUser>) =>
+			Effect.tryPromise({
+				try: async () => ({
+					username: 'test-user',
+					email: 'user@example.com',
+					displayName: 'User',
+					mcpUser: {
+						userId: ownerIdFromStored('user-1'),
+						email: 'user@example.com',
+						username: 'test-user',
+						displayName: 'User',
+					},
+				}),
+				catch: (error) => error as never,
+			}),
 	),
 	redirectToLogin: vi.fn(
 		(..._args: Parameters<typeof AuthRedirect.redirectToLogin>) =>
@@ -62,32 +65,39 @@ const mockModule = vi.hoisted(() => ({
 	),
 	resolveSavedPackageForPackageAppSlug: vi.fn<
 		typeof ModuleArtifacts.resolveSavedPackageForPackageAppSlug
-	>(async () => ({
-		savedPackage: {
-			id: 'package-1',
-			userId: ownerIdFromStored('user-1'),
-			name: '@kody/example',
-			kodyId: 'example',
-			description: 'Example package',
-			tags: [],
-			searchText: null,
-			sourceId: 'source-1',
-			hasApp: true,
-			hasSkills: false,
-			hidden: false,
-			isPrivate: false,
-			isInternetVisible: false,
-			lockedAt: null,
-			createdAt: new Date(0).toISOString(),
-			updatedAt: new Date(0).toISOString(),
-		},
-		retired: false,
-	})),
+	>(() =>
+		Effect.succeed({
+			savedPackage: {
+				id: 'package-1',
+				userId: ownerIdFromStored('user-1'),
+				name: '@kody/example',
+				kodyId: 'example',
+				description: 'Example package',
+				tags: [],
+				searchText: null,
+				sourceId: 'source-1',
+				hasApp: true,
+				hasSkills: false,
+				hidden: false,
+				isPrivate: false,
+				isInternetVisible: false,
+				lockedAt: null,
+				createdAt: new Date(0).toISOString(),
+				updatedAt: new Date(0).toISOString(),
+			},
+			retired: false,
+		}),
+	),
 	loadPackageSourceBySourceId: vi.fn<
 		typeof PackageSource.loadPackageSourceBySourceId
-	>(async () => {
-		throw new Error('bundle failed')
-	}),
+	>(() =>
+		Effect.tryPromise({
+			try: async () => {
+				throw new Error('bundle failed')
+			},
+			catch: (error) => error as never,
+		}),
+	),
 	loadInvokeManifestBySourceId: vi.fn<
 		(
 			...args: Parameters<typeof ModuleArtifacts.loadInvokeManifestBySourceId>
@@ -101,23 +111,32 @@ const mockModule = vi.hoisted(() => ({
 		async (_request: Request, _facet?: string | null) =>
 			new Response(JSON.stringify({ ok: true }), { status: 200 }),
 	),
-	resolvePackageAppOrgOwnerByHandle: vi.fn(async (input: { handle: string }) =>
-		input.handle === 'test-user'
-			? {
-					userId: ownerIdFromStored('user-1'),
-					username: 'test-user',
-					displayName: 'User',
-				}
-			: null,
+	resolvePackageAppOrgOwnerByHandle: vi.fn((input: { handle: string }) =>
+		Effect.tryPromise({
+			try: async () =>
+				input.handle === 'test-user'
+					? {
+							userId: ownerIdFromStored('user-1'),
+							username: 'test-user',
+							displayName: 'User',
+						}
+					: null,
+			catch: (error) => error as never,
+		}),
 	),
-	viewerCanExecutePackageApp: vi.fn(async () => true),
-	loadOrgBindingForOrg: vi.fn(
-		async (): Promise<{
-			org: { id: ReturnType<typeof ownerIdFromStored>; slug: string }
-			role: 'owner' | 'admin' | 'member' | 'billing' | null
-		}> => ({
-			org: { id: ownerIdFromStored('user-1'), slug: 'test-user' },
-			role: 'owner',
+	viewerCanExecutePackageApp: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => true,
+			catch: (error) => error as never,
+		}),
+	),
+	loadOrgBindingForOrg: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => ({
+				org: { id: ownerIdFromStored('user-1'), slug: 'test-user' },
+				role: 'owner',
+			}),
+			catch: (error) => error as never,
 		}),
 	),
 }))
@@ -146,11 +165,15 @@ vi.mock('#app/authenticated-user.ts', () => ({
 
 vi.mock('#app/auth-session.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof AuthSession>()),
-	readParsedAuthSession: async () => ({
-		session: { rememberMe: false },
-		issuedAt: Date.now(),
-		setCookie: null,
-	}),
+	readParsedAuthSession: () =>
+		Effect.tryPromise({
+			try: async () => ({
+				session: { rememberMe: false },
+				issuedAt: Date.now(),
+				setCookie: null,
+			}),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#app/package-app-owner.ts', () => ({
@@ -180,7 +203,11 @@ vi.mock('#app/auth-redirect.ts', () => ({
 		mockModule.redirectToLogin(...args),
 	redirectToLoginWhenUnauthenticated: (
 		...args: Parameters<typeof AuthRedirect.redirectToLogin>
-	) => mockModule.redirectToLogin(...args),
+	) =>
+		Effect.try({
+			try: () => mockModule.redirectToLogin(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/app-base-url.ts', async (importOriginal) => {
@@ -207,7 +234,11 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 	) => mockModule.resolveSavedPackageForPackageAppSlug(...args),
 	loadInvokeManifestBySourceId: (
 		...args: Parameters<typeof ModuleArtifacts.loadInvokeManifestBySourceId>
-	) => mockModule.loadInvokeManifestBySourceId(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.loadInvokeManifestBySourceId(...args),
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
@@ -218,7 +249,11 @@ vi.mock('#worker/package-runtime/package-app.ts', () => ({
 }))
 
 vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: async () => false,
+	isPackageCredentialSuppliersEnabled: () =>
+		Effect.tryPromise({
+			try: async () => false,
+			catch: (error) => error as never,
+		}),
 }))
 
 vi.mock('#worker/package-runtime/realtime-session.ts', () => ({
@@ -245,11 +280,13 @@ function servePackageEntrypoint(
 			kody: { id: 'example', app: { entry: 'app.js' } },
 		},
 	})
-	mockModule.buildPackageAppWorker.mockResolvedValueOnce({
-		entrypointName: 'entry',
-		visit: { ticket: null, nonce: null },
-		stub: { getEntrypoint: () => ({ fetch }) },
-	})
+	mockModule.buildPackageAppWorker.mockReturnValueOnce(
+		Effect.succeed({
+			entrypointName: 'entry',
+			visit: { ticket: null, nonce: null },
+			stub: { getEntrypoint: () => ({ fetch }) },
+		}),
+	)
 }
 
 function request(path: string, init?: RequestInit) {
@@ -281,7 +318,7 @@ test('handlePackageAppRequest treats a missing published runtime bundle as a ret
 			kody: { id: 'example', app: { entry: 'app.js' } },
 		},
 	})
-	mockModule.buildPackageAppWorker.mockRejectedValueOnce(pending)
+	mockModule.buildPackageAppWorker.mockReturnValueOnce(Effect.fail(pending))
 
 	const response = await request('/@test-user/packages/example', {
 		headers: { accept: 'application/json' },
@@ -378,7 +415,9 @@ test('handlePackageAppRequest reports host setup failures with helpful responses
 
 test('handlePackageAppRequest logs auth failure when a session cookie is present', async () => {
 	consoleWarn.mockImplementation(() => {})
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null as never)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
 	const response = await request('/@test-user/packages/example', {
 		headers: { Cookie: 'kody_session=super-secret; theme=dark' },
 	})
@@ -396,7 +435,9 @@ test('handlePackageAppRequest logs auth failure when a session cookie is present
 
 test('handlePackageAppRequest does not log auth failure without a session cookie', async () => {
 	consoleWarn.mockImplementation(() => {})
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null as never)
+	mockModule.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed(null as never),
+	)
 	const response = await request('/@test-user/packages/example')
 	expect(response.status).toBe(302)
 	expect(consoleWarn).not.toHaveBeenCalled()
@@ -526,15 +567,19 @@ test('handlePackageAppRequest returns not found when the URL handle has no org',
 })
 
 test('handlePackageAppRequest serves the org named in the slug when the visitor can execute', async () => {
-	mockModule.resolvePackageAppOrgOwnerByHandle.mockResolvedValueOnce({
-		userId: ownerIdFromStored('org-acme'),
-		username: 'acme',
-		displayName: 'Acme',
-	})
-	mockModule.loadOrgBindingForOrg.mockResolvedValueOnce({
-		org: { id: ownerIdFromStored('org-acme'), slug: 'acme' },
-		role: 'member',
-	})
+	mockModule.resolvePackageAppOrgOwnerByHandle.mockReturnValueOnce(
+		Effect.succeed({
+			userId: ownerIdFromStored('org-acme'),
+			username: 'acme',
+			displayName: 'Acme',
+		}),
+	)
+	mockModule.loadOrgBindingForOrg.mockReturnValueOnce(
+		Effect.succeed({
+			org: { id: ownerIdFromStored('org-acme'), slug: 'acme' },
+			role: 'member',
+		}),
+	)
 	mockModule.createPackageAppCallerContext.mockReturnValueOnce({})
 	servePackageEntrypoint(async () => new Response('ok'))
 
@@ -563,15 +608,21 @@ test('handlePackageAppRequest serves the org named in the slug when the visitor 
 })
 
 test('handlePackageAppRequest redirects when the visitor cannot execute the org app', async () => {
-	mockModule.resolvePackageAppOrgOwnerByHandle.mockResolvedValueOnce({
-		userId: ownerIdFromStored('org-acme'),
-		username: 'acme',
-		displayName: 'Acme',
-	})
-	mockModule.resolveSavedPackageForPackageAppSlug.mockResolvedValueOnce({
-		savedPackage: { id: 'pkg-acme-example' },
-	} as never)
-	mockModule.viewerCanExecutePackageApp.mockResolvedValueOnce(false)
+	mockModule.resolvePackageAppOrgOwnerByHandle.mockReturnValueOnce(
+		Effect.succeed({
+			userId: ownerIdFromStored('org-acme'),
+			username: 'acme',
+			displayName: 'Acme',
+		}),
+	)
+	mockModule.resolveSavedPackageForPackageAppSlug.mockReturnValueOnce(
+		Effect.succeed({
+			savedPackage: { id: 'pkg-acme-example' },
+		} as never),
+	)
+	mockModule.viewerCanExecutePackageApp.mockReturnValueOnce(
+		Effect.succeed(false),
+	)
 
 	const response = await request('/@acme/packages/example')
 	expect(response.status).toBe(302)

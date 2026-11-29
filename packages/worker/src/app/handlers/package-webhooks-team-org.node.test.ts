@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PackageRegistrySourceModule from '#worker/package-registry/source.ts'
@@ -40,6 +41,7 @@ const requestUrl = 'https://kody.example/@acme-clients/digest/settings'
 // bea owns acme-clients, ann is a plain member, cy belongs only to her own
 // personal org.
 async function setup() {
+	// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture awaits getSavedPackageById (now an Effect), so savedPackage is an Effect
 	const fixture = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
@@ -48,29 +50,33 @@ async function setup() {
 			userId: fixture.people[person].personId,
 			username: person,
 		}
-		mocks.readAuthenticatedAppUser.mockResolvedValue({
-			email: `${person}@example.com`,
-			username: person,
-			mcpUser,
-			request: deriveRequestContext({
-				user: mcpUser,
-				source: { kind: 'session' },
+		mocks.readAuthenticatedAppUser.mockReturnValue(
+			Effect.succeed({
+				email: `${person}@example.com`,
+				username: person,
+				mcpUser,
+				request: deriveRequestContext({
+					user: mcpUser,
+					source: { kind: 'session' },
+				}),
 			}),
-		})
+		)
 	}
 	const grantManage = async (person: MappingFixturePerson) => {
-		await upsertGrant({
-			db: fixture.db,
-			orgId: fixture.acmeId,
-			resourceType: 'package',
-			resourceId: fixture.savedPackage.id,
-			family: 'package',
-			subject: { type: 'user', id: fixture.people[person].stableUserId },
-			preset: 'manage',
-			permissions: null,
-			createdByUserId: fixture.people.bea.stableUserId,
-			audit: createTestOrgAuditWriter(),
-		})
+		await runEdge(
+			upsertGrant({
+				db: fixture.db,
+				orgId: fixture.acmeId,
+				resourceType: 'package',
+				resourceId: fixture.savedPackage.id,
+				family: 'package',
+				subject: { type: 'user', id: fixture.people[person].stableUserId },
+				preset: 'manage',
+				permissions: null,
+				createdByUserId: fixture.people.bea.stableUserId,
+				audit: createTestOrgAuditWriter(),
+			}),
+		)
 	}
 	const list = async () => {
 		const result = await runEdge(

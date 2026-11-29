@@ -48,24 +48,21 @@ export const executeVerifyEmailClaimRelease = Effect.fn(
 	token: string | null
 }): Effect.fn.Return<EmailVerificationResult, unknown> {
 	const result = yield* verifyEmailClaimReleaseToken({
-				db: env.APP_DB,
-				token: token,
-			})
+		db: env.APP_DB,
+		token: token,
+	})
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: 'email_claim_release_verify',
-						result: result.reason === 'daily_cap' ? 'rate_limited' : 'failure',
-						ip: requestIp,
-						path: '/verify-email-claim-release',
-						reason: result.reason,
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'email_claim_release_verify',
+			result: result.reason === 'daily_cap' ? 'rate_limited' : 'failure',
+			ip: requestIp,
+			path: '/verify-email-claim-release',
+			reason: result.reason,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return {
 			title: 'Release email',
 			status: result.reason === 'daily_cap' ? 429 : 400,
@@ -74,20 +71,17 @@ export const executeVerifyEmailClaimRelease = Effect.fn(
 		}
 	}
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'email_claim_release_verify',
-					result: 'success',
-					ip: requestIp,
-					path: '/verify-email-claim-release',
-					reason: result.supersededDeletedAccount
-						? 'deleted_account_superseded'
-						: 'released',
-				}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: 'email_claim_release_verify',
+		result: 'success',
+		ip: requestIp,
+		path: '/verify-email-claim-release',
+		reason: result.supersededDeletedAccount
+			? 'deleted_account_superseded'
+			: 'released',
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	if (result.supersededDeletedAccount) {
 		return {
 			title: 'Email released',

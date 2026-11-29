@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	createAuthCookie,
@@ -12,9 +14,16 @@ const email = 'soft-deleted@example.com'
 const stableUserId = testStableUserIdFromEmail(email)
 
 vi.mock('#app/account-organizations-data.ts', () => ({
-	loadAccountOrganizationSnapshot: vi.fn(async () => {
-		throw new Error('organizations loader must not run for soft-deleted people')
-	}),
+	loadAccountOrganizationSnapshot: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => {
+				throw new Error(
+					'organizations loader must not run for soft-deleted people',
+				)
+			},
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 const { requireAuthenticatedPageUser } = await import('#app/page-auth.ts')
@@ -66,20 +75,24 @@ function createSoftDeletedEnv() {
 
 test('the native organizations page gate signs out a tombstoned session and redirects to login', async () => {
 	setAuthSessionSecret(testCookieSecret)
-	const cookie = await createAuthCookie(
-		{
-			stableUserId,
-			email,
-			rememberMe: false,
-		} satisfies AuthSession,
-		false,
+	const cookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId,
+				email,
+				rememberMe: false,
+			} satisfies AuthSession,
+			false,
+		),
 	)
-	const response = await requireAuthenticatedPageUser(
-		new Request('https://example.com/account/organizations', {
-			headers: { Cookie: cookie },
-		}),
-		createSoftDeletedEnv(),
-		{ redirectTo: '/account/organizations' },
+	const response = await runEdge(
+		requireAuthenticatedPageUser(
+			new Request('https://example.com/account/organizations', {
+				headers: { Cookie: cookie },
+			}),
+			createSoftDeletedEnv(),
+			{ redirectTo: '/account/organizations' },
+		),
 	)
 	expect(response).toBeInstanceOf(Response)
 	if (!(response instanceof Response))

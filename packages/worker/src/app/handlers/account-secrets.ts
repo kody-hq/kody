@@ -173,7 +173,7 @@ export const saveAccountOAuthApp = Effect.fn(
 	'account-secrets.saveAccountOAuthApp',
 )(function* (input: {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: SaveOAuthAppInput
 }) {
 	const provider = input.fields.provider?.trim() || null
@@ -263,60 +263,59 @@ export const saveAccountOAuthApp = Effect.fn(
 	})
 	return yield* Effect.gen(function* () {
 		const app = yield* upsertOauthAppWithoutConnection({
-					env: input.env,
-					liveConnectionGuard: {
-						confirmed: input.fields.replaceLiveConnection === true,
-						newConnection: input.fields.newConnection === true,
-					},
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					waitUntil,
-					config: {
-						name: provider,
-						tokenUrl,
-						apiBaseUrl,
-						flow: resolvedFlow,
-						...(usePkce == null ? {} : { usePkce }),
-						clientId,
-						tokenExchangeStyle: resolveTokenExchangeStyle({
-							tokenUrl,
-							tokenExchangeStyle:
-								input.fields.tokenExchangeStyle?.trim() ?? null,
-						}),
-						...(deviceAuthorizationUrl ? { deviceAuthorizationUrl } : {}),
-						authorization: authorizeUrl
-							? {
-									authorizeUrl,
-									scopes: [],
-									scopeSeparator,
-									extraAuthorizeParams,
-								}
-							: null,
-					},
-				})
+			env: input.env,
+			liveConnectionGuard: {
+				confirmed: input.fields.replaceLiveConnection === true,
+				newConnection: input.fields.newConnection === true,
+			},
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			waitUntil,
+			config: {
+				name: provider,
+				tokenUrl,
+				apiBaseUrl,
+				flow: resolvedFlow,
+				...(usePkce == null ? {} : { usePkce }),
+				clientId,
+				tokenExchangeStyle: resolveTokenExchangeStyle({
+					tokenUrl,
+					tokenExchangeStyle: input.fields.tokenExchangeStyle?.trim() ?? null,
+				}),
+				...(deviceAuthorizationUrl ? { deviceAuthorizationUrl } : {}),
+				authorization: authorizeUrl
+					? {
+							authorizeUrl,
+							scopes: [],
+							scopeSeparator,
+							extraAuthorizeParams,
+						}
+					: null,
+			},
+		})
 		const clientSecret = yield* resolveTokenEndpointClientSecret({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					provider,
-					clientId: app.clientId,
-					tokenUrl: app.tokenUrl,
-					clientSecret: input.fields.clientSecret?.trim() ?? null,
-				})
+			env: input.env,
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			provider,
+			clientId: app.clientId,
+			tokenUrl: app.tokenUrl,
+			clientSecret: input.fields.clientSecret?.trim() ?? null,
+		})
 		if (clientSecret) {
 			yield* persistUserOauthAppClientSecret({
-						env: input.env,
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
-						slug: app.slug,
-						value: clientSecret,
-					})
+				env: input.env,
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				slug: app.slug,
+				value: clientSecret,
+			})
 		}
 		return operationResult({
 			ok: true as const,
@@ -363,17 +362,17 @@ export const connectAccountOAuth = Effect.fn(
 	request: Request
 	refresh: SecretRefresh
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: ConnectOAuthInput
 }) {
 	const pinnedAppSlug = input.fields.pinnedAppSlug?.trim() ?? null
 	if (pinnedAppSlug) {
 		const target = yield* resolvePinnedConnectTarget({
-					env: input.env,
-					request: input.user.request,
-					mcpUser: input.user.mcpUser,
-					appSlug: pinnedAppSlug,
-				})
+			env: input.env,
+			request: input.user.request,
+			mcpUser: input.user.mcpUser,
+			appSlug: pinnedAppSlug,
+		})
 		if (!target.ok) {
 			return operationResult(
 				{ ok: false as const, error: target.error },
@@ -388,13 +387,13 @@ export const connectAccountOAuth = Effect.fn(
 			)
 		}
 		const saved = yield* savePinnedConnection({
-					env: input.env,
-					request: input.user.request,
-					target,
-					scopes: input.fields.scopes ?? [],
-					allowedHosts: input.fields.allowedHosts ?? [],
-					tokenRecord: tokenPayload as Record<string, unknown>,
-				})
+			env: input.env,
+			request: input.user.request,
+			target,
+			scopes: input.fields.scopes ?? [],
+			allowedHosts: input.fields.allowedHosts ?? [],
+			tokenRecord: tokenPayload as Record<string, unknown>,
+		})
 		if (!saved.ok) {
 			return operationResult(
 				{ ok: false as const, error: saved.error },
@@ -568,16 +567,16 @@ export const connectAccountOAuth = Effect.fn(
 	}
 	const integrationName = platformApp
 		? (yield* upsertPlatformIntegration({
-						env: input.env,
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
-						platformAppSlug: platformApp.slug,
-						name: provider,
-						scopes,
-						audit: orgAuditWriterFromRequest(input.env, input.user.request),
-					})).name
+				env: input.env,
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				platformAppSlug: platformApp.slug,
+				name: provider,
+				scopes,
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			})).name
 		: yield* saveIntegrationConfig({
 				env: input.env,
 				liveConnectionGuard: {
@@ -614,47 +613,47 @@ export const connectAccountOAuth = Effect.fn(
 		user: input.user.mcpUser,
 	})
 	yield* persistIntegrationTokens({
-				env: input.env,
-				userId: ownerId,
-				name: integrationName,
-				accessToken,
-				refreshToken,
-				refreshPolicy: inferIntegrationRefreshPolicy(tokenRecord),
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			})
+		env: input.env,
+		userId: ownerId,
+		name: integrationName,
+		accessToken,
+		refreshToken,
+		refreshPolicy: inferIntegrationRefreshPolicy(tokenRecord),
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+	})
 	const connected = yield* getJoinedIntegration({
-				env: input.env,
-				userId: ownerId,
-				name: integrationName,
-			})
+		env: input.env,
+		userId: ownerId,
+		name: integrationName,
+	})
 	const scopeGrant = yield* recordConnectGrantedScopes({
-				env: input.env,
-				userId: ownerId,
-				name: integrationName,
-				app: {
-					provider: platformApp?.provider ?? connected?.app.provider ?? null,
-					tokenUrl,
-				},
-				accessToken,
-				tokenRecord,
-				requestedScopes: connected?.connection.scopes ?? scopes,
-			})
+		env: input.env,
+		userId: ownerId,
+		name: integrationName,
+		app: {
+			provider: platformApp?.provider ?? connected?.app.provider ?? null,
+			tokenUrl,
+		},
+		accessToken,
+		tokenRecord,
+		requestedScopes: connected?.connection.scopes ?? scopes,
+	})
 	if (!platformApp && connected?.lane === 'user') {
 		const clientSecret = yield* resolveTokenEndpointClientSecret({
-					env: input.env,
-					userId: ownerId,
-					provider: integrationName,
-					clientId: connected.app.clientId,
-					tokenUrl: connected.app.tokenUrl,
-					clientSecret: input.fields.clientSecret?.trim() ?? null,
-				})
+			env: input.env,
+			userId: ownerId,
+			provider: integrationName,
+			clientId: connected.app.clientId,
+			tokenUrl: connected.app.tokenUrl,
+			clientSecret: input.fields.clientSecret?.trim() ?? null,
+		})
 		if (clientSecret) {
 			yield* persistUserOauthAppClientSecret({
-						env: input.env,
-						userId: ownerId,
-						slug: connected.app.slug,
-						value: clientSecret,
-					})
+				env: input.env,
+				userId: ownerId,
+				slug: connected.app.slug,
+				value: clientSecret,
+			})
 		}
 	}
 
@@ -722,13 +721,13 @@ const emitConnectOauthAuthSucceeded = Effect.fn(
 		yield* Effect.gen(function* () {
 			const argument1 = new Date(yield* Clock.currentTimeMillis)
 			return yield* dispatchIntegrationAuthSucceededSubscriptionEvents({
-						env: input.env,
-						userId: input.userId,
-						eventId: crypto.randomUUID(),
-						occurredAt: argument1.toISOString(),
-						integration: input.integration,
-						source: 'oauth_connect',
-					})
+				env: input.env,
+				userId: input.userId,
+				eventId: crypto.randomUUID(),
+				occurredAt: argument1.toISOString(),
+				integration: input.integration,
+				source: 'oauth_connect',
+			})
 		})
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -755,7 +754,7 @@ const refuseUnconfirmedDeviceReplace = Effect.fn(
 	'account-secrets.refuseUnconfirmedDeviceReplace',
 )(function* (input: {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: DeviceConnectFields
 }) {
 	const { fields } = input
@@ -764,25 +763,24 @@ const refuseUnconfirmedDeviceReplace = Effect.fn(
 	if (fields.platformAppSlug?.trim() || !tokenUrl || !clientId) return null
 	return yield* Effect.gen(function* () {
 		yield* assertOauthAppReplaceConfirmed({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					guard: { confirmed: fields.replaceLiveConnection === true },
-					config: {
-						name: fields.provider,
-						tokenUrl,
-						apiBaseUrl: fields.apiBaseUrl?.trim() || null,
-						flow: 'device',
-						clientId,
-						deviceAuthorizationUrl:
-							fields.deviceAuthorizationUrl?.trim() || null,
-						authorization: fields.authorizeUrl?.trim()
-							? { authorizeUrl: fields.authorizeUrl.trim() }
-							: null,
-					},
-				})
+			env: input.env,
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			guard: { confirmed: fields.replaceLiveConnection === true },
+			config: {
+				name: fields.provider,
+				tokenUrl,
+				apiBaseUrl: fields.apiBaseUrl?.trim() || null,
+				flow: 'device',
+				clientId,
+				deviceAuthorizationUrl: fields.deviceAuthorizationUrl?.trim() || null,
+				authorization: fields.authorizeUrl?.trim()
+					? { authorizeUrl: fields.authorizeUrl.trim() }
+					: null,
+			},
+		})
 		return null
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -821,7 +819,7 @@ export const startAccountDeviceConnect = Effect.fn(
 	'account-secrets.startAccountDeviceConnect',
 )(function* (input: {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: DeviceConnectFields
 }) {
 	const deviceTokenUrl = input.fields.tokenUrl?.trim()
@@ -863,27 +861,27 @@ export const startAccountDeviceConnect = Effect.fn(
 	const guardFailure = yield* refuseUnconfirmedDeviceReplace(input)
 	if (guardFailure) return guardFailure
 	const started = yield* startIntegrationDeviceConnect({
-				env: input.env,
-				request: input.user.request,
-				mcpUser: input.user.mcpUser,
-				liveConnectionGuard: {
-					confirmed: input.fields.replaceLiveConnection === true,
-				},
-				provider: input.fields.provider ?? '',
-				platformAppSlug: input.fields.platformAppSlug,
-				tokenUrl: input.fields.tokenUrl,
-				apiBaseUrl: input.fields.apiBaseUrl,
-				authorizeUrl: input.fields.authorizeUrl,
-				deviceAuthorizationUrl: input.fields.deviceAuthorizationUrl,
-				clientId: input.fields.clientId,
-				clientSecret: input.fields.clientSecret,
-				usePkce: input.fields.usePkce,
-				scopes: input.fields.scopes,
-				scopeSeparator: input.fields.scopeSeparator,
-				extraAuthorizeParams: input.fields.extraAuthorizeParams,
-				allowedHosts: input.fields.allowedHosts,
-				tokenExchangeStyle: input.fields.tokenExchangeStyle,
-			})
+		env: input.env,
+		request: input.user.request,
+		mcpUser: input.user.mcpUser,
+		liveConnectionGuard: {
+			confirmed: input.fields.replaceLiveConnection === true,
+		},
+		provider: input.fields.provider ?? '',
+		platformAppSlug: input.fields.platformAppSlug,
+		tokenUrl: input.fields.tokenUrl,
+		apiBaseUrl: input.fields.apiBaseUrl,
+		authorizeUrl: input.fields.authorizeUrl,
+		deviceAuthorizationUrl: input.fields.deviceAuthorizationUrl,
+		clientId: input.fields.clientId,
+		clientSecret: input.fields.clientSecret,
+		usePkce: input.fields.usePkce,
+		scopes: input.fields.scopes,
+		scopeSeparator: input.fields.scopeSeparator,
+		extraAuthorizeParams: input.fields.extraAuthorizeParams,
+		allowedHosts: input.fields.allowedHosts,
+		tokenExchangeStyle: input.fields.tokenExchangeStyle,
+	})
 	if (!started.ok) {
 		return operationResult(
 			{ ok: false as const, error: started.error },
@@ -912,7 +910,7 @@ export const pollAccountDeviceConnect = Effect.fn(
 	'account-secrets.pollAccountDeviceConnect',
 )(function* (input: {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: { sessionId: string }
 }) {
 	const sessionId = input.fields.sessionId?.trim() ?? ''
@@ -923,39 +921,39 @@ export const pollAccountDeviceConnect = Effect.fn(
 		)
 	}
 	const polled = yield* pollIntegrationDeviceConnect({
-				env: input.env,
-				request: input.user.request,
-				mcpUser: input.user.mcpUser,
-				sessionId,
-				authorizePersist: (session) =>
-					runEdge(
-						requireWebsiteOauthAppConnectAccess({
-							env: input.env,
-							user: input.user,
-							config: {
-								name: session.provider,
-								tokenUrl: session.tokenUrl,
-								apiBaseUrl: session.apiBaseUrl,
-								flow: 'device',
-								usePkce: session.usePkce,
-								clientId: session.clientId,
-								tokenExchangeStyle: resolveTokenExchangeStyle({
-									tokenUrl: session.tokenUrl,
-									tokenExchangeStyle: session.tokenExchangeStyle,
-								}),
-								deviceAuthorizationUrl: session.deviceAuthorizationUrl,
-								authorization: session.authorizeUrl
-									? {
-											authorizeUrl: session.authorizeUrl,
-											scopes: session.scopes,
-											scopeSeparator: session.scopeSeparator,
-											extraAuthorizeParams: session.extraAuthorizeParams,
-										}
-									: null,
-							},
+		env: input.env,
+		request: input.user.request,
+		mcpUser: input.user.mcpUser,
+		sessionId,
+		authorizePersist: (session) =>
+			runEdge(
+				requireWebsiteOauthAppConnectAccess({
+					env: input.env,
+					user: input.user,
+					config: {
+						name: session.provider,
+						tokenUrl: session.tokenUrl,
+						apiBaseUrl: session.apiBaseUrl,
+						flow: 'device',
+						usePkce: session.usePkce,
+						clientId: session.clientId,
+						tokenExchangeStyle: resolveTokenExchangeStyle({
+							tokenUrl: session.tokenUrl,
+							tokenExchangeStyle: session.tokenExchangeStyle,
 						}),
-					),
-			})
+						deviceAuthorizationUrl: session.deviceAuthorizationUrl,
+						authorization: session.authorizeUrl
+							? {
+									authorizeUrl: session.authorizeUrl,
+									scopes: session.scopes,
+									scopeSeparator: session.scopeSeparator,
+									extraAuthorizeParams: session.extraAuthorizeParams,
+								}
+							: null,
+					},
+				}),
+			),
+	})
 	if (!polled.ok) {
 		return operationResult(
 			{
@@ -990,7 +988,7 @@ export const exchangeAccountOAuthToken = Effect.fn(
 	'account-secrets.exchangeAccountOAuthToken',
 )(function* (input: {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: ExchangeOAuthTokenInput
 }) {
 	const paramsRaw = input.fields.params?.trim() ?? null
@@ -1073,16 +1071,16 @@ export const exchangeAccountOAuthToken = Effect.fn(
 	}
 	if (flow === 'confidential') {
 		clientSecret = yield* resolveTokenEndpointClientSecret({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					provider: input.fields.provider?.trim() ?? '',
-					clientId: new URLSearchParams(paramsRaw).get('client_id'),
-					tokenUrl,
-					clientSecret: input.fields.clientSecret?.trim() ?? null,
-				})
+			env: input.env,
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			provider: input.fields.provider?.trim() ?? '',
+			clientId: new URLSearchParams(paramsRaw).get('client_id'),
+			tokenUrl,
+			clientSecret: input.fields.clientSecret?.trim() ?? null,
+		})
 		if (!clientSecret) {
 			return operationResult(
 				{
@@ -1113,16 +1111,16 @@ const handlePinnedOAuthExchange = Effect.fn(
 	'account-secrets.handlePinnedOAuthExchange',
 )(function* (input: {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	paramsRaw: string
 	appSlug: string
 }) {
 	const target = yield* resolvePinnedConnectTarget({
-				env: input.env,
-				request: input.user.request,
-				mcpUser: input.user.mcpUser,
-				appSlug: input.appSlug,
-			})
+		env: input.env,
+		request: input.user.request,
+		mcpUser: input.user.mcpUser,
+		appSlug: input.appSlug,
+	})
 	if (!target.ok) {
 		return operationResult(
 			{ ok: false as const, error: target.error },
@@ -1130,9 +1128,9 @@ const handlePinnedOAuthExchange = Effect.fn(
 		)
 	}
 	const clientSecret = yield* resolvePinnedConnectClientSecret({
-				env: input.env,
-				target,
-			})
+		env: input.env,
+		target,
+	})
 	if (target.app.flow === 'confidential' && !clientSecret) {
 		return operationResult(
 			{
@@ -1177,9 +1175,9 @@ const handlePlatformOAuthExchange = Effect.fn(
 	'account-secrets.handlePlatformOAuthExchange',
 )(function* (input: { env: Env; paramsRaw: string; platformAppSlug: string }) {
 	const platformApp = yield* getAvailablePlatformApp({
-				env: input.env,
-				slug: input.platformAppSlug,
-			})
+		env: input.env,
+		slug: input.platformAppSlug,
+	})
 	if (!platformApp) {
 		return operationResult(
 			{
@@ -1192,10 +1190,10 @@ const handlePlatformOAuthExchange = Effect.fn(
 	let clientSecret: string | null = null
 	if (platformApp.flow === 'confidential') {
 		clientSecret = yield* getPlatformOauthAppClientSecret({
-					db: input.env.APP_DB,
-					env: input.env,
-					slug: platformApp.slug,
-				})
+			db: input.env.APP_DB,
+			env: input.env,
+			slug: platformApp.slug,
+		})
 		if (!clientSecret) {
 			return operationResult(
 				{
@@ -1405,13 +1403,13 @@ const saveIntegrationConfig = Effect.fn(
 		)
 	}
 	const integration = yield* upsertIntegration({
-				env: input.env,
-				userId: input.userId,
-				config: normalizeIntegrationConfig(parsed.data),
-				liveConnectionGuard: input.liveConnectionGuard,
-				waitUntil,
-				audit: input.audit,
-			})
+		env: input.env,
+		userId: input.userId,
+		config: normalizeIntegrationConfig(parsed.data),
+		liveConnectionGuard: input.liveConnectionGuard,
+		waitUntil,
+		audit: input.audit,
+	})
 	return integration.name
 })
 
@@ -1424,7 +1422,7 @@ function readTokenField(
 }
 
 type WebsiteUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 function websiteSecretAuthorization(input: {
@@ -1475,7 +1473,7 @@ const refuseApprovalWithoutWrite = Effect.fn(
 	'account-secrets.refuseApprovalWithoutWrite',
 )(function* (input: {
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	names: ReadonlyArray<string>
 	scope: SecretScope
 	storageContext: StorageContext | null
@@ -1485,10 +1483,10 @@ const refuseApprovalWithoutWrite = Effect.fn(
 	for (const name of input.names) {
 		yield* Effect.gen(function* () {
 			yield* authorizeSecret(ctx, 'secret:write', {
-						name,
-						scope: input.scope,
-						storageContext: input.storageContext,
-					})
+				name,
+				scope: input.scope,
+				storageContext: input.storageContext,
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -1520,7 +1518,9 @@ const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
 		request: Request
 		refresh: SecretRefresh
 		env: Env
-		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+		user: NonNullable<
+			Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+		>
 		action: SecretApprovalAction
 	}) {
 		return yield* Effect.gen(function* () {
@@ -1557,12 +1557,15 @@ const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
 
 			if (approval.kind === 'package_bulk') {
 				if (input.action === 'approve') {
-					const savedPackages = yield* listSavedPackagesByUserId(input.env.APP_DB, {
-								userId: ownerIdFromCaller({
-									request: input.user.request,
-									user: input.user.mcpUser,
-								}),
-							})
+					const savedPackages = yield* listSavedPackagesByUserId(
+						input.env.APP_DB,
+						{
+							userId: ownerIdFromCaller({
+								request: input.user.request,
+								user: input.user.mcpUser,
+							}),
+						},
+					)
 					if (!savedPackages.some((entry) => entry.id === approval.packageId)) {
 						return operationResult(
 							{
@@ -1573,13 +1576,13 @@ const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
 						)
 					}
 					const current = yield* listSecrets({
-								env: input.env,
-								userId: ownerIdFromCaller({
-									request: input.user.request,
-									user: input.user.mcpUser,
-								}),
-								scope: 'user',
-							})
+						env: input.env,
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						scope: 'user',
+					})
 					const byName = new Map(
 						current
 							.filter((item) => item.scope === 'user')
@@ -1623,19 +1626,16 @@ const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
 					if (refused) return refused
 					if (updates.length > 0) {
 						yield* setSecretsAllowedPackages({
-									env: input.env,
-									audit: orgAuditWriterFromRequest(
-										input.env,
-										input.user.request,
-									),
-									userId: ownerIdFromCaller({
-										request: input.user.request,
-										user: input.user.mcpUser,
-									}),
-									scope: 'user',
-									updates,
-									storageContext: null,
-								})
+							env: input.env,
+							audit: orgAuditWriterFromRequest(input.env, input.user.request),
+							userId: ownerIdFromCaller({
+								request: input.user.request,
+								user: input.user.mcpUser,
+							}),
+							scope: 'user',
+							updates,
+							storageContext: null,
+						})
 					}
 				}
 				return operationResult({
@@ -1647,12 +1647,15 @@ const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
 
 			if (approval.kind === 'package') {
 				if (input.action === 'approve') {
-					const savedPackages = yield* listSavedPackagesByUserId(input.env.APP_DB, {
-								userId: ownerIdFromCaller({
-									request: input.user.request,
-									user: input.user.mcpUser,
-								}),
-							})
+					const savedPackages = yield* listSavedPackagesByUserId(
+						input.env.APP_DB,
+						{
+							userId: ownerIdFromCaller({
+								request: input.user.request,
+								user: input.user.mcpUser,
+							}),
+						},
+					)
 					if (!savedPackages.some((entry) => entry.id === approval.packageId)) {
 						return operationResult(
 							{
@@ -1663,14 +1666,14 @@ const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
 						)
 					}
 					const current = yield* listSecrets({
-								env: input.env,
-								userId: ownerIdFromCaller({
-									request: input.user.request,
-									user: input.user.mcpUser,
-								}),
-								scope: approval.scope,
-								storageContext: approval.storageContext,
-							})
+						env: input.env,
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						scope: approval.scope,
+						storageContext: approval.storageContext,
+					})
 					const secret = current.find(
 						(item) =>
 							item.name === approval.name && item.scope === approval.scope,
@@ -1690,19 +1693,19 @@ const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
 					})
 					if (refused) return refused
 					yield* setSecretAllowedPackages({
-								env: input.env,
-								audit: orgAuditWriterFromRequest(input.env, input.user.request),
-								userId: ownerIdFromCaller({
-									request: input.user.request,
-									user: input.user.mcpUser,
-								}),
-								name: approval.name,
-								scope: approval.scope,
-								allowedPackages: Array.from(
-									new Set([...secret.allowedPackages, approval.packageId]),
-								),
-								storageContext: approval.storageContext,
-							})
+						env: input.env,
+						audit: orgAuditWriterFromRequest(input.env, input.user.request),
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						name: approval.name,
+						scope: approval.scope,
+						allowedPackages: Array.from(
+							new Set([...secret.allowedPackages, approval.packageId]),
+						),
+						storageContext: approval.storageContext,
+					})
 				}
 				return operationResult({
 					ok: true as const,
@@ -1727,14 +1730,14 @@ const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
 						)
 					}
 					const current = yield* listSecrets({
-								env: input.env,
-								userId: ownerIdFromCaller({
-									request: input.user.request,
-									user: input.user.mcpUser,
-								}),
-								scope: approval.scope,
-								storageContext: approval.storageContext,
-							})
+						env: input.env,
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						scope: approval.scope,
+						storageContext: approval.storageContext,
+					})
 					const secret = current.find(
 						(item) =>
 							item.name === approval.name && item.scope === approval.scope,
@@ -1754,20 +1757,20 @@ const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
 					})
 					if (refused) return refused
 					yield* setSecretAllowedHosts({
-								env: input.env,
-								audit: orgAuditWriterFromRequest(input.env, input.user.request),
-								userId: ownerIdFromCaller({
-									request: input.user.request,
-									user: input.user.mcpUser,
-								}),
-								name: approval.name,
-								scope: approval.scope,
-								allowedHosts: normalizeAllowedHosts([
-									...secret.allowedHosts,
-									...hostsToGrant,
-								]),
-								storageContext: approval.storageContext,
-							})
+						env: input.env,
+						audit: orgAuditWriterFromRequest(input.env, input.user.request),
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						name: approval.name,
+						scope: approval.scope,
+						allowedHosts: normalizeAllowedHosts([
+							...secret.allowedHosts,
+							...hostsToGrant,
+						]),
+						storageContext: approval.storageContext,
+					})
 				}
 
 				return operationResult({
@@ -1791,14 +1794,14 @@ const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
 						)
 					}
 					const current = yield* listSecrets({
-								env: input.env,
-								userId: ownerIdFromCaller({
-									request: input.user.request,
-									user: input.user.mcpUser,
-								}),
-								scope: approval.scope,
-								storageContext: approval.storageContext,
-							})
+						env: input.env,
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						scope: approval.scope,
+						storageContext: approval.storageContext,
+					})
 					const byName = new Map(
 						current
 							.filter((item) => item.scope === approval.scope)
@@ -1842,19 +1845,16 @@ const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
 					if (refused) return refused
 					if (updates.length > 0) {
 						yield* setSecretsAllowedHosts({
-									env: input.env,
-									audit: orgAuditWriterFromRequest(
-										input.env,
-										input.user.request,
-									),
-									userId: ownerIdFromCaller({
-										request: input.user.request,
-										user: input.user.mcpUser,
-									}),
-									scope: approval.scope,
-									updates,
-									storageContext: approval.storageContext,
-								})
+							env: input.env,
+							audit: orgAuditWriterFromRequest(input.env, input.user.request),
+							userId: ownerIdFromCaller({
+								request: input.user.request,
+								user: input.user.mcpUser,
+							}),
+							scope: approval.scope,
+							updates,
+							storageContext: approval.storageContext,
+						})
 					}
 				}
 				return operationResult({
@@ -1893,7 +1893,9 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 	function* (input: {
 		request: Request
 		env: Env
-		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+		user: NonNullable<
+			Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+		>
 		fields: SaveSecretInput
 	}) {
 		const currentId = input.fields.currentId?.trim() ?? null
@@ -2009,16 +2011,16 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 			const parsed = parseAccountSecretId(currentId)
 			if (parsed) {
 				const existing = yield* resolveSecret({
-							env: input.env,
-							userId: ownerIdFromCaller({
-								request: input.user.request,
-								user: input.user.mcpUser,
-							}),
-							name: parsed.name,
-							scope: parsed.scope,
-							includeExpired: true,
-							storageContext: getSecretContextForAccountSecret(parsed),
-						})
+					env: input.env,
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					name: parsed.name,
+					scope: parsed.scope,
+					includeExpired: true,
+					storageContext: getSecretContextForAccountSecret(parsed),
+				})
 				if (existing.found && existing.value != null) {
 					value = existing.value
 				}
@@ -2033,11 +2035,11 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 		}
 
 		const savedPackages = yield* listSavedPackagesByUserId(input.env.APP_DB, {
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-				})
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+		})
 		const packageOptions = toPackageOptions(savedPackages)
 		const packageId = readPackageIdForScope({
 			packageId: input.fields.packageId,
@@ -2055,10 +2057,10 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 		}
 
 		const secrets = yield* listAccountSecrets({
-					env: input.env,
-					user: input.user,
-					packageOptions,
-				})
+			env: input.env,
+			user: input.user,
+			packageOptions,
+		})
 		const secretById = new Map(secrets.map((secret) => [secret.id, secret]))
 		const currentSecret = currentId ? (secretById.get(currentId) ?? null) : null
 		if (currentId && !currentSecret) {
@@ -2143,26 +2145,26 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 			credential = null
 			if (touchesKind) {
 				const plan = yield* planOptInCredentialFieldsForOrg({
-							db: input.env.APP_DB,
-							orgId,
-							input: {
-								name,
-								scope,
-								value,
-								kind: optIn.kind,
-								hosts: optIn.hosts,
-								login_exchange: optIn.loginExchange,
-								...(requestedPlacement !== undefined
-									? { placement: requestedPlacement }
-									: {}),
-								...(provider?.success
-									? { provider: provider.data }
-									: clearProvider
-										? { provider: null }
-										: {}),
-							},
-							authorityPackageId: null,
-						})
+					db: input.env.APP_DB,
+					orgId,
+					input: {
+						name,
+						scope,
+						value,
+						kind: optIn.kind,
+						hosts: optIn.hosts,
+						login_exchange: optIn.loginExchange,
+						...(requestedPlacement !== undefined
+							? { placement: requestedPlacement }
+							: {}),
+						...(provider?.success
+							? { provider: provider.data }
+							: clearProvider
+								? { provider: null }
+								: {}),
+					},
+					authorityPackageId: null,
+				})
 				if (plan.mode === 'with-value') {
 					credential = withCredentialAudit(
 						plan,
@@ -2171,11 +2173,11 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 				}
 			} else if (scope === 'user' || currentSecret?.scope === 'user') {
 				const placement = yield* readStoredCredentialPlacement({
-							db: input.env.APP_DB,
-							orgId,
-							// Still under the prior name until rename commits below.
-							name: currentSecret?.scope === 'user' ? currentSecret.name : name,
-						})
+					db: input.env.APP_DB,
+					orgId,
+					// Still under the prior name until rename commits below.
+					name: currentSecret?.scope === 'user' ? currentSecret.name : name,
+				})
 				keepsOptInHosts = placement != null && placement.kind !== 'secret'
 				if (placement && keepsOptInHosts) {
 					if (currentSecret && currentId !== nextId && !willRenameInPlace) {
@@ -2236,17 +2238,17 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 				// Audited once below, after the save succeeds, so a rolled back
 				// rename leaves no audit row.
 				const renamed = yield* renameSecret({
-							env: input.env,
-							audit: null,
-							userId: ownerIdFromCaller({
-								request: input.user.request,
-								user: input.user.mcpUser,
-							}),
-							scope: currentSecret.scope,
-							fromName: currentSecret.name,
-							toName: name,
-							storageContext: getSecretContextForAccountSecret(currentSecret),
-						})
+					env: input.env,
+					audit: null,
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					scope: currentSecret.scope,
+					fromName: currentSecret.name,
+					toName: name,
+					storageContext: getSecretContextForAccountSecret(currentSecret),
+				})
 				if (renamed.name !== name) {
 					return {
 						value: operationResult(
@@ -2307,23 +2309,26 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 			placementOriginOnInsert = 'owner'
 		} else if (currentSecret && !samePlacement && credential == null) {
 			const source = yield* findSecret({
-						env: input.env,
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
-						name: currentSecret.name,
-						scope: currentSecret.scope,
-						storageContext: getSecretContextForAccountSecret(currentSecret),
-						// Moves must preserve placement even when the source is expired.
-						includeExpired: true,
-					})
+				env: input.env,
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				name: currentSecret.name,
+				scope: currentSecret.scope,
+				storageContext: getSecretContextForAccountSecret(currentSecret),
+				// Moves must preserve placement even when the source is expired.
+				includeExpired: true,
+			})
 			if (source.found) {
 				placementOnInsert = source.placement
 				placementOriginOnInsert = source.placementOrigin
 				// A move keeps the source's opt-in; it never grants a new one.
 				if (source.credentialId) {
-					fillPlacementOptInOnInsert = yield* readFillPlacementOptIn(input.env.APP_DB, source.credentialId!)
+					fillPlacementOptInOnInsert = yield* readFillPlacementOptIn(
+						input.env.APP_DB,
+						source.credentialId!,
+					)
 				}
 			}
 		}
@@ -2332,37 +2337,35 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 			request: input.user.request,
 			user: input.user.mcpUser,
 		}
-		let saved!: Awaited<ReturnType<typeof saveSecret>>
+		let saved!: Effect.Success<ReturnType<typeof saveSecret>>
 		const outcome12 = yield* Effect.gen(function* () {
 			saved = yield* saveSecret({
-						env: input.env,
-						audit: orgAuditWriterFromRequest(input.env, input.user.request),
-						userId: ownerIdFromCaller(secretCaller),
-						userEmail: entitlementEmailForOwner(
-							secretCaller,
-							ownerIdFromCaller(secretCaller),
-						),
-						name,
-						value,
-						scope,
-						description,
-						expiresAt,
-						storageContext: getSecretContextForAccountSecret({
-							scope,
-							packageId,
-						}),
-						baseUrl: new URL(input.request.url).origin,
-						...(credential ? { credential } : {}),
-						...(placementOnInsert !== undefined
-							? {
-									placementOnInsert,
-									placementOriginOnInsert: placementOriginOnInsert ?? null,
-								}
-							: {}),
-						...(fillPlacementOptInOnInsert
-							? { fillPlacementOptInOnInsert }
-							: {}),
-					})
+				env: input.env,
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+				userId: ownerIdFromCaller(secretCaller),
+				userEmail: entitlementEmailForOwner(
+					secretCaller,
+					ownerIdFromCaller(secretCaller),
+				),
+				name,
+				value,
+				scope,
+				description,
+				expiresAt,
+				storageContext: getSecretContextForAccountSecret({
+					scope,
+					packageId,
+				}),
+				baseUrl: new URL(input.request.url).origin,
+				...(credential ? { credential } : {}),
+				...(placementOnInsert !== undefined
+					? {
+							placementOnInsert,
+							placementOriginOnInsert: placementOriginOnInsert ?? null,
+						}
+					: {}),
+				...(fillPlacementOptInOnInsert ? { fillPlacementOptInOnInsert } : {}),
+			})
 			if (
 				requestedPlacement !== undefined &&
 				credential == null &&
@@ -2372,62 +2375,62 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 					serializeCredentialFillPlacement(requestedPlacement)
 			) {
 				const found = yield* findSecret({
-							env: input.env,
-							userId: ownerIdFromCaller({
-								request: input.user.request,
-								user: input.user.mcpUser,
-							}),
-							name,
-							scope,
-							storageContext: getSecretContextForAccountSecret({
-								scope,
-								packageId,
-							}),
-							includeExpired: true,
-						})
+					env: input.env,
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					name,
+					scope,
+					storageContext: getSecretContextForAccountSecret({
+						scope,
+						packageId,
+					}),
+					includeExpired: true,
+				})
 				if (found.found && found.credentialId) {
 					yield* updateCredentialFields({
-								db: input.env.APP_DB,
-								orgId,
-								credentialId: found.credentialId!,
-								update: { placement: requestedPlacement },
-								audit: orgAuditWriterFromRequest(input.env, input.user.request),
-								ownerOptIn: true,
-							})
+						db: input.env.APP_DB,
+						orgId,
+						credentialId: found.credentialId!,
+						update: { placement: requestedPlacement },
+						audit: orgAuditWriterFromRequest(input.env, input.user.request),
+						ownerOptIn: true,
+					})
 				}
 			}
 			if (setsKeyHosts) {
 				yield* setSecretAllowedHosts({
-							env: input.env,
-							audit: orgAuditWriterFromRequest(input.env, input.user.request),
-							userId: ownerIdFromCaller({
-								request: input.user.request,
-								user: input.user.mcpUser,
-							}),
-							name,
-							scope,
-							allowedHosts,
-							storageContext: getSecretContextForAccountSecret({
-								scope,
-								packageId,
-							}),
-						})
+					env: input.env,
+					audit: orgAuditWriterFromRequest(input.env, input.user.request),
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					name,
+					scope,
+					allowedHosts,
+					storageContext: getSecretContextForAccountSecret({
+						scope,
+						packageId,
+					}),
+				})
 			}
 			yield* setSecretAllowedPackages({
-						env: input.env,
-						audit: orgAuditWriterFromRequest(input.env, input.user.request),
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
-						name,
-						scope,
-						allowedPackages,
-						storageContext: getSecretContextForAccountSecret({
-							scope,
-							packageId,
-						}),
-					})
+				env: input.env,
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				name,
+				scope,
+				allowedPackages,
+				storageContext: getSecretContextForAccountSecret({
+					scope,
+					packageId,
+				}),
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -2438,18 +2441,17 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 					if (renamedInPlace && currentSecret) {
 						const outcome13 = yield* Effect.gen(function* () {
 							yield* renameSecret({
-										env: input.env,
-										audit: null,
-										userId: ownerIdFromCaller({
-											request: input.user.request,
-											user: input.user.mcpUser,
-										}),
-										scope: currentSecret.scope,
-										fromName: name,
-										toName: currentSecret.name,
-										storageContext:
-											getSecretContextForAccountSecret(currentSecret),
-									})
+								env: input.env,
+								audit: null,
+								userId: ownerIdFromCaller({
+									request: input.user.request,
+									user: input.user.mcpUser,
+								}),
+								scope: currentSecret.scope,
+								fromName: name,
+								toName: currentSecret.name,
+								storageContext: getSecretContextForAccountSecret(currentSecret),
+							})
 							renamedInPlace = false
 						}).pipe(
 							Effect.catchCause((cause) =>
@@ -2490,23 +2492,23 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 				user: input.user.mcpUser,
 			})
 			const stored = yield* findSecret({
-						env: input.env,
-						userId: orgId,
-						name,
-						scope: currentSecret.scope,
-						includeExpired: true,
-						storageContext: getSecretContextForAccountSecret(currentSecret),
-					})
+				env: input.env,
+				userId: orgId,
+				name,
+				scope: currentSecret.scope,
+				includeExpired: true,
+				storageContext: getSecretContextForAccountSecret(currentSecret),
+			})
 			if (stored.credentialId) {
 				yield* recordCredentialAudit(
-							orgAuditWriterFromRequest(input.env, input.user.request),
-							{
-								orgId,
-								credential: { id: stored.credentialId!, kind: 'secret', name },
-								action: credentialAuditActions.renamed,
-								details: { previousName: currentSecret.name, fields: ['name'] },
-							},
-						)
+					orgAuditWriterFromRequest(input.env, input.user.request),
+					{
+						orgId,
+						credential: { id: stored.credentialId!, kind: 'secret', name },
+						action: credentialAuditActions.renamed,
+						details: { previousName: currentSecret.name, fields: ['name'] },
+					},
+				)
 			}
 		}
 
@@ -2521,30 +2523,30 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 		) {
 			yield* Effect.gen(function* () {
 				const stored = yield* findSecret({
-							env: input.env,
-							userId: ownerIdFromCaller({
-								request: input.user.request,
-								user: input.user.mcpUser,
-							}),
-							name,
-							scope,
-							includeExpired: true,
-							storageContext: getSecretContextForAccountSecret({
-								scope,
-								packageId,
-							}),
-						})
+					env: input.env,
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					name,
+					scope,
+					includeExpired: true,
+					storageContext: getSecretContextForAccountSecret({
+						scope,
+						packageId,
+					}),
+				})
 				if (stored.credentialId) {
 					yield* updateCredentialFields({
-								db: input.env.APP_DB,
-								orgId: ownerIdFromCaller({
-									request: input.user.request,
-									user: input.user.mcpUser,
-								}),
-								credentialId: stored.credentialId!,
-								update: { provider: provider?.success ? provider.data : null },
-								audit: orgAuditWriterFromRequest(input.env, input.user.request),
-							})
+						db: input.env.APP_DB,
+						orgId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						credentialId: stored.credentialId!,
+						update: { provider: provider?.success ? provider.data : null },
+						audit: orgAuditWriterFromRequest(input.env, input.user.request),
+					})
 				}
 			}).pipe(
 				Effect.catchCause((cause) =>
@@ -2564,16 +2566,16 @@ export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
 		if (currentSecret && currentSecret.id !== nextId && !renamedInPlace) {
 			yield* Effect.gen(function* () {
 				yield* deleteSecret({
-						env: input.env,
-						audit: orgAuditWriterFromRequest(input.env, input.user.request),
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
-						name: currentSecret.name,
-						scope: currentSecret.scope,
-						storageContext: getSecretContextForAccountSecret(currentSecret),
-					})
+					env: input.env,
+					audit: orgAuditWriterFromRequest(input.env, input.user.request),
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					name: currentSecret.name,
+					scope: currentSecret.scope,
+					storageContext: getSecretContextForAccountSecret(currentSecret),
+				})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.gen(function* () {
@@ -2631,7 +2633,7 @@ export const deleteAccountSecret = Effect.fn(
 )(function* (input: {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: { currentId: string }
 }) {
 	const currentId = input.fields.currentId?.trim() || null
@@ -2657,24 +2659,24 @@ export const deleteAccountSecret = Effect.fn(
 
 	const refused = yield* refuseUnauthorized(() =>
 		authorizeSecret(websiteSecretAuthorization(input), 'secret:delete', {
-				name: secret.name,
-				scope: secret.scope,
-				storageContext: getSecretContextForAccountSecret(secret),
-			}),
+			name: secret.name,
+			scope: secret.scope,
+			storageContext: getSecretContextForAccountSecret(secret),
+		}),
 	)
 	if (refused) return refused
 
 	const deleted = yield* deleteSecret({
-				env: input.env,
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				name: secret.name,
-				scope: secret.scope,
-				storageContext: getSecretContextForAccountSecret(secret),
-			})
+		env: input.env,
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		name: secret.name,
+		scope: secret.scope,
+		storageContext: getSecretContextForAccountSecret(secret),
+	})
 	if (!deleted) {
 		return operationResult(
 			{ ok: false as const, error: 'Secret not found.' as const },
@@ -2694,7 +2696,7 @@ export const disconnectAccountSecret = Effect.fn(
 )(function* (input: {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: { currentId: string }
 }) {
 	const currentId = input.fields.currentId?.trim() || null
@@ -2720,24 +2722,24 @@ export const disconnectAccountSecret = Effect.fn(
 
 	const refused = yield* refuseUnauthorized(() =>
 		authorizeSecret(websiteSecretAuthorization(input), 'secret:write', {
-				name: secret.name,
-				scope: secret.scope,
-				storageContext: getSecretContextForAccountSecret(secret),
-			}),
+			name: secret.name,
+			scope: secret.scope,
+			storageContext: getSecretContextForAccountSecret(secret),
+		}),
 	)
 	if (refused) return refused
 
 	const disconnected = yield* disconnectSecret({
-				env: input.env,
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				name: secret.name,
-				scope: secret.scope,
-				storageContext: getSecretContextForAccountSecret(secret),
-			})
+		env: input.env,
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		name: secret.name,
+		scope: secret.scope,
+		storageContext: getSecretContextForAccountSecret(secret),
+	})
 	if (!disconnected) {
 		return operationResult(
 			{ ok: false as const, error: 'Secret not found.' as const },
