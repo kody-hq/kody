@@ -14,7 +14,9 @@ const mockModule = vi.hoisted(() => ({
 	listWorkflowRunPageForUser: vi.fn(),
 	runJobNowViaManager: vi.fn(),
 	updateJob: vi.fn(),
-	resolveCronJobEnablementHint: vi.fn(),
+	resolveCronJobEnablementHint: vi.fn((..._args: Array<unknown>) =>
+		Effect.succeed(null),
+	),
 	authorize: vi.fn(
 		(..._args: Array<unknown>): Effect.Effect<void, Error> => Effect.void,
 	),
@@ -65,8 +67,6 @@ const { jobListCapability } = await import('./job-list.ts')
 const { jobRunNowCapability } = await import('./job-run-now.ts')
 const { jobUpdateCapability } = await import('./job-update.ts')
 const { workflowListCapability } = await import('./workflow-list.ts')
-
-mockModule.resolveCronJobEnablementHint.mockReturnValue(Effect.succeed(null))
 
 const env = {} as Env
 const user = {

@@ -62,25 +62,30 @@ function stubPackages(
 		),
 	)
 	mockModule.loadPackageManifestBySourceId.mockImplementation(
-		async (input: { sourceId: string }) => {
-			const match = packages.find((pkg) => pkg.sourceId === input.sourceId)
-			if (!match) throw new Error(`Unexpected source ${input.sourceId}`)
-			if (match.subscriptions instanceof Error) throw match.subscriptions
-			return {
-				source: { id: match.sourceId },
-				manifest: {
-					name: `@kentcdodds/${match.kodyId}`,
-					exports: { '.': './src/index.ts' },
-					kody: {
-						id: match.kodyId,
-						description: `${match.kodyId} package`,
-						...(match.subscriptions
-							? { subscriptions: match.subscriptions }
-							: {}),
+		(input: { sourceId: string }) =>
+			Effect.gen(function* () {
+				const match = packages.find((pkg) => pkg.sourceId === input.sourceId)
+				if (!match)
+					return yield* Effect.fail(
+						new Error(`Unexpected source ${input.sourceId}`),
+					)
+				if (match.subscriptions instanceof Error)
+					return yield* Effect.fail(match.subscriptions)
+				return {
+					source: { id: match.sourceId },
+					manifest: {
+						name: `@kentcdodds/${match.kodyId}`,
+						exports: { '.': './src/index.ts' },
+						kody: {
+							id: match.kodyId,
+							description: `${match.kodyId} package`,
+							...(match.subscriptions
+								? { subscriptions: match.subscriptions }
+								: {}),
+						},
 					},
-				},
-			}
-		},
+				}
+			}),
 	)
 }
 

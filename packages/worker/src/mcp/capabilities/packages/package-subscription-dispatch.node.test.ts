@@ -137,16 +137,18 @@ function dispatch(
 
 function mockDeclaredSubscription(topic = inboundEmailReceiptTopic) {
 	mocks.resolveSavedPackageRef.mockReturnValue(Effect.succeed(savedPackage))
-	mocks.loadPackageManifestBySourceId.mockResolvedValue({
-		manifest: {
-			name: '@user/demo',
-			kody: {
-				id: 'demo',
-				description: 'Demo',
-				subscriptions: { [topic]: { handler: './src/on-email.ts' } },
+	mocks.loadPackageManifestBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@user/demo',
+				kody: {
+					id: 'demo',
+					description: 'Demo',
+					subscriptions: { [topic]: { handler: './src/on-email.ts' } },
+				},
 			},
-		},
-	})
+		}),
+	)
 }
 
 function mockStoredEmail(

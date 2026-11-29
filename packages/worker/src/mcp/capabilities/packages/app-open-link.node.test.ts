@@ -42,11 +42,15 @@ vi.mock('#worker/app-visit/address.ts', async (original) => {
 	const actual = await original<typeof AppAddressModule>()
 	return {
 		...actual,
-		resolveAppAddress: async (
+		resolveAppAddress: (
 			input: Parameters<typeof actual.resolveAppAddress>[0],
 		) =>
-			(await mockModule.customDomainAddress(input.address)) ??
-			(await runCapabilityEffect(actual.resolveAppAddress(input))),
+			Effect.suspend(() => {
+				const address = mockModule.customDomainAddress(input.address)
+				return address
+					? Effect.succeed(address)
+					: actual.resolveAppAddress(input)
+			}),
 	}
 })
 

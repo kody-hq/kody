@@ -165,15 +165,19 @@ export const emailReplyCapability = defineDomainCapability(
 					threadId: original.threadId,
 					inboxId: original.inboxId,
 				})
+				// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 				if (result.status === 'failed') {
 					return yield* Effect.fail(
 						new Error(
+							// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 							`Email reply delivery failed: ${result.error ?? 'Unknown provider error.'}`,
 						),
 					)
 				}
 				return {
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					...toMessageSummary(result.message),
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					cc_addresses: stringArray(result.message.ccAddresses),
 				}
 			})

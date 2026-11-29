@@ -131,12 +131,14 @@ export const filesDomain = defineDomain({
 					for (const item of items) {
 						// effect-migration: needs packages/worker/src/files/service.ts:writeFile to return the resolved lease write result
 						const result = yield* writeFile(ctx, item)
+						// effect-migration: needs packages/worker/src/files/service.ts:writeFile to return the resolved lease write result
 						if (!result.ok)
 							return yield* Effect.fail(
 								new McpCallerError(
 									`Revision conflict on file ${item.file_id}.`,
 								),
 							)
+						// effect-migration: needs packages/worker/src/files/service.ts:writeFile to return the resolved lease write result
 						files.push(result.file)
 					}
 					return { files }

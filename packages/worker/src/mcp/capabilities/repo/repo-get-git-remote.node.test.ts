@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import type * as AuthorizationModule from '#worker/authorization/authorize.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
@@ -41,14 +42,15 @@ vi.mock('#worker/authorization/authorize.ts', async () => {
 			mockModule.computeEffectivePermissions(...args),
 		// authorizeOrgWide closes over the real computeEffectivePermissions;
 		// rebind it so tests control EffectivePermissions.
-		authorizeOrgWide: async (
+		authorizeOrgWide: (
 			_ctx: { env: Env; request: unknown },
 			permission: OrgPermission,
-		) => {
-			const access = await mockModule.computeEffectivePermissions()
-			const decision = actual.checkOrgWide(access, permission)
-			if (!decision.allowed) throw decision.error
-		},
+		) =>
+			Effect.gen(function* () {
+				const access = yield* mockModule.computeEffectivePermissions()
+				const decision = actual.checkOrgWide(access, permission)
+				if (!decision.allowed) return yield* Effect.fail(decision.error)
+			}),
 	}
 })
 
@@ -102,12 +104,14 @@ function orgReadPlusPackageWriteGrant() {
 }
 
 function mockRepoRemote() {
-	const createToken = vi.fn(async (scope: 'read' | 'write', ttl: number) => ({
-		id: 'token-1',
-		plaintext: `art_v1_${scope}_token?expires=${Math.floor(Date.now() / 1000) + ttl}`,
-		scope,
-		expiresAt: new Date(Date.now() + ttl * 1000).toISOString(),
-	}))
+	const createToken = vi.fn((scope: 'read' | 'write', ttl: number) =>
+		Effect.sync(() => ({
+			id: 'token-1',
+			plaintext: `art_v1_${scope}_token?expires=${Math.floor(Date.now() / 1000) + ttl}`,
+			scope,
+			expiresAt: new Date(Date.now() + ttl * 1000).toISOString(),
+		})),
+	)
 	const remote =
 		'https://acct.artifacts.cloudflare.net/git/default/repo-notes.git'
 	mockModule.resolveOwnedUserRepo.mockReturnValue(
@@ -146,7 +150,7 @@ function mockRepoRemote() {
 	)
 	mockModule.resolveExistingArtifactSourceRepo.mockReturnValue(
 		Effect.succeed({
-			info: vi.fn(async () => ({ remote, defaultBranch: 'main' })),
+			info: vi.fn(() => Effect.succeed({ remote, defaultBranch: 'main' })),
 			createToken,
 		}),
 	)
@@ -164,10 +168,12 @@ async function getRemote(
 	},
 ) {
 	mockModule.computeEffectivePermissions.mockReturnValue(Effect.succeed(access))
-	return repoGetGitRemoteCapability.handler(args, {
-		env: { APP_DB: {} } as unknown as Env,
-		callerContext: callerContextWithScopes(scopes),
-	})
+	return runCapabilityEffect(
+		repoGetGitRemoteCapability.handler(args, {
+			env: { APP_DB: {} } as unknown as Env,
+			callerContext: callerContextWithScopes(scopes),
+		}),
+	)
 }
 
 test('repoGetGitRemote defaults to write for org-wide package:write', async () => {

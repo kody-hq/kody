@@ -683,17 +683,24 @@ export const updateJobFromArgs = Effect.fn('jobs.shared.updateJobFromArgs')(
 		logJobSchedulerEvent({
 			event: 'job_updated',
 			userId: ownerIdFromCaller(input.callerContext),
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 			jobId: updated.id,
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 			scheduleType: updated.schedule.type,
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 			nextRunAt: updated.nextRunAt,
 		})
 		const enablementHint = yield* resolveCronJobEnablementHint({
 			env: input.env,
 			orgId: ownerIdFromCaller(input.callerContext),
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 			jobId: updated.id,
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 			jobName: updated.name,
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 			enabled: updated.enabled,
 		})
+		// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 		return buildJobViewOutput(updated, { enablementHint })
 	},
 )

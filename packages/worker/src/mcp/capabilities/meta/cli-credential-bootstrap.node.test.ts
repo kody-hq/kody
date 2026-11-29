@@ -1,4 +1,5 @@
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -6,15 +7,17 @@ import type { ApiTokenRecord } from '#worker/api-tokens/service.ts'
 import { cliCredentialBootstrapCapability } from './cli-credential-bootstrap.ts'
 
 const mintCliCredentialBootstrap = vi.hoisted(() =>
-	vi.fn(async (_input: Record<string, unknown>) => ({
-		bootstrap_code: 'kody_bc_test',
-		expires_at: '2030-01-01T00:00:00.000Z',
-		cli_command: 'npx @kodycodes/cli auth bootstrap',
-		name: 'cli',
-		scopes: ['package:read'],
-		idle_ttl_seconds: 3600,
-		max_lifetime_seconds: 86400,
-	})),
+	vi.fn((_input: Record<string, unknown>) =>
+		Effect.succeed({
+			bootstrap_code: 'kody_bc_test',
+			expires_at: '2030-01-01T00:00:00.000Z',
+			cli_command: 'npx @kodycodes/cli auth bootstrap',
+			name: 'cli',
+			scopes: ['package:read'],
+			idle_ttl_seconds: 3600,
+			max_lifetime_seconds: 86400,
+		}),
+	),
 )
 vi.mock('#worker/api-tokens/cli-credential-bootstrap.ts', async (original) => ({
 	...(await original<

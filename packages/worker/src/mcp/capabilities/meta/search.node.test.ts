@@ -236,8 +236,8 @@ function createSavedPackage(hidden = false) {
 test('meta search wires exact package identity, hidden gating, and natural-language discovery', async () => {
 	mockModule.getSavedPackageById
 		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
-		.mockResolvedValueOnce(createSavedPackage(true))
-		.mockResolvedValueOnce(createSavedPackage(true))
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage(true)))
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage(true)))
 	mockModule.resolveSavedPackageRef.mockReturnValueOnce(
 		Effect.succeed(createSavedPackage()),
 	)

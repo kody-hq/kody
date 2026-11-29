@@ -17,7 +17,9 @@ const mockModule = vi.hoisted(() => ({
 	approvePackageCapabilitySet: vi.fn(),
 	enqueueWentPublicApproval: vi.fn(),
 	getPendingWentPublicApproval: vi.fn(),
-	loadCurrentPackageSecurityAudit: vi.fn(),
+	loadCurrentPackageSecurityAudit: vi.fn(
+		(..._args: Array<unknown>): Effect.Effect<unknown> => Effect.succeed(null),
+	),
 	attemptSelfPublish: vi.fn(),
 	applyMatchingPinInternetVisible: vi.fn(),
 }))
@@ -128,9 +130,9 @@ test('packageUpdate hides and unhides a user-scoped package and returns persiste
 	mockModule.updateSavedPackage.mockReturnValue(Effect.succeed(true))
 	mockModule.getSavedPackageById
 		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
-		.mockResolvedValueOnce(createSavedPackage({ hidden: true }))
-		.mockResolvedValueOnce(createSavedPackage({ hidden: true }))
-		.mockResolvedValueOnce(createSavedPackage({ hidden: false }))
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage({ hidden: true })))
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage({ hidden: true })))
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage({ hidden: false })))
 
 	await expect(
 		runCapabilityEffect(update({ hidden: true })),
@@ -171,8 +173,8 @@ test('packageUpdate locks a package and rejects unlock with the owner website UR
 	})
 	mockModule.getSavedPackageById
 		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
-		.mockResolvedValueOnce(lockedPackage)
-		.mockResolvedValue(lockedPackage)
+		.mockReturnValueOnce(Effect.succeed(lockedPackage))
+		.mockReturnValue(Effect.succeed(lockedPackage))
 	mockModule.setSavedPackageLockedAt.mockReturnValue(Effect.succeed(true))
 	const lockedSummary = {
 		ok: true,
@@ -301,10 +303,12 @@ test('packageUpdate internet_visible with a matching pin turns serving on withou
 	mockModule.applyMatchingPinInternetVisible.mockReset()
 	mockModule.getSavedPackageById
 		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
-		.mockResolvedValueOnce({
-			...createSavedPackage(),
-			isInternetVisible: true,
-		})
+		.mockReturnValueOnce(
+			Effect.succeed({
+				...createSavedPackage(),
+				isInternetVisible: true,
+			}),
+		)
 	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
 		Effect.succeed({
 			capabilitySet: { entries: [], fingerprint: 'fp-1' },
@@ -425,10 +429,12 @@ test('packageUpdate internet_visible self-publishes a package that declares noth
 	}
 	mockModule.getSavedPackageById
 		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
-		.mockResolvedValueOnce({
-			...createSavedPackage(),
-			isInternetVisible: true,
-		})
+		.mockReturnValueOnce(
+			Effect.succeed({
+				...createSavedPackage(),
+				isInternetVisible: true,
+			}),
+		)
 	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
 		Effect.succeed(summary),
 	)

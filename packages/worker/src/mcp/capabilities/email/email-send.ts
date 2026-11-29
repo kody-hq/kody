@@ -78,9 +78,13 @@ export const emailSendCapability = defineDomainCapability(
 					attachments: toOutboundEmailAttachments(args.attachments),
 				})
 				return {
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					message: toMessageSummary(result.message),
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					provider_message_id: result.providerMessageId,
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					status: result.status,
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					error: result.error,
 				}
 			})

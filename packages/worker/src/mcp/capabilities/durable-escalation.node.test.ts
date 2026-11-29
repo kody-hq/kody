@@ -73,51 +73,55 @@ const runRecordMocks = vi.hoisted(() => {
 			userStore(userId).set(projection.id, toRecord(projection))
 		},
 		upsertWorkflowProjection: vi.fn(
-			async (input: {
-				userId: string
-				projection: WorkflowProjectionUpsertInput
-			}) => {
-				userStore(input.userId).set(
-					input.projection.id,
-					toRecord(input.projection),
-				)
-				return { ok: true as const }
-			},
+			(input: { userId: string; projection: WorkflowProjectionUpsertInput }) =>
+				Effect.sync(() => {
+					userStore(input.userId).set(
+						input.projection.id,
+						toRecord(input.projection),
+					)
+					return { ok: true as const }
+				}),
 		),
 		findWorkflowProjectionByIdempotencyKey: vi.fn(
-			async (input: {
+			(input: {
 				userId: string
 				idempotencyKey: string
 				bindingName?: string | null
 			}) =>
-				[...userStore(input.userId).values()]
-					.filter(
-						(row) =>
-							row.idempotencyKey === input.idempotencyKey &&
-							row.status !== 'creating' &&
-							(input.bindingName
-								? row.bindingName === input.bindingName
-								: true),
-					)
-					.sort((left, right) =>
-						right.createdAt.localeCompare(left.createdAt),
-					)[0] ?? null,
+				Effect.sync(
+					() =>
+						[...userStore(input.userId).values()]
+							.filter(
+								(row) =>
+									row.idempotencyKey === input.idempotencyKey &&
+									row.status !== 'creating' &&
+									(input.bindingName
+										? row.bindingName === input.bindingName
+										: true),
+							)
+							.sort((left, right) =>
+								right.createdAt.localeCompare(left.createdAt),
+							)[0] ?? null,
+				),
 		),
 		findWorkflowProjectionByBindingIdempotencyKey: vi.fn(
-			async (input: {
+			(input: {
 				userId: string
 				bindingName: string
 				idempotencyKey: string
 			}) =>
-				[...userStore(input.userId).values()]
-					.filter(
-						(row) =>
-							row.bindingName === input.bindingName &&
-							row.idempotencyKey === input.idempotencyKey,
-					)
-					.sort((left, right) =>
-						right.createdAt.localeCompare(left.createdAt),
-					)[0] ?? null,
+				Effect.sync(
+					() =>
+						[...userStore(input.userId).values()]
+							.filter(
+								(row) =>
+									row.bindingName === input.bindingName &&
+									row.idempotencyKey === input.idempotencyKey,
+							)
+							.sort((left, right) =>
+								right.createdAt.localeCompare(left.createdAt),
+							)[0] ?? null,
+				),
 		),
 	}
 })
@@ -306,7 +310,7 @@ test('different acting callers get non-colliding dedupe; same caller still reuse
 	)
 	mockModule.createDynamicCallableWorkflow
 		.mockReturnValueOnce(Effect.succeed(created('dynwf-delegate-a')))
-		.mockResolvedValueOnce(created('dynwf-delegate-b'))
+		.mockReturnValueOnce(Effect.succeed(created('dynwf-delegate-b')))
 
 	await expect(
 		escalate({ userId: ownerIdFromStored('delegate-a') }),
@@ -414,7 +418,7 @@ test('an errored run is re-dispatched once as a fresh run; running and complete 
 	seedProjection('user-1', 'dynwf-errored-1', expectedKey, 'errored')
 	mockModule.createDynamicCallableWorkflow
 		.mockReturnValueOnce(Effect.succeed(created('dynwf-errored-1', 'errored')))
-		.mockResolvedValueOnce(created('dynwf-retry-1', 'running'))
+		.mockReturnValueOnce(Effect.succeed(created('dynwf-retry-1', 'running')))
 	await expect(escalate()).resolves.toEqual({
 		kind: 'dispatched',
 		handle: expect.objectContaining({
@@ -477,7 +481,9 @@ test('a re-dispatched run that also ended dead surfaces both runs in the error',
 	mockModule.createDynamicCallableWorkflow.mockReset()
 	mockModule.createDynamicCallableWorkflow
 		.mockReturnValueOnce(Effect.succeed(created('dynwf-errored-1', 'errored')))
-		.mockResolvedValueOnce(created('dynwf-errored-2', 'terminated'))
+		.mockReturnValueOnce(
+			Effect.succeed(created('dynwf-errored-2', 'terminated')),
+		)
 	const outcome = await escalate()
 	if (outcome.kind !== 'failed') {
 		throw new Error('expected failed')
@@ -495,7 +501,7 @@ test('rerunComplete starts a new run when the same operation already completed',
 	seedProjection('user-1', 'dynwf-check-1', keyFor('user-1', parts), 'complete')
 	mockModule.createDynamicCallableWorkflow
 		.mockReturnValueOnce(Effect.succeed(created('dynwf-check-1', 'complete')))
-		.mockResolvedValueOnce(created('dynwf-check-2', 'queued'))
+		.mockReturnValueOnce(Effect.succeed(created('dynwf-check-2', 'queued')))
 
 	await expect(
 		escalate({ idempotencyParts: parts, rerunComplete: true }),
