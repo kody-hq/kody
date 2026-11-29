@@ -6,10 +6,6 @@ agents it starts. Usage and behavior live in the
 [Profiles guide](../guides/profiles.md)
 (`search({ entity: "guide:profiles" })`).
 
-Profiles are an experiment. Turn them on at
-[`/account/experiments`](https://kody.codes/account/experiments) or with
-`experimentSet({ experiment: "profiles", enabled: true })`.
-
 Manage them in the browser at
 [`/account/profiles`](https://kody.codes/account/profiles) (your personal
 workspace) or `/@{org}/-/profiles` for a team org: a tree of your profiles and

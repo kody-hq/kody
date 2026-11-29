@@ -347,26 +347,22 @@ sign-in.
 
 ### Who the app runs as
 
-The app's authority depends on the `profiles` flag:
-
-- **Profiles enabled:** Ordinary capability calls use a hidden publisher profile
-  and need a declaration or
-  [published-version allowance](#capability-allowances-for-published-versions),
-  a profile grant, and the publisher's live access. Visitor identity and
-  consented visitor needs bypass publisher authority
-  ([dispatch](../../packages/worker/src/package-runtime/package-app.ts)). A
-  missing or revoked profile does not fall back to a person. For an
-  internet-visible app or an uncertain scan, new profile grants are part of the
-  capability approval for that publish. A denied call gives Owners an
-  `app-call-denied` waiting item: approve the app's access, or publish it again
-  as the person the app should act as. See the
-  [profile contract tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
-  and
-  [ADR 0104](../contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md).
-- **Profiles disabled:** The app acts as its last publisher. With no recorded
-  publisher, a personal-org app acts as the org owner, and a team-org app has
-  nobody to act as. See the
-  [runs-as contract tests](../../packages/worker/src/package-runtime/package-app-authority.node.test.ts).
+Ordinary capability calls use a hidden profile derived from the app's last
+publisher. They need a declaration or
+[published-version allowance](#capability-allowances-for-published-versions), a
+profile grant, and the publisher's live access. Visitor identity and consented
+visitor needs bypass publisher authority
+([dispatch](../../packages/worker/src/package-runtime/package-app.ts)). A
+missing or revoked profile, or an app with no recorded publisher, does not fall
+back to a person. For an internet-visible app or an uncertain scan, new profile
+grants are part of the capability approval for that publish. A denied call gives
+Owners an `app-call-denied` waiting item: approve the app's access, or publish
+it again as the person the app should act as. See the
+[profile contract tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts),
+the
+[runs-as contract tests](../../packages/worker/src/package-runtime/package-app-authority.node.test.ts),
+and
+[ADR 0104](../contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md).
 
 Nobody picks who an app acts as. To change it, publish the app again as the
 person it should act as.

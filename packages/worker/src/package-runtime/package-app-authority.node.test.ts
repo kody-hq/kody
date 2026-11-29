@@ -41,6 +41,15 @@ vi.mock(
 		).withCachedMigrations(await importOriginal()),
 )
 
+vi.mock('./package-app-profile.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./package-app-profile.ts')>()),
+	loadPackageAppProfile: async () => ({
+		status: 'ready',
+		profileId: 'prf_app',
+		chain: ['prf_app'],
+	}),
+}))
+
 const now = '2026-10-24T08:00:00.000Z'
 
 async function setup() {
@@ -138,7 +147,7 @@ test('a new publisher moves the app to them', async () => {
 	})
 })
 
-test('a personal-org app published with no known person runs as the org owner', async () => {
+test('a personal-org app published with no known person fails closed', async () => {
 	const t = await setup()
 	const scope = {
 		orgId: ownerIdFromStored(t.owner),
@@ -148,9 +157,8 @@ test('a personal-org app published with no known person runs as the org owner', 
 	await recordPackageAppPublisherUnknown({ db: t.db, scope })
 	forgetPackageAppRunsAs(scope)
 	expect(await loadPackageAppRunsAs({ env: t.env, scope })).toMatchObject({
-		status: 'ready',
-		personId: t.owner,
-		source: 'personal-org',
+		status: 'unavailable',
+		reason: 'not-set',
 	})
 })
 
@@ -479,21 +487,6 @@ test('a publisher outside the org never runs the app', async () => {
 	expect(await t.runsAs()).toMatchObject({
 		status: 'unavailable',
 		reason: 'person-unavailable',
-	})
-})
-
-test('a personal-org app runs as the person who owns that org', async () => {
-	const t = await setup()
-	const scope = {
-		orgId: ownerIdFromStored(t.owner),
-		packageId: `pkg-${crypto.randomUUID()}`,
-	}
-	forgetPackageAppRunsAs(scope)
-	expect(await loadPackageAppRunsAs({ env: t.env, scope })).toMatchObject({
-		status: 'ready',
-		personId: t.owner,
-		source: 'personal-org',
-		role: 'owner',
 	})
 })
 

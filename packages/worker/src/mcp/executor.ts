@@ -20,6 +20,10 @@ import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { exports as workerExports } from 'cloudflare:workers'
 import { loadNormalizeCode } from '#worker/codemode-normalize-load.ts'
 import {
+	isSandboxCpuLimitError,
+	sandboxCpuLimitExecutionMessage,
+} from './sandbox-cpu-limit.ts'
+import {
 	dynamicWorkerUsageTailLoaderIdSuffix,
 	type DynamicWorkerUsageTailProps,
 } from '#worker/usage/dynamic-worker-cpu.ts'
@@ -985,6 +989,17 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 							{
 								result: undefined,
 								error: workersHungExecutionMessage,
+								logs: [],
+							},
+							sideEffects,
+						)
+					}
+					if (isSandboxCpuLimitError(error)) {
+						outcome = 'error'
+						return attachHostSideEffects(
+							{
+								result: undefined,
+								error: sandboxCpuLimitExecutionMessage,
 								logs: [],
 							},
 							sideEffects,

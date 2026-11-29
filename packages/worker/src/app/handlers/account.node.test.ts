@@ -257,7 +257,7 @@ test('native account and session reads batch user/role, flag, and organization r
 			{ role_name: 'user', action: 'read', entity: 'user', access: 'own' },
 		],
 		flags: [{ key: 'demo-indicator', enabled: 1, rollout_percent: null }],
-		overrides: [{ flag_key: 'profiles', enabled: 1 }],
+		overrides: [{ flag_key: 'execution-contexts', enabled: 1 }],
 	})
 
 	const response = await getAccount(env, {
@@ -270,7 +270,7 @@ test('native account and session reads batch user/role, flag, and organization r
 	expect(body.session?.roles).toEqual(['user'])
 	expect(body.session?.permissions).toEqual(['read:user:own'])
 	expect(body.session?.featureFlags).toEqual(
-		featureFlagMap({ 'demo-indicator': true, profiles: true }),
+		featureFlagMap({ 'demo-indicator': true, 'execution-contexts': true }),
 	)
 	expect(Object.keys(response.payloads).sort()).toEqual([
 		'accountConnections',

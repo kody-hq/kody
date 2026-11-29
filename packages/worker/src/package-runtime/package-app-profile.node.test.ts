@@ -41,13 +41,6 @@ import {
 	scanPackageAppForProfile,
 } from './package-app-profile-publish.ts'
 
-const flag = vi.hoisted(() => ({ enabled: true, off: new Set<string>() }))
-
-vi.mock('#worker/profiles/flag.ts', () => ({
-	isProfilesEnabledFor: async (_db: unknown, personId: string) =>
-		flag.enabled && !flag.off.has(personId),
-}))
-
 const savedApp = vi.hoisted(() => ({ hasApp: false, isInternetVisible: false }))
 
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
@@ -89,8 +82,6 @@ vi.mock(
 const now = '2026-11-28T08:00:00.000Z'
 
 async function setup() {
-	flag.enabled = true
-	flag.off.clear()
 	savedApp.hasApp = false
 	savedApp.isInternetVisible = false
 	const sqlite = new DatabaseSync(':memory:')
@@ -226,15 +217,6 @@ test('the app acts as its publisher profile', async () => {
 	expect(runsAs.request.credential.profileChain).toEqual([profileId])
 })
 
-test('with the flag off the app keeps running as a person', async () => {
-	const t = await setup()
-	await t.publishAs(t.member)
-	flag.enabled = false
-	const runsAs = await t.runsAs()
-	if (runsAs.status !== 'ready') throw new Error('expected ready')
-	expect(runsAs.request.credential.profileId ?? null).toBeNull()
-})
-
 test('no profile, or a revoked one, fails closed instead of running as the publisher', async () => {
 	const t = await setup()
 	await recordPackageAppPublisher({
@@ -260,24 +242,6 @@ test('no profile, or a revoked one, fails closed instead of running as the publi
 	expect(await t.runsAs()).toEqual(unavailable)
 })
 
-test("the publisher's flag decides, not the org owner's", async () => {
-	const t = await setup()
-	await recordPackageAppPublisher({
-		db: t.db,
-		scope: t.scope,
-		personId: t.member,
-	})
-	flag.off.add(t.member)
-	const runsAs = await t.runsAs()
-	expect(runsAs).toMatchObject({
-		status: 'ready',
-		personId: t.member,
-		source: 'publisher',
-	})
-	if (runsAs.status !== 'ready') throw new Error('expected ready')
-	expect(runsAs.request.credential.profileId ?? null).toBeNull()
-})
-
 test('publishing the live commit again reconciles once an unattributed publish forgot the publisher', async () => {
 	const t = await setup()
 	savedApp.hasApp = true
@@ -301,21 +265,6 @@ test('publishing the live commit again reconciles once an unattributed publish f
 	expect(await packageAppProfileIsCurrent(input)).toBe(true)
 	await recordPackageAppPublisherUnknown({ db: t.db, scope: t.scope })
 	expect(await packageAppProfileIsCurrent(input)).toBe(false)
-})
-
-test('with profiles off, the live commit is republished until its app profile grants are reconciled', async () => {
-	const t = await setup()
-	savedApp.hasApp = true
-	flag.off.add(t.member)
-	flag.off.add(t.owner)
-	await t.publishAs(t.member)
-	const input = { db: t.db, scope: t.scope, commit: 'commit-1' }
-	expect(
-		await packageAppProfileIsCurrent({ ...input, personId: t.member }),
-	).toBe(false)
-	expect(
-		await packageAppProfileIsCurrent({ ...input, personId: t.owner }),
-	).toBe(false)
 })
 
 test('with no known publisher a team app fails closed', async () => {
