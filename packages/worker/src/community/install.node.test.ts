@@ -502,7 +502,7 @@ test('a fork whose app profile its installer cannot back reports adaptation, the
 			hasApp: true,
 		})
 		mockModule.packageAppProfileIsCurrent.mockResolvedValueOnce(false)
-		expect(await install()).toMatchObject({
+		expect(await install({ creatorUserId: 'person-b' })).toMatchObject({
 			status: 'adaptation_required',
 			alreadyInstalled: true,
 			failedChecks: [
@@ -518,6 +518,19 @@ test('a fork whose app profile its installer cannot back reports adaptation, the
 				commit: 'commit-live',
 			}),
 		)
+		// An install with no installer has no publisher, so it is never current.
+		mockModule.packageAppProfileIsCurrent.mockClear()
+		mockModule.getSavedPackageById.mockResolvedValueOnce({
+			id: 'package-existing',
+			name: '@userb/demo',
+			sourceId: 'source-existing',
+			hasApp: true,
+		})
+		expect(await install()).toMatchObject({
+			status: 'adaptation_required',
+			alreadyInstalled: true,
+		})
+		expect(mockModule.packageAppProfileIsCurrent).not.toHaveBeenCalled()
 	} finally {
 		mockModule.existingFork = null
 	}

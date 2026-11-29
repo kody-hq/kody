@@ -277,7 +277,7 @@ async function existingInstallResult(
 }
 
 const forkAppProfileNotReady =
-	"This fork's app has no working profile yet, so its calls are denied. Its publish needed access the installer does not have. Ask an owner of this org for that access, then publish the fork again."
+	"This fork's app has no working profile yet, so its calls are denied. Publish the fork again as the person it should act as. If that publish names missing access, ask an owner of this org for it first."
 
 async function forkAppProfileIsCurrent(input: {
 	db: D1Database
@@ -285,6 +285,8 @@ async function forkAppProfileIsCurrent(input: {
 	sourceId: string
 	personId: string | null
 }) {
+	// Without the installer there is no publisher, so the app fails closed.
+	if (!input.personId) return false
 	const source = await getEntitySourceById(input.db, input.sourceId)
 	if (!source?.published_commit) return true
 	return await packageAppProfileIsCurrent({
