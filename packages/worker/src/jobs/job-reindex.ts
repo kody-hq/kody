@@ -12,7 +12,13 @@ import {
 import { userVectorNamespace } from '#worker/vectorize/vector-namespaces.ts'
 import { buildJobEmbedText } from '#mcp/jobs-embed.ts'
 import { jobVectorId } from '#mcp/jobs-vectorize.ts'
+import {
+	d1LockRetryBaseDelayMs,
+	d1LockRetryMaxAttempts,
+	isRetryableD1LockError,
+} from '#worker/d1-retry.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Schedule from 'effect/Schedule'
 import { jobsData } from './jobs-data.ts'
 import { toJobView } from './schedule.ts'
 
@@ -46,10 +52,15 @@ export const reindexJobVectors = Effect.fn('job-reindex.reindexJobVectors')(
 			// effect-migration: needs packages/worker/src/vectorize/reindex-sweep.ts:reindexPagedVectorRows Effect-native paging callback
 			listPage: ({ afterId, limit }) =>
 				runEdge(
-					jobsData(env).listJobsPage({
-						afterId,
-						limit,
-					}),
+					Effect.suspend(() =>
+						jobsData(env).listJobsPage({ afterId, limit }),
+					).pipe(
+						Effect.retry({
+							schedule: Schedule.exponential(d1LockRetryBaseDelayMs),
+							times: d1LockRetryMaxAttempts - 1,
+							while: isRetryableD1LockError,
+						}),
+					),
 				),
 			rowId: (row) => row.id,
 			toCandidate: (row) => {

@@ -1,5 +1,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { jobVectorId } from '#mcp/jobs-vectorize.ts'
 import {
@@ -79,8 +80,12 @@ test('job reindex keeps package job vector ids under the Vectorize limit', async
 	const upsert = vi.fn(async () => {})
 	mockModule.getCapabilityVectorIndex.mockReturnValue({ upsert })
 	mockModule.isCapabilitySearchOffline.mockReturnValue(false)
-	mockModule.embedTextsForVectorize.mockResolvedValue([[0.4, 0.5, 0.6]])
-	mockModule.listJobRowsPage.mockResolvedValue([buildJobRow(rawJobId)])
+	mockModule.embedTextsForVectorize.mockReturnValue(
+		Effect.succeed([[0.4, 0.5, 0.6]]),
+	)
+	mockModule.listJobRowsPage.mockReturnValue(
+		Effect.succeed([buildJobRow(rawJobId)]),
+	)
 
 	await expect(
 		runEdge(reindexJobVectors({ APP_DB: {} } as Env)),
@@ -108,18 +113,21 @@ test('job reindex walks keyset pages and merges the page results', async () => {
 	mockModule.getCapabilityVectorIndex.mockReturnValue({ upsert })
 	mockModule.isCapabilitySearchOffline.mockReturnValue(false)
 	mockModule.embedTextsForVectorize.mockImplementation(
-		async (_env: unknown, texts: Array<string>) => texts.map(() => [0.1]),
+		(_env: unknown, texts: Array<string>) =>
+			Effect.succeed(texts.map(() => [0.1])),
 	)
 	// The first page fills the requested limit, forcing a second page fetch.
 	mockModule.listJobRowsPage.mockImplementationOnce(
-		async (_db: unknown, input: { afterId: string | null; limit: number }) =>
-			Array.from({ length: input.limit }, (_, index) =>
-				buildJobRow(`job-${String(index).padStart(4, '0')}`),
+		(_db: unknown, input: { afterId: string | null; limit: number }) =>
+			Effect.succeed(
+				Array.from({ length: input.limit }, (_, index) =>
+					buildJobRow(`job-${String(index).padStart(4, '0')}`),
+				),
 			),
 	)
-	mockModule.listJobRowsPage.mockImplementationOnce(async () => [
-		buildJobRow('job-last'),
-	])
+	mockModule.listJobRowsPage.mockReturnValueOnce(
+		Effect.succeed([buildJobRow('job-last')]),
+	)
 
 	await expect(
 		runEdge(reindexJobVectors({ APP_DB: {} } as Env)),
@@ -152,12 +160,14 @@ test('job reindex retries transient D1 export page errors then surfaces exhausti
 	const upsert = vi.fn()
 	mockModule.getCapabilityVectorIndex.mockReturnValue({ upsert })
 	mockModule.isCapabilitySearchOffline.mockReturnValue(false)
-	mockModule.embedTextsForVectorize.mockResolvedValue([[0.1]])
+	mockModule.embedTextsForVectorize.mockReturnValue(Effect.succeed([[0.1]]))
 	mockModule.listJobRowsPage
-		.mockRejectedValueOnce(
-			new Error('D1_ERROR: Currently processing a long-running export.'),
+		.mockReturnValueOnce(
+			Effect.fail(
+				new Error('D1_ERROR: Currently processing a long-running export.'),
+			),
 		)
-		.mockResolvedValueOnce([buildJobRow('job-1')])
+		.mockReturnValueOnce(Effect.succeed([buildJobRow('job-1')]))
 
 	vi.useFakeTimers()
 	try {
@@ -177,8 +187,10 @@ test('job reindex retries transient D1 export page errors then surfaces exhausti
 	resetMocks()
 	mockModule.getCapabilityVectorIndex.mockReturnValue({ upsert: vi.fn() })
 	mockModule.isCapabilitySearchOffline.mockReturnValue(false)
-	mockModule.listJobRowsPage.mockRejectedValue(
-		new Error('D1_ERROR: Currently processing a long-running export.'),
+	mockModule.listJobRowsPage.mockReturnValue(
+		Effect.fail(
+			new Error('D1_ERROR: Currently processing a long-running export.'),
+		),
 	)
 
 	vi.useFakeTimers()
