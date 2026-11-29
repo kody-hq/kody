@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 const createExecuteExecutorMock = vi.hoisted(() => vi.fn())
@@ -22,7 +23,7 @@ const {
 } = await import('./execute-maintenance.ts')
 
 test('runExecuteSmokeCheck executes trivial code through the origin gateway and labels the result origin-only', async () => {
-	const execute = vi.fn(async () => ({ result: 42, logs: [] }))
+	const execute = vi.fn(() => Effect.succeed({ result: 42, logs: [] }))
 	createExecuteExecutorMock.mockReturnValue({ execute })
 
 	const env = {
@@ -58,7 +59,7 @@ test('runExecuteSmokeCheck executes trivial code through the origin gateway and 
 })
 
 test('handleExecuteSmokeRequest enforces auth and reports origin-only smoke results', async () => {
-	const execute = vi.fn(async () => ({ result: 42, logs: [] }))
+	const execute = vi.fn(() => Effect.succeed({ result: 42, logs: [] }))
 	createExecuteExecutorMock.mockReturnValue({ execute })
 
 	const env = {
