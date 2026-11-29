@@ -95,6 +95,8 @@ export function cachedCredentialTreeScanner(input: {
 	let stored: Promise<CredentialScanCacheEntries> | null = null
 	const used: CredentialScanCacheEntries = {}
 	let asked = false
+	let requested = 0
+	let answered = 0
 	const hashes = new Map<string, Promise<string>>()
 	const hash = (value: string) => {
 		const known = hashes.get(value)
@@ -143,6 +145,7 @@ export function cachedCredentialTreeScanner(input: {
 	return {
 		plan: () => scanner.plan(),
 		async chunks(requests) {
+			requested += 1
 			stored ??= store.read()
 			const entries = await stored
 			const keys = await Promise.all(requests.map(moduleCacheKeys))
@@ -153,11 +156,12 @@ export function cachedCredentialTreeScanner(input: {
 				),
 			}))
 			const toScan = missing.filter((request) => request.visit.length > 0)
+			asked = true
 			const scanned = await scanner.modules(toScan)
+			answered += 1
 			const scannedByRequest = new Map(
 				toScan.map((request, index) => [request, scanned[index]!]),
 			)
-			asked = true
 			const parts: Array<CredentialTreeChunk> = []
 			requests.forEach((request, requestIndex) => {
 				const fresh = [...(scannedByRequest.get(missing[requestIndex]!) ?? [])]
@@ -179,9 +183,16 @@ export function cachedCredentialTreeScanner(input: {
 			return parts
 		},
 		async save() {
+			if (!asked) return
+			// A check that failed part way never reached every module it holds:
+			// keep what was stored for the retry. A check that finished writes
+			// only what it used, which drops modules that changed or left.
 			// Written even when every module was held, so a package that keeps
 			// publishing keeps its entries past the TTL.
-			if (asked) await store.write(used)
+			const finished = requested === answered
+			await store.write(
+				finished ? used : { ...(await (stored ?? {})), ...used },
+			)
 		},
 	}
 }

@@ -104,6 +104,37 @@ test('a cached scan reports what an uncached scan reports and walks nothing twic
 	expect(store.writes()).toBe(2)
 })
 
+test('a check whose scan fails keeps the stored results for the retry', async () => {
+	const files = packageTree()
+	const store = memoryStore()
+	await check(files, store)
+	const stored = store.size()
+
+	const changed = packageTree({
+		'src/billing.ts':
+			"import { credential } from 'kody:runtime'\nexport const billing = () => credential('API_TOKEN')\n",
+	})
+	const scanner = cachedCredentialTreeScanner({
+		sourceFiles: changed,
+		store,
+		scanner: {
+			plan: () => planCredentialTreeScan({ ...changed }, 1),
+			modules: async () => {
+				throw new Error('isolate died')
+			},
+		},
+	})
+	await expect(
+		buildCredentialPatternCheck(changed, { scanner }),
+	).rejects.toThrow('isolate died')
+	await scanner.save()
+	expect(store.size()).toBe(stored)
+
+	// The retry walks only the module that changed.
+	const retry = await check(changed, store)
+	expect([...new Set(retry.walked)]).toEqual(['src/billing.ts'])
+})
+
 test('a changed module is walked again and its old result is dropped', async () => {
 	const store = memoryStore()
 	await check(packageTree(), store)
