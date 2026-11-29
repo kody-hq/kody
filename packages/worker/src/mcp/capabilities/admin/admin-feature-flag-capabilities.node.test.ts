@@ -177,7 +177,7 @@ test('adminFeatureFlagOrgOverride sets and clears org rows by id or slug', async
 			.get()
 
 	const setBySlug = await adminFeatureFlagOrgOverrideCapability.handler(
-		{ key: 'demo-indicator', orgSlug: '@Team', enabled: true, note: 'pilot' },
+		{ key: 'demo-indicator', org: '@Team', enabled: true, note: 'pilot' },
 		ctx,
 	)
 	expect(setBySlug).toMatchObject({
@@ -210,13 +210,21 @@ test('adminFeatureFlagOrgOverride sets and clears org rows by id or slug', async
 
 	await expect(
 		adminFeatureFlagOrgOverrideCapability.handler(
-			{ key: 'demo-indicator', orgSlug: 'missing-org', enabled: true },
+			{ key: 'demo-indicator', org: 'missing-org', enabled: true },
 			ctx,
 		),
 	).rejects.toThrow()
 
+	await expect(
+		adminFeatureFlagOrgOverrideCapability.handler(
+			{ key: 'demo-indicator', orgSlug: 'team', enabled: true } as never,
+			ctx,
+		),
+	).rejects.toThrow('orgSlug is not a parameter; did you mean org?')
+	expect(orgRow()).toMatchObject({ enabled: 0, note: 'pilot' })
+
 	const cleared = await adminFeatureFlagOrgOverrideCapability.handler(
-		{ key: 'demo-indicator', orgSlug: 'team', clear: true },
+		{ key: 'demo-indicator', org: 'team', clear: true },
 		ctx,
 	)
 	expect(cleared.cleared).toBe(true)
