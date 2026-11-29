@@ -1,4 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -21,9 +23,15 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 
 vi.mock('./published-runtime-artifacts.ts', () => ({
 	readPublishedSourceSnapshot: (...args: Array<unknown>) =>
-		mocks.readPublishedSourceSnapshot(...args),
+		Effect.tryPromise({
+			try: async () => mocks.readPublishedSourceSnapshot(...args),
+			catch: (error) => error,
+		}),
 	writePublishedSourceSnapshot: (...args: Array<unknown>) =>
-		mocks.writePublishedSourceSnapshot(...args),
+		Effect.tryPromise({
+			try: async () => mocks.writePublishedSourceSnapshot(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/repo/artifact-file.ts', () => ({
@@ -67,10 +75,12 @@ test('dry-run reports missing published source snapshots without writing', async
 	mocks.loadPackageSourceRowForUser.mockResolvedValue(sourceRow())
 	mocks.readPublishedSourceSnapshot.mockResolvedValue(null)
 
-	const result = await runPublishedSourceSnapshotBackfill({
-		env,
-		dryRun: true,
-	})
+	const result = await runEdge(
+		runPublishedSourceSnapshotBackfill({
+			env,
+			dryRun: true,
+		}),
+	)
 
 	expect(result).toMatchObject({
 		dryRun: true,
@@ -104,10 +114,12 @@ test('apply rebuilds a missing snapshot from the Artifacts git tip', async () =>
 	})
 	mocks.writePublishedSourceSnapshot.mockResolvedValue('key')
 
-	const result = await runPublishedSourceSnapshotBackfill({
-		env,
-		dryRun: false,
-	})
+	const result = await runEdge(
+		runPublishedSourceSnapshotBackfill({
+			env,
+			dryRun: false,
+		}),
+	)
 
 	expect(result).toMatchObject({
 		dryRun: false,
@@ -138,10 +150,12 @@ test('apply records failure when the artifact tree cannot be read', async () => 
 	mocks.readPublishedSourceSnapshot.mockResolvedValue(null)
 	mocks.readArtifactTreeAtCommit.mockRejectedValue(new Error('missing object'))
 
-	const result = await runPublishedSourceSnapshotBackfill({
-		env,
-		dryRun: false,
-	})
+	const result = await runEdge(
+		runPublishedSourceSnapshotBackfill({
+			env,
+			dryRun: false,
+		}),
+	)
 
 	expect(result.failedPackages).toBe(1)
 	expect(result.rebuiltPackages).toBe(0)

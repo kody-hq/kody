@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listSavedPackagesPage } from '#worker/package-registry/repo.ts'
@@ -85,27 +92,33 @@ function matchesOptionalFilters(
 	return true
 }
 
-async function listCandidatePackages(input: {
+const listCandidatePackages = Effect.fnUntraced(function* (input: {
 	env: Env
 	afterId: string | null
 	limit: number
 	packageIds?: ReadonlySet<string>
 	ownerUserIds?: ReadonlySet<string>
 	sourceIds?: ReadonlySet<string>
-}): Promise<{
-	packages: Array<SavedPackageRecord>
-	nextCursor: string | null
-}> {
+}): Effect.fn.Return<
+	{
+		packages: Array<SavedPackageRecord>
+		nextCursor: string | null
+	},
+	unknown
+> {
 	const packages: Array<SavedPackageRecord> = []
 	let cursor = input.afterId
 	let pagesScanned = 0
 	const maxPages = 20
 	for (;;) {
 		pagesScanned += 1
-		const page = await listSavedPackagesPage(input.env.APP_DB, {
-			afterId: cursor,
-			limit: publishedSourceSnapshotBackfillScanPageSize,
-		})
+		const afterId = cursor
+		const page = yield* legacy('listSavedPackagesPage', () =>
+			listSavedPackagesPage(input.env.APP_DB, {
+				afterId,
+				limit: publishedSourceSnapshotBackfillScanPageSize,
+			}),
+		)
 		if (page.length === 0) {
 			return { packages, nextCursor: null }
 		}
@@ -124,31 +137,37 @@ async function listCandidatePackages(input: {
 			return { packages, nextCursor: cursor }
 		}
 	}
-}
+})
 
 /**
  * Rebuild the published source + manifest KV snapshots for one package from
  * the Artifacts git tree at its current published_commit. Idempotent when the
  * snapshot is already present.
  */
-export async function rebuildPublishedSourceSnapshotFromArtifacts(input: {
+export const rebuildPublishedSourceSnapshotFromArtifacts = Effect.fn(
+	'published-source-snapshot-backfill.rebuildPublishedSourceSnapshotFromArtifacts',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	sourceId: string
 	publishedCommit: string
-}): Promise<'rebuilt' | 'already_present'> {
-	const source = await loadPackageSourceRowForUser({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.sourceId,
-	})
+}): Effect.fn.Return<'rebuilt' | 'already_present', unknown> {
+	const source = yield* legacy('loadPackageSourceRowForUser', () =>
+		loadPackageSourceRowForUser({
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+		}),
+	)
 	const publishedCommit = source.published_commit?.trim() || null
 	if (publishedCommit !== input.publishedCommit) {
-		throw new Error(
-			`Published commit changed from "${input.publishedCommit}" to "${publishedCommit ?? 'unpublished'}" during source snapshot backfill; retry this package.`,
+		return yield* Effect.fail(
+			new Error(
+				`Published commit changed from "${input.publishedCommit}" to "${publishedCommit ?? 'unpublished'}" during source snapshot backfill; retry this package.`,
+			),
 		)
 	}
-	const existing = await readPublishedSourceSnapshot({
+	const existing = yield* readPublishedSourceSnapshot({
 		env: input.env,
 		sourceId: source.id,
 		publishedCommit,
@@ -156,17 +175,21 @@ export async function rebuildPublishedSourceSnapshotFromArtifacts(input: {
 	if (existing?.files && Object.keys(existing.files).length > 0) {
 		return 'already_present'
 	}
-	const files = await readArtifactTreeAtCommit({
-		env: input.env,
-		repoId: source.repo_id,
-		commit: publishedCommit,
-	})
+	const files = yield* legacy('readArtifactTreeAtCommit', () =>
+		readArtifactTreeAtCommit({
+			env: input.env,
+			repoId: source.repo_id,
+			commit: publishedCommit,
+		}),
+	)
 	if (!files || Object.keys(files).length === 0) {
-		throw new Error(
-			`Artifact tree for source "${source.id}" at commit "${publishedCommit}" was empty or missing.`,
+		return yield* Effect.fail(
+			new Error(
+				`Artifact tree for source "${source.id}" at commit "${publishedCommit}" was empty or missing.`,
+			),
 		)
 	}
-	await writePublishedSourceSnapshot({
+	yield* writePublishedSourceSnapshot({
 		env: input.env,
 		source: {
 			...source,
@@ -176,14 +199,16 @@ export async function rebuildPublishedSourceSnapshotFromArtifacts(input: {
 		recoveredFromArtifacts: true,
 	})
 	return 'rebuilt'
-}
+})
 
 /**
  * Fleet scan/apply for published packages whose source-snapshot KV key is
  * missing at the current published commit. dryRun (default) reports gaps
  * only; apply rebuilds from the Artifacts git tip with no content change.
  */
-export async function runPublishedSourceSnapshotBackfill(input: {
+export const runPublishedSourceSnapshotBackfill = Effect.fn(
+	'published-source-snapshot-backfill.runPublishedSourceSnapshotBackfill',
+)(function* (input: {
 	env: Env
 	dryRun?: boolean
 	afterId?: string | null
@@ -191,7 +216,7 @@ export async function runPublishedSourceSnapshotBackfill(input: {
 	packageIds?: ReadonlyArray<string>
 	ownerUserIds?: ReadonlyArray<string>
 	sourceIds?: ReadonlyArray<string>
-}): Promise<PublishedSourceSnapshotBackfillResult> {
+}): Effect.fn.Return<PublishedSourceSnapshotBackfillResult, unknown> {
 	const dryRun = input.dryRun !== false
 	const limit = Math.max(
 		1,
@@ -215,7 +240,7 @@ export async function runPublishedSourceSnapshotBackfill(input: {
 		? new Set(input.sourceIds.map((id) => id.trim()).filter(Boolean))
 		: undefined
 
-	const { packages, nextCursor } = await listCandidatePackages({
+	const { packages, nextCursor } = yield* listCandidatePackages({
 		env: input.env,
 		afterId: input.afterId ?? null,
 		limit,
@@ -234,12 +259,14 @@ export async function runPublishedSourceSnapshotBackfill(input: {
 
 	for (const savedPackage of packages) {
 		let publishedCommit: string | null = null
-		try {
-			const source = await loadPackageSourceRowForUser({
-				env: input.env,
-				userId: savedPackage.userId,
-				sourceId: savedPackage.sourceId,
-			})
+		yield* Effect.gen(function* () {
+			const source = yield* legacy('loadPackageSourceRowForUser', () =>
+				loadPackageSourceRowForUser({
+					env: input.env,
+					userId: savedPackage.userId,
+					sourceId: savedPackage.sourceId,
+				}),
+			)
 			publishedCommit = source.published_commit?.trim() || null
 			if (!publishedCommit) {
 				skippedUnpublished += 1
@@ -252,10 +279,10 @@ export async function runPublishedSourceSnapshotBackfill(input: {
 					publishedCommit: null,
 					outcome: 'skipped_unpublished',
 				})
-				continue
+				return
 			}
 			publishedPackages += 1
-			const existing = await readPublishedSourceSnapshot({
+			const existing = yield* readPublishedSourceSnapshot({
 				env: input.env,
 				sourceId: source.id,
 				publishedCommit,
@@ -271,7 +298,7 @@ export async function runPublishedSourceSnapshotBackfill(input: {
 					publishedCommit,
 					outcome: 'already_present',
 				})
-				continue
+				return
 			}
 			packagesNeedingRebuild += 1
 			if (dryRun) {
@@ -284,9 +311,9 @@ export async function runPublishedSourceSnapshotBackfill(input: {
 					publishedCommit,
 					outcome: 'would_rebuild',
 				})
-				continue
+				return
 			}
-			const result = await rebuildPublishedSourceSnapshotFromArtifacts({
+			const result = yield* rebuildPublishedSourceSnapshotFromArtifacts({
 				env: input.env,
 				userId: savedPackage.userId,
 				sourceId: savedPackage.sourceId,
@@ -304,7 +331,7 @@ export async function runPublishedSourceSnapshotBackfill(input: {
 					publishedCommit,
 					outcome: 'already_present',
 				})
-				continue
+				return
 			}
 			rebuiltPackages += 1
 			outcomes.push({
@@ -316,19 +343,28 @@ export async function runPublishedSourceSnapshotBackfill(input: {
 				publishedCommit,
 				outcome: 'rebuilt',
 			})
-		} catch (error) {
-			failedPackages += 1
-			outcomes.push({
-				packageId: savedPackage.id,
-				ownerUserId: savedPackage.userId,
-				packageName: savedPackage.name,
-				kodyId: savedPackage.kodyId,
-				sourceId: savedPackage.sourceId,
-				publishedCommit,
-				outcome: 'failed',
-				error: getErrorMessage(error),
-			})
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const failure = Cause.squash(cause)
+					const error =
+						failure instanceof OutboundCallError
+							? outboundCause(failure)
+							: failure
+					failedPackages += 1
+					outcomes.push({
+						packageId: savedPackage.id,
+						ownerUserId: savedPackage.userId,
+						packageName: savedPackage.name,
+						kodyId: savedPackage.kodyId,
+						sourceId: savedPackage.sourceId,
+						publishedCommit,
+						outcome: 'failed',
+						error: getErrorMessage(error),
+					})
+				}),
+			),
+		)
 	}
 
 	return {
@@ -343,4 +379,4 @@ export async function runPublishedSourceSnapshotBackfill(input: {
 		nextCursor,
 		outcomes,
 	}
-}
+})
