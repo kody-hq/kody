@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -14,10 +15,12 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 
 const sendCloudflareEmail = vi.fn<
 	typeof cloudflareEmailModule.sendCloudflareEmail
->(async () => ({
-	ok: true,
-	messageId: 'cf-destination-1',
-}))
+>(() =>
+	Effect.succeed({
+		ok: true,
+		messageId: 'cf-destination-1',
+	}),
+)
 
 vi.mock('#app/email/cloudflare-email.ts', () => ({
 	sendCloudflareEmail: (
@@ -62,7 +65,9 @@ test('destination verify send indexes a distinct kind and leaves signup verifica
 		'cf-destination-alerts',
 		'cf-signup-1',
 	]) {
-		sendCloudflareEmail.mockResolvedValueOnce({ ok: true, messageId })
+		sendCloudflareEmail.mockReturnValueOnce(
+			Effect.succeed({ ok: true, messageId }),
+		)
 	}
 	const request = { env, userId: 1, requestUrl: 'http://example.com' }
 
@@ -77,7 +82,7 @@ test('destination verify send indexes a distinct kind and leaves signup verifica
 		from: 'owner@inbox.example.com',
 		to: 'pager@example.com',
 	})
-	expect(await lookup('cf-destination-1')).toMatchObject({
+	expect(await Effect.runPromise(lookup('cf-destination-1'))).toMatchObject({
 		user_id: 1,
 		kind: transactionalEmailDestinationVerificationKind,
 		recipient: 'pager@example.com',
@@ -96,11 +101,13 @@ test('destination verify send indexes a distinct kind and leaves signup verifica
 		}),
 	)
 	expect(alerts.created).toBe(true)
-	await createEmailVerification({ ...request, email: 'owner@example.com' })
+	await Effect.runPromise(
+		createEmailVerification({ ...request, email: 'owner@example.com' }),
+	)
 
 	// The resend retires only its own previous id; other destinations and the
 	// signup verification each keep their own index row.
-	expect(await lookup('cf-destination-1')).toBeNull()
+	expect(await Effect.runPromise(lookup('cf-destination-1'))).toBeNull()
 	const indexed = [
 		[
 			'cf-destination-2',
@@ -115,7 +122,7 @@ test('destination verify send indexes a distinct kind and leaves signup verifica
 		['cf-signup-1', transactionalEmailVerificationKind, 'owner@example.com'],
 	] as const
 	for (const [providerMessageId, kind, recipient] of indexed) {
-		expect(await lookup(providerMessageId)).toMatchObject({
+		expect(await Effect.runPromise(lookup(providerMessageId))).toMatchObject({
 			user_id: 1,
 			kind,
 			recipient,

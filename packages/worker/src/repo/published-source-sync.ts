@@ -1,6 +1,3 @@
-// effect-edge: Artifacts retry helper expects a Promise callback
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -27,7 +24,7 @@ import {
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import { getEntitySourceById } from './entity-sources.ts'
 import { finalizePublishedEntitySource } from './external-publish.ts'
-import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
+import { loadIsomorphicGit, type IsomorphicGit } from './isomorphic-git-lazy.ts'
 import {
 	attachPublishGitNoteBestEffort,
 	buildPublishGitNote,
@@ -83,15 +80,13 @@ const publishedGitIo = <A>(operation: string, work: () => PromiseLike<A>) =>
 const ensureWriteAccess = Effect.fn('published-source-sync.ensureWriteAccess')(
 	function* (input: { env: Env; repoId: string }) {
 		const repo = yield* resolveArtifactSourceRepo(input.env, input.repoId)
-		const info = yield* publishedGitIo('ArtifactRepo.info', () => repo.info())
+		const info = yield* repo.info()
 		if (!info?.remote) {
 			return yield* Effect.fail(
 				new Error('Artifact repo remote URL is unavailable.'),
 			)
 		}
-		const token = yield* publishedGitIo('ArtifactRepo.createToken', () =>
-			repo.createToken('write', 3600),
-		)
+		const token = yield* repo.createToken('write', 3600)
 		if (typeof token.plaintext !== 'string' || token.plaintext.length === 0) {
 			return yield* Effect.fail(
 				new Error('Artifacts createToken result is missing plaintext.'),
@@ -113,97 +108,95 @@ const materializePublishedCommitWorkspace = Effect.fn(
 		remote: input.remote,
 		token: input.token,
 	})
-	const { git, http } = yield* legacy('loadIsomorphicGit', loadIsomorphicGit)
+	const { git, http } = yield* loadIsomorphicGit()
 	const onAuth = () => auth
 
 	const workspace = yield* runArtifactsGitWithRetry(() =>
-			runEdge(
-				Effect.gen(function* () {
-					const next = createEphemeralGitWorkspace()
-					yield* publishedGitIo('Git.init', () =>
-						git.init({
-							fs: next.fs,
-							dir: next.dir,
-						}),
-					)
-					yield* publishedGitIo('Git.addRemote', () =>
-						git.addRemote({
-							fs: next.fs,
-							dir: next.dir,
-							remote: 'origin',
-							url: authenticatedRemote,
-						}),
-					)
-					// Prefer the durable published tip (keeps prior published-only OIDs
-					// fetchable after default-branch drift). Fall back to fetching the
-					// published commit OID directly when the ref does not exist yet.
-					yield* publishedGitIo('Git.fetch.publishedRef', () =>
-						git.fetch({
-							fs: next.fs,
-							http,
-							dir: next.dir,
-							remote: 'origin',
-							ref: kodyPublishedRef,
-							singleBranch: true,
-							tags: false,
-							onAuth,
-						}),
-					).pipe(Effect.ignore)
-					yield* publishedGitIo('Git.fetch.publishedCommit', () =>
-						git.fetch({
-							fs: next.fs,
-							http,
-							dir: next.dir,
-							remote: 'origin',
-							ref: input.publishedCommit,
-							depth: 1,
-							singleBranch: true,
-							tags: false,
-							onAuth,
-						}),
-					).pipe(
-						Effect.mapError((error) =>
-							wrapArtifactsGitHttpError({
-								operation: 'git fetch',
-								remote: input.remote,
-								error,
-							}),
-						),
-					)
-					yield* Effect.gen(function* () {
-						// Point a local branch at the OID before checkout. Some Artifacts
-						// fetches leave the commit reachable as an object without a named
-						// ref; checkout-by-OID alone then fails looking up `.git/refs`.
-						yield* publishedGitIo('Git.branch', () =>
-							git.branch({
-								fs: next.fs,
-								dir: next.dir,
-								ref: 'kody-published-checkout',
-								object: input.publishedCommit,
-								force: true,
-							}),
-						)
-						yield* publishedGitIo('Git.checkout', () =>
-							git.checkout({
-								fs: next.fs,
-								dir: next.dir,
-								ref: 'kody-published-checkout',
-								force: true,
-							}),
-						)
-					}).pipe(
-						Effect.mapError(
-							(error) =>
-								new Error(
-									`Published commit checkout failed for "${input.publishedCommit}": ${getErrorMessage(error)}`,
-									{ cause: error },
-								),
-						),
-					)
-					return next
+		Effect.gen(function* () {
+			const next = createEphemeralGitWorkspace()
+			yield* publishedGitIo('Git.init', () =>
+				git.init({
+					fs: next.fs,
+					dir: next.dir,
 				}),
-			),
-		)
+			)
+			yield* publishedGitIo('Git.addRemote', () =>
+				git.addRemote({
+					fs: next.fs,
+					dir: next.dir,
+					remote: 'origin',
+					url: authenticatedRemote,
+				}),
+			)
+			// Prefer the durable published tip (keeps prior published-only OIDs
+			// fetchable after default-branch drift). Fall back to fetching the
+			// published commit OID directly when the ref does not exist yet.
+			yield* publishedGitIo('Git.fetch.publishedRef', () =>
+				git.fetch({
+					fs: next.fs,
+					http,
+					dir: next.dir,
+					remote: 'origin',
+					ref: kodyPublishedRef,
+					singleBranch: true,
+					tags: false,
+					onAuth,
+				}),
+			).pipe(Effect.ignore)
+			yield* publishedGitIo('Git.fetch.publishedCommit', () =>
+				git.fetch({
+					fs: next.fs,
+					http,
+					dir: next.dir,
+					remote: 'origin',
+					ref: input.publishedCommit,
+					depth: 1,
+					singleBranch: true,
+					tags: false,
+					onAuth,
+				}),
+			).pipe(
+				Effect.mapError((error) =>
+					wrapArtifactsGitHttpError({
+						operation: 'git fetch',
+						remote: input.remote,
+						error,
+					}),
+				),
+			)
+			yield* Effect.gen(function* () {
+				// Point a local branch at the OID before checkout. Some Artifacts
+				// fetches leave the commit reachable as an object without a named
+				// ref; checkout-by-OID alone then fails looking up `.git/refs`.
+				yield* publishedGitIo('Git.branch', () =>
+					git.branch({
+						fs: next.fs,
+						dir: next.dir,
+						ref: 'kody-published-checkout',
+						object: input.publishedCommit,
+						force: true,
+					}),
+				)
+				yield* publishedGitIo('Git.checkout', () =>
+					git.checkout({
+						fs: next.fs,
+						dir: next.dir,
+						ref: 'kody-published-checkout',
+						force: true,
+					}),
+				)
+			}).pipe(
+				Effect.mapError(
+					(error) =>
+						new Error(
+							`Published commit checkout failed for "${input.publishedCommit}": ${getErrorMessage(error)}`,
+							{ cause: error },
+						),
+				),
+			)
+			return next
+		}),
+	)
 
 	return { git, http, workspace, onAuth, authenticatedRemote }
 })
@@ -211,7 +204,7 @@ const materializePublishedCommitWorkspace = Effect.fn(
 export const syncWorkspaceFiles = Effect.fn(
 	'published-source-sync.syncWorkspaceFiles',
 )(function* (input: {
-	git: Awaited<ReturnType<typeof loadIsomorphicGit>>['git']
+	git: IsomorphicGit['git']
 	filesystem: ReturnType<typeof createEphemeralGitWorkspace>['filesystem']
 	fs: ReturnType<typeof createEphemeralGitWorkspace>['fs']
 	dir: string
@@ -264,7 +257,7 @@ export const syncWorkspaceFiles = Effect.fn(
 const commitPublishedOnlyTree = Effect.fn(
 	'published-source-sync.commitPublishedOnlyTree',
 )(function* (input: {
-	git: Awaited<ReturnType<typeof loadIsomorphicGit>>['git']
+	git: IsomorphicGit['git']
 	fs: ReturnType<typeof createEphemeralGitWorkspace>['fs']
 	dir: string
 	message: string
@@ -297,8 +290,8 @@ const commitPublishedOnlyTree = Effect.fn(
 const resolveRemoteKodyPublishedTip = Effect.fn(
 	'published-source-sync.resolveRemoteKodyPublishedTip',
 )(function* (input: {
-	git: Awaited<ReturnType<typeof loadIsomorphicGit>>['git']
-	http: Awaited<ReturnType<typeof loadIsomorphicGit>>['http']
+	git: IsomorphicGit['git']
+	http: IsomorphicGit['http']
 	fs: ReturnType<typeof createEphemeralGitWorkspace>['fs']
 	dir: string
 	onAuth: () => { username: string; password: string }
@@ -341,8 +334,8 @@ const resolveRemoteKodyPublishedTip = Effect.fn(
 const pushKodyPublishedRef = Effect.fn(
 	'published-source-sync.pushKodyPublishedRef',
 )(function* (input: {
-	git: Awaited<ReturnType<typeof loadIsomorphicGit>>['git']
-	http: Awaited<ReturnType<typeof loadIsomorphicGit>>['http']
+	git: IsomorphicGit['git']
+	http: IsomorphicGit['http']
 	fs: ReturnType<typeof createEphemeralGitWorkspace>['fs']
 	dir: string
 	remote: string
@@ -489,21 +482,21 @@ export const syncPublishedSourceSnapshotOnly = Effect.fn(
 
 	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
 		const snapshot = yield* writeArtifactSourceSnapshot({
-				env: input.env,
-				repoId: source.repo_id,
-				files: input.files,
-			})
+			env: input.env,
+			repoId: source.repo_id,
+			files: input.files,
+		})
 		if (input.promotePublished === false) {
 			return snapshot.published_commit
 		}
 		yield* finalizePublishedEntitySource({
-				env: input.env,
-				source,
-				publishedCommit: snapshot.published_commit,
-				files: input.files,
-				baseUrl: input.baseUrl,
-				allowLockedPublish: input.allowLockedPublish,
-			})
+			env: input.env,
+			source,
+			publishedCommit: snapshot.published_commit,
+			files: input.files,
+			baseUrl: input.baseUrl,
+			allowLockedPublish: input.allowLockedPublish,
+		})
 		return snapshot.published_commit
 	}
 
@@ -541,7 +534,9 @@ export const syncPublishedSourceSnapshotOnly = Effect.fn(
 			commitOid: newCommit,
 			expectedPublishedCommit: input.expectedPublishedCommit,
 			readPublishedCommit: () =>
-				getEntitySourceById(input.env.APP_DB, input.sourceId).pipe(Effect.map((latest) => latest?.published_commit ?? null)),
+				getEntitySourceById(input.env.APP_DB, input.sourceId).pipe(
+					Effect.map((latest) => latest?.published_commit ?? null),
+				),
 			onAuth,
 		})
 	}
@@ -551,13 +546,13 @@ export const syncPublishedSourceSnapshotOnly = Effect.fn(
 	}
 
 	yield* finalizePublishedEntitySource({
-			env: input.env,
-			source,
-			publishedCommit: newCommit,
-			files: input.files,
-			baseUrl: input.baseUrl,
-			allowLockedPublish: input.allowLockedPublish,
-		})
+		env: input.env,
+		source,
+		publishedCommit: newCommit,
+		files: input.files,
+		baseUrl: input.baseUrl,
+		allowLockedPublish: input.allowLockedPublish,
+	})
 
 	yield* attachPublishGitNoteBestEffort({
 		filesystem: workspace.filesystem,

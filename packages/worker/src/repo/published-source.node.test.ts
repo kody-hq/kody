@@ -87,18 +87,22 @@ function manifestJson(kody: Record<string, unknown> = {}) {
 }
 
 function mockManifestSnapshot(manifestContent: string) {
-	mockModule.getEntitySourceById.mockResolvedValue(createSourceRow())
-	mockModule.loadPublishedSourceManifestSnapshot.mockResolvedValue({
-		version: 1,
-		sourceId: 'source-1',
-		repoId: 'repo-1',
-		entityKind: 'package',
-		entityId: 'package-1',
-		publishedCommit: 'commit-1',
-		manifestPath: 'package.json',
-		manifestContent,
-		createdAt: '2026-04-20T00:00:00.000Z',
-	})
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(createSourceRow()),
+	)
+	mockModule.loadPublishedSourceManifestSnapshot.mockReturnValue(
+		Effect.succeed({
+			version: 1,
+			sourceId: 'source-1',
+			repoId: 'repo-1',
+			entityKind: 'package',
+			entityId: 'package-1',
+			publishedCommit: 'commit-1',
+			manifestPath: 'package.json',
+			manifestContent,
+			createdAt: '2026-04-20T00:00:00.000Z',
+		}),
+	)
 }
 
 test('loadPublishedEntityManifest reads only manifest content from stored snapshots', async () => {
@@ -127,16 +131,22 @@ test('loadPublishedEntityManifest reads only manifest content from stored snapsh
 })
 
 test('loadPublishedEntitySource persists fetched snapshots for later reuse', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(createSourceRow())
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(null)
-	mockModule.readArtifactSourceSnapshot.mockResolvedValue({
-		published_commit: 'commit-1',
-		files: {
-			'package.json': manifestJson(),
-			'index.js': 'export const value = "ok"',
-		},
-	})
-	mockModule.persistPublishedSourceSnapshot.mockResolvedValue(undefined)
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(createSourceRow()),
+	)
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(Effect.succeed(null))
+	mockModule.readArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed({
+			published_commit: 'commit-1',
+			files: {
+				'package.json': manifestJson(),
+				'index.js': 'export const value = "ok"',
+			},
+		}),
+	)
+	mockModule.persistPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 
 	const source = await Effect.runPromise(loadPublishedEntitySource(loadInput))
 
@@ -158,14 +168,20 @@ test('loadPublishedEntitySource persists fetched snapshots for later reuse', asy
 })
 
 test('loadPublishedEntitySource heals a KV miss from the Artifacts git tip', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(createSourceRow())
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(null)
-	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
-	mockModule.readArtifactTreeAtCommit.mockResolvedValue({
-		'package.json': manifestJson(),
-		'index.js': 'export const value = "healed"',
-	})
-	mockModule.persistPublishedSourceSnapshot.mockResolvedValue(undefined)
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(createSourceRow()),
+	)
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(Effect.succeed(null))
+	mockModule.readArtifactSourceSnapshot.mockReturnValue(Effect.succeed(null))
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.succeed({
+			'package.json': manifestJson(),
+			'index.js': 'export const value = "healed"',
+		}),
+	)
+	mockModule.persistPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 
 	const source = await Effect.runPromise(loadPublishedEntitySource(loadInput))
 
@@ -183,23 +199,27 @@ test('loadPublishedEntitySource heals a KV miss from the Artifacts git tip', asy
 })
 
 test('loadPublishedEntitySource ignores recovered snapshot createdAt as publish clock', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(createSourceRow())
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue({
-		version: 1,
-		sourceId: 'source-1',
-		repoId: 'repo-1',
-		entityKind: 'package',
-		entityId: 'package-1',
-		publishedCommit: 'commit-1',
-		manifestPath: 'package.json',
-		sourceRoot: '/',
-		files: {
-			'package.json': manifestJson(),
-			'index.js': 'export const value = "healed"',
-		},
-		createdAt: new Date().toISOString(),
-		recoveredFromArtifacts: true,
-	})
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(createSourceRow()),
+	)
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed({
+			version: 1,
+			sourceId: 'source-1',
+			repoId: 'repo-1',
+			entityKind: 'package',
+			entityId: 'package-1',
+			publishedCommit: 'commit-1',
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			files: {
+				'package.json': manifestJson(),
+				'index.js': 'export const value = "healed"',
+			},
+			createdAt: new Date().toISOString(),
+			recoveredFromArtifacts: true,
+		}),
+	)
 
 	const source = await Effect.runPromise(loadPublishedEntitySource(loadInput))
 
@@ -208,16 +228,20 @@ test('loadPublishedEntitySource ignores recovered snapshot createdAt as publish 
 })
 
 test('loadPublishedEntitySource surfaces a caller-facing error when heal fails', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(createSourceRow())
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(null)
-	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
-	mockModule.readArtifactTreeAtCommit.mockRejectedValue(
-		new Error('git fetch failed'),
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(createSourceRow()),
 	)
-	mockModule.getSavedPackageById.mockResolvedValue({
-		id: 'package-1',
-		name: '@kentcdodds/example-package',
-	})
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(Effect.succeed(null))
+	mockModule.readArtifactSourceSnapshot.mockReturnValue(Effect.succeed(null))
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.fail(new Error('git fetch failed')),
+	)
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed({
+			id: 'package-1',
+			name: '@kentcdodds/example-package',
+		}),
+	)
 
 	await expect(
 		Effect.runPromise(loadPublishedEntitySource(loadInput)),
@@ -230,22 +254,26 @@ test('loadPublishedEntitySource surfaces a caller-facing error when heal fails',
 })
 
 test('loadPublishedEntitySource exposes stored snapshot createdAt as the publish clock', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(createSourceRow())
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue({
-		version: 1,
-		sourceId: 'source-1',
-		repoId: 'repo-1',
-		entityKind: 'package',
-		entityId: 'package-1',
-		publishedCommit: 'commit-1',
-		manifestPath: 'package.json',
-		sourceRoot: '/',
-		files: {
-			'package.json': manifestJson(),
-			'index.js': 'export const value = "ok"',
-		},
-		createdAt: '2026-04-20T00:05:00.000Z',
-	})
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(createSourceRow()),
+	)
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed({
+			version: 1,
+			sourceId: 'source-1',
+			repoId: 'repo-1',
+			entityKind: 'package',
+			entityId: 'package-1',
+			publishedCommit: 'commit-1',
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			files: {
+				'package.json': manifestJson(),
+				'index.js': 'export const value = "ok"',
+			},
+			createdAt: '2026-04-20T00:05:00.000Z',
+		}),
+	)
 
 	const source = await Effect.runPromise(loadPublishedEntitySource(loadInput))
 

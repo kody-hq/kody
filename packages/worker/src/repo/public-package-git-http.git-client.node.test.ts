@@ -30,17 +30,18 @@ vi.mock('#worker/api-tokens/service.ts', () => ({
 	authenticateApiToken: (...args: Array<unknown>) =>
 		authenticateApiToken(...args),
 	getApiTokenIssuedAtMs: () => 0,
-	slideApiTokenExpiry: () => null,
-	touchApiToken: async () => false,
+	slideApiTokenExpiry: () => Effect.succeed(null),
+	touchApiToken: () => Effect.succeed(false),
 }))
 
 vi.mock('#worker/mcp-auth-user-context.ts', () => ({
-	buildMcpUserContextFromGrantProps: async () => ({
-		user: { userId: 'user-1', username: 'kody' },
-		emailVerified: true,
-		suspended: false,
-		passwordChangedAt: null,
-	}),
+	buildMcpUserContextFromGrantProps: () =>
+		Effect.succeed({
+			user: { userId: 'user-1', username: 'kody' },
+			emailVerified: true,
+			suspended: false,
+			passwordChangedAt: null,
+		}),
 }))
 
 vi.mock('#worker/password-change-lockout.ts', () => ({
@@ -204,91 +205,107 @@ function clientArgs(protocol: '0' | '2', args: Array<string>) {
 }
 
 function installHandlerMocks() {
-	checkRateLimit.mockResolvedValue({ allowed: true, retryAfterSeconds: null })
-	authenticateApiToken.mockResolvedValue({
-		ok: true,
-		record: {
-			user_id: 'user-1',
-			scopes: ['package:read', 'package:write'],
-			created_at: '2026-01-01T00:00:00.000Z',
-			rotated_at: null,
-		},
-	})
-	resolveGitHttpTargetAccess.mockImplementation(async () => ({
-		ownerHandle: 'kody',
-		repoName: 'cloudflare',
-		resourceKind: 'package' as const,
-		resourceId: 'pkg-1',
-		resourceOrgId: 'org-1',
-		sourceId: 'source-1',
-		repoId: 'package-pkg-1',
-		canRead: access.canRead,
-		canWrite: access.canWrite,
-	}))
-	resolveCommunityPackageUrl.mockResolvedValue({
-		kind: 'listing',
-		listingId: 'listing-1',
-		username: 'kody',
-		kodyId: 'cloudflare',
-	})
-	getCommunityListingById.mockImplementation(async () => ({
-		id: 'listing-1',
-		ownerUserId: ownerIdFromStored('owner-1'),
-		packageId: 'pkg-1',
-		sourceId: 'source-1',
-		kodyId: 'cloudflare',
-		name: '@kody/cloudflare',
-		description: 'test',
-		tags: [],
-		category: 'other',
-		searchText: null,
-		readmeContent: null,
-		license: 'MIT',
-		pinnedCommit: publishedCommit,
-		iconCommit: publishedCommit,
-		trustedCommit: null,
-		trustedAt: null,
-		trusted: false,
-		featuredAt: null,
-		featured: false,
-		createdAt: '2026-01-01T00:00:00.000Z',
-		updatedAt: '2026-01-01T00:00:00.000Z',
-		publishedAt: '2026-01-01T00:00:00.000Z',
-		status: 'active',
-	}))
-	getEntitySourceById.mockImplementation(async () => ({
-		id: 'source-1',
-		user_id: ownerIdFromStored('owner-1'),
-		entity_kind: 'package',
-		entity_id: 'pkg-1',
-		repo_id: 'package-pkg-1',
-		published_commit: publishedCommit,
-		indexed_commit: null,
-		manifest_path: 'package.json',
-		source_root: '.',
-		created_at: '2026-01-01T00:00:00.000Z',
-		updated_at: '2026-01-01T00:00:00.000Z',
-	}))
-	resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: async () => ({
-			id: 'repo-1',
-			name: 'package-pkg-1',
-			description: null,
-			defaultBranch: 'main',
+	checkRateLimit.mockReturnValue(
+		Effect.succeed({ allowed: true, retryAfterSeconds: null }),
+	)
+	authenticateApiToken.mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			record: {
+				user_id: 'user-1',
+				scopes: ['package:read', 'package:write'],
+				created_at: '2026-01-01T00:00:00.000Z',
+				rotated_at: null,
+			},
+		}),
+	)
+	resolveGitHttpTargetAccess.mockImplementation(() =>
+		Effect.succeed({
+			ownerHandle: 'kody',
+			repoName: 'cloudflare',
+			resourceKind: 'package' as const,
+			resourceId: 'pkg-1',
+			resourceOrgId: 'org-1',
+			sourceId: 'source-1',
+			repoId: 'package-pkg-1',
+			canRead: access.canRead,
+			canWrite: access.canWrite,
+		}),
+	)
+	resolveCommunityPackageUrl.mockReturnValue(
+		Effect.succeed({
+			kind: 'listing',
+			listingId: 'listing-1',
+			username: 'kody',
+			kodyId: 'cloudflare',
+		}),
+	)
+	getCommunityListingById.mockImplementation(() =>
+		Effect.succeed({
+			id: 'listing-1',
+			ownerUserId: ownerIdFromStored('owner-1'),
+			packageId: 'pkg-1',
+			sourceId: 'source-1',
+			kodyId: 'cloudflare',
+			name: '@kody/cloudflare',
+			description: 'test',
+			tags: [],
+			category: 'other',
+			searchText: null,
+			readmeContent: null,
+			license: 'MIT',
+			pinnedCommit: publishedCommit,
+			iconCommit: publishedCommit,
+			trustedCommit: null,
+			trustedAt: null,
+			trusted: false,
+			featuredAt: null,
+			featured: false,
 			createdAt: '2026-01-01T00:00:00.000Z',
 			updatedAt: '2026-01-01T00:00:00.000Z',
-			lastPushAt: null,
-			source: null,
-			readOnly: false,
-			remote: artifactsRemote,
+			publishedAt: '2026-01-01T00:00:00.000Z',
+			status: 'active',
 		}),
-		createToken: async () => ({
-			id: 'tok-1',
-			plaintext: 'art_v1_secret?expires=9999999999',
-			scope: 'read',
-			expiresAt: '2099-01-01T00:00:00.000Z',
+	)
+	getEntitySourceById.mockImplementation(() =>
+		Effect.succeed({
+			id: 'source-1',
+			user_id: ownerIdFromStored('owner-1'),
+			entity_kind: 'package',
+			entity_id: 'pkg-1',
+			repo_id: 'package-pkg-1',
+			published_commit: publishedCommit,
+			indexed_commit: null,
+			manifest_path: 'package.json',
+			source_root: '.',
+			created_at: '2026-01-01T00:00:00.000Z',
+			updated_at: '2026-01-01T00:00:00.000Z',
 		}),
-	})
+	)
+	resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: () =>
+				Effect.succeed({
+					id: 'repo-1',
+					name: 'package-pkg-1',
+					description: null,
+					defaultBranch: 'main',
+					createdAt: '2026-01-01T00:00:00.000Z',
+					updatedAt: '2026-01-01T00:00:00.000Z',
+					lastPushAt: null,
+					source: null,
+					readOnly: false,
+					remote: artifactsRemote,
+				}),
+			createToken: () =>
+				Effect.succeed({
+					id: 'tok-1',
+					plaintext: 'art_v1_secret?expires=9999999999',
+					scope: 'read',
+					expiresAt: '2099-01-01T00:00:00.000Z',
+				}),
+		}),
+	)
 }
 
 function envStub() {

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
@@ -88,11 +89,13 @@ async function seedAccount(
 			userId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan: input.plan ?? 'max',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan: input.plan ?? 'max',
+		}),
+	)
 	return { accountEmail, userId, from: `${username}@${platformDomain}` }
 }
 
@@ -221,13 +224,13 @@ async function readDailyEmailSendCounter(userId: string) {
 		userId: ownerIdFromStored(userId),
 	}).read({
 		resource: 'email_sends_per_day',
-		day: utcDayKey(),
+		day: utcDayKey(new Date()),
 	})
 	return result.outcome === 'ready' ? result.count : 0
 }
 
 async function seedDailyEmailSendCounter(userId: string, count: number) {
-	const day = utcDayKey()
+	const day = utcDayKey(new Date())
 	const stub = env.USER_METER.get(
 		env.USER_METER.idFromName(
 			userMeterDurableObjectName(ownerIdFromStored(userId)),
@@ -593,7 +596,7 @@ test('sendOutboundEmail skips REST fallback when the binding succeeds or validat
 })
 
 test('sendOutboundEmail refuses replies to quarantined inbound mail until it is released', async () => {
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const account = await seedAccount()
 	let providerSends = 0
 	const sendEnv = bindingEnv(async () => {
@@ -679,7 +682,7 @@ test('sendOutboundEmail refuses replies to quarantined inbound mail until it is 
 })
 
 test('sendOutboundEmail refuses replies to spam like quarantine, and archive does not block replies', async () => {
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const account = await seedAccount()
 	let providerSends = 0
 	const sendEnv = bindingEnv(async () => {
@@ -754,7 +757,7 @@ test('sendOutboundEmail refuses replies to spam like quarantine, and archive doe
 
 test('sendOutboundEmail preserves reply headers and records failed fallback sends', async () => {
 	silenceIncidentalRuntimeWarnings(['cloudflare-email-api-failed'])
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const isolatedUserId = `email-outbound-isolated-user-${crypto.randomUUID()}`
 	const fetchCalls: Array<Record<string, unknown>> = []
 	const month = new Date().toISOString().slice(0, 7)
@@ -857,7 +860,7 @@ test('sendOutboundEmail preserves reply headers and records failed fallback send
 })
 
 test('sendOutboundEmail sends, stores, and re-serves reply attachments', async () => {
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const account = await seedAccount()
 	const { userId } = account
 	const inbound = await writeInboundMailboxMessage(userId, {

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
@@ -38,8 +39,8 @@ beforeEach(() => {
 })
 
 async function seedAccount(label: string, input: { verified?: boolean } = {}) {
-	await ensureEmailTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const username = `${label}-${crypto.randomUUID().slice(0, 8)}`
 	const email = `${username}@example.com`
 	const userId = testStableUserIdFromEmail(email)
@@ -55,11 +56,13 @@ async function seedAccount(label: string, input: { verified?: boolean } = {}) {
 			userId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan: 'max',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan: 'max',
+		}),
+	)
 	return { userId, username, address: `${username}@${platformDomain}` }
 }
 
@@ -140,18 +143,22 @@ async function loadStoredAttachments(userId: string, messageId: string) {
 		env,
 		userId: ownerIdFromStored(userId),
 	}).listAttachmentsForMessage({ messageId })
-	const loaded = await getEmailMessageWithAttachmentsById({
-		env,
-		db: env.APP_DB,
-		userId: ownerIdFromStored(userId),
-		messageId,
-	})
+	const loaded = await Effect.runPromise(
+		getEmailMessageWithAttachmentsById({
+			env,
+			db: env.APP_DB,
+			userId: ownerIdFromStored(userId),
+			messageId,
+		}),
+	)
 	if (!attachments[0] || !loaded) throw new Error('Expected an attachment.')
-	const content = await loadEmailAttachmentContent({
-		blobs: env.EMAIL_BLOBS,
-		attachment: attachments[0],
-		message: loaded.message,
-	})
+	const content = await Effect.runPromise(
+		loadEmailAttachmentContent({
+			blobs: env.EMAIL_BLOBS,
+			attachment: attachments[0],
+			message: loaded.message,
+		}),
+	)
 	return { attachments, content }
 }
 
@@ -456,9 +463,11 @@ test('max-plan plus-tag inbox stores a large multipart/related inline PNG', asyn
 		subscriptionEffectState: 'complete',
 	})
 
-	expect(await listSystemEmailMessages({ db: env.APP_DB, limit: 10 })).toEqual(
-		[],
-	)
+	expect(
+		await Effect.runPromise(
+			listSystemEmailMessages({ db: env.APP_DB, limit: 10 }),
+		),
+	).toEqual([])
 	expect(
 		await readDailyReceives(
 			userId,
@@ -530,8 +539,8 @@ async function seedTeamOrg(
 	plan: 'free' | 'pro',
 	options?: { stripePlan?: 'pro' | 'standard' | null },
 ) {
-	await ensureEmailTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const slug = `team-${crypto.randomUUID().slice(0, 8)}`
 	const orgId = testStableUserIdFromEmail(`${slug}@teams.example`)
 	const now = new Date().toISOString()

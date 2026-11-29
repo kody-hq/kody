@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -50,19 +51,21 @@ async function seedStaleUserDelivery(label: string, createdAt: string) {
 		},
 		now: createdAt,
 	})
-	await replaceInboundDueOwnerHint({
-		db: env.APP_DB,
-		userId,
-		dueAt: createdAt,
-		reason: 'test-stale-delivery',
-		now: sweepNow,
-	})
+	await Effect.runPromise(
+		replaceInboundDueOwnerHint({
+			db: env.APP_DB,
+			userId,
+			dueAt: createdAt,
+			reason: 'test-stale-delivery',
+			now: sweepNow,
+		}),
+	)
 	const authorityEnv = { ...env, APP_BASE_URL: appBaseUrl }
 	const authority = createUserInboundDeliveryAuthority({
 		env: authorityEnv,
 		userId: ownerIdFromStored(userId),
 	})
-	expect(await authority.get(deliveryId)).toMatchObject({
+	expect(await Effect.runPromise(authority.get(deliveryId))).toMatchObject({
 		deliveryId,
 		state: 'pending',
 	})

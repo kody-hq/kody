@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -74,7 +75,7 @@ async function deliver(
 	inboundEnv = createInboundEnv(),
 ) {
 	const message = buildInboundMessage(input)
-	await handleInboundEmail(message, inboundEnv)
+	await Effect.runPromise(handleInboundEmail(message, inboundEnv))
 	return message.rejectedReason
 }
 
@@ -113,11 +114,13 @@ async function seedVerifiedAccount(username: string) {
 			userId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan: 'max',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan: 'max',
+		}),
+	)
 	return userId
 }
 
@@ -218,7 +221,7 @@ function failingDeleteBlobs() {
 
 test('reserved system locals store under the operator-owned system inbox', async () => {
 	await runEdge(ensureEmailTestSchema(env.APP_DB))
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const fixtureUserId = await seedVerifiedAccount('kody')
 
 	expect(
@@ -309,7 +312,7 @@ test('reserved system locals store under the operator-owned system inbox', async
 test('user-subdomain mail delivers to live users (including reserved-local plus-tags) and rejects permanent or unowned reserved locals', async () => {
 	silenceIncidentalRuntimeWarnings()
 	await runEdge(ensureEmailTestSchema(env.APP_DB))
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const username = `normal-${crypto.randomUUID().slice(0, 8)}`
 	const userId = await seedVerifiedAccount(username)
 	const blogUserId = await seedVerifiedAccount('blog')
@@ -410,7 +413,7 @@ test('system inbox R2/D1 failures and retries keep one durable quota charge', as
 
 	for (const [index, failingEnv] of [r2FailingEnv, d1FailingEnv].entries()) {
 		await runEdge(ensureEmailTestSchema(env.APP_DB))
-		await ensureUsageRollupsTestSchema(env.APP_DB)
+		await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 		const input = {
 			to: `abuse@${systemDomain}`,
 			messageId: `system-storage-retry-${index}`,
@@ -418,7 +421,7 @@ test('system inbox R2/D1 failures and retries keep one durable quota charge', as
 		for (let attempt = 0; attempt < 2; attempt += 1) {
 			const message = buildInboundMessage(input)
 			await expect(
-				handleInboundEmail(message, failingEnv),
+				Effect.runPromise(handleInboundEmail(message, failingEnv)),
 			).rejects.toBeInstanceOf(RetryableInboundStorageError)
 			expect(message.rejectedReason).toBeNull()
 			expect(await readSystemDailyReceiveCount('abuse')).toBe(1)
@@ -432,7 +435,7 @@ test('system inbox R2/D1 failures and retries keep one durable quota charge', as
 
 test('admin delete tombstones the inbound fingerprint so SMTP redelivery stays discarded', async () => {
 	await runEdge(ensureEmailTestSchema(env.APP_DB))
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const input = {
 		to: `abuse@${systemDomain}`,
 		messageId: 'system-delete-tombstone',
@@ -503,7 +506,7 @@ test('system inbox ambiguous quota batch response charges once across retry', as
 	silenceIncidentalRuntimeWarnings()
 	consoleWarn.mockImplementation(() => {})
 	await runEdge(ensureEmailTestSchema(env.APP_DB))
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	let batchResponseFailed = false
 	const ambiguousDb = proxyWith(env.APP_DB, {
 		batch: async (statements: Parameters<D1Database['batch']>[0]) => {
@@ -554,13 +557,13 @@ test('system stored-message count failure occurs before quota charge', async () 
 
 test('system email size and daily caps reject before storage with bounded events', async () => {
 	await runEdge(ensureEmailTestSchema(env.APP_DB))
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 
 	const oversize = buildInboundMessage({ to: `abuse@${systemDomain}` })
 	Object.defineProperty(oversize, 'rawSize', {
 		value: maxSurvivableInboundRawBytes + 1,
 	})
-	await handleInboundEmail(oversize, createInboundEnv())
+	await Effect.runPromise(handleInboundEmail(oversize, createInboundEnv()))
 	expect(oversize.rejectedReason).toBe(overQuota)
 	expect(
 		await env.APP_DB.prepare(
@@ -787,7 +790,7 @@ test('system email retention drains delivery-event backlogs larger than one batc
 
 test('kent@ mail reaching the Worker lands in the system inbox', async () => {
 	await runEdge(ensureEmailTestSchema(env.APP_DB))
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const kentTo = `kent@${systemDomain}`
 	expect(
 		await deliver({ to: kentTo, subject: 'Hi Kent' }, createInboundEnv()),

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -8,7 +9,9 @@ const inboundEmailReceiptTopic = 'email.message.received'
 const inboundEmailQuarantinedTopic = 'email.message.quarantined'
 
 const mocks = vi.hoisted(() => ({
-	invokePackageSubscription: vi.fn(async () => ({ status: 200, body: {} })),
+	invokePackageSubscription: vi.fn(() =>
+		Effect.succeed({ status: 200, body: {} }),
+	),
 	listSavedPackagesByUserId: vi.fn(),
 	loadPackageManifestBySourceId: vi.fn(),
 	listInternalEmailAttachmentsForMessage: vi.fn(),
@@ -23,16 +26,35 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesByUserId: mocks.listSavedPackagesByUserId,
 }))
 
-vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
-)
+vi.mock('#worker/package-registry/source.ts', () => {
+	const source = createSubscriptionDiscoverySourceMocks(
+		mocks.loadPackageManifestBySourceId,
+	)
+	return {
+		...source,
+		loadPackageSourceRowsForUser: (
+			input: Parameters<typeof source.loadPackageSourceRowsForUser>[0],
+		) =>
+			Effect.tryPromise({
+				try: () => source.loadPackageSourceRowsForUser(input),
+				catch: (cause) => cause,
+			}),
+		loadPackageManifestForSource: (
+			input: Parameters<typeof source.loadPackageManifestForSource>[0],
+		) =>
+			Effect.tryPromise({
+				try: () => source.loadPackageManifestForSource(input),
+				catch: (cause) => cause,
+			}),
+	}
+})
 
 vi.mock('./repo.ts', () => ({
 	listEmailAttachmentsForMessage: mocks.listEmailAttachmentsForMessage,
 }))
 
 vi.mock('./inbound-sender.ts', () => ({
-	classifyInboundEmailSender: async () => ({ kind: 'inbox-owner' }),
+	classifyInboundEmailSender: () => Effect.succeed({ kind: 'inbox-owner' }),
 	authenticatesFromAddress: () => false,
 }))
 
@@ -60,7 +82,9 @@ function subscribePackage(kodyId: string, topic: string) {
 		kodyId,
 		name: `@user/${kodyId}`,
 	}
-	mocks.listSavedPackagesByUserId.mockResolvedValueOnce([savedPackage])
+	mocks.listSavedPackagesByUserId.mockReturnValueOnce(
+		Effect.succeed([savedPackage]),
+	)
 	mocks.loadPackageManifestBySourceId.mockResolvedValueOnce({
 		manifest: {
 			name: savedPackage.name,
@@ -152,10 +176,12 @@ test('delivery updates fan out only through the stored message owner', async () 
 	)
 
 	subscribePackage('delivery-notifier', emailDeliveryUpdatedTopic)
-	mocks.invokePackageSubscription.mockResolvedValueOnce({
-		status: 503,
-		body: { error: { code: 'artifact_preparation_failed' } },
-	})
+	mocks.invokePackageSubscription.mockReturnValueOnce(
+		Effect.succeed({
+			status: 503,
+			body: { error: { code: 'artifact_preparation_failed' } },
+		}),
+	)
 	await expect(dispatch()).rejects.toThrow('dispatch was incomplete')
 })
 
@@ -187,20 +213,23 @@ function inboundMessageFixture(input: {
 
 test('accepted inbound messages dispatch email.message.received with classification fields', async () => {
 	mocks.invokePackageSubscription.mockClear()
-	mocks.listInternalEmailAttachmentsForMessage.mockResolvedValueOnce([
-		{
-			id: 'attachment-mailbox-1',
-			messageId: 'accepted-1',
-			filename: 'mailbox.txt',
-			contentType: 'text/plain',
-			contentId: null,
-			disposition: 'attachment',
-			size: 7,
-			storageKind: 'external',
-			storageKey: 'email-attachment:v1:user-1/accepted-1/attachment-mailbox-1',
-			createdAt: '2026-07-17T19:59:00.000Z',
-		},
-	])
+	mocks.listInternalEmailAttachmentsForMessage.mockReturnValueOnce(
+		Effect.succeed([
+			{
+				id: 'attachment-mailbox-1',
+				messageId: 'accepted-1',
+				filename: 'mailbox.txt',
+				contentType: 'text/plain',
+				contentId: null,
+				disposition: 'attachment',
+				size: 7,
+				storageKind: 'external',
+				storageKey:
+					'email-attachment:v1:user-1/accepted-1/attachment-mailbox-1',
+				createdAt: '2026-07-17T19:59:00.000Z',
+			},
+		]),
+	)
 	const savedPackage = subscribePackage(
 		'inbound-notifier',
 		inboundEmailReceiptTopic,
@@ -257,7 +286,9 @@ test('accepted inbound messages dispatch email.message.received with classificat
 
 test('quarantined inbound messages dispatch email.message.quarantined and not received', async () => {
 	mocks.invokePackageSubscription.mockClear()
-	mocks.listInternalEmailAttachmentsForMessage.mockResolvedValueOnce([])
+	mocks.listInternalEmailAttachmentsForMessage.mockReturnValueOnce(
+		Effect.succeed([]),
+	)
 	const savedPackage = subscribePackage(
 		'inbound-notifier',
 		inboundEmailQuarantinedTopic,

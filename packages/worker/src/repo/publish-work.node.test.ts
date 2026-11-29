@@ -384,9 +384,10 @@ test('a staged step records the staging step before it loads the tree', async ()
 						baseUrl: '/',
 					},
 				},
-				onStep: async (step) => {
-					steps.push(step)
-				},
+				onStep: (step) =>
+					Effect.sync(() => {
+						steps.push(step)
+					}),
 			}),
 		),
 	).rejects.toThrow(/staging data expired or is missing/)

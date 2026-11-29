@@ -3,7 +3,6 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
@@ -330,7 +329,10 @@ const resolvePlainRepoGitTarget = Effect.fn(
 		return { kind: 'not_found' }
 	}
 
-	const repo = yield* resolveExistingArtifactSourceRepo(input.env, source.repo_id)
+	const repo = yield* resolveExistingArtifactSourceRepo(
+		input.env,
+		source.repo_id,
+	)
 	if (!repo) return { kind: 'not_found' }
 
 	const infoResult = yield* Effect.result(repo.info())
@@ -432,84 +434,87 @@ const proxyArtifactsReceivePack = Effect.fn(
 
 	const deadlineMs =
 		(yield* Clock.currentTimeMillis) + artifactsReceivePackWaitBudgetMs
-	return yield* withReceivePackGate(input.sourceId, artifactsReceivePackWaitBudgetMs, () =>
+	return yield* withReceivePackGate(
+		input.sourceId,
+		artifactsReceivePackWaitBudgetMs,
+		() =>
 			Effect.gen(function* () {
-					input.stats.gateAcquiredAt = yield* Clock.currentTimeMillis
-					// Buffer only while holding the gate so queued pushes do not each
-					// retain a full pack in isolate memory while they wait their turn.
-					const remainingMs = Math.max(
-						0,
-						deadlineMs - (yield* Clock.currentTimeMillis),
-					)
-					const pack = yield* Effect.result(
-						readReceivePackBodyWithLimit(
-								input.request.body,
-								artifactsReceivePackBodyLimitBytes,
-								remainingMs,
-							),
-					)
-					if (Result.isFailure(pack)) {
-						const error = pack.failure
-						if (error instanceof ReceivePackBodyTimeoutError) {
-							return new Response(error.message, {
-								status: 408,
-								headers: {
-									'Cache-Control': 'no-store',
-									'Content-Type': 'text/plain; charset=utf-8',
-								},
-							})
-						}
-						if (error instanceof ReceivePackBodyTooLargeError) {
-							return new Response(error.message, {
-								status: 413,
-								headers: {
-									'Cache-Control': 'no-store',
-									'Content-Type': 'text/plain; charset=utf-8',
-								},
-							})
-						}
-						return yield* Effect.fail(error)
-					}
-					const waited = yield* waitOutReceivePackBusy({
-							deadlineMs,
-							backoffMs: artifactsReceivePackBusyBackoffMs,
-							send: (_attempt, signal) =>
-								Effect.gen(function* () {
-										input.stats.attempts += 1
-										input.stats.firstSendAt ??= yield* Clock.currentTimeMillis
-										return yield* fetchWithHeadersTimeout(upstreamUrl, {
-											method: 'POST',
-											headers,
-											body: pack.success as BodyInit,
-											signal,
-										})
-								}),
-							isBusy: (response, bodyText) =>
-								isArtifactsGitReceivePackBusyResponse({
-									status: response.status,
-									bodyText,
-								}),
-							readBusyBody: readCappedResponseText,
+				input.stats.gateAcquiredAt = yield* Clock.currentTimeMillis
+				// Buffer only while holding the gate so queued pushes do not each
+				// retain a full pack in isolate memory while they wait their turn.
+				const remainingMs = Math.max(
+					0,
+					deadlineMs - (yield* Clock.currentTimeMillis),
+				)
+				const pack = yield* Effect.result(
+					readReceivePackBodyWithLimit(
+						input.request.body,
+						artifactsReceivePackBodyLimitBytes,
+						remainingMs,
+					),
+				)
+				if (Result.isFailure(pack)) {
+					const error = pack.failure
+					if (error instanceof ReceivePackBodyTimeoutError) {
+						return new Response(error.message, {
+							status: 408,
+							headers: {
+								'Cache-Control': 'no-store',
+								'Content-Type': 'text/plain; charset=utf-8',
+							},
 						})
-					if (waited.kind === 'timeout') {
-						return repositoryBusyRetryResponse()
 					}
-					if (waited.response.ok) {
-						return proxiedUpstreamResponse(waited.response)
+					if (error instanceof ReceivePackBodyTooLargeError) {
+						return new Response(error.message, {
+							status: 413,
+							headers: {
+								'Cache-Control': 'no-store',
+								'Content-Type': 'text/plain; charset=utf-8',
+							},
+						})
 					}
-					const response = waited.response
-					const body = yield* outbound(
-						'Artifacts.gitHttp.response.text',
-						() => response.text(),
-						{ timeout: Number.POSITIVE_INFINITY },
-					).pipe(Effect.mapError(outboundCause))
-					return new Response(body, {
-						status: waited.response.status,
-						statusText: waited.response.statusText,
-						headers: filterProxiedResponseHeaders(waited.response.headers),
-					})
+					return yield* Effect.fail(error)
+				}
+				const waited = yield* waitOutReceivePackBusy({
+					deadlineMs,
+					backoffMs: artifactsReceivePackBusyBackoffMs,
+					send: (_attempt, signal) =>
+						Effect.gen(function* () {
+							input.stats.attempts += 1
+							input.stats.firstSendAt ??= yield* Clock.currentTimeMillis
+							return yield* fetchWithHeadersTimeout(upstreamUrl, {
+								method: 'POST',
+								headers,
+								body: pack.success as BodyInit,
+								signal,
+							})
+						}),
+					isBusy: (response, bodyText) =>
+						isArtifactsGitReceivePackBusyResponse({
+							status: response.status,
+							bodyText,
+						}),
+					readBusyBody: readCappedResponseText,
+				})
+				if (waited.kind === 'timeout') {
+					return repositoryBusyRetryResponse()
+				}
+				if (waited.response.ok) {
+					return proxiedUpstreamResponse(waited.response)
+				}
+				const response = waited.response
+				const body = yield* outbound(
+					'Artifacts.gitHttp.response.text',
+					() => response.text(),
+					{ timeout: Number.POSITIVE_INFINITY },
+				).pipe(Effect.mapError(outboundCause))
+				return new Response(body, {
+					status: waited.response.status,
+					statusText: waited.response.statusText,
+					headers: filterProxiedResponseHeaders(waited.response.headers),
+				})
 			}),
-		).pipe(
+	).pipe(
 		Effect.catch((error) => {
 			if (error instanceof ReceivePackWaitTimeoutError) {
 				return Effect.succeed(repositoryBusyRetryResponse())

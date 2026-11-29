@@ -1,6 +1,11 @@
 import { registerSkillRestoreTests } from '#worker/test-support/repo-session-skill-restore.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Effect from 'effect/Effect'
+import {
+	repoSessionMockArtifactRepo,
+	repoSessionMockClone,
+	repoSessionMockEffect,
+} from './repo-session-test-mocks.ts'
 import { expect, test, vi } from 'vitest'
 import { createWorkspaceStateBackend, type Workspace } from '@cloudflare/shell'
 import type git from 'isomorphic-git'
@@ -10,17 +15,17 @@ import {
 } from '#worker/test-support/console-spies.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import type * as Artifacts from './artifacts.ts'
-import type * as Checks from './checks.ts'
-import type * as EntitySources from './entity-sources.ts'
-import type * as ExternalPublishClone from './external-publish-clone.ts'
 import type * as RepoSessions from './repo-sessions.ts'
 import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	packageAppProfileIsCurrent,
+	recordPackageAppPublisherUnknown,
+} from '#worker/package-runtime/package-app-authority.ts'
 import type {
 	PublishedSourceManifestSnapshot,
 	PublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type * as PublishedBundleArtifactsModule from '#worker/package-runtime/published-bundle-artifacts.ts'
-import type * as SavedPackageRepo from '#worker/package-registry/repo.ts'
 import type * as CredentialNeedsApproval from '#worker/credentials/credential-needs-approval.ts'
 import type * as StorageBuckets from '#worker/storage-buckets/service.ts'
 import {
@@ -129,30 +134,29 @@ vi.mock('@cloudflare/shell/git', () => ({
 }))
 
 vi.mock('./isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: async () => ({
-		git: {
-			push: (...args: Parameters<typeof git.push>) =>
-				mockModule.rawPush(...args),
-			commit: (...args: Parameters<typeof git.commit>) =>
-				mockModule.rawCommit(...args),
-			readBlob: mockModule.readBlob,
-			fetch: mockModule.rawFetch,
-			merge: mockModule.rawMerge,
-			checkout: mockModule.rawCheckout,
-			resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
-				mockModule.rawResolveRef(...args),
-			writeRef: (...args: Parameters<typeof git.writeRef>) =>
-				mockModule.rawWriteRef(...args),
-		},
-		http: {},
-		createGit: () => mockModule.git,
-	}),
+	loadIsomorphicGit: () =>
+		Effect.succeed({
+			git: {
+				push: (...args: Parameters<typeof git.push>) =>
+					mockModule.rawPush(...args),
+				commit: (...args: Parameters<typeof git.commit>) =>
+					mockModule.rawCommit(...args),
+				readBlob: mockModule.readBlob,
+				fetch: mockModule.rawFetch,
+				merge: mockModule.rawMerge,
+				checkout: mockModule.rawCheckout,
+				resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
+					mockModule.rawResolveRef(...args),
+				writeRef: (...args: Parameters<typeof git.writeRef>) =>
+					mockModule.rawWriteRef(...args),
+			},
+			http: {},
+			createGit: () => mockModule.git,
+		}),
 }))
 
 vi.mock('./repo-sessions.ts', () => ({
-	getRepoSessionById: (
-		...args: Parameters<typeof RepoSessions.getRepoSessionById>
-	) => Effect.promise(async () => mockModule.getRepoSessionById(...args)),
+	getRepoSessionById: repoSessionMockEffect(mockModule.getRepoSessionById),
 	insertRepoSession: vi.fn(() => Effect.void),
 	updateRepoSession: (
 		...args: Parameters<typeof RepoSessions.updateRepoSession>
@@ -161,50 +165,43 @@ vi.mock('./repo-sessions.ts', () => ({
 }))
 
 vi.mock('./entity-sources.ts', () => ({
-	getEntitySourceById: (
-		...args: Parameters<typeof EntitySources.getEntitySourceById>
-	) => mockModule.getEntitySourceById(...args),
-	updateEntitySource: (
-		...args: Parameters<typeof EntitySources.updateEntitySource>
-	) => mockModule.updateEntitySource(...args),
-	markEntitySourcePendingExternalReconcile: (
-		...args: Parameters<
-			typeof EntitySources.markEntitySourcePendingExternalReconcile
-		>
-	) => mockModule.markEntitySourcePendingExternalReconcile(...args),
+	getEntitySourceById: repoSessionMockEffect(mockModule.getEntitySourceById),
+	updateEntitySource: repoSessionMockEffect(mockModule.updateEntitySource),
+	markEntitySourcePendingExternalReconcile: repoSessionMockEffect(
+		mockModule.markEntitySourcePendingExternalReconcile,
+	),
 }))
 
 vi.mock('./artifacts.ts', async () => {
 	const actual = await vi.importActual<typeof Artifacts>('./artifacts.ts')
 	return {
 		...actual,
-		resolveArtifactSourceRepo: (
-			...args: Parameters<typeof Artifacts.resolveArtifactSourceRepo>
-		) => mockModule.resolveArtifactSourceRepo(...args),
-		resolveExistingArtifactSourceRepo: (
-			...args: Parameters<typeof Artifacts.resolveExistingArtifactSourceRepo>
-		) => mockModule.resolveExistingArtifactSourceRepo(...args),
-		resolveArtifactDefaultBranchHead: (
-			...args: Parameters<typeof Artifacts.resolveArtifactDefaultBranchHead>
-		) => mockModule.resolveArtifactDefaultBranchHead(...args),
-		resolveArtifactSourceHead: (
-			...args: Parameters<typeof Artifacts.resolveArtifactSourceHead>
-		) => mockModule.resolveArtifactSourceHead(...args),
-		listArtifactServerRefs: (
-			...args: Parameters<typeof Artifacts.listArtifactServerRefs>
-		) => mockModule.listArtifactServerRefs(...args),
+		resolveArtifactSourceRepo: repoSessionMockArtifactRepo(
+			mockModule.resolveArtifactSourceRepo,
+		),
+		resolveExistingArtifactSourceRepo: repoSessionMockArtifactRepo(
+			mockModule.resolveExistingArtifactSourceRepo,
+		),
+		resolveArtifactDefaultBranchHead: repoSessionMockEffect(
+			mockModule.resolveArtifactDefaultBranchHead,
+		),
+		resolveArtifactSourceHead: repoSessionMockEffect(
+			mockModule.resolveArtifactSourceHead,
+		),
+		listArtifactServerRefs: repoSessionMockEffect(
+			mockModule.listArtifactServerRefs,
+		),
 	}
 })
 
 vi.mock('./checks.ts', () => ({
-	runRepoChecks: (...args: Parameters<typeof Checks.runRepoChecks>) =>
-		mockModule.runRepoChecks(...args),
-	validatePackageBundles: (
-		...args: Parameters<typeof Checks.validatePackageBundles>
-	) => mockModule.validatePackageBundles(...args),
-	runPackageTypecheckLanguageService: (
-		...args: Parameters<typeof Checks.runPackageTypecheckLanguageService>
-	) => mockModule.runPackageTypecheckLanguageService(...args),
+	runRepoChecks: repoSessionMockEffect(mockModule.runRepoChecks),
+	validatePackageBundles: repoSessionMockEffect(
+		mockModule.validatePackageBundles,
+	),
+	runPackageTypecheckLanguageService: repoSessionMockEffect(
+		mockModule.runPackageTypecheckLanguageService,
+	),
 	formatFailedRepoCheckMessages: (
 		results: Array<{ ok: boolean; message: string }>,
 		fallback = 'Publish checks failed.',
@@ -235,11 +232,9 @@ vi.mock('./external-publish-clone.ts', () => ({
 		/string or blob too big/i.test(message),
 	buildWorkspaceSqliteTooBigCallerMessage: (operation: string) =>
 		`${operation} failed because a git object exceeded the Durable Object SQLite 2 MiB row limit`,
-	cloneExternalPublishWorkspace: (
-		...args: Parameters<
-			typeof ExternalPublishClone.cloneExternalPublishWorkspace
-		>
-	) => mockModule.cloneExternalPublishWorkspace(...args),
+	cloneExternalPublishWorkspace: repoSessionMockClone(
+		mockModule.cloneExternalPublishWorkspace,
+	),
 }))
 
 const skillSnapshot = vi.hoisted(() => vi.fn())
@@ -250,22 +245,16 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
 	)
 	return {
 		...actual,
-		readPublishedSourceSnapshot: skillSnapshot,
-		writePublishedSourceSnapshot: (
-			...args: Parameters<
-				typeof PublishedRuntimeArtifacts.writePublishedSourceSnapshot
-			>
-		) => mockModule.writePublishedSourceSnapshot(...args),
-		loadPublishedSourceSnapshot: (
-			...args: Parameters<
-				typeof PublishedRuntimeArtifacts.loadPublishedSourceSnapshot
-			>
-		) => mockModule.loadPublishedSourceSnapshot(...args),
-		loadPublishedSourceManifestSnapshot: (
-			...args: Parameters<
-				typeof PublishedRuntimeArtifacts.loadPublishedSourceManifestSnapshot
-			>
-		) => mockModule.loadPublishedSourceManifestSnapshot(...args),
+		readPublishedSourceSnapshot: repoSessionMockEffect(skillSnapshot),
+		writePublishedSourceSnapshot: repoSessionMockEffect(
+			mockModule.writePublishedSourceSnapshot,
+		),
+		loadPublishedSourceSnapshot: repoSessionMockEffect(
+			mockModule.loadPublishedSourceSnapshot,
+		),
+		loadPublishedSourceManifestSnapshot: repoSessionMockEffect(
+			mockModule.loadPublishedSourceManifestSnapshot,
+		),
 	}
 })
 
@@ -276,24 +265,37 @@ vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', async () => {
 	return {
 		...actual,
 		...publishedBundleArtifactsRepoSessionMocks(mockModule),
+		isPublishedPackageArtifactBuiltForCommit: repoSessionMockEffect(
+			mockModule.isPublishedPackageArtifactBuiltForCommit,
+		),
+		loadPublishedBundleArtifactsForPackageTargets: repoSessionMockEffect(
+			mockModule.loadPublishedBundleArtifactsForPackageTargets,
+		),
+		persistPublishedPackageArtifactTarget: repoSessionMockEffect(
+			mockModule.persistPublishedPackageArtifactTarget,
+		),
+		deletePublishedArtifactsForSource: repoSessionMockEffect(
+			mockModule.deletePublishedArtifactsForSource,
+		),
 	}
 })
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (
-		...args: Parameters<typeof SavedPackageRepo.getSavedPackageById>
-	) => mockModule.getSavedPackageById(...args),
+		...args: Parameters<typeof mockModule.getSavedPackageById>
+	) => repoSessionMockEffect(mockModule.getSavedPackageById)(...args),
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts')
 vi.mock('#worker/package-registry/service.ts', () => ({
-	refreshSavedPackageProjection: vi.fn(async () => undefined),
+	refreshSavedPackageProjection: vi.fn(() => Effect.succeed(undefined)),
 }))
 
 const needsGate = vi.hoisted(() => ({
-	requireCredentialNeedsApproval: vi.fn(
-		async (): Promise<CredentialNeedsApproval.CredentialNeedsApprovalRequired | null> =>
+	requireCredentialNeedsApproval: vi.fn(() =>
+		Effect.succeed<CredentialNeedsApproval.CredentialNeedsApprovalRequired | null>(
 			null,
+		),
 	),
 }))
 
@@ -306,26 +308,26 @@ vi.mock(
 )
 
 vi.mock('#worker/repo/identity-icon.ts', () => ({
-	refreshIdentityIconForSource: vi.fn(async () => undefined),
+	refreshIdentityIconForSource: vi.fn(() => Effect.succeed(undefined)),
 }))
 
 vi.mock('#worker/community/community-icon.ts', () => ({
-	refreshCommunityIconForPackagePublish: vi.fn(async () => undefined),
+	refreshCommunityIconForPackagePublish: vi.fn(() => Effect.succeed(undefined)),
 }))
 
 vi.mock('#worker/storage-buckets/service.ts', () => ({
-	deleteStorageBucketInventory: (
-		...args: Parameters<typeof StorageBuckets.deleteStorageBucketInventory>
-	) => mockModule.deleteStorageBucketInventory(...args),
+	deleteStorageBucketInventory: repoSessionMockEffect(
+		mockModule.deleteStorageBucketInventory,
+	),
 	maybeRefreshStorageBucketEstimate: (
 		...args: Parameters<typeof StorageBuckets.maybeRefreshStorageBucketEstimate>
 	) => mockModule.maybeRefreshStorageBucketEstimate(...args),
-	registerStorageBucketAndWait: (
-		...args: Parameters<typeof StorageBuckets.registerStorageBucketAndWait>
-	) => mockModule.registerStorageBucketAndWait(...args),
-	storageBucketInventoryExists: (
-		...args: Parameters<typeof StorageBuckets.storageBucketInventoryExists>
-	) => mockModule.storageBucketInventoryExists(...args),
+	registerStorageBucketAndWait: repoSessionMockEffect(
+		mockModule.registerStorageBucketAndWait,
+	),
+	storageBucketInventoryExists: repoSessionMockEffect(
+		mockModule.storageBucketInventoryExists,
+	),
 	repoSessionStorageBucketId: (sessionId: string) =>
 		`repo-session:${sessionId}`,
 }))
@@ -462,10 +464,12 @@ function publishExternal(
 }
 
 function mockExternalClone(overrides: Record<string, unknown> = {}) {
-	mockModule.cloneExternalPublishWorkspace.mockResolvedValueOnce({
-		...createExternalClone('commit-new'),
-		...overrides,
-	} as never)
+	mockModule.cloneExternalPublishWorkspace.mockReturnValueOnce(
+		Effect.succeed({
+			...createExternalClone('commit-new'),
+			...overrides,
+		} as never),
+	)
 }
 
 function openSession(
@@ -574,11 +578,13 @@ test('rebaseSession and publishSession use Artifacts username/password auth with
 	mockModule.git.push.mockClear()
 	mockModule.rawPush.mockClear()
 	seedWorkspace(packageFile)
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(packageFile, {
-			repoId: 'source-repo',
-			publishedCommit: 'commit-base',
-		}),
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(
+			publishedSnapshot(packageFile, {
+				repoId: 'source-repo',
+				publishedCommit: 'commit-base',
+			}),
+		),
 	)
 	await repo.publishSession({
 		...session,
@@ -1112,11 +1118,13 @@ test('openSession sanitizes repo names, persists namespace metadata, and rejects
 		publishedCommit: 'commit-release',
 		defaultBranch: 'release',
 	})
-	mockModule.resolveArtifactDefaultBranchHead.mockResolvedValueOnce({
-		defaultBranch: 'release',
-		commit: 'commit-release',
-		remote: artifactsRemote('package-event-runner'),
-	})
+	mockModule.resolveArtifactDefaultBranchHead.mockReturnValueOnce(
+		Effect.succeed({
+			defaultBranch: 'release',
+			commit: 'commit-release',
+			remote: artifactsRemote('package-event-runner'),
+		}),
+	)
 	await openSession('session-release-branch')
 	expect(insertRepoSession).toHaveBeenCalledWith(
 		expect.anything(),
@@ -1336,8 +1344,8 @@ test('publishSession persists the workspace snapshot to BUNDLE_ARTIFACTS_KV for 
 	await expect(
 		publishChecked('commit-published-fail', packageFiles, {
 			setup() {
-				mockModule.writePublishedSourceSnapshot.mockRejectedValueOnce(
-					new Error('kv write failed'),
+				mockModule.writePublishedSourceSnapshot.mockReturnValueOnce(
+					Effect.fail(new Error('kv write failed')),
 				)
 			},
 		}),
@@ -1420,6 +1428,7 @@ test('publishFromExternalRef rejects stale expected HEAD values and checks fast-
 
 	consoleWarn.mockImplementation(() => {})
 	setCommonSessionFixtures()
+	vi.mocked(recordPackageAppPublisherUnknown).mockReturnValue(Effect.void)
 	mockModule.getEntitySourceById.mockResolvedValue(
 		sourceRow({
 			repo_id: 'source-repo',
@@ -1541,8 +1550,8 @@ test('isolated check phases and artifact rebuilds load staged files from KV, ski
 		results: [expect.objectContaining({ kvKey: 'kv:artifact', target })],
 	}
 
-	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValueOnce(
-		true,
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockReturnValueOnce(
+		Effect.succeed(true),
 	)
 	await expect(rebuild()).resolves.toMatchObject({
 		ok: true,
@@ -1653,11 +1662,11 @@ test('published artifact rebuild stages the published snapshot first and falls b
 	restoreRepoSessionMockBaseline()
 	mockModule.getEntitySourceById.mockResolvedValue(sourceRow())
 	mockModule.workspaceReadFile.mockResolvedValue(null)
-	mockModule.loadPublishedSourceManifestSnapshot.mockResolvedValue(
-		manifestSnapshot(demoPackageJson),
+	mockModule.loadPublishedSourceManifestSnapshot.mockReturnValue(
+		Effect.succeed(manifestSnapshot(demoPackageJson)),
 	)
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(workspaceFiles),
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(publishedSnapshot(workspaceFiles)),
 	)
 	await expect(listTargets()).resolves.toEqual([
 		{
@@ -1694,11 +1703,11 @@ test('published artifact rebuild stages the published snapshot first and falls b
 		},
 		{ fallback: null },
 	)
-	mockModule.loadPublishedSourceManifestSnapshot.mockResolvedValue(
-		manifestSnapshot(demoPackageJson),
+	mockModule.loadPublishedSourceManifestSnapshot.mockReturnValue(
+		Effect.succeed(manifestSnapshot(demoPackageJson)),
 	)
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(snapshotFiles),
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(publishedSnapshot(snapshotFiles)),
 	)
 	await expect(listTargets()).resolves.toEqual(
 		expect.arrayContaining([
@@ -1734,11 +1743,12 @@ test('already_published external publish refreshes the snapshot from the in-memo
 	] as const
 	for (const [stored, forceRebuild, invalidate] of cases) {
 		setCommonSessionFixtures()
+		vi.mocked(packageAppProfileIsCurrent).mockReturnValue(Effect.succeed(true))
 		mockModule.getEntitySourceById.mockResolvedValue(
 			sourceRow({ repo_id: 'source-repo', published_commit: 'commit-new' }),
 		)
-		mockModule.loadPublishedSourceSnapshot.mockResolvedValueOnce(
-			stored as never,
+		mockModule.loadPublishedSourceSnapshot.mockReturnValueOnce(
+			Effect.succeed(stored as never),
 		)
 		const collectFiles = vi.fn(async () => collected)
 		mockExternalClone({ collectFiles })
@@ -1805,10 +1815,12 @@ test('publishSession maps non-fast-forward PushRejectedError to base_moved witho
 	seedWorkspace(packageFile)
 	const state = await checkedPublishState(packageFile)
 	// Post-rejection tip refresh (precheck uses D1 published_commit only).
-	mockModule.resolveArtifactSourceHead.mockResolvedValueOnce({
-		branch: 'main',
-		commit: 'commit-published-new',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValueOnce(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-published-new',
+		}),
+	)
 
 	await expect(
 		repoSession(createEnv(), state).publishSession(session),
@@ -1877,17 +1889,19 @@ test('publishSession requires overwrite confirmation for forced publishes of alr
 	mockModule.getEntitySourceById.mockResolvedValue(
 		sourceRow({ repo_id: 'source-repo', published_commit: 'commit-base' }),
 	)
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(
-			{
-				'package.json': userPackageJson,
-				'src/index.ts': 'export const prior = true\n',
-			},
-			{
-				repoId: 'source-repo',
-				publishedCommit: 'commit-base',
-				createdAt: '2026-09-28T00:00:00.000Z',
-			},
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(
+			publishedSnapshot(
+				{
+					'package.json': userPackageJson,
+					'src/index.ts': 'export const prior = true\n',
+				},
+				{
+					repoId: 'source-repo',
+					publishedCommit: 'commit-base',
+					createdAt: '2026-09-28T00:00:00.000Z',
+				},
+			),
 		),
 	)
 
@@ -1926,17 +1940,19 @@ test('confirmed destructive overwrite replaces history with an orphan root commi
 			last_checkpoint_commit: priorCanaryCommit,
 		}),
 	)
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(
-			{
-				'package.json': userPackageJson,
-				'src/index.ts': 'export const canary = "FAKE-CANARY-7f3a"\n',
-			},
-			{
-				repoId: 'source-repo',
-				publishedCommit: priorCanaryCommit,
-				createdAt: '2026-09-28T00:00:00.000Z',
-			},
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(
+			publishedSnapshot(
+				{
+					'package.json': userPackageJson,
+					'src/index.ts': 'export const canary = "FAKE-CANARY-7f3a"\n',
+				},
+				{
+					repoId: 'source-repo',
+					publishedCommit: priorCanaryCommit,
+					createdAt: '2026-09-28T00:00:00.000Z',
+				},
+			),
 		),
 	)
 	for (const ref of [

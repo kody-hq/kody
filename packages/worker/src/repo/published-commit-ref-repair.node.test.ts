@@ -48,7 +48,9 @@ vi.mock('./artifacts.ts', () => ({
 		mocks.resolveExistingArtifactSourceRepo(...args),
 }))
 vi.mock('./artifacts-git-retry.ts', () => ({
-	runArtifactsGitWithRetry: (operation: () => Promise<unknown>) => operation(),
+	runArtifactsGitWithRetry: (
+		operation: () => Effect.Effect<unknown, unknown>,
+	) => operation(),
 }))
 vi.mock('./confirm-remote-ref.ts', () => ({
 	toFullBranchRef: (ref: string) =>
@@ -72,7 +74,7 @@ vi.mock('./external-publish.ts', () => ({
 		mocks.finalizePublishedEntitySource(...args),
 }))
 vi.mock('./isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: async () => ({ git: mocks.git, http: {} }),
+	loadIsomorphicGit: () => Effect.succeed({ git: mocks.git, http: {} }),
 }))
 vi.mock('./published-source-sync.ts', () => ({
 	syncWorkspaceFiles: (...args: Array<unknown>) =>
@@ -130,22 +132,31 @@ const rebuildArtifacts = vi.fn()
 beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.calls.length = 0
-	mocks.listOwnerIdsPendingDeletion.mockResolvedValue(new Set<string>())
-	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: async () => ({
-			remote: 'https://artifacts.test/repo-1.git',
-			defaultBranch: 'main',
+	mocks.listOwnerIdsPendingDeletion.mockReturnValue(
+		Effect.succeed(new Set<string>()),
+	)
+	mocks.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: () =>
+				Effect.succeed({
+					remote: 'https://artifacts.test/repo-1.git',
+					defaultBranch: 'main',
+				}),
+			createToken: () => Effect.succeed({ plaintext: 'redacted' }),
 		}),
-		createToken: async () => ({ plaintext: 'redacted' }),
-	})
-	mocks.listArtifactServerRefs.mockResolvedValue([
-		{ ref: 'refs/heads/main', oid: priorCommit },
-		{ ref: 'refs/heads/session-1', oid: priorCommit },
-	])
-	mocks.getEntitySourceById.mockResolvedValue(sourceRow())
+	)
+	mocks.listArtifactServerRefs.mockReturnValue(
+		Effect.succeed([
+			{ ref: 'refs/heads/main', oid: priorCommit },
+			{ ref: 'refs/heads/session-1', oid: priorCommit },
+		]),
+	)
+	mocks.getEntitySourceById.mockReturnValue(Effect.succeed(sourceRow()))
 	mocks.git.readCommit.mockRejectedValue(new Error('NotFoundError'))
 	mocks.git.commit.mockResolvedValue(repairedCommit)
-	mocks.readPublishedSourceSnapshot.mockResolvedValue({ files: snapshotFiles })
+	mocks.readPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed({ files: snapshotFiles }),
+	)
 	mocks.listRepoSessionsBySource.mockResolvedValue([
 		{
 			id: 'session-1',
@@ -173,13 +184,16 @@ beforeEach(() => {
 		},
 	)
 	mocks.confirmRemoteRefAtCommit.mockImplementation(
-		async (args: { ref: string; commit: string }) => {
-			mocks.calls.push(`confirm:${args.ref}:${args.commit}`)
-		},
+		(args: { ref: string; commit: string }) =>
+			Effect.sync(() => {
+				mocks.calls.push(`confirm:${args.ref}:${args.commit}`)
+			}),
 	)
-	mocks.finalizePublishedEntitySource.mockImplementation(async () => {
-		mocks.calls.push('finalize')
-	})
+	mocks.finalizePublishedEntitySource.mockImplementation(() =>
+		Effect.sync(() => {
+			mocks.calls.push('finalize')
+		}),
+	)
 	rebuildArtifacts.mockImplementation(async () => {
 		mocks.calls.push('rebuild')
 	})
@@ -201,33 +215,38 @@ test('isPublishedCommitAdvertised matches only real ref tips', () => {
 })
 
 test('dry-run classifies packages without writing anything', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([
-		savedPackage('pkg-advertised', 'src-advertised'),
-		savedPackage('pkg-ancestor', 'src-ancestor'),
-		savedPackage('pkg-lost', 'src-lost'),
-		savedPackage('pkg-gone', 'src-gone'),
-		savedPackage('pkg-draft', 'src-draft'),
-	])
-	mocks.getEntitySourceById.mockImplementation(
-		async (_db: unknown, id: string) =>
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([
+			savedPackage('pkg-advertised', 'src-advertised'),
+			savedPackage('pkg-ancestor', 'src-ancestor'),
+			savedPackage('pkg-lost', 'src-lost'),
+			savedPackage('pkg-gone', 'src-gone'),
+			savedPackage('pkg-draft', 'src-draft'),
+		]),
+	)
+	mocks.getEntitySourceById.mockImplementation((_db: unknown, id: string) =>
+		Effect.succeed(
 			id === 'src-draft'
 				? sourceRow({ id, published_commit: null })
 				: sourceRow({ id }),
+		),
 	)
-	mocks.listArtifactServerRefs.mockImplementation(async () => [])
+	mocks.listArtifactServerRefs.mockImplementation(() => Effect.succeed([]))
 	let call = 0
-	mocks.listArtifactServerRefs.mockImplementation(async () => {
-		call += 1
-		return call === 1
-			? [{ ref: 'refs/heads/main', oid: lostCommit }]
-			: [{ ref: 'refs/heads/main', oid: priorCommit }]
-	})
+	mocks.listArtifactServerRefs.mockImplementation(() =>
+		Effect.sync(() => {
+			call += 1
+			return call === 1
+				? [{ ref: 'refs/heads/main', oid: lostCommit }]
+				: [{ ref: 'refs/heads/main', oid: priorCommit }]
+		}),
+	)
 	mocks.git.readCommit
 		.mockResolvedValueOnce({ oid: lostCommit })
 		.mockRejectedValue(new Error('NotFoundError'))
 	mocks.readPublishedSourceSnapshot
-		.mockResolvedValueOnce({ files: snapshotFiles })
-		.mockResolvedValueOnce(null)
+		.mockReturnValueOnce(Effect.succeed({ files: snapshotFiles }))
+		.mockReturnValueOnce(Effect.succeed(null))
 
 	const result = await Effect.runPromise(
 		runPublishedCommitRefRepair({
@@ -273,7 +292,9 @@ test('apply requires explicit package ids', async () => {
 })
 
 test('apply backs up, fast-forwards with the snapshot tree, confirms refs, then moves pointers', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage()]),
+	)
 
 	const result = await Effect.runPromise(
 		runPublishedCommitRefRepair({
@@ -330,9 +351,11 @@ test('apply backs up, fast-forwards with the snapshot tree, confirms refs, then 
 })
 
 test('apply leaves published pointers alone when the repaired ref is not confirmed', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
-	mocks.confirmRemoteRefAtCommit.mockRejectedValueOnce(
-		new Error('The source repo did not confirm the push'),
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage()]),
+	)
+	mocks.confirmRemoteRefAtCommit.mockReturnValueOnce(
+		Effect.fail(new Error('The source repo did not confirm the push')),
 	)
 
 	const result = await Effect.runPromise(
@@ -353,10 +376,14 @@ test('apply leaves published pointers alone when the repaired ref is not confirm
 })
 
 test('apply refuses to advance published_commit if it moved during repair', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage()]),
+	)
 	mocks.getEntitySourceById
-		.mockResolvedValueOnce(sourceRow())
-		.mockResolvedValueOnce(sourceRow({ published_commit: 'd'.repeat(40) }))
+		.mockReturnValueOnce(Effect.succeed(sourceRow()))
+		.mockReturnValueOnce(
+			Effect.succeed(sourceRow({ published_commit: 'd'.repeat(40) })),
+		)
 
 	const result = await Effect.runPromise(
 		runPublishedCommitRefRepair({
@@ -374,7 +401,9 @@ test('apply refuses to advance published_commit if it moved during repair', asyn
 })
 
 test('apply never repairs a package whose published commit is reachable', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage()]),
+	)
 	mocks.git.readCommit.mockResolvedValue({ oid: lostCommit })
 
 	const result = await Effect.runPromise(
@@ -394,14 +423,18 @@ test('apply never repairs a package whose published commit is reachable', async 
 
 test('scan skips packages whose owner is mid-deletion or deleted', async () => {
 	const deletingOwner = ownerIdFromStored('owner-deleting')
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([
-		savedPackage('pkg-live', 'src-live'),
-		savedPackage('pkg-deleting', 'src-deleting', deletingOwner),
-	])
-	mocks.listOwnerIdsPendingDeletion.mockResolvedValue(new Set([deletingOwner]))
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([
+			savedPackage('pkg-live', 'src-live'),
+			savedPackage('pkg-deleting', 'src-deleting', deletingOwner),
+		]),
+	)
+	mocks.listOwnerIdsPendingDeletion.mockReturnValue(
+		Effect.succeed(new Set([deletingOwner])),
+	)
 	mocks.getEntitySourceById.mockImplementation(
-		async (_db: unknown, sourceId: string) =>
-			sourceRow({ id: sourceId, published_commit: lostCommit }),
+		(_db: unknown, sourceId: string) =>
+			Effect.succeed(sourceRow({ id: sourceId, published_commit: lostCommit })),
 	)
 	const result = await Effect.runPromise(
 		runPublishedCommitRefRepair({
@@ -429,10 +462,14 @@ test('scan skips packages whose owner is mid-deletion or deleted', async () => {
 
 test('apply with explicit ids still skips a package whose owner is being deleted', async () => {
 	const deletingOwner = ownerIdFromStored('owner-deleting')
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([
-		savedPackage('pkg-deleting', 'src-deleting', deletingOwner),
-	])
-	mocks.listOwnerIdsPendingDeletion.mockResolvedValue(new Set([deletingOwner]))
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([
+			savedPackage('pkg-deleting', 'src-deleting', deletingOwner),
+		]),
+	)
+	mocks.listOwnerIdsPendingDeletion.mockReturnValue(
+		Effect.succeed(new Set([deletingOwner])),
+	)
 	const result = await Effect.runPromise(
 		runPublishedCommitRefRepair({
 			env,

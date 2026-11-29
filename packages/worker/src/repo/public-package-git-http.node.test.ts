@@ -71,7 +71,9 @@ function resetMocks() {
 	getEntitySourceById.mockReset()
 	resolveExistingArtifactSourceRepo.mockReset()
 	checkRateLimit.mockReset()
-	checkRateLimit.mockResolvedValue({ allowed: true, retryAfterSeconds: null })
+	checkRateLimit.mockReturnValue(
+		Effect.succeed({ allowed: true, retryAfterSeconds: null }),
+	)
 }
 
 function seedPublicListing(input?: {
@@ -82,73 +84,84 @@ function seedPublicListing(input?: {
 }) {
 	const username = input?.username ?? 'kody'
 	const kodyId = input?.kodyId ?? 'cloudflare'
-	resolveCommunityPackageUrl.mockResolvedValue({
-		kind: 'listing',
-		listingId: 'listing-1',
-		username,
-		kodyId,
-	})
-	getCommunityListingById.mockResolvedValue({
-		id: 'listing-1',
-		ownerUserId: ownerIdFromStored('owner-1'),
-		packageId: 'pkg-1',
-		sourceId: 'source-1',
-		kodyId,
-		name: `@${username}/${kodyId}`,
-		description: 'test',
-		tags: [],
-		category: 'other',
-		searchText: null,
-		readmeContent: null,
-		license: 'MIT',
-		pinnedCommit: input?.pinnedCommit ?? publishedCommit,
-		iconCommit: publishedCommit,
-		trustedCommit: null,
-		trustedAt: null,
-		trusted: false,
-		featuredAt: null,
-		featured: false,
-		createdAt: '2026-01-01T00:00:00.000Z',
-		updatedAt: '2026-01-01T00:00:00.000Z',
-		publishedAt: '2026-01-01T00:00:00.000Z',
-		status: 'active',
-	})
-	getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		user_id: ownerIdFromStored('owner-1'),
-		entity_kind: 'package',
-		entity_id: 'pkg-1',
-		repo_id: 'package-pkg-1',
-		published_commit:
-			input?.publishedCommit === undefined
-				? publishedCommit
-				: input.publishedCommit,
-		indexed_commit: null,
-		manifest_path: 'package.json',
-		source_root: '.',
-		created_at: '2026-01-01T00:00:00.000Z',
-		updated_at: '2026-01-01T00:00:00.000Z',
-	})
-	resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: async () => ({
-			id: 'repo-1',
-			name: 'package-pkg-1',
-			description: null,
-			defaultBranch: 'main',
+	resolveCommunityPackageUrl.mockReturnValue(
+		Effect.succeed({
+			kind: 'listing',
+			listingId: 'listing-1',
+			username,
+			kodyId,
+		}),
+	)
+	getCommunityListingById.mockReturnValue(
+		Effect.succeed({
+			id: 'listing-1',
+			ownerUserId: ownerIdFromStored('owner-1'),
+			packageId: 'pkg-1',
+			sourceId: 'source-1',
+			kodyId,
+			name: `@${username}/${kodyId}`,
+			description: 'test',
+			tags: [],
+			category: 'other',
+			searchText: null,
+			readmeContent: null,
+			license: 'MIT',
+			pinnedCommit: input?.pinnedCommit ?? publishedCommit,
+			iconCommit: publishedCommit,
+			trustedCommit: null,
+			trustedAt: null,
+			trusted: false,
+			featuredAt: null,
+			featured: false,
 			createdAt: '2026-01-01T00:00:00.000Z',
 			updatedAt: '2026-01-01T00:00:00.000Z',
-			lastPushAt: null,
-			source: null,
-			readOnly: false,
-			remote: 'https://artifacts.example.test/git/default/package-pkg-1.git',
+			publishedAt: '2026-01-01T00:00:00.000Z',
+			status: 'active',
 		}),
-		createToken: async () => ({
-			id: 'tok-1',
-			plaintext: 'art_v1_secret?expires=9999999999',
-			scope: 'read',
-			expiresAt: '2099-01-01T00:00:00.000Z',
+	)
+	getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			user_id: ownerIdFromStored('owner-1'),
+			entity_kind: 'package',
+			entity_id: 'pkg-1',
+			repo_id: 'package-pkg-1',
+			published_commit:
+				input?.publishedCommit === undefined
+					? publishedCommit
+					: input.publishedCommit,
+			indexed_commit: null,
+			manifest_path: 'package.json',
+			source_root: '.',
+			created_at: '2026-01-01T00:00:00.000Z',
+			updated_at: '2026-01-01T00:00:00.000Z',
 		}),
-	})
+	)
+	resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: () =>
+				Effect.succeed({
+					id: 'repo-1',
+					name: 'package-pkg-1',
+					description: null,
+					defaultBranch: 'main',
+					createdAt: '2026-01-01T00:00:00.000Z',
+					updatedAt: '2026-01-01T00:00:00.000Z',
+					lastPushAt: null,
+					source: null,
+					readOnly: false,
+					remote:
+						'https://artifacts.example.test/git/default/package-pkg-1.git',
+				}),
+			createToken: () =>
+				Effect.succeed({
+					id: 'tok-1',
+					plaintext: 'art_v1_secret?expires=9999999999',
+					scope: 'read',
+					expiresAt: '2099-01-01T00:00:00.000Z',
+				}),
+		}),
+	)
 }
 
 function envStub() {
@@ -540,7 +553,7 @@ test('public package git HTTP challenges auth for anonymous push and private pac
 	expect(receiveInfo!.status).toBe(401)
 	expect(receiveInfo!.headers.get('WWW-Authenticate')).toMatch(/Basic/i)
 
-	resolveCommunityPackageUrl.mockResolvedValue(null)
+	resolveCommunityPackageUrl.mockReturnValue(Effect.succeed(null))
 	const missing = await Effect.runPromise(
 		handlePublicPackageGitHttpRequest(
 			new Request(
@@ -576,12 +589,14 @@ test('readGitHttpCredential accepts Basic/Bearer kody_at_… and rejects others'
 
 test('public package git HTTP redirects listing renames and falls back to a local advertisement', async () => {
 	resetMocks()
-	resolveCommunityPackageUrl.mockResolvedValue({
-		kind: 'redirect',
-		listingId: 'listing-1',
-		username: 'kody',
-		kodyId: 'workers',
-	})
+	resolveCommunityPackageUrl.mockReturnValue(
+		Effect.succeed({
+			kind: 'redirect',
+			listingId: 'listing-1',
+			username: 'kody',
+			kodyId: 'workers',
+		}),
+	)
 
 	const redirected = await Effect.runPromise(
 		handlePublicPackageGitHttpRequest(

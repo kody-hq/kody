@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
@@ -14,7 +15,7 @@ const bothSpfDkimFailNoDmarc =
 	'mx.cloudflare.net; spf=fail smtp.mailfrom=example.net; dkim=fail header.d=example.net; dmarc=none'
 
 test('failed DMARC auto-quarantines when no allow rule matches', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`class-dmarc-${crypto.randomUUID()}`)
 
 	await expect(
@@ -34,7 +35,7 @@ test('failed DMARC auto-quarantines when no allow rule matches', async () => {
 })
 
 test('SPF and DKIM both failing with no DMARC policy auto-quarantines', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`class-spf-dkim-${crypto.randomUUID()}`)
 
 	await expect(
@@ -54,7 +55,7 @@ test('SPF and DKIM both failing with no DMARC policy auto-quarantines', async ()
 })
 
 test('missing auth results fail open as accepted', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`class-missing-${crypto.randomUUID()}`)
 
 	await expect(
@@ -74,15 +75,17 @@ test('missing auth results fail open as accepted', async () => {
 })
 
 test('allow address rule overrides auto-quarantine for failed auth', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`class-spoof-addr-${crypto.randomUUID()}`)
-	await upsertEmailSenderRule({
-		db: env.APP_DB,
-		userId,
-		kind: 'address',
-		value: 'friend@example.net',
-		effect: 'allow',
-	})
+	await Effect.runPromise(
+		upsertEmailSenderRule({
+			db: env.APP_DB,
+			userId,
+			kind: 'address',
+			value: 'friend@example.net',
+			effect: 'allow',
+		}),
+	)
 
 	await expect(
 		runEdge(
@@ -101,15 +104,17 @@ test('allow address rule overrides auto-quarantine for failed auth', async () =>
 })
 
 test('allow domain rule overrides auto-quarantine for failed auth', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`class-spoof-dom-${crypto.randomUUID()}`)
-	await upsertEmailSenderRule({
-		db: env.APP_DB,
-		userId,
-		kind: 'domain',
-		value: 'trusted.example',
-		effect: 'allow',
-	})
+	await Effect.runPromise(
+		upsertEmailSenderRule({
+			db: env.APP_DB,
+			userId,
+			kind: 'domain',
+			value: 'trusted.example',
+			effect: 'allow',
+		}),
+	)
 
 	await expect(
 		runEdge(
@@ -128,15 +133,17 @@ test('allow domain rule overrides auto-quarantine for failed auth', async () => 
 })
 
 test('authenticated sender matching an allow rule is accepted', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`class-auth-allow-${crypto.randomUUID()}`)
-	await upsertEmailSenderRule({
-		db: env.APP_DB,
-		userId,
-		kind: 'address',
-		value: 'friend@example.net',
-		effect: 'allow',
-	})
+	await Effect.runPromise(
+		upsertEmailSenderRule({
+			db: env.APP_DB,
+			userId,
+			kind: 'address',
+			value: 'friend@example.net',
+			effect: 'allow',
+		}),
+	)
 
 	await expect(
 		runEdge(
@@ -155,15 +162,17 @@ test('authenticated sender matching an allow rule is accepted', async () => {
 })
 
 test('block rule quarantines authenticated mail', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`class-block-${crypto.randomUUID()}`)
-	await upsertEmailSenderRule({
-		db: env.APP_DB,
-		userId,
-		kind: 'address',
-		value: 'blocked@spam.example',
-		effect: 'block',
-	})
+	await Effect.runPromise(
+		upsertEmailSenderRule({
+			db: env.APP_DB,
+			userId,
+			kind: 'address',
+			value: 'blocked@spam.example',
+			effect: 'block',
+		}),
+	)
 
 	await expect(
 		runEdge(
@@ -182,15 +191,17 @@ test('block rule quarantines authenticated mail', async () => {
 })
 
 test('allow rule matches RFC5322 From, not a different envelope sender', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`class-from-match-${crypto.randomUUID()}`)
-	await upsertEmailSenderRule({
-		db: env.APP_DB,
-		userId,
-		kind: 'address',
-		value: 'allowed@attacker.example',
-		effect: 'allow',
-	})
+	await Effect.runPromise(
+		upsertEmailSenderRule({
+			db: env.APP_DB,
+			userId,
+			kind: 'address',
+			value: 'allowed@attacker.example',
+			effect: 'allow',
+		}),
+	)
 
 	await expect(
 		runEdge(

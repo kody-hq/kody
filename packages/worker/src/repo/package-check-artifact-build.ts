@@ -1,6 +1,9 @@
-// effect-edge: isolated artifact wave runner requires Promise callbacks
+// effect-edge: detached best-effort progress in the synchronous wave callback
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Effect from 'effect/Effect'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
@@ -18,6 +21,11 @@ import {
 } from './isolated-artifact-rebuild.ts'
 
 type RepoCheckResult = RepoCheckRunResult['results'][number]
+
+const notifyProgress = (operation: string, notify: () => Promise<void>) =>
+	outbound(operation, notify, { timeout: Number.POSITIVE_INFINITY }).pipe(
+		Effect.mapError(outboundCause),
+	)
 
 function describeFailedTarget(
 	target: PublishedPackageArtifactBuildTarget,
@@ -98,21 +106,22 @@ const buildStagedTargets = Effect.fn(
 	const { reuseSource, onReuseScanDone, onChunkDone } = input
 	if (reuseSource) {
 		const scan = yield* input.runner.reuseScan({
-				stagingKey,
-				userId: input.userId,
-				source: {
-					id: reuseSource.id,
-					manifest_path: reuseSource.manifest_path,
-					source_root: reuseSource.source_root,
-				},
-				targets: allTargets,
-			})
+			stagingKey,
+			userId: input.userId,
+			source: {
+				id: reuseSource.id,
+				manifest_path: reuseSource.manifest_path,
+				source_root: reuseSource.source_root,
+			},
+			targets: allTargets,
+		})
 		if (!scan.ok) return { kind: 'bundle', ok: false, message: scan.message }
 		for (const index of scan.reusableIndexes) {
 			const target = allTargets[index]
 			if (target) reusable.add(target)
 		}
-		if (onReuseScanDone) yield* legacy('onReuseScanDone', onReuseScanDone)
+		if (onReuseScanDone)
+			yield* notifyProgress('onReuseScanDone', onReuseScanDone)
 	}
 	const targets = allTargets.filter((target) => !reusable.has(target))
 	const reusedNote =
@@ -132,60 +141,54 @@ const buildStagedTargets = Effect.fn(
 	const totalChunks = chunkArtifactTargetsPerIsolate(targets).length
 	let doneChunks = 0
 	if (onChunkDone) {
-		yield* legacy('onChunkDone', () =>
+		yield* notifyProgress('onChunkDone', () =>
 			onChunkDone({ done: 0, total: totalChunks }),
 		)
 	}
 	yield* runIsolatedArtifactRebuildWaves({
-			targets,
-			runChunk: (chunk) =>
-				runEdge(
-					input.runner.buildCheck({
-							stagingKey,
-							userId: input.userId,
-							baseUrl: input.baseUrl,
-							...(input.rootPackageId
-								? { rootPackageId: input.rootPackageId }
-								: {}),
-							targets: chunk,
-						}),
-				),
-			beforeNextWave: () =>
-				runEdge(
-					input.runner.touch(stagingKey),
-				),
-			recordChunk: (chunk, result) => {
-				doneChunks += 1
-				// Progress is best effort and must not hold up or fail the build.
-				if (onChunkDone) {
-					const progress = { done: doneChunks, total: totalChunks }
-					void runEdge(
-						legacy('onChunkDone', () => onChunkDone(progress)).pipe(
-							Effect.ignore,
-						),
+		targets,
+		runChunk: (chunk) =>
+			input.runner.buildCheck({
+				stagingKey,
+				userId: input.userId,
+				baseUrl: input.baseUrl,
+				...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
+				targets: chunk,
+			}),
+		beforeNextWave: () => input.runner.touch(stagingKey),
+		recordChunk: (chunk, result) => {
+			doneChunks += 1
+			// Progress is best effort and must not hold up or fail the build.
+			if (onChunkDone) {
+				const progress = { done: doneChunks, total: totalChunks }
+				// effect-migration: needs packages/worker/src/repo/isolated-artifact-rebuild.ts:runIsolatedArtifactRebuildWaves Effectful recordChunk for best-effort progress.
+				void runEdge(
+					notifyProgress('onChunkDone', () => onChunkDone(progress)).pipe(
+						Effect.ignore,
+					),
+				)
+			}
+			if (result.status === 'rejected') {
+				platformError ??= result.reason
+				return true
+			}
+			const before = failures.length
+			for (const targetResult of result.value.results) {
+				if (targetResult.ok) built += 1
+				else {
+					failures.push(
+						describeFailedTarget(targetResult.target, targetResult.message),
 					)
 				}
-				if (result.status === 'rejected') {
-					platformError ??= result.reason
-					return true
+			}
+			if (result.value.results.length === 0 && !result.value.ok) {
+				for (const target of chunk) {
+					failures.push(describeFailedTarget(target, result.value.message))
 				}
-				const before = failures.length
-				for (const targetResult of result.value.results) {
-					if (targetResult.ok) built += 1
-					else {
-						failures.push(
-							describeFailedTarget(targetResult.target, targetResult.message),
-						)
-					}
-				}
-				if (result.value.results.length === 0 && !result.value.ok) {
-					for (const target of chunk) {
-						failures.push(describeFailedTarget(target, result.value.message))
-					}
-				}
-				return failures.length > before
-			},
-		})
+			}
+			return failures.length > before
+		},
+	})
 	if (platformError !== null) return yield* Effect.fail(platformError)
 	if (failures.length > 0) {
 		return {

@@ -116,7 +116,9 @@ test('Artifacts repo-lookup timeouts are distinct from git HEAD read timeouts', 
 	timeout.name = 'TimeoutError'
 	artifactsMock.resolveExistingArtifactSourceRepo.mockReset()
 	artifactsMock.resolveArtifactDefaultBranchHead.mockReset()
-	artifactsMock.resolveExistingArtifactSourceRepo.mockRejectedValue(timeout)
+	artifactsMock.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.fail(timeout),
+	)
 
 	const lookupRejected = await Effect.runPromise(
 		assertPublishedPackageSourceRepoHead({
@@ -135,11 +137,15 @@ test('Artifacts repo-lookup timeouts are distinct from git HEAD read timeouts', 
 	expect(lookupError.message).not.toContain('packageSave')
 	expect(lookupError.cause).toBe(timeout)
 
-	artifactsMock.resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: vi.fn(),
-		createToken: vi.fn(),
-	})
-	artifactsMock.resolveArtifactDefaultBranchHead.mockRejectedValue(timeout)
+	artifactsMock.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: vi.fn(),
+			createToken: vi.fn(),
+		}),
+	)
+	artifactsMock.resolveArtifactDefaultBranchHead.mockReturnValue(
+		Effect.fail(timeout),
+	)
 	const gitRejected = await Effect.runPromise(
 		assertPublishedPackageSourceRepoHead({
 			env: {} as Env,
@@ -162,11 +168,15 @@ test('opaque Cloudflare Artifacts internals become retry messages, not source-re
 	const opaque = new Error('An internal error occurred.')
 	artifactsMock.resolveExistingArtifactSourceRepo.mockReset()
 	artifactsMock.resolveArtifactDefaultBranchHead.mockReset()
-	artifactsMock.resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: vi.fn(),
-		createToken: vi.fn(),
-	})
-	artifactsMock.resolveArtifactDefaultBranchHead.mockRejectedValue(opaque)
+	artifactsMock.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: vi.fn(),
+			createToken: vi.fn(),
+		}),
+	)
+	artifactsMock.resolveArtifactDefaultBranchHead.mockReturnValue(
+		Effect.fail(opaque),
+	)
 
 	const rejected = await Effect.runPromise(
 		assertPublishedPackageSourceRepoHead({
@@ -196,8 +206,8 @@ test('opaque Cloudflare Artifacts internals become retry messages, not source-re
 		code: 'INTERNAL_ERROR',
 		message: 'An unexpected internal error occurred.',
 	}
-	artifactsMock.resolveExistingArtifactSourceRepo.mockRejectedValue(
-		nativeArtifactsError,
+	artifactsMock.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.fail(nativeArtifactsError),
 	)
 	const nativeRejected = await Effect.runPromise(
 		assertPublishedPackageSourceRepoHead({

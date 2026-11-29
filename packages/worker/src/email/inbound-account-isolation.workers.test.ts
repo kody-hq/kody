@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -37,11 +38,13 @@ async function seedAccount(input: {
 			input.stableUserId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: input.stableUserId,
-		username: input.username,
-		plan: input.plan,
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: input.stableUserId,
+			username: input.username,
+			plan: input.plan,
+		}),
+	)
 }
 
 // Boots the full inbound pipeline plus mailbox DOs; needs headroom beyond the
@@ -51,8 +54,8 @@ test(
 	{ timeout: 30_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
-		await ensureEmailTestSchema(env.APP_DB)
-		await ensureUsageRollupsTestSchema(env.APP_DB)
+		await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
+		await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 
 		const otherEmail = `other-plan-${crypto.randomUUID()}@example.com`
 		const otherUserId = testStableUserIdFromEmail(otherEmail)

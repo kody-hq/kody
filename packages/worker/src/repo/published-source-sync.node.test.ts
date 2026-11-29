@@ -11,11 +11,13 @@ const mockModule = vi.hoisted(() => ({
 	resolveArtifactSourceRepo: vi.fn(),
 	finalizePublishedEntitySource: vi.fn<
 		typeof ExternalPublish.finalizePublishedEntitySource
-	>(async () => undefined),
-	writeArtifactSourceSnapshot: vi.fn(async () => ({
-		published_commit: 'commit-loopback-1',
-		files: {} as Record<string, string>,
-	})),
+	>(() => Effect.succeed(undefined)),
+	writeArtifactSourceSnapshot: vi.fn(() =>
+		Effect.succeed({
+			published_commit: 'commit-loopback-1',
+			files: {} as Record<string, string>,
+		}),
+	),
 	attachPublishGitNoteBestEffort: vi.fn(() => Effect.void),
 	buildPublishGitNote: vi.fn(
 		(input: Parameters<typeof PublishGitNotes.buildPublishGitNote>[0]) => ({
@@ -94,11 +96,12 @@ vi.mock('./publish-git-notes.ts', () => ({
 }))
 
 vi.mock('./isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: async () => ({
-		git: mockModule.git,
-		http: mockModule.http,
-		createGit: vi.fn(),
-	}),
+	loadIsomorphicGit: () =>
+		Effect.succeed({
+			git: mockModule.git,
+			http: mockModule.http,
+			createGit: vi.fn(),
+		}),
 }))
 
 vi.mock('./ephemeral-git-workspace.ts', () => ({
@@ -113,7 +116,7 @@ vi.mock('./artifacts-git-retry.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof ArtifactsGitRetry>()
 	return {
 		...actual,
-		runArtifactsGitWithRetry: async <T>(fn: () => Promise<T>) => fn(),
+		runArtifactsGitWithRetry: <T>(fn: () => Effect.Effect<T, unknown>) => fn(),
 		wrapArtifactsGitHttpError: (input: {
 			operation: string
 			error: unknown
@@ -154,14 +157,16 @@ function createEnv() {
 }
 
 function setupRepoAccess(remote = 'https://artifacts.example/git/repo-1.git') {
-	mockModule.resolveArtifactSourceRepo.mockResolvedValue({
-		info: async () => ({ remote, defaultBranch: 'main' }),
-		createToken: async () => ({ plaintext: 'art_token' }),
-	})
+	mockModule.resolveArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: () => Effect.succeed({ remote, defaultBranch: 'main' }),
+			createToken: () => Effect.succeed({ plaintext: 'art_token' }),
+		}),
+	)
 }
 
 test('syncPublishedSourceSnapshotOnly pushes kody-published and finalizes without touching default branch', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow)
+	mockModule.getEntitySourceById.mockReturnValue(Effect.succeed(sourceRow))
 	setupRepoAccess()
 	mockModule.loopback = false
 	mockModule.git.push.mockClear()
@@ -213,7 +218,7 @@ test('syncPublishedSourceSnapshotOnly pushes kody-published and finalizes withou
 })
 
 test('syncPublishedSourceSnapshotOnly with promotePublished false skips finalize', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow)
+	mockModule.getEntitySourceById.mockReturnValue(Effect.succeed(sourceRow))
 	setupRepoAccess()
 	mockModule.loopback = false
 	mockModule.finalizePublishedEntitySource.mockClear()
@@ -237,7 +242,7 @@ test('syncPublishedSourceSnapshotOnly with promotePublished false skips finalize
 })
 
 test('syncPublishedSourceSnapshotOnly loopback path finalizes without git push', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow)
+	mockModule.getEntitySourceById.mockReturnValue(Effect.succeed(sourceRow))
 	setupRepoAccess('http://127.0.0.1:8787/git/repo-1.git')
 	mockModule.loopback = true
 	mockModule.git.push.mockClear()
@@ -263,10 +268,12 @@ test('syncPublishedSourceSnapshotOnly loopback path finalizes without git push',
 })
 
 test('syncPublishedSourceSnapshotOnly refuses ownership mismatch', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue({
-		...sourceRow,
-		user_id: ownerIdFromStored('user-other'),
-	})
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			...sourceRow,
+			user_id: ownerIdFromStored('user-other'),
+		}),
+	)
 	await expect(
 		Effect.runPromise(
 			syncPublishedSourceSnapshotOnly({
@@ -283,10 +290,12 @@ test('syncPublishedSourceSnapshotOnly refuses ownership mismatch', async () => {
 })
 
 test('syncPublishedSourceSnapshotOnly refuses when published_commit moved', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue({
-		...sourceRow,
-		published_commit: 'commit-owner-just-published',
-	})
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			...sourceRow,
+			published_commit: 'commit-owner-just-published',
+		}),
+	)
 	await expect(
 		Effect.runPromise(
 			syncPublishedSourceSnapshotOnly({
@@ -303,7 +312,7 @@ test('syncPublishedSourceSnapshotOnly refuses when published_commit moved', asyn
 })
 
 test('syncPublishedSourceSnapshotOnly force-pushes leftover tips when published_commit is unchanged', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow)
+	mockModule.getEntitySourceById.mockReturnValue(Effect.succeed(sourceRow))
 	setupRepoAccess()
 	mockModule.loopback = false
 	mockModule.git.push.mockReset()
@@ -338,11 +347,13 @@ test('syncPublishedSourceSnapshotOnly force-pushes leftover tips when published_
 
 test('syncPublishedSourceSnapshotOnly refuses force-push when published_commit moved', async () => {
 	mockModule.getEntitySourceById
-		.mockResolvedValueOnce(sourceRow)
-		.mockResolvedValueOnce({
-			...sourceRow,
-			published_commit: 'commit-concurrent-winner',
-		})
+		.mockReturnValueOnce(Effect.succeed(sourceRow))
+		.mockReturnValueOnce(
+			Effect.succeed({
+				...sourceRow,
+				published_commit: 'commit-concurrent-winner',
+			}),
+		)
 	setupRepoAccess()
 	mockModule.loopback = false
 	mockModule.git.push.mockReset()

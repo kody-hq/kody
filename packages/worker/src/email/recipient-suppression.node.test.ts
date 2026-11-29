@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -50,15 +51,17 @@ test('a hard bounce suppresses later verification sends until a delivery clears 
 	const db = createDb()
 	const fetchImpl = (async () =>
 		Response.json({ Status: 0, Answer: [] })) as typeof fetch
-	await applyDeliverabilitySideEffects({
-		db,
-		recipient: 'Ada <Ada@Example.com>',
-		deliveryStatus: 'bounced',
-		smtpResponse: '550 5.1.1 user unknown',
-		smtpStatusCode: '550',
-		recordVerificationSuppression: true,
-		fetchImpl,
-	})
+	await Effect.runPromise(
+		applyDeliverabilitySideEffects({
+			db,
+			recipient: 'Ada <Ada@Example.com>',
+			deliveryStatus: 'bounced',
+			smtpResponse: '550 5.1.1 user unknown',
+			smtpStatusCode: '550',
+			recordVerificationSuppression: true,
+			fetchImpl,
+		}),
+	)
 	const suppressed = await runEdge(
 		loadVerificationRecipientHardBounce({
 			db,
@@ -70,14 +73,16 @@ test('a hard bounce suppresses later verification sends until a delivery clears 
 		scope: 'verification',
 		lastStatus: 'bounced',
 	})
-	await applyDeliverabilitySideEffects({
-		db,
-		recipient: "O'Brien <o'brien@company.com>",
-		deliveryStatus: 'bounced',
-		smtpResponse: '550 5.1.1 user unknown',
-		recordVerificationSuppression: true,
-		fetchImpl,
-	})
+	await Effect.runPromise(
+		applyDeliverabilitySideEffects({
+			db,
+			recipient: "O'Brien <o'brien@company.com>",
+			deliveryStatus: 'bounced',
+			smtpResponse: '550 5.1.1 user unknown',
+			recordVerificationSuppression: true,
+			fetchImpl,
+		}),
+	)
 	expect(
 		await runEdge(
 			loadVerificationRecipientHardBounce({
@@ -91,19 +96,23 @@ test('a hard bounce suppresses later verification sends until a delivery clears 
 		lastStatus: 'bounced',
 	})
 
-	await applyDeliverabilitySideEffects({
-		db,
-		recipient: 'ada@example.com',
-		deliveryStatus: 'bounced',
-		smtpResponse: '550 kody.codes is blacklisted - RLR613',
-		fetchImpl,
-	})
-	await applyDeliverabilitySideEffects({
-		db,
-		recipient: 'other@example.com',
-		deliveryStatus: 'delivered',
-		fetchImpl,
-	})
+	await Effect.runPromise(
+		applyDeliverabilitySideEffects({
+			db,
+			recipient: 'ada@example.com',
+			deliveryStatus: 'bounced',
+			smtpResponse: '550 kody.codes is blacklisted - RLR613',
+			fetchImpl,
+		}),
+	)
+	await Effect.runPromise(
+		applyDeliverabilitySideEffects({
+			db,
+			recipient: 'other@example.com',
+			deliveryStatus: 'delivered',
+			fetchImpl,
+		}),
+	)
 	expect(
 		await runEdge(
 			loadVerificationRecipientHardBounce({
@@ -117,12 +126,14 @@ test('a hard bounce suppresses later verification sends until a delivery clears 
 		lastStatus: 'bounced',
 	})
 
-	await applyDeliverabilitySideEffects({
-		db,
-		recipient: 'ada@example.com',
-		deliveryStatus: 'delivered',
-		fetchImpl,
-	})
+	await Effect.runPromise(
+		applyDeliverabilitySideEffects({
+			db,
+			recipient: 'ada@example.com',
+			deliveryStatus: 'delivered',
+			fetchImpl,
+		}),
+	)
 	expect(
 		await runEdge(
 			loadVerificationRecipientHardBounce({

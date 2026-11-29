@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
@@ -42,11 +43,13 @@ async function seedAccount(label: string, plan: PlanName) {
 	)
 		.bind(username, email, new Date().toISOString(), userId)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan,
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan,
+		}),
+	)
 	return { address: `${username}@inbox.kody.example.com`, userId }
 }
 
@@ -75,7 +78,7 @@ async function seedReceiveCount(userId: string, count: number) {
 		expect(instance).toBeInstanceOf(UserMeter)
 		await instance.read({
 			resource: 'email_receives_per_day',
-			day: utcDayKey(),
+			day: utcDayKey(new Date()),
 		})
 		state.storage.sql.exec(
 			`INSERT INTO daily_counters (resource, day, count, revision, updated_at)
@@ -85,7 +88,7 @@ async function seedReceiveCount(userId: string, count: number) {
 				revision = excluded.revision,
 				updated_at = excluded.updated_at`,
 			'email_receives_per_day',
-			utcDayKey(),
+			utcDayKey(new Date()),
 			count,
 			new Date().toISOString(),
 		)
@@ -98,7 +101,7 @@ async function readReceiveCount(userId: string) {
 		userId: ownerIdFromStored(userId),
 	}).read({
 		resource: 'email_receives_per_day',
-		day: utcDayKey(),
+		day: utcDayKey(new Date()),
 	})
 	return result.outcome === 'ready' ? result.count : 0
 }
@@ -167,8 +170,8 @@ function captureD1Sql(db: D1Database) {
 }
 
 test('daily receive caps reject through the Mailbox audit path, bounding detail but not the aggregate', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const freeLimit = planLimits.free.maxEmailReceivesPerDay
 	if (freeLimit === null) throw new Error('Expected a free receive limit.')
 	const plans = [
@@ -226,8 +229,8 @@ test('daily receive caps reject through the Mailbox audit path, bounding detail 
 }, 60_000)
 
 test('free-plan Mailbox count, storage, and size limits reject before charge while under-quota stores', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const captured = captureD1Sql(env.APP_DB)
 	const inboundEnv = { ...env, APP_DB: captured.db, APP_BASE_URL: appBaseUrl }
 
@@ -301,7 +304,7 @@ test('free-plan Mailbox count, storage, and size limits reject before charge whi
 }, 60_000)
 
 test('UserMeter inbound claim and consume roll back together on claim insert failure', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const account = await seedAccount('meter-atomic', 'free')
 	// Use "today" so read()'s default wall-clock retention sweep does not
 	// delete the seeded counter (14-day window).

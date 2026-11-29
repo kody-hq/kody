@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -21,7 +22,9 @@ const senderBlockResponse =
 async function createDeliveryTestDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureUsersTestSchema({ db, columns: ['email_verified_at'] })
+	await Effect.runPromise(
+		ensureUsersTestSchema({ db, columns: ['email_verified_at'] }),
+	)
 	await db
 		.prepare(
 			`CREATE TABLE transactional_email_delivery_index (

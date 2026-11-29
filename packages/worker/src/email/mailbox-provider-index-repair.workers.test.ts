@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -16,7 +17,7 @@ import {
 import { ensureEmailTestSchema } from './test-schema.ts'
 
 test('accepted terminal persists repair, alarm repairs D1, and replay never resends', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = uniqueUserId('provider-repair')
 	const messageId = 'provider-repair-message'
 	const providerMessageId = 'provider-repair-id'
@@ -73,7 +74,9 @@ test('accepted terminal persists repair, alarm repairs D1, and replay never rese
 		mailbox.getOutboundProviderIndexRepairStatus({ ownerId: userId }),
 	).resolves.toMatchObject({ pendingCount: 1 })
 	await expect(
-		getOutboundProviderIndexRow({ db: env.APP_DB, providerMessageId }),
+		Effect.runPromise(
+			getOutboundProviderIndexRow({ db: env.APP_DB, providerMessageId }),
+		),
 	).resolves.toBeNull()
 
 	await runInDurableObject(stubFor(userId), async (instance: Mailbox) => {
@@ -83,7 +86,9 @@ test('accepted terminal persists repair, alarm repairs D1, and replay never rese
 		mailbox.getOutboundProviderIndexRepairStatus({ ownerId: userId }),
 	).resolves.toMatchObject({ pendingCount: 0 })
 	await expect(
-		getOutboundProviderIndexRow({ db: env.APP_DB, providerMessageId }),
+		Effect.runPromise(
+			getOutboundProviderIndexRow({ db: env.APP_DB, providerMessageId }),
+		),
 	).resolves.toMatchObject({ userId, messageId })
 	expect(
 		await mailbox.listDeliveryEvents({ messageId, limit: 10 }),

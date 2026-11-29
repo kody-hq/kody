@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -29,11 +30,13 @@ async function seedVerifiedAccount(label: string) {
 	)
 		.bind(username, email, new Date().toISOString(), stableUserId)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: 'max',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: 'max',
+		}),
+	)
 	return { email, stableUserId }
 }
 
@@ -43,31 +46,33 @@ async function recordProviderEvent(input: {
 	status: 'delivered' | 'bounced' | 'complained'
 	eventTimestamp: string
 }) {
-	const result = await processCloudflareEmailDeliveryEvent({
-		env,
-		body: {
-			type: `cf.email.sending.message.${input.status}`,
-			source: {
-				type: 'email.sending',
-				zoneId: 'zone-1',
-				domain: 'inbox.kody.example.com',
+	const result = await Effect.runPromise(
+		processCloudflareEmailDeliveryEvent({
+			env,
+			body: {
+				type: `cf.email.sending.message.${input.status}`,
+				source: {
+					type: 'email.sending',
+					zoneId: 'zone-1',
+					domain: 'inbox.kody.example.com',
+				},
+				payload: {
+					eventId: input.eventId,
+					messageId: input.providerMessageId,
+					sender: 'user@inbox.kody.example.com',
+					recipient: 'recipient@example.net',
+					terminal: true,
+					delivery: { status: input.status },
+				},
+				metadata: {
+					accountId: 'account-1',
+					eventSubscriptionId: 'subscription-1',
+					eventSchemaVersion: 1,
+					eventTimestamp: input.eventTimestamp,
+				},
 			},
-			payload: {
-				eventId: input.eventId,
-				messageId: input.providerMessageId,
-				sender: 'user@inbox.kody.example.com',
-				recipient: 'recipient@example.net',
-				terminal: true,
-				delivery: { status: input.status },
-			},
-			metadata: {
-				accountId: 'account-1',
-				eventSubscriptionId: 'subscription-1',
-				eventSchemaVersion: 1,
-				eventTimestamp: input.eventTimestamp,
-			},
-		},
-	})
+		}),
+	)
 	expect(result.outcome).not.toBe('invalid')
 	return result
 }

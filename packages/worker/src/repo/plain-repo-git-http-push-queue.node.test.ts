@@ -68,24 +68,28 @@ function seed() {
 	getEntitySourceById.mockReset()
 	resolveExistingArtifactSourceRepo.mockReset()
 	evaluateRepoFeatureFlag.mockReset()
-	getEntitySourceById.mockResolvedValue({
-		id: sourceId,
-		user_id: ownerIdFromStored('owner-1'),
-		entity_kind: 'repo',
-		entity_id: 'user-repo-1',
-		repo_id: 'concurrency',
-		published_commit: null,
-		indexed_commit: null,
-		manifest_path: 'package.json',
-		source_root: '.',
-		last_external_check_at: null,
-		external_check_until: null,
-		created_at: '2026-01-01T00:00:00.000Z',
-		updated_at: '2026-01-01T00:00:00.000Z',
-	})
-	resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: async () => ({ remote: artifactsRemote }),
-	})
+	getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: sourceId,
+			user_id: ownerIdFromStored('owner-1'),
+			entity_kind: 'repo',
+			entity_id: 'user-repo-1',
+			repo_id: 'concurrency',
+			published_commit: null,
+			indexed_commit: null,
+			manifest_path: 'package.json',
+			source_root: '.',
+			last_external_check_at: null,
+			external_check_until: null,
+			created_at: '2026-01-01T00:00:00.000Z',
+			updated_at: '2026-01-01T00:00:00.000Z',
+		}),
+	)
+	resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: () => Effect.succeed({ remote: artifactsRemote }),
+		}),
+	)
 }
 
 function pushRequest(body = 'PACK') {
@@ -132,11 +136,13 @@ function fakeQueue(handler: (request: Request) => Promise<Response>): {
 
 test('flagged repos hand receive-pack to the push queue, not Artifacts', async () => {
 	seed()
-	evaluateRepoFeatureFlag.mockResolvedValue({
-		enabled: true,
-		source: 'override',
-		repoOverride: true,
-	})
+	evaluateRepoFeatureFlag.mockReturnValue(
+		Effect.succeed({
+			enabled: true,
+			source: 'override',
+			repoOverride: true,
+		}),
+	)
 	const direct = directArtifactsServer()
 	using _server = direct.server
 	let handedBody = ''
@@ -185,11 +191,13 @@ test('flagged repos hand receive-pack to the push queue, not Artifacts', async (
 
 test('unflagged repos keep the isolate-local wait-and-retry path', async () => {
 	seed()
-	evaluateRepoFeatureFlag.mockResolvedValue({
-		enabled: false,
-		source: 'global',
-		repoOverride: false,
-	})
+	evaluateRepoFeatureFlag.mockReturnValue(
+		Effect.succeed({
+			enabled: false,
+			source: 'global',
+			repoOverride: false,
+		}),
+	)
 	const direct = directArtifactsServer()
 	using _server = direct.server
 	const queue = fakeQueue(async () => new Response('unexpected'))
@@ -213,7 +221,9 @@ test('unflagged repos keep the isolate-local wait-and-retry path', async () => {
 test('flag evaluation failures fail closed to the direct path', async () => {
 	seed()
 	consoleWarn.mockImplementation(() => {})
-	evaluateRepoFeatureFlag.mockRejectedValue(new Error('D1 unavailable'))
+	evaluateRepoFeatureFlag.mockReturnValue(
+		Effect.fail(new Error('D1 unavailable')),
+	)
 	const direct = directArtifactsServer()
 	using _server = direct.server
 	const queue = fakeQueue(async () => new Response('unexpected'))
@@ -239,11 +249,13 @@ test('flag evaluation failures fail closed to the direct path', async () => {
 test('an unhealthy queue returns a retryable 503 with no fallback to Artifacts', async () => {
 	seed()
 	consoleWarn.mockImplementation(() => {})
-	evaluateRepoFeatureFlag.mockResolvedValue({
-		enabled: true,
-		source: 'global',
-		repoOverride: false,
-	})
+	evaluateRepoFeatureFlag.mockReturnValue(
+		Effect.succeed({
+			enabled: true,
+			source: 'global',
+			repoOverride: false,
+		}),
+	)
 	const direct = directArtifactsServer()
 	using _server = direct.server
 	const queue = fakeQueue(async () => {
@@ -306,11 +318,13 @@ function exposurePoints() {
 
 test('queued pushes record git_push cost from queue headers and an owner exposure', async () => {
 	seed()
-	evaluateRepoFeatureFlag.mockResolvedValue({
-		enabled: true,
-		source: 'rollout',
-		repoOverride: false,
-	})
+	evaluateRepoFeatureFlag.mockReturnValue(
+		Effect.succeed({
+			enabled: true,
+			source: 'rollout',
+			repoOverride: false,
+		}),
+	)
 	const queue = fakeQueue(
 		async () =>
 			new Response(packResult, {
@@ -358,11 +372,13 @@ test('queue timeouts and busy rejections are recorded as git_push errors', async
 		['full', 'busy'],
 	] as const) {
 		seed()
-		evaluateRepoFeatureFlag.mockResolvedValue({
-			enabled: true,
-			source: 'global',
-			repoOverride: false,
-		})
+		evaluateRepoFeatureFlag.mockReturnValue(
+			Effect.succeed({
+				enabled: true,
+				source: 'global',
+				repoOverride: false,
+			}),
+		)
 		const queue = fakeQueue(
 			async () =>
 				new Response('repository busy, retry', {
@@ -399,11 +415,13 @@ test('queue timeouts and busy rejections are recorded as git_push errors', async
 
 test('direct pushes record the wait-and-retry outcome and an off exposure', async () => {
 	seed()
-	evaluateRepoFeatureFlag.mockResolvedValue({
-		enabled: false,
-		source: 'default',
-		repoOverride: false,
-	})
+	evaluateRepoFeatureFlag.mockReturnValue(
+		Effect.succeed({
+			enabled: false,
+			source: 'default',
+			repoOverride: false,
+		}),
+	)
 	const direct = directArtifactsServer()
 	using _server = direct.server
 	const queue = fakeQueue(async () => new Response('unexpected'))
@@ -436,7 +454,9 @@ test('direct pushes record the wait-and-retry outcome and an off exposure', asyn
 test('pushes record git_push without an exposure when the flag was not evaluated', async () => {
 	seed()
 	consoleWarn.mockImplementation(() => {})
-	evaluateRepoFeatureFlag.mockRejectedValue(new Error('D1 unavailable'))
+	evaluateRepoFeatureFlag.mockReturnValue(
+		Effect.fail(new Error('D1 unavailable')),
+	)
 	const direct = directArtifactsServer()
 	using _server = direct.server
 	const queue = fakeQueue(async () => new Response('unexpected'))

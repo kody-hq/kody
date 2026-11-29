@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 /**
  * Inbound email runs as the verified sender (credentials plan v4, PR 9; leak
  * tests 8 and 19). Real boundaries: migrated APP_DB and AUDIT_DB, a real team
@@ -26,7 +27,6 @@ import { insertEnablement } from '#worker/enablements/repo.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import type { PackageInvocationResponse } from '#worker/package-invocations/common.ts'
 import type * as IdempotentModuleInvocation from '#worker/package-invocations/idempotent-module-invocation.ts'
 import type * as ModuleArtifacts from '#worker/package-invocations/module-artifacts.ts'
 import { runSavedPackageModuleOnce } from '#worker/package-invocations/module-execution.ts'
@@ -78,7 +78,7 @@ const { classifyInboundEmailSender } = await vi.importActual<
 >('./inbound-sender.ts')
 
 vi.mock('./mailbox-internal-read.ts', () => ({
-	listInternalEmailAttachmentsForMessage: async () => [],
+	listInternalEmailAttachmentsForMessage: () => Effect.succeed([]),
 }))
 
 vi.mock(
@@ -99,16 +99,21 @@ vi.mock(
 	'#worker/package-invocations/idempotent-module-invocation.ts',
 	async (importOriginal) => ({
 		...(await importOriginal<typeof IdempotentModuleInvocation>()),
-		invokeSavedPackageModule: async (
+		invokeSavedPackageModule: (
 			input: Parameters<typeof runSavedPackageModuleOnce>[0],
 		) =>
-			(
-				await runSavedPackageModuleOnce({
-					...input,
-					idempotencyKey: null,
-					invocationId: null,
-				})
-			).response,
+			Effect.promise(
+				async () =>
+					(
+						await Effect.runPromise(
+							runSavedPackageModuleOnce({
+								...input,
+								idempotencyKey: null,
+								invocationId: null,
+							}),
+						)
+					).response,
+			),
 	}),
 )
 
@@ -149,11 +154,13 @@ async function insertAccount(
 			stableUserId,
 		)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: input.username,
-		createdAt: now,
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: input.username,
+			createdAt: now,
+		}),
+	)
 	return stableUserId
 }
 
@@ -192,15 +199,13 @@ async function setup() {
 		username: 'dee',
 		verified: true,
 	})
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: personIdFromStored(ownerId),
 			audit: createTestOrgAuditWriter(),
 			slug: 'quillworks',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const teamOrg = await db
@@ -241,17 +246,19 @@ async function setup() {
 		['pkg-shared', { type: 'user', id: beaId }],
 		['pkg-ops', { type: 'team', id: 'team-ops' }],
 	] as const) {
-		await upsertGrant({
-			db,
-			orgId,
-			resourceType: 'package',
-			resourceId: packageId,
-			subject,
-			preset: 'use',
-			permissions: null,
-			createdByUserId: ownerId,
-			audit: createTestOrgAuditWriter(),
-		})
+		await Effect.runPromise(
+			upsertGrant({
+				db,
+				orgId,
+				resourceType: 'package',
+				resourceId: packageId,
+				subject,
+				preset: 'use',
+				permissions: null,
+				createdByUserId: ownerId,
+				audit: createTestOrgAuditWriter(),
+			}),
+		)
 	}
 
 	// Each email subscription is a member sender rule for the person who
@@ -263,20 +270,22 @@ async function setup() {
 		['pkg-ops', ownerId],
 		['pkg-private', ownerId],
 	] as const) {
-		const enablement = await insertEnablement({
-			db,
-			enablement: {
-				orgId,
-				packageId,
-				triggerKind: 'subscription',
-				triggerName: topic,
-				instanceId: packageId,
-				enablerUserId: personIdFromStored(enablerUserId),
-				origin: 'enabled',
-				senderKind: 'member',
-				senderValue: enablerUserId,
-			},
-		})
+		const enablement = await Effect.runPromise(
+			insertEnablement({
+				db,
+				enablement: {
+					orgId,
+					packageId,
+					triggerKind: 'subscription',
+					triggerName: topic,
+					instanceId: packageId,
+					enablerUserId: personIdFromStored(enablerUserId),
+					origin: 'enabled',
+					senderKind: 'member',
+					senderValue: enablerUserId,
+				},
+			}),
+		)
 		enablementIds.set(`${packageId}:${enablerUserId}`, enablement.id)
 	}
 
@@ -287,31 +296,37 @@ async function setup() {
 		...createInMemoryUserMeterEnv().env,
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as unknown as Env
-	await saveSecret({
-		env,
-		userId: orgId,
-		scope: 'user',
-		name: 'teamToken',
-		value: teamSecretValue,
-		audit: null,
-	})
+	await Effect.runPromise(
+		saveSecret({
+			env,
+			userId: orgId,
+			scope: 'user',
+			name: 'teamToken',
+			value: teamSecretValue,
+			audit: null,
+		}),
+	)
 	// Bea may use the team secret.
-	const [teamTokenId] = await findCredentialIdsByLegacyName(db, orgId, {
-		type: 'secret',
-		name: 'teamToken',
-	})
-	await upsertGrant({
-		db,
-		orgId,
-		resourceType: 'credential',
-		resourceId: teamTokenId ?? '',
-		family: 'secret',
-		subject: { type: 'user', id: beaId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
+	const [teamTokenId] = await Effect.runPromise(
+		findCredentialIdsByLegacyName(db, orgId, {
+			type: 'secret',
+			name: 'teamToken',
+		}),
+	)
+	await Effect.runPromise(
+		upsertGrant({
+			db,
+			orgId,
+			resourceType: 'credential',
+			resourceId: teamTokenId ?? '',
+			family: 'secret',
+			subject: { type: 'user', id: beaId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 
 	mocks.loadPackageManifestBySourceId.mockImplementation(
 		async ({ sourceId }: { sourceId: string }) => ({
@@ -326,7 +341,7 @@ async function setup() {
 		}),
 	)
 	mocks.ensureModuleArtifact.mockImplementation(
-		async ({
+		({
 			savedPackage,
 		}: {
 			savedPackage: {
@@ -335,81 +350,85 @@ async function setup() {
 				kodyId: string
 				sourceId: string
 			}
-		}) => ({
-			artifact: {
-				version: 1,
-				kind: 'module',
-				artifactName: `subscription:${topic}`,
-				sourceId: savedPackage.sourceId,
-				publishedCommit: 'commit-1',
-				entryPoint: 'src/handler.ts',
-				mainModule: 'dist/subscription.js',
-				modules: { 'dist/subscription.js': 'export default () => null' },
-				dependencies: [],
-				packageContext: {
-					packageId: savedPackage.id,
-					kodyId: savedPackage.kodyId,
+		}) =>
+			Effect.succeed({
+				artifact: {
+					version: 1,
+					kind: 'module',
+					artifactName: `subscription:${topic}`,
 					sourceId: savedPackage.sourceId,
+					publishedCommit: 'commit-1',
+					entryPoint: 'src/handler.ts',
+					mainModule: 'dist/subscription.js',
+					modules: { 'dist/subscription.js': 'export default () => null' },
+					dependencies: [],
+					packageContext: {
+						packageId: savedPackage.id,
+						kodyId: savedPackage.kodyId,
+						sourceId: savedPackage.sourceId,
+					},
+					createdAt: now,
 				},
-				createdAt: now,
-			},
-			source: {
-				id: savedPackage.sourceId,
-				user_id: savedPackage.userId,
-				entity_kind: 'package',
-				entity_id: savedPackage.id,
-				repo_id: `repo-${savedPackage.id}`,
-				published_commit: 'commit-1',
-				indexed_commit: null,
-				manifest_path: 'package.json',
-				source_root: '/',
-				created_at: now,
-				updated_at: now,
-			},
-		}),
+				source: {
+					id: savedPackage.sourceId,
+					user_id: savedPackage.userId,
+					entity_kind: 'package',
+					entity_id: savedPackage.id,
+					repo_id: `repo-${savedPackage.id}`,
+					published_commit: 'commit-1',
+					indexed_commit: null,
+					manifest_path: 'package.json',
+					source_root: '/',
+					created_at: now,
+					updated_at: now,
+				},
+			}),
 	)
 
 	const runs: Array<SandboxRun> = []
 	let beforeResolve: () => Promise<void> = async () => {}
 	mocks.runBundledModuleWithRegistry.mockImplementation(
-		async (
+		(
 			_env: Env,
 			callerContext: McpCallerContext,
 			_bundle: unknown,
 			_params: unknown,
 			options: { packageContext: { packageId: string } },
-		) => {
-			const packageId = options.packageContext.packageId
-			const run: SandboxRun = {
-				packageId,
-				request: callerContext.request,
-				error: null,
-			}
-			runs.push(run)
-			await beforeResolve()
-			try {
-				await resolveCredential({
-					env,
-					orgId,
-					actor: callerContext.request,
-					packageStamp: attestedPackageStamp(packageId),
-					baseUrl: 'https://kody.example',
-					credential: {
-						use: 'secret',
-						name: 'teamToken',
-						storageContext: {
-							sessionId: null,
-							appId: packageId,
-							packageId,
-						},
-					},
-				})
-				return { result: { ok: true }, logs: [] }
-			} catch (error) {
-				run.error = error
-				return { error, logs: [] }
-			}
-		},
+		) =>
+			Effect.promise(async () => {
+				const packageId = options.packageContext.packageId
+				const run: SandboxRun = {
+					packageId,
+					request: callerContext.request,
+					error: null,
+				}
+				runs.push(run)
+				await beforeResolve()
+				try {
+					await Effect.runPromise(
+						resolveCredential({
+							env,
+							orgId,
+							actor: callerContext.request,
+							packageStamp: attestedPackageStamp(packageId),
+							baseUrl: 'https://kody.example',
+							credential: {
+								use: 'secret',
+								name: 'teamToken',
+								storageContext: {
+									sessionId: null,
+									appId: packageId,
+									packageId,
+								},
+							},
+						}),
+					)
+					return { result: { ok: true }, logs: [] }
+				} catch (error) {
+					run.error = error
+					return { error, logs: [] }
+				}
+			}),
 	)
 
 	const sendEmail = (input: {
@@ -417,30 +436,32 @@ async function setup() {
 		envelopeFrom?: string
 		authResults: string | null
 	}) =>
-		dispatchInboundEmailSubscriptionEvents({
-			env,
-			userId: orgId,
-			message: {
-				id: `message-${crypto.randomUUID()}`,
+		Effect.runPromise(
+			dispatchInboundEmailSubscriptionEvents({
+				env,
 				userId: orgId,
-				inboxId: 'inbox-acme',
-				fromAddress: input.from,
-				envelopeFrom: input.envelopeFrom ?? input.from,
-				toAddresses: ['team@acme.kody.example'],
-				ccAddresses: [],
-				replyToAddresses: [],
-				subject: 'Hello',
-				messageIdHeader: null,
-				inReplyToHeader: null,
-				references: [],
-				authResults: input.authResults,
-				processingStatus: 'stored',
-				classification: 'accepted',
-				classificationReason: null,
-				receivedAt: now,
-				createdAt: now,
-			} as never,
-		}) as Promise<Array<PackageInvocationResponse | null>>
+				message: {
+					id: `message-${crypto.randomUUID()}`,
+					userId: orgId,
+					inboxId: 'inbox-acme',
+					fromAddress: input.from,
+					envelopeFrom: input.envelopeFrom ?? input.from,
+					toAddresses: ['team@acme.kody.example'],
+					ccAddresses: [],
+					replyToAddresses: [],
+					subject: 'Hello',
+					messageIdHeader: null,
+					inReplyToHeader: null,
+					references: [],
+					authResults: input.authResults,
+					processingStatus: 'stored',
+					classification: 'accepted',
+					classificationReason: null,
+					receivedAt: now,
+					createdAt: now,
+				} as never,
+			}),
+		)
 
 	const auditRows = async () => {
 		await Promise.all(scheduledAudits.splice(0))

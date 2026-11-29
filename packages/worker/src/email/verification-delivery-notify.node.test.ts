@@ -1,9 +1,12 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { userEmailVerificationFailedTopic } from '#worker/identity/email-verification-failed-subscription-event.ts'
 
 const mocks = vi.hoisted(() => ({
-	dispatchUserEmailVerificationFailedSubscriptionEvent: vi.fn(async () => []),
+	dispatchUserEmailVerificationFailedSubscriptionEvent: vi.fn(() =>
+		Effect.succeed([]),
+	),
 }))
 
 vi.mock(
@@ -19,7 +22,7 @@ const { notifyAdminsOfVerificationDeliveryFailure } =
 
 test('verification delivery notify fans the admin event via waitUntil without blocking', async () => {
 	mocks.dispatchUserEmailVerificationFailedSubscriptionEvent.mockImplementationOnce(
-		() => new Promise(() => {}),
+		() => Effect.never,
 	)
 	const first = vi.fn().mockResolvedValue({
 		username: 'ada',

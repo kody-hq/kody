@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -59,7 +60,7 @@ function providerEvent(input: {
 }
 
 test('provider lifecycle resolves the thin D1 index and mutates only Mailbox', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`provider-user-${crypto.randomUUID()}`)
 	const providerMessageId = `provider-${crypto.randomUUID()}`
 	const createdAt = '2026-08-03T01:00:00.000Z'
@@ -74,14 +75,16 @@ test('provider lifecycle resolves the thin D1 index and mutates only Mailbox', a
 	})
 	const messageId = message.id
 	await mailbox.upsertMessageGraph({ ownerId: userId, message })
-	await upsertOutboundProviderIndexRow({
-		db: env.APP_DB,
-		providerMessageId,
-		userId,
-		messageId,
-		inboxId: null,
-		now: createdAt,
-	})
+	await Effect.runPromise(
+		upsertOutboundProviderIndexRow({
+			db: env.APP_DB,
+			providerMessageId,
+			userId,
+			messageId,
+			inboxId: null,
+			now: createdAt,
+		}),
+	)
 
 	const deliveredAt = '2026-08-03T01:02:00.000Z'
 	const event = providerEvent({
@@ -166,7 +169,7 @@ test('provider lifecycle resolves the thin D1 index and mutates only Mailbox', a
 }, 30_000)
 
 test('a retry after a crash past the event write still records the bounce cooldown, once', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`provider-user-${crypto.randomUUID()}`)
 	const providerMessageId = `provider-${crypto.randomUUID()}`
 	const providerEventId = `event-${crypto.randomUUID()}`
@@ -183,14 +186,16 @@ test('a retry after a crash past the event write still records the bounce cooldo
 		createdAt,
 	})
 	await mailbox.upsertMessageGraph({ ownerId: userId, message })
-	await upsertOutboundProviderIndexRow({
-		db: env.APP_DB,
-		providerMessageId,
-		userId,
-		messageId: message.id,
-		inboxId: null,
-		now: createdAt,
-	})
+	await Effect.runPromise(
+		upsertOutboundProviderIndexRow({
+			db: env.APP_DB,
+			providerMessageId,
+			userId,
+			messageId: message.id,
+			inboxId: null,
+			now: createdAt,
+		}),
+	)
 	const event = providerEvent({
 		providerMessageId,
 		providerEventId,
@@ -212,14 +217,16 @@ test('a retry after a crash past the event write still records the bounce cooldo
 	// The first attempt saved the event, then the worker died before the
 	// deliverability side effects ran.
 	await expect(
-		recordProviderEmailDeliveryEvent({
-			env,
-			providerMessageId,
-			providerEventId,
-			deliveryStatus: 'bounced',
-			eventTimestamp: bouncedAt,
-			detail: {},
-		}),
+		Effect.runPromise(
+			recordProviderEmailDeliveryEvent({
+				env,
+				providerMessageId,
+				providerEventId,
+				deliveryStatus: 'bounced',
+				eventTimestamp: bouncedAt,
+				detail: {},
+			}),
+		),
 	).resolves.toMatchObject({ outcome: 'recorded' })
 	const cooldown = () =>
 		env.APP_DB.prepare(
@@ -238,7 +245,7 @@ test('a retry after a crash past the event write still records the bounce cooldo
 }, 30_000)
 
 test('concurrent deliveries of one bounce apply the cooldown once', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`provider-user-${crypto.randomUUID()}`)
 	const providerMessageId = `provider-${crypto.randomUUID()}`
 	const recipient = `bounce-${crypto.randomUUID()}@example.net`
@@ -253,14 +260,16 @@ test('concurrent deliveries of one bounce apply the cooldown once', async () => 
 		createdAt,
 	})
 	await mailbox.upsertMessageGraph({ ownerId: userId, message })
-	await upsertOutboundProviderIndexRow({
-		db: env.APP_DB,
-		providerMessageId,
-		userId,
-		messageId: message.id,
-		inboxId: null,
-		now: createdAt,
-	})
+	await Effect.runPromise(
+		upsertOutboundProviderIndexRow({
+			db: env.APP_DB,
+			providerMessageId,
+			userId,
+			messageId: message.id,
+			inboxId: null,
+			now: createdAt,
+		}),
+	)
 	const event = providerEvent({
 		providerMessageId,
 		providerEventId: `event-${crypto.randomUUID()}`,
@@ -296,7 +305,7 @@ test('concurrent deliveries of one bounce apply the cooldown once', async () => 
 }, 30_000)
 
 test('a transient failure while applying the cooldown is retried, not marked applied', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`provider-user-${crypto.randomUUID()}`)
 	const providerMessageId = `provider-${crypto.randomUUID()}`
 	const recipient = `bounce-${crypto.randomUUID()}@example.net`
@@ -311,14 +320,16 @@ test('a transient failure while applying the cooldown is retried, not marked app
 		createdAt,
 	})
 	await mailbox.upsertMessageGraph({ ownerId: userId, message })
-	await upsertOutboundProviderIndexRow({
-		db: env.APP_DB,
-		providerMessageId,
-		userId,
-		messageId: message.id,
-		inboxId: null,
-		now: createdAt,
-	})
+	await Effect.runPromise(
+		upsertOutboundProviderIndexRow({
+			db: env.APP_DB,
+			providerMessageId,
+			userId,
+			messageId: message.id,
+			inboxId: null,
+			now: createdAt,
+		}),
+	)
 	const event = providerEvent({
 		providerMessageId,
 		providerEventId: `event-${crypto.randomUUID()}`,
@@ -370,7 +381,7 @@ test('a transient failure while applying the cooldown is retried, not marked app
 }, 30_000)
 
 test('a failure after the cooldown write does not count the cooldown twice on retry', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`provider-user-${crypto.randomUUID()}`)
 	const providerMessageId = `provider-${crypto.randomUUID()}`
 	const domain = `blocked-${crypto.randomUUID()}.example`
@@ -400,14 +411,16 @@ test('a failure after the cooldown write does not count the cooldown twice on re
 		createdAt,
 	})
 	await mailbox.upsertMessageGraph({ ownerId: userId, message })
-	await upsertOutboundProviderIndexRow({
-		db: env.APP_DB,
-		providerMessageId,
-		userId,
-		messageId: message.id,
-		inboxId: null,
-		now: createdAt,
-	})
+	await Effect.runPromise(
+		upsertOutboundProviderIndexRow({
+			db: env.APP_DB,
+			providerMessageId,
+			userId,
+			messageId: message.id,
+			inboxId: null,
+			now: createdAt,
+		}),
+	)
 	const event = providerEvent({
 		providerMessageId,
 		providerEventId: `event-${crypto.randomUUID()}`,
@@ -466,7 +479,7 @@ test('a failure after the cooldown write does not count the cooldown twice on re
 }, 30_000)
 
 test('an older bounce waiting on its MX lookup does not re-arm holds a newer delivered event cleared', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`provider-user-${crypto.randomUUID()}`)
 	const providerMessageId = `provider-${crypto.randomUUID()}`
 	const recipient = `bounce@race-${crypto.randomUUID()}.example`
@@ -481,14 +494,16 @@ test('an older bounce waiting on its MX lookup does not re-arm holds a newer del
 		createdAt,
 	})
 	await mailbox.upsertMessageGraph({ ownerId: userId, message })
-	await upsertOutboundProviderIndexRow({
-		db: env.APP_DB,
-		providerMessageId,
-		userId,
-		messageId: message.id,
-		inboxId: null,
-		now: createdAt,
-	})
+	await Effect.runPromise(
+		upsertOutboundProviderIndexRow({
+			db: env.APP_DB,
+			providerMessageId,
+			userId,
+			messageId: message.id,
+			inboxId: null,
+			now: createdAt,
+		}),
+	)
 	const withRecipient = (
 		event: ReturnType<typeof providerEvent>,
 		delivery: Record<string, string>,

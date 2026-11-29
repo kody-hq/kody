@@ -23,21 +23,23 @@ test('listUserRepos joins entity_sources without ambiguous columns and prefers i
 			updated_at: now,
 		}),
 	)
-	await insertEntitySource(db, {
-		id: 'source-indexed',
-		user_id: ownerIdFromStored('user-1'),
-		entity_kind: 'repo',
-		entity_id: 'repo-indexed',
-		repo_id: 'repo-indexed',
-		published_commit: 'pub-old',
-		indexed_commit: 'idx-new',
-		manifest_path: 'package.json',
-		source_root: '/',
-		last_external_check_at: null,
-		external_check_until: null,
-		created_at: now,
-		updated_at: now,
-	})
+	await Effect.runPromise(
+		insertEntitySource(db, {
+			id: 'source-indexed',
+			user_id: ownerIdFromStored('user-1'),
+			entity_kind: 'repo',
+			entity_id: 'repo-indexed',
+			repo_id: 'repo-indexed',
+			published_commit: 'pub-old',
+			indexed_commit: 'idx-new',
+			manifest_path: 'package.json',
+			source_root: '/',
+			last_external_check_at: null,
+			external_check_until: null,
+			created_at: now,
+			updated_at: now,
+		}),
+	)
 
 	await Effect.runPromise(
 		insertUserRepo(db, {
@@ -49,21 +51,23 @@ test('listUserRepos joins entity_sources without ambiguous columns and prefers i
 			updated_at: now,
 		}),
 	)
-	await insertEntitySource(db, {
-		id: 'source-published',
-		user_id: ownerIdFromStored('user-1'),
-		entity_kind: 'repo',
-		entity_id: 'repo-published',
-		repo_id: 'repo-published',
-		published_commit: 'pub-only',
-		indexed_commit: null,
-		manifest_path: 'package.json',
-		source_root: '/',
-		last_external_check_at: null,
-		external_check_until: null,
-		created_at: now,
-		updated_at: now,
-	})
+	await Effect.runPromise(
+		insertEntitySource(db, {
+			id: 'source-published',
+			user_id: ownerIdFromStored('user-1'),
+			entity_kind: 'repo',
+			entity_id: 'repo-published',
+			repo_id: 'repo-published',
+			published_commit: 'pub-only',
+			indexed_commit: null,
+			manifest_path: 'package.json',
+			source_root: '/',
+			last_external_check_at: null,
+			external_check_until: null,
+			created_at: now,
+			updated_at: now,
+		}),
+	)
 
 	await Effect.runPromise(
 		insertUserRepo(db, {

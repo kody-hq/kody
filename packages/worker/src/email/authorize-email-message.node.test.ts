@@ -1,5 +1,5 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -12,50 +12,37 @@ import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
-import type * as Authorization from './authorize-email-message.ts'
 import type { EmailMessageRecord } from './types.ts'
 
 const supportInbox = 'inbox-support'
 const billingInbox = 'inbox-billing'
 
+vi.unmock('#worker/audit-log.ts')
+
 const mocks = vi.hoisted(() => ({
 	messages: new Map<string, { id: string; inboxId: string | null }>(),
-	deleteEmailMessage: vi.fn(async () => true),
-	setEmailMessageClassification: vi.fn(async () => ({ id: 'updated' })),
-	listOwnerEmailMessages: vi.fn(async (_input: unknown) => []),
-	searchOwnerEmailMessages: vi.fn(async (_input: unknown) => []),
+	deleteEmailMessage: vi.fn(() => Effect.succeed(true)),
+	setEmailMessageClassification: vi.fn(() => Effect.succeed({ id: 'updated' })),
+	listOwnerEmailMessages: vi.fn((_input: unknown) => Effect.succeed([])),
+	searchOwnerEmailMessages: vi.fn((_input: unknown) => Effect.succeed([])),
 }))
 
-// Exercise the real authorization effects through handlers on the foundation.
-vi.mock('./authorize-email-message.ts', async (importOriginal) => {
-	const authorization = await importOriginal<typeof Authorization>()
-	return {
-		...authorization,
-		authorizeEmailMessageInbox: (
-			...args: Parameters<typeof authorization.authorizeEmailMessageInbox>
-		) => runEdge(authorization.authorizeEmailMessageInbox(...args)),
-		authorizeEmailMessageChange: (
-			...args: Parameters<typeof authorization.authorizeEmailMessageChange>
-		) => runEdge(authorization.authorizeEmailMessageChange(...args)),
-		resolveReadableEmailInboxFilter: (
-			...args: Parameters<typeof authorization.resolveReadableEmailInboxFilter>
-		) => runEdge(authorization.resolveReadableEmailInboxFilter(...args)),
-	}
-})
-
 vi.mock('./owner-email-reader.ts', () => ({
-	getOwnerEmailMessageById: async (input: { messageId: string }) =>
-		(mocks.messages.get(input.messageId) as EmailMessageRecord | undefined) ??
-		null,
+	getOwnerEmailMessageById: (input: { messageId: string }) =>
+		Effect.succeed(
+			(mocks.messages.get(input.messageId) as EmailMessageRecord | undefined) ??
+				null,
+		),
 	listOwnerEmailMessages: mocks.listOwnerEmailMessages,
 	searchOwnerEmailMessages: mocks.searchOwnerEmailMessages,
 }))
 
 vi.mock('./repo.ts', () => ({
-	getEmailInboxById: async (input: { id: string }) => ({
-		id: input.id,
-		name: input.id === supportInbox ? 'support' : 'billing',
-	}),
+	getEmailInboxById: (input: { id: string }) =>
+		Effect.succeed({
+			id: input.id,
+			name: input.id === supportInbox ? 'support' : 'billing',
+		}),
 }))
 
 vi.mock('./service.ts', () => ({
@@ -65,7 +52,7 @@ vi.mock('./service.ts', () => ({
 
 vi.mock('#worker/identity/email-verification-state.ts', async (original) => ({
 	...(await original<object>()),
-	isAccountEmailVerified: async () => true,
+	isAccountEmailVerified: () => Effect.succeed(true),
 }))
 
 const { emailMessageDeleteCapability } =
@@ -91,10 +78,12 @@ const manage = [
 
 async function setup() {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
-	await ensureOrgsTestSchema(db)
+	await Effect.runPromise(ensureOrgsTestSchema(db))
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
 	const orgSlug = `u${ownerId.slice(0, 8)}`
-	await provisionPersonalOrg(db, { stableUserId: ownerId, username: orgSlug })
+	await Effect.runPromise(
+		provisionPersonalOrg(db, { stableUserId: ownerId, username: orgSlug }),
+	)
 	const memberId = testStableUserIdFromEmail('member@example.com')
 	const now = new Date().toISOString()
 	const grantId = crypto.randomUUID()
@@ -170,40 +159,54 @@ test('emailMessageDelete and emailMessageClassify need the grant on the message 
 	const { member, owner } = await setup()
 
 	await expect(
-		emailMessageDeleteCapability.handler({ message_id: 'msg-support' }, member),
+		Effect.runPromise(
+			emailMessageDeleteCapability.handler(
+				{ message_id: 'msg-support' },
+				member,
+			),
+		),
 	).resolves.toEqual({ deleted: true, message_id: 'msg-support' })
 	await expect(
-		emailMessageClassifyCapability.handler(
-			{ message_id: 'msg-support', archived: true },
-			member,
+		Effect.runPromise(
+			emailMessageClassifyCapability.handler(
+				{ message_id: 'msg-support', archived: true },
+				member,
+			),
 		),
 	).resolves.toMatchObject({ message_id: 'msg-support', archived: true })
 
 	await expect(
-		emailMessageDeleteCapability.handler({ message_id: 'msg-billing' }, member),
+		Effect.runPromise(
+			emailMessageDeleteCapability.handler(
+				{ message_id: 'msg-billing' },
+				member,
+			),
+		),
 	).rejects.toThrow('Missing email:delete on email inbox "billing".')
 	await expect(
-		emailMessageClassifyCapability.handler(
-			{ message_id: 'msg-billing', classification: 'spam' },
-			member,
+		Effect.runPromise(
+			emailMessageClassifyCapability.handler(
+				{ message_id: 'msg-billing', classification: 'spam' },
+				member,
+			),
 		),
 	).rejects.toThrow('Missing email:write on email inbox "billing".')
 	await expect(
-		emailMessageDeleteCapability.handler(
-			{ message_id: 'msg-no-inbox' },
-			member,
+		Effect.runPromise(
+			emailMessageDeleteCapability.handler(
+				{ message_id: 'msg-no-inbox' },
+				member,
+			),
 		),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(mocks.deleteEmailMessage).toHaveBeenCalledTimes(1)
 	expect(mocks.setEmailMessageClassification).toHaveBeenCalledTimes(1)
 
-	await emailMessageDeleteCapability.handler(
-		{ message_id: 'msg-billing' },
-		owner,
+	await Effect.runPromise(
+		emailMessageDeleteCapability.handler({ message_id: 'msg-billing' }, owner),
 	)
-	await emailMessageDeleteCapability.handler(
-		{ message_id: 'msg-no-inbox' },
-		owner,
+	await Effect.runPromise(
+		emailMessageDeleteCapability.handler({ message_id: 'msg-no-inbox' }, owner),
 	)
 	expect(mocks.deleteEmailMessage).toHaveBeenCalledTimes(3)
 })
@@ -212,42 +215,54 @@ test('website Delete and Classify/Archive need the grant on the message inbox', 
 	const { member } = await setup()
 	const ctx = websiteUser(member)
 
-	const deleted = await deleteAccountEmailMessage({
-		...ctx,
-		messageId: 'msg-support',
-	})
+	const deleted = await Effect.runPromise(
+		deleteAccountEmailMessage({
+			...ctx,
+			messageId: 'msg-support',
+		}),
+	)
 	expect(deleted.status).toBe(200)
-	const archived = await classifyAccountEmailMessage({
-		...ctx,
-		messageId: 'msg-support',
-		archived: true,
-	})
+	const archived = await Effect.runPromise(
+		classifyAccountEmailMessage({
+			...ctx,
+			messageId: 'msg-support',
+			archived: true,
+		}),
+	)
 	expect(archived.status).toBe(200)
 
 	await expect(
-		deleteAccountEmailMessage({ ...ctx, messageId: 'msg-billing' }),
+		Effect.runPromise(
+			deleteAccountEmailMessage({ ...ctx, messageId: 'msg-billing' }),
+		),
 	).rejects.toThrow('Missing email:delete on email inbox "billing".')
 	await expect(
-		classifyAccountEmailMessage({
-			...ctx,
-			messageId: 'msg-billing',
-			classification: 'spam',
-		}),
+		Effect.runPromise(
+			classifyAccountEmailMessage({
+				...ctx,
+				messageId: 'msg-billing',
+				classification: 'spam',
+			}),
+		),
 	).rejects.toThrow('Missing email:write on email inbox "billing".')
 	await expect(
-		classifyAccountEmailMessage({
-			...ctx,
-			messageId: 'msg-billing',
-			archived: true,
-		}),
+		Effect.runPromise(
+			classifyAccountEmailMessage({
+				...ctx,
+				messageId: 'msg-billing',
+				archived: true,
+			}),
+		),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(mocks.deleteEmailMessage).toHaveBeenCalledTimes(1)
 	expect(mocks.setEmailMessageClassification).toHaveBeenCalledTimes(1)
 
-	const missing = await deleteAccountEmailMessage({
-		...ctx,
-		messageId: 'msg-gone',
-	})
+	const missing = await Effect.runPromise(
+		deleteAccountEmailMessage({
+			...ctx,
+			messageId: 'msg-gone',
+		}),
+	)
 	expect(missing.status).toBe(404)
 })
 
@@ -255,44 +270,60 @@ test('emailMessageGet, emailMessageList and emailMessageSearch read only the inb
 	const { member, owner } = await setup()
 
 	await expect(
-		emailMessageGetCapability.handler({ message_id: 'msg-billing' }, member),
+		Effect.runPromise(
+			emailMessageGetCapability.handler({ message_id: 'msg-billing' }, member),
+		),
 	).rejects.toThrow('Missing email:read on email inbox "billing".')
 	await expect(
-		emailMessageGetCapability.handler({ message_id: 'msg-no-inbox' }, member),
+		Effect.runPromise(
+			emailMessageGetCapability.handler({ message_id: 'msg-no-inbox' }, member),
+		),
 	).rejects.toBeInstanceOf(AuthorizationError)
 
-	await emailMessageListCapability.handler({ limit: 10 }, member)
+	await Effect.runPromise(
+		emailMessageListCapability.handler({ limit: 10 }, member),
+	)
 	expect(mocks.listOwnerEmailMessages).toHaveBeenLastCalledWith(
 		expect.objectContaining({ inboxId: null, inboxIds: [supportInbox] }),
 	)
-	await emailMessageListCapability.handler(
-		{ inbox_id: supportInbox, limit: 10 },
-		member,
+	await Effect.runPromise(
+		emailMessageListCapability.handler(
+			{ inbox_id: supportInbox, limit: 10 },
+			member,
+		),
 	)
 	expect(mocks.listOwnerEmailMessages).toHaveBeenLastCalledWith(
 		expect.objectContaining({ inboxId: supportInbox, inboxIds: null }),
 	)
 	await expect(
-		emailMessageListCapability.handler(
-			{ inbox_id: billingInbox, limit: 10 },
-			member,
+		Effect.runPromise(
+			emailMessageListCapability.handler(
+				{ inbox_id: billingInbox, limit: 10 },
+				member,
+			),
 		),
 	).rejects.toThrow('Missing email:read on email inbox "billing".')
 	await expect(
-		emailMessageSearchCapability.handler(
-			{ query: 'invoice', inbox_id: billingInbox, limit: 10 },
-			member,
+		Effect.runPromise(
+			emailMessageSearchCapability.handler(
+				{ query: 'invoice', inbox_id: billingInbox, limit: 10 },
+				member,
+			),
 		),
 	).rejects.toThrow('Missing email:read on email inbox "billing".')
-	await emailMessageSearchCapability.handler(
-		{ query: 'invoice', limit: 10 },
-		member,
+	await Effect.runPromise(
+		emailMessageSearchCapability.handler(
+			{ query: 'invoice', limit: 10 },
+			member,
+		),
 	)
 	expect(mocks.searchOwnerEmailMessages).toHaveBeenLastCalledWith(
 		expect.objectContaining({ inboxId: null, inboxIds: [supportInbox] }),
 	)
 
-	await emailMessageListCapability.handler({ limit: 10 }, owner)
+	await Effect.runPromise(
+		emailMessageListCapability.handler({ limit: 10 }, owner),
+	)
 	expect(mocks.listOwnerEmailMessages).toHaveBeenLastCalledWith(
 		expect.objectContaining({ inboxId: null, inboxIds: null }),
 	)

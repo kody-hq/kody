@@ -80,38 +80,41 @@ function resetMocks() {
 }
 
 function seedPlainRepo() {
-	getEntitySourceById.mockResolvedValue({
-		id: sourceId,
-		user_id: ownerIdFromStored('owner-1'),
-		entity_kind: 'repo',
-		entity_id: 'user-repo-1',
-		repo_id: 'plain-notes',
-		published_commit: null,
-		indexed_commit: null,
-		manifest_path: 'package.json',
-		source_root: '.',
-		last_external_check_at: null,
-		external_check_until: null,
-		created_at: '2026-01-01T00:00:00.000Z',
-		updated_at: '2026-01-01T00:00:00.000Z',
-	})
-	resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: async () => ({
-			id: 'plain-notes',
-			name: 'plain-notes',
-			description: null,
-			defaultBranch: 'main',
-			createdAt: '2026-01-01T00:00:00.000Z',
-			updatedAt: '2026-01-01T00:00:00.000Z',
-			lastPushAt: null,
-			source: null,
-			readOnly: false,
-			remote: artifactsRemote,
+	getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: sourceId,
+			user_id: ownerIdFromStored('owner-1'),
+			entity_kind: 'repo',
+			entity_id: 'user-repo-1',
+			repo_id: 'plain-notes',
+			published_commit: null,
+			indexed_commit: null,
+			manifest_path: 'package.json',
+			source_root: '.',
+			last_external_check_at: null,
+			external_check_until: null,
+			created_at: '2026-01-01T00:00:00.000Z',
+			updated_at: '2026-01-01T00:00:00.000Z',
 		}),
-		createToken: async () => {
-			throw new Error('proxy must not mint tokens')
-		},
-	})
+	)
+	resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: () =>
+				Effect.succeed({
+					id: 'plain-notes',
+					name: 'plain-notes',
+					description: null,
+					defaultBranch: 'main',
+					createdAt: '2026-01-01T00:00:00.000Z',
+					updatedAt: '2026-01-01T00:00:00.000Z',
+					lastPushAt: null,
+					source: null,
+					readOnly: false,
+					remote: artifactsRemote,
+				}),
+			createToken: () => Effect.fail(new Error('proxy must not mint tokens')),
+		}),
+	)
 }
 
 test('parsePlainRepoGitHttpPath matches UUID remotes and rejects junk', () => {
@@ -515,7 +518,7 @@ test('proxy requires auth and 404s unknown repos', async () => {
 	)
 	expect(missingAuth!.status).toBe(401)
 
-	getEntitySourceById.mockResolvedValue(null)
+	getEntitySourceById.mockReturnValue(Effect.succeed(null))
 	const missingRepo = await Effect.runPromise(
 		handlePlainRepoGitHttpRequest(
 			new Request(
@@ -535,21 +538,23 @@ test('proxy requires auth and 404s unknown repos', async () => {
 test('proxy keeps working after promote flips entity_kind to package', async () => {
 	resetMocks()
 	seedPlainRepo()
-	getEntitySourceById.mockResolvedValue({
-		id: sourceId,
-		user_id: ownerIdFromStored('owner-1'),
-		entity_kind: 'package',
-		entity_id: 'saved-package-1',
-		repo_id: 'plain-notes',
-		published_commit: 'abc123',
-		indexed_commit: 'abc123',
-		manifest_path: 'package.json',
-		source_root: '.',
-		last_external_check_at: null,
-		external_check_until: null,
-		created_at: '2026-01-01T00:00:00.000Z',
-		updated_at: '2026-01-02T00:00:00.000Z',
-	})
+	getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: sourceId,
+			user_id: ownerIdFromStored('owner-1'),
+			entity_kind: 'package',
+			entity_id: 'saved-package-1',
+			repo_id: 'plain-notes',
+			published_commit: 'abc123',
+			indexed_commit: 'abc123',
+			manifest_path: 'package.json',
+			source_root: '.',
+			last_external_check_at: null,
+			external_check_until: null,
+			created_at: '2026-01-01T00:00:00.000Z',
+			updated_at: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 	const packResult = '000eunpack ok\n0000'
 	using _server = createMswNodeServer([
 		http.post(`${artifactsRemote}/git-receive-pack`, async ({ request }) => {

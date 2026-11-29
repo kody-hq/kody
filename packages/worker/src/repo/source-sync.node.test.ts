@@ -14,20 +14,20 @@ import {
 
 const mockModule = vi.hoisted(() => ({
 	getEntitySourceById: vi.fn(),
-	updateEntitySource: vi.fn<typeof EntitySources.updateEntitySource>(
-		async () => true,
+	updateEntitySource: vi.fn<typeof EntitySources.updateEntitySource>(() =>
+		Effect.succeed(true),
 	),
 	repoSessionRpc: vi.fn(),
 	writePublishedSourceSnapshot: vi.fn<
 		typeof PublishedRuntimeArtifacts.writePublishedSourceSnapshot
-	>(async () => 'snapshot-key'),
-	loadLockedSavedPackage: vi.fn<typeof PublishLock.loadLockedSavedPackage>(
-		async () => null,
+	>(() => Effect.succeed('snapshot-key')),
+	loadLockedSavedPackage: vi.fn<typeof PublishLock.loadLockedSavedPackage>(() =>
+		Effect.succeed(null),
 	),
 	runRepoChecks: vi.fn(
-		async (
+		(
 			..._args: Array<unknown>
-		): Promise<{
+		): Effect.Effect<{
 			ok: boolean
 			results: Array<{ kind: string; ok: boolean; message: string }>
 			manifest: {
@@ -36,29 +36,34 @@ const mockModule = vi.hoisted(() => ({
 				kody: { id: string; description: string }
 			} | null
 			sourceFiles: Record<string, string>
-		}> => ({
-			ok: true,
-			results: [{ kind: 'manifest', ok: true, message: 'ok' }],
-			manifest: {
-				name: '@scope/demo',
-				exports: { '.': './src/index.ts' },
-				kody: { id: 'demo', description: 'Demo' },
-			},
-			sourceFiles: {},
+		}> =>
+			Effect.succeed({
+				ok: true,
+				results: [{ kind: 'manifest', ok: true, message: 'ok' }],
+				manifest: {
+					name: '@scope/demo',
+					exports: { '.': './src/index.ts' },
+					kody: { id: 'demo', description: 'Demo' },
+				},
+				sourceFiles: {},
+			}),
+	),
+	writeArtifactSourceSnapshot: vi.fn((..._args: Array<unknown>) =>
+		Effect.succeed({
+			published_commit: 'commit-mock-1',
+			files: {} as Record<string, string>,
 		}),
 	),
-	writeArtifactSourceSnapshot: vi.fn(async (..._args: Array<unknown>) => ({
-		published_commit: 'commit-mock-1',
-		files: {} as Record<string, string>,
-	})),
 	isSnapshotOnlyArtifactsRemote: vi.fn((..._args: Array<unknown>) => false),
 	hasArtifactSourceSnapshotApi: vi.fn((..._args: Array<unknown>) => false),
 	resolveExistingArtifactSourceRepo: vi.fn(
-		async (
+		(
 			..._args: Array<unknown>
-		): Promise<{ info: () => Promise<{ remote: string }> } | null> => null,
+		): Effect.Effect<{
+			info: () => Effect.Effect<{ remote: string }>
+		} | null> => Effect.succeed(null),
 	),
-	recordPackageAppPublish: vi.fn(async (_input: unknown) => {}),
+	recordPackageAppPublish: vi.fn((_input: unknown) => Effect.void),
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
@@ -244,23 +249,29 @@ function setupSync(
 	overrides: Record<string, ReturnType<typeof vi.fn>> = {},
 ) {
 	vi.clearAllMocks()
-	mockModule.runRepoChecks.mockResolvedValue({
-		ok: true,
-		results: [{ kind: 'manifest', ok: true, message: 'ok' }],
-		manifest: {
-			name: '@scope/demo',
-			exports: { '.': './src/index.ts' },
-			kody: { id: 'demo', description: 'Demo' },
-		},
-		sourceFiles: {},
-	})
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			results: [{ kind: 'manifest', ok: true, message: 'ok' }],
+			manifest: {
+				name: '@scope/demo',
+				exports: { '.': './src/index.ts' },
+				kody: { id: 'demo', description: 'Demo' },
+			},
+			sourceFiles: {},
+		}),
+	)
 	mockModule.isSnapshotOnlyArtifactsRemote.mockReturnValue(false)
 	mockModule.hasArtifactSourceSnapshotApi.mockReturnValue(false)
-	mockModule.resolveExistingArtifactSourceRepo.mockResolvedValue(null)
-	mockModule.writeArtifactSourceSnapshot.mockResolvedValue({
-		published_commit: 'commit-mock-1',
-		files: {},
-	})
+	mockModule.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed(null),
+	)
+	mockModule.writeArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed({
+			published_commit: 'commit-mock-1',
+			files: {},
+		}),
+	)
 	const client = {
 		bootstrapSource: vi.fn(),
 		openSession: vi.fn(),
@@ -275,7 +286,7 @@ function setupSync(
 		})),
 		...overrides,
 	}
-	mockModule.getEntitySourceById.mockResolvedValueOnce(row)
+	mockModule.getEntitySourceById.mockReturnValueOnce(Effect.succeed(row))
 	mockModule.repoSessionRpc.mockReturnValueOnce(client as never)
 	return client
 }
@@ -418,9 +429,11 @@ test('syncArtifactSourceSnapshot bootstraps new sources and uses repo sessions f
 
 test('a first publish records who published it before the code serves', async () => {
 	const callOrder: Array<string> = []
-	mockModule.recordPackageAppPublish.mockImplementation(async () => {
-		callOrder.push('recordPackageAppPublish')
-	})
+	mockModule.recordPackageAppPublish.mockImplementation(() =>
+		Effect.sync(() => {
+			callOrder.push('recordPackageAppPublish')
+		}),
+	)
 	const bootstrapSource = vi.fn(async () => {
 		callOrder.push('bootstrapSource')
 		return {
@@ -720,14 +733,20 @@ test('syncArtifactSourceSnapshot loopback first-publish runs package checks befo
 	}
 	setupSync(sourceRow(packageSource))
 	mockModule.isSnapshotOnlyArtifactsRemote.mockReturnValue(true)
-	mockModule.runRepoChecks.mockResolvedValueOnce({
-		ok: false as const,
-		results: [
-			{ kind: 'typecheck' as const, ok: false, message: 'loopback type error' },
-		],
-		manifest: null as null,
-		sourceFiles: {} as Record<string, string>,
-	})
+	mockModule.runRepoChecks.mockReturnValueOnce(
+		Effect.succeed({
+			ok: false as const,
+			results: [
+				{
+					kind: 'typecheck' as const,
+					ok: false,
+					message: 'loopback type error',
+				},
+			],
+			manifest: null as null,
+			sourceFiles: {} as Record<string, string>,
+		}),
+	)
 	await expect(
 		Effect.runPromise(
 			syncArtifactSourceSnapshot({
@@ -773,11 +792,14 @@ test('syncArtifactSourceSnapshot updates a published loopback source through the
 	)
 	mockModule.hasArtifactSourceSnapshotApi.mockReturnValue(true)
 	mockModule.isSnapshotOnlyArtifactsRemote.mockReturnValue(true)
-	mockModule.resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: async () => ({
-			remote: 'http://127.0.0.1:8787/git/default/package-1.git',
+	mockModule.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: () =>
+				Effect.succeed({
+					remote: 'http://127.0.0.1:8787/git/default/package-1.git',
+				}),
 		}),
-	})
+	)
 	await expect(
 		Effect.runPromise(
 			syncArtifactSourceSnapshot({
@@ -812,11 +834,13 @@ test('syncArtifactSourceSnapshot never probes the remote without the local snaps
 
 test('syncArtifactSourceSnapshot refuses to bootstrap a locked package without allowLockedPublish', async () => {
 	const locked = setupSync(sourceRow(packageSource))
-	mockModule.loadLockedSavedPackage.mockResolvedValue({
-		id: 'package-1',
-		name: '@scope/demo',
-		lockedAt: '2026-08-28T12:00:00.000Z',
-	} as never)
+	mockModule.loadLockedSavedPackage.mockReturnValue(
+		Effect.succeed({
+			id: 'package-1',
+			name: '@scope/demo',
+			lockedAt: '2026-08-28T12:00:00.000Z',
+		} as never),
+	)
 	await expect(
 		Effect.runPromise(
 			syncArtifactSourceSnapshot({

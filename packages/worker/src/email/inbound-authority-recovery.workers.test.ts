@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
@@ -47,11 +48,13 @@ async function seedAccount(label: string) {
 	)
 		.bind(username, email, new Date().toISOString(), userId)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan: 'max',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan: 'max',
+		}),
+	)
 	return {
 		address: `${username}@${platformDomain}`,
 		email,
@@ -176,7 +179,7 @@ function graphFor(
 }
 
 test('Mailbox delivery-window CAS serializes candidates across a bucket boundary', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = uniqueUserId('window-boundary')
 	const authority = createUserInboundDeliveryAuthority({ env, userId })
 	const boundary =
@@ -212,8 +215,8 @@ test('Mailbox delivery-window CAS serializes candidates across a bucket boundary
 }, 30_000)
 
 test('identical MIME from distinct envelopes creates two Mailbox deliveries and charges twice', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const account = await seedAccount('distinct-envelope')
 	const raw = [
 		'From: Shared <shared@example.net>',
@@ -249,8 +252,8 @@ test('identical MIME from distinct envelopes creates two Mailbox deliveries and 
 }, 30_000)
 
 test('stored-count and raw MIME read failures happen before quota; redelivery charges once', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const account = await seedAccount('pre-quota-failure')
 	const baseEnv = { ...env, APP_BASE_URL: appBaseUrl }
 	const failingCountEnv: Parameters<typeof handleInboundEmail>[1] = {
@@ -319,7 +322,7 @@ test('stored-count and raw MIME read failures happen before quota; redelivery ch
 }, 30_000)
 
 test('Mailbox storage lease takeover fences stale finalization and cleanup', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = uniqueUserId('lease-takeover')
 	const oldNow = new Date('2026-07-19T00:00:00.000Z')
 	const takeoverNow = new Date(
@@ -370,8 +373,8 @@ test('Mailbox storage lease takeover fences stale finalization and cleanup', asy
 }, 30_000)
 
 test('scheduled due-owner sweep recovers a committed Mailbox graph without shared D1 graph access', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const account = await seedAccount('scheduled-recovery')
 	const oldNow = new Date('2026-07-30T00:00:00.000Z')
 	const sweepNow = new Date('2026-08-03T00:00:00.000Z')
@@ -401,10 +404,12 @@ test('scheduled due-owner sweep recovers a committed Mailbox graph without share
 	)
 	const captured = captureD1Sql(env.APP_DB)
 	await expect(
-		sweepStaleInboundDeliveries({
-			env: { ...env, APP_DB: captured.db, APP_BASE_URL: appBaseUrl },
-			now: sweepNow,
-		}),
+		Effect.runPromise(
+			sweepStaleInboundDeliveries({
+				env: { ...env, APP_DB: captured.db, APP_BASE_URL: appBaseUrl },
+				now: sweepNow,
+			}),
+		),
 	).resolves.toMatchObject({ recovered: 1, cleaned: 0, errors: 0 })
 	await expect(
 		runEdge(authority.get(delivery.deliveryId)),

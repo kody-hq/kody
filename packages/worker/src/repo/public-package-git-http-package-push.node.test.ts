@@ -11,36 +11,39 @@ import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 const noted = vi.hoisted(() => [] as Array<unknown>)
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
-	notePackageAppPublishRequester: async (input: {
+	notePackageAppPublishRequester: (input: {
 		scope: unknown
 		personId: string
 		commit: string
-	}) => {
-		noted.push({
-			scope: input.scope,
-			personId: input.personId,
-			commit: input.commit,
-		})
-	},
+	}) =>
+		Effect.sync(() => {
+			noted.push({
+				scope: input.scope,
+				personId: input.personId,
+				commit: input.commit,
+			})
+		}),
 }))
 
 vi.mock('#worker/api-tokens/service.ts', () => ({
-	authenticateApiToken: async () => ({
-		ok: true,
-		record: { user_id: 'user-pusher', scopes: null },
-	}),
+	authenticateApiToken: () =>
+		Effect.succeed({
+			ok: true,
+			record: { user_id: 'user-pusher', scopes: null },
+		}),
 	getApiTokenIssuedAtMs: () => 0,
-	slideApiTokenExpiry: () => null,
-	touchApiToken: async () => false,
+	slideApiTokenExpiry: () => Effect.succeed(null),
+	touchApiToken: () => Effect.succeed(false),
 }))
 
 vi.mock('#worker/mcp-auth-user-context.ts', () => ({
-	buildMcpUserContextFromGrantProps: async () => ({
-		user: { userId: 'user-pusher', username: 'pusher' },
-		emailVerified: true,
-		suspended: false,
-		passwordChangedAt: null,
-	}),
+	buildMcpUserContextFromGrantProps: () =>
+		Effect.succeed({
+			user: { userId: 'user-pusher', username: 'pusher' },
+			emailVerified: true,
+			suspended: false,
+			passwordChangedAt: null,
+		}),
 }))
 
 vi.mock('#worker/password-change-lockout.ts', () => ({
@@ -48,30 +51,33 @@ vi.mock('#worker/password-change-lockout.ts', () => ({
 }))
 
 vi.mock('#worker/repo/git-http-target.ts', () => ({
-	resolveGitHttpTargetAccess: async () => ({
-		ownerHandle: 'acme',
-		repoName: 'app',
-		resourceKind: 'package',
-		resourceId: 'pkg-app',
-		resourceOrgId: ownerIdFromStored('org-acme'),
-		sourceId: 'source-app',
-		repoId: 'app',
-		canRead: true,
-		canWrite: true,
-	}),
+	resolveGitHttpTargetAccess: () =>
+		Effect.succeed({
+			ownerHandle: 'acme',
+			repoName: 'app',
+			resourceKind: 'package',
+			resourceId: 'pkg-app',
+			resourceOrgId: ownerIdFromStored('org-acme'),
+			sourceId: 'source-app',
+			repoId: 'app',
+			canRead: true,
+			canWrite: true,
+		}),
 }))
 
 vi.mock('#worker/repo/artifacts.ts', () => ({
 	buildAuthenticatedArtifactsRemote: ({ remote }: { remote: string }) => remote,
 	parseArtifactTokenSecret: (token: string) => token,
-	resolveExistingArtifactSourceRepo: async () => ({
-		info: async () => ({ remote: artifactsRemote, defaultBranch: 'main' }),
-		createToken: async () => ({ plaintext: 'art_token' }),
-	}),
+	resolveExistingArtifactSourceRepo: () =>
+		Effect.succeed({
+			info: () =>
+				Effect.succeed({ remote: artifactsRemote, defaultBranch: 'main' }),
+			createToken: () => Effect.succeed({ plaintext: 'art_token' }),
+		}),
 }))
 
 vi.mock('#app/rate-limit.ts', () => ({
-	checkRateLimit: async () => ({ allowed: true }),
+	checkRateLimit: () => Effect.succeed({ allowed: true }),
 }))
 
 vi.mock('#worker/audit-log.ts', () => ({

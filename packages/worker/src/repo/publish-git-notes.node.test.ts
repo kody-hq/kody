@@ -17,10 +17,11 @@ const mockGit = vi.hoisted(() => ({
 }))
 
 vi.mock('./isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: async () => ({
-		git: mockGit,
-		http: {},
-	}),
+	loadIsomorphicGit: () =>
+		Effect.succeed({
+			git: mockGit,
+			http: {},
+		}),
 }))
 
 vi.mock('@sentry/cloudflare', () => ({
@@ -36,16 +37,20 @@ vi.mock('./artifacts.ts', () => ({
 	buildAuthenticatedArtifactsRemote: vi.fn(
 		(input: { remote: string; token: string }) => input.remote,
 	),
-	resolveArtifactSourceRepo: vi.fn(async () => ({
-		info: async () => ({
-			remote: 'https://example.com/repo.git',
-			defaultBranch: 'main',
+	resolveArtifactSourceRepo: vi.fn(() =>
+		Effect.succeed({
+			info: () =>
+				Effect.succeed({
+					remote: 'https://example.com/repo.git',
+					defaultBranch: 'main',
+				}),
+			createToken: () =>
+				Effect.succeed({
+					plaintext: 'token-1',
+					expiresAt: '2099-01-01T00:00:00.000Z',
+				}),
 		}),
-		createToken: async () => ({
-			plaintext: 'token-1',
-			expiresAt: '2099-01-01T00:00:00.000Z',
-		}),
-	})),
+	),
 }))
 
 const {

@@ -10,10 +10,12 @@ const mocks = vi.hoisted(() => ({
 	}),
 	ensureArtifactsRepoPushSubscription: vi.fn<
 		typeof PushSubscriptions.ensureArtifactsRepoPushSubscription
-	>(async () => ({
-		subscriptionId: null,
-		skipped: true,
-	})),
+	>(() =>
+		Effect.succeed({
+			subscriptionId: null,
+			skipped: true,
+		}),
+	),
 }))
 
 vi.mock('cloudflare:workers', async (importOriginal) => {

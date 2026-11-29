@@ -10,7 +10,10 @@ import { sqlSourcesOf, nextState } from '@kody-internal/shared/state-machine.ts'
 import { inboundSubscriptionEffectState } from './inbound-subscription-effect-state.ts'
 import { inboundDedupePointerState } from './inbound-dedupe-pointer-state.ts'
 import { inboundDeliveryState } from './inbound-delivery-state.ts'
-import { loadPostalMime } from '#worker/postal-mime-load.ts'
+import {
+	loadPostalMime,
+	type PostalMimeParser,
+} from '#worker/postal-mime-load.ts'
 import { emailRawMimeKey } from './blob-keys.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
 import {
@@ -749,7 +752,7 @@ const recoverSystemDelivery = Effect.fn(
 		() => input.blobs.get(rawMimeKey),
 	).pipe(Effect.mapError(outboundCause))
 	if (!object) return false
-	const PostalMime = yield* loadPostalMime()
+	const PostalMime: PostalMimeParser = yield* loadPostalMime()
 	const parsed = yield* Effect.gen(function* () {
 		const outboundArg0 = yield* r2(
 			'system-inbound-delivery-store.recoverSystemDelivery.text',

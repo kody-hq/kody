@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
@@ -63,7 +64,7 @@ async function readDueOwners(userIds: Array<string>) {
 }
 
 test('Mailbox alarm repairs a missed due-owner transition hint', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = uniqueUserId('due-hint-repair')
 	const at = '2026-08-03T00:00:00.000Z'
 	await rpcFor(userId).upsertMessageGraph({
@@ -95,7 +96,7 @@ test('Mailbox alarm repairs a missed due-owner transition hint', async () => {
 })
 
 test('due-owner discovery is bounded and ordered without a users scan', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	for (const [index, dueAt] of [
 		'2026-08-03T11:03:00.000Z',
 		'2026-08-03T11:01:00.000Z',
@@ -115,7 +116,7 @@ test('due-owner discovery is bounded and ordered without a users scan', async ()
 })
 
 test('due-owner drain is bounded and ordered by due time', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const latestUserId = `latest-${crypto.randomUUID()}`
 	const insertDueOwner = (userId: string, dueAt: string, reason: string) =>
 		env.APP_DB.prepare(
@@ -160,7 +161,7 @@ test('due-owner drain is bounded and ordered by due time', async () => {
 })
 
 test('hint upsert keeps the earliest due time and its reason', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const userId = `hint-merge-${crypto.randomUUID()}`
 	// [dueAt, reason, stored due_at, stored reason]: a later hint never moves
 	// the due time forward or replaces the reason; an earlier hint wins both.
@@ -189,7 +190,7 @@ test('hint upsert keeps the earliest due time and its reason', async () => {
 })
 
 test('sweep time budget defers later owners to the next pass', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const [earlierUserId, laterUserId] = (await seedUsers([
 		'budget-earlier',
 		'budget-later',
@@ -207,11 +208,13 @@ test('sweep time budget defers later owners to the next pass', async () => {
 	const clockValues = [0, 0, 10_001, 10_001]
 
 	await expect(
-		sweepStaleInboundDeliveries({
-			env: sweepEnv,
-			now,
-			clock: () => clockValues.shift() ?? 10_001,
-		}),
+		Effect.runPromise(
+			sweepStaleInboundDeliveries({
+				env: sweepEnv,
+				now,
+				clock: () => clockValues.shift() ?? 10_001,
+			}),
+		),
 	).resolves.toMatchObject({
 		usersProcessed: 1,
 		errors: 0,
@@ -223,7 +226,7 @@ test('sweep time budget defers later owners to the next pass', async () => {
 })
 
 test('sweep clears a healthy Mailbox hint and retains pending due work', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const dueAt = now.toISOString()
 	const [healthyUserId, pendingUserId] = (await seedUsers([
 		'healthy',
@@ -256,7 +259,7 @@ test('sweep clears a healthy Mailbox hint and retains pending due work', async (
 	)
 
 	await expect(
-		sweepStaleInboundDeliveries({ env: sweepEnv, now }),
+		Effect.runPromise(sweepStaleInboundDeliveries({ env: sweepEnv, now })),
 	).resolves.toMatchObject({ usersProcessed: 2, errors: 0 })
 	expect(await readDueOwners([healthyUserId, pendingUserId])).toEqual([
 		{

@@ -22,9 +22,12 @@ test('serving updates run in order and a failed update unblocks the next', async
 	const advance = Promise.withResolvers<never>()
 	mocks.advance.mockImplementationOnce(() => {
 		started.resolve()
-		return advance.promise
+		return Effect.tryPromise({
+			try: () => advance.promise,
+			catch: (cause) => cause,
+		})
 	})
-	mocks.refresh.mockResolvedValueOnce(undefined)
+	mocks.refresh.mockReturnValueOnce(Effect.succeed(undefined))
 
 	const first = Effect.runPromise(
 		Effect.result(

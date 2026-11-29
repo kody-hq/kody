@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -67,12 +68,14 @@ async function seedSubscribedPackage(input: {
 			),
 	])
 
-	const enablement = await enableSubscriptionForOwner({
-		db: env.APP_DB,
-		userId: input.userId,
-		packageId,
-		topic: systemTopic,
-	})
+	const enablement = await Effect.runPromise(
+		await enableSubscriptionForOwner({
+			db: env.APP_DB,
+			userId: input.userId,
+			packageId,
+			topic: systemTopic,
+		}),
+	)
 
 	const manifest = {
 		name,
@@ -181,10 +184,8 @@ async function deliverSystemMailAndDrain(local: string, subject: string) {
 		},
 		passThroughOnException() {},
 	} as ExecutionContext
-	await handleInboundEmail(
-		message,
-		{ ...env, APP_BASE_URL: platformBaseUrl },
-		ctx,
+	await Effect.runPromise(
+		handleInboundEmail(message, { ...env, APP_BASE_URL: platformBaseUrl }, ctx),
 	)
 	expect(message.rejectedReason).toBeNull()
 	for (const promise of waitUntilPromises) await promise
@@ -203,7 +204,7 @@ test(
 		// refs) whose tables are not part of this test's schema.
 		silenceIncidentalRuntimeWarnings()
 		await runEdge(ensureEmailTestSchema(env.APP_DB))
-		await ensureUsageRollupsTestSchema(env.APP_DB)
+		await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 		await ensurePackageSubscriptionTestSchema(env.APP_DB)
 		await ensureRbacTestSchema(env.APP_DB)
 
@@ -239,11 +240,13 @@ test(
 		// The keyed idempotency ledger lives in each owner's RunLog DO now.
 		const invocationsFor = async (userId: string) =>
 			(
-				await exportRunRecords({
-					env,
-					userId: ownerIdFromStored(userId),
-					pageSize: 100,
-				})
+				await Effect.runPromise(
+					exportRunRecords({
+						env,
+						userId: ownerIdFromStored(userId),
+						pageSize: 100,
+					}),
+				)
 			).packageInvocations
 		expect(await invocationsFor(regularStableId)).toHaveLength(0)
 		const adminInvocations = await invocationsFor(adminStableId)

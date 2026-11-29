@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -203,7 +202,8 @@ export const writeAndPushPublishGitNote = Effect.fn(
 	const fs = createIsomorphicGitFs(input.filesystem)
 	const remoteName = input.remoteName ?? 'source'
 	const onAuth = () => buildArtifactsGitAuth({ token: input.token })
-	const { git, http } = yield* legacy('loadIsomorphicGit', loadIsomorphicGit)
+	// effect-migration: needs packages/worker/src/isolate-memo.ts:isolateMemo adapt the Promise loader to the Effect-native cache.
+	const { git, http } = yield* loadIsomorphicGit()
 	// External publish may release the ephemeral clone's `.git` before checks
 	// to free pack memory. Notes then run on a fresh workspace and must init
 	// plus fetch the published commit before addNote can resolve the oid.
@@ -376,15 +376,13 @@ export const readPublishGitNoteFromArtifactsRepo = Effect.fn(
 	unknown
 > {
 	const repo = yield* resolveArtifactSourceRepo(input.env, input.repoId)
-	const info = yield* gitNoteIo('ArtifactRepo.info', () => repo.info())
+	const info = yield* repo.info()
 	if (!info?.remote) {
 		return yield* Effect.fail(
 			new Error('Artifact repo remote URL is unavailable.'),
 		)
 	}
-	const token = yield* gitNoteIo('ArtifactRepo.createToken', () =>
-		repo.createToken('read', 300),
-	)
+	const token = yield* repo.createToken('read', 300)
 	const remote = buildAuthenticatedArtifactsRemote({
 		remote: info.remote,
 		token: token.plaintext,
@@ -394,7 +392,7 @@ export const readPublishGitNoteFromArtifactsRepo = Effect.fn(
 	// ephemeral FS walker on `lstat('/repo/.')` and pulled an unused branch tip.
 	const workspace = createEphemeralGitWorkspace()
 	const auth = buildArtifactsGitAuth({ token: token.plaintext })
-	const { git, http } = yield* legacy('loadIsomorphicGit', loadIsomorphicGit)
+	const { git, http } = yield* loadIsomorphicGit()
 	yield* gitNoteIo('Git.init', () =>
 		git.init({
 			fs: workspace.fs,

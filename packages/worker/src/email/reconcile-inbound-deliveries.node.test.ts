@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -7,29 +8,30 @@ const mocks = vi.hoisted(() => ({
 	getInboundDueWorkHint: vi.fn(async (): Promise<{ dueAt: string | null }> => {
 		throw new Error('Mailbox RPC reset')
 	}),
-	deferInboundDueOwner: vi.fn(async () => undefined),
+	deferInboundDueOwner: vi.fn(() => Effect.void),
 }))
 
 vi.mock('./inbound-due-owners.ts', () => ({
-	listDueInboundOwners: async () => [
-		{ userId: 'user-1', dueAt: '2026-08-03T10:00:00.000Z' },
-	],
+	listDueInboundOwners: () =>
+		Effect.succeed([{ userId: 'user-1', dueAt: '2026-08-03T10:00:00.000Z' }]),
 	deferInboundDueOwner: mocks.deferInboundDueOwner,
-	replaceInboundDueOwnerHint: async () => undefined,
+	replaceInboundDueOwnerHint: () => Effect.succeed(undefined),
 }))
 vi.mock('./inbound-delivery-reconciliation-authority.ts', () => ({
-	reconcileUserStaleInboundDeliveries: async () => ({
-		recovered: 1,
-		cleaned: 0,
-		budgetExhausted: false,
-	}),
-	pruneUserExpiredInboundDedupePointers: async () => 0,
+	reconcileUserStaleInboundDeliveries: () =>
+		Effect.succeed({
+			recovered: 1,
+			cleaned: 0,
+			budgetExhausted: false,
+		}),
+	pruneUserExpiredInboundDedupePointers: () => Effect.succeed(0),
 }))
 vi.mock('./inbound-effects.ts', () => ({
-	reconcileInboundDeliveryEffectsForUser: async () => ({
-		processed: 0,
-		errors: 0,
-	}),
+	reconcileInboundDeliveryEffectsForUser: () =>
+		Effect.succeed({
+			processed: 0,
+			errors: 0,
+		}),
 }))
 vi.mock('#worker/account/deletion-state.ts', () => ({
 	withAccountWriteLease: (input: { write: () => Promise<unknown> }) =>
