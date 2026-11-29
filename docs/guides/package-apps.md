@@ -357,11 +357,12 @@ The app's authority depends on the `profiles` flag:
   [profile contract tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
   and
   [ADR 0104](../contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md).
-- **Profiles disabled:** The app acts as the publisher unless an Owner picks
-  someone else with `packageAppRunsAsSet` (`username: null` goes back to the
-  publisher). With neither a pick nor a recorded publisher, a personal-org app
-  acts as the org owner; a team-org app has nobody to act as. A publish does not
-  overwrite an Owner's pick. See the
+- **Profiles disabled:** The app acts as the publisher unless an Owner or Admin
+  picks someone else with
+  [`packageAppRunsAsSet`](../../packages/worker/src/mcp/capabilities/packages/package-app-runs-as.ts)
+  (`username: null` goes back to the publisher). With neither a pick nor a
+  recorded publisher, a personal-org app acts as the org owner; a team-org app
+  has nobody to act as. A publish does not overwrite the pick. See the
   [runs-as contract tests](../../packages/worker/src/package-runtime/package-app-authority.node.test.ts).
 
 The owning org pays for the app, with the exceptions in
@@ -372,7 +373,7 @@ acting person or explains why app authority is unavailable.
 
 From app server code, `kody.appPublisherGet({})` returns that person:
 `{ user_id, username, email, display_name, org: { slug }, source }`, where
-`source` is `"explicit"` (an Owner chose them), `"publisher"`, or
+`source` is `"explicit"` (an Owner or Admin chose them), `"publisher"`, or
 `"personal-org"`. Fields are snake_case, like `metaGetCurrentUser`. It needs no
 `kody.app.capabilities` entry, and it throws the same runs-as error as other
 calls when the app has no one to run as. Use it when the app wants the publisher
@@ -388,10 +389,9 @@ const isPublisher = me.user_id === publisher.user_id
 ```
 
 The `X-Kody-Visitor` header's `userId` and the OAuth helper's user id are the
-same value as `me.user_id`. Don't use `role === 'owner'` as the owner check: it
-means an Owner of the owning org, which is the publisher only in a personal org.
-`packageAppRunsAsGet` (an MCP capability, not an app function) returns only
-`runs_as: { username, source }`, with no user id.
+same value as `me.user_id`. The visitor's org role does not identify the person
+the app runs as. `packageAppRunsAsGet` (an MCP capability, not an app function)
+returns only `runs_as: { username, source }`, with no user id.
 
 - The
   [runs-as resolver](../../packages/worker/src/package-runtime/package-app-authority.ts)

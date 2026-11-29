@@ -385,15 +385,15 @@ The steps below apply to existing packages that still use legacy placeholders or
    / `search({ entity: "guide:secret_backed_integration" })`). New secrets
    default to headers-only fill placement
    ([Credentials](./credentials.md#keys-and-placeholders)).
-2. Self-authored packages and community forks the owner adopted on the website
-   after a real source review get automatic read/use access to user secrets
-   (host approval still applies; `secretSet` / `secretDisconnect` /
-   `secretDelete` still need an `allowed_packages` grant). After save/publish,
-   read `pending_secret_package_approvals` from the tool result — it is non-null
-   only for unadopted community forks.
+2. Self-authored packages and community forks adopted on the website after a
+   real source review get automatic read/use access to user secrets (host
+   approval still applies; `secretSet` / `secretDisconnect` / `secretDelete`
+   still need an `allowed_packages` grant). After save/publish, read
+   `pending_secret_package_approvals` from the tool result — it is non-null only
+   for unadopted community forks.
 3. When pending approvals are present, either review the fork source and send
    the user the `approval_url` from `communityForkAdopt` (the
-   [website requires an Owner of the package's org](../../packages/worker/src/app/account-package-adopt.ts)),
+   [website requires an Owner or Admin of the package's org](../../packages/worker/src/app/package-viewer-access.ts)),
    or send the user `bulk_approval_url` / each `approval_url`.
 4. Wait for approval or adoption (when required), then smoke-test from `execute`
    with a static `kody:@scope/package/export` import. Use a read-only export or
