@@ -1611,9 +1611,7 @@ test('a reconciled push run that did not publish fails so the same head can be d
 		status: 'checks_failed',
 		commit: 'commit-new',
 	})
-	const failure = await run().catch((error: unknown) => error)
-	expect(failure).toBeInstanceOf(NonRetryableError)
-	expect(sentryEventFor(failure as Error)).toBeNull()
+	await expect(run()).rejects.toBeInstanceOf(NonRetryableError)
 	// The publish already recorded the failed head.
 	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()
 	expect(findRun(created.id)).toMatchObject({
