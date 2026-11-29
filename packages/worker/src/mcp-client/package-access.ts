@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { orgSectionRestPath } from '#universal/org-section-hrefs.ts'
@@ -93,7 +95,9 @@ export function filterEnabledMcpServerRefsForCaller(input: {
  * `any` is execute plus every package. `packages` is only the listed ids —
  * execute (no packageId) is denied. Self-authored packages do not auto-pass.
  */
-export async function assertCanUseMcpServer(input: {
+export const assertCanUseMcpServer = Effect.fn(
+	'mcp-client.package-access.assertCanUseMcpServer',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	baseUrl: string
 	userId: string
@@ -102,8 +106,8 @@ export async function assertCanUseMcpServer(input: {
 	packageId?: string | null
 	packageKodyId?: string | null
 	orgSlug?: string
-}): Promise<void> {
-	const row = await getMcpServerSettingRowById({
+}): Effect.fn.Return<void, unknown> {
+	const row = yield* getMcpServerSettingRowById({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: input.serverId,
@@ -113,29 +117,36 @@ export async function assertCanUseMcpServer(input: {
 	if (usageMode === 'any') return
 	const packageId = input.packageId?.trim() ?? ''
 	if (packageId && row.allowedPackageIds.includes(packageId)) return
+	const orgSlug =
+		input.orgSlug?.trim() ||
+		(yield* legacy('orgs.readSignupOrgSlug', () =>
+			readSignupOrgSlug(input.env.APP_DB, input.userId),
+		))
 	const usageUrl = buildMcpServerUsageUrl({
 		baseUrl: input.baseUrl,
-		orgSlug:
-			input.orgSlug?.trim() ||
-			(await readSignupOrgSlug(input.env.APP_DB, input.userId)),
+		orgSlug,
 		serverId: row.id,
 	})
 	if (!packageId) {
-		throw new McpServerPackageAccessDeniedError(
-			createMcpServerExecuteAccessDeniedMessage({
-				serverName: input.serverName,
-				usageUrl,
-			}),
+		return yield* Effect.fail(
+			new McpServerPackageAccessDeniedError(
+				createMcpServerExecuteAccessDeniedMessage({
+					serverName: input.serverName,
+					usageUrl,
+				}),
+			),
 		)
 	}
-	throw new McpServerPackageAccessDeniedError(
-		createMcpServerPackageAccessDeniedMessage({
-			serverName: input.serverName,
-			packageName: input.packageKodyId?.trim() || packageId,
-			usageUrl,
-		}),
+	return yield* Effect.fail(
+		new McpServerPackageAccessDeniedError(
+			createMcpServerPackageAccessDeniedMessage({
+				serverName: input.serverName,
+				packageName: input.packageKodyId?.trim() || packageId,
+				usageUrl,
+			}),
+		),
 	)
-}
+})
 
 export function mcpServerUsageFromMetadata(setting: McpServerSettingMetadata): {
 	usageMode: McpServerUsageMode

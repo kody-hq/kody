@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
@@ -83,6 +87,7 @@ import {
 } from './signing-secret.ts'
 import {
 	isWebhookPreviousUrlLive,
+	type WebhookEndpointRecord,
 	webhookDefaultReplayToleranceSeconds,
 	webhookIdempotencyKeyHeader,
 	webhookMaxPayloadBytes,
@@ -91,11 +96,8 @@ import {
 } from './types.ts'
 
 function decodePathComponent(value: string) {
-	try {
-		return decodeURIComponent(value)
-	} catch {
-		return value
-	}
+	if (/%(?![0-9A-Fa-f]{2})/.test(value)) return value
+	return decodeURIComponent(value)
 }
 
 /**
@@ -103,26 +105,32 @@ function decodePathComponent(value: string) {
  * previous) URL secret matches the ingress path. Name alone is not identity
  * when several URLs share that name.
  */
-export async function resolveWebhookEndpointForIngress(input: {
+export const resolveWebhookEndpointForIngress = Effect.fn(
+	'webhooks.http.resolveWebhookEndpointForIngress',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	packageId: string
 	webhookName: string
 	urlSecret: string
 	now?: string
-}): Promise<{
-	endpoint: Awaited<ReturnType<typeof listWebhookEndpointsByName>>[number]
-	secretMatch: 'current' | 'previous'
-} | null> {
-	const endpoints = await listWebhookEndpointsByName({
+}): Effect.fn.Return<
+	{
+		endpoint: WebhookEndpointRecord
+		secretMatch: 'current' | 'previous'
+	} | null,
+	unknown
+> {
+	const endpoints = yield* listWebhookEndpointsByName({
 		db: input.db,
 		userId: input.userId,
 		packageId: input.packageId,
 		webhookName: input.webhookName,
 	})
-	const now = input.now ?? new Date().toISOString()
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	for (const endpoint of endpoints) {
-		const secretMatch = await matchWebhookIngressUrlSecret({
+		const secretMatch = yield* matchWebhookIngressUrlSecret({
 			candidate: input.urlSecret,
 			currentHash: endpoint.urlSecretHash,
 			previousHash: endpoint.previousUrlSecretHash,
@@ -135,7 +143,7 @@ export async function resolveWebhookEndpointForIngress(input: {
 		}
 	}
 	return null
-}
+})
 
 export function parseWebhookIngressPath(pathname: string) {
 	const parts = pathname.split('/').filter(Boolean)
@@ -160,7 +168,9 @@ export function isWebhookIngressRequest(pathname: string) {
 }
 
 /** Retire rotate-overlap only after the new URL is accepted for dispatch. */
-async function retirePreviousWebhookUrlIfConfirmed(input: {
+const retirePreviousWebhookUrlIfConfirmed = Effect.fn(
+	'webhooks.http.retirePreviousWebhookUrlIfConfirmed',
+)(function* (input: {
 	env: Env
 	endpoint: {
 		id: string
@@ -176,13 +186,13 @@ async function retirePreviousWebhookUrlIfConfirmed(input: {
 	) {
 		return
 	}
-	await clearWebhookEndpointPreviousUrlSecret({
+	yield* clearWebhookEndpointPreviousUrlSecret({
 		db: input.env.APP_DB,
 		userId: input.endpoint.userId,
 		endpointId: input.endpoint.id,
 		urlSecretHash: input.endpoint.urlSecretHash,
 	})
-}
+})
 
 /**
  * Retire signing-secret grace only after a delivery that verified under the
@@ -190,7 +200,9 @@ async function retirePreviousWebhookUrlIfConfirmed(input: {
  * returned 2xx. Compare-and-swap against the observed previous ciphertext so a
  * concurrent rotation is not wiped.
  */
-async function retirePreviousWebhookHmacIfConfirmed(input: {
+const retirePreviousWebhookHmacIfConfirmed = Effect.fn(
+	'webhooks.http.retirePreviousWebhookHmacIfConfirmed',
+)(function* (input: {
 	env: Env
 	endpoint: { id: string; userId: OwnerId }
 	matchedSource: WebhookHmacVerificationSecret['source'] | null
@@ -202,22 +214,24 @@ async function retirePreviousWebhookHmacIfConfirmed(input: {
 	) {
 		return
 	}
-	try {
-		await clearWebhookEndpointPreviousHmacSecret({
-			db: input.env.APP_DB,
-			userId: input.endpoint.userId,
-			endpointId: input.endpoint.id,
-			previousHmacSecretEncrypted: input.previousHmacSecretEncrypted,
-		})
-	} catch (error) {
-		// Bookkeeping only: never change the delivery outcome after dispatch
-		// was accepted (ack already enqueued / sync about to invoke).
-		console.error('webhook-previous-hmac-retire-failed', {
-			endpointId: input.endpoint.id,
-			error,
-		})
-	}
-}
+	yield* clearWebhookEndpointPreviousHmacSecret({
+		db: input.env.APP_DB,
+		userId: input.endpoint.userId,
+		endpointId: input.endpoint.id,
+		previousHmacSecretEncrypted: input.previousHmacSecretEncrypted,
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				// Bookkeeping only: never change the delivery outcome after dispatch
+				// was accepted (ack already enqueued / sync about to invoke).
+				console.error('webhook-previous-hmac-retire-failed', {
+					endpointId: input.endpoint.id,
+					error,
+				})
+			}),
+		),
+	)
+})
 
 function notFoundResponse() {
 	return jsonResponse(
@@ -328,7 +342,9 @@ function unauthorizedSignatureResponse() {
 	)
 }
 
-async function rejectUnauthorizedSignature(input: {
+const rejectUnauthorizedSignature = Effect.fn(
+	'webhooks.http.rejectUnauthorizedSignature',
+)(function* (input: {
 	env: Env
 	endpoint: Parameters<typeof recordWebhookDelivery>[0]['endpoint']
 	kodyId: string
@@ -337,7 +353,7 @@ async function rejectUnauthorizedSignature(input: {
 	startedAt: string
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	await recordWebhookDelivery({
+	yield* recordWebhookDelivery({
 		env: input.env,
 		endpoint: input.endpoint,
 		kodyId: input.kodyId,
@@ -349,7 +365,7 @@ async function rejectUnauthorizedSignature(input: {
 		waitUntil: input.waitUntil,
 	})
 	return unauthorizedSignatureResponse()
-}
+})
 
 function dispatchUnavailableResponse() {
 	return jsonResponse(
@@ -368,14 +384,17 @@ function waitUntilFrom(ctx?: ExecutionContext) {
 	return ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
 }
 
-async function readBodyWithCap(
+const readBodyWithCap = Effect.fn('webhooks.http.readBodyWithCap')(function* (
 	request: Request,
 	maxBytes: number,
-): Promise<
+): Effect.fn.Return<
 	| { ok: true; bytes: Uint8Array }
-	| { ok: false; response: Response; payloadBytes: number }
+	| { ok: false; response: Response; payloadBytes: number },
+	unknown
 > {
-	const read = await readRequestBodyUpTo(request, maxBytes)
+	const read = yield* legacy('worker.readRequestBodyUpTo', () =>
+		readRequestBodyUpTo(request, maxBytes),
+	)
 	if (!read.ok) {
 		return {
 			ok: false,
@@ -384,26 +403,7 @@ async function readBodyWithCap(
 		}
 	}
 	return { ok: true, bytes: read.bytes }
-}
-
-async function runWithTimeout<T>(
-	promise: Promise<T>,
-	timeoutMs: number,
-): Promise<T> {
-	let timeoutId: ReturnType<typeof setTimeout> | undefined
-	try {
-		return await Promise.race([
-			promise,
-			new Promise<T>((_resolve, reject) => {
-				timeoutId = setTimeout(() => {
-					reject(new Error('Webhook sync invocation timed out.'))
-				}, timeoutMs)
-			}),
-		])
-	} finally {
-		if (timeoutId !== undefined) clearTimeout(timeoutId)
-	}
-}
+})
 
 function methodNotAllowedResponse(allow: string) {
 	return jsonResponse(
@@ -418,33 +418,43 @@ function methodNotAllowedResponse(allow: string) {
 	)
 }
 
-async function resolveWebhookChallengeSecret(input: {
+const resolveWebhookChallengeSecret = Effect.fn(
+	'webhooks.http.resolveWebhookChallengeSecret',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	packageId: string
 	baseUrl: string
 	secretName: string
 }) {
-	const resolved = await resolveCredential({
-		env: input.env,
-		orgId: input.userId,
-		actor: null,
-		packageStamp: attestedPackageStamp(input.packageId),
-		baseUrl: input.baseUrl,
-		credential: { use: 'webhook-secret', name: input.secretName },
-	}).catch((error: unknown) => {
-		if (error instanceof PackageSecretAccessDeniedError) return null
-		throw error
-	})
+	const resolved = yield* legacy('credentials.resolveCredential', () =>
+		resolveCredential({
+			env: input.env,
+			orgId: input.userId,
+			actor: null,
+			packageStamp: attestedPackageStamp(input.packageId),
+			baseUrl: input.baseUrl,
+			credential: { use: 'webhook-secret', name: input.secretName },
+		}),
+	).pipe(
+		Effect.catch((error: unknown) => {
+			if (error instanceof PackageSecretAccessDeniedError) {
+				return Effect.succeed(null)
+			}
+			return Effect.fail(error)
+		}),
+	)
 	if (!resolved?.found || !resolved.value) return null
 	return resolved.value
-}
+})
 
-export async function handleWebhookIngressRequest(
+export const handleWebhookIngressRequest = Effect.fn(
+	'webhooks.http.handleWebhookIngressRequest',
+)(function* (
 	request: Request,
 	env: Env,
 	ctx?: ExecutionContext,
-) {
+): Effect.fn.Return<Response, unknown> {
 	const pathname = new URL(request.url).pathname
 	const route = parseWebhookIngressPath(pathname)
 	if (!route) return notFoundResponse()
@@ -452,25 +462,33 @@ export async function handleWebhookIngressRequest(
 		return methodNotAllowedResponse('GET, POST')
 	}
 
-	const receivedAt = new Date().toISOString()
+	const receivedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const waitUntil = waitUntilFrom(ctx)
-	const routeOwner = await findPublicOwnerIdentityByHandle({
-		db: env.APP_DB,
-		handle: route.username,
-	})
+	const routeOwner = yield* legacy(
+		'identity.findPublicOwnerIdentityByHandle',
+		() =>
+			findPublicOwnerIdentityByHandle({
+				db: env.APP_DB,
+				handle: route.username,
+			}),
+	)
 	if (!routeOwner) return notFoundResponse()
 
-	const savedPackage = await resolveSavedPackageRef(env.APP_DB, {
-		userId: routeOwner.ownerId,
-		ref: route.packageKodyId,
-		match: 'slug',
-		followRedirects: true,
-	})
+	const savedPackage = yield* legacy(
+		'package-registry.resolveSavedPackageRef',
+		() =>
+			resolveSavedPackageRef(env.APP_DB, {
+				userId: routeOwner.ownerId,
+				ref: route.packageKodyId,
+				match: 'slug',
+				followRedirects: true,
+			}),
+	)
 	if (!savedPackage) return notFoundResponse()
 
 	// Several URLs may share a declared name; match the path secret to the
 	// endpoint that owns it (current or still-live previous), not the oldest.
-	const matched = await resolveWebhookEndpointForIngress({
+	const matched = yield* resolveWebhookEndpointForIngress({
 		db: env.APP_DB,
 		userId: routeOwner.ownerId,
 		packageId: savedPackage.id,
@@ -482,11 +500,15 @@ export async function handleWebhookIngressRequest(
 	if (!matched) {
 		return notFoundResponse()
 	}
-	const enablementPresence = await getWebhookEnablementPresence({
-		db: env.APP_DB,
-		orgId: routeOwner.ownerId,
-		endpointId: matched.endpoint.id,
-	})
+	const enablementPresence = yield* legacy(
+		'enablements.getWebhookEnablementPresence',
+		() =>
+			getWebhookEnablementPresence({
+				db: env.APP_DB,
+				orgId: routeOwner.ownerId,
+				endpointId: matched.endpoint.id,
+			}),
+	)
 	if (enablementPresence === 'off') {
 		return notFoundResponse()
 	}
@@ -494,25 +516,30 @@ export async function handleWebhookIngressRequest(
 	const secretMatch = matched.secretMatch
 
 	const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
-	let declared
-	try {
-		const loaded = await loadPackageManifestBySourceId({
-			env,
-			baseUrl,
-			userId: routeOwner.ownerId,
-			sourceId: savedPackage.sourceId,
-		})
-		declared = listPackageWebhooks(loaded.manifest).find(
-			(webhook) => webhook.name === route.webhookName,
-		)
-	} catch {
-		declared = undefined
-	}
+	const declared = yield* legacy(
+		'package-registry.loadPackageManifestBySourceId',
+		() =>
+			loadPackageManifestBySourceId({
+				env,
+				baseUrl,
+				userId: routeOwner.ownerId,
+				sourceId: savedPackage.sourceId,
+			}),
+	).pipe(
+		Effect.map((loaded) =>
+			listPackageWebhooks(loaded.manifest).find(
+				(webhook) => webhook.name === route.webhookName,
+			),
+		),
+		Effect.catch(() => Effect.succeed(undefined)),
+	)
 
-	const rateLimit = await checkRateLimit(
-		env.APP_DB,
-		`webhook:user:${liveEndpoint.userId}:endpoint:${liveEndpoint.id}`,
-		webhookRateLimitConfigFor(declared?.rateLimitPerMinute),
+	const rateLimit = yield* legacy('app.checkRateLimit', () =>
+		checkRateLimit(
+			env.APP_DB,
+			`webhook:user:${liveEndpoint.userId}:endpoint:${liveEndpoint.id}`,
+			webhookRateLimitConfigFor(declared?.rateLimitPerMinute),
+		),
 	)
 	if (!rateLimit.allowed) {
 		return rateLimitedResponse(rateLimit.retryAfterSeconds ?? 60)
@@ -522,7 +549,7 @@ export async function handleWebhookIngressRequest(
 	// Rate-limit first so a minted-but-undeclared URL cannot flush delivery
 	// history without bound.
 	if (!declared) {
-		await recordWebhookDelivery({
+		yield* recordWebhookDelivery({
 			env,
 			endpoint: liveEndpoint,
 			kodyId: savedPackage.kodyId,
@@ -545,7 +572,7 @@ export async function handleWebhookIngressRequest(
 			secretName,
 		})
 
-	async function rejectAccountStateWithoutDelivery(input: {
+	function rejectAccountStateWithoutDelivery(input: {
 		httpStatus: number
 		code: string
 		message: string
@@ -562,23 +589,34 @@ export async function handleWebhookIngressRequest(
 		)
 	}
 
-	async function assertOwnerAllowsChallenge(): Promise<Response | null> {
-		try {
-			await assertAccountWritable(env, liveEndpoint.userId)
-		} catch (error) {
-			if (!(error instanceof AccountDeletionInProgressError)) throw error
-			return rejectAccountStateWithoutDelivery({
-				httpStatus: 409,
-				code: 'account_deleting',
-				message: error.message,
-			})
-		}
-		if (
-			await isAccountSuspended({
+	const assertOwnerAllowsChallenge = Effect.fn(
+		'webhooks.http.assertOwnerAllowsChallenge',
+	)(function* (): Effect.fn.Return<Response | null, unknown> {
+		const deletionBlock = yield* legacy('account.assertAccountWritable', () =>
+			assertAccountWritable(env, liveEndpoint.userId),
+		).pipe(
+			Effect.as(null as Response | null),
+			Effect.catch((error) => {
+				if (!(error instanceof AccountDeletionInProgressError)) {
+					return Effect.fail(error)
+				}
+				return Effect.succeed(
+					rejectAccountStateWithoutDelivery({
+						httpStatus: 409,
+						code: 'account_deleting',
+						message: error.message,
+					}),
+				)
+			}),
+		)
+		if (deletionBlock) return deletionBlock
+		const suspended = yield* legacy('account.isAccountSuspended', () =>
+			isAccountSuspended({
 				db: env.APP_DB,
 				stableUserId: liveEndpoint.userId,
-			})
-		) {
+			}),
+		)
+		if (suspended) {
 			return rejectAccountStateWithoutDelivery({
 				httpStatus: 403,
 				code: accountSuspendedErrorCode,
@@ -586,15 +624,15 @@ export async function handleWebhookIngressRequest(
 			})
 		}
 		return null
-	}
+	})
 
 	// Subscription challenges are answered by the platform only — never invoke
 	// package code, never record delivery history, never mutate kody state.
 	// Account-state rejects for challenge probes also skip delivery history.
 	if (declared.challenge && request.method === 'GET') {
-		const accountBlock = await assertOwnerAllowsChallenge()
+		const accountBlock = yield* assertOwnerAllowsChallenge()
 		if (accountBlock) return accountBlock
-		const challengeResult = await handleWebhookSubscriptionChallenge({
+		const challengeResult = yield* handleWebhookSubscriptionChallenge({
 			request,
 			challenge: declared.challenge,
 			resolveSecret: resolveChallengeSecret,
@@ -610,9 +648,9 @@ export async function handleWebhookIngressRequest(
 		)
 	}
 
-	const bodyResult = await readBodyWithCap(request, webhookMaxPayloadBytes)
+	const bodyResult = yield* readBodyWithCap(request, webhookMaxPayloadBytes)
 	if (!bodyResult.ok) {
-		await recordWebhookDelivery({
+		yield* recordWebhookDelivery({
 			env,
 			endpoint: liveEndpoint,
 			kodyId: savedPackage.kodyId,
@@ -633,53 +671,62 @@ export async function handleWebhookIngressRequest(
 	const bodyText = new TextDecoder().decode(bodyBytes)
 
 	if (declared.challenge && webhookChallengeAllowsPost(declared.challenge)) {
-		const challengeResult = await handleWebhookSubscriptionChallenge({
+		const challengeResult = yield* handleWebhookSubscriptionChallenge({
 			request,
 			challenge: declared.challenge,
 			resolveSecret: resolveChallengeSecret,
 			bodyText,
 		})
 		if (challengeResult.kind === 'respond') {
-			const accountBlock = await assertOwnerAllowsChallenge()
+			const accountBlock = yield* assertOwnerAllowsChallenge()
 			if (accountBlock) return accountBlock
 			return challengeResult.response
 		}
 	}
 
-	try {
-		await assertAccountWritable(env, liveEndpoint.userId)
-	} catch (error) {
-		if (!(error instanceof AccountDeletionInProgressError)) throw error
-		await recordWebhookDelivery({
-			env,
-			endpoint: liveEndpoint,
-			kodyId: savedPackage.kodyId,
-			outcome: 'rejected',
-			httpStatus: 409,
-			error: 'account_deleting',
-			payloadBytes: bodyBytes.byteLength,
-			startedAt: receivedAt,
-			waitUntil,
-		})
-		return jsonResponse(
-			{
-				ok: false,
-				error: {
-					code: 'account_deleting',
-					message: error.message,
-				},
-			},
-			{ status: 409 },
-		)
-	}
+	const deletingResponse = yield* legacy('account.assertAccountWritable', () =>
+		assertAccountWritable(env, liveEndpoint.userId),
+	).pipe(
+		Effect.as(null as Response | null),
+		Effect.catch((error) => {
+			if (!(error instanceof AccountDeletionInProgressError)) {
+				return Effect.fail(error)
+			}
+			return Effect.gen(function* () {
+				yield* recordWebhookDelivery({
+					env,
+					endpoint: liveEndpoint,
+					kodyId: savedPackage.kodyId,
+					outcome: 'rejected',
+					httpStatus: 409,
+					error: 'account_deleting',
+					payloadBytes: bodyBytes.byteLength,
+					startedAt: receivedAt,
+					waitUntil,
+				})
+				return jsonResponse(
+					{
+						ok: false,
+						error: {
+							code: 'account_deleting',
+							message: error.message,
+						},
+					},
+					{ status: 409 },
+				)
+			})
+		}),
+	)
+	if (deletingResponse) return deletingResponse
 
-	if (
-		await isAccountSuspended({
+	const suspended = yield* legacy('account.isAccountSuspended', () =>
+		isAccountSuspended({
 			db: env.APP_DB,
 			stableUserId: liveEndpoint.userId,
-		})
-	) {
-		await recordWebhookDelivery({
+		}),
+	)
+	if (suspended) {
+		yield* recordWebhookDelivery({
 			env,
 			endpoint: liveEndpoint,
 			kodyId: savedPackage.kodyId,
@@ -717,14 +764,14 @@ export async function handleWebhookIngressRequest(
 	if (declared.replay?.timestampHeader) {
 		const timestampFormat = declared.replay.timestampFormat
 		if (!timestampFormat) {
-			return rejectUnauthorized('invalid_timestamp')
+			return yield* rejectUnauthorized('invalid_timestamp')
 		}
 		const parsedTimestamp = parseWebhookReplayTimestamp({
 			headerValue: request.headers.get(declared.replay.timestampHeader),
 			format: timestampFormat,
 		})
 		if (!parsedTimestamp.ok) {
-			return rejectUnauthorized(
+			return yield* rejectUnauthorized(
 				parsedTimestamp.reason === 'missing'
 					? 'missing_timestamp'
 					: 'invalid_timestamp',
@@ -739,7 +786,7 @@ export async function handleWebhookIngressRequest(
 				toleranceSeconds,
 			})
 		) {
-			return rejectUnauthorized('timestamp_outside_tolerance')
+			return yield* rejectUnauthorized('timestamp_outside_tolerance')
 		}
 		replayTimestampToken = parsedTimestamp.timestampToken
 	}
@@ -748,7 +795,7 @@ export async function handleWebhookIngressRequest(
 		? request.headers.get(declared.replay.deliveryIdHeader)?.trim()
 		: undefined
 	if (declared.replay?.deliveryIdHeader && !replayDeliveryId) {
-		return rejectUnauthorized('missing_delivery_id')
+		return yield* rejectUnauthorized('missing_delivery_id')
 	}
 
 	// A declared HMAC scheme never falls back to URL-secret-only auth.
@@ -772,31 +819,29 @@ export async function handleWebhookIngressRequest(
 		const headerName = verification.header
 		const provided = request.headers.get(headerName)
 		if (!provided) {
-			return rejectUnauthorized('missing_signature')
+			return yield* rejectUnauthorized('missing_signature')
 		}
-		let hmacSecrets: Array<WebhookHmacVerificationSecret>
-		let previousHmacSecretEncrypted: string | null = null
-		try {
-			const resolved = await resolveWebhookHmacVerificationSecrets({
-				env,
-				userId: liveEndpoint.userId,
-				endpoint: liveEndpoint,
-				verification,
-			})
-			hmacSecrets = resolved.secrets
-			previousHmacSecretEncrypted = resolved.previousHmacSecretEncrypted
-		} catch {
-			return rejectUnauthorized(
+		const resolvedSecrets = yield* resolveWebhookHmacVerificationSecrets({
+			env,
+			userId: liveEndpoint.userId,
+			endpoint: liveEndpoint,
+			verification,
+		}).pipe(Effect.catch(() => Effect.succeed(null)))
+		if (!resolvedSecrets) {
+			return yield* rejectUnauthorized(
 				verification.secretName
 					? `verification_secret_missing:${verification.secretName}`
 					: 'verification_secret_missing:package_owned_hmac',
 			)
 		}
+		const hmacSecrets = resolvedSecrets.secrets
+		const previousHmacSecretEncrypted =
+			resolvedSecrets.previousHmacSecretEncrypted
 		const signedPayload = verification.signedPayload ?? 'body'
 		let hmacPayload = bodyBuffer
 		if (signedPayload === 'timestamp.body') {
 			if (!replayTimestampToken) {
-				return rejectUnauthorized('invalid_timestamp')
+				return yield* rejectUnauthorized('invalid_timestamp')
 			}
 			hmacPayload = buildWebhookTimestampBodyPayload({
 				timestampToken: replayTimestampToken,
@@ -809,13 +854,13 @@ export async function handleWebhookIngressRequest(
 			timestampHeader: declared.replay?.timestampHeader,
 			timestampFormat: declared.replay?.timestampFormat,
 		})
-		let matched: WebhookHmacVerificationSecret | null = null
+		let matchedSecret: WebhookHmacVerificationSecret | null = null
 		for (const secret of hmacSecrets) {
 			if (verification.profile === 'standard-webhooks') {
 				if (
 					replayDeliveryId &&
 					replayTimestampToken &&
-					(await verifyStandardWebhookSignature({
+					(yield* verifyStandardWebhookSignature({
 						secret: secret.value,
 						deliveryId: replayDeliveryId,
 						timestampToken: replayTimestampToken,
@@ -823,14 +868,14 @@ export async function handleWebhookIngressRequest(
 						provided,
 					}))
 				) {
-					matched = secret
+					matchedSecret = secret
 					break
 				}
 				continue
 			}
 			for (const candidate of providedValues) {
 				if (
-					await verifyWebhookHmacSignature({
+					yield* verifyWebhookHmacSignature({
 						algorithm: verification.type,
 						secret: secret.value,
 						body: hmacPayload,
@@ -839,22 +884,25 @@ export async function handleWebhookIngressRequest(
 						provided: candidate,
 					})
 				) {
-					matched = secret
+					matchedSecret = secret
 					break
 				}
 			}
-			if (matched) break
+			if (matchedSecret) break
 		}
-		if (!matched) {
-			return rejectUnauthorized('invalid_signature')
+		if (!matchedSecret) {
+			return yield* rejectUnauthorized('invalid_signature')
 		}
-		if (matched.source === 'stored' && hmacSecrets[0]?.source === 'declared') {
+		if (
+			matchedSecret.source === 'stored' &&
+			hmacSecrets[0]?.source === 'declared'
+		) {
 			console.warn('webhook-signature-matched-stored-secret-not-declared', {
 				endpointId: liveEndpoint.id,
 				secretName: verification.secretName,
 			})
 		}
-		matchedHmacSource = matched.source
+		matchedHmacSource = matchedSecret.source
 		observedPreviousHmacCiphertext = previousHmacSecretEncrypted
 	}
 
@@ -882,7 +930,7 @@ export async function handleWebhookIngressRequest(
 			? resolveWebhookParamsModeFirstArg(requestParams.request.json)
 			: null
 	if (paramsMode && !paramsMode.ok) {
-		await recordWebhookDelivery({
+		yield* recordWebhookDelivery({
 			env,
 			endpoint: liveEndpoint,
 			kodyId: savedPackage.kodyId,
@@ -911,25 +959,13 @@ export async function handleWebhookIngressRequest(
 	const idempotencyKey = callerIdempotencyKey
 		? callerIdempotencyKey
 		: providerDeliveryId
-			? await buildWebhookDeliveryIdempotencyKey({
+			? yield* buildWebhookDeliveryIdempotencyKey({
 					userId: liveEndpoint.userId,
 					packageId: liveEndpoint.packageId,
 					webhookName: liveEndpoint.webhookName,
 					deliveryId: providerDeliveryId,
 				})
 			: `webhook:${liveEndpoint.id}:${deliveryId}`
-	// Delivery-id keys identify the event, not the HTTP attempt. Provider
-	// retries change `receivedAt` and often headers; the same delivery id is
-	// still that event even when body bytes differ. Matching the ledger by
-	// key alone (`idempotencyParamsHash: 'ignore'`) returns the original
-	// acknowledgement instead of hashing those volatile fields. A different
-	// delivery id cannot reuse another event's ack because the key already
-	// binds userId + packageId + webhookName + deliveryId.
-	//
-	// Caller Idempotency-Key (and params-mode JSON idempotencyKey) use the
-	// standard include-hash ledger: same key + same payload replays; a
-	// different payload is 409. Request-mode caller keys hash the JSON body
-	// (not the envelope) so receivedAt does not break retries.
 	const idempotencyParamsHash = providerDeliveryId
 		? ('ignore' as const)
 		: undefined
@@ -944,14 +980,16 @@ export async function handleWebhookIngressRequest(
 	if (declared.responseMode === 'ack') {
 		// Ack mode answers before the queue consumer runs, so the sender learns
 		// here that nothing will run. The consumer checks again.
-		const plan = await planEnablementRuns({
-			env,
-			orgId: liveEndpoint.userId,
-			packageId: liveEndpoint.packageId,
-			trigger: { kind: 'webhook', instanceId: liveEndpoint.id },
-		})
+		const plan = yield* legacy('enablements.planEnablementRuns', () =>
+			planEnablementRuns({
+				env,
+				orgId: liveEndpoint.userId,
+				packageId: liveEndpoint.packageId,
+				trigger: { kind: 'webhook', instanceId: liveEndpoint.id },
+			}),
+		)
 		if (plan.runs.length === 0) {
-			await recordWebhookDelivery({
+			yield* recordWebhookDelivery({
 				env,
 				endpoint: liveEndpoint,
 				kodyId: savedPackage.kodyId,
@@ -963,7 +1001,7 @@ export async function handleWebhookIngressRequest(
 				waitUntil,
 			})
 			return enablementNotOnResponse(
-				await describeWebhookNotOn({
+				yield* describeWebhookNotOn({
 					env,
 					baseUrl,
 					endpoint: liveEndpoint,
@@ -996,38 +1034,46 @@ export async function handleWebhookIngressRequest(
 			getWebhookDispatchQueueMessageBytes(message) >
 			webhookDispatchQueueMessageMaxBytes
 		) {
-			try {
-				const payloadKvKey = await storeWebhookDispatchPayload({
-					kv: env.BUNDLE_ARTIFACTS_KV,
-					userId: liveEndpoint.userId,
-					deliveryId,
-					body: bodyText,
-				})
-				message = withSpilledWebhookDispatchPayload(message, payloadKvKey)
-			} catch (error) {
-				console.error('webhook-dispatch-payload-store-failed', {
-					endpointId: liveEndpoint.id,
-					error,
-				})
-				return dispatchUnavailableResponse()
-			}
+			const spilledKey = yield* storeWebhookDispatchPayload({
+				kv: env.BUNDLE_ARTIFACTS_KV,
+				userId: liveEndpoint.userId,
+				deliveryId,
+				body: bodyText,
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.error('webhook-dispatch-payload-store-failed', {
+							endpointId: liveEndpoint.id,
+							error,
+						})
+						return null
+					}),
+				),
+			)
+			if (!spilledKey) return dispatchUnavailableResponse()
+			message = withSpilledWebhookDispatchPayload(message, spilledKey)
 		}
 		if (
 			getWebhookDispatchQueueMessageBytes(message) >
 			webhookDispatchQueueMessageMaxBytes
 		) {
 			if (message.payloadKvKey) {
-				await deleteWebhookDispatchPayload({
+				const key = message.payloadKvKey
+				yield* deleteWebhookDispatchPayload({
 					kv: env.BUNDLE_ARTIFACTS_KV,
-					key: message.payloadKvKey,
-				}).catch((error) => {
-					console.error('webhook-dispatch-payload-delete-failed', {
-						endpointId: liveEndpoint.id,
-						error,
-					})
-				})
+					key,
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							console.error('webhook-dispatch-payload-delete-failed', {
+								endpointId: liveEndpoint.id,
+								error,
+							})
+						}),
+					),
+				)
 			}
-			await recordWebhookDelivery({
+			yield* recordWebhookDelivery({
 				env,
 				endpoint: liveEndpoint,
 				kodyId: savedPackage.kodyId,
@@ -1050,7 +1096,7 @@ export async function handleWebhookIngressRequest(
 		}
 		// The row exists before the 202 so an accepted delivery is never
 		// invisible, even when its consumer is killed before it records.
-		const accepted = await markAckWebhookDelivery({
+		const accepted = yield* markAckWebhookDelivery({
 			env,
 			delivery: ackDelivery,
 			state: 'accepted',
@@ -1059,15 +1105,20 @@ export async function handleWebhookIngressRequest(
 		})
 		if (!accepted) {
 			if (message.payloadKvKey) {
-				await deleteWebhookDispatchPayload({
+				const key = message.payloadKvKey
+				yield* deleteWebhookDispatchPayload({
 					kv: env.BUNDLE_ARTIFACTS_KV,
-					key: message.payloadKvKey,
-				}).catch((error) => {
-					console.error('webhook-dispatch-payload-delete-failed', {
-						endpointId: liveEndpoint.id,
-						error,
-					})
-				})
+					key,
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							console.error('webhook-dispatch-payload-delete-failed', {
+								endpointId: liveEndpoint.id,
+								error,
+							})
+						}),
+					),
+				)
 			}
 			console.error('webhook-dispatch-accept-record-failed', {
 				endpointId: liveEndpoint.id,
@@ -1075,47 +1126,56 @@ export async function handleWebhookIngressRequest(
 			})
 			return dispatchUnavailableResponse()
 		}
-		try {
-			await enqueueWebhookDispatch({
-				queue: env.WEBHOOK_DISPATCH_QUEUE,
-				message,
-			})
-		} catch (error) {
-			await recordWebhookDelivery({
-				env,
-				endpoint: liveEndpoint,
-				kodyId: savedPackage.kodyId,
-				outcome: 'failed',
-				httpStatus: 503,
-				error: 'dispatch_unavailable',
-				payloadBytes: bodyBytes.byteLength,
-				invocationId: deliveryId,
-				startedAt: receivedAt,
-				waitUntil,
-			})
-			if (message.payloadKvKey) {
-				await deleteWebhookDispatchPayload({
-					kv: env.BUNDLE_ARTIFACTS_KV,
-					key: message.payloadKvKey,
-				}).catch((error) => {
-					console.error('webhook-dispatch-payload-delete-failed', {
+		const enqueued = yield* enqueueWebhookDispatch({
+			queue: env.WEBHOOK_DISPATCH_QUEUE,
+			message,
+		}).pipe(
+			Effect.as(true),
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					yield* recordWebhookDelivery({
+						env,
+						endpoint: liveEndpoint,
+						kodyId: savedPackage.kodyId,
+						outcome: 'failed',
+						httpStatus: 503,
+						error: 'dispatch_unavailable',
+						payloadBytes: bodyBytes.byteLength,
+						invocationId: deliveryId,
+						startedAt: receivedAt,
+						waitUntil,
+					})
+					if (message.payloadKvKey) {
+						const key = message.payloadKvKey
+						yield* deleteWebhookDispatchPayload({
+							kv: env.BUNDLE_ARTIFACTS_KV,
+							key,
+						}).pipe(
+							Effect.catch((deleteError) =>
+								Effect.sync(() => {
+									console.error('webhook-dispatch-payload-delete-failed', {
+										endpointId: liveEndpoint.id,
+										error: deleteError,
+									})
+								}),
+							),
+						)
+					}
+					console.error('webhook-dispatch-enqueue-failed', {
 						endpointId: liveEndpoint.id,
 						error,
 					})
-				})
-			}
-			console.error('webhook-dispatch-enqueue-failed', {
-				endpointId: liveEndpoint.id,
-				error,
-			})
-			return dispatchUnavailableResponse()
-		}
-		await retirePreviousWebhookUrlIfConfirmed({
+					return false
+				}),
+			),
+		)
+		if (!enqueued) return dispatchUnavailableResponse()
+		yield* retirePreviousWebhookUrlIfConfirmed({
 			env,
 			endpoint: liveEndpoint,
 			secretMatch,
 		})
-		await retirePreviousWebhookHmacIfConfirmed({
+		yield* retirePreviousWebhookHmacIfConfirmed({
 			env,
 			endpoint: liveEndpoint,
 			matchedSource: matchedHmacSource,
@@ -1124,29 +1184,32 @@ export async function handleWebhookIngressRequest(
 		return jsonResponse({ ok: true }, { status: 202 })
 	}
 
-	try {
-		await retirePreviousWebhookUrlIfConfirmed({
+	return yield* Effect.gen(function* () {
+		yield* retirePreviousWebhookUrlIfConfirmed({
 			env,
 			endpoint: liveEndpoint,
 			secretMatch,
 		})
-		const response = await runWithTimeout(
-			dispatchWebhookInvocation({
-				env,
-				baseUrl,
-				endpoint: liveEndpoint,
-				packageKodyId: savedPackage.kodyId,
-				exportName: declared.exportName,
-				params: exportParams,
-				idempotencyKey,
-				claimOwner: deliveryId,
-				...(idempotencyParamsHash ? { idempotencyParamsHash } : {}),
-				...(idempotencyHashParams ? { idempotencyHashParams } : {}),
+		const response = yield* dispatchWebhookInvocation({
+			env,
+			baseUrl,
+			endpoint: liveEndpoint,
+			packageKodyId: savedPackage.kodyId,
+			exportName: declared.exportName,
+			params: exportParams,
+			idempotencyKey,
+			claimOwner: deliveryId,
+			...(idempotencyParamsHash ? { idempotencyParamsHash } : {}),
+			...(idempotencyHashParams ? { idempotencyHashParams } : {}),
+		}).pipe(
+			Effect.timeoutOrElse({
+				duration: Duration.millis(webhookSyncInvocationTimeoutMs),
+				orElse: () =>
+					Effect.fail(new Error('Webhook sync invocation timed out.')),
 			}),
-			webhookSyncInvocationTimeoutMs,
 		)
 		if (response.status === 409) {
-			await recordWebhookDelivery({
+			yield* recordWebhookDelivery({
 				env,
 				endpoint: liveEndpoint,
 				kodyId: savedPackage.kodyId,
@@ -1167,7 +1230,7 @@ export async function handleWebhookIngressRequest(
 		const placementRefusal = ok
 			? null
 			: readCredentialPlacementRefusalFromInvocationBody(response.body)
-		const deliveryRun = await recordWebhookDelivery({
+		const deliveryRun = yield* recordWebhookDelivery({
 			env,
 			endpoint: liveEndpoint,
 			kodyId: savedPackage.kodyId,
@@ -1201,36 +1264,40 @@ export async function handleWebhookIngressRequest(
 		// Sync: retire only after a successful invocation. A 409/502/timeout
 		// must leave previous_* so providers still retrying the old key keep
 		// working for the rest of the grace window.
-		await retirePreviousWebhookHmacIfConfirmed({
+		yield* retirePreviousWebhookHmacIfConfirmed({
 			env,
 			endpoint: liveEndpoint,
 			matchedSource: matchedHmacSource,
 			previousHmacSecretEncrypted: observedPreviousHmacCiphertext,
 		})
 		return jsonResponse(response.body, { status: response.status })
-	} catch (error) {
-		const deliveryRun = await recordWebhookDelivery({
-			env,
-			endpoint: liveEndpoint,
-			kodyId: savedPackage.kodyId,
-			outcome: 'failed',
-			httpStatus: 502,
-			error: error instanceof Error ? error.message : 'invocation_failed',
-			payloadBytes: bodyBytes.byteLength,
-			invocationId: deliveryId,
-			startedAt: receivedAt,
-			waitUntil,
-		})
-		return jsonResponse(
-			{
-				ok: false,
-				error: invocationFailedWebhookError,
-				...webhookRunReference(deliveryRun),
-			},
-			{ status: 502 },
-		)
-	}
-}
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.gen(function* () {
+				const deliveryRun = yield* recordWebhookDelivery({
+					env,
+					endpoint: liveEndpoint,
+					kodyId: savedPackage.kodyId,
+					outcome: 'failed',
+					httpStatus: 502,
+					error: error instanceof Error ? error.message : 'invocation_failed',
+					payloadBytes: bodyBytes.byteLength,
+					invocationId: deliveryId,
+					startedAt: receivedAt,
+					waitUntil,
+				})
+				return jsonResponse(
+					{
+						ok: false,
+						error: invocationFailedWebhookError,
+						...webhookRunReference(deliveryRun),
+					},
+					{ status: 502 },
+				)
+			}),
+		),
+	)
+})
 
 const invocationFailedWebhookError = {
 	code: 'invocation_failed',

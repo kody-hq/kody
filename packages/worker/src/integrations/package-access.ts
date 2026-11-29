@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { readSignupOrgSlug } from '#worker/orgs/signup-org-slug.ts'
 import { buildIntegrationAccountUrl } from './account-identity.ts'
@@ -61,7 +63,9 @@ export function createIntegrationExecuteAccessDeniedMessage(input: {
  * execute (no packageId) is denied. Unlike user secrets, self-authored
  * packages do not auto-pass.
  */
-export async function assertCanUseIntegration(input: {
+export const assertCanUseIntegration = Effect.fn(
+	'integrations.package-access.assertCanUseIntegration',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	baseUrl: string
 	userId: string
@@ -69,8 +73,8 @@ export async function assertCanUseIntegration(input: {
 	packageId?: string | null
 	packageKodyId?: string | null
 	orgSlug?: string
-}): Promise<void> {
-	const joined = await getJoinedIntegrationByName({
+}) {
+	const joined = yield* getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
@@ -80,27 +84,34 @@ export async function assertCanUseIntegration(input: {
 	if (usageMode === 'any') return
 	const packageId = input.packageId?.trim() ?? ''
 	if (!packageId) {
-		throw new IntegrationPackageAccessDeniedError(
-			createIntegrationExecuteAccessDeniedMessage({
-				integrationName: joined.connection.name,
-			}),
+		return yield* Effect.fail(
+			new IntegrationPackageAccessDeniedError(
+				createIntegrationExecuteAccessDeniedMessage({
+					integrationName: joined.connection.name,
+				}),
+			),
 		)
 	}
 	if (joined.connection.allowedPackageIds.includes(packageId)) return
+	const orgSlug =
+		input.orgSlug ??
+		(yield* legacy('orgs.readSignupOrgSlug', () =>
+			readSignupOrgSlug(input.env.APP_DB, input.userId),
+		))
 	const approvalUrl = buildIntegrationPackageApprovalUrl({
 		baseUrl: input.baseUrl,
-		orgSlug:
-			input.orgSlug ??
-			(await readSignupOrgSlug(input.env.APP_DB, input.userId)),
+		orgSlug,
 		name: joined.connection.name,
 		packageId,
 		kodyId: input.packageKodyId,
 	})
-	throw new IntegrationPackageAccessDeniedError(
-		createIntegrationPackageAccessDeniedMessage({
-			integrationName: joined.connection.name,
-			packageName: input.packageKodyId?.trim() || packageId,
-			approvalUrl,
-		}),
+	return yield* Effect.fail(
+		new IntegrationPackageAccessDeniedError(
+			createIntegrationPackageAccessDeniedMessage({
+				integrationName: joined.connection.name,
+				packageName: input.packageKodyId?.trim() || packageId,
+				approvalUrl,
+			}),
+		),
 	)
-}
+})

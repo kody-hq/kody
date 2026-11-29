@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi, type Mock } from 'vitest'
 import {
@@ -9,9 +10,9 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import {
-	applyWebhookUrlForUser,
-	mintWebhookUrlForUser,
-	revealWebhookUrlForWebsite,
+	applyWebhookUrlForUser as applyWebhookUrlForUserEffect,
+	mintWebhookUrlForUser as mintWebhookUrlForUserEffect,
+	revealWebhookUrlForWebsite as revealWebhookUrlForWebsiteEffect,
 } from './service.ts'
 import { parseWebhookUrlHandle } from './handle.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
@@ -24,7 +25,20 @@ import {
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
-import { hashWebhookUrlSecret } from './crypto.ts'
+import { hashWebhookUrlSecret as hashWebhookUrlSecretEffect } from './crypto.ts'
+
+const applyWebhookUrlForUser = (
+	...args: Parameters<typeof applyWebhookUrlForUserEffect>
+) => Effect.runPromise(applyWebhookUrlForUserEffect(...args))
+const mintWebhookUrlForUser = (
+	...args: Parameters<typeof mintWebhookUrlForUserEffect>
+) => Effect.runPromise(mintWebhookUrlForUserEffect(...args))
+const revealWebhookUrlForWebsite = (
+	...args: Parameters<typeof revealWebhookUrlForWebsiteEffect>
+) => Effect.runPromise(revealWebhookUrlForWebsiteEffect(...args))
+const hashWebhookUrlSecret = (
+	...args: Parameters<typeof hashWebhookUrlSecretEffect>
+) => Effect.runPromise(hashWebhookUrlSecretEffect(...args))
 const integrationMocks = vi.hoisted(() => ({
 	getJoinedIntegration: vi.fn(),
 	resolveIntegrationAccessToken: vi.fn(),
@@ -42,7 +56,11 @@ vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
 
 vi.mock('#worker/integrations/service.ts', () => ({
 	getJoinedIntegration: (...args: Array<unknown>) =>
-		integrationMocks.getJoinedIntegration(...args),
+		Effect.tryPromise({
+			try: () =>
+				Promise.resolve(integrationMocks.getJoinedIntegration(...args)),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/integrations/credentials.ts', () => ({

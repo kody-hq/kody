@@ -1,4 +1,4 @@
-import { mapWithConcurrency } from '#worker/concurrency.ts'
+import * as Effect from 'effect/Effect'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	listWebhookOwners,
@@ -49,42 +49,45 @@ export type WebhookRejectionReport = {
  * `since`, per endpoint and per owner. Read-only: it fans out over every
  * owner's RunLog, so it is an admin investigation tool, not a hot path.
  */
-export async function buildWebhookRejectionReport(input: {
+export const buildWebhookRejectionReport = Effect.fn(
+	'webhooks.rejection-report.buildWebhookRejectionReport',
+)(function* (input: {
 	env: Env
 	since: string
 	until?: string | null
 	httpStatus: number
 	error?: string | null
-}): Promise<WebhookRejectionReport> {
+}): Effect.fn.Return<WebhookRejectionReport, unknown> {
 	// RunLog and the window filter compare UTC strings lexically.
 	const since = new Date(input.since).toISOString()
 	const until = input.until ? new Date(input.until).toISOString() : null
 	const error = input.error ?? null
-	const owners = await listWebhookOwners({
+	const owners = yield* listWebhookOwners({
 		db: input.env.APP_DB,
 		scope: 'all',
 	})
-	const scans = await mapWithConcurrency(
+	const scans = yield* Effect.forEach(
 		owners,
-		webhookOwnerScanConcurrency,
-		async (owner) => {
-			try {
-				// Push `until` into RunLog so older windows do not spend the
-				// page budget on newer runs (pages are newest-first).
-				const result = await readWebhookDeliveries({
-					env: input.env,
-					ownerId: owner.ownerId,
-					filter: { since, until },
-				})
-				return { owner, ...result, failed: false }
-			} catch (cause) {
-				console.warn('webhook-rejection-report-owner-failed', {
-					ownerId: owner.ownerId,
-					error: cause,
-				})
-				return { owner, deliveries: [], truncated: false, failed: true }
-			}
-		},
+		(owner) =>
+			// Push `until` into RunLog so older windows do not spend the
+			// page budget on newer runs (pages are newest-first).
+			readWebhookDeliveries({
+				env: input.env,
+				ownerId: owner.ownerId,
+				filter: { since, until },
+			}).pipe(
+				Effect.map((result) => ({ owner, ...result, failed: false })),
+				Effect.catch((cause) =>
+					Effect.sync(() => {
+						console.warn('webhook-rejection-report-owner-failed', {
+							ownerId: owner.ownerId,
+							error: cause,
+						})
+						return { owner, deliveries: [], truncated: false, failed: true }
+					}),
+				),
+			),
+		{ concurrency: webhookOwnerScanConcurrency },
 	)
 
 	const endpoints: Array<WebhookRejectionEndpoint> = []
@@ -138,7 +141,7 @@ export async function buildWebhookRejectionReport(input: {
 		owners: ownerRows,
 		endpoints,
 	}
-}
+})
 
 export function tallyOwnerRejections(input: {
 	owner: WebhookOwner

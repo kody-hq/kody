@@ -109,7 +109,7 @@ export function isWebhookPreviousUrlLive(
 		previousUrlSecretHash: string | null
 		previousUrlSecretExpiresAt: string | null
 	},
-	now: Date | string = new Date(),
+	now: Date | string,
 ) {
 	if (!endpoint.previousUrlSecretHash || !endpoint.previousUrlSecretExpiresAt) {
 		return false
@@ -123,7 +123,7 @@ export function isWebhookPreviousHmacLive(
 		previousHmacSecretEncrypted: string | null
 		previousHmacSecretExpiresAt: string | null
 	},
-	now: Date | string = new Date(),
+	now: Date | string,
 ) {
 	if (
 		!endpoint.previousHmacSecretEncrypted ||

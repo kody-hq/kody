@@ -1,11 +1,19 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
-	handleWebhookSubscriptionChallenge,
+	handleWebhookSubscriptionChallenge as handleWebhookSubscriptionChallengeEffect,
 	webhookChallengeAllowsGet,
 	webhookChallengeAllowsPost,
 	webhookChallengeMaxParamChars,
 } from './challenge.ts'
-import { computeWebhookHmacSignature } from './crypto.ts'
+import { computeWebhookHmacSignature as computeWebhookHmacSignatureEffect } from './crypto.ts'
+
+const handleWebhookSubscriptionChallenge = (
+	...args: Parameters<typeof handleWebhookSubscriptionChallengeEffect>
+) => Effect.runPromise(handleWebhookSubscriptionChallengeEffect(...args))
+const computeWebhookHmacSignature = (
+	...args: Parameters<typeof computeWebhookHmacSignatureEffect>
+) => Effect.runPromise(computeWebhookHmacSignatureEffect(...args))
 
 async function expectedSlackSignature(input: {
 	timestamp: string

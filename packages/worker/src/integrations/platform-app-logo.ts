@@ -1,3 +1,8 @@
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outbound, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { routes } from '#universal/routes.ts'
 import { processCommunityIcon } from '#worker/community/community-icon.ts'
@@ -55,6 +60,40 @@ export function buildPlatformOauthAppLogoPath(app: {
  * only: it is sanitized, rasterized, and fitted to WebP by the shared icon
  * pipeline, so an active image format is never stored or served.
  */
+function isValidUtf8(bytes: Uint8Array): boolean {
+	let i = 0
+	while (i < bytes.length) {
+		const b0 = bytes[i]!
+		if (b0 <= 0x7f) {
+			i += 1
+		} else if (b0 >= 0xc2 && b0 <= 0xdf) {
+			if (i + 1 >= bytes.length || (bytes[i + 1]! & 0xc0) !== 0x80) return false
+			i += 2
+		} else if (b0 >= 0xe0 && b0 <= 0xef) {
+			if (i + 2 >= bytes.length) return false
+			const b1 = bytes[i + 1]!
+			const b2 = bytes[i + 2]!
+			if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) return false
+			if (b0 === 0xe0 && b1 < 0xa0) return false
+			if (b0 === 0xed && b1 >= 0xa0) return false
+			i += 3
+		} else if (b0 >= 0xf0 && b0 <= 0xf4) {
+			if (i + 3 >= bytes.length) return false
+			const b1 = bytes[i + 1]!
+			const b2 = bytes[i + 2]!
+			const b3 = bytes[i + 3]!
+			if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80)
+				return false
+			if (b0 === 0xf0 && b1 < 0x90) return false
+			if (b0 === 0xf4 && b1 > 0x8f) return false
+			i += 4
+		} else {
+			return false
+		}
+	}
+	return true
+}
+
 export function sniffPlatformOauthAppLogoFormat(
 	bytes: Uint8Array,
 ): 'svg' | 'png' | 'jpeg' | 'webp' | null {
@@ -68,32 +107,34 @@ export function sniffPlatformOauthAppLogoFormat(
 	) {
 		return 'webp'
 	}
-	try {
-		const head = new TextDecoder('utf-8', { fatal: true })
-			.decode(bytes.slice(0, 1024))
-			.trimStart()
-		if (head.startsWith('<')) return 'svg'
-	} catch {
-		return null
-	}
+	const sample = bytes.slice(0, 1024)
+	if (!isValidUtf8(sample)) return null
+	const head = new TextDecoder('utf-8').decode(sample).trimStart()
+	if (head.startsWith('<')) return 'svg'
 	return null
 }
 
-export async function processPlatformOauthAppLogo(
+export const processPlatformOauthAppLogo = Effect.fn(
+	'integrations.platform-app-logo.processPlatformOauthAppLogo',
+)(function* (
 	sourceBytes: Uint8Array,
 	images: ImagesBinding,
-): Promise<ProcessedPlatformOauthAppLogo> {
+): Effect.fn.Return<ProcessedPlatformOauthAppLogo, unknown> {
 	if (
 		sourceBytes.byteLength === 0 ||
 		sourceBytes.byteLength > maxPlatformOauthAppLogoSourceBytes
 	) {
-		throw new Error(
-			`Platform app logos must be between 1 byte and ${maxPlatformOauthAppLogoSourceBytes} bytes.`,
+		return yield* Effect.fail(
+			new Error(
+				`Platform app logos must be between 1 byte and ${maxPlatformOauthAppLogoSourceBytes} bytes.`,
+			),
 		)
 	}
 	const format = sniffPlatformOauthAppLogoFormat(sourceBytes)
 	if (!format) {
-		throw new Error('Platform app logos must be SVG, PNG, JPEG, or WebP.')
+		return yield* Effect.fail(
+			new Error('Platform app logos must be SVG, PNG, JPEG, or WebP.'),
+		)
 	}
 	const path = (
 		{
@@ -103,16 +144,18 @@ export async function processPlatformOauthAppLogo(
 			webp: 'community-icon.webp',
 		} as const
 	)[format]
-	const processed = await processCommunityIcon({
-		path,
-		sourceBytes,
-		images,
-	})
+	const processed = yield* legacy('community.processCommunityIcon', () =>
+		processCommunityIcon({
+			path,
+			sourceBytes,
+			images,
+		}),
+	)
 	return {
 		bytes: processed.bytes,
 		contentType: processed.contentType,
 	}
-}
+})
 
 function extensionForContentType(contentType: PlatformOauthAppLogoContentType) {
 	switch (contentType) {
@@ -129,12 +172,18 @@ function extensionForContentType(contentType: PlatformOauthAppLogoContentType) {
 	}
 }
 
-async function sha256Hex(bytes: Uint8Array) {
-	const copy = new Uint8Array(bytes.byteLength)
-	copy.set(bytes)
-	const digest = await crypto.subtle.digest('SHA-256', copy)
-	return toHex(new Uint8Array(digest))
-}
+const sha256Hex = Effect.fn('integrations.platform-app-logo.sha256Hex')(
+	function* (bytes: Uint8Array) {
+		const copy = new Uint8Array(bytes.byteLength)
+		copy.set(bytes)
+		const digest = yield* outbound(
+			'integrations.platform-app-logo.sha256',
+			() => crypto.subtle.digest('SHA-256', copy),
+			{ timeout: Duration.seconds(5) },
+		)
+		return toHex(new Uint8Array(digest))
+	},
+)
 
 /**
  * Upload (sourceBytes) or clear (null) the operator logo for a platform app.
@@ -142,7 +191,9 @@ async function sha256Hex(bytes: Uint8Array) {
  * COMMUNITY_ASSETS, immutable cache headers, previous asset deleted after a
  * successful column update.
  */
-export async function setPlatformOauthAppLogo(input: {
+export const setPlatformOauthAppLogo = Effect.fn(
+	'integrations.platform-app-logo.setPlatformOauthAppLogo',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	slug: string
@@ -152,68 +203,78 @@ export async function setPlatformOauthAppLogo(input: {
 	 * concurrent ingest cannot be overwritten by a stale lazy refit.
 	 */
 	replaceLogoKey?: string | null
-}): Promise<PlatformOauthApp> {
-	const app = await getPlatformOauthAppBySlug({
+}): Effect.fn.Return<PlatformOauthApp, unknown> {
+	const app = yield* getPlatformOauthAppBySlug({
 		db: input.db,
 		slug: input.slug,
 		includeDisabled: true,
 	})
 	if (!app) {
-		throw new Error(`Platform OAuth app "${input.slug}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`Platform OAuth app "${input.slug}" was not found.`),
+		)
 	}
 	const previousKey = app.logoKey
 
 	let nextKey: string | null = null
 	let nextContentType: PlatformOauthAppLogoContentType | null = null
 	if (input.sourceBytes) {
-		const processed = await processPlatformOauthAppLogo(
+		const processed = yield* processPlatformOauthAppLogo(
 			input.sourceBytes,
 			input.env.IMAGES,
 		)
-		const contentHash = (await sha256Hex(processed.bytes)).slice(0, 16)
-		nextKey = `${platformOauthAppLogoR2KeyPrefix}${app.slug}/${contentHash}.${extensionForContentType(processed.contentType)}`
+		const contentHash = (yield* sha256Hex(processed.bytes)).slice(0, 16)
+		const key = `${platformOauthAppLogoR2KeyPrefix}${app.slug}/${contentHash}.${extensionForContentType(processed.contentType)}`
+		nextKey = key
 		nextContentType = processed.contentType
-		await input.env.COMMUNITY_ASSETS.put(nextKey, processed.bytes, {
-			httpMetadata: {
-				contentType: processed.contentType,
-				cacheControl: platformOauthAppLogoCacheControl,
-			},
-			customMetadata: iconFitCustomMetadata({
-				platformAppSlug: app.slug,
-				contentHash,
+		yield* r2('integrations.platform-app-logo.put', () =>
+			input.env.COMMUNITY_ASSETS.put(key, processed.bytes, {
+				httpMetadata: {
+					contentType: processed.contentType,
+					cacheControl: platformOauthAppLogoCacheControl,
+				},
+				customMetadata: iconFitCustomMetadata({
+					platformAppSlug: app.slug,
+					contentHash,
+				}),
 			}),
-		})
+		)
 	}
 
 	const casLogoKey = input.replaceLogoKey !== undefined
-	const updated = await input.db
-		.prepare(
-			casLogoKey
-				? `UPDATE platform_oauth_apps
+	const nowIso = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const updated = yield* d1('integrations.platform-app-logo.updateRow', () =>
+		input.db
+			.prepare(
+				casLogoKey
+					? `UPDATE platform_oauth_apps
 			SET logo_key = ?, logo_content_type = ?, updated_at = ?
 			WHERE slug = ? AND logo_key IS ?`
-				: `UPDATE platform_oauth_apps
+					: `UPDATE platform_oauth_apps
 			SET logo_key = ?, logo_content_type = ?, updated_at = ?
 			WHERE slug = ?`,
-		)
-		.bind(
-			nextKey,
-			nextContentType,
-			new Date().toISOString(),
-			app.slug,
-			...(casLogoKey ? [input.replaceLogoKey] : []),
-		)
-		.run()
+			)
+			.bind(
+				nextKey,
+				nextContentType,
+				nowIso,
+				app.slug,
+				...(casLogoKey ? [input.replaceLogoKey] : []),
+			)
+			.run(),
+	)
 
 	if ((updated.meta.changes ?? 0) === 0) {
-		const current = await getPlatformOauthAppBySlug({
+		const current = yield* getPlatformOauthAppBySlug({
 			db: input.db,
 			slug: app.slug,
 			includeDisabled: true,
 		})
 		if (!current) {
-			throw new Error(
-				`Platform OAuth app "${app.slug}" disappeared during logo update.`,
+			return yield* Effect.fail(
+				new Error(
+					`Platform OAuth app "${app.slug}" disappeared during logo update.`,
+				),
 			)
 		}
 		// Leave nextKey. A concurrent writer can store the same content hash
@@ -222,51 +283,68 @@ export async function setPlatformOauthAppLogo(input: {
 	}
 
 	if (previousKey && previousKey !== nextKey) {
-		try {
-			await input.env.COMMUNITY_ASSETS.delete(previousKey)
-		} catch (error) {
-			console.error(
-				'platform-oauth-app-logo-previous-delete-failed',
-				previousKey,
-				error,
-			)
-		}
+		yield* r2('integrations.platform-app-logo.deletePrevious', () =>
+			input.env.COMMUNITY_ASSETS.delete(previousKey),
+		).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.error(
+						'platform-oauth-app-logo-previous-delete-failed',
+						previousKey,
+						error,
+					)
+				}),
+			),
+		)
 	}
 
-	const saved = await getPlatformOauthAppBySlug({
+	const saved = yield* getPlatformOauthAppBySlug({
 		db: input.db,
 		slug: app.slug,
 		includeDisabled: true,
 	})
 	if (!saved) {
-		throw new Error(
-			`Platform OAuth app "${app.slug}" disappeared during logo update.`,
+		return yield* Effect.fail(
+			new Error(
+				`Platform OAuth app "${app.slug}" disappeared during logo update.`,
+			),
 		)
 	}
 	return saved
-}
+})
 
 /** Deletes the logo asset when a platform app row is removed. */
-export async function deletePlatformOauthAppLogoAsset(input: {
+export const deletePlatformOauthAppLogoAsset = Effect.fn(
+	'integrations.platform-app-logo.deletePlatformOauthAppLogoAsset',
+)(function* (input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string | null
 }) {
 	if (!input.logoKey) return
 	if (!input.logoKey.startsWith(platformOauthAppLogoR2KeyPrefix)) return
-	try {
-		await input.env.COMMUNITY_ASSETS.delete(input.logoKey)
-	} catch (error) {
-		console.error('platform-oauth-app-logo-delete-failed', input.logoKey, error)
-	}
-}
+	const logoKey = input.logoKey
+	yield* r2('integrations.platform-app-logo.delete', () =>
+		input.env.COMMUNITY_ASSETS.delete(logoKey),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.error('platform-oauth-app-logo-delete-failed', logoKey, error)
+			}),
+		),
+	)
+})
 
-export async function getPlatformOauthAppLogoObject(input: {
+export const getPlatformOauthAppLogoObject = Effect.fn(
+	'integrations.platform-app-logo.getPlatformOauthAppLogoObject',
+)(function* (input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string
-}): Promise<R2ObjectBody | null> {
+}): Effect.fn.Return<R2ObjectBody | null, unknown> {
 	if (!input.logoKey.startsWith(platformOauthAppLogoR2KeyPrefix)) return null
-	return await input.env.COMMUNITY_ASSETS.get(input.logoKey)
-}
+	return yield* r2('integrations.platform-app-logo.get', () =>
+		input.env.COMMUNITY_ASSETS.get(input.logoKey),
+	)
+})
 
 export function servedLogoFromObject(
 	object: R2ObjectBody,
@@ -301,17 +379,19 @@ export function servedFittedLogoFromBytes(input: {
  * Serves the current platform logo, lazily re-fitting assets stored before
  * the ingest pipeline started writing 256px WebP derivatives.
  */
-export async function loadFittedPlatformOauthAppLogo(input: {
+export const loadFittedPlatformOauthAppLogo = Effect.fn(
+	'integrations.platform-app-logo.loadFittedPlatformOauthAppLogo',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	app: PlatformOauthApp
-}): Promise<ServedFittedLogo | null> {
+}): Effect.fn.Return<ServedFittedLogo | null, unknown> {
 	if (!input.app.logoKey) return null
-	const object = await getPlatformOauthAppLogoObject({
+	const object = yield* getPlatformOauthAppLogoObject({
 		env: input.env,
 		logoKey: input.app.logoKey,
 	})
-	if (!object) return await serveCurrentPlatformOauthAppLogo(input)
+	if (!object) return yield* serveCurrentPlatformOauthAppLogo(input)
 	if (!logoNeedsIconFit(object.customMetadata)) {
 		return servedLogoFromObject(
 			object,
@@ -319,51 +399,73 @@ export async function loadFittedPlatformOauthAppLogo(input: {
 			platformOauthAppLogoCacheControl,
 		)
 	}
-	const sourceBytes = new Uint8Array(await object.arrayBuffer())
-	try {
-		const updated = await setPlatformOauthAppLogo({
+	const sourceBytes = new Uint8Array(
+		yield* r2('integrations.platform-app-logo.arrayBuffer', () =>
+			object.arrayBuffer(),
+		),
+	)
+	const refitted = yield* Effect.gen(function* () {
+		const updated = yield* setPlatformOauthAppLogo({
 			db: input.db,
 			env: input.env,
 			slug: input.app.slug,
 			sourceBytes,
 			replaceLogoKey: input.app.logoKey,
 		})
-		if (!updated.logoKey) return null
-		const fitted = await getPlatformOauthAppLogoObject({
+		if (!updated.logoKey) return { done: true as const, value: null }
+		const fitted = yield* getPlatformOauthAppLogoObject({
 			env: input.env,
 			logoKey: updated.logoKey,
 		})
 		if (fitted) {
-			return servedLogoFromObject(
-				fitted,
-				updated.logoContentType,
-				platformOauthAppLogoCacheControl,
-			)
+			return {
+				done: true as const,
+				value: servedLogoFromObject(
+					fitted,
+					updated.logoContentType,
+					platformOauthAppLogoCacheControl,
+				),
+			}
 		}
-	} catch (error) {
-		console.error('platform-oauth-app-logo-refit-failed', input.app.slug, error)
-		return servedFittedLogoFromBytes({
-			bytes: sourceBytes,
-			contentType: input.app.logoContentType,
-			httpEtag: object.httpEtag,
-			cacheControl: platformOauthAppLogoCacheControl,
-		})
-	}
-	return await serveCurrentPlatformOauthAppLogo(input)
-}
+		return { done: false as const, value: null }
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.error(
+					'platform-oauth-app-logo-refit-failed',
+					input.app.slug,
+					error,
+				)
+				return {
+					done: true as const,
+					value: servedFittedLogoFromBytes({
+						bytes: sourceBytes,
+						contentType: input.app.logoContentType,
+						httpEtag: object.httpEtag,
+						cacheControl: platformOauthAppLogoCacheControl,
+					}),
+				}
+			}),
+		),
+	)
+	if (refitted.done) return refitted.value
+	return yield* serveCurrentPlatformOauthAppLogo(input)
+})
 
-async function serveCurrentPlatformOauthAppLogo(input: {
+const serveCurrentPlatformOauthAppLogo = Effect.fn(
+	'integrations.platform-app-logo.serveCurrentPlatformOauthAppLogo',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	app: PlatformOauthApp
-}): Promise<ServedFittedLogo | null> {
-	const current = await getPlatformOauthAppBySlug({
+}): Effect.fn.Return<ServedFittedLogo | null, unknown> {
+	const current = yield* getPlatformOauthAppBySlug({
 		db: input.db,
 		slug: input.app.slug,
 		includeDisabled: true,
 	})
 	if (!current?.logoKey || current.logoKey === input.app.logoKey) return null
-	const latest = await getPlatformOauthAppLogoObject({
+	const latest = yield* getPlatformOauthAppLogoObject({
 		env: input.env,
 		logoKey: current.logoKey,
 	})
@@ -373,4 +475,4 @@ async function serveCurrentPlatformOauthAppLogo(input: {
 		current.logoContentType,
 		platformOauthAppLogoCacheControl,
 	)
-}
+})

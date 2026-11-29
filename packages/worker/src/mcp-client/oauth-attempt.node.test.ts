@@ -1,16 +1,33 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	buildMcpOAuthAttemptIdentity,
-	markMcpOAuthAttemptVerified,
+	markMcpOAuthAttemptVerified as markMcpOAuthAttemptVerifiedEffect,
 	mcpOAuthAttemptStorageKey,
 	mcpOAuthAttemptVerifiedStorageKey,
 	oauthAttemptMatchesLiveServer,
 	parseMcpOAuthAttemptIdentity,
-	writeMcpOAuthAttemptIdentity,
-	readMcpOAuthAttemptIdentity,
-	clearMcpOAuthAttemptIdentity,
-	isMcpOAuthAttemptVerified,
+	writeMcpOAuthAttemptIdentity as writeMcpOAuthAttemptIdentityEffect,
+	readMcpOAuthAttemptIdentity as readMcpOAuthAttemptIdentityEffect,
+	clearMcpOAuthAttemptIdentity as clearMcpOAuthAttemptIdentityEffect,
+	isMcpOAuthAttemptVerified as isMcpOAuthAttemptVerifiedEffect,
 } from './oauth-attempt.ts'
+
+const writeMcpOAuthAttemptIdentity = (
+	...args: Parameters<typeof writeMcpOAuthAttemptIdentityEffect>
+) => Effect.runPromise(writeMcpOAuthAttemptIdentityEffect(...args))
+const readMcpOAuthAttemptIdentity = (
+	...args: Parameters<typeof readMcpOAuthAttemptIdentityEffect>
+) => Effect.runPromise(readMcpOAuthAttemptIdentityEffect(...args))
+const clearMcpOAuthAttemptIdentity = (
+	...args: Parameters<typeof clearMcpOAuthAttemptIdentityEffect>
+) => Effect.runPromise(clearMcpOAuthAttemptIdentityEffect(...args))
+const markMcpOAuthAttemptVerified = (
+	...args: Parameters<typeof markMcpOAuthAttemptVerifiedEffect>
+) => Effect.runPromise(markMcpOAuthAttemptVerifiedEffect(...args))
+const isMcpOAuthAttemptVerified = (
+	...args: Parameters<typeof isMcpOAuthAttemptVerifiedEffect>
+) => Effect.runPromise(isMcpOAuthAttemptVerifiedEffect(...args))
 
 const serverUrl = 'https://mcp.example/mcp'
 

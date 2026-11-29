@@ -1,3 +1,9 @@
+// effect-edge: waitUntil background task boundary for favicon fill and backfill
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { getDomain } from 'tldts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
@@ -16,33 +22,52 @@ const fetchTimeoutMs = 8_000
 const maxRedirectHops = 5
 const maxBackfillPerPage = 5
 
+function tryParseHttpsPublicUrl(raw: string): URL | null {
+	if (!URL.canParse(raw)) return null
+	const url = new URL(raw)
+	if (url.protocol !== 'https:') return null
+	if (url.username || url.password) return null
+	const host = url.hostname.toLowerCase()
+	if (
+		host === 'localhost' ||
+		host.endsWith('.localhost') ||
+		host === '127.0.0.1' ||
+		host === '0.0.0.0' ||
+		host === '::1' ||
+		host.includes(':') ||
+		isIpv4Hostname(host) ||
+		host.endsWith('.internal') ||
+		host.endsWith('.local')
+	) {
+		return null
+	}
+	return url
+}
+
 export function resolveFaviconOrigin(
 	urls: Array<string | null | undefined>,
 ): { origin: URL; host: string } | null {
 	for (const raw of urls) {
 		if (!raw?.trim()) continue
-		try {
-			const url = assertHttpsPublicUrl(raw)
-			const registrable = getDomain(url.hostname) ?? url.hostname
-			if (!registrable) continue
-			return {
-				origin: new URL(`https://${registrable}/`),
-				host: registrable,
-			}
-		} catch {
-			continue
+		const url = tryParseHttpsPublicUrl(raw)
+		if (!url) continue
+		const registrable = getDomain(url.hostname) ?? url.hostname
+		if (!registrable) continue
+		const originHref = `https://${registrable}/`
+		if (!URL.canParse(originHref)) continue
+		return {
+			origin: new URL(originHref),
+			host: registrable,
 		}
 	}
 	return null
 }
 
 export function assertHttpsPublicUrl(raw: string): URL {
-	let url: URL
-	try {
-		url = new URL(raw)
-	} catch {
+	if (!URL.canParse(raw)) {
 		throw new Error(`Favicon URL is not a valid URL: ${raw}`)
 	}
+	const url = new URL(raw)
 	if (url.protocol !== 'https:') {
 		throw new Error(
 			`Favicon URL must use https (got ${url.protocol || 'unknown protocol'})`,
@@ -101,13 +126,9 @@ export function parseHtmlIconCandidates(
 		if (!isApple && !isIcon) continue
 		const href = readHtmlAttr(tag, 'href')
 		if (!href) continue
-		let absolute: URL
-		try {
-			absolute = new URL(href, pageUrl)
-			assertHttpsPublicUrl(absolute.toString())
-		} catch {
-			continue
-		}
+		if (!URL.canParse(href, pageUrl)) continue
+		const absolute = tryParseHttpsPublicUrl(new URL(href, pageUrl).toString())
+		if (!absolute) continue
 		candidates.push({
 			href: absolute.toString(),
 			rel: isApple ? 'apple-touch-icon' : 'icon',
@@ -178,53 +199,83 @@ export function extractPngFromIco(bytes: Uint8Array): Uint8Array | null {
 	return best
 }
 
-async function fetchHttpsPublic(input: {
+const fetchHttpsPublic = Effect.fn(
+	'integrations.user-oauth-app-favicon.fetchHttpsPublic',
+)(function* (input: {
 	url: string
 	accept: string
 	maxBytes: number
 	as: 'text' | 'bytes'
-}): Promise<{ url: URL; text?: string; bytes?: Uint8Array } | null> {
-	let url = assertHttpsPublicUrl(input.url)
-	let response: Response
-	try {
+}): Effect.fn.Return<
+	{ url: URL; text?: string; bytes?: Uint8Array } | null,
+	unknown
+> {
+	let url = yield* Effect.try(() => assertHttpsPublicUrl(input.url))
+	const responseResult = yield* Effect.gen(function* () {
+		let response: Response
 		for (let hop = 0; ; hop += 1) {
-			response = await fetch(url.toString(), {
-				headers: { Accept: input.accept },
-				redirect: 'manual',
-				signal: AbortSignal.timeout(fetchTimeoutMs),
-			})
+			const targetUrl = url.toString()
+			response = yield* outbound(
+				'integrations.user-oauth-app-favicon.fetch',
+				(signal) =>
+					fetch(targetUrl, {
+						headers: { Accept: input.accept },
+						redirect: 'manual',
+						signal,
+					}),
+				{ timeout: Duration.millis(fetchTimeoutMs) },
+			)
 			if (!isRedirectStatus(response.status)) break
-			void response.body?.cancel().catch(() => {})
+			yield* outbound(
+				'integrations.user-oauth-app-favicon.cancelRedirect',
+				() => response.body?.cancel(),
+				{ timeout: Duration.seconds(5) },
+			).pipe(Effect.catch(() => Effect.void))
 			if (hop >= maxRedirectHops) return null
 			const location = response.headers.get('location')
 			if (!location?.trim()) return null
-			url = assertHttpsPublicUrl(new URL(location, url).toString())
+			if (!URL.canParse(location, url)) return null
+			const next = tryParseHttpsPublicUrl(new URL(location, url).toString())
+			if (!next) return null
+			url = next
 		}
-	} catch {
-		return null
-	}
+		return response
+	}).pipe(Effect.catch(() => Effect.succeed(null)))
+	if (!responseResult) return null
+	const response = responseResult
 	if (!response.ok) {
-		void response.body?.cancel().catch(() => {})
+		yield* outbound(
+			'integrations.user-oauth-app-favicon.cancelError',
+			() => response.body?.cancel(),
+			{ timeout: Duration.seconds(5) },
+		).pipe(Effect.catch(() => Effect.void))
 		return null
 	}
-	try {
-		if (input.as === 'text') {
-			return { url, text: await readBoundedBody(response, input.maxBytes) }
-		}
-		return {
-			url,
-			bytes: await readBoundedBodyBytes(response, input.maxBytes),
-		}
-	} catch (error) {
-		if (error instanceof BoundedBodyTooLargeError) return null
-		return null
-	}
-}
+	const readBody: Effect.Effect<
+		{ url: URL; text?: string; bytes?: Uint8Array },
+		unknown
+	> =
+		input.as === 'text'
+			? legacy('integrations.readBoundedBody', () =>
+					readBoundedBody(response, input.maxBytes),
+				).pipe(Effect.map((text) => ({ url, text })))
+			: legacy('integrations.readBoundedBodyBytes', () =>
+					readBoundedBodyBytes(response, input.maxBytes),
+				).pipe(Effect.map((bytes) => ({ url, bytes })))
+	return yield* readBody.pipe(
+		Effect.catch((error) => {
+			if (error instanceof BoundedBodyTooLargeError) return Effect.succeed(null)
+			return Effect.succeed(null)
+		}),
+	)
+})
 
-export async function fetchFaviconBytes(input: {
+export const fetchFaviconBytes = Effect.fn(
+	'integrations.user-oauth-app-favicon.fetchFaviconBytes',
+)(function* (input: {
 	origin: URL
-}): Promise<Uint8Array | null> {
-	const page = await fetchHttpsPublic({
+}): Effect.fn.Return<Uint8Array | null, unknown> {
+	const page = yield* fetchHttpsPublic({
 		url: input.origin.href,
 		accept: 'text/html,application/xhtml+xml,*/*',
 		maxBytes: maxHtmlBytes,
@@ -243,7 +294,7 @@ export async function fetchFaviconBytes(input: {
 	for (const href of hrefs) {
 		if (seen.has(href)) continue
 		seen.add(href)
-		const fetched = await fetchHttpsPublic({
+		const fetched = yield* fetchHttpsPublic({
 			url: href,
 			accept: 'image/png,image/webp,image/jpeg,image/svg+xml,image/x-icon,*/*',
 			maxBytes: maxFaviconSourceBytes,
@@ -258,7 +309,7 @@ export async function fetchFaviconBytes(input: {
 		return sourceBytes
 	}
 	return null
-}
+})
 
 export function shouldFetchUserOauthAppFavicon(app: UserOauthApp): boolean {
 	if (app.logoSource === 'upload' && app.logoKey) return false
@@ -275,13 +326,15 @@ export function shouldFetchUserOauthAppFavicon(app: UserOauthApp): boolean {
 	return true
 }
 
-export async function fillUserOauthAppFavicon(input: {
+export const fillUserOauthAppFavicon = Effect.fn(
+	'integrations.user-oauth-app-favicon.fillUserOauthAppFavicon',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string
 	slug: string
-}): Promise<UserOauthApp | null> {
-	const app = await getOauthAppBySlug({
+}): Effect.fn.Return<UserOauthApp | null, unknown> {
+	const app = yield* getOauthAppBySlug({
 		db: input.db,
 		userId: input.userId,
 		slug: input.slug,
@@ -293,31 +346,35 @@ export async function fillUserOauthAppFavicon(input: {
 		app.tokenUrl,
 	])
 	if (!resolved) return app
-	const bytes = await fetchFaviconBytes({
+	const bytes = yield* fetchFaviconBytes({
 		origin: resolved.origin,
 	})
 	if (!bytes) return app
-	try {
-		return await setUserOauthAppLogo({
-			db: input.db,
-			env: input.env,
-			userId: input.userId,
-			slug: app.slug,
-			sourceBytes: bytes,
-			source: 'favicon',
-			faviconSourceHost: resolved.host,
-		})
-	} catch (error) {
-		console.error(
-			'user-oauth-app-favicon-store-failed',
-			app.slug,
-			getErrorMessage(error),
-		)
-		return app
-	}
-}
+	return yield* setUserOauthAppLogo({
+		db: input.db,
+		env: input.env,
+		userId: input.userId,
+		slug: app.slug,
+		sourceBytes: bytes,
+		source: 'favicon',
+		faviconSourceHost: resolved.host,
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.error(
+					'user-oauth-app-favicon-store-failed',
+					app.slug,
+					getErrorMessage(error),
+				)
+				return app
+			}),
+		),
+	)
+})
 
-export async function scheduleUserOauthAppFaviconFill(input: {
+export const scheduleUserOauthAppFaviconFill = Effect.fn(
+	'integrations.user-oauth-app-favicon.scheduleUserOauthAppFaviconFill',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'> | Pick<Env, 'APP_DB'>
 	userId: string
@@ -338,21 +395,28 @@ export async function scheduleUserOauthAppFaviconFill(input: {
 		env,
 		userId: input.userId,
 		slug: input.slug,
-	}).catch((error: unknown) => {
-		console.error(
-			'user-oauth-app-favicon-fill-failed',
-			input.slug,
-			getErrorMessage(error),
-		)
-	})
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.error(
+					'user-oauth-app-favicon-fill-failed',
+					input.slug,
+					getErrorMessage(error),
+				)
+			}),
+		),
+		Effect.asVoid,
+	)
 	if (input.waitUntil) {
-		input.waitUntil(work)
+		input.waitUntil(runEdge(work))
 		return
 	}
-	await work
-}
+	yield* work
+})
 
-export async function backfillMissingUserOauthAppFavicons(input: {
+export const backfillMissingUserOauthAppFavicons = Effect.fn(
+	'integrations.user-oauth-app-favicon.backfillMissingUserOauthAppFavicons',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'> | Pick<Env, 'APP_DB'>
 	userId: string
@@ -372,25 +436,31 @@ export async function backfillMissingUserOauthAppFavicons(input: {
 		.slice(0, maxBackfillPerPage)
 	if (pending.length === 0) return
 	const env = input.env as Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'>
-	const work = (async () => {
-		for (const app of pending) {
-			await fillUserOauthAppFavicon({
+	const work = Effect.forEach(
+		pending,
+		(app) =>
+			fillUserOauthAppFavicon({
 				db: input.db,
 				env,
 				userId: input.userId,
 				slug: app.slug,
-			}).catch((error: unknown) => {
-				console.error(
-					'user-oauth-app-favicon-backfill-failed',
-					app.slug,
-					getErrorMessage(error),
-				)
-			})
-		}
-	})()
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.error(
+							'user-oauth-app-favicon-backfill-failed',
+							app.slug,
+							getErrorMessage(error),
+						)
+					}),
+				),
+				Effect.asVoid,
+			),
+		{ concurrency: 1, discard: true },
+	)
 	if (input.waitUntil) {
-		input.waitUntil(work)
+		input.waitUntil(runEdge(work))
 		return
 	}
-	await work
-}
+	yield* work
+})

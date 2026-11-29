@@ -1,3 +1,9 @@
+// effect-edge: runQueueableDynamicWorkerWork callback expects a Promise-returning thunk
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { orgSectionRestPath } from '#universal/org-section-hrefs.ts'
 import { readSignupOrgSlugOrNull } from '#worker/orgs/signup-org-slug.ts'
@@ -76,48 +82,63 @@ function buildEventPayload(input: {
 	}
 }
 
-async function loadMatchingMcpServerSubscriptions(input: {
+const loadMatchingMcpServerSubscriptions = Effect.fn(
+	'mcp-client.package-subscriptions.loadMatchingMcpServerSubscriptions',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	baseUrl: string
 	userId: string
 	topic: McpServerConnectionEventTopic
 }) {
-	try {
-		return await loadMatchingPackageSubscriptions(input)
-	} catch (error) {
-		return { subscriptions: [], discoveryErrors: [error] }
+	const exit = yield* Effect.exit(
+		legacy('package-invocations.loadMatchingPackageSubscriptions', () =>
+			loadMatchingPackageSubscriptions(input),
+		),
+	)
+	if (Exit.isFailure(exit)) {
+		return {
+			subscriptions: [],
+			discoveryErrors: [Cause.squash(exit.cause)],
+		}
 	}
-}
+	return exit.value
+})
 
 /**
  * Fan an MCP server connection episode out to the owning user's packages that
  * declare the topic. Best-effort: discovery and invocation infrastructure
  * failures are logged, never thrown. Sibling handler terminal failures are
- * isolated via `Promise.allSettled`. `complete` is false when discovery is
- * incomplete or a retryable invoke failed, so the hub can leave the event
- * pending.
+ * isolated via `Effect.forEach` with `Effect.exit`. `complete` is false when
+ * discovery is incomplete or a retryable invoke failed, so the hub can leave
+ * the event pending.
  *
  * One emit per topic per episode. Packages decide how to notify.
  */
-export async function dispatchMcpServerConnectionSubscriptionEvents(input: {
+export const dispatchMcpServerConnectionSubscriptionEvents = Effect.fn(
+	'mcp-client.package-subscriptions.dispatchMcpServerConnectionSubscriptionEvents',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	userId: string
 	event: McpServerConnectionEvent
 	orgSlug?: string
 	waitUntil?: (promise: Promise<unknown>) => void
-}) {
+}): Effect.fn.Return<
+	{
+		results: Array<Awaited<ReturnType<typeof invokePackageSubscription>> | null>
+		complete: boolean
+	},
+	unknown
+> {
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	const { subscriptions, discoveryErrors } =
-		await loadMatchingMcpServerSubscriptions({
+		yield* loadMatchingMcpServerSubscriptions({
 			env: input.env,
 			baseUrl,
 			userId: input.userId,
 			topic: input.event.topic,
 		})
-	const orgSlug = await readSignupOrgSlugOrNull(
-		input.env.APP_DB,
-		input.userId,
-		input.orgSlug,
+	const orgSlug = yield* legacy('orgs.readSignupOrgSlugOrNull', () =>
+		readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug),
 	)
 	if (!orgSlug) {
 		if (discoveryErrors.length > 0) {
@@ -139,45 +160,66 @@ export async function dispatchMcpServerConnectionSubscriptionEvents(input: {
 		orgSlug,
 		event: input.event,
 	})
-	const settled = await runQueueableDynamicWorkerWork(
-		async () =>
-			await Promise.allSettled(
-				subscriptions.map(async ({ savedPackage }) => {
-					const response = await invokePackageSubscription({
-						env: input.env as Env,
-						baseUrl,
-						savedPackage,
-						topic: input.event.topic,
-						params: eventPayload as Record<string, unknown>,
-						idempotencyKey: buildSubscriptionIdempotencyKey({
-							topic: input.event.topic,
-							episodeId: input.event.episodeId,
-							packageId: savedPackage.id,
-						}),
-						source: 'mcp-client',
-						request: { kind: 'platform-event', sourceId: 'mcp-client' },
-						waitUntil: input.waitUntil,
-					})
-					const retryableCode =
-						readPreExecutionPackageInvocationInfrastructureCode(response)
-					if (retryableCode) {
-						throw new Error(
-							`Retryable package invocation infrastructure response: ${retryableCode}.`,
-						)
-					}
-					return response
-				}),
+	const settled = yield* legacy(
+		'dynamic-worker-evaluation-budget.runQueueableDynamicWorkerWork',
+		() =>
+			runQueueableDynamicWorkerWork(() =>
+				runEdge(
+					Effect.forEach(
+						subscriptions,
+						({ savedPackage }) =>
+							Effect.exit(
+								Effect.gen(function* () {
+									const response = yield* legacy(
+										'package-invocations.invokePackageSubscription',
+										() =>
+											invokePackageSubscription({
+												env: input.env as Env,
+												baseUrl,
+												savedPackage,
+												topic: input.event.topic,
+												params: eventPayload as Record<string, unknown>,
+												idempotencyKey: buildSubscriptionIdempotencyKey({
+													topic: input.event.topic,
+													episodeId: input.event.episodeId,
+													packageId: savedPackage.id,
+												}),
+												source: 'mcp-client',
+												request: {
+													kind: 'platform-event',
+													sourceId: 'mcp-client',
+												},
+												waitUntil: input.waitUntil,
+											}),
+									)
+									const retryableCode =
+										readPreExecutionPackageInvocationInfrastructureCode(
+											response,
+										)
+									if (retryableCode) {
+										return yield* Effect.fail(
+											new Error(
+												`Retryable package invocation infrastructure response: ${retryableCode}.`,
+											),
+										)
+									}
+									return response
+								}),
+							),
+						{ concurrency: 'unbounded' },
+					),
+				),
 			),
 	)
 	let invokeFailed = false
 	for (const result of settled) {
-		if (result.status === 'rejected') {
+		if (Exit.isFailure(result)) {
 			invokeFailed = true
 			console.warn('mcp.server connection package subscription invoke failed', {
 				eventId: input.event.eventId,
 				topic: input.event.topic,
 				serverName: input.event.serverName,
-				error: result.reason,
+				error: Cause.squash(result.cause),
 			})
 		}
 	}
@@ -195,36 +237,42 @@ export async function dispatchMcpServerConnectionSubscriptionEvents(input: {
 	}
 	return {
 		results: settled.map((result) =>
-			result.status === 'fulfilled' ? result.value : null,
+			Exit.isSuccess(result) ? result.value : null,
 		),
 		complete: discoveryErrors.length === 0 && !invokeFailed,
 	}
-}
+})
 
-export async function emitMcpServerConnectionEventsIfNeeded(input: {
+export const emitMcpServerConnectionEventsIfNeeded = Effect.fn(
+	'mcp-client.package-subscriptions.emitMcpServerConnectionEventsIfNeeded',
+)(function* (input: {
 	env: Env
 	userId: string
 	events: Array<McpServerConnectionEvent>
 	orgSlug?: string
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	if (input.events.length === 0) return true
-	let enabledIds: Set<string>
-	try {
-		const rows = await listEnabledMcpServerSettingRows({
+	const rowsExit = yield* Effect.exit(
+		listEnabledMcpServerSettingRows({
 			db: input.env.APP_DB,
 			userId: input.userId,
-		})
-		enabledIds = new Set(rows.map((row) => row.id))
-	} catch (error) {
+		}),
+	)
+	if (Exit.isFailure(rowsExit)) {
 		console.warn('mcp.server connection event enabled-server lookup failed', {
-			error,
+			error: Cause.squash(rowsExit.cause),
 		})
 		return false
 	}
-	const pending = input.events
-		.filter((event) => enabledIds.has(event.serverId))
-		.map((event) =>
+	const enabledIds = new Set(rowsExit.value.map((row) => row.id))
+	const matchingEvents = input.events.filter((event) =>
+		enabledIds.has(event.serverId),
+	)
+	if (matchingEvents.length === 0) return true
+	const outcomes = yield* Effect.forEach(
+		matchingEvents,
+		(event) =>
 			dispatchMcpServerConnectionSubscriptionEvents({
 				env: input.env,
 				userId: input.userId,
@@ -232,8 +280,7 @@ export async function emitMcpServerConnectionEventsIfNeeded(input: {
 				orgSlug: input.orgSlug,
 				waitUntil: input.waitUntil,
 			}),
-		)
-	if (pending.length === 0) return true
-	const outcomes = await Promise.all(pending)
+		{ concurrency: 'unbounded' },
+	)
 	return outcomes.every((outcome) => outcome.complete)
-}
+})

@@ -7,6 +7,10 @@
  * never throws and never logs a token.
  */
 
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+
 export type UpstreamRevokeOutcome =
 	| 'revoked'
 	| 'already_invalid'
@@ -35,11 +39,8 @@ const rfc7009RevocationUrls: Record<string, string> = {
 }
 
 function tokenHost(tokenUrl: string): string | null {
-	try {
-		return new URL(tokenUrl).hostname.toLowerCase()
-	} catch {
-		return null
-	}
+	if (!URL.canParse(tokenUrl)) return null
+	return new URL(tokenUrl).hostname.toLowerCase()
 }
 
 export function isGithubOauthApp(app: UpstreamRevokeApp): boolean {
@@ -59,94 +60,152 @@ function basicAuth(clientId: string, clientSecret: string) {
 	return `Basic ${btoa(`${clientId}:${clientSecret}`)}`
 }
 
-async function revokeGithub(input: {
-	app: UpstreamRevokeApp
-	clientSecret: string
-	accessToken: string
-	fetchImpl: typeof fetch
-}): Promise<UpstreamRevokeResult> {
-	const response = await input.fetchImpl(
-		`https://api.github.com/applications/${encodeURIComponent(input.app.clientId)}/token`,
-		{
-			method: 'DELETE',
-			headers: {
-				Accept: 'application/vnd.github+json',
-				Authorization: basicAuth(input.app.clientId, input.clientSecret),
-				'Content-Type': 'application/json',
-				'User-Agent': 'kody',
-				'X-GitHub-Api-Version': '2022-11-28',
-			},
-			body: JSON.stringify({ access_token: input.accessToken }),
-			signal: AbortSignal.timeout(revokeTimeoutMs),
-		},
-	)
-	await response.body?.cancel()
-	if (response.status === 204) return { outcome: 'revoked', status: 204 }
-	// 404: the token is already gone or does not belong to this app.
-	if (response.status === 404) {
-		return { outcome: 'already_invalid', status: 404 }
-	}
-	return { outcome: 'failed', status: response.status }
-}
+const revokeGithub = Effect.fn('integrations.upstream-revoke.revokeGithub')(
+	function* (input: {
+		app: UpstreamRevokeApp
+		clientSecret: string
+		accessToken: string
+		fetchImpl: typeof fetch
+	}) {
+		const response = yield* outbound(
+			'integrations.upstream-revoke.github',
+			(signal) =>
+				input.fetchImpl(
+					`https://api.github.com/applications/${encodeURIComponent(input.app.clientId)}/token`,
+					{
+						method: 'DELETE',
+						headers: {
+							Accept: 'application/vnd.github+json',
+							Authorization: basicAuth(input.app.clientId, input.clientSecret),
+							'Content-Type': 'application/json',
+							'User-Agent': 'kody',
+							'X-GitHub-Api-Version': '2022-11-28',
+						},
+						body: JSON.stringify({ access_token: input.accessToken }),
+						signal,
+					},
+				),
+			{ timeout: Duration.millis(revokeTimeoutMs) },
+		)
+		yield* outbound(
+			'integrations.upstream-revoke.github.cancel',
+			() => response.body?.cancel(),
+			{ timeout: Duration.millis(revokeTimeoutMs) },
+		)
+		if (response.status === 204) {
+			return { outcome: 'revoked', status: 204 } satisfies UpstreamRevokeResult
+		}
+		// 404: the token is already gone or does not belong to this app.
+		if (response.status === 404) {
+			return {
+				outcome: 'already_invalid',
+				status: 404,
+			} satisfies UpstreamRevokeResult
+		}
+		return {
+			outcome: 'failed',
+			status: response.status,
+		} satisfies UpstreamRevokeResult
+	},
+)
 
-async function revokeRfc7009(input: {
-	url: string
-	app: UpstreamRevokeApp
-	clientSecret: string | null
-	token: string
-	tokenTypeHint: 'access_token' | 'refresh_token'
-	fetchImpl: typeof fetch
-}): Promise<UpstreamRevokeResult> {
-	const body = new URLSearchParams({
-		token: input.token,
-		token_type_hint: input.tokenTypeHint,
-	})
-	const headers: Record<string, string> = {
-		'Content-Type': 'application/x-www-form-urlencoded',
-		Accept: 'application/json',
-	}
-	if (input.clientSecret) {
-		headers.Authorization = basicAuth(input.app.clientId, input.clientSecret)
-	} else {
-		body.set('client_id', input.app.clientId)
-	}
-	const response = await input.fetchImpl(input.url, {
-		method: 'POST',
-		headers,
-		body,
-		signal: AbortSignal.timeout(revokeTimeoutMs),
-	})
-	// RFC 7009 answers 200 for an invalid token; some providers send 400
-	// invalid_token instead. Other 400s (invalid_request, ...) left it live.
-	if (response.status === 400) {
-		const error = await response
-			.json()
-			.then((body) =>
-				body && typeof body === 'object' ? Reflect.get(body, 'error') : null,
+const revokeRfc7009 = Effect.fn('integrations.upstream-revoke.revokeRfc7009')(
+	function* (input: {
+		url: string
+		app: UpstreamRevokeApp
+		clientSecret: string | null
+		token: string
+		tokenTypeHint: 'access_token' | 'refresh_token'
+		fetchImpl: typeof fetch
+	}) {
+		const body = new URLSearchParams({
+			token: input.token,
+			token_type_hint: input.tokenTypeHint,
+		})
+		const headers: Record<string, string> = {
+			'Content-Type': 'application/x-www-form-urlencoded',
+			Accept: 'application/json',
+		}
+		if (input.clientSecret) {
+			headers.Authorization = basicAuth(input.app.clientId, input.clientSecret)
+		} else {
+			body.set('client_id', input.app.clientId)
+		}
+		const response = yield* outbound(
+			'integrations.upstream-revoke.rfc7009',
+			(signal) =>
+				input.fetchImpl(input.url, {
+					method: 'POST',
+					headers,
+					body,
+					signal,
+				}),
+			{ timeout: Duration.millis(revokeTimeoutMs) },
+		)
+		// RFC 7009 answers 200 for an invalid token; some providers send 400
+		// invalid_token instead. Other 400s (invalid_request, ...) left it live.
+		if (response.status === 400) {
+			const error = yield* outbound(
+				'integrations.upstream-revoke.rfc7009.json',
+				() => response.json(),
+				{ timeout: Duration.millis(revokeTimeoutMs) },
+			).pipe(
+				Effect.map((parsed) =>
+					parsed && typeof parsed === 'object'
+						? Reflect.get(parsed, 'error')
+						: null,
+				),
+				Effect.catch(() => Effect.succeed(null)),
 			)
-			.catch(() => null)
-		return error === 'invalid_token'
-			? { outcome: 'already_invalid', status: 400 }
-			: { outcome: 'failed', status: 400 }
-	}
-	await response.body?.cancel()
-	if (response.ok) return { outcome: 'revoked', status: response.status }
-	return { outcome: 'failed', status: response.status }
-}
+			return (
+				error === 'invalid_token'
+					? { outcome: 'already_invalid', status: 400 }
+					: { outcome: 'failed', status: 400 }
+			) satisfies UpstreamRevokeResult
+		}
+		yield* outbound(
+			'integrations.upstream-revoke.rfc7009.cancel',
+			() => response.body?.cancel(),
+			{ timeout: Duration.millis(revokeTimeoutMs) },
+		)
+		if (response.ok) {
+			return {
+				outcome: 'revoked',
+				status: response.status,
+			} satisfies UpstreamRevokeResult
+		}
+		return {
+			outcome: 'failed',
+			status: response.status,
+		} satisfies UpstreamRevokeResult
+	},
+)
 
-export async function revokeOauthTokensUpstream(input: {
+export const revokeOauthTokensUpstream = Effect.fn(
+	'integrations.upstream-revoke.revokeOauthTokensUpstream',
+)(function* (input: {
 	app: UpstreamRevokeApp
 	clientSecret: string | null
 	accessToken: string | null
 	refreshToken: string | null
 	fetchImpl?: typeof fetch
-}): Promise<UpstreamRevokeResult> {
+}): Effect.fn.Return<UpstreamRevokeResult> {
 	const fetchImpl = input.fetchImpl ?? fetch
-	try {
+	return yield* Effect.gen(function* () {
 		if (isGithubOauthApp(input.app)) {
-			if (!input.accessToken) return { outcome: 'no_token', status: null }
-			if (!input.clientSecret) return { outcome: 'unsupported', status: null }
-			return await revokeGithub({
+			if (!input.accessToken) {
+				return {
+					outcome: 'no_token',
+					status: null,
+				} satisfies UpstreamRevokeResult
+			}
+			if (!input.clientSecret) {
+				return {
+					outcome: 'unsupported',
+					status: null,
+				} satisfies UpstreamRevokeResult
+			}
+			return yield* revokeGithub({
 				app: input.app,
 				clientSecret: input.clientSecret,
 				accessToken: input.accessToken,
@@ -158,11 +217,21 @@ export async function revokeOauthTokensUpstream(input: {
 			host && Object.hasOwn(rfc7009RevocationUrls, host)
 				? rfc7009RevocationUrls[host]
 				: undefined
-		if (!url) return { outcome: 'unsupported', status: null }
+		if (!url) {
+			return {
+				outcome: 'unsupported',
+				status: null,
+			} satisfies UpstreamRevokeResult
+		}
 		// Revoking the refresh token ends the whole grant where supported.
 		const token = input.refreshToken ?? input.accessToken
-		if (!token) return { outcome: 'no_token', status: null }
-		return await revokeRfc7009({
+		if (!token) {
+			return {
+				outcome: 'no_token',
+				status: null,
+			} satisfies UpstreamRevokeResult
+		}
+		return yield* revokeRfc7009({
 			url,
 			app: input.app,
 			clientSecret: input.clientSecret,
@@ -170,7 +239,12 @@ export async function revokeOauthTokensUpstream(input: {
 			tokenTypeHint: input.refreshToken ? 'refresh_token' : 'access_token',
 			fetchImpl,
 		})
-	} catch {
-		return { outcome: 'failed', status: null }
-	}
-}
+	}).pipe(
+		Effect.catch(() =>
+			Effect.succeed({
+				outcome: 'failed',
+				status: null,
+			} satisfies UpstreamRevokeResult),
+		),
+	)
+})

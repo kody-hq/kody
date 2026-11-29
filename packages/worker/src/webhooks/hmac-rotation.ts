@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	decryptWebhookHmacSecret,
@@ -24,16 +28,21 @@ import {
  * Existence only — no decrypt. Inline SQL so this module stays outside the
  * credential-storage door (`getSecretEntry` is resolveCredential-only).
  */
-async function packageOwnsWebhookSecretName(input: {
+const packageOwnsWebhookSecretName = Effect.fn(
+	'webhooks.hmac-rotation.packageOwnsWebhookSecretName',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	packageId: string
 	secretName: string
-}): Promise<boolean> {
-	const now = new Date().toISOString()
-	const row = await input.db
-		.prepare(
-			`SELECT 1 AS hit
+}): Effect.fn.Return<boolean, unknown> {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const row = yield* d1(
+		'webhooks.hmac-rotation.packageOwnsWebhookSecretName',
+		() =>
+			input.db
+				.prepare(
+					`SELECT 1 AS hit
 			FROM secret_buckets b
 			JOIN secret_entries e ON e.bucket_id = b.id
 			WHERE b.user_id = ?
@@ -45,48 +54,59 @@ async function packageOwnsWebhookSecretName(input: {
 				AND ${liveDeletedAtSql('b')}
 				AND ${liveDeletedAtSql('e')}
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.packageId, input.secretName, now)
-		.first<{ hit: number }>()
+				)
+				.bind(input.userId, input.packageId, input.secretName, now)
+				.first<{ hit: number }>(),
+	)
 	return row != null
-}
+})
 
 /**
  * Snapshot of the declared signing value for change detection. Platform
  * ciphertext only — never returned to package code or MCP.
  */
-export async function encryptWebhookVerificationSnapshot(input: {
+export const encryptWebhookVerificationSnapshot = Effect.fn(
+	'webhooks.hmac-rotation.encryptWebhookVerificationSnapshot',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	userId: OwnerId
 	endpointId: string
 	plaintext: string
-}): Promise<string> {
-	return encryptWebhookHmacSecret(
-		input.env,
-		input.plaintext,
-		userWebhookHmacSecretContext(input.userId, input.endpointId),
+}): Effect.fn.Return<string, unknown> {
+	return yield* legacy('secrets.encryptWebhookHmacSecret', () =>
+		encryptWebhookHmacSecret(
+			input.env,
+			input.plaintext,
+			userWebhookHmacSecretContext(input.userId, input.endpointId),
+		),
 	)
-}
+})
 
-export async function decryptWebhookVerificationSnapshot(input: {
+export const decryptWebhookVerificationSnapshot = Effect.fn(
+	'webhooks.hmac-rotation.decryptWebhookVerificationSnapshot',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	userId: OwnerId
 	endpointId: string
 	encrypted: string
-}): Promise<string> {
-	return decryptWebhookHmacSecret(
-		input.env,
-		input.encrypted,
-		userWebhookHmacSecretContext(input.userId, input.endpointId),
+}): Effect.fn.Return<string, unknown> {
+	return yield* legacy('secrets.decryptWebhookHmacSecret', () =>
+		decryptWebhookHmacSecret(
+			input.env,
+			input.encrypted,
+			userWebhookHmacSecretContext(input.userId, input.endpointId),
+		),
 	)
-}
+})
 
 /**
  * After a user secret value changes, keep the outgoing plaintext as a
  * co-signer on every webhook that last reconciled that secretName. Writes
  * only identity + ciphertext columns on the endpoint — never package code.
  */
-export async function rotateWebhookHmacSecretsForSecretValueChange(input: {
+export const rotateWebhookHmacSecretsForSecretValueChange = Effect.fn(
+	'webhooks.hmac-rotation.rotateWebhookHmacSecretsForSecretValueChange',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	userId: OwnerId
 	secretName: string
@@ -101,11 +121,11 @@ export async function rotateWebhookHmacSecretsForSecretValueChange(input: {
 	 */
 	packageId?: string
 	now?: Date | string
-}): Promise<number> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<number, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const secretName = input.secretName.trim()
 	if (!secretName || !input.previousPlaintext) return 0
-	const endpoints = await listWebhookEndpointsByHmacSecretName({
+	const endpoints = yield* listWebhookEndpointsByHmacSecretName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		hmacSecretName: secretName,
@@ -118,7 +138,7 @@ export async function rotateWebhookHmacSecretsForSecretValueChange(input: {
 		if (userScopedUpdate) {
 			if (
 				!endpoint.hmacCredentialId &&
-				(await packageOwnsWebhookSecretName({
+				(yield* packageOwnsWebhookSecretName({
 					db: input.env.APP_DB,
 					userId: input.userId,
 					packageId: endpoint.packageId,
@@ -128,56 +148,61 @@ export async function rotateWebhookHmacSecretsForSecretValueChange(input: {
 				continue
 			}
 			if (!endpoint.hmacVerificationSecretEncrypted) continue
-			let snapshotPlaintext: string
-			try {
-				snapshotPlaintext = await decryptWebhookVerificationSnapshot({
-					env: input.env,
-					userId: input.userId,
-					endpointId: endpoint.id,
-					encrypted: endpoint.hmacVerificationSecretEncrypted,
-				})
-			} catch (error) {
-				console.warn('webhook-rotation-snapshot-decrypt-failed', {
-					endpointId: endpoint.id,
-					error,
-				})
-				continue
-			}
+			const snapshotPlaintext = yield* decryptWebhookVerificationSnapshot({
+				env: input.env,
+				userId: input.userId,
+				endpointId: endpoint.id,
+				encrypted: endpoint.hmacVerificationSecretEncrypted,
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.warn('webhook-rotation-snapshot-decrypt-failed', {
+							endpointId: endpoint.id,
+							error,
+						})
+						return null
+					}),
+				),
+			)
+			if (snapshotPlaintext === null) continue
 			if (snapshotPlaintext !== input.previousPlaintext) continue
 		} else if (endpoint.hmacVerificationSecretEncrypted) {
-			try {
-				const snapshotPlaintext = await decryptWebhookVerificationSnapshot({
-					env: input.env,
-					userId: input.userId,
-					endpointId: endpoint.id,
-					encrypted: endpoint.hmacVerificationSecretEncrypted,
-				})
-				if (snapshotPlaintext !== input.previousPlaintext) continue
-			} catch (error) {
-				console.warn('webhook-rotation-snapshot-decrypt-failed', {
-					endpointId: endpoint.id,
-					error,
-				})
-				continue
-			}
+			const snapshotPlaintext = yield* decryptWebhookVerificationSnapshot({
+				env: input.env,
+				userId: input.userId,
+				endpointId: endpoint.id,
+				encrypted: endpoint.hmacVerificationSecretEncrypted,
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.warn('webhook-rotation-snapshot-decrypt-failed', {
+							endpointId: endpoint.id,
+							error,
+						})
+						return null
+					}),
+				),
+			)
+			if (snapshotPlaintext === null) continue
+			if (snapshotPlaintext !== input.previousPlaintext) continue
 		}
 		// Always encrypt the known outgoing plaintext. Reusing a concurrent
 		// ingress snapshot can store the new value as previous_* and drop grace.
-		const previousEncrypted = await encryptWebhookVerificationSnapshot({
+		const previousEncrypted = yield* encryptWebhookVerificationSnapshot({
 			env: input.env,
 			userId: input.userId,
 			endpointId: endpoint.id,
 			plaintext: input.previousPlaintext,
 		})
 		const nextSnapshot = input.nextPlaintext
-			? await encryptWebhookVerificationSnapshot({
+			? yield* encryptWebhookVerificationSnapshot({
 					env: input.env,
 					userId: input.userId,
 					endpointId: endpoint.id,
 					plaintext: input.nextPlaintext,
 				})
 			: null
-		const saved = await setWebhookEndpointHmacVerificationState({
+		const saved = yield* setWebhookEndpointHmacVerificationState({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			endpointId: endpoint.id,
@@ -192,22 +217,24 @@ export async function rotateWebhookHmacSecretsForSecretValueChange(input: {
 		if (saved) updated += 1
 	}
 	return updated
-}
+})
 
 /**
  * Reconcile last-seen secretName / declared snapshot on ingress.
  * Returns the endpoint with previous_* cleared when expired, and with
  * rotation columns written when the declared identity or value changed.
  */
-export async function reconcileWebhookHmacVerificationRotation(input: {
+export const reconcileWebhookHmacVerificationRotation = Effect.fn(
+	'webhooks.hmac-rotation.reconcileWebhookHmacVerificationRotation',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	endpoint: WebhookEndpointRecord
 	secretName: string
 	credentialId?: string | null
 	declaredPlaintext: string
 	now?: Date | string
-}): Promise<WebhookEndpointRecord> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<WebhookEndpointRecord, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const secretName = input.secretName.trim()
 	let endpoint = input.endpoint
 
@@ -215,7 +242,7 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 		endpoint.previousHmacSecretEncrypted &&
 		!isWebhookPreviousHmacLive(endpoint, now)
 	) {
-		await clearWebhookEndpointPreviousHmacSecret({
+		yield* clearWebhookEndpointPreviousHmacSecret({
 			db: input.env.APP_DB,
 			userId: endpoint.userId,
 			endpointId: endpoint.id,
@@ -230,7 +257,7 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 		}
 	}
 
-	const nextSnapshot = await encryptWebhookVerificationSnapshot({
+	const nextSnapshot = yield* encryptWebhookVerificationSnapshot({
 		env: input.env,
 		userId: endpoint.userId,
 		endpointId: endpoint.id,
@@ -245,7 +272,7 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 		hmacCredentialId: credentialId,
 	}
 	if (!trackedName) {
-		const saved = await setWebhookEndpointHmacVerificationState({
+		const saved = yield* setWebhookEndpointHmacVerificationState({
 			db: input.env.APP_DB,
 			userId: endpoint.userId,
 			endpointId: endpoint.id,
@@ -263,19 +290,22 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 
 	let previousPlaintext: string | null = null
 	if (endpoint.hmacVerificationSecretEncrypted) {
-		try {
-			previousPlaintext = await decryptWebhookVerificationSnapshot({
-				env: input.env,
-				userId: endpoint.userId,
-				endpointId: endpoint.id,
-				encrypted: endpoint.hmacVerificationSecretEncrypted,
-			})
-		} catch (error) {
-			console.warn('webhook-verification-snapshot-decrypt-failed', {
-				endpointId: endpoint.id,
-				error,
-			})
-		}
+		previousPlaintext = yield* decryptWebhookVerificationSnapshot({
+			env: input.env,
+			userId: endpoint.userId,
+			endpointId: endpoint.id,
+			encrypted: endpoint.hmacVerificationSecretEncrypted,
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn('webhook-verification-snapshot-decrypt-failed', {
+						endpointId: endpoint.id,
+						error,
+					})
+					return null
+				}),
+			),
+		)
 	}
 
 	const credentialChanged =
@@ -290,7 +320,7 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 			trackedId !== credentialId ||
 			trackedName !== secretName
 		) {
-			const saved = await setWebhookEndpointHmacVerificationState({
+			const saved = yield* setWebhookEndpointHmacVerificationState({
 				db: input.env.APP_DB,
 				userId: endpoint.userId,
 				endpointId: endpoint.id,
@@ -311,7 +341,7 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 	const previousEncrypted =
 		endpoint.hmacVerificationSecretEncrypted ??
 		(previousPlaintext
-			? await encryptWebhookVerificationSnapshot({
+			? yield* encryptWebhookVerificationSnapshot({
 					env: input.env,
 					userId: endpoint.userId,
 					endpointId: endpoint.id,
@@ -319,7 +349,7 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 				})
 			: null)
 	if (!previousEncrypted) {
-		const saved = await setWebhookEndpointHmacVerificationState({
+		const saved = yield* setWebhookEndpointHmacVerificationState({
 			db: input.env.APP_DB,
 			userId: endpoint.userId,
 			endpointId: endpoint.id,
@@ -335,7 +365,7 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 		)
 	}
 
-	const saved = await setWebhookEndpointHmacVerificationState({
+	const saved = yield* setWebhookEndpointHmacVerificationState({
 		db: input.env.APP_DB,
 		userId: endpoint.userId,
 		endpointId: endpoint.id,
@@ -357,4 +387,4 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 			previousHmacSecretExpiresAt: webhookHmacSecretRotationGraceExpiresAt(now),
 		}
 	)
-}
+})

@@ -3,6 +3,10 @@
  * success. Scope validation, upsert, token persist (ADR 0052), optional BYO
  * client-secret store, and auth.succeeded events.
  */
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { waitUntil } from 'cloudflare:workers'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
@@ -104,7 +108,9 @@ export type ConnectOauthScopeGrant = {
  * authorization, so sibling connections for the same provider account keep
  * their tokens.
  */
-export async function recordConnectGrantedScopes(input: {
+export const recordConnectGrantedScopes = Effect.fn(
+	'integrations.connect-oauth-persist.recordConnectGrantedScopes',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	name: string
@@ -113,14 +119,14 @@ export async function recordConnectGrantedScopes(input: {
 	tokenRecord: Record<string, unknown>
 	requestedScopes: Array<string>
 	fetchImpl?: typeof fetch
-}): Promise<ConnectOauthScopeGrant> {
-	const granted = await readGrantedScopes({
+}): Effect.fn.Return<ConnectOauthScopeGrant, unknown> {
+	const granted = yield* readGrantedScopes({
 		app: input.app,
 		accessToken: input.accessToken,
 		tokenRecord: input.tokenRecord,
 		fetchImpl: input.fetchImpl,
 	})
-	await recordIntegrationGrantedScopes({
+	yield* recordIntegrationGrantedScopes({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
@@ -137,11 +143,13 @@ export async function recordConnectGrantedScopes(input: {
 			? compareRequestedAndGrantedScopes(requested, granted.scopes)
 			: { missing: [], extra: [] }),
 	}
-}
+})
 
-export async function persistConnectOauthTokens(
+export const persistConnectOauthTokens = Effect.fn(
+	'integrations.connect-oauth-persist.persistConnectOauthTokens',
+)(function* (
 	input: PersistConnectOauthTokensInput,
-): Promise<PersistConnectOauthTokensResult> {
+): Effect.fn.Return<PersistConnectOauthTokensResult, unknown> {
 	const accessToken = readTokenField(input.tokenRecord, 'access_token')
 	const refreshToken = readTokenField(input.tokenRecord, 'refresh_token')
 	if (!accessToken) {
@@ -154,9 +162,14 @@ export async function persistConnectOauthTokens(
 	// Scope validation must precede token persistence: a rejected scope set
 	// must not leave orphan token rows behind.
 	if (input.platformApp) {
-		try {
-			assertScopesAllowedForPlatformApp(input.platformApp, input.scopes)
-		} catch (error) {
+		const platformApp = input.platformApp
+		const scopeCheck = yield* Effect.exit(
+			Effect.try(() =>
+				assertScopesAllowedForPlatformApp(platformApp, input.scopes),
+			),
+		)
+		if (Exit.isFailure(scopeCheck)) {
+			const error = Cause.squash(scopeCheck.cause)
 			return {
 				ok: false,
 				error:
@@ -171,20 +184,17 @@ export async function persistConnectOauthTokens(
 		request: input.request,
 		user: input.mcpUser,
 	})
-	let integrationName: string
-	try {
-		integrationName = input.platformApp
-			? (
-					await upsertPlatformIntegration({
-						env: input.env,
-						userId: ownerId,
-						platformAppSlug: input.platformApp.slug,
-						name: input.provider,
-						scopes: input.scopes,
-						audit: orgAuditWriterFromRequest(input.env, input.request),
-					})
-				).name
-			: await saveIntegrationConfig({
+	const saveExit = yield* Effect.exit(
+		input.platformApp
+			? upsertPlatformIntegration({
+					env: input.env,
+					userId: ownerId,
+					platformAppSlug: input.platformApp.slug,
+					name: input.provider,
+					scopes: input.scopes,
+					audit: orgAuditWriterFromRequest(input.env, input.request),
+				}).pipe(Effect.map((integration) => integration.name))
+			: saveIntegrationConfig({
 					env: input.env,
 					userId: ownerId,
 					provider: input.provider,
@@ -209,8 +219,10 @@ export async function persistConnectOauthTokens(
 						: null,
 					audit: orgAuditWriterFromRequest(input.env, input.request),
 					liveConnectionGuard: input.liveConnectionGuard,
-				})
-	} catch (error) {
+				}),
+	)
+	if (Exit.isFailure(saveExit)) {
+		const error = Cause.squash(saveExit.cause)
 		return {
 			ok: false,
 			error:
@@ -220,7 +232,8 @@ export async function persistConnectOauthTokens(
 			status: 400,
 		}
 	}
-	await persistIntegrationTokens({
+	const integrationName = saveExit.value
+	yield* persistIntegrationTokens({
 		env: input.env,
 		userId: ownerId,
 		name: integrationName,
@@ -229,12 +242,12 @@ export async function persistConnectOauthTokens(
 		refreshPolicy: inferIntegrationRefreshPolicy(input.tokenRecord),
 		audit: orgAuditWriterFromRequest(input.env, input.request),
 	})
-	const connected = await getJoinedIntegration({
+	const connected = yield* getJoinedIntegration({
 		env: input.env,
 		userId: ownerId,
 		name: integrationName,
 	})
-	const scopeGrant = await recordConnectGrantedScopes({
+	const scopeGrant = yield* recordConnectGrantedScopes({
 		env: input.env,
 		userId: ownerId,
 		name: integrationName,
@@ -247,7 +260,7 @@ export async function persistConnectOauthTokens(
 		requestedScopes: connected?.connection.scopes ?? input.scopes,
 	})
 	if (!input.platformApp && connected?.lane === 'user') {
-		const clientSecret = await resolveTokenEndpointClientSecret({
+		const clientSecret = yield* resolveTokenEndpointClientSecret({
 			env: input.env,
 			userId: ownerId,
 			provider: integrationName,
@@ -256,7 +269,7 @@ export async function persistConnectOauthTokens(
 			clientSecret: input.clientSecret,
 		})
 		if (clientSecret) {
-			await persistUserOauthAppClientSecret({
+			yield* persistUserOauthAppClientSecret({
 				env: input.env,
 				userId: ownerId,
 				slug: connected.app.slug,
@@ -281,7 +294,7 @@ export async function persistConnectOauthTokens(
 		},
 	})
 
-	await emitConnectOauthAuthSucceeded({
+	yield* emitConnectOauthAuthSucceeded({
 		env: input.env,
 		userId: ownerId,
 		integration: {
@@ -306,7 +319,7 @@ export async function persistConnectOauthTokens(
 		nextSteps,
 		scopeGrant,
 	}
-}
+})
 
 /**
  * The stored secret for a token exchange the caller describes. A stored
@@ -314,7 +327,9 @@ export async function persistConnectOauthTokens(
  * request naming a provider cannot send that app's secret elsewhere. Matching
  * on the endpoint also finds an app reused under another provider name.
  */
-export async function resolveTokenEndpointClientSecret(input: {
+export const resolveTokenEndpointClientSecret = Effect.fn(
+	'integrations.connect-oauth-persist.resolveTokenEndpointClientSecret',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	provider: string
@@ -326,13 +341,13 @@ export async function resolveTokenEndpointClientSecret(input: {
 	 * an app stored with this same endpoint may supply it.
 	 */
 	deviceAuthorizationUrl?: string | null
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	const inline = input.clientSecret?.trim()
 	if (inline) return inline
 	const clientId = input.clientId?.trim()
 	const tokenUrl = input.tokenUrl.trim()
 	if (!clientId || !tokenUrl) return null
-	const apps = await listOauthAppsByTokenEndpoint({
+	const apps = yield* listOauthAppsByTokenEndpoint({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		clientId,
@@ -351,7 +366,7 @@ export async function resolveTokenEndpointClientSecret(input: {
 		(a, b) => Number(b.slug === preferred) - Number(a.slug === preferred),
 	)
 	for (const app of apps) {
-		const fromApp = await resolveUserOauthAppClientSecret({
+		const fromApp = yield* resolveUserOauthAppClientSecret({
 			env: input.env,
 			userId: input.userId,
 			slug: app.slug,
@@ -359,9 +374,11 @@ export async function resolveTokenEndpointClientSecret(input: {
 		if (fromApp) return fromApp
 	}
 	return null
-}
+})
 
-async function saveIntegrationConfig(input: {
+const saveIntegrationConfig = Effect.fn(
+	'integrations.connect-oauth-persist.saveIntegrationConfig',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	provider: string
@@ -384,7 +401,9 @@ async function saveIntegrationConfig(input: {
 }) {
 	const providerKey = canonicalIntegrationName(input.provider)
 	if (!providerKey) {
-		throw new Error('Provider must contain letters or numbers.')
+		return yield* Effect.fail(
+			new Error('Provider must contain letters or numbers.'),
+		)
 	}
 	const parsed = integrationConfigSchema.safeParse({
 		name: input.provider,
@@ -403,9 +422,11 @@ async function saveIntegrationConfig(input: {
 		...(input.authorization ? { authorization: input.authorization } : {}),
 	})
 	if (!parsed.success) {
-		throw new Error('OAuth integration configuration is invalid.')
+		return yield* Effect.fail(
+			new Error('OAuth integration configuration is invalid.'),
+		)
 	}
-	const integration = await upsertIntegration({
+	const integration = yield* upsertIntegration({
 		env: input.env,
 		userId: input.userId,
 		config: normalizeIntegrationConfig(parsed.data),
@@ -414,9 +435,11 @@ async function saveIntegrationConfig(input: {
 		liveConnectionGuard: input.liveConnectionGuard,
 	})
 	return integration.name
-}
+})
 
-export async function emitConnectOauthAuthSucceeded(input: {
+export const emitConnectOauthAuthSucceeded = Effect.fn(
+	'integrations.connect-oauth-persist.emitConnectOauthAuthSucceeded',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	integration: {
@@ -431,25 +454,28 @@ export async function emitConnectOauthAuthSucceeded(input: {
 		token_refreshed_at: string | null
 	}
 }) {
-	try {
-		await dispatchIntegrationAuthSucceededSubscriptionEvents({
-			env: input.env,
-			userId: input.userId,
-			eventId: crypto.randomUUID(),
-			occurredAt: new Date().toISOString(),
-			integration: input.integration,
-			source: 'oauth_connect',
-		})
-	} catch (error) {
-		console.warn(
-			'integration.auth.succeeded package subscription dispatch failed',
-			{
-				integrationName: input.integration.name,
-				error,
-			},
-		)
-	}
-}
+	const occurredAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* dispatchIntegrationAuthSucceededSubscriptionEvents({
+		env: input.env,
+		userId: input.userId,
+		eventId: crypto.randomUUID(),
+		occurredAt,
+		integration: input.integration,
+		source: 'oauth_connect',
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn(
+					'integration.auth.succeeded package subscription dispatch failed',
+					{
+						integrationName: input.integration.name,
+						error,
+					},
+				)
+			}),
+		),
+	)
+})
 
 function readTokenField(
 	payload: Record<string, unknown>,

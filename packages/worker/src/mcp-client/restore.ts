@@ -1,4 +1,5 @@
 import { isRecord } from '@kody-internal/shared/is-record.ts'
+import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
 import {
 	classifyPersistedMcpSession,
 	shouldPersistLegacyMcpSession,
@@ -60,18 +61,14 @@ export function parsePersistedMcpServerOptions(
 	value: unknown,
 ): PersistedMcpServerOptions | null {
 	if (typeof value !== 'string' || value.length === 0) return null
-	try {
-		const parsed: unknown = JSON.parse(value)
-		if (!isRecord(parsed)) return null
-		const transport = parsed.transport
-		return {
-			...parsed,
-			...(isRecord(transport)
-				? { transport: transport as PersistedMcpTransport }
-				: {}),
-		}
-	} catch {
-		return null
+	const parsed = parseJsonWithFallback<unknown>(value, null)
+	if (!isRecord(parsed)) return null
+	const transport = parsed.transport
+	return {
+		...parsed,
+		...(isRecord(transport)
+			? { transport: transport as PersistedMcpTransport }
+			: {}),
 	}
 }
 

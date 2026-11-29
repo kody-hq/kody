@@ -1,3 +1,5 @@
+import * as DateTime from 'effect/DateTime'
+import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
 import type {
 	McpOAuthSettlePhase,
 	McpServerConnectionState,
@@ -29,17 +31,13 @@ export const mcpServerLastErrorBodySnippetLimit = 160
 export function sanitizePublicUrl(
 	value: string | null | undefined,
 ): string | null {
-	if (!value) return null
-	try {
-		const url = new URL(value)
-		url.username = ''
-		url.password = ''
-		url.search = ''
-		url.hash = ''
-		return url.href
-	} catch {
-		return null
-	}
+	if (!value || !URL.canParse(value)) return null
+	const url = new URL(value)
+	url.username = ''
+	url.password = ''
+	url.search = ''
+	url.hash = ''
+	return url.href
 }
 
 export function sanitizeMcpErrorSnippet(
@@ -265,7 +263,7 @@ export function buildMcpServerLastError(input: {
 		resource: sanitizePublicUrl(input.resource),
 		authServer: sanitizePublicUrl(input.authServer),
 		attemptId: input.attemptId,
-		at: input.at ?? new Date().toISOString(),
+		at: input.at ?? DateTime.formatIso(DateTime.nowUnsafe()),
 	}
 }
 
@@ -275,49 +273,43 @@ export function parseStoredMcpServerLastError(
 	if (!value) return null
 	const trimmed = value.trim()
 	if (!trimmed) return null
-	try {
-		const parsed: unknown = JSON.parse(trimmed)
-		if (!parsed || typeof parsed !== 'object') {
-			return lastErrorFromMessage(trimmed)
-		}
-		const record = parsed as Record<string, unknown>
-		const message =
-			typeof record['message'] === 'string' ? record['message'].trim() : ''
-		if (!message) return lastErrorFromMessage(trimmed)
-		return {
-			message,
-			phase: parseStoredPhase(record['phase']),
-			httpStatus:
-				typeof record['httpStatus'] === 'number' &&
-				Number.isInteger(record['httpStatus'])
-					? record['httpStatus']
-					: null,
-			httpBodySnippet:
-				typeof record['httpBodySnippet'] === 'string'
-					? sanitizeMcpErrorSnippet(record['httpBodySnippet'])
-					: null,
-			mcpEndpoint: sanitizePublicUrl(
-				typeof record['mcpEndpoint'] === 'string'
-					? record['mcpEndpoint']
-					: null,
-			),
-			resource: sanitizePublicUrl(
-				typeof record['resource'] === 'string' ? record['resource'] : null,
-			),
-			authServer: sanitizePublicUrl(
-				typeof record['authServer'] === 'string' ? record['authServer'] : null,
-			),
-			attemptId:
-				typeof record['attemptId'] === 'string' && record['attemptId'].trim()
-					? record['attemptId'].trim()
-					: 'unknown',
-			at:
-				typeof record['at'] === 'string' && record['at'].trim()
-					? record['at'].trim()
-					: new Date(0).toISOString(),
-		}
-	} catch {
+	const parsed = parseJsonWithFallback<unknown>(trimmed, null)
+	if (!parsed || typeof parsed !== 'object') {
 		return lastErrorFromMessage(trimmed)
+	}
+	const record = parsed as Record<string, unknown>
+	const message =
+		typeof record['message'] === 'string' ? record['message'].trim() : ''
+	if (!message) return lastErrorFromMessage(trimmed)
+	return {
+		message,
+		phase: parseStoredPhase(record['phase']),
+		httpStatus:
+			typeof record['httpStatus'] === 'number' &&
+			Number.isInteger(record['httpStatus'])
+				? record['httpStatus']
+				: null,
+		httpBodySnippet:
+			typeof record['httpBodySnippet'] === 'string'
+				? sanitizeMcpErrorSnippet(record['httpBodySnippet'])
+				: null,
+		mcpEndpoint: sanitizePublicUrl(
+			typeof record['mcpEndpoint'] === 'string' ? record['mcpEndpoint'] : null,
+		),
+		resource: sanitizePublicUrl(
+			typeof record['resource'] === 'string' ? record['resource'] : null,
+		),
+		authServer: sanitizePublicUrl(
+			typeof record['authServer'] === 'string' ? record['authServer'] : null,
+		),
+		attemptId:
+			typeof record['attemptId'] === 'string' && record['attemptId'].trim()
+				? record['attemptId'].trim()
+				: 'unknown',
+		at:
+			typeof record['at'] === 'string' && record['at'].trim()
+				? record['at'].trim()
+				: new Date(0).toISOString(),
 	}
 }
 

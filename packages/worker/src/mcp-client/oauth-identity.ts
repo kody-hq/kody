@@ -1,5 +1,6 @@
 import {
 	assertEndpointsOnIssuerOrigin,
+	findEndpointsOnIssuerOriginError,
 	type McpOAuthDiscoveryForIssuerEndpoints,
 } from './oauth-issuer-endpoints.ts'
 
@@ -54,11 +55,8 @@ function mcpOAuthAttemptReconnectHref() {
 
 /** Origin of an MCP server URL, or null when the URL cannot be parsed. */
 export function mcpOAuthServerOrigin(serverUrl: string): string | null {
-	try {
-		return new URL(serverUrl).origin
-	} catch {
-		return null
-	}
+	if (!URL.canParse(serverUrl)) return null
+	return new URL(serverUrl).origin
 }
 
 export function sameMcpOAuthServerUrl(pendingUrl: string, liveUrl: string) {
@@ -117,12 +115,9 @@ export function discoveryMatchesAttemptAuthorizationServerOrigin(input: {
 	if (!pending) return true
 	const liveOrigin = authorizationServerOriginFromDiscovery(input.discovery)
 	if (!liveOrigin || liveOrigin !== pending) return false
-	try {
-		assertEndpointsOnIssuerOrigin(
+	return (
+		findEndpointsOnIssuerOriginError(
 			input.discovery as McpOAuthDiscoveryForIssuerEndpoints,
-		)
-		return true
-	} catch {
-		return false
-	}
+		) === null
+	)
 }

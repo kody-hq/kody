@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -5,21 +6,65 @@ import {
 	mcpServerDisconnectedTopic,
 } from './connection-episodes.ts'
 import {
-	getCachedMcpClientHubServers,
-	getCachedMcpClientHubReadSnapshot,
-	createMcpClientHubClient,
-	getCachedMcpClientHubSnapshot,
+	getCachedMcpClientHubServers as getCachedMcpClientHubServersEffect,
+	getCachedMcpClientHubReadSnapshot as getCachedMcpClientHubReadSnapshotEffect,
+	createMcpClientHubClient as createMcpClientHubClientEffect,
+	getCachedMcpClientHubSnapshot as getCachedMcpClientHubSnapshotEffect,
 	invalidateMcpClientHubSnapshotCache,
 } from './hub-client.ts'
 import type * as packageSubscriptionsModule from './package-subscriptions.ts'
 import type { McpHubServerSnapshot, McpHubSnapshot } from './types.ts'
+
+const getCachedMcpClientHubServers = (
+	...args: Parameters<typeof getCachedMcpClientHubServersEffect>
+) => Effect.runPromise(getCachedMcpClientHubServersEffect(...args))
+const getCachedMcpClientHubReadSnapshot = (
+	...args: Parameters<typeof getCachedMcpClientHubReadSnapshotEffect>
+) => Effect.runPromise(getCachedMcpClientHubReadSnapshotEffect(...args))
+const getCachedMcpClientHubSnapshot = (
+	...args: Parameters<typeof getCachedMcpClientHubSnapshotEffect>
+) => Effect.runPromise(getCachedMcpClientHubSnapshotEffect(...args))
+const createMcpClientHubClient = (
+	...args: Parameters<typeof createMcpClientHubClientEffect>
+) => {
+	const client = createMcpClientHubClientEffect(...args)
+	return {
+		addServer: (...a: Parameters<typeof client.addServer>) =>
+			Effect.runPromise(client.addServer(...a)),
+		reconnectServer: (...a: Parameters<typeof client.reconnectServer>) =>
+			Effect.runPromise(client.reconnectServer(...a)),
+		refreshServer: (...a: Parameters<typeof client.refreshServer>) =>
+			Effect.runPromise(client.refreshServer(...a)),
+		removeServer: (...a: Parameters<typeof client.removeServer>) =>
+			Effect.runPromise(client.removeServer(...a)),
+		renameServer: (...a: Parameters<typeof client.renameServer>) =>
+			Effect.runPromise(client.renameServer(...a)),
+		setPreRegisteredOAuthClient: (
+			...a: Parameters<typeof client.setPreRegisteredOAuthClient>
+		) => Effect.runPromise(client.setPreRegisteredOAuthClient(...a)),
+		handleOAuthCallback: (
+			...a: Parameters<typeof client.handleOAuthCallback>
+		) => Effect.runPromise(client.handleOAuthCallback(...a)),
+		bindOAuthAttemptActor: (
+			...a: Parameters<typeof client.bindOAuthAttemptActor>
+		) => Effect.runPromise(client.bindOAuthAttemptActor(...a)),
+		getSnapshot: () => Effect.runPromise(client.getSnapshot()),
+		readPendingAuthorization: (
+			...a: Parameters<typeof client.readPendingAuthorization>
+		) => Effect.runPromise(client.readPendingAuthorization(...a)),
+	}
+}
 
 const mocks = vi.hoisted(() => ({
 	readSnapshot: vi.fn(async () => ({ servers: [] })),
 	saveReadSnapshot: vi.fn(async () => undefined),
 	removeServer: vi.fn(async () => undefined),
 	emitMcpServerConnectionEventsIfNeeded: vi.fn<
-		typeof packageSubscriptionsModule.emitMcpServerConnectionEventsIfNeeded
+		(
+			...args: Parameters<
+				typeof packageSubscriptionsModule.emitMcpServerConnectionEventsIfNeeded
+			>
+		) => Promise<boolean>
 	>(async () => true),
 	peekServers: vi.fn<() => Promise<Pick<McpHubSnapshot, 'servers'>>>(
 		async () => ({ servers: [] }),
@@ -41,7 +86,12 @@ vi.mock('./package-subscriptions.ts', () => ({
 		...args: Parameters<
 			typeof packageSubscriptionsModule.emitMcpServerConnectionEventsIfNeeded
 		>
-	) => mocks.emitMcpServerConnectionEventsIfNeeded(...args),
+	) =>
+		Effect.tryPromise({
+			try: () =>
+				Promise.resolve(mocks.emitMcpServerConnectionEventsIfNeeded(...args)),
+			catch: (error) => error,
+		}),
 }))
 
 const event: McpServerConnectionEvent = {

@@ -1,3 +1,17 @@
+// effect-edge: waitUntil background task boundary for subscription event dispatch
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Deferred from 'effect/Deferred'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	d1,
+	outbound,
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -29,7 +43,6 @@ import { isPublicCredentialEndpoint } from './secure-credential-url.ts'
 import { getJoinedIntegration } from './service.ts'
 import type { JoinedIntegration } from './types.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
 /**
  * `refreshed: false` is the clear skip for `not_applicable` connections
@@ -166,7 +179,9 @@ function snapshotJoinedIntegration(
 	}
 }
 
-async function maybePersistGoogleAccountLabel(input: {
+const maybePersistGoogleAccountLabel = Effect.fn(
+	'integrations.token-refresh.maybePersistGoogleAccountLabel',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	name: string
@@ -176,33 +191,42 @@ async function maybePersistGoogleAccountLabel(input: {
 }) {
 	if (input.accountLabel?.trim()) return
 	if (!input.requiredHosts.includes('openidconnect.googleapis.com')) return
-	try {
-		const response = await fetch(
-			'https://openidconnect.googleapis.com/v1/userinfo',
-			{
-				headers: { Authorization: `Bearer ${input.accessToken}` },
-				signal: AbortSignal.timeout(5_000),
-			},
+	yield* Effect.gen(function* () {
+		const response = yield* outbound(
+			'integrations.token-refresh.google-userinfo',
+			(signal) =>
+				fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+					headers: { Authorization: `Bearer ${input.accessToken}` },
+					signal,
+				}),
+			{ timeout: Duration.seconds(5) },
 		)
 		if (!response.ok) return
-		const payload = (await response.json().catch(() => null)) as {
+		const payload = (yield* outbound(
+			'integrations.token-refresh.google-userinfo.json',
+			() => response.json(),
+			{ timeout: Duration.seconds(5) },
+		).pipe(Effect.catch(() => Effect.succeed(null)))) as {
 			email?: unknown
 		} | null
 		const email = typeof payload?.email === 'string' ? payload.email.trim() : ''
 		if (!isAccountEmailLabel(email)) return
-		const now = new Date().toISOString()
-		await input.env.APP_DB.prepare(
-			`UPDATE user_integrations
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		yield* d1('integrations.token-refresh.persistGoogleAccountLabel', () =>
+			input.env.APP_DB.prepare(
+				`UPDATE user_integrations
 			SET account_label = ?, updated_at = ?
 			WHERE user_id = ? AND name = ?
 				AND (account_label IS NULL OR account_label = '')${andLiveDeletedAtSql()}`,
+			)
+				.bind(email, now, input.userId, input.name)
+				.run(),
 		)
-			.bind(email, now, input.userId, input.name)
-			.run()
-	} catch {
+	}).pipe(
 		// Identity capture is best-effort and must never fail a successful refresh.
-	}
-}
+		Effect.catch(() => Effect.void),
+	)
+})
 
 function readProviderTokenError(payload: Record<string, unknown> | null) {
 	if (!payload) {
@@ -227,7 +251,9 @@ function formatProviderTokenError(payload: Record<string, unknown> | null) {
 	return error || description
 }
 
-async function emitIntegrationAuthFailedEvent(input: {
+const emitIntegrationAuthFailedEvent = Effect.fn(
+	'integrations.token-refresh.emitIntegrationAuthFailedEvent',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	error: IntegrationTokenRefreshCallerError
@@ -235,15 +261,20 @@ async function emitIntegrationAuthFailedEvent(input: {
 }) {
 	const snapshot = input.error.integration
 	if (!snapshot) return
-	if (input.error.reason === 'not_found') return
-	try {
-		const { dispatchIntegrationAuthFailedSubscriptionEvents } =
-			await import('./package-subscriptions.ts')
-		await dispatchIntegrationAuthFailedSubscriptionEvents({
+	const reason = input.error.reason
+	if (reason === 'not_found') return
+	const occurredAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* Effect.gen(function* () {
+		const { dispatchIntegrationAuthFailedSubscriptionEvents } = yield* outbound(
+			'integrations.token-refresh.import-package-subscriptions',
+			() => import('./package-subscriptions.ts'),
+			{ timeout: Duration.seconds(10) },
+		)
+		yield* dispatchIntegrationAuthFailedSubscriptionEvents({
 			env: input.env,
 			userId: input.userId,
 			eventId: crypto.randomUUID(),
-			occurredAt: new Date().toISOString(),
+			occurredAt,
 			integration: {
 				name: snapshot.name,
 				lane: snapshot.lane,
@@ -255,7 +286,7 @@ async function emitIntegrationAuthFailedEvent(input: {
 				connected_at: snapshot.connectedAt,
 				token_refreshed_at: snapshot.tokenRefreshedAt,
 			},
-			reason: input.error.reason,
+			reason,
 			provider: {
 				error: input.error.providerError,
 				error_description: input.error.providerErrorDescription,
@@ -263,31 +294,42 @@ async function emitIntegrationAuthFailedEvent(input: {
 			},
 			waitUntil: input.waitUntil,
 		})
-	} catch (error) {
-		console.warn(
-			'integration.auth.failed package subscription dispatch failed',
-			{
-				integrationName: snapshot.name,
-				error,
-			},
-		)
-	}
-}
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn(
+					'integration.auth.failed package subscription dispatch failed',
+					{
+						integrationName: snapshot.name,
+						error,
+					},
+				)
+			}),
+		),
+	)
+})
 
-async function emitIntegrationAuthSucceededEvent(input: {
+const emitIntegrationAuthSucceededEvent = Effect.fn(
+	'integrations.token-refresh.emitIntegrationAuthSucceededEvent',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	integration: IntegrationAuthFailedSnapshot
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	try {
+	const occurredAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* Effect.gen(function* () {
 		const { dispatchIntegrationAuthSucceededSubscriptionEvents } =
-			await import('./package-subscriptions.ts')
-		await dispatchIntegrationAuthSucceededSubscriptionEvents({
+			yield* outbound(
+				'integrations.token-refresh.import-package-subscriptions',
+				() => import('./package-subscriptions.ts'),
+				{ timeout: Duration.seconds(10) },
+			)
+		yield* dispatchIntegrationAuthSucceededSubscriptionEvents({
 			env: input.env,
 			userId: input.userId,
 			eventId: crypto.randomUUID(),
-			occurredAt: new Date().toISOString(),
+			occurredAt,
 			integration: {
 				name: input.integration.name,
 				lane: input.integration.lane,
@@ -302,27 +344,33 @@ async function emitIntegrationAuthSucceededEvent(input: {
 			source: 'refresh',
 			waitUntil: input.waitUntil,
 		})
-	} catch (error) {
-		console.warn(
-			'integration.auth.succeeded package subscription dispatch failed',
-			{
-				integrationName: input.integration.name,
-				error,
-			},
-		)
-	}
-}
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn(
+					'integration.auth.succeeded package subscription dispatch failed',
+					{
+						integrationName: input.integration.name,
+						error,
+					},
+				)
+			}),
+		),
+	)
+})
 
-function scheduleSubscriptionEmit(
+const scheduleSubscriptionEmit = Effect.fn(
+	'integrations.token-refresh.scheduleSubscriptionEmit',
+)(function* (
 	waitUntil: ((promise: Promise<unknown>) => void) | undefined,
-	pending: Promise<unknown>,
+	pending: Effect.Effect<void, unknown>,
 ) {
 	if (waitUntil) {
-		waitUntil(pending)
+		waitUntil(runEdge(pending))
 		return
 	}
-	return pending
-}
+	yield* pending
+})
 
 /**
  * Host-side OAuth token refresh. Runs entirely in the Worker: the refresh
@@ -357,91 +405,124 @@ function scheduleSubscriptionEmit(
  * rejection instead of each retrying the POST; only an attempt whose request
  * ended (a rejected promise) is rebuilt.
  */
-const inFlightIntegrationTokenRefreshes = new PromiseLruCache<
-	| { ok: true; result: IntegrationTokenRefreshResult }
-	| { ok: false; error: unknown }
->({ retainSettled: false })
+const inFlightIntegrationTokenRefreshes = new Map<
+	string,
+	Deferred.Deferred<
+		| { ok: true; result: IntegrationTokenRefreshResult }
+		| { ok: false; error: unknown }
+	>
+>()
 
 function integrationTokenRefreshDedupeKey(userId: OwnerId, name: string) {
 	return `${userId}\0${name}`
 }
 
-export async function refreshIntegrationTokens(input: {
+export const refreshIntegrationTokens = Effect.fn(
+	'integrations.token-refresh.refreshIntegrationTokens',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	userEmail?: string | undefined
 	name: string
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<IntegrationTokenRefreshResult> {
+}): Effect.fn.Return<IntegrationTokenRefreshResult, unknown> {
 	const key = integrationTokenRefreshDedupeKey(input.userId, input.name)
-	const outcome = await inFlightIntegrationTokenRefreshes.getOrCreate({
-		cacheKey: key,
-		create: () =>
-			refreshIntegrationTokensAttempt(input).then(
-				(result) => ({ ok: true as const, result }),
-				(error: unknown) => ({ ok: false as const, error }),
-			),
-	})
-	if (!outcome.ok) throw outcome.error
-	return outcome.result
-}
-
-async function refreshIntegrationTokensAttempt(input: {
-	env: Env
-	userId: OwnerId
-	userEmail?: string | undefined
-	name: string
-	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<IntegrationTokenRefreshResult> {
-	try {
-		return await refreshIntegrationTokensOrThrow(input)
-	} catch (error) {
-		if (error instanceof IntegrationTokenRefreshCallerError) {
-			await persistAuthFailureSnapshot({
-				env: input.env,
-				userId: input.userId,
-				error,
-			})
-			// Token-endpoint 429 is a provider limit, not a dead grant. Persist
-			// the snapshot for Integrations UI, but do not emit
-			// `integration.auth.failed` (that topic carries reconnect_url and
-			// is for notifier packages that ask someone to reconnect).
-			if (error.httpStatus === 429) throw error
-			const pending = emitIntegrationAuthFailedEvent({
-				env: input.env,
-				userId: input.userId,
-				error,
-				waitUntil: input.waitUntil,
-			})
-			await scheduleSubscriptionEmit(input.waitUntil, pending)
-		}
-		throw error
+	const existing = inFlightIntegrationTokenRefreshes.get(key)
+	if (existing) {
+		const outcome = yield* Deferred.await(existing)
+		if (!outcome.ok) return yield* Effect.fail(outcome.error)
+		return outcome.result
 	}
-}
+	const deferred = yield* Deferred.make<
+		| { ok: true; result: IntegrationTokenRefreshResult }
+		| { ok: false; error: unknown }
+	>()
+	inFlightIntegrationTokenRefreshes.set(key, deferred)
+	const outcome = yield* Effect.exit(
+		refreshIntegrationTokensAttempt(input),
+	).pipe(
+		Effect.map((exit) =>
+			Exit.isSuccess(exit)
+				? { ok: true as const, result: exit.value }
+				: { ok: false as const, error: Cause.squash(exit.cause) },
+		),
+		Effect.ensuring(
+			Effect.sync(() => {
+				if (inFlightIntegrationTokenRefreshes.get(key) === deferred) {
+					inFlightIntegrationTokenRefreshes.delete(key)
+				}
+			}),
+		),
+	)
+	yield* Deferred.succeed(deferred, outcome)
+	if (!outcome.ok) return yield* Effect.fail(outcome.error)
+	return outcome.result
+})
 
-async function refreshIntegrationTokensOrThrow(input: {
+const refreshIntegrationTokensAttempt = Effect.fn(
+	'integrations.token-refresh.refreshIntegrationTokensAttempt',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	userEmail?: string | undefined
 	name: string
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<IntegrationTokenRefreshResult> {
+}): Effect.fn.Return<IntegrationTokenRefreshResult, unknown> {
+	return yield* refreshIntegrationTokensOrThrow(input).pipe(
+		Effect.catch((error) =>
+			Effect.gen(function* () {
+				if (error instanceof IntegrationTokenRefreshCallerError) {
+					yield* persistAuthFailureSnapshot({
+						env: input.env,
+						userId: input.userId,
+						error,
+					})
+					// Token-endpoint 429 is a provider limit, not a dead grant. Persist
+					// the snapshot for Integrations UI, but do not emit
+					// `integration.auth.failed` (that topic carries reconnect_url and
+					// is for notifier packages that ask someone to reconnect).
+					if (error.httpStatus === 429) return yield* Effect.fail(error)
+					const pending = emitIntegrationAuthFailedEvent({
+						env: input.env,
+						userId: input.userId,
+						error,
+						waitUntil: input.waitUntil,
+					})
+					yield* scheduleSubscriptionEmit(input.waitUntil, pending)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
+
+const refreshIntegrationTokensOrThrow = Effect.fn(
+	'integrations.token-refresh.refreshIntegrationTokensOrThrow',
+)(function* (input: {
+	env: Env
+	userId: OwnerId
+	userEmail?: string | undefined
+	name: string
+	waitUntil?: (promise: Promise<unknown>) => void
+}): Effect.fn.Return<IntegrationTokenRefreshResult, unknown> {
 	// Read before the connection: a reconnect after this point changes the
 	// access token, which the lease-fenced refresh-token read then refuses.
-	const observedGrant = await getIntegrationCredentialCiphertexts({
+	const observedGrant = yield* getIntegrationCredentialCiphertexts({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
 	})
-	const joined = await getJoinedIntegration({
+	const joined = yield* getJoinedIntegration({
 		env: input.env,
 		userId: input.userId,
 		name: input.name,
 	})
 	if (!joined) {
-		throw callerRefreshError(`Integration "${input.name}" was not found.`, {
-			reason: 'not_found',
-		})
+		return yield* Effect.fail(
+			callerRefreshError(`Integration "${input.name}" was not found.`, {
+				reason: 'not_found',
+			}),
+		)
 	}
 	const { app, connection } = joined
 	if (connection.refreshPolicy === 'not_applicable') {
@@ -469,31 +550,39 @@ async function refreshIntegrationTokensOrThrow(input: {
 		})
 	const clientId = app.clientId.trim()
 	if (!clientId) {
-		throw fail(
-			`Integration "${connection.name}" does not define a client id. Reconnect at ${reconnectPath}.`,
-			{ reason: 'invalid_config' },
+		return yield* Effect.fail(
+			fail(
+				`Integration "${connection.name}" does not define a client id. Reconnect at ${reconnectPath}.`,
+				{ reason: 'invalid_config' },
+			),
 		)
 	}
 	const tokenHost = safeParseHost(app.tokenUrl)
 	if (!tokenHost) {
-		throw fail(`Integration "${connection.name}" has an invalid token URL.`, {
-			reason: 'invalid_config',
-		})
+		return yield* Effect.fail(
+			fail(`Integration "${connection.name}" has an invalid token URL.`, {
+				reason: 'invalid_config',
+			}),
+		)
 	}
 	if (joined.lane === 'user' && !connection.requiredHosts.includes(tokenHost)) {
-		throw fail(
-			`Integration "${connection.name}" is not approved for host "${tokenHost}".`,
-			{ reason: 'host_not_approved' },
+		return yield* Effect.fail(
+			fail(
+				`Integration "${connection.name}" is not approved for host "${tokenHost}".`,
+				{ reason: 'host_not_approved' },
+			),
 		)
 	}
 	if (!isPublicCredentialEndpoint(app.tokenUrl)) {
-		throw fail(
-			`Integration "${connection.name}" token URL must use https and a public host. Reconnect at ${reconnectPath}.`,
-			{ reason: 'invalid_config' },
+		return yield* Effect.fail(
+			fail(
+				`Integration "${connection.name}" token URL must use https and a public host. Reconnect at ${reconnectPath}.`,
+				{ reason: 'invalid_config' },
+			),
 		)
 	}
 
-	const lease = await acquireTokenRefreshLease({
+	const lease = yield* acquireTokenRefreshLease({
 		env: input.env,
 		userId: input.userId,
 		name: connection.name,
@@ -506,27 +595,29 @@ async function refreshIntegrationTokensOrThrow(input: {
 			refreshTokenRotated: false,
 		}
 	}
-	if (lease.status === 'stale') return refreshIntegrationTokensOrThrow(input)
-	try {
-		return await exchangeRefreshTokenWithLease({
-			input,
-			joined,
-			integration,
-			fail,
-			clientId,
-			reconnectPath,
-			leaseId: lease.leaseId,
-			observedAccessTokenEncrypted: observedGrant?.accessTokenEncrypted ?? null,
-		})
-	} finally {
-		await releaseIntegrationTokenRefreshLease({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			name: connection.name,
-			leaseId: lease.leaseId,
-		})
+	if (lease.status === 'stale') {
+		return yield* refreshIntegrationTokensOrThrow(input)
 	}
-}
+	return yield* exchangeRefreshTokenWithLease({
+		input,
+		joined,
+		integration,
+		fail,
+		clientId,
+		reconnectPath,
+		leaseId: lease.leaseId,
+		observedAccessTokenEncrypted: observedGrant?.accessTokenEncrypted ?? null,
+	}).pipe(
+		Effect.ensuring(
+			releaseIntegrationTokenRefreshLease({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				name: connection.name,
+				leaseId: lease.leaseId,
+			}).pipe(Effect.orDie),
+		),
+	)
+})
 
 // Outlasts the 30s provider POST so a live holder keeps its lease; if a holder
 // still overruns it, the lease-fenced token write refuses its stale tokens.
@@ -540,26 +631,30 @@ const tokenRefreshLeasePollMs = 250
  * finds the connection already refreshed since it read the row returns the
  * stored token instead of calling the provider again.
  */
-async function acquireTokenRefreshLease(input: {
+const acquireTokenRefreshLease = Effect.fn(
+	'integrations.token-refresh.acquireTokenRefreshLease',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	name: string
 	observedTokenRefreshedAt: string | null
-}): Promise<
+}): Effect.fn.Return<
 	| { status: 'claimed'; leaseId: string }
 	| { status: 'refreshed'; tokenRefreshedAt: string }
-	| { status: 'stale' }
+	| { status: 'stale' },
+	unknown
 > {
 	const leaseId = crypto.randomUUID()
-	const deadline = Date.now() + tokenRefreshLeaseMs * 2
+	const deadline = (yield* Clock.currentTimeMillis) + tokenRefreshLeaseMs * 2
 	for (;;) {
-		const claim = await claimIntegrationTokenRefreshLease({
+		const nowMs = yield* Clock.currentTimeMillis
+		const claim = yield* claimIntegrationTokenRefreshLease({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			name: input.name,
 			leaseId,
 			expectedTokenRefreshedAt: input.observedTokenRefreshedAt,
-			now: new Date(),
+			now: new Date(nowMs),
 			leaseMs: tokenRefreshLeaseMs,
 		})
 		switch (claim.status) {
@@ -569,28 +664,36 @@ async function acquireTokenRefreshLease(input: {
 			case 'stale':
 				return claim
 			case 'missing':
-				throw callerRefreshError(`Integration "${input.name}" was not found.`, {
-					reason: 'not_found',
-				})
+				return yield* Effect.fail(
+					callerRefreshError(`Integration "${input.name}" was not found.`, {
+						reason: 'not_found',
+					}),
+				)
 			case 'held':
 				break
 			default: {
 				const exhaustiveCheck: never = claim
-				throw new Error(
-					`Unhandled token refresh lease claim: ${String(exhaustiveCheck)}`,
+				return yield* Effect.fail(
+					new Error(
+						`Unhandled token refresh lease claim: ${String(exhaustiveCheck)}`,
+					),
 				)
 			}
 		}
-		if (Date.now() >= deadline) {
-			throw new Error(
-				`Timed out waiting for another token refresh of integration "${input.name}" to finish.`,
+		if ((yield* Clock.currentTimeMillis) >= deadline) {
+			return yield* Effect.fail(
+				new Error(
+					`Timed out waiting for another token refresh of integration "${input.name}" to finish.`,
+				),
 			)
 		}
-		await new Promise((resolve) => setTimeout(resolve, tokenRefreshLeasePollMs))
+		yield* Effect.sleep(Duration.millis(tokenRefreshLeasePollMs))
 	}
-}
+})
 
-async function exchangeRefreshTokenWithLease({
+const exchangeRefreshTokenWithLease = Effect.fn(
+	'integrations.token-refresh.exchangeRefreshTokenWithLease',
+)(function* ({
 	input,
 	joined,
 	integration,
@@ -621,9 +724,9 @@ async function exchangeRefreshTokenWithLease({
 	reconnectPath: string
 	leaseId: string
 	observedAccessTokenEncrypted: string | null
-}): Promise<IntegrationTokenRefreshResult> {
+}): Effect.fn.Return<IntegrationTokenRefreshResult, unknown> {
 	const { app, connection } = joined
-	const leased = await resolveIntegrationRefreshTokenForLease({
+	const leased = yield* resolveIntegrationRefreshTokenForLease({
 		env: input.env,
 		userId: input.userId,
 		name: connection.name,
@@ -635,15 +738,19 @@ async function exchangeRefreshTokenWithLease({
 		// are newer than anything refreshing the old grant would return.
 		return {
 			refreshed: true,
-			refreshedAt: leased.savedAt ?? new Date().toISOString(),
+			refreshedAt:
+				leased.savedAt ??
+				new Date(yield* Clock.currentTimeMillis).toISOString(),
 			refreshTokenRotated: false,
 		}
 	}
 	const refreshToken = leased.refreshToken
 	if (!refreshToken) {
-		throw fail(
-			`Integration "${connection.name}" does not have a stored refresh token, but its sign-in expires. Reconnect at ${reconnectPath} so the provider issues a refresh token.`,
-			{ reason: 'missing_refresh_token' },
+		return yield* Effect.fail(
+			fail(
+				`Integration "${connection.name}" does not have a stored refresh token, but its sign-in expires. Reconnect at ${reconnectPath} so the provider issues a refresh token.`,
+				{ reason: 'missing_refresh_token' },
+			),
 		)
 	}
 
@@ -653,7 +760,7 @@ async function exchangeRefreshTokenWithLease({
 	if (shouldLoadClientSecret) {
 		switch (joined.lane) {
 			case 'platform': {
-				clientSecret = await getPlatformOauthAppClientSecret({
+				clientSecret = yield* getPlatformOauthAppClientSecret({
 					db: input.env.APP_DB,
 					env: input.env,
 					slug: joined.app.slug,
@@ -662,7 +769,7 @@ async function exchangeRefreshTokenWithLease({
 			}
 			case 'user': {
 				// The app's owner: an org for a connection pinned to its app.
-				clientSecret = await resolveUserOauthAppClientSecret({
+				clientSecret = yield* resolveUserOauthAppClientSecret({
 					env: input.env,
 					userId: ownerIdFromStored(joined.app.userId),
 					slug: joined.app.slug,
@@ -671,15 +778,17 @@ async function exchangeRefreshTokenWithLease({
 			}
 			default: {
 				const exhaustiveCheck: never = joined
-				throw new Error(
-					`Unhandled integration lane: ${String(exhaustiveCheck)}`,
+				return yield* Effect.fail(
+					new Error(`Unhandled integration lane: ${String(exhaustiveCheck)}`),
 				)
 			}
 		}
 		if (app.flow === 'confidential' && !clientSecret) {
-			throw fail(
-				`Client secret for integration "${connection.name}" was not found.`,
-				{ reason: 'missing_secret' },
+			return yield* Effect.fail(
+				fail(
+					`Client secret for integration "${connection.name}" was not found.`,
+					{ reason: 'missing_secret' },
+				),
 			)
 		}
 	}
@@ -705,29 +814,48 @@ async function exchangeRefreshTokenWithLease({
 	// Bound the provider round trip: every integrationTokenRefresh caller
 	// (including createAuthenticatedFetch's automatic 401 retry) inherits this
 	// latency, so a stalled token endpoint must not hold the invocation open.
-	let response: Response
-	try {
-		response = await fetch(app.tokenUrl, {
-			method: 'POST',
-			headers: exchangeRequest.headers,
-			body: exchangeRequest.body,
-			signal: AbortSignal.timeout(30_000),
-		})
-	} catch (error) {
-		if (isProviderTimeoutError(error)) {
-			await persistProviderUnavailableSnapshot({
+	const responseExit = yield* Effect.exit(
+		outbound(
+			'integrations.token-refresh.exchange',
+			(signal) =>
+				fetch(app.tokenUrl, {
+					method: 'POST',
+					headers: exchangeRequest.headers,
+					body: exchangeRequest.body,
+					signal,
+				}),
+			{ timeout: Duration.seconds(30) },
+		),
+	)
+	if (Exit.isFailure(responseExit)) {
+		const rawError = Cause.squash(responseExit.cause)
+		const unwrapped =
+			rawError instanceof OutboundCallError ? outboundCause(rawError) : rawError
+		if (
+			(rawError instanceof OutboundCallError &&
+				rawError.reason === 'timeout') ||
+			isProviderTimeoutError(unwrapped)
+		) {
+			yield* persistProviderUnavailableSnapshot({
 				env: input.env,
 				userId: input.userId,
 				joined,
 			})
-			throw new Error(
-				`Token refresh timed out for integration "${connection.name}".`,
-				{ cause: error },
+			return yield* Effect.fail(
+				new Error(
+					`Token refresh timed out for integration "${connection.name}".`,
+					{ cause: unwrapped },
+				),
 			)
 		}
-		throw error
+		return yield* Effect.fail(unwrapped)
 	}
-	const payload = (await response.json().catch(() => null)) as Record<
+	const response = responseExit.value
+	const payload = (yield* outbound(
+		'integrations.token-refresh.exchange.json',
+		() => response.json(),
+		{ timeout: Duration.seconds(10) },
+	).pipe(Effect.catch(() => Effect.succeed(null)))) as Record<
 		string,
 		unknown
 	> | null
@@ -744,17 +872,19 @@ async function exchangeRefreshTokenWithLease({
 				response.status === 429
 					? 'Wait and retry; reconnecting usually does not help.'
 					: `Reconnect at ${reconnectPath}.`
-			throw fail(
-				`Token refresh was rejected for integration "${connection.name}" with HTTP ${response.status}${detailSuffix}. ${reconnectHint}`,
-				{
-					reason: 'provider_rejected',
-					providerError: provider.error,
-					providerErrorDescription: provider.description,
-					httpStatus: response.status,
-				},
+			return yield* Effect.fail(
+				fail(
+					`Token refresh was rejected for integration "${connection.name}" with HTTP ${response.status}${detailSuffix}. ${reconnectHint}`,
+					{
+						reason: 'provider_rejected',
+						providerError: provider.error,
+						providerErrorDescription: provider.description,
+						httpStatus: response.status,
+					},
+				),
 			)
 		}
-		await persistProviderUnavailableSnapshot({
+		yield* persistProviderUnavailableSnapshot({
 			env: input.env,
 			userId: input.userId,
 			joined,
@@ -762,8 +892,10 @@ async function exchangeRefreshTokenWithLease({
 			providerErrorDescription: provider.description,
 			httpStatus: response.status,
 		})
-		throw new Error(
-			`Token refresh failed for integration "${connection.name}" with HTTP ${response.status}${detailSuffix}.`,
+		return yield* Effect.fail(
+			new Error(
+				`Token refresh failed for integration "${connection.name}" with HTTP ${response.status}${detailSuffix}.`,
+			),
 		)
 	}
 	if (
@@ -771,9 +903,11 @@ async function exchangeRefreshTokenWithLease({
 		typeof payload.access_token !== 'string' ||
 		payload.access_token.length === 0
 	) {
-		throw fail(
-			`Token refresh for integration "${connection.name}" did not return an access_token. Reconnect at ${reconnectPath}.`,
-			{ reason: 'provider_rejected' },
+		return yield* Effect.fail(
+			fail(
+				`Token refresh for integration "${connection.name}" did not return an access_token. Reconnect at ${reconnectPath}.`,
+				{ reason: 'provider_rejected' },
+			),
 		)
 	}
 
@@ -783,7 +917,7 @@ async function exchangeRefreshTokenWithLease({
 	const refreshTokenRotated =
 		typeof payload.refresh_token === 'string' &&
 		payload.refresh_token.length > 0
-	await persistIntegrationTokens({
+	yield* persistIntegrationTokens({
 		env: input.env,
 		userId: input.userId,
 		name: connection.name,
@@ -796,9 +930,10 @@ async function exchangeRefreshTokenWithLease({
 		audit: null,
 	})
 
-	const refreshedAt = new Date().toISOString()
-	await input.env.APP_DB.prepare(
-		`UPDATE user_integrations
+	const refreshedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('integrations.token-refresh.markRefreshed', () =>
+		input.env.APP_DB.prepare(
+			`UPDATE user_integrations
 		SET token_refreshed_at = ?,
 			updated_at = ?,
 			auth_failed_at = NULL,
@@ -808,11 +943,12 @@ async function exchangeRefreshTokenWithLease({
 			auth_failed_http_status = NULL,
 			auth_failed_reconnectable = NULL
 		WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
+		)
+			.bind(refreshedAt, refreshedAt, input.userId, connection.name)
+			.run(),
 	)
-		.bind(refreshedAt, refreshedAt, input.userId, connection.name)
-		.run()
 
-	await maybePersistGoogleAccountLabel({
+	yield* maybePersistGoogleAccountLabel({
 		env: input.env,
 		userId: input.userId,
 		name: connection.name,
@@ -827,12 +963,14 @@ async function exchangeRefreshTokenWithLease({
 		integration,
 		waitUntil: input.waitUntil,
 	})
-	await scheduleSubscriptionEmit(input.waitUntil, pending)
+	yield* scheduleSubscriptionEmit(input.waitUntil, pending)
 
 	return { refreshed: true, refreshedAt, refreshTokenRotated }
-}
+})
 
-async function persistAuthFailureSnapshot(input: {
+const persistAuthFailureSnapshot = Effect.fn(
+	'integrations.token-refresh.persistAuthFailureSnapshot',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	error: IntegrationTokenRefreshCallerError
@@ -841,7 +979,7 @@ async function persistAuthFailureSnapshot(input: {
 	if (reason === 'not_found') return
 	const snapshot = input.error.integration
 	if (!snapshot) return
-	await persistAuthFailureRow({
+	yield* persistAuthFailureRow({
 		env: input.env,
 		userId: input.userId,
 		name: snapshot.name,
@@ -854,9 +992,11 @@ async function persistAuthFailureSnapshot(input: {
 		httpStatus: input.error.httpStatus,
 		expectedTokenRefreshedAt: snapshot.tokenRefreshedAt,
 	})
-}
+})
 
-async function persistProviderUnavailableSnapshot(input: {
+const persistProviderUnavailableSnapshot = Effect.fn(
+	'integrations.token-refresh.persistProviderUnavailableSnapshot',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	joined: JoinedIntegration
@@ -864,7 +1004,7 @@ async function persistProviderUnavailableSnapshot(input: {
 	providerErrorDescription?: string | null
 	httpStatus?: number | null
 }) {
-	await persistAuthFailureRow({
+	yield* persistAuthFailureRow({
 		env: input.env,
 		userId: input.userId,
 		name: input.joined.connection.name,
@@ -877,9 +1017,11 @@ async function persistProviderUnavailableSnapshot(input: {
 		httpStatus: input.httpStatus ?? null,
 		expectedTokenRefreshedAt: input.joined.connection.tokenRefreshedAt,
 	})
-}
+})
 
-async function persistAuthFailureRow(input: {
+const persistAuthFailureRow = Effect.fn(
+	'integrations.token-refresh.persistAuthFailureRow',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	name: string
@@ -900,25 +1042,27 @@ async function persistAuthFailureRow(input: {
 		httpStatus: input.httpStatus ?? null,
 		provider: input.provider ?? null,
 	})
-	try {
-		await writeIntegrationAuthFailure({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			name: input.name,
-			reason: input.reason,
-			providerError: input.providerError,
-			providerErrorDescription: input.providerErrorDescription,
-			httpStatus: input.httpStatus,
-			reconnectable: copy.reconnectable,
-			expectedTokenRefreshedAt: input.expectedTokenRefreshedAt,
-		})
-	} catch (error) {
-		console.warn('integration auth failure snapshot persist failed', {
-			integrationName: input.name,
-			error,
-		})
-	}
-}
+	yield* writeIntegrationAuthFailure({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		name: input.name,
+		reason: input.reason,
+		providerError: input.providerError,
+		providerErrorDescription: input.providerErrorDescription,
+		httpStatus: input.httpStatus,
+		reconnectable: copy.reconnectable,
+		expectedTokenRefreshedAt: input.expectedTokenRefreshedAt,
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('integration auth failure snapshot persist failed', {
+					integrationName: input.name,
+					error,
+				})
+			}),
+		),
+	)
+})
 
 function isProviderTimeoutError(error: unknown) {
 	if (!(error instanceof Error)) return false

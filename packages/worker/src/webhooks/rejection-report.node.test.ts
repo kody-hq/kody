@@ -1,7 +1,12 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RunRecord } from '#worker/run-records/types.ts'
-import { buildWebhookRejectionReport } from './rejection-report.ts'
+import { buildWebhookRejectionReport as buildWebhookRejectionReportEffect } from './rejection-report.ts'
+
+const buildWebhookRejectionReport = (
+	...args: Parameters<typeof buildWebhookRejectionReportEffect>
+) => Effect.runPromise(buildWebhookRejectionReportEffect(...args))
 
 const mocks = vi.hoisted(() => ({
 	listRunRecords: vi.fn(),

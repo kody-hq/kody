@@ -1,3 +1,8 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import { d1, outbound, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { routes } from '#universal/routes.ts'
 import {
@@ -58,14 +63,22 @@ function extensionForContentType(contentType: PlatformOauthAppLogoContentType) {
 	}
 }
 
-async function sha256Hex(bytes: Uint8Array) {
+const sha256Hex = Effect.fn('mcp-client.mcp-server-logo.sha256Hex')(function* (
+	bytes: Uint8Array,
+) {
 	const copy = new Uint8Array(bytes.byteLength)
 	copy.set(bytes)
-	const digest = await crypto.subtle.digest('SHA-256', copy)
+	const digest = yield* outbound(
+		'crypto.subtle.digest',
+		() => crypto.subtle.digest('SHA-256', copy),
+		{ timeout: '5 seconds' },
+	)
 	return toHex(new Uint8Array(digest))
-}
+})
 
-export async function setMcpServerLogo(input: {
+export const setMcpServerLogo = Effect.fn(
+	'mcp-client.mcp-server-logo.setMcpServerLogo',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string
@@ -78,57 +91,62 @@ export async function setMcpServerLogo(input: {
 	 * concurrent ingest cannot be overwritten by a stale lazy refit.
 	 */
 	replaceLogoKey?: string | null
-}): Promise<void> {
-	const existing = await getMcpServerSettingRowById({
+}): Effect.fn.Return<void, unknown> {
+	const existing = yield* getMcpServerSettingRowById({
 		db: input.db,
 		userId: input.userId,
 		id: input.serverId,
 	})
 	if (!existing) return
 	const previousKey = existing.logo_key
-	const processed = await processPlatformOauthAppLogo(
+	const processed = yield* processPlatformOauthAppLogo(
 		input.sourceBytes,
 		input.env.IMAGES,
 	)
-	const contentHash = (await sha256Hex(processed.bytes)).slice(0, 16)
+	const contentHash = (yield* sha256Hex(processed.bytes)).slice(0, 16)
 	const nextKey = `${mcpServerLogoR2KeyPrefix}${input.userId}/${existing.id}/${contentHash}.${extensionForContentType(processed.contentType)}`
-	await input.env.COMMUNITY_ASSETS.put(nextKey, processed.bytes, {
-		httpMetadata: {
-			contentType: processed.contentType,
-			cacheControl: mcpServerLogoCacheControl,
-		},
-		customMetadata: iconFitCustomMetadata({
-			userId: input.userId,
-			mcpServerId: existing.id,
-			logoSource: input.source,
-			contentHash,
+	yield* r2('mcp-client.mcp-server-logo.put', () =>
+		input.env.COMMUNITY_ASSETS.put(nextKey, processed.bytes, {
+			httpMetadata: {
+				contentType: processed.contentType,
+				cacheControl: mcpServerLogoCacheControl,
+			},
+			customMetadata: iconFitCustomMetadata({
+				userId: input.userId,
+				mcpServerId: existing.id,
+				logoSource: input.source,
+				contentHash,
+			}),
 		}),
-	})
+	)
 
 	const casLogoKey = input.replaceLogoKey !== undefined
-	const updated = await input.db
-		.prepare(
-			casLogoKey
-				? `UPDATE mcp_server_settings
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const updated = yield* d1('mcp-client.mcp-server-logo.updateRow', () =>
+		input.db
+			.prepare(
+				casLogoKey
+					? `UPDATE mcp_server_settings
 			SET logo_key = ?, logo_content_type = ?, logo_source = ?,
 				favicon_source_host = ?, updated_at = ?
 			WHERE user_id = ? AND id = ? AND logo_key IS ?`
-				: `UPDATE mcp_server_settings
+					: `UPDATE mcp_server_settings
 			SET logo_key = ?, logo_content_type = ?, logo_source = ?,
 				favicon_source_host = ?, updated_at = ?
 			WHERE user_id = ? AND id = ?`,
-		)
-		.bind(
-			nextKey,
-			processed.contentType,
-			input.source,
-			input.faviconSourceHost,
-			new Date().toISOString(),
-			input.userId,
-			existing.id,
-			...(casLogoKey ? [input.replaceLogoKey] : []),
-		)
-		.run()
+			)
+			.bind(
+				nextKey,
+				processed.contentType,
+				input.source,
+				input.faviconSourceHost,
+				now,
+				input.userId,
+				existing.id,
+				...(casLogoKey ? [input.replaceLogoKey] : []),
+			)
+			.run(),
+	)
 
 	if ((updated.meta.changes ?? 0) === 0) {
 		// Leave nextKey. A concurrent writer can store the same content hash
@@ -137,40 +155,58 @@ export async function setMcpServerLogo(input: {
 	}
 
 	if (previousKey && previousKey !== nextKey) {
-		try {
-			await input.env.COMMUNITY_ASSETS.delete(previousKey)
-		} catch (error) {
+		const deleteExit = yield* Effect.exit(
+			r2('mcp-client.mcp-server-logo.deletePrevious', () =>
+				input.env.COMMUNITY_ASSETS.delete(previousKey),
+			),
+		)
+		if (Exit.isFailure(deleteExit)) {
 			console.error(
 				'mcp-server-logo-previous-delete-failed',
 				previousKey,
-				error,
+				Cause.squash(deleteExit.cause),
 			)
 		}
 	}
-}
+})
 
-export async function deleteMcpServerLogoAsset(input: {
+export const deleteMcpServerLogoAsset = Effect.fn(
+	'mcp-client.mcp-server-logo.deleteMcpServerLogoAsset',
+)(function* (input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string | null
-}) {
+}): Effect.fn.Return<void> {
 	if (!input.logoKey) return
 	if (!input.logoKey.startsWith(mcpServerLogoR2KeyPrefix)) return
-	try {
-		await input.env.COMMUNITY_ASSETS.delete(input.logoKey)
-	} catch (error) {
-		console.error('mcp-server-logo-delete-failed', input.logoKey, error)
+	const exit = yield* Effect.exit(
+		r2('mcp-client.mcp-server-logo.deleteAsset', () =>
+			input.env.COMMUNITY_ASSETS.delete(input.logoKey!),
+		),
+	)
+	if (Exit.isFailure(exit)) {
+		console.error(
+			'mcp-server-logo-delete-failed',
+			input.logoKey,
+			Cause.squash(exit.cause),
+		)
 	}
-}
+})
 
-export async function getMcpServerLogoObject(input: {
+export const getMcpServerLogoObject = Effect.fn(
+	'mcp-client.mcp-server-logo.getMcpServerLogoObject',
+)(function* (input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string
-}): Promise<R2ObjectBody | null> {
+}): Effect.fn.Return<R2ObjectBody | null, unknown> {
 	if (!input.logoKey.startsWith(mcpServerLogoR2KeyPrefix)) return null
-	return await input.env.COMMUNITY_ASSETS.get(input.logoKey)
-}
+	return yield* r2('mcp-client.mcp-server-logo.getObject', () =>
+		input.env.COMMUNITY_ASSETS.get(input.logoKey),
+	)
+})
 
-export async function loadFittedMcpServerLogo(input: {
+export const loadFittedMcpServerLogo = Effect.fn(
+	'mcp-client.mcp-server-logo.loadFittedMcpServerLogo',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string
@@ -179,12 +215,12 @@ export async function loadFittedMcpServerLogo(input: {
 	logoContentType: string | null
 	logoSource: McpServerLogoSource | null
 	faviconSourceHost: string | null
-}): Promise<ServedFittedLogo | null> {
-	const object = await getMcpServerLogoObject({
+}): Effect.fn.Return<ServedFittedLogo | null, unknown> {
+	const object = yield* getMcpServerLogoObject({
 		env: input.env,
 		logoKey: input.logoKey,
 	})
-	if (!object) return await serveCurrentMcpServerLogo(input)
+	if (!object) return yield* serveCurrentMcpServerLogo(input)
 	if (!logoNeedsIconFit(object.customMetadata)) {
 		return servedLogoFromObject(
 			object,
@@ -192,37 +228,50 @@ export async function loadFittedMcpServerLogo(input: {
 			mcpServerLogoCacheControl,
 		)
 	}
-	const sourceBytes = new Uint8Array(await object.arrayBuffer())
-	try {
-		await setMcpServerLogo({
-			db: input.db,
-			env: input.env,
-			userId: input.userId,
-			serverId: input.serverId,
-			sourceBytes,
-			source: input.logoSource ?? 'favicon',
-			faviconSourceHost: input.faviconSourceHost ?? '',
-			replaceLogoKey: input.logoKey,
-		})
-		const row = await getMcpServerSettingRowById({
-			db: input.db,
-			userId: input.userId,
-			id: input.serverId,
-		})
-		if (!row?.logo_key) return null
-		const fitted = await getMcpServerLogoObject({
-			env: input.env,
-			logoKey: row.logo_key,
-		})
-		if (fitted) {
-			return servedLogoFromObject(
-				fitted,
-				row.logo_content_type,
-				mcpServerLogoCacheControl,
-			)
-		}
-	} catch (error) {
-		console.error('mcp-server-logo-refit-failed', input.serverId, error)
+	const sourceBytes = new Uint8Array(
+		yield* r2('r2.object.arrayBuffer', () => object.arrayBuffer()),
+	)
+	const refitExit = yield* Effect.exit(
+		Effect.gen(function* () {
+			yield* setMcpServerLogo({
+				db: input.db,
+				env: input.env,
+				userId: input.userId,
+				serverId: input.serverId,
+				sourceBytes,
+				source: input.logoSource ?? 'favicon',
+				faviconSourceHost: input.faviconSourceHost ?? '',
+				replaceLogoKey: input.logoKey,
+			})
+			const row = yield* getMcpServerSettingRowById({
+				db: input.db,
+				userId: input.userId,
+				id: input.serverId,
+			})
+			if (!row?.logo_key) return { kind: 'missing' as const }
+			const fitted = yield* getMcpServerLogoObject({
+				env: input.env,
+				logoKey: row.logo_key,
+			})
+			if (fitted) {
+				return {
+					kind: 'served' as const,
+					logo: servedLogoFromObject(
+						fitted,
+						row.logo_content_type,
+						mcpServerLogoCacheControl,
+					),
+				}
+			}
+			return { kind: 'fallback' as const }
+		}),
+	)
+	if (Exit.isFailure(refitExit)) {
+		console.error(
+			'mcp-server-logo-refit-failed',
+			input.serverId,
+			Cause.squash(refitExit.cause),
+		)
 		return servedFittedLogoFromBytes({
 			bytes: sourceBytes,
 			contentType: input.logoContentType,
@@ -230,23 +279,27 @@ export async function loadFittedMcpServerLogo(input: {
 			cacheControl: mcpServerLogoCacheControl,
 		})
 	}
-	return await serveCurrentMcpServerLogo(input)
-}
+	if (refitExit.value.kind === 'missing') return null
+	if (refitExit.value.kind === 'served') return refitExit.value.logo
+	return yield* serveCurrentMcpServerLogo(input)
+})
 
-async function serveCurrentMcpServerLogo(input: {
+const serveCurrentMcpServerLogo = Effect.fn(
+	'mcp-client.mcp-server-logo.serveCurrentMcpServerLogo',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string
 	serverId: string
 	logoKey: string
-}): Promise<ServedFittedLogo | null> {
-	const row = await getMcpServerSettingRowById({
+}): Effect.fn.Return<ServedFittedLogo | null, unknown> {
+	const row = yield* getMcpServerSettingRowById({
 		db: input.db,
 		userId: input.userId,
 		id: input.serverId,
 	})
 	if (!row?.logo_key || row.logo_key === input.logoKey) return null
-	const latest = await getMcpServerLogoObject({
+	const latest = yield* getMcpServerLogoObject({
 		env: input.env,
 		logoKey: row.logo_key,
 	})
@@ -256,4 +309,4 @@ async function serveCurrentMcpServerLogo(input: {
 		row.logo_content_type,
 		mcpServerLogoCacheControl,
 	)
-}
+})

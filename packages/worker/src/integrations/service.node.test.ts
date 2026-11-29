@@ -1,29 +1,78 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { upsertPlatformOauthApp } from './platform-apps.ts'
+import { upsertPlatformOauthApp as upsertPlatformOauthAppEffect } from './platform-apps.ts'
 import {
-	deleteIntegration,
-	deleteOauthAppIfUnused,
-	deleteOauthAppWithConnections,
-	findOauthAppForProviderSetup,
-	getAvailablePlatformApp,
-	getIntegration,
-	getJoinedIntegration,
-	getOauthApp,
-	listAvailablePlatformApps,
-	listIntegrations,
-	listOauthApps,
-	listJoinedIntegrations,
+	deleteIntegration as deleteIntegrationEffect,
+	deleteOauthAppIfUnused as deleteOauthAppIfUnusedEffect,
+	deleteOauthAppWithConnections as deleteOauthAppWithConnectionsEffect,
+	findOauthAppForProviderSetup as findOauthAppForProviderSetupEffect,
+	getAvailablePlatformApp as getAvailablePlatformAppEffect,
+	getIntegration as getIntegrationEffect,
+	getJoinedIntegration as getJoinedIntegrationEffect,
+	getOauthApp as getOauthAppEffect,
+	listAvailablePlatformApps as listAvailablePlatformAppsEffect,
+	listIntegrations as listIntegrationsEffect,
+	listOauthApps as listOauthAppsEffect,
+	listJoinedIntegrations as listJoinedIntegrationsEffect,
 	LiveOauthAppReplaceError,
 	OauthConnectionNameTakenError,
-	rotateOauthAppClientCredentials,
-	upsertIntegration,
-	upsertOauthAppWithoutConnection,
-	upsertPlatformIntegration,
+	rotateOauthAppClientCredentials as rotateOauthAppClientCredentialsEffect,
+	upsertIntegration as upsertIntegrationEffect,
+	upsertOauthAppWithoutConnection as upsertOauthAppWithoutConnectionEffect,
+	upsertPlatformIntegration as upsertPlatformIntegrationEffect,
 } from './service.ts'
+
+const upsertPlatformOauthApp = (
+	...args: Parameters<typeof upsertPlatformOauthAppEffect>
+) => Effect.runPromise(upsertPlatformOauthAppEffect(...args))
+const deleteIntegration = (
+	...args: Parameters<typeof deleteIntegrationEffect>
+) => Effect.runPromise(deleteIntegrationEffect(...args))
+const deleteOauthAppIfUnused = (
+	...args: Parameters<typeof deleteOauthAppIfUnusedEffect>
+) => Effect.runPromise(deleteOauthAppIfUnusedEffect(...args))
+const deleteOauthAppWithConnections = (
+	...args: Parameters<typeof deleteOauthAppWithConnectionsEffect>
+) => Effect.runPromise(deleteOauthAppWithConnectionsEffect(...args))
+const findOauthAppForProviderSetup = (
+	...args: Parameters<typeof findOauthAppForProviderSetupEffect>
+) => Effect.runPromise(findOauthAppForProviderSetupEffect(...args))
+const getAvailablePlatformApp = (
+	...args: Parameters<typeof getAvailablePlatformAppEffect>
+) => Effect.runPromise(getAvailablePlatformAppEffect(...args))
+const getIntegration = (...args: Parameters<typeof getIntegrationEffect>) =>
+	Effect.runPromise(getIntegrationEffect(...args))
+const getJoinedIntegration = (
+	...args: Parameters<typeof getJoinedIntegrationEffect>
+) => Effect.runPromise(getJoinedIntegrationEffect(...args))
+const getOauthApp = (...args: Parameters<typeof getOauthAppEffect>) =>
+	Effect.runPromise(getOauthAppEffect(...args))
+const listAvailablePlatformApps = (
+	...args: Parameters<typeof listAvailablePlatformAppsEffect>
+) => Effect.runPromise(listAvailablePlatformAppsEffect(...args))
+const listIntegrations = (...args: Parameters<typeof listIntegrationsEffect>) =>
+	Effect.runPromise(listIntegrationsEffect(...args))
+const listOauthApps = (...args: Parameters<typeof listOauthAppsEffect>) =>
+	Effect.runPromise(listOauthAppsEffect(...args))
+const listJoinedIntegrations = (
+	...args: Parameters<typeof listJoinedIntegrationsEffect>
+) => Effect.runPromise(listJoinedIntegrationsEffect(...args))
+const rotateOauthAppClientCredentials = (
+	...args: Parameters<typeof rotateOauthAppClientCredentialsEffect>
+) => Effect.runPromise(rotateOauthAppClientCredentialsEffect(...args))
+const upsertIntegration = (
+	...args: Parameters<typeof upsertIntegrationEffect>
+) => Effect.runPromise(upsertIntegrationEffect(...args))
+const upsertOauthAppWithoutConnection = (
+	...args: Parameters<typeof upsertOauthAppWithoutConnectionEffect>
+) => Effect.runPromise(upsertOauthAppWithoutConnectionEffect(...args))
+const upsertPlatformIntegration = (
+	...args: Parameters<typeof upsertPlatformIntegrationEffect>
+) => Effect.runPromise(upsertPlatformIntegrationEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 

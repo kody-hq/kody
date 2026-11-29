@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -13,14 +14,30 @@ import {
 } from '#worker/community/icon-fit.ts'
 import {
 	buildPlatformOauthAppLogoPath,
-	getPlatformOauthAppLogoObject,
-	loadFittedPlatformOauthAppLogo,
-	setPlatformOauthAppLogo,
+	getPlatformOauthAppLogoObject as getPlatformOauthAppLogoObjectEffect,
+	loadFittedPlatformOauthAppLogo as loadFittedPlatformOauthAppLogoEffect,
+	setPlatformOauthAppLogo as setPlatformOauthAppLogoEffect,
 } from './platform-app-logo.ts'
 import {
-	getPlatformOauthAppBySlug,
-	upsertPlatformOauthApp,
+	getPlatformOauthAppBySlug as getPlatformOauthAppBySlugEffect,
+	upsertPlatformOauthApp as upsertPlatformOauthAppEffect,
 } from './platform-apps.ts'
+
+const getPlatformOauthAppLogoObject = (
+	...args: Parameters<typeof getPlatformOauthAppLogoObjectEffect>
+) => Effect.runPromise(getPlatformOauthAppLogoObjectEffect(...args))
+const loadFittedPlatformOauthAppLogo = (
+	...args: Parameters<typeof loadFittedPlatformOauthAppLogoEffect>
+) => Effect.runPromise(loadFittedPlatformOauthAppLogoEffect(...args))
+const setPlatformOauthAppLogo = (
+	...args: Parameters<typeof setPlatformOauthAppLogoEffect>
+) => Effect.runPromise(setPlatformOauthAppLogoEffect(...args))
+const getPlatformOauthAppBySlug = (
+	...args: Parameters<typeof getPlatformOauthAppBySlugEffect>
+) => Effect.runPromise(getPlatformOauthAppBySlugEffect(...args))
+const upsertPlatformOauthApp = (
+	...args: Parameters<typeof upsertPlatformOauthAppEffect>
+) => Effect.runPromise(upsertPlatformOauthAppEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const fittedKeyPattern =

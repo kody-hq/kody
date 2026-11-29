@@ -1,8 +1,13 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import type { RunRecord } from '#worker/run-records/types.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
-import { scanWebhookVerification } from './verification-scan.ts'
+import { scanWebhookVerification as scanWebhookVerificationEffect } from './verification-scan.ts'
+
+const scanWebhookVerification = (
+	...args: Parameters<typeof scanWebhookVerificationEffect>
+) => Effect.runPromise(scanWebhookVerificationEffect(...args))
 
 const mocks = vi.hoisted(() => ({
 	listRunRecords: vi.fn(),

@@ -1,4 +1,9 @@
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { d1, outbound, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
+import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { routes } from '#universal/routes.ts'
 import { defaultProviderMarkAliases } from './default-provider-mark-aliases.ts'
@@ -51,24 +56,21 @@ function extensionForContentType(contentType: PlatformOauthAppLogoContentType) {
 	}
 }
 
-async function sha256Hex(bytes: Uint8Array) {
+const sha256Hex = Effect.fn('integrations.provider-marks.sha256Hex')(function* (
+	bytes: Uint8Array,
+) {
 	const copy = new Uint8Array(bytes.byteLength)
 	copy.set(bytes)
-	const digest = await crypto.subtle.digest('SHA-256', copy)
+	const digest = yield* outbound(
+		'integrations.provider-marks.sha256',
+		() => crypto.subtle.digest('SHA-256', copy),
+		{ timeout: Duration.seconds(5) },
+	)
 	return toHex(new Uint8Array(digest))
-}
+})
 
 export function parseProviderMarkAliases(raw: string): Array<string> {
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(raw)
-	} catch {
-		return []
-	}
-	if (!Array.isArray(parsed)) return []
-	return normalizeProviderMarkAliases(
-		parsed.filter((value): value is string => typeof value === 'string'),
-	)
+	return normalizeProviderMarkAliases(parseJsonStringArray(raw))
 }
 
 export function normalizeProviderMarkAliases(
@@ -172,12 +174,8 @@ function hostMatchScore(
 export function hostFromProviderUrl(
 	raw: string | null | undefined,
 ): string | null {
-	if (!raw?.trim()) return null
-	try {
-		return new URL(raw).hostname.toLowerCase() || null
-	} catch {
-		return null
-	}
+	if (!raw?.trim() || !URL.canParse(raw)) return null
+	return new URL(raw).hostname.toLowerCase() || null
 }
 
 function mapProviderMarkRow(row: ProviderMarkRow): PlatformProviderMark {
@@ -309,55 +307,67 @@ export function attachCatalogLogoPath<
 	}
 }
 
-export async function listPlatformProviderMarks(input: {
+export const listPlatformProviderMarks = Effect.fn(
+	'integrations.provider-marks.listPlatformProviderMarks',
+)(function* (input: {
 	db: D1Database
-}): Promise<Array<PlatformProviderMark>> {
-	const result = await input.db
-		.prepare(
-			`SELECT slug, label, aliases_json, logo_key, logo_content_type,
+}): Effect.fn.Return<Array<PlatformProviderMark>, unknown> {
+	const result = yield* d1('integrations.provider-marks.list', () =>
+		input.db
+			.prepare(
+				`SELECT slug, label, aliases_json, logo_key, logo_content_type,
 				created_at, updated_at
 			FROM platform_provider_marks
 			ORDER BY slug`,
-		)
-		.all<ProviderMarkRow>()
+			)
+			.all<ProviderMarkRow>(),
+	)
 	return (result.results ?? []).map(mapProviderMarkRow)
-}
+})
 
-export async function getPlatformProviderMarkBySlug(input: {
+export const getPlatformProviderMarkBySlug = Effect.fn(
+	'integrations.provider-marks.getPlatformProviderMarkBySlug',
+)(function* (input: {
 	db: D1Database
 	slug: string
-}): Promise<PlatformProviderMark | null> {
+}): Effect.fn.Return<PlatformProviderMark | null, unknown> {
 	const slug = canonicalIntegrationName(input.slug)
 	if (!slug) return null
-	const row = await input.db
-		.prepare(
-			`SELECT slug, label, aliases_json, logo_key, logo_content_type,
+	const row = yield* d1('integrations.provider-marks.getBySlug', () =>
+		input.db
+			.prepare(
+				`SELECT slug, label, aliases_json, logo_key, logo_content_type,
 				created_at, updated_at
 			FROM platform_provider_marks
 			WHERE slug = ?`,
-		)
-		.bind(slug)
-		.first<ProviderMarkRow>()
+			)
+			.bind(slug)
+			.first<ProviderMarkRow>(),
+	)
 	return row ? mapProviderMarkRow(row) : null
-}
+})
 
-export async function upsertPlatformProviderMark(input: {
+export const upsertPlatformProviderMark = Effect.fn(
+	'integrations.provider-marks.upsertPlatformProviderMark',
+)(function* (input: {
 	db: D1Database
 	slug: string
 	label?: string | null
 	aliases?: ReadonlyArray<string>
-}): Promise<PlatformProviderMark> {
+}): Effect.fn.Return<PlatformProviderMark, unknown> {
 	const slug = canonicalIntegrationName(input.slug)
 	if (!slug) {
-		throw new PlatformProviderMarkValidationError(
-			'Slug must contain letters or numbers.',
+		return yield* Effect.fail(
+			new PlatformProviderMarkValidationError(
+				'Slug must contain letters or numbers.',
+			),
 		)
 	}
-	const existing = await getPlatformProviderMarkBySlug({
+	const existing = yield* getPlatformProviderMarkBySlug({
 		db: input.db,
 		slug,
 	})
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const label =
 		input.label === undefined
 			? (existing?.label ?? slug)
@@ -371,138 +381,174 @@ export async function upsertPlatformProviderMark(input: {
 				),
 	)
 	if (existing) {
-		await input.db
-			.prepare(
-				`UPDATE platform_provider_marks
+		yield* d1('integrations.provider-marks.update', () =>
+			input.db
+				.prepare(
+					`UPDATE platform_provider_marks
 				SET label = ?, aliases_json = ?, updated_at = ?
 				WHERE slug = ?`,
-			)
-			.bind(label, aliasesJson, now, slug)
-			.run()
+				)
+				.bind(label, aliasesJson, now, slug)
+				.run(),
+		)
 	} else {
-		await input.db
-			.prepare(
-				`INSERT INTO platform_provider_marks (
+		yield* d1('integrations.provider-marks.insert', () =>
+			input.db
+				.prepare(
+					`INSERT INTO platform_provider_marks (
 					slug, label, aliases_json, logo_key, logo_content_type,
 					created_at, updated_at
 				) VALUES (?, ?, ?, NULL, NULL, ?, ?)`,
-			)
-			.bind(slug, label, aliasesJson, now, now)
-			.run()
+				)
+				.bind(slug, label, aliasesJson, now, now)
+				.run(),
+		)
 	}
-	const saved = await getPlatformProviderMarkBySlug({
+	const saved = yield* getPlatformProviderMarkBySlug({
 		db: input.db,
 		slug,
 	})
 	if (!saved) {
-		throw new Error(`Failed to persist provider mark "${slug}".`)
+		return yield* Effect.fail(
+			new Error(`Failed to persist provider mark "${slug}".`),
+		)
 	}
 	return saved
-}
+})
 
-export async function deletePlatformProviderMark(input: {
+export const deletePlatformProviderMark = Effect.fn(
+	'integrations.provider-marks.deletePlatformProviderMark',
+)(function* (input: {
 	db: D1Database
 	slug: string
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const slug = canonicalIntegrationName(input.slug)
 	if (!slug) return false
-	const result = await input.db
-		.prepare(`DELETE FROM platform_provider_marks WHERE slug = ?`)
-		.bind(slug)
-		.run()
+	const result = yield* d1('integrations.provider-marks.delete', () =>
+		input.db
+			.prepare(`DELETE FROM platform_provider_marks WHERE slug = ?`)
+			.bind(slug)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function setPlatformProviderMarkLogo(input: {
+export const setPlatformProviderMarkLogo = Effect.fn(
+	'integrations.provider-marks.setPlatformProviderMarkLogo',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	slug: string
 	sourceBytes: Uint8Array | null
-}): Promise<PlatformProviderMark> {
-	const mark = await getPlatformProviderMarkBySlug({
+}): Effect.fn.Return<PlatformProviderMark, unknown> {
+	const mark = yield* getPlatformProviderMarkBySlug({
 		db: input.db,
 		slug: input.slug,
 	})
 	if (!mark) {
-		throw new Error(`Provider mark "${input.slug}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`Provider mark "${input.slug}" was not found.`),
+		)
 	}
 	const previousKey = mark.logoKey
 	let nextKey: string | null = null
 	let nextContentType: PlatformOauthAppLogoContentType | null = null
 	if (input.sourceBytes) {
-		const processed = await processPlatformOauthAppLogo(
+		const processed = yield* processPlatformOauthAppLogo(
 			input.sourceBytes,
 			input.env.IMAGES,
 		)
-		const contentHash = (await sha256Hex(processed.bytes)).slice(0, 16)
-		nextKey = `${providerMarkLogoR2KeyPrefix}${mark.slug}/${contentHash}.${extensionForContentType(processed.contentType)}`
+		const contentHash = (yield* sha256Hex(processed.bytes)).slice(0, 16)
+		const key = `${providerMarkLogoR2KeyPrefix}${mark.slug}/${contentHash}.${extensionForContentType(processed.contentType)}`
+		nextKey = key
 		nextContentType = processed.contentType
-		await input.env.COMMUNITY_ASSETS.put(nextKey, processed.bytes, {
-			httpMetadata: {
-				contentType: processed.contentType,
-				cacheControl: providerMarkLogoCacheControl,
-			},
-		})
+		yield* r2('integrations.provider-marks.putLogo', () =>
+			input.env.COMMUNITY_ASSETS.put(key, processed.bytes, {
+				httpMetadata: {
+					contentType: processed.contentType,
+					cacheControl: providerMarkLogoCacheControl,
+				},
+			}),
+		)
 	}
-	await input.db
-		.prepare(
-			`UPDATE platform_provider_marks
+	const nowIso = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('integrations.provider-marks.updateLogo', () =>
+		input.db
+			.prepare(
+				`UPDATE platform_provider_marks
 			SET logo_key = ?, logo_content_type = ?, updated_at = ?
 			WHERE slug = ?`,
-		)
-		.bind(nextKey, nextContentType, new Date().toISOString(), mark.slug)
-		.run()
-	if (previousKey && previousKey !== nextKey) {
-		try {
-			await input.env.COMMUNITY_ASSETS.delete(previousKey)
-		} catch (error) {
-			console.error(
-				'platform-provider-mark-logo-previous-delete-failed',
-				previousKey,
-				error,
 			)
-		}
+			.bind(nextKey, nextContentType, nowIso, mark.slug)
+			.run(),
+	)
+	if (previousKey && previousKey !== nextKey) {
+		yield* r2('integrations.provider-marks.deletePreviousLogo', () =>
+			input.env.COMMUNITY_ASSETS.delete(previousKey),
+		).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.error(
+						'platform-provider-mark-logo-previous-delete-failed',
+						previousKey,
+						error,
+					)
+				}),
+			),
+		)
 	}
-	const saved = await getPlatformProviderMarkBySlug({
+	const saved = yield* getPlatformProviderMarkBySlug({
 		db: input.db,
 		slug: mark.slug,
 	})
 	if (!saved) {
-		throw new Error(
-			`Provider mark "${mark.slug}" disappeared during logo update.`,
+		return yield* Effect.fail(
+			new Error(`Provider mark "${mark.slug}" disappeared during logo update.`),
 		)
 	}
 	return saved
-}
+})
 
-export async function deletePlatformProviderMarkLogoAsset(input: {
+export const deletePlatformProviderMarkLogoAsset = Effect.fn(
+	'integrations.provider-marks.deletePlatformProviderMarkLogoAsset',
+)(function* (input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string | null
 }) {
 	if (!input.logoKey) return
 	if (!input.logoKey.startsWith(providerMarkLogoR2KeyPrefix)) return
-	try {
-		await input.env.COMMUNITY_ASSETS.delete(input.logoKey)
-	} catch (error) {
-		console.error(
-			'platform-provider-mark-logo-delete-failed',
-			input.logoKey,
-			error,
-		)
-	}
-}
+	const logoKey = input.logoKey
+	yield* r2('integrations.provider-marks.deleteLogo', () =>
+		input.env.COMMUNITY_ASSETS.delete(logoKey),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.error(
+					'platform-provider-mark-logo-delete-failed',
+					logoKey,
+					error,
+				)
+			}),
+		),
+	)
+})
 
-export async function loadFittedProviderMarkLogo(input: {
+export const loadFittedProviderMarkLogo = Effect.fn(
+	'integrations.provider-marks.loadFittedProviderMarkLogo',
+)(function* (input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	mark: PlatformProviderMark
-}): Promise<ServedFittedLogo | null> {
+}): Effect.fn.Return<ServedFittedLogo | null, unknown> {
 	if (!input.mark.logoKey) return null
 	if (!input.mark.logoKey.startsWith(providerMarkLogoR2KeyPrefix)) return null
-	const object = await input.env.COMMUNITY_ASSETS.get(input.mark.logoKey)
+	const logoKey = input.mark.logoKey
+	const object = yield* r2('integrations.provider-marks.getLogo', () =>
+		input.env.COMMUNITY_ASSETS.get(logoKey),
+	)
 	if (!object) return null
 	return servedLogoFromObject(
 		object,
 		input.mark.logoContentType,
 		providerMarkLogoCacheControl,
 	)
-}
+})

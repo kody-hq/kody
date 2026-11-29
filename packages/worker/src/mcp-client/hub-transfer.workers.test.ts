@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -6,9 +7,16 @@ import { mcpClientHubDurableObjectName } from '#worker/user-scoped-durable-objec
 import { mcpClientHubTransferStub } from './hub-transfer.ts'
 import { mcpOAuthRefreshTokenStorageKey } from './oauth-token-recovery.ts'
 import {
-	openMcpOAuthStorageValue,
-	sealMcpOAuthStorageValue,
+	openMcpOAuthStorageValue as openMcpOAuthStorageValueEffect,
+	sealMcpOAuthStorageValue as sealMcpOAuthStorageValueEffect,
 } from './sealed-oauth-storage.ts'
+
+const openMcpOAuthStorageValue = (
+	...args: Parameters<typeof openMcpOAuthStorageValueEffect>
+) => Effect.runPromise(openMcpOAuthStorageValueEffect(...args))
+const sealMcpOAuthStorageValue = (
+	...args: Parameters<typeof sealMcpOAuthStorageValueEffect>
+) => Effect.runPromise(sealMcpOAuthStorageValueEffect(...args))
 
 function hubFor(userId: ReturnType<typeof ownerIdFromStored>) {
 	return env.MCP_CLIENT_HUB.get(

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -6,8 +7,8 @@ import { expect, test, vi } from 'vitest'
 import { ownerCapDeferralDelaySeconds } from '#worker/owner-cap-deferral.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
-	handleWebhookDispatchQueue,
-	processWebhookDispatch,
+	handleWebhookDispatchQueue as handleWebhookDispatchQueueEffect,
+	processWebhookDispatch as processWebhookDispatchEffect,
 	webhookDispatchMaxRetries,
 } from './dispatch-queue.ts'
 import {
@@ -19,6 +20,13 @@ import {
 	type WebhookDispatchQueueMessage,
 } from './dispatch-queue-producer.ts'
 import { parseWebhookJsonBody } from './params.ts'
+
+const handleWebhookDispatchQueue = (
+	...args: Parameters<typeof handleWebhookDispatchQueueEffect>
+) => Effect.runPromise(handleWebhookDispatchQueueEffect(...args))
+const processWebhookDispatch = (
+	...args: Parameters<typeof processWebhookDispatchEffect>
+) => Effect.runPromise(processWebhookDispatchEffect(...args))
 
 const mocks = vi.hoisted(() => ({
 	dispatchWebhookInvocation: vi.fn(),
@@ -46,13 +54,26 @@ vi.mock('./delivery.ts', async (importOriginal) => {
 	return {
 		...actual,
 		dispatchWebhookInvocation: (...args: Array<unknown>) =>
-			mocks.dispatchWebhookInvocation(...args),
+			Effect.tryPromise({
+				try: () => Promise.resolve(mocks.dispatchWebhookInvocation(...args)),
+				catch: (error) => error,
+			}),
 		recordWebhookDelivery: (...args: Array<unknown>) =>
-			mocks.recordWebhookDelivery(...args),
+			Effect.tryPromise({
+				try: () => Promise.resolve(mocks.recordWebhookDelivery(...args)),
+				catch: (error) => error,
+			}),
 		markAckWebhookDelivery: (...args: Array<unknown>) =>
-			mocks.markAckWebhookDelivery(...args),
+			Effect.tryPromise({
+				try: () => Promise.resolve(mocks.markAckWebhookDelivery(...args)),
+				catch: (error) => error,
+			}),
 		startAckWebhookDeliveryAttempt: (...args: Array<unknown>) =>
-			mocks.startAckWebhookDeliveryAttempt(...args),
+			Effect.tryPromise({
+				try: () =>
+					Promise.resolve(mocks.startAckWebhookDeliveryAttempt(...args)),
+				catch: (error) => error,
+			}),
 	}
 })
 

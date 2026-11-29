@@ -1,5 +1,10 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
-import { revokeOauthTokensUpstream } from './upstream-revoke.ts'
+import { revokeOauthTokensUpstream as revokeOauthTokensUpstreamEffect } from './upstream-revoke.ts'
+
+const revokeOauthTokensUpstream = (
+	...args: Parameters<typeof revokeOauthTokensUpstreamEffect>
+) => Effect.runPromise(revokeOauthTokensUpstreamEffect(...args))
 
 type Call = { url: string; init: RequestInit }
 

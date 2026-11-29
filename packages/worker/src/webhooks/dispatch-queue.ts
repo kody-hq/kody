@@ -1,3 +1,10 @@
+// effect-edge: settleQueueBatch callback boundary expects Promise-returning decide and afterAck callbacks
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { queueSend } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	credentialPlacementRefusedCode,
 	readCredentialPlacementRefusalFromInvocationBody,
@@ -11,8 +18,8 @@ import {
 	settleQueueBatch,
 } from '#worker/outbound/queue-settlement.ts'
 import {
+	DeadlineExceededError,
 	outboundTimeoutMs,
-	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import {
 	type AckWebhookDelivery,
@@ -97,16 +104,59 @@ function asInvocationResponseBody(body: unknown): Record<string, unknown> {
 	return {}
 }
 
-export async function processWebhookDispatch(
+function withDeadline<A, E>(
+	options: { label: string; timeoutMs: number },
+	effectOrFn:
+		| Effect.Effect<A, E>
+		| ((signal: AbortSignal) => Effect.Effect<A, E>),
+): Effect.Effect<A, E | DeadlineExceededError> {
+	if (typeof effectOrFn === 'function') {
+		return Effect.acquireUseRelease(
+			Effect.sync(() => new AbortController()),
+			(controller) =>
+				effectOrFn(controller.signal).pipe(
+					Effect.timeoutOrElse({
+						duration: Duration.millis(options.timeoutMs),
+						orElse: () => {
+							controller.abort()
+							return Effect.fail(
+								new DeadlineExceededError(options.label, options.timeoutMs),
+							)
+						},
+					}),
+				),
+			(controller) =>
+				Effect.sync(() => {
+					controller.abort()
+				}),
+		)
+	}
+	return effectOrFn.pipe(
+		Effect.timeoutOrElse({
+			duration: Duration.millis(options.timeoutMs),
+			orElse: () =>
+				Effect.fail(
+					new DeadlineExceededError(options.label, options.timeoutMs),
+				),
+		}),
+	)
+}
+
+export const processWebhookDispatch = Effect.fn(
+	'webhooks.dispatch-queue.processWebhookDispatch',
+)(function* (
 	message: WebhookDispatchQueueMessage,
 	env: Env,
 	options?: { attempts?: number },
-): Promise<'terminal' | 'retry'> {
-	const dispatchStartedAt = new Date().toISOString()
+): Effect.fn.Return<'terminal' | 'retry', unknown> {
+	const dispatchStartedAt = new Date(
+		yield* Clock.currentTimeMillis,
+	).toISOString()
 	const attempts = options?.attempts ?? 0
 	const resolved = resolveWebhookDispatchInvocation(message)
 	if (!resolved.ok) {
-		await withDeadline(runLogDeadline('record outcome'), () =>
+		yield* withDeadline(
+			runLogDeadline('record outcome'),
 			recordWebhookDelivery({
 				env,
 				endpoint: message.endpoint,
@@ -130,7 +180,7 @@ export async function processWebhookDispatch(
 		)
 		return 'terminal'
 	}
-	const response = await withDeadline(
+	const response = yield* withDeadline(
 		{
 			label: 'webhook dispatch: invoke export',
 			timeoutMs: webhookInvokeTimeoutMs,
@@ -164,7 +214,8 @@ export async function processWebhookDispatch(
 			// Exhausted ack deliveries must land as a visible Activity failure
 			// (not only a consumer log). requirePersistence throws into the
 			// queue handler retry path when the write does not stick.
-			await withDeadline(runLogDeadline('record outcome'), () =>
+			yield* withDeadline(
+				runLogDeadline('record outcome'),
 				recordWebhookDelivery({
 					env,
 					endpoint: message.endpoint,
@@ -191,7 +242,8 @@ export async function processWebhookDispatch(
 			)
 			return 'terminal'
 		}
-		await withDeadline(runLogDeadline('mark retry'), () =>
+		yield* withDeadline(
+			runLogDeadline('mark retry'),
 			markAckWebhookDelivery({
 				env,
 				delivery: ackDeliveryFromMessage(message),
@@ -210,7 +262,8 @@ export async function processWebhookDispatch(
 	const placementRefused =
 		!ok &&
 		Boolean(readCredentialPlacementRefusalFromInvocationBody(response.body))
-	await withDeadline(runLogDeadline('record outcome'), () =>
+	yield* withDeadline(
+		runLogDeadline('record outcome'),
 		recordWebhookDelivery({
 			env,
 			endpoint: message.endpoint,
@@ -245,7 +298,7 @@ export async function processWebhookDispatch(
 		}),
 	)
 	return 'terminal'
-}
+})
 
 const runLogDeadline = (label: string) => ({
 	label: `webhook dispatch: ${label}`,
@@ -277,29 +330,36 @@ const retryDispatch: QueueDisposition = {
 	delaySeconds: webhookDispatchRetryDelaySeconds,
 }
 
-export async function handleWebhookDispatchQueue(
-	batch: MessageBatch<unknown>,
-	env: Env,
-) {
-	await settleQueueBatch({
-		consumer: 'webhook-dispatch',
-		messages: batch.messages,
-		failureRetryDelaySeconds: webhookDispatchRetryDelaySeconds,
-		decide: (queueMessage) => decideWebhookDispatch(queueMessage, env),
-		onDecideFailure: async (queueMessage, error) => {
-			reportConsumerError('webhook-dispatch-decide-failed', {
-				queueMessageId: queueMessage.id,
-				error,
-			})
-			return retryDispatch
-		},
-	})
-}
+export const handleWebhookDispatchQueue = Effect.fn(
+	'webhooks.dispatch-queue.handleWebhookDispatchQueue',
+)(function* (batch: MessageBatch<unknown>, env: Env) {
+	yield* legacy('outbound.settleQueueBatch', () =>
+		settleQueueBatch({
+			consumer: 'webhook-dispatch',
+			messages: batch.messages,
+			failureRetryDelaySeconds: webhookDispatchRetryDelaySeconds,
+			decide: (queueMessage) =>
+				runEdge(decideWebhookDispatch(queueMessage, env)),
+			onDecideFailure: (queueMessage, error) =>
+				runEdge(
+					Effect.sync(() => {
+						reportConsumerError('webhook-dispatch-decide-failed', {
+							queueMessageId: queueMessage.id,
+							error,
+						})
+						return retryDispatch
+					}),
+				),
+		}),
+	)
+})
 
-async function decideWebhookDispatch(
+const decideWebhookDispatch = Effect.fn(
+	'webhooks.dispatch-queue.decideWebhookDispatch',
+)(function* (
 	queueMessage: Message<unknown>,
 	env: Env,
-): Promise<QueueDisposition> {
+): Effect.fn.Return<QueueDisposition, unknown> {
 	const message = parseWebhookDispatchQueueMessage(queueMessage.body)
 	if (!message) {
 		reportConsumerError('webhook-dispatch-message-invalid', {
@@ -311,49 +371,47 @@ async function decideWebhookDispatch(
 		queueMessage,
 		message,
 		delivery: ackDeliveryFromMessage(message),
-		attemptStartedAt: new Date().toISOString(),
+		attemptStartedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 		attempts: (message.priorAttempts ?? 0) + queueMessage.attempts,
 	}
-	let decision: DispatchDecision
-	try {
-		decision = await runAttempt(attempt, env)
-	} catch (error) {
-		decision = await processingFailure(attempt, env, error)
-	}
+	const decision = yield* runAttempt(attempt, env).pipe(
+		Effect.catch((error) => processingFailure(attempt, env, error)),
+	)
 	if (decision.kind === 'ack') return decision
 	if (attempt.attempts < webhookDispatchMaxRetries) return retryDispatch
-	return recordExhausted(attempt, env, decision.reason)
-}
+	return yield* recordExhausted(attempt, env, decision.reason)
+})
 
-async function runAttempt(
+const runAttempt = Effect.fn('webhooks.dispatch-queue.runAttempt')(function* (
 	attempt: DispatchAttempt,
 	env: Env,
-): Promise<DispatchDecision> {
-	const started = await withDeadline(runLogDeadline('start attempt'), () =>
+): Effect.fn.Return<DispatchDecision, unknown> {
+	const started = yield* withDeadline(
+		runLogDeadline('start attempt'),
 		startAckWebhookDeliveryAttempt({
 			env,
 			delivery: attempt.delivery,
 			attempts: attempt.attempts,
 		}),
 	)
-	if (!started) return deferForOwnerCap(attempt, env)
-	return dispatchAttempt(attempt, env)
-}
+	if (!started) return yield* deferForOwnerCap(attempt, env)
+	return yield* dispatchAttempt(attempt, env)
+})
 
-async function deferForOwnerCap(
-	{ queueMessage, message, delivery, attempts }: DispatchAttempt,
-	env: Env,
-): Promise<DispatchDecision> {
-	// Re-send instead of retry(): a retry counts toward max_retries, so a
-	// long wait behind the owner's own backlog would dead-letter it.
-	const deferrals = message.deferrals ?? 0
-	try {
-		await withDeadline(
+const deferForOwnerCap = Effect.fn('webhooks.dispatch-queue.deferForOwnerCap')(
+	function* (
+		{ queueMessage, message, delivery, attempts }: DispatchAttempt,
+		env: Env,
+	): Effect.fn.Return<DispatchDecision, unknown> {
+		// Re-send instead of retry(): a retry counts toward max_retries, so a
+		// long wait behind the owner's own backlog would dead-letter it.
+		const deferrals = message.deferrals ?? 0
+		const sent = yield* withDeadline(
 			{
-				label: 'webhook dispatch: re-send deferred message',
+				label: 'webhook dispatch: defer resend',
 				timeoutMs: queueSendTimeoutMs,
 			},
-			() =>
+			queueSend('webhooks.dispatch-queue.deferResend', () =>
 				env.WEBHOOK_DISPATCH_QUEUE.send(
 					{
 						...message,
@@ -362,19 +420,23 @@ async function deferForOwnerCap(
 					} satisfies WebhookDispatchQueueMessage,
 					{ delaySeconds: ownerCapDeferralDelaySeconds(deferrals) },
 				),
+			),
+		).pipe(
+			Effect.as(true),
+			Effect.catch((error) => {
+				reportConsumerError('webhook-dispatch-deferral-send-failed', {
+					queueMessageId: queueMessage.id,
+					endpointId: message.endpoint.id,
+					error,
+				})
+				return Effect.succeed(false)
+			}),
 		)
-	} catch (error) {
-		reportConsumerError('webhook-dispatch-deferral-send-failed', {
-			queueMessageId: queueMessage.id,
-			endpointId: message.endpoint.id,
-			error,
-		})
-		return { kind: 'retry', reason: 'deferral_send_failed' }
-	}
-	// The re-sent copy now carries the delivery. Settling the original any
-	// other way than ack would leave two live copies of it.
-	try {
-		await withDeadline(runLogDeadline('mark deferred'), () =>
+		if (!sent) return { kind: 'retry', reason: 'deferral_send_failed' }
+		// The re-sent copy now carries the delivery. Settling the original any
+		// other way than ack would leave two live copies of it.
+		yield* withDeadline(
+			runLogDeadline('mark deferred'),
 			markAckWebhookDelivery({
 				env,
 				delivery,
@@ -382,85 +444,110 @@ async function deferForOwnerCap(
 				holdMs: webhookAckQueuedHoldMs,
 				attempts: attempts - 1,
 			}),
-		)
-	} catch (error) {
-		reportConsumerError('webhook-dispatch-deferral-mark-failed', {
-			queueMessageId: queueMessage.id,
-			endpointId: message.endpoint.id,
-			error,
-		})
-	}
-	return { kind: 'ack' }
-}
-
-async function dispatchAttempt(
-	attempt: DispatchAttempt,
-	env: Env,
-): Promise<DispatchDecision> {
-	const { queueMessage, message, attempts } = attempt
-	const hydrated = await withDeadline(kvDeadline('load payload'), () =>
-		hydrateWebhookDispatchQueueMessage({
-			message,
-			kv: env.BUNDLE_ARTIFACTS_KV,
-		}),
-	)
-	if (!hydrated) return payloadMissing(attempt, env)
-	const outcome = await processWebhookDispatch(hydrated, env, { attempts })
-	if (outcome === 'retry') return { kind: 'retry', reason: 'invocation_retry' }
-	const payloadKvKey = message.payloadKvKey
-	if (!payloadKvKey) return { kind: 'ack' }
-	return {
-		kind: 'ack',
-		afterAck: () =>
-			withDeadline(kvDeadline('delete payload'), () =>
-				deleteWebhookDispatchPayload({
-					kv: env.BUNDLE_ARTIFACTS_KV,
-					key: payloadKvKey,
-				}),
-			).catch((error: unknown) => {
-				reportConsumerError('webhook-dispatch-payload-delete-failed', {
+		).pipe(
+			Effect.catch((error) => {
+				reportConsumerError('webhook-dispatch-deferral-mark-failed', {
 					queueMessageId: queueMessage.id,
 					endpointId: message.endpoint.id,
 					error,
 				})
-			}),
-	}
-}
-
-async function payloadMissing(
-	{ queueMessage, message, attempts }: DispatchAttempt,
-	env: Env,
-): Promise<DispatchDecision> {
-	// A redelivery after success finds its spill already deleted; the
-	// finished row is the answer, not a missing payload.
-	let existing: Awaited<ReturnType<typeof getRunRecord>>
-	try {
-		existing = await withDeadline(runLogDeadline('read run record'), () =>
-			getRunRecord({
-				env,
-				userId: message.endpoint.userId,
-				runId: message.deliveryId,
+				return Effect.void
 			}),
 		)
-	} catch (error) {
-		// Without the row we cannot tell a finished delivery from a lost
-		// payload; recording a failure here would overwrite a delivered row.
-		reportConsumerError('webhook-dispatch-run-record-read-failed', {
+		return { kind: 'ack' }
+	},
+)
+
+const dispatchAttempt = Effect.fn('webhooks.dispatch-queue.dispatchAttempt')(
+	function* (
+		attempt: DispatchAttempt,
+		env: Env,
+	): Effect.fn.Return<DispatchDecision, unknown> {
+		const { queueMessage, message, attempts } = attempt
+		const hydrated = yield* withDeadline(
+			kvDeadline('load payload'),
+			hydrateWebhookDispatchQueueMessage({
+				message,
+				kv: env.BUNDLE_ARTIFACTS_KV,
+			}),
+		)
+		if (!hydrated) return yield* payloadMissing(attempt, env)
+		const outcome = yield* processWebhookDispatch(hydrated, env, { attempts })
+		if (outcome === 'retry') {
+			return { kind: 'retry', reason: 'invocation_retry' }
+		}
+		const payloadKvKey = message.payloadKvKey
+		if (!payloadKvKey) return { kind: 'ack' }
+		return {
+			kind: 'ack',
+			afterAck: () =>
+				runEdge(
+					withDeadline(
+						kvDeadline('delete payload'),
+						deleteWebhookDispatchPayload({
+							kv: env.BUNDLE_ARTIFACTS_KV,
+							key: payloadKvKey,
+						}),
+					).pipe(
+						Effect.catch((error: unknown) => {
+							reportConsumerError('webhook-dispatch-payload-delete-failed', {
+								queueMessageId: queueMessage.id,
+								endpointId: message.endpoint.id,
+								error,
+							})
+							return Effect.void
+						}),
+					),
+				),
+		}
+	},
+)
+
+const payloadMissing = Effect.fn('webhooks.dispatch-queue.payloadMissing')(
+	function* (
+		{ queueMessage, message, attempts }: DispatchAttempt,
+		env: Env,
+	): Effect.fn.Return<DispatchDecision, unknown> {
+		// A redelivery after success finds its spill already deleted; the
+		// finished row is the answer, not a missing payload.
+		const existingResult = yield* withDeadline(
+			runLogDeadline('read run record'),
+			legacy('run-records.getRunRecord', () =>
+				getRunRecord({
+					env,
+					userId: message.endpoint.userId,
+					runId: message.deliveryId,
+				}),
+			),
+		).pipe(
+			Effect.map((value) => ({ ok: true as const, value })),
+			Effect.catch((error) => {
+				// Without the row we cannot tell a finished delivery from a lost
+				// payload; recording a failure here would overwrite a delivered row.
+				reportConsumerError('webhook-dispatch-run-record-read-failed', {
+					queueMessageId: queueMessage.id,
+					endpointId: message.endpoint.id,
+					error,
+				})
+				return Effect.succeed({ ok: false as const })
+			}),
+		)
+		if (!existingResult.ok) {
+			return { kind: 'retry', reason: 'run_record_read_failed' }
+		}
+		if (existingResult.value && existingResult.value.run.status !== 'running') {
+			return { kind: 'ack' }
+		}
+		reportConsumerError('webhook-dispatch-payload-missing', {
 			queueMessageId: queueMessage.id,
 			endpointId: message.endpoint.id,
-			error,
+			deliveryId: message.deliveryId,
 		})
-		return { kind: 'retry', reason: 'run_record_read_failed' }
-	}
-	if (existing && existing.run.status !== 'running') return { kind: 'ack' }
-	reportConsumerError('webhook-dispatch-payload-missing', {
-		queueMessageId: queueMessage.id,
-		endpointId: message.endpoint.id,
-		deliveryId: message.deliveryId,
-	})
-	const missingStartedAt = new Date().toISOString()
-	try {
-		await withDeadline(runLogDeadline('record missing payload'), () =>
+		const missingStartedAt = new Date(
+			yield* Clock.currentTimeMillis,
+		).toISOString()
+		const recorded = yield* withDeadline(
+			runLogDeadline('record missing payload'),
 			recordWebhookDelivery({
 				env,
 				endpoint: message.endpoint,
@@ -482,23 +569,31 @@ async function payloadMissing(
 				],
 				requirePersistence: true,
 			}),
+		).pipe(
+			Effect.as(true),
+			Effect.catch((error) => {
+				reportConsumerError('webhook-dispatch-payload-missing-record-failed', {
+					queueMessageId: queueMessage.id,
+					endpointId: message.endpoint.id,
+					error,
+				})
+				return Effect.succeed(false)
+			}),
 		)
-	} catch (error) {
-		reportConsumerError('webhook-dispatch-payload-missing-record-failed', {
-			queueMessageId: queueMessage.id,
-			endpointId: message.endpoint.id,
-			error,
-		})
-		return { kind: 'retry', reason: 'payload_missing_record_failed' }
-	}
-	return { kind: 'ack' }
-}
+		if (!recorded) {
+			return { kind: 'retry', reason: 'payload_missing_record_failed' }
+		}
+		return { kind: 'ack' }
+	},
+)
 
-async function processingFailure(
+const processingFailure = Effect.fn(
+	'webhooks.dispatch-queue.processingFailure',
+)(function* (
 	{ queueMessage, message, delivery, attempts }: DispatchAttempt,
 	env: Env,
 	error: unknown,
-): Promise<DispatchDecision> {
+): Effect.fn.Return<DispatchDecision, unknown> {
 	reportConsumerError('webhook-dispatch-queue-processing-failed', {
 		queueMessageId: queueMessage.id,
 		endpointId: message.endpoint.id,
@@ -509,26 +604,28 @@ async function processingFailure(
 	}`.slice(0, 500)
 	// The last attempt records a terminal row instead (recordExhausted).
 	if (attempts >= webhookDispatchMaxRetries) return { kind: 'retry', reason }
-	try {
-		await withDeadline(runLogDeadline('mark retry'), () =>
-			markAckWebhookDelivery({
-				env,
-				delivery,
-				state: 'queued',
-				holdMs: webhookAckQueuedHoldMs,
-				attempts,
-				lastError: reason,
-			}),
-		)
-	} catch (markError) {
-		reportConsumerError('webhook-dispatch-mark-retry-failed', {
-			queueMessageId: queueMessage.id,
-			endpointId: message.endpoint.id,
-			error: markError,
-		})
-	}
+	yield* withDeadline(
+		runLogDeadline('mark retry'),
+		markAckWebhookDelivery({
+			env,
+			delivery,
+			state: 'queued',
+			holdMs: webhookAckQueuedHoldMs,
+			attempts,
+			lastError: reason,
+		}),
+	).pipe(
+		Effect.catch((markError) => {
+			reportConsumerError('webhook-dispatch-mark-retry-failed', {
+				queueMessageId: queueMessage.id,
+				endpointId: message.endpoint.id,
+				error: markError,
+			})
+			return Effect.void
+		}),
+	)
 	return { kind: 'retry', reason }
-}
+})
 
 /**
  * Every retry on the last attempt ends here: the delivery gets a terminal
@@ -536,13 +633,14 @@ async function processingFailure(
  * queue without a visible failure. Retries only when the row cannot be
  * written.
  */
-async function recordExhausted(
-	{ queueMessage, message, attempts, attemptStartedAt }: DispatchAttempt,
-	env: Env,
-	reason: string,
-): Promise<QueueDisposition> {
-	try {
-		await withDeadline(runLogDeadline('record exhausted'), () =>
+const recordExhausted = Effect.fn('webhooks.dispatch-queue.recordExhausted')(
+	function* (
+		{ queueMessage, message, attempts, attemptStartedAt }: DispatchAttempt,
+		env: Env,
+		reason: string,
+	): Effect.fn.Return<QueueDisposition, unknown> {
+		return yield* withDeadline(
+			runLogDeadline('record exhausted'),
 			recordWebhookDelivery({
 				env,
 				endpoint: message.endpoint,
@@ -559,16 +657,18 @@ async function recordExhausted(
 				logs: [{ level: 'error', message: reason }],
 				requirePersistence: true,
 			}),
+		).pipe(
+			Effect.as({ kind: 'ack' } as QueueDisposition),
+			Effect.catch((error) => {
+				reportConsumerError('webhook-dispatch-exhausted-record-failed', {
+					queueMessageId: queueMessage.id,
+					endpointId: message.endpoint.id,
+					error,
+				})
+				return Effect.succeed(retryDispatch)
+			}),
 		)
-		return { kind: 'ack' }
-	} catch (error) {
-		reportConsumerError('webhook-dispatch-exhausted-record-failed', {
-			queueMessageId: queueMessage.id,
-			endpointId: message.endpoint.id,
-			error,
-		})
-		return retryDispatch
-	}
-}
+	},
+)
 
 export { webhookDispatchQueueName }

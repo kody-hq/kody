@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listRunRecords } from '#worker/run-records/service.ts'
 import {
@@ -29,10 +32,12 @@ export type WebhookOwner = {
  * Owners with endpoint rows. `live` requires an undeleted endpoint that is
  * not off; `all` includes owners whose endpoint rows are off or soft-deleted.
  */
-export async function listWebhookOwners(input: {
+export const listWebhookOwners = Effect.fn(
+	'webhooks.delivery-outcomes.listWebhookOwners',
+)(function* (input: {
 	db: D1Database
 	scope: 'live' | 'all'
-}): Promise<Array<WebhookOwner>> {
+}): Effect.fn.Return<Array<WebhookOwner>, unknown> {
 	const scopeSql =
 		input.scope === 'live'
 			? `${andLiveDeletedAtSql('e')} AND ${webhookEndpointNotOffSql('e')}`
@@ -40,18 +45,21 @@ export async function listWebhookOwners(input: {
 	const owners: Array<WebhookOwner> = []
 	let after = ''
 	for (;;) {
-		const rows = await input.db
-			.prepare(
-				`SELECT e.user_id AS owner_id, MAX(o.slug) AS slug
+		const cursor = after
+		const rows = yield* d1('webhooks.delivery-outcomes.listWebhookOwners', () =>
+			input.db
+				.prepare(
+					`SELECT e.user_id AS owner_id, MAX(o.slug) AS slug
 				 FROM webhook_endpoints e
 				 LEFT JOIN orgs o ON o.id = e.user_id
 				 WHERE e.user_id > ?${scopeSql}
 				 GROUP BY e.user_id
 				 ORDER BY e.user_id
 				 LIMIT ?`,
-			)
-			.bind(after, ownerPageSize)
-			.all<{ owner_id: string; slug: string | null }>()
+				)
+				.bind(cursor, ownerPageSize)
+				.all<{ owner_id: string; slug: string | null }>(),
+		)
 		const page = rows.results ?? []
 		for (const row of page) {
 			if (typeof row.owner_id === 'string' && row.owner_id !== '') {
@@ -61,7 +69,7 @@ export async function listWebhookOwners(input: {
 		if (page.length < ownerPageSize) return owners
 		after = page[page.length - 1]!.owner_id
 	}
-}
+})
 
 export type WebhookDelivery = {
 	endpointKey: string
@@ -102,22 +110,32 @@ export function toWebhookDelivery(run: RunRecord): WebhookDelivery {
  * synthetic records. `stopWhen` ends the walk after including the match;
  * `truncated` means a cursor remained after the last allowed page.
  */
-export async function readWebhookDeliveries(input: {
+export const readWebhookDeliveries = Effect.fn(
+	'webhooks.delivery-outcomes.readWebhookDeliveries',
+)(function* (input: {
 	env: Env
 	ownerId: OwnerId
 	filter: Omit<RunRecordFilter, 'surface' | 'errorTriage'>
 	stopWhen?: (delivery: WebhookDelivery) => boolean
-}): Promise<{ deliveries: Array<WebhookDelivery>; truncated: boolean }> {
+}): Effect.fn.Return<
+	{ deliveries: Array<WebhookDelivery>; truncated: boolean },
+	unknown
+> {
 	const deliveries: Array<WebhookDelivery> = []
 	let cursor: string | null = null
 	for (let page = 0; page < maxPagesPerQuery; page++) {
-		const result = await listRunRecords({
-			env: input.env,
-			userId: input.ownerId,
-			filter: { ...input.filter, surface: 'webhook', errorTriage: null },
-			limit: runRecordMaxPageSize,
-			cursor,
-		})
+		const pageCursor: string | null = cursor
+		const result: Awaited<ReturnType<typeof listRunRecords>> = yield* legacy(
+			'run-records.listRunRecords',
+			() =>
+				listRunRecords({
+					env: input.env,
+					userId: input.ownerId,
+					filter: { ...input.filter, surface: 'webhook', errorTriage: null },
+					limit: runRecordMaxPageSize,
+					cursor: pageCursor,
+				}),
+		)
 		for (const run of result.runs) {
 			if (run.status === 'running' || run.metadata['synthetic'] === true) {
 				continue
@@ -132,4 +150,4 @@ export async function readWebhookDeliveries(input: {
 		if (!cursor) return { deliveries, truncated: false }
 	}
 	return { deliveries, truncated: true }
-}
+})

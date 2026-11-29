@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -16,17 +17,36 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
-import { hashWebhookUrlSecret } from './crypto.ts'
+import { hashWebhookUrlSecret as hashWebhookUrlSecretEffect } from './crypto.ts'
 import { WebhookEndpointIdRaceError } from './errors.ts'
 import { parseWebhookUrlHandle } from './handle.ts'
 import * as webhookRepo from './repo.ts'
 import {
-	deleteOrphanedWebhookEndpointForUser,
-	listWebhooksForUser,
-	mintWebhookUrlForUser,
-	revealWebhookUrlForWebsite,
-	rotateWebhookUrlForUser,
+	deleteOrphanedWebhookEndpointForUser as deleteOrphanedWebhookEndpointForUserEffect,
+	listWebhooksForUser as listWebhooksForUserEffect,
+	mintWebhookUrlForUser as mintWebhookUrlForUserEffect,
+	revealWebhookUrlForWebsite as revealWebhookUrlForWebsiteEffect,
+	rotateWebhookUrlForUser as rotateWebhookUrlForUserEffect,
 } from './service.ts'
+
+const hashWebhookUrlSecret = (
+	...args: Parameters<typeof hashWebhookUrlSecretEffect>
+) => Effect.runPromise(hashWebhookUrlSecretEffect(...args))
+const deleteOrphanedWebhookEndpointForUser = (
+	...args: Parameters<typeof deleteOrphanedWebhookEndpointForUserEffect>
+) => Effect.runPromise(deleteOrphanedWebhookEndpointForUserEffect(...args))
+const listWebhooksForUser = (
+	...args: Parameters<typeof listWebhooksForUserEffect>
+) => Effect.runPromise(listWebhooksForUserEffect(...args))
+const mintWebhookUrlForUser = (
+	...args: Parameters<typeof mintWebhookUrlForUserEffect>
+) => Effect.runPromise(mintWebhookUrlForUserEffect(...args))
+const revealWebhookUrlForWebsite = (
+	...args: Parameters<typeof revealWebhookUrlForWebsiteEffect>
+) => Effect.runPromise(revealWebhookUrlForWebsiteEffect(...args))
+const rotateWebhookUrlForUser = (
+	...args: Parameters<typeof rotateWebhookUrlForUserEffect>
+) => Effect.runPromise(rotateWebhookUrlForUserEffect(...args))
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -400,12 +420,14 @@ test('clearing rotate overlap ignores a stale current-hash snapshot', async () =
 			'url_secret_hash, previous_url_secret_hash, previous_url_secret_expires_at',
 		)
 	const clearFor = (urlSecretHash: string) =>
-		webhookRepo.clearWebhookEndpointPreviousUrlSecret({
-			db,
-			userId,
-			endpointId,
-			urlSecretHash,
-		})
+		Effect.runPromise(
+			webhookRepo.clearWebhookEndpointPreviousUrlSecret({
+				db,
+				userId,
+				endpointId,
+				urlSecretHash,
+			}),
+		)
 
 	await owner.rotate()
 	const afterFirstRotate = (await readHashes())!
@@ -453,8 +475,8 @@ test('first mint that loses the id race retries with the persisted endpoint id',
 		)
 		.run()
 
-	const raceError = await webhookRepo
-		.upsertWebhookEndpointSecret({
+	const raceError = await Effect.runPromise(
+		webhookRepo.upsertWebhookEndpointSecret({
 			db,
 			id: '22222222-2222-2222-2222-222222222222',
 			userId,
@@ -462,17 +484,17 @@ test('first mint that loses the id race retries with the persisted endpoint id',
 			webhookName: 'sentry',
 			urlSecretHash: 'unused-hash',
 			urlSecretEncrypted: 'unused-ciphertext',
-		})
-		.then(
-			() => null,
-			(error: unknown) => error,
-		)
+		}),
+	).then(
+		() => null,
+		(error: unknown) => error,
+	)
 	expect(raceError).toBeInstanceOf(WebhookEndpointIdRaceError)
 	expect((raceError as WebhookEndpointIdRaceError).existingId).toBe(winnerId)
 
 	const getByKey = vi.spyOn(webhookRepo, 'getWebhookEndpointByKey')
 	const upsert = vi.spyOn(webhookRepo, 'upsertWebhookEndpointSecret')
-	getByKey.mockImplementationOnce(async () => null)
+	getByKey.mockImplementationOnce(() => Effect.succeed(null))
 
 	const minted = await mintWebhookUrlForUser({
 		env,

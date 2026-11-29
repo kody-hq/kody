@@ -1,3 +1,8 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -82,13 +87,9 @@ function integrationAllowedHosts(joined: JoinedIntegration) {
 			if (normalized) hosts.add(normalized)
 		}
 	}
-	if (joined.app.apiBaseUrl) {
-		try {
-			const apiHost = normalizeHost(new URL(joined.app.apiBaseUrl).hostname)
-			if (apiHost) hosts.add(apiHost)
-		} catch {
-			// Invalid apiBaseUrl is ignored; host checks still use requiredHosts.
-		}
+	if (joined.app.apiBaseUrl && URL.canParse(joined.app.apiBaseUrl)) {
+		const apiHost = normalizeHost(new URL(joined.app.apiBaseUrl).hostname)
+		if (apiHost) hosts.add(apiHost)
 	}
 	return hosts
 }
@@ -105,32 +106,39 @@ function assertDestinationHostAllowed(input: {
 	)
 }
 
-async function loadDeclaredWebhookIfPresent(input: {
+const loadDeclaredWebhookIfPresent = Effect.fn(
+	'webhooks.apply.loadDeclaredWebhookIfPresent',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
 	savedPackage: SavedPackageRecord
 	webhookName: string
-}): Promise<PackageWebhookManifestEntry | null> {
-	let loaded
-	try {
-		loaded = await loadPackageManifestBySourceId({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			sourceId: input.savedPackage.sourceId,
-		})
-	} catch {
-		throw new McpCallerError(
-			'Could not load the package manifest to read webhook verification. Retry after the package source is available.',
-		)
-	}
+}): Effect.fn.Return<PackageWebhookManifestEntry | null, unknown> {
+	const loaded = yield* legacy(
+		'package-registry.loadPackageManifestBySourceId',
+		() =>
+			loadPackageManifestBySourceId({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceId: input.savedPackage.sourceId,
+			}),
+	).pipe(
+		Effect.catch(() =>
+			Effect.fail(
+				new McpCallerError(
+					'Could not load the package manifest to read webhook verification. Retry after the package source is available.',
+				),
+			),
+		),
+	)
 	return (
 		listPackageWebhooks(loaded.manifest).find(
 			(webhook) => webhook.name === input.webhookName,
 		) ?? null
 	)
-}
+})
 
 function assertExpectedAuthCredentialId(input: {
 	expectedAuthCredentialId?: string | null
@@ -146,135 +154,169 @@ function assertExpectedAuthCredentialId(input: {
 	)
 }
 
-async function authorizeApplyRequest(input: {
-	env: Env
-	request: RequestContext
-	userId: OwnerId
-	userEmail?: string | null
-	baseUrl: string
-	packageId: string
-	packageKodyId: string
-	url: string
-	integration?: string
-	secretName?: string
-	waitUntil?: (promise: Promise<unknown>) => void
-	expectedAuthCredentialId?: string | null
-}): Promise<{
-	authorization: string | null
-	/** Resolves `null` when no fresher credential exists, so apply keeps the original 401. */
-	retryAuthorization: (() => Promise<string | null>) | null
-}> {
-	const secretName = input.secretName?.trim() ?? ''
-	const integrationName = input.integration?.trim() ?? ''
-	const credentialInput = {
-		env: input.env,
-		orgId: input.userId,
-		actor: input.request,
-		packageStamp: attestedPackageStamp(input.packageId),
-		baseUrl: input.baseUrl,
-	}
-	if (secretName && integrationName) {
-		throw new McpCallerError(
-			'Provide either integration or secretName, not both.',
-		)
-	}
-	if (secretName) {
-		const host = normalizeHost(new URL(input.url).hostname)
-		const resolved = await resolveCredential({
-			...credentialInput,
-			credential: { use: 'webhook-secret', name: secretName },
-		})
-		if (!resolved.found || !resolved.value) {
-			throw new McpCallerError(
-				`Secret "${secretName}" was not found for this user.`,
+const authorizeApplyRequest = Effect.fn('webhooks.apply.authorizeApplyRequest')(
+	function* (input: {
+		env: Env
+		request: RequestContext
+		userId: OwnerId
+		userEmail?: string | null
+		baseUrl: string
+		packageId: string
+		packageKodyId: string
+		url: string
+		integration?: string
+		secretName?: string
+		waitUntil?: (promise: Promise<unknown>) => void
+		expectedAuthCredentialId?: string | null
+	}): Effect.fn.Return<
+		{
+			authorization: string | null
+			/** Resolves `null` when no fresher credential exists, so apply keeps the original 401. */
+			retryAuthorization: (() => Effect.Effect<string | null, unknown>) | null
+		},
+		unknown
+	> {
+		const secretName = input.secretName?.trim() ?? ''
+		const integrationName = input.integration?.trim() ?? ''
+		const credentialInput = {
+			env: input.env,
+			orgId: input.userId,
+			actor: input.request,
+			packageStamp: attestedPackageStamp(input.packageId),
+			baseUrl: input.baseUrl,
+		}
+		if (secretName && integrationName) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Provide either integration or secretName, not both.',
+				),
 			)
 		}
-		assertExpectedAuthCredentialId({
-			expectedAuthCredentialId: input.expectedAuthCredentialId,
-			resolvedCredentialId: resolved.credentialId,
-			label: `Secret "${secretName}"`,
-		})
-		if (!resolved.allowedHosts.includes(host)) {
-			const approvalUrl = buildSecretHostApprovalUrl({
-				baseUrl: input.baseUrl,
-				orgSlug: secretPageOrgSlugFromCaller({ request: input.request }),
-				name: secretName,
-				scope: resolved.scope ?? 'user',
-				requestedHost: host,
-				storageContext: {
-					sessionId: null,
-					appId: null,
-					packageId: input.packageId,
-				},
+		if (secretName) {
+			const host = normalizeHost(new URL(input.url).hostname)
+			const resolved = yield* legacy('credentials.resolveCredential', () =>
+				resolveCredential({
+					...credentialInput,
+					credential: { use: 'webhook-secret', name: secretName },
+				}),
+			)
+			if (!resolved.found || !resolved.value) {
+				return yield* Effect.fail(
+					new McpCallerError(
+						`Secret "${secretName}" was not found for this user.`,
+					),
+				)
+			}
+			yield* Effect.try({
+				try: () =>
+					assertExpectedAuthCredentialId({
+						expectedAuthCredentialId: input.expectedAuthCredentialId,
+						resolvedCredentialId: resolved.credentialId,
+						label: `Secret "${secretName}"`,
+					}),
+				catch: (error) => error,
 			})
-			throw new McpCallerError(
-				`Secret "${secretName}" is not approved for host "${host}". Approve it at ${approvalUrl}.`,
+			if (!resolved.allowedHosts.includes(host)) {
+				const approvalUrl = buildSecretHostApprovalUrl({
+					baseUrl: input.baseUrl,
+					orgSlug: secretPageOrgSlugFromCaller({ request: input.request }),
+					name: secretName,
+					scope: resolved.scope ?? 'user',
+					requestedHost: host,
+					storageContext: {
+						sessionId: null,
+						appId: null,
+						packageId: input.packageId,
+					},
+				})
+				return yield* Effect.fail(
+					new McpCallerError(
+						`Secret "${secretName}" is not approved for host "${host}". Approve it at ${approvalUrl}.`,
+					),
+				)
+			}
+			const authorization = `Bearer ${resolved.value}`
+			return {
+				authorization,
+				retryAuthorization: () => Effect.succeed(authorization),
+			}
+		}
+
+		if (!integrationName) {
+			return { authorization: null, retryAuthorization: null }
+		}
+		const joined = yield* getJoinedIntegration({
+			env: input.env,
+			userId: input.userId,
+			name: integrationName,
+		})
+		if (!joined) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					`Integration "${integrationName}" was not found. Connect it at /connect/oauth?provider=${encodeURIComponent(integrationName)} or pass secretName for a host-approved token.`,
+				),
 			)
 		}
-		const authorization = `Bearer ${resolved.value}`
+		yield* Effect.try({
+			try: () =>
+				assertExpectedAuthCredentialId({
+					expectedAuthCredentialId: input.expectedAuthCredentialId,
+					resolvedCredentialId: joined.connection.credentialId,
+					label: `Integration "${integrationName}"`,
+				}),
+			catch: (error) => error,
+		})
+		const readToken = Effect.fn('webhooks.apply.readToken')(function* () {
+			const token = yield* legacy('credentials.resolveCredential', () =>
+				resolveCredential({
+					...credentialInput,
+					credential: {
+						use: 'integration-token',
+						name: integrationName,
+						packageKodyId: input.packageKodyId,
+					},
+				}),
+			)
+			if (!token) {
+				return yield* Effect.fail(
+					new McpCallerError(
+						`Integration "${integrationName}" does not have a stored access token. Reconnect at /connect/oauth?provider=${encodeURIComponent(integrationName)}.`,
+					),
+				)
+			}
+			return `Bearer ${token}`
+		})
+		const authorization = yield* readToken()
+		yield* Effect.try({
+			try: () =>
+				assertDestinationHostAllowed({
+					joined,
+					integrationName,
+					url: input.url,
+				}),
+			catch: (error) => error,
+		})
 		return {
 			authorization,
-			retryAuthorization: async () => authorization,
+			retryAuthorization: () =>
+				Effect.gen(function* () {
+					const refresh = yield* legacy('credentials.resolveCredential', () =>
+						resolveCredential({
+							...credentialInput,
+							credential: {
+								use: 'integration-refresh',
+								name: integrationName,
+								userEmail: input.userEmail ?? undefined,
+								packageKodyId: input.packageKodyId,
+								waitUntil: input.waitUntil,
+							},
+						}),
+					)
+					return refresh.refreshed ? yield* readToken() : null
+				}),
 		}
-	}
-
-	if (!integrationName) {
-		return { authorization: null, retryAuthorization: null }
-	}
-	const joined = await getJoinedIntegration({
-		env: input.env,
-		userId: input.userId,
-		name: integrationName,
-	})
-	if (!joined) {
-		throw new McpCallerError(
-			`Integration "${integrationName}" was not found. Connect it at /connect/oauth?provider=${encodeURIComponent(integrationName)} or pass secretName for a host-approved token.`,
-		)
-	}
-	assertExpectedAuthCredentialId({
-		expectedAuthCredentialId: input.expectedAuthCredentialId,
-		resolvedCredentialId: joined.connection.credentialId,
-		label: `Integration "${integrationName}"`,
-	})
-	const readToken = async () => {
-		const token = await resolveCredential({
-			...credentialInput,
-			credential: {
-				use: 'integration-token',
-				name: integrationName,
-				packageKodyId: input.packageKodyId,
-			},
-		})
-		if (!token) {
-			throw new McpCallerError(
-				`Integration "${integrationName}" does not have a stored access token. Reconnect at /connect/oauth?provider=${encodeURIComponent(integrationName)}.`,
-			)
-		}
-		return `Bearer ${token}`
-	}
-	const authorization = await readToken()
-	assertDestinationHostAllowed({
-		joined,
-		integrationName,
-		url: input.url,
-	})
-	return {
-		authorization,
-		retryAuthorization: async () => {
-			const refresh = await resolveCredential({
-				...credentialInput,
-				credential: {
-					use: 'integration-refresh',
-					name: integrationName,
-					userEmail: input.userEmail ?? undefined,
-					packageKodyId: input.packageKodyId,
-					waitUntil: input.waitUntil,
-				},
-			})
-			return refresh.refreshed ? readToken() : null
-		},
-	}
-}
+	},
+)
 
 function extractRemoteId(payload: unknown): string | null {
 	if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -288,11 +330,7 @@ function extractRemoteId(payload: unknown): string | null {
 
 function parseJsonPayload(text: string): unknown {
 	if (!text.trim()) return null
-	try {
-		return JSON.parse(text) as unknown
-	} catch {
-		return null
-	}
+	return parseJsonWithFallback<unknown>(text, null)
 }
 
 function isRedirectStatus(status: number) {
@@ -313,78 +351,124 @@ function applyFetchInit(input: {
 	}
 }
 
-async function fetchApplyDestination(input: {
-	url: string
-	method: string
-	headers: Headers
-	body?: string
-}): Promise<Response> {
-	try {
-		return await fetch(input.url, applyFetchInit(input))
-	} catch (error) {
-		if (error instanceof DOMException && error.name === 'TimeoutError') {
-			throw new McpCallerError('Destination request timed out.')
-		}
-		throw error
-	}
-}
-
-async function readApplyResponseBody(response: Response): Promise<string> {
-	if (response.body == null) {
-		const text = await response.text()
-		return text.length > applyResponseBodyMaxBytes
-			? text.slice(0, applyResponseBodyMaxBytes)
-			: text
-	}
-	const reader = response.body.getReader()
-	const decoder = new TextDecoder()
-	let body = ''
-	let totalBytes = 0
-	try {
-		while (true) {
-			const { done, value } = await reader.read()
-			if (done) break
-			if (!value || value.byteLength === 0) continue
-			if (totalBytes + value.byteLength > applyResponseBodyMaxBytes) {
-				const remaining = applyResponseBodyMaxBytes - totalBytes
-				if (remaining > 0) {
-					body += decoder.decode(value.slice(0, remaining), { stream: true })
+const fetchApplyDestination = Effect.fn('webhooks.apply.fetchApplyDestination')(
+	function* (input: {
+		url: string
+		method: string
+		headers: Headers
+		body?: string
+	}): Effect.fn.Return<Response, unknown> {
+		return yield* outbound(
+			'webhooks.apply.fetchDestination',
+			() => fetch(input.url, applyFetchInit(input)),
+			{ timeout: Duration.millis(applyRequestTimeoutMs + 1_000) },
+		).pipe(
+			Effect.catch((error) => {
+				const cause =
+					error && typeof error === 'object' && 'cause' in error
+						? (error as { cause?: unknown }).cause
+						: error
+				const isTimeout =
+					(cause instanceof DOMException && cause.name === 'TimeoutError') ||
+					(error &&
+						typeof error === 'object' &&
+						'reason' in error &&
+						(error as { reason?: unknown }).reason === 'timeout')
+				if (isTimeout) {
+					return Effect.fail(
+						new McpCallerError('Destination request timed out.'),
+					)
 				}
-				void reader.cancel().catch(() => {})
-				break
-			}
-			totalBytes += value.byteLength
-			body += decoder.decode(value, { stream: true })
-		}
-		body += decoder.decode()
-		return body
-	} catch (error) {
-		void reader.cancel().catch(() => {})
-		throw error
-	}
-}
+				return Effect.fail(cause)
+			}),
+		)
+	},
+)
 
-async function sendAuthorizedApplyRequest(input: {
+const cancelResponseBody = Effect.fn('webhooks.apply.cancelResponseBody')(
+	function* (response: Response) {
+		const body = response.body
+		if (!body) return
+		yield* outbound('webhooks.apply.cancelResponseBody', () => body.cancel(), {
+			timeout: Duration.seconds(5),
+		}).pipe(Effect.catch(() => Effect.void))
+	},
+)
+
+const readApplyResponseBody = Effect.fn('webhooks.apply.readApplyResponseBody')(
+	function* (response: Response): Effect.fn.Return<string, unknown> {
+		if (response.body == null) {
+			const text = yield* outbound(
+				'webhooks.apply.readResponseText',
+				() => response.text(),
+				{ timeout: Duration.seconds(10) },
+			)
+			return text.length > applyResponseBodyMaxBytes
+				? text.slice(0, applyResponseBodyMaxBytes)
+				: text
+		}
+		const reader = response.body.getReader()
+		const decoder = new TextDecoder()
+		const cancelReader = outbound(
+			'webhooks.apply.cancelReader',
+			() => reader.cancel(),
+			{ timeout: Duration.seconds(5) },
+		).pipe(Effect.catch(() => Effect.void))
+		return yield* Effect.gen(function* () {
+			let body = ''
+			let totalBytes = 0
+			while (true) {
+				const { done, value } = yield* outbound(
+					'webhooks.apply.readChunk',
+					() => reader.read(),
+					{ timeout: Duration.seconds(10) },
+				)
+				if (done) break
+				if (!value || value.byteLength === 0) continue
+				if (totalBytes + value.byteLength > applyResponseBodyMaxBytes) {
+					const remaining = applyResponseBodyMaxBytes - totalBytes
+					if (remaining > 0) {
+						body += decoder.decode(value.slice(0, remaining), { stream: true })
+					}
+					yield* cancelReader
+					break
+				}
+				totalBytes += value.byteLength
+				body += decoder.decode(value, { stream: true })
+			}
+			body += decoder.decode()
+			return body
+		}).pipe(
+			Effect.catch((error) =>
+				cancelReader.pipe(Effect.andThen(Effect.fail(error))),
+			),
+		)
+	},
+)
+
+const sendAuthorizedApplyRequest = Effect.fn(
+	'webhooks.apply.sendAuthorizedApplyRequest',
+)(function* (input: {
 	url: string
 	method: string
 	headers: Record<string, string>
 	body?: string
 	authorization: string | null
-	retryAuthorization: (() => Promise<string | null>) | null
+	retryAuthorization: (() => Effect.Effect<string | null, unknown>) | null
 	secrets: ReadonlyArray<string>
-}): Promise<WebhookUrlApplyResult> {
+}): Effect.fn.Return<WebhookUrlApplyResult, unknown> {
 	const headers = new Headers(input.headers)
 	if (input.authorization) {
 		headers.set('Authorization', input.authorization)
 	}
-	let response = await fetchApplyDestination({
+	let response = yield* fetchApplyDestination({
 		url: input.url,
 		method: input.method,
 		headers,
 		body: input.body,
 	})
 	if (isRedirectStatus(response.status)) {
-		await response.body?.cancel()
+		yield* cancelResponseBody(response)
 		return {
 			ok: false,
 			urlHost: '',
@@ -396,15 +480,19 @@ async function sendAuthorizedApplyRequest(input: {
 	let secrets = [...input.secrets]
 	let retryAuthorization: string | null = null
 	if (response.status === 401 && input.retryAuthorization) {
-		try {
-			retryAuthorization = await input.retryAuthorization()
-		} catch (error) {
-			await response.body?.cancel()
-			throw error
-		}
+		const currentResponse = response
+		retryAuthorization = yield* input
+			.retryAuthorization()
+			.pipe(
+				Effect.catch((error) =>
+					cancelResponseBody(currentResponse).pipe(
+						Effect.andThen(Effect.fail(error)),
+					),
+				),
+			)
 	}
 	if (retryAuthorization) {
-		await response.body?.cancel()
+		yield* cancelResponseBody(response)
 		secrets = [
 			...secrets,
 			...collectAuthorizationSecretsForRedaction({
@@ -413,14 +501,14 @@ async function sendAuthorizedApplyRequest(input: {
 		]
 		const retryHeaders = new Headers(input.headers)
 		retryHeaders.set('Authorization', retryAuthorization)
-		response = await fetchApplyDestination({
+		response = yield* fetchApplyDestination({
 			url: input.url,
 			method: input.method,
 			headers: retryHeaders,
 			body: input.body,
 		})
 		if (isRedirectStatus(response.status)) {
-			await response.body?.cancel()
+			yield* cancelResponseBody(response)
 			return {
 				ok: false,
 				urlHost: '',
@@ -430,7 +518,7 @@ async function sendAuthorizedApplyRequest(input: {
 			}
 		}
 	}
-	const rawBody = await readApplyResponseBody(response)
+	const rawBody = yield* readApplyResponseBody(response)
 	const redactedBody = String(redactWebhookCredentials(rawBody, secrets) ?? '')
 	const payload = parseJsonPayload(redactedBody)
 	const remoteId = extractRemoteId(payload)
@@ -454,7 +542,7 @@ async function sendAuthorizedApplyRequest(input: {
 		remoteId,
 		error: String(redactWebhookCredentials(snippet, secrets) ?? snippet),
 	}
-}
+})
 
 function countPlaceholders(value: string, placeholder: string) {
 	let count = 0
@@ -671,12 +759,10 @@ function substituteApplyPlaceholders(
 }
 
 function assertHttpsDestinationUrl(url: string) {
-	let parsed: URL
-	try {
-		parsed = new URL(url)
-	} catch {
+	if (!URL.canParse(url)) {
 		throw new McpCallerError('Destination url must be a valid https URL.')
 	}
+	const parsed = new URL(url)
 	if (parsed.protocol !== 'https:') {
 		throw new McpCallerError('Destination url must use https.')
 	}
@@ -752,15 +838,17 @@ function validateHttpDestinationTemplate(
 	return { urlTemplate, headers, body, method }
 }
 
-async function resolveWebhookVerificationSecretForDestination(input: {
+const resolveWebhookVerificationSecretForDestination = Effect.fn(
+	'webhooks.apply.resolveWebhookVerificationSecretForDestination',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	baseUrl: string
 	savedPackage: SavedPackageRecord
 	endpoint: WebhookEndpointRecord
 	webhookName: string
-}): Promise<string> {
-	const declared = await loadDeclaredWebhookIfPresent({
+}): Effect.fn.Return<string, unknown> {
+	const declared = yield* loadDeclaredWebhookIfPresent({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
@@ -768,151 +856,167 @@ async function resolveWebhookVerificationSecretForDestination(input: {
 		webhookName: input.webhookName,
 	})
 	if (!declared) {
-		throw new McpCallerError(
-			`Destination includes ${webhookUrlApplySecretPlaceholder} but webhook "${input.webhookName}" has no verification declaration.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Destination includes ${webhookUrlApplySecretPlaceholder} but webhook "${input.webhookName}" has no verification declaration.`,
+			),
 		)
 	}
-	return resolveWebhookHmacSigningSecret({
+	return yield* resolveWebhookHmacSigningSecret({
 		env: input.env,
 		userId: input.userId,
 		endpoint: input.endpoint,
 	})
-}
+})
 
-async function dispatchHttpApply(input: {
-	env: Env
-	request: RequestContext
-	userId: OwnerId
-	userEmail?: string | null
-	baseUrl: string
-	packageId: string
-	packageKodyId: string
-	webhookName: string
-	savedPackage: SavedPackageRecord
-	endpoint: WebhookEndpointRecord
-	webhookUrl: string
-	urlSecret: string
-	destination: WebhookUrlApplyHttpDestination
-	waitUntil?: (promise: Promise<unknown>) => void
-	expectedAuthCredentialId?: string | null
-}): Promise<WebhookUrlApplyResult> {
-	const { urlTemplate, headers, body, method } =
-		validateHttpDestinationTemplate(input.destination)
-	const contentType =
-		Object.entries(headers).find(
-			([name]) => name.toLowerCase() === 'content-type',
-		)?.[1] ?? null
-	const needsWebhookSecret = httpDestinationIncludesWebhookSecretPlaceholder({
-		url: urlTemplate,
-		headers,
-		body,
-	})
-	// Validate the destination URL (with placeholders substituted) before
-	// resolving secrets / sending the outbound request.
-	assertHttpsDestinationUrl(
-		substituteApplyPlaceholders(
-			urlTemplate,
-			input.webhookUrl,
-			needsWebhookSecret ? 'webhook-secret-placeholder' : null,
-			true,
-		),
-	)
-	const webhookSecret = needsWebhookSecret
-		? await resolveWebhookVerificationSecretForDestination({
-				env: input.env,
-				userId: input.userId,
-				baseUrl: input.baseUrl,
-				savedPackage: input.savedPackage,
-				endpoint: input.endpoint,
-				webhookName: input.webhookName,
-			})
-		: null
-	const resolvedUrl = assertHttpsDestinationUrl(
-		substituteApplyPlaceholders(
-			urlTemplate,
-			input.webhookUrl,
-			webhookSecret,
-			true,
-		),
-	).toString()
-	const resolvedHeaders: Record<string, string> = {}
-	for (const [name, value] of Object.entries(headers)) {
-		resolvedHeaders[name] = substituteApplyPlaceholders(
-			value,
-			input.webhookUrl,
-			webhookSecret,
-			false,
-		)
-	}
-	let resolvedBody: string | undefined
-	if (body.length > 0) {
-		if (isFormUrlEncodedContentType(contentType)) {
-			resolvedBody = substituteApplyPlaceholdersInFormBody(
-				body,
-				input.webhookUrl,
-				webhookSecret,
-			)
-		} else if (isJsonContentType(contentType)) {
-			resolvedBody = substituteApplyPlaceholders(
-				body,
-				escapeForJsonString(input.webhookUrl),
-				webhookSecret !== null ? escapeForJsonString(webhookSecret) : null,
-				false,
-			)
-		} else {
-			resolvedBody = substituteApplyPlaceholders(
-				body,
+const dispatchHttpApply = Effect.fn('webhooks.apply.dispatchHttpApply')(
+	function* (input: {
+		env: Env
+		request: RequestContext
+		userId: OwnerId
+		userEmail?: string | null
+		baseUrl: string
+		packageId: string
+		packageKodyId: string
+		webhookName: string
+		savedPackage: SavedPackageRecord
+		endpoint: WebhookEndpointRecord
+		webhookUrl: string
+		urlSecret: string
+		destination: WebhookUrlApplyHttpDestination
+		waitUntil?: (promise: Promise<unknown>) => void
+		expectedAuthCredentialId?: string | null
+	}): Effect.fn.Return<WebhookUrlApplyResult, unknown> {
+		const { urlTemplate, headers, body, method } = yield* Effect.try({
+			try: () => validateHttpDestinationTemplate(input.destination),
+			catch: (error) => error,
+		})
+		const contentType =
+			Object.entries(headers).find(
+				([name]) => name.toLowerCase() === 'content-type',
+			)?.[1] ?? null
+		const needsWebhookSecret = httpDestinationIncludesWebhookSecretPlaceholder({
+			url: urlTemplate,
+			headers,
+			body,
+		})
+		// Validate the destination URL (with placeholders substituted) before
+		// resolving secrets / sending the outbound request.
+		yield* Effect.try({
+			try: () =>
+				assertHttpsDestinationUrl(
+					substituteApplyPlaceholders(
+						urlTemplate,
+						input.webhookUrl,
+						needsWebhookSecret ? 'webhook-secret-placeholder' : null,
+						true,
+					),
+				),
+			catch: (error) => error,
+		})
+		const webhookSecret = needsWebhookSecret
+			? yield* resolveWebhookVerificationSecretForDestination({
+					env: input.env,
+					userId: input.userId,
+					baseUrl: input.baseUrl,
+					savedPackage: input.savedPackage,
+					endpoint: input.endpoint,
+					webhookName: input.webhookName,
+				})
+			: null
+		const resolvedUrl = (yield* Effect.try({
+			try: () =>
+				assertHttpsDestinationUrl(
+					substituteApplyPlaceholders(
+						urlTemplate,
+						input.webhookUrl,
+						webhookSecret,
+						true,
+					),
+				),
+			catch: (error) => error,
+		})).toString()
+		const resolvedHeaders: Record<string, string> = {}
+		for (const [name, value] of Object.entries(headers)) {
+			resolvedHeaders[name] = substituteApplyPlaceholders(
+				value,
 				input.webhookUrl,
 				webhookSecret,
 				false,
 			)
 		}
-	}
-	const auth = await authorizeApplyRequest({
-		env: input.env,
-		request: input.request,
-		userId: input.userId,
-		userEmail: input.userEmail,
-		baseUrl: input.baseUrl,
-		packageId: input.packageId,
-		packageKodyId: input.packageKodyId,
-		url: resolvedUrl,
-		integration: input.destination.integration,
-		secretName: input.destination.secretName,
-		waitUntil: input.waitUntil,
-		expectedAuthCredentialId: input.expectedAuthCredentialId,
-	})
-	const secrets = [
-		...collectWebhookCredentialSecrets({
-			url: input.webhookUrl,
-			urlSecret: input.urlSecret,
-		}),
-		...collectAuthorizationSecretsForRedaction({
-			authorization: auth.authorization,
+		let resolvedBody: string | undefined
+		if (body.length > 0) {
+			if (isFormUrlEncodedContentType(contentType)) {
+				resolvedBody = substituteApplyPlaceholdersInFormBody(
+					body,
+					input.webhookUrl,
+					webhookSecret,
+				)
+			} else if (isJsonContentType(contentType)) {
+				resolvedBody = substituteApplyPlaceholders(
+					body,
+					escapeForJsonString(input.webhookUrl),
+					webhookSecret !== null ? escapeForJsonString(webhookSecret) : null,
+					false,
+				)
+			} else {
+				resolvedBody = substituteApplyPlaceholders(
+					body,
+					input.webhookUrl,
+					webhookSecret,
+					false,
+				)
+			}
+		}
+		const auth = yield* authorizeApplyRequest({
+			env: input.env,
+			request: input.request,
+			userId: input.userId,
+			userEmail: input.userEmail,
+			baseUrl: input.baseUrl,
+			packageId: input.packageId,
+			packageKodyId: input.packageKodyId,
+			url: resolvedUrl,
+			integration: input.destination.integration,
+			secretName: input.destination.secretName,
+			waitUntil: input.waitUntil,
+			expectedAuthCredentialId: input.expectedAuthCredentialId,
+		})
+		const secrets = [
+			...collectWebhookCredentialSecrets({
+				url: input.webhookUrl,
+				urlSecret: input.urlSecret,
+			}),
+			...collectAuthorizationSecretsForRedaction({
+				authorization: auth.authorization,
+				headers: resolvedHeaders,
+			}),
+		]
+		if (webhookSecret) {
+			secrets.push(webhookSecret)
+			const encoded = encodeURIComponent(webhookSecret)
+			if (encoded !== webhookSecret) secrets.push(encoded)
+			const jsonEscaped = escapeForJsonString(webhookSecret)
+			if (jsonEscaped !== webhookSecret) secrets.push(jsonEscaped)
+			const formEncoded = formEncodeApplicationValue(webhookSecret)
+			if (formEncoded !== webhookSecret) secrets.push(formEncoded)
+		}
+		return yield* sendAuthorizedApplyRequest({
+			url: resolvedUrl,
+			method,
 			headers: resolvedHeaders,
-		}),
-	]
-	if (webhookSecret) {
-		secrets.push(webhookSecret)
-		const encoded = encodeURIComponent(webhookSecret)
-		if (encoded !== webhookSecret) secrets.push(encoded)
-		const jsonEscaped = escapeForJsonString(webhookSecret)
-		if (jsonEscaped !== webhookSecret) secrets.push(jsonEscaped)
-		const formEncoded = formEncodeApplicationValue(webhookSecret)
-		if (formEncoded !== webhookSecret) secrets.push(formEncoded)
-	}
-	return sendAuthorizedApplyRequest({
-		url: resolvedUrl,
-		method,
-		headers: resolvedHeaders,
-		body: resolvedBody,
-		authorization: auth.authorization,
-		retryAuthorization: auth.retryAuthorization,
-		secrets,
-	})
-}
+			body: resolvedBody,
+			authorization: auth.authorization,
+			retryAuthorization: auth.retryAuthorization,
+			secrets,
+		})
+	},
+)
 
-export async function dispatchWebhookUrlApply(input: {
+export const dispatchWebhookUrlApply = Effect.fn(
+	'webhooks.apply.dispatchWebhookUrlApply',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	userId: OwnerId
@@ -929,8 +1033,8 @@ export async function dispatchWebhookUrlApply(input: {
 	destination: WebhookUrlApplyDestination
 	waitUntil?: (promise: Promise<unknown>) => void
 	expectedAuthCredentialId?: string | null
-}): Promise<WebhookUrlApplyResult> {
-	const result = await dispatchHttpApply({
+}): Effect.fn.Return<WebhookUrlApplyResult, unknown> {
+	const result = yield* dispatchHttpApply({
 		env: input.env,
 		request: input.request,
 		userId: input.userId,
@@ -963,4 +1067,4 @@ export async function dispatchWebhookUrlApply(input: {
 					)
 				: null,
 	}
-}
+})

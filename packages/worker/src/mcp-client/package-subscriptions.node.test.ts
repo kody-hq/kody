@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -31,13 +32,32 @@ vi.mock('#worker/package-registry/source.ts', () =>
 )
 
 vi.mock('./settings-repo.ts', () => ({
-	listEnabledMcpServerSettingRows: mocks.listEnabledMcpServerSettingRows,
+	listEnabledMcpServerSettingRows: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () =>
+				Promise.resolve(mocks.listEnabledMcpServerSettingRows(...args)),
+			catch: (error) => error,
+		}),
 }))
 
 const {
-	dispatchMcpServerConnectionSubscriptionEvents,
-	emitMcpServerConnectionEventsIfNeeded,
+	dispatchMcpServerConnectionSubscriptionEvents:
+		dispatchMcpServerConnectionSubscriptionEventsEffect,
+	emitMcpServerConnectionEventsIfNeeded:
+		emitMcpServerConnectionEventsIfNeededEffect,
 } = await import('./package-subscriptions.ts')
+
+const dispatchMcpServerConnectionSubscriptionEvents = (
+	...args: Parameters<
+		typeof dispatchMcpServerConnectionSubscriptionEventsEffect
+	>
+) =>
+	Effect.runPromise(
+		dispatchMcpServerConnectionSubscriptionEventsEffect(...args),
+	)
+const emitMcpServerConnectionEventsIfNeeded = (
+	...args: Parameters<typeof emitMcpServerConnectionEventsIfNeededEffect>
+) => Effect.runPromise(emitMcpServerConnectionEventsIfNeededEffect(...args))
 
 function createEnv() {
 	return {

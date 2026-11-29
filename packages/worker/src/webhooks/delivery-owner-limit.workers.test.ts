@@ -1,16 +1,27 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
 import { getRunRecord } from '#worker/run-records/service.ts'
 import {
 	type AckWebhookDelivery,
-	markAckWebhookDelivery,
-	recordWebhookDelivery,
-	startAckWebhookDeliveryAttempt,
+	markAckWebhookDelivery as markAckWebhookDeliveryEffect,
+	recordWebhookDelivery as recordWebhookDeliveryEffect,
+	startAckWebhookDeliveryAttempt as startAckWebhookDeliveryAttemptEffect,
 	webhookAckOwnerStartedLimit,
 	webhookAckQueuedHoldMs,
 	webhookAckStartedHoldMs,
 } from './delivery.ts'
+
+const markAckWebhookDelivery = (
+	...args: Parameters<typeof markAckWebhookDeliveryEffect>
+) => Effect.runPromise(markAckWebhookDeliveryEffect(...args))
+const recordWebhookDelivery = (
+	...args: Parameters<typeof recordWebhookDeliveryEffect>
+) => Effect.runPromise(recordWebhookDeliveryEffect(...args))
+const startAckWebhookDeliveryAttempt = (
+	...args: Parameters<typeof startAckWebhookDeliveryAttemptEffect>
+) => Effect.runPromise(startAckWebhookDeliveryAttemptEffect(...args))
 
 afterEach(() => {
 	vi.useRealTimers()

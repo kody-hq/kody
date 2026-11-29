@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { compareRequestedAndGrantedScopes } from '#worker/integrations/granted-scopes.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
@@ -240,63 +243,76 @@ export function toJoinedIntegrationConfig(
 	}
 }
 
-export async function listIntegrations(input: {
+export const listIntegrations = Effect.fn(
+	'integrations.service.listIntegrations',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
-}): Promise<Array<IntegrationConfig>> {
-	const rows = await listJoinedIntegrations(input)
+}): Effect.fn.Return<Array<IntegrationConfig>, unknown> {
+	const rows = yield* listJoinedIntegrations(input)
 	return rows.map(toJoinedIntegrationConfig)
-}
+})
 
-export async function listJoinedIntegrations(input: {
+export const listJoinedIntegrations = Effect.fn(
+	'integrations.service.listJoinedIntegrations',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
-}): Promise<Array<JoinedIntegration>> {
-	const joined = await listJoinedIntegrationsForUser({
+}): Effect.fn.Return<Array<JoinedIntegration>, unknown> {
+	const joined = yield* listJoinedIntegrationsForUser({
 		db: input.env.APP_DB,
 		userId: input.userId,
 	})
-	return Promise.all(
-		joined.map((entry) =>
-			refreshPlatformIntegrationRequiredHosts(input.env.APP_DB, entry),
-		),
+	return yield* Effect.forEach(
+		joined,
+		(entry) => refreshPlatformIntegrationRequiredHosts(input.env.APP_DB, entry),
+		{ concurrency: 'unbounded' },
 	)
-}
+})
 
-export async function getIntegration(input: {
+export const getIntegration = Effect.fn('integrations.service.getIntegration')(
+	function* (input: {
+		env: Pick<Env, 'APP_DB'>
+		userId: string
+		name: string
+	}): Effect.fn.Return<IntegrationConfig | null, unknown> {
+		const joined = yield* getJoinedIntegration({
+			env: input.env,
+			userId: input.userId,
+			name: input.name,
+		})
+		if (!joined) return null
+		return toJoinedIntegrationConfig(joined)
+	},
+)
+
+export const getJoinedIntegration = Effect.fn(
+	'integrations.service.getJoinedIntegration',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
-}): Promise<IntegrationConfig | null> {
-	const joined = await getJoinedIntegration({
-		env: input.env,
-		userId: input.userId,
-		name: input.name,
-	})
-	if (!joined) return null
-	return toJoinedIntegrationConfig(joined)
-}
-
-export async function getJoinedIntegration(input: {
-	env: Pick<Env, 'APP_DB'>
-	userId: string
-	name: string
-}): Promise<JoinedIntegration | null> {
+}): Effect.fn.Return<JoinedIntegration | null, unknown> {
 	const name = canonicalIntegrationName(input.name)
 	if (!name) return null
-	const joined = await getJoinedIntegrationByName({
+	const joined = yield* getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
 	})
 	if (!joined) return null
-	return refreshPlatformIntegrationRequiredHosts(input.env.APP_DB, joined)
-}
+	return yield* refreshPlatformIntegrationRequiredHosts(
+		input.env.APP_DB,
+		joined,
+	)
+})
 
-async function refreshPlatformIntegrationRequiredHosts(
+const refreshPlatformIntegrationRequiredHosts = Effect.fn(
+	'integrations.service.refreshPlatformIntegrationRequiredHosts',
+)(function* (
 	db: D1Database,
 	joined: JoinedIntegration,
-): Promise<JoinedIntegration> {
+): Effect.fn.Return<JoinedIntegration, unknown> {
 	if (joined.lane === 'user') return joined
 	const requiredHosts = normalizeAllowedHosts([
 		...joined.connection.requiredHosts,
@@ -310,7 +326,7 @@ async function refreshPlatformIntegrationRequiredHosts(
 	) {
 		return joined
 	}
-	await addPlatformIntegrationRequiredHosts({
+	yield* addPlatformIntegrationRequiredHosts({
 		db,
 		userId: joined.connection.userId,
 		name: joined.connection.name,
@@ -323,7 +339,7 @@ async function refreshPlatformIntegrationRequiredHosts(
 			requiredHosts,
 		},
 	}
-}
+})
 
 /** Comparable OAuth app settings, without timestamps or connection counts. */
 function oauthAppAuditShape(app: JoinedIntegration['app'] | null) {
@@ -344,7 +360,9 @@ function oauthAppAuditShape(app: JoinedIntegration['app'] | null) {
  * a detail edit naming the fields that changed. Token writes audit
  * separately (`persistIntegrationTokens`).
  */
-async function auditIntegrationUpsert(input: {
+const auditIntegrationUpsert = Effect.fn(
+	'integrations.service.auditIntegrationUpsert',
+)(function* (input: {
 	db: D1Database
 	audit: OrgAuditWriter | null
 	orgId: string
@@ -354,7 +372,8 @@ async function auditIntegrationUpsert(input: {
 	beforeApp?: JoinedIntegration['app'] | null
 }) {
 	if (!input.audit) return
-	const joined = await getJoinedIntegrationByName({
+	const audit = input.audit
+	const joined = yield* getJoinedIntegrationByName({
 		db: input.db,
 		userId: input.orgId,
 		name: input.name,
@@ -367,12 +386,14 @@ async function auditIntegrationUpsert(input: {
 		name: after.name,
 	}
 	if (!input.before) {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.orgId,
-			credential,
-			action: credentialAuditActions.created,
-			details: { fields: [] },
-		})
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(audit, {
+				orgId: input.orgId,
+				credential,
+				action: credentialAuditActions.created,
+				details: { fields: [] },
+			}),
+		)
 		return
 	}
 	const fields: Array<CredentialDetailField> = []
@@ -392,15 +413,19 @@ async function auditIntegrationUpsert(input: {
 		fields.push('config')
 	}
 	if (fields.length === 0) return
-	await recordCredentialAudit(input.audit, {
-		orgId: input.orgId,
-		credential,
-		action: credentialAuditActions.detailsUpdated,
-		details: { fields },
-	})
-}
+	yield* legacy('credentials.recordCredentialAudit', () =>
+		recordCredentialAudit(audit, {
+			orgId: input.orgId,
+			credential,
+			action: credentialAuditActions.detailsUpdated,
+			details: { fields },
+		}),
+	)
+})
 
-export async function upsertIntegration(
+export const upsertIntegration = Effect.fn(
+	'integrations.service.upsertIntegration',
+)(function* (
 	input: {
 		env: IntegrationWriteEnv
 		userId: string
@@ -411,30 +436,33 @@ export async function upsertIntegration(
 		/** Website saves: refuse to swap a live connection's app unconfirmed. */
 		liveConnectionGuard?: LiveConnectionGuard
 	} & LogoWriteInput,
-): Promise<IntegrationConfig> {
-	const parsed = integrationConfigSchema.parse(input.config)
+): Effect.fn.Return<IntegrationConfig, unknown> {
+	const parsed = yield* Effect.try({
+		try: () => integrationConfigSchema.parse(input.config),
+		catch: (error) => error,
+	})
 	const config = normalizeIntegrationConfig(parsed)
-	const now = new Date().toISOString()
-	await assertLiveConnectionReplaceConfirmed({
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* assertLiveConnectionReplaceConfirmed({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		config: oauthAppWriteConfigFromIntegration(config),
 		guard: input.liveConnectionGuard,
 	})
-	const existing = await getJoinedIntegrationByName({
+	const existing = yield* getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: config.name,
 	})
 
-	const { appSlug } = await resolveOrCreateOauthApp({
+	const { appSlug } = yield* resolveOrCreateOauthApp({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		config: oauthAppWriteConfigFromIntegration(config),
 		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
 	})
 
-	await upsertIntegrationConnection({
+	yield* upsertIntegrationConnection({
 		db: input.env.APP_DB,
 		row: {
 			user_id: input.userId,
@@ -460,22 +488,24 @@ export async function upsertIntegration(
 		},
 	})
 	if (!existing) {
-		await stampFirstIntegration(
-			input.env.APP_DB,
-			{ stableUserId: input.userId, at: now },
-			input.env,
+		yield* legacy('identity.stampFirstIntegration', () =>
+			stampFirstIntegration(
+				input.env.APP_DB,
+				{ stableUserId: input.userId, at: now },
+				input.env,
+			),
 		)
 	}
 
 	if (existing && existing.lane === 'user' && existing.app.slug !== appSlug) {
-		await deleteOauthAppIfNoConnections({
+		yield* deleteOauthAppIfNoConnections({
 			env: input.env,
 			userId: input.userId,
 			appSlug: existing.app.slug,
 		})
 	}
 
-	await applyUserOauthAppLogoWrite({
+	yield* applyUserOauthAppLogoWrite({
 		env: input.env,
 		userId: input.userId,
 		slug: appSlug,
@@ -483,15 +513,17 @@ export async function upsertIntegration(
 		waitUntil: input.waitUntil,
 	})
 
-	const saved = await getIntegration({
+	const saved = yield* getIntegration({
 		env: input.env,
 		userId: input.userId,
 		name: config.name,
 	})
 	if (!saved) {
-		throw new Error(`Failed to upsert integration "${config.name}".`)
+		return yield* Effect.fail(
+			new Error(`Failed to upsert integration "${config.name}".`),
+		)
 	}
-	await auditIntegrationUpsert({
+	yield* auditIntegrationUpsert({
 		db: input.env.APP_DB,
 		audit: input.audit,
 		orgId: input.userId,
@@ -500,7 +532,7 @@ export async function upsertIntegration(
 		beforeApp: existing?.app ?? null,
 	})
 	return saved
-}
+})
 
 /**
  * Persist an OAuth app row (client id + endpoints) without creating a
@@ -511,7 +543,9 @@ export async function upsertIntegration(
  * full-tuple reuse and reclaiming a connectionless preferred slug when the
  * user re-runs setup with an edited client id.
  */
-export async function upsertOauthAppWithoutConnection(
+export const upsertOauthAppWithoutConnection = Effect.fn(
+	'integrations.service.upsertOauthAppWithoutConnection',
+)(function* (
 	input: {
 		env: IntegrationWriteEnv
 		userId: string
@@ -519,86 +553,97 @@ export async function upsertOauthAppWithoutConnection(
 		/** Website setup: refuse to swap a live connection's app unconfirmed. */
 		liveConnectionGuard?: LiveConnectionGuard
 	} & LogoWriteInput,
-): Promise<UserOauthApp> {
-	const config = normalizeOauthAppConfig(input.config)
-	await assertLiveConnectionReplaceConfirmed({
+): Effect.fn.Return<UserOauthApp, unknown> {
+	const config = yield* Effect.try({
+		try: () => normalizeOauthAppConfig(input.config),
+		catch: (error) => error,
+	})
+	yield* assertLiveConnectionReplaceConfirmed({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		config,
 		guard: input.liveConnectionGuard,
 	})
-	const { appSlug } = await resolveOrCreateOauthApp({
+	const { appSlug } = yield* resolveOrCreateOauthApp({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		config,
 		existingConnectionApp: null,
 	})
-	await applyUserOauthAppLogoWrite({
+	yield* applyUserOauthAppLogoWrite({
 		env: input.env,
 		userId: input.userId,
 		slug: appSlug,
 		logoBase64: input.logoBase64,
 		waitUntil: input.waitUntil,
 	})
-	const saved = await getOauthAppBySlug({
+	const saved = yield* getOauthAppBySlug({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug: appSlug,
 	})
 	if (!saved) {
-		throw new Error(`Failed to persist OAuth app "${appSlug}".`)
+		return yield* Effect.fail(
+			new Error(`Failed to persist OAuth app "${appSlug}".`),
+		)
 	}
 	return saved
-}
+})
 
-export async function deleteIntegration(input: {
+export const deleteIntegration = Effect.fn(
+	'integrations.service.deleteIntegration',
+)(function* (input: {
 	env: IntegrationWriteEnv
 	userId: string
 	name: string
 	audit: OrgAuditWriter | null
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const name = canonicalIntegrationName(input.name)
 	if (!name) return false
-	const existing = await getJoinedIntegrationByName({
+	const existing = yield* getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
 	})
 	if (!existing) return false
-	const deleted = await deleteIntegrationConnection({
+	const deleted = yield* deleteIntegrationConnection({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
 	})
 	if (!deleted) return false
-	await recordCredentialAudit(input.audit, {
-		orgId: input.userId,
-		credential: {
-			id: existing.connection.credentialId,
-			kind: 'integration',
-			name: existing.connection.name,
-		},
-		action: credentialAuditActions.deleted,
-		details: { fields: [] },
-	})
+	yield* legacy('credentials.recordCredentialAudit', () =>
+		recordCredentialAudit(input.audit, {
+			orgId: input.userId,
+			credential: {
+				id: existing.connection.credentialId,
+				kind: 'integration',
+				name: existing.connection.name,
+			},
+			action: credentialAuditActions.deleted,
+			details: { fields: [] },
+		}),
+	)
 	// Platform apps are operator-owned; deleting a built-in connection never
 	// cleans up the shared app row.
 	if (existing.lane === 'user') {
-		await deleteOauthAppIfNoConnections({
+		yield* deleteOauthAppIfNoConnections({
 			env: input.env,
 			userId: input.userId,
 			appSlug: existing.app.slug,
 		})
 	}
 	return true
-}
+})
 
 /**
  * Connect a user to a platform (built-in) OAuth app. Token secrets are the
  * user's own; only the app registration (client id + endpoints + shared
  * secret) is operator-owned.
  */
-export async function upsertPlatformIntegration(input: {
+export const upsertPlatformIntegration = Effect.fn(
+	'integrations.service.upsertPlatformIntegration',
+)(function* (input: {
 	env: IntegrationWriteEnv
 	userId: string
 	platformAppSlug: string
@@ -607,19 +652,24 @@ export async function upsertPlatformIntegration(input: {
 	accountLabel?: string | null
 	description?: string | null
 	audit: OrgAuditWriter | null
-}): Promise<IntegrationConfig> {
-	const app = await getPlatformOauthAppBySlug({
+}): Effect.fn.Return<IntegrationConfig, unknown> {
+	const app = yield* getPlatformOauthAppBySlug({
 		db: input.env.APP_DB,
 		slug: input.platformAppSlug,
 	})
 	if (!app) {
-		throw new Error(
-			`Platform integration "${input.platformAppSlug}" is not available.`,
+		return yield* Effect.fail(
+			new Error(
+				`Platform integration "${input.platformAppSlug}" is not available.`,
+			),
 		)
 	}
 	const name =
 		canonicalIntegrationName(input.name?.trim() || app.slug) || app.slug
-	const scopes = assertScopesAllowedForPlatformApp(app, input.scopes)
+	const scopes = yield* Effect.try({
+		try: () => assertScopesAllowedForPlatformApp(app, input.scopes),
+		catch: (error) => error,
+	})
 	const tokenHost = safeParseHost(app.tokenUrl)
 	const requiredHosts = normalizeAllowedHosts([
 		...app.requiredHosts,
@@ -627,13 +677,13 @@ export async function upsertPlatformIntegration(input: {
 		...(app.apiBaseUrl ? [safeParseHost(app.apiBaseUrl) ?? ''] : []),
 	])
 
-	const existing = await getJoinedIntegrationByName({
+	const existing = yield* getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
 	})
-	const now = new Date().toISOString()
-	await upsertIntegrationConnection({
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* upsertIntegrationConnection({
 		db: input.env.APP_DB,
 		row: {
 			user_id: input.userId,
@@ -657,10 +707,12 @@ export async function upsertPlatformIntegration(input: {
 		},
 	})
 	if (!existing) {
-		await stampFirstIntegration(
-			input.env.APP_DB,
-			{ stableUserId: input.userId, at: now },
-			input.env,
+		yield* legacy('identity.stampFirstIntegration', () =>
+			stampFirstIntegration(
+				input.env.APP_DB,
+				{ stableUserId: input.userId, at: now },
+				input.env,
+			),
 		)
 	}
 
@@ -668,22 +720,24 @@ export async function upsertPlatformIntegration(input: {
 	// its old app row behind when it was the sole connection; clean it up the
 	// same way a user-lane app switch does.
 	if (existing?.lane === 'user') {
-		await deleteOauthAppIfNoConnections({
+		yield* deleteOauthAppIfNoConnections({
 			env: input.env,
 			userId: input.userId,
 			appSlug: existing.app.slug,
 		})
 	}
 
-	const saved = await getIntegration({
+	const saved = yield* getIntegration({
 		env: input.env,
 		userId: input.userId,
 		name,
 	})
 	if (!saved) {
-		throw new Error(`Failed to save platform integration "${name}".`)
+		return yield* Effect.fail(
+			new Error(`Failed to save platform integration "${name}".`),
+		)
 	}
-	await auditIntegrationUpsert({
+	yield* auditIntegrationUpsert({
 		db: input.env.APP_DB,
 		audit: input.audit,
 		orgId: input.userId,
@@ -692,7 +746,7 @@ export async function upsertPlatformIntegration(input: {
 		beforeApp: existing?.app ?? null,
 	})
 	return saved
-}
+})
 
 /**
  * The allowed-scope menu is a strict allowlist: an empty menu permits only
@@ -722,75 +776,85 @@ export function assertScopesAllowedForPlatformApp(
  * Draft apps keep serving existing connections (refresh, fetch) but never
  * appear here.
  */
-export async function listAvailablePlatformApps(input: {
+export const listAvailablePlatformApps = Effect.fn(
+	'integrations.service.listAvailablePlatformApps',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
-}): Promise<Array<PlatformOauthApp>> {
-	return listDiscoverablePlatformOauthApps({ db: input.env.APP_DB })
-}
+}): Effect.fn.Return<Array<PlatformOauthApp>, unknown> {
+	return yield* listDiscoverablePlatformOauthApps({ db: input.env.APP_DB })
+})
 
-export async function getAvailablePlatformApp(input: {
+export const getAvailablePlatformApp = Effect.fn(
+	'integrations.service.getAvailablePlatformApp',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	slug: string
-}): Promise<PlatformOauthApp | null> {
-	return getDiscoverablePlatformOauthApp({
+}): Effect.fn.Return<PlatformOauthApp | null, unknown> {
+	return yield* getDiscoverablePlatformOauthApp({
 		db: input.env.APP_DB,
 		slug: input.slug,
 	})
-}
+})
 
-async function deleteOauthAppIfNoConnections(input: {
+const deleteOauthAppIfNoConnections = Effect.fn(
+	'integrations.service.deleteOauthAppIfNoConnections',
+)(function* (input: {
 	env: IntegrationWriteEnv
 	userId: string
 	appSlug: string
-}): Promise<void> {
-	const remaining = await countConnectionsForApp({
+}) {
+	const remaining = yield* countConnectionsForApp({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		appSlug: input.appSlug,
 	})
 	if (remaining !== 0) return
-	const existing = await getOauthAppBySlug({
+	const existing = yield* getOauthAppBySlug({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug: input.appSlug,
 	})
-	const deleted = await deleteOauthApp({
+	const deleted = yield* deleteOauthApp({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug: input.appSlug,
 	})
 	if (!deleted || !existing) return
 	if (input.env.COMMUNITY_ASSETS) {
-		await deleteUserOauthAppLogoAsset({
+		yield* deleteUserOauthAppLogoAsset({
 			env: { COMMUNITY_ASSETS: input.env.COMMUNITY_ASSETS },
 			logoKey: existing.logoKey ?? null,
 		})
 	}
-}
+})
 
-export async function listOauthApps(input: {
-	env: Pick<Env, 'APP_DB'>
-	userId: string
-}): Promise<Array<UserOauthAppWithConnectionCount>> {
-	return listOauthAppsWithConnectionCounts({
-		db: input.env.APP_DB,
-		userId: input.userId,
-	})
-}
+export const listOauthApps = Effect.fn('integrations.service.listOauthApps')(
+	function* (input: {
+		env: Pick<Env, 'APP_DB'>
+		userId: string
+	}): Effect.fn.Return<Array<UserOauthAppWithConnectionCount>, unknown> {
+		return yield* listOauthAppsWithConnectionCounts({
+			db: input.env.APP_DB,
+			userId: input.userId,
+		})
+	},
+)
 
-export async function getOauthApp(input: {
-	env: Pick<Env, 'APP_DB'>
-	userId: string
-	slug: string
-}): Promise<UserOauthApp | null> {
-	const slug = canonicalizeOauthAppSlug(input.slug)
-	if (!slug) return null
-	return getOauthAppBySlug({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		slug,
-	})
-}
+export const getOauthApp = Effect.fn('integrations.service.getOauthApp')(
+	function* (input: {
+		env: Pick<Env, 'APP_DB'>
+		userId: string
+		slug: string
+	}): Effect.fn.Return<UserOauthApp | null, unknown> {
+		const slug = canonicalizeOauthAppSlug(input.slug)
+		if (!slug) return null
+		return yield* getOauthAppBySlug({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			slug,
+		})
+	},
+)
 
 /**
  * App-level fields the connect-flow setup UI can prefill. Exact slug / sole
@@ -829,15 +893,17 @@ export type OauthAppSetupPrefill = {
  * candidate agrees on it (e.g. shared `clientId` with differing endpoints
  * still prefills the client id and leaves disagreed fields empty).
  */
-export async function findOauthAppForProviderSetup(input: {
+export const findOauthAppForProviderSetup = Effect.fn(
+	'integrations.service.findOauthAppForProviderSetup',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
-}): Promise<OauthAppSetupPrefill | null> {
+}): Effect.fn.Return<OauthAppSetupPrefill | null, unknown> {
 	const slug = canonicalizeOauthAppSlug(input.name)
 	if (!slug) return null
 
-	const exact = await getOauthAppBySlug({
+	const exact = yield* getOauthAppBySlug({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug,
@@ -845,7 +911,7 @@ export async function findOauthAppForProviderSetup(input: {
 	if (exact) return oauthAppToSetupPrefill(exact)
 
 	const family = providerFromSlug(slug)
-	const candidates = await listOauthAppsByProvider({
+	const candidates = yield* listOauthAppsByProvider({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		provider: family,
@@ -862,7 +928,7 @@ export async function findOauthAppForProviderSetup(input: {
 		candidates,
 	})
 	return setupPrefillHasAgreedField(merged) ? merged : null
-}
+})
 
 export function oauthAppToSetupPrefill(
 	app: UserOauthApp,
@@ -969,39 +1035,45 @@ function setupPrefillHasAgreedField(prefill: OauthAppSetupPrefill) {
 	)
 }
 
-export async function rotateOauthAppClientCredentials(input: {
+export const rotateOauthAppClientCredentials = Effect.fn(
+	'integrations.service.rotateOauthAppClientCredentials',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	slug: string
 	clientId: string
 	clientSecretEncrypted?: string
-}): Promise<UserOauthApp> {
+}): Effect.fn.Return<UserOauthApp, unknown> {
 	const slug = canonicalizeOauthAppSlug(input.slug)
 	const clientId = input.clientId.trim()
-	if (!slug) throw new Error('OAuth app slug is required.')
-	if (!clientId) throw new Error('Client id is required.')
+	if (!slug) return yield* Effect.fail(new Error('OAuth app slug is required.'))
+	if (!clientId) return yield* Effect.fail(new Error('Client id is required.'))
 
-	const existing = await getOauthAppBySlug({
+	const existing = yield* getOauthAppBySlug({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug,
 	})
 	if (!existing) {
-		throw new Error(`OAuth app "${slug}" was not found for this user.`)
+		return yield* Effect.fail(
+			new Error(`OAuth app "${slug}" was not found for this user.`),
+		)
 	}
 
-	const conflicting = await findOauthAppByClientCredentials({
+	const conflicting = yield* findOauthAppByClientCredentials({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		clientId,
 	})
 	if (conflicting && conflicting.slug !== slug) {
-		throw new Error(
-			`Another OAuth app ("${conflicting.slug}") already uses these client credentials.`,
+		return yield* Effect.fail(
+			new Error(
+				`Another OAuth app ("${conflicting.slug}") already uses these client credentials.`,
+			),
 		)
 	}
 
-	const updated = await updateOauthAppClientCredentials({
+	const updated = yield* updateOauthAppClientCredentials({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug,
@@ -1011,35 +1083,44 @@ export async function rotateOauthAppClientCredentials(input: {
 			: {}),
 	})
 	if (!updated) {
-		throw new Error(`Failed to rotate credentials for OAuth app "${slug}".`)
+		return yield* Effect.fail(
+			new Error(`Failed to rotate credentials for OAuth app "${slug}".`),
+		)
 	}
-	const app = await getOauthAppBySlug({
+	const app = yield* getOauthAppBySlug({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug,
 	})
 	if (!app) {
-		throw new Error(`OAuth app "${slug}" was not found after rotation.`)
+		return yield* Effect.fail(
+			new Error(`OAuth app "${slug}" was not found after rotation.`),
+		)
 	}
 	return app
-}
+})
 
-export async function deleteOauthAppWithConnections(input: {
+export const deleteOauthAppWithConnections = Effect.fn(
+	'integrations.service.deleteOauthAppWithConnections',
+)(function* (input: {
 	env: IntegrationWriteEnv
 	userId: string
 	slug: string
 	audit: OrgAuditWriter | null
-}): Promise<{ deleted: boolean; connectionNames: Array<string> }> {
+}): Effect.fn.Return<
+	{ deleted: boolean; connectionNames: Array<string> },
+	unknown
+> {
 	const slug = canonicalizeOauthAppSlug(input.slug)
 	if (!slug) return { deleted: false, connectionNames: [] }
-	const existing = await getOauthAppBySlug({
+	const existing = yield* getOauthAppBySlug({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug,
 	})
 	if (!existing) return { deleted: false, connectionNames: [] }
 
-	const joined = await listJoinedIntegrationsForUser({
+	const joined = yield* listJoinedIntegrationsForUser({
 		db: input.env.APP_DB,
 		userId: input.userId,
 	})
@@ -1052,33 +1133,35 @@ export async function deleteOauthAppWithConnections(input: {
 		) {
 			continue
 		}
-		const deleted = await deleteIntegrationConnection({
+		const deleted = yield* deleteIntegrationConnection({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			name: entry.connection.name,
 		})
 		if (!deleted) continue
 		connectionNames.push(entry.connection.name)
-		await recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: {
-				id: entry.connection.credentialId,
-				kind: 'integration',
-				name: entry.connection.name,
-			},
-			action: credentialAuditActions.deleted,
-			details: { fields: [] },
-		})
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(input.audit, {
+				orgId: input.userId,
+				credential: {
+					id: entry.connection.credentialId,
+					kind: 'integration',
+					name: entry.connection.name,
+				},
+				action: credentialAuditActions.deleted,
+				details: { fields: [] },
+			}),
+		)
 	}
 
 	// Members' personal connections pinned to this app stop with it.
-	const pinnedConnections = await listPinnedConnectionsForOrg({
+	const pinnedConnections = yield* listPinnedConnectionsForOrg({
 		db: input.env.APP_DB,
 		pinnedOrgId: ownerIdFromStored(input.userId),
 		appSlug: existing.slug,
 	})
 	if (pinnedConnections.length > 0) {
-		await wipePinnedConnections({
+		yield* wipePinnedConnections({
 			env: {
 				APP_DB: input.env.APP_DB,
 				SECRET_STORE_KEY: input.env.SECRET_STORE_KEY,
@@ -1088,58 +1171,64 @@ export async function deleteOauthAppWithConnections(input: {
 			audit: input.audit,
 		})
 	}
-	const deleted = await deleteOauthApp({
+	const deleted = yield* deleteOauthApp({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug: existing.slug,
 	})
 	if (deleted && input.env.COMMUNITY_ASSETS) {
-		await deleteUserOauthAppLogoAsset({
+		yield* deleteUserOauthAppLogoAsset({
 			env: { COMMUNITY_ASSETS: input.env.COMMUNITY_ASSETS },
 			logoKey: existing.logoKey ?? null,
 		})
 	}
 	return { deleted, connectionNames }
-}
+})
 
-export async function deleteOauthAppIfUnused(input: {
+export const deleteOauthAppIfUnused = Effect.fn(
+	'integrations.service.deleteOauthAppIfUnused',
+)(function* (input: {
 	env: IntegrationWriteEnv
 	userId: string
 	slug: string
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const slug = canonicalizeOauthAppSlug(input.slug)
 	if (!slug) return false
-	const existing = await getOauthAppBySlug({
+	const existing = yield* getOauthAppBySlug({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug,
 	})
 	if (!existing) return false
-	const connectionCount = await countConnectionsForApp({
+	const connectionCount = yield* countConnectionsForApp({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		appSlug: existing.slug,
 	})
 	if (connectionCount > 0) {
-		throw new Error(
-			`OAuth app "${slug}" still has ${connectionCount} connection${connectionCount === 1 ? '' : 's'}.`,
+		return yield* Effect.fail(
+			new Error(
+				`OAuth app "${slug}" still has ${connectionCount} connection${connectionCount === 1 ? '' : 's'}.`,
+			),
 		)
 	}
-	const deleted = await deleteOauthApp({
+	const deleted = yield* deleteOauthApp({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug,
 	})
 	if (deleted && input.env.COMMUNITY_ASSETS) {
-		await deleteUserOauthAppLogoAsset({
+		yield* deleteUserOauthAppLogoAsset({
 			env: { COMMUNITY_ASSETS: input.env.COMMUNITY_ASSETS },
 			logoKey: existing.logoKey ?? null,
 		})
 	}
 	return deleted
-}
+})
 
-async function applyUserOauthAppLogoWrite(input: {
+const applyUserOauthAppLogoWrite = Effect.fn(
+	'integrations.service.applyUserOauthAppLogoWrite',
+)(function* (input: {
 	env: IntegrationWriteEnv
 	userId: string
 	slug: string
@@ -1153,7 +1242,7 @@ async function applyUserOauthAppLogoWrite(input: {
 		IMAGES: input.env.IMAGES,
 	}
 	if (input.logoBase64 !== undefined) {
-		await setUserOauthAppLogo({
+		yield* setUserOauthAppLogo({
 			db: input.env.APP_DB,
 			env,
 			userId: input.userId,
@@ -1163,14 +1252,14 @@ async function applyUserOauthAppLogoWrite(input: {
 			source: 'upload',
 		})
 	}
-	await scheduleUserOauthAppFaviconFill({
+	yield* scheduleUserOauthAppFaviconFill({
 		db: input.env.APP_DB,
 		env,
 		userId: input.userId,
 		slug: input.slug,
 		waitUntil: input.waitUntil,
 	})
-}
+})
 
 function canonicalizeOauthAppSlug(slug: string) {
 	return canonicalIntegrationName(slug.trim())
@@ -1266,30 +1355,32 @@ function normalizeOauthAppConfig(
  * when saving this config would create or rewrite an app row in the org.
  * Invalid configs return null, so callers fail closed.
  */
-export async function findOauthAppReusedByConfig(input: {
+export const findOauthAppReusedByConfig = Effect.fn(
+	'integrations.service.findOauthAppReusedByConfig',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	config: OauthAppConfigInput
-}): Promise<UserOauthApp | null> {
-	let config: OauthAppWriteConfig
-	try {
-		config = normalizeOauthAppConfig(input.config)
-	} catch {
-		return null
-	}
-	return await findOauthAppMatchingConfig({
+}): Effect.fn.Return<UserOauthApp | null, unknown> {
+	const config = yield* Effect.try(() =>
+		normalizeOauthAppConfig(input.config),
+	).pipe(Effect.catch(() => Effect.succeed(null)))
+	if (!config) return null
+	return yield* findOauthAppMatchingConfig({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		config,
 	})
-}
+})
 
-async function findOauthAppMatchingConfig(input: {
+const findOauthAppMatchingConfig = Effect.fn(
+	'integrations.service.findOauthAppMatchingConfig',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	config: OauthAppWriteConfig
 }) {
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const appTupleFields = buildOauthAppRow({
 		userId: input.userId,
 		slug: input.config.name,
@@ -1298,7 +1389,7 @@ async function findOauthAppMatchingConfig(input: {
 		createdAt: now,
 		updatedAt: now,
 	})
-	return await findOauthAppByAppTuple({
+	return yield* findOauthAppByAppTuple({
 		db: input.db,
 		userId: input.userId,
 		clientId: appTupleFields.client_id,
@@ -1312,16 +1403,18 @@ async function findOauthAppMatchingConfig(input: {
 		scopeSeparator: appTupleFields.scope_separator,
 		extraAuthorizeParamsJson: appTupleFields.extra_authorize_params_json,
 	})
-}
+})
 
-async function resolveOrCreateOauthApp(input: {
+const resolveOrCreateOauthApp = Effect.fn(
+	'integrations.service.resolveOrCreateOauthApp',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	config: OauthAppWriteConfig
 	existingConnectionApp: UserOauthApp | null
-}): Promise<{ appSlug: string }> {
-	const now = new Date().toISOString()
-	const matchedApp = await findOauthAppMatchingConfig(input)
+}): Effect.fn.Return<{ appSlug: string }, unknown> {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const matchedApp = yield* findOauthAppMatchingConfig(input)
 
 	if (matchedApp) {
 		// Additive reuse: attach/return only. Do not rewrite slug-derived
@@ -1330,14 +1423,14 @@ async function resolveOrCreateOauthApp(input: {
 	}
 
 	if (input.existingConnectionApp) {
-		const siblingCount = await countConnectionsForApp({
+		const siblingCount = yield* countConnectionsForApp({
 			db: input.db,
 			userId: input.userId,
 			appSlug: input.existingConnectionApp.slug,
 		})
 		if (siblingCount <= 1) {
 			// Sole owner: update app-level fields in place, keeping slug identity.
-			await upsertOauthApp({
+			yield* upsertOauthApp({
 				db: input.db,
 				row: buildOauthAppRow({
 					userId: input.userId,
@@ -1352,13 +1445,13 @@ async function resolveOrCreateOauthApp(input: {
 		}
 	}
 
-	const preferred = await getOauthAppBySlug({
+	const preferred = yield* getOauthAppBySlug({
 		db: input.db,
 		userId: input.userId,
 		slug: input.config.name,
 	})
 	if (preferred) {
-		const connectionCount = await countConnectionsForApp({
+		const connectionCount = yield* countConnectionsForApp({
 			db: input.db,
 			userId: input.userId,
 			appSlug: preferred.slug,
@@ -1367,7 +1460,7 @@ async function resolveOrCreateOauthApp(input: {
 		// slug when the user re-runs setup (or connects) for the same provider
 		// key so we do not pile up orphan apps as they edit the client id.
 		if (connectionCount === 0) {
-			await upsertOauthApp({
+			yield* upsertOauthApp({
 				db: input.db,
 				row: buildOauthAppRow({
 					userId: input.userId,
@@ -1382,12 +1475,12 @@ async function resolveOrCreateOauthApp(input: {
 		}
 	}
 
-	const appSlug = await allocateAppSlug({
+	const appSlug = yield* allocateAppSlug({
 		db: input.db,
 		userId: input.userId,
 		preferredSlug: input.config.name,
 	})
-	await upsertOauthApp({
+	yield* upsertOauthApp({
 		db: input.db,
 		row: buildOauthAppRow({
 			userId: input.userId,
@@ -1399,7 +1492,7 @@ async function resolveOrCreateOauthApp(input: {
 		}),
 	})
 	return { appSlug }
-}
+})
 
 /**
  * A website save that would swap the OAuth app behind a live connection.
@@ -1454,7 +1547,9 @@ function oauthAppIdentityChanged(
 	)
 }
 
-async function assertLiveConnectionReplaceConfirmed(input: {
+const assertLiveConnectionReplaceConfirmed = Effect.fn(
+	'integrations.service.assertLiveConnectionReplaceConfirmed',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	config: OauthAppWriteConfig
@@ -1462,14 +1557,17 @@ async function assertLiveConnectionReplaceConfirmed(input: {
 }) {
 	if (!input.guard) return
 	if (!input.guard.newConnection && input.guard.confirmed) return
-	const existing = await getJoinedIntegrationByName({
+	const existing = yield* getJoinedIntegrationByName({
 		db: input.db,
 		userId: input.userId,
 		name: canonicalIntegrationName(input.config.name),
 	})
 	if (input.guard.newConnection) {
-		if (existing)
-			throw new OauthConnectionNameTakenError(existing.connection.name)
+		if (existing) {
+			return yield* Effect.fail(
+				new OauthConnectionNameTakenError(existing.connection.name),
+			)
+		}
 		return
 	}
 	if (existing?.lane !== 'user' || !existing.connection.connectedAt) return
@@ -1482,29 +1580,37 @@ async function assertLiveConnectionReplaceConfirmed(input: {
 		updatedAt: '',
 	})
 	if (!oauthAppIdentityChanged(existing.app, next)) return
-	throw new LiveOauthAppReplaceError(
-		existing.connection.name,
-		existing.app.label ?? existing.app.slug,
+	return yield* Effect.fail(
+		new LiveOauthAppReplaceError(
+			existing.connection.name,
+			existing.app.label ?? existing.app.slug,
+		),
 	)
-}
+})
 
 /**
  * Pre-flight for flows that persist later (device connect): refuse to start
  * swapping a live connection's app unless the caller confirmed it.
  */
-export async function assertOauthAppReplaceConfirmed(input: {
+export const assertOauthAppReplaceConfirmed = Effect.fn(
+	'integrations.service.assertOauthAppReplaceConfirmed',
+)(function* (input: {
 	env: IntegrationWriteEnv
 	userId: string
 	config: OauthAppConfigInput
 	guard: LiveConnectionGuard
 }) {
-	await assertLiveConnectionReplaceConfirmed({
+	const config = yield* Effect.try({
+		try: () => normalizeOauthAppConfig(input.config),
+		catch: (error) => error,
+	})
+	yield* assertLiveConnectionReplaceConfirmed({
 		db: input.env.APP_DB,
 		userId: input.userId,
-		config: normalizeOauthAppConfig(input.config),
+		config,
 		guard: input.guard,
 	})
-}
+})
 
 function buildOauthAppRow(input: {
 	userId: string
@@ -1550,44 +1656,50 @@ function buildOauthAppRow(input: {
 	}
 }
 
-async function allocateAppSlug(input: {
-	db: D1Database
-	userId: string
-	preferredSlug: string
-}): Promise<string> {
-	const existing = await getOauthAppBySlug({
-		db: input.db,
-		userId: input.userId,
-		slug: input.preferredSlug,
-	})
-	if (!existing) return input.preferredSlug
-	let suffix = 2
-	while (suffix < 10_000) {
-		const candidate = `${input.preferredSlug}-${suffix}`
-		const conflict = await getOauthAppBySlug({
+const allocateAppSlug = Effect.fn('integrations.service.allocateAppSlug')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		preferredSlug: string
+	}): Effect.fn.Return<string, unknown> {
+		const existing = yield* getOauthAppBySlug({
 			db: input.db,
 			userId: input.userId,
-			slug: candidate,
+			slug: input.preferredSlug,
 		})
-		if (!conflict) return candidate
-		suffix += 1
-	}
-	throw new Error(
-		`Unable to allocate an OAuth app slug for "${input.preferredSlug}".`,
-	)
-}
+		if (!existing) return input.preferredSlug
+		let suffix = 2
+		while (suffix < 10_000) {
+			const candidate = `${input.preferredSlug}-${suffix}`
+			const conflict = yield* getOauthAppBySlug({
+				db: input.db,
+				userId: input.userId,
+				slug: candidate,
+			})
+			if (!conflict) return candidate
+			suffix += 1
+		}
+		return yield* Effect.fail(
+			new Error(
+				`Unable to allocate an OAuth app slug for "${input.preferredSlug}".`,
+			),
+		)
+	},
+)
 
-export async function setIntegrationUsage(input: {
+export const setIntegrationUsage = Effect.fn(
+	'integrations.service.setIntegrationUsage',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
 	usageMode: IntegrationUsageMode
 	allowedPackageIds?: Array<string>
 	audit: OrgAuditWriter | null
-}): Promise<UserIntegrationConnection | null> {
+}): Effect.fn.Return<UserIntegrationConnection | null, unknown> {
 	const name = canonicalIntegrationName(input.name)
 	if (!name) return null
-	const existing = await getJoinedIntegrationByName({
+	const existing = yield* getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
@@ -1598,7 +1710,7 @@ export async function setIntegrationUsage(input: {
 		usageMode === 'packages'
 			? normalizeAllowedPackages(input.allowedPackageIds ?? [])
 			: []
-	const updated = await updateIntegrationUsage({
+	const updated = yield* updateIntegrationUsage({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
@@ -1606,31 +1718,33 @@ export async function setIntegrationUsage(input: {
 		allowedPackageIds,
 	})
 	if (!updated) return null
-	const saved = await getJoinedIntegrationByName({
+	const saved = yield* getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
 	})
-	await auditIntegrationUsage({
+	yield* auditIntegrationUsage({
 		audit: input.audit,
 		orgId: input.userId,
 		before: existing.connection,
 		after: saved?.connection ?? null,
 	})
 	return saved?.connection ?? null
-}
+})
 
-export async function grantIntegrationPackage(input: {
+export const grantIntegrationPackage = Effect.fn(
+	'integrations.service.grantIntegrationPackage',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
 	packageId: string
 	audit: OrgAuditWriter | null
-}): Promise<UserIntegrationConnection | null> {
+}): Effect.fn.Return<UserIntegrationConnection | null, unknown> {
 	const name = canonicalIntegrationName(input.name)
 	const packageId = input.packageId.trim()
 	if (!name || !packageId) return null
-	const existing = await getJoinedIntegrationByName({
+	const existing = yield* getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
@@ -1644,7 +1758,7 @@ export async function grantIntegrationPackage(input: {
 		...existing.connection.allowedPackageIds,
 		packageId,
 	])
-	const updated = await updateIntegrationUsage({
+	const updated = yield* updateIntegrationUsage({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
@@ -1652,58 +1766,71 @@ export async function grantIntegrationPackage(input: {
 		allowedPackageIds,
 	})
 	if (!updated) return null
-	const saved = await getJoinedIntegrationByName({
+	const saved = yield* getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
 	})
-	await auditIntegrationUsage({
+	yield* auditIntegrationUsage({
 		audit: input.audit,
 		orgId: input.userId,
 		before: existing.connection,
 		after: saved?.connection ?? null,
 	})
 	return saved?.connection ?? null
-}
+})
 
 /**
  * Agent-facing package lock. See `planPackageLock`: the first lock applies,
  * widening an existing lock returns `approval_required` and changes nothing.
  * Owners add packages on the website through `grantIntegrationPackage`.
  */
-export async function lockIntegrationToPackage(input: {
+export const lockIntegrationToPackage = Effect.fn(
+	'integrations.service.lockIntegrationToPackage',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
 	packageId: string
 	audit: OrgAuditWriter | null
-}): Promise<{
-	outcome: PackageLockOutcome
-	connection: UserIntegrationConnection
-	packageKodyId: string
-}> {
+}): Effect.fn.Return<
+	{
+		outcome: PackageLockOutcome
+		connection: UserIntegrationConnection
+		packageKodyId: string
+	},
+	unknown
+> {
 	const name = canonicalIntegrationName(input.name)
 	const packageId = input.packageId.trim()
 	if (!name) {
-		throw new Error('Integration name is required.')
+		return yield* Effect.fail(new Error('Integration name is required.'))
 	}
 	if (!packageId) {
-		throw new Error('Package id is required.')
+		return yield* Effect.fail(new Error('Package id is required.'))
 	}
-	const existing = await getJoinedIntegrationByName({
+	const existing = yield* getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
 	})
 	if (!existing) {
-		throw new Error(`Integration "${input.name}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`Integration "${input.name}" was not found.`),
+		)
 	}
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.userId,
-		packageId,
-	})
+	const savedPackage = yield* legacy(
+		'package-registry.getSavedPackageById',
+		() =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: input.userId,
+				packageId,
+			}),
+	)
 	if (!savedPackage) {
-		throw new Error('Saved package not found for this user.')
+		return yield* Effect.fail(
+			new Error('Saved package not found for this user.'),
+		)
 	}
 	const plan = planPackageLock({
 		usageMode: existing.connection.usageMode,
@@ -1718,7 +1845,7 @@ export async function lockIntegrationToPackage(input: {
 			packageKodyId,
 		}
 	}
-	const updated = await updateIntegrationUsage({
+	const updated = yield* updateIntegrationUsage({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
@@ -1726,26 +1853,32 @@ export async function lockIntegrationToPackage(input: {
 		allowedPackageIds: plan.allowedPackageIds,
 	})
 	if (!updated) {
-		throw new Error(`Unable to lock integration "${name}" to a package.`)
+		return yield* Effect.fail(
+			new Error(`Unable to lock integration "${name}" to a package.`),
+		)
 	}
-	const saved = await getJoinedIntegrationByName({
+	const saved = yield* getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
 	})
 	if (!saved) {
-		throw new Error(`Unable to lock integration "${name}" to a package.`)
+		return yield* Effect.fail(
+			new Error(`Unable to lock integration "${name}" to a package.`),
+		)
 	}
-	await auditIntegrationUsage({
+	yield* auditIntegrationUsage({
 		audit: input.audit,
 		orgId: input.userId,
 		before: existing.connection,
 		after: saved.connection,
 	})
 	return { outcome: 'locked', connection: saved.connection, packageKodyId }
-}
+})
 
-async function auditIntegrationUsage(input: {
+const auditIntegrationUsage = Effect.fn(
+	'integrations.service.auditIntegrationUsage',
+)(function* (input: {
 	audit: OrgAuditWriter | null
 	orgId: string
 	before: UserIntegrationConnection
@@ -1762,5 +1895,9 @@ async function auditIntegrationUsage(input: {
 		before: input.before,
 		after: input.after,
 	})
-	if (change) await recordCredentialAudit(input.audit, change)
-}
+	if (change) {
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(input.audit, change),
+		)
+	}
+})

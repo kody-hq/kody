@@ -1,3 +1,7 @@
+// effect-edge: DurableObjectOAuthClientProvider clientInformation and saveClientInformation callbacks must return Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
 
 /**
@@ -87,26 +91,47 @@ export function installMcpPreRegisteredOAuthClient(
 	}
 	const readClientInformation = provider.clientInformation.bind(provider)
 	const saveClientInformation = provider.saveClientInformation.bind(provider)
-	const resolveForProvider = async () => {
-		const serverId = readServerId(provider)
-		return serverId ? await resolve(serverId) : null
-	}
-	provider.clientInformation = async (context) => {
-		const preRegistered = await resolveForProvider()
-		if (preRegistered) {
-			provider.clientId = preRegistered.client_id
-			return { ...preRegistered }
-		}
-		return await readClientInformation(context)
-	}
-	provider.saveClientInformation = async (information, context) => {
-		const preRegistered = await resolveForProvider()
-		if (preRegistered && information.client_id === preRegistered.client_id) {
-			provider.clientId = preRegistered.client_id
-			return
-		}
-		await saveClientInformation(information, context)
-	}
+	const resolveForProvider = Effect.fn(
+		'mcp-client.preregistered-oauth-client.resolveForProvider',
+	)(function* () {
+		const serverId = yield* readServerId(provider)
+		return serverId
+			? yield* legacy('mcp-client.preregistered-oauth-client.resolve', () =>
+					resolve(serverId),
+				)
+			: null
+	})
+	provider.clientInformation = (context) =>
+		runEdge(
+			Effect.gen(function* () {
+				const preRegistered = yield* resolveForProvider()
+				if (preRegistered) {
+					provider.clientId = preRegistered.client_id
+					return { ...preRegistered }
+				}
+				return yield* legacy(
+					'mcp-client.preregistered-oauth-client.readClientInformation',
+					() => readClientInformation(context),
+				)
+			}),
+		)
+	provider.saveClientInformation = (information, context) =>
+		runEdge(
+			Effect.gen(function* () {
+				const preRegistered = yield* resolveForProvider()
+				if (
+					preRegistered &&
+					information.client_id === preRegistered.client_id
+				) {
+					provider.clientId = preRegistered.client_id
+					return
+				}
+				yield* legacy(
+					'mcp-client.preregistered-oauth-client.saveClientInformation',
+					() => saveClientInformation(information, context),
+				)
+			}),
+		)
 }
 
 const missingRegistrationMessage =
@@ -125,10 +150,11 @@ export function describeMcpOAuthClientRegistrationError(message: string) {
 }
 
 function readServerId(provider: DurableObjectOAuthClientProvider) {
-	try {
-		const value = provider.serverId
-		return typeof value === 'string' && value ? value : null
-	} catch {
-		return null
-	}
+	return Effect.try({
+		try: () => {
+			const value = provider.serverId
+			return typeof value === 'string' && value ? value : null
+		},
+		catch: () => null,
+	}).pipe(Effect.catch(() => Effect.succeed(null)))
 }

@@ -1,3 +1,7 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	base64ToBytes,
 	bytesToBase64,
@@ -15,39 +19,46 @@ import type {
 const urlSecretBytes = 32
 const unixIntegerPattern = /^\d+$/
 
-export async function hashWebhookUrlSecret(secret: string) {
-	return sha256Hex(secret)
-}
+export const hashWebhookUrlSecret = Effect.fn(
+	'webhooks.crypto.hashWebhookUrlSecret',
+)(function* (secret: string) {
+	return yield* legacy('shared.sha256Hex', () => sha256Hex(secret))
+})
 
-export async function generateWebhookUrlSecret() {
+export const generateWebhookUrlSecret = Effect.fn(
+	'webhooks.crypto.generateWebhookUrlSecret',
+)(function* () {
 	const bytes = crypto.getRandomValues(new Uint8Array(urlSecretBytes))
 	return bytesToBase64Url(bytes)
-}
+})
 
-export async function webhookUrlSecretMatches(input: {
-	candidate: string
-	storedHash: string
-}) {
-	const candidateHash = await hashWebhookUrlSecret(input.candidate)
-	return timingSafeEqualString(candidateHash, input.storedHash)
-}
+export const webhookUrlSecretMatches = Effect.fn(
+	'webhooks.crypto.webhookUrlSecretMatches',
+)(function* (input: { candidate: string; storedHash: string }) {
+	const candidateHash = yield* hashWebhookUrlSecret(input.candidate)
+	return yield* legacy('shared.timingSafeEqualString', () =>
+		timingSafeEqualString(candidateHash, input.storedHash),
+	)
+})
 
 /**
  * Compare the path secret against current and previous hashes. Both hashes
  * are compared when a previous hash is present so timing does not reveal
  * which generation matched.
  */
-export async function matchWebhookIngressUrlSecret(input: {
+export const matchWebhookIngressUrlSecret = Effect.fn(
+	'webhooks.crypto.matchWebhookIngressUrlSecret',
+)(function* (input: {
 	candidate: string
 	currentHash: string
 	previousHash: string | null
-}): Promise<'current' | 'previous' | null> {
-	const currentMatches = await webhookUrlSecretMatches({
+}): Effect.fn.Return<'current' | 'previous' | null, unknown> {
+	const currentMatches = yield* webhookUrlSecretMatches({
 		candidate: input.candidate,
 		storedHash: input.currentHash,
 	})
 	const previousMatches = input.previousHash
-		? await webhookUrlSecretMatches({
+		? yield* webhookUrlSecretMatches({
 				candidate: input.candidate,
 				storedHash: input.previousHash,
 			})
@@ -55,7 +66,7 @@ export async function matchWebhookIngressUrlSecret(input: {
 	if (currentMatches) return 'current'
 	if (previousMatches) return 'previous'
 	return null
-}
+})
 
 function hmacHashName(algorithm: WebhookHmacAlgorithm) {
 	switch (algorithm) {
@@ -87,28 +98,41 @@ function encodeSignature(
 	}
 }
 
-export async function computeWebhookHmacSignature(input: {
+export const computeWebhookHmacSignature = Effect.fn(
+	'webhooks.crypto.computeWebhookHmacSignature',
+)(function* (input: {
 	algorithm: WebhookHmacAlgorithm
 	secret: string | Uint8Array<ArrayBuffer>
 	body: ArrayBuffer
 	encoding: WebhookSignatureEncoding
 	prefix?: string
 }) {
-	const key = await crypto.subtle.importKey(
-		'raw',
-		typeof input.secret === 'string'
-			? new TextEncoder().encode(input.secret)
-			: input.secret,
-		{ name: 'HMAC', hash: hmacHashName(input.algorithm) },
-		false,
-		['sign'],
+	const key = yield* outbound(
+		'webhooks.crypto.importHmacKey',
+		() =>
+			crypto.subtle.importKey(
+				'raw',
+				typeof input.secret === 'string'
+					? new TextEncoder().encode(input.secret)
+					: input.secret,
+				{ name: 'HMAC', hash: hmacHashName(input.algorithm) },
+				false,
+				['sign'],
+			),
+		{ timeout: Duration.seconds(5) },
 	)
-	const digest = await crypto.subtle.sign('HMAC', key, input.body)
+	const digest = yield* outbound(
+		'webhooks.crypto.signHmac',
+		() => crypto.subtle.sign('HMAC', key, input.body),
+		{ timeout: Duration.seconds(5) },
+	)
 	const encoded = encodeSignature(digest, input.encoding)
 	return input.prefix ? `${input.prefix}${encoded}` : encoded
-}
+})
 
-export async function verifyWebhookHmacSignature(input: {
+export const verifyWebhookHmacSignature = Effect.fn(
+	'webhooks.crypto.verifyWebhookHmacSignature',
+)(function* (input: {
 	algorithm: WebhookHmacAlgorithm
 	secret: string
 	body: ArrayBuffer
@@ -116,17 +140,21 @@ export async function verifyWebhookHmacSignature(input: {
 	prefix?: string
 	provided: string
 }) {
-	const expected = await computeWebhookHmacSignature({
+	const expected = yield* computeWebhookHmacSignature({
 		algorithm: input.algorithm,
 		secret: input.secret,
 		body: input.body,
 		encoding: input.encoding,
 		prefix: input.prefix,
 	})
-	return timingSafeEqualString(expected, input.provided.trim())
-}
+	return yield* legacy('shared.timingSafeEqualString', () =>
+		timingSafeEqualString(expected, input.provided.trim()),
+	)
+})
 
-export async function verifyStandardWebhookSignature(input: {
+export const verifyStandardWebhookSignature = Effect.fn(
+	'webhooks.crypto.verifyStandardWebhookSignature',
+)(function* (input: {
 	secret: string
 	deliveryId: string
 	timestampToken: string
@@ -141,20 +169,24 @@ export async function verifyStandardWebhookSignature(input: {
 	) {
 		return false
 	}
-	let key: Uint8Array<ArrayBuffer>
-	try {
+	const key = yield* Effect.try(() => {
 		const encoded = input.secret.slice('whsec_'.length)
-		key = base64ToBytes(encoded)
-		if (key.length < 24 || key.length > 64 || bytesToBase64(key) !== encoded)
-			return false
-	} catch {
-		return false
-	}
+		const decoded = base64ToBytes(encoded)
+		if (
+			decoded.length < 24 ||
+			decoded.length > 64 ||
+			bytesToBase64(decoded) !== encoded
+		) {
+			return null
+		}
+		return decoded
+	}).pipe(Effect.catch(() => Effect.succeed(null)))
+	if (!key) return false
 	const body = buildWebhookTimestampBodyPayload({
 		timestampToken: `${input.deliveryId}.${input.timestampToken}`,
 		body: input.body,
 	})
-	const expected = await computeWebhookHmacSignature({
+	const expected = yield* computeWebhookHmacSignature({
 		algorithm: 'hmac-sha256',
 		secret: key,
 		body,
@@ -165,11 +197,16 @@ export async function verifyStandardWebhookSignature(input: {
 		.trim()
 		.split(/\s+/)
 		.filter((signature) => /^v1,[A-Za-z0-9+/]{43}=$/.test(signature))
-	const matches = await Promise.all(
-		signatures.map((signature) => timingSafeEqualString(expected, signature)),
+	const matches = yield* Effect.forEach(
+		signatures,
+		(signature) =>
+			legacy('shared.timingSafeEqualString', () =>
+				timingSafeEqualString(expected, signature),
+			),
+		{ concurrency: 'unbounded' },
 	)
 	return matches.includes(true)
-}
+})
 
 export function extractStripeSignatureParts(header: string): {
 	timestampToken: string
@@ -207,16 +244,20 @@ export function buildWebhookTimestampBodyPayload(input: {
 	return combined.buffer
 }
 
-export async function buildWebhookDeliveryIdempotencyKey(input: {
+export const buildWebhookDeliveryIdempotencyKey = Effect.fn(
+	'webhooks.crypto.buildWebhookDeliveryIdempotencyKey',
+)(function* (input: {
 	userId: string
 	packageId: string
 	webhookName: string
 	deliveryId: string
 }) {
-	return sha256Hex(
-		`${input.userId}${input.packageId}${input.webhookName}${input.deliveryId}`,
+	return yield* legacy('shared.sha256Hex', () =>
+		sha256Hex(
+			`${input.userId}${input.packageId}${input.webhookName}${input.deliveryId}`,
+		),
 	)
-}
+})
 
 export function isWebhookTimestampWithinTolerance(input: {
 	timestampMs: number

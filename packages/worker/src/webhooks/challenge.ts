@@ -1,3 +1,9 @@
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { jsonResponse } from '#worker/json-response.ts'
 import {
@@ -69,11 +75,23 @@ function assertChallengeParamLength(
 	return null
 }
 
-async function resolveChallengeSecret(input: {
+type ChallengeSecretResolver = (
+	name: string,
+) => Effect.Effect<string | null, unknown> | Promise<string | null>
+
+const resolveChallengeSecret = Effect.fn(
+	'webhooks.challenge.resolveChallengeSecret',
+)(function* (input: {
 	secretName: string
-	resolveSecret: (name: string) => Promise<string | null>
-}): Promise<{ ok: true; value: string } | { ok: false; response: Response }> {
-	const value = await input.resolveSecret(input.secretName)
+	resolveSecret: ChallengeSecretResolver
+}): Effect.fn.Return<
+	{ ok: true; value: string } | { ok: false; response: Response },
+	unknown
+> {
+	const res = input.resolveSecret(input.secretName)
+	const value = Effect.isEffect(res)
+		? yield* res
+		: yield* legacy('webhooks.challenge.resolveSecret', () => res)
 	if (value == null || value === '') {
 		return {
 			ok: false,
@@ -83,7 +101,7 @@ async function resolveChallengeSecret(input: {
 		}
 	}
 	return { ok: true, value }
-}
+})
 
 function whenValueAllows(
 	allowed: string | ReadonlyArray<string>,
@@ -104,48 +122,55 @@ export function normalizeWebhookChallenge(
 	return challenge
 }
 
-async function verifyRequestHmac(input: {
-	request: Request
-	bodyText: string
-	prove: Extract<
-		NonNullable<NormalizedWebhookChallenge['prove']>,
-		{ kind: 'request-hmac' }
-	>
-	signingSecret: string
-}): Promise<boolean> {
-	const timestamp = input.request.headers.get(input.prove.timestampHeader)
-	const provided = input.request.headers.get(input.prove.signatureHeader)
-	if (!timestamp || !provided) return false
-	if (!/^\d+$/.test(timestamp)) return false
-	const ageSeconds = Math.abs(Date.now() / 1000 - Number(timestamp))
-	if (ageSeconds > 60 * 5) return false
+const verifyRequestHmac = Effect.fn('webhooks.challenge.verifyRequestHmac')(
+	function* (input: {
+		request: Request
+		bodyText: string
+		prove: Extract<
+			NonNullable<NormalizedWebhookChallenge['prove']>,
+			{ kind: 'request-hmac' }
+		>
+		signingSecret: string
+	}): Effect.fn.Return<boolean, unknown> {
+		const timestamp = input.request.headers.get(input.prove.timestampHeader)
+		const provided = input.request.headers.get(input.prove.signatureHeader)
+		if (!timestamp || !provided) return false
+		if (!/^\d+$/.test(timestamp)) return false
+		const nowMs = yield* Clock.currentTimeMillis
+		const ageSeconds = Math.abs(nowMs / 1000 - Number(timestamp))
+		if (ageSeconds > 60 * 5) return false
 
-	let signedString: string
-	switch (input.prove.signedPayload) {
-		case 'v0.timestamp.body':
-			signedString = `v0:${timestamp}:${input.bodyText}`
-			break
-		default: {
-			const exhaustive: never = input.prove.signedPayload
-			throw new Error(
-				`Unhandled request-hmac signedPayload: ${String(exhaustive)}`,
-			)
+		let signedString: string
+		switch (input.prove.signedPayload) {
+			case 'v0.timestamp.body':
+				signedString = `v0:${timestamp}:${input.bodyText}`
+				break
+			default: {
+				const exhaustive: never = input.prove.signedPayload
+				return yield* Effect.fail(
+					new Error(
+						`Unhandled request-hmac signedPayload: ${String(exhaustive)}`,
+					),
+				)
+			}
 		}
-	}
 
-	const base = new TextEncoder().encode(signedString)
-	const expected = await computeWebhookHmacSignature({
-		algorithm: input.prove.algorithm,
-		secret: input.signingSecret,
-		body: base.buffer.slice(
-			base.byteOffset,
-			base.byteOffset + base.byteLength,
-		) as ArrayBuffer,
-		encoding: input.prove.encoding,
-		prefix: input.prove.prefix,
-	})
-	return timingSafeEqualString(expected, provided.trim())
-}
+		const base = new TextEncoder().encode(signedString)
+		const expected = yield* computeWebhookHmacSignature({
+			algorithm: input.prove.algorithm,
+			secret: input.signingSecret,
+			body: base.buffer.slice(
+				base.byteOffset,
+				base.byteOffset + base.byteLength,
+			) as ArrayBuffer,
+			encoding: input.prove.encoding,
+			prefix: input.prove.prefix,
+		})
+		return yield* legacy('shared.timingSafeEqualString', () =>
+			timingSafeEqualString(expected, provided.trim()),
+		)
+	},
+)
 
 function queryWhenMismatchResponse(
 	key: string,
@@ -158,12 +183,14 @@ function queryWhenMismatchResponse(
 	)
 }
 
-async function handleNormalizedSubscriptionChallenge(input: {
+const handleNormalizedSubscriptionChallenge = Effect.fn(
+	'webhooks.challenge.handleNormalizedSubscriptionChallenge',
+)(function* (input: {
 	request: Request
 	challenge: NormalizedWebhookChallenge
-	resolveSecret: (name: string) => Promise<string | null>
+	resolveSecret: ChallengeSecretResolver
 	bodyText?: string
-}): Promise<WebhookChallengeHandleResult> {
+}): Effect.fn.Return<WebhookChallengeHandleResult, unknown> {
 	const config = input.challenge
 	if (input.request.method !== config.method) {
 		return { kind: 'not_challenge' }
@@ -176,18 +203,20 @@ async function handleNormalizedSubscriptionChallenge(input: {
 	let bodyText = input.bodyText
 
 	if (config.method === 'POST' || config.challenge.in === 'json') {
-		bodyText = bodyText ?? (await input.request.clone().text())
-		try {
-			const parsed: unknown = JSON.parse(bodyText)
-			if (
-				parsed !== null &&
-				typeof parsed === 'object' &&
-				!Array.isArray(parsed)
-			) {
-				bodyJson = parsed as Record<string, unknown>
-			}
-		} catch {
-			bodyJson = null
+		bodyText =
+			bodyText ??
+			(yield* outbound(
+				'webhooks.challenge.readBody',
+				() => input.request.clone().text(),
+				{ timeout: Duration.seconds(10) },
+			))
+		const parsed = parseJsonWithFallback<unknown>(bodyText, null)
+		if (
+			parsed !== null &&
+			typeof parsed === 'object' &&
+			!Array.isArray(parsed)
+		) {
+			bodyJson = parsed as Record<string, unknown>
 		}
 		if (config.method === 'POST' && bodyJson == null) {
 			return { kind: 'not_challenge' }
@@ -301,12 +330,15 @@ async function handleNormalizedSubscriptionChallenge(input: {
 				return { kind: 'respond', response: verifyTooLong }
 			}
 			if (!required && provided === '') break
-			const secret = await resolveChallengeSecret({
+			const secret = yield* resolveChallengeSecret({
 				secretName: prove.secretName,
 				resolveSecret: input.resolveSecret,
 			})
 			if (!secret.ok) return { kind: 'respond', response: secret.response }
-			if (!(await timingSafeEqualString(provided, secret.value))) {
+			const equal = yield* legacy('shared.timingSafeEqualString', () =>
+				timingSafeEqualString(provided, secret.value),
+			)
+			if (!equal) {
 				return {
 					kind: 'respond',
 					response: challengeUnauthorizedResponse(
@@ -317,13 +349,13 @@ async function handleNormalizedSubscriptionChallenge(input: {
 			break
 		}
 		case 'hmac': {
-			const secret = await resolveChallengeSecret({
+			const secret = yield* resolveChallengeSecret({
 				secretName: prove.secretName,
 				resolveSecret: input.resolveSecret,
 			})
 			if (!secret.ok) return { kind: 'respond', response: secret.response }
 			const tokenBytes = new TextEncoder().encode(challengeValue)
-			const digest = await computeWebhookHmacSignature({
+			const digest = yield* computeWebhookHmacSignature({
 				algorithm: prove.algorithm,
 				secret: secret.value,
 				body: tokenBytes.buffer.slice(
@@ -347,12 +379,12 @@ async function handleNormalizedSubscriptionChallenge(input: {
 			}
 		}
 		case 'request-hmac': {
-			const secret = await resolveChallengeSecret({
+			const secret = yield* resolveChallengeSecret({
 				secretName: prove.secretName,
 				resolveSecret: input.resolveSecret,
 			})
 			if (!secret.ok) return { kind: 'respond', response: secret.response }
-			const signatureOk = await verifyRequestHmac({
+			const signatureOk = yield* verifyRequestHmac({
 				request: input.request,
 				bodyText: bodyText ?? '',
 				prove,
@@ -395,14 +427,16 @@ async function handleNormalizedSubscriptionChallenge(input: {
 			}
 		default: {
 			const exhaustive: never = config.respond
-			throw new Error(
-				`Unhandled webhook challenge respond: ${String(
-					(exhaustive as { as?: string }).as,
-				)}`,
+			return yield* Effect.fail(
+				new Error(
+					`Unhandled webhook challenge respond: ${String(
+						(exhaustive as { as?: string }).as,
+					)}`,
+				),
 			)
 		}
 	}
-}
+})
 
 /**
  * Answer a subscription-challenge probe on a minted webhook URL without
@@ -410,20 +444,22 @@ async function handleNormalizedSubscriptionChallenge(input: {
  * continue on the normal delivery path (for example a POST after a body
  * quiz filter does not match).
  */
-export async function handleWebhookSubscriptionChallenge(input: {
+export const handleWebhookSubscriptionChallenge = Effect.fn(
+	'webhooks.challenge.handleWebhookSubscriptionChallenge',
+)(function* (input: {
 	request: Request
 	challenge: WebhookChallengeConfig
-	resolveSecret: (name: string) => Promise<string | null>
+	resolveSecret: ChallengeSecretResolver
 	/** Pre-read POST body when the caller already consumed the stream. */
 	bodyText?: string
-}): Promise<WebhookChallengeHandleResult> {
-	return handleNormalizedSubscriptionChallenge({
+}): Effect.fn.Return<WebhookChallengeHandleResult, unknown> {
+	return yield* handleNormalizedSubscriptionChallenge({
 		request: input.request,
 		challenge: normalizeWebhookChallenge(input.challenge),
 		resolveSecret: input.resolveSecret,
 		bodyText: input.bodyText,
 	})
-}
+})
 
 export function webhookChallengeAllowsGet(
 	challenge: WebhookChallengeConfig | null | undefined,

@@ -1,11 +1,19 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	buildWebhookApplyDestinationApprovalRequiredMessage,
 	buildWebhookApplyDestinationApprovalUrl,
-	fingerprintHttpApplyDestination,
-	fingerprintHttpApplyDestinationLegacy,
+	fingerprintHttpApplyDestination as fingerprintHttpApplyDestinationEffect,
+	fingerprintHttpApplyDestinationLegacy as fingerprintHttpApplyDestinationLegacyEffect,
 	toHttpApplyDestinationSnapshot,
 } from './apply-destination-approval.ts'
+
+const fingerprintHttpApplyDestination = (
+	...args: Parameters<typeof fingerprintHttpApplyDestinationEffect>
+) => Effect.runPromise(fingerprintHttpApplyDestinationEffect(...args))
+const fingerprintHttpApplyDestinationLegacy = (
+	...args: Parameters<typeof fingerprintHttpApplyDestinationLegacyEffect>
+) => Effect.runPromise(fingerprintHttpApplyDestinationLegacyEffect(...args))
 
 test('http apply destination fingerprint is order-stable and change-sensitive', async () => {
 	const base = {

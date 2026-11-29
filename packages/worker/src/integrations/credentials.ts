@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	decryptUserOauthAccessToken,
@@ -36,7 +38,9 @@ export function createMissingIntegrationAccessTokenMessage(name: string) {
 	return `Integration "${name}" does not have a stored access token.`
 }
 
-export async function persistIntegrationTokens(input: {
+export const persistIntegrationTokens = Effect.fn(
+	'integrations.credentials.persistIntegrationTokens',
+)(function* (input: {
 	env: CredentialEnv
 	userId: OwnerId
 	name: string
@@ -59,25 +63,26 @@ export async function persistIntegrationTokens(input: {
 	 * null: a refresh is not an org change.
 	 */
 	audit: OrgAuditWriter | null
-}): Promise<void> {
+}) {
 	const previous = input.audit
-		? await getIntegrationCredentialCiphertexts({
+		? yield* getIntegrationCredentialCiphertexts({
 				db: input.env.APP_DB,
 				userId: input.userId,
 				name: input.name,
 			})
 		: null
 	const context = userIntegrationCredentialContext(input.userId, input.name)
-	const accessTokenEncrypted = await encryptUserOauthAccessToken(
-		input.env,
-		input.accessToken,
-		context,
+	const accessTokenEncrypted = yield* legacy(
+		'secrets.encryptUserOauthAccessToken',
+		() => encryptUserOauthAccessToken(input.env, input.accessToken, context),
 	)
 	const refreshToken = input.refreshToken?.trim() || null
 	const refreshTokenEncrypted = refreshToken
-		? await encryptUserOauthRefreshToken(input.env, refreshToken, context)
+		? yield* legacy('secrets.encryptUserOauthRefreshToken', () =>
+				encryptUserOauthRefreshToken(input.env, refreshToken, context),
+			)
 		: null
-	const { written } = await updateIntegrationCredentialCiphertexts({
+	const { written } = yield* updateIntegrationCredentialCiphertexts({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
@@ -89,32 +94,35 @@ export async function persistIntegrationTokens(input: {
 			: { refreshLeaseId: input.refreshLeaseId }),
 	})
 	if (input.refreshLeaseId !== undefined && !written) {
-		throw new Error(
-			`Token refresh lease for integration "${input.name}" expired before its tokens were saved.`,
+		return yield* Effect.fail(
+			new Error(
+				`Token refresh lease for integration "${input.name}" expired before its tokens were saved.`,
+			),
 		)
 	}
 	if (previous?.accessTokenEncrypted) {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: {
-				id: previous.credentialId,
-				kind: 'integration',
-				name: input.name,
-			},
-			action: credentialAuditActions.valueReplaced,
-			details: { fields: ['value'] },
-		})
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(input.audit, {
+				orgId: input.userId,
+				credential: {
+					id: previous.credentialId,
+					kind: 'integration',
+					name: input.name,
+				},
+				action: credentialAuditActions.valueReplaced,
+				details: { fields: ['value'] },
+			}),
+		)
 	}
-	try {
-		await clearIntegrationAuthFailure({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			name: input.name,
-		})
-	} catch {
+	yield* clearIntegrationAuthFailure({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		name: input.name,
+	}).pipe(
 		// Clearing last-failure is best-effort; token persist must still succeed.
-	}
-}
+		Effect.catch(() => Effect.void),
+	)
+})
 
 /** The names an `{{integration-token:<name>}}` placeholder can reference. */
 const integrationNamePattern = /^[a-z0-9._-]{1,100}$/
@@ -124,46 +132,56 @@ const integrationNamePattern = /^[a-z0-9._-]{1,100}$/
  * credential mappings, and history follow. The tokens are sealed to the
  * connection name, so they are re-sealed under the new one in the same write.
  */
-export async function renameIntegrationConnection(input: {
+export const renameIntegrationConnection = Effect.fn(
+	'integrations.credentials.renameIntegrationConnection',
+)(function* (input: {
 	env: CredentialEnv
 	userId: OwnerId
 	credentialId: string
 	fromName: string
 	toName: string
-}): Promise<void> {
+}) {
 	const toName = input.toName.trim()
 	if (
 		!integrationNamePattern.test(toName) ||
 		canonicalIntegrationName(toName) !== toName
 	) {
-		throw new McpCallerError(
-			`"${toName}" is not a valid connection name. Use 1–100 lowercase letters, numbers, dots, underscores, or hyphens, starting and ending with a letter, number, dot, or underscore, so an {{integration-token:name}} placeholder can reference it.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`"${toName}" is not a valid connection name. Use 1–100 lowercase letters, numbers, dots, underscores, or hyphens, starting and ending with a letter, number, dot, or underscore, so an {{integration-token:name}} placeholder can reference it.`,
+			),
 		)
 	}
 	if (isSealedTokenName(toName)) {
-		throw new McpCallerError(
-			`"${toName}" starts with a prefix Kody reserves for sealed tokens. Pick another name.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`"${toName}" starts with a prefix Kody reserves for sealed tokens. Pick another name.`,
+			),
 		)
 	}
 	if (toName === input.fromName) return
 	if (
-		await isIntegrationNameTaken({
+		yield* isIntegrationNameTaken({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			name: toName,
 		})
 	) {
-		throw new McpCallerError(
-			`An OAuth connection or MCP server named "${toName}" already exists in this org. Pick another name.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`An OAuth connection or MCP server named "${toName}" already exists in this org. Pick another name.`,
+			),
 		)
 	}
-	const before = await getIntegrationCredentialCiphertexts({
+	const before = yield* getIntegrationCredentialCiphertexts({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.fromName,
 	})
 	if (!before || before.credentialId !== input.credentialId) {
-		throw new McpCallerError('No credential with that id in this org.')
+		return yield* Effect.fail(
+			new McpCallerError('No credential with that id in this org.'),
+		)
 	}
 	const fromContext = userIntegrationCredentialContext(
 		input.userId,
@@ -171,28 +189,38 @@ export async function renameIntegrationConnection(input: {
 	)
 	const toContext = userIntegrationCredentialContext(input.userId, toName)
 	const accessTokenEncrypted = before.accessTokenEncrypted
-		? await encryptUserOauthAccessToken(
-				input.env,
-				await decryptUserOauthAccessToken(
-					input.env,
-					before.accessTokenEncrypted,
-					fromContext,
-				),
-				toContext,
-			)
+		? yield* Effect.gen(function* () {
+				const plaintext = yield* legacy(
+					'secrets.decryptUserOauthAccessToken',
+					() =>
+						decryptUserOauthAccessToken(
+							input.env,
+							before.accessTokenEncrypted!,
+							fromContext,
+						),
+				)
+				return yield* legacy('secrets.encryptUserOauthAccessToken', () =>
+					encryptUserOauthAccessToken(input.env, plaintext, toContext),
+				)
+			})
 		: null
 	const refreshTokenEncrypted = before.refreshTokenEncrypted
-		? await encryptUserOauthRefreshToken(
-				input.env,
-				await decryptUserOauthRefreshToken(
-					input.env,
-					before.refreshTokenEncrypted,
-					fromContext,
-				),
-				toContext,
-			)
+		? yield* Effect.gen(function* () {
+				const plaintext = yield* legacy(
+					'secrets.decryptUserOauthRefreshToken',
+					() =>
+						decryptUserOauthRefreshToken(
+							input.env,
+							before.refreshTokenEncrypted!,
+							fromContext,
+						),
+				)
+				return yield* legacy('secrets.encryptUserOauthRefreshToken', () =>
+					encryptUserOauthRefreshToken(input.env, plaintext, toContext),
+				)
+			})
 		: null
-	const { written } = await renameIntegrationConnectionRow({
+	const { written } = yield* renameIntegrationConnectionRow({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		credentialId: input.credentialId,
@@ -202,38 +230,47 @@ export async function renameIntegrationConnection(input: {
 		after: { accessTokenEncrypted, refreshTokenEncrypted },
 	})
 	if (!written) {
-		throw new McpCallerError(
-			'The connection changed while renaming it (a token refresh or reconnect). Try the rename again.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'The connection changed while renaming it (a token refresh or reconnect). Try the rename again.',
+			),
 		)
 	}
-}
+})
 
-export function encryptUserOauthAppClientSecret(input: {
+export const encryptUserOauthAppClientSecret = Effect.fn(
+	'integrations.credentials.encryptUserOauthAppClientSecret',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	userId: OwnerId
 	slug: string
 	value: string
-}): Promise<string> {
-	return encryptUserOauthClientSecret(
-		input.env,
-		input.value,
-		userOauthAppCredentialContext(input.userId, input.slug),
+}) {
+	return yield* legacy('secrets.encryptUserOauthClientSecret', () =>
+		encryptUserOauthClientSecret(
+			input.env,
+			input.value,
+			userOauthAppCredentialContext(input.userId, input.slug),
+		),
 	)
-}
+})
 
-export async function persistUserOauthAppClientSecret(input: {
+export const persistUserOauthAppClientSecret = Effect.fn(
+	'integrations.credentials.persistUserOauthAppClientSecret',
+)(function* (input: {
 	env: CredentialEnv
 	userId: OwnerId
 	slug: string
 	value: string
-}): Promise<void> {
-	await updateOauthAppClientSecretCiphertext({
+}) {
+	const clientSecretEncrypted = yield* encryptUserOauthAppClientSecret(input)
+	yield* updateOauthAppClientSecretCiphertext({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug: input.slug,
-		clientSecretEncrypted: await encryptUserOauthAppClientSecret(input),
+		clientSecretEncrypted,
 	})
-}
+})
 
 export type IntegrationAccessToken = {
 	/** Credential id of the connection row the token was read from. */
@@ -242,12 +279,14 @@ export type IntegrationAccessToken = {
 }
 
 /** Null when no connection has this name. */
-export async function resolveIntegrationAccessToken(input: {
+export const resolveIntegrationAccessToken = Effect.fn(
+	'integrations.credentials.resolveIntegrationAccessToken',
+)(function* (input: {
 	env: CredentialEnv
 	userId: OwnerId
 	name: string
-}): Promise<IntegrationAccessToken | null> {
-	const ciphertexts = await getIntegrationCredentialCiphertexts({
+}): Effect.fn.Return<IntegrationAccessToken | null, unknown> {
+	const ciphertexts = yield* getIntegrationCredentialCiphertexts({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
@@ -256,57 +295,64 @@ export async function resolveIntegrationAccessToken(input: {
 	return {
 		credentialId: ciphertexts.credentialId,
 		accessToken: ciphertexts.accessTokenEncrypted
-			? await decryptUserOauthAccessToken(
-					input.env,
-					ciphertexts.accessTokenEncrypted,
-					userIntegrationCredentialContext(input.userId, input.name),
+			? yield* legacy('secrets.decryptUserOauthAccessToken', () =>
+					decryptUserOauthAccessToken(
+						input.env,
+						ciphertexts.accessTokenEncrypted!,
+						userIntegrationCredentialContext(input.userId, input.name),
+					),
 				)
 			: null,
 	}
-}
+})
 
 /** The connection's credential id, without reading its tokens. */
-export async function findIntegrationCredentialId(input: {
+export const findIntegrationCredentialId = Effect.fn(
+	'integrations.credentials.findIntegrationCredentialId',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	name: string
-}): Promise<string | null> {
-	return await getIntegrationCredentialId({
+}) {
+	return yield* getIntegrationCredentialId({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
 	})
-}
+})
 
-export async function resolveIntegrationRefreshToken(input: {
-	env: CredentialEnv
-	userId: OwnerId
-	name: string
-}): Promise<string | null> {
-	const ciphertexts = await getIntegrationCredentialCiphertexts({
+export const resolveIntegrationRefreshToken = Effect.fn(
+	'integrations.credentials.resolveIntegrationRefreshToken',
+)(function* (input: { env: CredentialEnv; userId: OwnerId; name: string }) {
+	const ciphertexts = yield* getIntegrationCredentialCiphertexts({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
 	})
 	if (!ciphertexts?.refreshTokenEncrypted) return null
-	return decryptUserOauthRefreshToken(
-		input.env,
-		ciphertexts.refreshTokenEncrypted,
-		userIntegrationCredentialContext(input.userId, input.name),
+	return yield* legacy('secrets.decryptUserOauthRefreshToken', () =>
+		decryptUserOauthRefreshToken(
+			input.env,
+			ciphertexts.refreshTokenEncrypted!,
+			userIntegrationCredentialContext(input.userId, input.name),
+		),
 	)
-}
+})
 
-export async function resolveIntegrationRefreshTokenForLease(input: {
+export const resolveIntegrationRefreshTokenForLease = Effect.fn(
+	'integrations.credentials.resolveIntegrationRefreshTokenForLease',
+)(function* (input: {
 	env: CredentialEnv
 	userId: OwnerId
 	name: string
 	leaseId: string
 	accessTokenEncrypted: string | null
-}): Promise<
+}): Effect.fn.Return<
 	| { held: true; refreshToken: string | null }
-	| { held: false; savedAt: string | null }
+	| { held: false; savedAt: string | null },
+	unknown
 > {
-	const read = await getIntegrationRefreshTokenCiphertextForLease({
+	const read = yield* getIntegrationRefreshTokenCiphertextForLease({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
@@ -317,28 +363,30 @@ export async function resolveIntegrationRefreshTokenForLease(input: {
 	if (!read.refreshTokenEncrypted) return { held: true, refreshToken: null }
 	return {
 		held: true,
-		refreshToken: await decryptUserOauthRefreshToken(
-			input.env,
-			read.refreshTokenEncrypted,
-			userIntegrationCredentialContext(input.userId, input.name),
+		refreshToken: yield* legacy('secrets.decryptUserOauthRefreshToken', () =>
+			decryptUserOauthRefreshToken(
+				input.env,
+				read.refreshTokenEncrypted!,
+				userIntegrationCredentialContext(input.userId, input.name),
+			),
 		),
 	}
-}
+})
 
-export async function resolveUserOauthAppClientSecret(input: {
-	env: CredentialEnv
-	userId: OwnerId
-	slug: string
-}): Promise<string | null> {
-	const encrypted = await getOauthAppClientSecretCiphertext({
+export const resolveUserOauthAppClientSecret = Effect.fn(
+	'integrations.credentials.resolveUserOauthAppClientSecret',
+)(function* (input: { env: CredentialEnv; userId: OwnerId; slug: string }) {
+	const encrypted = yield* getOauthAppClientSecretCiphertext({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug: input.slug,
 	})
 	if (!encrypted) return null
-	return decryptUserOauthClientSecret(
-		input.env,
-		encrypted,
-		userOauthAppCredentialContext(input.userId, input.slug),
+	return yield* legacy('secrets.decryptUserOauthClientSecret', () =>
+		decryptUserOauthClientSecret(
+			input.env,
+			encrypted,
+			userOauthAppCredentialContext(input.userId, input.slug),
+		),
 	)
-}
+})

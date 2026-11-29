@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -8,23 +9,55 @@ import {
 } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import {
-	persistIntegrationTokens,
-	persistUserOauthAppClientSecret,
-	resolveIntegrationAccessToken,
-	resolveIntegrationRefreshToken,
+	persistIntegrationTokens as persistIntegrationTokensEffect,
+	persistUserOauthAppClientSecret as persistUserOauthAppClientSecretEffect,
+	resolveIntegrationAccessToken as resolveIntegrationAccessTokenEffect,
+	resolveIntegrationRefreshToken as resolveIntegrationRefreshTokenEffect,
 } from './credentials.ts'
-import { upsertPlatformOauthApp } from './platform-apps.ts'
+import { upsertPlatformOauthApp as upsertPlatformOauthAppEffect } from './platform-apps.ts'
 import { inferIntegrationRefreshPolicy } from './refresh-policy.ts'
-import { writeIntegrationAuthFailure } from './repo.ts'
+import { writeIntegrationAuthFailure as writeIntegrationAuthFailureEffect } from './repo.ts'
 import {
-	getJoinedIntegration,
-	upsertIntegration,
-	upsertPlatformIntegration,
+	getJoinedIntegration as getJoinedIntegrationEffect,
+	upsertIntegration as upsertIntegrationEffect,
+	upsertPlatformIntegration as upsertPlatformIntegrationEffect,
 } from './service.ts'
 
+const persistIntegrationTokens = (
+	...args: Parameters<typeof persistIntegrationTokensEffect>
+) => Effect.runPromise(persistIntegrationTokensEffect(...args))
+const persistUserOauthAppClientSecret = (
+	...args: Parameters<typeof persistUserOauthAppClientSecretEffect>
+) => Effect.runPromise(persistUserOauthAppClientSecretEffect(...args))
+const resolveIntegrationAccessToken = (
+	...args: Parameters<typeof resolveIntegrationAccessTokenEffect>
+) => Effect.runPromise(resolveIntegrationAccessTokenEffect(...args))
+const resolveIntegrationRefreshToken = (
+	...args: Parameters<typeof resolveIntegrationRefreshTokenEffect>
+) => Effect.runPromise(resolveIntegrationRefreshTokenEffect(...args))
+const upsertPlatformOauthApp = (
+	...args: Parameters<typeof upsertPlatformOauthAppEffect>
+) => Effect.runPromise(upsertPlatformOauthAppEffect(...args))
+const writeIntegrationAuthFailure = (
+	...args: Parameters<typeof writeIntegrationAuthFailureEffect>
+) => Effect.runPromise(writeIntegrationAuthFailureEffect(...args))
+const getJoinedIntegration = (
+	...args: Parameters<typeof getJoinedIntegrationEffect>
+) => Effect.runPromise(getJoinedIntegrationEffect(...args))
+const upsertIntegration = (
+	...args: Parameters<typeof upsertIntegrationEffect>
+) => Effect.runPromise(upsertIntegrationEffect(...args))
+const upsertPlatformIntegration = (
+	...args: Parameters<typeof upsertPlatformIntegrationEffect>
+) => Effect.runPromise(upsertPlatformIntegrationEffect(...args))
+
 const mocks = vi.hoisted(() => ({
-	dispatchIntegrationAuthFailedSubscriptionEvents: vi.fn(async () => []),
-	dispatchIntegrationAuthSucceededSubscriptionEvents: vi.fn(async () => []),
+	dispatchIntegrationAuthFailedSubscriptionEvents: vi.fn(() =>
+		Effect.succeed([]),
+	),
+	dispatchIntegrationAuthSucceededSubscriptionEvents: vi.fn(() =>
+		Effect.succeed([]),
+	),
 }))
 
 vi.mock('./package-subscriptions.ts', () => ({
@@ -39,8 +72,12 @@ vi.mock('./package-subscriptions.ts', () => ({
 const {
 	IntegrationTokenRefreshCallerError,
 	integrationTokenRefreshCallerMarker,
-	refreshIntegrationTokens,
+	refreshIntegrationTokens: refreshIntegrationTokensEffect,
 } = await import('./token-refresh.ts')
+
+const refreshIntegrationTokens = (
+	...args: Parameters<typeof refreshIntegrationTokensEffect>
+) => Effect.runPromise(refreshIntegrationTokensEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const failedEvents = mocks.dispatchIntegrationAuthFailedSubscriptionEvents
@@ -661,7 +698,9 @@ test('concurrent refreshes from separate isolates make one rotating provider cal
 	try {
 		const first = refreshIntegrationTokens(tokens)
 		await expect.poll(() => fetchMock.mock.calls.length).toBe(1)
-		const second = otherIsolate.refreshIntegrationTokens(tokens)
+		const second = Effect.runPromise(
+			otherIsolate.refreshIntegrationTokens(tokens),
+		)
 		await expect
 			.poll(() => fetchMock.mock.calls.length > 1 || leaseClaims() >= 2)
 			.toBe(true)
@@ -686,7 +725,7 @@ test('concurrent refreshes from separate isolates make one rotating provider cal
 		)
 		expect(succeededEvents).toHaveBeenCalledTimes(1)
 
-		await otherIsolate.refreshIntegrationTokens(tokens)
+		await Effect.runPromise(otherIsolate.refreshIntegrationTokens(tokens))
 		expect(fetchMock).toHaveBeenCalledTimes(2)
 		const [, nextInit] = fetchMock.mock.calls[1] as unknown as [
 			string,

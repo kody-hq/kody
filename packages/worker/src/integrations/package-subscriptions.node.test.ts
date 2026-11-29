@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -10,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 	>(async () => ({ status: 200, body: {} })),
 	listSavedPackagesByUserId: vi.fn(),
 	loadPackageManifestBySourceId: vi.fn(),
-	findIntegrationCredentialId: vi.fn(async () => 'cred-google'),
+	findIntegrationCredentialId: vi.fn(() => Effect.succeed('cred-google')),
 }))
 
 vi.mock('#worker/package-invocations/service.ts', () => ({
@@ -138,16 +139,18 @@ test('integration.auth.failed fans out only to owning-user packages with a lean 
 		error_description: 'Token has been expired or revoked.',
 		http_status: 400,
 	}
-	const results = await dispatchIntegrationAuthFailedSubscriptionEvents({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		orgSlug: 'ada',
-		eventId: 'event-1',
-		occurredAt: '2026-08-18T17:00:00.000Z',
-		integration,
-		reason: 'provider_rejected',
-		provider,
-	})
+	const results = await Effect.runPromise(
+		dispatchIntegrationAuthFailedSubscriptionEvents({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			orgSlug: 'ada',
+			eventId: 'event-1',
+			occurredAt: '2026-08-18T17:00:00.000Z',
+			integration,
+			reason: 'provider_rejected',
+			provider,
+		}),
+	)
 
 	expect(results).toHaveLength(1)
 	expect(mocks.listSavedPackagesByUserId).toHaveBeenCalledWith(env.APP_DB, {
@@ -182,20 +185,22 @@ test('integration.auth.failed never throws on discovery or handler failures', as
 		new Error('D1 unavailable'),
 	)
 	await expect(
-		dispatchIntegrationAuthFailedSubscriptionEvents({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			orgSlug: 'ada',
-			eventId: 'event-2',
-			occurredAt: '2026-08-18T17:00:00.000Z',
-			integration: {
-				...bareIntegration,
-				lane: 'user',
-				platform_app_slug: null,
-			},
-			reason: 'missing_refresh_token',
-			provider: { error: null, error_description: null, http_status: null },
-		}),
+		Effect.runPromise(
+			dispatchIntegrationAuthFailedSubscriptionEvents({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				orgSlug: 'ada',
+				eventId: 'event-2',
+				occurredAt: '2026-08-18T17:00:00.000Z',
+				integration: {
+					...bareIntegration,
+					lane: 'user',
+					platform_app_slug: null,
+				},
+				reason: 'missing_refresh_token',
+				provider: { error: null, error_description: null, http_status: null },
+			}),
+		),
 	).resolves.toEqual([])
 	expect(mocks.invokePackageSubscription).not.toHaveBeenCalled()
 	expect(consoleWarn).toHaveBeenCalledWith(
@@ -223,24 +228,26 @@ test('integration.auth.failed never throws on discovery or handler failures', as
 		.mockRejectedValueOnce(new Error('handler boom'))
 		.mockResolvedValueOnce({ status: 200, body: { ok: true } })
 	await expect(
-		dispatchIntegrationAuthFailedSubscriptionEvents({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			orgSlug: 'ada',
-			eventId: 'event-3',
-			occurredAt: '2026-08-18T17:00:00.000Z',
-			integration: {
-				...bareIntegration,
-				lane: 'platform',
-				platform_app_slug: 'google',
-			},
-			reason: 'provider_rejected',
-			provider: {
-				error: 'invalid_grant',
-				error_description: null,
-				http_status: 400,
-			},
-		}),
+		Effect.runPromise(
+			dispatchIntegrationAuthFailedSubscriptionEvents({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				orgSlug: 'ada',
+				eventId: 'event-3',
+				occurredAt: '2026-08-18T17:00:00.000Z',
+				integration: {
+					...bareIntegration,
+					lane: 'platform',
+					platform_app_slug: 'google',
+				},
+				reason: 'provider_rejected',
+				provider: {
+					error: 'invalid_grant',
+					error_description: null,
+					http_status: 400,
+				},
+			}),
+		),
 	).resolves.toEqual([null, { status: 200, body: { ok: true } }])
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledTimes(2)
 	expect(consoleWarn).toHaveBeenCalledWith(
@@ -270,15 +277,17 @@ test('integration.auth.succeeded fans out a lean payload only to packages on tha
 		.mockResolvedValueOnce(subscribedManifest('failed-only'))
 	const integration = { ...workIntegration, scopes: ['openid', 'email'] }
 
-	const results = await dispatchIntegrationAuthSucceededSubscriptionEvents({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		orgSlug: 'ada',
-		eventId: 'event-4',
-		occurredAt: '2026-08-18T18:00:00.000Z',
-		integration,
-		source: 'refresh',
-	})
+	const results = await Effect.runPromise(
+		dispatchIntegrationAuthSucceededSubscriptionEvents({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			orgSlug: 'ada',
+			eventId: 'event-4',
+			occurredAt: '2026-08-18T18:00:00.000Z',
+			integration,
+			source: 'refresh',
+		}),
+	)
 	expect(results).toHaveLength(1)
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledTimes(1)
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledWith(

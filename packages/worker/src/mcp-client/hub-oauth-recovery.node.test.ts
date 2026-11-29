@@ -1,10 +1,18 @@
+import * as Effect from 'effect/Effect'
 import { mcpReadSnapshotStorageKey } from './read-snapshot.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
-	openMcpOAuthStorageValue,
-	sealMcpOAuthStorageValue,
+	openMcpOAuthStorageValue as openMcpOAuthStorageValueEffect,
+	sealMcpOAuthStorageValue as sealMcpOAuthStorageValueEffect,
 } from './sealed-oauth-storage.ts'
+
+const openMcpOAuthStorageValue = (
+	...args: Parameters<typeof openMcpOAuthStorageValueEffect>
+) => Effect.runPromise(openMcpOAuthStorageValueEffect(...args))
+const sealMcpOAuthStorageValue = (
+	...args: Parameters<typeof sealMcpOAuthStorageValueEffect>
+) => Effect.runPromise(sealMcpOAuthStorageValueEffect(...args))
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import {
 	mcpOAuthRefreshGrantOmittedStorageKey,

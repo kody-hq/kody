@@ -9,6 +9,10 @@
  * RFC 6749 token-response `scope` field when present; otherwise the grant is
  * unknown. Nothing here revokes a token or an app authorization.
  */
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { isGithubOauthApp } from '#worker/integrations/upstream-revoke.ts'
 
 export const grantedScopesSourceValues = [
@@ -60,39 +64,47 @@ export function compareRequestedAndGrantedScopes(
 
 const githubScopeCheckTimeoutMs = 10_000
 
-async function readGithubTokenScopes(input: {
-	accessToken: string
-	fetchImpl: typeof fetch
-}): Promise<Array<string> | null> {
-	try {
-		const response = await input.fetchImpl('https://api.github.com/user', {
-			method: 'GET',
-			headers: {
-				Accept: 'application/vnd.github+json',
-				Authorization: `Bearer ${input.accessToken}`,
-				'User-Agent': 'kody',
-				'X-GitHub-Api-Version': '2022-11-28',
-			},
-			signal: AbortSignal.timeout(githubScopeCheckTimeoutMs),
-		})
-		const header = response.headers.get('x-oauth-scopes')
-		if (!response.ok || header == null) return null
-		return parseScopeList(header) ?? []
-	} catch {
-		return null
-	}
-}
+const readGithubTokenScopes = Effect.fn(
+	'integrations.granted-scopes.readGithubTokenScopes',
+)(function* (input: { accessToken: string; fetchImpl: typeof fetch }) {
+	return yield* outbound(
+		'integrations.granted-scopes.github',
+		(signal) =>
+			input.fetchImpl('https://api.github.com/user', {
+				method: 'GET',
+				headers: {
+					Accept: 'application/vnd.github+json',
+					Authorization: `Bearer ${input.accessToken}`,
+					'User-Agent': 'kody',
+					'X-GitHub-Api-Version': '2022-11-28',
+				},
+				signal,
+			}),
+		{ timeout: Duration.millis(githubScopeCheckTimeoutMs) },
+	).pipe(
+		Effect.map((response) => {
+			const header = response.headers.get('x-oauth-scopes')
+			if (!response.ok || header == null) return null
+			return parseScopeList(header) ?? []
+		}),
+		Effect.catch(() => Effect.succeed(null)),
+	)
+})
 
-export async function readGrantedScopes(input: {
+export const readGrantedScopes = Effect.fn(
+	'integrations.granted-scopes.readGrantedScopes',
+)(function* (input: {
 	app: { provider: string | null; tokenUrl: string }
 	accessToken: string
 	tokenRecord: Record<string, unknown>
 	fetchImpl?: typeof fetch
 	now?: () => Date
-}): Promise<GrantedScopes | null> {
-	const checkedAt = (input.now?.() ?? new Date()).toISOString()
+}): Effect.fn.Return<GrantedScopes | null> {
+	const checkedAt = (
+		input.now ? input.now() : new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
 	if (isGithubOauthApp({ ...input.app, clientId: '' })) {
-		const scopes = await readGithubTokenScopes({
+		const scopes = yield* readGithubTokenScopes({
 			accessToken: input.accessToken,
 			fetchImpl: input.fetchImpl ?? fetch,
 		})
@@ -103,4 +115,4 @@ export async function readGrantedScopes(input: {
 	const fromResponse = parseScopeList(input.tokenRecord.scope)
 	if (!fromResponse) return null
 	return { scopes: fromResponse, source: 'token-response', checkedAt }
-}
+})

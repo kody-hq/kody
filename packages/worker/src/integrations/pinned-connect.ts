@@ -6,6 +6,10 @@
  * from the app row, never from the request, so a member cannot point the
  * org's secret at another token URL, and never sees it.
  */
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -50,12 +54,14 @@ import type { UserOauthApp } from './types.ts'
  * `name` when it is pinned to an org app, so a plain reconnect link (which
  * names only the connection) goes back through that org's app.
  */
-export async function pinnedReconnectHref(input: {
+export const pinnedReconnectHref = Effect.fn(
+	'integrations.pinned-connect.pinnedReconnectHref',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	mcpUser: McpUserContext
 	name: string
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	const personalOrgId = personalOrgIdForPerson(input.mcpUser)
 	if (
 		ownerIdFromCaller({ request: input.request, user: input.mcpUser }) !==
@@ -63,16 +69,20 @@ export async function pinnedReconnectHref(input: {
 	) {
 		return null
 	}
-	const row = await input.env.APP_DB.prepare(
-		`SELECT app_owner_id, app_slug FROM user_integrations
+	const row = yield* d1('integrations.pinned-connect.pinnedReconnectHref', () =>
+		input.env.APP_DB.prepare(
+			`SELECT app_owner_id, app_slug FROM user_integrations
 		WHERE user_id = ? AND name = ? AND app_slug IS NOT NULL
 			AND app_owner_id IS NOT NULL AND app_owner_id <> user_id
 			AND deleted_at IS NULL`,
+		)
+			.bind(personalOrgId, input.name)
+			.first<{ app_owner_id: string; app_slug: string }>(),
 	)
-		.bind(personalOrgId, input.name)
-		.first<{ app_owner_id: string; app_slug: string }>()
 	if (!row) return null
-	const org = await getOrgById(input.env.APP_DB, row.app_owner_id)
+	const org = yield* legacy('orgs.getOrgById', () =>
+		getOrgById(input.env.APP_DB, row.app_owner_id),
+	)
 	if (!org) return null
 	return buildConnectOauthHref({
 		name: row.app_slug,
@@ -80,7 +90,7 @@ export async function pinnedReconnectHref(input: {
 		orgSlug: org.slug,
 		mode: 'personal',
 	})
-}
+})
 
 export type PinnedConnectTarget = {
 	orgId: OwnerId
@@ -108,18 +118,21 @@ export function pinnedConnectionName(appSlug: string, orgSlug: string) {
  * The caller's live Member or Owner binding to the team org the request is
  * scoped to: who may connect their own account through its OAuth apps.
  */
-export async function resolvePinnedConnectOrg(input: {
+export const resolvePinnedConnectOrg = Effect.fn(
+	'integrations.pinned-connect.resolvePinnedConnectOrg',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	mcpUser: McpUserContext
-}): Promise<
+}): Effect.fn.Return<
 	| {
 			ok: true
 			orgId: OwnerId
 			personId: PersonId
 			personalOrgId: OwnerId
 	  }
-	| Failure
+	| Failure,
+	unknown
 > {
 	const orgId = ownerIdFromCaller({
 		request: input.request,
@@ -129,7 +142,9 @@ export async function resolvePinnedConnectOrg(input: {
 	const personalOrgId = personalOrgIdForPerson(input.mcpUser)
 	if (
 		orgId === personalOrgId ||
-		(await isPersonalOrg(input.env.APP_DB, orgId))
+		(yield* legacy('orgs.isPersonalOrg', () =>
+			isPersonalOrg(input.env.APP_DB, orgId),
+		))
 	) {
 		return {
 			ok: false,
@@ -138,7 +153,9 @@ export async function resolvePinnedConnectOrg(input: {
 			status: 400,
 		}
 	}
-	const binding = await loadOrgBindingForOrg(input.env.APP_DB, personId, orgId)
+	const binding = yield* legacy('orgs.loadOrgBindingForOrg', () =>
+		loadOrgBindingForOrg(input.env.APP_DB, personId, orgId),
+	)
 	if (!binding) {
 		return {
 			ok: false,
@@ -163,25 +180,30 @@ export async function resolvePinnedConnectOrg(input: {
 		}
 	}
 	return { ok: true, orgId, personId, personalOrgId }
-}
+})
 
-export async function resolvePinnedConnectTarget(input: {
+export const resolvePinnedConnectTarget = Effect.fn(
+	'integrations.pinned-connect.resolvePinnedConnectTarget',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	mcpUser: McpUserContext
 	appSlug: string
-}): Promise<({ ok: true } & PinnedConnectTarget) | Failure> {
-	const gate = await resolvePinnedConnectOrg(input)
+}): Effect.fn.Return<({ ok: true } & PinnedConnectTarget) | Failure, unknown> {
+	const gate = yield* resolvePinnedConnectOrg(input)
 	if (!gate.ok) return gate
 	const { orgId, personId, personalOrgId } = gate
-	const [app, org] = await Promise.all([
-		getOauthAppBySlug({
-			db: input.env.APP_DB,
-			userId: orgId,
-			slug: input.appSlug,
-		}),
-		getOrgById(input.env.APP_DB, orgId),
-	])
+	const [app, org] = yield* Effect.all(
+		[
+			getOauthAppBySlug({
+				db: input.env.APP_DB,
+				userId: orgId,
+				slug: input.appSlug,
+			}),
+			legacy('orgs.getOrgById', () => getOrgById(input.env.APP_DB, orgId)),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!app || !org) {
 		return {
 			ok: false,
@@ -206,20 +228,22 @@ export async function resolvePinnedConnectTarget(input: {
 		app,
 		connectionName: pinnedConnectionName(app.slug, org.slug),
 	}
-}
+})
 
 /** The org app's client secret, host-side only. Null for public clients. */
-export async function resolvePinnedConnectClientSecret(input: {
+export const resolvePinnedConnectClientSecret = Effect.fn(
+	'integrations.pinned-connect.resolvePinnedConnectClientSecret',
+)(function* (input: {
 	env: Env
 	target: PinnedConnectTarget
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	if (input.target.app.flow !== 'confidential') return null
-	return resolveUserOauthAppClientSecret({
+	return yield* resolveUserOauthAppClientSecret({
 		env: input.env,
 		userId: input.target.orgId,
 		slug: input.target.app.slug,
 	})
-}
+})
 
 function readTokenField(payload: Record<string, unknown>, field: string) {
 	const value = payload[field]
@@ -230,14 +254,16 @@ function readTokenField(payload: Record<string, unknown>, field: string) {
  * Saves the member's connection in their personal org, pinned to the org's
  * app, persists its tokens there, and grants it to that org only.
  */
-export async function savePinnedConnection(input: {
+export const savePinnedConnection = Effect.fn(
+	'integrations.pinned-connect.savePinnedConnection',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	target: PinnedConnectTarget
 	scopes: Array<string>
 	allowedHosts: Array<string>
 	tokenRecord: Record<string, unknown>
-}): Promise<
+}): Effect.fn.Return<
 	| {
 			ok: true
 			integrationName: string
@@ -245,7 +271,8 @@ export async function savePinnedConnection(input: {
 			refreshTokenSaved: boolean
 			allowedHosts: Array<string>
 	  }
-	| Failure
+	| Failure,
+	unknown
 > {
 	const { target } = input
 	const accessToken = readTokenField(input.tokenRecord, 'access_token')
@@ -260,13 +287,13 @@ export async function savePinnedConnection(input: {
 	const db = input.env.APP_DB
 	// A renamed pinned connection keeps its name on reconnect.
 	const name =
-		(await getPinnedConnectionName({
+		(yield* getPinnedConnectionName({
 			db,
 			userId: target.personalOrgId,
 			appOwnerId: target.orgId,
 			appSlug: target.app.slug,
 		})) ?? target.connectionName
-	const existing = await getJoinedIntegrationByName({
+	const existing = yield* getJoinedIntegrationByName({
 		db,
 		userId: target.personalOrgId,
 		name,
@@ -291,8 +318,8 @@ export async function savePinnedConnection(input: {
 			.map((url) => (url ? safeParseHost(url) : null))
 			.filter((host): host is string => Boolean(host)),
 	])
-	const now = new Date().toISOString()
-	await upsertIntegrationConnection({
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* upsertIntegrationConnection({
 		db,
 		appOwnerId: target.orgId,
 		row: {
@@ -311,7 +338,7 @@ export async function savePinnedConnection(input: {
 		},
 	})
 	const audit = orgAuditWriterFromRequest(input.env, input.request)
-	await persistIntegrationTokens({
+	yield* persistIntegrationTokens({
 		env: input.env,
 		userId: target.personalOrgId,
 		name,
@@ -320,53 +347,63 @@ export async function savePinnedConnection(input: {
 		refreshPolicy: inferIntegrationRefreshPolicy(input.tokenRecord),
 		audit,
 	})
-	const saved = await getJoinedIntegrationByName({
+	const saved = yield* getJoinedIntegrationByName({
 		db,
 		userId: target.personalOrgId,
 		name,
 	})
-	if (!saved) throw new Error('Failed to save the OAuth connection.')
+	if (!saved) {
+		return yield* Effect.fail(new Error('Failed to save the OAuth connection.'))
+	}
 	const credentialId = saved.connection.credentialId
 	if (!existing) {
-		await recordOrgAuditEvent(audit, {
-			orgId: target.personalOrgId,
-			action: 'credential.created',
-			resourceType: 'credential',
-			resourceId: credentialId,
-			details: {
-				credentialKind: 'integration',
-				name,
-				pinnedOrgId: target.orgId,
-				appSlug: target.app.slug,
-			},
-		})
+		yield* legacy('orgs.recordOrgAuditEvent', () =>
+			recordOrgAuditEvent(audit, {
+				orgId: target.personalOrgId,
+				action: 'credential.created',
+				resourceType: 'credential',
+				resourceId: credentialId,
+				details: {
+					credentialKind: 'integration',
+					name,
+					pinnedOrgId: target.orgId,
+					appSlug: target.app.slug,
+				},
+			}),
+		)
 	}
-	try {
-		await grantPersonalCredentialToOrg({
+	yield* legacy('credentials.grantPersonalCredentialToOrg', () =>
+		grantPersonalCredentialToOrg({
 			db,
 			ownerPersonId: target.personId,
 			credentialId,
 			orgId: target.orgId,
 			audit,
-		})
-	} catch (error) {
-		// The binding ended mid-connect: nothing pinned outlives it.
-		const orphaned = await listPinnedConnectionsForOrg({
-			db,
-			pinnedOrgId: target.orgId,
-			ownerOrgId: target.personalOrgId,
-			appSlug: target.app.slug,
-		})
-		await wipePinnedConnections({
-			env: input.env,
-			connections: orphaned.filter((row) => row.credentialId === credentialId),
-			reason: 'member_left',
-			audit,
-		})
-		throw error
-	}
+		}),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.gen(function* () {
+				// The binding ended mid-connect: nothing pinned outlives it.
+				const orphaned = yield* listPinnedConnectionsForOrg({
+					db,
+					pinnedOrgId: target.orgId,
+					ownerOrgId: target.personalOrgId,
+					appSlug: target.app.slug,
+				})
+				yield* wipePinnedConnections({
+					env: input.env,
+					connections: orphaned.filter(
+						(row) => row.credentialId === credentialId,
+					),
+					reason: 'member_left',
+					audit,
+				})
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
 	bumpUsableCredentialsGeneration(db)
-	await emitConnectOauthAuthSucceeded({
+	yield* emitConnectOauthAuthSucceeded({
 		env: input.env,
 		userId: target.personalOrgId,
 		integration: {
@@ -388,26 +425,34 @@ export async function savePinnedConnection(input: {
 		refreshTokenSaved: Boolean(refreshToken),
 		allowedHosts,
 	}
-}
+})
 
 /**
  * The team org's OAuth apps the caller may connect their own account
  * through, or null when the request is not a Member/Owner team-org visit.
  */
-export async function listPinnedConnectableApps(input: {
+export const listPinnedConnectableApps = Effect.fn(
+	'integrations.pinned-connect.listPinnedConnectableApps',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	mcpUser: McpUserContext
-}): Promise<{ orgSlug: string; apps: Array<UserOauthApp> } | null> {
-	const gate = await resolvePinnedConnectOrg(input)
+}): Effect.fn.Return<
+	{ orgSlug: string; apps: Array<UserOauthApp> } | null,
+	unknown
+> {
+	const gate = yield* resolvePinnedConnectOrg(input)
 	if (!gate.ok) return null
-	const [apps, org] = await Promise.all([
-		listOauthAppsWithConnectionCounts({
-			db: input.env.APP_DB,
-			userId: gate.orgId,
-		}),
-		getOrgById(input.env.APP_DB, gate.orgId),
-	])
+	const [apps, org] = yield* Effect.all(
+		[
+			listOauthAppsWithConnectionCounts({
+				db: input.env.APP_DB,
+				userId: gate.orgId,
+			}),
+			legacy('orgs.getOrgById', () => getOrgById(input.env.APP_DB, gate.orgId)),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!org) return null
 	return {
 		orgSlug: org.slug,
@@ -415,4 +460,4 @@ export async function listPinnedConnectableApps(input: {
 			(app) => app.flow !== 'device' && Boolean(app.authorizeUrl?.trim()),
 		),
 	}
-}
+})

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { env } from 'cloudflare:workers'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { expect, test, vi } from 'vitest'
@@ -13,20 +14,20 @@ import type { PackageWebhookManifestEntry } from '#worker/package-registry/manif
 import { clearRunRecords, listRunRecords } from '#worker/run-records/service.ts'
 import {
 	buildWebhookTimestampBodyPayload,
-	computeWebhookHmacSignature,
-	hashWebhookUrlSecret,
+	computeWebhookHmacSignature as computeWebhookHmacSignatureEffect,
+	hashWebhookUrlSecret as hashWebhookUrlSecretEffect,
 } from './crypto.ts'
 import type * as DispatchQueueProducerModule from './dispatch-queue-producer.ts'
 import { retirePackageSlug } from '#worker/community/package-url.ts'
-import { handleWebhookIngressRequest } from './http.ts'
+import { handleWebhookIngressRequest as handleWebhookIngressRequestEffect } from './http.ts'
 import {
 	disableEnablement,
 	insertEnablement,
 	pauseEnablement,
 	resumeEnablement,
 } from '#worker/enablements/repo.ts'
-import { encryptWebhookVerificationSnapshot } from './hmac-rotation.ts'
-import { mintPackageOwnedWebhookHmacCiphertext } from './signing-secret.ts'
+import { encryptWebhookVerificationSnapshot as encryptWebhookVerificationSnapshotEffect } from './hmac-rotation.ts'
+import { mintPackageOwnedWebhookHmacCiphertext as mintPackageOwnedWebhookHmacCiphertextEffect } from './signing-secret.ts'
 import {
 	webhookHmacSecretRotationGraceMs,
 	webhookRateLimitConfig,
@@ -49,8 +50,33 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
-import { applyWebhookUrlForUser, mintWebhookUrlForUser } from './service.ts'
+import {
+	applyWebhookUrlForUser as applyWebhookUrlForUserEffect,
+	mintWebhookUrlForUser as mintWebhookUrlForUserEffect,
+} from './service.ts'
 import { communityForksTableSql } from '#worker/community/community-forks-test-schema.ts'
+
+const computeWebhookHmacSignature = (
+	...args: Parameters<typeof computeWebhookHmacSignatureEffect>
+) => Effect.runPromise(computeWebhookHmacSignatureEffect(...args))
+const hashWebhookUrlSecret = (
+	...args: Parameters<typeof hashWebhookUrlSecretEffect>
+) => Effect.runPromise(hashWebhookUrlSecretEffect(...args))
+const handleWebhookIngressRequest = (
+	...args: Parameters<typeof handleWebhookIngressRequestEffect>
+) => Effect.runPromise(handleWebhookIngressRequestEffect(...args))
+const encryptWebhookVerificationSnapshot = (
+	...args: Parameters<typeof encryptWebhookVerificationSnapshotEffect>
+) => Effect.runPromise(encryptWebhookVerificationSnapshotEffect(...args))
+const mintPackageOwnedWebhookHmacCiphertext = (
+	...args: Parameters<typeof mintPackageOwnedWebhookHmacCiphertextEffect>
+) => Effect.runPromise(mintPackageOwnedWebhookHmacCiphertextEffect(...args))
+const applyWebhookUrlForUser = (
+	...args: Parameters<typeof applyWebhookUrlForUserEffect>
+) => Effect.runPromise(applyWebhookUrlForUserEffect(...args))
+const mintWebhookUrlForUser = (
+	...args: Parameters<typeof mintWebhookUrlForUserEffect>
+) => Effect.runPromise(mintWebhookUrlForUserEffect(...args))
 const mocks = vi.hoisted(() => ({
 	enqueueWebhookDispatch: vi.fn(),
 	invokePackageExport: vi.fn(),
@@ -104,7 +130,10 @@ vi.mock('./dispatch-queue-producer.ts', async () => {
 	return {
 		...actual,
 		enqueueWebhookDispatch: (...args: Array<unknown>) =>
-			mocks.enqueueWebhookDispatch(...args),
+			Effect.tryPromise({
+				try: () => Promise.resolve(mocks.enqueueWebhookDispatch(...args)),
+				catch: (error) => error,
+			}),
 	}
 })
 

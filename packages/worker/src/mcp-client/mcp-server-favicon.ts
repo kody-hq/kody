@@ -1,3 +1,8 @@
+// effect-edge: waitUntil background task boundary for MCP server favicon fill and backfill
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	fetchFaviconBytes,
@@ -23,13 +28,15 @@ export function shouldFetchMcpServerFavicon(
 	return true
 }
 
-export async function fillMcpServerFavicon(input: {
+export const fillMcpServerFavicon = Effect.fn(
+	'mcp-client.mcp-server-favicon.fillMcpServerFavicon',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string
 	serverId: string
-}): Promise<void> {
-	const row = await getMcpServerSettingRowById({
+}): Effect.fn.Return<void, unknown> {
+	const row = yield* getMcpServerSettingRowById({
 		db: input.db,
 		userId: input.userId,
 		id: input.serverId,
@@ -44,12 +51,12 @@ export async function fillMcpServerFavicon(input: {
 	if (!shouldFetchMcpServerFavicon(server)) return
 	const resolved = resolveFaviconOrigin([row.url])
 	if (!resolved) return
-	const bytes = await fetchFaviconBytes({
+	const bytes = yield* fetchFaviconBytes({
 		origin: resolved.origin,
 	})
 	if (!bytes) return
-	try {
-		await setMcpServerLogo({
+	const exit = yield* Effect.exit(
+		setMcpServerLogo({
 			db: input.db,
 			env: input.env,
 			userId: input.userId,
@@ -57,23 +64,26 @@ export async function fillMcpServerFavicon(input: {
 			sourceBytes: bytes,
 			source: 'favicon',
 			faviconSourceHost: resolved.host,
-		})
-	} catch (error) {
+		}),
+	)
+	if (Exit.isFailure(exit)) {
 		console.error(
 			'mcp-server-favicon-store-failed',
 			row.id,
-			getErrorMessage(error),
+			getErrorMessage(Cause.squash(exit.cause)),
 		)
 	}
-}
+})
 
-export async function scheduleMcpServerFaviconFill(input: {
+export const scheduleMcpServerFaviconFill = Effect.fn(
+	'mcp-client.mcp-server-favicon.scheduleMcpServerFaviconFill',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'> | Pick<Env, 'APP_DB'>
 	userId: string
 	serverId: string
 	waitUntil?: (promise: Promise<unknown>) => void
-}) {
+}): Effect.fn.Return<void> {
 	if (
 		!('COMMUNITY_ASSETS' in input.env) ||
 		!input.env.COMMUNITY_ASSETS ||
@@ -88,27 +98,33 @@ export async function scheduleMcpServerFaviconFill(input: {
 		env,
 		userId: input.userId,
 		serverId: input.serverId,
-	}).catch((error: unknown) => {
-		console.error(
-			'mcp-server-favicon-fill-failed',
-			input.serverId,
-			getErrorMessage(error),
-		)
-	})
+	}).pipe(
+		Effect.catch((error: unknown) =>
+			Effect.sync(() => {
+				console.error(
+					'mcp-server-favicon-fill-failed',
+					input.serverId,
+					getErrorMessage(error),
+				)
+			}),
+		),
+	)
 	if (input.waitUntil) {
-		input.waitUntil(work)
+		input.waitUntil(runEdge(work))
 		return
 	}
-	await work
-}
+	yield* work
+})
 
-export async function backfillMissingMcpServerFavicons(input: {
+export const backfillMissingMcpServerFavicons = Effect.fn(
+	'mcp-client.mcp-server-favicon.backfillMissingMcpServerFavicons',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'> | Pick<Env, 'APP_DB'>
 	userId: string
 	servers: Array<McpServerSettingMetadata>
 	waitUntil?: (promise: Promise<unknown>) => void
-}) {
+}): Effect.fn.Return<void> {
 	if (
 		!('COMMUNITY_ASSETS' in input.env) ||
 		!input.env.COMMUNITY_ASSETS ||
@@ -122,25 +138,28 @@ export async function backfillMissingMcpServerFavicons(input: {
 		.slice(0, maxBackfillPerPage)
 	if (pending.length === 0) return
 	const env = input.env as Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'>
-	const work = (async () => {
+	const work = Effect.gen(function* () {
 		for (const server of pending) {
-			await fillMcpServerFavicon({
-				db: input.db,
-				env,
-				userId: input.userId,
-				serverId: server.id,
-			}).catch((error: unknown) => {
+			const exit = yield* Effect.exit(
+				fillMcpServerFavicon({
+					db: input.db,
+					env,
+					userId: input.userId,
+					serverId: server.id,
+				}),
+			)
+			if (Exit.isFailure(exit)) {
 				console.error(
 					'mcp-server-favicon-backfill-failed',
 					server.id,
-					getErrorMessage(error),
+					getErrorMessage(Cause.squash(exit.cause)),
 				)
-			})
+			}
 		}
-	})()
+	})
 	if (input.waitUntil) {
-		input.waitUntil(work)
+		input.waitUntil(runEdge(work))
 		return
 	}
-	await work
-}
+	yield* work
+})

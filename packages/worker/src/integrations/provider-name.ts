@@ -43,12 +43,8 @@ function providerMetadataHosts(
 		integration.authorization?.authorizeUrl,
 	]
 	const hosts = urls.flatMap((url) => {
-		if (!url) return []
-		try {
-			return [new URL(url).hostname]
-		} catch {
-			return []
-		}
+		if (!url || !URL.canParse(url)) return []
+		return [new URL(url).hostname]
 	})
 	return [...hosts, ...(integration.requiredHosts ?? [])]
 }
