@@ -13,7 +13,6 @@ import {
 	accountSuspendedErrorCode,
 	isAccountSuspendedError,
 } from '#worker/account/account-suspension.ts'
-import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
@@ -24,6 +23,10 @@ import {
 	computeOverageLimitErrorCode,
 	isComputeOverageLimitError,
 } from '#worker/entitlements/errors.ts'
+import {
+	loadPackageAppRunsAs,
+	PackageAppRunsAsUnavailableError,
+} from './package-app-authority.ts'
 import { buildPackageAppWorker } from './package-app.ts'
 import { endPackageAppVisit } from './package-app-visit-ticket.ts'
 import { isWebSocketUpgradeRequest } from '#worker/package-runtime/websocket-upgrade.ts'
@@ -513,18 +516,19 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 	env: Env
 	binding: PackageRealtimeBindingState
 }) {
-	// Realtime connects only through hosted serving, which serves a person's
-	// own personal-org apps, so the org id is that person and they are its
-	// Owner. A team org has no such person and is refused.
-	const orgBinding = await loadOrgBindingForOrg(
-		input.env.APP_DB,
-		input.binding.userId,
-		input.binding.userId,
-	)
-	if (!orgBinding) {
-		throw new Error(
-			"Package realtime serves only a person's own personal-org apps.",
-		)
+	// Realtime hooks act as the app's runs-as person in the org that owns it,
+	// the same person its HTTP requests act as. A personal org resolves to its
+	// one person; a team org resolves to the person an owner chose or the
+	// publisher, checked live. With nobody to run as the hook is refused.
+	const runsAs = await loadPackageAppRunsAs({
+		env: input.env,
+		scope: {
+			orgId: input.binding.userId,
+			packageId: input.binding.packageId,
+		},
+	})
+	if (runsAs.status !== 'ready') {
+		throw new PackageAppRunsAsUnavailableError(runsAs.reason)
 	}
 	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.binding.userId,
@@ -542,11 +546,16 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 	const callerContext = createMcpCallerContext({
 		baseUrl: input.binding.baseUrl,
 		executionOrigin: 'background',
-		user: await resolveBackgroundMcpUser(
-			input.env.APP_DB,
-			input.binding.userId,
-		),
-		orgBinding,
+		user: {
+			userId: runsAs.personId,
+			email: runsAs.email,
+			username: runsAs.username,
+			displayName: runsAs.displayName,
+		},
+		orgBinding: {
+			org: { id: input.binding.userId, slug: runsAs.request.org.slug },
+			role: runsAs.role,
+		},
 		storageContext: {
 			sessionId: null,
 			appId: input.binding.packageId,
@@ -609,14 +618,28 @@ export async function resolvePackageAppWorkerCacheKey(input: {
 	env: Pick<Env, 'APP_DB'>
 	binding: PackageRealtimeBindingState
 }) {
-	const source = await getEntitySourceById(
-		input.env.APP_DB,
-		input.binding.sourceId,
-	)
+	// The build input carries the runs-as person and their role, so a change
+	// to either rebuilds it. With nobody to run as, the hook is refused the
+	// way the app's HTTP calls are.
+	const [source, runsAs] = await Promise.all([
+		getEntitySourceById(input.env.APP_DB, input.binding.sourceId),
+		loadPackageAppRunsAs({
+			env: input.env,
+			scope: {
+				orgId: input.binding.userId,
+				packageId: input.binding.packageId,
+			},
+		}),
+	])
 	if (!source || source.user_id !== input.binding.userId) {
 		throw new Error('Saved package source was not found.')
 	}
+	if (runsAs.status !== 'ready') {
+		throw new PackageAppRunsAsUnavailableError(runsAs.reason)
+	}
 	return JSON.stringify([
+		runsAs.personId,
+		runsAs.role,
 		input.binding.userId,
 		input.binding.packageId,
 		input.binding.sourceId,

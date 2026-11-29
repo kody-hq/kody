@@ -1,5 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import type * as FacetNames from '#mcp/app-runner-facet-names.ts'
 
 const mockModule = vi.hoisted(() => ({
@@ -11,6 +11,13 @@ const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
 	getEntitySourceById: vi.fn(),
 	loadPackageSourceBySourceId: vi.fn(),
+	loadPackageAppRunsAs: vi.fn(),
+}))
+
+vi.mock('./package-app-authority.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./package-app-authority.ts')>()),
+	loadPackageAppRunsAs: (...args: Array<unknown>) =>
+		mockModule.loadPackageAppRunsAs(...args),
 }))
 
 vi.mock('#mcp/context.ts', () => ({
@@ -48,6 +55,14 @@ vi.mock('./package-app.ts', () => ({
 const { resolvePackageAppWorkerCacheKey } =
 	await import('./realtime-session.ts')
 
+beforeEach(() => {
+	mockModule.loadPackageAppRunsAs.mockResolvedValue({
+		status: 'ready',
+		personId: 'person-1',
+		role: 'member',
+	})
+})
+
 const binding = {
 	userId: ownerIdFromStored('user-1'),
 	packageId: 'package-1',
@@ -83,6 +98,8 @@ test('resolvePackageAppWorkerCacheKey encodes binding identity and published com
 
 	expect(publishedCommitCacheKey).toBe(
 		JSON.stringify([
+			'person-1',
+			'member',
 			'user-1',
 			'package-1',
 			'source-1',
@@ -114,6 +131,8 @@ test('resolvePackageAppWorkerCacheKey encodes binding identity and published com
 
 	expect(unpublishedCacheKey).toBe(
 		JSON.stringify([
+			'person-1',
+			'member',
 			'user-1',
 			'package-1',
 			'source-1',
@@ -145,6 +164,8 @@ test('resolvePackageAppWorkerCacheKey keys a held app on the commit everyone run
 
 	expect(cacheKey).toBe(
 		JSON.stringify([
+			'person-1',
+			'member',
 			'user-1',
 			'package-1',
 			'source-1',
@@ -152,4 +173,47 @@ test('resolvePackageAppWorkerCacheKey keys a held app on the commit everyone run
 			'served-commit',
 		]),
 	)
+})
+
+test('resolvePackageAppWorkerCacheKey changes with the runs-as person and their role, and refuses with nobody to run as', async () => {
+	mockModule.getEntitySourceById.mockReset()
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: ownerIdFromStored('user-1'),
+		published_commit: 'commit-2',
+	})
+	const resolve = () =>
+		resolvePackageAppWorkerCacheKey({
+			env: { APP_DB: {} as D1Database } as Env,
+			binding,
+		})
+	const asMember = await resolve()
+
+	mockModule.loadPackageAppRunsAs.mockResolvedValue({
+		status: 'ready',
+		personId: 'person-1',
+		role: 'admin',
+	})
+	const asAdmin = await resolve()
+	mockModule.loadPackageAppRunsAs.mockResolvedValue({
+		status: 'ready',
+		personId: 'person-2',
+		role: 'admin',
+	})
+	const asOther = await resolve()
+	expect(new Set([asMember, asAdmin, asOther]).size).toBe(3)
+	expect(mockModule.loadPackageAppRunsAs).toHaveBeenCalledWith(
+		expect.objectContaining({
+			scope: { orgId: 'user-1', packageId: 'package-1' },
+		}),
+	)
+
+	mockModule.loadPackageAppRunsAs.mockResolvedValue({
+		status: 'unavailable',
+		reason: 'person-unavailable',
+	})
+	await expect(resolve()).rejects.toMatchObject({
+		name: 'PackageAppRunsAsUnavailableError',
+		reason: 'person-unavailable',
+	})
 })
