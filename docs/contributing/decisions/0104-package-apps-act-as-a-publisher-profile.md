@@ -67,8 +67,9 @@ Kent decided on 2026-11-28:
    `packageAppRunsAsGet`, and `package_app_authority.runs_as_person_id`) is
    gone, with or without the flag. An app that had a pick now acts as its
    publisher and fails closed on what the publisher lacks. To change who an app
-   acts as, publish it again as that person. The column is dropped once
-   `adminPackageAppRunsAsMigrationReport` has listed the apps that switched.
+   acts as, publish it again as that person. The column was dropped
+   (migration 0312) after a one-off site-admin report listed the apps that
+   switched.
 
 ### Why org-level surface grants stay within the ADR 0092 allowlist
 
