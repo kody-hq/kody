@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -50,7 +51,7 @@ async function createAgent() {
 		getEnv: () => env,
 		getCallerContext: () => ({ ...callerContext }),
 	}
-	await registerApiTool(agent as never)
+	await runEdge(registerApiTool(agent as never))
 	return {
 		registerTool,
 		handler: () => registerTool.mock.calls[0]?.[2] as ToolHandler,

@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 /**
  * Stage-2 Jev Score rerank/filter for ranked MCP `search({ query })`.
  *
@@ -453,11 +454,10 @@ function asPlainRecord(value: unknown): Record<string, unknown> | null {
 }
 
 function parseJsonRecord(value: string): Record<string, unknown> | null {
-	try {
-		return asPlainRecord(JSON.parse(value) as unknown)
-	} catch {
-		return null
-	}
+	return Result.getOrElse(
+		Result.try(() => asPlainRecord(JSON.parse(value) as unknown)),
+		() => null,
+	)
 }
 
 function recordHasAnswers(value: Record<string, unknown>): boolean {

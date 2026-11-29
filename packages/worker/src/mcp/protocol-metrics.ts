@@ -61,7 +61,13 @@
  * activity and subscriptions; an empty blob is not proof of no support.
  */
 
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import type * as McpServerModule from '@modelcontextprotocol/server'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 
@@ -204,35 +210,48 @@ function firstJsonRpcMessage(body: unknown): Record<string, unknown> | null {
  * first use and cached for the isolate. Keep static imports of that package
  * off the startup path (see `docs/contributing/architecture/startup-budget.md`).
  */
-export const loadMcpServerModule: () => Promise<typeof McpServerModule> =
-	isolateMemo(() => import('@modelcontextprotocol/server'))
+const loadMcpServerModule: () => Promise<typeof McpServerModule> = isolateMemo(
+	() => import('@modelcontextprotocol/server'),
+)
 
 /** Use the SDK lane predicate and extract metrics from a clone of the request. */
-export async function classifyMcpProtocolRequest(
+export const classifyMcpProtocolRequest = Effect.fn(
+	'mcp.classifyMcpProtocolRequest',
+)(function* (
 	request: Request,
-): Promise<McpProtocolClassification> {
+): Effect.fn.Return<McpProtocolClassification, unknown> {
 	const {
 		CLIENT_CAPABILITIES_META_KEY,
 		CLIENT_INFO_META_KEY,
 		PROTOCOL_VERSION_META_KEY,
 		isLegacyRequest,
-	} = await loadMcpServerModule()
-	let parsedBody: unknown
-	let hasParsedBody = false
-	if (request.method === 'POST') {
-		try {
-			parsedBody = await request.clone().json()
-			hasParsedBody = true
-		} catch {
-			// Empty or invalid JSON classifies legacy; the lane handler owns
-			// the error response.
-			// Remove when: MCP protocol metrics show no 2025-era lane traffic.
-		}
-	}
-	const legacy = hasParsedBody
-		? await isLegacyRequest(request, parsedBody)
-		: await isLegacyRequest(request)
-	const lane: McpProtocolLane = legacy ? 'legacy' : 'modern'
+	} = yield* outbound('mcp.protocol.loadServer', loadMcpServerModule, {
+		timeout: 'Infinity',
+	}).pipe(Effect.mapError(outboundCause))
+	// Empty or invalid JSON classifies legacy; the lane handler owns
+	// the error response.
+	// Remove when: MCP protocol metrics show no 2025-era lane traffic.
+	const body =
+		request.method === 'POST'
+			? yield* outbound(
+					'mcp.protocol.parseBody',
+					() => request.clone().json<unknown>(),
+					{
+						timeout: 'Infinity',
+					},
+				).pipe(Effect.option)
+			: null
+	const hasParsedBody = body?._tag === 'Some'
+	const parsedBody = hasParsedBody ? body.value : undefined
+	const isLegacy = yield* outbound(
+		'mcp.protocol.isLegacyRequest',
+		() =>
+			hasParsedBody
+				? isLegacyRequest(request, parsedBody)
+				: isLegacyRequest(request),
+		{ timeout: 'Infinity' },
+	).pipe(Effect.mapError(outboundCause))
+	const lane: McpProtocolLane = isLegacy ? 'legacy' : 'modern'
 
 	if (request.method !== 'POST') {
 		return {
@@ -301,7 +320,7 @@ export async function classifyMcpProtocolRequest(
 		eventsSupport,
 		...(hasParsedBody ? { parsedBody } : {}),
 	}
-}
+})
 
 /**
  * Record one lane data point. Non-blocking, never throws, no-op without the
@@ -314,30 +333,33 @@ export function recordMcpProtocolEvent(
 		requestHost?: string
 	},
 ): void {
-	try {
-		env.MCP_PROTOCOL_EVENTS?.writeDataPoint({
-			// Indexed by lane so Analytics Engine sampling stays independent
-			// per lane and low-volume modern traffic is never drowned out.
-			indexes: [input.lane],
-			blobs: [
-				input.lane,
-				input.method,
-				input.protocolVersion,
-				input.clientName,
-				input.clientVersion,
-				input.userId ?? '',
-				// blob7: request host, so domain migrations can measure which
-				// users still connect through a legacy hostname.
-				// Permanent: saved MCP client configs keep pointing at legacy app hosts, so those hosts keep serving.
-				input.requestHost ?? '',
-				// blob8: package identity param on tools/call (kody_id vs
-				// package_id vs scoped name) for the public MCP param gate.
-				input.packageIdentityParam,
-				input.eventsSupport,
-			],
-			doubles: [1],
-		})
-	} catch (error) {
-		console.warn('mcp-protocol-event-failed', error)
+	const write = Result.try({
+		try: () =>
+			env.MCP_PROTOCOL_EVENTS?.writeDataPoint({
+				// Indexed by lane so Analytics Engine sampling stays independent
+				// per lane and low-volume modern traffic is never drowned out.
+				indexes: [input.lane],
+				blobs: [
+					input.lane,
+					input.method,
+					input.protocolVersion,
+					input.clientName,
+					input.clientVersion,
+					input.userId ?? '',
+					// blob7: request host, so domain migrations can measure which
+					// users still connect through a legacy hostname.
+					// Permanent: saved MCP client configs keep pointing at legacy app hosts, so those hosts keep serving.
+					input.requestHost ?? '',
+					// blob8: package identity param on tools/call (kody_id vs
+					// package_id vs scoped name) for the public MCP param gate.
+					input.packageIdentityParam,
+					input.eventsSupport,
+				],
+				doubles: [1],
+			}),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(write)) {
+		console.warn('mcp-protocol-event-failed', write.failure)
 	}
 }

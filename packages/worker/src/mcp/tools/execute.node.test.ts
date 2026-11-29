@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
@@ -24,6 +25,7 @@ import { createExecutorSandboxTimeoutMessage } from '#mcp/executor.ts'
 import type * as AccessControlModule from '#mcp/capabilities/access-control.ts'
 import type * as MemoryToolContextModule from './memory-tool-context.ts'
 import type * as CapabilityRegistryModule from '#mcp/capabilities/registry.ts'
+import type * as ObservabilityModule from '#mcp/observability.ts'
 import type * as RunRecordsServiceModule from '#worker/run-records/service.ts'
 import {
 	executeCallsPerMinutePerOrg,
@@ -141,7 +143,7 @@ const observabilityMock = vi.hoisted(() => ({
 }))
 
 vi.mock('#mcp/observability.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('#mcp/observability.ts')>()
+	const actual = await importOriginal<typeof ObservabilityModule>()
 	observabilityMock.logMcpEvent.mockImplementation(actual.logMcpEvent)
 	return { ...actual, logMcpEvent: observabilityMock.logMcpEvent }
 })
@@ -358,14 +360,16 @@ async function getExecuteRegistration(
 	mockModule.callerFeatureFlagEvaluationFailure.mockResolvedValue(null)
 	const registerTool = vi.fn()
 
-	await registerExecuteTool({
-		server: { registerTool } as never,
-		getEnv: vi.fn(() => stubEnv),
-		getCallerContext: vi.fn(() => callerContext),
-		requireDomain: vi.fn(),
-		getLoopbackExports: vi.fn(),
-		...agentExtras,
-	} as never)
+	await runEdge(
+		registerExecuteTool({
+			server: { registerTool } as never,
+			getEnv: vi.fn(() => stubEnv),
+			getCallerContext: vi.fn(() => callerContext),
+			requireDomain: vi.fn(),
+			getLoopbackExports: vi.fn(),
+			...agentExtras,
+		} as never),
+	)
 
 	expect(registerTool).toHaveBeenCalledTimes(1)
 	return registerTool.mock.calls[0] as [

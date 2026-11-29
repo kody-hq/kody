@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import {
 	isPackageAppHostNonLeafFirstSegment,
 	packageAppHostLegacyMountSegment,
@@ -53,11 +54,10 @@ export type PackageIdentitySearchResolution =
 	  }
 
 function safelyDecodePathSegment(value: string) {
-	try {
-		return decodeURIComponent(value)
-	} catch {
-		return null
-	}
+	return Result.getOrElse(
+		Result.try(() => decodeURIComponent(value)),
+		() => null,
+	)
 }
 
 function parsePackageUrl(input: {
@@ -72,12 +72,9 @@ function parsePackageUrl(input: {
 		input.query.startsWith('//')
 	if (!looksLikeUrl) return { kind: 'not-package-identity' }
 
-	let baseUrl: URL
-	let url: URL
-	try {
-		baseUrl = new URL(input.baseUrl)
-		url = new URL(input.query, baseUrl)
-	} catch {
+	const baseUrl = URL.parse(input.baseUrl)
+	const url = baseUrl && URL.parse(input.query, baseUrl)
+	if (!baseUrl || !url) {
 		return input.query.includes('/packages/')
 			? { kind: 'invalid-package-identity' }
 			: { kind: 'not-package-identity' }
@@ -181,12 +178,10 @@ function listSearchPackageAppOrigins(input: {
 }) {
 	const origins: Array<string> = []
 	if (input.packageAppBaseUrl) {
-		try {
-			origins.push(new URL(input.packageAppBaseUrl).origin)
-		} catch {
-			// Invalid configured origin is ignored here; callers that need a
-			// production failure already go through getPackageAppOriginConfigurationError.
-		}
+		// Invalid configured origin is ignored here; callers that need a
+		// production failure already go through getPackageAppOriginConfigurationError.
+		const origin = URL.parse(input.packageAppBaseUrl)?.origin
+		if (origin) origins.push(origin)
 	}
 	for (const hostname of parseLegacyHosts(input.packageAppLegacyHosts)) {
 		const origin = `https://${hostname}`

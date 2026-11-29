@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AccessControlModule from '#mcp/capabilities/access-control.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
@@ -72,16 +73,18 @@ function createEnv(admitExecuteCall: AdmitExecuteCall) {
 async function executeWithAdmission(admitExecuteCall: AdmitExecuteCall) {
 	const email = 'execute-admission@example.com'
 	const registerTool = vi.fn()
-	await registerExecuteTool({
-		server: { registerTool } as never,
-		getEnv: () => createEnv(admitExecuteCall),
-		getCallerContext: () => ({
-			baseUrl: 'https://example.com',
-			user: { userId: testStableUserIdFromEmail(email), email },
-		}),
-		requireDomain: vi.fn(),
-		getLoopbackExports: vi.fn(),
-	} as never)
+	await runEdge(
+		registerExecuteTool({
+			server: { registerTool } as never,
+			getEnv: () => createEnv(admitExecuteCall),
+			getCallerContext: () => ({
+				baseUrl: 'https://example.com',
+				user: { userId: testStableUserIdFromEmail(email), email },
+			}),
+			requireDomain: vi.fn(),
+			getLoopbackExports: vi.fn(),
+		} as never),
+	)
 	const handler = registerTool.mock.calls[0]?.[2] as (input: {
 		code: string
 		conversationId: string

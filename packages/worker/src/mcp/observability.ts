@@ -1,4 +1,7 @@
 import * as Sentry from '@sentry/cloudflare'
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+import * as Result from 'effect/Result'
 import { isWalletGuardLimitError } from '#worker/wallet-guard/enforce.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
@@ -332,7 +335,7 @@ function reportMcpFailureToSentry(
 	payload: McpObservabilityPayload,
 	cause?: unknown,
 ) {
-	try {
+	Result.try(() => {
 		if (isCallerFailure(payload, cause)) return
 		if (!Sentry.isInitialized()) return
 		const client = Sentry.getClient()
@@ -381,23 +384,26 @@ function reportMcpFailureToSentry(
 				)
 			}
 		})
-	} catch {
-		// Never let observability break MCP execution.
-	}
+	})
 }
 
 export function logMcpEvent(event: LogMcpEventInput) {
 	const { cause, ...rest } = event
-	try {
+	const logged = Result.try(() => {
 		const payload: McpObservabilityPayload = {
 			...rest,
-			timestamp: event.timestamp ?? new Date().toISOString(),
+			timestamp:
+				event.timestamp ??
+				new Date(
+					Context.get(Context.empty(), Clock.Clock).currentTimeMillisUnsafe(),
+				).toISOString(),
 		}
 		console.info('mcp-event', JSON.stringify(payload))
 		if (payload.outcome === 'failure') {
 			reportMcpFailureToSentry(payload, cause)
 		}
-	} catch (error) {
-		console.warn('mcp-event-failed', error)
+	})
+	if (Result.isFailure(logged)) {
+		console.warn('mcp-event-failed', logged.failure)
 	}
 }

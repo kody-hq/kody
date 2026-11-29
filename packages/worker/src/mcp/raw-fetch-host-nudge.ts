@@ -34,11 +34,7 @@ export type RawFetchHostSink = {
  * parsed hostname, so a successfully parsed hostname is always literal.
  */
 export function readLiteralRequestHostname(url: string) {
-	try {
-		return new URL(url).hostname
-	} catch {
-		return ''
-	}
+	return URL.parse(url)?.hostname ?? ''
 }
 
 export function createRawFetchHostSink() {

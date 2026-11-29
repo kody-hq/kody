@@ -1,3 +1,4 @@
+// effect-migration: blocked audit tests invoke this through Promise callers outside S05
 import { logAuditEvent } from '#worker/audit-log.ts'
 
 /**

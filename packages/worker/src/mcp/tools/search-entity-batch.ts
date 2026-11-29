@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import {
 	escapeMarkdownText,
 	formatMarkdownInlineCode,
@@ -67,19 +68,22 @@ export function buildEntityBatchResponse<TDetail>(input: {
 }) {
 	const items = input.entries.map((entry) => {
 		if (!entry.ok) return { ...entry, formatted: null }
-		try {
+		const formatted = Result.try(() =>
+			input.format(entry.detail, { omitSharedMetadata: false }),
+		)
+		if (Result.isSuccess(formatted)) {
 			return {
 				...entry,
-				formatted: input.format(entry.detail, { omitSharedMetadata: false }),
+				formatted: formatted.success,
 			}
-		} catch (cause) {
-			return {
-				ok: false as const,
-				entityRef: entry.entityRef,
-				error: cause instanceof Error ? cause.message : String(cause),
-				formatCause: cause,
-				formatted: null,
-			}
+		}
+		const cause = formatted.failure
+		return {
+			ok: false as const,
+			entityRef: entry.entityRef,
+			error: cause instanceof Error ? cause.message : String(cause),
+			formatCause: cause,
+			formatted: null,
 		}
 	})
 

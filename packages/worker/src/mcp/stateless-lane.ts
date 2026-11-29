@@ -1,3 +1,5 @@
+// effect-edge: stateless MCP SDK server factory callback
+// effect-migration: blocked request dispatch still uses the Promise-based inbound async context
 /**
  * Stateless `/mcp` lane for protocol revision 2026-07-28.
  *
@@ -17,10 +19,13 @@
  */
 
 import type { exports as workerExports } from 'cloudflare:workers'
+import * as Effect from 'effect/Effect'
 import { invariant } from '@epic-web/invariant'
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { assembleMcpServerInstructionsForCaller } from './assemble-mcp-server-instructions.ts'
 import { registerTools } from './register-tools.ts'
 import { registerPackageSkillsExtensionWhenEnabled } from './skills/register-package-skills.ts'
@@ -51,39 +56,49 @@ export async function handleStatelessMcpRequest(input: {
 }): Promise<Response> {
 	const { request, env, ctx, callerContext } = input
 	const handler = createMcpHandler(
-		async () => {
-			// `server/discover` is the only modern method that returns server
-			// metadata, so instruction assembly stays off the tools/call hot
-			// path. Modern Streamable HTTP requires the Mcp-Method header, and
-			// the SDK rejects header/body mismatches.
-			const instructions =
-				request.headers.get('Mcp-Method') === 'server/discover'
-					? await assembleMcpServerInstructionsForCaller({
+		() =>
+			runEdge(
+				Effect.gen(function* () {
+					// `server/discover` is the only modern method that returns server
+					// metadata, so instruction assembly stays off the tools/call hot
+					// path. Modern Streamable HTTP requires the Mcp-Method header, and
+					// the SDK rejects header/body mismatches.
+					const instructions =
+						request.headers.get('Mcp-Method') === 'server/discover'
+							? yield* assembleMcpServerInstructionsForCaller({
+									env,
+									callerContext,
+								})
+							: undefined
+					const server = new McpServer(buildKodyMcpServerInfo(), {
+						...(instructions ? { instructions } : {}),
+						jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
+					})
+					yield* registerTools(
+						createStatelessRegistrationAgent({
+							server,
+							env,
+							ctx,
+							callerContext,
+						}),
+					)
+					registerPackageSkillsExtensionWhenEnabled({
+						server,
+						env,
+						callerContext,
+						parsedBody: input.parsedBody,
+					})
+					yield* legacy('registerMcpEvents', () =>
+						registerMcpEvents({
+							server,
 							env,
 							callerContext,
-						})
-					: undefined
-			const server = new McpServer(buildKodyMcpServerInfo(), {
-				...(instructions ? { instructions } : {}),
-				jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
-			})
-			await registerTools(
-				createStatelessRegistrationAgent({ server, env, ctx, callerContext }),
-			)
-			registerPackageSkillsExtensionWhenEnabled({
-				server,
-				env,
-				callerContext,
-				parsedBody: input.parsedBody,
-			})
-			await registerMcpEvents({
-				server,
-				env,
-				callerContext,
-				oauthClientId: input.oauthClientId ?? null,
-			})
-			return server
-		},
+							oauthClientId: input.oauthClientId ?? null,
+						}),
+					)
+					return server
+				}),
+			),
 		{
 			// The Durable Object McpAgent lane owns 2025-era traffic (sessions,
 			// SSE streams, resumability); rejecting legacy here keeps exactly

@@ -1,3 +1,4 @@
+// effect-edge: host provider callbacks invoked by the sandbox RPC dispatcher
 /**
  * Per-evaluate host counters for Durable Object reset retry.
  *
@@ -9,6 +10,8 @@
  */
 
 import * as Sentry from '@sentry/cloudflare'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 
 export const hostSideEffectProviderName = '__kodyHostSideEffects'
 
@@ -57,9 +60,8 @@ export function createHostSideEffectProvider(
 	return {
 		name: hostSideEffectProviderName,
 		fns: {
-			recordFetch: async () => {
-				sideEffects.recordFetchAttempt()
-			},
+			recordFetch: () =>
+				runEdge(Effect.sync(() => sideEffects.recordFetchAttempt())),
 		},
 	}
 }

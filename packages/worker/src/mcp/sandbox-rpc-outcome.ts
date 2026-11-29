@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { withLanding } from '#mcp/secrets/echo-redaction.ts'
 
 /**
@@ -31,11 +32,11 @@ function serializeGatewayError(error: unknown): SerializedGatewayError {
 		if (key === 'name' || key === 'message' || key === 'stack') continue
 		props[key] = value
 	}
-	try {
-		JSON.stringify(props)
-		return { name: error.name, message: error.message, props }
-	} catch {
-		return { name: error.name, message: error.message, props: {} }
+	const serialized = Result.try(() => JSON.stringify(props))
+	return {
+		name: error.name,
+		message: error.message,
+		props: Result.isSuccess(serialized) ? props : {},
 	}
 }
 
