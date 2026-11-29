@@ -377,16 +377,6 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		.first<{ published_by_person_id: string | null }>()
 	const publisherId = row?.published_by_person_id?.trim()
 	if (!publisherId) return { status: 'unavailable' }
-	// Outside the rollout the app does not act through its profile.
-	if (
-		!(await isPackageAppProfileEnabled({
-			db,
-			orgId: input.orgId,
-			publisherId,
-		}))
-	) {
-		return { status: 'skipped' }
-	}
 	const profile = await loadPackageAppProfile({
 		db,
 		orgId: input.orgId,
