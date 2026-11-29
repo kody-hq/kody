@@ -258,7 +258,7 @@ const bindAnyHostJwt = Effect.fn('jwt-sign.bindAnyHostJwt')(function* (input: {
 	unknown
 > {
 	const { env, caller } = input
-	if (!jwtSignMayFillAnyHost(yield* Clock.currentTimeMillis)) {
+	if (!(yield* jwtSignMayFillAnyHost())) {
 		const host = yield* inferJwtSignSendToHost({ env, caller })
 		const domain = host ? sealedTokenDomainForUrl(`https://${host}`) : null
 		if (!host || !domain) {
