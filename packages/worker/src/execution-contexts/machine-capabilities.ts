@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 
 /**
@@ -26,31 +30,38 @@ export type MachineCapabilityRow = {
 	removed_at: string | null
 }
 
-export async function getMachineCapability(db: D1Database, id: string) {
-	return await db
-		.prepare(`SELECT * FROM machine_capabilities WHERE id = ?`)
-		.bind(id)
-		.first<MachineCapabilityRow>()
-}
+export const getMachineCapability = Effect.fn(
+	'machine-capabilities.getMachineCapability',
+)(function* (db: D1Database, id: string) {
+	return yield* d1('machine-capabilities.getMachineCapability.first', () =>
+		db
+			.prepare(`SELECT * FROM machine_capabilities WHERE id = ?`)
+			.bind(id)
+			.first<MachineCapabilityRow>(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /** Orgs holding a live grant on one of a context's capabilities. */
-export async function listMachineCapabilityGrantOrgIds(
-	db: D1Database,
-	contextId: string,
-) {
-	const result = await db
-		.prepare(
-			`SELECT DISTINCT org_id FROM grants
+export const listMachineCapabilityGrantOrgIds = Effect.fn(
+	'machine-capabilities.listMachineCapabilityGrantOrgIds',
+)(function* (db: D1Database, contextId: string) {
+	const result = yield* d1(
+		'machine-capabilities.listMachineCapabilityGrantOrgIds.all',
+		() =>
+			db
+				.prepare(
+					`SELECT DISTINCT org_id FROM grants
 			 WHERE resource_type = 'machine_capability'
 			   AND deleted_at IS NULL
 			   AND resource_id IN (
 				SELECT id FROM machine_capabilities WHERE context_id = ?
 			   )`,
-		)
-		.bind(contextId)
-		.all<{ org_id: string }>()
+				)
+				.bind(contextId)
+				.all<{ org_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.results.map((row) => row.org_id)
-}
+})
 
 /** The kinds a machine defines in its local policy and reports to Kody. */
 export const machineCapabilityUsePermission = 'machine_capability:use' as const
@@ -63,12 +74,14 @@ export const shellCapabilityName = 'shell'
  * on. It outlives turning them off, so a package list the operator set still
  * holds when they come back on.
  */
-export async function ensureShellCapability(
+export const ensureShellCapability = Effect.fn(
+	'machine-capabilities.ensureShellCapability',
+)(function* (
 	db: D1Database,
 	context: { id: string; org_id: string; operator_user_id: string },
 ) {
-	await ensureSwitchCapability(db, context, 'shell', shellCapabilityName)
-}
+	yield* ensureSwitchCapability(db, context, 'shell', shellCapabilityName)
+})
 
 /**
  * The name of the machine wide local network switch's `lan` entry on every
@@ -84,47 +97,53 @@ const networkCapabilityDescription =
  * egress is set to public-and-lan, and outlives turning it off, like the
  * shell's.
  */
-export async function ensureNetworkCapability(
+export const ensureNetworkCapability = Effect.fn(
+	'machine-capabilities.ensureNetworkCapability',
+)(function* (
 	db: D1Database,
 	context: { id: string; org_id: string; operator_user_id: string },
 ) {
-	await ensureSwitchCapability(
+	yield* ensureSwitchCapability(
 		db,
 		context,
 		'lan',
 		networkCapabilityName,
 		networkCapabilityDescription,
 	)
-}
+})
 
-async function ensureSwitchCapability(
+const ensureSwitchCapability = Effect.fn(
+	'machine-capabilities.ensureSwitchCapability',
+)(function* (
 	db: D1Database,
 	context: { id: string; org_id: string; operator_user_id: string },
 	kind: 'shell' | 'lan',
 	name: string,
 	description = '',
 ) {
-	const now = new Date().toISOString()
-	await db
-		.prepare(
-			`INSERT INTO machine_capabilities (
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('machine-capabilities.ensureSwitchCapability.run', () =>
+		db
+			.prepare(
+				`INSERT INTO machine_capabilities (
 				id, context_id, org_id, operator_user_id, kind, name, description, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (context_id, kind, name) DO NOTHING`,
-		)
-		.bind(
-			`mcap_${crypto.randomUUID()}`,
-			context.id,
-			context.org_id,
-			context.operator_user_id,
-			kind,
-			name,
-			description,
-			now,
-			now,
-		)
-		.run()
-}
+			)
+			.bind(
+				`mcap_${crypto.randomUUID()}`,
+				context.id,
+				context.org_id,
+				context.operator_user_id,
+				kind,
+				name,
+				description,
+				now,
+				now,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 export const machineDefinedCapabilityKinds = ['command', 'lan', 'fs'] as const
 
@@ -191,32 +210,37 @@ export function parseMachineDefinedCapabilities(
 	return parsed
 }
 
-export async function listMachineDefinedCapabilities(
-	db: D1Database,
-	contextId: string,
-) {
-	const result = await db
-		.prepare(
-			`SELECT * FROM machine_capabilities
+export const listMachineDefinedCapabilities = Effect.fn(
+	'machine-capabilities.listMachineDefinedCapabilities',
+)(function* (db: D1Database, contextId: string) {
+	const result = yield* d1(
+		'machine-capabilities.listMachineDefinedCapabilities.all',
+		() =>
+			db
+				.prepare(
+					`SELECT * FROM machine_capabilities
 			 WHERE context_id = ? AND removed_at IS NULL AND kind IN ('command', 'lan', 'fs') AND name != '*'
 			 ORDER BY kind, name`,
-		)
-		.bind(contextId)
-		.all<MachineCapabilityRow>()
+				)
+				.bind(contextId)
+				.all<MachineCapabilityRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.results
-}
+})
 
 /**
  * Makes Kody's rows match what the machine defines now. A capability the
  * machine dropped is marked removed, and its grants and package list go with
  * it, so defining the same name again later starts with nobody allowed.
  */
-export async function syncMachineDefinedCapabilities(
+export const syncMachineDefinedCapabilities = Effect.fn(
+	'machine-capabilities.syncMachineDefinedCapabilities',
+)(function* (
 	db: D1Database,
 	context: { id: string; org_id: string; operator_user_id: string },
 	defined: ReadonlyArray<MachineDefinedCapability>,
 ) {
-	const current = await listMachineDefinedCapabilities(db, context.id)
+	const current = yield* listMachineDefinedCapabilities(db, context.id)
 	const keyOf = (entry: { kind: string; name: string }) =>
 		`${entry.kind}:${entry.name}`
 	const currentByKey = new Map(current.map((row) => [keyOf(row), row]))
@@ -240,7 +264,7 @@ export async function syncMachineDefinedCapabilities(
 	}
 	if (added.length + changed.length + removed.length === 0) return result
 
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	// Removal is decided inside the batch from the reported set, not from the
 	// read above, so the last of two reports that overlap wins as a whole. One
 	// JSON parameter also keeps a large set under D1's parameter limit.
@@ -248,38 +272,41 @@ export async function syncMachineDefinedCapabilities(
 		WHERE context_id = ? AND removed_at IS NULL AND kind IN ('command', 'lan', 'fs') AND name != '*'
 		  AND kind || ':' || name NOT IN (SELECT value FROM json_each(?))`
 	const reportedKeys = JSON.stringify([...definedKeys])
-	const grantOrgs = (
-		await db
-			.prepare(
-				`SELECT DISTINCT org_id FROM grants
-				 WHERE resource_type = 'machine_capability'
-				   AND deleted_at IS NULL
-				   AND resource_id IN (${droppedIdsSql})`,
-			)
-			.bind(context.id, reportedKeys)
-			.all<{ org_id: string }>()
-	).results.map((row) => row.org_id)
-	await db.batch([
-		db
-			.prepare(
-				`UPDATE grants SET deleted_at = ?, updated_at = ?
-				 WHERE resource_type = 'machine_capability'
-				   AND deleted_at IS NULL
-				   AND resource_id IN (${droppedIdsSql})`,
-			)
-			.bind(now, now, context.id, reportedKeys),
-		...grantOrgs.map((orgId) => bumpAccessEpochStatement(db, orgId)),
-		db
-			.prepare(
-				`UPDATE machine_capabilities
-				 SET removed_at = ?, updated_at = ?, allowed_packages_json = '[]'
-				 WHERE id IN (${droppedIdsSql})`,
-			)
-			.bind(now, now, context.id, reportedKeys),
-		...[...added, ...changed].map((entry) =>
+	const grantOrgs = (yield* d1(
+		'machine-capabilities.syncMachineDefinedCapabilities.all',
+		() =>
 			db
 				.prepare(
-					`INSERT INTO machine_capabilities (
+					`SELECT DISTINCT org_id FROM grants
+				 WHERE resource_type = 'machine_capability'
+				   AND deleted_at IS NULL
+				   AND resource_id IN (${droppedIdsSql})`,
+				)
+				.bind(context.id, reportedKeys)
+				.all<{ org_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))).results.map((row) => row.org_id)
+	yield* d1('machine-capabilities.syncMachineDefinedCapabilities.batch', () =>
+		db.batch([
+			db
+				.prepare(
+					`UPDATE grants SET deleted_at = ?, updated_at = ?
+				 WHERE resource_type = 'machine_capability'
+				   AND deleted_at IS NULL
+				   AND resource_id IN (${droppedIdsSql})`,
+				)
+				.bind(now, now, context.id, reportedKeys),
+			...grantOrgs.map((orgId) => bumpAccessEpochStatement(db, orgId)),
+			db
+				.prepare(
+					`UPDATE machine_capabilities
+				 SET removed_at = ?, updated_at = ?, allowed_packages_json = '[]'
+				 WHERE id IN (${droppedIdsSql})`,
+				)
+				.bind(now, now, context.id, reportedKeys),
+			...[...added, ...changed].map((entry) =>
+				db
+					.prepare(
+						`INSERT INTO machine_capabilities (
 						id, context_id, org_id, operator_user_id, kind, name,
 						description, summary_json, created_at, updated_at
 					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -288,20 +315,21 @@ export async function syncMachineDefinedCapabilities(
 						summary_json = excluded.summary_json,
 						updated_at = excluded.updated_at,
 						removed_at = NULL`,
-				)
-				.bind(
-					`mcap_${crypto.randomUUID()}`,
-					context.id,
-					context.org_id,
-					context.operator_user_id,
-					entry.kind,
-					entry.name,
-					entry.description,
-					JSON.stringify(entry.summary),
-					now,
-					now,
-				),
-		),
-	])
+					)
+					.bind(
+						`mcap_${crypto.randomUUID()}`,
+						context.id,
+						context.org_id,
+						context.operator_user_id,
+						entry.kind,
+						entry.name,
+						entry.description,
+						JSON.stringify(entry.summary),
+						now,
+						now,
+					),
+			),
+		]),
+	).pipe(Effect.mapError(outboundCause))
 	return result
-}
+})

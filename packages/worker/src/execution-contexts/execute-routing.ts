@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ecpMaxChainContexts } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { z } from 'zod'
 import type { CredentialCallMap } from '#worker/credentials/credential-call-map.ts'
@@ -58,7 +60,9 @@ function asksForRouting(args: ExecuteRoutingArgs) {
  * the flag is off (and no routing field was sent), or there is no person
  * or run record to route for.
  */
-export async function routeExecuteForCaller(input: {
+export const routeExecuteForCaller = Effect.fn(
+	'execute-routing.routeExecuteForCaller',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	args: ExecuteRoutingArgs
@@ -73,23 +77,29 @@ export async function routeExecuteForCaller(input: {
 }) {
 	if (!input.enabled) {
 		if (asksForRouting(input.args)) {
-			throw new ExecutionContextError({
-				status: 403,
-				code: 'feature_disabled',
-				message:
-					'context, chain, fallback and requires need the execution-contexts feature flag, which is off for this account. Remove them to run on Kody cloud.',
-			})
+			return yield* Effect.fail(
+				new ExecutionContextError({
+					status: 403,
+					code: 'feature_disabled',
+					message:
+						'context, chain, fallback and requires need the execution-contexts feature flag, which is off for this account. Remove them to run on Kody cloud.',
+				}),
+			)
 		}
 		return null
 	}
 	const request = input.callerContext.request
-	if (!request?.actor || !input.runRecord) {
+	const actor = request?.actor
+	const runRecord = input.runRecord
+	if (!request || !actor || !runRecord) {
 		if (asksForRouting(input.args)) {
-			throw new ExecutionContextError({
-				status: 401,
-				code: 'insufficient_scope',
-				message: 'Running on an execution context needs a signed-in person.',
-			})
+			return yield* Effect.fail(
+				new ExecutionContextError({
+					status: 401,
+					code: 'insufficient_scope',
+					message: 'Running on an execution context needs a signed-in person.',
+				}),
+			)
 		}
 		return null
 	}
@@ -98,29 +108,35 @@ export async function routeExecuteForCaller(input: {
 		// cloud, so it cannot re-enter the busy context it came from.
 		return null
 	}
-	return routeExecute({
-		env: input.env,
-		request: {
-			userId: request.actor.userId,
-			handle: request.actor.username ?? null,
-			orgId: request.org.id,
-			orgSlug: request.org.slug ?? null,
-			scopes: (request.credential.scopes as Array<string> | null) ?? null,
-			credentialKind: request.credential.kind,
-			profileAccess: request.credential.profileId
-				? await computeEffectivePermissions({ env: input.env, request })
-				: null,
-			profileId: request.credential.profileId ?? null,
-		},
-		args: input.args,
-		runId: input.runRecord.id,
-		runRecord: input.runRecord,
-		code: input.code,
-		params: input.params,
-		conversationId: input.conversationId,
-		credentials: input.credentials,
-		apiUrl: input.callerContext.baseUrl,
-		waitMs: input.waitMs,
-		signal: input.signal,
+	return yield* Effect.gen(function* () {
+		const argument1 = {
+			env: input.env,
+			request: {
+				userId: actor.userId,
+				handle: actor.username ?? null,
+				orgId: request.org.id,
+				orgSlug: request.org.slug ?? null,
+				scopes: (request.credential.scopes as Array<string> | null) ?? null,
+				credentialKind: request.credential.kind,
+				profileAccess: request.credential.profileId
+					? yield* legacy(
+							'execute-routing.routeExecuteForCaller.computeEffectivePermissions',
+							() => computeEffectivePermissions({ env: input.env, request }),
+						)
+					: null,
+				profileId: request.credential.profileId ?? null,
+			},
+			args: input.args,
+			runId: runRecord.id,
+			runRecord,
+			code: input.code,
+			params: input.params,
+			conversationId: input.conversationId,
+			credentials: input.credentials,
+			apiUrl: input.callerContext.baseUrl,
+			waitMs: input.waitMs,
+			signal: input.signal,
+		}
+		return yield* routeExecute(argument1)
 	})
-}
+})

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -28,8 +30,22 @@ const renewClaimedJobRow = vi.fn()
 const claimRunRecord = vi.fn()
 const upsertJobRunObservability = vi.fn()
 const getJobRunObservability = vi.fn()
-const finishRunRecord = vi.fn<typeof RunRecordsServiceModule.finishRunRecord>()
-const listRunRecords = vi.fn<typeof RunRecordsServiceModule.listRunRecords>()
+const finishRunRecord =
+	vi.fn<
+		(
+			...args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>
+		) => Promise<
+			Effect.Success<ReturnType<typeof RunRecordsServiceModule.finishRunRecord>>
+		>
+	>()
+const listRunRecords =
+	vi.fn<
+		(
+			...args: Parameters<typeof RunRecordsServiceModule.listRunRecords>
+		) => Promise<
+			Effect.Success<ReturnType<typeof RunRecordsServiceModule.listRunRecords>>
+		>
+	>()
 const getEntitySourceByIdForUser = vi.fn()
 const getSavedPackageById = vi.fn()
 
@@ -55,7 +71,11 @@ const notifyOwnersOfJobAutoDisabled = vi.fn(async () => ({
 
 vi.mock('./job-auto-disabled-notice.ts', () => ({
 	notifyOwnersOfJobAutoDisabled: (...args: Array<unknown>) =>
-		notifyOwnersOfJobAutoDisabled(...(args as [])),
+		Effect.tryPromise({
+			try: () =>
+				Promise.resolve(notifyOwnersOfJobAutoDisabled(...(args as []))),
+			catch: (cause) => cause,
+		}),
 }))
 
 vi.mock('#worker/enablements/run-gate.ts', () => ({
@@ -99,19 +119,38 @@ vi.mock('#worker/run-records/service.ts', async (importOriginal) => {
 	return {
 		...actual,
 		claimRunRecord: (...args: Array<unknown>) =>
-			claimRunRecord(...(args as [never])),
+			Effect.tryPromise({
+				try: () => Promise.resolve(claimRunRecord(...(args as [never]))),
+				catch: (cause) => cause,
+			}),
 		upsertJobRunObservability: (...args: Array<unknown>) =>
-			upsertJobRunObservability(...(args as [never])),
+			Effect.tryPromise({
+				try: () =>
+					Promise.resolve(upsertJobRunObservability(...(args as [never]))),
+				catch: (cause) => cause,
+			}),
 		getJobRunObservability: (...args: Array<unknown>) =>
-			getJobRunObservability(...(args as [never])),
-		abandonRunRecord: vi.fn(),
+			Effect.tryPromise({
+				try: () =>
+					Promise.resolve(getJobRunObservability(...(args as [never]))),
+				catch: (cause) => cause,
+			}),
+		abandonRunRecord: vi.fn(() => Effect.succeed(undefined)),
 		finishRunRecord: (
 			...args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>
-		) => finishRunRecord(...args),
-		getRunRecord: vi.fn(),
+		) =>
+			Effect.tryPromise({
+				try: () => finishRunRecord(...args),
+				catch: (cause) => cause,
+			}),
+		getRunRecord: vi.fn(() => Effect.succeed(undefined)),
 		listRunRecords: (
 			...args: Parameters<typeof RunRecordsServiceModule.listRunRecords>
-		) => listRunRecords(...args),
+		) =>
+			Effect.tryPromise({
+				try: () => listRunRecords(...args),
+				catch: (cause) => cause,
+			}),
 	}
 })
 
@@ -253,11 +292,13 @@ function seedDueClaim(
 }
 
 function runDue(userId: string) {
-	return runDueJobsForUser({
-		env: { APP_DB: {} } as Env,
-		userId: ownerIdFromStored(userId),
-		now,
-	})
+	return runEdge(
+		runDueJobsForUser({
+			env: { APP_DB: {} } as Env,
+			userId: ownerIdFromStored(userId),
+			now,
+		}),
+	)
 }
 
 const fencedOutcome = {
@@ -512,8 +553,8 @@ test('a recurring job the scheduler turns off tells the owners why', async () =>
 	)
 	await runDue(healthy.userId)
 	expect(
-		(finalizeClaimedJobRow.mock.calls[0]?.[0] as { job: JobRecord }).job
-			.enabled,
+		(finalizeClaimedJobRow.mock.calls[0]?.[0] as { job: JobRecord } | undefined)
+			?.job.enabled,
 	).toBe(true)
 	expect(notifyOwnersOfJobAutoDisabled).not.toHaveBeenCalled()
 })
@@ -645,11 +686,13 @@ test('a no-enablement skip retries instead of advancing when RunLog upsert fails
 	seedDueClaim(recurring)
 	const runLogEnv = { APP_DB: {}, RUN_LOG: {} } as Env
 	await expect(
-		runDueJobsForUser({
-			env: runLogEnv,
-			userId: recurring.userId,
-			now,
-		}),
+		runEdge(
+			runDueJobsForUser({
+				env: runLogEnv,
+				userId: recurring.userId,
+				now,
+			}),
+		),
 	).resolves.toMatchObject({
 		dueJobCount: 1,
 		successCount: 0,
@@ -932,11 +975,13 @@ test('settleHungDueJobsForUser finishes stranded claimed jobs after a hung HOST 
 	upsertJobRunObservability.mockResolvedValue(null)
 
 	await expect(
-		settleHungDueJobsForUser({
-			env: { APP_DB: {} } as Env,
-			userId: record.userId,
-			now,
-		}),
+		runEdge(
+			settleHungDueJobsForUser({
+				env: { APP_DB: {} } as Env,
+				userId: record.userId,
+				now,
+			}),
+		),
 	).resolves.toEqual({
 		settledCount: 1,
 		jobOutcomes: [
@@ -988,11 +1033,13 @@ test('settleHungDueJobsForUser skips claim finalize when listing running runs fa
 	consoleWarn.mockImplementation(() => {})
 
 	await expect(
-		settleHungDueJobsForUser({
-			env: { APP_DB: {} } as Env,
-			userId: record.userId,
-			now,
-		}),
+		runEdge(
+			settleHungDueJobsForUser({
+				env: { APP_DB: {} } as Env,
+				userId: record.userId,
+				now,
+			}),
+		),
 	).resolves.toEqual({
 		settledCount: 0,
 		jobOutcomes: [],
@@ -1055,11 +1102,13 @@ test('settleHungDueJobsForUser skips claim finalize when finishing a running run
 	upsertJobRunObservability.mockClear()
 
 	await expect(
-		settleHungDueJobsForUser({
-			env: { APP_DB: {} } as Env,
-			userId: record.userId,
-			now,
-		}),
+		runEdge(
+			settleHungDueJobsForUser({
+				env: { APP_DB: {} } as Env,
+				userId: record.userId,
+				now,
+			}),
+		),
 	).resolves.toEqual({
 		settledCount: 0,
 		jobOutcomes: [],
@@ -1153,11 +1202,13 @@ test('settleHungDueJobsForUser pages through running runs before finalizing', as
 		})
 
 	await expect(
-		settleHungDueJobsForUser({
-			env: { APP_DB: {} } as Env,
-			userId: record.userId,
-			now,
-		}),
+		runEdge(
+			settleHungDueJobsForUser({
+				env: { APP_DB: {} } as Env,
+				userId: record.userId,
+				now,
+			}),
+		),
 	).resolves.toEqual({
 		settledCount: 1,
 		jobOutcomes: [

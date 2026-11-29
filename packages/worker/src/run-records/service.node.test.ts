@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -45,7 +47,14 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./package-subscriptions.ts', () => ({
-	dispatchRunErrorSubscriptionEvents: mocks.dispatchRunErrorSubscriptionEvents,
+	dispatchRunErrorSubscriptionEvents: (
+		...args: Parameters<typeof mocks.dispatchRunErrorSubscriptionEvents>
+	) =>
+		Effect.tryPromise({
+			try: () =>
+				Promise.resolve(mocks.dispatchRunErrorSubscriptionEvents(...args)),
+			catch: (cause) => cause,
+		}),
 }))
 
 const {
@@ -92,13 +101,15 @@ test('finishRunRecord dispatches run.error.recorded only for persisted non-subsc
 	expect(errorHandle).not.toBeNull()
 	const timeoutError = new Error('Execution timed out after 2.5s')
 	timeoutError.name = 'TimeoutError'
-	await finishRunRecord({
-		env,
-		handle: errorHandle,
-		status: 'error',
-		logs: ['started context lookup'],
-		error: timeoutError,
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: errorHandle,
+			status: 'error',
+			logs: ['started context lookup'],
+			error: timeoutError,
+		}),
+	)
 	expect(mocks.finishRun).toHaveBeenCalledTimes(1)
 	expect(mocks.dispatchRunErrorSubscriptionEvents).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -130,11 +141,13 @@ test('finishRunRecord dispatches run.error.recorded only for persisted non-subsc
 		userId: ownerIdFromStored('user-1'),
 		context: { surface: 'job', name: 'ok', packageId: 'pkg-a' },
 	})
-	await finishRunRecord({
-		env,
-		handle: successHandle,
-		status: 'success',
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: successHandle,
+			status: 'success',
+		}),
+	)
 	expect(mocks.dispatchRunErrorSubscriptionEvents).not.toHaveBeenCalled()
 	expect(mocks.finishRun).toHaveBeenCalledTimes(2)
 
@@ -143,21 +156,25 @@ test('finishRunRecord dispatches run.error.recorded only for persisted non-subsc
 		userId: ownerIdFromStored('user-1'),
 		context: { surface: 'subscription', name: 'run.error.recorded' },
 	})
-	await finishRunRecord({
-		env,
-		handle: subscriptionHandle,
-		status: 'error',
-		error: new Error('handler failed'),
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: subscriptionHandle,
+			status: 'error',
+			error: new Error('handler failed'),
+		}),
+	)
 	expect(mocks.dispatchRunErrorSubscriptionEvents).not.toHaveBeenCalled()
 
-	await recordRunRecord({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		context: { surface: 'execute', name: 'adhoc' },
-		status: 'error',
-		error: new Error('execute failed'),
-	})
+	await runEdge(
+		recordRunRecord({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			context: { surface: 'execute', name: 'adhoc' },
+			status: 'error',
+			error: new Error('execute failed'),
+		}),
+	)
 	expect(mocks.dispatchRunErrorSubscriptionEvents).toHaveBeenCalledWith(
 		expect.objectContaining({
 			userId: ownerIdFromStored('user-1'),
@@ -182,12 +199,14 @@ test('finishRunRecord dispatches run.error.recorded only for persisted non-subsc
 		},
 	})
 	await expect(
-		finishRunRecord({
-			env,
-			handle: fencedHandle,
-			status: 'error',
-			error: new Error('late stranded error'),
-		}),
+		runEdge(
+			finishRunRecord({
+				env,
+				handle: fencedHandle,
+				status: 'error',
+				error: new Error('late stranded error'),
+			}),
+		),
 	).resolves.toBe(false)
 	expect(mocks.dispatchRunErrorSubscriptionEvents).not.toHaveBeenCalled()
 
@@ -199,23 +218,27 @@ test('finishRunRecord dispatches run.error.recorded only for persisted non-subsc
 		context: { surface: 'job', name: 'daily' },
 	})
 	await expect(
-		finishRunRecord({
-			env,
-			handle: rpcFailHandle,
-			status: 'error',
-			error: new Error('boom'),
-		}),
+		runEdge(
+			finishRunRecord({
+				env,
+				handle: rpcFailHandle,
+				status: 'error',
+				error: new Error('boom'),
+			}),
+		),
 	).resolves.toBe(false)
 	expect(mocks.dispatchRunErrorSubscriptionEvents).not.toHaveBeenCalled()
 
 	mocks.finishRun.mockRejectedValueOnce(new Error('do unavailable'))
 	await expect(
-		recordRunRecord({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			context: { surface: 'webhook', name: 'durable-hook' },
-			status: 'success',
-		}),
+		runEdge(
+			recordRunRecord({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				context: { surface: 'webhook', name: 'durable-hook' },
+				status: 'success',
+			}),
+		),
 	).resolves.toBeNull()
 
 	mocks.dispatchRunErrorSubscriptionEvents.mockRejectedValueOnce(
@@ -227,12 +250,14 @@ test('finishRunRecord dispatches run.error.recorded only for persisted non-subsc
 		context: { surface: 'webhook', name: 'hook' },
 	})
 	await expect(
-		finishRunRecord({
-			env,
-			handle: swallowHandle,
-			status: 'error',
-			error: new Error('boom'),
-		}),
+		runEdge(
+			finishRunRecord({
+				env,
+				handle: swallowHandle,
+				status: 'error',
+				error: new Error('boom'),
+			}),
+		),
 	).resolves.toBe(true)
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'run-error-subscription-dispatch-failed',
@@ -254,7 +279,9 @@ test('ensureRunRecordStarted reissues the running insert and swallows RPC failur
 	})
 	expect(handle).not.toBeNull()
 	mocks.startRun.mockClear()
-	await expect(ensureRunRecordStarted({ env, handle })).resolves.toBe(true)
+	await expect(runEdge(ensureRunRecordStarted({ env, handle }))).resolves.toBe(
+		true,
+	)
 	expect(mocks.startRun).toHaveBeenCalledTimes(1)
 	expect(mocks.startRun).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -267,14 +294,16 @@ test('ensureRunRecordStarted reissues the running insert and swallows RPC failur
 	)
 
 	mocks.startRun.mockRejectedValueOnce(new Error('do unavailable'))
-	await expect(ensureRunRecordStarted({ env, handle })).resolves.toBe(false)
+	await expect(runEdge(ensureRunRecordStarted({ env, handle }))).resolves.toBe(
+		false,
+	)
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'run-record-ensure-start-failed',
 		expect.any(Error),
 	)
-	await expect(ensureRunRecordStarted({ env, handle: null })).resolves.toBe(
-		false,
-	)
+	await expect(
+		runEdge(ensureRunRecordStarted({ env, handle: null })),
+	).resolves.toBe(false)
 })
 
 test('finishRunRecord awaits the terminal Durable Object write before scheduling side effects', async () => {
@@ -302,12 +331,14 @@ test('finishRunRecord awaits the terminal Durable Object write before scheduling
 	}
 
 	let settled = false
-	const finishing = finishRunRecord({
-		env,
-		handle,
-		status: 'success',
-		waitUntil,
-	}).then(() => {
+	const finishing = runEdge(
+		finishRunRecord({
+			env,
+			handle,
+			status: 'success',
+			waitUntil,
+		}),
+	).then(() => {
 		settled = true
 	})
 	await Promise.resolve()
@@ -324,16 +355,20 @@ test('activation reads never throw when RunLog is missing or RPC fails', async (
 	consoleWarn.mockImplementation(() => {})
 	const envWithoutBinding = {} as Env
 	await expect(
-		listPackageRunSuccesses({
-			env: envWithoutBinding,
-			userId: ownerIdFromStored('user-1'),
-		}),
+		runEdge(
+			listPackageRunSuccesses({
+				env: envWithoutBinding,
+				userId: ownerIdFromStored('user-1'),
+			}),
+		),
 	).resolves.toEqual([])
 	await expect(
-		listActivationMilestones({
-			env: envWithoutBinding,
-			userId: ownerIdFromStored('user-1'),
-		}),
+		runEdge(
+			listActivationMilestones({
+				env: envWithoutBinding,
+				userId: ownerIdFromStored('user-1'),
+			}),
+		),
 	).resolves.toEqual([])
 
 	mocks.listPackageRunSuccesses.mockRejectedValueOnce(
@@ -344,10 +379,14 @@ test('activation reads never throw when RunLog is missing or RPC fails', async (
 	)
 	const env = createEnv()
 	await expect(
-		listPackageRunSuccesses({ env, userId: ownerIdFromStored('user-1') }),
+		runEdge(
+			listPackageRunSuccesses({ env, userId: ownerIdFromStored('user-1') }),
+		),
 	).resolves.toEqual([])
 	await expect(
-		listActivationMilestones({ env, userId: ownerIdFromStored('user-1') }),
+		runEdge(
+			listActivationMilestones({ env, userId: ownerIdFromStored('user-1') }),
+		),
 	).resolves.toEqual([])
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'package-run-successes-list-failed',
@@ -361,14 +400,16 @@ test('activation reads never throw when RunLog is missing or RPC fails', async (
 
 test('listRunRecords normalizes since/until to UTC ISO before lexical RunLog compares', async () => {
 	mocks.listRuns.mockClear()
-	await listRunRecords({
-		env: createEnv(),
-		userId: ownerIdFromStored('user-1'),
-		filter: {
-			since: '2026-10-11T00:56:00-06:00',
-			until: '2026-10-12T04:00:00Z',
-		},
-	})
+	await runEdge(
+		listRunRecords({
+			env: createEnv(),
+			userId: ownerIdFromStored('user-1'),
+			filter: {
+				since: '2026-10-11T00:56:00-06:00',
+				until: '2026-10-12T04:00:00Z',
+			},
+		}),
+	)
 	expect(mocks.listRuns).toHaveBeenCalledWith(
 		expect.objectContaining({
 			since: '2026-10-11T06:56:00.000Z',
@@ -376,10 +417,12 @@ test('listRunRecords normalizes since/until to UTC ISO before lexical RunLog com
 		}),
 	)
 	await expect(
-		listRunRecords({
-			env: createEnv(),
-			userId: ownerIdFromStored('user-1'),
-			filter: { until: 'not-a-timestamp' },
-		}),
+		runEdge(
+			listRunRecords({
+				env: createEnv(),
+				userId: ownerIdFromStored('user-1'),
+				filter: { until: 'not-a-timestamp' },
+			}),
+		),
 	).rejects.toThrow(/Invalid ISO timestamp filter/)
 })

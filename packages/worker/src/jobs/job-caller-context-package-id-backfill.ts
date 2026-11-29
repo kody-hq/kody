@@ -1,3 +1,9 @@
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 /**
  * Repair package job rows whose stored caller context lost
  * `storageContext.packageId` (typically after Run now persisted the clicker's
@@ -56,26 +62,34 @@ function parseStoredCallerContextJson(callerContextJson: string): {
 	packageId: string | null
 	baseUrl: string | null
 } {
-	try {
-		const parsed = JSON.parse(callerContextJson) as {
-			baseUrl?: unknown
-			storageContext?: { packageId?: unknown }
+	{
+		const attempt1 = Result.try({
+			try: () => {
+				const parsed = JSON.parse(callerContextJson) as {
+					baseUrl?: unknown
+					storageContext?: { packageId?: unknown }
+				}
+				const packageIdRaw = parsed.storageContext?.packageId
+				// Keep the raw stored string for equality checks; only treat
+				// blank/whitespace as missing.
+				const packageId =
+					typeof packageIdRaw === 'string' && packageIdRaw.trim() !== ''
+						? packageIdRaw
+						: null
+				const baseUrlRaw = parsed.baseUrl
+				const baseUrl =
+					typeof baseUrlRaw === 'string' && baseUrlRaw.trim() !== ''
+						? baseUrlRaw.trim()
+						: null
+				return { kind: 'return' as const, value: { packageId, baseUrl } }
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt1)) {
+			return { packageId: null, baseUrl: null }
+		} else {
+			return attempt1.success.value
 		}
-		const packageIdRaw = parsed.storageContext?.packageId
-		// Keep the raw stored string for equality checks; only treat
-		// blank/whitespace as missing.
-		const packageId =
-			typeof packageIdRaw === 'string' && packageIdRaw.trim() !== ''
-				? packageIdRaw
-				: null
-		const baseUrlRaw = parsed.baseUrl
-		const baseUrl =
-			typeof baseUrlRaw === 'string' && baseUrlRaw.trim() !== ''
-				? baseUrlRaw.trim()
-				: null
-		return { packageId, baseUrl }
-	} catch {
-		return { packageId: null, baseUrl: null }
 	}
 }
 
@@ -96,13 +110,15 @@ export function jobCallerContextNeedsPackageIdRepair(input: {
  * Idempotent page over package jobs missing (or mismatched)
  * `storageContext.packageId`. dryRun counts would-be repairs without writing.
  */
-export async function backfillJobCallerContextPackageIds(input: {
+export const backfillJobCallerContextPackageIds = Effect.fn(
+	'job-caller-context-package-id-backfill.backfillJobCallerContextPackageIds',
+)(function* (input: {
 	env: JobsDataEnv & { APP_DB: D1Database }
 	dryRun?: boolean
 	limit?: number
 	cursor?: string | null
 	baseUrl?: string
-}): Promise<JobCallerContextPackageIdBackfillResult> {
+}): Effect.fn.Return<JobCallerContextPackageIdBackfillResult, unknown> {
 	const dryRun = input.dryRun !== false
 	const limit = Math.min(
 		Math.max(1, input.limit ?? defaultBackfillLimit),
@@ -113,10 +129,14 @@ export async function backfillJobCallerContextPackageIds(input: {
 		input.baseUrl?.trim() ||
 		getAppBaseUrl({ env: input.env as Env, requestUrl: null })
 
-	const page = await jobsData(input.env).listJobsPage({
-		afterId: cursor,
-		limit,
-	})
+	const page = yield* legacy(
+		'job-caller-context-package-id-backfill.backfillJobCallerContextPackageIds.listJobsPage',
+		() =>
+			jobsData(input.env).listJobsPage({
+				afterId: cursor,
+				limit,
+			}),
+	)
 
 	const counts: JobCallerContextPackageIdBackfillCounts = {
 		scanned: page.length,
@@ -131,95 +151,115 @@ export async function backfillJobCallerContextPackageIds(input: {
 	for (const row of page) {
 		const orgId = String(row.user_id)
 		const jobId = row.id
-		try {
-			if (row.deleted_at != null) {
-				counts.skippedDeleted += 1
-				outcomes.push({
-					jobId,
-					orgId,
-					packageId: null,
-					outcome: 'skipped_deleted',
-				})
-				continue
-			}
+		{
+			const attempt2 = yield* Effect.exit(
+				Effect.gen(function* () {
+					if (row.deleted_at != null) {
+						counts.skippedDeleted += 1
+						outcomes.push({
+							jobId,
+							orgId,
+							packageId: null,
+							outcome: 'skipped_deleted',
+						})
+						return { kind: 'continue' as const }
+					}
 
-			const { needsRepair, packageId } = jobCallerContextNeedsPackageIdRepair({
-				jobId,
-				callerContextJson: row.caller_context_json,
-			})
-			if (!packageId) {
-				counts.skippedBadJobId += 1
-				outcomes.push({
-					jobId,
-					orgId,
-					packageId: null,
-					outcome: 'skipped_bad_job_id',
-				})
-				continue
-			}
-			if (!needsRepair) {
-				counts.alreadyOk += 1
-				outcomes.push({
-					jobId,
-					orgId,
-					packageId,
-					outcome: 'already_ok',
-				})
-				continue
-			}
+					const { needsRepair, packageId } =
+						jobCallerContextNeedsPackageIdRepair({
+							jobId,
+							callerContextJson: row.caller_context_json,
+						})
+					if (!packageId) {
+						counts.skippedBadJobId += 1
+						outcomes.push({
+							jobId,
+							orgId,
+							packageId: null,
+							outcome: 'skipped_bad_job_id',
+						})
+						return { kind: 'continue' as const }
+					}
+					if (!needsRepair) {
+						counts.alreadyOk += 1
+						outcomes.push({
+							jobId,
+							orgId,
+							packageId,
+							outcome: 'already_ok',
+						})
+						return { kind: 'continue' as const }
+					}
 
-			if (dryRun) {
-				counts.repaired += 1
+					if (dryRun) {
+						counts.repaired += 1
+						outcomes.push({
+							jobId,
+							orgId,
+							packageId,
+							outcome: 'repaired',
+						})
+						return { kind: 'continue' as const }
+					}
+
+					const storedBaseUrl = parseStoredCallerContextJson(
+						row.caller_context_json,
+					).baseUrl
+					const callerContext = yield* createPackageJobCallerContext({
+						env: input.env as Env,
+						db: input.env.APP_DB,
+						// Keep the job's published origin when present so credential
+						// failure URLs stay on the same host the package was synced for.
+						baseUrl: storedBaseUrl || baseUrl,
+						userId: ownerIdFromStored(orgId),
+						packageId,
+					})
+					const updatedAt = new Date(
+						yield* Clock.currentTimeMillis,
+					).toISOString()
+					const didUpdate = yield* legacy(
+						'job-caller-context-package-id-backfill.backfillJobCallerContextPackageIds.updateJobCallerContextJson',
+						() =>
+							jobsData(input.env).updateJobCallerContextJson({
+								userId: ownerIdFromStored(orgId),
+								jobId,
+								expectedCallerContextJson: row.caller_context_json,
+								callerContextJson: serializeCallerContext(callerContext),
+								updatedAt,
+							}),
+					)
+					if (!didUpdate) {
+						return yield* Effect.fail(
+							new Error(
+								`Job "${jobId}" caller context changed concurrently; re-run the backfill page.`,
+							),
+						)
+					}
+					counts.repaired += 1
+					outcomes.push({
+						jobId,
+						orgId,
+						packageId,
+						outcome: 'repaired',
+					})
+				}),
+			)
+			if (Exit.isFailure(attempt2)) {
+				const error = Cause.squash(attempt2.cause)
+
+				counts.failed += 1
 				outcomes.push({
 					jobId,
 					orgId,
-					packageId,
-					outcome: 'repaired',
+					packageId: packageIdFromJobId(jobId),
+					outcome: 'failed',
+					error: error instanceof Error ? error.message : String(error),
 				})
-				continue
+			} else {
+				if (attempt2.value?.kind === 'continue') {
+					continue
+				}
 			}
-
-			const storedBaseUrl = parseStoredCallerContextJson(
-				row.caller_context_json,
-			).baseUrl
-			const callerContext = await createPackageJobCallerContext({
-				env: input.env as Env,
-				db: input.env.APP_DB,
-				// Keep the job's published origin when present so credential
-				// failure URLs stay on the same host the package was synced for.
-				baseUrl: storedBaseUrl || baseUrl,
-				userId: ownerIdFromStored(orgId),
-				packageId,
-			})
-			const updatedAt = new Date().toISOString()
-			const didUpdate = await jobsData(input.env).updateJobCallerContextJson({
-				userId: ownerIdFromStored(orgId),
-				jobId,
-				expectedCallerContextJson: row.caller_context_json,
-				callerContextJson: serializeCallerContext(callerContext),
-				updatedAt,
-			})
-			if (!didUpdate) {
-				throw new Error(
-					`Job "${jobId}" caller context changed concurrently; re-run the backfill page.`,
-				)
-			}
-			counts.repaired += 1
-			outcomes.push({
-				jobId,
-				orgId,
-				packageId,
-				outcome: 'repaired',
-			})
-		} catch (error) {
-			counts.failed += 1
-			outcomes.push({
-				jobId,
-				orgId,
-				packageId: packageIdFromJobId(jobId),
-				outcome: 'failed',
-				error: error instanceof Error ? error.message : String(error),
-			})
 		}
 	}
 
@@ -230,4 +270,4 @@ export async function backfillJobCallerContextPackageIds(input: {
 		nextCursor: page.length === limit && last ? last.id : null,
 		outcomes,
 	}
-}
+})

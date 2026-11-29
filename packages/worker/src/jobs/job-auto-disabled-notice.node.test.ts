@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type * as OwnerEmails from '#worker/orgs/owner-emails.ts'
 import type * as SendPolicy from '#worker/email/transactional-send-policy.ts'
@@ -44,10 +45,12 @@ const notice = {
 
 test('a scheduler auto-disable emails each owner the job and the reason', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await expect(notifyOwnersOfJobAutoDisabled(notice)).resolves.toEqual({
-		recipients: 1,
-		delivered: 1,
-	})
+	await expect(runEdge(notifyOwnersOfJobAutoDisabled(notice))).resolves.toEqual(
+		{
+			recipients: 1,
+			delivered: 1,
+		},
+	)
 	expect(loadOrgOwnerRecipientEmails).toHaveBeenCalledWith(env.APP_DB, 'org-1')
 	const sent = sendGatedTransactionalEmail.mock.calls[0]?.[0]
 	expect(sent).toMatchObject({
@@ -70,13 +73,17 @@ test('a scheduler auto-disable emails each owner the job and the reason', async 
 test('a failed auto-disable notice never throws into the scheduler', async () => {
 	consoleWarn.mockImplementation(() => {})
 	sendGatedTransactionalEmail.mockRejectedValueOnce(new Error('send down'))
-	await expect(notifyOwnersOfJobAutoDisabled(notice)).resolves.toEqual({
-		recipients: 1,
-		delivered: 0,
-	})
+	await expect(runEdge(notifyOwnersOfJobAutoDisabled(notice))).resolves.toEqual(
+		{
+			recipients: 1,
+			delivered: 0,
+		},
+	)
 	loadOrgOwnerRecipientEmails.mockRejectedValueOnce(new Error('D1 down'))
-	await expect(notifyOwnersOfJobAutoDisabled(notice)).resolves.toEqual({
-		recipients: 0,
-		delivered: 0,
-	})
+	await expect(runEdge(notifyOwnersOfJobAutoDisabled(notice))).resolves.toEqual(
+		{
+			recipients: 0,
+			delivered: 0,
+		},
+	)
 })

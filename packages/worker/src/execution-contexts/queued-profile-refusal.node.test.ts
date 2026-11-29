@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
 import { queuedProfileRefusal } from './routing.ts'
@@ -71,11 +72,13 @@ function accessWith(input: {
 test('a queued run with no profile is not rechecked here', async () => {
 	state.requests = []
 	expect(
-		await queuedProfileRefusal({
-			env,
-			lease: { ...lease, profileId: null },
-			context,
-		}),
+		await runEdge(
+			queuedProfileRefusal({
+				env,
+				lease: { ...lease, profileId: null },
+				context,
+			}),
+		),
 	).toBeNull()
 	expect(state.requests).toHaveLength(0)
 })
@@ -84,11 +87,13 @@ test('a queued profile run dispatches only while its chain is active and granted
 	state.member = true
 	state.requests = []
 	state.access = accessWith({ permissions: ['execution_context:execute'] })
-	expect(await queuedProfileRefusal({ env, lease, context })).toBeNull()
+	expect(
+		await runEdge(queuedProfileRefusal({ env, lease, context })),
+	).toBeNull()
 	expect(state.requests[0]?.credential.profileId).toBe('prf_bot')
 
 	state.access = accessWith({ permissions: [] })
-	expect(await queuedProfileRefusal({ env, lease, context })).toMatch(
+	expect(await runEdge(queuedProfileRefusal({ env, lease, context }))).toMatch(
 		/execution_context:execute/,
 	)
 
@@ -96,12 +101,12 @@ test('a queued profile run dispatches only while its chain is active and granted
 		inactive: true,
 		permissions: ['execution_context:execute'],
 	})
-	expect(await queuedProfileRefusal({ env, lease, context })).toMatch(
+	expect(await runEdge(queuedProfileRefusal({ env, lease, context }))).toMatch(
 		/revoked, expired/,
 	)
 
 	state.member = false
-	expect(await queuedProfileRefusal({ env, lease, context })).toMatch(
+	expect(await runEdge(queuedProfileRefusal({ env, lease, context }))).toMatch(
 		/no longer in the org/,
 	)
 })

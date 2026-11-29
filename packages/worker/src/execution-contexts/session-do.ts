@@ -1,3 +1,21 @@
+// effect-edge: Cloudflare RPC and lifecycle callbacks
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import * as Deferred from 'effect/Deferred'
+import * as Fiber from 'effect/Fiber'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+import {
+	outbound,
+	outboundCause,
+	d1,
+	durableObject,
+} from '@kody-internal/shared/effect/outbound.ts'
+
 import {
 	IllegalStateTransitionError,
 	sqlSourcesOf,
@@ -268,15 +286,16 @@ function randomId(prefix: string) {
 	return `${prefix}${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`
 }
 
-async function sha256Hex(text: string) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(text),
-	)
+const sha256Hex = Effect.fn('session-do.sha256Hex')(function* (text: string) {
+	const digest = yield* outbound(
+		'session-do.sha256Hex.digest',
+		() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
 	return Array.from(new Uint8Array(digest), (b) =>
 		b.toString(16).padStart(2, '0'),
 	).join('')
-}
+})
 
 const maxErrorSummaryChars = 500
 const maxFailureReasonChars = 100
@@ -405,9 +424,13 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
-		ctx.blockConcurrencyWhile(async () => {
-			this.#migrate()
-		})
+		ctx.blockConcurrencyWhile(() =>
+			runEdge(
+				Effect.sync(() => {
+					this.#migrate()
+				}),
+			),
+		)
 		ctx.setWebSocketAutoResponse(
 			new WebSocketRequestResponsePair(ecpPingFrame, ecpPongFrame),
 		)
@@ -470,10 +493,16 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			sql.exec(`ALTER TABLE runs ADD COLUMN ready_at INTEGER`)
 		}
 		for (const column of ['failure_reason', 'error_summary'] as const) {
-			try {
-				sql.exec(`ALTER TABLE history ADD COLUMN ${column} TEXT`)
-			} catch {
-				// Column already present.
+			{
+				const attempt1 = Result.try({
+					try: () => {
+						sql.exec(`ALTER TABLE history ADD COLUMN ${column} TEXT`)
+					},
+					catch: (error) => error,
+				})
+				if (Result.isFailure(attempt1)) {
+					// Column already present.
+				}
 			}
 		}
 		sql.exec(
@@ -532,29 +561,50 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		return row?.value ?? null
 	}
 
-	async #contextPublicKey() {
-		const snapshot = this.#snapshot()
-		if (!snapshot) throw new Error('Execution context is not registered here.')
-		this.#contextKey ??= importEd25519PublicKey(snapshot.publicKeyJwk)
-		return await this.#contextKey
+	#contextPublicKey() {
+		return Effect.gen({ self: this }, function* () {
+			const snapshot = this.#snapshot()
+			if (!snapshot)
+				return yield* Effect.fail(
+					new Error('Execution context is not registered here.'),
+				)
+			const key = (this.#contextKey ??= importEd25519PublicKey(
+				snapshot.publicKeyJwk,
+			))
+			return yield* legacy(
+				'session-do.#contextPublicKey.awaitResult',
+				() => key,
+			)
+		})
 	}
 
-	async #frameSigner() {
-		this.#signer ??= (async () => {
-			const raw = this.env.ECP_FRAME_SIGNING_KEYS
-			if (!raw) return null
-			const key = selectFrameSigningKey(parseFrameSigningKeys(raw), Date.now())
-			if (!key) return null
-			return {
-				kid: key.kid,
-				key: await importEd25519PrivateKey(key.privateKeyJwk),
-			}
-		})().catch((error: unknown) => {
-			// Retry on the next frame so a fixed secret heals without a restart.
-			this.#signer = null
-			throw error
+	#frameSigner() {
+		return Effect.gen({ self: this }, function* () {
+			const signer = (this.#signer ??= (() =>
+				runEdge(
+					Effect.gen({ self: this }, function* () {
+						const raw = this.env.ECP_FRAME_SIGNING_KEYS
+						if (!raw) return null
+						const key = selectFrameSigningKey(
+							parseFrameSigningKeys(raw),
+							yield* Clock.currentTimeMillis,
+						)
+						if (!key) return null
+						return {
+							kid: key.kid,
+							key: yield* legacy(
+								'session-do.#frameSigner.importEd25519PrivateKey',
+								() => importEd25519PrivateKey(key.privateKeyJwk),
+							),
+						}
+					}),
+				))().catch((error: unknown) => {
+				// Retry on the next frame so a fixed secret heals without a restart.
+				this.#signer = null
+				throw error
+			}))
+			return yield* legacy('session-do.#frameSigner.awaitResult', () => signer)
 		})
-		return await this.#signer
 	}
 
 	// ---------- connect ----------
@@ -564,35 +614,39 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	 * registered key. Consume its nonce here (unique per context for 120 s),
 	 * refresh the snapshot, and mint a single-use 30 s ticket.
 	 */
-	async issueConnectTicket(input: {
+	issueConnectTicket(input: {
 		snapshot: ExecutionContextSnapshot
 		nonce: string
 	}): Promise<
 		| { ok: true; ticket: string; expiresAt: number }
 		| { ok: false; code: 'replay' | 'revoked' | 'rate_limited' }
 	> {
-		if (this.#revokedReason()) return { ok: false, code: 'revoked' }
-		const now = Date.now()
-		if (!this.#consumeNonce(input.nonce, now)) {
-			return { ok: false, code: 'replay' }
-		}
-		const recent = this.ctx.storage.sql
-			.exec<{ n: number }>(
-				`SELECT COUNT(*) AS n FROM tickets WHERE expires_at > ?`,
-				now + ticketLifetimeMs - 60_000,
-			)
-			.one().n
-		if (recent >= 10) return { ok: false, code: 'rate_limited' }
-		this.#saveSnapshot(input.snapshot)
-		const ticket = `${input.snapshot.ecid}.${randomId('')}`
-		const expiresAt = now + ticketLifetimeMs
-		this.ctx.storage.sql.exec(
-			`INSERT INTO tickets (hash, expires_at) VALUES (?, ?)`,
-			await sha256Hex(ticket),
-			expiresAt,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				if (this.#revokedReason()) return { ok: false, code: 'revoked' }
+				const now = yield* Clock.currentTimeMillis
+				if (!this.#consumeNonce(input.nonce, now)) {
+					return { ok: false, code: 'replay' }
+				}
+				const recent = this.ctx.storage.sql
+					.exec<{ n: number }>(
+						`SELECT COUNT(*) AS n FROM tickets WHERE expires_at > ?`,
+						now + ticketLifetimeMs - 60_000,
+					)
+					.one().n
+				if (recent >= 10) return { ok: false, code: 'rate_limited' }
+				this.#saveSnapshot(input.snapshot)
+				const ticket = `${input.snapshot.ecid}.${randomId('')}`
+				const expiresAt = now + ticketLifetimeMs
+				this.ctx.storage.sql.exec(
+					`INSERT INTO tickets (hash, expires_at) VALUES (?, ?)`,
+					yield* sha256Hex(ticket),
+					expiresAt,
+				)
+				yield* this.#ensureAlarm(now + 60_000)
+				return { ok: true, ticket, expiresAt }
+			}),
 		)
-		await this.#ensureAlarm(now + 60_000)
-		return { ok: true, ticket, expiresAt }
 	}
 
 	#consumeNonce(nonce: string, now: number) {
@@ -609,151 +663,189 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		return true
 	}
 
-	override async fetch(request: Request): Promise<Response> {
-		const url = new URL(request.url)
-		if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
-			return Response.json(
-				{
-					ok: false,
-					error: {
-						code: executionContextsUnavailableCode,
-						message: 'Connect with a WebSocket upgrade.',
-					},
-				},
-				{ status: 426 },
-			)
-		}
-		const ticket = url.searchParams.get('ticket') ?? ''
-		const now = Date.now()
-		const hash = await sha256Hex(ticket)
-		const consumed = this.ctx.storage.sql
-			.exec(
-				`DELETE FROM tickets WHERE hash = ? AND expires_at > ? RETURNING hash`,
-				hash,
-				now,
-			)
-			.toArray()
-		const snapshot = this.#snapshot()
-		if (!consumed.length || !snapshot || this.#revokedReason()) {
-			return Response.json(
-				{
-					ok: false,
-					error: {
-						code: 'unauthorized',
-						message: 'The connect ticket is invalid or expired.',
-					},
-				},
-				{ status: 401 },
-			)
-		}
-		const pair = new WebSocketPair()
-		const [client, server] = Object.values(pair) as [WebSocket, WebSocket]
-		for (const existing of this.ctx.getWebSockets()) {
-			existing.close(1012, 'replaced')
-		}
-		this.ctx.acceptWebSocket(server)
-		const attachment: SocketAttachment = {
-			sid: randomId('ses_'),
-			inSeq: 0,
-			outSeq: 0,
-			connectedAt: now,
-			accepting: false,
-			running: 0,
-			maxConcurrent: 1,
-			helloed: false,
-			apiOrigin: url.origin,
-		}
-		server.serializeAttachment(attachment)
-		this.ctx.waitUntil(this.#onConnected(server, snapshot))
-		return new Response(null, { status: 101, webSocket: client })
+	override fetch(request: Request): Promise<Response> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const url = new URL(request.url)
+				if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+					return Response.json(
+						{
+							ok: false,
+							error: {
+								code: executionContextsUnavailableCode,
+								message: 'Connect with a WebSocket upgrade.',
+							},
+						},
+						{ status: 426 },
+					)
+				}
+				const ticket = url.searchParams.get('ticket') ?? ''
+				const now = yield* Clock.currentTimeMillis
+				const hash = yield* sha256Hex(ticket)
+				const consumed = this.ctx.storage.sql
+					.exec(
+						`DELETE FROM tickets WHERE hash = ? AND expires_at > ? RETURNING hash`,
+						hash,
+						now,
+					)
+					.toArray()
+				const snapshot = this.#snapshot()
+				if (!consumed.length || !snapshot || this.#revokedReason()) {
+					return Response.json(
+						{
+							ok: false,
+							error: {
+								code: 'unauthorized',
+								message: 'The connect ticket is invalid or expired.',
+							},
+						},
+						{ status: 401 },
+					)
+				}
+				const pair = new WebSocketPair()
+				const [client, server] = Object.values(pair) as [WebSocket, WebSocket]
+				for (const existing of this.ctx.getWebSockets()) {
+					existing.close(1012, 'replaced')
+				}
+				this.ctx.acceptWebSocket(server)
+				const attachment: SocketAttachment = {
+					sid: randomId('ses_'),
+					inSeq: 0,
+					outSeq: 0,
+					connectedAt: now,
+					accepting: false,
+					running: 0,
+					maxConcurrent: 1,
+					helloed: false,
+					apiOrigin: url.origin,
+				}
+				server.serializeAttachment(attachment)
+				this.ctx.waitUntil(runEdge(this.#onConnected(server, snapshot)))
+				return new Response(null, { status: 101, webSocket: client })
+			}),
+		)
 	}
 
-	async #onConnected(ws: WebSocket, snapshot: ExecutionContextSnapshot) {
-		const sent = await this.#send(ws, 'welcome', {
-			sid: (ws.deserializeAttachment() as SocketAttachment).sid,
-			protocol: ecpProtocolVersion,
-			serverTime: Date.now(),
-			pingMs: 30_000,
-			pongTimeoutMs: 10_000,
-			grant: snapshot.grant,
-			grantVersion: snapshot.grantVersion,
-			paused: this.#paused(),
-			limits: { maxFrameBytes: 6 * 1024 * 1024, maxConcurrentRuns: 4 },
+	#onConnected(ws: WebSocket, snapshot: ExecutionContextSnapshot) {
+		return Effect.gen({ self: this }, function* () {
+			const sent = yield* Effect.gen({ self: this }, function* () {
+				const argument2 = {
+					sid: (ws.deserializeAttachment() as SocketAttachment).sid,
+					protocol: ecpProtocolVersion,
+					serverTime: yield* Clock.currentTimeMillis,
+					pingMs: 30_000,
+					pongTimeoutMs: 10_000,
+					grant: snapshot.grant,
+					grantVersion: snapshot.grantVersion,
+					paused: this.#paused(),
+					limits: { maxFrameBytes: 6 * 1024 * 1024, maxConcurrentRuns: 4 },
+				}
+				return yield* this.#send(ws, 'welcome', argument2)
+			})
+			if (!sent) return
+			{
+				const attempt3 = yield* Effect.exit(
+					Effect.sync(() => {
+						const attachment = ws.deserializeAttachment() as SocketAttachment
+						attachment.welcomed = true
+						ws.serializeAttachment(attachment)
+					}),
+				)
+				if (Exit.isFailure(attempt3)) {
+					// Closed before the welcome landed; webSocketClose skips last-seen.
+				}
+			}
+			yield* this.#touchLastSeen(snapshot.ecid)
 		})
-		if (!sent) return
-		try {
-			const attachment = ws.deserializeAttachment() as SocketAttachment
-			attachment.welcomed = true
-			ws.serializeAttachment(attachment)
-		} catch {
-			// Closed before the welcome landed; webSocketClose skips last-seen.
-		}
-		await this.#touchLastSeen(snapshot.ecid)
 	}
 
-	async #touchLastSeen(ecid: string, at = Date.now()) {
-		this.#lastSeenWrittenAt = at
-		try {
-			await this.env.APP_DB.prepare(
-				`UPDATE execution_contexts SET last_seen_at = ? WHERE id = ?`,
-			)
-				.bind(new Date(at).toISOString(), ecid)
-				.run()
-		} catch {
-			// Best effort: liveness lives in this session, last_seen_at is display only.
-		}
+	#touchLastSeen(ecid: string, at?: number) {
+		return Effect.gen({ self: this }, function* () {
+			const now = at ?? (yield* Clock.currentTimeMillis)
+
+			this.#lastSeenWrittenAt = now
+			{
+				const attempt4 = yield* Effect.exit(
+					Effect.gen({ self: this }, function* () {
+						yield* d1('session-do.#touchLastSeen.run', () =>
+							this.env.APP_DB.prepare(
+								`UPDATE execution_contexts SET last_seen_at = ? WHERE id = ?`,
+							)
+								.bind(new Date(now).toISOString(), ecid)
+								.run(),
+						).pipe(Effect.mapError(outboundCause))
+					}),
+				)
+				if (Exit.isFailure(attempt4)) {
+					// Best effort: liveness lives in this session, last_seen_at is display only.
+				}
+			}
+		})
 	}
 
 	#socket(): WebSocket | null {
 		return this.ctx.getWebSockets()[0] ?? null
 	}
 
-	async #send(
+	#send(
 		ws: WebSocket,
 		type: string,
 		body: Record<string, unknown>,
 		re?: number,
 	) {
-		let signer: { kid: string; key: CryptoKey } | null
-		try {
-			signer = await this.#frameSigner()
-		} catch (error) {
-			return this.#failSend(ws, type, 'server keys invalid', error)
-		}
-		const snapshot = this.#snapshot()
-		if (!signer || !snapshot) {
-			return this.#failSend(
-				ws,
-				type,
-				'server keys unavailable',
-				new Error(
-					signer
-						? 'Execution context session has no snapshot.'
-						: 'ECP_FRAME_SIGNING_KEYS is unset or has no unexpired key.',
-				),
-			)
-		}
-		const attachment = ws.deserializeAttachment() as SocketAttachment
-		attachment.outSeq += 1
-		ws.serializeAttachment(attachment)
-		const payload: EcpFramePayload = {
-			v: 1,
-			t: type,
-			ec: snapshot.ecid,
-			sid: attachment.sid,
-			seq: attachment.outSeq,
-			ts: Date.now(),
-			...(re === undefined ? {} : { re }),
-			body,
-		}
-		try {
-			ws.send(
-				await signFrame({ privateKey: signer.key, kid: signer.kid, payload }),
-			)
-			return true
-		} catch (error) {
-			return this.#failSend(ws, type, 'frame send failed', error)
-		}
+		return Effect.gen({ self: this }, function* () {
+			const attempt5 = yield* Effect.exit(this.#frameSigner())
+			if (Exit.isFailure(attempt5)) {
+				const error = Cause.squash(attempt5.cause)
+
+				return this.#failSend(ws, type, 'server keys invalid', error)
+			}
+			const signer = attempt5.value
+			const snapshot = this.#snapshot()
+			if (!signer || !snapshot) {
+				return this.#failSend(
+					ws,
+					type,
+					'server keys unavailable',
+					new Error(
+						signer
+							? 'Execution context session has no snapshot.'
+							: 'ECP_FRAME_SIGNING_KEYS is unset or has no unexpired key.',
+					),
+				)
+			}
+			const attachment = ws.deserializeAttachment() as SocketAttachment
+			attachment.outSeq += 1
+			ws.serializeAttachment(attachment)
+			const payload: EcpFramePayload = {
+				v: 1,
+				t: type,
+				ec: snapshot.ecid,
+				sid: attachment.sid,
+				seq: attachment.outSeq,
+				ts: yield* Clock.currentTimeMillis,
+				...(re === undefined ? {} : { re }),
+				body,
+			}
+			{
+				const attempt6 = yield* Effect.exit(
+					Effect.gen({ self: this }, function* () {
+						ws.send(
+							yield* legacy('session-do.#send.signFrame', () =>
+								signFrame({ privateKey: signer.key, kid: signer.kid, payload }),
+							),
+						)
+						return true
+					}),
+				)
+				if (Exit.isFailure(attempt6)) {
+					const error = Cause.squash(attempt6.cause)
+
+					return this.#failSend(ws, type, 'frame send failed', error)
+				}
+				return attempt6.value
+			}
+		})
 	}
 
 	/** A frame the server cannot send ends the session loudly: log, Sentry, 1011. */
@@ -783,70 +875,84 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			scope.setContext('execution_context', { ecid, frameType: type, reason })
 			Sentry.captureException(error)
 		})
-		try {
-			ws.close(1011, reason)
-		} catch {
-			// Already closed: the failure above is what matters.
+		{
+			const attempt7 = Result.try({
+				try: () => {
+					ws.close(1011, reason)
+				},
+				catch: (error) => error,
+			})
+			if (Result.isFailure(attempt7)) {
+				// Already closed: the failure above is what matters.
+			}
 		}
 		return false
 	}
 
-	async #sendError(ws: WebSocket, code: string, message: string, close = true) {
-		const sent = await this.#send(ws, 'error', {
-			code,
-			message,
-			retryable: !close,
+	#sendError(ws: WebSocket, code: string, message: string, close = true) {
+		return Effect.gen({ self: this }, function* () {
+			const sent = yield* this.#send(ws, 'error', {
+				code,
+				message,
+				retryable: !close,
+			})
+			if (close && sent) ws.close(1008, code)
 		})
-		if (close && sent) ws.close(1008, code)
 	}
 
-	override async webSocketMessage(
-		ws: WebSocket,
-		message: string | ArrayBuffer,
-	) {
-		if (typeof message !== 'string') {
-			ws.close(1003, 'binary frames are not accepted')
-			return
-		}
-		const attachment = ws.deserializeAttachment() as SocketAttachment
-		if (!this.#withinFrameBudget(attachment.sid)) {
-			await this.#sendError(ws, 'rate_limited', 'Too many frames.', false)
-			return
-		}
-		const classified = classifyFrameText(message)
-		if (classified.kind === 'ping') return
-		if (classified.kind === 'invalid') {
-			await this.#sendError(ws, classified.code, 'Frame rejected.')
-			return
-		}
-		const snapshot = this.#snapshot()
-		if (!snapshot) {
-			ws.close(1011, 'not registered')
-			return
-		}
-		const verified = await verifyFrame({
-			envelope: classified.envelope,
-			publicKey: await this.#contextPublicKey(),
-			expect: {
-				ec: snapshot.ecid,
-				sid: attachment.sid,
-				lastSeq: attachment.inSeq,
-				kid: ecpContextKeyId,
-			},
-			now: Date.now(),
-		})
-		if (!verified.ok) {
-			await this.#sendError(ws, verified.code, 'Frame rejected.')
-			return
-		}
-		const current = ws.deserializeAttachment() as SocketAttachment
-		current.inSeq = verified.frame.seq
-		ws.serializeAttachment(current)
-		await this.#handleFrame(ws, verified.frame)
+	override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				if (typeof message !== 'string') {
+					ws.close(1003, 'binary frames are not accepted')
+					return
+				}
+				const attachment = ws.deserializeAttachment() as SocketAttachment
+				if (!this.#withinFrameBudget(attachment.sid)) {
+					yield* this.#sendError(ws, 'rate_limited', 'Too many frames.', false)
+					return
+				}
+				const classified = classifyFrameText(message)
+				if (classified.kind === 'ping') return
+				if (classified.kind === 'invalid') {
+					yield* this.#sendError(ws, classified.code, 'Frame rejected.')
+					return
+				}
+				const snapshot = this.#snapshot()
+				if (!snapshot) {
+					ws.close(1011, 'not registered')
+					return
+				}
+				const verified = yield* Effect.gen({ self: this }, function* () {
+					const argument8 = {
+						envelope: classified.envelope,
+						publicKey: yield* this.#contextPublicKey(),
+						expect: {
+							ec: snapshot.ecid,
+							sid: attachment.sid,
+							lastSeq: attachment.inSeq,
+							kid: ecpContextKeyId,
+						},
+						now: yield* Clock.currentTimeMillis,
+					}
+					return yield* legacy('session-do.webSocketMessage.verifyFrame', () =>
+						verifyFrame(argument8),
+					)
+				})
+				if (!verified.ok) {
+					yield* this.#sendError(ws, verified.code, 'Frame rejected.')
+					return
+				}
+				const current = ws.deserializeAttachment() as SocketAttachment
+				current.inSeq = verified.frame.seq
+				ws.serializeAttachment(current)
+				yield* this.#handleFrame(ws, verified.frame)
+			}),
+		)
 	}
 
 	#withinFrameBudget(sid: string) {
-		const now = Date.now()
+		const now = Clock.Clock.defaultValue().currentTimeMillisUnsafe()
 		const entry = this.#frameBudget.get(sid)
 		if (!entry || now - entry.windowStart >= 1000) {
 			this.#frameBudget.set(sid, { windowStart: now, count: 1 })
@@ -872,149 +978,178 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		ws.serializeAttachment(attachment)
 	}
 
-	async #handleFrame(ws: WebSocket, frame: EcpFramePayload) {
-		const body = frame.body
-		const runId = typeof body.runId === 'string' ? body.runId : ''
-		switch (frame.t) {
-			case 'hello': {
-				const protocol = negotiateProtocol(body.protocol)
-				if (protocol === null) {
-					await this.#send(ws, 'error', {
-						code: 'protocol_unsupported',
-						message: 'No common protocol version.',
-						supported: [ecpProtocolVersion],
-						retryable: false,
-					})
-					ws.close(1008, 'protocol_unsupported')
+	#handleFrame(ws: WebSocket, frame: EcpFramePayload) {
+		return Effect.gen({ self: this }, function* () {
+			const body = frame.body
+			const runId = typeof body.runId === 'string' ? body.runId : ''
+			switch (frame.t) {
+				case 'hello': {
+					const protocol = negotiateProtocol(body.protocol)
+					if (protocol === null) {
+						yield* this.#send(ws, 'error', {
+							code: 'protocol_unsupported',
+							message: 'No common protocol version.',
+							supported: [ecpProtocolVersion],
+							retryable: false,
+						})
+						ws.close(1008, 'protocol_unsupported')
+						return
+					}
+					const attachment = ws.deserializeAttachment() as SocketAttachment
+					attachment.helloed = true
+					const features = (body.capabilities as { features?: unknown } | null)
+						?.features
+					attachment.control =
+						Array.isArray(features) && features.includes(daemonControlFeature)
+					attachment.startAck =
+						Array.isArray(features) && features.includes(ecpRunStartAckFeature)
+					ws.serializeAttachment(attachment)
+					this.#updateStatus(ws, body.status)
+					yield* this.#reconcileHeldRuns(ws, body)
+					yield* this.#recordCapabilities(body)
+					this.ctx.waitUntil(runEdge(this.#drainQueue()))
 					return
 				}
-				const attachment = ws.deserializeAttachment() as SocketAttachment
-				attachment.helloed = true
-				const features = (body.capabilities as { features?: unknown } | null)
-					?.features
-				attachment.control =
-					Array.isArray(features) && features.includes(daemonControlFeature)
-				attachment.startAck =
-					Array.isArray(features) && features.includes(ecpRunStartAckFeature)
-				ws.serializeAttachment(attachment)
-				this.#updateStatus(ws, body.status)
-				await this.#reconcileHeldRuns(ws, body)
-				await this.#recordCapabilities(body)
-				this.ctx.waitUntil(this.#drainQueue())
-				return
-			}
-			case 'status':
-				this.#updateStatus(ws, body)
-				this.ctx.waitUntil(this.#drainQueue())
-				return
-			case 'capabilities.update':
-				await this.#recordCapabilities(body)
-				return
-			case 'run.accept':
-			case 'run.reject': {
-				const waiter = this.#acceptWaiters.get(runId)
-				if (waiter) {
-					this.#acceptWaiters.delete(runId)
-					waiter.resolve({
-						accepted: frame.t === 'run.accept',
-						...(typeof body.code === 'string' ? { code: body.code } : {}),
-					})
+				case 'status':
+					this.#updateStatus(ws, body)
+					this.ctx.waitUntil(runEdge(this.#drainQueue()))
+					return
+				case 'capabilities.update':
+					yield* this.#recordCapabilities(body)
+					return
+				case 'run.accept':
+				case 'run.reject': {
+					const waiter = this.#acceptWaiters.get(runId)
+					if (waiter) {
+						this.#acceptWaiters.delete(runId)
+						waiter.resolve({
+							accepted: frame.t === 'run.accept',
+							...(typeof body.code === 'string' ? { code: body.code } : {}),
+						})
+						return
+					}
+					// A late accept (after acceptBy) gets run.abort; the context never
+					// starts without run.commit, so nothing runs twice.
+					if (frame.t === 'run.accept') {
+						yield* this.#send(ws, 'run.abort', { runId }, frame.seq)
+					}
 					return
 				}
-				// A late accept (after acceptBy) gets run.abort; the context never
-				// starts without run.commit, so nothing runs twice.
-				if (frame.t === 'run.accept') {
-					await this.#send(ws, 'run.abort', { runId }, frame.seq)
-				}
-				return
+				case 'run.ready':
+					yield* this.#onRunReady(ws, runId, frame.seq)
+					return
+				case 'run.log':
+					return
+				case 'run.result':
+					yield* this.#onRunResult(ws, frame)
+					return
+				case 'command.finished':
+					yield* this.#onCommandFinished(frame.body)
+					return
+				case 'control.result':
+					this.#onControlResult(frame.body)
+					return
+				case 'run.cancel.ack':
+				case 'grant.ack':
+				case 'error':
+					return
+				default:
+					if (unknownFrameTypeDisposition(frame.t) === 'unknown_type') {
+						yield* this.#send(
+							ws,
+							'error',
+							{
+								code: 'unknown_type',
+								message: `Unknown frame ${frame.t}.`,
+								retryable: true,
+							},
+							frame.seq,
+						)
+					}
 			}
-			case 'run.ready':
-				await this.#onRunReady(ws, runId, frame.seq)
-				return
-			case 'run.log':
-				return
-			case 'run.result':
-				await this.#onRunResult(ws, frame)
-				return
-			case 'command.finished':
-				await this.#onCommandFinished(frame.body)
-				return
-			case 'control.result':
-				this.#onControlResult(frame.body)
-				return
-			case 'run.cancel.ack':
-			case 'grant.ack':
-			case 'error':
-				return
-			default:
-				if (unknownFrameTypeDisposition(frame.t) === 'unknown_type') {
-					await this.#send(
-						ws,
-						'error',
-						{
-							code: 'unknown_type',
-							message: `Unknown frame ${frame.t}.`,
-							retryable: true,
-						},
-						frame.seq,
-					)
-				}
-		}
+		})
 	}
 
-	async #recordCapabilities(body: Record<string, unknown>) {
-		const capabilities =
-			body.capabilities && typeof body.capabilities === 'object'
-				? body.capabilities
-				: null
-		const client =
-			body.client && typeof body.client === 'object'
-				? (body.client as Record<string, unknown>)
-				: null
-		const snapshot = this.#snapshot()
-		if (!snapshot || (!capabilities && !client)) return
-		try {
-			await this.env.APP_DB.prepare(
-				`UPDATE execution_contexts
+	#recordCapabilities(body: Record<string, unknown>) {
+		return Effect.gen({ self: this }, function* () {
+			const capabilities =
+				body.capabilities && typeof body.capabilities === 'object'
+					? body.capabilities
+					: null
+			const client =
+				body.client && typeof body.client === 'object'
+					? (body.client as Record<string, unknown>)
+					: null
+			const snapshot = this.#snapshot()
+			if (!snapshot || (!capabilities && !client)) return
+			{
+				const attempt9 = yield* Effect.exit(
+					Effect.gen({ self: this }, function* () {
+						yield* d1('session-do.#recordCapabilities.run', () =>
+							this.env.APP_DB.prepare(
+								`UPDATE execution_contexts
 				 SET capabilities_json = COALESCE(?, capabilities_json),
 				     client_name = COALESCE(?, client_name),
 				     client_version = COALESCE(?, client_version)
 				 WHERE id = ?`,
-			)
-				.bind(
-					capabilities ? JSON.stringify(capabilities).slice(0, 8192) : null,
-					typeof client?.name === 'string' ? client.name.slice(0, 100) : null,
-					typeof client?.version === 'string'
-						? client.version.slice(0, 50)
-						: null,
-					snapshot.ecid,
+							)
+								.bind(
+									capabilities
+										? JSON.stringify(capabilities).slice(0, 8192)
+										: null,
+									typeof client?.name === 'string'
+										? client.name.slice(0, 100)
+										: null,
+									typeof client?.version === 'string'
+										? client.version.slice(0, 50)
+										: null,
+									snapshot.ecid,
+								)
+								.run(),
+						).pipe(Effect.mapError(outboundCause))
+					}),
 				)
-				.run()
-		} catch {
-			// Best effort: capabilities are display metadata.
-		}
-	}
-
-	override async webSocketClose(ws: WebSocket) {
-		const snapshot = this.#snapshot()
-		const attachment = ws.deserializeAttachment() as SocketAttachment | null
-		const welcomed = attachment?.welcomed
-		if (snapshot && welcomed) await this.#touchLastSeen(snapshot.ecid)
-		// A run this socket never confirmed cannot start any more.
-		if (attachment) {
-			for (const run of this.#unreadyRuns('ready_sid = ?', attachment.sid)) {
-				await this.#loseRun(run)
+				if (Exit.isFailure(attempt9)) {
+					// Best effort: capabilities are display metadata.
+				}
 			}
-		}
-		try {
-			ws.close(1000, 'closed')
-		} catch {
-			// already closed
-		}
+		})
 	}
 
-	override async webSocketError(ws: WebSocket) {
-		await this.webSocketClose(ws)
+	override webSocketClose(ws: WebSocket) {
+		return runEdge(this.webSocketCloseEffect(ws))
+	}
+	private webSocketCloseEffect(ws: WebSocket) {
+		return Effect.gen({ self: this }, function* () {
+			const snapshot = this.#snapshot()
+			const attachment = ws.deserializeAttachment() as SocketAttachment | null
+			const welcomed = attachment?.welcomed
+			if (snapshot && welcomed) yield* this.#touchLastSeen(snapshot.ecid)
+			// A run this socket never confirmed cannot start any more.
+			if (attachment) {
+				for (const run of this.#unreadyRuns('ready_sid = ?', attachment.sid)) {
+					yield* this.#loseRun(run)
+				}
+			}
+			{
+				const attempt10 = yield* Effect.exit(
+					Effect.sync(() => {
+						ws.close(1000, 'closed')
+					}),
+				)
+				if (Exit.isFailure(attempt10)) {
+					// already closed
+				}
+			}
+		})
+	}
+
+	override webSocketError(ws: WebSocket) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				yield* this.webSocketCloseEffect(ws)
+			}),
+		)
 	}
 
 	// ---------- status and dispatch ----------
@@ -1030,7 +1165,11 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		if (!attachment.helloed) return null
 		const lastProbe = this.ctx.getWebSocketAutoResponseTimestamp(ws)
 		const freshAt = lastProbe ? lastProbe.getTime() : attachment.connectedAt
-		if (Date.now() - freshAt > ecpLivenessFreshMs) return null
+		if (
+			Clock.Clock.defaultValue().currentTimeMillisUnsafe() - freshAt >
+			ecpLivenessFreshMs
+		)
+			return null
 		if (
 			attachment.unansweredAt !== undefined &&
 			freshAt <= attachment.unansweredAt
@@ -1041,11 +1180,20 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	#markUnanswered(ws: WebSocket) {
-		try {
-			const attachment = ws.deserializeAttachment() as SocketAttachment
-			ws.serializeAttachment({ ...attachment, unansweredAt: Date.now() })
-		} catch {
-			// The socket closed meanwhile; it is offline either way.
+		{
+			const attempt11 = Result.try({
+				try: () => {
+					const attachment = ws.deserializeAttachment() as SocketAttachment
+					ws.serializeAttachment({
+						...attachment,
+						unansweredAt: Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+					})
+				},
+				catch: (error) => error,
+			})
+			if (Result.isFailure(attempt11)) {
+				// The socket closed meanwhile; it is offline either way.
+			}
 		}
 	}
 
@@ -1061,39 +1209,47 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			.one().n
 	}
 
-	async getStatus(): Promise<{
+	getStatus(): Promise<{
 		online: boolean
 		acceptingRuns: boolean
 		revoked: boolean
 		lastSeenAt: string | null
 	}> {
-		const live = this.#liveSocket()
-		// Heartbeat pings are auto-responses that never wake this object, so
-		// last_seen_at catches up here, at most once a minute.
-		const snapshot = live ? this.#snapshot() : null
-		const writtenAt = live
-			? Math.max(
-					this.#lastSeenWrittenAt,
-					live.attachment.lastSeenWrittenAt ?? live.attachment.connectedAt,
-				)
-			: 0
-		if (live && snapshot && live.heardAt - writtenAt >= lastSeenWriteEveryMs) {
-			live.ws.serializeAttachment({
-				...live.attachment,
-				lastSeenWrittenAt: live.heardAt,
-			})
-			await this.#touchLastSeen(snapshot.ecid, live.heardAt)
-		}
-		return {
-			online: Boolean(live),
-			acceptingRuns: Boolean(
-				live &&
-				live.attachment.accepting &&
-				this.#activeRunCount() < live.attachment.maxConcurrent,
-			),
-			revoked: Boolean(this.#revokedReason()),
-			lastSeenAt: live ? new Date(live.heardAt).toISOString() : null,
-		}
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const live = this.#liveSocket()
+				// Heartbeat pings are auto-responses that never wake this object, so
+				// last_seen_at catches up here, at most once a minute.
+				const snapshot = live ? this.#snapshot() : null
+				const writtenAt = live
+					? Math.max(
+							this.#lastSeenWrittenAt,
+							live.attachment.lastSeenWrittenAt ?? live.attachment.connectedAt,
+						)
+					: 0
+				if (
+					live &&
+					snapshot &&
+					live.heardAt - writtenAt >= lastSeenWriteEveryMs
+				) {
+					live.ws.serializeAttachment({
+						...live.attachment,
+						lastSeenWrittenAt: live.heardAt,
+					})
+					yield* this.#touchLastSeen(snapshot.ecid, live.heardAt)
+				}
+				return {
+					online: Boolean(live),
+					acceptingRuns: Boolean(
+						live &&
+						live.attachment.accepting &&
+						this.#activeRunCount() < live.attachment.maxConcurrent,
+					),
+					revoked: Boolean(this.#revokedReason()),
+					lastSeenAt: live ? new Date(live.heardAt).toISOString() : null,
+				}
+			}),
+		)
 	}
 
 	#recordHistory(input: {
@@ -1124,7 +1280,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	 * otherwise send `run.request`, wait for accept until `acceptBy`, then
 	 * commit. Every attempt writes one history row.
 	 */
-	async dispatch(input: {
+	dispatch(input: {
 		request: EcpRunRequestBody
 		lease: ExecutionContextLease
 		runRecord: RunRecordHandle | null
@@ -1136,61 +1292,76 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		 */
 		unattended?: true
 	}): Promise<{ outcome: DispatchOutcome; code?: string }> {
-		const now = Date.now()
-		const { lease } = input
-		const attempt =
-			this.ctx.storage.sql
-				.exec<{ n: number }>(
-					`SELECT COUNT(*) AS n FROM history WHERE run_id = ?`,
+		return runEdge(this.dispatchEffect(input))
+	}
+	private dispatchEffect(input: {
+		request: EcpRunRequestBody
+		lease: ExecutionContextLease
+		runRecord: RunRecordHandle | null
+		position: number
+		/**
+		 * No caller waits on this run (a queued run), so nobody could send it
+		 * to another target: it starts on `run.commit` and its loss is
+		 * recorded here.
+		 */
+		unattended?: true
+	}): Effect.Effect<{ outcome: DispatchOutcome; code?: string }, unknown> {
+		return Effect.gen({ self: this }, function* () {
+			const now = yield* Clock.currentTimeMillis
+			const { lease } = input
+			const attempt =
+				this.ctx.storage.sql
+					.exec<{ n: number }>(
+						`SELECT COUNT(*) AS n FROM history WHERE run_id = ?`,
+						lease.runId,
+					)
+					.one().n + 1
+			const record = (outcome: RunHistoryOutcome | null) =>
+				this.#recordHistory({
+					lease,
+					attempt,
+					position: input.position,
+					outcome,
+					dispatchedAt: now,
+				})
+			// The run is already offered, committed, or ended here (a queue drain
+			// that restarted before deleting its row). Re-offering it would abort
+			// or overwrite the live run, and a full context must not read as busy.
+			const existing = this.ctx.storage.sql
+				.exec<{ state: string }>(
+					`SELECT state FROM runs WHERE run_id = ?`,
 					lease.runId,
 				)
-				.one().n + 1
-		const record = (outcome: RunHistoryOutcome | null) =>
-			this.#recordHistory({
-				lease,
-				attempt,
-				position: input.position,
-				outcome,
-				dispatchedAt: now,
-			})
-		// The run is already offered, committed, or ended here (a queue drain
-		// that restarted before deleting its row). Re-offering it would abort
-		// or overwrite the live run, and a full context must not read as busy.
-		const existing = this.ctx.storage.sql
-			.exec<{ state: string }>(
-				`SELECT state FROM runs WHERE run_id = ?`,
-				lease.runId,
-			)
-			.toArray()[0]
-		if (
-			existing &&
-			existing.state !== 'aborted' &&
-			existing.state !== 'rejected'
-		) {
-			return {
-				outcome: existing.state === 'dispatched' ? 'busy' : 'committed',
+				.toArray()[0]
+			if (
+				existing &&
+				existing.state !== 'aborted' &&
+				existing.state !== 'rejected'
+			) {
+				return {
+					outcome: existing.state === 'dispatched' ? 'busy' : 'committed',
+				}
 			}
-		}
-		if (this.#revokedReason()) {
-			record('offline')
-			return { outcome: 'offline', code: 'revoked' }
-		}
-		const live = this.#liveSocket()
-		if (!live) {
-			record('offline')
-			return { outcome: 'offline' }
-		}
-		if (
-			!live.attachment.accepting ||
-			this.#activeRunCount() >= live.attachment.maxConcurrent
-		) {
-			record('busy')
-			return { outcome: 'busy' }
-		}
-		if (existing && isState(runDispatchState, existing.state))
-			nextState(runDispatchState, existing.state, { type: 'OFFER' })
-		this.ctx.storage.sql.exec(
-			`INSERT INTO runs (run_id, state, lease_json, deadline, accept_by,
+			if (this.#revokedReason()) {
+				record('offline')
+				return { outcome: 'offline', code: 'revoked' }
+			}
+			const live = this.#liveSocket()
+			if (!live) {
+				record('offline')
+				return { outcome: 'offline' }
+			}
+			if (
+				!live.attachment.accepting ||
+				this.#activeRunCount() >= live.attachment.maxConcurrent
+			) {
+				record('busy')
+				return { outcome: 'busy' }
+			}
+			if (existing && isState(runDispatchState, existing.state))
+				nextState(runDispatchState, existing.state, { type: 'OFFER' })
+			this.ctx.storage.sql.exec(
+				`INSERT INTO runs (run_id, state, lease_json, deadline, accept_by,
 			   run_record_json, created_at)
 			 VALUES (?, 'dispatched', ?, ?, ?, ?, ?)
 			 ON CONFLICT(run_id) DO UPDATE SET state = 'dispatched',
@@ -1198,111 +1369,131 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			   accept_by = excluded.accept_by,
 			   run_record_json = excluded.run_record_json
 			 WHERE runs.state IN ${redispatchGuard}`,
-			lease.runId,
-			JSON.stringify(lease),
-			input.request.deadline,
-			input.request.acceptBy,
-			input.runRecord ? JSON.stringify(input.runRecord) : null,
-			now,
-		)
-		const accepted = new Promise<{ accepted: boolean; code?: string }>(
-			(resolve) => {
-				this.#acceptWaiters.set(lease.runId, { resolve })
-				setTimeout(
-					() => {
-						if (this.#acceptWaiters.get(lease.runId)) {
-							this.#acceptWaiters.delete(lease.runId)
-							resolve({ accepted: false, code: 'timeout' })
-						}
-					},
-					Math.max(0, input.request.acceptBy - now),
-				)
-			},
-		)
-		// The caller's base URL is the app origin (kody.codes), but the daemon
-		// only trusts the API origin it connected to.
-		const sent = await this.#send(live.ws, 'run.request', {
-			...input.request,
-			apiUrl: live.attachment.apiOrigin ?? input.request.apiUrl,
-		})
-		if (!sent) {
-			this.#acceptWaiters.delete(lease.runId)
-			this.#setRunState(lease.runId, 'aborted')
-			record('offline')
-			return { outcome: 'offline' }
-		}
-		const answer = await accepted
-		if (!answer.accepted) {
-			if (answer.code === 'busy') {
-				this.#setRunState(lease.runId, 'rejected')
-				record('busy')
-				return { outcome: 'busy' }
+				lease.runId,
+				JSON.stringify(lease),
+				input.request.deadline,
+				input.request.acceptBy,
+				input.runRecord ? JSON.stringify(input.runRecord) : null,
+				now,
+			)
+			const accepted = yield* Deferred.make<{
+				accepted: boolean
+				code?: string
+			}>()
+			const acceptWaiter = {
+				resolve: (answer: { accepted: boolean; code?: string }) =>
+					Deferred.doneUnsafe(accepted, Effect.succeed(answer)),
 			}
-			const timedOut = answer.code === 'timeout'
-			this.#setRunState(lease.runId, timedOut ? 'aborted' : 'rejected')
-			record(timedOut ? 'timeout' : 'rejected')
-			if (timedOut) {
-				this.#markUnanswered(live.ws)
-				await this.#send(live.ws, 'run.abort', { runId: lease.runId })
+			this.#acceptWaiters.set(lease.runId, acceptWaiter)
+			const waitingForAccept = yield* Effect.forkChild(
+				Deferred.await(accepted).pipe(
+					Effect.timeoutOrElse({
+						duration: Math.max(0, input.request.acceptBy - now),
+						orElse: () =>
+							Effect.sync(() => {
+								if (this.#acceptWaiters.get(lease.runId) === acceptWaiter) {
+									this.#acceptWaiters.delete(lease.runId)
+								}
+								return { accepted: false, code: 'timeout' }
+							}),
+					}),
+				),
+				{ startImmediately: true },
+			)
+			// The caller's base URL is the app origin (kody.codes), but the daemon
+			// only trusts the API origin it connected to.
+			const sent = yield* this.#send(live.ws, 'run.request', {
+				...input.request,
+				apiUrl: live.attachment.apiOrigin ?? input.request.apiUrl,
+			})
+			if (!sent) {
+				this.#acceptWaiters.delete(lease.runId)
+				this.#setRunState(lease.runId, 'aborted')
+				record('offline')
+				return { outcome: 'offline' }
 			}
-			return {
-				outcome: timedOut ? 'timeout' : 'rejected',
-				...(answer.code ? { code: answer.code } : {}),
+			const answer = yield* Fiber.join(waitingForAccept)
+			if (!answer.accepted) {
+				if (answer.code === 'busy') {
+					this.#setRunState(lease.runId, 'rejected')
+					record('busy')
+					return { outcome: 'busy' }
+				}
+				const timedOut = answer.code === 'timeout'
+				this.#setRunState(lease.runId, timedOut ? 'aborted' : 'rejected')
+				record(timedOut ? 'timeout' : 'rejected')
+				if (timedOut) {
+					this.#markUnanswered(live.ws)
+					yield* this.#send(live.ws, 'run.abort', { runId: lease.runId })
+				}
+				return {
+					outcome: timedOut ? 'timeout' : 'rejected',
+					...(answer.code ? { code: answer.code } : {}),
+				}
 			}
-		}
-		if (Date.now() > input.request.acceptBy) {
-			this.#setRunState(lease.runId, 'aborted')
-			record('aborted')
-			await this.#send(live.ws, 'run.abort', { runId: lease.runId })
-			return { outcome: 'aborted' }
-		}
-		nextState(runDispatchState, 'dispatched', { type: 'COMMIT' })
-		const readySid =
-			live.attachment.startAck && !input.unattended ? live.attachment.sid : null
-		const committed = this.ctx.storage.sql.exec(
-			`UPDATE runs SET state = 'committed', started_at = ?, ready_sid = ? WHERE run_id = ? AND state IN ${commitDispatchGuard}`,
-			Date.now(),
-			readySid,
-			lease.runId,
-		).rowsWritten
-		if (committed === 0) {
-			record('aborted')
-			await this.#send(live.ws, 'run.abort', { runId: lease.runId })
-			return { outcome: 'aborted' }
-		}
-		record(null)
-		this.ctx.storage.sql.exec(
-			`UPDATE history SET started_at = ?, ran_on = 'here' WHERE run_id = ? AND attempt = ?`,
-			Date.now(),
-			lease.runId,
-			attempt,
-		)
-		await this.#send(live.ws, 'run.commit', {
-			runId: lease.runId,
-			...(readySid ? { startAck: true } : {}),
+			if ((yield* Clock.currentTimeMillis) > input.request.acceptBy) {
+				this.#setRunState(lease.runId, 'aborted')
+				record('aborted')
+				yield* this.#send(live.ws, 'run.abort', { runId: lease.runId })
+				return { outcome: 'aborted' }
+			}
+			nextState(runDispatchState, 'dispatched', { type: 'COMMIT' })
+			const readySid =
+				live.attachment.startAck && !input.unattended
+					? live.attachment.sid
+					: null
+			const committed = this.ctx.storage.sql.exec(
+				`UPDATE runs SET state = 'committed', started_at = ?, ready_sid = ? WHERE run_id = ? AND state IN ${commitDispatchGuard}`,
+				yield* Clock.currentTimeMillis,
+				readySid,
+				lease.runId,
+			).rowsWritten
+			if (committed === 0) {
+				record('aborted')
+				yield* this.#send(live.ws, 'run.abort', { runId: lease.runId })
+				return { outcome: 'aborted' }
+			}
+			record(null)
+			this.ctx.storage.sql.exec(
+				`UPDATE history SET started_at = ?, ran_on = 'here' WHERE run_id = ? AND attempt = ?`,
+				yield* Clock.currentTimeMillis,
+				lease.runId,
+				attempt,
+			)
+			yield* this.#send(live.ws, 'run.commit', {
+				runId: lease.runId,
+				...(readySid ? { startAck: true } : {}),
+			})
+			if (readySid)
+				yield* Effect.gen({ self: this }, function* () {
+					const argument12 =
+						(yield* Clock.currentTimeMillis) + ecpRunReadyWindowMs
+					return yield* this.#ensureAlarm(argument12)
+				})
+			// This context ends the run by its deadline (the alarm below), so its
+			// run record must not read as stranded at the surface's short TTL. It
+			// still heals one TTL later if that final write is lost.
+			yield* ensureRunRecordStarted({
+				env: this.env,
+				handle: input.runRecord,
+				staleAfter: new Date(
+					input.request.deadline +
+						ecpDeadlineCancelGraceMs +
+						runRecordStaleRunningTtlMsShortLived,
+				).toISOString(),
+			})
+			yield* this.#ensureAlarm(
+				input.request.deadline + ecpDeadlineCancelGraceMs,
+			)
+			return { outcome: 'committed' }
 		})
-		if (readySid) await this.#ensureAlarm(Date.now() + ecpRunReadyWindowMs)
-		// This context ends the run by its deadline (the alarm below), so its
-		// run record must not read as stranded at the surface's short TTL. It
-		// still heals one TTL later if that final write is lost.
-		await ensureRunRecordStarted({
-			env: this.env,
-			handle: input.runRecord,
-			staleAfter: new Date(
-				input.request.deadline +
-					ecpDeadlineCancelGraceMs +
-					runRecordStaleRunningTtlMsShortLived,
-			).toISOString(),
-		})
-		await this.#ensureAlarm(input.request.deadline + ecpDeadlineCancelGraceMs)
-		return { outcome: 'committed' }
 	}
 
 	/**
 	 * Holds a run that found this context offline until it reconnects, up to
 	 * `expiresAt`. Dispatch on reconnect re-checks access and the grant.
 	 */
-	async enqueue(input: {
+	enqueue(input: {
 		request: EcpRunRequestBody
 		lease: ExecutionContextLease
 		runRecord: RunRecordHandle | null
@@ -1310,24 +1501,34 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		position: number
 		expiresAt: number
 	}) {
-		this.ctx.storage.sql.exec(
-			`INSERT INTO queued (run_id, request_json, lease_json, run_record_json,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.ctx.storage.sql.exec(
+					`INSERT INTO queued (run_id, request_json, lease_json, run_record_json,
 			   requires_json, position, expires_at, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(run_id) DO NOTHING`,
-			input.lease.runId,
-			JSON.stringify(input.request),
-			JSON.stringify(input.lease),
-			input.runRecord ? JSON.stringify(input.runRecord) : null,
-			JSON.stringify(input.requires),
-			input.position,
-			input.expiresAt,
-			Date.now(),
+					input.lease.runId,
+					JSON.stringify(input.request),
+					JSON.stringify(input.lease),
+					input.runRecord ? JSON.stringify(input.runRecord) : null,
+					JSON.stringify(input.requires),
+					input.position,
+					input.expiresAt,
+					yield* Clock.currentTimeMillis,
+				)
+				yield* Effect.gen({ self: this }, function* () {
+					const argument13 = this.#queueRecheckAt(
+						yield* Clock.currentTimeMillis,
+						input.expiresAt,
+					)
+					return yield* this.#ensureAlarm(argument13)
+				})
+				// It may have come back between the offline probe and now.
+				if (this.#liveSocket()) this.ctx.waitUntil(runEdge(this.#drainQueue()))
+				return { queued: true }
+			}),
 		)
-		await this.#ensureAlarm(this.#queueRecheckAt(Date.now(), input.expiresAt))
-		// It may have come back between the offline probe and now.
-		if (this.#liveSocket()) this.ctx.waitUntil(this.#drainQueue())
-		return { queued: true }
 	}
 
 	/**
@@ -1354,71 +1555,101 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 
 	#draining = false
 
-	async #drainQueue() {
-		if (this.#draining) return
-		this.#draining = true
-		try {
-			const now = Date.now()
-			await this.#expireQueued(now)
-			const rows = this.ctx.storage.sql
-				.exec<QueuedRow>(
-					`SELECT run_id, request_json, lease_json, run_record_json,
+	#drainQueue() {
+		return Effect.gen({ self: this }, function* () {
+			if (this.#draining) return
+			this.#draining = true
+			{
+				const attempt14 = yield* Effect.exit(
+					Effect.gen({ self: this }, function* () {
+						const now = yield* Clock.currentTimeMillis
+						yield* this.#expireQueued(now)
+						const rows = this.ctx.storage.sql
+							.exec<QueuedRow>(
+								`SELECT run_id, request_json, lease_json, run_record_json,
 					   requires_json, position, expires_at
 					 FROM queued ORDER BY created_at`,
+							)
+							.toArray()
+						for (const queued of rows) {
+							if (!this.#liveSocket())
+								return { kind: 'return' as const, value: undefined }
+							// The drain runs under waitUntil: a throw (e.g. a D1 error) would be
+							// an uncaught rejection that leaves the row without a retry (#4905).
+							const outcome = yield* Effect.catchCause(
+								this.#dispatchQueued(queued),
+								(cause) =>
+									Effect.sync(() =>
+										((error) => {
+											Sentry.withScope((scope) => {
+												scope.setTag(
+													'execution_context.operation',
+													'queue_drain',
+												)
+												Sentry.captureException(error)
+											})
+											return 'keep' as const
+										})(Cause.squash(cause)),
+									),
+							)
+							if (outcome === 'keep') {
+								yield* Effect.gen({ self: this }, function* () {
+									const argument15 =
+										(yield* Clock.currentTimeMillis) + queuedRetryMs
+									return yield* this.#ensureAlarm(argument15)
+								})
+								return { kind: 'return' as const, value: undefined }
+							}
+							this.#assertQueuedTransition(queued.run_id, 'finished')
+							this.ctx.storage.sql.exec(
+								`DELETE FROM queued WHERE run_id = ?`,
+								queued.run_id,
+							)
+						}
+					}),
 				)
-				.toArray()
-			for (const queued of rows) {
-				if (!this.#liveSocket()) return
-				// The drain runs under waitUntil: a throw (e.g. a D1 error) would be
-				// an uncaught rejection that leaves the row without a retry (#4905).
-				const outcome = await this.#dispatchQueued(queued).catch((error) => {
-					Sentry.withScope((scope) => {
-						scope.setTag('execution_context.operation', 'queue_drain')
-						Sentry.captureException(error)
-					})
-					return 'keep' as const
-				})
-				if (outcome === 'keep') {
-					await this.#ensureAlarm(Date.now() + queuedRetryMs)
-					return
+
+				this.#draining = false
+
+				if (Exit.isFailure(attempt14)) {
+					return yield* Effect.failCause(attempt14.cause)
+				} else {
+					if (attempt14.value?.kind === 'return') {
+						return attempt14.value.value
+					}
 				}
-				this.#assertQueuedTransition(queued.run_id, 'finished')
-				this.ctx.storage.sql.exec(
-					`DELETE FROM queued WHERE run_id = ?`,
-					queued.run_id,
-				)
 			}
-		} finally {
-			this.#draining = false
-		}
+		})
 	}
 
-	async #failAllQueued(message: string, name: string, reason: string) {
-		const rows = this.ctx.storage.sql
-			.exec<{ run_id: string; run_record_json: string | null }>(
-				`SELECT run_id, run_record_json FROM queued`,
-			)
-			.toArray()
-		for (const row of rows) {
-			if (row.run_record_json) {
-				const handle = JSON.parse(row.run_record_json) as RunRecordHandle
-				handle.context.metadata = markQueuedAttemptExpired(
-					handle.context.metadata ?? {},
-					reason,
+	#failAllQueued(message: string, name: string, reason: string) {
+		return Effect.gen({ self: this }, function* () {
+			const rows = this.ctx.storage.sql
+				.exec<{ run_id: string; run_record_json: string | null }>(
+					`SELECT run_id, run_record_json FROM queued`,
 				)
-				await finishRunRecord({
-					env: this.env,
-					handle,
-					status: 'error',
-					error: Object.assign(new Error(message), { name }),
-				})
+				.toArray()
+			for (const row of rows) {
+				if (row.run_record_json) {
+					const handle = JSON.parse(row.run_record_json) as RunRecordHandle
+					handle.context.metadata = markQueuedAttemptExpired(
+						handle.context.metadata ?? {},
+						reason,
+					)
+					yield* finishRunRecord({
+						env: this.env,
+						handle,
+						status: 'error',
+						error: Object.assign(new Error(message), { name }),
+					})
+				}
+				this.#assertQueuedTransition(row.run_id, 'finished')
+				this.ctx.storage.sql.exec(
+					`DELETE FROM queued WHERE run_id = ?`,
+					row.run_id,
+				)
 			}
-			this.#assertQueuedTransition(row.run_id, 'finished')
-			this.ctx.storage.sql.exec(
-				`DELETE FROM queued WHERE run_id = ?`,
-				row.run_id,
-			)
-		}
+		})
 	}
 
 	/** Queued runs being handed to the daemon now; a cancel waits them out. */
@@ -1461,176 +1692,190 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		)
 	}
 
-	async #dispatchQueued(queued: QueuedRow): Promise<'done' | 'keep'> {
-		const lease = JSON.parse(queued.lease_json) as ExecutionContextLease
-		const request = JSON.parse(queued.request_json) as EcpRunRequestBody
-		const requires = JSON.parse(
-			queued.requires_json,
-		) as Array<ExecuteRequirement>
-		const handle = queued.run_record_json
-			? (JSON.parse(queued.run_record_json) as RunRecordHandle)
-			: null
-		const fail = async (message: string, name: string) => {
-			// A person may have cancelled it meanwhile; that already ended it.
-			if (!this.#stillQueued(queued.run_id)) return 'done' as const
-			if (handle) {
-				await finishRunRecord({
+	#dispatchQueued(queued: QueuedRow): Effect.Effect<'done' | 'keep', unknown> {
+		return Effect.gen({ self: this }, function* () {
+			const lease = JSON.parse(queued.lease_json) as ExecutionContextLease
+			const request = JSON.parse(queued.request_json) as EcpRunRequestBody
+			const requires = JSON.parse(
+				queued.requires_json,
+			) as Array<ExecuteRequirement>
+			const handle = queued.run_record_json
+				? (JSON.parse(queued.run_record_json) as RunRecordHandle)
+				: null
+			const fail = Effect.fn('session-do.fail')(
+				{ self: this },
+				function* (message: string, name: string) {
+					// A person may have cancelled it meanwhile; that already ended it.
+					if (!this.#stillQueued(queued.run_id)) return 'done' as const
+					if (handle) {
+						yield* finishRunRecord({
+							env: this.env,
+							handle,
+							status: 'error',
+							error: Object.assign(new Error(message), { name }),
+						})
+					}
+					return 'done' as const
+				},
+			)
+			const row = yield* getExecutionContext(this.env.APP_DB, lease.ecid)
+			if (!row || row.revoked_at) {
+				return yield* fail(
+					'The execution context this run was queued for was removed before it reconnected (execution_context_unavailable).',
+					'ExecutionContextUnavailable',
+				)
+			}
+			const [member, enabled] = yield* Effect.all(
+				[
+					d1('session-do.#dispatchQueued.first', () =>
+						this.env.APP_DB.prepare(
+							`SELECT 1 AS ok FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
+						)
+							.bind(lease.orgId, lease.requester.userId)
+							.first(),
+					).pipe(Effect.mapError(outboundCause)),
+					isExecutionContextsEnabledFor(
+						this.env.APP_DB,
+						lease.requester.userId,
+						lease.orgId,
+					),
+				],
+				{ concurrency: 'unbounded' },
+			)
+			if (!member || !enabled) {
+				return yield* fail(
+					`${row.name} reconnected, but the person this run acts as is no longer in the org or no longer has execution contexts, so it did not run (execution_context_access_lost).`,
+					'ExecutionContextAccessLost',
+				)
+			}
+			const access = yield* loadContextAccess(this.env.APP_DB, row, {
+				userId: lease.requester.userId,
+				orgId: lease.orgId,
+			})
+			if (!access.usable) {
+				return yield* fail(
+					`${row.name} reconnected, but the person this run acts as can no longer use it (${access.unusableReason ?? 'not_granted'}), so it did not run (execution_context_access_lost).`,
+					'ExecutionContextAccessLost',
+				)
+			}
+			const profileRefusal = yield* queuedProfileRefusal({
+				env: this.env,
+				lease,
+				context: row,
+			})
+			if (profileRefusal) {
+				return yield* fail(
+					`${row.name} reconnected, but ${profileRefusal}, so it did not run (execution_context_access_lost).`,
+					'ExecutionContextAccessLost',
+				)
+			}
+			const grant = parseGrant(row)
+			const refusal = grantRefusal({
+				grant,
+				requires,
+				capabilities: parseCapabilities(row),
+				sharedRun: lease.sharedRun,
+			})
+			if (refusal) {
+				return yield* fail(
+					`${row.name} reconnected, but its grant no longer allows this run (${refusal}), so it did not run (context_not_usable).`,
+					'ExecutionContextNotUsable',
+				)
+			}
+			if (!this.#stillQueued(queued.run_id)) return 'done'
+			this.#assertQueuedTransition(queued.run_id, 'starting')
+			this.#dispatchingQueued.add(queued.run_id)
+			const now = yield* Clock.currentTimeMillis
+			const deadline = now + grant.limits.timeoutMs
+			const dispatched = yield* Effect.ensuring(
+				Effect.gen({ self: this }, function* () {
+					return yield* this.dispatchEffect({
+						request: {
+							...request,
+							deadline,
+							acceptBy: now + queuedAcceptWindowMs,
+							grantVersion: row.grant_version,
+							limits: {
+								timeoutMs: grant.limits.timeoutMs,
+								maxResultBytes: grant.payload.maxResultBytes,
+								memoryMb: grant.limits.memoryMb,
+							},
+						},
+						lease: {
+							...lease,
+							deadline,
+							runtime: grant.runtime,
+						},
+						runRecord: handle
+							? {
+									...handle,
+									context: {
+										...handle.context,
+										metadata: markQueuedAttemptRan(
+											handle.context.metadata ?? {},
+										),
+									},
+								}
+							: null,
+						position: queued.position,
+						unattended: true,
+					})
+				}),
+				Effect.sync(() => {
+					if (this.#stillQueued(queued.run_id))
+						this.#assertQueuedTransition(queued.run_id, 'queued')
+					this.#dispatchingQueued.delete(queued.run_id)
+				}).pipe(Effect.orDie),
+			)
+			switch (dispatched.outcome) {
+				case 'committed':
+					return 'done'
+				case 'rejected':
+					return yield* fail(
+						`${row.name} reconnected and refused this run (${dispatched.code ?? 'rejected'}).`,
+						'ExecutionContextRejected',
+					)
+				default:
+					return 'keep'
+			}
+		})
+	}
+
+	#expireQueued(now: number) {
+		return Effect.gen({ self: this }, function* () {
+			const expired = this.ctx.storage.sql
+				.exec<{
+					run_id: string
+					run_record_json: string | null
+					created_at: number
+				}>(
+					`DELETE FROM queued WHERE expires_at <= ?
+				 RETURNING run_id, run_record_json, created_at`,
+					now,
+				)
+				.toArray()
+			const name = this.#snapshot()?.name ?? 'The execution context'
+			for (const row of expired) {
+				this.#assertQueuedTransition(row.run_id, 'expired')
+				if (!row.run_record_json) continue
+				const minutes = Math.round((now - row.created_at) / 60_000)
+				const handle = JSON.parse(row.run_record_json) as RunRecordHandle
+				handle.context.metadata = markQueuedAttemptExpired(
+					handle.context.metadata ?? {},
+				)
+				yield* finishRunRecord({
 					env: this.env,
 					handle,
 					status: 'error',
-					error: Object.assign(new Error(message), { name }),
+					error: Object.assign(
+						new Error(
+							`${name} did not take the queued run within ${minutes} minutes (offline or busy), so it expired without running (execution_context_queue_expired).`,
+						),
+						{ name: 'ExecutionContextQueueExpired' },
+					),
 				})
 			}
-			return 'done' as const
-		}
-		const row = await getExecutionContext(this.env.APP_DB, lease.ecid)
-		if (!row || row.revoked_at) {
-			return await fail(
-				'The execution context this run was queued for was removed before it reconnected (execution_context_unavailable).',
-				'ExecutionContextUnavailable',
-			)
-		}
-		const [member, enabled] = await Promise.all([
-			this.env.APP_DB.prepare(
-				`SELECT 1 AS ok FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-			)
-				.bind(lease.orgId, lease.requester.userId)
-				.first(),
-			isExecutionContextsEnabledFor(
-				this.env.APP_DB,
-				lease.requester.userId,
-				lease.orgId,
-			),
-		])
-		if (!member || !enabled) {
-			return await fail(
-				`${row.name} reconnected, but the person this run acts as is no longer in the org or no longer has execution contexts, so it did not run (execution_context_access_lost).`,
-				'ExecutionContextAccessLost',
-			)
-		}
-		const access = await loadContextAccess(this.env.APP_DB, row, {
-			userId: lease.requester.userId,
-			orgId: lease.orgId,
 		})
-		if (!access.usable) {
-			return await fail(
-				`${row.name} reconnected, but the person this run acts as can no longer use it (${access.unusableReason ?? 'not_granted'}), so it did not run (execution_context_access_lost).`,
-				'ExecutionContextAccessLost',
-			)
-		}
-		const profileRefusal = await queuedProfileRefusal({
-			env: this.env,
-			lease,
-			context: row,
-		})
-		if (profileRefusal) {
-			return await fail(
-				`${row.name} reconnected, but ${profileRefusal}, so it did not run (execution_context_access_lost).`,
-				'ExecutionContextAccessLost',
-			)
-		}
-		const grant = parseGrant(row)
-		const refusal = grantRefusal({
-			grant,
-			requires,
-			capabilities: parseCapabilities(row),
-			sharedRun: lease.sharedRun,
-		})
-		if (refusal) {
-			return await fail(
-				`${row.name} reconnected, but its grant no longer allows this run (${refusal}), so it did not run (context_not_usable).`,
-				'ExecutionContextNotUsable',
-			)
-		}
-		if (!this.#stillQueued(queued.run_id)) return 'done'
-		this.#assertQueuedTransition(queued.run_id, 'starting')
-		this.#dispatchingQueued.add(queued.run_id)
-		const now = Date.now()
-		const deadline = now + grant.limits.timeoutMs
-		let dispatched: Awaited<
-			ReturnType<ExecutionContextSessionV1Base['dispatch']>
-		>
-		try {
-			dispatched = await this.dispatch({
-				request: {
-					...request,
-					deadline,
-					acceptBy: now + queuedAcceptWindowMs,
-					grantVersion: row.grant_version,
-					limits: {
-						timeoutMs: grant.limits.timeoutMs,
-						maxResultBytes: grant.payload.maxResultBytes,
-						memoryMb: grant.limits.memoryMb,
-					},
-				},
-				lease: {
-					...lease,
-					deadline,
-					runtime: grant.runtime,
-				},
-				runRecord: handle
-					? {
-							...handle,
-							context: {
-								...handle.context,
-								metadata: markQueuedAttemptRan(handle.context.metadata ?? {}),
-							},
-						}
-					: null,
-				position: queued.position,
-				unattended: true,
-			})
-		} finally {
-			if (this.#stillQueued(queued.run_id))
-				this.#assertQueuedTransition(queued.run_id, 'queued')
-			this.#dispatchingQueued.delete(queued.run_id)
-		}
-		switch (dispatched.outcome) {
-			case 'committed':
-				return 'done'
-			case 'rejected':
-				return await fail(
-					`${row.name} reconnected and refused this run (${dispatched.code ?? 'rejected'}).`,
-					'ExecutionContextRejected',
-				)
-			default:
-				return 'keep'
-		}
-	}
-
-	async #expireQueued(now: number) {
-		const expired = this.ctx.storage.sql
-			.exec<{
-				run_id: string
-				run_record_json: string | null
-				created_at: number
-			}>(
-				`DELETE FROM queued WHERE expires_at <= ?
-				 RETURNING run_id, run_record_json, created_at`,
-				now,
-			)
-			.toArray()
-		const name = this.#snapshot()?.name ?? 'The execution context'
-		for (const row of expired) {
-			this.#assertQueuedTransition(row.run_id, 'expired')
-			if (!row.run_record_json) continue
-			const minutes = Math.round((now - row.created_at) / 60_000)
-			const handle = JSON.parse(row.run_record_json) as RunRecordHandle
-			handle.context.metadata = markQueuedAttemptExpired(
-				handle.context.metadata ?? {},
-			)
-			await finishRunRecord({
-				env: this.env,
-				handle,
-				status: 'error',
-				error: Object.assign(
-					new Error(
-						`${name} did not take the queued run within ${minutes} minutes (offline or busy), so it expired without running (execution_context_queue_expired).`,
-					),
-					{ name: 'ExecutionContextQueueExpired' },
-				),
-			})
-		}
 	}
 
 	#setRunState(
@@ -1677,7 +1922,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			`UPDATE runs SET state = ?, ended_at = ? WHERE run_id = ?
 			   AND state NOT IN ${finalRunSql}`,
 			state,
-			Date.now(),
+			Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
 			runId,
 		)
 	}
@@ -1711,29 +1956,36 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	/** The daemon is ready: tell it to start, or to drop a run that ended. */
-	async #onRunReady(ws: WebSocket, runId: string, seq: number) {
-		const sid = (ws.deserializeAttachment() as SocketAttachment).sid
-		const now = Date.now()
-		// The window closes on the clock, not when the alarm gets to it.
-		const marked = this.ctx.storage.sql.exec(
-			`UPDATE runs SET ready_at = ?
+	#onRunReady(ws: WebSocket, runId: string, seq: number) {
+		return Effect.gen({ self: this }, function* () {
+			const sid = (ws.deserializeAttachment() as SocketAttachment).sid
+			const now = yield* Clock.currentTimeMillis
+			// The window closes on the clock, not when the alarm gets to it.
+			const marked = this.ctx.storage.sql.exec(
+				`UPDATE runs SET ready_at = ?
 			 WHERE run_id = ? AND state = 'committed' AND ready_sid = ?
 			   AND ready_at IS NULL AND started_at + ? > ?`,
-			now,
-			runId,
-			sid,
-			ecpRunReadyWindowMs,
-			now,
-		).rowsWritten
-		await this.#send(ws, marked > 0 ? 'run.start' : 'run.abort', { runId }, seq)
-		if (marked > 0) return
-		for (const run of this.#unreadyRuns(
-			'run_id = ? AND ready_sid = ?',
-			runId,
-			sid,
-		)) {
-			await this.#loseRun(run)
-		}
+				now,
+				runId,
+				sid,
+				ecpRunReadyWindowMs,
+				now,
+			).rowsWritten
+			yield* this.#send(
+				ws,
+				marked > 0 ? 'run.start' : 'run.abort',
+				{ runId },
+				seq,
+			)
+			if (marked > 0) return
+			for (const run of this.#unreadyRuns(
+				'run_id = ? AND ready_sid = ?',
+				runId,
+				sid,
+			)) {
+				yield* this.#loseRun(run)
+			}
+		})
 	}
 
 	/** Committed runs whose daemon never said it was ready. */
@@ -1757,23 +2009,29 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	 * it. A caller that never comes back leaves the record to the run log's
 	 * stale running pass.
 	 */
-	async #loseRun(run: RunRow) {
-		const mayHaveStarted = this.#runMayHaveStarted(run.run_id)
-		const ended = this.#finishRun(run.run_id, 'lost', {
-			failureReason: 'execution_context_lost',
-			errorSummary: mayHaveStarted ? lostSummary : lostBeforeStartSummary,
+	#loseRun(run: RunRow) {
+		return Effect.gen({ self: this }, function* () {
+			const mayHaveStarted = this.#runMayHaveStarted(run.run_id)
+			const ended = this.#finishRun(run.run_id, 'lost', {
+				failureReason: 'execution_context_lost',
+				errorSummary: mayHaveStarted ? lostSummary : lostBeforeStartSummary,
+			})
+			if (ended && mayHaveStarted) {
+				yield* this.#finishRunRecord(run, { lost: true })
+			}
 		})
-		if (ended && mayHaveStarted) {
-			await this.#finishRunRecord(run, { lost: true })
-		}
 	}
 
 	/** Writes the lost run record the caller was left to settle. */
-	async recordLostRun(input: { runId: string }) {
-		const run = this.#run(input.runId)
-		if (run?.state !== 'lost') return { recorded: false }
-		await this.#finishRunRecord(run, { lost: true })
-		return { recorded: true }
+	recordLostRun(input: { runId: string }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const run = this.#run(input.runId)
+				if (run?.state !== 'lost') return { recorded: false }
+				yield* this.#finishRunRecord(run, { lost: true })
+				return { recorded: true }
+			}),
+		)
 	}
 
 	#finishRun(
@@ -1814,7 +2072,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				}
 			})(),
 		})
-		const now = Date.now()
+		const now = Clock.Clock.defaultValue().currentTimeMillisUnsafe()
 		const changed = this.ctx.storage.sql
 			.exec(
 				`UPDATE runs SET state = ?, ended_at = ?,
@@ -1851,53 +2109,57 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	 * The daemon reports each host command's end (ADR 0093). The start was
 	 * audited when Kody authorized it; this closes the record by commandId.
 	 */
-	async #onCommandFinished(body: Record<string, unknown>) {
-		const text = (value: unknown, max: number) =>
-			typeof value === 'string' ? value.slice(0, max) : null
-		const num = (value: unknown) =>
-			typeof value === 'number' && Number.isFinite(value) ? value : null
-		const runId = text(body.runId, 128)
-		let actor: ExecutionContextAuditInput['actor'] = null
-		let orgId: string | null = null
-		if (runId) {
-			const row = this.ctx.storage.sql
-				.exec<{ lease_json: string }>(
-					`SELECT lease_json FROM runs WHERE run_id = ? LIMIT 1`,
-					runId,
-				)
-				.toArray()[0]
-			if (row) {
-				const lease = JSON.parse(row.lease_json) as ExecutionContextLease
-				actor = lease.requester
-				orgId = lease.orgId
+	#onCommandFinished(body: Record<string, unknown>) {
+		return Effect.gen({ self: this }, function* () {
+			const text = (value: unknown, max: number) =>
+				typeof value === 'string' ? value.slice(0, max) : null
+			const num = (value: unknown) =>
+				typeof value === 'number' && Number.isFinite(value) ? value : null
+			const runId = text(body.runId, 128)
+			let actor: ExecutionContextAuditInput['actor'] = null
+			let orgId: string | null = null
+			if (runId) {
+				const row = this.ctx.storage.sql
+					.exec<{ lease_json: string }>(
+						`SELECT lease_json FROM runs WHERE run_id = ? LIMIT 1`,
+						runId,
+					)
+					.toArray()[0]
+				if (row) {
+					const lease = JSON.parse(row.lease_json) as ExecutionContextLease
+					actor = lease.requester
+					orgId = lease.orgId
+				}
 			}
-		}
-		await this.recordAudit({
-			event: 'command_finished',
-			actor,
-			orgId,
-			detail: fitAuditStrings(
-				{
-					commandId: text(body.commandId, 80),
-					runId,
-					command: text(body.command, 500),
-					cwd: text(body.cwd, 1024),
-					exitCode: num(body.exitCode),
-					signal: text(body.signal, 32),
-					durationMs: num(body.durationMs),
-					background: body.background === true,
-					reason: text(body.reason, 64),
-				},
-				['cwd', 'command'],
-			),
+			yield* this.recordAuditEffect({
+				event: 'command_finished',
+				actor,
+				orgId,
+				detail: fitAuditStrings(
+					{
+						commandId: text(body.commandId, 80),
+						runId,
+						command: text(body.command, 500),
+						cwd: text(body.cwd, 1024),
+						exitCode: num(body.exitCode),
+						signal: text(body.signal, 32),
+						durationMs: num(body.durationMs),
+						background: body.background === true,
+						reason: text(body.reason, 64),
+					},
+					['cwd', 'command'],
+				),
+			})
 		})
 	}
 
-	async #onRunResult(ws: WebSocket, frame: EcpFramePayload) {
-		const runId = typeof frame.body.runId === 'string' ? frame.body.runId : ''
-		const receivedAt = Date.now()
-		await this.#send(ws, 'run.result.ack', { runId }, frame.seq)
-		await this.#applyRunResult(frame.body, receivedAt)
+	#onRunResult(ws: WebSocket, frame: EcpFramePayload) {
+		return Effect.gen({ self: this }, function* () {
+			const runId = typeof frame.body.runId === 'string' ? frame.body.runId : ''
+			const receivedAt = yield* Clock.currentTimeMillis
+			yield* this.#send(ws, 'run.result.ack', { runId }, frame.seq)
+			yield* this.#applyRunResult(frame.body, receivedAt)
+		})
 	}
 
 	/**
@@ -1907,158 +2169,166 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	 * A held run Kody already ended while the daemon was away (a cancel it
 	 * missed, or lost at its deadline) gets a `run.cancel` so it stops.
 	 */
-	async #reconcileHeldRuns(ws: WebSocket, body: Record<string, unknown>) {
-		if (!Array.isArray(body.heldRuns)) return
-		const held = new Set(
-			body.heldRuns.filter((id): id is string => typeof id === 'string'),
-		)
-		// Snapshot first: a run committed while results apply is not stale.
-		const committed = this.ctx.storage.sql
-			.exec<RunRow>(
-				`SELECT run_id, state, lease_json, deadline, accept_by, run_record_json,
+	#reconcileHeldRuns(ws: WebSocket, body: Record<string, unknown>) {
+		return Effect.gen({ self: this }, function* () {
+			if (!Array.isArray(body.heldRuns)) return
+			const held = new Set(
+				body.heldRuns.filter((id): id is string => typeof id === 'string'),
+			)
+			// Snapshot first: a run committed while results apply is not stale.
+			const committed = this.ctx.storage.sql
+				.exec<RunRow>(
+					`SELECT run_id, state, lease_json, deadline, accept_by, run_record_json,
 				   result_json, cancel_reason, started_at
 				 FROM runs WHERE state = 'committed'`,
-			)
-			.toArray()
-		const pending = Array.isArray(body.pendingResults)
-			? body.pendingResults
-			: []
-		const receivedAt = Date.now()
-		for (const result of pending) {
-			if (result && typeof result === 'object') {
-				await this.#applyRunResult(
-					result as Record<string, unknown>,
-					receivedAt,
 				)
+				.toArray()
+			const pending = Array.isArray(body.pendingResults)
+				? body.pendingResults
+				: []
+			const receivedAt = yield* Clock.currentTimeMillis
+			for (const result of pending) {
+				if (result && typeof result === 'object') {
+					yield* this.#applyRunResult(
+						result as Record<string, unknown>,
+						receivedAt,
+					)
+				}
 			}
-		}
-		for (const runId of held) {
+			for (const runId of held) {
+				const run = this.#run(runId)
+				if (run?.state !== 'cancelled' && run?.state !== 'lost') continue
+				const reason =
+					ecpCancelReasons.find((known) => known === run.cancel_reason) ??
+					'deadline'
+				yield* this.#send(ws, 'run.cancel', { runId, reason })
+			}
+			for (const run of committed) {
+				if (held.has(run.run_id)) continue
+				yield* this.#loseRun(run)
+			}
+		})
+	}
+
+	#applyRunResult(body: Record<string, unknown>, receivedAt: number) {
+		return Effect.gen({ self: this }, function* () {
+			const runId = typeof body.runId === 'string' ? body.runId : ''
 			const run = this.#run(runId)
-			if (run?.state !== 'cancelled' && run?.state !== 'lost') continue
-			const reason =
-				ecpCancelReasons.find((known) => known === run.cancel_reason) ??
-				'deadline'
-			await this.#send(ws, 'run.cancel', { runId, reason })
-		}
-		for (const run of committed) {
-			if (held.has(run.run_id)) continue
-			await this.#loseRun(run)
-		}
-	}
-
-	async #applyRunResult(body: Record<string, unknown>, receivedAt: number) {
-		const runId = typeof body.runId === 'string' ? body.runId : ''
-		const run = this.#run(runId)
-		if (!run || run.state !== 'committed') return
-		const lease = JSON.parse(run.lease_json) as ExecutionContextLease
-		const timing = runTiming(body.timing, run.started_at, receivedAt)
-		const result: ExecutionContextRunResult = {
-			isError: body.isError === true,
-			content: Array.isArray(body.content) ? body.content : [],
-			structuredContent:
-				body.structuredContent && typeof body.structuredContent === 'object'
-					? (body.structuredContent as Record<string, unknown>)
-					: {},
-			...(timing ? { timing } : {}),
-		}
-		let resultJson = JSON.stringify(result)
-		const resultBytes = new TextEncoder().encode(resultJson).byteLength
-		const limit = Math.min(
-			maxRunResultBytes,
-			lease.runtime ? maxRunResultBytes : maxRunResultBytes,
-		)
-		if (resultBytes > limit) {
-			resultJson = JSON.stringify({
-				isError: true,
-				content: [{ type: 'text', text: 'Error: payload_too_large' }],
-				structuredContent: {
-					error: `The run's result was ${resultBytes} bytes; the maximum is ${limit} bytes (payload_too_large).`,
-					errorCode: 'payload_too_large',
+			if (!run || run.state !== 'committed') return
+			const lease = JSON.parse(run.lease_json) as ExecutionContextLease
+			const timing = runTiming(body.timing, run.started_at, receivedAt)
+			const result: ExecutionContextRunResult = {
+				isError: body.isError === true,
+				content: Array.isArray(body.content) ? body.content : [],
+				structuredContent:
+					body.structuredContent && typeof body.structuredContent === 'object'
+						? (body.structuredContent as Record<string, unknown>)
+						: {},
+				...(timing ? { timing } : {}),
+			}
+			let resultJson = JSON.stringify(result)
+			const resultBytes = new TextEncoder().encode(resultJson).byteLength
+			const limit = Math.min(
+				maxRunResultBytes,
+				lease.runtime ? maxRunResultBytes : maxRunResultBytes,
+			)
+			if (resultBytes > limit) {
+				resultJson = JSON.stringify({
+					isError: true,
+					content: [{ type: 'text', text: 'Error: payload_too_large' }],
+					structuredContent: {
+						error: `The run's result was ${resultBytes} bytes; the maximum is ${limit} bytes (payload_too_large).`,
+						errorCode: 'payload_too_large',
+					},
+				} satisfies ExecutionContextRunResult)
+			}
+			const finalResult = JSON.parse(resultJson) as ExecutionContextRunResult
+			if (finalResult.isError && body.cancelReason === 'deadline') {
+				const ended = this.#finishRun(runId, 'cancelled', {
+					resultJson,
+					cancelReason: 'deadline',
+					failureReason: 'deadline',
+					errorSummary: cancelledSummary('deadline'),
+				})
+				if (ended) yield* this.#finishRunRecord(run, { cancelled: 'deadline' })
+				return
+			}
+			const finished = this.#finishRun(
+				runId,
+				finalResult.isError ? 'failed' : 'succeeded',
+				{
+					resultJson,
+					...(finalResult.isError ? summarizeRunFailure(finalResult) : {}),
 				},
-			} satisfies ExecutionContextRunResult)
-		}
-		const finalResult = JSON.parse(resultJson) as ExecutionContextRunResult
-		if (finalResult.isError && body.cancelReason === 'deadline') {
-			const ended = this.#finishRun(runId, 'cancelled', {
-				resultJson,
-				cancelReason: 'deadline',
-				failureReason: 'deadline',
-				errorSummary: cancelledSummary('deadline'),
-			})
-			if (ended) await this.#finishRunRecord(run, { cancelled: 'deadline' })
-			return
-		}
-		const finished = this.#finishRun(
-			runId,
-			finalResult.isError ? 'failed' : 'succeeded',
-			{
-				resultJson,
-				...(finalResult.isError ? summarizeRunFailure(finalResult) : {}),
-			},
-		)
-		if (finished) await this.#finishRunRecord(run, finalResult)
+			)
+			if (finished) yield* this.#finishRunRecord(run, finalResult)
+		})
 	}
 
-	async #finishRunRecord(
+	#finishRunRecord(
 		run: RunRow,
 		result: ExecutionContextRunResult | { lost: true } | { cancelled: string },
 	) {
-		if (!run.run_record_json) return
-		const handle = JSON.parse(run.run_record_json) as RunRecordHandle
-		if ('lost' in result) {
-			await this.#writeRunRecord(handle, {
-				status: 'error',
-				error: Object.assign(new Error(lostSummary), {
-					name: 'ExecutionContextLost',
-				}),
+		return Effect.gen({ self: this }, function* () {
+			if (!run.run_record_json) return
+			const handle = JSON.parse(run.run_record_json) as RunRecordHandle
+			if ('lost' in result) {
+				yield* this.#writeRunRecord(handle, {
+					status: 'error',
+					error: Object.assign(new Error(lostSummary), {
+						name: 'ExecutionContextLost',
+					}),
+				})
+				return
+			}
+			if ('cancelled' in result) {
+				yield* this.#writeRunRecord(handle, {
+					status: 'error',
+					error: Object.assign(new Error(cancelledSummary(result.cancelled)), {
+						name: 'ExecutionContextRunCancelled',
+					}),
+				})
+				return
+			}
+			if (result.timing) {
+				handle.context.metadata = withRunTiming(
+					handle.context.metadata ?? {},
+					result.timing,
+				)
+			}
+			const structured = result.structuredContent
+			const failure = result.isError ? summarizeRunFailure(result) : null
+			yield* this.#writeRunRecord(handle, {
+				status: failure ? 'error' : 'success',
+				...(failure
+					? {
+							error: Object.assign(new Error(failure.errorSummary), {
+								name: 'ExecutionContextRunFailed',
+							}),
+						}
+					: { result: structured.result }),
 			})
-			return
-		}
-		if ('cancelled' in result) {
-			await this.#writeRunRecord(handle, {
-				status: 'error',
-				error: Object.assign(new Error(cancelledSummary(result.cancelled)), {
-					name: 'ExecutionContextRunCancelled',
-				}),
-			})
-			return
-		}
-		if (result.timing) {
-			handle.context.metadata = withRunTiming(
-				handle.context.metadata ?? {},
-				result.timing,
-			)
-		}
-		const structured = result.structuredContent
-		const failure = result.isError ? summarizeRunFailure(result) : null
-		await this.#writeRunRecord(handle, {
-			status: failure ? 'error' : 'success',
-			...(failure
-				? {
-						error: Object.assign(new Error(failure.errorSummary), {
-							name: 'ExecutionContextRunFailed',
-						}),
-					}
-				: { result: structured.result }),
 		})
 	}
 
 	/** Completes the caller's main run record; a missed write is logged. */
-	async #writeRunRecord(
+	#writeRunRecord(
 		handle: RunRecordHandle,
 		input: Omit<Parameters<typeof finishRunRecord>[0], 'env' | 'handle'>,
 	) {
-		const wrote = await finishRunRecord({ env: this.env, handle, ...input })
-		if (!wrote) {
-			console.warn('execution-context-run-record-finish-missed', {
-				runId: handle.id,
-				status: input.status,
-			})
-		}
+		return Effect.gen({ self: this }, function* () {
+			const wrote = yield* finishRunRecord({ env: this.env, handle, ...input })
+			if (!wrote) {
+				console.warn('execution-context-run-record-finish-missed', {
+					runId: handle.id,
+					status: input.status,
+				})
+			}
+		})
 	}
 
 	/** Wait up to `waitMs` for a committed run's terminal state. */
-	async awaitResult(input: {
+	awaitResult(input: {
 		runId: string
 		waitMs: number
 	}): Promise<
@@ -2068,77 +2338,97 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		| { state: 'lost'; mayHaveStarted: boolean }
 		| { state: 'unknown' }
 	> {
-		const read = () => {
-			const run = this.#run(input.runId)
-			if (!run) return { state: 'unknown' as const }
-			switch (run.state) {
-				case 'succeeded':
-				case 'failed':
-					return {
-						state: run.state,
-						result: JSON.parse(
-							run.result_json ?? '{}',
-						) as ExecutionContextRunResult,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const read = () => {
+					const run = this.#run(input.runId)
+					if (!run) return { state: 'unknown' as const }
+					switch (run.state) {
+						case 'succeeded':
+						case 'failed':
+							return {
+								state: run.state,
+								result: JSON.parse(
+									run.result_json ?? '{}',
+								) as ExecutionContextRunResult,
+							}
+						case 'cancelled':
+							return { state: 'cancelled' as const, reason: run.cancel_reason }
+						case 'lost':
+							return {
+								state: 'lost' as const,
+								mayHaveStarted: this.#runMayHaveStarted(run.run_id),
+							}
+						default:
+							return null
 					}
-				case 'cancelled':
-					return { state: 'cancelled' as const, reason: run.cancel_reason }
-				case 'lost':
-					return {
-						state: 'lost' as const,
-						mayHaveStarted: this.#runMayHaveStarted(run.run_id),
+				}
+				const first = read()
+				if (first) return first
+				const waiting = Effect.callback<boolean>((resume) => {
+					const waiters = this.#resultWaiters.get(input.runId) ?? []
+					const waiter = {
+						resolve: (value: boolean) => resume(Effect.succeed(value)),
 					}
-				default:
-					return null
-			}
-		}
-		const first = read()
-		if (first) return first
-		const done = await new Promise<boolean>((resolve) => {
-			const waiters = this.#resultWaiters.get(input.runId) ?? []
-			const waiter = { resolve }
-			waiters.push(waiter)
-			this.#resultWaiters.set(input.runId, waiters)
-			setTimeout(
-				() => {
-					// A caller that stopped waiting no longer settles the run.
-					const left = (this.#resultWaiters.get(input.runId) ?? []).filter(
-						(entry) => entry !== waiter,
-					)
-					if (left.length > 0) this.#resultWaiters.set(input.runId, left)
-					else this.#resultWaiters.delete(input.runId)
-					resolve(false)
-				},
-				Math.max(0, input.waitMs),
-			)
-		})
-		void done
-		return read() ?? { state: 'pending' }
+					waiters.push(waiter)
+					this.#resultWaiters.set(input.runId, waiters)
+					return Effect.sync(() => {
+						// A caller that stopped waiting no longer settles the run.
+						const left = (this.#resultWaiters.get(input.runId) ?? []).filter(
+							(entry) => entry !== waiter,
+						)
+						if (left.length > 0) this.#resultWaiters.set(input.runId, left)
+						else this.#resultWaiters.delete(input.runId)
+					})
+				})
+				yield* waiting.pipe(
+					Effect.timeoutOrElse({
+						duration: Math.max(0, input.waitMs),
+						orElse: () => Effect.succeed(false),
+					}),
+				)
+				return read() ?? { state: 'pending' }
+			}),
+		)
 	}
 
 	/** End the lease now, so the next hop fails even if the kill is slow. */
-	async cancel(input: { runId: string; reason: EcpCancelReason }) {
-		const { ended, finishRecord } = await this.#cancelRun(input)
-		await finishRecord()
-		return { cancelled: ended }
+	cancel(input: { runId: string; reason: EcpCancelReason }) {
+		return runEdge(this.cancelEffect(input))
+	}
+	private cancelEffect(input: { runId: string; reason: EcpCancelReason }) {
+		return Effect.gen({ self: this }, function* () {
+			const { ended, finishRecord } = yield* this.#cancelRun(input)
+			yield* finishRecord()
+			return { cancelled: ended }
+		})
 	}
 
 	/** Ends the run and tells the daemon; the run record is left to the caller. */
-	async #cancelRun(input: { runId: string; reason: EcpCancelReason }) {
-		const run = this.#run(input.runId)
-		if (!run) return { ended: false, finishRecord: async () => {} }
-		const ended = this.#finishRun(input.runId, 'cancelled', {
-			cancelReason: input.reason,
-			failureReason: input.reason,
-			errorSummary: cancelledSummary(input.reason),
+	#cancelRun(input: { runId: string; reason: EcpCancelReason }) {
+		return Effect.gen({ self: this }, function* () {
+			const run = this.#run(input.runId)
+			if (!run)
+				return {
+					ended: false,
+					finishRecord: () => Effect.void,
+				}
+			const ended = this.#finishRun(input.runId, 'cancelled', {
+				cancelReason: input.reason,
+				failureReason: input.reason,
+				errorSummary: cancelledSummary(input.reason),
+			})
+			const ws = this.#socket()
+			if (ws) yield* this.#send(ws, 'run.cancel', input)
+			return {
+				ended,
+				finishRecord: () =>
+					Effect.gen({ self: this }, function* () {
+						if (ended)
+							yield* this.#finishRunRecord(run, { cancelled: input.reason })
+					}),
+			}
 		})
-		const ws = this.#socket()
-		if (ws) await this.#send(ws, 'run.cancel', input)
-		return {
-			ended,
-			finishRecord: async () => {
-				if (ended) await this.#finishRunRecord(run, { cancelled: input.reason })
-			},
-		}
 	}
 
 	/**
@@ -2146,7 +2436,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	 * stopped on the machine; a queued one is dropped before it runs. With
 	 * `requesterUserId`, only that person's runs match.
 	 */
-	async cancelRunFor(input: {
+	cancelRunFor(input: {
 		runId: string
 		orgId: string
 		requesterUserId?: string
@@ -2157,121 +2447,142 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		/** The run's terminal state when it had already ended. */
 		state?: string
 	}> {
-		const matches = (leaseJson: string) => {
-			const lease = JSON.parse(leaseJson) as ExecutionContextLease
-			return lease.orgId === input.orgId &&
-				(!input.requesterUserId ||
-					lease.requester.userId === input.requesterUserId)
-				? lease
-				: null
-		}
-		const run = this.#run(input.runId)
-		const lease = run ? matches(run.lease_json) : null
-		if (run && lease && run.state === 'dispatched') {
-			return { status: 'starting' }
-		}
-		if (run && lease && run.state === 'committed') {
-			const { cancelled } = await this.cancel({
-				runId: input.runId,
-				reason: 'user_cancelled',
-			})
-			return cancelled
-				? {
-						status: 'cancelled',
-						queued: false,
-						requesterUserId: lease.requester.userId,
-					}
-				: { status: 'finished', state: this.#run(input.runId)?.state ?? '' }
-		}
-		// A queued run whose earlier attempt was rejected keeps its queued row.
-		const queued = this.ctx.storage.sql
-			.exec<{ lease_json: string; run_record_json: string | null }>(
-				`SELECT lease_json, run_record_json FROM queued WHERE run_id = ?`,
-				input.runId,
-			)
-			.toArray()[0]
-		const queuedLease = queued ? matches(queued.lease_json) : null
-		if (!queued || !queuedLease) {
-			return run && lease
-				? { status: 'finished', state: run.state }
-				: { status: 'not_found' }
-		}
-		if (this.#dispatchingQueued.has(input.runId)) return { status: 'starting' }
-		this.#assertQueuedTransition(input.runId, 'cancelled')
-		this.ctx.storage.sql.exec(
-			`DELETE FROM queued WHERE run_id = ?`,
-			input.runId,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const matches = (leaseJson: string) => {
+					const lease = JSON.parse(leaseJson) as ExecutionContextLease
+					return lease.orgId === input.orgId &&
+						(!input.requesterUserId ||
+							lease.requester.userId === input.requesterUserId)
+						? lease
+						: null
+				}
+				const run = this.#run(input.runId)
+				const lease = run ? matches(run.lease_json) : null
+				if (run && lease && run.state === 'dispatched') {
+					return { status: 'starting' }
+				}
+				if (run && lease && run.state === 'committed') {
+					const { cancelled } = yield* this.cancelEffect({
+						runId: input.runId,
+						reason: 'user_cancelled',
+					})
+					return cancelled
+						? {
+								status: 'cancelled',
+								queued: false,
+								requesterUserId: lease.requester.userId,
+							}
+						: { status: 'finished', state: this.#run(input.runId)?.state ?? '' }
+				}
+				// A queued run whose earlier attempt was rejected keeps its queued row.
+				const queued = this.ctx.storage.sql
+					.exec<{ lease_json: string; run_record_json: string | null }>(
+						`SELECT lease_json, run_record_json FROM queued WHERE run_id = ?`,
+						input.runId,
+					)
+					.toArray()[0]
+				const queuedLease = queued ? matches(queued.lease_json) : null
+				if (!queued || !queuedLease) {
+					return run && lease
+						? { status: 'finished', state: run.state }
+						: { status: 'not_found' }
+				}
+				if (this.#dispatchingQueued.has(input.runId))
+					return { status: 'starting' }
+				this.#assertQueuedTransition(input.runId, 'cancelled')
+				this.ctx.storage.sql.exec(
+					`DELETE FROM queued WHERE run_id = ?`,
+					input.runId,
+				)
+				if (queued.run_record_json) {
+					const handle = JSON.parse(queued.run_record_json) as RunRecordHandle
+					handle.context.metadata = markQueuedAttemptExpired(
+						handle.context.metadata ?? {},
+						'user_cancelled',
+					)
+					yield* finishRunRecord({
+						env: this.env,
+						handle,
+						status: 'error',
+						error: Object.assign(
+							new Error(cancelledSummary('user_cancelled')),
+							{
+								name: 'ExecutionContextRunCancelled',
+							},
+						),
+					})
+				}
+				return {
+					status: 'cancelled',
+					queued: true,
+					requesterUserId: queuedLease.requester.userId,
+				}
+			}),
 		)
-		if (queued.run_record_json) {
-			const handle = JSON.parse(queued.run_record_json) as RunRecordHandle
-			handle.context.metadata = markQueuedAttemptExpired(
-				handle.context.metadata ?? {},
-				'user_cancelled',
-			)
-			await finishRunRecord({
-				env: this.env,
-				handle,
-				status: 'error',
-				error: Object.assign(new Error(cancelledSummary('user_cancelled')), {
-					name: 'ExecutionContextRunCancelled',
-				}),
-			})
-		}
-		return {
-			status: 'cancelled',
-			queued: true,
-			requesterUserId: queuedLease.requester.userId,
-		}
 	}
 
 	/**
 	 * End every committed lease whose requester is in `userIds` (or every
 	 * lease bound to `orgId`, or all of them when neither is given).
 	 */
-	async endLeases(input: {
+	endLeases(input: {
 		userIds?: Array<string>
 		orgId?: string
 		reason: EcpCancelReason
 	}) {
-		const rows = this.ctx.storage.sql
-			.exec<{ run_id: string; lease_json: string }>(
-				`SELECT run_id, lease_json FROM runs WHERE state IN ('committed', 'dispatched')`,
-			)
-			.toArray()
-		let ended = 0
-		for (const row of rows) {
-			const lease = JSON.parse(row.lease_json) as ExecutionContextLease
-			if (input.userIds && !input.userIds.includes(lease.requester.userId)) {
-				continue
+		return runEdge(this.endLeasesEffect(input))
+	}
+	private endLeasesEffect(input: {
+		userIds?: Array<string>
+		orgId?: string
+		reason: EcpCancelReason
+	}) {
+		return Effect.gen({ self: this }, function* () {
+			const rows = this.ctx.storage.sql
+				.exec<{ run_id: string; lease_json: string }>(
+					`SELECT run_id, lease_json FROM runs WHERE state IN ('committed', 'dispatched')`,
+				)
+				.toArray()
+			let ended = 0
+			for (const row of rows) {
+				const lease = JSON.parse(row.lease_json) as ExecutionContextLease
+				if (input.userIds && !input.userIds.includes(lease.requester.userId)) {
+					continue
+				}
+				if (input.orgId && lease.orgId !== input.orgId) continue
+				const result = yield* this.cancelEffect({
+					runId: row.run_id,
+					reason: input.reason,
+				})
+				if (result.cancelled) ended += 1
+				else this.#setRunState(row.run_id, 'aborted')
 			}
-			if (input.orgId && lease.orgId !== input.orgId) continue
-			const result = await this.cancel({
-				runId: row.run_id,
-				reason: input.reason,
-			})
-			if (result.cancelled) ended += 1
-			else this.#setRunState(row.run_id, 'aborted')
-		}
-		return { ended }
+			return { ended }
+		})
 	}
 
-	async revoke(input: { reason: string }) {
-		this.ctx.storage.sql.exec(
-			`INSERT INTO meta (key, value) VALUES ('revoked', ?)
+	revoke(input: { reason: string }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.ctx.storage.sql.exec(
+					`INSERT INTO meta (key, value) VALUES ('revoked', ?)
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-			input.reason,
+					input.reason,
+				)
+				yield* this.endLeasesEffect({ reason: 'revoked' })
+				yield* this.#failAllQueued(
+					'The execution context this run was queued for was revoked, so it did not run (execution_context_unavailable).',
+					'ExecutionContextUnavailable',
+					'context_revoked',
+				)
+				for (const ws of this.ctx.getWebSockets()) {
+					yield* this.#send(ws, 'revoke', { reason: input.reason })
+					ws.close(1008, 'revoked')
+				}
+				return { ok: true }
+			}),
 		)
-		await this.endLeases({ reason: 'revoked' })
-		await this.#failAllQueued(
-			'The execution context this run was queued for was revoked, so it did not run (execution_context_unavailable).',
-			'ExecutionContextUnavailable',
-			'context_revoked',
-		)
-		for (const ws of this.ctx.getWebSockets()) {
-			await this.#send(ws, 'revoke', { reason: input.reason })
-			ws.close(1008, 'revoked')
-		}
-		return { ok: true }
 	}
 
 	#controlWaiters = new Map<string, Waiter<DaemonControlResult>>()
@@ -2306,96 +2617,126 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	 * (for routing). Pausing fails queued runs instead of holding them,
 	 * since a pause may last indefinitely. The daemon stays connected.
 	 */
-	async setPaused(input: {
-		paused: ExecutionContextPause | null
-		name: string
-	}) {
-		if (input.paused) {
-			this.ctx.storage.sql.exec(
-				`INSERT INTO meta (key, value) VALUES ('paused', ?)
+	setPaused(input: { paused: ExecutionContextPause | null; name: string }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				if (input.paused) {
+					this.ctx.storage.sql.exec(
+						`INSERT INTO meta (key, value) VALUES ('paused', ?)
 				 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-				JSON.stringify(input.paused),
-			)
-			await this.#failAllQueued(
-				`${input.name} was paused, so it did not take this queued run. Resume it with \`kody daemon resume --context ${input.name}\` or executionContextResume, then run it again.`,
-				'ExecutionContextUnavailable',
-				'context_paused',
-			)
-		} else {
-			this.ctx.storage.sql.exec(`DELETE FROM meta WHERE key = 'paused'`)
-		}
-		const ws = this.#socket()
-		if (ws) await this.#send(ws, 'state.update', { paused: input.paused })
-		return { ok: true }
+						JSON.stringify(input.paused),
+					)
+					yield* this.#failAllQueued(
+						`${input.name} was paused, so it did not take this queued run. Resume it with \`kody daemon resume --context ${input.name}\` or executionContextResume, then run it again.`,
+						'ExecutionContextUnavailable',
+						'context_paused',
+					)
+				} else {
+					this.ctx.storage.sql.exec(`DELETE FROM meta WHERE key = 'paused'`)
+				}
+				const ws = this.#socket()
+				if (ws) yield* this.#send(ws, 'state.update', { paused: input.paused })
+				return { ok: true }
+			}),
+		)
 	}
 
 	/** One live daemon operation over the signed socket (restart, update, logs, ...). */
-	async control(input: {
+	control(input: {
 		op: string
 		args?: Record<string, unknown>
 		timeoutMs?: number
 	}): Promise<DaemonControlResult> {
-		if (this.#revokedReason()) return { ok: false, code: 'context_revoked' }
-		const live = this.#liveSocket()
-		if (!live) return { ok: false, code: 'context_offline' }
-		if (!live.attachment.control) return { ok: false, code: 'daemon_outdated' }
-		const id = randomId('ctl_')
-		const result = new Promise<DaemonControlResult>((resolve) => {
-			this.#controlWaiters.set(id, { resolve })
-			setTimeout(
-				() => {
-					if (this.#controlWaiters.delete(id))
-						resolve({ ok: false, code: 'daemon_timeout' })
-				},
-				Math.max(1_000, Math.min(input.timeoutMs ?? controlTimeoutMs, 60_000)),
-			)
-		})
-		const sent = await this.#send(live.ws, 'control.request', {
-			id,
-			op: input.op,
-			args: input.args ?? {},
-		})
-		if (!sent) {
-			this.#controlWaiters.delete(id)
-			return { ok: false, code: 'context_offline' }
-		}
-		return await result
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				if (this.#revokedReason()) return { ok: false, code: 'context_revoked' }
+				const live = this.#liveSocket()
+				if (!live) return { ok: false, code: 'context_offline' }
+				if (!live.attachment.control)
+					return { ok: false, code: 'daemon_outdated' }
+				const id = randomId('ctl_')
+				const result = yield* Deferred.make<DaemonControlResult>()
+				this.#controlWaiters.set(id, {
+					resolve: (value) =>
+						Deferred.doneUnsafe(result, Effect.succeed(value)),
+				})
+				const waitingForControl = yield* Effect.forkChild(
+					Deferred.await(result).pipe(
+						Effect.timeoutOrElse({
+							duration: Math.max(
+								1_000,
+								Math.min(input.timeoutMs ?? controlTimeoutMs, 60_000),
+							),
+							orElse: () =>
+								Effect.sync(() => {
+									this.#controlWaiters.delete(id)
+									return { ok: false as const, code: 'daemon_timeout' }
+								}),
+						}),
+					),
+					{ startImmediately: true },
+				)
+				const sent = yield* this.#send(live.ws, 'control.request', {
+					id,
+					op: input.op,
+					args: input.args ?? {},
+				})
+				if (!sent) {
+					this.#controlWaiters.delete(id)
+					return { ok: false, code: 'context_offline' }
+				}
+				return yield* Fiber.join(waitingForControl)
+			}),
+		)
 	}
 
-	async updateGrant(input: {
+	updateGrant(input: {
 		snapshot: ExecutionContextSnapshot
 		/** Runs whose requesters are no longer admitted by the new grant. */
 		cancelRunIds?: Array<string>
 	}) {
-		this.#saveSnapshot(input.snapshot)
-		for (const runId of input.cancelRunIds ?? []) {
-			await this.cancel({ runId, reason: 'grant_narrowed' })
-		}
-		const ws = this.#socket()
-		if (ws) {
-			await this.#send(ws, 'grant.update', {
-				grant: input.snapshot.grant,
-				grantVersion: input.snapshot.grantVersion,
-			})
-		}
-		return { ok: true }
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.#saveSnapshot(input.snapshot)
+				for (const runId of input.cancelRunIds ?? []) {
+					yield* this.cancelEffect({ runId, reason: 'grant_narrowed' })
+				}
+				const ws = this.#socket()
+				if (ws) {
+					yield* this.#send(ws, 'grant.update', {
+						grant: input.snapshot.grant,
+						grantVersion: input.snapshot.grantVersion,
+					})
+				}
+				return { ok: true }
+			}),
+		)
 	}
 
 	/** One-use nonce for a signed request from the machine (host-commands opt-in). */
-	async consumeMachineNonce(input: { nonce: string }) {
-		if (this.#revokedReason()) return { ok: false as const, code: 'revoked' }
-		return this.#consumeNonce(input.nonce, Date.now())
-			? { ok: true as const }
-			: { ok: false as const, code: 'replay' }
+	consumeMachineNonce(input: { nonce: string }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				if (this.#revokedReason())
+					return { ok: false as const, code: 'revoked' }
+				return this.#consumeNonce(input.nonce, yield* Clock.currentTimeMillis)
+					? { ok: true as const }
+					: { ok: false as const, code: 'replay' }
+			}),
+		)
 	}
 
-	async activeLeases(): Promise<Array<ExecutionContextLease>> {
-		return this.ctx.storage.sql
-			.exec<{ lease_json: string }>(
-				`SELECT lease_json FROM runs WHERE state = 'committed'`,
-			)
-			.toArray()
-			.map((row) => JSON.parse(row.lease_json) as ExecutionContextLease)
+	activeLeases(): Promise<Array<ExecutionContextLease>> {
+		return runEdge(
+			Effect.sync(() => {
+				return this.ctx.storage.sql
+					.exec<{ lease_json: string }>(
+						`SELECT lease_json FROM runs WHERE state = 'committed'`,
+					)
+					.toArray()
+					.map((row) => JSON.parse(row.lease_json) as ExecutionContextLease)
+			}),
+		)
 	}
 
 	// ---------- per-hop authorization ----------
@@ -2404,7 +2745,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	 * Verify the signed HTTP hop with the registered key, consume its nonce,
 	 * and return the run's live lease. Origin then runs the access backstop.
 	 */
-	async authorizeRunCall(input: {
+	authorizeRunCall(input: {
 		runId: string
 		signature: EcpHttpSignature
 		method: string
@@ -2413,69 +2754,83 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}): Promise<
 		{ ok: true; lease: ExecutionContextLease } | { ok: false; code: string }
 	> {
-		const snapshot = this.#snapshot()
-		if (!snapshot || this.#revokedReason())
-			return { ok: false, code: 'revoked' }
-		if (input.signature.ec !== snapshot.ecid) {
-			return { ok: false, code: 'bad_signature' }
-		}
-		const now = Date.now()
-		if (Math.abs(now - input.signature.ts) > 60_000) {
-			return { ok: false, code: 'clock_skew' }
-		}
-		const message = [
-			input.method.toUpperCase(),
-			input.pathAndQuery,
-			String(input.signature.ts),
-			input.signature.n,
-			input.bodySha256,
-		].join('\n')
-		const ok = await verifyDetached({
-			prefix: ecpHttpSignaturePrefix,
-			message,
-			signature: input.signature.s,
-			publicKey: await this.#contextPublicKey(),
-		})
-		if (!ok) return { ok: false, code: 'bad_signature' }
-		if (!this.#consumeNonce(input.signature.n, now)) {
-			return { ok: false, code: 'replay' }
-		}
-		const run = this.#run(input.runId)
-		if (!run || run.state !== 'committed') {
-			return { ok: false, code: 'lease_ended' }
-		}
-		if (now > run.deadline) return { ok: false, code: 'lease_ended' }
-		return {
-			ok: true,
-			lease: JSON.parse(run.lease_json) as ExecutionContextLease,
-		}
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const snapshot = this.#snapshot()
+				if (!snapshot || this.#revokedReason())
+					return { ok: false, code: 'revoked' }
+				if (input.signature.ec !== snapshot.ecid) {
+					return { ok: false, code: 'bad_signature' }
+				}
+				const now = yield* Clock.currentTimeMillis
+				if (Math.abs(now - input.signature.ts) > 60_000) {
+					return { ok: false, code: 'clock_skew' }
+				}
+				const message = [
+					input.method.toUpperCase(),
+					input.pathAndQuery,
+					String(input.signature.ts),
+					input.signature.n,
+					input.bodySha256,
+				].join('\n')
+				const ok = yield* Effect.gen({ self: this }, function* () {
+					const argument17 = {
+						prefix: ecpHttpSignaturePrefix,
+						message,
+						signature: input.signature.s,
+						publicKey: yield* this.#contextPublicKey(),
+					}
+					return yield* legacy(
+						'session-do.authorizeRunCall.verifyDetached',
+						() => verifyDetached(argument17),
+					)
+				})
+				if (!ok) return { ok: false, code: 'bad_signature' }
+				if (!this.#consumeNonce(input.signature.n, now)) {
+					return { ok: false, code: 'replay' }
+				}
+				const run = this.#run(input.runId)
+				if (!run || run.state !== 'committed') {
+					return { ok: false, code: 'lease_ended' }
+				}
+				if (now > run.deadline) return { ok: false, code: 'lease_ended' }
+				return {
+					ok: true,
+					lease: JSON.parse(run.lease_json) as ExecutionContextLease,
+				}
+			}),
+		)
 	}
 
 	/**
 	 * Add the packages a package graph served to a committed run's lease.
 	 * Later graphs for the same run only add.
 	 */
-	async recordRunPackages(input: {
+	recordRunPackages(input: {
 		runId: string
 		entryPackageIds: Array<string>
 		packageIds: Array<string>
 	}): Promise<{ ok: boolean }> {
-		const run = this.#run(input.runId)
-		if (!run || run.state !== 'committed') return { ok: false }
-		const lease = JSON.parse(run.lease_json) as ExecutionContextLease
-		const packages = mergeRunPackages(lease.packages, input)
-		this.ctx.storage.sql.exec(
-			`UPDATE runs SET lease_json = ? WHERE run_id = ? AND state = 'committed'`,
-			JSON.stringify({ ...lease, packages }),
-			input.runId,
+		return runEdge(
+			Effect.sync(() => {
+				const run = this.#run(input.runId)
+				if (!run || run.state !== 'committed') return { ok: false }
+				const lease = JSON.parse(run.lease_json) as ExecutionContextLease
+				const packages = mergeRunPackages(lease.packages, input)
+				this.ctx.storage.sql.exec(
+					`UPDATE runs SET lease_json = ? WHERE run_id = ? AND state = 'committed'`,
+					JSON.stringify({ ...lease, packages }),
+					input.runId,
+				)
+				return { ok: true }
+			}),
 		)
-		return { ok: true }
 	}
 
 	// ---------- history ----------
 
 	/** Rows of this context. `viewerUserId` limits to that requester; `orgId` to runs bound to it. */
-	async listHistory(input: {
+	listHistory(input: {
 		viewerUserId?: string
 		orgId?: string
 		requester?: string
@@ -2484,58 +2839,62 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		cursor?: number
 		limit?: number
 	}): Promise<{ rows: Array<RunHistoryRow>; nextCursor: number | null }> {
-		this.#pruneHistory(Date.now())
-		const limit = Math.min(100, Math.max(1, input.limit ?? 20))
-		const clauses = ['1 = 1']
-		const binds: Array<string | number> = []
-		if (input.viewerUserId) {
-			clauses.push('requester_user_id = ?')
-			binds.push(input.viewerUserId)
-		}
-		if (input.requester) {
-			clauses.push('requester_user_id = ?')
-			binds.push(input.requester)
-		}
-		if (input.orgId) {
-			clauses.push('run_org_id = ?')
-			binds.push(input.orgId)
-		}
-		if (input.outcome) {
-			clauses.push('outcome = ?')
-			binds.push(input.outcome)
-		}
-		if (input.since) {
-			clauses.push('dispatched_at >= ?')
-			binds.push(input.since)
-		}
-		if (input.cursor) {
-			clauses.push('dispatched_at < ?')
-			binds.push(input.cursor)
-		}
-		const rows = this.ctx.storage.sql
-			.exec<HistorySqlRow>(
-				`SELECT * FROM history WHERE ${clauses.join(' AND ')}
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.#pruneHistory(yield* Clock.currentTimeMillis)
+				const limit = Math.min(100, Math.max(1, input.limit ?? 20))
+				const clauses = ['1 = 1']
+				const binds: Array<string | number> = []
+				if (input.viewerUserId) {
+					clauses.push('requester_user_id = ?')
+					binds.push(input.viewerUserId)
+				}
+				if (input.requester) {
+					clauses.push('requester_user_id = ?')
+					binds.push(input.requester)
+				}
+				if (input.orgId) {
+					clauses.push('run_org_id = ?')
+					binds.push(input.orgId)
+				}
+				if (input.outcome) {
+					clauses.push('outcome = ?')
+					binds.push(input.outcome)
+				}
+				if (input.since) {
+					clauses.push('dispatched_at >= ?')
+					binds.push(input.since)
+				}
+				if (input.cursor) {
+					clauses.push('dispatched_at < ?')
+					binds.push(input.cursor)
+				}
+				const rows = this.ctx.storage.sql
+					.exec<HistorySqlRow>(
+						`SELECT * FROM history WHERE ${clauses.join(' AND ')}
 				 ORDER BY dispatched_at DESC, attempt DESC LIMIT ?`,
-				...binds,
-				limit + 1,
-			)
-			.toArray()
-		const snapshot = this.#snapshot()
-		const page = rows
-			.slice(0, limit)
-			.map((row) => historyRowFromSql(row, snapshot?.ecid ?? null))
-		const last = rows[limit - 1]
-		return {
-			rows: page,
-			nextCursor: rows.length > limit && last ? last.dispatched_at : null,
-		}
+						...binds,
+						limit + 1,
+					)
+					.toArray()
+				const snapshot = this.#snapshot()
+				const page = rows
+					.slice(0, limit)
+					.map((row) => historyRowFromSql(row, snapshot?.ecid ?? null))
+				const last = rows[limit - 1]
+				return {
+					rows: page,
+					nextCursor: rows.length > limit && last ? last.dispatched_at : null,
+				}
+			}),
+		)
 	}
 
 	/**
 	 * The attempt of one requester's run that started here, so `runGet` can
 	 * still answer after the general run record was pruned.
 	 */
-	async getStartedRun(input: {
+	getStartedRun(input: {
 		runId: string
 		requesterUserId: string
 		orgId: string
@@ -2544,53 +2903,66 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		name: string | null
 		row: RunHistoryRow
 	} | null> {
-		this.#pruneHistory(Date.now())
-		const found = this.ctx.storage.sql
-			.exec<HistorySqlRow>(
-				`SELECT * FROM history
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.#pruneHistory(yield* Clock.currentTimeMillis)
+				const found = this.ctx.storage.sql
+					.exec<HistorySqlRow>(
+						`SELECT * FROM history
 				 WHERE run_id = ? AND requester_user_id = ? AND run_org_id = ?
 				   AND started_at IS NOT NULL
 				 ORDER BY attempt DESC LIMIT 1`,
-				input.runId,
-				input.requesterUserId,
-				input.orgId,
-			)
-			.toArray()[0]
-		if (!found) return null
-		const snapshot = this.#snapshot()
-		return {
-			ecid: snapshot?.ecid ?? null,
-			name: snapshot?.name ?? null,
-			row: historyRowFromSql(found, snapshot?.ecid ?? null),
-		}
+						input.runId,
+						input.requesterUserId,
+						input.orgId,
+					)
+					.toArray()[0]
+				if (!found) return null
+				const snapshot = this.#snapshot()
+				return {
+					ecid: snapshot?.ecid ?? null,
+					name: snapshot?.name ?? null,
+					row: historyRowFromSql(found, snapshot?.ecid ?? null),
+				}
+			}),
+		)
 	}
 
 	/** Where a run that skipped this context ran instead (`ranOn`). */
-	async noteRanOn(input: { runId: string; ranOn: string }) {
-		this.ctx.storage.sql.exec(
-			`UPDATE history SET ran_on = ? WHERE run_id = ? AND ran_on IS NULL AND started_at IS NULL`,
-			input.ranOn,
-			input.runId,
+	noteRanOn(input: { runId: string; ranOn: string }) {
+		return runEdge(
+			Effect.sync(() => {
+				this.ctx.storage.sql.exec(
+					`UPDATE history SET ran_on = ? WHERE run_id = ? AND ran_on IS NULL AND started_at IS NULL`,
+					input.ranOn,
+					input.runId,
+				)
+				return { ok: true }
+			}),
 		)
-		return { ok: true }
 	}
 
 	/** Management events (registration, grants, sharing, opt-ins, revoke). */
-	async recordAudit(input: ExecutionContextAuditInput) {
-		this.ctx.storage.sql.exec(
-			`INSERT INTO audit (at, event, actor_user_id, actor_handle, org_id, detail_json)
+	recordAudit(input: ExecutionContextAuditInput) {
+		return runEdge(this.recordAuditEffect(input))
+	}
+	private recordAuditEffect(input: ExecutionContextAuditInput) {
+		return Effect.gen({ self: this }, function* () {
+			this.ctx.storage.sql.exec(
+				`INSERT INTO audit (at, event, actor_user_id, actor_handle, org_id, detail_json)
 			 VALUES (?, ?, ?, ?, ?, ?)`,
-			Date.now(),
-			input.event,
-			input.actor?.userId ?? null,
-			input.actor?.handle ?? null,
-			input.orgId ?? null,
-			input.detail ? JSON.stringify(input.detail).slice(0, 2048) : null,
-		)
-		return { ok: true }
+				yield* Clock.currentTimeMillis,
+				input.event,
+				input.actor?.userId ?? null,
+				input.actor?.handle ?? null,
+				input.orgId ?? null,
+				input.detail ? JSON.stringify(input.detail).slice(0, 2048) : null,
+			)
+			return { ok: true }
+		})
 	}
 
-	async listAudit(input: {
+	listAudit(input: {
 		orgId?: string
 		cursor?: number
 		limit?: number
@@ -2598,80 +2970,92 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		rows: Array<ExecutionContextAuditRow>
 		nextCursor: number | null
 	}> {
-		this.#pruneHistory(Date.now())
-		const limit = Math.min(100, Math.max(1, input.limit ?? 20))
-		const rows = this.ctx.storage.sql
-			.exec<{
-				id: number
-				at: number
-				event: string
-				actor_user_id: string | null
-				actor_handle: string | null
-				org_id: string | null
-				detail_json: string | null
-			}>(
-				`SELECT id, at, event, actor_user_id, actor_handle, org_id, detail_json FROM audit
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.#pruneHistory(yield* Clock.currentTimeMillis)
+				const limit = Math.min(100, Math.max(1, input.limit ?? 20))
+				const rows = this.ctx.storage.sql
+					.exec<{
+						id: number
+						at: number
+						event: string
+						actor_user_id: string | null
+						actor_handle: string | null
+						org_id: string | null
+						detail_json: string | null
+					}>(
+						`SELECT id, at, event, actor_user_id, actor_handle, org_id, detail_json FROM audit
 				 WHERE (?1 IS NULL OR org_id IS NULL OR org_id = ?1)
 				   AND (?2 IS NULL OR id < ?2)
 				 ORDER BY id DESC LIMIT ?3`,
-				input.orgId ?? null,
-				input.cursor ?? null,
-				limit + 1,
-			)
-			.toArray()
-		const page = rows.slice(0, limit).map((row) => ({
-			id: row.id,
-			at: new Date(row.at).toISOString(),
-			event: row.event,
-			actor: row.actor_user_id
-				? { userId: row.actor_user_id, handle: row.actor_handle }
-				: null,
-			orgId: row.org_id,
-			detailJson: row.detail_json,
-		}))
-		return {
-			rows: page,
-			nextCursor: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
-		}
+						input.orgId ?? null,
+						input.cursor ?? null,
+						limit + 1,
+					)
+					.toArray()
+				const page = rows.slice(0, limit).map((row) => ({
+					id: row.id,
+					at: new Date(row.at).toISOString(),
+					event: row.event,
+					actor: row.actor_user_id
+						? { userId: row.actor_user_id, handle: row.actor_handle }
+						: null,
+					orgId: row.org_id,
+					detailJson: row.detail_json,
+				}))
+				return {
+					rows: page,
+					nextCursor: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
+				}
+			}),
+		)
 	}
 
 	/**
 	 * The newest shell commands in the audit log, for suggesting what to
 	 * narrow an unrestricted shell to. Named commands are left out.
 	 */
-	async listShellCommands(input: { orgId: string; limit: number }) {
-		this.#pruneHistory(Date.now())
-		const limit = Math.min(2000, Math.max(1, input.limit))
-		const rows = this.ctx.storage.sql
-			.exec<{ at: number; detail_json: string }>(
-				`SELECT at, detail_json FROM audit
+	listShellCommands(input: { orgId: string; limit: number }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.#pruneHistory(yield* Clock.currentTimeMillis)
+				const limit = Math.min(2000, Math.max(1, input.limit))
+				const rows = this.ctx.storage.sql
+					.exec<{ at: number; detail_json: string }>(
+						`SELECT at, detail_json FROM audit
 				 WHERE event = 'command_started' AND org_id = ?1
 				   AND detail_json IS NOT NULL AND json_valid(detail_json)
 				   AND json_extract(detail_json, '$.capability') IS NULL
 				 ORDER BY id DESC LIMIT ?2`,
-				input.orgId,
-				limit + 1,
-			)
-			.toArray()
-		return {
-			rows: rows.slice(0, limit).map((row) => ({
-				at: new Date(row.at).toISOString(),
-				detailJson: row.detail_json,
-			})),
-			more: rows.length > limit,
-		}
+						input.orgId,
+						limit + 1,
+					)
+					.toArray()
+				return {
+					rows: rows.slice(0, limit).map((row) => ({
+						at: new Date(row.at).toISOString(),
+						detailJson: row.detail_json,
+					})),
+					more: rows.length > limit,
+				}
+			}),
+		)
 	}
 
-	async purgeRequester(input: { userId: string }) {
-		this.ctx.storage.sql.exec(
-			`DELETE FROM history WHERE requester_user_id = ?`,
-			input.userId,
+	purgeRequester(input: { userId: string }) {
+		return runEdge(
+			Effect.sync(() => {
+				this.ctx.storage.sql.exec(
+					`DELETE FROM history WHERE requester_user_id = ?`,
+					input.userId,
+				)
+				this.ctx.storage.sql.exec(
+					`UPDATE audit SET actor_user_id = NULL, actor_handle = NULL WHERE actor_user_id = ?`,
+					input.userId,
+				)
+				return { ok: true }
+			}),
 		)
-		this.ctx.storage.sql.exec(
-			`UPDATE audit SET actor_user_id = NULL, actor_handle = NULL WHERE actor_user_id = ?`,
-			input.userId,
-		)
-		return { ok: true }
 	}
 
 	#pruneHistory(now: number) {
@@ -2694,97 +3078,117 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		)
 	}
 
-	async #ensureAlarm(at: number) {
-		const current = await this.ctx.storage.getAlarm()
-		if (current === null || current > at) await this.ctx.storage.setAlarm(at)
+	#ensureAlarm(at: number) {
+		return Effect.gen({ self: this }, function* () {
+			const current = yield* durableObject(
+				'session-do.#ensureAlarm.getAlarm',
+				() => this.ctx.storage.getAlarm(),
+			).pipe(Effect.mapError(outboundCause))
+			if (current === null || current > at)
+				yield* durableObject('session-do.#ensureAlarm.setAlarm', () =>
+					this.ctx.storage.setAlarm(at),
+				).pipe(Effect.mapError(outboundCause))
+		})
 	}
 
-	override async alarm() {
-		const now = Date.now()
-		this.ctx.storage.sql.exec(`DELETE FROM tickets WHERE expires_at <= ?`, now)
-		this.ctx.storage.sql.exec(`DELETE FROM nonces WHERE expires_at <= ?`, now)
-		const stale = this.ctx.storage.sql
-			.exec<RunRow>(
-				`SELECT run_id, state, lease_json, deadline, accept_by, run_record_json,
+	override alarm() {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const now = yield* Clock.currentTimeMillis
+				this.ctx.storage.sql.exec(
+					`DELETE FROM tickets WHERE expires_at <= ?`,
+					now,
+				)
+				this.ctx.storage.sql.exec(
+					`DELETE FROM nonces WHERE expires_at <= ?`,
+					now,
+				)
+				const stale = this.ctx.storage.sql
+					.exec<RunRow>(
+						`SELECT run_id, state, lease_json, deadline, accept_by, run_record_json,
 				   result_json, cancel_reason, started_at
 				 FROM runs WHERE state = 'committed' AND deadline + ? <= ?`,
-				ecpLostAfterDeadlineMs,
-				now,
-			)
-			.toArray()
-		const overdue = this.ctx.storage.sql
-			.exec<{ run_id: string }>(
-				`SELECT run_id FROM runs WHERE state = 'committed' AND deadline + ? <= ?`,
-				ecpDeadlineCancelGraceMs,
-				now,
-			)
-			.toArray()
-		if (this.#liveSocket()) {
-			// The daemon is still connected but missed its own deadline stop.
-			// A late alarm still cancels; only runs with no live daemon are lost.
-			// Frames go out in order; record writes don't hold up the next cancel.
-			const records: Array<Promise<void>> = []
-			for (const { run_id } of overdue) {
-				const { finishRecord } = await this.#cancelRun({
-					runId: run_id,
-					reason: 'deadline',
-				})
-				records.push(finishRecord())
-			}
-			await Promise.all(records)
-		}
-		const unready = this.#unreadyRuns(
-			'started_at + ? <= ?',
-			ecpRunReadyWindowMs,
-			now,
-		)
-		for (const run of [...stale, ...unready]) {
-			await this.#loseRun(run)
-		}
-		nextState(runDispatchState, 'dispatched', { type: 'ABORT' })
-		this.ctx.storage.sql.exec(
-			`UPDATE runs SET state = 'aborted', ended_at = ?
+						ecpLostAfterDeadlineMs,
+						now,
+					)
+					.toArray()
+				const overdue = this.ctx.storage.sql
+					.exec<{ run_id: string }>(
+						`SELECT run_id FROM runs WHERE state = 'committed' AND deadline + ? <= ?`,
+						ecpDeadlineCancelGraceMs,
+						now,
+					)
+					.toArray()
+				if (this.#liveSocket()) {
+					// The daemon is still connected but missed its own deadline stop.
+					// A late alarm still cancels; only runs with no live daemon are lost.
+					// Frames go out in order; record writes don't hold up the next cancel.
+					const records: Array<Effect.Effect<void, unknown>> = []
+					for (const { run_id } of overdue) {
+						const { finishRecord } = yield* this.#cancelRun({
+							runId: run_id,
+							reason: 'deadline',
+						})
+						records.push(finishRecord())
+					}
+					yield* Effect.all(records, { concurrency: 'unbounded' })
+				}
+				const unready = this.#unreadyRuns(
+					'started_at + ? <= ?',
+					ecpRunReadyWindowMs,
+					now,
+				)
+				for (const run of [...stale, ...unready]) {
+					yield* this.#loseRun(run)
+				}
+				nextState(runDispatchState, 'dispatched', { type: 'ABORT' })
+				this.ctx.storage.sql.exec(
+					`UPDATE runs SET state = 'aborted', ended_at = ?
 			 WHERE state IN ${abortDispatchGuard} AND accept_by + ? <= ?`,
-			now,
-			ecpCommitGraceMs,
-			now,
-		)
-		this.#pruneHistory(now)
-		await this.#expireQueued(now)
-		if (this.#liveSocket()) await this.#drainQueue()
-		const queuedNext = this.ctx.storage.sql
-			.exec<{ at: number | null }>(`SELECT MIN(expires_at) AS at FROM queued`)
-			.one().at
-		if (queuedNext !== null)
-			await this.#ensureAlarm(
-				Math.max(now + 1000, this.#queueRecheckAt(now, queuedNext)),
-			)
-		const next = this.ctx.storage.sql
-			.exec<{ deadline: number | null }>(
-				`SELECT MIN(deadline) AS deadline FROM runs WHERE state = 'committed'`,
-			)
-			.one().deadline
-		if (next !== null) {
-			const cancelAt = next + ecpDeadlineCancelGraceMs
-			// An overdue run waiting on a reconnect is rechecked before it is lost.
-			const recheckAt =
-				cancelAt > now
-					? cancelAt
-					: Math.min(
-							now + ecpDeadlineCancelGraceMs,
-							next + ecpLostAfterDeadlineMs,
-						)
-			await this.#ensureAlarm(Math.max(now + 1000, recheckAt))
-		}
-		const unreadySince = this.ctx.storage.sql
-			.exec<{ at: number | null }>(
-				`SELECT MIN(started_at) AS at FROM runs
+					now,
+					ecpCommitGraceMs,
+					now,
+				)
+				this.#pruneHistory(now)
+				yield* this.#expireQueued(now)
+				if (this.#liveSocket()) yield* this.#drainQueue()
+				const queuedNext = this.ctx.storage.sql
+					.exec<{ at: number | null }>(
+						`SELECT MIN(expires_at) AS at FROM queued`,
+					)
+					.one().at
+				if (queuedNext !== null)
+					yield* this.#ensureAlarm(
+						Math.max(now + 1000, this.#queueRecheckAt(now, queuedNext)),
+					)
+				const next = this.ctx.storage.sql
+					.exec<{ deadline: number | null }>(
+						`SELECT MIN(deadline) AS deadline FROM runs WHERE state = 'committed'`,
+					)
+					.one().deadline
+				if (next !== null) {
+					const cancelAt = next + ecpDeadlineCancelGraceMs
+					// An overdue run waiting on a reconnect is rechecked before it is lost.
+					const recheckAt =
+						cancelAt > now
+							? cancelAt
+							: Math.min(
+									now + ecpDeadlineCancelGraceMs,
+									next + ecpLostAfterDeadlineMs,
+								)
+					yield* this.#ensureAlarm(Math.max(now + 1000, recheckAt))
+				}
+				const unreadySince = this.ctx.storage.sql
+					.exec<{ at: number | null }>(
+						`SELECT MIN(started_at) AS at FROM runs
 				 WHERE state = 'committed' AND ready_sid IS NOT NULL AND ready_at IS NULL`,
-			)
-			.one().at
-		if (unreadySince !== null) {
-			await this.#ensureAlarm(unreadySince + ecpRunReadyWindowMs)
-		}
+					)
+					.one().at
+				if (unreadySince !== null) {
+					yield* this.#ensureAlarm(unreadySince + ecpRunReadyWindowMs)
+				}
+			}),
+		)
 	}
 }
 

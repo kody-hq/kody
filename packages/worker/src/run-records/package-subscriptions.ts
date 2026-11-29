@@ -1,3 +1,9 @@
+// effect-edge: Promise callbacks required by existing integrations
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { orgSectionRestPath } from '#universal/org-section-hrefs.ts'
 import { readSignupOrgSlugOrNull } from '#worker/orgs/signup-org-slug.ts'
@@ -86,21 +92,35 @@ function buildActivityUrl(input: {
 	)}`
 }
 
-async function loadMatchingRunErrorSubscriptions(input: {
+const loadMatchingRunErrorSubscriptions = Effect.fn(
+	'package-subscriptions.loadMatchingRunErrorSubscriptions',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	baseUrl: string
 	userId: string
 }) {
-	try {
-		return await loadMatchingPackageSubscriptions({
-			...input,
-			topic: runErrorRecordedTopic,
-		})
-	} catch (error) {
-		// Best-effort: discovery must not reject the dispatcher.
-		return { subscriptions: [], discoveryErrors: [error] }
+	{
+		const attempt1 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* legacy(
+					'package-subscriptions.loadMatchingRunErrorSubscriptions.loadMatchingPackageSubscriptions',
+					() =>
+						loadMatchingPackageSubscriptions({
+							...input,
+							topic: runErrorRecordedTopic,
+						}),
+				)
+			}),
+		)
+		if (Exit.isFailure(attempt1)) {
+			const error = Cause.squash(attempt1.cause)
+
+			// Best-effort: discovery must not reject the dispatcher.
+			return { subscriptions: [], discoveryErrors: [error] }
+		}
+		return attempt1.value
 	}
-}
+})
 
 /**
  * A run error reaches enablers who can see the run's package or job. An ad
@@ -119,7 +139,9 @@ function runErrorAudience(run: RunLogRowInput): EnablementAudience {
  * must not fail because a notifier could not be reached. Sibling handler
  * terminal failures are isolated via `Promise.allSettled`.
  */
-export async function dispatchRunErrorSubscriptionEvents(input: {
+export const dispatchRunErrorSubscriptionEvents = Effect.fn(
+	'package-subscriptions.dispatchRunErrorSubscriptionEvents',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	userId: string
 	run: RunLogRowInput
@@ -131,15 +153,15 @@ export async function dispatchRunErrorSubscriptionEvents(input: {
 
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	const { subscriptions, discoveryErrors } =
-		await loadMatchingRunErrorSubscriptions({
+		yield* loadMatchingRunErrorSubscriptions({
 			env: input.env,
 			baseUrl,
 			userId: input.userId,
 		})
-	const orgSlug = await readSignupOrgSlugOrNull(
-		input.env.APP_DB,
-		input.userId,
-		input.orgSlug,
+	const orgSlug = yield* legacy(
+		'package-subscriptions.dispatchRunErrorSubscriptionEvents.readSignupOrgSlugOrNull',
+		() =>
+			readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug),
 	)
 	if (!orgSlug) {
 		if (discoveryErrors.length > 0) {
@@ -162,34 +184,68 @@ export async function dispatchRunErrorSubscriptionEvents(input: {
 			runId: input.run.id,
 		}),
 	})
-	const settled = await runQueueableDynamicWorkerWork(
-		async () =>
-			await Promise.allSettled(
-				subscriptions.map(async ({ savedPackage }) => {
-					const response = await invokePackageSubscription({
-						env: input.env as Env,
-						baseUrl,
-						savedPackage,
-						topic: runErrorRecordedTopic,
-						params: eventPayload as Record<string, unknown>,
-						idempotencyKey: buildSubscriptionIdempotencyKey({
-							runId: input.run.id,
-							packageId: savedPackage.id,
-						}),
-						source: 'run-records',
-						request: { kind: 'platform-event', sourceId: 'run-records' },
-						audience: runErrorAudience(input.run),
-						waitUntil: input.waitUntil,
-					})
-					const retryableCode =
-						readPreExecutionPackageInvocationInfrastructureCode(response)
-					if (retryableCode) {
-						throw new Error(
-							`Retryable package invocation infrastructure response: ${retryableCode}.`,
+	const settled = yield* legacy(
+		'package-subscriptions.dispatchRunErrorSubscriptionEvents.runQueueableDynamicWorkerWork',
+		() =>
+			runQueueableDynamicWorkerWork(() =>
+				runEdge(
+					Effect.gen(function* () {
+						return yield* Effect.all(
+							subscriptions.map(({ savedPackage }) =>
+								Effect.matchCause(
+									(({ savedPackage }) =>
+										Effect.gen(function* () {
+											const response = yield* legacy(
+												'package-subscriptions.dispatchRunErrorSubscriptionEvents.invokePackageSubscription',
+												() =>
+													invokePackageSubscription({
+														env: input.env as Env,
+														baseUrl,
+														savedPackage,
+														topic: runErrorRecordedTopic,
+														params: eventPayload as Record<string, unknown>,
+														idempotencyKey: buildSubscriptionIdempotencyKey({
+															runId: input.run.id,
+															packageId: savedPackage.id,
+														}),
+														source: 'run-records',
+														request: {
+															kind: 'platform-event',
+															sourceId: 'run-records',
+														},
+														audience: runErrorAudience(input.run),
+														waitUntil: input.waitUntil,
+													}),
+											)
+											const retryableCode =
+												readPreExecutionPackageInvocationInfrastructureCode(
+													response,
+												)
+											if (retryableCode) {
+												return yield* Effect.fail(
+													new Error(
+														`Retryable package invocation infrastructure response: ${retryableCode}.`,
+													),
+												)
+											}
+											return response
+										}))({ savedPackage }),
+									{
+										onSuccess: (value) => ({
+											status: 'fulfilled' as const,
+											value,
+										}),
+										onFailure: (cause) => ({
+											status: 'rejected' as const,
+											reason: Cause.squash(cause),
+										}),
+									},
+								),
+							),
+							{ concurrency: 'unbounded' },
 						)
-					}
-					return response
-				}),
+					}),
+				),
 			),
 	)
 	for (const result of settled) {
@@ -213,4 +269,4 @@ export async function dispatchRunErrorSubscriptionEvents(input: {
 	return settled.map((result) =>
 		result.status === 'fulfilled' ? result.value : null,
 	)
-}
+})

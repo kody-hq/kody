@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { processDueJobs } from './process-due-jobs.ts'
@@ -11,19 +12,21 @@ test('processDueJobs advances next_run_at from the claimed occurrence, not wall 
 		schedule: { type: 'cron', expression: '0 * * * *' },
 		nextRunAt: scheduledFor,
 	})
-	const result = await processDueJobs({
-		jobs: [hourly],
-		now: lateNow,
-		scheduledFor,
-		async executeJob() {
-			return {
-				execution: { ok: true, logs: [], result: { ok: true } },
-				startedAt: lateNow.toISOString(),
-				finishedAt: lateNow.toISOString(),
-				durationMs: 0,
-			}
-		},
-	})
+	const result = await runEdge(
+		processDueJobs({
+			jobs: [hourly],
+			now: lateNow,
+			scheduledFor,
+			async executeJob() {
+				return {
+					execution: { ok: true, logs: [], result: { ok: true } },
+					startedAt: lateNow.toISOString(),
+					finishedAt: lateNow.toISOString(),
+					durationMs: 0,
+				}
+			},
+		}),
+	)
 	// Next after the 07:00 occurrence is 08:00, not 13:00 from wall clock.
 	expect(result.saveJobs[0]?.nextRunAt).toBe('2026-04-12T08:00:00.000Z')
 	expect(result.jobOutcomes[0]?.nextRunAt).toBe('2026-04-12T08:00:00.000Z')
@@ -61,25 +64,27 @@ test('processDueJobs handles cron batching and reschedule outcomes', async () =>
 	const first = createCronJob({ id: 'job-1' })
 	const second = createCronJob({ id: 'job-2', name: 'Second job' })
 
-	const batchResult = await processDueJobs({
-		jobs: [first, second],
-		now,
-		async executeJob(job) {
-			if (job.id === 'job-1') {
-				throw new Error('boom')
-			}
-			return {
-				execution: {
-					ok: true,
-					logs: ['ok'],
-					result: { ok: true },
-				},
-				startedAt: now.toISOString(),
-				finishedAt: now.toISOString(),
-				durationMs: 0,
-			}
-		},
-	})
+	const batchResult = await runEdge(
+		processDueJobs({
+			jobs: [first, second],
+			now,
+			async executeJob(job) {
+				if (job.id === 'job-1') {
+					throw new Error('boom')
+				}
+				return {
+					execution: {
+						ok: true,
+						logs: ['ok'],
+						result: { ok: true },
+					},
+					startedAt: now.toISOString(),
+					finishedAt: now.toISOString(),
+					durationMs: 0,
+				}
+			},
+		}),
+	)
 
 	expect(batchResult.saveJobs).toHaveLength(2)
 	expect(batchResult.successCount).toBe(1)
@@ -136,22 +141,24 @@ test('processDueJobs handles cron batching and reschedule outcomes', async () =>
 		},
 		nextRunAt: '2026-04-12T07:00:00.000Z',
 	})
-	const rescheduleFailureResult = await processDueJobs({
-		jobs: [cronJob],
-		now,
-		async executeJob() {
-			return {
-				execution: {
-					ok: true,
-					logs: ['ok'],
-					result: { ok: true },
-				},
-				startedAt: '2026-04-12T07:00:00.000Z',
-				finishedAt: '2026-04-12T07:00:00.000Z',
-				durationMs: 0,
-			}
-		},
-	})
+	const rescheduleFailureResult = await runEdge(
+		processDueJobs({
+			jobs: [cronJob],
+			now,
+			async executeJob() {
+				return {
+					execution: {
+						ok: true,
+						logs: ['ok'],
+						result: { ok: true },
+					},
+					startedAt: '2026-04-12T07:00:00.000Z',
+					finishedAt: '2026-04-12T07:00:00.000Z',
+					durationMs: 0,
+				}
+			},
+		}),
+	)
 	expect(rescheduleFailureResult.saveJobs).toHaveLength(1)
 	expect(rescheduleFailureResult.successCount).toBe(0)
 	expect(rescheduleFailureResult.errorCount).toBe(1)

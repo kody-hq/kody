@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -49,11 +51,23 @@ vi.mock('#worker/repo/repo-session-do.ts', async () =>
 		await import('#worker/test-support/jobs-service-mocks.ts')
 	).repoSessionDoMock(),
 )
-vi.mock('./manager-client.ts', async () =>
-	(
+vi.mock('./manager-client.ts', async () => {
+	const { managerClientMock } =
 		await import('#worker/test-support/jobs-service-mocks.ts')
-	).managerClientMock(),
-)
+	const mock = managerClientMock()
+	return {
+		syncJobManagerAlarm: (
+			...args: Parameters<typeof mock.syncJobManagerAlarm>
+		) =>
+			Effect.promise(() => Promise.resolve(mock.syncJobManagerAlarm(...args))),
+		getJobManagerDebugState: (
+			...args: Parameters<typeof mock.getJobManagerDebugState>
+		) =>
+			Effect.promise(() =>
+				Promise.resolve(mock.getJobManagerDebugState(...args)),
+			),
+	}
+})
 vi.mock('#worker/identity/background-mcp-user.ts', async () =>
 	(
 		await import('#worker/test-support/jobs-service-mocks.ts')
@@ -172,28 +186,32 @@ async function setUp() {
 
 	/** The projection's job step: the serving commit, or one about to serve. */
 	async function syncJobs(commit?: string) {
-		await syncPublishedPackageJobs({
-			env,
-			userId,
-			baseUrl: 'https://heykody.dev',
-			packageId,
-			sourceId,
-			...(commit ? { commit, actorUserId: approverId } : {}),
-		})
+		await runEdge(
+			syncPublishedPackageJobs({
+				env,
+				userId,
+				baseUrl: 'https://heykody.dev',
+				packageId,
+				sourceId,
+				...(commit ? { commit, actorUserId: approverId } : {}),
+			}),
+		)
 	}
 
 	/** What an advance asks before it moves the pointer to `commit`. */
 	async function checkJobs(commit: string) {
-		await syncPublishedPackageJobs({
-			env,
-			userId,
-			baseUrl: 'https://heykody.dev',
-			packageId,
-			sourceId,
-			commit,
-			checkOnly: true,
-			actorUserId: approverId,
-		})
+		await runEdge(
+			syncPublishedPackageJobs({
+				env,
+				userId,
+				baseUrl: 'https://heykody.dev',
+				packageId,
+				sourceId,
+				commit,
+				checkOnly: true,
+				actorUserId: approverId,
+			}),
+		)
 	}
 
 	/** Finalize moves `published_commit` and projects it before the build. */
@@ -238,12 +256,14 @@ async function setUp() {
 			(entry) => entry.record.name === name,
 		)
 		if (!row) throw new Error(`Expected job "${name}" to be registered.`)
-		const outcome = await executeJobOnce({
-			source: { kind: 'schedule', jobId: name },
-			env,
-			job: row.record,
-			callerContext: createBaseCallerContext(),
-		})
+		const outcome = await runEdge(
+			executeJobOnce({
+				source: { kind: 'schedule', jobId: name },
+				env,
+				job: row.record,
+				callerContext: createBaseCallerContext(),
+			}),
+		)
 		expect(outcome.execution).toMatchObject({ ok: true })
 		return Object.values(executeSpy.mock.calls.at(-1)?.[2]?.modules ?? {}).join(
 			'\n',

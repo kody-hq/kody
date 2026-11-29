@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -24,28 +25,32 @@ test('replay claims preserve parked, stale, boundary, null and missing-row seman
 	const db = createD1FromSqlite(sqlite)
 	const key = { deadLetterQueue: 'queue-dlq', messageId: 'message' }
 	const claim = (nowMs: number) =>
-		claimDeadLetterMessageForReplay(db, { ...key, nowMs, staleClaimMs: 100 })
+		runEdge(
+			claimDeadLetterMessageForReplay(db, { ...key, nowMs, staleClaimMs: 100 }),
+		)
 	expect(await claim(1000)).toBe(false)
-	await parkDeadLetterMessage(db, {
-		...key,
-		sourceQueue: 'queue',
-		...describeDeadLetterBody({}),
-		attempts: 1,
-		enqueuedAtMs: 0,
-		parkedAtMs: 0,
-	})
+	await runEdge(
+		parkDeadLetterMessage(db, {
+			...key,
+			sourceQueue: 'queue',
+			...describeDeadLetterBody({}),
+			attempts: 1,
+			enqueuedAtMs: 0,
+			parkedAtMs: 0,
+		}),
+	)
 	expect(await claim(1000)).toBe(true)
 	expect(await claim(1100)).toBe(false)
 	expect(await claim(1101)).toBe(true)
 	sqlite.prepare(`UPDATE dead_letter_messages SET claimed_at_ms = NULL`).run()
 	expect(await claim(9999)).toBe(false)
-	await releaseDeadLetterReplayClaim(db, { ...key, claimedAtMs: 1101 })
+	await runEdge(releaseDeadLetterReplayClaim(db, { ...key, claimedAtMs: 1101 }))
 	expect(
 		sqlite.prepare('SELECT status FROM dead_letter_messages').get(),
 	).toMatchObject({ status: 'replaying' })
 	sqlite.prepare('UPDATE dead_letter_messages SET claimed_at_ms = 1101').run()
-	await releaseDeadLetterReplayClaim(db, { ...key, claimedAtMs: 1101 })
-	await releaseDeadLetterReplayClaim(db, { ...key, claimedAtMs: 1101 })
+	await runEdge(releaseDeadLetterReplayClaim(db, { ...key, claimedAtMs: 1101 }))
+	await runEdge(releaseDeadLetterReplayClaim(db, { ...key, claimedAtMs: 1101 }))
 	expect(
 		sqlite
 			.prepare(`SELECT status, claimed_at_ms FROM dead_letter_messages`)
@@ -69,31 +74,41 @@ test.each(['release', 'delete'] as const)(
 		)
 		const db = createD1FromSqlite(sqlite)
 		const key = { deadLetterQueue: 'queue-dlq', messageId: 'message' }
-		await parkDeadLetterMessage(db, {
-			...key,
-			sourceQueue: 'queue',
-			...describeDeadLetterBody({}),
-			attempts: 1,
-			enqueuedAtMs: 0,
-			parkedAtMs: 0,
-		})
-		expect(
-			await claimDeadLetterMessageForReplay(db, {
+		await runEdge(
+			parkDeadLetterMessage(db, {
 				...key,
-				nowMs: 1000,
-				staleClaimMs: 100,
+				sourceQueue: 'queue',
+				...describeDeadLetterBody({}),
+				attempts: 1,
+				enqueuedAtMs: 0,
+				parkedAtMs: 0,
 			}),
+		)
+		expect(
+			await runEdge(
+				claimDeadLetterMessageForReplay(db, {
+					...key,
+					nowMs: 1000,
+					staleClaimMs: 100,
+				}),
+			),
 		).toBe(true)
 		expect(
-			await claimDeadLetterMessageForReplay(db, {
-				...key,
-				nowMs: 1101,
-				staleClaimMs: 100,
-			}),
+			await runEdge(
+				claimDeadLetterMessageForReplay(db, {
+					...key,
+					nowMs: 1101,
+					staleClaimMs: 100,
+				}),
+			),
 		).toBe(true)
 		const stale = { ...key, claimedAtMs: 1000 }
-		if (settlement === 'release') await releaseDeadLetterReplayClaim(db, stale)
-		else expect(await deleteParkedDeadLetterMessage(db, stale)).toBe(false)
+		if (settlement === 'release')
+			await runEdge(releaseDeadLetterReplayClaim(db, stale))
+		else
+			expect(await runEdge(deleteParkedDeadLetterMessage(db, stale))).toBe(
+				false,
+			)
 		expect(
 			sqlite
 				.prepare('SELECT status, claimed_at_ms FROM dead_letter_messages')
@@ -101,12 +116,13 @@ test.each(['release', 'delete'] as const)(
 		).toMatchObject({ status: 'replaying', claimed_at_ms: 1101 })
 		const owner = { ...key, claimedAtMs: 1101 }
 		if (settlement === 'release') {
-			await releaseDeadLetterReplayClaim(db, owner)
+			await runEdge(releaseDeadLetterReplayClaim(db, owner))
 			expect(
 				sqlite
 					.prepare('SELECT status, claimed_at_ms FROM dead_letter_messages')
 					.get(),
 			).toMatchObject({ status: 'parked', claimed_at_ms: null })
-		} else expect(await deleteParkedDeadLetterMessage(db, owner)).toBe(true)
+		} else
+			expect(await runEdge(deleteParkedDeadLetterMessage(db, owner))).toBe(true)
 	},
 )

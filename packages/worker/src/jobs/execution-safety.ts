@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
 import { isDurableObjectIsolateResetMessage } from '#worker/sentry-options.ts'
@@ -101,7 +103,9 @@ export function replayScheduledJobRun(run: RunRecord): JobExecutionOutcome {
 	}
 }
 
-export async function executeOrReplayScheduledJobRun(input: {
+export const executeOrReplayScheduledJobRun = Effect.fn(
+	'execution-safety.executeOrReplayScheduledJobRun',
+)(function* (input: {
 	claim:
 		| { claimed: true; handle: RunRecordHandle }
 		| { claimed: false; run: RunRecord }
@@ -109,15 +113,21 @@ export async function executeOrReplayScheduledJobRun(input: {
 	execute: (handle: RunRecordHandle) => Promise<JobExecutionOutcome>
 }) {
 	if (!input.claim) {
-		throw new TransientJobExecutionError(
-			'Unable to claim scheduled job idempotency key; RUN_LOG is unavailable.',
+		return yield* Effect.fail(
+			new TransientJobExecutionError(
+				'Unable to claim scheduled job idempotency key; RUN_LOG is unavailable.',
+			),
 		)
 	}
 	if (!input.claim.claimed) {
 		return replayScheduledJobRun(input.claim.run)
 	}
-	return await input.execute(input.claim.handle)
-}
+	const handle = input.claim.handle
+	return yield* legacy(
+		'execution-safety.executeOrReplayScheduledJobRun.execute',
+		() => input.execute(handle),
+	)
+})
 
 /**
  * Use the blob stored on the job row. Execution rebinds identity to that

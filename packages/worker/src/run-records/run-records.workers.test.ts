@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -5,7 +6,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import { buildKodyModuleBundle } from '#worker/package-runtime/module-graph.ts'
@@ -22,7 +23,6 @@ import {
 	closeStoppedWorkflowAttemptRuns,
 	ensureRunRecordStarted,
 	finishPackageInvocationRecord,
-	finishRunRecord,
 	getRunRecord,
 	getRunRecordByIdempotencyKey,
 	getSqlBillingStats,
@@ -50,9 +50,26 @@ import {
 	type RunRecordContext,
 	type RunRecordFilter,
 	type RunRecordHandle,
+	type RunRecordPage,
 	type RunSurface,
 } from './types.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+
+import type * as RunRecordsService from './service.ts'
+
+// The registry switches to Effect in the integration pass. Exercise its
+// real execution and persistence here with its current Promise contract.
+vi.mock('./service.ts', async () => {
+	const service =
+		await vi.importActual<typeof RunRecordsService>('./service.ts')
+	return {
+		...service,
+		finishRunRecord: (input: Parameters<typeof service.finishRunRecord>[0]) =>
+			runEdge(service.finishRunRecord(input)),
+	}
+})
+const { finishRunRecord } =
+	await vi.importActual<typeof RunRecordsService>('./service.ts')
 
 type SeedRun = {
 	id: string
@@ -115,15 +132,17 @@ function finishOk(
 	context?: Partial<RunRecordContext>,
 	startedAtMs?: number,
 ) {
-	return finishRunRecord({
-		env,
-		handle: handleFor(userId, id, context, startedAtMs),
-		status: 'success',
-	})
+	return runEdge(
+		finishRunRecord({
+			env,
+			handle: handleFor(userId, id, context, startedAtMs),
+			status: 'success',
+		}),
+	)
 }
 
 const getRun = (userId: string, runId: string) =>
-	getRunRecord({ env, userId: ownerIdFromStored(userId), runId })
+	runEdge(getRunRecord({ env, userId: ownerIdFromStored(userId), runId }))
 
 test('non-scheduled replace upserts preserve every accepted status and finish-without-begin', async () => {
 	const userId = uniqueUserId('replace-statuses')
@@ -169,7 +188,9 @@ test('non-scheduled replace upserts preserve every accepted status and finish-wi
 })
 
 const listRuns = (userId: string, filter?: RunRecordFilter, limit?: number) =>
-	listRunRecords({ env, userId: ownerIdFromStored(userId), filter, limit })
+	runEdge(
+		listRunRecords({ env, userId: ownerIdFromStored(userId), filter, limit }),
+	)
 
 async function drainWaitUntil(pending: Array<Promise<unknown>>) {
 	await Promise.all(pending)
@@ -280,7 +301,9 @@ test('write surfaces journey', async () => {
 	})
 	expect(handle).not.toBeNull()
 	await drainWaitUntil(pending)
-	await finishRunRecord({ env, handle, status: 'success', logs: ['done'] })
+	await runEdge(
+		finishRunRecord({ env, handle, status: 'success', logs: ['done'] }),
+	)
 	expect((await listRuns(userId)).runs).toEqual([
 		expect.objectContaining({
 			status: 'success',
@@ -297,12 +320,14 @@ test('write surfaces journey', async () => {
 		workflowId: 'wf-1',
 		name: 'solo-finish',
 	})
-	await finishRunRecord({
-		env,
-		handle: orphanHandle,
-		status: 'success',
-		logs: [{ level: 'info', message: 'finished without start' }],
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: orphanHandle,
+			status: 'success',
+			logs: [{ level: 'info', message: 'finished without start' }],
+		}),
+	)
 	const orphanDetail = await getRun(userId2, orphanHandle.id)
 	expect(orphanDetail?.run).toMatchObject({
 		status: 'success',
@@ -321,13 +346,15 @@ test('write surfaces journey', async () => {
 
 	// --- recordRunRecord one-shot terminal write ---
 	const userId3 = uniqueUserId('record-one-shot')
-	const shotHandle = await recordRunRecord({
-		env,
-		userId: userId3,
-		context: baseContext({ surface: 'webhook', name: 'hook-a' }),
-		status: 'success',
-		logs: ['delivered'],
-	})
+	const shotHandle = await runEdge(
+		recordRunRecord({
+			env,
+			userId: userId3,
+			context: baseContext({ surface: 'webhook', name: 'hook-a' }),
+			status: 'success',
+			logs: ['delivered'],
+		}),
+	)
 	const shotDetail = await getRun(userId3, shotHandle!.id)
 	expect(shotDetail?.run).toMatchObject({
 		status: 'success',
@@ -343,15 +370,17 @@ test('write surfaces journey', async () => {
 		name: 'bg-finish',
 	})
 	const waitPending: Array<Promise<unknown>> = []
-	const finishReturn = finishRunRecord({
-		env,
-		handle: waitHandle,
-		status: 'success',
-		logs: ['async'],
-		waitUntil: (promise) => {
-			waitPending.push(promise)
-		},
-	})
+	const finishReturn = runEdge(
+		finishRunRecord({
+			env,
+			handle: waitHandle,
+			status: 'success',
+			logs: ['async'],
+			waitUntil: (promise) => {
+				waitPending.push(promise)
+			},
+		}),
+	)
 	await expect(finishReturn).resolves.toBe(true)
 	expect(waitPending).toHaveLength(1)
 	await drainWaitUntil(waitPending)
@@ -365,13 +394,15 @@ test('write surfaces journey', async () => {
 		context: baseContext({ surface: 'execute', name: 'ok' }),
 	})
 	expect(successHandle?.persistence).toBe('eager')
-	await finishRunRecord({
-		env,
-		handle: successHandle,
-		status: 'success',
-		result: { ok: true },
-		logs: ['persisted'],
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: successHandle,
+			status: 'success',
+			result: { ok: true },
+			logs: ['persisted'],
+		}),
+	)
 	const successDetail = await getRun(userId5, successHandle!.id)
 	expect(successDetail?.run).toMatchObject({
 		status: 'success',
@@ -390,13 +421,15 @@ test('write surfaces journey', async () => {
 		context: baseContext({ surface: 'export', name: 'lean-ok' }),
 	})
 	expect(leanExport?.persistence).toBe('on-failure')
-	await finishRunRecord({
-		env,
-		handle: leanExport,
-		status: 'success',
-		result: { ignored: true },
-		logs: ['should not persist'],
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: leanExport,
+			status: 'success',
+			result: { ignored: true },
+			logs: ['should not persist'],
+		}),
+	)
 	expect(await listRuns(userId5, { surface: 'export' })).toEqual({
 		runs: [],
 		nextCursor: null,
@@ -407,13 +440,15 @@ test('write surfaces journey', async () => {
 		userId: userId5,
 		context: baseContext({ surface: 'execute', name: 'boom' }),
 	})
-	await finishRunRecord({
-		env,
-		handle: errorHandle,
-		status: 'error',
-		error: new Error('execute failed'),
-		logs: ['error log'],
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: errorHandle,
+			status: 'error',
+			error: new Error('execute failed'),
+			logs: ['error log'],
+		}),
+	)
 	const execPage = await listRuns(userId5, { surface: 'execute' })
 	expect(execPage.runs).toHaveLength(2)
 	expect(execPage.runs.find((run) => run.id === errorHandle!.id)).toMatchObject(
@@ -437,7 +472,7 @@ test('logs round-trip in sequence order and keep only the newest 200', async () 
 	expect(handle).not.toBeNull()
 	const totalLogs = runRecordMaxLogEntriesPerRun + 50
 	const logs = Array.from({ length: totalLogs }, (_, index) => `log-${index}`)
-	await finishRunRecord({ env, handle, status: 'success', logs })
+	await runEdge(finishRunRecord({ env, handle, status: 'success', logs }))
 	const detail = await getRun(userId, handle!.id)
 	expect(detail?.logs).toHaveLength(runRecordMaxLogEntriesPerRun)
 	expect(detail?.logs[0]).toMatchObject({ sequence: 0, message: 'log-50' })
@@ -458,21 +493,23 @@ test('listRunRecords filters by surface/status/jobId/name and paginates with cur
 	const userId = uniqueUserId('list-filter')
 	const startedAtBase = Date.now() - 60_000
 	for (let index = 0; index < 5; index += 1) {
-		await finishRunRecord({
-			env,
-			handle: handleFor(
-				userId,
-				`run-${index}`,
-				{
-					surface: index % 2 === 0 ? 'job' : 'export',
-					jobId: index < 3 ? 'job-shared' : 'job-other',
-					name: index < 2 ? 'shared-name' : `run-${index}`,
-				},
-				startedAtBase + index * 1000,
-			),
-			status: index === 1 ? 'error' : 'success',
-			error: index === 1 ? new Error('fail') : undefined,
-		})
+		await runEdge(
+			finishRunRecord({
+				env,
+				handle: handleFor(
+					userId,
+					`run-${index}`,
+					{
+						surface: index % 2 === 0 ? 'job' : 'export',
+						jobId: index < 3 ? 'job-shared' : 'job-other',
+						name: index < 2 ? 'shared-name' : `run-${index}`,
+					},
+					startedAtBase + index * 1000,
+				),
+				status: index === 1 ? 'error' : 'success',
+				error: index === 1 ? new Error('fail') : undefined,
+			}),
+		)
 	}
 
 	const cases: Array<[RunRecordFilter, Array<string>]> = [
@@ -493,15 +530,17 @@ test('listRunRecords filters by surface/status/jobId/name and paginates with cur
 		surface: 'workflow',
 		workflowId: 'dynwf-other',
 	})
-	await finishRunRecord({
-		env,
-		handle: handleFor(workflowUserId, 'run-workflow', {
-			surface: 'workflow',
-			workflowId: 'dynwf-check-back',
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: handleFor(workflowUserId, 'run-workflow', {
+				surface: 'workflow',
+				workflowId: 'dynwf-check-back',
+			}),
+			status: 'success',
+			result: { answer: 42 },
 		}),
-		status: 'success',
-		result: { answer: 42 },
-	})
+	)
 	const workflowPage = await listRuns(workflowUserId, {
 		workflowId: 'dynwf-check-back',
 	})
@@ -517,7 +556,9 @@ test('listRunRecords filters by surface/status/jobId/name and paginates with cur
 	const pages: Array<Array<string>> = []
 	let cursor: string | null = null
 	do {
-		const page = await listRunRecords({ env, userId, limit: 2, cursor })
+		const page: RunRecordPage = await runEdge(
+			listRunRecords({ env, userId, limit: 2, cursor }),
+		)
 		pages.push(page.runs.map((run) => run.id))
 		cursor = page.nextCursor
 	} while (cursor)
@@ -536,24 +577,28 @@ test('summarizeRunRecords returns totals and per-surface error counts', async ()
 		['export', 'error'],
 	]
 	for (const [index, [surface, status]] of cases.entries()) {
-		await finishRunRecord({
-			env,
-			handle: handleFor(
-				userId,
-				crypto.randomUUID(),
-				{ surface, name: `s-${index}` },
-				startedAtBase + index * 1000,
-			),
-			status,
-			error: status === 'error' ? new Error('x') : undefined,
-		})
+		await runEdge(
+			finishRunRecord({
+				env,
+				handle: handleFor(
+					userId,
+					crypto.randomUUID(),
+					{ surface, name: `s-${index}` },
+					startedAtBase + index * 1000,
+				),
+				status,
+				error: status === 'error' ? new Error('x') : undefined,
+			}),
+		)
 	}
 
-	const summary = await summarizeRunRecords({
-		env,
-		userId,
-		since: iso(startedAtBase - 1_000),
-	})
+	const summary = await runEdge(
+		summarizeRunRecords({
+			env,
+			userId,
+			since: iso(startedAtBase - 1_000),
+		}),
+	)
 	expect(summary).toMatchObject({
 		total: 5,
 		errors: 3,
@@ -578,28 +623,32 @@ test('later job success soft-resolves prior open errors for only that job', asyn
 		offset: number,
 		errorMessage?: string,
 	) =>
-		finishRunRecord({
-			env,
-			handle: handleFor(
-				userId,
-				id,
-				{ surface: 'job', jobId, name: 'recurring-job' },
-				baseMs + offset,
-			),
-			status: errorMessage ? 'error' : 'success',
-			error: errorMessage ? new Error(errorMessage) : undefined,
-		})
+		runEdge(
+			finishRunRecord({
+				env,
+				handle: handleFor(
+					userId,
+					id,
+					{ surface: 'job', jobId, name: 'recurring-job' },
+					baseMs + offset,
+				),
+				status: errorMessage ? 'error' : 'success',
+				error: errorMessage ? new Error(errorMessage) : undefined,
+			}),
+		)
 
 	await finish('same-job-open', 'job-a', 0, 'first failure')
 	await finish('same-job-ignored', 'job-a', 1, 'known noise')
 	await finish('other-job-open', 'job-b', 2, 'still broken')
-	const ignored = await updateRunErrorTriage({
-		env,
-		userId,
-		runId: 'same-job-ignored',
-		errorTriage: 'ignored',
-		triageNote: 'user chose to ignore',
-	})
+	const ignored = await runEdge(
+		updateRunErrorTriage({
+			env,
+			userId,
+			runId: 'same-job-ignored',
+			errorTriage: 'ignored',
+			triageNote: 'user chose to ignore',
+		}),
+	)
 	expect(ignored.ok).toBe(true)
 
 	await finish('same-job-success', 'job-a', 3)
@@ -627,7 +676,7 @@ test('later job success soft-resolves prior open errors for only that job', asyn
 		status: 'success',
 		errorTriage: null,
 	})
-	expect(await summarizeRunRecords({ env, userId })).toMatchObject({
+	expect(await runEdge(summarizeRunRecords({ env, userId }))).toMatchObject({
 		total: 4,
 		errors: 1,
 		ignored: 1,
@@ -658,7 +707,7 @@ test('bulk triage honors the public limit of 100 across write paths', async () =
 				Parameters<typeof bulkUpdateRunErrorTriage>[0],
 				'env' | 'userId' | 'limit'
 			>,
-		) => bulkUpdateRunErrorTriage({ env, userId, limit, ...input })
+		) => runEdge(bulkUpdateRunErrorTriage({ env, userId, limit, ...input }))
 		const all = { updatedCount: limit, hasMore: false }
 
 		await expect(
@@ -1010,33 +1059,37 @@ test('cap and stale retention journey', async () => {
 			]),
 		)
 		expect(
-			await summarizeRunRecords({ env, userId, since: iso(0) }),
+			await runEdge(summarizeRunRecords({ env, userId, since: iso(0) })),
 		).toMatchObject({ errors: 1, ignored: 2, running: 0 })
 		expect(
 			(await listRuns(userId, { errorTriage: 'ignored' })).runs,
 		).toHaveLength(2)
 
 		// Cleared key lets the scheduler claim the occurrence again.
-		const reclaimed = await claimRunRecord({
-			env,
-			userId,
-			context: {
-				surface: 'job',
-				name: 'example-job',
-				jobId: 'job-1',
-				idempotencyKey: scheduledKey,
-			},
-		})
+		const reclaimed = await runEdge(
+			claimRunRecord({
+				env,
+				userId,
+				context: {
+					surface: 'job',
+					name: 'example-job',
+					jobId: 'job-1',
+					idempotencyKey: scheduledKey,
+				},
+			}),
+		)
 		expect(reclaimed).toMatchObject({ claimed: true })
 		if (!reclaimed || !reclaimed.claimed) {
 			throw new Error('expected scheduled-job key reclaim after interrupt')
 		}
-		await finishRunRecord({
-			env,
-			handle: reclaimed.handle,
-			status: 'success',
-			result: { recovered: true },
-		})
+		await runEdge(
+			finishRunRecord({
+				env,
+				handle: reclaimed.handle,
+				status: 'success',
+				result: { recovered: true },
+			}),
+		)
 		expect((await getRun(userId, reclaimed.handle.id))?.run).toMatchObject({
 			status: 'success',
 			idempotencyKey: scheduledKey,
@@ -1144,12 +1197,14 @@ test('cap and stale retention journey', async () => {
 			runRecordPlatformInterruptedErrorName,
 		)
 
-		await finishRunRecord({
-			env,
-			handle,
-			status: 'success',
-			result: { completed: true },
-		})
+		await runEdge(
+			finishRunRecord({
+				env,
+				handle,
+				status: 'success',
+				result: { completed: true },
+			}),
+		)
 		const completed = await getRun(userId, handle.id)
 		expect(completed?.run).toMatchObject({
 			status: 'success',
@@ -1192,12 +1247,14 @@ test('cap and stale retention journey', async () => {
 		})
 
 		expect(
-			await finishRunRecord({
-				env,
-				handle,
-				status: 'success',
-				result: { completed: true },
-			}),
+			await runEdge(
+				finishRunRecord({
+					env,
+					handle,
+					status: 'success',
+					result: { completed: true },
+				}),
+			),
 		).toBe(false)
 		expect((await getRun(userId, handle.id))?.run).toMatchObject({
 			status: 'error',
@@ -1205,16 +1262,18 @@ test('cap and stale retention journey', async () => {
 			idempotencyKey: null,
 		})
 
-		const reclaimed = await claimRunRecord({
-			env,
-			userId,
-			context: {
-				surface: 'job',
-				name: 'scheduled-late-finish',
-				jobId: 'job-late',
-				idempotencyKey: scheduledKey,
-			},
-		})
+		const reclaimed = await runEdge(
+			claimRunRecord({
+				env,
+				userId,
+				context: {
+					surface: 'job',
+					name: 'scheduled-late-finish',
+					jobId: 'job-late',
+					idempotencyKey: scheduledKey,
+				},
+			}),
+		)
 		expect(reclaimed).toMatchObject({ claimed: true })
 	}
 
@@ -1398,14 +1457,18 @@ test('empty over-cap retention backs off; summarize memos; list does not reconci
 		}
 		const since = iso(startedAtBase - 1_000)
 		const summarizeOp = async () =>
-			(await getSqlBillingStats({ env, userId })).statements.find((statement) =>
-				statement.sql.startsWith(summarizeStatementPrefix),
+			(await runEdge(getSqlBillingStats({ env, userId }))).statements.find(
+				(statement) => statement.sql.startsWith(summarizeStatementPrefix),
 			)
-		expect((await summarizeRunRecords({ env, userId, since })).total).toBe(3)
+		expect(
+			(await runEdge(summarizeRunRecords({ env, userId, since }))).total,
+		).toBe(3)
 		const summarizeAfterFirst = await summarizeOp()
 		expect(summarizeAfterFirst?.calls).toBe(1)
 		for (let index = 0; index < 4; index += 1) {
-			expect((await summarizeRunRecords({ env, userId, since })).total).toBe(3)
+			expect(
+				(await runEdge(summarizeRunRecords({ env, userId, since }))).total,
+			).toBe(3)
 		}
 		const summarizeAfterMemo = await summarizeOp()
 		expect(summarizeAfterMemo?.calls).toBe(1)
@@ -1414,7 +1477,7 @@ test('empty over-cap retention backs off; summarize memos; list does not reconci
 		for (let index = 0; index < 5; index += 1) {
 			await listRuns(userId)
 		}
-		const afterLists = await getSqlBillingStats({ env, userId })
+		const afterLists = await runEdge(getSqlBillingStats({ env, userId }))
 		expect(
 			afterLists.statements.some((statement) =>
 				statement.sql.startsWith(reconcileStatementPrefix),
@@ -1422,7 +1485,9 @@ test('empty over-cap retention backs off; summarize memos; list does not reconci
 		).toBe(false)
 
 		await finishOk(userId, 'hot-3', { name: 'hot-3' }, startedAtBase + 3_000)
-		expect((await summarizeRunRecords({ env, userId, since })).total).toBe(4)
+		expect(
+			(await runEdge(summarizeRunRecords({ env, userId, since }))).total,
+		).toBe(4)
 		expect((await summarizeOp())?.calls).toBe(2)
 	}
 
@@ -1446,7 +1511,7 @@ test('empty over-cap retention backs off; summarize memos; list does not reconci
 				errorName: runRecordPlatformInterruptedErrorName,
 			}),
 		])
-		const stats = await getSqlBillingStats({ env, userId })
+		const stats = await runEdge(getSqlBillingStats({ env, userId }))
 		expect(
 			stats.statements.some((statement) =>
 				statement.sql.startsWith(reconcileStatementPrefix),
@@ -1463,43 +1528,51 @@ test('empty over-cap retention backs off; summarize memos; list does not reconci
 
 	{
 		const userId = uniqueUserId('package-finish-memo')
-		const claimed = await claimPackageInvocationRecord({
-			env,
-			userId,
-			context: {
-				surface: 'export',
-				packageId: 'pkg-memo',
-				name: 'handler',
-				idempotencyKey: 'evt-memo',
-			},
-			invocation: {
-				id: crypto.randomUUID(),
-				tokenId: 'token-memo',
-				packageId: 'pkg-memo',
-				packageKodyId: 'kody-memo',
-				exportName: 'handler',
-				idempotencyKey: 'evt-memo',
-				requestHash: 'hash-memo',
-				source: null,
-				topic: null,
-			},
-			staleBefore: iso(0),
-		})
+		const claimed = await runEdge(
+			claimPackageInvocationRecord({
+				env,
+				userId,
+				context: {
+					surface: 'export',
+					packageId: 'pkg-memo',
+					name: 'handler',
+					idempotencyKey: 'evt-memo',
+				},
+				invocation: {
+					id: crypto.randomUUID(),
+					tokenId: 'token-memo',
+					packageId: 'pkg-memo',
+					packageKodyId: 'kody-memo',
+					exportName: 'handler',
+					idempotencyKey: 'evt-memo',
+					requestHash: 'hash-memo',
+					source: null,
+					topic: null,
+				},
+				staleBefore: iso(0),
+			}),
+		)
 		if (claimed.outcome !== 'claimed') throw new Error('expected claim')
 		const since = iso(0)
-		expect((await summarizeRunRecords({ env, userId, since })).running).toBe(1)
-		const finished = await finishPackageInvocationRecord({
-			env,
-			userId,
-			handle: claimed.handle,
-			invocationId: claimed.invocationId,
-			claimUpdatedAt: claimed.claimUpdatedAt,
-			ledgerStatus: 'completed',
-			responseJson: JSON.stringify({ ok: true }),
-			status: 'success',
-		})
+		expect(
+			(await runEdge(summarizeRunRecords({ env, userId, since }))).running,
+		).toBe(1)
+		const finished = await runEdge(
+			finishPackageInvocationRecord({
+				env,
+				userId,
+				handle: claimed.handle,
+				invocationId: claimed.invocationId,
+				claimUpdatedAt: claimed.claimUpdatedAt,
+				ledgerStatus: 'completed',
+				responseJson: JSON.stringify({ ok: true }),
+				status: 'success',
+			}),
+		)
 		expect(finished.ledgerUpdated).toBe(true)
-		expect(await summarizeRunRecords({ env, userId, since })).toMatchObject({
+		expect(
+			await runEdge(summarizeRunRecords({ env, userId, since })),
+		).toMatchObject({
 			total: 1,
 			running: 0,
 		})
@@ -1672,11 +1745,13 @@ test('keyed execute claims eagerly, retains bounded result, and replays without 
 	const claimExecute = (
 		context: Omit<RunRecordContext, 'surface' | 'idempotencyKey'> = {},
 	) =>
-		claimRunRecord({
-			env,
-			userId,
-			context: { surface: 'execute', idempotencyKey: key, ...context },
-		})
+		runEdge(
+			claimRunRecord({
+				env,
+				userId,
+				context: { surface: 'execute', idempotencyKey: key, ...context },
+			}),
+		)
 	const first = await claimExecute({
 		name: null,
 		metadata: { conversationId: 'conv-keyed' },
@@ -1700,7 +1775,9 @@ test('keyed execute claims eagerly, retains bounded result, and replays without 
 		executionContext: fallback,
 	}
 	expect(
-		await updateRunningRunRecordMetadata({ env, handle: first.handle }),
+		await runEdge(
+			updateRunningRunRecordMetadata({ env, handle: first.handle }),
+		),
 	).toBe(true)
 	expect(await claimExecute()).toEqual({
 		claimed: false,
@@ -1711,20 +1788,24 @@ test('keyed execute claims eagerly, retains bounded result, and replays without 
 	})
 
 	const oversized = { blob: 'x'.repeat(runRecordMaxResultSnapshotBytes + 512) }
-	await finishRunRecord({
-		env,
-		handle: first.handle,
-		status: 'success',
-		result: oversized,
-		logs: ['done'],
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: first.handle,
+			status: 'success',
+			result: oversized,
+			logs: ['done'],
+		}),
+	)
 
-	const byKey = await getRunRecordByIdempotencyKey({
-		env,
-		userId,
-		idempotencyKey: key,
-		surface: 'execute',
-	})
+	const byKey = await runEdge(
+		getRunRecordByIdempotencyKey({
+			env,
+			userId,
+			idempotencyKey: key,
+			surface: 'execute',
+		}),
+	)
 	expect(byKey).toMatchObject({ id: first.handle.id, status: 'success' })
 	expect(byKey?.metadata['result']).toEqual(
 		expect.objectContaining({
@@ -1738,7 +1819,9 @@ test('keyed execute claims eagerly, retains bounded result, and replays without 
 		run: expect.objectContaining({ id: first.handle.id, status: 'success' }),
 	})
 	expect(
-		await updateRunningRunRecordMetadata({ env, handle: first.handle }),
+		await runEdge(
+			updateRunningRunRecordMetadata({ env, handle: first.handle }),
+		),
 	).toBe(false)
 
 	// Key-less execute success is retained the same way, without a replay key.
@@ -1748,12 +1831,14 @@ test('keyed execute claims eagerly, retains bounded result, and replays without 
 		context: { surface: 'execute', name: 'keyless-ok' },
 	})
 	expect(keyless?.persistence).toBe('eager')
-	await finishRunRecord({
-		env,
-		handle: keyless,
-		status: 'success',
-		result: { kept: true },
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: keyless,
+			status: 'success',
+			result: { kept: true },
+		}),
+	)
 	const page = await listRuns(userId, { surface: 'execute' })
 	expect(page.runs.map((run) => run.id)).toEqual([keyless!.id, first.handle.id])
 	const keylessDetail = await getRun(userId, keyless!.id)
@@ -1768,24 +1853,30 @@ test('idempotency lookup is surface-scoped and abandon releases running claims',
 	const userId = uniqueUserId('surface-key')
 	const sharedKey = `shared-key-${crypto.randomUUID()}`
 	const lookup = (surface: RunSurface) =>
-		getRunRecordByIdempotencyKey({
+		runEdge(
+			getRunRecordByIdempotencyKey({
+				env,
+				userId,
+				idempotencyKey: sharedKey,
+				surface,
+			}),
+		)
+	await runEdge(
+		recordRunRecord({
 			env,
 			userId,
-			idempotencyKey: sharedKey,
-			surface,
-		})
-	await recordRunRecord({
-		env,
-		userId,
-		context: { surface: 'workflow', name: 'wf', idempotencyKey: sharedKey },
-		status: 'success',
-		result: { from: 'workflow' },
-	})
-	const executeClaim = await claimRunRecord({
-		env,
-		userId,
-		context: { surface: 'execute', idempotencyKey: sharedKey },
-	})
+			context: { surface: 'workflow', name: 'wf', idempotencyKey: sharedKey },
+			status: 'success',
+			result: { from: 'workflow' },
+		}),
+	)
+	const executeClaim = await runEdge(
+		claimRunRecord({
+			env,
+			userId,
+			context: { surface: 'execute', idempotencyKey: sharedKey },
+		}),
+	)
 	if (!executeClaim || !executeClaim.claimed) throw new Error('expected claim')
 
 	expect(await lookup('execute')).toMatchObject({
@@ -1793,7 +1884,7 @@ test('idempotency lookup is surface-scoped and abandon releases running claims',
 		surface: 'execute',
 	})
 
-	await abandonRunRecord({ env, handle: executeClaim.handle })
+	await runEdge(abandonRunRecord({ env, handle: executeClaim.handle }))
 	expect(await lookup('execute')).toBeNull()
 	expect((await lookup('workflow'))?.metadata['result']).toEqual({
 		from: 'workflow',
@@ -1808,16 +1899,18 @@ test('dashboard aggregates complete owner history and excludes exports, child ru
 	start.setUTCDate(start.getUTCDate() - 6)
 	const since = start.getTime()
 	for (let i = 0; i < 31; i++) {
-		await finishRunRecord({
-			env,
-			handle: handleFor(
-				userId,
-				crypto.randomUUID(),
-				{ surface: 'execute' },
-				since + 1000,
-			),
-			status: i === 0 ? 'error' : 'success',
-		})
+		await runEdge(
+			finishRunRecord({
+				env,
+				handle: handleFor(
+					userId,
+					crypto.randomUUID(),
+					{ surface: 'execute' },
+					since + 1000,
+				),
+				status: i === 0 ? 'error' : 'success',
+			}),
+		)
 	}
 	for (const [owner, context, time] of [
 		[userId, { surface: 'export' }, since + 1000],
@@ -1825,13 +1918,15 @@ test('dashboard aggregates complete owner history and excludes exports, child ru
 		[otherUser, { surface: 'execute' }, since + 1000],
 		[userId, { surface: 'execute' }, since - 1],
 	] as const) {
-		await finishRunRecord({
-			env,
-			handle: handleFor(owner, crypto.randomUUID(), context, time),
-			status: 'error',
-		})
+		await runEdge(
+			finishRunRecord({
+				env,
+				handle: handleFor(owner, crypto.randomUUID(), context, time),
+				status: 'error',
+			}),
+		)
 	}
-	const charts = await loadWorkspaceRunCharts({ env, userId, now })
+	const charts = await runEdge(loadWorkspaceRunCharts({ env, userId, now }))
 	expect(charts.days).toHaveLength(7)
 	expect(charts.days[0]).toMatchObject({ success: 30, error: 1, running: 0 })
 	expect(
@@ -1852,17 +1947,21 @@ test('a finish that moves startedAt to another UTC day moves its day count too',
 	const id = crypto.randomUUID()
 	const context = { surface: 'webhook' as const, name: 'github' }
 	expect(
-		await ensureRunRecordStarted({
-			env,
-			handle: handleFor(userId, id, context, today - 60_000),
-		}),
+		await runEdge(
+			ensureRunRecordStarted({
+				env,
+				handle: handleFor(userId, id, context, today - 60_000),
+			}),
+		),
 	).toBe(true)
-	await finishRunRecord({
-		env,
-		handle: handleFor(userId, id, context, today + 60_000),
-		status: 'success',
-	})
-	const charts = await loadWorkspaceRunCharts({ env, userId, now })
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: handleFor(userId, id, context, today + 60_000),
+			status: 'success',
+		}),
+	)
+	const charts = await runEdge(loadWorkspaceRunCharts({ env, userId, now }))
 	expect(charts.days.at(-2)).toMatchObject({ success: 0, error: 0, running: 0 })
 	expect(charts.days.at(-1)).toMatchObject({ success: 1, error: 0, running: 0 })
 })
@@ -1935,7 +2034,7 @@ test('dashboard day counts survive the 2000-run cap across several UTC days', as
 
 	expect(await countRuns(userId)).toBe(runRecordMaxRunsPerUser)
 
-	const charts = await loadWorkspaceRunCharts({ env, userId, now })
+	const charts = await runEdge(loadWorkspaceRunCharts({ env, userId, now }))
 	expect(charts.days).toHaveLength(7)
 	const chartTotal = charts.days.reduce(
 		(sum, day) => sum + day.success + day.error + day.running,
@@ -2007,9 +2106,13 @@ test('started_by persists on begin/finish and filters runList', async () => {
 	expect(bobHandle).not.toBeNull()
 	expect(legacyHandle).not.toBeNull()
 	await drainWaitUntil(pending)
-	await finishRunRecord({ env, handle: aliceHandle, status: 'success' })
-	await finishRunRecord({ env, handle: bobHandle, status: 'error' })
-	await finishRunRecord({ env, handle: legacyHandle, status: 'success' })
+	await runEdge(
+		finishRunRecord({ env, handle: aliceHandle, status: 'success' }),
+	)
+	await runEdge(finishRunRecord({ env, handle: bobHandle, status: 'error' }))
+	await runEdge(
+		finishRunRecord({ env, handle: legacyHandle, status: 'success' }),
+	)
 
 	const aliceDetail = await getRun(userId, aliceHandle!.id)
 	expect(aliceDetail?.run.startedBy).toEqual({
@@ -2021,11 +2124,13 @@ test('started_by persists on begin/finish and filters runList', async () => {
 	const legacyDetail = await getRun(userId, legacyHandle!.id)
 	expect(legacyDetail?.run.startedBy).toBeNull()
 
-	const filtered = await listRunRecords({
-		env,
-		userId,
-		filter: { startedByUserId: alice, errorTriage: 'all' },
-	})
+	const filtered = await runEdge(
+		listRunRecords({
+			env,
+			userId,
+			filter: { startedByUserId: alice, errorTriage: 'all' },
+		}),
+	)
 	expect(filtered.runs.map((run) => run.name)).toEqual(['alice-run'])
 	expect(filtered.runs[0]?.startedBy?.username).toBe('alice')
 })
@@ -2038,18 +2143,20 @@ test("closeStoppedWorkflowAttemptRuns closes only that workflow instance's runni
 			userId,
 			context: { surface: 'workflow', name: 'publish', workflowId },
 		})
-		await ensureRunRecordStarted({ env, handle })
+		await runEdge(ensureRunRecordStarted({ env, handle }))
 		return handle!.id
 	}
 	const killed = await start('wf-1')
 	const other = await start('wf-2')
 	expect(
-		await closeStoppedWorkflowAttemptRuns({
-			env,
-			userId,
-			workflowId: 'wf-1',
-			outcome: 'retried',
-		}),
+		await runEdge(
+			closeStoppedWorkflowAttemptRuns({
+				env,
+				userId,
+				workflowId: 'wf-1',
+				outcome: 'retried',
+			}),
+		),
 	).toEqual([killed])
 	expect((await getRun(userId, killed))?.run).toMatchObject({
 		status: 'error',
@@ -2059,21 +2166,25 @@ test("closeStoppedWorkflowAttemptRuns closes only that workflow instance's runni
 	})
 	expect((await getRun(userId, other))?.run.status).toBe('running')
 	expect(
-		await closeStoppedWorkflowAttemptRuns({
-			env,
-			userId,
-			workflowId: 'wf-1',
-			outcome: 'succeeded',
-		}),
+		await runEdge(
+			closeStoppedWorkflowAttemptRuns({
+				env,
+				userId,
+				workflowId: 'wf-1',
+				outcome: 'succeeded',
+			}),
+		),
 	).toEqual([])
 
 	const finalKilled = await start('wf-3')
-	await closeStoppedWorkflowAttemptRuns({
-		env,
-		userId,
-		workflowId: 'wf-3',
-		outcome: 'failed',
-	})
+	await runEdge(
+		closeStoppedWorkflowAttemptRuns({
+			env,
+			userId,
+			workflowId: 'wf-3',
+			outcome: 'failed',
+		}),
+	)
 	expect((await getRun(userId, finalKilled))?.run).toMatchObject({
 		status: 'error',
 		errorName: 'workflow_attempt_stopped',

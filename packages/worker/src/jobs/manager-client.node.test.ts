@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -70,12 +71,14 @@ test('a manual run records who ran it and whether it succeeded', async () => {
 	const callerContext = {
 		request: sessionRequest(),
 	} as unknown as McpCallerContext
-	const result = await runJobNowViaManager({
-		env,
-		userId: orgId,
-		jobId: 'pkg:morning',
-		callerContext,
-	})
+	const result = await runEdge(
+		runJobNowViaManager({
+			env,
+			userId: orgId,
+			jobId: 'pkg:morning',
+			callerContext,
+		}),
+	)
 	expect(result.execution.ok).toBe(true)
 	expect(runJobNow).toHaveBeenCalledWith(
 		expect.objectContaining({ userId: orgId, jobId: 'pkg:morning' }),
@@ -93,12 +96,16 @@ test('a manual run records who ran it and whether it succeeded', async () => {
 
 test('a failed manual run is still audited, with ok false', async () => {
 	const { env, auditDb } = createEnv({ ok: false, error: 'boom' })
-	await runJobNowViaManager({
-		env,
-		userId: orgId,
-		jobId: 'pkg:morning',
-		callerContext: { request: sessionRequest() } as unknown as McpCallerContext,
-	})
+	await runEdge(
+		runJobNowViaManager({
+			env,
+			userId: orgId,
+			jobId: 'pkg:morning',
+			callerContext: {
+				request: sessionRequest(),
+			} as unknown as McpCallerContext,
+		}),
+	)
 	expect(await auditRows(auditDb)).toEqual([
 		expect.objectContaining({
 			action: jobRunAuditAction,
@@ -111,14 +118,16 @@ test('a run that never starts records nothing', async () => {
 	const { env, auditDb, runJobNow } = createEnv({ ok: true })
 	runJobNow.mockRejectedValueOnce(new Error('Job "pkg:gone" was not found.'))
 	await expect(
-		runJobNowViaManager({
-			env,
-			userId: orgId,
-			jobId: 'pkg:gone',
-			callerContext: {
-				request: sessionRequest(),
-			} as unknown as McpCallerContext,
-		}),
+		runEdge(
+			runJobNowViaManager({
+				env,
+				userId: orgId,
+				jobId: 'pkg:gone',
+				callerContext: {
+					request: sessionRequest(),
+				} as unknown as McpCallerContext,
+			}),
+		),
 	).rejects.toThrow('was not found')
 	expect(await auditRows(auditDb)).toEqual([])
 })

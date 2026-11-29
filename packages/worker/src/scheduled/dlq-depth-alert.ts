@@ -1,3 +1,15 @@
+import * as Effect from 'effect/Effect'
+import * as Schedule from 'effect/Schedule'
+import * as Clock from 'effect/Clock'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Result from 'effect/Result'
+import {
+	kv as kvCall,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+
 import * as Sentry from '@sentry/cloudflare'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import {
@@ -126,13 +138,15 @@ export type DlqDepthAlertResult =
 	  }
 	| { status: 'upstream_unavailable'; reason: 'queue_list' }
 
-export async function checkDlqDepthAndAlert(input: {
+export const checkDlqDepthAndAlert = Effect.fn(
+	'dlq-depth-alert.checkDlqDepthAndAlert',
+)(function* (input: {
 	env: DlqDepthAlertEnv
 	now?: Date
 	sustainedMs?: number
 	cooldownMinutes?: number
 	upstreamRetryDelaysMs?: ReadonlyArray<number>
-}): Promise<DlqDepthAlertResult> {
+}): Effect.fn.Return<DlqDepthAlertResult, unknown> {
 	if (isNonProductionRuntime(input.env)) {
 		return { status: 'skipped', reason: 'non_production' }
 	}
@@ -140,40 +154,66 @@ export async function checkDlqDepthAndAlert(input: {
 	const apiToken = input.env.CLOUDFLARE_API_TOKEN?.trim()
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!accountId || !apiToken || !kv) {
-		throw new Error(
-			'DLQ depth alert requires CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, and BUNDLE_ARTIFACTS_KV.',
+		return yield* Effect.fail(
+			new Error(
+				'DLQ depth alert requires CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, and BUNDLE_ARTIFACTS_KV.',
+			),
 		)
 	}
 
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const sustainedMs = input.sustainedMs ?? dlqDepthSustainedMs
 	const cooldownMinutes = input.cooldownMinutes ?? dlqDepthAlertCooldownMinutes
-	const client = withUpstreamRetry(
-		createCloudflareRestClient({
-			CLOUDFLARE_API_TOKEN: apiToken,
-			CLOUDFLARE_API_BASE_URL: input.env.CLOUDFLARE_API_BASE_URL,
-			CLOUDFLARE_API_MOCK: input.env.CLOUDFLARE_API_MOCK,
-		}),
-		input.upstreamRetryDelaysMs ?? dlqDepthUpstreamRetryDelaysMs,
+	const client = createCloudflareRestClient({
+		CLOUDFLARE_API_TOKEN: apiToken,
+		CLOUDFLARE_API_BASE_URL: input.env.CLOUDFLARE_API_BASE_URL,
+		CLOUDFLARE_API_MOCK: input.env.CLOUDFLARE_API_MOCK,
+	})
+	const delays = input.upstreamRetryDelaysMs ?? dlqDepthUpstreamRetryDelaysMs
+	const retrySchedule = Schedule.recurs(delays.length).pipe(
+		Schedule.modifyDelay(({ attempt }) =>
+			Effect.succeed(delays[attempt - 1] ?? 0),
+		),
 	)
-	let queueIds: Map<string, string>
-	try {
-		queueIds = await listQueueIds(client, accountId)
-	} catch (error) {
-		if (!isUpstreamUnavailableError(error)) throw error
+	const request = (
+		inputRequest: Parameters<CloudflareQueueClient['rawRequest']>[0],
+	) =>
+		legacy('dlq-depth-alert.rawRequest', () =>
+			client.rawRequest(inputRequest),
+		).pipe(
+			Effect.repeat({
+				schedule: retrySchedule,
+				while: (response) => isUpstreamUnavailableStatus(response.status),
+			}),
+		)
+
+	const attempt1 = yield* Effect.exit(listQueueIdsWith(request, accountId))
+	if (Exit.isFailure(attempt1)) {
+		const error = Cause.squash(attempt1.cause)
+
+		if (!isUpstreamUnavailableError(error)) return yield* Effect.fail(error)
 		reportUpstreamUnavailable([`queue list (${readFailureDetail(error)})`])
 		return { status: 'upstream_unavailable', reason: 'queue_list' }
 	}
+	const queueIds = attempt1.value
 	const failures: Array<string> = []
 	const upstreamFailures: Array<string> = []
 	let parkedSummaries = new Map<string, ParkedDeadLetterSummary>()
-	if (input.env.APP_DB) {
-		try {
-			parkedSummaries = await summarizeParkedDeadLetterMessages(
-				input.env.APP_DB,
+	const db = input.env.APP_DB
+	if (db) {
+		{
+			const attempt2 = yield* Effect.exit(
+				Effect.gen(function* () {
+					parkedSummaries = yield* summarizeParkedDeadLetterMessages(db)
+				}),
 			)
-		} catch (error) {
-			failures.push(`parked dead-letter messages (${readFailureDetail(error)})`)
+			if (Exit.isFailure(attempt2)) {
+				const error = Cause.squash(attempt2.cause)
+
+				failures.push(
+					`parked dead-letter messages (${readFailureDetail(error)})`,
+				)
+			}
 		}
 	}
 	const counts = {
@@ -184,107 +224,128 @@ export async function checkDlqDepthAndAlert(input: {
 		alerted: 0,
 		cooldown: 0,
 	}
-	const persist = async (
+	const persist = Effect.fn('dlq-depth-alert.persist')(function* (
 		queueName: string,
 		stored: DlqDepthState,
 		state: DlqDepthState,
-	) => {
-		try {
-			await writeStateIfChanged(kv, queueName, stored, state)
-			return true
-		} catch (error) {
-			failures.push(`${queueName} (state write failed)`)
-			console.debug('dlq-depth-alert-state-write-failed', { queueName, error })
-			return false
-		}
-	}
+	) {
+		{
+			const attempt3 = yield* Effect.exit(
+				Effect.gen(function* () {
+					yield* writeStateIfChanged(kv, queueName, stored, state)
+					return true
+				}),
+			)
+			if (Exit.isFailure(attempt3)) {
+				const error = Cause.squash(attempt3.cause)
 
-	await Promise.all(
-		productionDeadLetterQueueNames.map(async (queueName) => {
-			const queueId = queueIds.get(queueName)
-			if (!queueId) {
-				failures.push(`${queueName} (not found)`)
-				return
+				failures.push(`${queueName} (state write failed)`)
+				console.debug('dlq-depth-alert-state-write-failed', {
+					queueName,
+					error,
+				})
+				return false
 			}
-			let metrics: DlqDepthMetrics
-			try {
-				metrics = withParked(
-					await readQueueMetrics(client, accountId, queueId),
-					parkedSummaries.get(queueName),
+			return attempt3.value
+		}
+	})
+
+	yield* Effect.forEach(
+		productionDeadLetterQueueNames,
+		(queueName) =>
+			Effect.gen(function* () {
+				const queueId = queueIds.get(queueName)
+				if (!queueId) {
+					failures.push(`${queueName} (not found)`)
+					return
+				}
+				const attempt4 = yield* Effect.exit(
+					Effect.gen(function* () {
+						return withParked(
+							yield* readQueueMetricsWith(request, accountId, queueId),
+							parkedSummaries.get(queueName),
+						)
+					}),
 				)
-			} catch (error) {
-				const detail = `${queueName} (${readFailureDetail(error)})`
-				if (isUpstreamUnavailableError(error)) upstreamFailures.push(detail)
-				else failures.push(detail)
-				return
-			}
-			const read = await readState(kv, queueName)
-			if (read.failed) {
-				failures.push(`${queueName} (state read failed)`)
-				return
-			}
-			const stored = read.state
-			const verdict = classifyDlqDepth({
-				backlogCount: metrics.backlogCount,
-				oldestMessageTimestampMs: metrics.oldestMessageTimestampMs,
-				now,
-				sinceMs: stored.sinceMs ?? null,
-				sustainedMs,
-			})
-			if (verdict.kind === 'healthy') {
-				counts.healthy += 1
-				await persist(queueName, stored, {})
-				return
-			}
-			// Keep the start of this nonempty episode even when a later sample
-			// includes an oldest-message timestamp. A following sample that
-			// reports 0 (unknown) must not restart the 15 minute clock.
-			const episodeSinceMs =
-				stored.sinceMs == null
-					? verdict.sinceMs
-					: Math.min(stored.sinceMs, verdict.sinceMs)
-			const next: DlqDepthState = {
-				sinceMs: episodeSinceMs,
-				...(stored.alertedMs != null ? { alertedMs: stored.alertedMs } : {}),
-			}
-			if (verdict.kind === 'pending') {
-				counts.pending += 1
-				await persist(queueName, stored, next)
-				return
-			}
-			counts.sustained += 1
-			if (isOnCooldown(stored.alertedMs, now, cooldownMinutes)) {
-				counts.cooldown += 1
-				await persist(queueName, stored, next)
-				return
-			}
-			// Store the cooldown before paging. A failed write must not leave a
-			// page that the next tick will send again.
-			const recorded = await persist(queueName, stored, {
-				...next,
-				alertedMs: now.getTime(),
-			})
-			if (!recorded) return
-			reportDlqDepth({
-				queueName,
-				queueId,
-				metrics,
-				verdict,
-			})
-			counts.alerted += 1
-		}),
+				if (Exit.isFailure(attempt4)) {
+					const error = Cause.squash(attempt4.cause)
+
+					const detail = `${queueName} (${readFailureDetail(error)})`
+					if (isUpstreamUnavailableError(error)) upstreamFailures.push(detail)
+					else failures.push(detail)
+					return
+				}
+				const metrics = attempt4.value
+				const read = yield* readState(kv, queueName)
+				if (read.failed) {
+					failures.push(`${queueName} (state read failed)`)
+					return
+				}
+				const stored = read.state
+				const verdict = classifyDlqDepth({
+					backlogCount: metrics.backlogCount,
+					oldestMessageTimestampMs: metrics.oldestMessageTimestampMs,
+					now,
+					sinceMs: stored.sinceMs ?? null,
+					sustainedMs,
+				})
+				if (verdict.kind === 'healthy') {
+					counts.healthy += 1
+					yield* persist(queueName, stored, {})
+					return
+				}
+				// Keep the start of this nonempty episode even when a later sample
+				// includes an oldest-message timestamp. A following sample that
+				// reports 0 (unknown) must not restart the 15 minute clock.
+				const episodeSinceMs =
+					stored.sinceMs == null
+						? verdict.sinceMs
+						: Math.min(stored.sinceMs, verdict.sinceMs)
+				const next: DlqDepthState = {
+					sinceMs: episodeSinceMs,
+					...(stored.alertedMs != null ? { alertedMs: stored.alertedMs } : {}),
+				}
+				if (verdict.kind === 'pending') {
+					counts.pending += 1
+					yield* persist(queueName, stored, next)
+					return
+				}
+				counts.sustained += 1
+				if (isOnCooldown(stored.alertedMs, now, cooldownMinutes)) {
+					counts.cooldown += 1
+					yield* persist(queueName, stored, next)
+					return
+				}
+				// Store the cooldown before paging. A failed write must not leave a
+				// page that the next tick will send again.
+				const recorded = yield* persist(queueName, stored, {
+					...next,
+					alertedMs: now.getTime(),
+				})
+				if (!recorded) return
+				reportDlqDepth({
+					queueName,
+					queueId,
+					metrics,
+					verdict,
+				})
+				counts.alerted += 1
+			}),
+		{ concurrency: 'unbounded' },
 	)
 
 	if (upstreamFailures.length > 0) reportUpstreamUnavailable(upstreamFailures)
 	if (failures.length > 0) {
-		throw new Error(`DLQ depth alert failed for ${failures.sort().join(', ')}.`)
+		return yield* Effect.fail(
+			new Error(`DLQ depth alert failed for ${failures.sort().join(', ')}.`),
+		)
 	}
 	return {
 		status: 'checked',
 		...counts,
 		upstreamUnavailable: upstreamFailures.length,
 	}
-}
+})
 
 function isUpstreamUnavailableStatus(status: number) {
 	return status === 429 || status >= 500
@@ -295,23 +356,6 @@ function isUpstreamUnavailableError(error: unknown) {
 		error instanceof CloudflareApiError &&
 		isUpstreamUnavailableStatus(error.status)
 	)
-}
-
-function withUpstreamRetry(
-	client: CloudflareQueueClient,
-	delaysMs: ReadonlyArray<number>,
-): CloudflareQueueClient {
-	return {
-		async rawRequest(request) {
-			let response = await client.rawRequest(request)
-			for (const delayMs of delaysMs) {
-				if (!isUpstreamUnavailableStatus(response.status)) return response
-				await new Promise((resolve) => setTimeout(resolve, delayMs))
-				response = await client.rawRequest(request)
-			}
-			return response
-		},
-	}
 }
 
 /**
@@ -393,8 +437,40 @@ export type CloudflareQueueClient = {
 	}) => Promise<{ status: number; body: unknown | null }>
 }
 
-export async function listQueueIds(
+type RequestCloudflareQueue = (
+	input: Parameters<CloudflareQueueClient['rawRequest']>[0],
+) => Effect.Effect<
+	Awaited<ReturnType<CloudflareQueueClient['rawRequest']>>,
+	unknown
+>
+
+export function listQueueIds(client: CloudflareQueueClient, accountId: string) {
+	return listQueueIdsWith(
+		(input) =>
+			legacy('dlq-depth-alert.listQueueIds.rawRequest', () =>
+				client.rawRequest(input),
+			),
+		accountId,
+	)
+}
+
+export function readQueueMetrics(
 	client: CloudflareQueueClient,
+	accountId: string,
+	queueId: string,
+) {
+	return readQueueMetricsWith(
+		(input) =>
+			legacy('dlq-depth-alert.readQueueMetrics.rawRequest', () =>
+				client.rawRequest(input),
+			),
+		accountId,
+		queueId,
+	)
+}
+
+const listQueueIdsWith = Effect.fn('dlq-depth-alert.listQueueIds')(function* (
+	request: RequestCloudflareQueue,
 	accountId: string,
 ) {
 	const ids = new Map<string, string>()
@@ -402,11 +478,13 @@ export async function listQueueIds(
 	let totalPages = 1
 	do {
 		if (page > queueListPageLimit) {
-			throw new Error(
-				`Cloudflare queue list exceeded ${String(queueListPageLimit)} pages.`,
+			return yield* Effect.fail(
+				new Error(
+					`Cloudflare queue list exceeded ${String(queueListPageLimit)} pages.`,
+				),
 			)
 		}
-		const response = await client.rawRequest({
+		const response = yield* request({
 			method: 'GET',
 			path: `/client/v4/accounts/${encodeURIComponent(accountId)}/queues`,
 			query: { page: String(page), per_page: '100' },
@@ -415,9 +493,11 @@ export async function listQueueIds(
 			Array<{ queue_id?: string; queue_name?: string }>
 		>(response.body)
 		if (response.status >= 400 || !queues) {
-			throw new CloudflareApiError(
-				`Failed to list Cloudflare Queues (${String(response.status)}).`,
-				{ status: response.status },
+			return yield* Effect.fail(
+				new CloudflareApiError(
+					`Failed to list Cloudflare Queues (${String(response.status)}).`,
+					{ status: response.status },
+				),
 			)
 		}
 		for (const queue of queues) {
@@ -429,45 +509,51 @@ export async function listQueueIds(
 		page += 1
 	} while (page <= totalPages)
 	return ids
-}
+})
 
-export async function readQueueMetrics(
-	client: CloudflareQueueClient,
-	accountId: string,
-	queueId: string,
-): Promise<QueueMetrics> {
-	const response = await client.rawRequest({
-		method: 'GET',
-		path: `/client/v4/accounts/${encodeURIComponent(accountId)}/queues/${encodeURIComponent(queueId)}/metrics`,
-	})
-	const result = readCloudflareResult<Record<string, unknown>>(response.body)
-	if (response.status >= 400 || !result) {
-		const detail = readErrorMessage(response.body)
-		throw new CloudflareApiError(
-			detail
-				? `Failed to read Cloudflare Queue metrics (${String(response.status)}): ${detail}`
-				: `Failed to read Cloudflare Queue metrics (${String(response.status)}).`,
-			{ status: response.status },
-		)
-	}
-	const backlogCount = result['backlog_count']
-	if (typeof backlogCount !== 'number' || !Number.isFinite(backlogCount)) {
-		throw new Error('Queue metrics omitted backlog_count.')
-	}
-	const backlogBytes = result['backlog_bytes']
-	const oldest = result['oldest_message_timestamp_ms']
-	return {
-		backlogCount,
-		backlogBytes:
-			typeof backlogBytes === 'number' && Number.isFinite(backlogBytes)
-				? backlogBytes
-				: 0,
-		oldestMessageTimestampMs:
-			typeof oldest === 'number' && Number.isFinite(oldest) && oldest > 0
-				? oldest
-				: null,
-	}
-}
+const readQueueMetricsWith = Effect.fn('dlq-depth-alert.readQueueMetrics')(
+	function* (
+		request: RequestCloudflareQueue,
+		accountId: string,
+		queueId: string,
+	): Effect.fn.Return<QueueMetrics, unknown> {
+		const response = yield* request({
+			method: 'GET',
+			path: `/client/v4/accounts/${encodeURIComponent(accountId)}/queues/${encodeURIComponent(queueId)}/metrics`,
+		})
+		const result = readCloudflareResult<Record<string, unknown>>(response.body)
+		if (response.status >= 400 || !result) {
+			const detail = readErrorMessage(response.body)
+			return yield* Effect.fail(
+				new CloudflareApiError(
+					detail
+						? `Failed to read Cloudflare Queue metrics (${String(response.status)}): ${detail}`
+						: `Failed to read Cloudflare Queue metrics (${String(response.status)}).`,
+					{ status: response.status },
+				),
+			)
+		}
+		const backlogCount = result['backlog_count']
+		if (typeof backlogCount !== 'number' || !Number.isFinite(backlogCount)) {
+			return yield* Effect.fail(
+				new Error('Queue metrics omitted backlog_count.'),
+			)
+		}
+		const backlogBytes = result['backlog_bytes']
+		const oldest = result['oldest_message_timestamp_ms']
+		return {
+			backlogCount,
+			backlogBytes:
+				typeof backlogBytes === 'number' && Number.isFinite(backlogBytes)
+					? backlogBytes
+					: 0,
+			oldestMessageTimestampMs:
+				typeof oldest === 'number' && Number.isFinite(oldest) && oldest > 0
+					? oldest
+					: null,
+		}
+	},
+)
 
 function readFailureDetail(error: unknown) {
 	if (error instanceof CloudflareApiError) {
@@ -481,33 +567,54 @@ function kvKey(queueName: string) {
 	return `${dlqDepthAlertKvKeyPrefix}${queueName}`
 }
 
-async function readState(
+const readState = Effect.fn('dlq-depth-alert.readState')(function* (
 	kv: KVNamespace,
 	queueName: string,
-): Promise<{ state: DlqDepthState; failed: boolean }> {
-	try {
-		return { state: parseState(await kv.get(kvKey(queueName))), failed: false }
-	} catch (error) {
-		console.debug('dlq-depth-alert-state-read-failed', { queueName, error })
-		return { state: {}, failed: true }
-	}
-}
+): Effect.fn.Return<{ state: DlqDepthState; failed: boolean }, unknown> {
+	{
+		const attempt5 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return {
+					state: parseState(
+						yield* kvCall('dlq-depth-alert.readState.get', () =>
+							kv.get(kvKey(queueName)),
+						).pipe(Effect.mapError(outboundCause)),
+					),
+					failed: false,
+				}
+			}),
+		)
+		if (Exit.isFailure(attempt5)) {
+			const error = Cause.squash(attempt5.cause)
 
-async function writeStateIfChanged(
-	kv: KVNamespace,
-	queueName: string,
-	stored: DlqDepthState,
-	state: DlqDepthState,
-) {
-	if (serializeState(stored) === serializeState(state)) return
-	const key = kvKey(queueName)
-	const next = serializeState(state)
-	if (!next) {
-		await kv.delete(key)
-		return
+			console.debug('dlq-depth-alert-state-read-failed', { queueName, error })
+			return { state: {}, failed: true }
+		}
+		return attempt5.value
 	}
-	await kv.put(key, next, { expirationTtl: dlqDepthStateTtlSeconds })
-}
+})
+
+const writeStateIfChanged = Effect.fn('dlq-depth-alert.writeStateIfChanged')(
+	function* (
+		kv: KVNamespace,
+		queueName: string,
+		stored: DlqDepthState,
+		state: DlqDepthState,
+	) {
+		if (serializeState(stored) === serializeState(state)) return
+		const key = kvKey(queueName)
+		const next = serializeState(state)
+		if (!next) {
+			yield* kvCall('dlq-depth-alert.writeStateIfChanged.delete', () =>
+				kv.delete(key),
+			).pipe(Effect.mapError(outboundCause))
+			return
+		}
+		yield* kvCall('dlq-depth-alert.writeStateIfChanged.put', () =>
+			kv.put(key, next, { expirationTtl: dlqDepthStateTtlSeconds }),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 function serializeState(state: DlqDepthState) {
 	const body: DlqDepthState = {}
@@ -519,24 +626,38 @@ function serializeState(state: DlqDepthState) {
 
 function parseState(raw: string | null): DlqDepthState {
 	if (!raw) return {}
-	try {
-		const value = JSON.parse(raw) as unknown
-		if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-		const record = value as Record<string, unknown>
-		const sinceMs = record['sinceMs']
-		const alertedMs = record['alertedMs']
-		return {
-			...(typeof sinceMs === 'number' && Number.isFinite(sinceMs) && sinceMs > 0
-				? { sinceMs }
-				: {}),
-			...(typeof alertedMs === 'number' &&
-			Number.isFinite(alertedMs) &&
-			alertedMs > 0
-				? { alertedMs }
-				: {}),
+	{
+		const attempt6 = Result.try({
+			try: () => {
+				const value = JSON.parse(raw) as unknown
+				if (!value || typeof value !== 'object' || Array.isArray(value))
+					return { kind: 'return' as const, value: {} }
+				const record = value as Record<string, unknown>
+				const sinceMs = record['sinceMs']
+				const alertedMs = record['alertedMs']
+				return {
+					kind: 'return' as const,
+					value: {
+						...(typeof sinceMs === 'number' &&
+						Number.isFinite(sinceMs) &&
+						sinceMs > 0
+							? { sinceMs }
+							: {}),
+						...(typeof alertedMs === 'number' &&
+						Number.isFinite(alertedMs) &&
+						alertedMs > 0
+							? { alertedMs }
+							: {}),
+					},
+				}
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt6)) {
+			return {}
+		} else {
+			return attempt6.success.value
 		}
-	} catch {
-		return {}
 	}
 }
 

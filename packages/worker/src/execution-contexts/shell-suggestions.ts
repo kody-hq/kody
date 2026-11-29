@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 /**
  * What an unrestricted shell was used for, from the audit log, so its
  * operator can narrow it: the packages whose runs used it (a package list
@@ -47,10 +48,16 @@ export function readShellCommandUse(row: {
 	detailJson: string
 }): ShellCommandUse | null {
 	let detail: unknown
-	try {
-		detail = JSON.parse(row.detailJson)
-	} catch {
-		return null
+	{
+		const attempt1 = Result.try({
+			try: () => {
+				detail = JSON.parse(row.detailJson)
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt1)) {
+			return null
+		}
 	}
 	if (!detail || typeof detail !== 'object') return null
 	const { command, entryPackageIds } = detail as Record<string, unknown>

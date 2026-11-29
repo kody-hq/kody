@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+
 import {
 	addsEntries,
 	excessFingerprint,
@@ -42,41 +46,46 @@ export type ElevationDetail = {
 
 export type MisconfigDetail = { codes: Array<string> }
 
-async function readRow(
+const readRow = Effect.fn('notices.readRow')(function* (
 	db: D1Database,
 	key: { contextId: string; orgId: string; kind: NoticeKind; subject: string },
 ) {
-	return await db
-		.prepare(
-			`SELECT * FROM execution_context_notices
+	return yield* d1('notices.readRow.first', () =>
+		db
+			.prepare(
+				`SELECT * FROM execution_context_notices
 			 WHERE context_id = ? AND org_id = ? AND kind = ? AND subject_user_id = ?`,
-		)
-		.bind(key.contextId, key.orgId, key.kind, key.subject)
-		.first<NoticeRow>()
-}
+			)
+			.bind(key.contextId, key.orgId, key.kind, key.subject)
+			.first<NoticeRow>(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-async function clear(
+const clear = Effect.fn('notices.clear')(function* (
 	db: D1Database,
 	key: { contextId: string; orgId: string; kind: NoticeKind; subject: string },
 ) {
-	await db
-		.prepare(
-			`DELETE FROM execution_context_notices
+	yield* d1('notices.clear.run', () =>
+		db
+			.prepare(
+				`DELETE FROM execution_context_notices
 			 WHERE context_id = ? AND org_id = ? AND kind = ? AND subject_user_id = ?`,
-		)
-		.bind(key.contextId, key.orgId, key.kind, key.subject)
-		.run()
-}
+			)
+			.bind(key.contextId, key.orgId, key.kind, key.subject)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-async function write(
+const write = Effect.fn('notices.write')(function* (
 	db: D1Database,
 	key: { contextId: string; orgId: string; kind: NoticeKind; subject: string },
 	input: { fingerprint: string; detail: unknown; raise: boolean },
 ) {
-	const now = new Date().toISOString()
-	await db
-		.prepare(
-			`INSERT INTO execution_context_notices
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('notices.write.run', () =>
+		db
+			.prepare(
+				`INSERT INTO execution_context_notices
 				(context_id, org_id, kind, subject_user_id, fingerprint, detail_json, raised_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (context_id, org_id, kind, subject_user_id) DO UPDATE SET
@@ -94,47 +103,50 @@ async function write(
 				delivered_search_fingerprint = CASE WHEN ? THEN NULL
 					WHEN delivered_search_fingerprint = fingerprint THEN excluded.fingerprint
 					ELSE delivered_search_fingerprint END`,
-		)
-		.bind(
-			key.contextId,
-			key.orgId,
-			key.kind,
-			key.subject,
-			input.fingerprint,
-			JSON.stringify(input.detail),
-			now,
-			now,
-			...Array.from({ length: 5 }, () => (input.raise ? 1 : 0)),
-		)
-		.run()
-}
+			)
+			.bind(
+				key.contextId,
+				key.orgId,
+				key.kind,
+				key.subject,
+				input.fingerprint,
+				JSON.stringify(input.detail),
+				now,
+				now,
+				...Array.from({ length: 5 }, () => (input.raise ? 1 : 0)),
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /** Drops elevation notices of people who no longer have access to the context. */
-export async function pruneElevations(
+export const pruneElevations = Effect.fn('notices.pruneElevations')(function* (
 	db: D1Database,
 	input: { contextId: string; orgId: string; keep: ReadonlyArray<string> },
 ) {
 	const keep = new Set(input.keep)
-	const stored = await db
-		.prepare(
-			`SELECT subject_user_id FROM execution_context_notices
+	const stored = yield* d1('notices.pruneElevations.all', () =>
+		db
+			.prepare(
+				`SELECT subject_user_id FROM execution_context_notices
 			 WHERE context_id = ? AND org_id = ? AND kind = 'elevation'`,
-		)
-		.bind(input.contextId, input.orgId)
-		.all<{ subject_user_id: string }>()
+			)
+			.bind(input.contextId, input.orgId)
+			.all<{ subject_user_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	for (const { subject_user_id: subject } of stored.results) {
 		if (keep.has(subject)) continue
-		await clear(db, {
+		yield* clear(db, {
 			contextId: input.contextId,
 			orgId: input.orgId,
 			kind: 'elevation',
 			subject,
 		})
 	}
-}
+})
 
 /** Records one grantee's excess; returns true when it notifies (new or added). */
-export async function recordElevation(
+export const recordElevation = Effect.fn('notices.recordElevation')(function* (
 	db: D1Database,
 	input: {
 		contextId: string
@@ -143,7 +155,7 @@ export async function recordElevation(
 		principal: BoxPrincipal
 		entries: Array<BoxAccessEntry>
 	},
-): Promise<boolean> {
+): Effect.fn.Return<boolean, unknown> {
 	const key = {
 		contextId: input.contextId,
 		orgId: input.orgId,
@@ -151,11 +163,11 @@ export async function recordElevation(
 		subject: input.userId,
 	}
 	if (input.entries.length === 0) {
-		await clear(db, key)
+		yield* clear(db, key)
 		return false
 	}
-	const fingerprint = await excessFingerprint(input.principal, input.entries)
-	const previous = await readRow(db, key)
+	const fingerprint = yield* excessFingerprint(input.principal, input.entries)
+	const previous = yield* readRow(db, key)
 	if (previous?.fingerprint === fingerprint) return false
 	const before = previous
 		? (JSON.parse(previous.detail_json) as ElevationDetail)
@@ -165,19 +177,21 @@ export async function recordElevation(
 		before.principal.userId !== input.principal.userId ||
 		before.principal.profileId !== input.principal.profileId ||
 		addsEntries(before.entries, input.entries)
-	await write(db, key, {
+	yield* write(db, key, {
 		fingerprint,
 		detail: { principal: input.principal, entries: input.entries },
 		raise,
 	})
 	return raise
-}
+})
 
 /** Records a context's misconfigurations; returns true when the set grew. */
-export async function recordMisconfigurations(
+export const recordMisconfigurations = Effect.fn(
+	'notices.recordMisconfigurations',
+)(function* (
 	db: D1Database,
 	input: { contextId: string; orgId: string; codes: Array<string> },
-): Promise<boolean> {
+): Effect.fn.Return<boolean, unknown> {
 	const key = {
 		contextId: input.contextId,
 		orgId: input.orgId,
@@ -186,25 +200,25 @@ export async function recordMisconfigurations(
 	}
 	const codes = [...new Set(input.codes)].sort()
 	if (codes.length === 0) {
-		await clear(db, key)
+		yield* clear(db, key)
 		return false
 	}
 	const fingerprint = codes.join(',')
-	const previous = await readRow(db, key)
+	const previous = yield* readRow(db, key)
 	if (previous?.fingerprint === fingerprint) return false
 	const before = new Set(
 		previous ? (JSON.parse(previous.detail_json) as MisconfigDetail).codes : [],
 	)
 	const raise = codes.some((code) => !before.has(code))
-	await write(db, key, { fingerprint, detail: { codes }, raise })
+	yield* write(db, key, { fingerprint, detail: { codes }, raise })
 	return raise
-}
+})
 
 /**
  * Raises or clears the operator's notice that the machine has an unrestricted
  * shell with no package list. Returns true when it is newly raised.
  */
-export async function recordOpenShell(
+export const recordOpenShell = Effect.fn('notices.recordOpenShell')(function* (
 	db: D1Database,
 	input: {
 		contextId: string
@@ -212,7 +226,7 @@ export async function recordOpenShell(
 		operatorId: string
 		open: boolean
 	},
-): Promise<boolean> {
+): Effect.fn.Return<boolean, unknown> {
 	const key = {
 		contextId: input.contextId,
 		orgId: input.orgId,
@@ -220,20 +234,20 @@ export async function recordOpenShell(
 		subject: input.operatorId,
 	}
 	if (!input.open) {
-		await clear(db, key)
+		yield* clear(db, key)
 		return false
 	}
-	if (await readRow(db, key)) return false
-	await write(db, key, {
+	if (yield* readRow(db, key)) return false
+	yield* write(db, key, {
 		fingerprint: openShellFingerprint,
 		detail: {},
 		raise: true,
 	})
 	return true
-}
+})
 
 /** Only the subject dismisses, and only the fingerprint they saw. */
-export async function dismissNotice(
+export const dismissNotice = Effect.fn('notices.dismissNotice')(function* (
 	db: D1Database,
 	input: {
 		contextId: string
@@ -241,10 +255,10 @@ export async function dismissNotice(
 		userId: string
 		fingerprint: string
 	},
-): Promise<'dismissed' | 'changed' | 'none'> {
+): Effect.fn.Return<'dismissed' | 'changed' | 'none', unknown> {
 	const kind =
 		input.fingerprint === openShellFingerprint ? 'open_shell' : 'elevation'
-	const row = await readRow(db, {
+	const row = yield* readRow(db, {
 		contextId: input.contextId,
 		orgId: input.orgId,
 		kind,
@@ -252,22 +266,26 @@ export async function dismissNotice(
 	})
 	if (!row) return 'none'
 	if (row.fingerprint !== input.fingerprint) return 'changed'
-	await db
-		.prepare(
-			`UPDATE execution_context_notices
+	yield* d1('notices.dismissNotice.run', () =>
+		db
+			.prepare(
+				`UPDATE execution_context_notices
 			 SET dismissed_fingerprint = fingerprint, dismissed_at = ?
 			 WHERE context_id = ? AND org_id = ? AND kind = ? AND subject_user_id = ?`,
-		)
-		.bind(
-			new Date().toISOString(),
-			input.contextId,
-			input.orgId,
-			kind,
-			input.userId,
-		)
-		.run()
+			)
+			.bind(
+				new Date(
+					Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+				).toISOString(),
+				input.contextId,
+				input.orgId,
+				kind,
+				input.userId,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return 'dismissed'
-}
+})
 
 export type StoredNotice = {
 	contextId: string
@@ -291,40 +309,46 @@ function toNotice(row: NoticeRow): StoredNotice {
 	}
 }
 
-export async function listContextNotices(
-	db: D1Database,
-	input: { contextId: string; orgId: string },
-): Promise<Array<StoredNotice>> {
-	const result = await db
-		.prepare(
-			`SELECT * FROM execution_context_notices WHERE context_id = ? AND org_id = ?`,
-		)
-		.bind(input.contextId, input.orgId)
-		.all<NoticeRow>()
-	return result.results.map(toNotice)
-}
+export const listContextNotices = Effect.fn('notices.listContextNotices')(
+	function* (
+		db: D1Database,
+		input: { contextId: string; orgId: string },
+	): Effect.fn.Return<Array<StoredNotice>, unknown> {
+		const result = yield* d1('notices.listContextNotices.all', () =>
+			db
+				.prepare(
+					`SELECT * FROM execution_context_notices WHERE context_id = ? AND org_id = ?`,
+				)
+				.bind(input.contextId, input.orgId)
+				.all<NoticeRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		return result.results.map(toNotice)
+	},
+)
 
 /**
  * The viewer's undismissed elevations, plus misconfigurations and the
  * undismissed open shell notice on contexts they operate, in one org.
  */
-export async function listNoticesForViewer(
-	db: D1Database,
-	input: {
-		userId: string
-		orgId: string
-		contextId?: string
-		undeliveredColumn?:
-			| 'delivered_execute_fingerprint'
-			| 'delivered_search_fingerprint'
-	},
-): Promise<Array<StoredNotice & { contextName: string }>> {
-	const undelivered = input.undeliveredColumn
-		? `AND (n.${input.undeliveredColumn} IS NULL OR n.${input.undeliveredColumn} != n.fingerprint)`
-		: ''
-	const result = await db
-		.prepare(
-			`SELECT n.*, c.name AS context_name FROM execution_context_notices n
+export const listNoticesForViewer = Effect.fn('notices.listNoticesForViewer')(
+	function* (
+		db: D1Database,
+		input: {
+			userId: string
+			orgId: string
+			contextId?: string
+			undeliveredColumn?:
+				| 'delivered_execute_fingerprint'
+				| 'delivered_search_fingerprint'
+		},
+	): Effect.fn.Return<Array<StoredNotice & { contextName: string }>, unknown> {
+		const undelivered = input.undeliveredColumn
+			? `AND (n.${input.undeliveredColumn} IS NULL OR n.${input.undeliveredColumn} != n.fingerprint)`
+			: ''
+		const result = yield* d1('notices.listNoticesForViewer.all', () =>
+			db
+				.prepare(
+					`SELECT n.*, c.name AS context_name FROM execution_context_notices n
 			 JOIN execution_contexts c ON c.id = n.context_id AND c.revoked_at IS NULL
 			 WHERE n.org_id = ?
 			   AND ((n.kind = 'elevation' AND n.subject_user_id = ?
@@ -334,28 +358,32 @@ export async function listNoticesForViewer(
 			         AND (n.dismissed_fingerprint IS NULL OR n.dismissed_fingerprint != n.fingerprint)))
 			   AND (? IS NULL OR n.context_id = ?) ${undelivered}
 			 ORDER BY n.raised_at DESC LIMIT 20`,
-		)
-		.bind(
-			input.orgId,
-			input.userId,
-			input.userId,
-			input.userId,
-			input.userId,
-			input.contextId ?? null,
-			input.contextId ?? null,
-		)
-		.all<NoticeRow & { context_name: string }>()
-	return result.results.map((row) => ({
-		...toNotice(row),
-		contextName: row.context_name,
-	}))
-}
+				)
+				.bind(
+					input.orgId,
+					input.userId,
+					input.userId,
+					input.userId,
+					input.userId,
+					input.contextId ?? null,
+					input.contextId ?? null,
+				)
+				.all<NoticeRow & { context_name: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		return result.results.map((row) => ({
+			...toNotice(row),
+			contextName: row.context_name,
+		}))
+	},
+)
 
 /**
  * Notices this surface has not carried yet, marked delivered as they are
  * returned so each fingerprint reaches a surface once.
  */
-export async function takeUndeliveredNotices(
+export const takeUndeliveredNotices = Effect.fn(
+	'notices.takeUndeliveredNotices',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
@@ -368,33 +396,38 @@ export async function takeUndeliveredNotices(
 		input.surface === 'execute'
 			? 'delivered_execute_fingerprint'
 			: 'delivered_search_fingerprint'
-	const notices = await listNoticesForViewer(db, {
+	const notices = yield* listNoticesForViewer(db, {
 		userId: input.userId,
 		orgId: input.orgId,
 		...(input.contextId ? { contextId: input.contextId } : {}),
 		undeliveredColumn: column,
 	})
-	const rows = await Promise.all(
-		notices.map(async (notice) => {
-			const result = await db
-				.prepare(
-					`UPDATE execution_context_notices SET ${column} = fingerprint
+	const rows = yield* Effect.forEach(
+		notices,
+		(notice) =>
+			Effect.gen(function* () {
+				const result = yield* d1('notices.takeUndeliveredNotices.run', () =>
+					db
+						.prepare(
+							`UPDATE execution_context_notices SET ${column} = fingerprint
 					 WHERE context_id = ? AND org_id = ? AND kind = ? AND subject_user_id = ?
 					   AND fingerprint = ? AND (${column} IS NULL OR ${column} != fingerprint)`,
-				)
-				.bind(
-					notice.contextId,
-					input.orgId,
-					notice.kind,
-					notice.subjectUserId ?? '',
-					notice.fingerprint,
-				)
-				.run()
-			return (result.meta?.changes ?? 0) > 0 ? notice : null
-		}),
+						)
+						.bind(
+							notice.contextId,
+							input.orgId,
+							notice.kind,
+							notice.subjectUserId ?? '',
+							notice.fingerprint,
+						)
+						.run(),
+				).pipe(Effect.mapError(outboundCause))
+				return (result.meta?.changes ?? 0) > 0 ? notice : null
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return rows.filter((notice) => notice !== null)
-}
+})
 
 const misconfigCopy: Record<string, string> = {
 	operator_left:

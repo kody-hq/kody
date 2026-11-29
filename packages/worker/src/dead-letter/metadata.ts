@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 /**
  * Redacted, admin-safe metadata for a dead-letter message body. Only shapes
  * and stable identifiers leave this module: never values that could carry
@@ -56,11 +57,22 @@ function payloadTypeOf(body: unknown): DeadLetterPayloadType {
 }
 
 function serializeBody(body: unknown): string | null {
-	try {
-		const json = JSON.stringify(body)
-		return typeof json === 'string' ? json : null
-	} catch {
-		return null
+	{
+		const attempt1 = Result.try({
+			try: () => {
+				const json = JSON.stringify(body)
+				return {
+					kind: 'return' as const,
+					value: typeof json === 'string' ? json : null,
+				}
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt1)) {
+			return null
+		} else {
+			return attempt1.success.value
+		}
 	}
 }
 

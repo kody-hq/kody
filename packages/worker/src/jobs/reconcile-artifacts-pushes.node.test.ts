@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestLineage } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
@@ -104,14 +105,16 @@ test('reconcileArtifactsPushes skips plain repo entity_sources', async () => {
 		},
 	} as unknown as Env
 
-	const result = await reconcileArtifactsPushes({
-		env,
-		baseUrl: 'https://kody.test',
-		now: new Date('2026-08-04T12:00:00.000Z'),
-		batchSize: 10,
-		staleAfterMinutes: 0,
-		timeBudgetMs: 1000,
-	})
+	const result = await runEdge(
+		reconcileArtifactsPushes({
+			env,
+			baseUrl: 'https://kody.test',
+			now: new Date('2026-08-04T12:00:00.000Z'),
+			batchSize: 10,
+			staleAfterMinutes: 0,
+			timeBudgetMs: 1000,
+		}),
+	)
 
 	expect(result.checked).toBe(0)
 	expect(calls).not.toContain('update')
@@ -175,14 +178,16 @@ test('reconcileArtifactsPushes skips locked packages without calling publish', a
 		},
 	} as unknown as Env
 
-	const result = await reconcileArtifactsPushes({
-		env,
-		baseUrl: 'https://kody.test',
-		now: new Date('2026-08-04T12:00:00.000Z'),
-		batchSize: 10,
-		staleAfterMinutes: 0,
-		timeBudgetMs: 1000,
-	})
+	const result = await runEdge(
+		reconcileArtifactsPushes({
+			env,
+			baseUrl: 'https://kody.test',
+			now: new Date('2026-08-04T12:00:00.000Z'),
+			batchSize: 10,
+			staleAfterMinutes: 0,
+			timeBudgetMs: 1000,
+		}),
+	)
 
 	expect(result.checked).toBe(1)
 	expect(result.lockedSkipped).toBe(1)
@@ -243,14 +248,16 @@ test('reconcileArtifactsPushes waits on a pending credential-needs request only 
 		},
 	} as unknown as Env
 	const reconcile = () =>
-		reconcileArtifactsPushes({
-			env,
-			baseUrl: 'https://kody.test',
-			now: new Date('2026-08-04T12:00:00.000Z'),
-			batchSize: 10,
-			staleAfterMinutes: 0,
-			timeBudgetMs: 1000,
-		})
+		runEdge(
+			reconcileArtifactsPushes({
+				env,
+				baseUrl: 'https://kody.test',
+				now: new Date('2026-08-04T12:00:00.000Z'),
+				batchSize: 10,
+				staleAfterMinutes: 0,
+				timeBudgetMs: 1000,
+			}),
+		)
 
 	mockModule.dispatchDurableRun.mockReset()
 	mockModule.pendingApproval = {
@@ -340,15 +347,17 @@ test('reconcileArtifactsPushes gives up on a source whose HEAD read outlasts the
 	consoleWarn.mockImplementation(() => {})
 	const updates: Array<Array<unknown>> = []
 	const startedAt = Date.now()
-	const result = await reconcileArtifactsPushes({
-		env: createPackageSourceEnv({ updates }),
-		baseUrl: 'https://kody.test',
-		now: new Date('2026-08-04T12:00:00.000Z'),
-		batchSize: 10,
-		staleAfterMinutes: 0,
-		timeBudgetMs: 1000,
-		sourceTimeoutMs: 20,
-	})
+	const result = await runEdge(
+		reconcileArtifactsPushes({
+			env: createPackageSourceEnv({ updates }),
+			baseUrl: 'https://kody.test',
+			now: new Date('2026-08-04T12:00:00.000Z'),
+			batchSize: 10,
+			staleAfterMinutes: 0,
+			timeBudgetMs: 1000,
+			sourceTimeoutMs: 20,
+		}),
+	)
 	expect(Date.now() - startedAt).toBeLessThan(1000)
 	expect(result.sourceTimeouts).toBe(1)
 	expect(result.errors).toBe(0)
@@ -376,14 +385,16 @@ test('reconcileArtifactsPushes dispatches one durable publish run for a pushed H
 	mockModule.dispatchDurableRun.mockResolvedValue(dispatched)
 	const updates: Array<Array<unknown>> = []
 	const reconcile = () =>
-		reconcileArtifactsPushes({
-			env: createPackageSourceEnv({ updates }),
-			baseUrl: 'https://kody.test',
-			now: new Date('2026-08-04T12:00:00.000Z'),
-			batchSize: 10,
-			staleAfterMinutes: 0,
-			timeBudgetMs: 1000,
-		})
+		runEdge(
+			reconcileArtifactsPushes({
+				env: createPackageSourceEnv({ updates }),
+				baseUrl: 'https://kody.test',
+				now: new Date('2026-08-04T12:00:00.000Z'),
+				batchSize: 10,
+				staleAfterMinutes: 0,
+				timeBudgetMs: 1000,
+			}),
+		)
 
 	mockModule.pusherByCommit.set('commit-new', 'user-pusher')
 	expect((await reconcile()).dispatched).toBe(1)
@@ -440,14 +451,16 @@ test('reconcileArtifactsPushes counts a failed dispatch as an error and moves th
 	})
 	consoleWarn.mockImplementation(() => {})
 	const updates: Array<Array<unknown>> = []
-	const result = await reconcileArtifactsPushes({
-		env: createPackageSourceEnv({ updates }),
-		baseUrl: 'https://kody.test',
-		now: new Date('2026-08-04T12:00:00.000Z'),
-		batchSize: 10,
-		staleAfterMinutes: 0,
-		timeBudgetMs: 1000,
-	})
+	const result = await runEdge(
+		reconcileArtifactsPushes({
+			env: createPackageSourceEnv({ updates }),
+			baseUrl: 'https://kody.test',
+			now: new Date('2026-08-04T12:00:00.000Z'),
+			batchSize: 10,
+			staleAfterMinutes: 0,
+			timeBudgetMs: 1000,
+		}),
+	)
 	expect(result.errors).toBe(1)
 	expect(result.dispatched).toBe(0)
 	expect(consoleWarn).toHaveBeenCalledWith(
@@ -466,14 +479,16 @@ test('reconcileArtifactsPushes skips a failed head until a new head or the retry
 	})
 	const now = new Date('2026-08-04T12:00:00.000Z')
 	const reconcile = (env: Env) =>
-		reconcileArtifactsPushes({
-			env,
-			baseUrl: 'https://kody.test',
-			now,
-			batchSize: 10,
-			staleAfterMinutes: 0,
-			timeBudgetMs: 1000,
-		})
+		runEdge(
+			reconcileArtifactsPushes({
+				env,
+				baseUrl: 'https://kody.test',
+				now,
+				batchSize: 10,
+				staleAfterMinutes: 0,
+				timeBudgetMs: 1000,
+			}),
+		)
 
 	mockModule.dispatchDurableRun.mockReset()
 	mockModule.dispatchDurableRun.mockResolvedValue(dispatched)
@@ -520,14 +535,16 @@ test('reconcileArtifactsPushes skips a failed head until a new head or the retry
 test('reconcileArtifactsPushes clears expired write-token minters for an already published HEAD only', async () => {
 	mockModule.pendingApproval = null
 	const reconcile = () =>
-		reconcileArtifactsPushes({
-			env: createPackageSourceEnv({ updates: [] }),
-			baseUrl: 'https://kody.test',
-			now: new Date('2026-08-04T12:00:00.000Z'),
-			batchSize: 10,
-			staleAfterMinutes: 0,
-			timeBudgetMs: 1000,
-		})
+		runEdge(
+			reconcileArtifactsPushes({
+				env: createPackageSourceEnv({ updates: [] }),
+				baseUrl: 'https://kody.test',
+				now: new Date('2026-08-04T12:00:00.000Z'),
+				batchSize: 10,
+				staleAfterMinutes: 0,
+				timeBudgetMs: 1000,
+			}),
+		)
 	const clear = mockModule.clearExpiredPackageGitWriteMinters
 	mockModule.dispatchDurableRun.mockReset()
 	mockModule.dispatchDurableRun.mockResolvedValue(dispatched)

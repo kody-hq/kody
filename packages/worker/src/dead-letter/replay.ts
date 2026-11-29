@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import {
+	queueSend,
+	outboundCause,
+	durableObject,
+} from '@kody-internal/shared/effect/outbound.ts'
+
 import { jobsService } from '#worker/jobs/jobs-data.ts'
 import type { DeadLetterQueueDefinition } from './queues.ts'
 
@@ -13,7 +20,9 @@ export type DeadLetterReplayEnv = Pick<
 >
 
 /** Sends a parked body back to the DLQ's source queue. */
-export async function sendDeadLetterBodyToSourceQueue(input: {
+export const sendDeadLetterBodyToSourceQueue = Effect.fn(
+	'replay.sendDeadLetterBodyToSourceQueue',
+)(function* (input: {
 	env: DeadLetterReplayEnv
 	queue: DeadLetterQueueDefinition
 	body: unknown
@@ -23,33 +32,44 @@ export async function sendDeadLetterBodyToSourceQueue(input: {
 		case 'producer': {
 			const producer = input.env[replay.binding] as Queue | undefined
 			if (!producer) {
-				throw new Error(
-					`Queue producer binding ${replay.binding} is not bound in this environment.`,
+				return yield* Effect.fail(
+					new Error(
+						`Queue producer binding ${replay.binding} is not bound in this environment.`,
+					),
 				)
 			}
-			await producer.send(withoutConsumerBookkeeping(input.body), {
-				contentType: 'json',
-			})
+			yield* queueSend('replay.sendDeadLetterBodyToSourceQueue.send', () =>
+				producer.send(withoutConsumerBookkeeping(input.body), {
+					contentType: 'json',
+				}),
+			).pipe(Effect.mapError(outboundCause))
 			return
 		}
 		case 'scheduled-dispatch': {
 			const jobs = jobsService(input.env)
 			if (!jobs) {
-				throw new Error(
-					'The JOBS service binding is not bound in this environment.',
+				return yield* Effect.fail(
+					new Error(
+						'The JOBS service binding is not bound in this environment.',
+					),
 				)
 			}
-			await jobs.replayScheduledDispatchMessage({ body: input.body })
+			yield* durableObject(
+				'replay.sendDeadLetterBodyToSourceQueue.replayScheduledDispatchMessage',
+				() => jobs.replayScheduledDispatchMessage({ body: input.body }),
+			).pipe(Effect.mapError(outboundCause))
 			return
 		}
 		case 'unsupported':
-			throw new Error(replay.reason)
+			return yield* Effect.fail(new Error(replay.reason))
 		default: {
 			const unhandled: never = replay
-			throw new Error(`Unhandled replay target: ${String(unhandled)}`)
+			return yield* Effect.fail(
+				new Error(`Unhandled replay target: ${String(unhandled)}`),
+			)
 		}
 	}
-}
+})
 
 /**
  * Drops the counts a consumer adds when it puts a message back behind its

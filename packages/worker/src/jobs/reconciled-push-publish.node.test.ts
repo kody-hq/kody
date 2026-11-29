@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -65,12 +66,14 @@ test('a reconciled publish runs as the pusher against the pushed commit and sett
 		published_commit: 'commit-new',
 	})
 	const updates: Array<Array<unknown>> = []
-	const result = await publishReconciledPush({
-		env: createEnv(updates),
-		userId,
-		params,
-		now,
-	})
+	const result = await runEdge(
+		publishReconciledPush({
+			env: createEnv(updates),
+			userId,
+			params,
+			now,
+		}),
+	)
 	expect(result).toEqual({ status: 'published', commit: 'commit-new' })
 	expect(mockModule.publishFromExternalRef).toHaveBeenCalledWith({
 		sessionId: 'external-reconcile-source-package',
@@ -99,12 +102,14 @@ test('a reconciled publish whose checks fail records the failed head and keeps e
 		status: 'checks_failed',
 	})
 	const updates: Array<Array<unknown>> = []
-	const result = await publishReconciledPush({
-		env: createEnv(updates),
-		userId,
-		params: { ...params, pusher: null },
-		now,
-	})
+	const result = await runEdge(
+		publishReconciledPush({
+			env: createEnv(updates),
+			userId,
+			params: { ...params, pusher: null },
+			now,
+		}),
+	)
 	expect(result.status).toBe('checks_failed')
 	expect(mockModule.publishFromExternalRef).toHaveBeenCalledWith(
 		expect.objectContaining({ requestedByUserId: null }),
@@ -122,7 +127,9 @@ test('a reconciled publish that is refused for another reason only moves the cur
 		status: 'not_fast_forward',
 	})
 	const updates: Array<Array<unknown>> = []
-	await publishReconciledPush({ env: createEnv(updates), userId, params, now })
+	await runEdge(
+		publishReconciledPush({ env: createEnv(updates), userId, params, now }),
+	)
 	const query = String(updates[0]?.[0])
 	expect(query).toContain('last_external_check_at = ?')
 	expect(query).not.toContain('external_check_failed_commit')
@@ -131,7 +138,9 @@ test('a reconciled publish that is refused for another reason only moves the cur
 
 test('a reconciled publish run that died backs its head off without leaving the reconcile set', async () => {
 	const updates: Array<Array<unknown>> = []
-	await backOffReconciledPush({ env: createEnv(updates), userId, params, now })
+	await runEdge(
+		backOffReconciledPush({ env: createEnv(updates), userId, params, now }),
+	)
 	expect(updates).toHaveLength(1)
 	const query = String(updates[0]?.[0])
 	expect(query).toContain('external_check_failed_commit = ?')

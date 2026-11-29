@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ecpDefaultGrant } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { expect, test } from 'vitest'
@@ -73,7 +74,7 @@ function setup() {
 			)
 			.run(`grant_${userId}`, orgId, userId, 'contribute', operator, now, now)
 	const grant = async () =>
-		parseGrant((await getExecutionContext(db, 'ec_mac'))!)
+		parseGrant((await runEdge(getExecutionContext(db, 'ec_mac')))!)
 	return {
 		sqlite,
 		db,
@@ -101,21 +102,27 @@ test('only the requester who operates a context counts as its operator', () => {
 
 test('a context can be shared and attached with no credential narrowing first', async () => {
 	const s = setup()
-	await setSharing(s.caller, 'ec_mac', {
-		add: [{ subject: { type: 'user', id: 'user_friend' }, preset: 'use' }],
-	})
-	await setSharing(s.caller, 'ec_mac', { allMembers: true })
-	await attachContext(s.caller, 'ec_mac', 'org_other').catch((error) => {
-		expect(String(error)).not.toMatch(/credential/i)
-	})
+	await runEdge(
+		setSharing(s.caller, 'ec_mac', {
+			add: [{ subject: { type: 'user', id: 'user_friend' }, preset: 'use' }],
+		}),
+	)
+	await runEdge(setSharing(s.caller, 'ec_mac', { allMembers: true }))
+	await runEdge(attachContext(s.caller, 'ec_mac', 'org_other')).catch(
+		(error) => {
+			expect(String(error)).not.toMatch(/credential/i)
+		},
+	)
 	expect(await s.grant()).not.toHaveProperty('credentials')
 })
 
 test('a grant update keeps the grant free of credential settings', async () => {
 	const s = setup()
-	await updateContext(s.caller, 'ec_mac', {
-		grant: { egress: { mode: 'none' } },
-	})
+	await runEdge(
+		updateContext(s.caller, 'ec_mac', {
+			grant: { egress: { mode: 'none' } },
+		}),
+	)
 	expect(await s.grant()).toEqual({
 		...ecpDefaultGrant,
 		egress: { ...ecpDefaultGrant.egress, mode: 'none' },

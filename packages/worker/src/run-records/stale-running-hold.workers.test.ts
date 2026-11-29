@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
@@ -35,25 +36,29 @@ test('a held execute run stays running past the execute TTL until its stale_afte
 	const plain = executeHandle(userId, 'plain-run')
 	const heldUntil = Date.now() + 10 * 60_000
 	expect(
-		await ensureRunRecordStarted({
-			env,
-			handle: held,
-			staleAfter: iso(heldUntil),
-		}),
+		await runEdge(
+			ensureRunRecordStarted({
+				env,
+				handle: held,
+				staleAfter: iso(heldUntil),
+			}),
+		),
 	).toBe(true)
-	await ensureRunRecordStarted({
-		env,
-		handle: lapsed,
-		staleAfter: iso(Date.now() - 1_000),
-	})
-	await ensureRunRecordStarted({ env, handle: plain })
+	await runEdge(
+		ensureRunRecordStarted({
+			env,
+			handle: lapsed,
+			staleAfter: iso(Date.now() - 1_000),
+		}),
+	)
+	await runEdge(ensureRunRecordStarted({ env, handle: plain }))
 
 	// The alarm's reconcile pass leaves the held row alone.
 	await runInDurableObject(runLogStub(userId), async (instance: RunLog) => {
 		await instance.alarm()
 	})
 	const read = (runId: string) =>
-		getRunRecord({ env, userId: ownerIdFromStored(userId), runId })
+		runEdge(getRunRecord({ env, userId: ownerIdFromStored(userId), runId }))
 	expect((await read('held-run'))?.run).toMatchObject({
 		status: 'running',
 		finishedAt: null,

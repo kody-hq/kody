@@ -1,3 +1,8 @@
+// effect-edge: Promise callbacks required by existing integrations
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OrgAuditCause } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
@@ -25,7 +30,9 @@ export type ArmJobForEnablementResult =
  * ensures the owner's enablement). The caller must already hold `job:write`.
  * An expired job stays off.
  */
-export async function armJobForEnablement(input: {
+export const armJobForEnablement = Effect.fn(
+	'arm-job-for-enablement.armJobForEnablement',
+)(function* (input: {
 	env: Env
 	orgId: OwnerId
 	jobId: string
@@ -35,49 +42,69 @@ export async function armJobForEnablement(input: {
 	enablementId?: string | null
 	/** Set when a package run turned the enablement on. */
 	cause?: OrgAuditCause | null
-}): Promise<ArmJobForEnablementResult> {
+}): Effect.fn.Return<ArmJobForEnablementResult, unknown> {
 	let jobName: string | null = null
-	const result = await withAccountWriteLease({
-		db: input.env.APP_DB,
-		stableUserId: input.orgId,
-		env: input.env,
-		async write(): Promise<ArmJobForEnablementResult> {
-			const row = await jobsData(input.env).getJobById({
-				userId: input.orgId,
-				jobId: input.jobId,
-			})
-			if (!row) return 'missing'
-			const existing = row.record
-			jobName = existing.name
-			if (existing.enabled) return 'already_on'
-			const now = input.now ?? new Date()
-			if (isJobExpired(existing, now)) return 'expired'
-			const didUpdate = await jobsData(input.env).updateJob({
-				userId: input.orgId,
-				job: {
-					...existing,
-					enabled: true,
-					updatedAt: now.toISOString(),
-					nextRunAt: computeNextRunAt({
-						schedule: existing.schedule,
-						timezone: existing.timezone,
-						from: now,
+	const result = yield* Effect.gen(function* () {
+		const argument1 = {
+			db: input.env.APP_DB,
+			stableUserId: input.orgId,
+			env: input.env,
+			write() {
+				return runEdge(
+					Effect.gen(function* () {
+						const row = yield* legacy(
+							'arm-job-for-enablement.armJobForEnablement.getJobById',
+							() =>
+								jobsData(input.env).getJobById({
+									userId: input.orgId,
+									jobId: input.jobId,
+								}),
+						)
+						if (!row) return 'missing'
+						const existing = row.record
+						jobName = existing.name
+						if (existing.enabled) return 'already_on'
+						const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+						if (isJobExpired(existing, now)) return 'expired'
+						const didUpdate = yield* legacy(
+							'arm-job-for-enablement.armJobForEnablement.updateJob',
+							() =>
+								jobsData(input.env).updateJob({
+									userId: input.orgId,
+									job: {
+										...existing,
+										enabled: true,
+										updatedAt: now.toISOString(),
+										nextRunAt: computeNextRunAt({
+											schedule: existing.schedule,
+											timezone: existing.timezone,
+											from: now,
+										}),
+									},
+									callerContextJson: row.callerContextJson,
+								}),
+						)
+						if (!didUpdate) {
+							return yield* Effect.fail(
+								new Error(`Job "${existing.id}" could not be turned on.`),
+							)
+						}
+						return 'armed'
 					}),
-				},
-				callerContextJson: row.callerContextJson,
-			})
-			if (!didUpdate) {
-				throw new Error(`Job "${existing.id}" could not be turned on.`)
-			}
-			return 'armed'
-		},
+				)
+			},
+		}
+		return yield* legacy(
+			'arm-job-for-enablement.armJobForEnablement.withAccountWriteLease',
+			() => withAccountWriteLease(argument1),
+		)
 	})
 	// Also on `already_on`: a retry after a failed sync restores the alarm.
 	if (result === 'armed' || result === 'already_on') {
-		await syncJobManagerAlarm({ env: input.env, userId: input.orgId })
+		yield* syncJobManagerAlarm({ env: input.env, userId: input.orgId })
 	}
 	if (result === 'armed') {
-		await recordToggleAudit({
+		yield* recordToggleAudit({
 			env: input.env,
 			orgId: input.orgId,
 			resource: 'job',
@@ -92,4 +119,4 @@ export async function armJobForEnablement(input: {
 		})
 	}
 	return result
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -87,15 +88,19 @@ async function seedBusyRunLog(userId: string) {
 }
 
 async function rowsReadDuring(userId: string, work: () => Promise<unknown>) {
-	const before = await getSqlBillingStats({
-		env,
-		userId: ownerIdFromStored(userId),
-	})
+	const before = await runEdge(
+		getSqlBillingStats({
+			env,
+			userId: ownerIdFromStored(userId),
+		}),
+	)
 	await work()
-	const after = await getSqlBillingStats({
-		env,
-		userId: ownerIdFromStored(userId),
-	})
+	const after = await runEdge(
+		getSqlBillingStats({
+			env,
+			userId: ownerIdFromStored(userId),
+		}),
+	)
 	const beforeBySql = new Map(
 		before.statements.map((statement) => [statement.sql, statement.rowsRead]),
 	)
@@ -121,52 +126,58 @@ test('retention passes and hot writes read a bounded number of rows on a busy Ru
 	expect(alarmPass.total).toBeLessThan(maxRowsReadPerPass)
 
 	const finish = await rowsReadDuring(userId, () =>
-		finishRunRecord({
-			env,
-			handle: beginRunRecord({
+		runEdge(
+			finishRunRecord({
 				env,
-				userId: owner,
-				context: { surface: 'execute', name: 'bounded' },
+				handle: beginRunRecord({
+					env,
+					userId: owner,
+					context: { surface: 'execute', name: 'bounded' },
+				}),
+				status: 'success',
 			}),
-			status: 'success',
-		}),
+		),
 	)
 	expect(finish.total).toBeLessThan(maxRowsReadPerPass)
 
 	const invocation = await rowsReadDuring(userId, async () => {
-		const claimed = await claimPackageInvocationRecord({
-			env,
-			userId: owner,
-			context: {
-				surface: 'export',
-				packageId: 'pkg',
-				name: 'handler',
-				idempotencyKey: 'fresh-key',
-			},
-			invocation: {
-				id: crypto.randomUUID(),
-				tokenId: 'token',
-				packageId: 'pkg',
-				packageKodyId: 'kody',
-				exportName: 'handler',
-				idempotencyKey: 'fresh-key',
-				requestHash: 'hash',
-				source: null,
-				topic: null,
-			},
-			staleBefore: new Date(0).toISOString(),
-		})
+		const claimed = await runEdge(
+			claimPackageInvocationRecord({
+				env,
+				userId: owner,
+				context: {
+					surface: 'export',
+					packageId: 'pkg',
+					name: 'handler',
+					idempotencyKey: 'fresh-key',
+				},
+				invocation: {
+					id: crypto.randomUUID(),
+					tokenId: 'token',
+					packageId: 'pkg',
+					packageKodyId: 'kody',
+					exportName: 'handler',
+					idempotencyKey: 'fresh-key',
+					requestHash: 'hash',
+					source: null,
+					topic: null,
+				},
+				staleBefore: new Date(0).toISOString(),
+			}),
+		)
 		if (claimed.outcome !== 'claimed') throw new Error('expected a claim')
-		await finishPackageInvocationRecord({
-			env,
-			userId: owner,
-			handle: claimed.handle,
-			invocationId: claimed.invocationId,
-			claimUpdatedAt: claimed.claimUpdatedAt,
-			ledgerStatus: 'completed',
-			responseJson: '{}',
-			status: 'success',
-		})
+		await runEdge(
+			finishPackageInvocationRecord({
+				env,
+				userId: owner,
+				handle: claimed.handle,
+				invocationId: claimed.invocationId,
+				claimUpdatedAt: claimed.claimUpdatedAt,
+				ledgerStatus: 'completed',
+				responseJson: '{}',
+				status: 'success',
+			}),
+		)
 	})
 	expect(invocation.total).toBeLessThan(maxRowsReadPerPass)
 })
@@ -180,15 +191,17 @@ test('a retention pass never schedules the next one sooner than the pass interva
 			const passStartedAt = Date.now()
 			await instance.alarm()
 			// Over the cap again: the next run wants an immediate eviction pass.
-			await finishRunRecord({
-				env,
-				handle: beginRunRecord({
+			await runEdge(
+				finishRunRecord({
 					env,
-					userId: ownerIdFromStored(userId),
-					context: { surface: 'execute', name: 'over-cap' },
+					handle: beginRunRecord({
+						env,
+						userId: ownerIdFromStored(userId),
+						context: { surface: 'execute', name: 'over-cap' },
+					}),
+					status: 'success',
 				}),
-				status: 'success',
-			})
+			)
 			const alarmAt = await state.storage.getAlarm()
 			expect(alarmAt).not.toBeNull()
 			expect(alarmAt!).toBeGreaterThanOrEqual(

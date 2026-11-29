@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * allMembers Use (and team Use shares) must pass the dispatch surface check
  * for execution_context:read / :execute without making either an org-wide
@@ -103,7 +104,9 @@ test('turning on allMembers lets every Member pass the read and execute surface 
 		{ code: 'missing_permission' },
 	)
 
-	await setSharing(callerFor(operator), 'ec_shared', { allMembers: true })
+	await runEdge(
+		setSharing(callerFor(operator), 'ec_shared', { allMembers: true }),
+	)
 
 	await expect(surface(member, 'execution_context:read')).resolves.toBe(
 		undefined,
@@ -120,7 +123,9 @@ test('turning on allMembers lets every Member pass the read and execute surface 
 		surface('user_outsider', 'execution_context:read', null),
 	).rejects.toMatchObject({ code: 'missing_permission' })
 
-	await setSharing(callerFor(operator), 'ec_shared', { allMembers: false })
+	await runEdge(
+		setSharing(callerFor(operator), 'ec_shared', { allMembers: false }),
+	)
 	await expect(surface(member, 'execution_context:read')).rejects.toMatchObject(
 		{ code: 'missing_permission' },
 	)
@@ -154,7 +159,7 @@ test('an allMembers attachment from another org passes until it is detached', as
 		undefined,
 	)
 
-	await detachContext(callerFor(operator), 'ec_home', orgId)
+	await runEdge(detachContext(callerFor(operator), 'ec_home', orgId))
 
 	await expect(surface(member, 'execution_context:read')).rejects.toMatchObject(
 		{ code: 'missing_permission' },
@@ -163,9 +168,11 @@ test('an allMembers attachment from another org passes until it is detached', as
 
 test('a team Use share passes the surface check for team members only', async () => {
 	const { callerFor, surface } = setup()
-	await setSharing(callerFor(operator), 'ec_shared', {
-		add: [{ subject: { type: 'team', id: 'team_core' }, preset: 'use' }],
-	})
+	await runEdge(
+		setSharing(callerFor(operator), 'ec_shared', {
+			add: [{ subject: { type: 'team', id: 'team_core' }, preset: 'use' }],
+		}),
+	)
 	await expect(surface(teammate, 'execution_context:read')).resolves.toBe(
 		undefined,
 	)

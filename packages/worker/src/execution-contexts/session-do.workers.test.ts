@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	applyD1Migrations,
 	env,
@@ -173,23 +174,25 @@ async function seedRunnableContext(ecid: string) {
 		snapshot(ecid)
 	const requester = lease(ecid, 'seed').requester.userId
 	const now = new Date().toISOString()
-	await insertExecutionContext(
-		env.APP_DB,
-		{
-			id: ecid,
-			org_id: orgId,
-			operator_user_id: operatorUserId,
-			name,
-			public_key_jwk: JSON.stringify(publicKeyJwk),
-			thumbprint: `thumb-${ecid}`,
-			created_at: now,
-			client_name: null,
-			client_version: null,
-			capabilities_json: null,
-			grant_json: JSON.stringify(grant),
-			grant_version: grantVersion,
-		},
-		{ perOperator: 10, perOrg: 10 },
+	await runEdge(
+		insertExecutionContext(
+			env.APP_DB,
+			{
+				id: ecid,
+				org_id: orgId,
+				operator_user_id: operatorUserId,
+				name,
+				public_key_jwk: JSON.stringify(publicKeyJwk),
+				thumbprint: `thumb-${ecid}`,
+				created_at: now,
+				client_name: null,
+				client_version: null,
+				capabilities_json: null,
+				grant_json: JSON.stringify(grant),
+				grant_version: grantVersion,
+			},
+			{ perOperator: 10, perOrg: 10 },
+		),
 	)
 	await env.APP_DB.batch([
 		env.APP_DB.prepare(
@@ -208,12 +211,14 @@ async function seedRunnableContext(ecid: string) {
 			 SELECT ?, id, 1 FROM users WHERE stable_user_id = ?`,
 		).bind(executionContextsFlagKey, requester),
 	])
-	await setOptIn(env.APP_DB, {
-		contextId: ecid,
-		userId: requester,
-		orgId,
-		now,
-	})
+	await runEdge(
+		setOptIn(env.APP_DB, {
+			contextId: ecid,
+			userId: requester,
+			orgId,
+			now,
+		}),
+	)
 }
 
 function runRequest(runId: string) {
@@ -1002,11 +1007,13 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 
 	for (const handle of [local, server]) {
 		if (!handle) throw new Error('run record handle')
-		const record = await getRunRecord({
-			env,
-			userId: ownerIdFromStored(userId),
-			runId: handle.id,
-		})
+		const record = await runEdge(
+			getRunRecord({
+				env,
+				userId: ownerIdFromStored(userId),
+				runId: handle.id,
+			}),
+		)
 		expect(record?.run).toMatchObject({
 			id: handle.id,
 			status: 'error',
@@ -1051,7 +1058,8 @@ test('a committed run holds its run record running until the context deadline', 
 	await next('run.commit')
 
 	expect(
-		(await getRunRecord({ env, userId: owner, runId: handle.id }))?.run,
+		(await runEdge(getRunRecord({ env, userId: owner, runId: handle.id })))
+			?.run,
 	).toMatchObject({ id: handle.id, status: 'running', finishedAt: null })
 	const runLog = env.RUN_LOG.get(
 		env.RUN_LOG.idFromName(runLogDurableObjectName(owner)),
@@ -1444,11 +1452,13 @@ test('a person cancels their own running run with user_cancelled, and only their
 		errorSummary: 'The run was cancelled (user_cancelled).',
 	})
 	if (!handle) throw new Error('run record handle')
-	const record = await getRunRecord({
-		env,
-		userId: ownerIdFromStored(userId),
-		runId: handle.id,
-	})
+	const record = await runEdge(
+		getRunRecord({
+			env,
+			userId: ownerIdFromStored(userId),
+			runId: handle.id,
+		}),
+	)
 	expect(record?.run).toMatchObject({
 		status: 'error',
 		errorMessage: 'The run was cancelled (user_cancelled).',

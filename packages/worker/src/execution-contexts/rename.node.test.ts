@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -35,14 +36,14 @@ function setup() {
 
 test('renaming to a revoked context name takes the released name', async () => {
 	const { caller, nameOf } = setup()
-	await updateContext(caller, 'ec_live', { name: 'coles-computer' })
+	await runEdge(updateContext(caller, 'ec_live', { name: 'coles-computer' }))
 	expect(nameOf('ec_live')).toBe('coles-computer')
 	expect(nameOf('ec_revoked')).toBe('coles-computer')
 })
 
 test('renaming to a live context name is a plain invalid_request', async () => {
 	const { caller, nameOf } = setup()
-	const rename = updateContext(caller, 'ec_live', { name: 'laptop' })
+	const rename = runEdge(updateContext(caller, 'ec_live', { name: 'laptop' }))
 	await expect(rename).rejects.toMatchObject({
 		status: 409,
 		code: 'invalid_request',

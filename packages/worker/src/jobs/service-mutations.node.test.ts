@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	personalOrgId,
@@ -57,11 +59,25 @@ vi.mock('#worker/repo/repo-session-do.ts', async () =>
 		await import('#worker/test-support/jobs-service-mocks.ts')
 	).repoSessionDoMock(),
 )
-vi.mock('./manager-client.ts', async () =>
-	(
+vi.mock('./manager-client.ts', async () => {
+	const { managerClientMock } =
 		await import('#worker/test-support/jobs-service-mocks.ts')
-	).managerClientMock(),
-)
+	const mock = managerClientMock()
+	return {
+		syncJobManagerAlarm: (
+			...args: Parameters<typeof mock.syncJobManagerAlarm>
+		) =>
+			Effect.promise(() => Promise.resolve(mock.syncJobManagerAlarm(...args))),
+		getJobManagerDebugState: (
+			...args: Parameters<typeof mock.getJobManagerDebugState>
+		) => {
+			const debug = mock.getJobManagerDebugState(...args)
+			return Effect.isEffect(debug)
+				? debug
+				: Effect.promise(() => Promise.resolve(debug))
+		},
+	}
+})
 vi.mock('#worker/identity/background-mcp-user.ts', async () =>
 	(
 		await import('#worker/test-support/jobs-service-mocks.ts')
@@ -136,11 +152,13 @@ test('updateJob syncs the job manager alarm without republishing the package sou
 
 	jobManagerMockModule.syncJobManagerAlarm.mockClear()
 	repoMockModule.syncArtifactSourceSnapshot.mockClear()
-	await updateJob({
-		env,
-		callerContext,
-		body: { id: job.id, schedule: { type: 'interval', every: '30m' } },
-	})
+	await runEdge(
+		updateJob({
+			env,
+			callerContext,
+			body: { id: job.id, schedule: { type: 'interval', every: '30m' } },
+		}),
+	)
 	expect(jobManagerMockModule.syncJobManagerAlarm).toHaveBeenCalledWith({
 		env,
 		userId,
@@ -171,18 +189,22 @@ test('updateJob rejects another user trying to mutate a job by id', async () => 
 	const notFound = `Job "${created.id}" was not found.`
 
 	await expectCallerError(
-		updateJob({
-			env,
-			callerContext: otherCallerContext,
-			body: { id: created.id, enabled: false },
-		}),
+		runEdge(
+			updateJob({
+				env,
+				callerContext: otherCallerContext,
+				body: { id: created.id, enabled: false },
+			}),
+		),
 		notFound,
 	)
-	const inspection = await getJobInspection({
-		env,
-		userId: personalOrgId(userId),
-		jobId: created.id,
-	})
+	const inspection = await runEdge(
+		getJobInspection({
+			env,
+			userId: personalOrgId(userId),
+			jobId: created.id,
+		}),
+	)
 	expect(inspection.job).toMatchObject({ id: created.id, enabled: true })
 })
 
@@ -196,7 +218,7 @@ test('missing job ids throw McpCallerError from get/inspect/run-now', async () =
 	}
 	for (const lookup of [getJob, getJobInspection, runJobNow]) {
 		await expectCallerError(
-			lookup(input),
+			runEdge<unknown, unknown>(lookup(input)),
 			'Job "missing-job-id" was not found.',
 		)
 	}
@@ -215,16 +237,18 @@ test('updateJob clears params, updates timezone, and disables a job', async () =
 		},
 	})
 
-	const updated = await updateJob({
-		env,
-		callerContext,
-		body: {
-			id: created.id,
-			params: null,
-			timezone: 'America/Denver',
-			enabled: false,
-		},
-	})
+	const updated = await runEdge(
+		updateJob({
+			env,
+			callerContext,
+			body: {
+				id: created.id,
+				params: null,
+				timezone: 'America/Denver',
+				enabled: false,
+			},
+		}),
+	)
 
 	expect(updated.params).toBeUndefined()
 	expect(updated.timezone).toBe('America/Denver')
@@ -236,40 +260,50 @@ test('updateJob saves why a job was turned off and clears it when the job turns 
 	const created = await insertJob(env, callerContext, 'reasoned-job')
 	const job = { env, callerContext }
 
-	const off = await updateJob({
-		...job,
-		body: {
-			id: created.id,
-			enabled: false,
-			reason: 'Paused for the migration.',
-		},
-	})
+	const off = await runEdge(
+		updateJob({
+			...job,
+			body: {
+				id: created.id,
+				enabled: false,
+				reason: 'Paused for the migration.',
+			},
+		}),
+	)
 	expect(off.disabledReason).toBe('Paused for the migration.')
-	const stored = await getJob({
-		env,
-		userId: personalOrgId(userId),
-		jobId: created.id,
-	})
+	const stored = await runEdge(
+		getJob({
+			env,
+			userId: personalOrgId(userId),
+			jobId: created.id,
+		}),
+	)
 	expect(stored.disabledReason).toBe('Paused for the migration.')
 
 	// An edit that leaves the job off keeps the saved reason.
-	const stillOff = await updateJob({
-		...job,
-		body: { id: created.id, timezone: 'America/Denver' },
-	})
+	const stillOff = await runEdge(
+		updateJob({
+			...job,
+			body: { id: created.id, timezone: 'America/Denver' },
+		}),
+	)
 	expect(stillOff.disabledReason).toBe('Paused for the migration.')
 
-	const on = await updateJob({
-		...job,
-		body: { id: created.id, enabled: true },
-	})
+	const on = await runEdge(
+		updateJob({
+			...job,
+			body: { id: created.id, enabled: true },
+		}),
+	)
 	expect(on.disabledReason).toBeNull()
 
 	// Turning it off without a reason still says how it happened.
-	const offAgain = await updateJob({
-		...job,
-		body: { id: created.id, enabled: false },
-	})
+	const offAgain = await runEdge(
+		updateJob({
+			...job,
+			body: { id: created.id, enabled: false },
+		}),
+	)
 	expect(offAgain.disabledReason).toMatch(
 		/^Turned off .+\. No reason was given\.$/,
 	)
@@ -314,44 +348,48 @@ test('updateJob updates package-owned job metadata without force-publishing the 
 		publishedCommit: 'package-published-commit',
 		manifestPath: 'package.json',
 	})
-	await syncPackageJobsForPackage({
-		env,
-		userId: personalOrgId(userId),
-		baseUrl: callerContext.baseUrl,
-		packageId,
-		sourceId,
-		publishedCommit: 'package-published-commit',
-		manifest: parseAuthoredPackageJson({
-			content: JSON.stringify({
-				name: '@owner/personal-history',
-				exports: { '.': './index.ts' },
-				kody: {
-					id: 'personal-history',
-					description: 'Personal history',
-					jobs: {
-						'daily-prompt': {
-							entry: './src/jobs/daily-prompt.ts',
-							schedule: { type: 'cron', expression: '0 7 * * *' },
-							enabled: false,
+	await runEdge(
+		syncPackageJobsForPackage({
+			env,
+			userId: personalOrgId(userId),
+			baseUrl: callerContext.baseUrl,
+			packageId,
+			sourceId,
+			publishedCommit: 'package-published-commit',
+			manifest: parseAuthoredPackageJson({
+				content: JSON.stringify({
+					name: '@owner/personal-history',
+					exports: { '.': './index.ts' },
+					kody: {
+						id: 'personal-history',
+						description: 'Personal history',
+						jobs: {
+							'daily-prompt': {
+								entry: './src/jobs/daily-prompt.ts',
+								schedule: { type: 'cron', expression: '0 7 * * *' },
+								enabled: false,
+							},
 						},
 					},
-				},
+				}),
 			}),
 		}),
-	})
+	)
 	const jobId = buildPackageJobId(packageId, 'daily-prompt')
 	repoMockModule.syncArtifactSourceSnapshot.mockClear()
 
-	const updated = await updateJob({
-		env,
-		callerContext,
-		body: {
-			id: jobId,
-			enabled: true,
-			schedule: { type: 'cron', expression: '0 8 * * *' },
-			params: { date: '2026-08-18' },
-		},
-	})
+	const updated = await runEdge(
+		updateJob({
+			env,
+			callerContext,
+			body: {
+				id: jobId,
+				enabled: true,
+				schedule: { type: 'cron', expression: '0 8 * * *' },
+				params: { date: '2026-08-18' },
+			},
+		}),
+	)
 
 	expect(updated).toMatchObject({
 		enabled: true,
@@ -362,7 +400,9 @@ test('updateJob updates package-owned job metadata without force-publishing the 
 	expect(updated.params).toEqual({ date: '2026-08-18' })
 	expect(repoMockModule.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
 	expect(
-		await getJobInspection({ env, userId: personalOrgId(userId), jobId }),
+		await runEdge(
+			getJobInspection({ env, userId: personalOrgId(userId), jobId }),
+		),
 	).toMatchObject({
 		job: { id: jobId },
 	})
@@ -394,7 +434,9 @@ test('inspectJobsForUser returns persisted job fields with alarm debug state', a
 		nextRunnableRunAt: '2026-04-20T10:00:00.000Z',
 		alarmInSync: true,
 	} as const
-	jobManagerMockModule.getJobManagerDebugState.mockResolvedValue(alarm)
+	jobManagerMockModule.getJobManagerDebugState.mockImplementation(() =>
+		Effect.succeed(alarm),
+	)
 	const observability = {
 		lastRunAt: '2026-04-20T10:05:00.000Z',
 		lastRunStatus: 'error',
@@ -406,18 +448,22 @@ test('inspectJobsForUser returns persisted job fields with alarm debug state', a
 	} as const
 	const observabilitySpy = vi
 		.spyOn(runRecords, 'getJobRunObservabilityBatch')
-		.mockResolvedValue([
-			{
-				jobId: created.id,
-				...observability,
-				updatedAt: '2026-04-20T10:05:00.000Z',
-			},
-		])
+		.mockReturnValue(
+			Effect.succeed([
+				{
+					jobId: created.id,
+					...observability,
+					updatedAt: '2026-04-20T10:05:00.000Z',
+				},
+			]),
+		)
 
-	const inspected = await inspectJobsForUser({
-		env,
-		userId: personalOrgId(userId),
-	})
+	const inspected = await runEdge(
+		inspectJobsForUser({
+			env,
+			userId: personalOrgId(userId),
+		}),
+	)
 
 	expect(jobManagerMockModule.getJobManagerDebugState).toHaveBeenCalledWith({
 		env,
@@ -454,13 +500,17 @@ test('getJobInspection reports alarm state, source code, and artifact gaps', asy
 		nextRunnableRunAt: '2026-04-20T18:30:00.000Z',
 		alarmInSync: false,
 	} as const
-	jobManagerMockModule.getJobManagerDebugState.mockResolvedValue(alarm)
+	jobManagerMockModule.getJobManagerDebugState.mockImplementation(() =>
+		Effect.succeed(alarm),
+	)
 
-	const inspected = await getJobInspection({
-		env,
-		userId: personalOrgId(userId),
-		jobId: created.id,
-	})
+	const inspected = await runEdge(
+		getJobInspection({
+			env,
+			userId: personalOrgId(userId),
+			jobId: created.id,
+		}),
+	)
 
 	expect(inspected.job).toMatchObject({
 		id: created.id,
@@ -478,12 +528,14 @@ test('getJobInspection reports alarm state, source code, and artifact gaps', asy
 	expect(inspected).not.toHaveProperty('source')
 
 	const inspectCode = (jobId: string) =>
-		getJobInspection({
-			env,
-			userId: personalOrgId(userId),
-			jobId,
-			includeCode: true,
-		})
+		runEdge(
+			getJobInspection({
+				env,
+				userId: personalOrgId(userId),
+				jobId,
+				includeCode: true,
+			}),
+		)
 	const rewriteSnapshotFiles = async (
 		job: { sourceId: string; publishedCommit: string | null },
 		rewrite: (files: Record<string, string>) => Record<string, string>,

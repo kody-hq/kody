@@ -1,3 +1,12 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Clock from 'effect/Clock'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+
 import {
 	type EcpCancelReason,
 	type EcpCapabilities,
@@ -347,21 +356,32 @@ export function sharedRunHostRefusal(input: {
  * as plain JavaScript, so code that only parses as TypeScript skips it with
  * a "please update" reason instead of failing there with a syntax error.
  */
-export async function typeScriptSourceRefusal(
+export const typeScriptSourceRefusal = Effect.fn(
+	'routing.typeScriptSourceRefusal',
+)(function* (
 	code: string,
 	capabilities: EcpCapabilities,
-): Promise<string | null> {
+): Effect.fn.Return<string | null, unknown> {
 	if ((capabilities.features ?? []).includes(ecpTypeScriptSourceFeature)) {
 		return null
 	}
-	const parseJavaScript = await loadJavaScriptParser()
-	try {
-		parseJavaScript(code, { ecmaVersion: 'latest', sourceType: 'module' })
-		return null
-	} catch {
-		return 'typescript_daemon_outdated'
+	const parseJavaScript = yield* legacy(
+		'routing.typeScriptSourceRefusal.loadJavaScriptParser',
+		() => loadJavaScriptParser(),
+	)
+	{
+		const attempt1 = yield* Effect.exit(
+			Effect.sync(() => {
+				parseJavaScript(code, { ecmaVersion: 'latest', sourceType: 'module' })
+				return null
+			}),
+		)
+		if (Exit.isFailure(attempt1)) {
+			return 'typescript_daemon_outdated'
+		}
+		return attempt1.value
 	}
-}
+})
 
 /**
  * A publish build clones with `git`. A daemon advertises
@@ -402,461 +422,529 @@ const acceptWindowMs = 10_000
  * Picks where an execute runs. Returns `cloud` to let the hosted sandbox
  * run it, or the context run's result. Only called when the flag is on.
  */
-export async function routeExecute(input: {
-	env: Env
-	request: {
-		userId: string
-		handle: string | null
-		orgId: string
-		orgSlug: string | null
-		scopes: Array<string> | null
-		credentialKind: string
+export const routeExecute = Effect.fn('routing.routeExecute')(
+	function* (input: {
+		env: Env
+		request: {
+			userId: string
+			handle: string | null
+			orgId: string
+			orgSlug: string | null
+			scopes: Array<string> | null
+			credentialKind: string
+			/**
+			 * The caller's access when it acts as a profile (ADR 0092): every
+			 * layer of its chain must hold execution_context:execute on a context,
+			 * even one the person operates.
+			 */
+			profileAccess?: EffectivePermissions | null
+			/** That profile's id, carried on the lease so callbacks stay narrowed. */
+			profileId?: string | null
+		}
+		args: ExecuteRoutingArgs
+		runId: string
+		runRecord: RunRecordHandle | null
+		code: string | null
+		params: unknown
+		conversationId?: string
+		credentials: CredentialCallMap | null
+		apiUrl: string
+		waitMs: number
+		signal?: AbortSignal
 		/**
-		 * The caller's access when it acts as a profile (ADR 0092): every
-		 * layer of its chain must hold execution_context:execute on a context,
-		 * even one the person operates.
+		 * Queue on the first offline or busy context until it can take the run,
+		 * instead of failing, when no later target can (automations only). A
+		 * cloud entry in the targets always wins over queueing.
 		 */
-		profileAccess?: EffectivePermissions | null
-		/** That profile's id, carried on the lease so callbacks stay narrowed. */
-		profileId?: string | null
-	}
-	args: ExecuteRoutingArgs
-	runId: string
-	runRecord: RunRecordHandle | null
-	code: string | null
-	params: unknown
-	conversationId?: string
-	credentials: CredentialCallMap | null
-	apiUrl: string
-	waitMs: number
-	signal?: AbortSignal
-	/**
-	 * Queue on the first offline or busy context until it can take the run,
-	 * instead of failing, when no later target can (automations only). A
-	 * cloud entry in the targets always wins over queueing.
-	 */
-	queue?: { expiresAt: number } | null
-	/** `skip` records an unknown chain entry as skipped instead of a 404. */
-	unknownChainRef?: 'error' | 'skip'
-	/**
-	 * Publish offload: run the daemon's builder instead of user code. Only
-	 * contexts the requester operates may take it, it carries no credential
-	 * picks or params, and it gets the publish-build limits.
-	 */
-	publishBuild?: {
-		source: EcpPublishBuildSource
-		limits: { timeoutMs: number; memoryMb: number }
-	} | null
-}): Promise<RoutingOutcome> {
-	const requires = [...new Set(input.args.requires ?? [])]
-	const db = input.env.APP_DB
-	const namedRef = input.args.context?.trim() || null
-	let named: ExecutionContextRow | 'cloud' | null = null
-	let namedMissing: RoutingAttempt | null = null
-	if (namedRef === 'cloud') {
-		named = 'cloud'
-	} else if (namedRef) {
-		named = await resolveExecutionContextRef(db, input.request.orgId, namedRef)
-		if (
-			!named &&
-			input.unknownChainRef === 'skip' &&
-			input.args.fallback === 'chain'
-		) {
-			namedMissing = {
-				target: namedRef,
-				name: namedRef,
-				outcome: 'skipped',
-				reason: 'not_found',
-			}
-		} else if (!named) {
-			throw new ExecutionContextError({
-				status: 404,
-				code: 'not_found',
-				message: `No execution context named ${namedRef} in this org. Run executionContextList to see the ones you can use.`,
-			})
-		}
-	}
-	const chain = input.args.chain
-		? await resolveRunChain(db, {
-				orgId: input.request.orgId,
-				refs: input.args.chain,
-				unknownRef: input.unknownChainRef ?? 'error',
-			})
-		: {
-				...(await getChain(db, {
-					orgId: input.request.orgId,
-					userId: input.request.userId,
-				})),
-				skipped: [] as Array<RoutingAttempt>,
-			}
-	const targets = planTargets({
-		named,
-		fallback: input.args.fallback,
-		chain: chain.entries,
-		strict: chain.strict,
-		requires,
-	})
-	const attempts: Array<RoutingAttempt> = [
-		...(namedMissing ? [namedMissing] : []),
-		...chain.skipped,
-	]
-	const metadata = (
-		row: ExecutionContextRow | null,
-		fellBackToCloud: boolean,
-	): ExecutionContextRunMetadata => ({
-		id: row?.id ?? null,
-		name: row?.name ?? null,
-		...(row ? { yours: row.operator_user_id === input.request.userId } : {}),
-		attempts,
-		fellBackToCloud,
-	})
-	const onlyCloud = targets.every((t) => t.kind === 'cloud')
-	if (onlyCloud && targets.length > 0) {
-		return {
-			kind: 'cloud',
-			metadata: attempts.length > 0 ? metadata(null, true) : null,
-		}
-	}
-	let lastTried: ExecutionContextRow | null = null
-	let firstOffline: {
-		row: ExecutionContextRow
-		request: EcpRunRequestBody
-		lease: ExecutionContextLease
-		requires: Array<ExecuteRequirement>
-	} | null = null
-	const waitUntil = Date.now() + input.waitMs
-	let unsettledLoss: (() => Promise<RoutingOutcome>) | null = null
-	for (const target of targets) {
-		if (target.kind === 'cloud') {
-			return { kind: 'cloud', metadata: metadata(lastTried, true) }
-		}
-		const row =
-			named && named !== 'cloud' && named.id === target.id
-				? named
-				: await getExecutionContext(db, target.id)
-		if (!row) {
-			attempts.push({ target: target.id, outcome: 'skipped', reason: 'gone' })
-			continue
-		}
-		lastTried = row
-		const skip = (reason: UnusableReason | string) =>
-			attempts.push({
-				target: row.id,
-				name: row.name,
-				outcome: 'skipped',
-				reason,
-			})
-		// Every credential kind, not only CLI logins: a scoped token without
-		// execution_context:execute never reaches a context.
-		if (!hasContextScope(input)) {
-			skip('credential_scope')
-			continue
-		}
-		const profileAccess = input.request.profileAccess
-		if (
-			profileAccess &&
-			!checkPermission(profileAccess, 'execution_context:execute', {
-				type: 'execution_context',
-				id: row.id,
-				orgId: input.request.orgId as OwnerId,
-			}).allowed
-		) {
-			skip('profile_grant')
-			continue
-		}
-		const access = await loadContextAccess(db, row, {
-			userId: input.request.userId,
-			orgId: input.request.orgId,
-		})
-		if (!access.usable) {
-			skip(access.unusableReason ?? 'not_granted')
-			continue
-		}
-		// Paused contexts are skipped like offline ones but never queued on.
-		if (row.paused_at) {
-			attempts.push({ target: row.id, name: row.name, outcome: 'paused' })
-			continue
-		}
-		const grant = parseGrant(row)
-		const sharedRun = row.operator_user_id !== input.request.userId
-		if (sharedRun) {
-			await refreshContextNotices(db, row, input.request.orgId, {
-				userIds: [input.request.userId],
-			})
-		}
-		const refusal = grantRefusal({
-			grant,
-			requires,
-			capabilities: parseCapabilities(row),
-			sharedRun,
-		})
-		if (refusal) {
-			skip(refusal)
-			continue
-		}
-		const sourceRefusal =
-			input.code !== null && !input.publishBuild
-				? await typeScriptSourceRefusal(input.code, parseCapabilities(row))
-				: null
-		if (sourceRefusal) {
-			skip(sourceRefusal)
-			continue
-		}
-		if (input.publishBuild && sharedRun) {
-			skip('not_operator')
-			continue
-		}
-		if (input.publishBuild && !publishBuildSupported(parseCapabilities(row))) {
-			skip('publish_build_unsupported')
-			continue
-		}
-		if (!input.code && !input.publishBuild) {
-			skip('invoke_not_supported')
-			continue
-		}
-		const now = Date.now()
-		const deadline =
-			now + (input.publishBuild?.limits.timeoutMs ?? grant.limits.timeoutMs)
-		const lease: ExecutionContextLease = {
-			runId: input.runId,
-			ecid: row.id,
-			requester: {
-				userId: input.request.userId,
-				handle: input.request.handle,
-			},
-			orgId: input.request.orgId,
-			callerScopes: input.request.scopes,
-			...(input.request.profileId
-				? { profileId: input.request.profileId }
-				: {}),
-			runtime: grant.runtime,
-			deadline,
-			sharedRun,
-			credentials: credentialCallMapToJson(input.credentials),
-		}
-		const request: EcpRunRequestBody = {
-			runId: input.runId,
-			deadline,
-			acceptBy: now + acceptWindowMs,
-			requestedBy: {
-				userId: input.request.userId,
-				handle: input.request.handle,
-				orgId: input.request.orgId,
-				orgSlug: input.request.orgSlug,
-			},
-			source: input.publishBuild
-				? input.publishBuild.source
-				: {
-						kind: 'code',
-						code: input.code!,
-						sha256: await sha256Base64Url(
-							new TextEncoder().encode(input.code!),
-						),
-					},
-			params: input.publishBuild ? {} : (input.params ?? {}),
-			...(input.conversationId ? { conversationId: input.conversationId } : {}),
-			credentialPicks: input.publishBuild
-				? {}
-				: credentialPicks(input.credentials),
-			limits: {
-				timeoutMs:
-					input.publishBuild?.limits.timeoutMs ?? grant.limits.timeoutMs,
-				maxResultBytes: grant.payload.maxResultBytes,
-				memoryMb: input.publishBuild?.limits.memoryMb ?? grant.limits.memoryMb,
-			},
-			grantVersion: row.grant_version,
-			apiUrl: input.apiUrl,
-			...(lease.sharedRun ? { sharedRun: true } : {}),
-		}
-		const stub = sessionStub(input.env, row.id)
-		if (input.runRecord) {
-			input.runRecord.context.metadata = {
-				...input.runRecord.context.metadata,
-				executionContext: {
-					...metadata(row, false),
-					attempts: [
-						...attempts,
-						{ target: row.id, name: row.name, outcome: 'ran' },
-					],
-				},
-			}
-		}
-		const dispatched = await stub.dispatch({
-			request,
-			lease,
-			runRecord: input.runRecord,
-			position: attempts.length + 1,
-		})
-		if (dispatched.outcome !== 'committed') {
+		queue?: { expiresAt: number } | null
+		/** `skip` records an unknown chain entry as skipped instead of a 404. */
+		unknownChainRef?: 'error' | 'skip'
+		/**
+		 * Publish offload: run the daemon's builder instead of user code. Only
+		 * contexts the requester operates may take it, it carries no credential
+		 * picks or params, and it gets the publish-build limits.
+		 */
+		publishBuild?: {
+			source: EcpPublishBuildSource
+			limits: { timeoutMs: number; memoryMb: number }
+		} | null
+	}): Effect.fn.Return<RoutingOutcome, unknown> {
+		const requires = [...new Set(input.args.requires ?? [])]
+		const db = input.env.APP_DB
+		const namedRef = input.args.context?.trim() || null
+		let named: ExecutionContextRow | 'cloud' | null = null
+		let namedMissing: RoutingAttempt | null = null
+		if (namedRef === 'cloud') {
+			named = 'cloud'
+		} else if (namedRef) {
+			named = yield* resolveExecutionContextRef(
+				db,
+				input.request.orgId,
+				namedRef,
+			)
 			if (
-				((dispatched.outcome === 'offline' && dispatched.code !== 'revoked') ||
-					dispatched.outcome === 'busy') &&
-				!firstOffline
+				!named &&
+				input.unknownChainRef === 'skip' &&
+				input.args.fallback === 'chain'
 			) {
-				firstOffline = {
-					row,
-					request,
-					// The drain re-checks the grant, which may change while queued.
-					lease,
-					requires,
+				namedMissing = {
+					target: namedRef,
+					name: namedRef,
+					outcome: 'skipped',
+					reason: 'not_found',
+				}
+			} else if (!named) {
+				return yield* Effect.fail(
+					new ExecutionContextError({
+						status: 404,
+						code: 'not_found',
+						message: `No execution context named ${namedRef} in this org. Run executionContextList to see the ones you can use.`,
+					}),
+				)
+			}
+		}
+		const chain = input.args.chain
+			? yield* resolveRunChain(db, {
+					orgId: input.request.orgId,
+					refs: input.args.chain,
+					unknownRef: input.unknownChainRef ?? 'error',
+				})
+			: {
+					...(yield* getChain(db, {
+						orgId: input.request.orgId,
+						userId: input.request.userId,
+					})),
+					skipped: [] as Array<RoutingAttempt>,
+				}
+		const targets = planTargets({
+			named,
+			fallback: input.args.fallback,
+			chain: chain.entries,
+			strict: chain.strict,
+			requires,
+		})
+		const attempts: Array<RoutingAttempt> = [
+			...(namedMissing ? [namedMissing] : []),
+			...chain.skipped,
+		]
+		const metadata = (
+			row: ExecutionContextRow | null,
+			fellBackToCloud: boolean,
+		): ExecutionContextRunMetadata => ({
+			id: row?.id ?? null,
+			name: row?.name ?? null,
+			...(row ? { yours: row.operator_user_id === input.request.userId } : {}),
+			attempts,
+			fellBackToCloud,
+		})
+		const onlyCloud = targets.every((t) => t.kind === 'cloud')
+		if (onlyCloud && targets.length > 0) {
+			return {
+				kind: 'cloud',
+				metadata: attempts.length > 0 ? metadata(null, true) : null,
+			}
+		}
+		let lastTried: ExecutionContextRow | null = null
+		let firstOffline: {
+			row: ExecutionContextRow
+			request: EcpRunRequestBody
+			lease: ExecutionContextLease
+			requires: Array<ExecuteRequirement>
+		} | null = null
+		const waitUntil = (yield* Clock.currentTimeMillis) + input.waitMs
+		const loss: { record?: Effect.Effect<RoutingOutcome, unknown> } = {}
+		for (const target of targets) {
+			if (target.kind === 'cloud') {
+				return { kind: 'cloud', metadata: metadata(lastTried, true) }
+			}
+			const row =
+				named && named !== 'cloud' && named.id === target.id
+					? named
+					: yield* getExecutionContext(db, target.id)
+			if (!row) {
+				attempts.push({ target: target.id, outcome: 'skipped', reason: 'gone' })
+				continue
+			}
+			lastTried = row
+			const skip = (reason: UnusableReason | string) =>
+				attempts.push({
+					target: row.id,
+					name: row.name,
+					outcome: 'skipped',
+					reason,
+				})
+			// Every credential kind, not only CLI logins: a scoped token without
+			// execution_context:execute never reaches a context.
+			if (!hasContextScope(input)) {
+				skip('credential_scope')
+				continue
+			}
+			const profileAccess = input.request.profileAccess
+			if (
+				profileAccess &&
+				!checkPermission(profileAccess, 'execution_context:execute', {
+					type: 'execution_context',
+					id: row.id,
+					orgId: input.request.orgId as OwnerId,
+				}).allowed
+			) {
+				skip('profile_grant')
+				continue
+			}
+			const access = yield* loadContextAccess(db, row, {
+				userId: input.request.userId,
+				orgId: input.request.orgId,
+			})
+			if (!access.usable) {
+				skip(access.unusableReason ?? 'not_granted')
+				continue
+			}
+			// Paused contexts are skipped like offline ones but never queued on.
+			if (row.paused_at) {
+				attempts.push({ target: row.id, name: row.name, outcome: 'paused' })
+				continue
+			}
+			const grant = parseGrant(row)
+			const sharedRun = row.operator_user_id !== input.request.userId
+			if (sharedRun) {
+				yield* refreshContextNotices(db, row, input.request.orgId, {
+					userIds: [input.request.userId],
+				})
+			}
+			const refusal = grantRefusal({
+				grant,
+				requires,
+				capabilities: parseCapabilities(row),
+				sharedRun,
+			})
+			if (refusal) {
+				skip(refusal)
+				continue
+			}
+			const sourceRefusal =
+				input.code !== null && !input.publishBuild
+					? yield* typeScriptSourceRefusal(input.code, parseCapabilities(row))
+					: null
+			if (sourceRefusal) {
+				skip(sourceRefusal)
+				continue
+			}
+			if (input.publishBuild && sharedRun) {
+				skip('not_operator')
+				continue
+			}
+			if (
+				input.publishBuild &&
+				!publishBuildSupported(parseCapabilities(row))
+			) {
+				skip('publish_build_unsupported')
+				continue
+			}
+			if (!input.code && !input.publishBuild) {
+				skip('invoke_not_supported')
+				continue
+			}
+			const now = yield* Clock.currentTimeMillis
+			const deadline =
+				now + (input.publishBuild?.limits.timeoutMs ?? grant.limits.timeoutMs)
+			const lease: ExecutionContextLease = {
+				runId: input.runId,
+				ecid: row.id,
+				requester: {
+					userId: input.request.userId,
+					handle: input.request.handle,
+				},
+				orgId: input.request.orgId,
+				callerScopes: input.request.scopes,
+				...(input.request.profileId
+					? { profileId: input.request.profileId }
+					: {}),
+				runtime: grant.runtime,
+				deadline,
+				sharedRun,
+				credentials: credentialCallMapToJson(input.credentials),
+			}
+			const request: EcpRunRequestBody = {
+				runId: input.runId,
+				deadline,
+				acceptBy: now + acceptWindowMs,
+				requestedBy: {
+					userId: input.request.userId,
+					handle: input.request.handle,
+					orgId: input.request.orgId,
+					orgSlug: input.request.orgSlug,
+				},
+				source: input.publishBuild
+					? input.publishBuild.source
+					: {
+							kind: 'code',
+							code: input.code!,
+							sha256: yield* legacy(
+								'routing.routeExecute.sha256Base64Url',
+								() => sha256Base64Url(new TextEncoder().encode(input.code!)),
+							),
+						},
+				params: input.publishBuild ? {} : (input.params ?? {}),
+				...(input.conversationId
+					? { conversationId: input.conversationId }
+					: {}),
+				credentialPicks: input.publishBuild
+					? {}
+					: credentialPicks(input.credentials),
+				limits: {
+					timeoutMs:
+						input.publishBuild?.limits.timeoutMs ?? grant.limits.timeoutMs,
+					maxResultBytes: grant.payload.maxResultBytes,
+					memoryMb:
+						input.publishBuild?.limits.memoryMb ?? grant.limits.memoryMb,
+				},
+				grantVersion: row.grant_version,
+				apiUrl: input.apiUrl,
+				...(lease.sharedRun ? { sharedRun: true } : {}),
+			}
+			const stub = sessionStub(input.env, row.id)
+			if (input.runRecord) {
+				input.runRecord.context.metadata = {
+					...input.runRecord.context.metadata,
+					executionContext: {
+						...metadata(row, false),
+						attempts: [
+							...attempts,
+							{ target: row.id, name: row.name, outcome: 'ran' },
+						],
+					},
 				}
 			}
-			attempts.push({
+			const dispatched = yield* durableObject(
+				'routing.routeExecute.dispatch',
+				() =>
+					stub.dispatch({
+						request,
+						lease,
+						runRecord: input.runRecord,
+						position: attempts.length + 1,
+					}),
+			).pipe(Effect.mapError(outboundCause))
+			if (dispatched.outcome !== 'committed') {
+				if (
+					((dispatched.outcome === 'offline' &&
+						dispatched.code !== 'revoked') ||
+						dispatched.outcome === 'busy') &&
+					!firstOffline
+				) {
+					firstOffline = {
+						row,
+						request,
+						// The drain re-checks the grant, which may change while queued.
+						lease,
+						requires,
+					}
+				}
+				attempts.push({
+					target: row.id,
+					name: row.name,
+					outcome: dispatched.outcome,
+					...(dispatched.code ? { reason: dispatched.code } : {}),
+				})
+				continue
+			}
+			const ranAttempt: RoutingAttempt = {
 				target: row.id,
 				name: row.name,
-				outcome: dispatched.outcome,
-				...(dispatched.code ? { reason: dispatched.code } : {}),
-			})
-			continue
-		}
-		const ranAttempt: RoutingAttempt = {
-			target: row.id,
-			name: row.name,
-			outcome: 'ran',
-		}
-		attempts.push(ranAttempt)
-		const ran = metadata(row, false)
-		const cancel = (reason: EcpCancelReason) =>
-			stub.cancel({ runId: input.runId, reason }).catch(() => {})
-		const lostResult = (): RoutingOutcome => ({
-			kind: 'ran',
-			result: failure(
-				`${row.name} stopped answering while running this run, so its outcome is unknown. Kody did not retry it.`,
-				'execution_context_lost',
-			),
-			metadata: ran,
-		})
-		const onAbort = () => void cancel('caller_cancelled')
-		input.signal?.addEventListener('abort', onAbort, { once: true })
-		// An abort signal does not replay: a caller that left during dispatch
-		// fired it before this listener existed, so cancel here.
-		if (input.signal?.aborted) onAbort()
-		try {
-			const settled = await stub.awaitResult({
-				runId: input.runId,
-				// One wait allowance for the whole call, however many targets ran.
-				waitMs: Math.max(0, Math.min(waitUntil, deadline) - Date.now()),
-			})
-			if ('result' in settled) {
-				const { timing, ...result } =
-					settled.result as ExecutionContextRunResult
-				return {
-					kind: 'ran',
-					result,
-					metadata: timing ? { ...ran, timing } : ran,
-				}
+				outcome: 'ran',
 			}
-			switch (settled.state) {
-				case 'cancelled':
-					return {
-						kind: 'ran',
-						result: failure(
-							`The run on ${row.name} was cancelled (${settled.reason ?? 'cancelled'}).`,
-							'execution_context_cancelled',
-						),
-						metadata: ran,
-					}
-				case 'lost':
-					// The context dropped before it started the run, so a later
-					// target (Kody cloud) can still take it.
-					if (
-						lostRunCanMoveOn({
-							mayHaveStarted: settled.mayHaveStarted,
-							laterTargets: targets.slice(targets.indexOf(target) + 1),
+			attempts.push(ranAttempt)
+			const ran = metadata(row, false)
+			const cancel = (reason: EcpCancelReason) =>
+				stub.cancel({ runId: input.runId, reason }).catch(() => {})
+			const lostResult = (): RoutingOutcome => ({
+				kind: 'ran' as const,
+				result: failure(
+					`${row.name} stopped answering while running this run, so its outcome is unknown. Kody did not retry it.`,
+					'execution_context_lost',
+				),
+				metadata: ran,
+			})
+			const onAbort = () => void cancel('caller_cancelled')
+			input.signal?.addEventListener('abort', onAbort, { once: true })
+			// An abort signal does not replay: a caller that left during dispatch
+			// fired it before this listener existed, so cancel here.
+			if (input.signal?.aborted) onAbort()
+			{
+				const attempt2 = yield* Effect.exit(
+					Effect.gen(function* () {
+						const settled = yield* Effect.gen(function* () {
+							const argument3 = {
+								runId: input.runId,
+								// One wait allowance for the whole call, however many targets ran.
+								waitMs: Math.max(
+									0,
+									Math.min(waitUntil, deadline) -
+										(yield* Clock.currentTimeMillis),
+								),
+							}
+							return yield* durableObject<
+								Awaited<ReturnType<typeof stub.awaitResult>>
+							>('routing.routeExecute.awaitResult', () =>
+								stub.awaitResult(argument3),
+							).pipe(Effect.mapError(outboundCause))
 						})
-					) {
-						ranAttempt.outcome = 'lost'
-						unsettledLoss = async () => {
-							await stub.recordLostRun({ runId: input.runId })
-							return lostResult()
+						if ('result' in settled) {
+							const { timing, ...result } =
+								settled.result as ExecutionContextRunResult
+							return {
+								kind: 'return' as const,
+								value: {
+									kind: 'ran' as const,
+									result,
+									metadata: timing ? { ...ran, timing } : ran,
+								},
+							}
 						}
+						switch (settled.state) {
+							case 'cancelled':
+								return {
+									kind: 'return' as const,
+									value: {
+										kind: 'ran' as const,
+										result: failure(
+											`The run on ${row.name} was cancelled (${settled.reason ?? 'cancelled'}).`,
+											'execution_context_cancelled',
+										),
+										metadata: ran,
+									},
+								}
+							case 'lost':
+								// The context dropped before it started the run, so a later
+								// target (Kody cloud) can still take it.
+								if (
+									lostRunCanMoveOn({
+										mayHaveStarted: settled.mayHaveStarted,
+										laterTargets: targets.slice(targets.indexOf(target) + 1),
+									})
+								) {
+									ranAttempt.outcome = 'lost'
+									loss.record = Effect.gen(function* () {
+										yield* durableObject(
+											'routing.routeExecute.recordLostRun',
+											() => stub.recordLostRun({ runId: input.runId }),
+										).pipe(Effect.mapError(outboundCause))
+										return lostResult()
+									})
+									return { kind: 'continue' as const }
+								}
+								if (!settled.mayHaveStarted) {
+									yield* durableObject(
+										'routing.routeExecute.recordLostRun',
+										() => stub.recordLostRun({ runId: input.runId }),
+									).pipe(Effect.mapError(outboundCause))
+								}
+								return { kind: 'return' as const, value: lostResult() }
+							case 'unknown':
+								return { kind: 'return' as const, value: lostResult() }
+							case 'pending':
+								return {
+									kind: 'return' as const,
+									value: {
+										kind: 'pending' as const,
+										runId: input.runId,
+										metadata: ran,
+									},
+								}
+						}
+					}),
+				)
+
+				input.signal?.removeEventListener('abort', onAbort)
+
+				if (Exit.isFailure(attempt2)) {
+					return yield* Effect.failCause(attempt2.cause)
+				} else {
+					if (attempt2.value?.kind === 'return') {
+						return attempt2.value.value
+					}
+					if (attempt2.value?.kind === 'continue') {
 						continue
 					}
-					if (!settled.mayHaveStarted) {
-						await stub.recordLostRun({ runId: input.runId })
-					}
-					return lostResult()
-				case 'unknown':
-					return lostResult()
-				case 'pending':
-					return { kind: 'pending', runId: input.runId, metadata: ran }
-			}
-		} finally {
-			input.signal?.removeEventListener('abort', onAbort)
-		}
-	}
-	// No later target took a run that an earlier context lost unstarted, so
-	// the loss is the outcome: it is never queued or reported as no context.
-	if (unsettledLoss) return await unsettledLoss()
-	if (input.queue && firstOffline) {
-		const { row, request, lease } = firstOffline
-		const stub = sessionStub(input.env, row.id)
-		const queuedMetadata: ExecutionContextRunMetadata = {
-			id: row.id,
-			name: row.name,
-			yours: row.operator_user_id === input.request.userId,
-			attempts: [
-				...attempts,
-				{ target: row.id, name: row.name, outcome: 'queued' },
-			],
-			fellBackToCloud: false,
-		}
-		if (input.runRecord) {
-			input.runRecord.context.metadata = {
-				...input.runRecord.context.metadata,
-				executionContext: queuedMetadata,
+				}
 			}
 		}
-		await stub.enqueue({
-			request,
-			lease,
-			runRecord: input.runRecord,
-			requires: firstOffline.requires,
-			position: attempts.length + 1,
-			expiresAt: input.queue.expiresAt,
-		})
-		return {
-			kind: 'queued',
-			runId: input.runId,
-			contextId: row.id,
-			contextName: row.name,
-			expiresAt: input.queue.expiresAt,
-			metadata: queuedMetadata,
+		// No later target took a run that an earlier context lost unstarted, so
+		// the loss is the outcome: it is never queued or reported as no context.
+		if (loss.record) return yield* loss.record
+		const queue = input.queue
+		if (queue && firstOffline) {
+			const { row, request, lease } = firstOffline
+			const stub = sessionStub(input.env, row.id)
+			const queuedMetadata: ExecutionContextRunMetadata = {
+				id: row.id,
+				name: row.name,
+				yours: row.operator_user_id === input.request.userId,
+				attempts: [
+					...attempts,
+					{ target: row.id, name: row.name, outcome: 'queued' },
+				],
+				fellBackToCloud: false,
+			}
+			if (input.runRecord) {
+				input.runRecord.context.metadata = {
+					...input.runRecord.context.metadata,
+					executionContext: queuedMetadata,
+				}
+			}
+			yield* durableObject('routing.routeExecute.enqueue', () =>
+				stub.enqueue({
+					request,
+					lease,
+					runRecord: input.runRecord,
+					requires: firstOffline.requires,
+					position: attempts.length + 1,
+					expiresAt: queue.expiresAt,
+				}),
+			).pipe(Effect.mapError(outboundCause))
+			return {
+				kind: 'queued',
+				runId: input.runId,
+				contextId: row.id,
+				contextName: row.name,
+				expiresAt: queue.expiresAt,
+				metadata: queuedMetadata,
+			}
 		}
-	}
-	if (
-		requires.length > 0 &&
-		(named === 'cloud' ||
-			(chain.entries.some((entry) => entry.kind === 'cloud') &&
-				(!named || input.args.fallback === 'chain')))
-	) {
-		attempts.push({
-			target: 'cloud',
-			name: 'Kody cloud',
-			outcome: 'skipped',
-			reason: requires.includes('fs') ? 'no_fs' : 'no_lan',
-		})
-	}
-	if (named && named !== 'cloud' && input.args.fallback !== 'chain') {
-		const namedAttempt = attempts.find((a) => a.target === named.id)
+		if (
+			requires.length > 0 &&
+			(named === 'cloud' ||
+				(chain.entries.some((entry) => entry.kind === 'cloud') &&
+					(!named || input.args.fallback === 'chain')))
+		) {
+			attempts.push({
+				target: 'cloud',
+				name: 'Kody cloud',
+				outcome: 'skipped',
+				reason: requires.includes('fs') ? 'no_fs' : 'no_lan',
+			})
+		}
+		if (named && named !== 'cloud' && input.args.fallback !== 'chain') {
+			const namedAttempt = attempts.find((a) => a.target === named.id)
+			noContext(
+				attempts,
+				namedAttempt?.outcome === 'paused'
+					? `${named.name} is paused, so it takes no runs. Its operator or someone with Manage on it can resume it with \`kody daemon resume --context ${named.name}\` or executionContextResume. A named context never falls back; pass fallback: "chain" to use your chain instead.`
+					: namedAttempt?.outcome === 'busy'
+						? `${named.name} is busy: it is already running as many runs as it allows at once, so it could not take this run. A named context never falls back; try again when one of its runs finishes, or pass fallback: "chain" to use your chain instead.`
+						: `${named.name} could not take this run (${describeAttempts(attempts)}). A named context never falls back; pass fallback: "chain" to use your chain instead.`,
+			)
+		}
 		noContext(
 			attempts,
-			namedAttempt?.outcome === 'paused'
-				? `${named.name} is paused, so it takes no runs. Its operator or someone with Manage on it can resume it with \`kody daemon resume --context ${named.name}\` or executionContextResume. A named context never falls back; pass fallback: "chain" to use your chain instead.`
-				: namedAttempt?.outcome === 'busy'
-					? `${named.name} is busy: it is already running as many runs as it allows at once, so it could not take this run. A named context never falls back; try again when one of its runs finishes, or pass fallback: "chain" to use your chain instead.`
-					: `${named.name} could not take this run (${describeAttempts(attempts)}). A named context never falls back; pass fallback: "chain" to use your chain instead.`,
+			attempts.length === 0
+				? requires.length > 0
+					? `This run requires ${requires.join(' and ')}, which Kody cloud cannot provide, and no context in your chain can take it. Add one with executionChainSet.`
+					: 'Your chain is strict and has no contexts, so this run had nowhere to go. Add a context or Kody cloud with executionChainSet.'
+				: `No execution context could take this run (${describeAttempts(attempts)}).`,
 		)
-	}
-	noContext(
-		attempts,
-		attempts.length === 0
-			? requires.length > 0
-				? `This run requires ${requires.join(' and ')}, which Kody cloud cannot provide, and no context in your chain can take it. Add one with executionChainSet.`
-				: 'Your chain is strict and has no contexts, so this run had nowhere to go. Add a context or Kody cloud with executionChainSet.'
-			: `No execution context could take this run (${describeAttempts(attempts)}).`,
-	)
-}
+	},
+)
 
 /** Scope gate for every credential kind (CLI login, API token, OAuth, ...). */
 export function hasContextScope(input: {
@@ -924,25 +1012,30 @@ function failure(message: string, code: string): ExecutionContextRunResult {
  * Resolves a run's own chain. Shape rules (cloud last, at most
  * {@link ecpMaxChainContexts} contexts, no repeats) match the default chain.
  */
-export async function resolveRunChain(
+export const resolveRunChain = Effect.fn('routing.resolveRunChain')(function* (
 	db: D1Database,
 	input: {
 		orgId: string
 		refs: ReadonlyArray<string>
 		unknownRef: 'error' | 'skip'
 	},
-): Promise<{
-	entries: Array<ChainEntry>
-	strict: boolean
-	skipped: Array<RoutingAttempt>
-}> {
+): Effect.fn.Return<
+	{
+		entries: Array<ChainEntry>
+		strict: boolean
+		skipped: Array<RoutingAttempt>
+	},
+	unknown
+> {
 	const shapeError = runChainShapeError(input.refs)
 	if (shapeError) {
-		throw new ExecutionContextError({
-			status: 400,
-			code: shapeError.code,
-			message: shapeError.message,
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 400,
+				code: shapeError.code,
+				message: shapeError.message,
+			}),
+		)
 	}
 	const entries: Array<ChainEntry> = []
 	const skipped: Array<RoutingAttempt> = []
@@ -952,14 +1045,16 @@ export async function resolveRunChain(
 			entries.push({ kind: 'cloud' })
 			continue
 		}
-		const row = await resolveExecutionContextRef(db, input.orgId, ref)
+		const row = yield* resolveExecutionContextRef(db, input.orgId, ref)
 		if (!row) {
 			if (input.unknownRef === 'error') {
-				throw new ExecutionContextError({
-					status: 404,
-					code: 'not_found',
-					message: `No execution context named ${ref} in this org. Run executionContextList to see the ones you can use.`,
-				})
+				return yield* Effect.fail(
+					new ExecutionContextError({
+						status: 404,
+						code: 'not_found',
+						message: `No execution context named ${ref} in this org. Run executionContextList to see the ones you can use.`,
+					}),
+				)
 			}
 			skipped.push({ target: ref, outcome: 'skipped', reason: 'not_found' })
 			continue
@@ -972,7 +1067,7 @@ export async function resolveRunChain(
 		strict: !entries.some((entry) => entry.kind === 'cloud'),
 		skipped,
 	}
-}
+})
 
 /** A queued run that ended unrun (expiry, revocation): mark it `expired`. */
 export function markQueuedAttemptExpired(
@@ -1026,42 +1121,51 @@ function markQueuedAttempt(
  * A queued run acting as a profile waits for a reconnect; recheck its chain
  * and `execution_context:execute` before it dispatches. Null means it may run.
  */
-export async function queuedProfileRefusal(input: {
-	env: Env
-	lease: Pick<
-		ExecutionContextLease,
-		'profileId' | 'orgId' | 'requester' | 'ecid' | 'runId'
-	>
-	context: { id: string; org_id: string }
-}): Promise<string | null> {
-	const { lease } = input
-	if (!lease.profileId) return null
-	const binding = await loadOrgBindingForOrg(
-		input.env.APP_DB,
-		lease.requester.userId,
-		lease.orgId,
-	)
-	if (!binding) return 'the person this run acts as is no longer in the org'
-	const request = deriveRequestContext({
-		user: {
-			userId: lease.requester.userId as PersonId,
-			username: lease.requester.handle ?? lease.requester.userId,
-		},
-		source: {
-			kind: 'execution-context-run',
-			ecid: lease.ecid,
-			runId: lease.runId,
-		},
-		orgBinding: binding,
-		profileId: lease.profileId,
-	})
-	const access = await computeEffectivePermissions({ env: input.env, request })
-	const decision = checkPermission(access, 'execution_context:execute', {
-		type: 'execution_context',
-		id: input.context.id,
-		orgId: input.context.org_id as OwnerId,
-	})
-	return decision.allowed
-		? null
-		: 'the profile this run acts as, or a parent profile, is revoked, expired, or no longer granted execution_context:execute on it'
-}
+export const queuedProfileRefusal = Effect.fn('routing.queuedProfileRefusal')(
+	function* (input: {
+		env: Env
+		lease: Pick<
+			ExecutionContextLease,
+			'profileId' | 'orgId' | 'requester' | 'ecid' | 'runId'
+		>
+		context: { id: string; org_id: string }
+	}): Effect.fn.Return<string | null, unknown> {
+		const { lease } = input
+		if (!lease.profileId) return null
+		const binding = yield* legacy(
+			'routing.queuedProfileRefusal.loadOrgBindingForOrg',
+			() =>
+				loadOrgBindingForOrg(
+					input.env.APP_DB,
+					lease.requester.userId,
+					lease.orgId,
+				),
+		)
+		if (!binding) return 'the person this run acts as is no longer in the org'
+		const request = deriveRequestContext({
+			user: {
+				userId: lease.requester.userId as PersonId,
+				username: lease.requester.handle ?? lease.requester.userId,
+			},
+			source: {
+				kind: 'execution-context-run',
+				ecid: lease.ecid,
+				runId: lease.runId,
+			},
+			orgBinding: binding,
+			profileId: lease.profileId,
+		})
+		const access = yield* legacy(
+			'routing.queuedProfileRefusal.computeEffectivePermissions',
+			() => computeEffectivePermissions({ env: input.env, request }),
+		)
+		const decision = checkPermission(access, 'execution_context:execute', {
+			type: 'execution_context',
+			id: input.context.id,
+			orgId: input.context.org_id as OwnerId,
+		})
+		return decision.allowed
+			? null
+			: 'the profile this run acts as, or a parent profile, is revoked, expired, or no longer granted execution_context:execute on it'
+	},
+)

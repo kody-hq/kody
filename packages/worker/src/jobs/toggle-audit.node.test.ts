@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -112,31 +113,37 @@ test('reasons are trimmed, blank reasons dropped, long reasons capped', () => {
 
 test('a job toggle is recorded and listed newest first, filtered by job', async () => {
 	const env = createEnv()
-	await recordToggleAudit({
-		env,
-		orgId,
-		resource: 'job',
-		resourceId: 'pkg:daily',
-		name: 'daily',
-		from: 'on',
-		to: 'off',
-		source: 'scheduler',
-		actor: automationToggleActor(),
-		reason: 'Kody could not compute the next run.',
-	})
-	await recordToggleAudit({
-		env,
-		orgId,
-		resource: 'job',
-		resourceId: 'pkg:other',
-		from: 'off',
-		to: 'on',
-		source: 'mcp',
-		actor: toggleActorFromRequest(request()),
-	})
-	const all = await listToggleAudit({ env, orgId })
+	await runEdge(
+		recordToggleAudit({
+			env,
+			orgId,
+			resource: 'job',
+			resourceId: 'pkg:daily',
+			name: 'daily',
+			from: 'on',
+			to: 'off',
+			source: 'scheduler',
+			actor: automationToggleActor(),
+			reason: 'Kody could not compute the next run.',
+		}),
+	)
+	await runEdge(
+		recordToggleAudit({
+			env,
+			orgId,
+			resource: 'job',
+			resourceId: 'pkg:other',
+			from: 'off',
+			to: 'on',
+			source: 'mcp',
+			actor: toggleActorFromRequest(request()),
+		}),
+	)
+	const all = await runEdge(listToggleAudit({ env, orgId }))
 	expect(all).toHaveLength(2)
-	const daily = await listToggleAudit({ env, orgId, jobId: 'pkg:daily' })
+	const daily = await runEdge(
+		listToggleAudit({ env, orgId, jobId: 'pkg:daily' }),
+	)
 	expect(daily).toEqual([
 		expect.objectContaining({
 			resource: 'job',
@@ -152,38 +159,44 @@ test('a job toggle is recorded and listed newest first, filtered by job', async 
 		}),
 	])
 	expect(
-		await listToggleAudit({ env, orgId: ownerIdFromStored('org-other') }),
+		await runEdge(
+			listToggleAudit({ env, orgId: ownerIdFromStored('org-other') }),
+		),
 	).toEqual([])
 })
 
 test('no change, or no audit database, records nothing and never throws', async () => {
 	const env = createEnv()
 	expect(
-		await recordToggleAudit({
-			env,
-			orgId,
-			resource: 'job',
-			resourceId: 'pkg:daily',
-			from: 'on',
-			to: 'on',
-			source: 'mcp',
-			actor: automationToggleActor(),
-		}),
+		await runEdge(
+			recordToggleAudit({
+				env,
+				orgId,
+				resource: 'job',
+				resourceId: 'pkg:daily',
+				from: 'on',
+				to: 'on',
+				source: 'mcp',
+				actor: automationToggleActor(),
+			}),
+		),
 	).toBe(false)
 	const noAudit = createEnv(false)
 	expect(
-		await recordToggleAudit({
-			env: noAudit,
-			orgId,
-			resource: 'job',
-			resourceId: 'pkg:daily',
-			from: 'on',
-			to: 'off',
-			source: 'mcp',
-			actor: automationToggleActor(),
-		}),
+		await runEdge(
+			recordToggleAudit({
+				env: noAudit,
+				orgId,
+				resource: 'job',
+				resourceId: 'pkg:daily',
+				from: 'on',
+				to: 'off',
+				source: 'mcp',
+				actor: automationToggleActor(),
+			}),
+		),
 	).toBe(false)
-	expect(await listToggleAudit({ env: noAudit, orgId })).toEqual([])
+	expect(await runEdge(listToggleAudit({ env: noAudit, orgId }))).toEqual([])
 })
 
 test('nextDisabledReason keeps the job explanation in step with its on/off state', () => {

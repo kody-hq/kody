@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -41,12 +42,12 @@ function setup() {
 test('name refs use the visible live context without scanning revoked rows', async () => {
 	const db = setup()
 	await expect(
-		resolveExecutionContextRef(db, 'org_acme', 'shared-box'),
+		runEdge(resolveExecutionContextRef(db, 'org_acme', 'shared-box')),
 	).resolves.toMatchObject({ id: 'ec_own' })
 	await expect(
-		resolveExecutionContextRef(db, 'org_acme', 'attached-only'),
+		runEdge(resolveExecutionContextRef(db, 'org_acme', 'attached-only')),
 	).resolves.toMatchObject({ id: 'ec_attached_only' })
 	await expect(
-		resolveExecutionContextRef(db, 'org_acme', 'retired-box'),
+		runEdge(resolveExecutionContextRef(db, 'org_acme', 'retired-box')),
 	).resolves.toBeNull()
 })

@@ -1,3 +1,7 @@
+// effect-edge: Cloudflare RPC and lifecycle callbacks
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type {
@@ -37,68 +41,118 @@ class JobsHostEntrypoint
 	extends WorkerEntrypoint<Env>
 	implements JobsHostContract
 {
-	async runDueJobsForUser(input: {
-		userId: OwnerId
-	}): Promise<RunDueJobsResult> {
-		return runWithDynamicWorkerEvaluationBudget(
-			async () =>
-				await runDueJobsForUser({
-					env: this.env,
-					userId: input.userId,
-					// Host lifecycle owns meter finalization (and other deferred
-					// side effects). Claimed scheduled runs finish the run record
-					// before this RPC returns; waitUntil only retains promises.
-					waitUntil: (promise) => this.ctx.waitUntil(promise),
-				}),
+	runDueJobsForUser(input: { userId: OwnerId }): Promise<RunDueJobsResult> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				return yield* legacy(
+					'jobs-host.runDueJobsForUser.runWithDynamicWorkerEvaluationBudget',
+					() =>
+						runWithDynamicWorkerEvaluationBudget(() =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									return yield* runDueJobsForUser({
+										env: this.env,
+										userId: input.userId,
+										// Host lifecycle owns meter finalization (and other deferred
+										// side effects). Claimed scheduled runs finish the run record
+										// before this RPC returns; waitUntil only retains promises.
+										waitUntil: (promise) => this.ctx.waitUntil(promise),
+									})
+								}),
+							),
+						),
+				)
+			}),
 		)
 	}
 
-	async settleHungDueJobsForUser(input: {
+	settleHungDueJobsForUser(input: {
 		userId: OwnerId
 	}): Promise<SettleHungDueJobsResult> {
-		return runWithDynamicWorkerEvaluationBudget(
-			async () =>
-				await settleHungDueJobsForUser({
-					env: this.env,
-					userId: input.userId,
-				}),
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				return yield* legacy(
+					'jobs-host.settleHungDueJobsForUser.runWithDynamicWorkerEvaluationBudget',
+					() =>
+						runWithDynamicWorkerEvaluationBudget(() =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									return yield* settleHungDueJobsForUser({
+										env: this.env,
+										userId: input.userId,
+									})
+								}),
+							),
+						),
+				)
+			}),
 		)
 	}
 
-	async runJobNow(input: {
+	runJobNow(input: {
 		userId: OwnerId
 		jobId: string
 		callerContext?: McpCallerContext | null
 		repoCheckPolicyOverride?: JobRepoCheckPolicy | null
 	}): Promise<RunJobNowResult> {
-		return runWithDynamicWorkerEvaluationBudget(
-			async () =>
-				await runJobNow({
-					env: this.env,
-					userId: input.userId,
-					jobId: input.jobId,
-					callerContext: input.callerContext ?? null,
-					repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
-					waitUntil: (promise) => this.ctx.waitUntil(promise),
-				}),
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				return yield* legacy(
+					'jobs-host.runJobNow.runWithDynamicWorkerEvaluationBudget',
+					() =>
+						runWithDynamicWorkerEvaluationBudget(() =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									return yield* runJobNow({
+										env: this.env,
+										userId: input.userId,
+										jobId: input.jobId,
+										callerContext: input.callerContext ?? null,
+										repoCheckPolicyOverride:
+											input.repoCheckPolicyOverride ?? null,
+										waitUntil: (promise) => this.ctx.waitUntil(promise),
+									})
+								}),
+							),
+						),
+				)
+			}),
 		)
 	}
 
-	async runScheduledLane(
+	runScheduledLane(
 		message: ScheduledLaneMessage,
 	): Promise<'completed' | 'd1_lock_contention' | 'failed'> {
-		return runWithDynamicWorkerEvaluationBudget(
-			async () =>
-				await runScheduledLaneWithFailureIsolation({
-					env: this.env,
-					message,
-				}),
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				return yield* legacy(
+					'jobs-host.runScheduledLane.runWithDynamicWorkerEvaluationBudget',
+					() =>
+						runWithDynamicWorkerEvaluationBudget(() =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									return yield* runScheduledLaneWithFailureIsolation({
+										env: this.env,
+										message,
+									})
+								}),
+							),
+						),
+				)
+			}),
 		)
 	}
 
-	async readD1PacedRestoreDrillCheckpoint(): Promise<PacedRestoreDrillCheckpoint | null> {
-		return pacedRestoreDrillCheckpointFromProgress(
-			await readLatestD1PacedRestoreDrill(this.env.APP_DB),
+	readD1PacedRestoreDrillCheckpoint(): Promise<PacedRestoreDrillCheckpoint | null> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				return pacedRestoreDrillCheckpointFromProgress(
+					yield* legacy(
+						'jobs-host.readD1PacedRestoreDrillCheckpoint.readLatestD1PacedRestoreDrill',
+						() => readLatestD1PacedRestoreDrill(this.env.APP_DB),
+					),
+				)
+			}),
 		)
 	}
 }
