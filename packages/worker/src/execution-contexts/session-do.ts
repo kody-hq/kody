@@ -1129,6 +1129,12 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		lease: ExecutionContextLease
 		runRecord: RunRecordHandle | null
 		position: number
+		/**
+		 * No caller waits on this run (a queued run), so nobody could send it
+		 * to another target: it starts on `run.commit` and its loss is
+		 * recorded here.
+		 */
+		unattended?: true
 	}): Promise<{ outcome: DispatchOutcome; code?: string }> {
 		const now = Date.now()
 		const { lease } = input
@@ -1251,7 +1257,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			return { outcome: 'aborted' }
 		}
 		nextState(runDispatchState, 'dispatched', { type: 'COMMIT' })
-		const readySid = live.attachment.startAck ? live.attachment.sid : null
+		const readySid =
+			live.attachment.startAck && !input.unattended ? live.attachment.sid : null
 		const committed = this.ctx.storage.sql.exec(
 			`UPDATE runs SET state = 'committed', started_at = ?, ready_sid = ? WHERE run_id = ? AND state IN ${commitDispatchGuard}`,
 			Date.now(),
@@ -1571,6 +1578,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 						}
 					: null,
 				position: queued.position,
+				unattended: true,
 			})
 		} finally {
 			if (this.#stillQueued(queued.run_id))

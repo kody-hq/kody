@@ -1188,6 +1188,23 @@ test('a daemon that confirms it is ready starts on run.start, and a run it never
 	await send('run.ready', { runId: 'run_slow' })
 	expect((await next('run.abort')).body).toEqual({ runId: 'run_slow' })
 
+	// A run nobody waits on starts on run.commit, so its loss is recorded here.
+	const unattended = stub.dispatch({
+		request: runRequest('run_unattended'),
+		lease: lease(ecid, 'run_unattended'),
+		runRecord: null,
+		position: 1,
+		unattended: true,
+	})
+	const unattendedRequest = await next('run.request')
+	await send(
+		'run.accept',
+		{ runId: 'run_unattended' },
+		{ re: unattendedRequest.seq },
+	)
+	expect((await unattended).outcome).toBe('committed')
+	expect((await next('run.commit')).body).toEqual({ runId: 'run_unattended' })
+
 	// A run.ready after the window is refused even before the alarm runs.
 	await commit('run_late')
 	await runInDurableObject(stub, async (_instance, state) => {
