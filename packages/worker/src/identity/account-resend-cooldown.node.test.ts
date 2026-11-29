@@ -1,6 +1,7 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
+import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 const state = vi.hoisted(() => ({ allowed: vi.fn(), send: vi.fn() }))
 vi.mock('#app/authenticated-user.ts', () => ({
 	readAuthenticatedAppUser: () =>
@@ -30,6 +31,9 @@ vi.mock('#worker/email/verification-delivery.ts', async (importOriginal) => ({
 import { EmailVerificationSendBlockedError } from '#worker/email/verification-delivery.ts'
 import { resendWebsiteVerification } from './account-resend-verification-operations.ts'
 test('native resend returns recipient cooldown detail without attempting a send', async () => {
+	logAuditEventSpy.mockReturnValue(
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	)
 	state.allowed.mockRejectedValue(
 		new EmailVerificationSendBlockedError(
 			'Wait until 18:00 before sending to this address again.',

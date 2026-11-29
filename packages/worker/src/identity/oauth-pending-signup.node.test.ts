@@ -1,4 +1,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import {
 	createOauthPendingSignupCookie,
@@ -12,7 +14,7 @@ import {
 	getCookiePair,
 	testCookieSecret,
 } from '#worker/test-support/auth-provider-harness.ts'
-import { beforeAll, expect, test } from 'vitest'
+import { beforeAll, beforeEach, expect, test } from 'vitest'
 import {
 	checkWebsiteUsernameAvailability,
 	usernameAvailabilityRateLimitConfig,
@@ -22,6 +24,12 @@ import { completeOauthPendingSignup } from './oauth-pending-signup-operations.ts
 beforeAll(() => {
 	setAuthSessionSecret(testCookieSecret)
 	setOauthPendingSignupSecret(testCookieSecret)
+})
+
+beforeEach(() => {
+	logAuditEventSpy.mockReturnValue(
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	)
 })
 
 async function pendingCookie(input: {

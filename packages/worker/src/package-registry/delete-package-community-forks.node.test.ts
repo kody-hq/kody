@@ -42,11 +42,7 @@ vi.mock('#worker/package-config-cleanup.ts', () => ({
 }))
 
 vi.mock('./vectorize.ts', () => ({
-	deleteSavedPackageVector: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: () => mockModule.deleteSavedPackageVector(...args),
-			catch: (cause) => cause,
-		}),
+	deleteSavedPackageVector: mockModule.deleteSavedPackageVector,
 	upsertSavedPackageVector: vi.fn(),
 }))
 
@@ -77,7 +73,7 @@ vi.mock('#worker/community/repo.ts', async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>
 	return {
 		...actual,
-		getCommunityListingByOwnerAndPackage: vi.fn(async () => null),
+		getCommunityListingByOwnerAndPackage: vi.fn(() => Effect.succeed(null)),
 	}
 })
 
@@ -277,15 +273,15 @@ test('package delete removes community_forks so Fork outdated does not linger', 
 		packageId: 'package-live',
 	})
 
-	mockModule.cleanupArtifactReposForPackage.mockResolvedValue(0)
-	mockModule.deleteEntitySource.mockResolvedValue(true)
-	mockModule.listJobRowsByUserId.mockResolvedValue([])
+	mockModule.cleanupArtifactReposForPackage.mockReturnValue(Effect.succeed(0))
+	mockModule.deleteEntitySource.mockReturnValue(Effect.succeed(true))
+	mockModule.listJobRowsByUserId.mockReturnValue(Effect.succeed([]))
 	for (const cleanup of [
 		mockModule.deleteSavedPackageVector,
 		mockModule.deleteAllPackageScopedSecrets,
 		mockModule.removeAllSecretApprovalsForPackage,
 	]) {
-		cleanup.mockResolvedValue(undefined)
+		cleanup.mockReturnValue(Effect.void)
 	}
 
 	await runEdge(

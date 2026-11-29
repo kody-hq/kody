@@ -49,7 +49,11 @@ async function workerFetch(
 		'fetch' in originWorkerHandler ? originWorkerHandler.fetch : undefined
 	if (!handleFetch) throw new Error('Expected the origin fetch handler.')
 	const ctx = createExecutionContext()
-	const response = await handleFetch(request, workerEnv, ctx)
+	const response = await handleFetch(
+		request as Parameters<typeof handleFetch>[0],
+		workerEnv,
+		ctx,
+	)
 	await waitOnExecutionContext(ctx)
 	return response
 }
