@@ -62,6 +62,7 @@ export function encodePathKeyAsPath(value: string) {
 export function decodePathKey(value: string) {
 	const bytes = value.match(/[0-9a-f]{2}/gi)
 	if (!bytes || bytes.join('') !== value) return null
+	// effect-check: allow synchronous path decoding
 	try {
 		return new TextDecoder().decode(
 			new Uint8Array(bytes.map((byte) => Number.parseInt(byte, 16))),

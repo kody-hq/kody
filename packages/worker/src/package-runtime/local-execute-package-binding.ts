@@ -1,3 +1,4 @@
+// effect-edge: key memoization loader must return a Promise
 /**
  * Package identity for CLI `--local` runs (GHSA-5fv3-qv7j-rqf5 follow-up).
  *
@@ -16,6 +17,14 @@ import {
 	base64UrlToBytes,
 	bytesToBase64Url,
 } from '@kody-internal/shared/base64.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import { z } from 'zod'
 import { isolateMemoByKey } from '#worker/isolate-memo.ts'
 
@@ -48,34 +57,49 @@ export type LocalExecutePackageBindingSubject = {
 	actor: string | null
 }
 
-const signingKey: (secretStoreKey: string) => Promise<CryptoKey> =
-	isolateMemoByKey(async (secretStoreKey) => {
-		const base = await crypto.subtle.importKey(
-			'raw',
-			new TextEncoder().encode(secretStoreKey),
-			'HKDF',
-			false,
-			['deriveKey'],
-		)
-		return await crypto.subtle.deriveKey(
-			{
-				name: 'HKDF',
-				hash: 'SHA-256',
-				salt: new Uint8Array(),
-				info: signingInfo,
-			},
-			base,
-			{ name: 'HMAC', hash: 'SHA-256', length: 256 },
-			false,
-			['sign', 'verify'],
-		)
-	})
+const signingKey = isolateMemoByKey((secretStoreKey) =>
+	runEdge(
+		Effect.gen(function* () {
+			const base = yield* outbound(
+				'binding.importKey',
+				() =>
+					crypto.subtle.importKey(
+						'raw',
+						new TextEncoder().encode(secretStoreKey),
+						'HKDF',
+						false,
+						['deriveKey'],
+					),
+				{ timeout: 'Infinity' },
+			)
+			return yield* outbound(
+				'binding.deriveKey',
+				() =>
+					crypto.subtle.deriveKey(
+						{
+							name: 'HKDF',
+							hash: 'SHA-256',
+							salt: new Uint8Array(),
+							info: signingInfo,
+						},
+						base,
+						{ name: 'HMAC', hash: 'SHA-256', length: 256 },
+						false,
+						['sign', 'verify'],
+					),
+				{ timeout: 'Infinity' },
+			)
+		}),
+	),
+)
 
 export function isLocalExecutePackageBindingToken(value: unknown) {
 	return typeof value === 'string' && value.startsWith(bindingPrefix)
 }
 
-export async function signLocalExecutePackageBinding(input: {
+export const signLocalExecutePackageBinding = Effect.fn(
+	'local-execute-package-binding.signLocalExecutePackageBinding',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	packageId: string
 	subject: LocalExecutePackageBindingSubject
@@ -86,7 +110,7 @@ export async function signLocalExecutePackageBinding(input: {
 		pkg: input.packageId,
 		org: input.subject.org,
 		actor: input.subject.actor,
-		exp: (input.now ?? Date.now()) + bindingLifetimeMs,
+		exp: (input.now ?? (yield* Clock.currentTimeMillis)) + bindingLifetimeMs,
 		...(input.entryPackageIds?.length
 			? { entries: [...input.entryPackageIds] }
 			: {}),
@@ -94,16 +118,21 @@ export async function signLocalExecutePackageBinding(input: {
 	const body = bytesToBase64Url(
 		new TextEncoder().encode(JSON.stringify(payload)),
 	)
-	const signature = await crypto.subtle.sign(
-		'HMAC',
-		await signingKey(input.env.SECRET_STORE_KEY),
-		new TextEncoder().encode(body),
+	const key = yield* legacy('binding.signingKey', () =>
+		signingKey(input.env.SECRET_STORE_KEY),
 	)
+	const signature = yield* outbound(
+		'binding.sign',
+		() => crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)),
+		{ timeout: 'Infinity' },
+	).pipe(Effect.mapError(outboundCause))
 	return `${bindingPrefix}${body}.${bytesToBase64Url(new Uint8Array(signature))}`
-}
+})
 
 /** Sign one binding per package id, keyed by id. */
-export async function signLocalExecutePackageBindings(input: {
+export const signLocalExecutePackageBindings = Effect.fn(
+	'local-execute-package-binding.signLocalExecutePackageBindings',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	packageIds: Iterable<string>
 	subject: LocalExecutePackageBindingSubject
@@ -116,7 +145,7 @@ export async function signLocalExecutePackageBindings(input: {
 		if (!packageId) continue
 		bindings.set(
 			packageId,
-			await signLocalExecutePackageBinding({
+			yield* signLocalExecutePackageBinding({
 				env: input.env,
 				packageId,
 				subject: input.subject,
@@ -128,7 +157,7 @@ export async function signLocalExecutePackageBindings(input: {
 		)
 	}
 	return bindings
-}
+})
 
 export class LocalExecutePackageBindingError extends Error {
 	constructor() {
@@ -144,56 +173,62 @@ export class LocalExecutePackageBindingError extends Error {
  * expired, and it was minted for this org and actor. Anything else, raw
  * package ids included, throws without saying which check failed.
  */
-export async function verifyLocalExecutePackageBinding(input: {
+export const verifyLocalExecutePackageBinding = Effect.fn(
+	'local-execute-package-binding.verifyLocalExecutePackageBinding',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	token: unknown
 	subject: LocalExecutePackageBindingSubject
 	now?: number
-}): Promise<string> {
-	return (await verifyLocalExecutePackageBindingClaims(input)).packageId
-}
+}) {
+	return (yield* verifyLocalExecutePackageBindingClaims(input)).packageId
+})
 
 /** `verifyLocalExecutePackageBinding` plus the run entries it was signed with. */
-export async function verifyLocalExecutePackageBindingClaims(input: {
+export const verifyLocalExecutePackageBindingClaims = Effect.fn(
+	'local-execute-package-binding.verifyLocalExecutePackageBindingClaims',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	token: unknown
 	subject: LocalExecutePackageBindingSubject
 	now?: number
-}): Promise<{ packageId: string; entryPackageIds: Array<string> }> {
+}) {
 	const fail = () => new LocalExecutePackageBindingError()
 	const token = typeof input.token === 'string' ? input.token.trim() : ''
-	if (!token.startsWith(bindingPrefix)) throw fail()
+	if (!token.startsWith(bindingPrefix)) return yield* Effect.fail(fail())
 	const [body, signature, extra] = token.slice(bindingPrefix.length).split('.')
-	if (!body || !signature || extra !== undefined) throw fail()
-	let valid = false
-	try {
-		valid = await crypto.subtle.verify(
-			'HMAC',
-			await signingKey(input.env.SECRET_STORE_KEY),
-			base64UrlToBytes(signature),
-			new TextEncoder().encode(body),
-		)
-	} catch {
-		throw fail()
-	}
-	if (!valid) throw fail()
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(new TextDecoder().decode(base64UrlToBytes(body)))
-	} catch {
-		throw fail()
-	}
+	if (!body || !signature || extra !== undefined)
+		return yield* Effect.fail(fail())
+	const key = yield* legacy('binding.signingKey', () =>
+		signingKey(input.env.SECRET_STORE_KEY),
+	).pipe(Effect.mapError(fail))
+	const valid = yield* outbound(
+		'binding.verify',
+		() =>
+			crypto.subtle.verify(
+				'HMAC',
+				key,
+				base64UrlToBytes(signature),
+				new TextEncoder().encode(body),
+			),
+		{ timeout: 'Infinity' },
+	).pipe(Effect.mapError(fail))
+	if (!valid) return yield* Effect.fail(fail())
+	const parsed: unknown = yield* Effect.try({
+		try: () => JSON.parse(new TextDecoder().decode(base64UrlToBytes(body))),
+		catch: fail,
+	})
 	const binding = bindingPayloadSchema.safeParse(parsed)
 	if (
 		!binding.success ||
-		binding.data.exp <= (input.now ?? Date.now()) ||
+		binding.data.exp <= (input.now ?? (yield* Clock.currentTimeMillis)) ||
 		binding.data.org !== input.subject.org ||
 		binding.data.actor !== input.subject.actor
 	) {
-		throw fail()
+		return yield* Effect.fail(fail())
 	}
 	return {
 		packageId: binding.data.pkg,
 		entryPackageIds: binding.data.entries ?? [],
 	}
-}
+})

@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
 import {
 	loadPackageWasmExternalFiles,
@@ -176,11 +178,13 @@ type RewriteState = {
 	>
 }
 
-async function maybeEnsurePublishedArtifactTarget(input: {
+const maybeEnsurePublishedArtifactTarget = Effect.fn(
+	'module-graph-import-rewriting.maybeEnsurePublishedArtifactTarget',
+)(function* (input: {
 	state: RewriteState
 	specifier: string
 	loaded: LoadedKodyGraphPackage
-}): Promise<string | null> {
+}) {
 	if (!input.loaded.source.published_commit) {
 		return null
 	}
@@ -200,13 +204,16 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 	const prefetchKey = publishedBundleLoadIdentityKey(identity)
 	const artifact = input.state.prefetchedPublishedArtifacts.has(prefetchKey)
 		? input.state.prefetchedPublishedArtifacts.get(prefetchKey)
-		: await loadPublishedBundleArtifactByIdentity({
-				env: input.state.env,
-				userId: input.state.userId,
-				...identity,
-				commit: servingArtifactCommitForSource(input.loaded.source),
-			})
-	if (!artifact?.artifact) {
+		: yield* legacy('loadPublishedBundleArtifactByIdentity', () =>
+				loadPublishedBundleArtifactByIdentity({
+					env: input.state.env,
+					userId: input.state.userId,
+					...identity,
+					commit: servingArtifactCommitForSource(input.loaded.source),
+				}),
+			)
+	const published = artifact?.artifact
+	if (!artifact || !published) {
 		return null
 	}
 	// A pre-fix bundle that inlines other packages cannot be bound to one
@@ -216,10 +223,12 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 	// load sites do, and `publishedArtifactNeedsPackageBindingRebuild` logs
 	// `pre_binding_bundle_needs_republish` so the unbound bundle is visible.
 	if (
-		await publishedArtifactNeedsPackageBindingRebuild({
-			artifact: artifact.artifact,
-			sourceFiles: input.loaded.files,
-		})
+		yield* legacy('publishedArtifactNeedsPackageBindingRebuild', () =>
+			publishedArtifactNeedsPackageBindingRebuild({
+				artifact: published,
+				sourceFiles: input.loaded.files,
+			}),
+		)
 	) {
 		return null
 	}
@@ -229,23 +238,23 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 		encodePathKeyAsPath(exportName),
 	)
 	for (const [modulePath, module] of Object.entries(
-		await materializeDependencyArtifactModules({
+		yield* materializeDependencyArtifactModules({
 			artifactPrefix,
-			modules: artifact.artifact.modules,
+			modules: published.modules,
 			linkedRoot: artifactPrefix,
 		}),
 	)) {
 		input.state.files[modulePath] = module
 		input.state.moduleRoles.set(modulePath, 'published-artifact')
 	}
-	for (const dependency of artifact.artifact.dependencies) {
+	for (const dependency of published.dependencies) {
 		input.state.publishedArtifactDependencies.push(dependency)
 	}
 	input.state.publishedArtifactVersions.push(
-		`${artifact.row.id}@${artifact.artifact.createdAt}`,
+		`${artifact.row.id}@${published.createdAt}`,
 	)
 	if (
-		Object.values(artifact.artifact.modules).some(
+		Object.values(published.modules).some(
 			// Wasm attaches as-is; other typed modules need a rebundle.
 			(module) =>
 				typeof module !== 'string' &&
@@ -255,8 +264,8 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 	) {
 		input.state.hasTypedPublishedArtifactModules = true
 	}
-	return joinPath(artifactPrefix, artifact.artifact.mainModule)
-}
+	return joinPath(artifactPrefix, published.mainModule)
+})
 
 function applyReplacements(
 	source: string,
@@ -298,10 +307,9 @@ function assertReplacementsDoNotOverlap(
  * (issue #4290). Best effort: anything that fails here falls back to the
  * per-import path, which raises the real error.
  */
-async function prefetchPublishedArtifactTargets(
-	state: RewriteState,
-	specifiers: ReadonlyArray<string>,
-) {
+const prefetchPublishedArtifactTargets = Effect.fn(
+	'module-graph-import-rewriting.prefetchPublishedArtifactTargets',
+)(function* (state: RewriteState, specifiers: ReadonlyArray<string>) {
 	const identities: Array<{
 		sourceId: string
 		kind: 'importable-module'
@@ -311,72 +319,83 @@ async function prefetchPublishedArtifactTargets(
 	}> = []
 	for (const specifier of new Set(specifiers)) {
 		if (state.proxies.has(specifier)) continue
-		try {
-			const parsed = parseKodyPackageSpecifier(specifier)
-			if (parsed.packageName === state.rootPackage?.manifest.name) continue
-			assertNotSealedSecretProviderExport(parsed.exportName)
-			const loaded = await ensurePackageResolved(state, specifier)
-			if (!loaded.source.published_commit) continue
-			const exportName = normalizePackageExportKey(parsed.exportName)
-			const identity = {
-				sourceId: loaded.row.sourceId,
-				kind: 'importable-module' as const,
-				artifactName: exportName,
-				entryPoint: resolvePackageExportPath({
-					manifest: loaded.manifest,
-					exportName,
-				}),
-				commit: servingArtifactCommitForSource(loaded.source),
-			}
-			if (
-				!state.prefetchedPublishedArtifacts.has(
-					publishedBundleLoadIdentityKey(identity),
+		yield* Effect.ignore(
+			Effect.gen(function* () {
+				const parsed = yield* Effect.try(() =>
+					parseKodyPackageSpecifier(specifier),
 				)
-			) {
-				identities.push(identity)
-			}
-		} catch {
-			continue
-		}
+				if (parsed.packageName === state.rootPackage?.manifest.name) return
+				yield* Effect.try(() =>
+					assertNotSealedSecretProviderExport(parsed.exportName),
+				)
+				const loaded = yield* ensurePackageResolved(state, specifier)
+				if (!loaded.source.published_commit) return
+				const exportName = normalizePackageExportKey(parsed.exportName)
+				const identity = {
+					sourceId: loaded.row.sourceId,
+					kind: 'importable-module' as const,
+					artifactName: exportName,
+					entryPoint: yield* Effect.try(() =>
+						resolvePackageExportPath({
+							manifest: loaded.manifest,
+							exportName,
+						}),
+					),
+					commit: servingArtifactCommitForSource(loaded.source),
+				}
+				if (
+					!state.prefetchedPublishedArtifacts.has(
+						publishedBundleLoadIdentityKey(identity),
+					)
+				) {
+					identities.push(identity)
+				}
+			}),
+		)
 	}
 	if (identities.length < 2) return
-	try {
-		const loaded = await loadPublishedBundleArtifactsByIdentities({
+	const loaded = yield* legacy('loadPublishedBundleArtifactsByIdentities', () =>
+		loadPublishedBundleArtifactsByIdentities({
 			env: state.env,
 			userId: state.userId,
 			identities,
-		})
-		for (const [key, artifact] of loaded) {
-			state.prefetchedPublishedArtifacts.set(key, artifact)
-		}
-	} catch {
-		// The per-import fallback repeats these reads and surfaces any failure.
+		}),
+	).pipe(Effect.orElseSucceed(() => null))
+	if (!loaded) return
+	for (const [key, artifact] of loaded) {
+		state.prefetchedPublishedArtifacts.set(key, artifact)
 	}
-}
+})
 
-async function ensurePackageResolved(
-	state: RewriteState,
-	specifier: string,
-): Promise<LoadedKodyGraphPackage> {
-	const parsed = parseKodyPackageSpecifier(specifier)
+const ensurePackageResolved = Effect.fn(
+	'module-graph-import-rewriting.ensurePackageResolved',
+)(function* (state: RewriteState, specifier: string) {
+	const parsed = yield* Effect.try({
+		try: () => parseKodyPackageSpecifier(specifier),
+		catch: (error) => error,
+	})
 	const packageKey = parsed.packageName
 	const existing = state.packages.get(packageKey)
 	if (existing) return existing
-	const resolution = await resolveSavedPackageImport({
-		db: state.env.APP_DB,
-		userId: state.userId,
-		specifier: parsed,
-	})
+	const resolution = yield* legacy('resolveSavedPackageImport', () =>
+		resolveSavedPackageImport({
+			db: state.env.APP_DB,
+			userId: state.userId,
+			specifier: parsed,
+		}),
+	)
 	if (!resolution) {
-		throw new SavedPackageNotFoundError(parsed.packageName)
+		return yield* Effect.fail(new SavedPackageNotFoundError(parsed.packageName))
 	}
 	const { row } = resolution
-	const loaded = await loadServingPackageSourceBySourceId({
-		env: state.env,
-		baseUrl: state.baseUrl,
-		userId: state.userId,
-		sourceId: row.sourceId,
-	})
+	const loaded = yield* legacy('loadServingPackageSourceBySourceId', () =>
+		loadServingPackageSourceBySourceId({
+			env: state.env,
+			baseUrl: state.baseUrl,
+			userId: state.userId,
+			sourceId: row.sourceId,
+		}),
+	)
 	const entry: LoadedKodyGraphPackage = {
 		...loaded,
 		row,
@@ -385,23 +404,25 @@ async function ensurePackageResolved(
 	}
 	state.packages.set(packageKey, entry)
 	return entry
-}
+})
 
-async function materializePackageSourceIntoFiles(
+const materializePackageSourceIntoFiles = Effect.fn(
+	'module-graph-import-rewriting.materializePackageSourceIntoFiles',
+)(function* (
 	state: RewriteState,
 	loaded: LoadedKodyGraphPackage,
-) {
+): Effect.fn.Return<void, unknown> {
 	if (loaded.sourceMaterialized === true) return
 	for (const [filePath, content] of Object.entries(loaded.files)) {
 		const normalizedPath = normalizePackageWorkspacePath(filePath)
-		await assertNoKodyVirtualModuleReference(normalizedPath, content)
+		yield* assertNoKodyVirtualModuleReference(normalizedPath, content)
 		const targetPath = joinPath(loaded.prefix, normalizedPath)
 		state.moduleRoles.set(targetPath, 'package-source')
 		if (isTypeDeclarationFilePath(normalizedPath)) {
 			state.files[targetPath] = content
 			continue
 		}
-		state.files[targetPath] = await rewriteKodyImports({
+		state.files[targetPath] = yield* rewriteKodyImports({
 			state,
 			source: content,
 			modulePath: targetPath,
@@ -409,12 +430,11 @@ async function materializePackageSourceIntoFiles(
 		})
 	}
 	loaded.sourceMaterialized = true
-}
+})
 
-async function ensurePackageProxy(
-	state: RewriteState,
-	specifier: string,
-): Promise<string> {
+const ensurePackageProxy = Effect.fn(
+	'module-graph-import-rewriting.ensurePackageProxy',
+)(function* (state: RewriteState, specifier: string) {
 	const existing = state.proxies.get(specifier)
 	if (existing) return existing
 	const parsed = parseKodyPackageSpecifier(specifier)
@@ -450,14 +470,14 @@ async function ensurePackageProxy(
 						exportName: parsed.exportName,
 					}),
 				)
-			: await (async () => {
+			: yield* Effect.gen(function* () {
 					// Prefer a published importable artifact before rewriting the
 					// full package source (including node_modules) into the
 					// bundler VFS. Multiple heavy exports from one package
 					// otherwise stack unused source graphs beside each artifact.
-					const loaded = await ensurePackageResolved(state, specifier)
+					const loaded = yield* ensurePackageResolved(state, specifier)
 					calleePackageId = loaded.row.id
-					const publishedTarget = await maybeEnsurePublishedArtifactTarget({
+					const publishedTarget = yield* maybeEnsurePublishedArtifactTarget({
 						state,
 						specifier,
 						loaded,
@@ -473,7 +493,7 @@ async function ensurePackageProxy(
 						}
 						return publishedTarget
 					}
-					await materializePackageSourceIntoFiles(state, loaded)
+					yield* materializePackageSourceIntoFiles(state, loaded)
 					assertPublishedSourceCanRebuildWithoutInstallingDeps({
 						sourceFiles: loaded.files,
 						bundleLabel: `Saved package export "${normalizePackageExportKey(
@@ -486,7 +506,7 @@ async function ensurePackageProxy(
 						exportName: parsed.exportName,
 					})
 					return joinPath(loaded.prefix, exportPath)
-				})()
+				})
 	const proxyPath = joinPath(
 		packageImportProxyPrefix,
 		`${createPackageProxyPathSegment(specifier)}.js`,
@@ -504,7 +524,7 @@ async function ensurePackageProxy(
 					runtimeModulePath,
 				),
 				packageId: calleePackageId,
-				exportNames: await collectModuleExportNames(
+				exportNames: yield* collectModuleExportNames(
 					exportNamesSource ?? {
 						files: state.files,
 						modulePath: absoluteExportPath,
@@ -516,7 +536,7 @@ async function ensurePackageProxy(
 			})
 	state.proxies.set(specifier, proxyPath)
 	return proxyPath
-}
+})
 
 export function collectDynamicPackageImportProxyModules(
 	files: Record<string, string>,
@@ -616,10 +636,12 @@ function jsonValueTargetsKodyVirtualModule(value: unknown): boolean {
  * inspected precisely (unparseable scripts, JSONC with comments, TOML) fail
  * closed.
  */
-async function fileReachesKodyVirtualModule(filePath: string, content: string) {
+const fileReachesKodyVirtualModule = Effect.fn(
+	'module-graph-import-rewriting.fileReachesKodyVirtualModule',
+)(function* (filePath: string, content: string) {
 	if (!textMentionsKodyVirtualModule(content)) return false
 	if (bundlerScriptSourcePathPattern.test(filePath)) {
-		const specifiers = await collectBundlerResolvedSpecifiers(content, {
+		const specifiers = yield* collectBundlerResolvedSpecifiers(content, {
 			filePath,
 		})
 		return (
@@ -627,14 +649,12 @@ async function fileReachesKodyVirtualModule(filePath: string, content: string) {
 		)
 	}
 	if (/\.jsonc?$/i.test(filePath)) {
-		try {
-			return jsonValueTargetsKodyVirtualModule(JSON.parse(content))
-		} catch {
-			return true
-		}
+		return yield* Effect.try(() =>
+			jsonValueTargetsKodyVirtualModule(JSON.parse(content)),
+		).pipe(Effect.orElseSucceed(() => true))
 	}
 	return bundlerConfigSourcePathPattern.test(filePath)
-}
+})
 
 /**
  * Covers every package-authored file handed to the bundler, including
@@ -642,21 +662,24 @@ async function fileReachesKodyVirtualModule(filePath: string, content: string) {
  * `exports` / `imports` / `main` and wrangler `main` / `alias` could
  * otherwise point there).
  */
-export async function assertNoKodyVirtualModuleReference(
-	filePath: string,
-	content: string,
-) {
+export const assertNoKodyVirtualModuleReference = Effect.fn(
+	'module-graph-import-rewriting.assertNoKodyVirtualModuleReference',
+)(function* (filePath: string, content: string) {
 	if (isTypeDeclarationFilePath(filePath)) return
-	if (!(await fileReachesKodyVirtualModule(filePath, content))) return
+	if (!(yield* fileReachesKodyVirtualModule(filePath, content))) return
 	const label = bundlerScriptSourcePathPattern.test(filePath)
 		? `Package source "${filePath}"`
 		: `Package config "${filePath}"`
-	throw new Error(buildInternalKodyVirtualImportMessage(label))
-}
+	return yield* Effect.fail(
+		new Error(buildInternalKodyVirtualImportMessage(label)),
+	)
+})
 
 const packageOwnFetchName = '__kodyPackageOwnFetch'
 
-async function rewriteKodyImports(input: {
+const rewriteKodyImports = Effect.fn(
+	'module-graph-import-rewriting.rewriteKodyImports',
+)(function* (input: {
 	state: RewriteState
 	source: string
 	modulePath: string
@@ -673,7 +696,9 @@ async function rewriteKodyImports(input: {
 	// modules keep their own binding.
 	let boundFetchPrefix = ''
 	if (input.sourcePackageId && /\bfetch\b/.test(input.source)) {
-		const collisions = await collectTopLevelFetchCollisionNames(input.source)
+		const collisions = yield* legacy('collectTopLevelFetchCollisionNames', () =>
+			collectTopLevelFetchCollisionNames(input.source),
+		)
 		if (collisions && !collisions.has('fetch')) {
 			const facadePath = ensurePackageRuntimeModule(
 				input.state,
@@ -687,9 +712,8 @@ async function rewriteKodyImports(input: {
 	// Reads of fetch through the global object get the same package-bound
 	// fetch, under a name that cannot clash with the module's own `fetch`.
 	if (input.sourcePackageId && !input.source.includes(packageOwnFetchName)) {
-		const rewritten = await rewriteGlobalObjectFetchReads(
-			input.source,
-			packageOwnFetchName,
+		const rewritten = yield* legacy('rewriteGlobalObjectFetchReads', () =>
+			rewriteGlobalObjectFetchReads(input.source, packageOwnFetchName),
 		)
 		if (rewritten !== input.source) {
 			const facadePath = ensurePackageRuntimeModule(
@@ -705,7 +729,7 @@ async function rewriteKodyImports(input: {
 	const {
 		literalImports: importNodes,
 		dynamicImportExpressions: dynamicImportNodes,
-	} = await collectModuleImportNodesCached(
+	} = yield* collectModuleImportNodesCached(
 		input.state.importNodesCache,
 		input.source,
 		{
@@ -716,7 +740,7 @@ async function rewriteKodyImports(input: {
 		return boundFetchPrefix + input.source
 	}
 	if (!input.state.linkKodyPackageImports) {
-		await prefetchPublishedArtifactTargets(
+		yield* prefetchPublishedArtifactTargets(
 			input.state,
 			importNodes
 				.filter(
@@ -748,7 +772,7 @@ async function rewriteKodyImports(input: {
 		if (node.kind === 'dynamic') {
 			continue
 		}
-		const proxyPath = await ensurePackageProxy(input.state, node.specifier)
+		const proxyPath = yield* ensurePackageProxy(input.state, node.specifier)
 		replacements.push({
 			start: node.start,
 			end: node.end,
@@ -811,7 +835,7 @@ async function rewriteKodyImports(input: {
 		boundFetchPrefix +
 		(helpers.length > 0 ? `${helpers.join('\n')}\n${rewritten}` : rewritten)
 	)
-}
+})
 
 export type PreparedKodyGraph = {
 	files: Record<string, string>
@@ -839,7 +863,10 @@ export type PreparedKodyGraph = {
  * Request-scoped prepare cache keyed by entry + root package. Callers that build both module and importable-module bootstraps for
  * the same export must share one Map so prepare runs once per graph.
  */
-export type PreparedKodyGraphCache = Map<string, Promise<PreparedKodyGraph>>
+export type PreparedKodyGraphCache = Map<
+	string,
+	Effect.Effect<PreparedKodyGraph, unknown>
+>
 
 function preparedKodyGraphCacheKey(input: {
 	entryPoint: string
@@ -853,7 +880,9 @@ function preparedKodyGraphCacheKey(input: {
 	])
 }
 
-export async function prepareKodyGraphFiles(input: {
+export const prepareKodyGraphFiles = Effect.fn(
+	'module-graph-import-rewriting.prepareKodyGraphFiles',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
@@ -863,7 +892,7 @@ export async function prepareKodyGraphFiles(input: {
 	linkKodyPackageImports?: boolean
 	/** Request-scoped object; graphs sharing it share external Wasm reads. */
 	wasmExternalScope?: object
-}): Promise<PreparedKodyGraph> {
+}) {
 	const files: Record<string, string> = {
 		[runtimeModulePath]: createRuntimeModuleSource(),
 	}
@@ -895,7 +924,7 @@ export async function prepareKodyGraphFiles(input: {
 			path: input.entryPoint,
 		}) ?? normalizePackageWorkspacePath(input.entryPoint)
 	const importNodesCache: ModuleImportNodesCache = new Map()
-	const reachableRootFiles = await collectReachableSourceFilePaths({
+	const reachableRootFiles = yield* collectReachableSourceFilePaths({
 		files: graphFiles,
 		entryPoint,
 		rootPackage,
@@ -909,11 +938,13 @@ export async function prepareKodyGraphFiles(input: {
 			? input.sourceFiles
 			: {
 					...input.sourceFiles,
-					...(await loadPackageWasmExternalFiles({
-						env: input.env,
-						externals: reachableWasmExternals,
-						scope: input.wasmExternalScope ?? {},
-					})),
+					...(yield* legacy('loadPackageWasmExternalFiles', () =>
+						loadPackageWasmExternalFiles({
+							env: input.env,
+							externals: reachableWasmExternals,
+							scope: input.wasmExternalScope ?? {},
+						}),
+					)),
 				}
 	const state: RewriteState = {
 		env: input.env,
@@ -941,7 +972,7 @@ export async function prepareKodyGraphFiles(input: {
 			isBundlerRootDependencyPath(normalizedSourcePath) ||
 			reachableRootFiles.has(normalizedSourcePath)
 		) {
-			await assertNoKodyVirtualModuleReference(normalizedSourcePath, content)
+			yield* assertNoKodyVirtualModuleReference(normalizedSourcePath, content)
 		}
 		if (isBundlerRootConfigPath(normalizedSourcePath)) {
 			files[normalizedSourcePath] = content
@@ -955,7 +986,7 @@ export async function prepareKodyGraphFiles(input: {
 			files[normalizedSourcePath] =
 				bundlerScriptSourcePathPattern.test(normalizedSourcePath) &&
 				!isTypeDeclarationFilePath(normalizedSourcePath)
-					? await rewriteKodyImports({
+					? yield* rewriteKodyImports({
 							state,
 							source: content,
 							modulePath: normalizedSourcePath,
@@ -978,7 +1009,7 @@ export async function prepareKodyGraphFiles(input: {
 			files[normalizedPath] = content
 			continue
 		}
-		files[normalizedPath] = await rewriteKodyImports({
+		files[normalizedPath] = yield* rewriteKodyImports({
 			state,
 			source: content,
 			modulePath: normalizedPath,
@@ -986,7 +1017,9 @@ export async function prepareKodyGraphFiles(input: {
 		})
 	}
 	return {
-		files: (await refreshKodyRuntimeModules(files)) as Record<string, string>,
+		files: (yield* legacy('refreshKodyRuntimeModules', () =>
+			refreshKodyRuntimeModules(files),
+		)) as Record<string, string>,
 		moduleRoles,
 		packages: state.packages,
 		publishedArtifactDependencies: state.publishedArtifactDependencies,
@@ -994,22 +1027,24 @@ export async function prepareKodyGraphFiles(input: {
 		hasTypedPublishedArtifactModules: state.hasTypedPublishedArtifactModules,
 		entryPoint,
 	}
-}
+})
 
 /**
  * Prepare once per export graph within a request. Concurrent module +
  * importable-module builders for the same entry share the pending promise.
  * Failures are not cached so a retry can rebuild.
  */
-export async function getOrPrepareKodyGraphFiles(
+export const getOrPrepareKodyGraphFiles = Effect.fn(
+	'module-graph-import-rewriting.getOrPrepareKodyGraphFiles',
+)(function* (
 	input: Parameters<typeof prepareKodyGraphFiles>[0] & {
 		prepareCache?: PreparedKodyGraphCache
 	},
-): Promise<PreparedKodyGraph> {
+) {
 	const rootPackageId = input.rootPackageId?.trim() || null
 	const cache = input.prepareCache
 	if (!cache) {
-		return await prepareKodyGraphFiles(input)
+		return yield* prepareKodyGraphFiles(input)
 	}
 	const key = preparedKodyGraphCacheKey({
 		entryPoint: input.entryPoint,
@@ -1017,16 +1052,15 @@ export async function getOrPrepareKodyGraphFiles(
 		linkKodyPackageImports: input.linkKodyPackageImports,
 	})
 	const existing = cache.get(key)
-	if (existing) return await existing
-	const pending = prepareKodyGraphFiles({ ...input, wasmExternalScope: cache })
+	if (existing) return yield* existing
+	const pending = yield* Effect.cached(
+		prepareKodyGraphFiles({ ...input, wasmExternalScope: cache }).pipe(
+			Effect.onError(() => Effect.sync(() => cache.delete(key))),
+		),
+	)
 	cache.set(key, pending)
-	try {
-		return await pending
-	} catch (error) {
-		cache.delete(key)
-		throw error
-	}
-}
+	return yield* pending
+})
 
 /**
  * Fold published-artifact dependency metadata into the consumer's dependency

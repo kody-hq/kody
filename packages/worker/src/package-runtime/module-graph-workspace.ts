@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import {
 	loadPackageSourceBySourceId,
 	type LoadedPackageSource,
@@ -60,6 +62,7 @@ export function resolvePackageExportSourcePath(input: {
 export function readRootPackage(sourceFiles: Record<string, string>) {
 	const packageJson = sourceFiles[packageManifestPath]
 	if (!packageJson) return null
+	// effect-check: allow synchronous package manifest parsing
 	try {
 		return {
 			manifest: parseAuthoredPackageJson({
@@ -95,7 +98,9 @@ function resolveLocalImportPath(input: {
 	})
 }
 
-export async function collectReachableSourceFilePaths(input: {
+export const collectReachableSourceFilePaths = Effect.fn(
+	'module-graph-workspace.collectReachableSourceFilePaths',
+)(function* (input: {
 	files: Record<string, string>
 	entryPoint: string
 	rootPackage: {
@@ -128,12 +133,14 @@ export async function collectReachableSourceFilePaths(input: {
 		const source = input.files[filePath]
 		if (source == null) continue
 		reachable.add(filePath)
-		for (const node of (
-			await collectModuleImportNodesCached(input.importNodesCache, source, {
+		for (const node of (yield* collectModuleImportNodesCached(
+			input.importNodesCache,
+			source,
+			{
 				includeTypeOnly: input.includeTypeOnly,
 				filePath,
-			})
-		).literalImports) {
+			},
+		)).literalImports) {
 			if (
 				node.kind === 'static' &&
 				node.specifier.startsWith(packageSpecifierPrefix)
@@ -171,7 +178,7 @@ export async function collectReachableSourceFilePaths(input: {
 		}
 	}
 	return reachable
-}
+})
 
 export type LoadedDependencyPackage = LoadedPackageSource & {
 	row: SavedPackageRecord
@@ -203,12 +210,14 @@ function createBundleArtifactDependency(input: {
  * provenance as direct imports. Only files reachable from the imported
  * export count, so a dependency's unrelated exports never widen the set.
  */
-async function collectTransitiveKodyDependencies(input: {
+const collectTransitiveKodyDependencies = Effect.fn(
+	'module-graph-workspace.collectTransitiveKodyDependencies',
+)(function* (input: {
 	directSpecifiers: Array<string>
 	directPackageIds: ReadonlySet<string>
 	rootPackageName: string | undefined
 	loadedPackages: Map<string, LoadedDependencyPackage>
-}): Promise<Array<BundleArtifactDependency>> {
+}) {
 	const transitive = new Map<string, BundleArtifactDependency>()
 	const visitedExports = new Set<string>()
 	const pending: Array<{
@@ -250,7 +259,7 @@ async function collectTransitiveKodyDependencies(input: {
 				transitive: true,
 			})
 		}
-		const reachable = await collectReachableSourceFilePaths({
+		const reachable = yield* collectReachableSourceFilePaths({
 			files: loaded.files,
 			entryPoint: exportEntryPoint,
 			rootPackage: { manifest: loaded.manifest, prefix: '' },
@@ -260,15 +269,16 @@ async function collectTransitiveKodyDependencies(input: {
 				reachable.has(filePath),
 			),
 		)
-		for (const imported of await collectStaticKodyPackageImportsFromFiles(
-			reachableFiles,
+		for (const imported of yield* legacy(
+			'collectStaticKodyPackageImportsFromFiles',
+			() => collectStaticKodyPackageImportsFromFiles(reachableFiles),
 		)) {
 			if (imported.packageName === loaded.manifest.name) continue
 			pending.push({ specifier: imported.specifier, importer: loaded })
 		}
 	}
 	return [...transitive.values()]
-}
+})
 
 /**
  * Bundle dependency metadata for one entry point: every saved package the
@@ -276,7 +286,9 @@ async function collectTransitiveKodyDependencies(input: {
  * import (marked `transitive`). Grants for `packageStorage()`, stamp-aligned
  * secret authority, and static-call metering derive from this list.
  */
-export async function resolveKodyDependenciesForEntryPoint(input: {
+export const resolveKodyDependenciesForEntryPoint = Effect.fn(
+	'module-graph-workspace.resolveKodyDependenciesForEntryPoint',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
@@ -292,7 +304,7 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 			files: input.sourceFiles,
 			path: input.entryPoint,
 		}) ?? normalizePackageWorkspacePath(input.entryPoint)
-	const reachable = await collectReachableSourceFilePaths({
+	const reachable = yield* collectReachableSourceFilePaths({
 		files: input.sourceFiles,
 		entryPoint,
 		rootPackage,
@@ -307,8 +319,9 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 	)
 	const importedPackages = new Map<string, string>()
 	const importedSpecifiers = new Set<string>()
-	for (const imported of await collectStaticKodyPackageImportsFromFiles(
-		reachableFiles,
+	for (const imported of yield* legacy(
+		'collectStaticKodyPackageImportsFromFiles',
+		() => collectStaticKodyPackageImportsFromFiles(reachableFiles),
 	)) {
 		if (imported.packageName === rootPackage?.manifest.name) continue
 		importedPackages.set(imported.packageName, imported.specifier)
@@ -317,41 +330,52 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 	const sortedSpecifiers = [...importedPackages.values()].sort((left, right) =>
 		left.localeCompare(right),
 	)
-	const dependencies = await Promise.all(
-		sortedSpecifiers.map(async (specifier) => {
+	const dependencies = yield* Effect.forEach(
+		sortedSpecifiers,
+		Effect.fnUntraced(function* (specifier) {
 			const parsed = parseKodyPackageSpecifier(specifier)
 			const cached = input.loadedPackages?.get(parsed.packageName)
 			const resolution = cached
 				? { row: cached.row }
-				: await resolveSavedPackageImport({
-						db: input.env.APP_DB,
-						userId: input.userId,
-						specifier: parsed,
-					})
+				: yield* legacy('resolveSavedPackageImport', () =>
+						resolveSavedPackageImport({
+							db: input.env.APP_DB,
+							userId: input.userId,
+							specifier: parsed,
+						}),
+					)
 			if (!resolution) {
-				const plainRepo = await findPlainRepoPromotionHint(input.env.APP_DB, {
-					userId: input.userId,
-					packageIdOrKodyId: parsed.packageName,
-				})
+				const plainRepo = yield* legacy('findPlainRepoPromotionHint', () =>
+					findPlainRepoPromotionHint(input.env.APP_DB, {
+						userId: input.userId,
+						packageIdOrKodyId: parsed.packageName,
+					}),
+				)
 				if (plainRepo) {
-					throw new Error(
-						buildPlainRepoPromotionErrorMessage(parsed.packageName),
+					return yield* Effect.fail(
+						new Error(buildPlainRepoPromotionErrorMessage(parsed.packageName)),
 					)
 				}
-				throw new SavedPackageNotFoundError(parsed.packageName)
+				return yield* Effect.fail(
+					new SavedPackageNotFoundError(parsed.packageName),
+				)
 			}
 			const { row } = resolution
 			const loaded =
 				cached ??
-				(await loadPackageSourceBySourceId({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.userId,
-					sourceId: row.sourceId,
-				}))
+				(yield* legacy('loadPackageSourceBySourceId', () =>
+					loadPackageSourceBySourceId({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.userId,
+						sourceId: row.sourceId,
+					}),
+				))
 			if (!loaded.source.published_commit) {
-				throw new Error(
-					`Saved package "${row.name}" source "${row.sourceId}" has no published commit.`,
+				return yield* Effect.fail(
+					new Error(
+						`Saved package "${row.name}" source "${row.sourceId}" has no published commit.`,
+					),
 				)
 			}
 			return createBundleArtifactDependency({
@@ -361,9 +385,10 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 				manifest: loaded.manifest,
 			})
 		}),
+		{ concurrency: 'unbounded' },
 	)
 	const transitiveDependencies = input.loadedPackages
-		? await collectTransitiveKodyDependencies({
+		? yield* collectTransitiveKodyDependencies({
 				directSpecifiers: [...importedSpecifiers].sort((left, right) =>
 					left.localeCompare(right),
 				),
@@ -381,4 +406,4 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 			left.kodyId.localeCompare(right.kodyId) ||
 			left.sourceId.localeCompare(right.sourceId),
 	)
-}
+})

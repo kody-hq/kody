@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
@@ -36,39 +38,51 @@ import { createRelativeImportSpecifier } from './module-graph-paths.ts'
  * by computed `import(specifier)` library loads
  * ([#1750](https://github.com/kody-hq/kody/issues/1750)).
  */
-export async function resolveCurrentDynamicPackageArtifact(input: {
+export const resolveCurrentDynamicPackageArtifact = Effect.fn(
+	'module-graph-hydration.resolveCurrentDynamicPackageArtifact',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	specifier: string
 }) {
 	if (!input.userId) {
-		throw new Error(
-			`Dynamic Kody package import "${input.specifier}" requires an authenticated user.`,
+		return yield* Effect.fail(
+			new Error(
+				`Dynamic Kody package import "${input.specifier}" requires an authenticated user.`,
+			),
 		)
 	}
 	const parsed = parseKodyPackageSpecifier(input.specifier)
 	assertNotSealedSecretProviderExport(parsed.exportName)
-	const resolution = await resolveSavedPackageImport({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		specifier: parsed,
-	})
+	const resolution = yield* legacy('resolveSavedPackageImport', () =>
+		resolveSavedPackageImport({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			specifier: parsed,
+		}),
+	)
 	if (!resolution) {
-		throw new Error(
-			`Dynamic Kody package import "${input.specifier}" could not find saved package "${parsed.packageName}" in this org. To use a package from another org, communityFork it into this org and import the copy.`,
+		return yield* Effect.fail(
+			new Error(
+				`Dynamic Kody package import "${input.specifier}" could not find saved package "${parsed.packageName}" in this org. To use a package from another org, communityFork it into this org and import the copy.`,
+			),
 		)
 	}
 	const { row } = resolution
-	const loaded = await loadServingPackageSourceBySourceId({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		sourceId: row.sourceId,
-	})
+	const loaded = yield* legacy('loadServingPackageSourceBySourceId', () =>
+		loadServingPackageSourceBySourceId({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			sourceId: row.sourceId,
+		}),
+	)
 	if (!loaded.source.published_commit) {
-		throw new Error(
-			`Dynamic Kody package import "${input.specifier}" resolved saved package "${row.name}" source "${row.sourceId}", but it has no published commit.`,
+		return yield* Effect.fail(
+			new Error(
+				`Dynamic Kody package import "${input.specifier}" resolved saved package "${row.name}" source "${row.sourceId}", but it has no published commit.`,
+			),
 		)
 	}
 	const exportName = normalizePackageExportKey(parsed.exportName)
@@ -76,29 +90,36 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		manifest: loaded.manifest,
 		exportName,
 	})
-	const loadedArtifact = await loadPublishedBundleArtifactByIdentity({
-		env: input.env,
-		userId: input.userId,
-		sourceId: row.sourceId,
-		kind: 'importable-module',
-		artifactName: exportName,
-		entryPoint,
-		commit: servingArtifactCommitForSource(loaded.source),
-	})
+	const loadedArtifact = yield* legacy(
+		'loadPublishedBundleArtifactByIdentity',
+		() =>
+			loadPublishedBundleArtifactByIdentity({
+				env: input.env,
+				userId: input.userId,
+				sourceId: row.sourceId,
+				kind: 'importable-module',
+				artifactName: exportName,
+				entryPoint,
+				commit: servingArtifactCommitForSource(loaded.source),
+			}),
+	)
+	const artifact = loadedArtifact?.artifact
 	if (
-		loadedArtifact?.artifact &&
-		!(await publishedArtifactNeedsPackageBindingRebuild({
-			artifact: loadedArtifact.artifact,
-			sourceFiles: loaded.files,
-		}))
+		artifact &&
+		!(yield* legacy('publishedArtifactNeedsPackageBindingRebuild', () =>
+			publishedArtifactNeedsPackageBindingRebuild({
+				artifact,
+				sourceFiles: loaded.files,
+			}),
+		))
 	) {
-		return loadedArtifact.artifact
+		return artifact
 	}
 	assertPublishedSourceCanRebuildWithoutInstallingDeps({
 		sourceFiles: loaded.files,
 		bundleLabel: `Dynamic Kody package import "${input.specifier}"`,
 	})
-	const rebuilt = await buildKodyImportableModuleBundle({
+	const rebuilt = yield* buildKodyImportableModuleBundle({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
@@ -106,24 +127,26 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		entryPoint,
 		rootPackageId: row.id,
 	})
-	await persistPublishedBundleArtifact({
-		env: input.env,
-		userId: input.userId,
-		source: loaded.source,
-		kind: 'importable-module',
-		artifactName: exportName,
-		entryPoint,
-		mainModule: rebuilt.mainModule,
-		modules: rebuilt.modules,
-		dependencies: rebuilt.dependencies,
-		dynamicDependencies: rebuilt.dynamicDependencies,
-		packageContext: {
-			packageId: row.id,
-			kodyId: row.kodyId,
-			sourceId: row.sourceId,
-		},
-	})
-	return createPublishedBundleArtifact({
+	yield* legacy('persistPublishedBundleArtifact', () =>
+		persistPublishedBundleArtifact({
+			env: input.env,
+			userId: input.userId,
+			source: loaded.source,
+			kind: 'importable-module',
+			artifactName: exportName,
+			entryPoint,
+			mainModule: rebuilt.mainModule,
+			modules: rebuilt.modules,
+			dependencies: rebuilt.dependencies,
+			dynamicDependencies: rebuilt.dynamicDependencies,
+			packageContext: {
+				packageId: row.id,
+				kodyId: row.kodyId,
+				sourceId: row.sourceId,
+			},
+		}),
+	)
+	return yield* createPublishedBundleArtifact({
 		kind: 'importable-module',
 		artifactName: exportName,
 		sourceId: loaded.source.id,
@@ -139,7 +162,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 			sourceId: row.sourceId,
 		},
 	})
-}
+})
 
 export type HydratedKodyRuntimeModules = {
 	modules: WorkerLoaderModules
@@ -154,13 +177,17 @@ export type HydratedKodyRuntimeModules = {
 	dynamicDependencyPackageNames?: Record<string, string>
 }
 
-export async function hydrateKodyRuntimeModules(input: {
+export const hydrateKodyRuntimeModules = Effect.fn(
+	'module-graph-hydration.hydrateKodyRuntimeModules',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	modules: WorkerLoaderModules
-}): Promise<HydratedKodyRuntimeModules> {
-	const modules = await refreshKodyRuntimeModules(input.modules)
+}) {
+	const modules = yield* legacy('refreshKodyRuntimeModules', () =>
+		refreshKodyRuntimeModules(input.modules),
+	)
 	const installedArtifacts = new Map<string, string>()
 	const resolvedArtifacts = new Map<
 		string,
@@ -181,9 +208,10 @@ export async function hydrateKodyRuntimeModules(input: {
 					.filter((specifier) => !resolvedArtifacts.has(specifier)),
 			),
 		]
-		await Promise.all(
-			unresolvedSpecifiers.map(async (specifier) => {
-				const artifact = await resolveCurrentDynamicPackageArtifact({
+		yield* Effect.forEach(
+			unresolvedSpecifiers,
+			Effect.fnUntraced(function* (specifier) {
+				const artifact = yield* resolveCurrentDynamicPackageArtifact({
 					env: input.env,
 					baseUrl: input.baseUrl,
 					userId: input.userId,
@@ -197,6 +225,7 @@ export async function hydrateKodyRuntimeModules(input: {
 					artifact,
 				})
 			}),
+			{ concurrency: 'unbounded' },
 		)
 		for (const entry of dynamicImportEntries) {
 			const resolved = resolvedArtifacts.get(entry.specifier)
@@ -214,7 +243,7 @@ export async function hydrateKodyRuntimeModules(input: {
 				continue
 			}
 			const installedArtifactMainModule =
-				await installDynamicPackageArtifactModules({
+				yield* installDynamicPackageArtifactModules({
 					modules,
 					modulePath: entry.modulePath,
 					specifier: entry.specifier,
@@ -241,10 +270,12 @@ export async function hydrateKodyRuntimeModules(input: {
 					parseKodyPackageSpecifier(specifier).packageName
 			}
 			return {
-				modules: await refreshKodyRuntimeModules(modules),
+				modules: yield* legacy('refreshKodyRuntimeModules', () =>
+					refreshKodyRuntimeModules(modules),
+				),
 				dynamicDependencyPackageIds,
 				dynamicDependencyPackageNames,
 			}
 		}
 	}
-}
+})

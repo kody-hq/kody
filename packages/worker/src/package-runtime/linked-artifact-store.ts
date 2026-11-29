@@ -1,3 +1,11 @@
+// effect-edge: KV write cache accepts a Promise-returning loader
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	kv as kvCall,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { deleteKvKeysByPrefix } from '../kv-delete.ts'
 import { linkedPackageImportPrefix } from './module-graph-paths.ts'
@@ -84,26 +92,32 @@ const recentWrites = isolateCollection(
 	}),
 )
 
-async function putOnce(kv: KVNamespace, key: string, value: string) {
-	await recentWrites.getOrCreate({
-		cacheKey: key,
-		create: () => kv.put(key, value),
-	})
-}
+const putOnce = Effect.fn('linked-artifact-store.putOnce')(function* (
+	kv: KVNamespace,
+	key: string,
+	value: string,
+) {
+	yield* legacy('linkedArtifact.recentWrites.getOrCreate', () =>
+		recentWrites.getOrCreate({
+			cacheKey: key,
+			create: () =>
+				runEdge(kvCall('linkedArtifact.put', () => kv.put(key, value))),
+		}),
+	)
+})
 
 /**
  * Stores each linked artifact group of `modules` under its content hash and
  * returns the modules that stay on the artifact plus the references.
  */
-export async function storeLinkedArtifactGroups(input: {
+export const storeLinkedArtifactGroups = Effect.fn(
+	'linked-artifact-store.storeLinkedArtifactGroups',
+)(function* (input: {
 	kv: KVNamespace
 	sourceId: string
 	publishedCommit: string
 	modules: StoredModules
-}): Promise<{
-	modules: StoredModules
-	linkedArtifacts: Array<StoredLinkedArtifactReference>
-}> {
+}) {
 	const groups = new Map<string, Array<[string, unknown]>>()
 	const own: StoredModules = {}
 	for (const [modulePath, module] of Object.entries(input.modules)) {
@@ -118,22 +132,24 @@ export async function storeLinkedArtifactGroups(input: {
 	}
 	if (groups.size === 0) return { modules: own, linkedArtifacts: [] }
 	const keyPrefix = linkedArtifactCommitKvPrefix(input)
-	const linkedArtifacts = await Promise.all(
-		[...groups].map(async ([prefix, entries]) => {
+	const linkedArtifacts = yield* Effect.forEach(
+		groups,
+		Effect.fnUntraced(function* ([prefix, entries]) {
 			entries.sort(([left], [right]) =>
 				left < right ? -1 : left > right ? 1 : 0,
 			)
 			const serialized = JSON.stringify(Object.fromEntries(entries))
-			const sha256 = await sha256Hex(serialized)
-			await putOnce(input.kv, `${keyPrefix}${sha256}`, serialized)
+			const sha256 = yield* legacy('sha256Hex', () => sha256Hex(serialized))
+			yield* putOnce(input.kv, `${keyPrefix}${sha256}`, serialized)
 			return { prefix, sha256 }
 		}),
+		{ concurrency: 'unbounded' },
 	)
 	linkedArtifacts.sort((left, right) =>
 		left.prefix < right.prefix ? -1 : left.prefix > right.prefix ? 1 : 0,
 	)
 	return { modules: own, linkedArtifacts }
-}
+})
 
 function parseReferences(value: unknown) {
 	if (!Array.isArray(value)) return null
@@ -153,10 +169,9 @@ function parseReferences(value: unknown) {
  * null when a group is missing or unreadable: the artifact cannot be served.
  * A payload with no references is returned as is.
  */
-export async function restoreLinkedArtifactGroups(input: {
-	kv: KVNamespace
-	stored: unknown
-}): Promise<unknown> {
+export const restoreLinkedArtifactGroups = Effect.fn(
+	'linked-artifact-store.restoreLinkedArtifactGroups',
+)(function* (input: { kv: KVNamespace; stored: unknown }) {
 	const { stored } = input
 	if (!stored || typeof stored !== 'object') return stored
 	const artifact = stored as Record<string, unknown>
@@ -173,10 +188,13 @@ export async function restoreLinkedArtifactGroups(input: {
 		return null
 	}
 	const keyPrefix = linkedArtifactCommitKvPrefix({ sourceId, publishedCommit })
-	const groups = await Promise.all(
-		references.map((reference) =>
-			input.kv.get(`${keyPrefix}${reference.sha256}`, 'json'),
-		),
+	const groups = yield* Effect.forEach(
+		references,
+		(reference) =>
+			kvCall('linkedArtifact.get', () =>
+				input.kv.get(`${keyPrefix}${reference.sha256}`, 'json'),
+			).pipe(Effect.mapError(outboundCause)),
+		{ concurrency: 'unbounded' },
 	)
 	const restored: StoredModules = { ...(modules as StoredModules) }
 	for (const [index, group] of groups.entries()) {
@@ -196,19 +214,20 @@ export async function restoreLinkedArtifactGroups(input: {
 	}
 	const { linkedArtifacts: _linkedArtifacts, ...rest } = artifact
 	return { ...rest, modules: restored }
-}
+})
 
 /** Deletes every stored linked artifact group under `prefix`. */
-export async function deleteLinkedArtifactGroups(input: {
-	kv: KVNamespace
-	prefix: string
-}) {
+export const deleteLinkedArtifactGroups = Effect.fn(
+	'linked-artifact-store.deleteLinkedArtifactGroups',
+)(function* (input: { kv: KVNamespace; prefix: string }) {
 	if (typeof input.kv.list !== 'function') return 0
-	return await deleteKvKeysByPrefix({
-		kv: input.kv,
-		prefix: input.prefix,
-		afterPageDeleted(keys) {
-			for (const key of keys) recentWrites.delete(key)
-		},
-	})
-}
+	return yield* legacy('deleteKvKeysByPrefix', () =>
+		deleteKvKeysByPrefix({
+			kv: input.kv,
+			prefix: input.prefix,
+			afterPageDeleted(keys) {
+				for (const key of keys) recentWrites.delete(key)
+			},
+		}),
+	)
+})

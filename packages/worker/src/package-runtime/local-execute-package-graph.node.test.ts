@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { verifyLocalExecuteWasmGrant } from './local-execute-package-wasm-grant.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi, beforeEach } from 'vitest'
@@ -7,9 +8,10 @@ import {
 	moduleGraphMockModule as mockModule,
 	createSavedPackageRecord,
 } from '#worker/test-support/module-graph.ts'
-import { buildLocalExecutePackageGraph } from '#worker/test-support/local-execute-package-graph.ts'
 import {
+	buildUnsignedLocalExecutePackageGraph,
 	shouldOmitLocalExecutePreparedModule,
+	signLocalExecutePackageGraph,
 	type LocalExecutePackageGraphError,
 } from './local-execute-package-graph.ts'
 import { prepareKodyGraphFiles } from './module-graph-import-rewriting.ts'
@@ -25,6 +27,21 @@ import {
 } from './module-graph-paths.ts'
 import { linkedArtifactPrefix } from './module-graph-artifacts.ts'
 import { createRelativeImportSpecifier } from './module-graph-path-basics.ts'
+
+async function buildLocalExecutePackageGraph(
+	input: Parameters<typeof buildUnsignedLocalExecutePackageGraph>[0] & {
+		actorUserId: string | null
+	},
+) {
+	const graph = await runEdge(buildUnsignedLocalExecutePackageGraph(input))
+	return await runEdge(
+		signLocalExecutePackageGraph({
+			env: input.env,
+			graph,
+			subject: { org: input.userId, actor: input.actorUserId },
+		}),
+	)
+}
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	resolveSavedPackageRef: (...args: Array<unknown>) =>
@@ -166,11 +183,13 @@ export default async function main(params) { return greet(params.name) }`
 	// The entry code's direct imports are the run's entries, signed into
 	// every binding so CapabilityProxy reads mappings from the entry.
 	await expect(
-		verifyLocalExecutePackageBindingClaims({
-			env: graphInput.env,
-			token: graph.packageBindings['pkg-1'],
-			subject: { org: graphInput.userId, actor: graphInput.actorUserId },
-		}),
+		runEdge(
+			verifyLocalExecutePackageBindingClaims({
+				env: graphInput.env,
+				token: graph.packageBindings['pkg-1'],
+				subject: { org: graphInput.userId, actor: graphInput.actorUserId },
+			}),
+		),
 	).resolves.toEqual({ packageId: 'pkg-1', entryPackageIds: ['pkg-1'] })
 	const entry = graph.modules.find(
 		(module) => module.name === 'kody:@kentcdodds/example-package/hello',
@@ -460,16 +479,18 @@ test('prepareKodyGraphFiles records a role for every module it composes, apart f
 		}),
 	)
 
-	const prepared = await prepareKodyGraphFiles({
-		env: graphInput.env,
-		baseUrl: graphInput.baseUrl,
-		userId: graphInput.userId,
-		sourceFiles: {
-			'entry.ts': `import advance from 'kody:@kentcdodds/example-package/advance'
+	const prepared = await runEdge(
+		prepareKodyGraphFiles({
+			env: graphInput.env,
+			baseUrl: graphInput.baseUrl,
+			userId: graphInput.userId,
+			sourceFiles: {
+				'entry.ts': `import advance from 'kody:@kentcdodds/example-package/advance'
 export default async function main() { return typeof advance }`,
-		},
-		entryPoint: 'entry.ts',
-	})
+			},
+			entryPoint: 'entry.ts',
+		}),
+	)
 
 	const roles = Object.keys(prepared.files).map((modulePath) => [
 		modulePath,
@@ -1875,18 +1896,22 @@ test('buildLocalExecutePackageGraph names R2-held Wasm by sha256 with a grant fo
 	expect(wasm).toMatchObject({ sha256: emptyWasmSha256, byteSize: 8 })
 	expect(wasm?.base64).toBeUndefined()
 	expect(
-		await verifyLocalExecuteWasmGrant({
-			env: input.env,
-			token: wasm?.grant ?? null,
-			sha256: emptyWasmSha256,
-		}),
+		await runEdge(
+			verifyLocalExecuteWasmGrant({
+				env: input.env,
+				token: wasm?.grant ?? null,
+				sha256: emptyWasmSha256,
+			}),
+		),
 	).toBe(true)
 	expect(
-		await verifyLocalExecuteWasmGrant({
-			env: input.env,
-			token: wasm?.grant ?? null,
-			sha256: 'f'.repeat(64),
-		}),
+		await runEdge(
+			verifyLocalExecuteWasmGrant({
+				env: input.env,
+				token: wasm?.grant ?? null,
+				sha256: 'f'.repeat(64),
+			}),
+		),
 	).toBe(false)
 })
 

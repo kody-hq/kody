@@ -1,10 +1,11 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import {
 	describeModuleSourceParseError,
 	loadModuleSourceParser,
 	moduleSourceParserPlugins,
 	parseModuleSource,
 	type ModuleAstNode,
-	type ModuleSourceParseError,
 } from '#worker/module-source.ts'
 
 export type LiteralImportNode = {
@@ -111,10 +112,9 @@ function moduleImportNodesCacheKey(
  * `import()` expressions. Callers that need both kinds of nodes should use
  * this (or {@link collectModuleImportNodesCached}).
  */
-export async function collectModuleImportNodes(
-	source: string,
-	options?: ModuleImportScanOptions,
-): Promise<CollectedModuleImportNodes> {
+export const collectModuleImportNodes = Effect.fn(
+	'import-specifiers.collectModuleImportNodes',
+)(function* (source: string, options?: ModuleImportScanOptions) {
 	const literalImports: Array<LiteralImportNode> = []
 	const dynamicImportExpressions: Array<DynamicImportExpressionNode> = []
 
@@ -211,10 +211,17 @@ export async function collectModuleImportNodes(
 	}
 
 	// A parser that fails to load is a broken build, not unparseable source.
-	await loadModuleSourceParser()
-	try {
-		visit(await parseModuleSource(source, { filePath: options?.filePath }))
-	} catch {
+	yield* legacy('loadModuleSourceParser', () => loadModuleSourceParser())
+	const visited = yield* Effect.result(
+		legacy('parseModuleSource', () =>
+			parseModuleSource(source, { filePath: options?.filePath }),
+		).pipe(
+			Effect.flatMap((program) =>
+				Effect.try({ try: () => visit(program), catch: (error) => error }),
+			),
+		),
+	)
+	if (visited._tag === 'Failure') {
 		return { literalImports: [], dynamicImportExpressions: [] }
 	}
 
@@ -226,30 +233,31 @@ export async function collectModuleImportNodes(
 			(left, right) => left.start - right.start,
 		),
 	}
-}
+})
 
-export async function collectModuleImportNodesCached(
+export const collectModuleImportNodesCached = Effect.fn(
+	'import-specifiers.collectModuleImportNodesCached',
+)(function* (
 	cache: ModuleImportNodesCache | undefined,
 	source: string,
 	options?: ModuleImportScanOptions,
-): Promise<CollectedModuleImportNodes> {
+) {
 	if (!cache) {
-		return await collectModuleImportNodes(source, options)
+		return yield* collectModuleImportNodes(source, options)
 	}
 	const key = moduleImportNodesCacheKey(source, options)
 	const hit = cache.get(key)
 	if (hit) return hit
-	const nodes = await collectModuleImportNodes(source, options)
+	const nodes = yield* collectModuleImportNodes(source, options)
 	cache.set(key, nodes)
 	return nodes
-}
+})
 
-export async function collectLiteralImportNodes(
-	source: string,
-	options?: ModuleImportScanOptions,
-): Promise<Array<LiteralImportNode>> {
-	return (await collectModuleImportNodes(source, options)).literalImports
-}
+export const collectLiteralImportNodes = Effect.fn(
+	'import-specifiers.collectLiteralImportNodes',
+)(function* (source: string, options?: ModuleImportScanOptions) {
+	return (yield* collectModuleImportNodes(source, options)).literalImports
+})
 
 const typeOnlyWrapperNodeTypes = new Set([
 	'ParenthesizedExpression',
@@ -302,31 +310,31 @@ function readStaticSpecifierNode(wrapped: unknown): string | null {
  * are skipped. Returns null when the source does not parse, so callers can
  * fail closed instead of treating unparseable code as import-free.
  */
-export async function collectBundlerResolvedSpecifiers(
-	source: string,
-	options?: { filePath?: string | null },
-): Promise<Array<string> | null> {
-	const result = await parseBundlerResolvedSpecifiers(source, options)
+export const collectBundlerResolvedSpecifiers = Effect.fn(
+	'import-specifiers.collectBundlerResolvedSpecifiers',
+)(function* (source: string, options?: { filePath?: string | null }) {
+	const result = yield* parseBundlerResolvedSpecifiers(source, options)
 	return result.ok ? result.specifiers : null
-}
+})
 
 /**
  * {@link collectBundlerResolvedSpecifiers} with the parse error (line,
  * column, message) kept so callers can report why a module did not parse.
  */
-export async function parseBundlerResolvedSpecifiers(
-	source: string,
-	options?: { filePath?: string | null },
-): Promise<
-	| { ok: true; specifiers: Array<string> }
-	| { ok: false; error: ModuleSourceParseError }
-> {
-	await loadModuleSourceParser()
-	let program: unknown
-	try {
-		program = await parseModuleSource(source, { filePath: options?.filePath })
-	} catch (error) {
-		return { ok: false, error: describeModuleSourceParseError(error) }
+export const parseBundlerResolvedSpecifiers = Effect.fn(
+	'import-specifiers.parseBundlerResolvedSpecifiers',
+)(function* (source: string, options?: { filePath?: string | null }) {
+	yield* legacy('loadModuleSourceParser', () => loadModuleSourceParser())
+	const program = yield* Effect.result(
+		legacy('parseModuleSource', () =>
+			parseModuleSource(source, { filePath: options?.filePath }),
+		),
+	)
+	if (program._tag === 'Failure') {
+		return {
+			ok: false as const,
+			error: describeModuleSourceParseError(program.failure),
+		}
 	}
 	const specifiers: Array<string> = []
 	const remember = (node: unknown) => {
@@ -381,24 +389,23 @@ export async function parseBundlerResolvedSpecifiers(
 			if (value != null && typeof value === 'object') visit(value)
 		}
 	}
-	visit(program)
-	return { ok: true, specifiers }
-}
+	visit(program.success)
+	return { ok: true as const, specifiers }
+})
 
-export async function collectLiteralImportSpecifiers(
-	source: string,
-	options?: ModuleImportScanOptions,
-): Promise<Array<string>> {
-	return (await collectLiteralImportNodes(source, options)).map(
+export const collectLiteralImportSpecifiers = Effect.fn(
+	'import-specifiers.collectLiteralImportSpecifiers',
+)(function* (source: string, options?: ModuleImportScanOptions) {
+	return (yield* collectLiteralImportNodes(source, options)).map(
 		(node) => node.specifier,
 	)
-}
+})
 
-export async function collectDynamicImportExpressionNodes(
-	source: string,
-): Promise<Array<DynamicImportExpressionNode>> {
-	return (await collectModuleImportNodes(source)).dynamicImportExpressions
-}
+export const collectDynamicImportExpressionNodes = Effect.fn(
+	'import-specifiers.collectDynamicImportExpressionNodes',
+)(function* (source: string) {
+	return (yield* collectModuleImportNodes(source)).dynamicImportExpressions
+})
 
 export function isBarePackageImportSpecifier(specifier: string) {
 	if (

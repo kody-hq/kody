@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as ModuleGraphWorkspace from './module-graph-workspace.ts'
@@ -43,11 +44,11 @@ vi.mock('./module-graph-workspace.ts', async () => {
 	)
 	return {
 		...actual,
-		collectReachableSourceFilePaths: async (
+		collectReachableSourceFilePaths: (
 			...args: Parameters<typeof actual.collectReachableSourceFilePaths>
 		) => {
 			collectReachableCalls.count += 1
-			return await actual.collectReachableSourceFilePaths(...args)
+			return actual.collectReachableSourceFilePaths(...args)
 		},
 	}
 })
@@ -91,8 +92,8 @@ test('module and importable-module builders share one prepare per export graph',
 	}
 
 	const [moduleBundle, importableBundle] = await Promise.all([
-		buildKodyModuleBundle(sharedInput),
-		buildKodyImportableModuleBundle(sharedInput),
+		runEdge(buildKodyModuleBundle(sharedInput)),
+		runEdge(buildKodyImportableModuleBundle(sharedInput)),
 	])
 
 	expect(collectReachableCalls.count).toBe(1)
@@ -104,11 +105,13 @@ test('module and importable-module builders share one prepare per export graph',
 	// Without a shared cache, each bootstrap still prepares independently.
 	collectReachableCalls.count = 0
 	await Promise.all([
-		buildKodyModuleBundle({ ...sharedInput, prepareCache: undefined }),
-		buildKodyImportableModuleBundle({
-			...sharedInput,
-			prepareCache: undefined,
-		}),
+		runEdge(buildKodyModuleBundle({ ...sharedInput, prepareCache: undefined })),
+		runEdge(
+			buildKodyImportableModuleBundle({
+				...sharedInput,
+				prepareCache: undefined,
+			}),
+		),
 	])
 	expect(collectReachableCalls.count).toBe(2)
 })

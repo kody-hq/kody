@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import * as moduleSource from '#worker/module-source.ts'
 import {
@@ -10,18 +11,20 @@ import {
 import { collectStaticKodyPackageImportsFromFiles } from './static-kody-imports.ts'
 
 test('collectLiteralImportSpecifiers ignores type-only import and export sources', async () => {
-	const specifiers = await collectLiteralImportSpecifiers(
-		[
-			'import type { Config } from "kody:@kentcdodds/types/config"',
-			'import helper from "kody:@kentcdodds/helper/run"',
-			'export { type Result } from "kody:@kentcdodds/types/result"',
-			'export { run, type RunInput } from "kody:@kentcdodds/runner"',
-			'export type { Other } from "kody:@kentcdodds/types/other"',
-			'export * from "kody:@kentcdodds/all"',
-			'const dynamic = import("kody:@kentcdodds/dynamic")',
-			'void dynamic',
-			'void helper',
-		].join('\n'),
+	const specifiers = await runEdge(
+		collectLiteralImportSpecifiers(
+			[
+				'import type { Config } from "kody:@kentcdodds/types/config"',
+				'import helper from "kody:@kentcdodds/helper/run"',
+				'export { type Result } from "kody:@kentcdodds/types/result"',
+				'export { run, type RunInput } from "kody:@kentcdodds/runner"',
+				'export type { Other } from "kody:@kentcdodds/types/other"',
+				'export * from "kody:@kentcdodds/all"',
+				'const dynamic = import("kody:@kentcdodds/dynamic")',
+				'void dynamic',
+				'void helper',
+			].join('\n'),
+		),
 	)
 
 	expect(specifiers).toEqual([
@@ -33,13 +36,15 @@ test('collectLiteralImportSpecifiers ignores type-only import and export sources
 })
 
 test('collectLiteralImportSpecifiers includes declarations and TS import types when requested', async () => {
-	const specifiers = await collectLiteralImportSpecifiers(
-		[
-			'import type { Config } from "kody:@kentcdodds/types/config"',
-			'export type { Other } from "kody:@kentcdodds/types/other"',
-			'type Detail = import("kody:@kentcdodds/types/detail").Detail',
-		].join('\n'),
-		{ includeTypeOnly: true },
+	const specifiers = await runEdge(
+		collectLiteralImportSpecifiers(
+			[
+				'import type { Config } from "kody:@kentcdodds/types/config"',
+				'export type { Other } from "kody:@kentcdodds/types/other"',
+				'type Detail = import("kody:@kentcdodds/types/detail").Detail',
+			].join('\n'),
+			{ includeTypeOnly: true },
+		),
 	)
 
 	expect(specifiers).toEqual([
@@ -58,7 +63,7 @@ test('collectModuleImportNodes parses once for literal and dynamic import sites'
 	const parseSpy = vi.spyOn(moduleSource, 'parseModuleSource')
 	parseSpy.mockClear()
 
-	const nodes = await collectModuleImportNodes(source)
+	const nodes = await runEdge(collectModuleImportNodes(source))
 	expect(parseSpy).toHaveBeenCalledTimes(1)
 	expect(nodes.literalImports.map((node) => node.specifier)).toEqual([
 		'./helper.ts',
@@ -70,8 +75,10 @@ test('collectModuleImportNodes parses once for literal and dynamic import sites'
 	)
 
 	// Legacy helpers stay compatible with the combined collector.
-	expect(await collectLiteralImportNodes(source)).toEqual(nodes.literalImports)
-	expect(await collectDynamicImportExpressionNodes(source)).toEqual(
+	expect(await runEdge(collectLiteralImportNodes(source))).toEqual(
+		nodes.literalImports,
+	)
+	expect(await runEdge(collectDynamicImportExpressionNodes(source))).toEqual(
 		nodes.dynamicImportExpressions,
 	)
 	parseSpy.mockRestore()
@@ -93,17 +100,21 @@ test('dynamic import() with TS assertion or static template stays literal', asyn
 		},
 	]
 	for (const { source, specifier } of cases) {
-		const nodes = await collectDynamicImportExpressionNodes(source)
+		const nodes = await runEdge(collectDynamicImportExpressionNodes(source))
 		expect(nodes, source).toHaveLength(1)
 		expect(nodes[0]?.literalSpecifier, source).toBe(specifier)
 		expect(
-			(await collectLiteralImportNodes(source)).map((node) => node.specifier),
+			(await runEdge(collectLiteralImportNodes(source))).map(
+				(node) => node.specifier,
+			),
 			source,
 		).toEqual([specifier])
 	}
 
-	const computed = await collectDynamicImportExpressionNodes(
-		'await import(subscriber.importSpecifier)',
+	const computed = await runEdge(
+		collectDynamicImportExpressionNodes(
+			'await import(subscriber.importSpecifier)',
+		),
 	)
 	expect(computed).toHaveLength(1)
 	expect(computed[0]?.literalSpecifier).toBeNull()
@@ -117,19 +128,25 @@ const genericArrowWithImports = [
 
 test('import scans pick the parser by file extension', async () => {
 	expect(
-		await collectLiteralImportSpecifiers(genericArrowWithImports, {
-			filePath: 'src/app.ts',
-		}),
+		await runEdge(
+			collectLiteralImportSpecifiers(genericArrowWithImports, {
+				filePath: 'src/app.ts',
+			}),
+		),
 	).toEqual(['kody:@kentcdodds/helper/run'])
 	expect(
-		await parseBundlerResolvedSpecifiers(genericArrowWithImports, {
-			filePath: 'src/app.ts',
-		}),
+		await runEdge(
+			parseBundlerResolvedSpecifiers(genericArrowWithImports, {
+				filePath: 'src/app.ts',
+			}),
+		),
 	).toEqual({ ok: true, specifiers: ['kody:@kentcdodds/helper/run'] })
 	expect(
-		await parseBundlerResolvedSpecifiers(genericArrowWithImports, {
-			filePath: 'src/app.tsx',
-		}),
+		await runEdge(
+			parseBundlerResolvedSpecifiers(genericArrowWithImports, {
+				filePath: 'src/app.tsx',
+			}),
+		),
 	).toEqual({
 		ok: false,
 		error: {

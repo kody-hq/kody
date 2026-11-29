@@ -1,3 +1,11 @@
+// effect-edge: request permission callback must resolve under the request's async context
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 /**
  * Hosted execute bundling without risking the calling isolate.
  *
@@ -60,29 +68,33 @@ type IsolatedExecuteBundleStub = {
  * True when bundling loads code Kody does not ship in the runtime: a saved
  * package or an npm package. `kody:runtime` and relative imports cost nothing.
  */
-async function importsPackages(code: string) {
-	if (!code.includes('import') && !code.includes('from')) return false
-	return (await collectLiteralImportSpecifiers(code)).some(
-		(specifier) =>
-			specifier.startsWith(packageSpecifierPrefix) ||
-			getBarePackageNameFromSpecifier(specifier) != null,
-	)
-}
+const importsPackages = Effect.fn('isolated-execute-bundle.importsPackages')(
+	function* (code: string) {
+		if (!code.includes('import') && !code.includes('from')) return false
+		return (yield* collectLiteralImportSpecifiers(code)).some(
+			(specifier) =>
+				specifier.startsWith(packageSpecifierPrefix) ||
+				getBarePackageNameFromSpecifier(specifier) != null,
+		)
+	},
+)
 
 /**
  * Bundle an ad hoc execute module. A module with no package imports is built
  * here; any other module is bundled in a throwaway isolate.
  */
-export async function buildExecuteModuleBundle(input: {
+export const buildExecuteModuleBundle = Effect.fn(
+	'isolated-execute-bundle.buildExecuteModuleBundle',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
 	code: string
 	sourceFiles: Record<string, string>
 	request: RequestContext | null
-}): Promise<RuntimeBundle> {
-	if (!(await importsPackages(input.code))) {
-		return await buildAdHocExecuteBundle(input.env, input)
+}) {
+	if (!(yield* importsPackages(input.code))) {
+		return yield* buildAdHocExecuteBundle(input.env, input)
 	}
 	// One org-namespaced instance per source keeps the build out of the
 	// calling isolate, and a repeat of the same module reaches the instance
@@ -90,70 +102,79 @@ export async function buildExecuteModuleBundle(input: {
 	// every call in a cold isolate). The instance never touches its storage.
 	const stub = input.env.REPO_SESSION.get(
 		input.env.REPO_SESSION.idFromName(
-			await isolatedExecuteBundleInstanceName(input.userId, input.sourceFiles),
+			yield* isolatedExecuteBundleInstanceName(input.userId, input.sourceFiles),
 		),
 	) as unknown as IsolatedExecuteBundleStub
-	let outcome: IsolatedExecuteBundleOutcome
-	try {
-		outcome = await stub.buildIsolatedExecuteBundle({
-			userId: input.userId,
-			baseUrl: input.baseUrl,
-			sourceFiles: input.sourceFiles,
-			request: input.request,
-		})
-	} catch (error) {
+	const result = yield* Effect.result(
+		durableObject('repoSession.buildIsolatedExecuteBundle', () =>
+			stub.buildIsolatedExecuteBundle({
+				userId: input.userId,
+				baseUrl: input.baseUrl,
+				sourceFiles: input.sourceFiles,
+				request: input.request,
+			}),
+		),
+	)
+	if (result._tag === 'Failure') {
+		const error = outboundCause(result.failure)
 		if (
 			errorCauseChainIncludes(
 				error,
 				isDurableObjectIsolateResourceLimitResetMessage,
 			)
 		) {
-			throw new ExecuteBundleResourceLimitError({ cause: error })
+			return yield* Effect.fail(
+				new ExecuteBundleResourceLimitError({ cause: error }),
+			)
 		}
-		throw error
+		return yield* Effect.fail(error)
 	}
+	const outcome = result.success
 	if (outcome.ok) return outcome.bundle
 	const error = outcome.callerError
 		? new McpCallerError(outcome.message)
 		: new Error(outcome.message)
 	error.name = outcome.name
-	throw error
-}
+	return yield* Effect.fail(error)
+})
 
 /** `RepoSession` name for one org's build of one set of source files. */
-export async function isolatedExecuteBundleInstanceName(
-	userId: OwnerId,
-	sourceFiles: Record<string, string>,
-) {
+export const isolatedExecuteBundleInstanceName = Effect.fn(
+	'isolated-execute-bundle.isolatedExecuteBundleInstanceName',
+)(function* (userId: OwnerId, sourceFiles: Record<string, string>) {
 	const files = Object.keys(sourceFiles)
 		.sort()
 		.map((path) => [path, sourceFiles[path]])
-	return `isolated-execute-bundle-${userId}-${await sha256Hex(JSON.stringify(files))}`
-}
+	return `isolated-execute-bundle-${userId}-${yield* legacy('sha256Hex', () => sha256Hex(JSON.stringify(files)))}`
+})
 
 /** The isolate side of {@link buildExecuteModuleBundle}. Runs in `RepoSession`. */
-export async function runIsolatedExecuteBundleBuild(
-	env: Env,
-	request: IsolatedExecuteBundleRequest,
-): Promise<IsolatedExecuteBundleOutcome> {
-	try {
-		const bundle = await runWithRequestPermissions(
-			{ env, request: request.request },
-			() => buildAdHocExecuteBundle(env, request),
-		)
-		return { ok: true, bundle }
-	} catch (error) {
+export const runIsolatedExecuteBundleBuild = Effect.fn(
+	'isolated-execute-bundle.runIsolatedExecuteBundleBuild',
+)(function* (env: Env, request: IsolatedExecuteBundleRequest) {
+	const result = yield* Effect.result(
+		legacy('runWithRequestPermissions', () =>
+			runWithRequestPermissions({ env, request: request.request }, () =>
+				runEdge(buildAdHocExecuteBundle(env, request)),
+			),
+		),
+	)
+	if (result._tag === 'Failure') {
+		const error = result.failure
 		// Error classes do not survive the RPC boundary; carry what callers read.
 		return {
-			ok: false,
+			ok: false as const,
 			name: error instanceof Error ? error.name : 'Error',
 			message: getErrorMessage(error),
 			callerError: isMcpCallerError(error),
 		}
 	}
-}
+	return { ok: true as const, bundle: result.success }
+})
 
-async function buildAdHocExecuteBundle(
+const buildAdHocExecuteBundle = Effect.fn(
+	'isolated-execute-bundle.buildAdHocExecuteBundle',
+)(function* (
 	env: Env,
 	input: {
 		userId: OwnerId
@@ -161,7 +182,7 @@ async function buildAdHocExecuteBundle(
 		sourceFiles: Record<string, string>
 	},
 ) {
-	return await buildKodyModuleBundle({
+	return yield* buildKodyModuleBundle({
 		env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
@@ -171,4 +192,4 @@ async function buildAdHocExecuteBundle(
 		bundleContext: 'ad-hoc-execute',
 		attachPublishedArtifacts: true,
 	})
-}
+})

@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
@@ -29,7 +31,9 @@ vi.mock('./local-execute-package-graph.ts', async () => {
 	return {
 		...actual,
 		buildUnsignedLocalExecutePackageGraph: (...args: Array<unknown>) =>
-			mocks.buildUnsigned(...args),
+			legacy<UnsignedLocalExecutePackageGraph>('test.buildUnsigned', () =>
+				mocks.buildUnsigned(...args),
+			),
 	}
 })
 
@@ -141,9 +145,8 @@ function createEnv(
 						const cloned = structuredClone(input)
 						return isolate
 							? await isolate(cloned)
-							: await runIsolatedLocalExecutePackageGraphBuild(
-									isolateEnv,
-									cloned,
+							: await runEdge(
+									runIsolatedLocalExecutePackageGraphBuild(isolateEnv, cloned),
 								)
 					},
 				}
@@ -160,14 +163,16 @@ function createEnv(
 }
 
 function serve(env: Env, code: string, actorUserId: string | null = 'actor-1') {
-	return serveLocalExecutePackageGraph({
-		env,
-		baseUrl,
-		userId,
-		actorUserId,
-		code,
-		request: null,
-	})
+	return runEdge(
+		serveLocalExecutePackageGraph({
+			env,
+			baseUrl,
+			userId,
+			actorUserId,
+			code,
+			request: null,
+		}),
+	)
 }
 
 beforeEach(() => {
@@ -320,7 +325,7 @@ export default async () => small()`
 			await hugeStarted
 			throw new Error(durableObjectIsolateMemoryResetMessage)
 		}
-		return await runIsolatedLocalExecutePackageGraphBuild(env, input)
+		return await runEdge(runIsolatedLocalExecutePackageGraphBuild(env, input))
 	})
 
 	const huge = serve(env, hugeCode)

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 
 vi.mock('#worker/module-source.ts', async (importOriginal) => ({
@@ -12,10 +13,10 @@ const { collectBundlerResolvedSpecifiers, collectModuleImportNodes } =
 
 test('a parser that fails to load is an error, not a module with no imports', async () => {
 	const source = 'import list from "kody:@them/notes/list"\nexport default list'
-	await expect(collectModuleImportNodes(source)).rejects.toThrow(
+	await expect(runEdge(collectModuleImportNodes(source))).rejects.toThrow(
 		/module-source-parser/,
 	)
-	await expect(collectBundlerResolvedSpecifiers(source)).rejects.toThrow(
-		/module-source-parser/,
-	)
+	await expect(
+		runEdge(collectBundlerResolvedSpecifiers(source)),
+	).rejects.toThrow(/module-source-parser/)
 })

@@ -1,3 +1,13 @@
+// effect-edge: request permission callback must resolve under the request's async context
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	durableObject,
+	kv,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 /**
  * `POST /v1/local-execute/package-graph` without risking the API isolate.
  *
@@ -39,7 +49,6 @@ import {
 	emptyUnsignedLocalExecutePackageGraph,
 	LocalExecutePackageGraphError,
 	signLocalExecutePackageGraph,
-	type LocalExecutePackageGraph,
 	type UnsignedLocalExecutePackageGraph,
 } from './local-execute-package-graph.ts'
 import {
@@ -111,40 +120,42 @@ type IsolatedLocalExecutePackageGraphStub = {
  * throwaway isolate. Call inside the request's permission scope
  * (`runWithRequestPermissions`) so direct imports are access-checked here.
  */
-export async function serveLocalExecutePackageGraph(input: {
+export const serveLocalExecutePackageGraph = Effect.fn(
+	'isolated-local-execute-package-graph.serveLocalExecutePackageGraph',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
 	actorUserId: string | null
 	code: string
 	request: RequestContext | null
-}): Promise<LocalExecutePackageGraph> {
+}) {
 	const { env } = input
 	const subject = { org: input.userId, actor: input.actorUserId }
-	const imports = await collectLocalExecutePackageGraphImports(input.code)
+	const imports = yield* collectLocalExecutePackageGraphImports(input.code)
 	if (imports.length === 0) {
-		return await signLocalExecutePackageGraph({
+		return yield* signLocalExecutePackageGraph({
 			env,
 			graph: emptyUnsignedLocalExecutePackageGraph,
 			subject,
 		})
 	}
 
-	const cache = await resolvePackageGraphCacheKey({
+	const cache = yield* resolvePackageGraphCacheKey({
 		env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
 		imports,
 	})
 	if (cache) {
-		const cached = await readCachedPackageGraph(env, cache.key)
+		const cached = yield* readCachedPackageGraph(env, cache.key)
 		if (cached) {
 			console.info('local-execute package graph cache hit', {
 				userId: input.userId,
 				imports: imports.length,
 				modules: cached.modules.length,
 			})
-			return await signAllowedPackageGraph(env, cached, subject)
+			return yield* signAllowedPackageGraph(env, cached, subject)
 		}
 	}
 
@@ -153,18 +164,20 @@ export async function serveLocalExecutePackageGraph(input: {
 		imports: imports.length,
 		cacheable: cache != null,
 	})
-	const graph = await buildInThrowawayIsolate(env, {
+	const graph = yield* buildInThrowawayIsolate(env, {
 		userId: input.userId,
 		baseUrl: input.baseUrl,
 		code: input.code,
 		request: input.request,
 	})
-	if (cache) await cachePackageGraph(env, cache, graph)
-	return await signAllowedPackageGraph(env, graph, subject)
-}
+	if (cache) yield* cachePackageGraph(env, cache, graph)
+	return yield* signAllowedPackageGraph(env, graph, subject)
+})
 
 /** Checks the denylist on every request, cached graph or not, then signs. */
-async function signAllowedPackageGraph(
+const signAllowedPackageGraph = Effect.fn(
+	'isolated-local-execute-package-graph.signAllowedPackageGraph',
+)(function* (
 	env: Env,
 	graph: UnsignedLocalExecutePackageGraph,
 	subject: { org: string; actor: string | null },
@@ -173,17 +186,21 @@ async function signAllowedPackageGraph(
 		module.wasm ? [module.wasm.sha256] : [],
 	)
 	if (wasmShas.length > 0) {
-		const denied = await loadPackageWasmDeniedSha256s(env)
+		const denied = yield* legacy('loadPackageWasmDeniedSha256s', () =>
+			loadPackageWasmDeniedSha256s(env),
+		)
 		const blocked = wasmShas.find((sha256) => denied.has(sha256))
 		if (blocked) {
-			throw new LocalExecutePackageGraphError(
-				'package_wasm_blocked',
-				`WebAssembly module ${blocked} in this package graph is blocked.`,
+			return yield* Effect.fail(
+				new LocalExecutePackageGraphError(
+					'package_wasm_blocked',
+					`WebAssembly module ${blocked} in this package graph is blocked.`,
+				),
 			)
 		}
 	}
-	return await signLocalExecutePackageGraph({ env, graph, subject })
-}
+	return yield* signLocalExecutePackageGraph({ env, graph, subject })
+})
 
 /**
  * Content address for the unsigned graph: org, base URL (baked into
@@ -194,38 +211,50 @@ async function signAllowedPackageGraph(
  * not resolve. Null when a package has no served commit yet; the build then
  * reports why.
  */
-async function resolvePackageGraphCacheKey(input: {
+const resolvePackageGraphCacheKey = Effect.fn(
+	'isolated-local-execute-package-graph.resolvePackageGraphCacheKey',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
 	imports: ReadonlyArray<string>
-}): Promise<{ key: string; packageIds: Array<string> } | null> {
+}) {
 	const parts: Array<
 		[string, string, string, string, Array<[string, string, string]>]
 	> = []
 	for (const specifier of input.imports) {
-		const resolved = await resolveSavedPackageImport({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			specifier,
-		})
+		const resolved = yield* legacy('resolveSavedPackageImport', () =>
+			resolveSavedPackageImport({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				specifier,
+			}),
+		)
 		if (!resolved) {
-			throw new LocalExecutePackageGraphError(
-				'package_import_unresolved',
-				`Could not resolve saved package import ${specifier} for local execute: no saved package named ${parseKodyPackageSpecifier(specifier).packageName} in this org.`,
+			return yield* Effect.fail(
+				new LocalExecutePackageGraphError(
+					'package_import_unresolved',
+					`Could not resolve saved package import ${specifier} for local execute: no saved package named ${parseKodyPackageSpecifier(specifier).packageName} in this org.`,
+				),
 			)
 		}
-		const source = await loadPackageSourceRowForUser({
-			env: input.env,
-			userId: input.userId,
-			sourceId: resolved.row.sourceId,
-		})
+		const source = yield* legacy('loadPackageSourceRowForUser', () =>
+			loadPackageSourceRowForUser({
+				env: input.env,
+				userId: input.userId,
+				sourceId: resolved.row.sourceId,
+			}),
+		)
 		const commit = servingCommitForSource(source)
 		if (!commit) return null
-		const artifacts = await listPublishedBundleArtifactsBySourceId(
-			input.env.APP_DB,
-			resolved.row.userId,
-			resolved.row.sourceId,
+		const artifacts = yield* legacy(
+			'listPublishedBundleArtifactsBySourceId',
+			() =>
+				listPublishedBundleArtifactsBySourceId(
+					input.env.APP_DB,
+					resolved.row.userId,
+					resolved.row.sourceId,
+				),
 		)
 		parts.push([
 			specifier,
@@ -242,37 +271,45 @@ async function resolvePackageGraphCacheKey(input: {
 		])
 	}
 	parts.sort(([left], [right]) => left.localeCompare(right))
-	const digest = await sha256Hex(
-		JSON.stringify({
-			version: cacheKeyVersion,
-			workerVersion: input.env.CF_VERSION_METADATA?.id ?? null,
-			userId: input.userId,
-			baseUrl: input.baseUrl,
-			packages: parts,
-		}),
+	const digest = yield* legacy('sha256Hex', () =>
+		sha256Hex(
+			JSON.stringify({
+				version: cacheKeyVersion,
+				workerVersion: input.env.CF_VERSION_METADATA?.id ?? null,
+				userId: input.userId,
+				baseUrl: input.baseUrl,
+				packages: parts,
+			}),
+		),
 	)
 	return {
 		key: `${cacheKeyPrefix}${digest}`,
 		packageIds: [...new Set(parts.map(([, packageId]) => packageId))],
 	}
-}
+})
 
-async function readCachedPackageGraph(env: Env, key: string) {
-	const bytes = await env.BUNDLE_ARTIFACTS_KV.get(key, 'arrayBuffer')
-	if (bytes == null) return null
-	const stored: unknown = await new Response(
-		new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
+const readCachedPackageGraph = Effect.fn(
+	'isolated-local-execute-package-graph.readCachedPackageGraph',
+)(function* (env: Env, key: string) {
+	const bytes = yield* kv('packageGraph.cache.get', () =>
+		env.BUNDLE_ARTIFACTS_KV.get(key, 'arrayBuffer'),
 	)
-		.json()
-		.catch(() => null)
+	if (bytes == null) return null
+	const stored: unknown = yield* outbound(
+		'packageGraph.cache.decompress',
+		() =>
+			new Response(
+				new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
+			).json(),
+		{ timeout: 'Infinity' },
+	).pipe(Effect.orElseSucceed(() => null))
 	const parsed = unsignedGraphSchema.safeParse(stored)
 	return parsed.success ? parsed.data : null
-}
+})
 
-async function buildInThrowawayIsolate(
-	env: Env,
-	request: IsolatedLocalExecutePackageGraphRequest,
-): Promise<UnsignedLocalExecutePackageGraph> {
+const buildInThrowawayIsolate = Effect.fn(
+	'isolated-local-execute-package-graph.buildInThrowawayIsolate',
+)(function* (env: Env, request: IsolatedLocalExecutePackageGraphRequest) {
 	// A fresh, org-namespaced id per build puts it in its own isolate, never
 	// the API isolate. The instance never touches its storage.
 	const stub = env.REPO_SESSION.get(
@@ -280,32 +317,40 @@ async function buildInThrowawayIsolate(
 			`isolated-package-graph-${request.userId}-${crypto.randomUUID()}`,
 		),
 	) as unknown as IsolatedLocalExecutePackageGraphStub
-	let outcome: IsolatedLocalExecutePackageGraphOutcome
-	try {
-		outcome = await stub.buildIsolatedLocalExecutePackageGraph(request)
-	} catch (error) {
+	const result = yield* Effect.result(
+		durableObject('repoSession.buildIsolatedLocalExecutePackageGraph', () =>
+			stub.buildIsolatedLocalExecutePackageGraph(request),
+		),
+	)
+	if (result._tag === 'Failure') {
+		const error = outboundCause(result.failure)
 		if (
 			errorCauseChainIncludes(
 				error,
 				isDurableObjectIsolateResourceLimitResetMessage,
 			)
 		) {
-			throw new LocalExecutePackageGraphError(
-				'package_graph_resource_limit',
-				packageGraphResourceLimitMessage(
-					await collectLocalExecutePackageGraphImports(request.code),
+			return yield* Effect.fail(
+				new LocalExecutePackageGraphError(
+					'package_graph_resource_limit',
+					packageGraphResourceLimitMessage(
+						yield* collectLocalExecutePackageGraphImports(request.code),
+					),
+					{ cause: error },
 				),
-				{ cause: error },
 			)
 		}
-		throw error
+		return yield* Effect.fail(error)
 	}
+	const outcome = result.success
 	if (outcome.ok) return outcome.graph
 	if (outcome.kind === 'authorization') {
-		throw new AuthorizationError(outcome.error)
+		return yield* Effect.fail(new AuthorizationError(outcome.error))
 	}
-	throw new LocalExecutePackageGraphError(outcome.code, outcome.message)
-}
+	return yield* Effect.fail(
+		new LocalExecutePackageGraphError(outcome.code, outcome.message),
+	)
+})
 
 /** Caller-facing copy when one isolated graph build hits its limits. */
 export function packageGraphResourceLimitMessage(
@@ -314,6 +359,7 @@ export function packageGraphResourceLimitMessage(
 	const packageNames = [
 		...new Set(
 			imports.map((specifier) => {
+				// effect-check: allow synchronous specifier fallback
 				try {
 					return parseKodyPackageSpecifier(specifier).packageName
 				} catch {
@@ -339,35 +385,37 @@ export function packageGraphResourceLimitMessage(
  * The isolate side of {@link serveLocalExecutePackageGraph}: build the
  * unsigned graph under the caller's permissions. Runs in `RepoSession`.
  */
-export async function runIsolatedLocalExecutePackageGraphBuild(
-	env: Env,
-	request: IsolatedLocalExecutePackageGraphRequest,
-): Promise<IsolatedLocalExecutePackageGraphOutcome> {
-	let graph: UnsignedLocalExecutePackageGraph
-	try {
-		graph = await runWithRequestPermissions(
-			{ env, request: request.request },
-			() =>
-				buildUnsignedLocalExecutePackageGraph({
-					env,
-					baseUrl: request.baseUrl,
-					userId: request.userId,
-					code: request.code,
-				}),
-		)
-	} catch (error) {
+export const runIsolatedLocalExecutePackageGraphBuild = Effect.fn(
+	'isolated-local-execute-package-graph.runIsolatedLocalExecutePackageGraphBuild',
+)(function* (env: Env, request: IsolatedLocalExecutePackageGraphRequest) {
+	const result = yield* Effect.result(
+		legacy('runWithRequestPermissions', () =>
+			runWithRequestPermissions({ env, request: request.request }, () =>
+				runEdge(
+					buildUnsignedLocalExecutePackageGraph({
+						env,
+						baseUrl: request.baseUrl,
+						userId: request.userId,
+						code: request.code,
+					}),
+				),
+			),
+		),
+	)
+	if (result._tag === 'Failure') {
+		const error = result.failure
 		if (error instanceof LocalExecutePackageGraphError) {
 			return {
-				ok: false,
-				kind: 'graph',
+				ok: false as const,
+				kind: 'graph' as const,
 				code: error.code,
 				message: error.message,
 			}
 		}
 		if (error instanceof AuthorizationError) {
 			return {
-				ok: false,
-				kind: 'authorization',
+				ok: false as const,
+				kind: 'authorization' as const,
 				error: {
 					code: error.code,
 					permission: error.permission,
@@ -378,12 +426,14 @@ export async function runIsolatedLocalExecutePackageGraphBuild(
 				},
 			}
 		}
-		throw error
+		return yield* Effect.fail(error)
 	}
-	return { ok: true, graph }
-}
+	return { ok: true as const, graph: result.success }
+})
 
-async function cachePackageGraph(
+const cachePackageGraph = Effect.fn(
+	'isolated-local-execute-package-graph.cachePackageGraph',
+)(function* (
 	env: Env,
 	cache: { key: string; packageIds: Array<string> },
 	graph: UnsignedLocalExecutePackageGraph,
@@ -395,19 +445,28 @@ async function cachePackageGraph(
 		return
 	}
 	// Graphs repeat module text across targets; gzip keeps large ones in KV.
-	const value = await new Response(
-		new Blob([JSON.stringify(graph)])
-			.stream()
-			.pipeThrough(new CompressionStream('gzip')),
-	).arrayBuffer()
+	const value = yield* outbound(
+		'packageGraph.cache.compress',
+		() =>
+			new Response(
+				new Blob([JSON.stringify(graph)])
+					.stream()
+					.pipeThrough(new CompressionStream('gzip')),
+			).arrayBuffer(),
+		{ timeout: 'Infinity' },
+	)
 	if (value.byteLength > maxCachedGraphBytes) return
-	try {
-		await env.BUNDLE_ARTIFACTS_KV.put(cache.key, value, {
-			expirationTtl: cacheTtlSeconds,
-		})
-	} catch (error) {
+	const result = yield* Effect.result(
+		kv('packageGraph.cache.put', () =>
+			env.BUNDLE_ARTIFACTS_KV.put(cache.key, value, {
+				expirationTtl: cacheTtlSeconds,
+			}),
+		),
+	)
+	if (result._tag === 'Failure') {
+		const error = outboundCause(result.failure)
 		console.warn('local-execute package graph cache write failed', {
 			error: error instanceof Error ? error.message : String(error),
 		})
 	}
-}
+})

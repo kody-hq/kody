@@ -1,3 +1,6 @@
+import { r2, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
 import { loadLocalExecuteRuntimeSupport } from '#worker/local-execute-runtime-support-load.ts'
@@ -149,21 +152,21 @@ export function synthesizeLocalExecutePackageGraphEntry(
  * The static `kody:@…` imports a package graph build serves for `code`.
  * Rejects literal dynamic saved-package imports, which it cannot bind.
  */
-export async function collectLocalExecutePackageGraphImports(code: string) {
-	await assertNoLiteralDynamicSavedPackageImports(code)
+export const collectLocalExecutePackageGraphImports = Effect.fn(
+	'local-execute-package-graph.collectLocalExecutePackageGraphImports',
+)(function* (code: string) {
+	yield* assertNoLiteralDynamicSavedPackageImports(code)
 	const imports = uniqueSpecifiers(
-		(await collectStaticKodyPackageImportsFromFiles({ 'entry.ts': code })).map(
-			(entry) => entry.specifier,
-		),
+		(yield* legacy('collectStaticKodyPackageImportsFromFiles', () =>
+			collectStaticKodyPackageImportsFromFiles({ 'entry.ts': code }),
+		)).map((entry) => entry.specifier),
 	)
 	// Cached graphs skip the build's source checks, so check the entry here.
-	try {
-		await assertNoKodyVirtualModuleReference('entry.ts', code)
-	} catch (error) {
-		throw mapPrepareFailure(error, imports)
-	}
+	yield* assertNoKodyVirtualModuleReference('entry.ts', code).pipe(
+		Effect.mapError((error) => mapPrepareFailure(error, imports)),
+	)
 	return imports
-}
+})
 
 /**
  * The graph for an entry with no `kody:@` imports: only the gateway-fetch
@@ -191,33 +194,34 @@ export const emptyUnsignedLocalExecutePackageGraph: UnsignedLocalExecutePackageG
  * runs only in a throwaway isolate
  * (`#worker/package-runtime/isolated-local-execute-package-graph.ts`).
  */
-export async function buildUnsignedLocalExecutePackageGraph(input: {
+export const buildUnsignedLocalExecutePackageGraph = Effect.fn(
+	'local-execute-package-graph.buildUnsignedLocalExecutePackageGraph',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	code: string
-}): Promise<UnsignedLocalExecutePackageGraph> {
-	const staticImports = await collectLocalExecutePackageGraphImports(input.code)
+}) {
+	const staticImports = yield* collectLocalExecutePackageGraphImports(
+		input.code,
+	)
 	if (staticImports.length === 0) return emptyUnsignedLocalExecutePackageGraph
 	const sourceFiles = { 'entry.ts': input.code }
 
 	const {
 		rewriteInlinedLocalExecuteBundleSource,
 		createLocalExecutePackageRuntimeModuleSource,
-	} = await loadLocalExecuteRuntimeSupport()
+	} = yield* legacy('loadLocalExecuteRuntimeSupport', () =>
+		loadLocalExecuteRuntimeSupport(),
+	)
 
-	let prepared: Awaited<ReturnType<typeof prepareKodyGraphFiles>>
-	try {
-		prepared = await prepareKodyGraphFiles({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			sourceFiles,
-			entryPoint: 'entry.ts',
-		})
-	} catch (error) {
-		throw mapPrepareFailure(error, staticImports)
-	}
+	const prepared = yield* prepareKodyGraphFiles({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceFiles,
+		entryPoint: 'entry.ts',
+	}).pipe(Effect.mapError((error) => mapPrepareFailure(error, staticImports)))
 
 	const modulesByName = new Map<string, string>()
 	const wasmBytesByName = new Map<string, Uint8Array>()
@@ -277,22 +281,28 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 		)
 		const proxySource = prepared.files[proxyPath]
 		if (typeof proxySource !== 'string') {
-			throw new LocalExecutePackageGraphError(
-				'package_import_unresolved',
-				`Could not resolve saved package import ${specifier} for local execute.`,
+			return yield* Effect.fail(
+				new LocalExecutePackageGraphError(
+					'package_import_unresolved',
+					`Could not resolve saved package import ${specifier} for local execute.`,
+				),
 			)
 		}
 		const targetPath = readProxyTargetAbsolutePath(proxyPath, proxySource)
 		if (targetPath == null || !targetPath.includes('/.__published_bundle__/')) {
-			throw new LocalExecutePackageGraphError(
-				'package_import_unpublished',
-				`Saved package import ${specifier} has no published importable-module artifact for local execute. Publish the package export, then retry.`,
+			return yield* Effect.fail(
+				new LocalExecutePackageGraphError(
+					'package_import_unpublished',
+					`Saved package import ${specifier} has no published importable-module artifact for local execute. Publish the package export, then retry.`,
+				),
 			)
 		}
 		if (!modulesByName.has(targetPath)) {
-			throw new LocalExecutePackageGraphError(
-				'package_import_unpublished',
-				`Saved package import ${specifier} is missing its published artifact modules for local execute. Retry later or report it if it persists.`,
+			return yield* Effect.fail(
+				new LocalExecutePackageGraphError(
+					'package_import_unpublished',
+					`Saved package import ${specifier} is missing its published artifact modules for local execute. Retry later or report it if it persists.`,
+				),
 			)
 		}
 		const meteredPackageId = readMeteredProxyPackageId(proxySource)
@@ -321,11 +331,15 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 	for (const [modulePath, source] of modulesByName.entries()) {
 		if (isKodyRuntimeModulePath(modulePath)) continue
 		if (parsePackageRuntimeModulePathPackageId(modulePath) != null) continue
-		const rewritten = await rewriteInlinedLocalExecuteBundleSource({
-			modulePath,
-			source,
-			primaryRuntimePath,
-		})
+		const rewritten = yield* legacy(
+			'rewriteInlinedLocalExecuteBundleSource',
+			() =>
+				rewriteInlinedLocalExecuteBundleSource({
+					modulePath,
+					source,
+					primaryRuntimePath,
+				}),
+		)
 		if (rewritten.rewritten) {
 			modulesByName.set(modulePath, rewritten.source)
 			if (rewritten.packageId) {
@@ -362,12 +376,16 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 		const packageId =
 			packageIdByModulePath.get(modulePath) ??
 			packageIdForModulePath(modulePath, packageIdsByPrefix)
-		const rewritten = await rewriteLocalExecuteModuleForSecretAwareFetch({
-			modulePath,
-			source,
-			primaryRuntimePath,
-			packageId,
-		})
+		const rewritten = yield* legacy(
+			'rewriteLocalExecuteModuleForSecretAwareFetch',
+			() =>
+				rewriteLocalExecuteModuleForSecretAwareFetch({
+					modulePath,
+					source,
+					primaryRuntimePath,
+					packageId,
+				}),
+		)
 		if (rewritten.rewritten) {
 			modulesByName.set(modulePath, rewritten.source)
 		}
@@ -417,7 +435,7 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 			(a?.sourceId ?? left).localeCompare(b?.sourceId ?? right)
 		)
 	})
-	await assertLocalExecuteModuleGraphIsClosed(
+	yield* assertLocalExecuteModuleGraphIsClosed(
 		modulesByName,
 		new Set(wasmBytesByName.keys()),
 		staticImports,
@@ -428,11 +446,15 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 			name,
 			esModule,
 		})),
-		...(await Promise.all(
-			[...wasmBytesByName.entries()].map(async ([name, bytes]) => ({
-				name,
-				wasm: await describeLocalExecuteWasm(input.env, bytes),
-			})),
+		...(yield* Effect.forEach(
+			wasmBytesByName.entries(),
+			Effect.fnUntraced(function* ([name, bytes]) {
+				return {
+					name,
+					wasm: yield* describeLocalExecuteWasm(input.env, bytes),
+				}
+			}),
+			{ concurrency: 'unbounded' },
 		)),
 	].sort((left, right) => left.name.localeCompare(right.name))
 
@@ -452,20 +474,21 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 			.map((loaded) => loaded.row.id)
 			.sort(),
 	}
-}
+})
 
-async function describeLocalExecuteWasm(
-	env: Env,
-	bytes: Uint8Array,
-): Promise<LocalExecutePackageWasm> {
-	const sha256 = await sha256Hex(bytes as Uint8Array<ArrayBuffer>)
-	const stored = await getPackageWasmBucket(env).head(
-		buildPackageWasmR2Key(sha256),
+const describeLocalExecuteWasm = Effect.fn(
+	'local-execute-package-graph.describeLocalExecuteWasm',
+)(function* (env: Env, bytes: Uint8Array) {
+	const sha256 = yield* legacy('sha256Hex', () =>
+		sha256Hex(bytes as Uint8Array<ArrayBuffer>),
 	)
+	const stored = yield* r2('packageWasm.head', () =>
+		getPackageWasmBucket(env).head(buildPackageWasmR2Key(sha256)),
+	).pipe(Effect.mapError(outboundCause))
 	return stored
 		? { sha256, byteSize: bytes.byteLength }
 		: { sha256, byteSize: bytes.byteLength, base64: bytesToBase64(bytes) }
-}
+})
 
 /**
  * Sign one binding per package the graph serves for this caller and embed
@@ -473,7 +496,9 @@ async function describeLocalExecuteWasm(
  * copies re-export the primary, so they share its bindings. Cheap: runs in
  * the API isolate for every request, cached graph or not.
  */
-export async function signLocalExecutePackageGraph(input: {
+export const signLocalExecutePackageGraph = Effect.fn(
+	'local-execute-package-graph.signLocalExecutePackageGraph',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	graph: UnsignedLocalExecutePackageGraph
 	/**
@@ -482,32 +507,36 @@ export async function signLocalExecutePackageGraph(input: {
 	 * which package a call comes from without trusting sandbox code.
 	 */
 	subject: { org: string; actor: string | null }
-}): Promise<LocalExecutePackageGraph> {
+}) {
 	const { graph } = input
-	const { createLocalExecuteRuntimeShimSource } =
-		await loadLocalExecuteRuntimeSupport()
-	const packageBindings = await signLocalExecutePackageBindings({
+	const { createLocalExecuteRuntimeShimSource } = yield* legacy(
+		'loadLocalExecuteRuntimeSupport',
+		() => loadLocalExecuteRuntimeSupport(),
+	)
+	const packageBindings = yield* signLocalExecutePackageBindings({
 		env: input.env,
 		packageIds: graph.graphPackageIds,
 		subject: input.subject,
 		entryPackageIds: graph.entryPackageIds,
 	})
-	const modules = await Promise.all(
-		graph.modules.map(async (module) =>
-			module.wasm === undefined || module.wasm.base64 !== undefined
+	const modules = yield* Effect.forEach(
+		graph.modules,
+		Effect.fnUntraced(function* (module) {
+			return module.wasm === undefined || module.wasm.base64 !== undefined
 				? module
 				: {
 						name: module.name,
 						wasm: {
 							...module.wasm,
-							grant: await signLocalExecuteWasmGrant({
+							grant: yield* signLocalExecuteWasmGrant({
 								env: input.env,
 								sha256: module.wasm.sha256,
 								subject: input.subject,
 							}),
 						},
-					},
-		),
+					}
+		}),
+		{ concurrency: 'unbounded' },
 	)
 	if (graph.includesPrimaryRuntime || packageBindings.size > 0) {
 		modules.push({
@@ -526,18 +555,22 @@ export async function signLocalExecutePackageGraph(input: {
 		packageIdsByImport: { ...graph.packageIdsByImport },
 		entryPackageIds: [...graph.entryPackageIds],
 	}
-}
+})
 
-async function assertNoLiteralDynamicSavedPackageImports(code: string) {
-	for (const node of await collectDynamicImportExpressionNodes(code)) {
+const assertNoLiteralDynamicSavedPackageImports = Effect.fn(
+	'local-execute-package-graph.assertNoLiteralDynamicSavedPackageImports',
+)(function* (code: string) {
+	for (const node of yield* collectDynamicImportExpressionNodes(code)) {
 		if (node.literalSpecifier?.startsWith(packageSpecifierPrefix)) {
-			throw new LocalExecutePackageGraphError(
-				'unsupported_dynamic_package_import',
-				`Local execute cannot bind literal dynamic import(${JSON.stringify(node.literalSpecifier)}) yet — use a static import.`,
+			return yield* Effect.fail(
+				new LocalExecutePackageGraphError(
+					'unsupported_dynamic_package_import',
+					`Local execute cannot bind literal dynamic import(${JSON.stringify(node.literalSpecifier)}) yet — use a static import.`,
+				),
 			)
 		}
 	}
-}
+})
 
 function uniqueSpecifiers(specifiers: ReadonlyArray<string>) {
 	return [...new Set(specifiers)].sort((left, right) =>
@@ -560,7 +593,9 @@ const relativeSpecifierCandidatePattern = /["'`](\.\.?\/[^"'`\n]*)["'`]/g
  * second pass that follows parsed static imports only, the ones workerd links
  * before running anything. A complete graph costs no parse.
  */
-async function assertLocalExecuteModuleGraphIsClosed(
+const assertLocalExecuteModuleGraphIsClosed = Effect.fn(
+	'local-execute-package-graph.assertLocalExecuteModuleGraphIsClosed',
+)(function* (
 	modulesByName: ReadonlyMap<string, string>,
 	wasmModuleNames: ReadonlySet<string>,
 	entryModuleNames: ReadonlyArray<string>,
@@ -572,19 +607,23 @@ async function assertLocalExecuteModuleGraphIsClosed(
 		entryModuleNames,
 		primaryRuntimePath,
 	}
-	if ((await findUnservedImport({ ...scan, parseEveryModule: false })) == null)
+	if ((yield* findUnservedImport({ ...scan, parseEveryModule: false })) == null)
 		return
-	const unserved = await findUnservedImport({
+	const unserved = yield* findUnservedImport({
 		...scan,
 		parseEveryModule: true,
 	})
 	if (unserved == null) return
-	throw new Error(
-		`Local execute package graph is incomplete: "${unserved.modulePath}" imports "${unserved.specifier}", but "${unserved.target}" is not among the served modules.`,
+	return yield* Effect.fail(
+		new Error(
+			`Local execute package graph is incomplete: "${unserved.modulePath}" imports "${unserved.specifier}", but "${unserved.target}" is not among the served modules.`,
+		),
 	)
-}
+})
 
-async function findUnservedImport(input: {
+const findUnservedImport = Effect.fn(
+	'local-execute-package-graph.findUnservedImport',
+)(function* (input: {
 	modulesByName: ReadonlyMap<string, string>
 	wasmModuleNames: ReadonlySet<string>
 	entryModuleNames: ReadonlyArray<string>
@@ -617,7 +656,7 @@ async function findUnservedImport(input: {
 			}
 		}
 		// A module that does not parse yields no imports; workerd reports it.
-		for (const { specifier, kind } of await collectLiteralImportNodes(source, {
+		for (const { specifier, kind } of yield* collectLiteralImportNodes(source, {
 			filePath: modulePath,
 		})) {
 			if (kind !== 'static') continue
@@ -629,7 +668,7 @@ async function findUnservedImport(input: {
 		}
 	}
 	return null
-}
+})
 
 /**
  * Whether local execute leaves a prepared module out of the served graph. It
@@ -730,6 +769,7 @@ function readMeteredProxyPackageId(proxySource: string) {
 			proxySource,
 		)
 	if (!match?.[1]) return null
+	// effect-check: allow synchronous literal parsing
 	try {
 		return JSON.parse(
 			match[1].startsWith("'")
@@ -748,6 +788,7 @@ function readProxyTargetAbsolutePath(proxyPath: string, proxySource: string) {
 		)
 	if (!match?.[1]) return null
 	let targetSpecifier: string
+	// effect-check: allow synchronous literal parsing
 	try {
 		targetSpecifier = JSON.parse(
 			match[1].startsWith("'")
@@ -766,16 +807,16 @@ function readProxyTargetAbsolutePath(proxyPath: string, proxySource: string) {
 function mapPrepareFailure(
 	error: unknown,
 	imports: ReadonlyArray<string>,
-): LocalExecutePackageGraphError {
+): unknown {
 	if (error instanceof LocalExecutePackageGraphError) return error
 	// Scope/permission denials must surface as AuthorizationError →
 	// Open API `insufficient_scope` (names `package:execute`), not as a
 	// misleading "package was not found".
-	if (error instanceof AuthorizationError) throw error
+	if (error instanceof AuthorizationError) return error
 	// Transient D1 unavailability is not a resolution failure: let the API
 	// layer report it as a retryable 503 instead of a 400 that blames the
 	// caller's imports.
-	if (isRetryableD1LockError(error)) throw error
+	if (isRetryableD1LockError(error)) return error
 	const message =
 		error instanceof Error
 			? error.message

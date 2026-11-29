@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -113,14 +114,16 @@ function callerContextFor(userId: string) {
 }
 
 function buildAdHoc(userId: string, entrySource: string) {
-	return buildKodyModuleBundle({
-		env,
-		baseUrl,
-		userId,
-		bundleContext: 'ad-hoc-execute',
-		sourceFiles: { 'entry.ts': entrySource },
-		entryPoint: 'entry.ts',
-	})
+	return runEdge(
+		buildKodyModuleBundle({
+			env,
+			baseUrl,
+			userId,
+			bundleContext: 'ad-hoc-execute',
+			sourceFiles: { 'entry.ts': entrySource },
+			entryPoint: 'entry.ts',
+		}),
+	)
 }
 
 function runBundle(
@@ -219,14 +222,16 @@ async function publishImportablePackage(input: {
 		source,
 		snapshot: { files: sourceFiles },
 	})
-	const bundle = await buildKodyImportableModuleBundle({
-		env,
-		baseUrl,
-		userId,
-		sourceFiles,
-		entryPoint: input.entryPoint,
-		...(input.stampRoot ? { rootPackageId: packageId } : {}),
-	})
+	const bundle = await runEdge(
+		buildKodyImportableModuleBundle({
+			env,
+			baseUrl,
+			userId,
+			sourceFiles,
+			entryPoint: input.entryPoint,
+			...(input.stampRoot ? { rootPackageId: packageId } : {}),
+		}),
+	)
 	await persistPublishedBundleArtifact({
 		env,
 		userId,
@@ -254,26 +259,28 @@ test(
 	{ timeout: 40_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
-		const bundle = await buildKodyModuleBundle({
-			env,
-			baseUrl,
-			userId: ownerIdFromStored('user-workers-test'),
-			sourceFiles: makePackageFiles(
-				'dependency-package',
-				{
-					description: 'Exercises npm dependency bundling',
-					exports: { '.': './src/index.ts' },
-					dependencies: { kleur: '^4.1.5' },
-				},
-				{
-					'src/index.ts': `import kleur from 'kleur'
+		const bundle = await runEdge(
+			buildKodyModuleBundle({
+				env,
+				baseUrl,
+				userId: ownerIdFromStored('user-workers-test'),
+				sourceFiles: makePackageFiles(
+					'dependency-package',
+					{
+						description: 'Exercises npm dependency bundling',
+						exports: { '.': './src/index.ts' },
+						dependencies: { kleur: '^4.1.5' },
+					},
+					{
+						'src/index.ts': `import kleur from 'kleur'
 export default async function run() {
 	return { formatted: kleur.green('dependency-ok') }
 }`,
-				},
-			),
-			entryPoint: 'src/index.ts',
-		})
+					},
+				),
+				entryPoint: 'src/index.ts',
+			}),
+		)
 
 		const moduleSources = Object.values(bundle.modules)
 			.map((module) => {
@@ -300,28 +307,30 @@ test(
 	{ timeout: 40_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
-		const bundle = await buildKodyModuleBundle({
-			env,
-			baseUrl,
-			userId: ownerIdFromStored('user-fflate-bare-module'),
-			sourceFiles: makePackageFiles(
-				'fflate-bare-module',
-				{
-					description: 'fflate bare module import regression',
-					exports: { '.': './src/index.ts' },
-					dependencies: { fflate: '0.8.2' },
-				},
-				{
-					'src/index.ts': `import { gzipSync, gunzipSync } from 'fflate'
+		const bundle = await runEdge(
+			buildKodyModuleBundle({
+				env,
+				baseUrl,
+				userId: ownerIdFromStored('user-fflate-bare-module'),
+				sourceFiles: makePackageFiles(
+					'fflate-bare-module',
+					{
+						description: 'fflate bare module import regression',
+						exports: { '.': './src/index.ts' },
+						dependencies: { fflate: '0.8.2' },
+					},
+					{
+						'src/index.ts': `import { gzipSync, gunzipSync } from 'fflate'
 export default async function run() {
 	const input = new Uint8Array([1, 2, 3, 4])
 	const zipped = gzipSync(input)
 	return { bytes: zipped.length, roundtrip: Array.from(gunzipSync(zipped)) }
 }`,
-				},
-			),
-			entryPoint: 'src/index.ts',
-		})
+					},
+				),
+				entryPoint: 'src/index.ts',
+			}),
+		)
 
 		const moduleSources = Object.values(bundle.modules)
 			.map((module) => {
@@ -356,14 +365,16 @@ export default function main() {
 		expect(JSON.parse(sourceFiles['package.json'] ?? '{}')).toEqual({
 			dependencies: { kleur: 'latest' },
 		})
-		const bundle = await buildKodyModuleBundle({
-			env,
-			baseUrl,
-			userId: ownerIdFromStored('user-ad-hoc-npm-test'),
-			sourceFiles,
-			entryPoint: 'entry.ts',
-			bundleContext: 'ad-hoc-execute',
-		})
+		const bundle = await runEdge(
+			buildKodyModuleBundle({
+				env,
+				baseUrl,
+				userId: ownerIdFromStored('user-ad-hoc-npm-test'),
+				sourceFiles,
+				entryPoint: 'entry.ts',
+				bundleContext: 'ad-hoc-execute',
+			}),
+		)
 		const result = await runBundle('user-ad-hoc-npm-test', bundle)
 		expect(result.error).toBeUndefined()
 		expect(result.result).toEqual({ formatted: 'ad-hoc-dependency-ok' })
@@ -393,14 +404,16 @@ test(
 export { Shape as default }
 ${namedOnlySource}`,
 		]) {
-			const callableBundle = await buildKodyModuleBundle({
-				env,
-				baseUrl,
-				userId,
-				sourceFiles: { ...sourceFiles, 'src/index.ts': entrySource },
-				entryPoint: 'src/index.ts',
-				rootPackageId: packageId,
-			})
+			const callableBundle = await runEdge(
+				buildKodyModuleBundle({
+					env,
+					baseUrl,
+					userId,
+					sourceFiles: { ...sourceFiles, 'src/index.ts': entrySource },
+					entryPoint: 'src/index.ts',
+					rootPackageId: packageId,
+				}),
+			)
 			const invoked = await runBundle(callerContext, callableBundle)
 			expect(invoked.result).toBeUndefined()
 			expect(String(invoked.error)).toContain(
@@ -507,10 +520,12 @@ export const mounted = render(greeting.name)`,
 }`,
 		}
 		const buildClient = (overrides: Record<string, string> = {}) =>
-			buildKodyAppClientBundle({
-				sourceFiles: { ...sourceFiles, ...overrides },
-				entryPoint: 'src/client.ts',
-			})
+			runEdge(
+				buildKodyAppClientBundle({
+					sourceFiles: { ...sourceFiles, ...overrides },
+					entryPoint: 'src/client.ts',
+				}),
+			)
 
 		const bundle = await buildClient()
 		expect(bundle.mainModule).toMatch(/^client\.[A-Za-z0-9_-]{16}\.js$/)

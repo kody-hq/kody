@@ -1,4 +1,5 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import * as Effect from 'effect/Effect'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { maxPackageRuntimeInvokeDepth } from '#worker/package-invocations/common.ts'
 import type {
@@ -90,14 +91,16 @@ export default async function __kodyComputedImportCall(params) {
 	}
 }
 
-export async function resolveComputedPackageImportArtifact(input: {
+export const resolveComputedPackageImportArtifact = Effect.fn(
+	'computed-package-import.resolveComputedPackageImportArtifact',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	specifier: string
 }) {
-	return await resolveCurrentDynamicPackageArtifact(input)
-}
+	return yield* resolveCurrentDynamicPackageArtifact(input)
+})
 
 export function throwComputedPackageImportFailure(input: {
 	specifier: string

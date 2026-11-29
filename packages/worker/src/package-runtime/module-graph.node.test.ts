@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PublishedBundleArtifactsModule from './published-bundle-artifacts.ts'
@@ -225,7 +226,7 @@ test('buildKodyAppBundle does not inject remix and fails when the bundle still i
 	Object.assign(input.sourceFiles, {
 		'app/router.ts': `import { createRouter } from 'remix/router'\nexport default createRouter()`,
 	})
-	await expect(buildKodyAppBundle(input)).rejects.toThrow(
+	await expect(runEdge(buildKodyAppBundle(input))).rejects.toThrow(
 		/unresolved bare package imports after bundling.*remix\/router/s,
 	)
 	expect(
@@ -253,7 +254,7 @@ test('buildKodyAppBundle keeps package-supplied remix without injecting platform
 		'node_modules/remix/dist/router.js':
 			'export function createRouter() { return {} }',
 	})
-	await buildKodyAppBundle(input)
+	await runEdge(buildKodyAppBundle(input))
 	const remixPaths = Object.keys(lastBundlerCall().files)
 		.filter((filePath) => filePath.startsWith('node_modules/remix/'))
 		.sort((left, right) => left.localeCompare(right))
@@ -266,8 +267,12 @@ test('buildKodyAppBundle keeps package-supplied remix without injecting platform
 test('buildKodyAppBundle cache lifecycle reuses hits, shares in-flight builds, evicts failures, and keys by entrypoint', async () => {
 	mockModule.createWorker.mockResolvedValue(createBundleResult('warm-cache'))
 	const cacheKey = appCacheKey('source-1')
-	const first = await buildKodyAppBundle(createBundleInput({ cacheKey }))
-	const second = await buildKodyAppBundle(createBundleInput({ cacheKey }))
+	const first = await runEdge(
+		buildKodyAppBundle(createBundleInput({ cacheKey })),
+	)
+	const second = await runEdge(
+		buildKodyAppBundle(createBundleInput({ cacheKey })),
+	)
 	expect(mockModule.createWorker).toHaveBeenCalledTimes(1)
 	expect(first).toBe(second)
 
@@ -275,8 +280,8 @@ test('buildKodyAppBundle cache lifecycle reuses hits, shares in-flight builds, e
 	mockModule.createWorker
 		.mockResolvedValueOnce(createBundleResult('uncached-first'))
 		.mockResolvedValueOnce(createBundleResult('uncached-second'))
-	await buildKodyAppBundle(createBundleInput({ cacheKey: null }))
-	await buildKodyAppBundle(createBundleInput({ cacheKey: null }))
+	await runEdge(buildKodyAppBundle(createBundleInput({ cacheKey: null })))
+	await runEdge(buildKodyAppBundle(createBundleInput({ cacheKey: null })))
 	expect(mockModule.createWorker).toHaveBeenCalledTimes(2)
 
 	mockModule.createWorker.mockReset()
@@ -286,8 +291,8 @@ test('buildKodyAppBundle cache lifecycle reuses hits, shares in-flight builds, e
 	const concurrentInput = createBundleInput({
 		cacheKey: appCacheKey('source-concurrent'),
 	})
-	const firstPromise = buildKodyAppBundle(concurrentInput)
-	const secondPromise = buildKodyAppBundle(concurrentInput)
+	const firstPromise = runEdge(buildKodyAppBundle(concurrentInput))
+	const secondPromise = runEdge(buildKodyAppBundle(concurrentInput))
 	resolveBundle(createBundleResult('shared-in-flight'))
 	const [inFlightFirst, inFlightSecond] = await Promise.all([
 		firstPromise,
@@ -303,10 +308,10 @@ test('buildKodyAppBundle cache lifecycle reuses hits, shares in-flight builds, e
 	const failureInput = createBundleInput({
 		cacheKey: appCacheKey('source-failure'),
 	})
-	await expect(buildKodyAppBundle(failureInput)).rejects.toThrow(
+	await expect(runEdge(buildKodyAppBundle(failureInput))).rejects.toThrow(
 		'bundle failed',
 	)
-	expect(await buildKodyAppBundle(failureInput)).toEqual(
+	expect(await runEdge(buildKodyAppBundle(failureInput))).toEqual(
 		createBundleResult('retry-success'),
 	)
 	expect(mockModule.createWorker).toHaveBeenCalledTimes(2)
@@ -316,17 +321,21 @@ test('buildKodyAppBundle cache lifecycle reuses hits, shares in-flight builds, e
 		.mockResolvedValueOnce(createBundleResult('entry-app'))
 		.mockResolvedValueOnce(createBundleResult('entry-admin'))
 	const [appBundle, adminBundle] = [
-		await buildKodyAppBundle(
-			createBundleInput({
-				cacheKey: appCacheKey('source-shared', 'app.js'),
-				entryPoint: 'app.js',
-			}),
+		await runEdge(
+			buildKodyAppBundle(
+				createBundleInput({
+					cacheKey: appCacheKey('source-shared', 'app.js'),
+					entryPoint: 'app.js',
+				}),
+			),
 		),
-		await buildKodyAppBundle(
-			createBundleInput({
-				cacheKey: appCacheKey('source-shared', 'admin.js'),
-				entryPoint: 'admin.js',
-			}),
+		await runEdge(
+			buildKodyAppBundle(
+				createBundleInput({
+					cacheKey: appCacheKey('source-shared', 'admin.js'),
+					entryPoint: 'admin.js',
+				}),
+			),
 		),
 	]
 	expect(mockModule.createWorker).toHaveBeenCalledTimes(2)
@@ -336,18 +345,20 @@ test('buildKodyAppBundle cache lifecycle reuses hits, shares in-flight builds, e
 test('hydrateKodyRuntimeModules replaces stale persisted kody runtime modules', async () => {
 	const stalePersistedRuntime =
 		'export const kody = { stale: true }; export default { kody };'
-	const { modules: hydratedModules } = await hydrateKodyRuntimeModules({
-		...graphInput,
-		modules: {
-			'.__kody_virtual__/runtime.js': stalePersistedRuntime,
-			'entry.js': `import { __kodyRunInRuntime, kody } from './.__kody_virtual__/runtime.js'
+	const { modules: hydratedModules } = await runEdge(
+		hydrateKodyRuntimeModules({
+			...graphInput,
+			modules: {
+				'.__kody_virtual__/runtime.js': stalePersistedRuntime,
+				'entry.js': `import { __kodyRunInRuntime, kody } from './.__kody_virtual__/runtime.js'
 
 export async function runWithRuntime(runtime) {
 	return await __kodyRunInRuntime(runtime, async () => kody.hostRuntimeVersion({}))
 }
 `,
-		},
-	})
+			},
+		}),
+	)
 
 	expect(hydratedModules['.__kody_virtual__/runtime.js']).not.toBe(
 		stalePersistedRuntime,
@@ -394,10 +405,12 @@ export default async function runDependency() {
 		"Cannot read properties of undefined (reading 'secretList')",
 	)
 
-	const { modules: hydratedModules } = await hydrateKodyRuntimeModules({
-		...graphInput,
-		modules,
-	})
+	const { modules: hydratedModules } = await runEdge(
+		hydrateKodyRuntimeModules({
+			...graphInput,
+			modules,
+		}),
+	)
 	expect(hydratedModules[nestedRuntimePath]).toBe(
 		createRuntimeModuleReexportSource(nestedRuntimePath),
 	)
@@ -459,16 +472,18 @@ export async function runAgentTurnNonStreaming() {
 		}),
 	})
 
-	await buildKodyModuleBundle({
-		...graphInput,
-		sourceFiles: {
-			'entry.ts': `import { runAgentTurnNonStreaming } from 'kody:@kentcdodds/ai-chat'
+	await runEdge(
+		buildKodyModuleBundle({
+			...graphInput,
+			sourceFiles: {
+				'entry.ts': `import { runAgentTurnNonStreaming } from 'kody:@kentcdodds/ai-chat'
 export default async function main() {
 	return await runAgentTurnNonStreaming()
 }`,
-		},
-		entryPoint: 'entry.ts',
-	})
+			},
+			entryPoint: 'entry.ts',
+		}),
+	)
 
 	const { files } = lastBundlerCall()
 	const nestedRuntimePath =
@@ -522,10 +537,12 @@ export default async function run() {
 	return packageStorage().id
 }`
 	mockModule.createWorker.mockResolvedValue(createBundleResult('stamped-root'))
-	await buildKodyModuleBundle({
-		...createModuleBundleInput({ code }),
-		rootPackageId,
-	})
+	await runEdge(
+		buildKodyModuleBundle({
+			...createModuleBundleInput({ code }),
+			rootPackageId,
+		}),
+	)
 	const stamped = lastBundlerCall().files
 	expect(stamped['.__kody_root__/entry.ts']).toContain(
 		`../${stampedModulePath}`,
@@ -541,7 +558,7 @@ export default async function run() {
 	mockModule.createWorker.mockResolvedValue(
 		createBundleResult('unstamped-root'),
 	)
-	await buildKodyModuleBundle(createModuleBundleInput({ code }))
+	await runEdge(buildKodyModuleBundle(createModuleBundleInput({ code })))
 	const unstampedEntry = lastBundlerCall().files['.__kody_root__/entry.ts']
 	expect(unstampedEntry).toContain('../.__kody_virtual__/public-runtime.js')
 	expect(unstampedEntry).not.toContain('package-runtime/')
@@ -565,14 +582,16 @@ export default async function followUp() {
 		},
 	})
 
-	await buildKodyModuleBundle(
-		createModuleBundleInput({
-			code: `import followUp from 'kody:@kentcdodds/example-package/follow-up-on-pr-agent'
+	await runEdge(
+		buildKodyModuleBundle(
+			createModuleBundleInput({
+				code: `import followUp from 'kody:@kentcdodds/example-package/follow-up-on-pr-agent'
 import { packageStorage } from 'kody:runtime'
 export default async function run() {
 	return { dependency: await followUp(), root: packageStorage().id }
 }`,
-		}),
+			}),
+		),
 	)
 
 	const { files } = lastBundlerCall()

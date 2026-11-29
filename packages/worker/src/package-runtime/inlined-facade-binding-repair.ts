@@ -273,6 +273,7 @@ function repairStarFacade(input: FacadeRepairInput): FacadeRepair | null {
 }
 
 function parseStringLiteral(literal: string) {
+	// effect-check: allow synchronous literal parsing
 	try {
 		const value: unknown = JSON.parse(literal)
 		return typeof value === 'string' ? value : null
