@@ -240,7 +240,7 @@ export function createCapabilityProxyCredentialClientTools(
 					if (entryPackageIds.length === 0) return null
 					const cacheKey = entryPackageIds.join('\n')
 					const existing = runEntriesByKey.get(cacheKey)
-					if (existing) return yield* existing
+					if (existing != null) return yield* existing
 					const entries = yield* Effect.cached(
 						loadRunCredentialNeedEntries({
 							env: ctx.env,

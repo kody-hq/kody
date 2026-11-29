@@ -52,7 +52,7 @@ export const loadProfileData = Effect.fn('profile-data.loadProfileData')(
 		}
 		const cacheKey = `${username}:${JSON.stringify(resource)}`
 		let pending = byUsername.get(cacheKey)
-		if (!pending) {
+		if (pending == null) {
 			const cached = yield* Effect.cached(
 				loadProfileDataUncached(env, request, username, options, resource),
 			)

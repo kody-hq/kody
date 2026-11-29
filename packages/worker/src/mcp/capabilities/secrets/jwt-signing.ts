@@ -1,4 +1,5 @@
 import * as Duration from 'effect/Duration'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
@@ -68,7 +69,7 @@ export const signJwt = Effect.fn('jwt-signing.signJwt')(function* (
 ) {
 	const header = yield* Effect.try({
 		try: () => buildJwtHeader(input.algorithm, input.header ?? {}),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const signingInput = [
 		utf8ToBase64Url(JSON.stringify(header)),
@@ -107,7 +108,7 @@ export const signJwtWithSecret = Effect.fn('jwt-signing.signJwtWithSecret')(
 		const secretMaterial = yield* Effect.try({
 			try: () =>
 				extractSecretMaterial({ secretValue, jsonField: input.jsonField }),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const algorithm = input.algorithm
 		if (isHmacJwtAlgorithm(algorithm)) {
@@ -118,7 +119,7 @@ export const signJwtWithSecret = Effect.fn('jwt-signing.signJwtWithSecret')(
 						encoding: input.keyEncoding ?? 'base64',
 						algorithm,
 					}),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 			return yield* signJwt({
 				algorithm,
@@ -278,7 +279,7 @@ const importHmacKey = Effect.fn('jwt-signing.importHmacKey')(function* (
 ) {
 	yield* Effect.try({
 		try: () => assertHmacKeyLength(hmacKeyBytes, algorithm),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	return yield* outbound(
 		'jwt-signing.importHmacKey',

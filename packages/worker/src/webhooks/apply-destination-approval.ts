@@ -1,4 +1,5 @@
 import * as Clock from 'effect/Clock'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
@@ -801,7 +802,7 @@ export const loadWebhookApplyDestinationApprovalView = Effect.fn(
 		webhookName: row.webhook_name,
 		destination: yield* Effect.try({
 			try: () => parseDestinationJson(row.destination_json),
-			catch: (error) => error,
+			catch: toEffectError,
 		}),
 		alreadyGranted: grant != null,
 	}

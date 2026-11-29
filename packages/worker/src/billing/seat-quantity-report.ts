@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	d1,
 	outboundCause,
@@ -68,7 +69,7 @@ export const buildSeatQuantityReport = Effect.fn(
 			Effect.try({
 				try: () =>
 					row.details_json ? (JSON.parse(row.details_json) as unknown) : null,
-				catch: (error) => error,
+				catch: toEffectError,
 			}),
 		)
 		if (attempt._tag === 'Failure') continue

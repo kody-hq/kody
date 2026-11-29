@@ -1,4 +1,5 @@
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
@@ -113,7 +114,7 @@ export const createStubSavedPackage = Effect.fn(
 	yield* Effect.gen(function* () {
 		yield* Effect.try({
 			try: () => assertKodyDescriptionLength(description),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	}).pipe(
 		Effect.catchCause((cause) =>

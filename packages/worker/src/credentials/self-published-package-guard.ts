@@ -39,13 +39,14 @@ const selfPublishedPackageFor = Effect.fn(
 	const existing = byPackage.get(packageId)
 	const cache = byPackage
 	const loaded =
-		existing ??
-		(yield* Effect.cached(
-			loadSelfPublishedPackage(env, packageId).pipe(
-				Effect.tapError(() => Effect.sync(() => cache.delete(packageId))),
-			),
-		))
-	if (!existing) byPackage.set(packageId, loaded)
+		existing != null
+			? existing
+			: yield* Effect.cached(
+					loadSelfPublishedPackage(env, packageId).pipe(
+						Effect.tapError(() => Effect.sync(() => cache.delete(packageId))),
+					),
+				)
+	if (existing == null) byPackage.set(packageId, loaded)
 	return yield* loaded
 })
 

@@ -1,4 +1,5 @@
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
@@ -31,7 +32,7 @@ const loadCredentialModule = <A>(
 	load: () => Promise<A>,
 ): Effect.Effect<A, unknown> =>
 	// effect-check: allow Lazy host import keeps Workers-only credential modules out of Node tooling.
-	Effect.tryPromise({ try: load, catch: (cause) => cause })
+	Effect.tryPromise({ try: load, catch: toEffectError })
 
 export type UnmappableCredential = {
 	/** The need the credential fills. */
@@ -302,8 +303,8 @@ export const loadPackageUnmappableCredentials = Effect.fn(
 	}
 	const key = `${input.orgId}:${packageIds.join(',')}`
 	const existing = byKey.get(key)
-	const cached = existing ?? (yield* Effect.cached(load))
-	if (!existing) byKey.set(key, cached)
+	const cached = existing != null ? existing : yield* Effect.cached(load)
+	if (existing == null) byKey.set(key, cached)
 	return yield* cached
 })
 

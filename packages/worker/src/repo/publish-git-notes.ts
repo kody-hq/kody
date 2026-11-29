@@ -2,6 +2,7 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Sentry from '@sentry/cloudflare'
 import * as Clock from 'effect/Clock'
@@ -273,7 +274,7 @@ export const writeAndPushPublishGitNote = Effect.fn(
 	)
 	const noteText = yield* Effect.try({
 		try: () => `${JSON.stringify(input.note, null, 2)}\n`,
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	yield* gitNoteIo('Git.addNote', () =>
 		git.addNote({

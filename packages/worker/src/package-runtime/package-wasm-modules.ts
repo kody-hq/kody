@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { kv, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
@@ -49,7 +50,7 @@ export const assertWorkerModulesWasmAllowed = Effect.fn(
 		try: () => {
 			for (const sha256 of shas) assertPackageWasmSha256Allowed(sha256, denied)
 		},
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 })
 
@@ -141,7 +142,7 @@ export const writeWasmModuleRecord = Effect.fn(
 	const denied = yield* loadPackageWasmDeniedSha256s(input.env)
 	yield* Effect.try({
 		try: () => assertPackageWasmSha256Allowed(sha256, denied),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const { imports, exports } = readWasmBinaryInfo(new Uint8Array(input.bytes))
 	const byteSize = input.bytes.byteLength
@@ -169,7 +170,7 @@ export const writeWasmModuleRecord = Effect.fn(
 	const key = buildPackageWasmR2Key(sha256)
 	const bucket = yield* Effect.try({
 		try: () => getPackageWasmBucket(input.env),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	// Keys are immutable and content-addressed; keep the first write's
 	// metadata (a `kody.wasm` source URL).

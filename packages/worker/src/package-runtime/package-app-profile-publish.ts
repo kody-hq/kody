@@ -1,4 +1,5 @@
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -186,7 +187,7 @@ export const reconcilePackageAppProfile = Effect.fn(
 	if (typeof manifestText !== 'string') return { status: 'skipped' }
 	const manifest = yield* Effect.try({
 		try: () => JSON.parse(manifestText) as AuthoredPackageJson,
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	if (!manifest.kody?.app) return { status: 'skipped' }
 	if (
@@ -234,7 +235,7 @@ export const reconcilePackageAppProfile = Effect.fn(
 						content: manifestContent,
 						mode: 'published',
 					}),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 			const closure = yield* computeCredentialNeedsClosure({
 				env,
@@ -341,7 +342,7 @@ export const reconcilePackageAppProfile = Effect.fn(
 			(yield* Effect.try({
 				try: () =>
 					approvalCoversProfileNeeds(approval, resolved.grants, siteRole),
-				catch: (error) => error,
+				catch: toEffectError,
 			}))
 		) {
 			const applied = yield* applyApprovedPackageAppProfileGrants({

@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Exit from 'effect/Exit'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import {
@@ -103,7 +104,7 @@ export const verifyMcpServerAuthorizeConsentToken = Effect.fn(
 	const signatureExit = yield* Effect.exit(
 		Effect.try({
 			try: () => new Uint8Array(base64UrlToBytes(input.token)),
-			catch: (error) => error,
+			catch: toEffectError,
 		}),
 	)
 	if (Exit.isFailure(signatureExit)) {

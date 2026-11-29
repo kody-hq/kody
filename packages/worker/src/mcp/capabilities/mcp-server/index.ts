@@ -169,12 +169,8 @@ function createCapabilityFromTool(input: {
 							env: ctx.env,
 							userId: orgUserId,
 							ref,
-						}).pipe(
-							Effect.catch(() =>
-								Effect.try({ try: () => null, catch: (error) => error }),
-							),
-						)
-						if (status && (!status.ready || status.toolCount === 0)) {
+						})
+						if (!status.ready || status.toolCount === 0) {
 							return yield* Effect.fail(
 								new McpCallerError(formatMcpServerUnavailableMessage(status), {
 									cause: error,

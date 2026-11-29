@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { z } from 'zod'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { CredentialPermissionFamily } from '@kody-internal/shared/org-permissions.ts'
@@ -130,7 +131,7 @@ const authorizeGrantChange = Effect.fn(
 	for (const family of families) {
 		yield* Effect.try({
 			try: () => authorizeCredentialScope(request, `${family}:write`),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	}
 })
@@ -188,7 +189,7 @@ export const credentialOrgGrantCapability = defineDomainCapability(
 			Effect.fn('credential-org-grants.credentialOrgGrant')(function* () {
 				const { request, personId } = yield* Effect.try({
 					try: () => requireOwner(ctx, 'change'),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				yield* authorizeGrantChange(ctx, request, parsed.credential_id)
 				const org = yield* resolveTargetOrg(ctx, request, parsed.org)
@@ -238,7 +239,7 @@ export const credentialOrgRevokeCapability = defineDomainCapability(
 			Effect.fn('credential-org-grants.credentialOrgRevoke')(function* () {
 				const { request, personId } = yield* Effect.try({
 					try: () => requireOwner(ctx, 'change'),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				yield* authorizeGrantChange(ctx, request, parsed.credential_id)
 				const org = yield* resolveTargetOrg(ctx, request, parsed.org)
@@ -285,7 +286,7 @@ export const credentialOrgGrantListCapability = defineDomainCapability(
 			Effect.fn('credential-org-grants.credentialOrgGrantList')(function* () {
 				const { request, personId } = yield* Effect.try({
 					try: () => requireOwner(ctx, 'read'),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				const scopes = request.credential.scopes
 				const readable = (kind: CredentialKind) =>

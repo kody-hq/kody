@@ -2,6 +2,7 @@ import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { z } from 'zod'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -230,11 +231,11 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 ) {
 	const user = yield* Effect.try({
 		try: () => requireMcpUser(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const request = yield* Effect.try({
 		try: () => requireMcpRequest(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	if (
 		!(yield* isPublishOffloadEnabledFor(

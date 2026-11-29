@@ -12,7 +12,7 @@ export const memoizeCredentialEffect = Effect.fn(
 	load: Effect.Effect<A, E>,
 ) {
 	const existing = cache.get(key)
-	if (existing) return yield* existing
+	if (existing != null) return yield* existing
 	const pending = yield* Effect.cached(
 		load.pipe(
 			Effect.onExit((exit) =>

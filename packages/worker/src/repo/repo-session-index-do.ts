@@ -1,5 +1,6 @@
 // effect-edge: Cloudflare Durable Object RPC, alarm and concurrency callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -355,7 +356,7 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 				if (!this.isHydrated()) this.markHydrated()
 				return id
 			},
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	}
 
@@ -707,7 +708,7 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 			Effect.gen({ self: this }, function* () {
 				const ownerId = yield* Effect.try({
 					try: () => this.assertOwner(input.ownerId),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				yield* durableObject('RepoSessionIndex.purgeStorage', () =>
 					this.ctx.blockConcurrencyWhile(() =>

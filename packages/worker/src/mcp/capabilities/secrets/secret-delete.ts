@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -42,7 +43,7 @@ export const secretDeleteCapability = defineDomainCapability(
 			Effect.fn('secret-delete.secretDelete')(function* () {
 				yield* Effect.try({
 					try: () => requireMcpUser(ctx.callerContext),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				const { authorityPackageId, storageContext } =
 					resolveCallerSecretAuthority({
@@ -54,7 +55,7 @@ export const secretDeleteCapability = defineDomainCapability(
 							scope: args.scope,
 							storageContext,
 						}),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				// Package-runtime Disconnect historically called secretDelete on
 				// package-scope secrets. Map that to disconnect so placement survives.

@@ -206,7 +206,7 @@ const loadCallerFeatureFlagResolution = Effect.fn(
 	'accessControl.loadCallerFeatureFlagResolution',
 )(function* (env: Env, callerContext: McpCallerContext) {
 	const existing = callerFeatureFlagResolutions.get(callerContext)
-	if (existing) return yield* existing
+	if (existing != null) return yield* existing
 	const cached = yield* Effect.cached(
 		Effect.gen(function* (): Effect.fn.Return<CallerFeatureFlagResolution> {
 			if (!env.APP_DB) return { status: 'anonymous' }
@@ -311,7 +311,7 @@ export const resolveCallerFeatureFlags = Effect.fn(
 	'accessControl.resolveCallerFeatureFlags',
 )(function* (env: Env, callerContext: McpCallerContext) {
 	const existing = callerFeatureFlagMaps.get(callerContext)
-	if (existing) return yield* existing
+	if (existing != null) return yield* existing
 	const cached = yield* Effect.cached(
 		loadCallerFeatureFlagResolution(env, callerContext).pipe(
 			Effect.map((resolution) => {

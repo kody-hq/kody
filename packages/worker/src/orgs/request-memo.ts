@@ -29,7 +29,7 @@ export const memoizeOrgRequest = Effect.fn(
 		memoByRequest.set(request, memo)
 	}
 	const previous = memo.get(input.key) as Effect.Effect<A, unknown> | undefined
-	if (previous) {
+	if (previous != null) {
 		const value = yield* previous
 		if (!input.isFresh || (yield* input.isFresh(value))) return value
 	}

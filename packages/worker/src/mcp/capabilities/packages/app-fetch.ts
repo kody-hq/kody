@@ -2,6 +2,7 @@ import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
@@ -339,7 +340,7 @@ const appFetchCapabilityNameEffect = Effect.fn(
 	}
 	yield* Effect.try({
 		try: () => assertRequestBodyWithinLimit(args.body),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 
 	const target = yield* resolveAppVisitTarget(

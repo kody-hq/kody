@@ -155,7 +155,7 @@ export const callerOrgSessionAnalyticsEnabled = Effect.fn(
 	const orgId = callerContext.request?.org.id
 	if (!orgId) return false
 	const pending = callerStates.get(callerContext)
-	if (pending) return yield* pending
+	if (pending != null) return yield* pending
 	const read = yield* Effect.cached(
 		loadOrgSessionAnalyticsState(env.APP_DB, orgId).pipe(
 			Effect.map((state) => state === 'enabled'),

@@ -159,7 +159,7 @@ export const loadRequestFeatureFlags = Effect.fn(
 	}
 	const cacheKey = orgSlug ?? ''
 	let pending = byOrg.get(cacheKey)
-	if (!pending) {
+	if (pending == null) {
 		const evaluated = yield* Effect.cached(
 			resolveRequestFeatureFlags(env, user, orgSlug),
 		)

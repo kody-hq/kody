@@ -1,4 +1,5 @@
 import * as Clock from 'effect/Clock'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -124,7 +125,7 @@ export const jwtSignCapability = defineDomainCapability(
 			Effect.fn('jwt-sign.secretJwtSign')(function* () {
 				yield* Effect.try({
 					try: () => requireMcpUser(ctx.callerContext),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				const { packageStamp, storageContext } = attestedPackageStampFromCaller(
 					{
@@ -137,7 +138,7 @@ export const jwtSignCapability = defineDomainCapability(
 							args.private_key_secret_name,
 							'private_key_secret_name',
 						),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				const secretName = referenced.name
 				const secretScope =
@@ -176,7 +177,7 @@ export const jwtSignCapability = defineDomainCapability(
 
 				const audienceDomains = yield* Effect.try({
 					try: () => sealedJwtDomains(args.claims, args.send_to_host),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				const binding = audienceDomains.length
 					? { domains: audienceDomains }

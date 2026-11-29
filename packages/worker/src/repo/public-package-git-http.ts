@@ -1,5 +1,6 @@
 // effect-edge: stream callbacks and waitUntil use Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	outbound,
 	outboundCause,
@@ -1029,7 +1030,7 @@ const proxyArtifactsInfoRefs = Effect.fn(
 							defaultBranch: input.target.defaultBranch,
 							agent: input.target.agent,
 						}),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 			}
 			return null

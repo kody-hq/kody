@@ -1,5 +1,6 @@
 // effect-edge: snapshot workspace and external publish callbacks require Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	outbound,
 	outboundCause,
@@ -200,7 +201,7 @@ export const loadStagedPublishWorkFiles = Effect.fn(
 	return {
 		files: (yield* Effect.try({
 			try: () => JSON.parse(new TextDecoder().decode(bytes)),
-			catch: (error) => error,
+			catch: toEffectError,
 		})) as Record<string, string>,
 		kodyIgnoredDeclarationFiles: manifest.kodyIgnoredDeclarationFiles ?? [],
 	}

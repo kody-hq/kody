@@ -119,7 +119,7 @@ export const loadAccountConnectedAppsData = Effect.fn(
 	>()
 	const resolveOrg = Effect.fnUntraced(function* (handle: string) {
 		const known = orgsByHandle.get(handle)
-		if (known) return yield* known
+		if (known != null) return yield* known
 		const org = yield* Effect.cached(
 			resolvePackageAppOrgOwnerByHandle({ env: input.env, handle }),
 		)

@@ -251,17 +251,22 @@ export const verifyCredentialClientHandle = Effect.fn(
 	}
 	const { runsAs, executorNeed, visitorNeed } = handle.data
 	const request = runsAs
-		? yield* input.runsAsRequest?.() ?? Effect.succeed(null)
+		? input.runsAsRequest == null
+			? null
+			: yield* input.runsAsRequest()
 		: executorNeed
-			? ((yield* input.visitorNeedGrant?.(executorNeed) ?? Effect.succeed(null))
-					?.request ?? null)
+			? ((input.visitorNeedGrant == null
+					? null
+					: yield* input.visitorNeedGrant(executorNeed)
+				)?.request ?? null)
 			: visitorNeed
-				? ((yield* (
-						input.visitorNeedGrant?.(visitorNeed) ?? Effect.succeed(null)
-					))?.request ??
-					(yield* (
-						input.visitorNeedRequest?.(visitorNeed) ?? Effect.succeed(null)
-					)))
+				? ((input.visitorNeedGrant == null
+						? null
+						: yield* input.visitorNeedGrant(visitorNeed)
+					)?.request ??
+					(input.visitorNeedRequest == null
+						? null
+						: yield* input.visitorNeedRequest(visitorNeed)))
 				: input.request
 	if (
 		!request?.actor ||

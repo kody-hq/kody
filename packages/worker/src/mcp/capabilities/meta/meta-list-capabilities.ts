@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Duration from 'effect/Duration'
 import {
 	outbound,
@@ -154,7 +155,7 @@ export const metaListCapabilitiesCapability = defineDomainCapability(
 									packageId: ctx.callerContext.storageContext?.packageId,
 								}).pipe(
 									Effect.catch(() =>
-										Effect.try({ try: () => [], catch: (error) => error }),
+										Effect.try({ try: () => [], catch: toEffectError }),
 									),
 								)).map((ref) => ref.serverId),
 							),

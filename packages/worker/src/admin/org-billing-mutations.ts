@@ -162,7 +162,7 @@ export const writeOrgManualPlan = Effect.fn(
 			},
 		})
 		if (!result.changed) {
-			yield* throwManualPlanWriteError({
+			return yield* throwManualPlanWriteError({
 				db: input.db,
 				orgId: input.orgId,
 				capGuarded: Boolean(input.orgWhereSuffix),
@@ -179,7 +179,7 @@ export const writeOrgManualPlan = Effect.fn(
 		orgWhereValues,
 	})
 	if ((result.meta.changes ?? 0) === 0) {
-		yield* throwManualPlanWriteError({
+		return yield* throwManualPlanWriteError({
 			db: input.db,
 			orgId: input.orgId,
 			capGuarded: Boolean(input.orgWhereSuffix),

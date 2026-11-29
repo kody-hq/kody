@@ -1,4 +1,5 @@
 import * as Clock from 'effect/Clock'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 /**
@@ -533,7 +534,7 @@ export const loadPackageAppProfileGrantNeeds = Effect.fn(
 	const grantsJson = row.profile_grants_json
 	const parsed = yield* Effect.try({
 		try: (): unknown => JSON.parse(grantsJson),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	return Array.isArray(parsed) ? (parsed as Array<RequestedProfileGrant>) : null
 })

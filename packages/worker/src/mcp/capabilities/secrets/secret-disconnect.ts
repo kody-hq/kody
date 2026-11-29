@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -45,7 +46,7 @@ export const secretDisconnectCapability = defineDomainCapability(
 			Effect.fn('secret-disconnect.secretDisconnect')(function* () {
 				yield* Effect.try({
 					try: () => requireMcpUser(ctx.callerContext),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				const { authorityPackageId, storageContext } =
 					resolveCallerSecretAuthority({
@@ -57,7 +58,7 @@ export const secretDisconnectCapability = defineDomainCapability(
 							scope: args.scope,
 							storageContext,
 						}),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				yield* authorizeSecret(ctx, 'secret:write', {
 					name: args.name,

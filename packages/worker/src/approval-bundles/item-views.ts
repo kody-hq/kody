@@ -94,7 +94,7 @@ const usableCredentials = Effect.fn(
 )(function* (viewer: ApprovalViewer, packageId: string) {
 	const cache = cacheFor(viewer)
 	const existing = cache.usableByPackage.get(packageId)
-	if (existing) return yield* existing
+	if (existing != null) return yield* existing
 	const next = yield* Effect.cached(
 		listUsableCredentials({
 			env: viewer.env,

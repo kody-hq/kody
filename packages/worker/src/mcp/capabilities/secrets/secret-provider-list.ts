@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { credentialFillPlacementSchema } from '#worker/credentials/fill-placement.ts'
@@ -41,7 +42,7 @@ export const secretProviderListCapability = defineDomainCapability(
 			Effect.fn('secret-provider-list.secretProviderList')(function* () {
 				yield* Effect.try({
 					try: () => requireMcpUser(ctx.callerContext),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				yield* authorizeSecretOrgWide(ctx, 'secret:use')
 				const bindings = yield* listBoundSecretProviders({

@@ -1,5 +1,6 @@
 // effect-edge: Worker waitUntil for sealed-token destination audit
 import * as Duration from 'effect/Duration'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
@@ -286,7 +287,7 @@ export const expandSecretPlaceholders = Effect.fn(
 					'unknown',
 					'denied',
 				)
-				return error
+				return toEffectError(error)
 			},
 		})
 	yield* checkPlacement(placeholderSources, input.props)
@@ -481,7 +482,7 @@ export const expandSecretPlaceholders = Effect.fn(
 			const anyHostFill: { caller?: JwtSignAnyHostCaller } = {}
 			const fetchUserId = yield* Effect.try({
 				try: () => requireFetchUserId(batchProps),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 			const opened = yield* openSealedToken({
 				env: input.env,
@@ -601,7 +602,7 @@ export const expandSecretPlaceholders = Effect.fn(
 		yield* checkPlacement(sources, batchProps)
 		const callerUserId = yield* Effect.try({
 			try: () => requireFetchUserId(batchProps),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const resolveInput = {
 			env: input.env as Env,
@@ -802,7 +803,7 @@ export const expandSecretPlaceholders = Effect.fn(
 					storageContext,
 					requestedHost: requestUrl.hostname,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const resolvedIntegrationTokens = yield* Effect.forEach(
 			integrationTokensToResolve,
@@ -920,7 +921,7 @@ export const expandSecretPlaceholders = Effect.fn(
 		}
 		yield* Effect.try({
 			try: () => applyBasicAuthPlaceholders(pendingBasicAuth),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	})
 

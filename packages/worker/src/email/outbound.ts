@@ -1,5 +1,6 @@
 // effect-edge: account write leases and D1 retries require Promise callbacks
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { emailD1 as d1 } from './outbound-d1.ts'
 import * as Schedule from 'effect/Schedule'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
@@ -421,7 +422,7 @@ const resolveReplyAllRecipients = Effect.fn(
 				isKodyInboxAddress,
 				dropRecipients: input.dropRecipients,
 			}),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 })
 

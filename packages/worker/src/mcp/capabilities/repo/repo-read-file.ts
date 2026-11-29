@@ -1,6 +1,7 @@
 import * as Cause from 'effect/Cause'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	outbound,
 	outboundCause,
@@ -42,7 +43,7 @@ const repoReadFileEffect = Effect.fn('repo-read-file.repoReadFile')(function* (
 ) {
 	yield* Effect.try({
 		try: () => requireMcpUser(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const ownerId = ownerIdFromCaller(ctx.callerContext)
 	const source = yield* authorizeRepoSessionPackageRead({
@@ -177,7 +178,7 @@ export const repoReadFileCapability = defineDomainCapability(
 function mapFileAnchorError(error: unknown) {
 	return error instanceof FileAnchorError
 		? new McpCallerError(error.message, { cause: error })
-		: error
+		: toEffectError(error)
 }
 
 /**

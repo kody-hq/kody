@@ -2,6 +2,7 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 
@@ -74,7 +75,7 @@ export const planRepoSessionContentEdits = Effect.fn(
 				).pipe(Effect.mapError(outboundCause))
 		const content = yield* Effect.try({
 			try: () => plannedContentForInstruction(instruction, previous),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const changed = previous !== content
 		overlay.set(instruction.path, content)

@@ -117,7 +117,7 @@ export function createPackageCodemodSubscriptionCache() {
 			return Effect.gen(function* () {
 				const key = `${input.userId}:${input.topic}`
 				const existing = cache.get(key)
-				if (existing) return yield* existing
+				if (existing != null) return yield* existing
 				const pending = yield* Effect.cached(
 					loadMatchingCodemodSubscriptions(input),
 				)

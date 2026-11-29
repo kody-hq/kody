@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { z } from 'zod'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { filterCredentialList } from '#universal/credentials-list.ts'
@@ -110,7 +111,7 @@ export const credentialListCapability = defineDomainCapability(
 			Effect.fn('credential-list.credentialList')(function* () {
 				const request = yield* Effect.try({
 					try: () => requireMcpRequest(ctx.callerContext),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				const { authorityPackageId } = resolveCallerSecretAuthority({
 					storageContext: ctx.callerContext.storageContext,

@@ -578,39 +578,40 @@ const assertActorHasOrgAccess = Effect.fn(
 	if (!person) return
 	const existing = orgAccessByRequest.get(request)
 	const check =
-		existing ??
-		(yield* Effect.cached(
-			Effect.gen(function* () {
-				const hasAccess =
-					(yield* loadOrgBindingForOrg(
-						input.env.APP_DB,
-						person.userId,
-						input.orgId,
-					)) !== null
-				if (hasAccess) return
-				return yield* Effect.fail(
-					new AuthorizationError({
-						code: 'wrong_org',
-						permission,
-						orgId: input.orgId,
-						resource: null,
-						message:
-							'You no longer have access to this org, so its credentials cannot be used.',
-					}),
-				)
-			}).pipe(
-				Effect.onExit((exit) =>
-					Effect.sync(() => {
-						// Only a definite "no access" is cached; a failed lookup is retried.
-						if (
-							exit._tag === 'Failure' &&
-							!(Cause.squash(exit.cause) instanceof AuthorizationError)
+		existing != null
+			? existing
+			: yield* Effect.cached(
+					Effect.gen(function* () {
+						const hasAccess =
+							(yield* loadOrgBindingForOrg(
+								input.env.APP_DB,
+								person.userId,
+								input.orgId,
+							)) !== null
+						if (hasAccess) return
+						return yield* Effect.fail(
+							new AuthorizationError({
+								code: 'wrong_org',
+								permission,
+								orgId: input.orgId,
+								resource: null,
+								message:
+									'You no longer have access to this org, so its credentials cannot be used.',
+							}),
 						)
-							orgAccessByRequest.delete(request)
-					}),
-				),
-			),
-		))
-	if (!existing) orgAccessByRequest.set(request, check)
+					}).pipe(
+						Effect.onExit((exit) =>
+							Effect.sync(() => {
+								// Only a definite "no access" is cached; a failed lookup is retried.
+								if (
+									exit._tag === 'Failure' &&
+									!(Cause.squash(exit.cause) instanceof AuthorizationError)
+								)
+									orgAccessByRequest.delete(request)
+							}),
+						),
+					),
+				)
+	if (existing == null) orgAccessByRequest.set(request, check)
 	yield* check
 })

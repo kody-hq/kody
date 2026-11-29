@@ -1,4 +1,5 @@
 import * as Duration from 'effect/Duration'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import {
@@ -104,12 +105,12 @@ export const resolveAppVisitTarget = Effect.fn(
 ) {
 	const user = yield* Effect.try({
 		try: () => requireMcpUser(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	requireInteractiveMcpCaller(ctx.callerContext, runtimeCallerErrorMessage)
 	const callerRequest = yield* Effect.try({
 		try: () => requireMcpRequest(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	if (!callerRequest.actor) {
 		return yield* Effect.fail(

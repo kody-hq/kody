@@ -79,7 +79,8 @@ export const settleQueueBatch = <
 								error: Cause.squash(exit.cause),
 							}).pipe(Effect.catchCause(() => Effect.void))
 						}
-						return (disposition.afterAck ?? Effect.void).pipe(
+						if (disposition.afterAck == null) return Effect.void
+						return disposition.afterAck.pipe(
 							Effect.catchCause((cause) =>
 								Effect.logError(`${input.consumer}-after-ack-failed`, {
 									queueMessageId: message.id,

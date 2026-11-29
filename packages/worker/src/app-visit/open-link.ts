@@ -3,6 +3,7 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -176,7 +177,7 @@ export const consumePackageAppOpenLinkToken = Effect.fn(
 	const signatureValid = yield* Effect.gen(function* () {
 		const sigBytes = yield* Effect.try({
 			try: () => base64UrlToBytes(signature),
-			catch: (cause) => cause,
+			catch: toEffectError,
 		})
 		return yield* outbound(
 			'open-link.crypto.verify',
@@ -197,7 +198,7 @@ export const consumePackageAppOpenLinkToken = Effect.fn(
 			JSON.parse(
 				new TextDecoder().decode(base64UrlToBytes(payload)),
 			) as unknown,
-		catch: (cause) => cause,
+		catch: toEffectError,
 	}).pipe(Effect.catch(() => Effect.succeed(undefined)))
 	if (!isStoredOpenLinkPayload(parsed)) return rejected('payload')
 	if (parsed.exp <= now || parsed.exp > now + packageAppOpenLinkTtlMs) {

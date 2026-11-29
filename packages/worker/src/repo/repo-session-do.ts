@@ -1,5 +1,6 @@
 // effect-edge: Cloudflare Durable Object RPC methods and callbacks must return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	outbound,
 	outboundCause,
@@ -3547,7 +3548,7 @@ class RepoSessionBase extends DurableObject<Env> {
 									),
 									bytes: result.blob,
 								}),
-								catch: (error) => error,
+								catch: toEffectError,
 							}),
 						),
 						Effect.mapError(

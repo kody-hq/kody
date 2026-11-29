@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	describeModuleSourceParseError,
 	loadModuleSourceParser,
@@ -214,7 +215,7 @@ export const collectModuleImportNodes = Effect.fn(
 	const visited = yield* Effect.result(
 		parseModuleSource(source, { filePath: options?.filePath }).pipe(
 			Effect.flatMap((program) =>
-				Effect.try({ try: () => visit(program), catch: (error) => error }),
+				Effect.try({ try: () => visit(program), catch: toEffectError }),
 			),
 		),
 	)

@@ -48,6 +48,7 @@ function OrgPage() {
 	return (
 		<AdminOrgDetailPage
 			payload={data.payload}
+			restorable={data.restorable}
 			currentHref={pageLocation.href}
 		/>
 	)

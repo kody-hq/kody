@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
@@ -85,7 +86,7 @@ export const resolveSavedPackageImport = Effect.fn(
 		typeof specifier === 'string'
 			? yield* Effect.try({
 					try: () => parseKodyPackageSpecifier(specifier),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 			: specifier
 	const own = yield* getSavedPackageByName(input.db, {

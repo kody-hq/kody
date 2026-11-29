@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { findSecretForUse, resolveSecret } from '#mcp/secrets/service.ts'
@@ -704,7 +705,7 @@ export const resolveProviderSecret = Effect.fn(
 			Effect.flatMap((result) =>
 				Effect.try({
 					try: () => parseSealedResolveResult(providerId, result),
-					catch: (error) => error,
+					catch: toEffectError,
 				}),
 			),
 			Effect.mapError((error) =>

@@ -78,7 +78,7 @@ const runComponentCheck = Effect.fn('health-components.runComponentCheck')(
 		check: Effect.Effect<unknown, unknown> | null,
 	): Effect.fn.Return<HealthComponentResult> {
 		const startedAt = yield* Clock.currentTimeMillis
-		if (!check) {
+		if (check == null) {
 			return { id, ok: false, latencyMs: 0, error: 'unavailable' }
 		}
 		const outcome = yield* check.pipe(

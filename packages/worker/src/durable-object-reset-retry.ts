@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import * as Result from 'effect/Result'
 import {
@@ -126,7 +127,7 @@ export const runWithTransientDurableObjectResetRetry = Effect.fn(
 							input.shouldRetry?.({ error, result }) !== false
 						return { result, error, retry }
 					},
-					catch: (error) => error,
+					catch: toEffectError,
 				}),
 			),
 			Effect.result,

@@ -51,10 +51,7 @@ import {
 	measuredDurableObjectDurationFootnote,
 	formatDurableObjectGbSeconds,
 } from '#universal/durable-object-duration.ts'
-import {
-	isWithinSoftDeleteRestoreWindow,
-	softDeleteRestoreDeadlineIso,
-} from '#worker/soft-delete/window.ts'
+import { softDeleteRestoreDeadlineIso } from '#worker/soft-delete/window.ts'
 import { Input, Select } from '../components/input.tsx'
 export type AdminUsersActionState =
 	| 'idle'
@@ -65,6 +62,7 @@ export type AdminUsersActionState =
 	| 'creatingUser'
 export type AdminUserDetailProps = {
 	selectedUser: AdminUserListItem
+	restoreCutoff: string
 	orgs: Array<AdminUserOrgMembership>
 	availableRoles: Array<RoleName>
 	actionState: AdminUsersActionState
@@ -141,9 +139,11 @@ function AdminUserOrganizationsPanel({
 
 function AdminDeletedUserDetail({
 	selectedUser,
+	restorable,
 	orgs,
 }: {
 	selectedUser: AdminUserListItem
+	restorable: boolean
 	orgs: Array<AdminUserOrgMembership>
 }) {
 	const deadline = selectedUser.deleted_at
@@ -153,8 +153,7 @@ function AdminDeletedUserDetail({
 		<div css={recordBodyCss}>
 			<AccountManagementMessage tone="error">
 				{selectedUser.username} is deleted.{' '}
-				{selectedUser.deleted_at &&
-				isWithinSoftDeleteRestoreWindow(selectedUser.deleted_at) ? (
+				{restorable ? (
 					<>
 						Restorable until <TimestampValue value={deadline} />.
 					</>
@@ -199,7 +198,13 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 		: []
 	if (selectedUser.deleted_at) {
 		return (
-			<AdminDeletedUserDetail selectedUser={selectedUser} orgs={props.orgs} />
+			<AdminDeletedUserDetail
+				selectedUser={selectedUser}
+				restorable={
+					Date.parse(selectedUser.deleted_at) >= Date.parse(props.restoreCutoff)
+				}
+				orgs={props.orgs}
+			/>
 		)
 	}
 	return (

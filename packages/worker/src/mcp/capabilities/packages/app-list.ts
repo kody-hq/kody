@@ -2,6 +2,7 @@ import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { resolveHostedPackageAppLocation } from '@kody-internal/shared/public-urls.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -84,7 +85,7 @@ const appListCapabilityNameEffect = Effect.fn('app-list.appListCapabilityName')(
 	) {
 		const callerRequest = yield* Effect.try({
 			try: () => requireMcpRequest(ctx.callerContext),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const actor = callerRequest.actor
 		if (!actor) {

@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { acceptQuality } from '@kody-internal/shared/accept-header.ts'
 import { buildPackageAppSubdomainPath } from '@kody-internal/shared/public-urls.ts'
 import {
@@ -80,7 +81,7 @@ export const recordPackageAppLegacyMountHit = Effect.fn(
 				],
 				doubles: [1],
 			}),
-		catch: (error) => error,
+		catch: toEffectError,
 	}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {

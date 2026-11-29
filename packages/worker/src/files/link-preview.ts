@@ -1,5 +1,6 @@
 // effect-edge: ReadableStream callbacks are Promise boundaries
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import { decodeHTML, decodeHTMLAttribute } from 'entities'
@@ -19,7 +20,7 @@ export const fetchLinkPreviewTitle = Effect.fn('files.fetchLinkPreviewTitle')(
 					url.hash = ''
 					return assertMcpEventCallbackUrl(url.href)
 				},
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 			const response = yield* outbound(
 				'files.fetchPreviewHtml',

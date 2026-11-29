@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import {
@@ -160,7 +161,7 @@ export const planOptInCredentialFields = Effect.fn(
 						...(placement !== undefined ? { placement } : {}),
 					},
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	}
 	return plan
@@ -239,7 +240,7 @@ export const planOptInCredentialFieldsForOrg = Effect.fn(
 		if (inject)
 			yield* Effect.try({
 				try: () => assertInjectFitsKind({ kind: existing.kind, inject }),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 		return {
 			mode: 'fields-only',
@@ -282,7 +283,7 @@ export const planOptInCredentialFieldsForOrg = Effect.fn(
 			yield* Effect.try({
 				try: () =>
 					assertLoginExchangeOnHosts({ exchangeUrl, hosts: effectiveHosts }),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 		} else if (loginExchange !== undefined) {
 			return yield* Effect.fail(
@@ -296,7 +297,7 @@ export const planOptInCredentialFieldsForOrg = Effect.fn(
 					value: value as string,
 					hosts: effectiveHosts,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		allowedHosts = effectiveHosts
 	} else {
@@ -335,7 +336,7 @@ export const planOptInCredentialFieldsForOrg = Effect.fn(
 	yield* Effect.try({
 		try: () =>
 			assertInjectFitsKind({ kind: report.kind, inject: report.inject }),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const fieldDetails = touchesFields
 		? {

@@ -1,4 +1,5 @@
 import * as Result from 'effect/Result'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 /**
@@ -106,7 +107,7 @@ export const importPrivateKeyPem = Effect.fn(
 }) {
 	const { der, format } = yield* Effect.try({
 		try: () => privateKeyPemToPkcs8(input.value),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	return yield* outbound(
 		'private-key-pem.importPrivateKeyPem.crypto.subtle.importKey',

@@ -1,4 +1,5 @@
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -771,7 +772,7 @@ export const addPackageAppCustomHostname = Effect.fn(
 	}
 	yield* Effect.try({
 		try: () => assertCustomHostnameNotKodyReserved(input.env, hostname),
-		catch: (cause) => cause,
+		catch: toEffectError,
 	})
 	const existingCount = yield* countOrgCustomHostnames(
 		input.env.APP_DB,
@@ -852,7 +853,7 @@ export const addPackageAppCustomHostname = Effect.fn(
 	}
 	const client = yield* Effect.try({
 		try: () => createCloudflareClient(input.env),
-		catch: (cause) => cause,
+		catch: toEffectError,
 	})
 	const cf = yield* client
 		.addCustomHostname({ hostname, sslMethod })
@@ -1023,7 +1024,7 @@ export const syncPackageAppCustomHostname = Effect.fn(
 		: DateTime.formatIso(yield* DateTime.now)
 	const client = yield* Effect.try({
 		try: () => createCloudflareClient(input.env),
-		catch: (cause) => cause,
+		catch: toEffectError,
 	})
 	const cfOrGone = yield* client.getCustomHostname({ id: cfId })
 	const cf = isCloudflareCustomHostnameGone(cfOrGone)
@@ -1059,7 +1060,7 @@ export const removePackageAppCustomHostnameRow = Effect.fn(
 	if (input.row.cloudflareHostnameId?.trim()) {
 		const client = yield* Effect.try({
 			try: () => createCloudflareClient(input.env),
-			catch: (cause) => cause,
+			catch: toEffectError,
 		})
 		yield* client.deleteCustomHostname({ id: input.row.cloudflareHostnameId })
 	}

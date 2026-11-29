@@ -2,6 +2,7 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { softDeletePurgeCutoffIso } from '../../src/soft-delete/window.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { adminUsersReadInput } from './admin-users-input.ts'
@@ -57,6 +58,7 @@ export const loadAdminUsers = createServerFn({ method: 'GET' })
 						selectedStableUserId: data.selectedStableUserId,
 						page: 1,
 					}),
+					restoreCutoff: yield* softDeletePurgeCutoffIso(),
 					head,
 				}
 			}),

@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
 import {
 	loadPackageWasmExternalFiles,
@@ -363,7 +364,7 @@ const ensurePackageResolved = Effect.fn(
 )(function* (state: RewriteState, specifier: string) {
 	const parsed = yield* Effect.try({
 		try: () => parseKodyPackageSpecifier(specifier),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const packageKey = parsed.packageName
 	const existing = state.packages.get(packageKey)
@@ -1037,7 +1038,7 @@ export const getOrPrepareKodyGraphFiles = Effect.fn(
 		linkKodyPackageImports: input.linkKodyPackageImports,
 	})
 	const existing = cache.get(key)
-	if (existing) return yield* existing
+	if (existing != null) return yield* existing
 	const pending = yield* Effect.cached(
 		prepareKodyGraphFiles({ ...input, wasmExternalScope: cache }).pipe(
 			Effect.onError(() => Effect.sync(() => cache.delete(key))),

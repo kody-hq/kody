@@ -1113,7 +1113,7 @@ const handleApexRequest = Effect.fn('package-app-origin.handleApexRequest')(
 	}) {
 		const { request, env, url, packagePath, packageAppOrigin } = input
 		const health = handlePackageAppHostHealth({ request, env, url })
-		if (health) return yield* health
+		if (health != null) return yield* health
 		if (packagePath) {
 			const target = yield* buildHandoffHostedTarget({
 				env,
@@ -1769,7 +1769,7 @@ const handleUserSubdomainRequest = Effect.fn(
 }) {
 	const { request, env, url, username } = input
 	const health = handlePackageAppHostHealth({ request, env, url })
-	if (health) return yield* health
+	if (health != null) return yield* health
 	const rootFiles = handlePackageAppHostRootFiles({ request, url })
 	if (rootFiles) return rootFiles
 	const appBaseUrl = getAppBaseUrl({ env })
@@ -1884,7 +1884,7 @@ const handleOrgCustomHostnameRequest = Effect.fn(
 }) {
 	const { request, env, url, mapping } = input
 	const health = handlePackageAppHostHealth({ request, env, url })
-	if (health) return yield* health
+	if (health != null) return yield* health
 	const rootFiles = handlePackageAppHostRootFiles({ request, url })
 	if (rootFiles) return rootFiles
 	const appBaseUrl = getAppBaseUrl({ env })
@@ -1985,7 +1985,7 @@ const handleAppSubdomainRequest = Effect.fn(
 }) {
 	const { request, env, url, username, kodyId, packageAppOrigin } = input
 	const health = handlePackageAppHostHealth({ request, env, url })
-	if (health) return yield* health
+	if (health != null) return yield* health
 	if (isPackageAppHostProbePath(url.pathname)) {
 		return createUnmatchedPackageAppPathResponse()
 	}

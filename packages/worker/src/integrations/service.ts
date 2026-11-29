@@ -1,4 +1,5 @@
 import * as Clock from 'effect/Clock'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { compareRequestedAndGrantedScopes } from '#worker/integrations/granted-scopes.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
@@ -434,7 +435,7 @@ export const upsertIntegration = Effect.fn(
 ): Effect.fn.Return<IntegrationConfig, unknown> {
 	const parsed = yield* Effect.try({
 		try: () => integrationConfigSchema.parse(input.config),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const config = normalizeIntegrationConfig(parsed)
 	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
@@ -549,7 +550,7 @@ export const upsertOauthAppWithoutConnection = Effect.fn(
 ): Effect.fn.Return<UserOauthApp, unknown> {
 	const config = yield* Effect.try({
 		try: () => normalizeOauthAppConfig(input.config),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	yield* assertLiveConnectionReplaceConfirmed({
 		db: input.env.APP_DB,
@@ -659,7 +660,7 @@ export const upsertPlatformIntegration = Effect.fn(
 		canonicalIntegrationName(input.name?.trim() || app.slug) || app.slug
 	const scopes = yield* Effect.try({
 		try: () => assertScopesAllowedForPlatformApp(app, input.scopes),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const tokenHost = safeParseHost(app.tokenUrl)
 	const requiredHosts = normalizeAllowedHosts([
@@ -1589,7 +1590,7 @@ export const assertOauthAppReplaceConfirmed = Effect.fn(
 }) {
 	const config = yield* Effect.try({
 		try: () => normalizeOauthAppConfig(input.config),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	yield* assertLiveConnectionReplaceConfirmed({
 		db: input.env.APP_DB,

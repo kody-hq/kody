@@ -718,7 +718,7 @@ export const bindSecretProvider = createServerFn({ method: 'POST' })
 				const [
 					{ withWebsiteMutation },
 					{ bindAccountSecretProvider },
-					{ requireOperationResult, operationResult },
+					{ requireOperationResult },
 				] = yield* Effect.all(
 					[
 						loadServerModule(
@@ -753,20 +753,13 @@ export const bindSecretProvider = createServerFn({ method: 'POST' })
 								}),
 								(cause1) => {
 									const error = Cause.squash(cause1)
-									return Effect.sync(() => {
-										return requireOperationResult(
-											operationResult(
-												{
-													ok: false,
-													error:
-														error instanceof Error
-															? error.message
-															: 'Unable to update secret providers.',
-												},
-												400,
-											),
-										)
-									})
+									return Effect.die(
+										new Error(
+											error instanceof Error
+												? error.message
+												: 'Unable to update secret providers.',
+										),
+									)
 								},
 							)
 						}),
@@ -791,7 +784,7 @@ export const unbindSecretProvider = createServerFn({ method: 'POST' })
 				const [
 					{ withWebsiteMutation },
 					{ unbindAccountSecretProvider },
-					{ requireOperationResult, operationResult },
+					{ requireOperationResult },
 				] = yield* Effect.all(
 					[
 						loadServerModule(
@@ -825,20 +818,13 @@ export const unbindSecretProvider = createServerFn({ method: 'POST' })
 								}),
 								(cause2) => {
 									const error = Cause.squash(cause2)
-									return Effect.sync(() => {
-										return requireOperationResult(
-											operationResult(
-												{
-													ok: false,
-													error:
-														error instanceof Error
-															? error.message
-															: 'Unable to update secret providers.',
-												},
-												400,
-											),
-										)
-									})
+									return Effect.die(
+										new Error(
+											error instanceof Error
+												? error.message
+												: 'Unable to update secret providers.',
+										),
+									)
 								},
 							)
 						}),
@@ -868,7 +854,7 @@ export const saveVaultItemCredential = createServerFn({ method: 'POST' })
 				const [
 					{ withWebsiteMutation },
 					{ createAccountVaultItemCredential },
-					{ requireOperationResult, operationResult },
+					{ requireOperationResult },
 				] = yield* Effect.all(
 					[
 						loadServerModule(
@@ -902,20 +888,13 @@ export const saveVaultItemCredential = createServerFn({ method: 'POST' })
 								}),
 								(cause3) => {
 									const error = Cause.squash(cause3)
-									return Effect.sync(() => {
-										return requireOperationResult(
-											operationResult(
-												{
-													ok: false,
-													error:
-														error instanceof Error
-															? error.message
-															: 'Unable to create the vault Key.',
-												},
-												400,
-											),
-										)
-									})
+									return Effect.die(
+										new Error(
+											error instanceof Error
+												? error.message
+												: 'Unable to create the vault Key.',
+										),
+									)
 								},
 							)
 						}),
@@ -942,7 +921,7 @@ export const grantSecretProvider = createServerFn({ method: 'POST' })
 				const [
 					{ withWebsiteMutation },
 					{ grantAccountSecretProvider },
-					{ requireOperationResult, operationResult },
+					{ requireOperationResult },
 				] = yield* Effect.all(
 					[
 						loadServerModule(
@@ -976,20 +955,13 @@ export const grantSecretProvider = createServerFn({ method: 'POST' })
 								}),
 								(cause4) => {
 									const error = Cause.squash(cause4)
-									return Effect.sync(() => {
-										return requireOperationResult(
-											operationResult(
-												{
-													ok: false,
-													error:
-														error instanceof Error
-															? error.message
-															: 'Unable to update secret providers.',
-												},
-												400,
-											),
-										)
-									})
+									return Effect.die(
+										new Error(
+											error instanceof Error
+												? error.message
+												: 'Unable to update secret providers.',
+										),
+									)
 								},
 							)
 						}),
@@ -1016,7 +988,7 @@ export const revokeSecretProvider = createServerFn({ method: 'POST' })
 				const [
 					{ withWebsiteMutation },
 					{ revokeAccountSecretProvider },
-					{ requireOperationResult, operationResult },
+					{ requireOperationResult },
 				] = yield* Effect.all(
 					[
 						loadServerModule(
@@ -1050,20 +1022,13 @@ export const revokeSecretProvider = createServerFn({ method: 'POST' })
 								}),
 								(cause5) => {
 									const error = Cause.squash(cause5)
-									return Effect.sync(() => {
-										return requireOperationResult(
-											operationResult(
-												{
-													ok: false,
-													error:
-														error instanceof Error
-															? error.message
-															: 'Unable to update secret providers.',
-												},
-												400,
-											),
-										)
-									})
+									return Effect.die(
+										new Error(
+											error instanceof Error
+												? error.message
+												: 'Unable to update secret providers.',
+										),
+									)
 								},
 							)
 						}),

@@ -4,6 +4,7 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import type * as Layer from 'effect/Layer'
 import * as Logger from 'effect/Logger'
+import { NonErrorEffectFailure } from './failure.ts'
 import { OutboundCallError, outboundCause } from './outbound.ts'
 
 let loggerLayer: Layer.Layer<never> | undefined
@@ -39,5 +40,6 @@ export async function runEdge<A, E>(
 		throw error
 	}
 	const failure = Cause.squash(exit.cause)
+	if (failure instanceof NonErrorEffectFailure) throw failure.cause
 	throw failure instanceof OutboundCallError ? outboundCause(failure) : failure
 }

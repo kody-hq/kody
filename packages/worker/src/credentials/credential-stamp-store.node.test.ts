@@ -22,13 +22,19 @@ vi.mock(
 		return {
 			...actual,
 			writePublishedCredentialStamp: (...args: Array<unknown>) =>
-				(mockModule.writePublishedCredentialStamp(...args) as
-					| Effect.Effect<void, unknown>
-					| undefined) ?? Effect.void,
+				defaultEffect(
+					mockModule.writePublishedCredentialStamp(...args) as
+						| Effect.Effect<void, unknown>
+						| undefined,
+					Effect.void,
+				),
 			readPublishedCredentialStamp: (...args: Array<unknown>) =>
-				(mockModule.readPublishedCredentialStamp(...args) as
-					| Effect.Effect<unknown, unknown>
-					| undefined) ?? Effect.succeed(null),
+				defaultEffect(
+					mockModule.readPublishedCredentialStamp(...args) as
+						| Effect.Effect<unknown, unknown>
+						| undefined,
+					Effect.succeed(null),
+				),
 		}
 	},
 )
@@ -40,9 +46,12 @@ vi.mock(
 		return {
 			...actual,
 			resolveSavedPackageImport: (...args: Array<unknown>) =>
-				(mockModule.resolveSavedPackageImport(...args) as
-					| Effect.Effect<unknown, unknown>
-					| undefined) ?? Effect.succeed(null),
+				defaultEffect(
+					mockModule.resolveSavedPackageImport(...args) as
+						| Effect.Effect<unknown, unknown>
+						| undefined,
+					Effect.succeed(null),
+				),
 		}
 	},
 )
@@ -52,11 +61,21 @@ vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => {
 	return {
 		...actual,
 		getEntitySourceById: (...args: Array<unknown>) =>
-			(mockModule.getEntitySourceById(...args) as
-				| Effect.Effect<unknown, unknown>
-				| undefined) ?? Effect.succeed(null),
+			defaultEffect(
+				mockModule.getEntitySourceById(...args) as
+					| Effect.Effect<unknown, unknown>
+					| undefined,
+				Effect.succeed(null),
+			),
 	}
 })
+
+function defaultEffect<A, E>(
+	effect: Effect.Effect<A, E> | undefined,
+	fallback: Effect.Effect<A>,
+) {
+	return effect === undefined ? fallback : effect
+}
 
 function packageSource(
 	overrides: Partial<EntitySourceRow> = {},

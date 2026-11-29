@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -49,7 +50,7 @@ export const resolvePackageScopedSecretWriteContext = Effect.fn(
 	if (packageId === undefined) {
 		yield* Effect.try({
 			try: () => assertPackageScopedSecretWriteAvailable(input),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		return input.storageContext
 	}

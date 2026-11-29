@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	CloudflareApiError,
 	CloudflareRestClient,
@@ -277,7 +278,7 @@ export class CloudflareCustomHostnamesClient {
 			})
 			return yield* Effect.try({
 				try: () => readCustomHostnameResult(response.body, response.status),
-				catch: (cause) => cause,
+				catch: toEffectError,
 			})
 		}).pipe(
 			Effect.withSpan('package-app-custom-hostnames.client.addCustomHostname'),
@@ -294,7 +295,7 @@ export class CloudflareCustomHostnamesClient {
 		return Effect.gen(function* () {
 			const path = yield* Effect.try({
 				try: () => self.hostnamePath(input.id),
-				catch: (cause) => cause,
+				catch: toEffectError,
 			})
 			const response = yield* self.client.rawRequest({
 				method: 'GET',
@@ -306,7 +307,7 @@ export class CloudflareCustomHostnamesClient {
 			}
 			return yield* Effect.try({
 				try: () => readCustomHostnameResult(response.body, response.status),
-				catch: (cause) => cause,
+				catch: toEffectError,
 			})
 		}).pipe(
 			Effect.withSpan('package-app-custom-hostnames.client.getCustomHostname'),
@@ -328,7 +329,7 @@ export class CloudflareCustomHostnamesClient {
 		return Effect.gen(function* () {
 			const path = yield* Effect.try({
 				try: () => self.hostnamePath(input.id),
-				catch: (cause) => cause,
+				catch: toEffectError,
 			})
 			const response = yield* self.client.rawRequest({
 				method: 'DELETE',
@@ -341,7 +342,7 @@ export class CloudflareCustomHostnamesClient {
 			}
 			return yield* Effect.try({
 				try: () => readCustomHostnameResult(response.body, response.status),
-				catch: (cause) => cause,
+				catch: toEffectError,
 			})
 		}).pipe(
 			Effect.catch((error) =>

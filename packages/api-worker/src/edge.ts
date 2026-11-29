@@ -1,4 +1,5 @@
 import * as Duration from 'effect/Duration'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import {
@@ -706,7 +707,7 @@ const fetchOrigin = Effect.fn('apiEdge.fetchOrigin')(function* (
 			Effect.flatMap((response) =>
 				Effect.try({
 					try: () => withEdgeHeaders(response),
-					catch: (error) => error,
+					catch: toEffectError,
 				}),
 			),
 		),

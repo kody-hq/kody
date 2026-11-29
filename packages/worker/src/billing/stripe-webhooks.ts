@@ -7,6 +7,7 @@
  * short-circuit as duplicates. Failures do not insert, so Stripe can retry.
  */
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
@@ -689,7 +690,7 @@ export const handleStripeWebhookRequest = Effect.fn(
 	const parsedJson = yield* Effect.result(
 		Effect.try({
 			try: () => JSON.parse(rawBody) as unknown,
-			catch: (error) => error,
+			catch: toEffectError,
 		}),
 	)
 	if (parsedJson._tag === 'Failure') {

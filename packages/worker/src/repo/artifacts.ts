@@ -2,6 +2,7 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -333,7 +334,7 @@ function adaptNativeRepoHandle(
 					).pipe(Effect.mapError(outboundCause))
 					const plaintext = yield* Effect.try({
 						try: () => readArtifactTokenPlaintext(token),
-						catch: (error) => error,
+						catch: toEffectError,
 					})
 					return {
 						id: token.id,

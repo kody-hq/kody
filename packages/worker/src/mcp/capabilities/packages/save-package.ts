@@ -2,6 +2,7 @@ import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -264,7 +265,7 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 ) {
 	const user = yield* Effect.try({
 		try: () => requireMcpUser(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 		user,
@@ -409,7 +410,7 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 					operation: 'packageSave',
 					confirmed: args.confirm_private_visibility_change,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	}).pipe(
 		Effect.catchCause((cause) =>

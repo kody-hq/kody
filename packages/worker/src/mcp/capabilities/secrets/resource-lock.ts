@@ -1,4 +1,5 @@
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -433,7 +434,7 @@ export const resourceLockCapability = defineDomainCapability(
 			Effect.fn('resource-lock.resourceLock')(function* () {
 				const user = yield* Effect.try({
 					try: () => requireMcpUser(ctx.callerContext),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				const kindPermission = {
 					secret: 'secret:use',

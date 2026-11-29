@@ -1,5 +1,6 @@
 // effect-edge: visit body ReadableStream pull/cancel callbacks and the isolate signing-key memo must return Promises
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -512,7 +513,7 @@ export const watchPackageAppVisitBody = Effect.fnUntraced(function* (
 							// effect-check: allow ReadableStream reader API returns a Promise.
 							Effect.tryPromise({
 								try: () => reader.read(),
-								catch: (cause) => cause,
+								catch: toEffectError,
 							})
 						)
 						if (done) {
@@ -538,7 +539,7 @@ export const watchPackageAppVisitBody = Effect.fnUntraced(function* (
 							// effect-check: allow ReadableStream reader cancel API returns a Promise.
 							Effect.tryPromise({
 								try: () => reader.cancel(reason),
-								catch: (cause) => cause,
+								catch: toEffectError,
 							}),
 						),
 					),

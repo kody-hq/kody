@@ -1,5 +1,6 @@
 // effect-edge: Durable Object RPC and Agent lifecycle methods must return Promise
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import * as Deferred from 'effect/Deferred'
 import * as Duration from 'effect/Duration'
@@ -2039,7 +2040,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			const exit = yield* Effect.exit(
 				Effect.try({
 					try: () => assertCallbackIssuerMatchesDiscovery({ discovery, iss }),
-					catch: (error) => error,
+					catch: toEffectError,
 				}),
 			)
 			if (Exit.isSuccess(exit)) return null

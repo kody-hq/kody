@@ -669,7 +669,9 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 		const meteredResponse = response
 		// Outcome is settled at headers; duration waits for the body so a
 		// streamed response reports how long it stayed open.
-		const usage = (activeDeadline?.done ?? Effect.void).pipe(
+		const usage = (
+			activeDeadline == null ? Effect.void : activeDeadline.done
+		).pipe(
 			Effect.andThen(
 				Effect.gen(function* () {
 					const durationMs = (yield* Clock.currentTimeMillis) - startedAtMs

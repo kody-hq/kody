@@ -3,6 +3,7 @@ import {
 	kv,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -274,7 +275,7 @@ export const syncArtifactSourceSnapshot = Effect.fn(
 							content: manifestContent,
 							manifestPath: source.manifest_path,
 						}),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 			}
 			// Same publish gate as bootstrapSource / publishFromExternalRef:

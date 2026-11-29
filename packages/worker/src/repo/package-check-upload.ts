@@ -2,6 +2,7 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
@@ -235,7 +236,7 @@ export const prepareStagedPackageCheckUpload = Effect.fn(
 			const text = yield* checkUploadIo('R2Object.text', () => object.text())
 			return yield* Effect.try({
 				try: () => parsePackageCheckUpload(text),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 		}),
 	)

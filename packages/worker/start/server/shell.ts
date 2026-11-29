@@ -1,5 +1,6 @@
 // effect-edge: TanStack Start server functions
 import { loadServerModule } from './load-server-module.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
@@ -230,7 +231,7 @@ export const loadShell = createServerFn({ method: 'GET' })
 									organizations: session?.organizations ?? null,
 									now: new Date(effectValue1),
 								}),
-							catch: (cause) => cause,
+							catch: toEffectError,
 						})
 					}),
 					canonicalOrigin: getCanonicalAppBaseUrl({

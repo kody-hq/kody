@@ -478,7 +478,7 @@ export function memoizePublishedPackageArtifactBuilders(
 					entryPoint: args.entryPoint,
 				})
 				const pending = built.get(key)
-				if (pending) return yield* pending
+				if (pending != null) return yield* pending
 				const cached = yield* Effect.cached(build(args))
 				built.set(key, cached)
 				return yield* cached

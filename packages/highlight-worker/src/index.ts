@@ -1,5 +1,6 @@
 // effect-edge: Worker fetch handler
 import * as Duration from 'effect/Duration'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { runEdge } from '../../shared/src/effect/edge.ts'
@@ -65,7 +66,7 @@ const highlightCacheRequestEffect = (snippets: Array<HighlightSnippet>) =>
 	// effect-check: allow WebCrypto digest computes a local cache key.
 	Effect.tryPromise({
 		try: () => highlightCacheRequest(snippets),
-		catch: (cause) => cause,
+		catch: toEffectError,
 	})
 
 const readCachedResults = Effect.fn('highlight.readCachedResults')(

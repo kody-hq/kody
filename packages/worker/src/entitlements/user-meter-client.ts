@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -73,7 +74,7 @@ export const checkUserMeterBudgetAndRecord = Effect.fn(
 }): Effect.fn.Return<UserMeterBudgetSpendState, unknown> {
 	const meter = yield* Effect.try({
 		try: () => userMeterRpc(input) as unknown as UserMeterBudgetCheckRpc,
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const result = yield* durableObject(
 		'user-meter-client.checkUserMeterBudgetAndRecord',

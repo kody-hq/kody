@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Cause from 'effect/Cause'
 import {
 	outbound,
@@ -41,7 +42,7 @@ export const oauthAuthorizeDocument = Effect.fn(
 				// effect-check: allow TanStack authorization error handling may return a Promise.
 				return yield* Effect.tryPromise({
 					try: () => Promise.resolve(handleAuthorizeRouteException(request)),
-					catch: (cause) => cause,
+					catch: toEffectError,
 				})
 			})
 		},
@@ -95,7 +96,7 @@ export const handleOAuthAuthorizePost = Effect.fn(
 				// effect-check: allow TanStack authorization error handling may return a Promise.
 				return yield* Effect.tryPromise({
 					try: () => Promise.resolve(handleAuthorizeRouteException(request)),
-					catch: (cause) => cause,
+					catch: toEffectError,
 				})
 			})
 		},

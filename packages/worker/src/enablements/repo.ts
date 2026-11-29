@@ -1,4 +1,5 @@
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
@@ -404,7 +405,7 @@ export const insertEnablement = Effect.fn('enablements.insertEnablement')(
 					enablement: input.enablement,
 					now,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const inserted = yield* Effect.result(
 			d1('enablements.insertEnablementDb', () => statement.run()).pipe(

@@ -2,6 +2,7 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import {
 	buildRepoSearchEmptyPatternCallerMessage,
@@ -280,7 +281,7 @@ export const searchRepoWorkspace = Effect.fn(
 				pattern: input.pattern,
 				mode: input.mode,
 			}),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	// Validate/compile before scanning so invalid regex fails even when the
 	// workspace has no readable files.

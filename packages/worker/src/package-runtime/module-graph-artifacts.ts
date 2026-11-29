@@ -1,4 +1,5 @@
 import * as Clock from 'effect/Clock'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import {
 	normalizePackageExportKey,
@@ -133,7 +134,7 @@ export const assertBundleHasNoUnresolvedBareImports = Effect.fn(
 					unresolvedSpecifiers,
 					sourceFiles,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	}
 	return yield* Effect.fail(new Error(message))

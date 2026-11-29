@@ -1,4 +1,5 @@
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -64,7 +65,7 @@ export const secretProviderBindCapability = defineDomainCapability(
 			Effect.fn('secret-provider-bind.secretProviderBind')(function* () {
 				yield* Effect.try({
 					try: () => requireMcpUser(ctx.callerContext),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				yield* authorizeSecretOrgWide(ctx, 'secret:write')
 				return yield* Effect.gen(function* () {
