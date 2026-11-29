@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
@@ -46,7 +47,7 @@ test('registers the local CLI client once and keeps an existing record', async (
 	const { kv } = createMemoryKvNamespace()
 	const env = { ...localEnv, OAUTH_KV: kv } as unknown as Env
 	const origin = 'http://localhost:39001'
-	await ensureLocalCliClientRegistration(env, origin)
+	await runEdge(ensureLocalCliClientRegistration(env, origin))
 	const key = `client:${origin}/oauth/cli-client-metadata.json`
 	const stored = JSON.parse((await kv.get(key)) ?? 'null')
 	expect(stored).toMatchObject({
@@ -57,6 +58,6 @@ test('registers the local CLI client once and keeps an existing record', async (
 	const other = 'http://localhost:39002'
 	const otherKey = `client:${other}/oauth/cli-client-metadata.json`
 	await kv.put(otherKey, '{"clientId":"kept"}')
-	await ensureLocalCliClientRegistration(env, other)
+	await runEdge(ensureLocalCliClientRegistration(env, other))
 	expect(await kv.get(otherKey)).toBe('{"clientId":"kept"}')
 })

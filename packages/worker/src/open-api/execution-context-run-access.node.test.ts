@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -22,8 +23,14 @@ vi.mock('#worker/profiles/store.ts', () => ({
 	loadProfileChain: mocks.loadProfileChain,
 }))
 
-const { executionContextRunAccessReuseMs, loadExecutionContextRunAccess } =
-	await import('./execution-context-run-access.ts')
+const {
+	executionContextRunAccessReuseMs,
+	loadExecutionContextRunAccess: loadRunAccessEffect,
+} = await import('./execution-context-run-access.ts')
+
+const loadExecutionContextRunAccess = (
+	...args: Parameters<typeof loadRunAccessEffect>
+) => runEdge(loadRunAccessEffect(...args))
 
 const env = { APP_DB: {} } as Env
 let runCounter = 0

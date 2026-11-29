@@ -1,3 +1,7 @@
+// effect-edge: the request-aware run access cache loads through a Promise callback
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import {
 	getExecutionContext,
@@ -55,52 +59,68 @@ function runAccessCacheKey(lease: RunAccessLease) {
 	])
 }
 
-async function readRunAccess(
+const readRunAccess = Effect.fn('open-api.readRunAccess')(function* (
 	env: Env,
 	lease: RunAccessLease,
-): Promise<ExecutionContextRunAccess> {
-	const authContext = await buildMcpUserContextFromGrantProps(env, {
-		userId: lease.requester.userId,
-	})
+): Effect.fn.Return<ExecutionContextRunAccess, unknown> {
+	const authContext = yield* legacy('open-api.runAccess.requester', () =>
+		buildMcpUserContextFromGrantProps(env, { userId: lease.requester.userId }),
+	)
 	if (!authContext || authContext.suspended || !authContext.emailVerified) {
 		return { ok: false, reason: 'requester' }
 	}
-	const [orgBinding, context] = await Promise.all([
-		loadOrgBindingForOrg(env.APP_DB, authContext.user.userId, lease.orgId),
-		getExecutionContext(env.APP_DB, lease.ecid),
-	])
+	const [orgBinding, context] = yield* Effect.all(
+		[
+			legacy('open-api.runAccess.orgBinding', () =>
+				loadOrgBindingForOrg(env.APP_DB, authContext.user.userId, lease.orgId),
+			),
+			legacy('open-api.runAccess.context', () =>
+				getExecutionContext(env.APP_DB, lease.ecid),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!orgBinding || !context) return { ok: false, reason: 'org' }
-	const access = await loadContextAccess(env.APP_DB, context, {
-		userId: authContext.user.userId,
-		orgId: lease.orgId,
-	})
+	const access = yield* legacy('open-api.runAccess.contextAccess', () =>
+		loadContextAccess(env.APP_DB, context, {
+			userId: authContext.user.userId,
+			orgId: lease.orgId,
+		}),
+	)
 	if (!access.usable) return { ok: false, reason: 'context' }
-	const profileChain = lease.profileId
-		? await loadProfileChain(env.APP_DB, {
-				orgId: lease.orgId,
-				profileId: lease.profileId,
-			})
+	const profileId = lease.profileId
+	const profileChain = profileId
+		? yield* legacy('open-api.runAccess.profileChain', () =>
+				loadProfileChain(env.APP_DB, {
+					orgId: lease.orgId,
+					profileId,
+				}),
+			)
 		: null
 	return { ok: true, authContext, orgBinding, context, profileChain }
-}
+})
 
 /**
  * The D1 half of an execution-context run's per-call check, shared by that
  * run's calls for {@link executionContextRunAccessReuseMs}. Denials are never
  * reused, and each caller gets its own copy.
  */
-export async function loadExecutionContextRunAccess(
+export const loadExecutionContextRunAccess = Effect.fn(
+	'open-api.loadExecutionContextRunAccess',
+)(function* (
 	env: Env,
 	lease: RunAccessLease,
-): Promise<ExecutionContextRunAccess> {
+): Effect.fn.Return<ExecutionContextRunAccess, unknown> {
 	const cacheKey = runAccessCacheKey(lease)
-	const access = await runAccessCache.getOrCreate({
-		cacheKey,
-		create: () => readRunAccess(env, lease),
-	})
+	const access = yield* legacy('open-api.runAccess.cached', () =>
+		runAccessCache.getOrCreate({
+			cacheKey,
+			create: () => runEdge(readRunAccess(env, lease)),
+		}),
+	)
 	if (!access.ok) {
 		runAccessCache.delete(cacheKey)
 		return access
 	}
 	return structuredClone(access)
-}
+})

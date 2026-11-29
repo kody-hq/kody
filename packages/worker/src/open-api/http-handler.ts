@@ -386,17 +386,15 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 		const ctx = yield* timePhase(
 			serverTiming,
 			'auth',
-			legacy('open-api.authenticateApiRequest', () =>
-				authenticateApiRequest({
-					...input,
-					// CLI `kody login` OAuth is accepted on local-execute routes (older
-					// CLIs) and on POST /v1/tokens/device (mint a device kody_at_).
-					// Other Open API ops stay `kody_at_`-only (ADR 0053/0055).
-					allowMcpOauth: operationAllowsCliOauth(matchedOperation),
-					allowExecutionContextLease:
-						isCapabilityProxyOperation(matchedOperation),
-				}),
-			),
+			authenticateApiRequest({
+				...input,
+				// CLI `kody login` OAuth is accepted on local-execute routes (older
+				// CLIs) and on POST /v1/tokens/device (mint a device kody_at_).
+				// Other Open API ops stay `kody_at_`-only (ADR 0053/0055).
+				allowMcpOauth: operationAllowsCliOauth(matchedOperation),
+				allowExecutionContextLease:
+					isCapabilityProxyOperation(matchedOperation),
+			}),
 		).pipe(
 			Effect.tapError((error) => {
 				const apiError = toApiError(error)
@@ -659,10 +657,7 @@ const handleOpenApiRequestEffect = Effect.fn('open-api.handleOpenApiRequest')(
 				)
 			}
 			if (isLocalExecutePackageWasmRoute(url.pathname)) {
-				return yield* legacy(
-					'open-api.handleLocalExecutePackageWasmRoute',
-					() => handleLocalExecutePackageWasmRoute({ ...input, url }),
-				)
+				return yield* handleLocalExecutePackageWasmRoute({ ...input, url })
 			}
 			return yield* handleOperation({ ...input, url })
 		}).pipe(
