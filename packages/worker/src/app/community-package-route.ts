@@ -14,7 +14,10 @@ import {
 	normalizePackageFilesPath,
 } from '#universal/package-files.ts'
 import { getCommunityListingById } from '#worker/community/repo.ts'
-import { resolveCachedArtifactSourceHead } from '#worker/repo/artifact-head-cache.ts'
+import {
+	resolveCachedArtifactSourceHead,
+	type ArtifactSourceHead,
+} from '#worker/repo/artifact-head-cache.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 /**
  * The canonical path for a listing, or null when the owner/`kody.id` pair does
@@ -84,9 +87,9 @@ const resolveSourceDefaultTreeRef = Effect.fn(
 		const source = yield* getEntitySourceById(env.APP_DB, sourceId)
 		if (!source?.repo_id) return fallbackDefaultBranchName
 		// effect-migration: needs packages/worker/src/repo/artifact-head-cache.ts:resolveCachedArtifactSourceHead preserve ArtifactSourceHead through request memoization
-		const head = yield* resolveCachedArtifactSourceHead(env, source.repo_id, {
+		const head = (yield* resolveCachedArtifactSourceHead(env, source.repo_id, {
 			request,
-		})
+		})) as ArtifactSourceHead
 		const branch = head.branch?.trim()
 		return branch || fallbackDefaultBranchName
 	}).pipe(

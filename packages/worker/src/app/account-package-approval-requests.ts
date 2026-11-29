@@ -172,7 +172,7 @@ const pinInternetVisibleCapabilitiesAfterNeedsPublish = Effect.fn(
 			expectedFingerprint: summary.capabilitySet.fingerprint,
 			enqueueWentPublic: false,
 			recordPin: true,
-		})
+		}) as Effect.Effect<unknown, unknown>
 		return null
 	}).pipe(
 		Effect.catchCause((caughtCause) =>

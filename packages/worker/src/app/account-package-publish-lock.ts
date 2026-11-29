@@ -207,14 +207,14 @@ const loadPublishCompareTree = Effect.fn(
 	const { commit, sourceRepoId } = input
 	if (!commit) return { files: {}, resolved: false }
 	// effect-migration: needs packages/worker/src/app/package-files-data.ts:loadPublicTreeFiles use Effect-native server timing to preserve the return type
-	const publicTree = yield* loadPublicTreeFiles({
+	const publicTree = (yield* loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
 		sourceId: input.sourceId,
 		sourceRepoId: input.sourceRepoId,
 		commit,
 		pinnedCommit: commit,
-	})
+	})) as { files: Record<string, string>; fromPinnedSnapshot: boolean }
 	if (Object.keys(publicTree.files).length > 0) {
 		return { files: publicTree.files, resolved: true }
 	}

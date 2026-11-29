@@ -35,7 +35,10 @@ import {
 	listCommunityForksByListingIdsAndUser,
 } from '#worker/community/repo.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { resolveCachedArtifactSourceHead } from '#worker/repo/artifact-head-cache.ts'
+import {
+	resolveCachedArtifactSourceHead,
+	type ArtifactSourceHead,
+} from '#worker/repo/artifact-head-cache.ts'
 import { getRequestContext } from '#worker/request-context.ts'
 import { pushServerTiming } from '#worker/server-timing.ts'
 import {
@@ -489,9 +492,9 @@ const withSourceHead = Effect.fn('community-data.withSourceHead')(function* (
 	if (!sourceRepoId) return listing
 	return yield* Effect.gen(function* () {
 		// effect-migration: needs packages/worker/src/repo/artifact-head-cache.ts:resolveCachedArtifactSourceHead preserve ArtifactSourceHead through request memoization
-		const head = yield* resolveCachedArtifactSourceHead(env, sourceRepoId, {
+		const head = (yield* resolveCachedArtifactSourceHead(env, sourceRepoId, {
 			request,
-		})
+		})) as ArtifactSourceHead
 		const defaultBranch = head.branch?.trim() || fallbackDefaultBranchName
 		const headCommit = head.commit
 		const publishedPin = publishedCommit?.trim() || listing.pinnedCommit

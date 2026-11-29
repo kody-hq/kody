@@ -29,6 +29,8 @@ import {
 	applyMatchingPinInternetVisible,
 	attemptSelfPublish,
 	explainSelfPublishBlocker,
+	type SelfPublishAttempt,
+	type SelfPublishResult,
 } from '#worker/package-capabilities/self-publish.ts'
 import {
 	enqueueWentPublicApproval,
@@ -375,6 +377,7 @@ const changePackageCapabilityApproval = Effect.fn(
 		options: { enqueueWentPublic?: boolean } = {},
 	) {
 		return yield* Effect.gen(function* () {
+			// effect-migration: needs packages/worker/src/package-capabilities/capability-approval-service.ts:approvePackageCapabilitySet infer a service-free Effect
 			const approved = yield* approvePackageCapabilitySet({
 				env: input.env,
 				ownerUserId,
@@ -384,7 +387,10 @@ const changePackageCapabilityApproval = Effect.fn(
 				expectedFingerprint,
 				recordPin: true,
 				...options,
-			})
+			}) as Effect.Effect<
+				Effect.Success<ReturnType<typeof approvePackageCapabilitySet>>,
+				unknown
+			>
 			yield* audit('package.capabilities.approve', 'success', {
 				fingerprint: approved.capabilitySet.fingerprint,
 				publishedCommit: approved.approval.publishedCommit,
@@ -537,7 +543,7 @@ const changePackageCapabilityApproval = Effect.fn(
 			ownerUserId,
 			packageId,
 			actorUserId,
-		})
+		}) as Effect.Effect<boolean, unknown>
 		if (!changed) {
 			return packageMutationResult(
 				{ ok: false, error: 'Package not found.' },
@@ -583,6 +589,7 @@ const changePackageCapabilityApproval = Effect.fn(
 					orgBinding: binding,
 				})
 			: input.user.request
+		// effect-migration: needs packages/worker/src/package-capabilities/self-publish.ts:attemptSelfPublish infer a service-free Effect
 		const attempt = yield* attemptSelfPublish({
 			env: input.env,
 			request: selfPublishRequest,
@@ -592,7 +599,7 @@ const changePackageCapabilityApproval = Effect.fn(
 			savedPackage,
 			summary,
 			approvalUrl,
-		})
+		}) as Effect.Effect<SelfPublishAttempt, unknown>
 		if (attempt.status === 'self_published') {
 			return accepted()
 		}
@@ -626,6 +633,7 @@ const changePackageCapabilityApproval = Effect.fn(
 		if (summary.fingerprintMatchesApproval) {
 			// Capability set already approved, turn internet-visible on now
 			// (same as packageUpdate when the pin matches).
+			// effect-migration: needs packages/worker/src/package-capabilities/self-publish.ts:applyMatchingPinInternetVisible infer a service-free Effect
 			const applied = yield* applyMatchingPinInternetVisible({
 				env: input.env,
 				requestUrl: input.request.url,
@@ -633,7 +641,7 @@ const changePackageCapabilityApproval = Effect.fn(
 				actorUserId,
 				savedPackage,
 				fingerprint: summary.capabilitySet.fingerprint,
-			})
+			}) as Effect.Effect<SelfPublishResult, unknown>
 			if (!applied.ok) {
 				yield* audit('package.went_public.approve', 'failure', {
 					error: applied.error,

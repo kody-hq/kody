@@ -338,11 +338,13 @@ export const loadAccountBillingData = Effect.fn(
 							stableUserId: refereeStableUserId,
 							// effect-migration: needs packages/worker/src/entitlements/referral-program.ts:loadReferralProgramSummary accept an Effect-returning personHasPaid
 							personHasPaid: () =>
-								personHasPaidKodyInvoice({
-									db: input.env.APP_DB,
-									stableUserId: refereeStableUserId,
-									listPaidInvoices: referralPaidInvoiceLister(input.env),
-								}),
+								Effect.runPromise(
+									personHasPaidKodyInvoice({
+										db: input.env.APP_DB,
+										stableUserId: refereeStableUserId,
+										listPaidInvoices: referralPaidInvoiceLister(input.env),
+									}),
+								),
 						}
 					: undefined,
 				now,

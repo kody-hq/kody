@@ -187,7 +187,7 @@ const approveItem = Effect.fn('approval-bundle-decisions.approveItem')(
 						requestUrl: input.request.url,
 						expectedFingerprint: input.fingerprint,
 						recordPin: true,
-					})
+					}) as Effect.Effect<unknown, unknown>
 					return { ok: true as const }
 				}).pipe(
 					Effect.catchCause((caughtCause) =>
