@@ -2191,7 +2191,6 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		return result
 	}
 
-	/** A built-in `packageCheck` run: each phase is its own durable step. */
 	/**
 	 * A publish run picks where it builds here, in its own step, so the call
 	 * that dispatched it returned without waiting on a context build. The step
@@ -2302,6 +2301,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		return result
 	}
 
+	/** A built-in `packageCheck` run: each phase is its own durable step. */
 	private async runPackageCheck(
 		payload: Extract<DynamicCallableWorkflowPayload, { sourceType: 'inline' }>,
 		instanceId: string,
