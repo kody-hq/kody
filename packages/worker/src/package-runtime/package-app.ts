@@ -1835,6 +1835,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				storageId,
 			},
 			source: { kind: 'package-app' },
+			profileId: runsAs.request.credential.profileId ?? null,
+			profileChain: runsAs.request.credential.profileChain ?? null,
+			profileOrgId: runsAs.request.credential.profileOrgId ?? null,
 		})
 		return withRequestBilling(callerContext, billing)
 	}

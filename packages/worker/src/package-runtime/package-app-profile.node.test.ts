@@ -1,0 +1,353 @@
+import { DatabaseSync } from 'node:sqlite'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { expect, test, vi } from 'vitest'
+import type { SurfacePermission } from '#worker/authorization/authorize.ts'
+import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import { getProfile, type ProfilesCaller } from '#worker/profiles/service.ts'
+import { loadProfileGrants, revokeProfileRow } from '#worker/profiles/store.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import {
+	forgetPackageAppRunsAs,
+	loadPackageAppRunsAs,
+	packageAppRunsAsUnavailableMessages,
+	recordPackageAppPublisher,
+	setPackageAppRunsAsPerson,
+} from './package-app-authority.ts'
+import {
+	ensurePackageAppProfile,
+	loadPublisherAccess,
+	packageAppProfileNeeds,
+	PackageAppProfileGrantsMissingError,
+	replacePackageAppProfileGrants,
+	resolvePackageAppProfileNeeds,
+	scanPackageAppForProfile,
+} from './package-app-profile.ts'
+
+const flag = vi.hoisted(() => ({ enabled: true }))
+
+vi.mock('#worker/profiles/flag.ts', () => ({
+	isProfilesEnabledFor: async () => flag.enabled,
+}))
+
+vi.mock(
+	'#worker/test-support/apply-all-migrations.ts',
+	async (importOriginal) =>
+		(
+			await import('#worker/credentials/cached-migrations.test-support.ts')
+		).withCachedMigrations(await importOriginal()),
+)
+
+const now = '2026-11-28T08:00:00.000Z'
+
+async function setup() {
+	flag.enabled = true
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const db = createD1FromSqlite(sqlite)
+	const env = { APP_DB: db } as Env
+	let nextId = 1
+	async function seedUser(username: string) {
+		const stableUserId = `user-${username}-${crypto.randomUUID()}`
+		sqlite
+			.prepare(
+				`INSERT INTO users (id, username, email, stable_user_id, password_hash, email_verified_at)
+				 VALUES (?, ?, ?, ?, 'unused', ?)`,
+			)
+			.run(nextId++, username, `${username}@example.com`, stableUserId, now)
+		await provisionPersonalOrg(db, { stableUserId, username })
+		return stableUserId
+	}
+	const owner = await seedUser('owner')
+	const member = await seedUser('member')
+	const orgId = ownerIdFromStored(`org-${crypto.randomUUID()}`)
+	sqlite
+		.prepare(
+			`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
+			 VALUES (?, 'acme', 'pro', ?, ?)`,
+		)
+		.run(orgId, now, now)
+	for (const [userId, role] of [
+		[owner, 'owner'],
+		[member, 'member'],
+	] as const) {
+		sqlite
+			.prepare(
+				`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+				 VALUES (?, ?, ?, ?)`,
+			)
+			.run(orgId, userId, role, now)
+	}
+	const scope = { orgId, packageId: `pkg-${crypto.randomUUID()}` }
+	async function runsAs() {
+		forgetPackageAppRunsAs(scope)
+		return await loadPackageAppRunsAs({ env, scope })
+	}
+	async function publishAs(personId: string) {
+		await recordPackageAppPublisher({ db, scope, personId })
+		return await ensurePackageAppProfile({
+			db,
+			orgId,
+			packageId: scope.packageId,
+			publisherId: personId,
+			now: new Date().toISOString(),
+		})
+	}
+	return { sqlite, db, env, owner, member, orgId, scope, runsAs, publishAs }
+}
+
+function appManifest(capabilities: Array<string>) {
+	return {
+		name: '@acme/board',
+		kody: {
+			description: 'Board.',
+			app: { entry: 'src/index.ts', capabilities },
+		},
+	} as unknown as AuthoredPackageJson
+}
+
+const noPackages = async () => null
+
+test('a clean scan names the declared capabilities the app calls', async () => {
+	expect(
+		await scanPackageAppForProfile({
+			manifest: appManifest(['secretList', 'packageList']),
+			sourceFiles: {
+				'src/index.ts':
+					"import { kody } from 'kody:runtime'\nexport default async () => { await kody.secretList({}); await kody.metaGetCurrentUser({}) }\n",
+			},
+			appPackageId: 'pkg-1',
+			loadPackage: noPackages,
+		}),
+	).toEqual({ status: 'clean', capabilities: ['secretList'] })
+})
+
+test('a name picked at run time or an undeclared call makes the scan uncertain', async () => {
+	const computed = await scanPackageAppForProfile({
+		manifest: appManifest(['secretList']),
+		sourceFiles: {
+			'src/index.ts':
+				"import { kody } from 'kody:runtime'\nexport default async (name) => kody[name]({})\n",
+		},
+		appPackageId: 'pkg-1',
+		loadPackage: noPackages,
+	})
+	expect(computed.status).toBe('uncertain')
+	const undeclared = await scanPackageAppForProfile({
+		manifest: appManifest([]),
+		sourceFiles: {
+			'src/index.ts':
+				"import { kody } from 'kody:runtime'\nexport default async () => kody.secretList({})\n",
+		},
+		appPackageId: 'pkg-1',
+		loadPackage: noPackages,
+	})
+	expect(undeclared).toMatchObject({ status: 'uncertain' })
+	if (undeclared.status !== 'uncertain') throw new Error('expected uncertain')
+	expect(undeclared.reasons.join('\n')).toContain('`secretList`')
+})
+
+test('the app acts as its publisher profile, not as the person an owner chose', async () => {
+	const t = await setup()
+	const { profileId } = await t.publishAs(t.member)
+	await setPackageAppRunsAsPerson({
+		db: t.db,
+		scope: t.scope,
+		personId: t.owner,
+	})
+	const runsAs = await t.runsAs()
+	expect(runsAs).toMatchObject({
+		status: 'ready',
+		personId: t.member,
+		source: 'publisher',
+	})
+	if (runsAs.status !== 'ready') throw new Error('expected ready')
+	expect(runsAs.request.credential.profileId).toBe(profileId)
+	expect(runsAs.request.credential.profileChain).toEqual([profileId])
+})
+
+test('with the flag off the app keeps running as a person', async () => {
+	const t = await setup()
+	await t.publishAs(t.member)
+	flag.enabled = false
+	const runsAs = await t.runsAs()
+	if (runsAs.status !== 'ready') throw new Error('expected ready')
+	expect(runsAs.request.credential.profileId ?? null).toBeNull()
+})
+
+test('no profile, or a revoked one, fails closed instead of running as the publisher', async () => {
+	const t = await setup()
+	await recordPackageAppPublisher({
+		db: t.db,
+		scope: t.scope,
+		personId: t.member,
+	})
+	const unavailable = {
+		status: 'unavailable',
+		reason: 'profile-unavailable',
+		message: packageAppRunsAsUnavailableMessages['profile-unavailable'],
+	}
+	expect(await t.runsAs()).toEqual(unavailable)
+
+	const { profileId } = await t.publishAs(t.member)
+	expect(await t.runsAs()).toMatchObject({ status: 'ready' })
+	await revokeProfileRow(t.db, {
+		orgId: t.orgId,
+		profileId,
+		revokedByUserId: t.owner,
+		now: new Date().toISOString(),
+	})
+	expect(await t.runsAs()).toEqual(unavailable)
+})
+
+test('a profile in another org fails closed', async () => {
+	const t = await setup()
+	const { profileId } = await t.publishAs(t.member)
+	t.sqlite
+		.prepare(`UPDATE profiles SET org_id = 'org-elsewhere' WHERE id = ?`)
+		.run(profileId)
+	expect(await t.runsAs()).toMatchObject({
+		status: 'unavailable',
+		reason: 'profile-unavailable',
+	})
+})
+
+test('a new publisher gets a new profile and the old one is revoked', async () => {
+	const t = await setup()
+	const first = await t.publishAs(t.member)
+	const again = await t.publishAs(t.member)
+	expect(again).toEqual({ profileId: first.profileId, created: false })
+	const second = await t.publishAs(t.owner)
+	expect(second.created).toBe(true)
+	expect(second.profileId).not.toBe(first.profileId)
+	const old = t.sqlite
+		.prepare(`SELECT revoked_at FROM profiles WHERE id = ?`)
+		.get(first.profileId) as { revoked_at: string | null }
+	expect(old.revoked_at).not.toBeNull()
+	expect(await t.runsAs()).toMatchObject({ status: 'ready', personId: t.owner })
+})
+
+test('the app profile is hidden from profile surfaces', async () => {
+	const t = await setup()
+	const { profileId } = await t.publishAs(t.owner)
+	const caller = {
+		env: t.env,
+		orgId: t.orgId,
+		actor: { userId: t.owner, profileId: null, isOwner: true },
+		holds: () => true,
+	} as unknown as ProfilesCaller
+	await expect(getProfile(caller, profileId)).rejects.toMatchObject({
+		status: 404,
+	})
+})
+
+test('grants come only from what the publisher holds live, and a gap names what is missing', async () => {
+	const t = await setup()
+	const memberAccess = await loadPublisherAccess({
+		env: t.env,
+		orgId: t.orgId,
+		publisherId: t.member,
+	})
+	if (!memberAccess) throw new Error('expected access')
+	const surfaces: Record<string, SurfacePermission> = {
+		readThing: 'org:read',
+		readAudit: 'audit:read',
+		editMembers: 'member:write',
+	}
+	const needs = packageAppProfileNeeds({
+		orgId: t.orgId,
+		packageId: t.scope.packageId,
+		capabilities: Object.keys(surfaces),
+		surfacePermissionOf: (name) => surfaces[name] ?? null,
+		capabilityEntries: [],
+		importedPackages: [],
+	})
+	const resolved = resolvePackageAppProfileNeeds({
+		needs,
+		publisherAccess: memberAccess,
+	})
+	expect(resolved.grants).toEqual([
+		{ resourceType: 'org', resourceId: t.orgId, permissions: ['org:read'] },
+	])
+	expect(resolved.missing).toEqual([
+		{ label: '`readAudit`', permission: 'audit:read' },
+	])
+	expect(resolved.ungranted).toEqual(['`editMembers`'])
+	expect(
+		new PackageAppProfileGrantsMissingError({ missing: resolved.missing })
+			.message,
+	).toContain('audit:read for `readAudit`')
+})
+
+test('a concrete grant covers a capability surface check, so no org grant is added', async () => {
+	const t = await setup()
+	const ownerAccess = await loadPublisherAccess({
+		env: t.env,
+		orgId: t.orgId,
+		publisherId: t.owner,
+	})
+	if (!ownerAccess) throw new Error('expected access')
+	const resolved = resolvePackageAppProfileNeeds({
+		publisherAccess: ownerAccess,
+		needs: packageAppProfileNeeds({
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			capabilities: ['useSecret'],
+			surfacePermissionOf: () => 'secret:use',
+			capabilityEntries: [
+				{
+					kind: 'credential',
+					credentialId: 'cred_1',
+					credentialKind: 'secret',
+					hosts: [],
+					via: [],
+				},
+			],
+			importedPackages: [],
+		}),
+	})
+	expect(resolved).toEqual({
+		grants: [
+			{
+				resourceType: 'credential',
+				resourceId: 'cred_1',
+				permissions: ['secret:use'],
+			},
+		],
+		missing: [],
+		ungranted: [],
+	})
+})
+
+test('republishing replaces the grant set and reports only what it added', async () => {
+	const t = await setup()
+	const { profileId } = await t.publishAs(t.owner)
+	const write = async (permissions: Array<'org:read' | 'search:read'>) =>
+		await replacePackageAppProfileGrants({
+			db: t.db,
+			orgId: t.orgId,
+			profileId,
+			publisherId: t.owner,
+			grants: [{ resourceType: 'org', resourceId: t.orgId, permissions }],
+			now: new Date().toISOString(),
+		})
+	expect(await write(['org:read'])).toHaveLength(1)
+	expect(await write(['org:read', 'search:read'])).toEqual([
+		{
+			resourceType: 'org',
+			resourceId: t.orgId,
+			permissions: ['search:read'],
+		},
+	])
+	const grants = await loadProfileGrants(t.db, {
+		orgId: t.orgId,
+		profileIds: [profileId],
+	})
+	expect(
+		grants
+			.get(profileId)
+			?.flatMap((grant) => grant.permissions)
+			.sort(),
+	).toEqual(['org:read', 'search:read'])
+})

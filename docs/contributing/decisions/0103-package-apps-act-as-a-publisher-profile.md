@@ -1,0 +1,46 @@
+# 0103: Package apps act as a hidden profile derived from their publisher
+
+- **Status:** accepted (rolling out behind the `profiles` flag)
+- **Date:** 2026-11-28
+
+## Context
+
+A package app called capabilities as a person: an Owner's explicit runs-as pick,
+else the last publisher, else a personal org's owner. That person's whole access
+backed every call, so an app reached far more than it touches.
+
+## Decision
+
+Kent decided on 2026-11-28:
+
+1. **One hidden profile per app.** Every package app acts as a profile
+   ([ADR 0092](./0092-profiles-are-scoped-agent-identities.md)) in its owning
+   org whose acting person is its publisher. `profiles.package_app_id` marks it;
+   `package_app_authority.profile_id` points at it. Nobody picks it, no profile
+   surface lists or changes it, and there is no "Runs as" panel. A new publisher
+   gets a new profile and the old one is revoked.
+2. **Grants come from publish, never from runs.** Finalize reconciles the
+   profile before the new commit serves. A private app with a clean static scan
+   of the published commit (every Kody call in it and its import closure is a
+   literal declared name; no run-time names, unresolved imports, or timeout)
+   gets exactly the grants that version needs: the credentials and package
+   storage its capability set reaches, `package:execute` on the packages it
+   imports, and allowlisted org-level permissions for capabilities no concrete
+   grant covers. Each added grant writes a `package_app.profile_grant.added`
+   audit row. If the publisher does not hold any of it live, the publish fails
+   naming each missing permission.
+3. **Uncertain or public apps grant nothing new.** An uncertain scan or an
+   internet-visible app keeps the profile's current grants for owner approval;
+   visitors never approve a profile.
+4. **Declared names stay the outer cap.** A call must be declared, then pass the
+   profile layer and the publisher's live access.
+5. **Fail closed.** A missing, revoked, expired, or other-org profile, or a
+   publisher who left, makes the app unavailable with no fallback to a person.
+
+### Why org-level surface grants stay within the ADR 0092 allowlist
+
+A capability's surface check is org-wide, but a profile passes it through any
+concrete grant of that permission, so concrete grants usually cover it. A
+capability whose permission no concrete grant covers and the allowlist does not
+include stays ungranted, and its calls are denied at run time. Profiles never
+hold resource-family-wide access.

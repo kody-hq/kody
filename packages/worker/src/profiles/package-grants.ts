@@ -317,6 +317,7 @@ export async function listGrantableProfiles(input: {
 		.prepare(
 			`SELECT id, name, depth FROM profiles
 			 WHERE org_id = ? AND acting_user_id = ? AND revoked_at IS NULL
+			   AND package_app_id IS NULL
 			   AND (expires_at IS NULL OR expires_at > ?)
 			 ORDER BY depth ASC, name ASC`,
 		)

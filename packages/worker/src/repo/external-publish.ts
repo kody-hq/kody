@@ -1,4 +1,5 @@
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
+import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
@@ -119,6 +120,17 @@ export async function finalizePublishedEntitySource(
 		input.source.entity_kind === 'package' &&
 		input.actorUserId
 	) {
+		const profile = await work.reconcilePackageAppProfile({
+			source: input.source,
+			publishedCommit: input.publishedCommit,
+			publisherId: input.actorUserId,
+			baseUrl: input.baseUrl ?? input.source.source_root,
+		})
+		if (profile.status === 'missing') {
+			throw new PackageAppProfileGrantsMissingError({
+				missing: profile.missing,
+			})
+		}
 		await recordPublisherOfPackage({
 			db: input.env.APP_DB,
 			orgId: input.source.user_id,
