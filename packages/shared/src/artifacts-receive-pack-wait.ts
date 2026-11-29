@@ -499,7 +499,7 @@ export const sniffInBandReceivePackBusy = Effect.fn(
 					orElse: () => Effect.void,
 				}),
 			)
-	if (verdict.kind === 'busy') {
+	if ((verdict as PktLineScan).kind === 'busy') {
 		// busy body already consumed or upstream closed
 		yield* streamCall('artifacts-receive-pack.sniffCancel', () =>
 			reader.cancel(),

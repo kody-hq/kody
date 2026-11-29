@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '../effect/outbound.ts'
 import {
 	claimJobRow,
 	countJobRowsBySourceId,
@@ -49,47 +51,55 @@ export type JobsStore = {
 		userId: string
 		job: JobRecord
 		callerContextJson: string
-	}): Promise<void>
+	}): Effect.Effect<void, unknown>
 	updateJob(input: {
 		userId: string
 		job: JobRecord
 		callerContextJson: string
-	}): Promise<boolean>
-	getJobById(input: { userId: string; jobId: string }): Promise<JobRow | null>
-	listJobsForUser(input: { userId: string }): Promise<Array<JobRow>>
+	}): Effect.Effect<boolean, unknown>
+	getJobById(input: {
+		userId: string
+		jobId: string
+	}): Effect.Effect<JobRow | null, unknown>
+	listJobsForUser(input: {
+		userId: string
+	}): Effect.Effect<Array<JobRow>, unknown>
 	listJobsPage(input: {
 		afterId: string | null
 		limit: number
-	}): Promise<Array<JobRow>>
-	listDueJobs(input: { userId: string; nowIso: string }): Promise<Array<JobRow>>
+	}): Effect.Effect<Array<JobRow>, unknown>
+	listDueJobs(input: {
+		userId: string
+		nowIso: string
+	}): Effect.Effect<Array<JobRow>, unknown>
 	getNextRunnableJob(input: {
 		userId: string
 		nowIso: string
-	}): Promise<JobRow | null>
+	}): Effect.Effect<JobRow | null, unknown>
 	claimJob(input: {
 		userId: string
 		jobId: string
 		nowMs: number
 		claimToken: string
-	}): Promise<JobRow | null>
+	}): Effect.Effect<JobRow | null, unknown>
 	renewClaimedJob(input: {
 		userId: string
 		jobId: string
 		claimToken: string
 		nowMs: number
-	}): Promise<boolean>
+	}): Effect.Effect<boolean, unknown>
 	finalizeClaimedJob(input: {
 		userId: string
 		job: JobRecord
 		claimToken: string
 		scheduledFor: string
-	}): Promise<boolean>
+	}): Effect.Effect<boolean, unknown>
 	retryClaimedJob(input: {
 		userId: string
 		jobId: string
 		claimToken: string
 		nextRunAt: string
-	}): Promise<boolean>
+	}): Effect.Effect<boolean, unknown>
 	refreshPackageJobIdentity(input: {
 		userId: string
 		jobId: string
@@ -97,7 +107,7 @@ export type JobsStore = {
 		publishedCommit: string | null
 		callerContextJson: string
 		updatedAt: string
-	}): Promise<boolean>
+	}): Effect.Effect<boolean, unknown>
 	/**
 	 * Records a Run now outcome without rewriting the job's settings, so edits
 	 * that land while it runs survive. See `recordJobRunNowOutcomeRow`.
@@ -111,7 +121,7 @@ export type JobsStore = {
 		nextRunAt: string
 		scheduleJson: string
 		timezone: string
-	}): Promise<boolean>
+	}): Effect.Effect<boolean, unknown>
 	/**
 	 * Narrow `published_commit` rewrite guarded by the expected previous
 	 * commit and source. See `repairPackageJobRowPublishedCommit`.
@@ -123,7 +133,7 @@ export type JobsStore = {
 		expectedPublishedCommit: string
 		publishedCommit: string
 		updatedAt: string
-	}): Promise<boolean>
+	}): Effect.Effect<boolean, unknown>
 	/**
 	 * Narrow caller-context rewrite with an optimistic concurrency guard on
 	 * the previous JSON. Does not touch schedule, claims, or retries.
@@ -134,54 +144,64 @@ export type JobsStore = {
 		expectedCallerContextJson: string
 		callerContextJson: string
 		updatedAt: string
-	}): Promise<boolean>
-	deleteJob(input: { userId: string; jobId: string }): Promise<boolean>
+	}): Effect.Effect<boolean, unknown>
+	deleteJob(input: {
+		userId: string
+		jobId: string
+	}): Effect.Effect<boolean, unknown>
 	disableExpiredJobsForUser(input: {
 		userId: string
 		nowIso: string
-	}): Promise<number>
-	countJobsForUser(input: { userId: string }): Promise<number>
+	}): Effect.Effect<number, unknown>
+	countJobsForUser(input: { userId: string }): Effect.Effect<number, unknown>
 	/**
 	 * Per-`source_id` job counts for one user. Used by profile signifiers
 	 * so listing a profile does not load every job row.
 	 */
 	countJobsBySourceId(input: {
 		userId: string
-	}): Promise<Array<JobCountBySourceId>>
+	}): Effect.Effect<Array<JobCountBySourceId>, unknown>
 	/**
 	 * Text-byte estimate of the user's job rows for the D1 storage quota
 	 * (mirrors the main worker's per-table storage byte formula).
 	 */
-	sumJobsStorageBytesForUser(input: { userId: string }): Promise<number>
+	sumJobsStorageBytesForUser(input: {
+		userId: string
+	}): Effect.Effect<number, unknown>
 	/**
 	 * Job ids owned by the user, for deriving job vector ids during account
 	 * deletion. Vectors are written for live `jobs` rows.
 	 */
-	listJobIdsForUser(input: { userId: string }): Promise<Array<string>>
+	listJobIdsForUser(input: {
+		userId: string
+	}): Effect.Effect<Array<string>, unknown>
 	/** Storage ids referenced by the user's jobs. */
-	listJobStorageIdsForUser(input: { userId: string }): Promise<Array<string>>
+	listJobStorageIdsForUser(input: {
+		userId: string
+	}): Effect.Effect<Array<string>, unknown>
 	/**
 	 * Platform-wide (userId, storageId) pairs across jobs. Operator-level DR
 	 * inventory only — never expose on user-facing paths.
 	 */
-	listAllJobStorageOwners(): Promise<
-		Array<{ userId: string; storageId: string }>
+	listAllJobStorageOwners(): Effect.Effect<
+		Array<{ userId: string; storageId: string }>,
+		unknown
 	>
 	/** Platform-wide job totals for admin insights. */
-	getJobInsights(): Promise<{ total: number; enabled: number }>
+	getJobInsights(): Effect.Effect<{ total: number; enabled: number }, unknown>
 	/** Deletes every job row for the user. */
-	purgeUserJobsData(input: { userId: string }): Promise<void>
+	purgeUserJobsData(input: { userId: string }): Effect.Effect<void, unknown>
 	/** Soft-delete live jobs for an org/user owner (Teams P7). */
 	softDeleteJobsForUser(input: {
 		userId: string
 		deletedAt: string
-	}): Promise<number>
+	}): Effect.Effect<number, unknown>
 	/** Restore jobs soft-deleted together at `deletedAt`. */
 	restoreJobsForUser(input: {
 		userId: string
 		deletedAt: string
 		restoredAt: string
-	}): Promise<number>
+	}): Effect.Effect<number, unknown>
 	/**
 	 * Operator org resource transfer: re-point live, unclaimed jobs from one
 	 * owner to another in one batch, rewriting each caller context. Refuses
@@ -192,15 +212,13 @@ export type JobsStore = {
 		toUserId: string
 		jobs: Array<{ jobId: string; callerContextJson: string }>
 		updatedAt: string
-	}): Promise<{ transferred: number }>
+	}): Effect.Effect<{ transferred: number }, unknown>
 }
 
 /** D1-backed {@link JobsStore} used by the jobs worker (and dev/test fallback). */
 export function createD1JobsStore(db: D1Database): JobsStore {
 	return {
-		insertJob: async (input) => {
-			await insertJobRow({ db, ...input })
-		},
+		insertJob: (input) => insertJobRow({ db, ...input }),
 		updateJob: (input) => updateJobRow({ db, ...input }),
 		getJobById: (input) => getJobRowById(db, input.userId, input.jobId),
 		listJobsForUser: (input) => listJobRowsByUserId(db, input.userId),
@@ -239,12 +257,13 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 			listJobStorageIdRowsForUser(db, input.userId),
 		listAllJobStorageOwners: () => listAllJobStorageOwnerRows(db),
 		getJobInsights: () => getJobRowInsights(db),
-		purgeUserJobsData: async (input) => {
-			await db
-				.prepare(`DELETE FROM jobs WHERE user_id = ?`)
-				.bind(input.userId)
-				.run()
-		},
+		purgeUserJobsData: (input) =>
+			d1('jobs.store.purgeUserJobsData', () =>
+				db
+					.prepare(`DELETE FROM jobs WHERE user_id = ?`)
+					.bind(input.userId)
+					.run(),
+			).pipe(Effect.asVoid),
 		softDeleteJobsForUser: (input) =>
 			softDeleteJobRowsForUser({ db, ...input }),
 		restoreJobsForUser: (input) => restoreJobRowsForUser({ db, ...input }),

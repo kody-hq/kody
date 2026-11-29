@@ -130,7 +130,11 @@ const loadSealedPacedD1NightChain = Effect.fn(
 			return yield* Effect.fail(new Error(`paced D1 chain cycle at ${cursor}`))
 		}
 		seen.add(cursor)
-		const night = yield* loadSealedPacedD1Manifest({
+		const night: {
+			manifest: PacedD1NightManifest
+			raw: string
+			key: string
+		} | null = yield* loadSealedPacedD1Manifest({
 			reader: input.reader,
 			source: input.source,
 			day: cursor,
