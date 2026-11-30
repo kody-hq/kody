@@ -29,6 +29,7 @@ import type { PackageMergeRequestResult } from '#worker/repo/package-merge-resul
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { packageHrefFromScope } from '#universal/community-links.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	loadOrgOwnerRecipientEmails,
 	loadOrgSlug,
@@ -724,7 +725,7 @@ export async function mergePackageMergeRequest(input: {
 	const git = await sourceGit({ env: input.env, package: access.savedPackage })
 	const merger = await input.env.APP_DB.prepare(
 		`SELECT display_name, username, email FROM users
-		WHERE stable_user_id = ? AND deleting_at IS NULL LIMIT 1`,
+			WHERE stable_user_id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()} LIMIT 1`,
 	)
 		.bind(input.mergerUserId)
 		.first<{
