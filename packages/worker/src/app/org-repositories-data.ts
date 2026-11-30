@@ -49,9 +49,9 @@ export async function loadOrgRepositoriesData(input: {
 				orgBinding: input.binding,
 			}),
 		}),
-		// Owners see every package, so their cap applies in SQL. Anyone else
-		// reads uncapped: the cap applies after the visibility filter, or
-		// packages the viewer cannot see could fill it and hide ones they can.
+		// Owners see every package, so the merged list can take their cap.
+		// Anyone else reads uncapped: the cap applies after the visibility
+		// filter, or packages the viewer cannot see could hide ones they can.
 		listProfileRepositories({
 			env: input.env,
 			ownerStableUserId: orgId,
