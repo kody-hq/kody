@@ -46,8 +46,14 @@ if (!configQueue) throw new Error(`Missing queue consumer for ${queue}`)
 const maxRetries = configQueue.max_retries
 
 beforeEach(() => {
-	vi.mocked(recordWebhookDelivery).mockImplementation(() =>
-		Promise.resolve(undefined),
+	vi.mocked(recordWebhookDelivery).mockImplementation((input) =>
+		Promise.resolve({
+			id: input.invocationId ?? 'fixture-run-id',
+			userId: input.endpoint.userId,
+			startedAt: input.startedAt,
+			persistence: 'eager',
+			context: { surface: 'webhook', name: input.endpoint.webhookName },
+		}),
 	)
 	vi.mocked(startAckWebhookDeliveryAttempt).mockImplementation(() =>
 		Promise.resolve(true),
@@ -127,6 +133,7 @@ function queueHarness() {
 			const batch = {
 				queue,
 				messages: [msg],
+				metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
 				ackAll: vi.fn(),
 				retryAll: vi.fn(),
 			}
