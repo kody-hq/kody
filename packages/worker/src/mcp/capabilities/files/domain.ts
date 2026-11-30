@@ -25,7 +25,10 @@ import {
 	commentSchema,
 	threadCommentPageSchema,
 } from '#universal/file-collaboration.ts'
-import { pagePatchSchema } from '#universal/workspace-page.ts'
+import {
+	pagePatchSchema,
+	pagePatchShapeSummary,
+} from '#universal/workspace-page.ts'
 import { z } from 'zod'
 import { defineDomain } from '#mcp/capabilities/define-domain.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -39,6 +42,7 @@ import {
 	fileMetadataSchema,
 	fileWriteOutputSchema,
 	fileWriteSchema,
+	pagePatchOutputSchema,
 } from '#universal/files.ts'
 import {
 	getFileThreadComments,
@@ -522,9 +526,11 @@ export const filesDomain = defineDomain({
 			readOnly: false,
 			destructive: false,
 			description:
-				'Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first, supply its headVersion (or revisionId when absent) as base_revision_id and a unique write_id. A null after_id inserts or moves to the beginning. Replacement retains the supplied block ID. Stale bases return a revision conflict without overwriting newer work. Reuse the same write_id and operations when retrying.',
+				'Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first; send its headVersion (or revisionId when absent) as base_revision_id and a new UUID as write_id. A null after_id places the block first. Replace keeps the supplied block id. ' +
+				pagePatchShapeSummary +
+				' Example operations: insert {"kind":"insert","after_id":null,"block":{"id":"<new uuid>","kind":"paragraph","text":"Hello"}}; replace {"kind":"replace","block":{"id":"<block id>","kind":"table","rows":[["A","B"],["1","2"]]}}; move {"kind":"move","block_id":"<block id>","after_id":"<other block id>"}; remove {"kind":"remove","block_id":"<block id>"}. A batch applies whole or not at all. When ok is false (code revision_conflict or invalid_patch), nothing was written: rebuild the operations from current, send current_revision_id as base_revision_id, and use a new write_id. Reuse a write_id only to resend the identical request.',
 			inputSchema: pagePatchSchema,
-			outputSchema: fileWriteOutputSchema,
+			outputSchema: pagePatchOutputSchema,
 			handler: (args, ctx) => patchPage(ctx, args),
 		}),
 		defineDomainCapability(domain, {

@@ -198,16 +198,23 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		name: 'api',
 		summary: 'Call one Open API operation by operationId',
 		usage: [
-			'kody api <operationId> [--org <slug>] [--params <json>] [--token <token>] [--api-url <url>] [--json]',
+			'kody api <operationId> [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]',
 		],
 		flags: [
 			orgFlag,
 			['--params <json>', 'Flat JSON params (same shape as the MCP api tool)'],
+			[
+				'--params-file <path|->',
+				'Read the params object from a file, or - for stdin',
+			],
 			tokenFlag,
 			apiUrlFlag,
 			jsonFlag,
 		],
-		notes: ["Example: kody api usageGet --params '{}'"],
+		notes: [
+			"Example: kody api usageGet --params '{}'",
+			'Large params: kody api pagePatch --params-file patch.json (or pipe them with --params -)',
+		],
 	},
 	{
 		name: 'secret',
@@ -270,7 +277,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 				summary:
 					'Publish the package in this git repo (packagePublishExternalPush)',
 				usage: [
-					'kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--org <slug>] [--params <json>] [--token <token>] [--api-url <url>] [--json]',
+					'kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]',
 				],
 				flags: [
 					[
@@ -283,6 +290,10 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 					],
 					orgFlag,
 					['--params <json>', 'Extra publish fields, e.g. allow_force'],
+					[
+						'--params-file <path|->',
+						'Read the extra fields from a file, or - for stdin',
+					],
 					tokenFlag,
 					apiUrlFlag,
 					jsonFlag,
@@ -345,7 +356,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		summary:
 			'Run a module on Kody cloud, an execution context, or this machine',
 		usage: [
-			'kody execute [--org <slug>] [--invoke <ref> | --code <esm> | --file <path>] [--params <json>] [--conversation-id <id>] [--json]',
+			'kody execute [--org <slug>] [--invoke <ref> | --code <esm> | --file <path>] [--params <json> | --params-file <path|->] [--conversation-id <id>] [--json]',
 			'             [--credential <key=id:credential-id>]… [--context <id|name>] [--fallback chain] [--requires fs,lan] [--chain <a,b,cloud>] [--target prod|mock] [--token <token>] [--api-url <url>] [--local] [--allow-private-network]',
 		],
 		flags: [
@@ -356,7 +367,11 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			],
 			['--code <esm>', 'Run this module source'],
 			['--file <path>', 'Bundle and run this file'],
-			['--params <json>', 'Params passed to the module'],
+			['--params <json>', 'Params passed to the module (- reads stdin)'],
+			[
+				'--params-file <path|->',
+				'Read the params object from a file, or - for stdin',
+			],
 			['--conversation-id <id>', 'Conversation to attach the run to'],
 			[
 				'--credential <key=id:credential-id>',

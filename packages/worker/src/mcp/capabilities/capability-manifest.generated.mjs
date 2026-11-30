@@ -44941,7 +44941,7 @@ export const capabilityManifest = {
 				{
 					"name": "pagePatch",
 					"domain": "files",
-					"description": "Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first, supply its headVersion (or revisionId when absent) as base_revision_id and a unique write_id. A null after_id inserts or moves to the beginning. Replacement retains the supplied block ID. Stale bases return a revision conflict without overwriting newer work. Reuse the same write_id and operations when retrying.",
+					"description": "Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first; send its headVersion (or revisionId when absent) as base_revision_id and a new UUID as write_id. A null after_id places the block first. Replace keeps the supplied block id. Operations: insert {kind, after_id, block}; replace {kind, block}; remove {kind, block_id}; move {kind, block_id, after_id}. Blocks: paragraph|heading|bullet|numbered|task|quote|callout|code|mermaid {id, kind, text, checked?}; file {id, kind, fileId}; collapse {id, kind, title, text}; contents {id, kind}; link {id, kind, title, text}; table {id, kind, rows}. Example operations: insert {\"kind\":\"insert\",\"after_id\":null,\"block\":{\"id\":\"<new uuid>\",\"kind\":\"paragraph\",\"text\":\"Hello\"}}; replace {\"kind\":\"replace\",\"block\":{\"id\":\"<block id>\",\"kind\":\"table\",\"rows\":[[\"A\",\"B\"],[\"1\",\"2\"]]}}; move {\"kind\":\"move\",\"block_id\":\"<block id>\",\"after_id\":\"<other block id>\"}; remove {\"kind\":\"remove\",\"block_id\":\"<block id>\"}. A batch applies whole or not at all. When ok is false (code revision_conflict or invalid_patch), nothing was written: rebuild the operations from current, send current_revision_id as base_revision_id, and use a new write_id. Reuse a write_id only to resend the identical request.",
 					"keywords": [
 						"files",
 						"documents",
@@ -44970,12 +44970,14 @@ export const capabilityManifest = {
 							"write_id": {
 								"type": "string",
 								"format": "uuid",
-								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+								"description": "New UUID per batch. Reuse it only to retry the identical request."
 							},
 							"base_revision_id": {
 								"type": "string",
 								"format": "uuid",
-								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+								"description": "fileGet headVersion, or revisionId when headVersion is absent."
 							},
 							"operations": {
 								"minItems": 1,
@@ -45000,10 +45002,11 @@ export const capabilityManifest = {
 														{
 															"type": "null"
 														}
-													]
+													],
+													"description": "ID of the block to place this block after; null places it first."
 												},
 												"block": {
-													"anyOf": [
+													"oneOf": [
 														{
 															"type": "object",
 															"properties": {
@@ -45169,7 +45172,8 @@ export const capabilityManifest = {
 															],
 															"additionalProperties": false
 														}
-													]
+													],
+													"description": "A page block: its id, its kind, and the fields of that kind."
 												}
 											},
 											"required": [
@@ -45187,7 +45191,7 @@ export const capabilityManifest = {
 													"const": "replace"
 												},
 												"block": {
-													"anyOf": [
+													"oneOf": [
 														{
 															"type": "object",
 															"properties": {
@@ -45353,7 +45357,8 @@ export const capabilityManifest = {
 															],
 															"additionalProperties": false
 														}
-													]
+													],
+													"description": "The whole new block. Its id names the block to replace."
 												}
 											},
 											"required": [
@@ -45372,7 +45377,8 @@ export const capabilityManifest = {
 												"block_id": {
 													"type": "string",
 													"format": "uuid",
-													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+													"description": "ID of the block to remove."
 												}
 											},
 											"required": [
@@ -45391,7 +45397,8 @@ export const capabilityManifest = {
 												"block_id": {
 													"type": "string",
 													"format": "uuid",
-													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+													"description": "ID of the block to move."
 												},
 												"after_id": {
 													"anyOf": [
@@ -45403,7 +45410,8 @@ export const capabilityManifest = {
 														{
 															"type": "null"
 														}
-													]
+													],
+													"description": "ID of the block to place this block after; null places it first."
 												}
 											},
 											"required": [
@@ -45414,7 +45422,53 @@ export const capabilityManifest = {
 											"additionalProperties": false
 										}
 									]
-								}
+								},
+								"description": "1 to 100 edits, applied in order as one atomic batch.",
+								"examples": [
+									[
+										{
+											"kind": "insert",
+											"after_id": "6f1c2a40-0000-4000-8000-000000000001",
+											"block": {
+												"id": "6f1c2a40-0000-4000-8000-000000000003",
+												"kind": "paragraph",
+												"text": "New idea"
+											}
+										}
+									],
+									[
+										{
+											"kind": "replace",
+											"block": {
+												"id": "6f1c2a40-0000-4000-8000-000000000002",
+												"kind": "table",
+												"rows": [
+													[
+														"Scene",
+														"Owner"
+													],
+													[
+														"Opening",
+														"Writer A"
+													]
+												]
+											}
+										}
+									],
+									[
+										{
+											"kind": "move",
+											"block_id": "6f1c2a40-0000-4000-8000-000000000002",
+											"after_id": null
+										}
+									],
+									[
+										{
+											"kind": "remove",
+											"block_id": "6f1c2a40-0000-4000-8000-000000000001"
+										}
+									]
+								]
 							}
 						},
 						"required": [
@@ -45638,11 +45692,67 @@ export const capabilityManifest = {
 									"proposed"
 								],
 								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"code": {
+										"type": "string",
+										"const": "invalid_patch"
+									},
+									"message": {
+										"type": "string"
+									},
+									"operation_index": {
+										"anyOf": [
+											{
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											{
+												"type": "null"
+											}
+										],
+										"description": "Index of the operation that failed; null for the whole batch."
+									},
+									"current_revision_id": {
+										"anyOf": [
+											{
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											{
+												"type": "null"
+											}
+										],
+										"description": "Current head version. Use it as the next base_revision_id."
+									},
+									"current": {
+										"type": "string",
+										"description": "Current page JSON with every block id and kind."
+									}
+								},
+								"required": [
+									"ok",
+									"code",
+									"message",
+									"operation_index",
+									"current_revision_id",
+									"current"
+								],
+								"additionalProperties": false,
+								"description": "Nothing was written. Rebuild the batch from current."
 							}
 						]
 					},
-					"inputTypeDefinition": "type PagePatchInput = {\n\tfile_id: string\n\twrite_id: string\n\tbase_revision_id: string\n\toperations: Array<{\n\tkind: \"insert\"\n\tafter_id: string | null\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"replace\"\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"remove\"\n\tblock_id: string\n} | {\n\tkind: \"move\"\n\tblock_id: string\n\tafter_id: string | null\n}>\n}",
-					"outputTypeDefinition": "type PagePatchOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n}"
+					"inputTypeDefinition": "type PagePatchInput = {\n\tfile_id: string\n\t/** New UUID per batch. Reuse it only to retry the identical request. */\n\twrite_id: string\n\t/** fileGet headVersion, or revisionId when headVersion is absent. */\n\tbase_revision_id: string\n\t/** 1 to 100 edits, applied in order as one atomic batch. */\n\toperations: Array<{\n\tkind: \"insert\"\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n\t/** A page block: its id, its kind, and the fields of that kind. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"replace\"\n\t/** The whole new block. Its id names the block to replace. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"remove\"\n\t/** ID of the block to remove. */\n\tblock_id: string\n} | {\n\tkind: \"move\"\n\t/** ID of the block to move. */\n\tblock_id: string\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n}>\n}",
+					"outputTypeDefinition": "type PagePatchOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n} | {\n\tok: false\n\tcode: \"invalid_patch\"\n\tmessage: string\n\t/** Index of the operation that failed; null for the whole batch. */\n\toperation_index: number | null\n\t/** Current head version. Use it as the next base_revision_id. */\n\tcurrent_revision_id: string | null\n\t/** Current page JSON with every block id and kind. */\n\tcurrent: string\n}"
 				},
 				{
 					"name": "fileManage",
@@ -61671,7 +61781,7 @@ export const capabilityManifest = {
 							},
 							"source_root": {
 								"type": "string",
-								"description": "Package source root in the repo; the builder applies its `.kodyignore`."
+								"description": "Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning."
 							},
 							"manifest_path": {
 								"type": "string",
@@ -61721,12 +61831,12 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackagePublishBuildCreateInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\t/** `cli`: return an upload ticket so this machine builds and uploads. `context`: build on an execution context you operate; the call waits for the context to build and seal the upload. */\n\torigin: \"cli\" | \"context\"\n\t/** Execution context name or id for `origin: context`. Omit to try eligible contexts in your execution chain. A context must take the build. */\n\tcontext?: string\n\t/** The commit the caller is about to build (the CLI sends its pushed HEAD). Refused unless it is the commit Kody sees at the head of the package repo. */\n\texpected_commit?: string\n}",
-					"outputTypeDefinition": "type PackagePublishBuildCreateOutput = {\n\tbuild_id: string\n\tpackage_id: string\n\tcommit: string\n\torigin: \"cli\" | \"context\"\n\tstatus: \"uploading\" | \"sealed\"\n\t/** `cli` only. Bearer token for this one build; it cannot publish. */\n\tupload_ticket?: string\n\t/** Upload API path; join it with the Open API host the caller uses. */\n\tupload_path: string\n\t/** Package source root in the repo; the builder applies its `.kodyignore`. */\n\tsource_root: string\n\t/** Repo path of the package.json the builder reads. */\n\tmanifest_path: string\n\texpires_at: string\n\tbuilder_version: number\n\tchunk_bytes: number\n\tmax_source_bytes: number\n\tmax_target_bytes: number\n\tcontext_name?: string | null\n\tdocs_url: string\n}"
+					"outputTypeDefinition": "type PackagePublishBuildCreateOutput = {\n\tbuild_id: string\n\tpackage_id: string\n\tcommit: string\n\torigin: \"cli\" | \"context\"\n\tstatus: \"uploading\" | \"sealed\"\n\t/** `cli` only. Bearer token for this one build; it cannot publish. */\n\tupload_ticket?: string\n\t/** Upload API path; join it with the Open API host the caller uses. */\n\tupload_path: string\n\t/** Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning. */\n\tsource_root: string\n\t/** Repo path of the package.json the builder reads. */\n\tmanifest_path: string\n\texpires_at: string\n\tbuilder_version: number\n\tchunk_bytes: number\n\tmax_source_bytes: number\n\tmax_target_bytes: number\n\tcontext_name?: string | null\n\tdocs_url: string\n}"
 				},
 				{
 					"name": "packageCheck",
 					"domain": "packages",
-					"description": "Dry-run a git-push publish on an uploaded package tree without saving, pushing, or publishing anything. Upload the tree first (`POST /v1/packages/check-uploads`, see packageCheckUploadCreate), then pass its `upload_id`. The check always runs as a durable workflow, never in the calling request: this returns `{ status: \"dispatched\", workflow_id }` right away. Poll packageRunResult({ workflow_id }) until its `status` is terminal (its `progress` shows the current phase and artifact chunk counts); the same answer then carries the result. Cancel with workflowRunCancel. The tree goes through what a git-push publish does after its clone, in the same throwaway isolates: `.kodyignore`, the checked-out tree cap, the same checks with the same options (manifest, credential stamp gate, docs, skills, dependencies, typecheck, lint), then every published artifact built the way the publish rebuild builds it (same targets, per-isolate batches, and waves), saving nothing. Not run: cloning the pushed commit from Artifacts. In the result, `ok: false` means publish would refuse this tree with the same messages in `checks`. A run that ends errored hit a Kody infrastructure failure, not a package problem. Calling again with the same upload while its run is active returns that run. `kody dev check` calls this.",
+					"description": "Dry-run a git-push publish on an uploaded package tree without saving, pushing, or publishing anything. Upload the tree first (`POST /v1/packages/check-uploads`, see packageCheckUploadCreate), then pass its `upload_id`. The check always runs as a durable workflow, never in the calling request: this returns `{ status: \"dispatched\", workflow_id }` right away. Poll packageRunResult({ workflow_id }) until its `status` is terminal (its `progress` shows the current phase and artifact chunk counts); the same answer then carries the result. Cancel with workflowRunCancel. The tree goes through what a git-push publish does after its clone, in the same throwaway isolates: `.kodyignore`, the checked-out tree cap, the same checks with the same options (manifest, credential stamp gate, docs, skills, dependencies, typecheck, lint), then every published artifact built the way the publish rebuild builds it (same targets, per-isolate batches, and waves), saving nothing. Not run: cloning the pushed commit from Artifacts, which downloads every tracked file at the commit before `.kodyignore` applies and has its own 20 MiB clone limit. In the result, `ok: false` means publish would refuse this tree with the same messages in `checks`. A run that ends errored hit a Kody infrastructure failure, not a package problem. Calling again with the same upload while its run is active returns that run. `kody dev check` calls this.",
 					"keywords": [
 						"package",
 						"check",

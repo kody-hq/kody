@@ -248,3 +248,74 @@ test('kody dev --target mock stops before saving when a mapped dep is from anoth
 		await rm(scratch, { recursive: true, force: true })
 	}
 })
+
+test('local Kody sync omits kody.app.assets from the saved manifest when the directory has only binary files', async () => {
+	const root = await realpath(
+		await mkdtemp(join(tmpdir(), 'kody-local-binary-assets-')),
+	)
+	try {
+		await writeTree(
+			root,
+			packageFiles({
+				name: '@danj/media-app',
+				source: 'export default async function main() { return null }\n',
+				extra: {
+					app: { entry: './src/app.ts', assets: './public' },
+				},
+				files: {
+					'src/app.ts': 'export default { fetch: () => new Response("ok") }\n',
+				},
+			}),
+		)
+		await mkdir(join(root, 'public'), { recursive: true })
+		await writeFile(
+			join(root, 'public/clip.mp4'),
+			Buffer.from([0x00, 0x00, 0x00, 0x18, 0xff, 0xfe]),
+		)
+		let savedFiles: Array<{ path: string; content: string }> = []
+		const upstream = createLocalKodyUpstream({
+			kody: {
+				origin: 'http://127.0.0.1:9',
+				apiToken: 'local',
+			} as unknown as LocalKody,
+			manifest: await loadPackageManifest(root),
+			runJobs: true,
+			fetchFn: (async (url: string | URL | Request, init?: RequestInit) => {
+				if (String(url).endsWith('/v1/packages')) {
+					const body = JSON.parse(String(init?.body)) as {
+						files: Array<{ path: string; content: string }>
+					}
+					savedFiles = body.files
+					return new Response(JSON.stringify({ package_id: 'pkg-1' }), {
+						status: 200,
+						headers: { 'content-type': 'application/json' },
+					})
+				}
+				return new Response(JSON.stringify({ result: {} }), {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+				})
+			}) as typeof fetch,
+		})
+		await upstream.sync()
+		const savedPackageJson = savedFiles.find(
+			(file) => file.path === 'package.json',
+		)
+		assert.ok(savedPackageJson, 'package.json must be included')
+		const parsed = JSON.parse(savedPackageJson.content) as {
+			kody?: { app?: { entry?: string; assets?: string } }
+		}
+		assert.equal(parsed.kody?.app?.entry, './src/app.ts')
+		assert.equal(
+			parsed.kody?.app?.assets,
+			undefined,
+			'kody.app.assets should be omitted for local text-only save when public/ has only binary files',
+		)
+		assert.ok(
+			!savedFiles.some((file) => file.path.startsWith('public/')),
+			'no placeholder or binary bytes should be sent under public/',
+		)
+	} finally {
+		await rm(root, { recursive: true, force: true })
+	}
+})

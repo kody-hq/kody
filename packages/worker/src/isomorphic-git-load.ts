@@ -19,6 +19,7 @@ export type IsomorphicGit = {
 	git: typeof import('isomorphic-git').default
 	http: typeof import('isomorphic-git/http/web').default
 	createGit: typeof import('@cloudflare/shell/git').createGit
+	Inflate: typeof import('pako').Inflate
 }
 
 /**

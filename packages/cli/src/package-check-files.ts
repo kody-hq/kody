@@ -8,7 +8,14 @@
  */
 
 import { execFile } from 'node:child_process'
-import { readdir, readFile } from 'node:fs/promises'
+import {
+	lstat,
+	readdir,
+	readFile,
+	readlink,
+	realpath,
+	stat,
+} from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import ignore from 'ignore'
@@ -36,6 +43,24 @@ async function listGitFiles(root: string): Promise<Array<string> | null> {
 	} catch {
 		return null
 	}
+}
+
+async function gitTopLevel(root: string): Promise<string | null> {
+	try {
+		const { stdout } = await execFileAsync(
+			'git',
+			['rev-parse', '--show-toplevel'],
+			{ cwd: root },
+		)
+		return stdout.trim() || null
+	} catch {
+		return null
+	}
+}
+
+function isMissingPathError(error: unknown) {
+	const code = (error as NodeJS.ErrnoException | null)?.code
+	return code === 'ENOENT' || code === 'ENOTDIR'
 }
 
 async function walkFiles(root: string, dir = root): Promise<Array<string>> {
@@ -147,26 +172,77 @@ export function formatUnpublishedBundleInputMessage(
 
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
+function isInsideRoot(realRoot: string, target: string): boolean {
+	return target === realRoot || target.startsWith(`${realRoot}${sep}`)
+}
+
+function formatTrackedSymlinkError(input: {
+	path: string
+	target: string
+	reason: 'missing' | 'outside'
+}): string {
+	const location =
+		input.reason === 'missing' ? 'missing from the package' : 'outside the repo'
+	return `Tracked symlink \`${input.path}\` points to \`${input.target}\`, which is ${location} (publish clones only files git tracks). Commit the files it points to in its place, remove the symlink from git, or list it in \`.kodyignore\` next to package.json.`
+}
+
 export async function collectPackageCheckFiles(
 	root: string,
+	options?: {
+		/** Base64-encode binary files (default true). Pass false when only text files and binary paths are needed. */
+		includeBinaryContents?: boolean
+	},
 ): Promise<PackageCheckFiles> {
 	const paths = await listPackageCheckPaths(root)
+	const realRoot = await realpath((await gitTopLevel(root)) ?? root)
+	const includeBinaryContents = options?.includeBinaryContents !== false
 	const files: Record<string, string> = {}
 	const binaryFiles: Record<string, number> = {}
 	const binaryContents: Record<string, string> = {}
 	for (const path of paths) {
+		const fullPath = join(root, path)
+		let entryStat: Awaited<ReturnType<typeof lstat>>
+		try {
+			entryStat = await lstat(fullPath)
+		} catch (error) {
+			// Tracked but deleted in the working tree: git would not push it.
+			if (isMissingPathError(error)) continue
+			throw error
+		}
+		if (entryStat.isSymbolicLink()) {
+			const target = await readlink(fullPath)
+			let resolved: string
+			try {
+				resolved = await realpath(fullPath)
+			} catch {
+				throw new Error(
+					formatTrackedSymlinkError({ path, target, reason: 'missing' }),
+				)
+			}
+			if (!isInsideRoot(realRoot, resolved)) {
+				throw new Error(
+					formatTrackedSymlinkError({ path, target, reason: 'outside' }),
+				)
+			}
+			const targetStat = await stat(resolved)
+			if (!targetStat.isFile()) continue
+		} else if (!entryStat.isFile()) {
+			continue
+		}
 		let bytes: Buffer
 		try {
-			bytes = await readFile(join(root, path))
-		} catch {
-			// Tracked but deleted in the working tree: git would not push it.
-			continue
+			bytes = await readFile(fullPath)
+		} catch (error) {
+			if (isMissingPathError(error)) continue
+			throw error
 		}
 		try {
 			files[path] = utf8.decode(bytes)
 		} catch {
 			binaryFiles[path] = bytes.byteLength
-			binaryContents[path] = bytes.toString('base64')
+			if (includeBinaryContents) {
+				binaryContents[path] = bytes.toString('base64')
+			}
 		}
 	}
 	return { files, binaryFiles, binaryContents }

@@ -14,6 +14,7 @@ import { parseFileRange } from '#universal/file-assets.ts'
 import { fileBlobKey } from './object-keys.ts'
 import {
 	type pagePatchSchema,
+	PagePatchError,
 	patchWorkspacePage,
 	workspacePageMediaType,
 	workspaceDirectoryMediaType,
@@ -523,17 +524,49 @@ export async function patchPage(
 	const s = await scope(ctx, input.file_id)
 	s.require('file:read', input.file_id)
 	s.require('file:write', input.file_id)
+	const rejected = async (message: string, operationIndex: number | null) => {
+		const { file } = await getFile(ctx, input.file_id)
+		if (file.mediaType !== workspacePageMediaType)
+			throw new McpCallerError('This item is not a workspace page.')
+		const currentRevisionId = file.headVersion ?? file.revisionId
+		return {
+			ok: false as const,
+			code: 'invalid_patch' as const,
+			message:
+				currentRevisionId === input.base_revision_id
+					? message
+					: `${message} This batch was built on an older version; rebuild it from current and send it with current_revision_id as base_revision_id.`,
+			operation_index: operationIndex,
+			current_revision_id: currentRevisionId,
+			current: file.content,
+		}
+	}
 	// Read the declared base so retries produce the same payload, even after the write committed.
-	const { file } = await getFile(ctx, input.file_id, input.base_revision_id)
+	const file = await getFile(ctx, input.file_id, input.base_revision_id).then(
+		(result) => result.file,
+		(error: unknown) => {
+			if (
+				error instanceof Error &&
+				error.message === 'File revision not found.'
+			)
+				return null
+			throw error
+		},
+	)
+	if (!file)
+		return rejected(
+			'base_revision_id is not a version of this page. Use fileGet headVersion, or revisionId when headVersion is absent.',
+			null,
+		)
 	if (file.mediaType !== workspacePageMediaType)
 		throw new McpCallerError('This item is not a workspace page.')
 	let content: string
 	try {
 		content = patchWorkspacePage(file.content, input.operations)
 	} catch (error) {
-		throw new McpCallerError(
-			error instanceof Error ? error.message : 'Invalid page edits.',
-		)
+		if (error instanceof PagePatchError)
+			return rejected(error.message, error.operationIndex)
+		throw error
 	}
 	return writeFile(ctx, {
 		file_id: input.file_id,

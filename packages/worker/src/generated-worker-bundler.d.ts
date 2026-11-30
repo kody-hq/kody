@@ -41,7 +41,12 @@ declare module '*/node_modules/.kody-generated/local-execute-runtime-support.mjs
 }
 
 declare module '*/node_modules/.kody-generated/isomorphic-git.mjs' {
-	export { git, http, createGit } from './repo/isomorphic-git-module.ts'
+	export {
+		git,
+		http,
+		createGit,
+		Inflate,
+	} from './repo/isomorphic-git-module.ts'
 }
 
 declare module '*/node_modules/.kody-generated/postal-mime.mjs' {

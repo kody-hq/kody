@@ -92,6 +92,30 @@ export const fileWriteOutputSchema = z.union([
 		proposed: z.string(),
 	}),
 ])
+export const pagePatchOutputSchema = z.union([
+	...fileWriteOutputSchema.options,
+	z
+		.object({
+			ok: z.literal(false),
+			code: z.literal('invalid_patch'),
+			message: z.string(),
+			operation_index: z
+				.number()
+				.int()
+				.nonnegative()
+				.nullable()
+				.describe(
+					'Index of the operation that failed; null for the whole batch.',
+				),
+			current_revision_id: fileIdSchema
+				.nullable()
+				.describe('Current head version. Use it as the next base_revision_id.'),
+			current: z
+				.string()
+				.describe('Current page JSON with every block id and kind.'),
+		})
+		.describe('Nothing was written. Rebuild the batch from current.'),
+])
 
 export const fileManageSchema = z
 	.object({

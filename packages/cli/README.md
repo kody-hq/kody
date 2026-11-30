@@ -131,6 +131,19 @@ on its own or with `--build context`; it cannot be combined with
 `--build local`. See
 [publish-large-packages](https://kody.codes/docs/publish-large-packages).
 
+`kody execute`, `kody api`, and `kody package publish` read params as one JSON
+object: inline with `--params '<json>'`, from a file with
+`--params-file <path>`, or from stdin with `--params -` (or `--params-file -`).
+Use a file or a pipe for large params so the shell never has to quote them:
+
+```bash
+kody api pagePatch --params-file patch.json
+cat patch.json | kody execute --file mod.ts --params -
+```
+
+Pass one params source per run. With `--file -`, stdin carries the module, so
+pass params inline or with `--params-file <path>`.
+
 `--json` prints structured MCP results. On command failures it also prints a
 JSON error object on stdout (`error`, `message`; additive
 `sent: false | "unknown"` when a network hop failed before an HTTP response;

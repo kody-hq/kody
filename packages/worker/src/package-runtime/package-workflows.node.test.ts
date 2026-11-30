@@ -723,7 +723,7 @@ test.each([
 		expect(attempts.get('execute inline workflow code')).toBe(1)
 		expect(findRun(created.id)).toMatchObject({
 			status: 'errored',
-			lastError: expect.stringContaining('Publish applied:'),
+			lastError: expect.stringContaining('Package state:'),
 		})
 		expect(findRun(created.id)?.lastError).toContain(message)
 		expect(lastFinish()).toMatchObject({
@@ -826,7 +826,7 @@ test('a durable publish that loses the HEAD race fails off Sentry and reopens re
 	expect(result.attempts).toBe(1)
 	expect(result.run).toMatchObject({
 		status: 'errored',
-		lastError: expect.stringContaining('Publish workflow: Publish applied:'),
+		lastError: expect.stringMatching(/^Publish workflow: .* Package state: /),
 	})
 	expect(result.run?.lastError).toContain(race)
 	expect(result.externalCheckUntil).not.toBeNull()
