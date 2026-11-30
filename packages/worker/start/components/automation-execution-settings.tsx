@@ -178,7 +178,11 @@ export function AutomationExecutionSettings(props: {
 						})
 					}
 				>
-					<option value="default">Follows your chain (default)</option>
+					<option value="default">
+						{setting.declared
+							? 'Use package setting (clear override)'
+							: 'Follows your chain (default)'}
+					</option>
 					<option value="cloud">Kody cloud</option>
 					<option value="context">One context</option>
 					<option value="chain">Its own chain</option>
@@ -262,35 +266,38 @@ export function AutomationExecutionSettings(props: {
 					</label>
 				))}
 			</fieldset>
-			<div css={rowCss}>
-				<Field label="When offline">
-					<Select
-						css={selectCss}
-						value={form.whenOffline}
-						onChange={(event) =>
-							update({
-								whenOffline: event.target.value === 'queue' ? 'queue' : 'fail',
-							})
-						}
-					>
-						<option value="fail">Fail the run</option>
-						<option value="queue">Queue until it reconnects</option>
-					</Select>
-				</Field>
-				{form.whenOffline === 'queue' ? (
-					<Field label="Queue for (minutes)">
-						<Input
-							type="number"
-							min={1}
-							max={automationQueueMaxMinutes}
-							value={form.queueMinutes}
+			{form.mode !== 'default' || form.requires.length > 0 ? (
+				<div css={rowCss}>
+					<Field label="When offline">
+						<Select
+							css={selectCss}
+							value={form.whenOffline}
 							onChange={(event) =>
-								update({ queueMinutes: Number(event.target.value) || 1 })
+								update({
+									whenOffline:
+										event.target.value === 'queue' ? 'queue' : 'fail',
+								})
 							}
-						/>
+						>
+							<option value="fail">Fail the run</option>
+							<option value="queue">Queue until it reconnects</option>
+						</Select>
 					</Field>
-				) : null}
-			</div>
+					{form.whenOffline === 'queue' ? (
+						<Field label="Queue for (minutes)">
+							<Input
+								type="number"
+								min={1}
+								max={automationQueueMaxMinutes}
+								value={form.queueMinutes}
+								onChange={(event) =>
+									update({ queueMinutes: Number(event.target.value) || 1 })
+								}
+							/>
+						</Field>
+					) : null}
+				</div>
+			) : null}
 			<div css={rowCss}>
 				<Button
 					type="button"
