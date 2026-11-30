@@ -1395,3 +1395,39 @@ test('UserMeter write leases lapse without renewal, and a deletion claims the la
 		vi.useRealTimers()
 	}
 }, 30_000)
+
+test('concurrent daily consumes at the limit admit exactly the available units', async () => {
+	const now = recentDailyCounterNow()
+	const resource = 'email_sends_per_day'
+	const { userId } = await seedFreeUser('meter-concurrent-limit')
+	const day = utcDayKey(now)
+	const updatedAt = now.toISOString()
+	const limit = planLimits.free.maxEmailSendsPerDay
+	await runInDurableObject(meterStub(userId), async (instance: UserMeter) => {
+		await instance.initialize({ resource, day, count: 0, updatedAt })
+		for (let count = 0; count < limit - 1; count += 1) {
+			const result = await instance.consume({
+				resource,
+				day,
+				limit,
+				updatedAt,
+			})
+			expect(result).toMatchObject({ outcome: 'ready', consumed: true })
+		}
+		const results = await Promise.all(
+			Array.from({ length: 8 }, () =>
+				instance.consume({ resource, day, limit, updatedAt }),
+			),
+		)
+
+		expect(
+			results.filter((result) => result.outcome === 'ready' && result.consumed),
+		).toHaveLength(1)
+		expect(
+			await instance.read({ resource, day, now: updatedAt }),
+		).toMatchObject({
+			outcome: 'ready',
+			count: limit,
+		})
+	})
+})

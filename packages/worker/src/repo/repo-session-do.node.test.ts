@@ -1762,6 +1762,31 @@ test('publishSession requires overwrite confirmation for forced publishes of alr
 	)
 })
 
+test('publishSession restores its in-flight count when a publish throws', async () => {
+	setCommonSessionFixtures()
+	const repo = repoSession(createEnv(), createDurableObjectState())
+	const internals = repo as unknown as {
+		publishesInFlight: number
+		runPublishSession: (input: unknown) => Promise<unknown>
+	}
+	vi.spyOn(internals, 'runPublishSession')
+		.mockRejectedValueOnce(new Error('publish failed'))
+		.mockResolvedValueOnce({
+			status: 'ok',
+			publishedCommit: 'commit-next',
+		})
+
+	await expect(
+		repo.publishSession({ ...session, force: true }),
+	).rejects.toThrow('publish failed')
+	expect(internals.publishesInFlight).toBe(0)
+
+	await expect(
+		repo.publishSession({ ...session, force: true }),
+	).resolves.toMatchObject({ status: 'ok', publishedCommit: 'commit-next' })
+	expect(internals.publishesInFlight).toBe(0)
+})
+
 test('confirmed destructive overwrite replaces history with an orphan root commit and deletes the session ref', async () => {
 	consoleWarn.mockImplementation(() => {})
 	consoleError.mockImplementation(() => {})
