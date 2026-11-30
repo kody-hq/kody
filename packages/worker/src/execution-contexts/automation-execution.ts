@@ -139,6 +139,7 @@ export async function routeAutomationRun(input: {
 				...(input.routing.internalHandler
 					? { automationHandler: input.routing.internalHandler }
 					: {}),
+				isAutomationRun: true,
 			}),
 	)
 }

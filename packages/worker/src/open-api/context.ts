@@ -52,6 +52,8 @@ export type ApiPrincipal =
 			packages?: ExecutionContextRunPackages
 			/** Declared non-exported automation handler authorized for this run only. */
 			automationHandler?: AutomationInternalHandler | null
+			/** True when this run was dispatched as a package-owned automation. */
+			isAutomationRun?: boolean
 	  }
 
 export function toCapabilityOpenApiPrincipal(

@@ -478,6 +478,7 @@ export async function routeExecute(input: {
 	 * Declared non-exported automation handler authorized for this run only.
 	 */
 	automationHandler?: AutomationInternalHandler | null
+	isAutomationRun?: boolean
 }): Promise<RoutingOutcome> {
 	const requires = [...new Set(input.args.requires ?? [])]
 	const db = input.env.APP_DB
@@ -676,6 +677,7 @@ export async function routeExecute(input: {
 			...(input.automationHandler
 				? { automationHandler: input.automationHandler }
 				: {}),
+			...(input.isAutomationRun ? { isAutomationRun: true } : {}),
 		}
 		const request: EcpRunRequestBody = {
 			runId: input.runId,
