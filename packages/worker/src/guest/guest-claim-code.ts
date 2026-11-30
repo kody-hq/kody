@@ -8,7 +8,7 @@ import {
 	readLatestSystemEmailSend,
 	type SystemEmailSendRecord,
 } from '#worker/email/system-email-sends.ts'
-import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
+import { auditDatabaseFromEnv, deferAuditEvent } from '#worker/audit-log.ts'
 import {
 	assertClaimUsernameAvailable,
 	convertGuestInPlace,
@@ -321,7 +321,7 @@ export async function startGuestClaim(input: {
 			: 'skipped' in sent && sent.skipped
 				? 'skipped'
 				: 'provider_error'
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'guest_claim_code_sent',

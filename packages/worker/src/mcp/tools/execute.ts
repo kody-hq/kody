@@ -509,6 +509,7 @@ async function runExecuteToolCallUnobserved(input: {
 			error.name = 'TimeoutError'
 			detachable.abort(error)
 		}, limitMs)
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- The detached work is awaited by its owner; this settlement observer only clears the deadline timer.
 		void work.finally(() => clearTimeout(timer))
 	}
 

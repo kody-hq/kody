@@ -1,4 +1,5 @@
 import { waitUntil } from 'cloudflare:workers'
+import { deferWork } from '#worker/deferred-work.ts'
 import {
 	recordUsage,
 	type UsageEnv,
@@ -173,23 +174,25 @@ export function queueDurableObjectRowsRead(input: {
 		const packageAppVisitorProfileId =
 			input.packageAppVisitorProfileId?.trim() || undefined
 		if (!input.env.USAGE_EVENTS) {
-			recordUsage(input.env, {
-				userId: input.userId,
-				eventType: input.eventType,
-				entityId: input.doClass,
-				eventCount: rowsRead,
-				outcome,
-				...(packageId ? { packageId } : {}),
-				...(packageAppVisitorUserId !== undefined
-					? { packageAppVisitorUserId }
-					: {}),
-				...(packageAppVisitorProfileId ? { packageAppVisitorProfileId } : {}),
-				...(input.packageAppOwnerOrgId
-					? { packageAppOwnerOrgId: input.packageAppOwnerOrgId }
-					: {}),
-			}).catch((error: unknown) => {
-				console.debug('durable-object-rows-read-failed', error)
-			})
+			deferWork('durable-object-rows-read-failed', () =>
+				recordUsage(input.env, {
+					userId: input.userId,
+					eventType: input.eventType,
+					entityId: input.doClass,
+					eventCount: rowsRead,
+					outcome,
+					...(packageId ? { packageId } : {}),
+					...(packageAppVisitorUserId !== undefined
+						? { packageAppVisitorUserId }
+						: {}),
+					...(packageAppVisitorProfileId ? { packageAppVisitorProfileId } : {}),
+					...(input.packageAppOwnerOrgId
+						? { packageAppOwnerOrgId: input.packageAppOwnerOrgId }
+						: {}),
+				}).catch((error: unknown) => {
+					console.debug('durable-object-rows-read-failed', error)
+				}),
+			)
 			return
 		}
 		queueDurableObjectUsage({
@@ -273,6 +276,7 @@ function scheduleDurableObjectUsageFlush() {
 		durableObjectUsageMaxBurstMs - (Date.now() - burstStartedAt),
 	)
 	if (remainingMs === 0) {
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- the flush is kept alive by flushWaitUntil; a timer callback must not register work with a finished request.
 		void flushDurableObjectUsageWrites()
 		return
 	}
@@ -291,6 +295,7 @@ function scheduleDurableObjectUsageFlush() {
 	coalesceTimer = setTimeout(
 		() => {
 			coalesceTimer = null
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- the flush is kept alive by flushWaitUntil; a timer callback must not register work with a finished request.
 			void flushDurableObjectUsageWrites()
 		},
 		Math.min(durableObjectUsageCoalesceDelayMs, remainingMs),

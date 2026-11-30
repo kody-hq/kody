@@ -4,7 +4,7 @@ import { isMcpCallerError } from '#mcp/caller-error.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	createEmailDestinationVerification,
@@ -61,7 +61,7 @@ async function runDestinationOperation(
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!user.emailVerified) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',
@@ -91,7 +91,7 @@ async function runDestinationOperation(
 				error.code === 'recipient_daily_cap' ||
 				error.code === 'account_too_new'
 			) {
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'email_destination',
@@ -121,7 +121,7 @@ async function runDestinationOperation(
 			return operationResult({ ok: false, error: error.message }, 400)
 		}
 		console.error('Failed to update email destinations:', error)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',
@@ -154,7 +154,7 @@ export async function addAccountEmailDestination(
 			email,
 			requestUrl: new URL(request.url),
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',
@@ -186,7 +186,7 @@ export async function resendAccountEmailDestination(
 			destinationId,
 			requestUrl: new URL(request.url),
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',
@@ -215,7 +215,7 @@ export async function setDefaultAccountEmailDestination(
 			dbUserId: user.userId,
 			destinationId,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',
@@ -244,7 +244,7 @@ export async function removeAccountEmailDestination(
 			dbUserId: user.userId,
 			destinationId,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',

@@ -23,7 +23,7 @@ import { continueNavigationResponse } from '#app/continue-navigation.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { deviceAuthorizationStartRateLimit } from '#worker/oauth-device/authorization-endpoint.ts'
@@ -353,7 +353,7 @@ export async function createPackageAppDeviceSignIn(input: {
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'device_authorization',
@@ -507,7 +507,7 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 	}
 	const ip = getRequestIp(request) ?? undefined
 	const fail = (reason: string) => {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'device_token',
@@ -551,7 +551,7 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 		},
 	})
 	if (!minted) return fail('code_storage_unavailable')
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'device_token',

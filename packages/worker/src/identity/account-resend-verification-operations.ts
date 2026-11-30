@@ -3,7 +3,7 @@ import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createEmailVerification } from '#app/email-verification.ts'
@@ -83,7 +83,7 @@ export async function resendWebsiteVerification({
 		email: user.email,
 	})
 	if (!verificationSend.ok) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'email_verification_resend',
@@ -118,7 +118,7 @@ export async function resendWebsiteVerification({
 		await assertVerificationResendAllowed(env.APP_DB, user.userId)
 	} catch (error) {
 		if (error instanceof EmailVerificationSendBlockedError) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'email_verification_resend',
@@ -147,7 +147,7 @@ export async function resendWebsiteVerification({
 		resendVerificationRateLimitConfig,
 	)
 	if (!rateLimit.allowed) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'email_verification_resend',
@@ -193,7 +193,7 @@ export async function resendWebsiteVerification({
 		}
 		if (error instanceof VerificationEmailRefusedError) {
 			await releaseRateLimit(env.APP_DB, rateLimitKey).catch(() => undefined)
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'email_verification_resend',
@@ -219,7 +219,7 @@ export async function resendWebsiteVerification({
 		// A failed send should not eat into the user's resend
 		// allowance; refund the slot so they can retry promptly.
 		await releaseRateLimit(env.APP_DB, rateLimitKey).catch(() => undefined)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'email_verification_resend',
@@ -238,7 +238,7 @@ export async function resendWebsiteVerification({
 		)
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'email_verification_resend',

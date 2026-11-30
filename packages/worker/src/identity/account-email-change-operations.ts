@@ -3,7 +3,7 @@ import { object, parseSafe, string } from 'remix/data-schema'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
@@ -47,7 +47,7 @@ export async function requestWebsiteEmailChange({
 	const requestIp = getRequestIp(request) ?? undefined
 	const password = parsed.success ? parsed.value.password : ''
 	if (!parsed.success) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -78,7 +78,7 @@ export async function requestWebsiteEmailChange({
 	}
 
 	if (!userRecord.email_verified_at) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -104,7 +104,7 @@ export async function requestWebsiteEmailChange({
 		emailChangeRateLimitConfig,
 	)
 	if (!rateLimit.allowed) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -132,7 +132,7 @@ export async function requestWebsiteEmailChange({
 	})
 	if (!emailDecision.ok) {
 		await releaseRateLimit(env.APP_DB, rateLimitKey).catch(() => undefined)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -158,7 +158,7 @@ export async function requestWebsiteEmailChange({
 
 	const passwordValid = await verifyPassword(password, userRecord.password_hash)
 	if (!passwordValid) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -185,7 +185,7 @@ export async function requestWebsiteEmailChange({
 		? existingUser.id !== user.userId
 		: await isEmailReservedForOtherAccount(env.APP_DB, newEmail, user.userId)
 	if (reservedByOther) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -219,7 +219,7 @@ export async function requestWebsiteEmailChange({
 			)
 		}
 		console.error('Failed to request email change:', error)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -239,7 +239,7 @@ export async function requestWebsiteEmailChange({
 		)
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'email_change_request',

@@ -1157,6 +1157,7 @@ export async function shareModulePasses<
 				return await scan()
 			} finally {
 				pass.active -= 1
+				// oxlint-disable-next-line kody-custom/no-floating-promise -- runSharedModulePass catches every failure and settles each waiter, which callers await.
 				void runSharedModulePass(files, pass)
 			}
 		}),
@@ -1195,6 +1196,7 @@ export async function forEachScannableModule(
 				reject,
 			})
 			pass.active -= 1
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- runSharedModulePass catches every failure and settles each waiter, which callers await.
 			void runSharedModulePass(files, pass)
 		})
 		return

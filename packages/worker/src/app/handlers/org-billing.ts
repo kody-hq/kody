@@ -10,7 +10,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { userHasMcpOAuthGrants } from '#app/onboarding-data.ts'
@@ -267,7 +267,7 @@ export async function completeOrgBillingCheckout({
 			sessionId,
 			orgId: org.id,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_checkout_linked',
@@ -295,7 +295,7 @@ export async function completeOrgBillingCheckout({
 		return { ok: true as const, needsOnboarding }
 	} catch (error) {
 		const code = error instanceof BillingLinkError ? error.code : 'link_failed'
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_checkout_linked',
@@ -523,7 +523,7 @@ export async function startWebsiteCheckout(input: {
 						quantity: seatQuantity,
 					},
 				})
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'billing_plan_change_started',
@@ -670,7 +670,7 @@ export async function startWebsiteCheckout(input: {
 			userId: org.id,
 			plan,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_checkout_started',
@@ -749,7 +749,7 @@ export async function submitWebsiteCancellationFeedback(input: {
 		} catch (error) {
 			console.error('platform-feedback-dispatch-enqueue-failed', error)
 		}
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_cancellation_feedback',

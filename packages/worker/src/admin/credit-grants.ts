@@ -19,7 +19,7 @@ import {
 	creditAdminGrantNoteMaxLength,
 	validateCreditAdminGrantCents,
 } from '#universal/credits.ts'
-import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
+import { auditDatabaseFromEnv, deferAuditEvent } from '#worker/audit-log.ts'
 import {
 	ensureCreditWallet,
 	grantAdminCredits,
@@ -238,7 +238,7 @@ export async function grantAdminCreditsToUser(input: {
 	})
 	invalidateCachedUserEntitlement(db, orgId)
 	if (input.audit !== false) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'admin',
 			action: 'grant_credits',

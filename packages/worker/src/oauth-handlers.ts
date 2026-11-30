@@ -14,7 +14,7 @@ import { createCookie } from 'remix/cookie'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	createAuthCookie,
@@ -436,7 +436,7 @@ function logAuthorizeClientFailure(input: {
 				: {}),
 		}),
 	)
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'oauth',
 		action: 'authorize',
@@ -771,7 +771,7 @@ async function handleResetClientRequest(
 		env,
 	)
 	if (!sessionEmail) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'reset_client',
@@ -796,7 +796,7 @@ async function handleResetClientRequest(
 			}),
 		)
 		if (!userRecord) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'oauth',
 				action: 'reset_client',
@@ -836,7 +836,7 @@ async function handleResetClientRequest(
 			oauthClientId: clientId,
 			...(ownsClient ? {} : { userId }),
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'reset_client',
@@ -861,7 +861,7 @@ async function handleResetClientRequest(
 			},
 		)
 	} catch (error) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'reset_client',
@@ -1572,7 +1572,7 @@ export async function tryHandleSilentOidcAuthorize(
 	})
 	// An approved CIMD client's live document becomes its last known good copy.
 	await rememberCimdLastKnownGood({ env, clientId: authRequest.clientId })
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'authorize',
@@ -1655,7 +1655,7 @@ async function completeGuestAuthorization(input: {
 		clientName,
 	})
 	if (!created.ok) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'authorize',
@@ -1721,7 +1721,7 @@ async function completeGuestAuthorization(input: {
 		{ stableUserId: userId, email: created.email, rememberMe: true },
 		isSecureRequest(request),
 	)
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'authorize',
@@ -1845,7 +1845,7 @@ export async function decideOAuthAuthorization({
 		codeChallengeMethod: authRequest.codeChallengeMethod,
 	})
 	if (pkceError) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'authorize',
@@ -1895,7 +1895,7 @@ export async function decideOAuthAuthorization({
 	}
 
 	if (!hasFormCredentials && !hasSession) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'authorize',
@@ -1928,7 +1928,7 @@ export async function decideOAuthAuthorization({
 		}
 
 		if (!userRecord || !passwordValid) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'oauth',
 				action: 'authorize',
@@ -1965,7 +1965,7 @@ export async function decideOAuthAuthorization({
 		}
 		const username = getValidOAuthUsername(userRecord.username)
 		if (!username) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'oauth',
 				action: 'authorize',
@@ -1997,7 +1997,7 @@ export async function decideOAuthAuthorization({
 				`${authorizeUrl.pathname}${authorizeUrl.search}`,
 			)
 			const redirectTo = `/verify?redirectTo=${encodeURIComponent(authorizeResume)}`
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'oauth',
 				action: 'authorize_2fa_challenge',
@@ -2051,7 +2051,7 @@ export async function decideOAuthAuthorization({
 				: await db.findOne(usersTable, { where: { email: sessionEmail } }),
 		)
 		if (!userRecord) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'oauth',
 				action: 'authorize',
@@ -2065,7 +2065,7 @@ export async function decideOAuthAuthorization({
 		}
 		const username = getValidOAuthUsername(userRecord.username)
 		if (!username) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'oauth',
 				action: 'authorize',
@@ -2113,7 +2113,7 @@ export async function decideOAuthAuthorization({
 			clientId: authRequest.clientId,
 			errorClass: 'email_verification_required',
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'authorize',
@@ -2236,7 +2236,7 @@ export async function decideOAuthAuthorization({
 			ip: requestIp,
 		})
 		await rememberCimdLastKnownGood({ env, clientId: authRequest.clientId })
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'authorize',

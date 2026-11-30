@@ -4,7 +4,7 @@ import { operationResult } from '#app/operation-result.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 
 export async function saveExperimentsPreference({
@@ -24,7 +24,7 @@ export async function saveExperimentsPreference({
 	})
 
 	const requestIp = getRequestIp(request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: experimentsOptIn ? 'experiments_opt_in' : 'experiments_opt_out',

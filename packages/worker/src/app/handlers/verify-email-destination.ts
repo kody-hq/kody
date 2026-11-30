@@ -2,7 +2,7 @@ import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	verifyEmailDestinationToken,
@@ -44,7 +44,7 @@ export async function executeVerifyEmailDestination({
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination_verify',
@@ -65,7 +65,7 @@ export async function executeVerifyEmailDestination({
 		}
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'email_destination_verify',

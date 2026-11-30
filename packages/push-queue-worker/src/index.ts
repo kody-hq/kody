@@ -71,6 +71,7 @@ export class RepoPushQueueV1 extends DurableObject<PushQueueWorkerEnv> {
 		})
 		// A fresh instance has no live waiters or tokens, so anything stored
 		// belongs to a replaced instance whose callers already got a 503.
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- Durable Object runtime blocks concurrent events until this constructor cleanup settles.
 		void ctx.blockConcurrencyWhile(async () => {
 			await ctx.storage.deleteAll()
 		})

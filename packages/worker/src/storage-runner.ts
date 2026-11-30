@@ -58,6 +58,7 @@ import {
 } from '@kody-internal/shared/storage-sql-statement.ts'
 import { recordDurableObjectRowsRead } from '#worker/usage/durable-object-rows.ts'
 import { createMeteredDurableObjectStub } from '#worker/usage/durable-object-usage.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
 
@@ -1287,11 +1288,10 @@ async function readStorageEstimateChunkWithRetry(input: {
 		storageId: string
 		kind: StorageBucketKind
 	}): Promise<StorageEstimateResult> => {
-		const rpc = sendRawRpc(bucket)
-		rpc.then(
-			() => fulfilledStorageIds.add(bucket.storageId),
-			() => undefined,
-		)
+		const rpc = sendRawRpc(bucket).then((result) => {
+			fulfilledStorageIds.add(bucket.storageId)
+			return result
+		})
 		return rpc
 	}
 	const sendRawRpc = (bucket: {
@@ -1400,17 +1400,20 @@ async function readStorageEstimateChunkWithRetry(input: {
 		if (failedIndexes.length === 0) break
 		if (attempt === maxAttempts) {
 			const failedBucket = input.buckets[failedIndexes[0] ?? -1]
-			if (input.reportOperation) {
-				void reportInfraHiccup({
-					kind: 'storage_estimate_unavailable',
-					operation: input.reportOperation,
-					attempts: maxAttempts,
-					errorClass: isStorageEstimateReadError(firstFailureReason)
-						? 'timeout'
-						: 'fast_failure',
-					storageId: failedBucket?.storageId,
-					bucketKind: failedBucket?.kind,
-				})
+			const reportOperation = input.reportOperation
+			if (reportOperation) {
+				deferWork('storage-estimate-hiccup-report-failed', () =>
+					reportInfraHiccup({
+						kind: 'storage_estimate_unavailable',
+						operation: reportOperation,
+						attempts: maxAttempts,
+						errorClass: isStorageEstimateReadError(firstFailureReason)
+							? 'timeout'
+							: 'fast_failure',
+						storageId: failedBucket?.storageId,
+						bucketKind: failedBucket?.kind,
+					}),
+				)
 			}
 			// An unreadable bucket cannot safely be treated as zero usage.
 			throw createStorageEstimateReadError({

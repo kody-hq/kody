@@ -29,7 +29,7 @@ import type {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	loadInboundMcpConnectionState,
@@ -419,7 +419,7 @@ export async function revokeAccountConnectedApp({
 			}),
 		)
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'package_app_grant_revoke',
@@ -500,7 +500,7 @@ export async function revokeAccountConnectedAppScope({
 			)
 		}
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'package_app_grant_scope_revoke',
@@ -611,7 +611,7 @@ export async function revokeAccountConnectedAppAgent({
 			404,
 		)
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'mcp_inbound_grant_revoke',

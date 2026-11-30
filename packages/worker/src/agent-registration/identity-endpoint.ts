@@ -5,7 +5,7 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { normalizeEmailAddress } from '#worker/email/address.ts'
 import { jsonResponse } from '#worker/json-response.ts'
@@ -197,7 +197,7 @@ export async function handleAgentIdentityRequest(
 		maxLifetimeSeconds: lifetime.maxLifetimeSeconds,
 		now,
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'agent_registration',

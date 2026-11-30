@@ -6,7 +6,7 @@ import type { AccountConnectedAgentsLoaderData } from '#universal/loader-data.ts
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	loadInboundMcpConnectionState,
@@ -125,7 +125,7 @@ export async function revokeAccountConnectedAgent({
 		})
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'mcp_inbound_grant_revoke',

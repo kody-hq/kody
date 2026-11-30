@@ -9,7 +9,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { cliClientName } from '#worker/cli-client-metadata.ts'
@@ -158,7 +158,7 @@ async function findPendingForPerson(input: {
 			row.kind === 'account' ||
 			deviceGrantClientIds(appOrigin).includes(row.client_id))
 	if (!row || !admitted) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'oauth',
 			action: 'device_verify',
@@ -264,7 +264,7 @@ export async function decideDeviceAuthorizationForPerson(input: {
 			decision: 'denied',
 			userId: personId,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'oauth',
 			action: 'device_verify',
@@ -326,7 +326,7 @@ export async function decideDeviceAuthorizationForPerson(input: {
 		userId: personId,
 		orgId,
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'oauth',
 		action: 'device_verify',
@@ -356,7 +356,7 @@ async function decideAccountDeviceSignIn(input: {
 	const personId = personIdFromStored(input.user.personId)
 	const ip = getRequestIp(input.request) ?? undefined
 	const audit = (result: 'success' | 'failure', reason?: string) =>
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'account_device_verify',

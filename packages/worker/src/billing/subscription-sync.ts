@@ -427,7 +427,7 @@ export async function resolveOrgIdForCheckoutLink(input: {
 
 	const candidates: Array<OwnerId> = []
 	const seen = new Set<string>()
-	function pushCandidate(orgId: OwnerId | null | undefined) {
+	function addCandidate(orgId: OwnerId | null | undefined) {
 		const trimmed = orgId ? trimmedOwnerId(orgId) : null
 		if (!trimmed || seen.has(trimmed)) return
 		seen.add(trimmed)
@@ -435,14 +435,14 @@ export async function resolveOrgIdForCheckoutLink(input: {
 	}
 
 	const stableUserIdHint = input.stableUserIdHint?.trim()
-	pushCandidate(
+	addCandidate(
 		resolveOrgIdFromStripeMetadata(input.metadata) ??
 			(stableUserIdHint ? (stableUserIdHint as OwnerId) : null),
 	)
 
 	const customerId = input.customerId?.trim()
 	if (customerId) {
-		pushCandidate(
+		addCandidate(
 			await findOrgIdByStripeCustomerId({ env: input.env, customerId }),
 		)
 	}
@@ -457,7 +457,7 @@ export async function resolveOrgIdForCheckoutLink(input: {
 			.first<{ org_id: OwnerId }>()
 		// Personal org id from the account email. Never treat email as a
 		// team-org resolver.
-		pushCandidate(row?.org_id)
+		addCandidate(row?.org_id)
 	}
 
 	for (const orgId of candidates) {

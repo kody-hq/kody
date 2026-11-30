@@ -131,6 +131,35 @@
 			"rules": {
 				"epic-web/prefer-dispose-in-tests": "off"
 			}
+		},
+		{
+			"files": [
+				"**/packages/worker/src/**",
+				"**/packages/shared/src/**",
+				"**/packages/*-worker/src/**"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "error"
+			}
+		},
+		{
+			"files": [
+				"**/packages/worker/src/**/*.test.ts",
+				"**/packages/worker/src/**/*.test-support.ts",
+				"**/packages/worker/src/test-support/**",
+				"**/packages/worker/src/tests/**",
+				"**/packages/shared/src/**/*.test.ts",
+				"**/packages/shared/src/**/*.test-support.ts",
+				"**/packages/shared/src/test-support/**",
+				"**/packages/shared/src/tests/**",
+				"**/packages/*-worker/src/**/*.test.ts",
+				"**/packages/*-worker/src/**/*.test-support.ts",
+				"**/packages/*-worker/src/test-support/**",
+				"**/packages/*-worker/src/tests/**"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "off"
+			}
 		}
 	]
 }

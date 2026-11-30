@@ -10,6 +10,7 @@ vi.mock('#worker/audit-log.ts', () => ({
 	auditDatabaseFromEnv: vi.fn(),
 	getRequestIp: vi.fn(() => null),
 	logAuditEvent: vi.fn(),
+	deferAuditEvent: vi.fn(),
 }))
 
 test('verified destination CTA returns to the email inbox destinations panel', async () => {

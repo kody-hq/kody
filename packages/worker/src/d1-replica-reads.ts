@@ -115,10 +115,9 @@ export function refreshD1ReplicaReadRollout(env: Env): Promise<void> {
 		}
 	})()
 	cache.loading = loading
-	void loading.then(() => {
+	return loading.then(() => {
 		if (cache.loading === loading) cache.loading = undefined
 	})
-	return loading
 }
 
 function currentRollout(env: Env) {

@@ -2,7 +2,7 @@ import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	createAuthCookie,
@@ -73,7 +73,7 @@ export async function executeVerifyEmailChange({
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_verify',
@@ -109,7 +109,7 @@ export async function executeVerifyEmailChange({
 	)
 	await onEmailVerified({ env, stableUserId: result.stableUserId })
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'email_change_verify',

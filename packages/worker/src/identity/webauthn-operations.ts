@@ -16,7 +16,7 @@ import { isoBase64URL } from '@simplewebauthn/server/helpers'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	createAuthCookie,
@@ -154,7 +154,7 @@ export async function webauthnRegistrationVerify({
 			requireUserVerification: true,
 		})
 	} catch (error) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'passkey_register',
@@ -206,7 +206,7 @@ export async function webauthnRegistrationVerify({
 		}),
 	})
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'passkey_register',
@@ -291,7 +291,7 @@ export async function webauthnAuthenticationVerify({
 
 	const passkey = await findPasskeyById(env.APP_DB, body.response.id)
 	if (!passkey) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'passkey_login',
@@ -321,7 +321,7 @@ export async function webauthnAuthenticationVerify({
 			requireUserVerification: true,
 		})
 	} catch (error) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'passkey_login',
@@ -410,7 +410,7 @@ export async function webauthnAuthenticationVerify({
 		db: env.APP_DB,
 		userId: personalOrgIdFromUserRow(userRecord),
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'passkey_login',

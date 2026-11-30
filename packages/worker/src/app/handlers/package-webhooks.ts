@@ -11,6 +11,7 @@ import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
+	deferAuditEvent,
 	logAuditEvent,
 } from '#worker/audit-log.ts'
 import {
@@ -257,7 +258,7 @@ async function changePackageWebhook(
 	}
 
 	const audit = (result: 'success' | 'failure', reason?: string) => {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: auditActionFor(intent),

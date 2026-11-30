@@ -148,7 +148,7 @@ export function getArtifactsBinding(
 
 export function hasArtifactsAccess(env: Env) {
 	try {
-		void getArtifactsBinding(env)
+		getArtifactsBinding(env)
 		return true
 	} catch {
 		return false

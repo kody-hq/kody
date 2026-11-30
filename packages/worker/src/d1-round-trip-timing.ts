@@ -64,13 +64,13 @@ function timed<Result>(roundTrip: Promise<Result>): Promise<Result> {
 	const totals = totalsForCurrentRequest()
 	if (!totals) return roundTrip
 	const startedAt = Date.now()
-	roundTrip.then(
+	return roundTrip.then(
 		(result) => {
 			const wallMs = Date.now() - startedAt
 			totals.calls += 1
 			totals.wallMs += wallMs
 			const metas = metaOf(result)
-			if (metas.length === 0) return
+			if (metas.length === 0) return result
 			totals.reportedCalls += 1
 			totals.reportedWallMs += wallMs
 			for (const meta of metas) {
@@ -78,13 +78,14 @@ function timed<Result>(roundTrip: Promise<Result>): Promise<Result> {
 				const servedBy = servedByToken(meta)
 				if (servedBy) totals.servedBy.add(servedBy)
 			}
+			return result
 		},
-		() => {
+		(error: unknown) => {
 			totals.calls += 1
 			totals.wallMs += Date.now() - startedAt
+			throw error
 		},
 	)
-	return roundTrip
 }
 
 function timeStatement(real: D1PreparedStatement): D1PreparedStatement {

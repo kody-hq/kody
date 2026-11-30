@@ -206,6 +206,30 @@ function calleeName(call) {
 	return propertyName(call.callee)
 }
 
+function isPresentPromiseRejectionHandler(argument) {
+	if (!argument || argument.type === 'SpreadElement') return false
+	if (argument.type === 'Identifier' && argument.name === 'undefined')
+		return false
+	if (argument.type === 'Literal' && argument.value === null) return false
+	if (argument.type === 'UnaryExpression' && argument.operator === 'void')
+		return false
+	return true
+}
+
+function isHandledPromiseChain(expression) {
+	if (expression?.type === 'ChainExpression') expression = expression.expression
+	if (expression?.type !== 'CallExpression') return false
+	if (expression.callee.type !== 'MemberExpression') return false
+	const name = propertyName(expression.callee)
+	return (
+		(name === 'catch' &&
+			isPresentPromiseRejectionHandler(expression.arguments[0])) ||
+		(name === 'then' &&
+			expression.arguments.length >= 2 &&
+			isPresentPromiseRejectionHandler(expression.arguments[1]))
+	)
+}
+
 /** True when a member-call chain below `expression` calls one of `methods`. */
 function chainCalls(expression, methods) {
 	let current = expression
@@ -270,6 +294,24 @@ function isOutboundCall(call, outboundNames = new Set()) {
 		callee.object.type === 'Identifier' &&
 		(STUB_PATTERN.test(callee.object.name) ||
 			outboundNames.has(callee.object.name))
+	)
+}
+
+function isSynchronousDurableObjectKvCall(call) {
+	const callee = call.callee
+	if (
+		callee.type !== 'MemberExpression' ||
+		!STORAGE_METHODS.has(propertyName(callee) ?? '')
+	) {
+		return false
+	}
+	const kv = callee.object
+	const storage = kv.type === 'MemberExpression' ? kv.object : null
+	return (
+		kv.type === 'MemberExpression' &&
+		propertyName(kv) === 'kv' &&
+		storage?.type === 'MemberExpression' &&
+		propertyName(storage) === 'storage'
 	)
 }
 
@@ -447,13 +489,24 @@ export const noFloatingPromiseRule = {
 						expression.type === 'UnaryExpression' &&
 						expression.operator === 'void'
 					) {
-						if (expression.argument.type === 'CallExpression') {
+						expression = expression.argument
+						if (expression.type === 'ChainExpression')
+							expression = expression.expression
+						if (isHandledPromiseChain(expression)) continue
+						if (
+							expression.type === 'CallExpression' &&
+							!(
+								expression.callee.type === 'Identifier' &&
+								expression.callee.name === 'deferWork'
+							)
+						) {
 							context.report({ node: statement, messageId: 'floating' })
 						}
 						continue
 					}
 					if (expression.type === 'ChainExpression')
 						expression = expression.expression
+					if (isHandledPromiseChain(expression)) continue
 					if (expression.type === 'NewExpression') {
 						if (
 							expression.callee.type === 'Identifier' &&
@@ -465,6 +518,7 @@ export const noFloatingPromiseRule = {
 					}
 					if (expression.type !== 'CallExpression') continue
 					const name = calleeName(expression)
+					if (name === 'deferWork') continue
 					const receiver =
 						expression.callee.type === 'MemberExpression'
 							? receiverName(expression.callee.object)
@@ -477,7 +531,8 @@ export const noFloatingPromiseRule = {
 						(expression.callee.type === 'Identifier' && asyncNames.has(name)) ||
 						name === DEADLINE_HELPER ||
 						name === 'runD1WithRetry' ||
-						isOutboundCall(expression, outboundNames)
+						(!isSynchronousDurableObjectKvCall(expression) &&
+							isOutboundCall(expression, outboundNames))
 					if (returnsPromise)
 						context.report({ node: statement, messageId: 'floating' })
 				}

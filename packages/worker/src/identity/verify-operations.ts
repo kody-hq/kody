@@ -5,7 +5,7 @@ import { object, parseSafe, string } from 'remix/data-schema'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	createAuthCookie,
@@ -90,7 +90,7 @@ export async function verifyWebsiteTwoFactor({
 		twoFactorVerifyRateLimitConfig,
 	)
 	if (!rateLimit.allowed) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'login_2fa_verify',
@@ -135,7 +135,7 @@ export async function verifyWebsiteTwoFactor({
 			type: twoFactorVerificationType,
 		}))
 	if (!liveUserRecord || !codeValid) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'login_2fa_verify',
@@ -177,7 +177,7 @@ export async function verifyWebsiteTwoFactor({
 		db: env.APP_DB,
 		userId: personalOrgIdFromUserRow(liveUserRecord),
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'login_2fa_verify',

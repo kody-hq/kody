@@ -23,6 +23,7 @@ import {
 	userMeterRpc,
 } from './user-meter-client.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 
 type OrgBudgetHitEmailEnv = Pick<
 	Env,
@@ -94,16 +95,18 @@ function notifyBudgetHitFireAndForget(input: {
 	budgetError: BudgetLimitError
 	now?: Date
 }) {
-	void sendBudgetHitEmail({
-		env: input.env,
-		db: input.db,
-		orgId: input.orgId,
-		details: input.budgetError.details,
-		actorUserId: input.actorUserId,
-		now: input.now,
-	}).catch((error: unknown) => {
-		console.warn('org-budget-hit-email-failed', error)
-	})
+	deferWork('org-budget-hit-email-failed', () =>
+		sendBudgetHitEmail({
+			env: input.env,
+			db: input.db,
+			orgId: input.orgId,
+			details: input.budgetError.details,
+			actorUserId: input.actorUserId,
+			now: input.now,
+		}).catch((error: unknown) => {
+			console.warn('org-budget-hit-email-failed', error)
+		}),
+	)
 }
 
 export async function assertWithinOrgBudget(input: {

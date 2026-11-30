@@ -5,6 +5,7 @@ import {
 	transientDatabaseUnavailableMessage,
 } from '#worker/d1-retry.ts'
 import { reportInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 
 const retryAfterSeconds = '5'
 
@@ -21,12 +22,14 @@ export async function respondToRuntimeStorageUnavailable(
 		return await run()
 	} catch (error) {
 		if (!isRetryableD1StorageUnavailabilityError(error)) throw error
-		void reportInfraHiccup({
-			kind: 'd1_transient',
-			operation: 'runtime_worker_fetch',
-			attempts: readD1RetryAttempts(error),
-			errorClass: classifyRetryableD1Error(error) ?? 'unknown',
-		})
+		deferWork('runtime-worker-storage-hiccup-report-failed', () =>
+			reportInfraHiccup({
+				kind: 'd1_transient',
+				operation: 'runtime_worker_fetch',
+				attempts: readD1RetryAttempts(error),
+				errorClass: classifyRetryableD1Error(error) ?? 'unknown',
+			}),
+		)
 		return new Response(transientDatabaseUnavailableMessage, {
 			status: 503,
 			headers: {
