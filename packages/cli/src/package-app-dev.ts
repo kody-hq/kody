@@ -354,12 +354,13 @@ export async function startPackageAppDev(
 	void sweepStaleDevDirs().catch(() => {})
 	const workDir = await mkdtemp(join(tmpdir(), devWorkDirPrefix))
 	const reaper = await startProcessReaper({ workDir })
-	const workerdPath =
-		options.workerdPath ??
-		(await ensureWorkerdBinary({
-			onDownload: (url) =>
-				options.onStatus?.(`Downloading workerd from ${url}…`),
-		}))
+	const workerdPath = options.localKody
+		? ''
+		: (options.workerdPath ??
+			(await ensureWorkerdBinary({
+				onDownload: (url) =>
+					options.onStatus?.(`Downloading workerd from ${url}…`),
+			})))
 
 	const client = {
 		apiUrl: options.apiUrl,

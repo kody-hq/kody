@@ -8,7 +8,7 @@
  */
 
 import { execFile } from 'node:child_process'
-import { readdir, readFile } from 'node:fs/promises'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import ignore from 'ignore'
@@ -147,26 +147,64 @@ export function formatUnpublishedBundleInputMessage(
 
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
+function isInsideRoot(realRoot: string, target: string): boolean {
+	return target === realRoot || target.startsWith(`${realRoot}${sep}`)
+}
+
 export async function collectPackageCheckFiles(
 	root: string,
+	options?: {
+		/** Base64-encode binary files (default true). Pass false when only text files and binary paths are needed. */
+		includeBinaryContents?: boolean
+	},
 ): Promise<PackageCheckFiles> {
 	const paths = await listPackageCheckPaths(root)
+	const realRoot = await realpath(root)
+	const includeBinaryContents = options?.includeBinaryContents !== false
 	const files: Record<string, string> = {}
 	const binaryFiles: Record<string, number> = {}
 	const binaryContents: Record<string, string> = {}
 	for (const path of paths) {
-		let bytes: Buffer
+		const fullPath = join(root, path)
+		let entryStat: Awaited<ReturnType<typeof lstat>>
 		try {
-			bytes = await readFile(join(root, path))
+			entryStat = await lstat(fullPath)
 		} catch {
 			// Tracked but deleted in the working tree: git would not push it.
+			continue
+		}
+		if (entryStat.isSymbolicLink()) {
+			let resolved: string
+			try {
+				resolved = await realpath(fullPath)
+			} catch {
+				throw new Error(
+					`${path}: symlink target is missing or outside the clone. Remove the symlink, point it inside the package, or add it to .kodyignore.`,
+				)
+			}
+			if (!isInsideRoot(realRoot, resolved)) {
+				throw new Error(
+					`${path}: symlink target is missing or outside the clone. Remove the symlink, point it inside the package, or add it to .kodyignore.`,
+				)
+			}
+			const targetStat = await stat(resolved)
+			if (!targetStat.isFile()) continue
+		} else if (!entryStat.isFile()) {
+			continue
+		}
+		let bytes: Buffer
+		try {
+			bytes = await readFile(fullPath)
+		} catch {
 			continue
 		}
 		try {
 			files[path] = utf8.decode(bytes)
 		} catch {
 			binaryFiles[path] = bytes.byteLength
-			binaryContents[path] = bytes.toString('base64')
+			if (includeBinaryContents) {
+				binaryContents[path] = bytes.toString('base64')
+			}
 		}
 	}
 	return { files, binaryFiles, binaryContents }
