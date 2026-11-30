@@ -432,16 +432,22 @@ async function runCommand(
 				.catch(() => {})
 			throw error
 		}
-		const liveIds = await listAllExecutionContexts({
+		const live = await listAllExecutionContexts({
 			...base,
 			token: await input.token(),
 		})
 			.then(
 				(body) =>
-					new Set(
-						((body.contexts ?? []) as Array<{ id?: unknown; status?: unknown }>)
+					new Map(
+						(
+							(body.contexts ?? []) as Array<{
+								id?: unknown
+								name?: unknown
+								status?: unknown
+							}>
+						)
 							.filter((c) => c.status !== 'revoked')
-							.map((c) => String(c.id)),
+							.map((c) => [String(c.id), String(c.name)] as const),
 					),
 			)
 			.catch(() => null)
@@ -449,7 +455,7 @@ async function runCommand(
 			name: registered.name,
 			orgSlug: registered.owner.orgSlug,
 			keep: registered.ecid,
-			liveIds,
+			live,
 		})) {
 			if (!input.values.json) {
 				input.write(

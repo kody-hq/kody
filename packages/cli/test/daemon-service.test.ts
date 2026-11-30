@@ -671,11 +671,15 @@ test('a name registered again resolves to the live context, and the revoked one 
 			name,
 			orgSlug: null,
 			keep: live,
-			liveIds: new Set([live, renamed]),
+			live: new Map([
+				[live, name],
+				[renamed, 'Renamed box'],
+			]),
 		}),
 		[unmarked, revoked],
 	)
-	assert.equal(keystore.readStoredContext(apiUrl, renamed)?.name, name)
+	assert.equal(keystore.readStoredContext(apiUrl, renamed)?.name, 'Renamed box')
+	assert.equal(serviceCommands.localContextId(apiUrl, 'Renamed box'), renamed)
 	assert.equal(
 		keystore.readStoredContext(apiUrl, otherOrg)?.orgSlug,
 		'other-org',

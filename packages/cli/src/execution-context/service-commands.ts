@@ -19,6 +19,7 @@ import {
 	fileWrappingKey,
 	loadContext,
 	readStoredContext,
+	renameStoredContext,
 	rewrapContextKey,
 	storedKeyWrap,
 	wrappingKeyForStoredContext,
@@ -142,9 +143,10 @@ function forgetLocalContext(env: ServiceCommandEnv, ecid: string) {
 
 /**
  * After registering `name` again: forget the other local contexts with that
- * name in that org that Kody refused for good. `liveIds` (the org's live
- * contexts, when the list could be read) also catches ones revoked while no
- * daemon ran to mark them; a context renamed in Kody stays live and is kept.
+ * name in that org that Kody refused for good. `live` (the org's live
+ * contexts by id with their names, when the list could be read) also catches
+ * ones revoked while no daemon ran to mark them, and a context renamed in Kody
+ * is kept under its new name so the name points at the new registration.
  */
 export function forgetGoneContextsNamed(
 	env: ServiceCommandEnv,
@@ -152,7 +154,7 @@ export function forgetGoneContextsNamed(
 		name: string
 		orgSlug: string | null
 		keep: string
-		liveIds: ReadonlySet<string> | null
+		live: ReadonlyMap<string, string> | null
 	},
 ) {
 	const forgotten: Array<string> = []
@@ -160,10 +162,14 @@ export function forgetGoneContextsNamed(
 		if (ecid === input.keep) continue
 		const stored = readStoredContext(env.apiUrl, ecid)
 		const marked = isContextGoneForGood(env.apiUrl, ecid)
+		const sameOrg = stored?.orgSlug === input.orgSlug
+		const liveName = sameOrg ? input.live?.get(ecid) : undefined
+		if (stored && liveName !== undefined && !marked) {
+			renameStoredContext(env.apiUrl, ecid, liveName)
+			continue
+		}
 		const replaced = stored
-			? stored.name === input.name &&
-				stored.orgSlug === input.orgSlug &&
-				(marked || (input.liveIds !== null && !input.liveIds.has(ecid)))
+			? stored.name === input.name && sameOrg && (marked || input.live !== null)
 			: marked
 		if (!replaced) continue
 		forgetLocalContext(env, ecid)
