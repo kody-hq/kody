@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from '../components/button.tsx'
 import { FileGlyph } from '../components/file-glyph.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -1034,19 +1036,14 @@ export function FilesPage({
 	}
 
 	useHotkey(
-		'Mod+S',
+		appHotkeys['editor.save'],
 		() => {
-			if (dirty) void save()
+			if (dirty && !busy) void save()
 		},
-		{
-			target: fileSurface,
-			enabled: isPage && !!editable,
-			ignoreInputs: false,
-			meta: { name: 'Save page' },
-		},
+		{ target: fileSurface, enabled: !!editable, ignoreInputs: false },
 	)
 	useHotkey(
-		'Escape',
+		appHotkeys['files.parent'],
 		(event) => {
 			if (
 				event.defaultPrevented ||
@@ -2502,27 +2499,21 @@ export function FilesPage({
 											fill={fullHtmlPreview}
 										/>
 									) : (
-										// oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless source editor surface
-										<textarea
-											css={sourceCss}
-											aria-label="Document text"
-											spellCheck={false}
-											readOnly={!editable || busy}
-											value={draft}
-											onChange={(event) => {
-												setDraft(event.target.value)
-												setMessage('')
-											}}
-											onKeyDown={(event) => {
-												if (
-													(event.metaKey || event.ctrlKey) &&
-													event.key === 's'
-												) {
-													event.preventDefault()
-													void save()
-												}
-											}}
-										/>
+										<>
+											<ShortcutContext id="editor" />
+											{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless source editor surface */}
+											<textarea
+												css={sourceCss}
+												aria-label="Document text"
+												spellCheck={false}
+												readOnly={!editable || busy}
+												value={draft}
+												onChange={(event) => {
+													setDraft(event.target.value)
+													setMessage('')
+												}}
+											/>
+										</>
 									)}
 									<div
 										css={{
@@ -2810,7 +2801,7 @@ function WorkspaceRepoBrowser({
 	}
 	const fullFile = open && active && !folder && selectedRepo
 	useHotkey(
-		'Escape',
+		appHotkeys['files.parent'],
 		(event) => {
 			if (!fullFile || !active) return
 			event.preventDefault()
@@ -3137,7 +3128,7 @@ function WorkspaceHome({
 	})
 
 	useHotkey(
-		'Escape',
+		appHotkeys['files.parent'],
 		(event) => {
 			if (event.defaultPrevented || !onSelectionChange) return
 			const item = (event.target as Element).closest<HTMLElement>(
@@ -3264,6 +3255,7 @@ function WorkspaceHome({
 			}}
 			css={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}
 		>
+			<ShortcutContext id="files" />
 			<div
 				css={{
 					margin: '8px auto 0',

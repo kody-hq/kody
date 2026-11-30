@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { commentAnchorLabel } from '#universal/comment-anchor-label.ts'
 import { useCallback, useId, useRef, useState, type RefObject } from 'react'
 import { useExternalInstanceSync, useLayoutMeasure } from '../lib/primitives.ts'
@@ -272,11 +274,10 @@ function CommentComposer({
 		},
 		[focus],
 	)
-	useHotkey('Mod+Enter', () => void submit(), {
+	useHotkey(appHotkeys['comments.send'], () => void submit(), {
 		target: input,
 		ignoreInputs: false,
 		enabled: !sending && !!value.trim(),
-		meta: { name: 'Send comment' },
 	})
 	useHotkeys(
 		[
@@ -607,7 +608,7 @@ export function FileComments({
 					: !thread.resolvedAt),
 	)
 	useHotkey(
-		'Escape',
+		appHotkeys['comments.close'],
 		(event) => {
 			if (
 				event.target instanceof Element &&
@@ -625,7 +626,6 @@ export function FileComments({
 			ignoreInputs: false,
 			preventDefault: false,
 			ignoreDefaultPrevented: true,
-			meta: { name: 'Close comments' },
 		},
 	)
 	const index = visible.findIndex((thread) => thread.id === activeId)
@@ -635,8 +635,8 @@ export function FileComments({
 	}
 	useHotkeys(
 		[
-			{ hotkey: 'Alt+ArrowDown', callback: () => step(1) },
-			{ hotkey: 'Alt+ArrowUp', callback: () => step(-1) },
+			{ hotkey: appHotkeys['comments.next'], callback: () => step(1) },
+			{ hotkey: appHotkeys['comments.previous'], callback: () => step(-1) },
 		],
 		{ target: root, ignoreInputs: true, enabled: !!selected },
 	)
@@ -789,6 +789,7 @@ export function FileComments({
 				},
 			}}
 		>
+			<ShortcutContext id="comments" />
 			<div
 				css={{
 					display: 'flex',
