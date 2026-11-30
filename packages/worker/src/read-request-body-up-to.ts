@@ -29,14 +29,12 @@ export async function readRequestBodyUpTo(
 			if (!value || value.byteLength === 0) continue
 			total += value.byteLength
 			if (total > maxBytes) {
-				// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel an oversized body without delaying the size-limit result.
 				void reader.cancel().catch(() => {})
 				return { ok: false, byteLength: total }
 			}
 			chunks.push(value)
 		}
 	} catch (error) {
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel a failed body read without delaying propagation of its error.
 		void reader.cancel().catch(() => {})
 		throw error
 	}

@@ -347,7 +347,6 @@ function enforcedPackageFor(input: {
 	if (!loaded) {
 		loaded = loadEnforcedPackage(input)
 		byPackage.set(cacheKey, loaded)
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts a rejected cache entry; callers await the original promise.
 		loaded.catch(() => byPackage.delete(cacheKey))
 	}
 	return loaded
@@ -369,7 +368,6 @@ function isEnforcementOn(env: Env, request: RequestContext | null) {
 	if (!enabled) {
 		enabled = load()
 		flagByRequest.set(request, enabled)
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts a rejected cache entry; callers await the original promise.
 		enabled.catch(() => flagByRequest.delete(request))
 	}
 	return enabled

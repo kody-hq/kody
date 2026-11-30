@@ -276,9 +276,8 @@ function scheduleDurableObjectUsageFlush() {
 		durableObjectUsageMaxBurstMs - (Date.now() - burstStartedAt),
 	)
 	if (remainingMs === 0) {
-		deferWork('durable-object-usage-flush-failed', () =>
-			flushDurableObjectUsageWrites(),
-		)
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- the flush is kept alive by flushWaitUntil; a timer callback must not register work with a finished request.
+		void flushDurableObjectUsageWrites()
 		return
 	}
 	if (flushWaitUntil == null) {
@@ -296,9 +295,8 @@ function scheduleDurableObjectUsageFlush() {
 	coalesceTimer = setTimeout(
 		() => {
 			coalesceTimer = null
-			deferWork('durable-object-usage-flush-failed', () =>
-				flushDurableObjectUsageWrites(),
-			)
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- the flush is kept alive by flushWaitUntil; a timer callback must not register work with a finished request.
+			void flushDurableObjectUsageWrites()
 		},
 		Math.min(durableObjectUsageCoalesceDelayMs, remainingMs),
 	)

@@ -141,7 +141,6 @@ export type TransportWorkPeek<T> =
  */
 export function watchExecuteTransport<T>(work: Promise<T>, budgetMs: number) {
 	let latest: TransportWorkPeek<T> | null = null
-	// oxlint-disable-next-line kody-custom/no-floating-promise -- Both handlers record a peek; the caller awaits the same work through the returned race.
 	void work.then(
 		(value) => {
 			latest = { ok: true, value }

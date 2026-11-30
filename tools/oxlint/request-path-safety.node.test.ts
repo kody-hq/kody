@@ -196,6 +196,38 @@ test('no-floating-promise allows work registered with deferWork', async () => {
 	expect(result.count('no-floating-promise')).toBe(0)
 })
 
+test('no-floating-promise allows catch and two-handler then chains', async () => {
+	const result = await lint([
+		'const p = Promise.resolve()',
+		'const reader = { cancel: async () => {} }',
+		'function a() {}',
+		'function b() {}',
+		'export function step() {',
+		'	p.catch(() => {})',
+		'	void p.catch(() => {})',
+		'	p.then(a, b)',
+		'	reader.cancel().catch(() => {})',
+		'}',
+	])
+	expect(result.count('no-floating-promise')).toBe(0)
+})
+
+test('no-floating-promise still flags one-handler then, finally, and bare cancellation', async () => {
+	const result = await lint([
+		'const p = Promise.resolve()',
+		'const reader = { cancel: async () => {} }',
+		'function a() {}',
+		'function f() {}',
+		'export function step() {',
+		'	p.then(a)',
+		'	void p.finally(f)',
+		'	void reader.cancel()',
+		'}',
+	])
+	expect(result.count('no-floating-promise')).toBe(3)
+	expect(result.status).not.toBe(0)
+})
+
 test('no-floating-promise allows synchronous Durable Object storage KV calls', async () => {
 	const result = await lint([
 		'export function step(ctx: any) {',

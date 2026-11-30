@@ -85,7 +85,6 @@ export async function loadPersonalOrgIdForPerson(
 		if (cached) return cached
 		const pending = loadPersonalOrgIdForPersonInflight(db, personId)
 		byPerson.set(personId, pending)
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts a rejected cache entry; the caller awaits the original promise.
 		pending.catch(() => {
 			if (byPerson.get(personId) === pending) byPerson.delete(personId)
 		})

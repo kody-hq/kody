@@ -657,9 +657,7 @@ function firstFulfilled<T>(first: Promise<T>, second: Promise<T>) {
 			rejections += 1
 			if (rejections === 2) reject(error)
 		}
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- Both handlers settle the Promise.race wrapper awaited by the caller.
 		first.then(resolve, onReject)
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- Both handlers settle the Promise.race wrapper awaited by the caller.
 		second.then(resolve, onReject)
 	})
 }
@@ -1349,7 +1347,6 @@ async function readStorageEstimateChunkWithRetry(input: {
 		// another stub call. Only rejected RPCs are dropped so the next
 		// attempt can start a new one.
 		inflightReads.set(bucket.storageId, rpc)
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts failed RPC state; callers await the original RPC promise.
 		void rpc.catch(() => {
 			if (inflightReads.get(bucket.storageId) === rpc) {
 				inflightReads.delete(bucket.storageId)

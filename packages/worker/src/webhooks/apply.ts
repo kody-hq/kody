@@ -350,7 +350,6 @@ async function readApplyResponseBody(response: Response): Promise<string> {
 				if (remaining > 0) {
 					body += decoder.decode(value.slice(0, remaining), { stream: true })
 				}
-				// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel the truncated upstream body without delaying the accepted prefix.
 				void reader.cancel().catch(() => {})
 				break
 			}
@@ -360,7 +359,6 @@ async function readApplyResponseBody(response: Response): Promise<string> {
 		body += decoder.decode()
 		return body
 	} catch (error) {
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel a failed body read without delaying propagation of its error.
 		void reader.cancel().catch(() => {})
 		throw error
 	}

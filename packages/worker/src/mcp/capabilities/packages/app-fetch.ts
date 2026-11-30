@@ -187,7 +187,6 @@ async function readResponseBodyWithTruncation(
 					totalBytes += remaining
 				}
 				truncated = true
-				// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel the truncated upstream body without delaying the accepted prefix.
 				void reader.cancel().catch(() => {})
 				break
 			}
@@ -195,7 +194,6 @@ async function readResponseBodyWithTruncation(
 			chunks.push(value)
 		}
 	} catch (error) {
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel a failed body read without delaying propagation of its error.
 		void reader.cancel().catch(() => {})
 		throw error
 	}

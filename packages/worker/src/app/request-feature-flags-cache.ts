@@ -157,7 +157,6 @@ export function prefetchRequestFeatureFlagsForHtmlPage(
 	// Overlap flag evaluation with page-data loading. `loadSessionInfo`
 	// awaits the same cached promise; the rejection handler is so a
 	// prefetch that never reaches a render cannot become unhandled.
-	// oxlint-disable-next-line kody-custom/no-floating-promise -- The page loader awaits the same cached promise when rendering proceeds.
 	void loadRequestFeatureFlags(request, env, user).then(undefined, () => {})
 }
 

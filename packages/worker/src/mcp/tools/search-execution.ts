@@ -170,7 +170,6 @@ export async function executeSearchList(
 		normalizedQuery &&
 		!isCapabilitySearchOffline(input.env)
 	) {
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- This warms the shared embedding promise that optional enrichment awaits later.
 		void embeddingCache.embedText(normalizedQuery).catch(() => {})
 	}
 	const memoryLaunch = shouldEnrichMemory

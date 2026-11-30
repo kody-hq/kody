@@ -549,7 +549,6 @@ async function assertActorHasOrgAccess(
 		})()
 		orgAccessByRequest.set(request, check)
 		// Only a definite "no access" is cached; a failed lookup is retried.
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts failed lookup state; callers await the original promise.
 		check.catch((error: unknown) => {
 			if (!(error instanceof AuthorizationError)) {
 				orgAccessByRequest.delete(request)

@@ -185,7 +185,6 @@ export async function getCapabilityRegistryForContext(input: {
 	)
 	// MCP ref reads sit between this start and the await. Observe a rejection
 	// now; awaiting `flagsPromise` later still throws.
-	// oxlint-disable-next-line kody-custom/no-floating-promise -- The same promise is awaited after this preattached rejection observer.
 	void flagsPromise.catch(() => {})
 	if (!ownerId) {
 		return filterRegistryForContext({

@@ -249,7 +249,6 @@ export class PromiseLruCache<T> {
 		this.delete(key)
 		this.cache.set(key, entry)
 		this.touch(entry)
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- Cache bookkeeping observes the same promise returned to the caller.
 		void pending.then(
 			(value) => {
 				if (!this.retainSettled) {
@@ -354,7 +353,6 @@ export class PromiseLruCache<T> {
 					: !current || options.retried
 						? this.createEntry(input)
 						: this.waitForInFlight(current, input, { retried: true })
-				// oxlint-disable-next-line kody-custom/no-floating-promise -- Both handlers settle the wrapper promise awaited by this cache waiter.
 				next.then(resolve, reject)
 			}
 			const timer = Number.isFinite(this.inFlightWaitMs)
@@ -364,7 +362,6 @@ export class PromiseLruCache<T> {
 						takeOver()
 					}, this.inFlightWaitMs)
 				: undefined
-			// oxlint-disable-next-line kody-custom/no-floating-promise -- The handlers settle the wrapper promise awaited by this cache waiter.
 			entry.pending.then(
 				(value) => {
 					if (done) return

@@ -530,7 +530,6 @@ export async function listUsableCredentials(input: {
 	if (existing) return existing
 	const pending = loadUsableCredentials({ ...input, now })
 	byKey.set(cacheKey, pending)
-	// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts a rejected cache entry; callers await the original promise.
 	pending.catch(() => {
 		if (byKey.get(cacheKey) === pending) byKey.delete(cacheKey)
 	})

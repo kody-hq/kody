@@ -2,7 +2,6 @@ import {
 	CommunityForkClaimLostError,
 	CommunityForkInProgressError,
 } from './errors.ts'
-import { deferWork } from '#worker/deferred-work.ts'
 
 /**
  * DB-level guard that keeps community forks idempotent per (target owner,
@@ -242,16 +241,15 @@ export async function withCommunityForkClaim<T>(
 				},
 			}
 			const renewal = setInterval(() => {
-				deferWork('community-fork-claim-renewal-failed', async () => {
-					try {
-						const held = await renewCommunityForkClaim(input.db, claimKey)
+				void renewCommunityForkClaim(input.db, claimKey)
+					.then((held) => {
 						if (!held) markLost()
-					} catch (error) {
+					})
+					.catch((error: unknown) => {
 						// Transient renewal failures keep the lease until expiry;
 						// only a confirmed false (takeover) aborts create.
 						console.error('community fork claim renewal failed', error)
-					}
-				})
+					})
 			}, input.renewMs ?? communityForkClaimRenewMs)
 			try {
 				return await Promise.race([

@@ -77,7 +77,6 @@ export async function packageCarriesCredentialStamp(input: {
 	if (!pending) {
 		pending = load()
 		byPackage.set(cacheKey, pending)
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts a rejected cache entry; callers await the original promise.
 		pending.catch(() => byPackage.delete(cacheKey))
 	}
 	return pending

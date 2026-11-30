@@ -27,7 +27,6 @@ import {
 } from './write-lease-timing.ts'
 import { runWithTransientDurableObjectResetRetry } from '#worker/durable-object-reset-retry.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-import { deferWork } from '#worker/deferred-work.ts'
 
 export class AccountDeletionInProgressError extends Error {
 	constructor() {
@@ -813,21 +812,21 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 	// Without renewal the lease lapses, which is how a killed writer stops
 	// blocking deletion. A failed renewal is retried on the next beat.
 	const heartbeat = setInterval(() => {
-		deferWork('account-write-lease-renewal-failed', async () => {
-			try {
-				const renewed = await runUserMeterRpc({
-					env: input.env,
-					stableUserId: lease.stableUserId,
-					operation: async (meter) =>
-						await meter.renewWriteLease({ token: lease.token }),
-				})
+		void runUserMeterRpc({
+			env: input.env,
+			stableUserId: lease.stableUserId,
+			operation: async (meter) =>
+				await meter.renewWriteLease({ token: lease.token }),
+		}).then(
+			(renewed) => {
 				if (renewed.renewed) return
 				// A deletion dropped the lease. The write in flight fails at
 				// release; nested writes must not ride on a lease that is gone.
 				clearInterval(heartbeat)
 				input.frame.active = false
-			} catch {}
-		})
+			},
+			() => {},
+		)
 	}, accountWriteLeaseHeartbeatMs)
 	let result: T
 	try {

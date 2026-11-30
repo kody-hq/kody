@@ -112,7 +112,6 @@ function reloadMemo<Value>(
 ): Promise<Value> {
 	const loading = load()
 	memo.set(key, loading)
-	// oxlint-disable-next-line kody-custom/no-floating-promise -- This removes a rejected cached load; callers await the original promise.
 	loading.catch(() => {
 		if (memo.get(key) === loading) memo.delete(key)
 	})

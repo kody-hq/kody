@@ -334,7 +334,6 @@ export async function loadCredentialMappings(input: {
 				...scope,
 			})
 			byScope.set(scopeKey, allRows)
-			// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts failed request-local data; the original promise is awaited below.
 			allRows.catch(() => {
 				if (byScope.get(scopeKey) === allRows) byScope.delete(scopeKey)
 			})

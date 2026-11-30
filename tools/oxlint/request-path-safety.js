@@ -206,6 +206,17 @@ function calleeName(call) {
 	return propertyName(call.callee)
 }
 
+function isHandledPromiseChain(expression) {
+	if (expression?.type === 'ChainExpression') expression = expression.expression
+	if (expression?.type !== 'CallExpression') return false
+	if (expression.callee.type !== 'MemberExpression') return false
+	const name = propertyName(expression.callee)
+	return (
+		(name === 'catch' && expression.arguments.length >= 1) ||
+		(name === 'then' && expression.arguments.length >= 2)
+	)
+}
+
 /** True when a member-call chain below `expression` calls one of `methods`. */
 function chainCalls(expression, methods) {
 	let current = expression
@@ -465,11 +476,15 @@ export const noFloatingPromiseRule = {
 						expression.type === 'UnaryExpression' &&
 						expression.operator === 'void'
 					) {
+						expression = expression.argument
+						if (expression.type === 'ChainExpression')
+							expression = expression.expression
+						if (isHandledPromiseChain(expression)) continue
 						if (
-							expression.argument.type === 'CallExpression' &&
+							expression.type === 'CallExpression' &&
 							!(
-								expression.argument.callee.type === 'Identifier' &&
-								expression.argument.callee.name === 'deferWork'
+								expression.callee.type === 'Identifier' &&
+								expression.callee.name === 'deferWork'
 							)
 						) {
 							context.report({ node: statement, messageId: 'floating' })
@@ -478,6 +493,7 @@ export const noFloatingPromiseRule = {
 					}
 					if (expression.type === 'ChainExpression')
 						expression = expression.expression
+					if (isHandledPromiseChain(expression)) continue
 					if (expression.type === 'NewExpression') {
 						if (
 							expression.callee.type === 'Identifier' &&

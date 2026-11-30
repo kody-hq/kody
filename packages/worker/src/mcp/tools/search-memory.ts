@@ -53,7 +53,6 @@ export function launchSearchMemoryEnrichment(input: {
 		acknowledgeSurfaced: false,
 		...(input.embedText ? { embedText: input.embedText } : {}),
 	})
-	// oxlint-disable-next-line kody-custom/no-floating-promise -- The returned enrichment promise is awaited by settleSearchMemoryEnrichment.
 	void promise.catch(() => {})
 	return { promise, launchedAtMs }
 }

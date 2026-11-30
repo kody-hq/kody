@@ -703,7 +703,6 @@ async function runExecuteToolCallUnobserved(input: {
 			env,
 			callerContext,
 		})
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- This observes failures before the same registry promise is awaited after quota checks.
 		void registryPromise.catch(() => {})
 		const moduleCode = code?.trim() ? code : undefined
 		if (!moduleCode) {

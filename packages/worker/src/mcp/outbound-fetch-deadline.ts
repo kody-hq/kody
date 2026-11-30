@@ -93,7 +93,6 @@ export function createOutboundFetchDeadline(input: {
 				} catch {
 					// Already closed or errored.
 				}
-				// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel an abandoned stream without delaying the abort response.
 				reader.cancel(signal.reason).catch(() => {})
 				finish()
 			}

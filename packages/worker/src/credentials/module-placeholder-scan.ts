@@ -1157,7 +1157,8 @@ export async function shareModulePasses<
 				return await scan()
 			} finally {
 				pass.active -= 1
-				await runSharedModulePass(files, pass)
+				// oxlint-disable-next-line kody-custom/no-floating-promise -- runSharedModulePass catches every failure and settles each waiter, which callers await.
+				void runSharedModulePass(files, pass)
 			}
 		}),
 	)
@@ -1187,16 +1188,17 @@ export async function forEachScannableModule(
 ) {
 	const pass = sharedModulePasses.get(files)
 	if (pass) {
-		const waiting = new Promise<void>((resolve, reject) => {
+		await new Promise<void>((resolve, reject) => {
 			pass.waiters.push({
 				visit,
 				failure: null,
 				resolve,
 				reject,
 			})
+			pass.active -= 1
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- runSharedModulePass catches every failure and settles each waiter, which callers await.
+			void runSharedModulePass(files, pass)
 		})
-		pass.active -= 1
-		await Promise.all([runSharedModulePass(files, pass), waiting])
 		return
 	}
 	const index = await scannableModuleIndex(files)
