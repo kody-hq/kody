@@ -1,4 +1,5 @@
 import { isIncompleteDiscoverState } from './oauth-settle-error.ts'
+import { isSilentMcpVersionProbe } from './probe-outcome.ts'
 import type { McpVersionNegotiationMode } from './reconnect.ts'
 import type { McpServerConnectionState } from './types.ts'
 
@@ -30,6 +31,22 @@ export function shouldRetryLegacyHandshake(input: {
 	return (
 		readMcpVersionNegotiationMode(input.client) === 'auto' &&
 		isIncompleteDiscoverState(input.state)
+	)
+}
+
+/**
+ * Modern `auto` never got past connect because the HTTP `server/discover`
+ * probe went unanswered. Retry the same server with `initialize` once.
+ *
+ * Remove when: MCP protocol metrics show no 2025-era lane traffic.
+ */
+export function shouldRetryLegacyHandshakeAfterProbe(input: {
+	connectError?: string | null
+	client?: unknown
+}): boolean {
+	return (
+		readMcpVersionNegotiationMode(input.client) === 'auto' &&
+		isSilentMcpVersionProbe(input.connectError)
 	)
 }
 
