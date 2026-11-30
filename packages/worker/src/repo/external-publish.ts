@@ -393,8 +393,7 @@ function resolveFinalizeWork(input: FinalizePublishedSourceInput) {
 	})
 }
 
-/** The publisher runs the app by default (ADR 0068 amendment 2026-10-24). */
-
+/** Check and publish an externally pushed commit, or refresh the current tip. */
 export async function publishFromExternalRef(input: {
 	env: Env
 	sourceId: string
@@ -453,7 +452,7 @@ export async function publishFromExternalRef(input: {
 	const sameCommitRepublish = source.published_commit === input.newCommit
 	// Publishing the live commit again reconciles an app's profile with what
 	// it needs now: a new publisher, or a credential saved since its publish.
-	// Reconciling needs the person publishing; admin repairs carry none.
+	// A saved app and a publishing person are enough to request reconciliation.
 	const appProfileStale =
 		sameCommitRepublish &&
 		source.entity_kind === 'package' &&
@@ -610,7 +609,7 @@ export async function publishFromExternalRef(input: {
 	}
 	if (sameCommitRepublish) {
 		// Same tip: the pointer already serves this commit, so skip lock and
-		// approval, and finish whatever an interrupted finalize left undone
+		// approval. Refresh the app profile or finish an interrupted finalize
 		// (credential stamp, projection + job attribution, then the seal).
 		// Follower notify and the publish audit only fire when the tip moves.
 		if (

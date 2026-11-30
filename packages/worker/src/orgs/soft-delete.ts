@@ -64,11 +64,6 @@ export class OrgRestoreWindowExpiredError extends Error {
 	}
 }
 
-/**
- * Personal orgs are the account identity. Delete them only via account
- * deletion ({@link softDeleteUserAccount}), which tombstones the person first
- * so hard purge can defer owner inventory to the following user purge.
- */
 /** Memberships a restore would revive: same generation (or live) and a live account. */
 const survivingMembershipSql = `SELECT 1 FROM org_memberships m
 	INNER JOIN users u ON u.stable_user_id = m.user_id AND u.deleted_at IS NULL
@@ -82,6 +77,10 @@ export class OrgRestoreNoOwnerError extends Error {
 	}
 }
 
+/**
+ * Delete a personal org through {@link softDeleteUserAccount}. It tombstones
+ * the person first so hard purge can defer owner inventory to the user purge.
+ */
 export class PersonalOrgDeleteRequiresAccountDeletionError extends Error {
 	constructor() {
 		super('personal_org_delete_requires_account_deletion')

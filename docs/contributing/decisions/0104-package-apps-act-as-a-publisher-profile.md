@@ -51,10 +51,11 @@ Kent decided on 2026-11-28:
    declares a capability gated by a site role (`requiredRole`) needs that role
    as the profile's site-role grant (`profiles.site_role`), recorded per commit
    in `package_app_authority.profile_site_role` and approved with the rest of
-   the set. The publisher must hold the role live to publish, and every call
-   checks both the grant and the publisher's live role, so the capability stops
-   working the moment the publisher loses the role. A profile grant cannot carry
-   it because the `grants` table only names org resources.
+   the set. Both the publisher and approver must hold the role when approval
+   applies it. Each site-role-gated call checks the profile's site-role grant
+   and the publisher's live role; losing the role denies the next such call. The
+   [site-role tests](../../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
+   cover both checks. The `grants` table only names org resources.
 5. **Declared names stay the outer cap.** A call must be declared, then pass the
    profile layer and the publisher's live access.
 6. **Fail closed.** A missing, revoked, expired, or other-org profile, or a

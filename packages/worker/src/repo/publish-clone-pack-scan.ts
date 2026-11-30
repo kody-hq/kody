@@ -148,10 +148,10 @@ function parseTree(content: Uint8Array) {
 }
 
 /**
- * Reads a git-upload-pack response as it streams in and records the size of
- * every blob and the paths that reach it, holding only one object's inflate
- * state at a time. Publish uses it to name the largest tracked files when a
- * clone is too big to materialize.
+ * Collects best-effort tracked-file size hints for an oversized publish clone.
+ *
+ * Streams git-upload-pack data one object at a time. The hints cover blobs
+ * found under the first commit's tree; the scanner does not resolve deltas.
  */
 export function createUploadPackScanner(input: { Inflate: Inflate }) {
 	let responseBytes = 0

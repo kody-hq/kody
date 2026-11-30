@@ -54,9 +54,8 @@ export function toPackageSecurityAuditDetailView(
 }
 
 /**
- * The audit recorded for exactly this published commit + capability
- * fingerprint. Any newer publish or capability change has no matching row,
- * so it reads as not audited.
+ * The latest audit matching the supplied published commit and capability
+ * fingerprint, or null if that pair has no audit.
  */
 export async function loadCurrentPackageSecurityAudit(
 	db: D1Database,
@@ -84,8 +83,8 @@ export async function loadCurrentPackageSecurityAudit(
 }
 
 /**
- * Public-safe view: grades plus model, harness, commit, coverage, and date.
- * Reviewer, request source, start time, and package version stay owner-only.
+ * Public view: verdict, rubric version, and grades with commit, model,
+ * harness, source coverage, and recorded date.
  */
 export function toPublicPackageSecurityAuditView(
 	audit: PackageSecurityAuditRecord,
@@ -137,7 +136,7 @@ export async function loadPublicPackageSecurityAudit(
 	return audit ? toPublicPackageSecurityAuditView(audit) : null
 }
 
-/** Approval-page audit state, with the agent prompt when not yet audited. */
+/** Approval-page state, with a prompt if unaudited or recorded without grades. */
 export async function loadPackageSecurityAuditState(input: {
 	db: D1Database
 	ownerUserId: string

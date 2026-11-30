@@ -89,6 +89,16 @@ calls `publishFromExternalRef(...)`.
 The same helper is used by the existing repo-session publish path after it has
 pushed the session commit to the source Artifacts repo.
 
+### External publish attempts
+
+External publish finalize claims a new attempt number on the source. It moves
+`published_commit` only if that attempt is still the latest and the pointer
+still matches the expected commit. On projection failure, rollback matches the
+attempt that last moved the pointer, even if another attempt has since claimed a
+number. See the
+[pointer writes](../../../../packages/worker/src/repo/entity-sources.ts) and
+[publish pointer model](../../../models/publish-pointer/PublishPointer.tla).
+
 ### Reconcile cron
 
 `packages/worker/src/jobs/reconcile-artifacts-pushes.ts` is a safety net for

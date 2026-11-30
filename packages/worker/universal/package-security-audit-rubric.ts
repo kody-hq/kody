@@ -1,6 +1,7 @@
 /**
- * The graded security audit rubric. Severity is fixed here, never chosen by
- * the auditing agent, and the overall verdict is computed from the grades.
+ * Shared criteria and verdict rules for graded package security audits.
+ *
+ * See docs/use/packages.md#security-audit for recording and reading an audit.
  */
 export const packageSecurityAuditRubricVersion = 'kody-package-audit-2026-11'
 

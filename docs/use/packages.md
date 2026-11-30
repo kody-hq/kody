@@ -1298,24 +1298,9 @@ same prompt as the `security_audit` next step (see
 
 The agent grades every criterion `pass`, `fail`, `not_applicable`, or
 `not_checked`. A `fail` needs `evidence` (`file:line` or similar) and one
-concrete `fix` step. Severity is fixed by the
-[rubric](../../packages/worker/universal/package-security-audit-rubric.ts):
-
-| id                     | Check                                                                                         | Severity |
-| ---------------------- | --------------------------------------------------------------------------------------------- | -------- |
-| `credentials`          | Declare every credential, secret, and integration used; declare nothing unused.               | critical |
-| `secrets`              | Keep secret values out of source, fixtures, logs, errors, prompts, and responses.             | critical |
-| `exposure`             | Keep private data and credentials off public app routes, exports, and responses.              | critical |
-| `capability-expansion` | Only call declared capabilities; no dynamic names, eval, runtime imports, or widened paths.   | critical |
-| `hosts`                | Only send credentials, or fetch, to hosts the package needs.                                  | high     |
-| `untrusted-input`      | Treat user and webhook input as data; no prompt injection paths or SSRF to unlisted hosts.    | high     |
-| `inbound-auth`         | Authenticate private app routes, verify webhook signatures, no CSRF or open CORS on them.     | high     |
-| `destructive`          | Require `confirm` or offer `dryRun` on exports that write, send, delete, or spend.            | high     |
-| `supply-chain`         | Review npm and `kody:` dependencies for typo-similar names, surprises, and install scripts.   | high     |
-| `data-handling`        | Store only what is needed; do not keep or leak sensitive data through logs, errors, or wakes. | medium   |
-| `resource-abuse`       | Bound loops, fan-out, and spend.                                                              | medium   |
-| `reviewability`        | Review readable source; minified or obfuscated code is `not_checked`.                         | high     |
-| `prior-diff`           | Review the diff from the previously audited commit; `not_applicable` when there is none.      | medium   |
+concrete `fix` step. The audit prompt lists the criteria and their severities
+from the
+[shared rubric](../../packages/worker/universal/package-security-audit-rubric.ts).
 
 The server computes the overall verdict; the agent never sends one:
 
@@ -1363,11 +1348,11 @@ The capability rejects a commit or fingerprint that no longer matches the
 current version, rejects a record missing any criterion, and redacts
 token-shaped strings from every text field. Its response includes the grades,
 computed verdict, rubric version, metadata, `approval_url`, and a `next_step` to
-send the owner that link. Each record is audit-logged. A new publish or a
-changed capability set reads as not audited again. The field covers only the
-published version, not a paused publish waiting on the same page. Capability
-items on an approval bundle page show the same state and link to the package's
-approval page.
+send the owner that link. Each record is audit-logged. The field shows the
+latest audit matching the current commit and capability fingerprint, or reads as
+not audited if there is no match. The field covers only the published version,
+not a paused publish waiting on the same page. Capability items on an approval
+bundle page show the same state and link to the package's approval page.
 
 ### Reading an audit
 
@@ -1378,12 +1363,15 @@ and fix step. An audit recorded before the rubric keeps its verdict (an old
 a prompt to re-audit for the full rubric. It still counts as the audit for that
 version.
 
-When a package is internet-visible, its package page also shows the verdict, the
-grade table, and the model, harness, audited commit, and date. That holds for
-the community listing and for a signed-in visitor who cannot open an unlisted
-package (the "You don't have access" page next to **Open the app**). It never
-shows the owner prompt, summary, or recorder. Packages that are not
-internet-visible show no audit publicly.
+When a package is internet-visible, its package page shows the audit for the
+commit and capability fingerprint its app serves, which may differ from the
+latest published version. The public view includes the verdict, rubric version,
+grades, model, harness, source coverage, audited commit, and date. That holds
+for the community listing and for a signed-in visitor who cannot open an
+unlisted package (the "You don't have access" page next to **Open the app**). It
+never shows the owner prompt, summary, or recorder. Packages that are not
+internet-visible show no audit publicly
+([public audit test](../../packages/worker/src/package-capabilities/security-audit-state.node.test.ts)).
 
 The audit is informational. It never approves capabilities or makes a package
 internet-visible; Approve stays the owner's own click, except for self-publish

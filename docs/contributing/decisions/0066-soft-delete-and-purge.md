@@ -14,7 +14,10 @@ a long-lived feature flag or dual read paths.
 
 - **Soft delete** sets `deleted_at` (and optionally `deleting_at` while purge
   claims work). **Restore** clears those columns when `deleted_at` is within
-  **30 UTC days** (`softDeleteRetentionDays`).
+  **30 UTC days** (`softDeleteRetentionDays`). Org restore revives memberships
+  from that deletion whose accounts are still live. It refuses to restore an org
+  with surviving members but no surviving Owner
+  ([restore test](../../../packages/worker/src/orgs/soft-delete.node.test.ts)).
 - **Live reads** on every APP_DB / JOBS_DB table with `deleted_at` append
   `deleted_at IS NULL` via `liveDeletedAtSql` helpers; a static scanner
   (`tools/soft-delete-read-filter.ts`) enforces this on `prepare` / `exec` SQL.

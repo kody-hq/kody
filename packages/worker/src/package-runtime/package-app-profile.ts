@@ -409,7 +409,6 @@ export async function recordPackageAppProfileGrantNeeds(input: {
 		.run()
 }
 
-/** The grants recorded for `commit`, or null when none were recorded for it. */
 /** The site role recorded for `commit` beside its grant needs, if any. */
 export async function loadPackageAppProfileSiteRoleNeed(input: {
 	db: D1Database
@@ -477,6 +476,7 @@ export async function markPackageAppProfileGrantsApplied(input: {
 		.run()
 }
 
+/** The grants recorded for `commit`, or null when none were recorded for it. */
 export async function loadPackageAppProfileGrantNeeds(input: {
 	db: D1Database
 	orgId: string
