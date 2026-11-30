@@ -110,7 +110,10 @@ export async function runOrgTransferPostCommit(input: {
 	}
 	for (const copy of plan.logoCopies) {
 		await step(`delete source logo ${copy.fromKey}`, () =>
-			env.COMMUNITY_ASSETS.delete(copy.fromKey),
+			withDeadline(
+				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => env.COMMUNITY_ASSETS.delete(copy.fromKey),
+			),
 		)
 	}
 	if (input.cleanupOrphans) {

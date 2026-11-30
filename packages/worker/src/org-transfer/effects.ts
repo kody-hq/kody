@@ -55,13 +55,24 @@ export function defaultOrgTransferEffects(input: {
 			await writeOrgTransferBackup({ bucket, key, backup })
 		},
 		async copyLogo(copy) {
-			const object = await env.COMMUNITY_ASSETS.get(copy.fromKey)
+			const object = await withDeadline(
+				{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+				() => env.COMMUNITY_ASSETS.get(copy.fromKey),
+			)
 			if (!object) throw new Error(`Logo ${copy.fromKey} was not found.`)
-			await env.COMMUNITY_ASSETS.put(copy.toKey, await object.arrayBuffer(), {
-				httpMetadata: object.httpMetadata,
-			})
+			await withDeadline(
+				{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
+				async () =>
+					env.COMMUNITY_ASSETS.put(copy.toKey, await object.arrayBuffer(), {
+						httpMetadata: object.httpMetadata,
+					}),
+			)
 		},
-		deleteLogo: (key) => env.COMMUNITY_ASSETS.delete(key),
+		deleteLogo: (key) =>
+			withDeadline(
+				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => env.COMMUNITY_ASSETS.delete(key),
+			),
 		isStorageEmpty: ({ userId, storageId }) =>
 			isOwnerStorageEmpty({ env, userId, storageId }),
 		copyStorage: (copy) => copyOwnerStorage({ env, ...copy }),

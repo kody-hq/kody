@@ -125,15 +125,19 @@ test('require-outbound-deadline accepts fetch calls that carry a signal', async 
 
 test('require-outbound-deadline still flags fetch without a signal', async () => {
 	const result = await lint([
-		'export async function step(url: string, init: RequestInit) {',
+		'export async function step(url: string, init: RequestInit, env: any) {',
 		'	await fetch(url, { method: "POST" })',
 		'	await fetch(url, init)',
 		'	const request = new Request(url, { method: "POST" })',
 		'	await fetch(request)',
 		'	await fetch(url, { ...init })',
+		'	let next = new Request(url, { signal: AbortSignal.timeout(1) })',
+		'	next = new Request(url)',
+		'	await fetch(next)',
+		"	await env.COMMUNITY_ASSETS.get('key')",
 		'}',
 	])
-	expect(result.count('require-outbound-deadline')).toBe(4)
+	expect(result.count('require-outbound-deadline')).toBe(6)
 })
 
 test('require-outbound-deadline skips in-process fetch forwarding', async () => {

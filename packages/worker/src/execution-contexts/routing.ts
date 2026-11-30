@@ -50,6 +50,7 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export { executeRequirements, type ExecuteRequirement } from './chain-rules.ts'
 
@@ -731,7 +732,10 @@ export async function routeExecute(input: {
 			withDeadline(
 				{ label: 'stub.cancel', timeoutMs: outboundTimeoutMs.durableObject },
 				() => stub.cancel({ runId: input.runId, reason }),
-			).catch(() => {})
+			).catch((error: unknown) =>
+				// The run can keep going in the context; the caller's outcome stands.
+				reportHandledError('execution_context.cancel', error),
+			)
 		const lostResult = (): RoutingOutcome => ({
 			kind: 'ran',
 			result: failure(

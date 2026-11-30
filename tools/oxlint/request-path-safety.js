@@ -45,7 +45,7 @@ const STORAGE_METHODS = new Set([
 	'head',
 ])
 const R2_RECEIVER_PATTERN =
-	/^(?:blobs|bucket|r2)$|(?:_BLOBS|_BUCKET|_R2|Blobs|Bucket)$/
+	/^(?:blobs|bucket|r2)$|(?:_ASSETS|_BLOBS|_BUCKET|_R2|Blobs|Bucket)$/
 const KV_RECEIVER_PATTERN = /^kv$|(?:_KV|Kv|KV)$/
 /** Durable Object local storage: `this.ctx.storage`, `state.storage`, `this.storage`. */
 const DO_STORAGE_RECEIVER = 'storage'
@@ -542,11 +542,11 @@ export const requireOutboundDeadlineRule = {
 				if (carrier) signaled.add(carrier)
 			},
 			AssignmentExpression(node) {
-				if (
-					node.left.type === 'Identifier' &&
-					(isSignaledRequest(node.right) || hasSignalProperty(node.right))
-				) {
+				if (node.left.type !== 'Identifier') return
+				if (isSignaledRequest(node.right) || hasSignalProperty(node.right)) {
 					signaled.add(node.left.name)
+				} else {
+					signaled.delete(node.left.name)
 				}
 			},
 			CallExpression(node) {
