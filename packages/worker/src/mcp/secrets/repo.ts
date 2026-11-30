@@ -251,15 +251,15 @@ async function flushSecretEntryBatch(db: D1Database) {
 	pendingSecretEntryBatches.delete(db)
 	if (!pending || pending.length === 0) return
 
-	const byBucket = new Map<string, Array<PendingSecretEntryRequest>>()
+	const requestsByBucketId = new Map<string, Array<PendingSecretEntryRequest>>()
 	for (const request of pending) {
-		const group = byBucket.get(request.bucketId)
+		const group = requestsByBucketId.get(request.bucketId)
 		if (group) group.push(request)
-		else byBucket.set(request.bucketId, [request])
+		else requestsByBucketId.set(request.bucketId, [request])
 	}
 
 	await Promise.all(
-		[...byBucket.entries()].map(async ([bucketId, requests]) => {
+		[...requestsByBucketId.entries()].map(async ([bucketId, requests]) => {
 			try {
 				const uniqueNames = [
 					...new Set(requests.map((request) => request.name)),

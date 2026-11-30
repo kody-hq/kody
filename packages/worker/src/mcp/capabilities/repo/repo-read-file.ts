@@ -25,6 +25,10 @@ import {
 	repoReadFileInputSchema,
 	repoReadFileOutputSchema,
 } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const repoReadFileCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
@@ -50,15 +54,20 @@ export const repoReadFileCapability = defineDomainCapability(
 				sessionId: args.session_id,
 			})
 			const requested = splitFileAnchorForCaller(args.path)
-			const file = await repoSessionRpc(ctx.env, args.session_id)
-				.readFile({
-					sessionId: args.session_id,
-					userId: ownerId,
-					path: requested.path,
-				})
-				.catch((error: unknown) =>
-					rethrowDirectoryTargetAsCallerError(error, requested.path),
-				)
+			const file = await withDeadline(
+				{
+					label: 'repo_session.read_file',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					repoSessionRpc(ctx.env, args.session_id).readFile({
+						sessionId: args.session_id,
+						userId: ownerId,
+						path: requested.path,
+					}),
+			).catch((error: unknown) =>
+				rethrowDirectoryTargetAsCallerError(error, requested.path),
+			)
 			const recordRead = () =>
 				recordReadEvent().catch((error: unknown) => {
 					// Analytics only: never fail a read the caller is authorized for.
@@ -71,11 +80,18 @@ export const repoReadFileCapability = defineDomainCapability(
 				const manifest =
 					path === `skills/${skillName}/SKILL.md`
 						? file
-						: await repoSessionRpc(ctx.env, args.session_id).readFile({
-								sessionId: args.session_id,
-								userId: ownerId,
-								path: `skills/${skillName}/SKILL.md`,
-							})
+						: await withDeadline(
+								{
+									label: 'repo_session.read_file',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
+									repoSessionRpc(ctx.env, args.session_id).readFile({
+										sessionId: args.session_id,
+										userId: ownerId,
+										path: `skills/${skillName}/SKILL.md`,
+									}),
+							)
 				if (manifest.content == null) return
 				const pkg = await getSavedPackageById(ctx.env.APP_DB, {
 					userId: ownerId,

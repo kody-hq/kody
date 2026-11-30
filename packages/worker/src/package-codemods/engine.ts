@@ -54,6 +54,10 @@ import type {
 	PackageCodemodContext,
 	PackageCodemodFinding,
 } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type PackageCodemodRunMode = 'scan' | 'dry-run' | 'apply' | 'revert'
 
@@ -643,7 +647,13 @@ async function detectPublishedDrift(input: {
 	expectedCommit: string
 }): Promise<boolean> {
 	try {
-		const head = await resolveArtifactSourceHead(input.env, input.repoId)
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, input.repoId),
+		)
 		if (!head.commit) return true
 		return head.commit !== input.expectedCommit
 	} catch {
@@ -1392,9 +1402,13 @@ async function processRevertStep(input: {
 									error: `Applied item "${priorItem.id}" is missing afterCommit for revert drift check.`,
 								})
 							} else {
-								const head = await resolveArtifactSourceHead(
-									input.env,
-									loaded.source.repo_id,
+								const head = await withDeadline(
+									{
+										label: 'artifacts.source_head',
+										timeoutMs: outboundTimeoutMs.artifacts,
+									},
+									() =>
+										resolveArtifactSourceHead(input.env, loaded.source.repo_id),
 								)
 								const headMatchesAfter = head.commit === priorItem.afterCommit
 								// Aligned apply (HEAD still at afterCommit) must revert via

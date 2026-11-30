@@ -94,6 +94,7 @@ test('require-outbound-deadline flags the method call on an Rpc factory result, 
 		'	await meter.reserveStorageBytes({ bytes: 1 })',
 		'	await session.persist()',
 		'	await runLogRpc({ env, userId: id }).getRun({ runId: id })',
+		'	await runUserMeterRpc({ env, userId: id }).then((meter: any) => meter)',
 		'	return session',
 		'}',
 	])
@@ -113,6 +114,10 @@ test('require-outbound-deadline accepts fetch calls that carry a signal', async 
 		'	const request = new Request(url, { signal })',
 		'	await fetch(request)',
 		'	await fetch(new Request(url, { signal }))',
+		'	await fetch(url, { method: "POST", signal } as RequestInit)',
+		'	let next = new Request(url)',
+		'	next = new Request(url, { signal })',
+		'	await fetch(next)',
 		'}',
 	])
 	expect(result.count('require-outbound-deadline')).toBe(0)
@@ -140,6 +145,8 @@ test('require-outbound-deadline skips in-process fetch forwarding', async () => 
 		'		await oauthProvider.fetch(request, env, ctx)',
 		'		await handler.fetch(request, env, ctx)',
 		'		await appHandler.fetch(request, env, ctx)',
+		'		await ctx.exports.KodyFetchGateway({ props: {} }).fetch(request)',
+		'		await workerExports.KodyFetchGateway({ props: {} }).fetch(request)',
 		'		return super.fetch(request)',
 		'	}',
 		'}',

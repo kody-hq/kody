@@ -25,6 +25,10 @@ import { formatBytes, formatHintList } from './publish-size-hints.ts'
 import type { RepoPublishWorkspace } from './external-publish.ts'
 import type { PublishGitNoteFileSystem } from './publish-git-notes.ts'
 import { unknownRequestedCommitError } from './requested-commit-error.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Clone / checkout for `packagePublishExternalPush` must not use the
@@ -428,18 +432,22 @@ export async function cloneExternalPublishWorkspace(input: {
 		try {
 			await runArtifactsGitWithRetry(
 				async () =>
-					await git.fetch({
-						fs: workspace.fs,
-						http,
-						dir,
-						url: authenticatedRemote,
-						ref: input.branch,
-						singleBranch: true,
-						depth: fetchedDepth,
-						onAuth() {
-							return auth
-						},
-					}),
+					await withDeadline(
+						{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+						() =>
+							git.fetch({
+								fs: workspace.fs,
+								http,
+								dir,
+								url: authenticatedRemote,
+								ref: input.branch,
+								singleBranch: true,
+								depth: fetchedDepth,
+								onAuth() {
+									return auth
+								},
+							}),
+					),
 			)
 		} catch (error) {
 			throw wrapArtifactsGitHttpError({

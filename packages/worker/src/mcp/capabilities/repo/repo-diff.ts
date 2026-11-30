@@ -6,6 +6,10 @@ import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { repoSessionIdSchema, repoDiffOutputSchema } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const fileLevelApiNote =
 	'This is the file-level repo session API: use `repoRebaseSession` to merge from the published default branch. There is no git-command channel; branch, checkout, and remote operations are not available in sessions (use the git lane via `packageGetGitRemote` for full git).'
@@ -35,10 +39,17 @@ export const repoDiffCapability = defineDomainCapability(
 				userId: ownerId,
 				sessionId: args.session_id,
 			})
-			const diff = await repoSessionRpc(ctx.env, args.session_id).sessionDiff({
-				sessionId: args.session_id,
-				userId: ownerId,
-			})
+			const diff = await withDeadline(
+				{
+					label: 'repo_session.session_diff',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					repoSessionRpc(ctx.env, args.session_id).sessionDiff({
+						sessionId: args.session_id,
+						userId: ownerId,
+					}),
+			)
 			return { diff }
 		},
 	},

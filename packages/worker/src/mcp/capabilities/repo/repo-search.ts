@@ -11,6 +11,10 @@ import {
 } from '#worker/repo/repo-session-caller-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { repoSearchInputSchema, repoSearchOutputSchema } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const repoSearchCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
@@ -38,19 +42,26 @@ export const repoSearchCapability = defineDomainCapability(
 			const session = repoSessionRpc(ctx.env, args.session_id)
 			let result
 			try {
-				result = await session.search({
-					sessionId: args.session_id,
-					userId: ownerId,
-					pattern: args.pattern,
-					mode: args.mode,
-					glob: args.glob,
-					path: args.path,
-					caseSensitive: args.case_sensitive,
-					before: args.before,
-					after: args.after,
-					limit: args.limit,
-					outputMode: args.output_mode,
-				})
+				result = await withDeadline(
+					{
+						label: 'session.search',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						session.search({
+							sessionId: args.session_id,
+							userId: ownerId,
+							pattern: args.pattern,
+							mode: args.mode,
+							glob: args.glob,
+							path: args.path,
+							caseSensitive: args.case_sensitive,
+							before: args.before,
+							after: args.after,
+							limit: args.limit,
+							outputMode: args.output_mode,
+						}),
+				)
 			} catch (error) {
 				// Blank/whitespace-only patterns and invalid regexes are
 				// caller-correctable. DO RPC may lose Error subclass identity, so

@@ -8,6 +8,10 @@ import {
 } from '#mcp/capabilities/meta/require-user.ts'
 import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'
 import { packageRunResultKey } from '#worker/repo/package-check-upload.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const packageRunResultCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
@@ -80,8 +84,12 @@ export const packageRunResultCapability = defineDomainCapability(
 			// Read after the status: a run seen terminal has already stored its
 			// result. The key embeds the owner, so another account's run id finds
 			// nothing.
-			const object = await ctx.env.REPO_SESSION_BLOBS.get(
-				packageRunResultKey(owner.ownerUserId, args.workflow_id),
+			const object = await withDeadline(
+				{ label: 'repo_session_blobs.get', timeoutMs: outboundTimeoutMs.r2 },
+				() =>
+					ctx.env.REPO_SESSION_BLOBS.get(
+						packageRunResultKey(owner.ownerUserId, args.workflow_id),
+					),
 			)
 			if (!object) {
 				return { available: false, kind: null, result: null, ...state }

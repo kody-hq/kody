@@ -1,4 +1,8 @@
 import type { OrgTransferPlan } from './plan.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const orgTransferBackupPrefix = 'org-resource-transfers/'
 
@@ -24,10 +28,14 @@ export async function deleteOrgTransferBackupsForOwner(input: {
 	const keys: Array<string> = []
 	let cursor: string | undefined
 	do {
-		const page = await input.bucket.list({
-			prefix: orgTransferBackupPrefix,
-			cursor,
-		})
+		const page = await withDeadline(
+			{ label: 'bucket.list', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				input.bucket.list({
+					prefix: orgTransferBackupPrefix,
+					cursor,
+				}),
+		)
 		for (const { key } of page.objects) {
 			const [fromId, toId] = key
 				.slice(orgTransferBackupPrefix.length)
@@ -37,7 +45,10 @@ export async function deleteOrgTransferBackupsForOwner(input: {
 		cursor = page.truncated ? page.cursor : undefined
 	} while (cursor)
 	for (let index = 0; index < keys.length; index += 1000) {
-		await input.bucket.delete(keys.slice(index, index + 1000))
+		await withDeadline(
+			{ label: 'bucket.delete', timeoutMs: outboundTimeoutMs.r2 },
+			() => input.bucket.delete(keys.slice(index, index + 1000)),
+		)
 	}
 	return keys.length
 }
@@ -80,9 +91,16 @@ export async function writeOrgTransferBackup(input: {
 	key: string
 	backup: ReturnType<typeof buildOrgTransferBackup>
 }) {
-	await input.bucket.put(input.key, JSON.stringify(input.backup), {
-		httpMetadata: { contentType: 'application/json' },
-	})
-	const head = await input.bucket.head(input.key)
+	await withDeadline(
+		{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
+		() =>
+			input.bucket.put(input.key, JSON.stringify(input.backup), {
+				httpMetadata: { contentType: 'application/json' },
+			}),
+	)
+	const head = await withDeadline(
+		{ label: 'bucket.head', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.bucket.head(input.key),
+	)
 	if (!head) throw new Error('Org transfer backup was not written.')
 }

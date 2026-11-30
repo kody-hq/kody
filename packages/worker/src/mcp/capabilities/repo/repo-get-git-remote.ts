@@ -31,6 +31,10 @@ import {
 } from '#worker/repo/git-remote-scope.ts'
 import { buildPlainRepoGitHttpRemote } from '#worker/repo/plain-repo-git-http.ts'
 import { resolveOwnedUserRepo } from './resolve-user-repo.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const getGitRemoteInputSchema = z.object({
 	repo_id: z
@@ -146,7 +150,13 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 				}
 				throw error
 			}
-			const head = await resolveArtifactSourceHead(ctx.env, source.repo_id)
+			const head = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(ctx.env, source.repo_id),
+			)
 			const repo = await resolveExistingArtifactSourceRepo(
 				ctx.env,
 				source.repo_id,
@@ -154,11 +164,20 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 			if (!repo) {
 				throw new Error('Plain repo Artifacts backing store was not found.')
 			}
-			const info = await repo.info()
+			const info = await withDeadline(
+				{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+				() => repo.info(),
+			)
 			if (!info?.remote) {
 				throw new Error('Artifact repo remote URL is unavailable.')
 			}
-			const token = await repo.createToken(scope, args.ttl_seconds)
+			const token = await withDeadline(
+				{
+					label: 'artifacts.create_token',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => repo.createToken(scope, args.ttl_seconds),
+			)
 			const gitExtraHeader = `Authorization: Bearer ${parseArtifactTokenSecret(token.plaintext)}`
 			const cloneDirectory = userRepo.name
 			// Proxy through Kody so receive-pack lock contention waits/retries

@@ -20,6 +20,10 @@ import { ExecutionContextError } from './errors.ts'
 import { isExecutionContextsEnabledFor } from './flag.ts'
 import { type ExecutionContextRunMetadata, routeExecute } from './routing.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type AutomationRouting = {
 	setting: AutomationExecution
@@ -81,40 +85,47 @@ export async function routeAutomationRun(input: {
 			message: `This automation asks for an execution context, but ${automationHandlerNotExportedReason} and it did not run. ${automationHandlerNotExportedFix}`,
 		})
 	}
-	return await routeExecute({
-		env: input.env,
-		request: {
-			userId: actor.userId,
-			handle: actor.username ?? null,
-			orgId: request.org.id,
-			orgSlug: request.org.slug ?? null,
-			scopes: (request.credential.scopes as Array<string> | null) ?? null,
-			credentialKind: request.credential.kind,
-			profileAccess: request.credential.profileId
-				? await computeEffectivePermissions({ env: input.env, request })
-				: null,
-			profileId: request.credential.profileId ?? null,
+	return await withDeadline(
+		{
+			label: 'execution_context.route_execute',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
 		},
-		args: {
-			...(setting.context ? { context: setting.context } : {}),
-			...(setting.fallback ? { fallback: setting.fallback } : {}),
-			...(setting.chain ? { chain: setting.chain } : {}),
-			...(setting.requires ? { requires: setting.requires } : {}),
-		},
-		runId: input.runRecord.id,
-		runRecord: input.runRecord,
-		code: input.routing.contextCode,
-		params: input.params,
-		credentials: null,
-		apiUrl: input.callerContext.baseUrl,
-		waitMs: input.waitMs,
-		...(input.signal ? { signal: input.signal } : {}),
-		queue:
-			setting.whenOffline === 'queue'
-				? { expiresAt: automationQueueExpiresAt(setting) }
-				: null,
-		unknownChainRef: 'skip',
-	})
+		async () =>
+			routeExecute({
+				env: input.env,
+				request: {
+					userId: actor.userId,
+					handle: actor.username ?? null,
+					orgId: request.org.id,
+					orgSlug: request.org.slug ?? null,
+					scopes: (request.credential.scopes as Array<string> | null) ?? null,
+					credentialKind: request.credential.kind,
+					profileAccess: request.credential.profileId
+						? await computeEffectivePermissions({ env: input.env, request })
+						: null,
+					profileId: request.credential.profileId ?? null,
+				},
+				args: {
+					...(setting.context ? { context: setting.context } : {}),
+					...(setting.fallback ? { fallback: setting.fallback } : {}),
+					...(setting.chain ? { chain: setting.chain } : {}),
+					...(setting.requires ? { requires: setting.requires } : {}),
+				},
+				runId: input.runRecord!.id,
+				runRecord: input.runRecord,
+				code: input.routing.contextCode,
+				params: input.params,
+				credentials: null,
+				apiUrl: input.callerContext.baseUrl,
+				waitMs: input.waitMs,
+				...(input.signal ? { signal: input.signal } : {}),
+				queue:
+					setting.whenOffline === 'queue'
+						? { expiresAt: automationQueueExpiresAt(setting) }
+						: null,
+				unknownChainRef: 'skip',
+			}),
+	)
 }
 
 /** A context run the automation handed off: it finishes in run history. */

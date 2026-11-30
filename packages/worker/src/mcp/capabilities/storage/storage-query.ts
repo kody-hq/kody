@@ -25,6 +25,10 @@ import {
 	authorizePackageBucketAccess,
 } from '#mcp/capabilities/storage-access.ts'
 import { storageIdSchema } from './shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const outputSchema = z.object({
 	ok: z.literal(true),
@@ -103,28 +107,49 @@ export const storageQueryCapability = defineDomainCapability(
 								storageId,
 								method: 'sqlQueryWithinLimit',
 								write: (maxDatabaseBytes) =>
-									runner.sqlQueryWithinLimit({
-										query: args.query,
-										params: args.params,
-										maxDatabaseBytes,
-									}),
+									withDeadline(
+										{
+											label: 'runner.sql_query_within_limit',
+											timeoutMs: outboundTimeoutMs.durableObject,
+										},
+										() =>
+											runner.sqlQueryWithinLimit({
+												query: args.query,
+												params: args.params,
+												maxDatabaseBytes,
+											}),
+									),
 								legacyRequested: () =>
 									estimateEntitlementStorageSqlWriteBytes({
 										query: args.query,
 										params: args.params,
 									}),
 								legacyWrite: () =>
+									withDeadline(
+										{
+											label: 'runner.sql_query',
+											timeoutMs: outboundTimeoutMs.durableObject,
+										},
+										() =>
+											runner.sqlQuery({
+												query: args.query,
+												params: args.params,
+												writable,
+											}),
+									),
+							})
+						: await withDeadline(
+								{
+									label: 'runner.sql_query',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
 									runner.sqlQuery({
 										query: args.query,
 										params: args.params,
 										writable,
 									}),
-							})
-						: await runner.sqlQuery({
-								query: args.query,
-								params: args.params,
-								writable,
-							})
+							)
 				return {
 					ok: true as const,
 					storage_id: storageId,

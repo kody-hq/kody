@@ -38,6 +38,10 @@ import {
 	resolvePublishedCredentialDepStamps,
 	storePublishedCredentialStamp,
 } from './credential-stamp-store.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const credentialStampFleetScanPageSize = 50
 export const credentialStampFleetScanLimitDefault = 50
@@ -557,12 +561,19 @@ export async function runCredentialStampFleet(input: {
 					`isolated-credential-stamp-fleet-${savedPackage.id}-${crypto.randomUUID()}`,
 				),
 			) as unknown as IsolatedCredentialStampFleetStub
-			scanned = await stub.scanIsolatedCredentialStampFleetPackage({
-				...identity,
-				baseUrl: input.baseUrl,
-				publishedCommit,
-				dryRun,
-			})
+			scanned = await withDeadline(
+				{
+					label: 'stub.scan_isolated_credential_stamp_fleet_package',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					stub.scanIsolatedCredentialStampFleetPackage({
+						...identity,
+						baseUrl: input.baseUrl,
+						publishedCommit: publishedCommit!,
+						dryRun,
+					}),
+			)
 		} catch (error) {
 			scanned = {
 				outcome: failureOutcome({ ...identity, publishedCommit }, error),

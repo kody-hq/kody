@@ -91,6 +91,10 @@ import {
 	rethrowAccessError,
 	manageAccessPermission,
 } from './shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export function inviteMatchesUser(
 	invite: StoredInvite,
@@ -214,7 +218,11 @@ async function inviterManagesFile(
 	const fileId = invite.resourceId ?? ''
 	const store = fileStoreRpc(env, orgId)
 	const files = await loadFileAncestors(
-		(id) => store.metadata(orgId, id),
+		(id) =>
+			withDeadline(
+				{ label: 'store.metadata', timeoutMs: outboundTimeoutMs.durableObject },
+				() => store.metadata(orgId, id),
+			),
 		fileId,
 	)
 	// A deleted file is reported by the target check that follows.
@@ -335,7 +343,13 @@ async function grantInviteFamily(
 	switch (resourceType) {
 		case 'file': {
 			const owner = ownerIdFromStored(orgId)
-			const file = await fileStoreRpc(env, owner).metadata(owner, resourceId)
+			const file = await withDeadline(
+				{
+					label: 'file_store.metadata',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileStoreRpc(env, owner).metadata(owner, resourceId),
+			)
 			if (!file?.revisionId)
 				throw new McpCallerError(
 					'This invite is no longer valid because its file was deleted.',

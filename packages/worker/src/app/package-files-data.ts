@@ -65,6 +65,10 @@ import {
 	getCommunityPackageAssetBaseHref,
 	getCommunityPackageAssetBaseHrefForViewedCommit,
 } from '#universal/package-readme-images.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export function readPackageFilesSelectedPath(requestUrl: string) {
 	const url = new URL(requestUrl, 'http://localhost')
@@ -1065,12 +1069,19 @@ async function readPackageFileRawBytes(input: {
 	let bytes: Uint8Array | null = null
 	if (input.sourceRepoId && input.commit) {
 		try {
-			bytes = await readArtifactFileAtCommit({
-				env: input.env,
-				repoId: input.sourceRepoId,
-				commit: input.commit,
-				filePath: input.filePath,
-			})
+			bytes = await withDeadline(
+				{
+					label: 'artifacts.read_file_at_commit',
+					timeoutMs: outboundTimeoutMs.git,
+				},
+				() =>
+					readArtifactFileAtCommit({
+						env: input.env,
+						repoId: input.sourceRepoId!,
+						commit: input.commit!,
+						filePath: input.filePath,
+					}),
+			)
 		} catch {
 			bytes = null
 		}

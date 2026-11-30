@@ -46,6 +46,10 @@ import {
 	resolveExecutionContextRef,
 	sessionStub,
 } from './store.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export { executeRequirements, type ExecuteRequirement } from './chain-rules.ts'
 
@@ -681,12 +685,19 @@ export async function routeExecute(input: {
 				},
 			}
 		}
-		const dispatched = await stub.dispatch({
-			request,
-			lease,
-			runRecord: input.runRecord,
-			position: attempts.length + 1,
-		})
+		const dispatched = await withDeadline(
+			{
+				label: 'stub.dispatch',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				stub.dispatch({
+					request,
+					lease,
+					runRecord: input.runRecord,
+					position: attempts.length + 1,
+				}),
+		)
 		if (dispatched.outcome !== 'committed') {
 			if (
 				((dispatched.outcome === 'offline' && dispatched.code !== 'revoked') ||
@@ -717,7 +728,10 @@ export async function routeExecute(input: {
 		attempts.push(ranAttempt)
 		const ran = metadata(row, false)
 		const cancel = (reason: EcpCancelReason) =>
-			stub.cancel({ runId: input.runId, reason }).catch(() => {})
+			withDeadline(
+				{ label: 'stub.cancel', timeoutMs: outboundTimeoutMs.durableObject },
+				() => stub.cancel({ runId: input.runId, reason }),
+			).catch(() => {})
 		const lostResult = (): RoutingOutcome => ({
 			kind: 'ran',
 			result: failure(
@@ -732,11 +746,18 @@ export async function routeExecute(input: {
 		// fired it before this listener existed, so cancel here.
 		if (input.signal?.aborted) onAbort()
 		try {
-			const settled = await stub.awaitResult({
-				runId: input.runId,
-				// One wait allowance for the whole call, however many targets ran.
-				waitMs: Math.max(0, Math.min(waitUntil, deadline) - Date.now()),
-			})
+			const settled = await withDeadline(
+				{
+					label: 'stub.await_result',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					stub.awaitResult({
+						runId: input.runId,
+						// One wait allowance for the whole call, however many targets ran.
+						waitMs: Math.max(0, Math.min(waitUntil, deadline) - Date.now()),
+					}),
+			)
 			if ('result' in settled) {
 				const { timing, ...result } =
 					settled.result as ExecutionContextRunResult
@@ -767,13 +788,25 @@ export async function routeExecute(input: {
 					) {
 						ranAttempt.outcome = 'lost'
 						unsettledLoss = async () => {
-							await stub.recordLostRun({ runId: input.runId })
+							await withDeadline(
+								{
+									label: 'stub.record_lost_run',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() => stub.recordLostRun({ runId: input.runId }),
+							)
 							return lostResult()
 						}
 						continue
 					}
 					if (!settled.mayHaveStarted) {
-						await stub.recordLostRun({ runId: input.runId })
+						await withDeadline(
+							{
+								label: 'stub.record_lost_run',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() => stub.recordLostRun({ runId: input.runId }),
+						)
 					}
 					return lostResult()
 				case 'unknown':
@@ -807,14 +840,18 @@ export async function routeExecute(input: {
 				executionContext: queuedMetadata,
 			}
 		}
-		await stub.enqueue({
-			request,
-			lease,
-			runRecord: input.runRecord,
-			requires: firstOffline.requires,
-			position: attempts.length + 1,
-			expiresAt: input.queue.expiresAt,
-		})
+		await withDeadline(
+			{ label: 'stub.enqueue', timeoutMs: outboundTimeoutMs.durableObject },
+			() =>
+				stub.enqueue({
+					request,
+					lease,
+					runRecord: input.runRecord,
+					requires: firstOffline.requires,
+					position: attempts.length + 1,
+					expiresAt: input.queue!.expiresAt,
+				}),
+		)
 		return {
 			kind: 'queued',
 			runId: input.runId,

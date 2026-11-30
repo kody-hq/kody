@@ -11,6 +11,10 @@ import {
 } from './artifacts-git-retry.ts'
 import type { EntityKind } from './types.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type ArtifactToken = {
 	id: string
@@ -289,7 +293,10 @@ function adaptNativeRepoHandle(
 			}
 			// workerd exposes repo metadata from info(), not as properties on
 			// the capability stub.
-			return await repo.info()
+			return await withDeadline(
+				{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+				() => repo.info(),
+			)
 		},
 		createToken: async (scope = 'write', ttl = 3600) => {
 			// Native createToken still throws `undefined.split` across JSRPC
@@ -299,7 +306,13 @@ function adaptNativeRepoHandle(
 				return restRepo.createToken(scope, ttl)
 			}
 			try {
-				const token = await repo.createToken(scope, ttl)
+				const token = await withDeadline(
+					{
+						label: 'artifacts.create_token',
+						timeoutMs: outboundTimeoutMs.artifacts,
+					},
+					() => repo.createToken(scope, ttl),
+				)
 				const plaintext = readArtifactTokenPlaintext(token)
 				return {
 					id: token.id,
@@ -319,7 +332,13 @@ function adaptNativeRepoHandle(
 			}
 		},
 		listTokens: async () => {
-			const listed = await repo.listTokens()
+			const listed = await withDeadline(
+				{
+					label: 'artifacts.list_tokens',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => repo.listTokens(),
+			)
 			return listed.tokens.map((token) => ({
 				id: token.id,
 				scope: token.scope,
@@ -328,7 +347,13 @@ function adaptNativeRepoHandle(
 			}))
 		},
 		revokeToken: async (idOrPlaintext) => {
-			await repo.revokeToken(idOrPlaintext)
+			await withDeadline(
+				{
+					label: 'artifacts.revoke_token',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => repo.revokeToken(idOrPlaintext),
+			)
 		},
 	}
 }
@@ -944,10 +969,21 @@ export async function resolveArtifactDefaultBranchHead(input: {
 	info?: ArtifactRepoInfo | null
 }) {
 	const [info, tokenPlaintext] = await Promise.all([
-		input.info === undefined ? input.repo.info() : Promise.resolve(input.info),
+		input.info === undefined
+			? withDeadline(
+					{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+					() => input.repo.info(),
+				)
+			: Promise.resolve(input.info),
 		input.token !== undefined
 			? Promise.resolve(input.token)
-			: input.repo.createToken('read', 300).then((token) => token.plaintext),
+			: withDeadline(
+					{
+						label: 'artifacts.create_token',
+						timeoutMs: outboundTimeoutMs.artifacts,
+					},
+					() => input.repo.createToken('read', 300),
+				).then((token) => token.plaintext),
 	])
 	if (!info?.remote) {
 		throw new Error('Artifact repo remote URL is unavailable.')
@@ -1185,8 +1221,17 @@ export async function resolveArtifactSourceKodyPublishedTip(
 	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
 	if (!repo) return null
 	const [info, token] = await Promise.all([
-		repo.info(),
-		repo.createToken('read', 300),
+		withDeadline(
+			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+			() => repo.info(),
+		),
+		withDeadline(
+			{
+				label: 'artifacts.create_token',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => repo.createToken('read', 300),
+		),
 	])
 	if (!info?.remote) {
 		throw new Error('Artifact repo remote URL is unavailable.')

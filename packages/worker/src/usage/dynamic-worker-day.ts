@@ -7,6 +7,10 @@ import {
 } from '#worker/entitlements/user-meter-client.ts'
 import { recordUsage, type UsageEnv } from '#worker/usage/record-usage.ts'
 import type { DynamicWorkerDaySurface } from './dynamic-worker-day-surface.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type DynamicWorkerDayEnv = UsageEnv & UserMeterEnv
 
@@ -46,14 +50,21 @@ export async function recordUniqueDynamicWorkerDay(input: {
 		if (!input.userId) return
 		if (!userMeterNamespace(input.env)) return
 		const now = input.now ?? new Date()
-		const claimed = await userMeterRpc({
-			env: input.env,
-			userId: input.userId,
-		}).claimDynamicWorkerDay({
-			workerId: input.workerId,
-			day: utcDayKey(now),
-			createdAt: now.toISOString(),
-		})
+		const claimed = await withDeadline(
+			{
+				label: 'user_meter.claim_dynamic_worker_day',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				userMeterRpc({
+					env: input.env,
+					userId: input.userId!,
+				}).claimDynamicWorkerDay({
+					workerId: input.workerId,
+					day: utcDayKey(now),
+					createdAt: now.toISOString(),
+				}),
+		)
 		if (claimed.created) {
 			await recordUsage(input.env, {
 				userId: input.userId,

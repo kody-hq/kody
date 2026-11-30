@@ -57,6 +57,10 @@ import {
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
 import { assertMemoryGrantsAllowedOnOrg } from '#mcp/memory/memory-owner.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const grantPresetSchema = z.enum(grantPresets)
 
@@ -315,9 +319,12 @@ async function grantTargetCheck(
 			}
 		}
 		case 'file': {
-			const file = await fileStoreRpc(ctx.env, orgId).metadata(
-				orgId,
-				resourceId,
+			const file = await withDeadline(
+				{
+					label: 'file_store.metadata',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileStoreRpc(ctx.env, orgId).metadata(orgId, resourceId),
 			)
 			if (!file?.revisionId && purpose === 'grant')
 				throw new McpCallerError('File was not found in this organization.')

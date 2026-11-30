@@ -25,6 +25,10 @@ import {
 	copyOwnerStorage,
 	isOwnerStorageEmpty,
 } from './storage-copy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export function defaultOrgTransferEffects(input: {
 	env: Env
@@ -64,17 +68,38 @@ export function defaultOrgTransferEffects(input: {
 		clearStorage: ({ userId, storageId }) =>
 			clearOwnerStorage({ env, userId, storageId }),
 		exportMcpServer: ({ userId, serverId }) =>
-			mcpClientHubTransferStub({ env, userId }).exportServerForTransfer({
-				serverId,
-			}),
+			withDeadline(
+				{
+					label: 'mcp_client_hub_transfer.export_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					mcpClientHubTransferStub({ env, userId }).exportServerForTransfer({
+						serverId,
+					}),
+			),
 		importMcpServer: ({ userId, transfer }) =>
-			mcpClientHubTransferStub({ env, userId }).importServerForTransfer(
-				transfer,
+			withDeadline(
+				{
+					label: 'mcp_client_hub_transfer.import_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					mcpClientHubTransferStub({ env, userId }).importServerForTransfer(
+						transfer,
+					),
 			),
 		discardMcpServerImport: ({ userId, serverId }) =>
-			mcpClientHubTransferStub({ env, userId }).discardTransferredServer({
-				serverId,
-			}),
+			withDeadline(
+				{
+					label: 'mcp_client_hub_transfer.discard_transferred_server',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					mcpClientHubTransferStub({ env, userId }).discardTransferredServer({
+						serverId,
+					}),
+			),
 		async planPinnedMemberWipes({ orgId, appSlugs }) {
 			const connections = []
 			for (const appSlug of appSlugs) {

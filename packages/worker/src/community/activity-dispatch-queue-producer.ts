@@ -1,4 +1,8 @@
 import type { CommunityActivityKind } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type CommunityActivityDispatchQueueMessage = {
 	eventId: string
@@ -11,9 +15,13 @@ export async function enqueueCommunityActivityDispatch(input: {
 	kind: CommunityActivityKind
 	activityId: string
 }) {
-	await input.queue.send({
-		eventId: crypto.randomUUID(),
-		kind: input.kind,
-		activityId: input.activityId,
-	})
+	await withDeadline(
+		{ label: 'queue.send', timeoutMs: outboundTimeoutMs.queue },
+		() =>
+			input.queue.send({
+				eventId: crypto.randomUUID(),
+				kind: input.kind,
+				activityId: input.activityId,
+			}),
+	)
 }

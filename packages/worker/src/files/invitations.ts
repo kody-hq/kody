@@ -13,6 +13,10 @@ import { getInviteByTokenHash } from '#worker/orgs/access-writes.ts'
 import { getOrgById, isOrgActive } from '#worker/orgs/repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { fileStoreRpc } from './client.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export async function fileInvitationOffer(
 	ctx: CapabilityContext,
@@ -48,9 +52,12 @@ export async function fileInvitationOffer(
 	if (!org?.slug || !(await isOrgActive(ctx.env.APP_DB, org.id)))
 		return unavailable
 	const owner = ownerIdFromStored(org.id)
-	const file = await fileStoreRpc(ctx.env, owner).metadata(
-		owner,
-		invite.resourceId,
+	const file = await withDeadline(
+		{
+			label: 'file_store.metadata',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => fileStoreRpc(ctx.env, owner).metadata(owner, invite.resourceId!),
 	)
 	if (!file?.revisionId || file.trashedAt) return unavailable
 	return {

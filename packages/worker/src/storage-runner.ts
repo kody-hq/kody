@@ -61,6 +61,10 @@ import { createMeteredDurableObjectStub } from '#worker/usage/durable-object-usa
 import { deferWork } from '#worker/deferred-work.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const defaultStorageExportPageSize = 250
 const maxStorageExportPageSize = 1_000
@@ -1103,7 +1107,14 @@ export function storageRunnerRpc(input: {
 			readEstimatedBytes: async () =>
 				(
 					await withStorageEstimateReadTimeout(
-						() => runner.getEstimatedBytes(),
+						() =>
+							withDeadline(
+								{
+									label: 'runner.get_estimated_bytes',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() => runner.getEstimatedBytes(),
+							),
 						input.storageId,
 					)
 				).estimatedBytes,
@@ -1179,14 +1190,26 @@ export function storageRunnerRpc(input: {
 
 	return {
 		getValue: async (payload: { key: string }) => {
-			const result = await runner.getValue(payload)
+			const result = await withDeadline(
+				{
+					label: 'runner.get_value',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => runner.getValue(payload),
+			)
 			recordRowsRead(1)
 			return result
 		},
 		setValue: async (payload: { key: string; value: unknown }) => {
 			assertCloneableStorageValue(payload.value)
 			registerOwnedBucket()
-			const result = await runner.setValue(payload)
+			const result = await withDeadline(
+				{
+					label: 'runner.set_value',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => runner.setValue(payload),
+			)
 			refreshOwnedBucketEstimate()
 			return result
 		},
@@ -1197,13 +1220,25 @@ export function storageRunnerRpc(input: {
 		}) => {
 			assertCloneableStorageValue(payload.value)
 			registerOwnedBucket()
-			const result = await runner.setValueWithinLimit(payload)
+			const result = await withDeadline(
+				{
+					label: 'runner.set_value_within_limit',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => runner.setValueWithinLimit(payload),
+			)
 			if (result.withinLimit) recordMeasuredBucketEstimate(result.databaseBytes)
 			return result
 		},
 		deleteValue: async (payload: { key: string }) => {
 			registerOwnedBucket()
-			const result = await runner.deleteValue(payload)
+			const result = await withDeadline(
+				{
+					label: 'runner.delete_value',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => runner.deleteValue(payload),
+			)
 			refreshOwnedBucketEstimate()
 			return result
 		},
@@ -1212,14 +1247,34 @@ export function storageRunnerRpc(input: {
 		// package, and job cleanup), and the rare user-facing clear leaves at
 		// most a stale-high estimate that over-counts (fail-safe) until the
 		// bucket's next mutating write measures it live again.
-		clearStorage: () => runner.clearStorage(),
-		getEstimatedBytes: () => runner.getEstimatedBytes(),
+		clearStorage: () =>
+			withDeadline(
+				{
+					label: 'runner.clear_storage',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => runner.clearStorage(),
+			),
+		getEstimatedBytes: () =>
+			withDeadline(
+				{
+					label: 'runner.get_estimated_bytes',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => runner.getEstimatedBytes(),
+			),
 		listValues: async (payload: {
 			prefix?: string | null
 			pageSize?: number
 			startAfter?: string | null
 		}) => {
-			const result = await runner.listValues(payload)
+			const result = await withDeadline(
+				{
+					label: 'runner.list_values',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => runner.listValues(payload),
+			)
 			// The DO lists one extra entry to detect truncation.
 			recordRowsRead(result.entries.length + (result.truncated ? 1 : 0))
 			return result
@@ -1228,14 +1283,27 @@ export function storageRunnerRpc(input: {
 			pageSize?: number
 			startAfter?: string | null
 			maxBytes?: number
-		}) => runner.exportStorage(payload),
+		}) =>
+			withDeadline(
+				{
+					label: 'runner.export_storage',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() => runner.exportStorage(payload),
+			),
 		importStorage: async (payload: {
 			mode: 'replace'
 			replacePage: 'first' | 'continue'
 			entries: Array<{ key: string; valueJson: string }>
 		}) => {
 			registerOwnedBucket()
-			const result = await runner.importStorage(payload)
+			const result = await withDeadline(
+				{
+					label: 'runner.import_storage',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() => runner.importStorage(payload),
+			)
 			refreshOwnedBucketEstimate()
 			return result
 		},
@@ -1249,7 +1317,13 @@ export function storageRunnerRpc(input: {
 			if (payload.writable) {
 				registerOwnedBucket()
 			}
-			const result = await runner.sqlQuery(payload)
+			const result = await withDeadline(
+				{
+					label: 'runner.sql_query',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => runner.sqlQuery(payload),
+			)
 			if (mutating) {
 				refreshOwnedBucketEstimate()
 			}
@@ -1261,7 +1335,13 @@ export function storageRunnerRpc(input: {
 			maxDatabaseBytes: number
 		}): Promise<StorageWriteWithinLimitResult<StorageSqlReadResult>> => {
 			registerOwnedBucket()
-			const limited = await runner.sqlQueryWithinLimit(payload)
+			const limited = await withDeadline(
+				{
+					label: 'runner.sql_query_within_limit',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => runner.sqlQueryWithinLimit(payload),
+			)
 			if (!limited.withinLimit) return limited
 			recordMeasuredBucketEstimate(limited.databaseBytes)
 			return { ...limited, result: finishSqlQuery(limited.result) }
@@ -1300,19 +1380,33 @@ async function readStorageEstimateChunkWithRetry(input: {
 	}): Promise<StorageEstimateResult> => {
 		switch (bucket.kind) {
 			case 'repo_session':
-				return repoSessionRpc(
-					input.env,
-					repoSessionIdFromStorageBucketId(bucket.storageId),
-				).getEstimatedBytes()
+				return withDeadline(
+					{
+						label: 'repo_session.get_estimated_bytes',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						repoSessionRpc(
+							input.env,
+							repoSessionIdFromStorageBucketId(bucket.storageId),
+						).getEstimatedBytes(),
+				)
 			case 'job':
 			case 'package':
 			case 'execute':
 			case 'unknown':
-				return storageRunnerRpc({
-					env: input.env,
-					userId: input.userId,
-					storageId: bucket.storageId,
-				}).getEstimatedBytes()
+				return withDeadline(
+					{
+						label: 'storage_runner.get_estimated_bytes',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						storageRunnerRpc({
+							env: input.env,
+							userId: input.userId,
+							storageId: bucket.storageId,
+						}).getEstimatedBytes(),
+				)
 			default: {
 				const exhaustive: never = bucket.kind
 				throw new Error(
@@ -1916,7 +2010,13 @@ export function createStorageKodyTools(input: {
 				typeof args === 'object' && args !== null && 'key' in args
 					? String((args as { key: unknown }).key ?? '')
 					: ''
-			return await runner.getValue({ key })
+			return await withDeadline(
+				{
+					label: 'runner.get_value',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => runner.getValue({ key }),
+			)
 		},
 		storageList: async (args: unknown) => {
 			const payload =
@@ -1927,15 +2027,25 @@ export function createStorageKodyTools(input: {
 							startAfter?: string | null
 						})
 					: {}
-			return await runner.listValues({
-				prefix: typeof payload.prefix === 'string' ? payload.prefix : undefined,
-				pageSize:
-					typeof payload.pageSize === 'number' ? payload.pageSize : undefined,
-				startAfter:
-					typeof payload.startAfter === 'string'
-						? payload.startAfter
-						: undefined,
-			})
+			return await withDeadline(
+				{
+					label: 'runner.list_values',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					runner.listValues({
+						prefix:
+							typeof payload.prefix === 'string' ? payload.prefix : undefined,
+						pageSize:
+							typeof payload.pageSize === 'number'
+								? payload.pageSize
+								: undefined,
+						startAfter:
+							typeof payload.startAfter === 'string'
+								? payload.startAfter
+								: undefined,
+					}),
+			)
 		},
 		storageSql: async (args: unknown) => {
 			const payload =
@@ -1963,17 +2073,38 @@ export function createStorageKodyTools(input: {
 				return await writeWithinEntitlement({
 					method: 'sqlQueryWithinLimit',
 					write: (maxDatabaseBytes) =>
-						runner.sqlQueryWithinLimit({ query, params, maxDatabaseBytes }),
+						withDeadline(
+							{
+								label: 'runner.sql_query_within_limit',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								runner.sqlQueryWithinLimit({ query, params, maxDatabaseBytes }),
+						),
 					legacyRequested: () =>
 						estimateEntitlementStorageSqlWriteBytes({ query, params }),
-					legacyWrite: () => runner.sqlQuery({ query, params, writable }),
+					legacyWrite: () =>
+						withDeadline(
+							{
+								label: 'runner.sql_query',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() => runner.sqlQuery({ query, params, writable }),
+						),
 				})
 			}
-			return await runner.sqlQuery({
-				query,
-				params,
-				writable,
-			})
+			return await withDeadline(
+				{
+					label: 'runner.sql_query',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					runner.sqlQuery({
+						query,
+						params,
+						writable,
+					}),
+			)
 		},
 		...(input.writable
 			? {
@@ -1986,13 +2117,26 @@ export function createStorageKodyTools(input: {
 						return await writeWithinEntitlement({
 							method: 'setValueWithinLimit',
 							write: (maxDatabaseBytes) =>
-								runner.setValueWithinLimit({
-									key,
-									value: payload.value,
-									maxDatabaseBytes,
-								}),
+								withDeadline(
+									{
+										label: 'runner.set_value_within_limit',
+										timeoutMs: outboundTimeoutMs.durableObject,
+									},
+									() =>
+										runner.setValueWithinLimit({
+											key,
+											value: payload.value,
+											maxDatabaseBytes,
+										}),
+								),
 							legacyRequested: async () => {
-								const existing = await runner.getValue({ key })
+								const existing = await withDeadline(
+									{
+										label: 'runner.get_value',
+										timeoutMs: outboundTimeoutMs.durableObject,
+									},
+									() => runner.getValue({ key }),
+								)
 								return estimateEntitlementStorageEntryByteDelta({
 									next: { key, value: payload.value },
 									existing:
@@ -2001,7 +2145,14 @@ export function createStorageKodyTools(input: {
 											: { key, value: existing.value },
 								})
 							},
-							legacyWrite: () => runner.setValue({ key, value: payload.value }),
+							legacyWrite: () =>
+								withDeadline(
+									{
+										label: 'runner.set_value',
+										timeoutMs: outboundTimeoutMs.durableObject,
+									},
+									() => runner.setValue({ key, value: payload.value }),
+								),
 						})
 					},
 					storageDelete: async (args: unknown) => {
@@ -2009,10 +2160,22 @@ export function createStorageKodyTools(input: {
 							typeof args === 'object' && args !== null && 'key' in args
 								? String((args as { key: unknown }).key ?? '')
 								: ''
-						return await runner.deleteValue({ key })
+						return await withDeadline(
+							{
+								label: 'runner.delete_value',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() => runner.deleteValue({ key }),
+						)
 					},
 					storageClear: async () => {
-						return await runner.clearStorage()
+						return await withDeadline(
+							{
+								label: 'runner.clear_storage',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() => runner.clearStorage(),
+						)
 					},
 				}
 			: {}),

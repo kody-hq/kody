@@ -29,7 +29,9 @@ for the API.
 [Request handlers](./request-handlers.md) explains how to give outbound calls
 deadlines, handle promises and typed failures, and settle queue messages. The
 [local rule config](../../tools/oxlint/oxlint-rules.json) lists which paths
-enforce those rules, including selected queue and watchdog entry points.
+enforce those rules: `require-outbound-deadline` and `no-floating-promise` cover
+deployed server code, and the others cover selected request, queue and watchdog
+entry points.
 
 For details such as which queue producer calls need a deadline or which
 error-handling patterns lint accepts, see the

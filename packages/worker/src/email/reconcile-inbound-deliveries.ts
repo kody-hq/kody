@@ -19,6 +19,10 @@ import {
 	replaceInboundDueOwnerHint,
 } from './inbound-due-owners.ts'
 import { mailboxRpc } from './mailbox-client.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const reconciliationUserBatchSize = 25
 const reconciliationTimeBudgetMs = 10_000
@@ -228,13 +232,20 @@ export async function sweepStaleInboundDeliveries(input: {
 		// Outside the reconcile try: a refresh failure is not a reconcile failure.
 		if (userId !== systemEmailOwnerId) {
 			try {
-				const hint = await mailboxRpc({
-					env: input.env,
-					userId,
-				}).getInboundDueWorkHint({
-					ownerId: userId,
-					now: now.toISOString(),
-				})
+				const hint = await withDeadline(
+					{
+						label: 'mailbox.get_inbound_due_work_hint',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						mailboxRpc({
+							env: input.env,
+							userId,
+						}).getInboundDueWorkHint({
+							ownerId: userId,
+							now: now.toISOString(),
+						}),
+				)
 				await replaceInboundDueOwnerHint({
 					db: input.env.APP_DB,
 					userId,

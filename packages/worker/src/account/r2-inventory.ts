@@ -14,6 +14,10 @@ import {
 } from '#worker/repo/identity-icon.ts'
 import type { EntityKind } from '#worker/repo/types.ts'
 import { listAllMailboxEmailObjectRefs } from './mailbox-r2-references.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** R2 bindings `collectAccountR2Inventory` can name. */
 export type AccountR2Binding = 'EMAIL_BLOBS' | 'COMMUNITY_ASSETS' | 'FILE_BLOBS'
@@ -171,7 +175,13 @@ export async function collectAccountR2Inventory(input: {
 		])
 
 	const fileObjects = input.env.FILE_STORE
-		? await fileStoreRpc(input.env, input.userId).inventory(input.userId)
+		? await withDeadline(
+				{
+					label: 'file_store.inventory',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileStoreRpc(input.env, input.userId).inventory(input.userId),
+			)
 		: []
 	const objects: Array<AccountR2ObjectRef> = [
 		...fileObjects.map((key) => ({

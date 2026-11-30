@@ -2,8 +2,8 @@
 
 How to write a Worker request handler, such as the Open API routes in
 `packages/worker/src/open-api/` and the publish build upload routes in
-`packages/worker/src/publish-offload/`. Lint enforces the same rules for those
-directories (see [Oxlint JS plugins](./oxlint-js-plugins.md)).
+`packages/worker/src/publish-offload/`. Lint enforces these rules (see
+[Oxlint JS plugins](./oxlint-js-plugins.md)).
 
 ## Decode untrusted input with zod at the edge
 
@@ -22,12 +22,25 @@ directories (see [Oxlint JS plugins](./oxlint-js-plugins.md)).
 
 ## Give every outbound call a deadline
 
-- Wrap D1, KV, R2, `fetch`, RPC, and Durable Object calls in
+- Wrap calls that can hang in
   `withDeadline({ label, timeoutMs }, (signal) => call(signal))` from
-  `@kody-internal/shared/with-deadline.ts`. Pass `signal` to calls that accept
-  one.
-- Choose `timeoutMs` at the call site; `outboundTimeoutMs` has the shared values
-  per binding.
+  `@kody-internal/shared/with-deadline.ts`: `fetch`, R2, Durable Object stub
+  methods, Artifacts repo calls, queue sends, and routed context runs.
+  `kody-custom/require-outbound-deadline` enforces this for deployed server
+  code; its top comment in `tools/oxlint/request-path-safety.js` lists the
+  shapes it skips (D1, KV, Durable Object local storage, in-process forwarding).
+- Pass `signal` into `fetch`: `fetch(url, { ...init, signal })`. When the caller
+  already has a signal, combine them with
+  `AbortSignal.any([callerSignal, signal])`.
+- Choose `timeoutMs` at the call site from `outboundTimeoutMs` (`http`, `r2`,
+  `durableObject`, `artifacts`, `queue`, `git`, `durableObjectLongWork`), and
+  give long work (publish, isolated builds, git transfers) an explicit long
+  ceiling with a one-line reason.
+- Keep a deadline to the wait for the response: for a WebSocket upgrade, wrap
+  the `fetch` without passing `signal` so the live socket never aborts, and read
+  streaming bodies outside the deadline.
+- Keep each write that could double-apply a single attempt under its deadline
+  (or make it idempotent first): a timed out call can still land.
 - Map a `DeadlineExceededError` to a typed failure with `deadlineFailure` or
   `catchDeadline` from `#worker/outbound/typed-failure.ts`, and answer 503 with
   `Retry-After`.

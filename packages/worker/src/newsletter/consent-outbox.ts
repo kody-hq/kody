@@ -1,6 +1,10 @@
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const marketingConsentChangedTopic = 'marketing.consent.changed'
 
@@ -60,10 +64,14 @@ async function enqueueOutboxIds(env: OutboxEnv, outboxIds: Array<string>) {
 	const queue = env.PACKAGE_EVENTS_DISPATCH_QUEUE
 	for (const outboxId of outboxIds) {
 		if (queue) {
-			await queue.send({
-				kind: marketingConsentOutboxQueueMessageKind,
-				outboxId,
-			} satisfies MarketingConsentOutboxQueueMessage)
+			await withDeadline(
+				{ label: 'queue.send', timeoutMs: outboundTimeoutMs.queue },
+				() =>
+					queue.send({
+						kind: marketingConsentOutboxQueueMessageKind,
+						outboxId,
+					} satisfies MarketingConsentOutboxQueueMessage),
+			)
 			continue
 		}
 		// No Queue binding (local dev / preview): deliver inline with the

@@ -6,6 +6,10 @@ import {
 } from '@kody-internal/shared/outbound-email.ts'
 import { resolveTransactionalSenderReplyTo } from '@kody-internal/shared/transactional-sender-reply-to.ts'
 import { redactEmailRecipient } from '#worker/audit-log.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type CloudflareEmailClientConfig = {
 	accountId?: string
@@ -103,14 +107,19 @@ async function sendViaCloudflareApi(
 		normalizeApiBaseUrl(config.apiBaseUrl),
 	)
 	const send = () =>
-		fetch(endpoint.toString(), {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${config.apiToken}`,
-				'Content-Type': 'application/json',
-			},
-			body: JSON.stringify(toCloudflareSendBody(message)),
-		})
+		withDeadline(
+			{ label: 'cloudflare_email.send', timeoutMs: outboundTimeoutMs.http },
+			(signal) =>
+				fetch(endpoint.toString(), {
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${config.apiToken}`,
+						'Content-Type': 'application/json',
+					},
+					body: JSON.stringify(toCloudflareSendBody(message)),
+					signal,
+				}),
+		)
 	let response: Response
 	try {
 		response = await send().catch(async (error: unknown) => {

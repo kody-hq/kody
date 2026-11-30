@@ -4,6 +4,7 @@ import {
 	backupR2RetryDelayMs,
 	backupR2RetryMaxAttempts,
 } from '@kody-internal/shared/backup-r2-retry.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 
 export type DrBackupS3Config = {
 	accountId: string
@@ -104,7 +105,13 @@ export function createDrBackupS3Client(
 
 	async function signedFetch(key: string, init?: RequestInit) {
 		const request = await aws.sign(objectUrl(config, key), init)
-		return fetch(request)
+		// One backup object per request, so a large part upload gets a long
+		// ceiling. Each retry attempt gets its own deadline; PUTs are keyed and
+		// conditional, so a timed out attempt that still lands is safe.
+		return await withDeadline(
+			{ label: 'dr_backup.s3_request', timeoutMs: 10 * 60_000 },
+			(signal) => fetch(request, { signal }),
+		)
 	}
 
 	/**

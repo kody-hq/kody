@@ -24,6 +24,10 @@ import {
 	parsePackageEventsDispatchQueueMessage,
 	type PackageEventsDispatchQueueMessage,
 } from './dispatch-queue-producer.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const packageEventsDispatchRetryDelaySeconds = 30
 /** Matches this consumer's `max_retries` in wrangler.jsonc. */
@@ -281,13 +285,20 @@ async function deferPackageEvent(
 	const deferrals = message.deferrals ?? 0
 	const priorAttempts = failedAttempts(queueMessage, message)
 	try {
-		await env.PACKAGE_EVENTS_DISPATCH_QUEUE.send(
+		await withDeadline(
 			{
-				...message,
-				deferrals: deferrals + 1,
-				...(priorAttempts > 0 ? { priorAttempts } : {}),
-			} satisfies PackageEventsDispatchQueueMessage,
-			{ delaySeconds: ownerCapDeferralDelaySeconds(deferrals) },
+				label: 'package_events_dispatch_queue.send',
+				timeoutMs: outboundTimeoutMs.queue,
+			},
+			() =>
+				env.PACKAGE_EVENTS_DISPATCH_QUEUE.send(
+					{
+						...message,
+						deferrals: deferrals + 1,
+						...(priorAttempts > 0 ? { priorAttempts } : {}),
+					} satisfies PackageEventsDispatchQueueMessage,
+					{ delaySeconds: ownerCapDeferralDelaySeconds(deferrals) },
+				),
 		)
 		queueMessage.ack()
 	} catch (error) {

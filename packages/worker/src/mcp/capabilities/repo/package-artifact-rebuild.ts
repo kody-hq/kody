@@ -35,6 +35,10 @@ import {
 	isTransientDurableObjectResetError,
 } from '#worker/durable-object-reset-retry.ts'
 import { isUserCodeError, UserCodeError } from '#worker/user-code-error.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Same-session rebuild RPCs hit one Durable Object, which serializes
@@ -330,13 +334,20 @@ export async function countUnbuiltPublishedPackageArtifactTargets(input: {
 	userId: OwnerId
 	publishedCommit: string
 }) {
-	const targets = await repoSessionRpc(
-		input.env,
-		input.rpcSessionId,
-	).listPublishedPackageArtifactTargets({
-		sourceId: input.sourceId,
-		userId: input.userId,
-	})
+	const targets = await withDeadline(
+		{
+			label: 'repo_session.list_published_package_artifact_targets',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			repoSessionRpc(
+				input.env,
+				input.rpcSessionId,
+			).listPublishedPackageArtifactTargets({
+				sourceId: input.sourceId,
+				userId: input.userId,
+			}),
+	)
 	const loadedByIdentity = await loadPublishedBundleArtifactsForPackageTargets({
 		env: input.env,
 		userId: input.userId,
@@ -427,14 +438,21 @@ async function rebuildPublishedPackageArtifactsOnSession(input: {
 
 		const settled = await Promise.allSettled(
 			targetChunk.map(async (target) => {
-				await session.rebuildPublishedPackageArtifact({
-					sessionId: input.repoSessionId,
-					sourceId: input.sourceId,
-					userId: input.userId,
-					publishedCommit: input.publishedCommit,
-					target,
-					baseUrl: input.baseUrl,
-				})
+				await withDeadline(
+					{
+						label: 'session.rebuild_published_package_artifact',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() =>
+						session.rebuildPublishedPackageArtifact({
+							sessionId: input.repoSessionId,
+							sourceId: input.sourceId,
+							userId: input.userId,
+							publishedCommit: input.publishedCommit,
+							target,
+							baseUrl: input.baseUrl,
+						}),
+				)
 				return target
 			}),
 		)
@@ -549,12 +567,19 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 
 	let stagingKey: string
 	try {
-		;({ stagingKey } = await session.stagePublishedPackageArtifactRebuild({
-			sessionId: input.repoSessionId,
-			sourceId: input.sourceId,
-			userId: input.userId,
-			publishedCommit: input.publishedCommit,
-		}))
+		;({ stagingKey } = await withDeadline(
+			{
+				label: 'session.stage_published_package_artifact_rebuild',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				session.stagePublishedPackageArtifactRebuild({
+					sessionId: input.repoSessionId,
+					sourceId: input.sourceId,
+					userId: input.userId,
+					publishedCommit: input.publishedCommit,
+				}),
+		))
 	} catch (error) {
 		throwRebuildFailure({
 			sourceId: input.sourceId,
@@ -662,26 +687,42 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 }): Promise<RebuildPublishedPackageArtifactsResult> {
 	if (input.uploadedBuild) {
 		const diagnosticsId = crypto.randomUUID()
-		const persisted = await repoSessionRpc(input.env, input.rpcSessionId)
-			.persistUploadedPublishBuild({
-				...(input.repoSessionId ? { sessionId: input.repoSessionId } : {}),
-				sourceId: input.sourceId,
-				userId: input.userId,
-				publishedCommit: input.publishedCommit,
-				buildId: input.uploadedBuild.buildId,
-				baseUrl: input.baseUrl,
-				diagnosticsId,
+		const persisted = await withDeadline(
+			{
+				label: 'repo_session.persist_uploaded_publish_build',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				repoSessionRpc(
+					input.env,
+					input.rpcSessionId,
+				).persistUploadedPublishBuild({
+					...(input.repoSessionId ? { sessionId: input.repoSessionId } : {}),
+					sourceId: input.sourceId,
+					userId: input.userId,
+					publishedCommit: input.publishedCommit,
+					buildId: input.uploadedBuild!.buildId,
+					baseUrl: input.baseUrl,
+					diagnosticsId,
+				}),
+		).catch(async (error: unknown) => {
+			if (!isDurableObjectIsolateResourceLimitResetError(error)) throw error
+			// A reset breaks the original stub. Read the checkpoint on a fresh one.
+			const sizes = await withDeadline(
+				{
+					label: 'repo_session.get_linked_publish_artifact_sizes',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					repoSessionRpc(
+						input.env,
+						input.rpcSessionId,
+					).getLinkedPublishArtifactSizes(diagnosticsId),
+			).catch(() => null)
+			throw new Error(uploadedBuildPersistLimitMessage(sizes), {
+				cause: error,
 			})
-			.catch(async (error: unknown) => {
-				if (!isDurableObjectIsolateResourceLimitResetError(error)) throw error
-				// A reset breaks the original stub. Read the checkpoint on a fresh one.
-				const sizes = await repoSessionRpc(input.env, input.rpcSessionId)
-					.getLinkedPublishArtifactSizes(diagnosticsId)
-					.catch(() => null)
-				throw new Error(uploadedBuildPersistLimitMessage(sizes), {
-					cause: error,
-				})
-			})
+		})
 		if (!persisted.ok) throw new UserCodeError(persisted.message)
 		// Every target is written: the commit is complete enough to serve.
 		await advanceServingCommit({

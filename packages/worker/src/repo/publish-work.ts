@@ -51,6 +51,10 @@ import {
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow } from './types.ts'
 import type { PackageAppProfileReconcileResult } from '#worker/package-runtime/package-app-profile-publish.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Heavy publish work (checks, credential scans and stamps, credential-needs
@@ -866,8 +870,12 @@ export function createIsolatedPublishWorkRunner(
 			const stubId = freshStubId(request.userId, request.op)
 			const stub = stubFor(stubId)
 			try {
-				return (await stub.runIsolatedPublishWork(
-					request,
+				return (await withDeadline(
+					{
+						label: 'stub.run_isolated_publish_work',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedPublishWork(request),
 				)) as PublishWorkResult<typeof request.op>
 			} catch (error) {
 				if (!isResourceLimitReset(error)) throw error
@@ -909,7 +917,13 @@ export function createIsolatedPublishWorkRunner(
 		async cloneExternalRef(request) {
 			const stub = freshStub(request.userId, 'clone')
 			try {
-				return await stub.runIsolatedExternalRefClone(request)
+				return await withDeadline(
+					{
+						label: 'stub.run_isolated_external_ref_clone',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedExternalRefClone(request),
+				)
 			} catch (error) {
 				if (!isResourceLimitReset(error)) throw error
 				throw new Error(

@@ -170,6 +170,10 @@ import {
 	firstCapabilityDispatchWarnTag,
 	shouldWarnFirstCapabilityDispatch,
 } from './first-capability-dispatch.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Wall-clock budget for ad-hoc execute `prepareKodyGraphFiles` + esbuild
@@ -1549,9 +1553,17 @@ export async function runBundledModuleWithRegistry(
 		if (routed.kind === 'done' && routed.deferred && routing.needsResult) {
 			// A retried step must not run alongside the attempt it replaces.
 			if (routed.deferred.contextId) {
-				await sessionStub(env, routed.deferred.contextId)
-					.cancel({ runId: routed.deferred.runId, reason: 'caller_cancelled' })
-					.catch(() => undefined)
+				await withDeadline(
+					{
+						label: 'session.cancel',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						sessionStub(env, routed.deferred!.contextId!).cancel({
+							runId: routed.deferred!.runId,
+							reason: 'caller_cancelled',
+						}),
+				).catch(() => undefined)
 			}
 			const message = `${routed.deferred.context} did not finish this workflow step in time, so the step failed. The context run ${routed.deferred.runId} continues in run history (execution_context_result_pending).`
 			await finishObservedRun({

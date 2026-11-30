@@ -63,6 +63,8 @@ const DB_RECEIVER_PATTERN = /db$/i
  */
 const IN_PROCESS_FETCH_RECEIVER_PATTERN =
 	/^(?:ASSETS|assets|oauthProvider|handler|entrypoint)$|(?:Handler|Entrypoint)$/
+/** `ctx.exports`, `workerExports`, `loopbackExports`. */
+const LOOPBACK_EXPORTS_PATTERN = /^exports$|Exports$/
 /** Call kinds `require-outbound-deadline` reports; see its description. */
 const DEADLINE_CALL_KINDS = new Set([
 	'fetch',
@@ -242,7 +244,30 @@ function isRpcFactoryCall(expression) {
 	)
 }
 
-function hasSignalProperty(expression) {
+/** `ctx.exports.KodyFetchGateway({ props })`: a loopback entrypoint in this Worker. */
+function isLoopbackExportCall(expression) {
+	if (expression?.type !== 'CallExpression') return false
+	const callee = expression.callee
+	if (callee.type !== 'MemberExpression') return false
+	const owner = receiverName(callee.object)
+	return Boolean(owner && LOOPBACK_EXPORTS_PATTERN.test(owner))
+}
+
+/** Strips `as`, `satisfies` and `!` wrappers from an expression. */
+function unwrapTypeAssertion(expression) {
+	let current = expression
+	while (
+		current?.type === 'TSAsExpression' ||
+		current?.type === 'TSSatisfiesExpression' ||
+		current?.type === 'TSNonNullExpression'
+	) {
+		current = current.expression
+	}
+	return current
+}
+
+function hasSignalProperty(node) {
+	const expression = unwrapTypeAssertion(node)
 	return (
 		expression?.type === 'ObjectExpression' &&
 		expression.properties.some(
@@ -307,9 +332,10 @@ function ioCallKind(call, outboundNames = new Set()) {
 		return null
 	}
 	const method = propertyName(callee)
-	if (!method) return null
+	if (!method || PROMISE_CHAIN_METHODS.has(method)) return null
 	if (method === 'fetch') {
-		if (callee.object.type === 'Super') return 'forward'
+		if (callee.object.type === 'Super' || isLoopbackExportCall(callee.object))
+			return 'forward'
 		const receiver = receiverName(callee.object)
 		if (receiver && IN_PROCESS_FETCH_RECEIVER_PATTERN.test(receiver))
 			return 'forward'
@@ -474,13 +500,14 @@ function handlerHandlesError(handler) {
  *   `this.storage`): it runs inside the object, not over the network.
  * - `*Rpc(...)` factory calls: they build a stub. The method call on the
  *   result (or on a name bound from it) is reported instead.
- * - `fetch(url, { signal })`, `fetch(url, init)` with `const init = { signal }`,
- *   and `fetch(request)` with `const request = new Request(url, { signal })`:
- *   the call already has a cancel path.
+ * - `fetch(url, { signal })`, `fetch(url, init)` with `init = { signal }`, and
+ *   `fetch(request)` with `request = new Request(url, { signal })` (declared
+ *   or assigned): the call already has a cancel path.
  * - In-process forwarding: `env.ASSETS.fetch`, `assets.fetch`,
- *   `oauthProvider.fetch`, `super.fetch`, and `handler.fetch` or
- *   `entrypoint.fetch` (also `*Handler` and `*Entrypoint`) inside the same
- *   Worker.
+ *   `oauthProvider.fetch`, `super.fetch`, `handler.fetch` or
+ *   `entrypoint.fetch` (also `*Handler` and `*Entrypoint`), and `.fetch` on a
+ *   loopback entrypoint (`ctx.exports.X(...)`, `workerExports.X(...)`) inside
+ *   the same Worker.
  */
 export const requireOutboundDeadlineRule = {
 	meta: {
@@ -513,6 +540,14 @@ export const requireOutboundDeadlineRule = {
 				if (stub) outboundNames.add(stub)
 				const carrier = signaledBinding(node)
 				if (carrier) signaled.add(carrier)
+			},
+			AssignmentExpression(node) {
+				if (
+					node.left.type === 'Identifier' &&
+					(isSignaledRequest(node.right) || hasSignalProperty(node.right))
+				) {
+					signaled.add(node.left.name)
+				}
 			},
 			CallExpression(node) {
 				const kind = ioCallKind(node, outboundNames)

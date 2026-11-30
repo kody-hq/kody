@@ -37,6 +37,10 @@ import type {
 	EmailMessageRecord,
 	ParsedInboundEmail,
 } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export { RetryableInboundStorageError }
 
@@ -54,7 +58,10 @@ export async function loadRawMime(input: {
 }): Promise<string | null> {
 	const key = input.message.rawMimeKey
 	if (!key) return null
-	const object = await input.blobs.get(key)
+	const object = await withDeadline(
+		{ label: 'blobs.get', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.blobs.get(key),
+	)
 	if (!object) return null
 	return await object.text()
 }
@@ -71,16 +78,21 @@ export async function getEmailMessageWithAttachmentsById(input: {
 					db: input.db,
 					messageId: input.messageId,
 				})
-			: await mailboxRpc({
-					env: input.env,
-					userId: input.userId,
-				})
-					.getMessage({ messageId: input.messageId })
-					.then((record) =>
-						record
-							? mailboxMessageToEmailMessageRecord(record, input.userId)
-							: null,
-					)
+			: await withDeadline(
+					{
+						label: 'mailbox.get_message',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						mailboxRpc({
+							env: input.env,
+							userId: input.userId,
+						}).getMessage({ messageId: input.messageId }),
+				).then((record) =>
+					record
+						? mailboxMessageToEmailMessageRecord(record, input.userId)
+						: null,
+				)
 	if (!message) return null
 	const attachments =
 		input.userId === systemEmailOwnerId
@@ -88,12 +100,17 @@ export async function getEmailMessageWithAttachmentsById(input: {
 					db: input.db,
 					messageId: message.id,
 				})
-			: await mailboxRpc({
-					env: input.env,
-					userId: input.userId,
-				})
-					.listAttachmentsForMessage({ messageId: message.id })
-					.then((records) => records.map((record) => ({ ...record })))
+			: await withDeadline(
+					{
+						label: 'mailbox.list_attachments_for_message',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						mailboxRpc({
+							env: input.env,
+							userId: input.userId,
+						}).listAttachmentsForMessage({ messageId: message.id }),
+				).then((records) => records.map((record) => ({ ...record })))
 	return {
 		message,
 		attachments,
@@ -284,7 +301,10 @@ export async function loadEmailAttachmentContent(input: {
 	// dedicated R2 object instead of inside raw MIME.
 	if (attachment.storageKind === 'external') {
 		const object = attachment.storageKey
-			? await input.blobs.get(attachment.storageKey)
+			? await withDeadline(
+					{ label: 'blobs.get', timeoutMs: outboundTimeoutMs.r2 },
+					() => input.blobs.get(attachment.storageKey!),
+				)
 			: null
 		if (!object) {
 			return { ...attachment, content: null, contentBase64: null }
@@ -359,12 +379,17 @@ export async function getEmailAttachmentById(input: {
 					db: input.db,
 					attachmentId: input.attachmentId,
 				})
-			: await mailboxRpc({
-					env: input.env,
-					userId: input.userId,
-				})
-					.getAttachment({ attachmentId: input.attachmentId })
-					.then((record) => (record ? { ...record } : null))
+			: await withDeadline(
+					{
+						label: 'mailbox.get_attachment',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						mailboxRpc({
+							env: input.env,
+							userId: input.userId,
+						}).getAttachment({ attachmentId: input.attachmentId }),
+				).then((record) => (record ? { ...record } : null))
 	if (!attachment) return null
 	const message =
 		input.userId === systemEmailOwnerId
@@ -372,16 +397,21 @@ export async function getEmailAttachmentById(input: {
 					db: input.db,
 					messageId: attachment.messageId,
 				})
-			: await mailboxRpc({
-					env: input.env,
-					userId: input.userId,
-				})
-					.getMessage({ messageId: attachment.messageId })
-					.then((record) =>
-						record
-							? mailboxMessageToEmailMessageRecord(record, input.userId)
-							: null,
-					)
+			: await withDeadline(
+					{
+						label: 'mailbox.get_message',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						mailboxRpc({
+							env: input.env,
+							userId: input.userId,
+						}).getMessage({ messageId: attachment.messageId }),
+				).then((record) =>
+					record
+						? mailboxMessageToEmailMessageRecord(record, input.userId)
+						: null,
+				)
 	return loadEmailAttachmentContent({
 		blobs: input.blobs,
 		attachment,
@@ -438,20 +468,27 @@ export async function recordBoundedEmailRejectionEvent(input: {
 	}
 	const nowIsoString = now.toISOString()
 	const day = isoTimestampDayKey(nowIsoString)
-	const result = await mailboxRpc({
-		env: input.env,
-		userId: input.userId,
-	}).recordBoundedRejection({
-		ownerId: input.userId,
-		inboxId: input.inboxId,
-		recipient: input.recipient,
-		reason: input.reason,
-		phase: input.phase,
-		day,
-		now: nowIsoString,
-		detailLimit: maxDetailedEmailRejectionEventsPerDay,
-		detailEventId: crypto.randomUUID(),
-	})
+	const result = await withDeadline(
+		{
+			label: 'mailbox.record_bounded_rejection',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.userId,
+			}).recordBoundedRejection({
+				ownerId: input.userId,
+				inboxId: input.inboxId,
+				recipient: input.recipient,
+				reason: input.reason,
+				phase: input.phase,
+				day,
+				now: nowIsoString,
+				detailLimit: maxDetailedEmailRejectionEventsPerDay,
+				detailEventId: crypto.randomUUID(),
+			}),
+	)
 	return result.count
 }
 
@@ -488,23 +525,30 @@ export async function setEmailMessageClassification(input: {
 		db: input.db,
 		ownerId: input.userId,
 	})
-	const result = await mailboxRpc({
-		env: input.env,
-		userId: input.userId,
-	}).setMessageClassification({
-		ownerId: input.userId,
-		messageId: input.messageId,
-		...(input.classification === undefined
-			? {}
-			: {
-					classification: input.classification,
-					classificationReason: input.classificationReason ?? null,
-				}),
-		...(input.archived === undefined
-			? {}
-			: { archivedAt: input.archived ? now : null }),
-		updatedAt: now,
-	})
+	const result = await withDeadline(
+		{
+			label: 'mailbox.set_message_classification',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.userId,
+			}).setMessageClassification({
+				ownerId: input.userId,
+				messageId: input.messageId,
+				...(input.classification === undefined
+					? {}
+					: {
+							classification: input.classification,
+							classificationReason: input.classificationReason ?? null,
+						}),
+				...(input.archived === undefined
+					? {}
+					: { archivedAt: input.archived ? now : null }),
+				updatedAt: now,
+			}),
+	)
 	return result.status === 'accepted'
 }
 
@@ -528,13 +572,20 @@ export async function deleteEmailMessage(input: {
 		db: input.db,
 		ownerId: input.userId,
 	})
-	const result = await mailboxRpc({
-		env: input.env,
-		userId: input.userId,
-	}).deleteMessageWithBlobs({
-		ownerId: input.userId,
-		messageId: input.messageId,
-	})
+	const result = await withDeadline(
+		{
+			label: 'mailbox.delete_message_with_blobs',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.userId,
+			}).deleteMessageWithBlobs({
+				ownerId: input.userId,
+				messageId: input.messageId,
+			}),
+	)
 	if (result.status === 'missing') {
 		return false
 	}
@@ -572,7 +623,13 @@ export async function recordProviderEmailDeliveryEvent(input: {
 		ownerId: index.userId,
 	})
 	const mailbox = mailboxRpc({ env: input.env, userId: index.userId })
-	const current = await mailbox.getMessage({ messageId: index.messageId })
+	const current = await withDeadline(
+		{
+			label: 'mailbox.get_message',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => mailbox.getMessage({ messageId: index.messageId }),
+	)
 	if (!current || current.direction !== 'outbound') {
 		return { outcome: 'unmatched' as const, message: null }
 	}
@@ -589,9 +646,16 @@ export async function recordProviderEmailDeliveryEvent(input: {
 		})
 	}
 	const message = mailboxMessageToEmailMessageRecord(current, index.userId)
-	const existing = await mailbox.getDeliveryEventByProviderEventId({
-		providerEventId: input.providerEventId,
-	})
+	const existing = await withDeadline(
+		{
+			label: 'mailbox.get_delivery_event_by_provider_event_id',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailbox.getDeliveryEventByProviderEventId({
+				providerEventId: input.providerEventId,
+			}),
+	)
 	if (existing) {
 		const duplicateIsCurrent =
 			existing.eventType === input.deliveryStatus &&
@@ -603,54 +667,61 @@ export async function recordProviderEmailDeliveryEvent(input: {
 	}
 	const eventId = crypto.randomUUID()
 	const updatedAt = nowIso()
-	const write = await mailbox.upsertDeliveryEvent({
-		ownerId: index.userId,
-		event: {
-			id: eventId,
-			messageId: index.messageId,
-			inboxId: index.inboxId,
-			eventType: input.deliveryStatus,
-			provider: 'cloudflare-email',
-			providerMessageId: input.providerMessageId,
-			providerEventId: input.providerEventId,
-			detailJson: JSON.stringify(input.detail),
-			needsEffectReconcile: false,
-			state: null,
-			fingerprint: null,
-			storageLease: null,
-			storageLeaseAt: null,
-			cleanupLease: null,
-			cleanupLeaseAt: null,
-			cleanupRetryAt: null,
-			expectedAttachmentCount: null,
-			finalizationToken: null,
-			reconcileAfter: null,
-			dedupeExpiresAt: null,
-			usageEffectRecordedAt: null,
-			usageEffectSuppressedAt: null,
-			usageStartedAt: null,
-			usageMonth: null,
-			usageBytes: null,
-			usageDurationMs: null,
-			usageEffectRetryAt: null,
-			usageEffectLease: null,
-			usageEffectLeaseAt: null,
-			subscriptionEffectState: null,
-			subscriptionEffectLease: null,
-			subscriptionEffectLeaseAt: null,
-			subscriptionEffectRetryAt: null,
-			subscriptionEffectAttemptCount: null,
-			subscriptionEffectDeadLetterAt: null,
-			subscriptionEffectLastError: null,
-			createdAt: input.eventTimestamp,
-			updatedAt,
+	const write = await withDeadline(
+		{
+			label: 'mailbox.upsert_delivery_event',
+			timeoutMs: outboundTimeoutMs.durableObject,
 		},
-		latestDeliveryStatus: {
-			messageId: index.messageId,
-			deliveryStatus: input.deliveryStatus,
-			deliveryStatusAt: input.eventTimestamp,
-		},
-	})
+		() =>
+			mailbox.upsertDeliveryEvent({
+				ownerId: index.userId,
+				event: {
+					id: eventId,
+					messageId: index.messageId,
+					inboxId: index.inboxId,
+					eventType: input.deliveryStatus,
+					provider: 'cloudflare-email',
+					providerMessageId: input.providerMessageId,
+					providerEventId: input.providerEventId,
+					detailJson: JSON.stringify(input.detail),
+					needsEffectReconcile: false,
+					state: null,
+					fingerprint: null,
+					storageLease: null,
+					storageLeaseAt: null,
+					cleanupLease: null,
+					cleanupLeaseAt: null,
+					cleanupRetryAt: null,
+					expectedAttachmentCount: null,
+					finalizationToken: null,
+					reconcileAfter: null,
+					dedupeExpiresAt: null,
+					usageEffectRecordedAt: null,
+					usageEffectSuppressedAt: null,
+					usageStartedAt: null,
+					usageMonth: null,
+					usageBytes: null,
+					usageDurationMs: null,
+					usageEffectRetryAt: null,
+					usageEffectLease: null,
+					usageEffectLeaseAt: null,
+					subscriptionEffectState: null,
+					subscriptionEffectLease: null,
+					subscriptionEffectLeaseAt: null,
+					subscriptionEffectRetryAt: null,
+					subscriptionEffectAttemptCount: null,
+					subscriptionEffectDeadLetterAt: null,
+					subscriptionEffectLastError: null,
+					createdAt: input.eventTimestamp,
+					updatedAt,
+				},
+				latestDeliveryStatus: {
+					messageId: index.messageId,
+					deliveryStatus: input.deliveryStatus,
+					deliveryStatusAt: input.eventTimestamp,
+				},
+			}),
+	)
 	if (!write.inserted) {
 		return { outcome: 'duplicate' as const, message }
 	}
@@ -666,9 +737,16 @@ export async function recordProviderEmailDeliveryEvent(input: {
 		return { outcome: 'stale' as const, message }
 	}
 
-	const updatedMessageRecord = await mailbox.getMessage({
-		messageId: index.messageId,
-	})
+	const updatedMessageRecord = await withDeadline(
+		{
+			label: 'mailbox.get_message',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailbox.getMessage({
+				messageId: index.messageId,
+			}),
+	)
 	const updatedMessage = updatedMessageRecord
 		? mailboxMessageToEmailMessageRecord(updatedMessageRecord, index.userId)
 		: null

@@ -3,6 +3,10 @@ import { packageReadmeImageMaxBytes } from '#universal/package-readme-images.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { readArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const packageReadmeAssetCacheControl = 'public, max-age=3600'
 export const packageReadmeAssetPrivateCacheControl = 'private, no-store'
@@ -119,12 +123,19 @@ export async function loadPackageReadmeAssetBytes(input: {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (source?.repo_id) {
 		try {
-			const bytes = await readArtifactFileAtCommit({
-				env: input.env,
-				repoId: source.repo_id,
-				commit: input.commit,
-				filePath: input.relativePath,
-			})
+			const bytes = await withDeadline(
+				{
+					label: 'artifacts.read_file_at_commit',
+					timeoutMs: outboundTimeoutMs.git,
+				},
+				() =>
+					readArtifactFileAtCommit({
+						env: input.env,
+						repoId: source.repo_id,
+						commit: input.commit,
+						filePath: input.relativePath,
+					}),
+			)
 			if (bytes) return bytes
 		} catch (error) {
 			console.error(

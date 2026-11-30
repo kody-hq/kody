@@ -71,6 +71,10 @@ import {
 	shouldRunDrExportCatchUpCron,
 	shouldRunDrExportCron,
 } from '#worker/dr/exporter-schedule.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export {
 	drExportCatchUpLookbackDays,
@@ -973,13 +977,20 @@ async function exportMailboxPhase(input: {
 		dumpKey: stagingMailboxDumpKey,
 		dumpPartKey: stagingMailboxDumpPartKey,
 		async fetchPage(ownerId, startAfter) {
-			const page = await mailboxRpc({
-				env: input.env,
-				userId: ownerId,
-			}).exportMailbox({
-				pageSize: ownerExportPageSize,
-				startAfter,
-			})
+			const page = await withDeadline(
+				{
+					label: 'mailbox.export_mailbox',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					mailboxRpc({
+						env: input.env,
+						userId: ownerId,
+					}).exportMailbox({
+						pageSize: ownerExportPageSize,
+						startAfter,
+					}),
+			)
 			return { ...page, entries: page.rows }
 		},
 		onDumpCompleted: () => {
@@ -1011,13 +1022,20 @@ async function exportRunLogPhase(input: {
 		dumpKey: stagingRunLogDumpKey,
 		dumpPartKey: stagingRunLogDumpPartKey,
 		async fetchPage(ownerId, startAfter) {
-			const page = await runLogRpc({
-				env: input.env,
-				userId: ownerId,
-			}).exportRuns({
-				pageSize: ownerExportPageSize,
-				startAfter,
-			})
+			const page = await withDeadline(
+				{
+					label: 'run_log.export_runs',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					runLogRpc({
+						env: input.env,
+						userId: ownerId,
+					}).exportRuns({
+						pageSize: ownerExportPageSize,
+						startAfter,
+					}),
+			)
 			return {
 				entries: runLogDumpEntries(page),
 				nextStartAfter: page.nextStartAfter,
@@ -1075,15 +1093,22 @@ async function exportStoragePhase(input: {
 		item: StorageInventoryEntry,
 		startAfter: string | null,
 	): Promise<StoragePage> =>
-		await storageRunnerRpc({
-			env,
-			userId: item.userId,
-			storageId: item.storageId,
-		}).exportStorage({
-			pageSize: storageExportPageSize,
-			startAfter,
-			maxBytes: drExportStoragePageMaxBytes,
-		})
+		await withDeadline(
+			{
+				label: 'storage_runner.export_storage',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				storageRunnerRpc({
+					env,
+					userId: item.userId,
+					storageId: item.storageId,
+				}).exportStorage({
+					pageSize: storageExportPageSize,
+					startAfter,
+					maxBytes: drExportStoragePageMaxBytes,
+				}),
+		)
 
 	const nextIdentity = () => {
 		const partial = progress.storagePartialIdentity
@@ -1402,10 +1427,14 @@ async function exportR2Phase(input: {
 			})
 			for (;;) {
 				if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
-				const listed = await bucket.list({
-					cursor: progress.r2ListCursor ?? undefined,
-					limit: 100,
-				})
+				const listed = await withDeadline(
+					{ label: 'bucket.list', timeoutMs: outboundTimeoutMs.r2 },
+					() =>
+						bucket.list({
+							cursor: progress.r2ListCursor ?? undefined,
+							limit: 100,
+						}),
+				)
 				// Finish the whole list page before checking the tick budget.
 				// Persisting mid-page without advancing r2ListCursor would replay
 				// its index lines. List pages are bounded (≤100).
@@ -1438,7 +1467,10 @@ async function exportR2Phase(input: {
 						input.counts.r2ObjectsProcessed += 1
 						continue
 					}
-					const body = await bucket.get(object.key)
+					const body = await withDeadline(
+						{ label: 'bucket.get', timeoutMs: outboundTimeoutMs.r2 },
+						() => bucket.get(object.key),
+					)
 					if (!body) {
 						progress.warnings.push(
 							`Missing ${label} object during export: ${object.key}`,

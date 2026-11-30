@@ -89,6 +89,7 @@ import {
 	webhookRateLimitConfigFor,
 	webhookSyncInvocationTimeoutMs,
 } from './types.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 
 function decodePathComponent(value: string) {
 	try {
@@ -384,25 +385,6 @@ async function readBodyWithCap(
 		}
 	}
 	return { ok: true, bytes: read.bytes }
-}
-
-async function runWithTimeout<T>(
-	promise: Promise<T>,
-	timeoutMs: number,
-): Promise<T> {
-	let timeoutId: ReturnType<typeof setTimeout> | undefined
-	try {
-		return await Promise.race([
-			promise,
-			new Promise<T>((_resolve, reject) => {
-				timeoutId = setTimeout(() => {
-					reject(new Error('Webhook sync invocation timed out.'))
-				}, timeoutMs)
-			}),
-		])
-	} finally {
-		if (timeoutId !== undefined) clearTimeout(timeoutId)
-	}
 }
 
 function methodNotAllowedResponse(allow: string) {
@@ -1130,20 +1112,24 @@ export async function handleWebhookIngressRequest(
 			endpoint: liveEndpoint,
 			secretMatch,
 		})
-		const response = await runWithTimeout(
-			dispatchWebhookInvocation({
-				env,
-				baseUrl,
-				endpoint: liveEndpoint,
-				packageKodyId: savedPackage.kodyId,
-				exportName: declared.exportName,
-				params: exportParams,
-				idempotencyKey,
-				claimOwner: deliveryId,
-				...(idempotencyParamsHash ? { idempotencyParamsHash } : {}),
-				...(idempotencyHashParams ? { idempotencyHashParams } : {}),
-			}),
-			webhookSyncInvocationTimeoutMs,
+		const response = await withDeadline(
+			{
+				label: 'webhook.sync_invocation',
+				timeoutMs: webhookSyncInvocationTimeoutMs,
+			},
+			() =>
+				dispatchWebhookInvocation({
+					env,
+					baseUrl,
+					endpoint: liveEndpoint,
+					packageKodyId: savedPackage.kodyId,
+					exportName: declared.exportName,
+					params: exportParams,
+					idempotencyKey,
+					claimOwner: deliveryId,
+					...(idempotencyParamsHash ? { idempotencyParamsHash } : {}),
+					...(idempotencyHashParams ? { idempotencyHashParams } : {}),
+				}),
 		)
 		if (response.status === 409) {
 			await recordWebhookDelivery({

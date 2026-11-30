@@ -74,6 +74,10 @@ import {
 	type ScheduledLaneMessage,
 	type ScheduledLaneName,
 } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Execute one platform scheduled lane in the main worker. The cron trigger
@@ -140,7 +144,13 @@ export async function runScheduledLane(input: {
 		case 'oauth_purge_expired': {
 			const id = input.env.OAUTH_PURGE_COORDINATOR.idFromName('global')
 			const stub = input.env.OAUTH_PURGE_COORDINATOR.get(id)
-			return stub.run({ scheduledAt: input.scheduledAt.getTime() })
+			return withDeadline(
+				{
+					label: 'stub.run',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() => stub.run({ scheduledAt: input.scheduledAt.getTime() }),
+			)
 		}
 		case 'org_audit_outbox':
 			return drainOrgAuditOutbox({

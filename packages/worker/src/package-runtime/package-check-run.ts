@@ -31,6 +31,10 @@ import {
 } from '#worker/repo/repo-checks-failed-error.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import type { WorkflowProjectionProgress } from '#worker/run-records/workflow-projection.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export {
 	durablePackageCheckWorkflowCode,
@@ -184,15 +188,22 @@ export async function runPackageCheckWorkflow(input: {
 	}
 	const finish = async (result: Omit<PackageCheckRunResult, 'kind'>) =>
 		await step('store check result', async () => {
-			await bucket.put(
-				packageRunResultKey(userId, input.workflowId),
-				JSON.stringify({
-					kind: 'packageCheck',
-					...result,
-				} satisfies PackageCheckRunResult),
-				{ httpMetadata: { contentType: 'application/json' } },
+			await withDeadline(
+				{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
+				() =>
+					bucket.put(
+						packageRunResultKey(userId, input.workflowId),
+						JSON.stringify({
+							kind: 'packageCheck',
+							...result,
+						} satisfies PackageCheckRunResult),
+						{ httpMetadata: { contentType: 'application/json' } },
+					),
 			)
-			await bucket.delete(uploadKey)
+			await withDeadline(
+				{ label: 'bucket.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => bucket.delete(uploadKey),
+			)
 			return {
 				ok: result.ok,
 				package_name: result.package_name,
@@ -207,10 +218,17 @@ export async function runPackageCheckWorkflow(input: {
 				`package-check-prepare-${userId}-${crypto.randomUUID()}`,
 			),
 		) as unknown as PackageCheckPrepareStub
-		return await stub.runIsolatedPackageCheckPrepare({
-			userId,
-			uploadId: params.upload_id,
-		})
+		return await withDeadline(
+			{
+				label: 'stub.run_isolated_package_check_prepare',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				stub.runIsolatedPackageCheckPrepare({
+					userId,
+					uploadId: params.upload_id,
+				}),
+		)
 	})
 	if (!prepared.ok) {
 		return await finish({

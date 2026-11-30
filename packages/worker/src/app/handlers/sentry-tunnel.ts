@@ -1,5 +1,9 @@
 import { checkSentryTunnelRateLimit } from '#app/rate-limit.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Same-origin Sentry tunnel for the browser SDK.
@@ -102,11 +106,16 @@ export function createSentryTunnelHandler(appEnv: SentryTunnelEnv) {
 		}
 
 		try {
-			const upstream = await fetch(ingestUrl, {
-				method: 'POST',
-				headers: { 'content-type': 'application/x-sentry-envelope' },
-				body,
-			})
+			const upstream = await withDeadline(
+				{ label: 'sentry.forward_envelope', timeoutMs: outboundTimeoutMs.http },
+				(signal) =>
+					fetch(ingestUrl, {
+						method: 'POST',
+						headers: { 'content-type': 'application/x-sentry-envelope' },
+						body,
+						signal,
+					}),
+			)
 			return new Response(null, { status: upstream.ok ? 200 : 502 })
 		} catch (error) {
 			console.warn('sentry-tunnel-forward-failed', error)

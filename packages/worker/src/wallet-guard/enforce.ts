@@ -27,6 +27,10 @@ import {
 	type WalletGuardScope,
 	type WalletGuardWindow,
 } from '#universal/wallet-guards.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export class WalletGuardLimitError extends Error {
 	readonly details: WalletGuardLimitErrorDetails
@@ -221,14 +225,21 @@ export async function enforceWalletGuard(
 	if (!prepared) return
 	let admission: WalletGuardAdmission
 	try {
-		admission = await userMeterRpc({
-			env: input.env,
-			userId: input.ownerId,
-		}).admitWalletGuard({
-			nowMs: (input.now ?? new Date()).getTime(),
-			checks: prepared.checks,
-			...(input.mode ? { mode: input.mode } : {}),
-		})
+		admission = await withDeadline(
+			{
+				label: 'user_meter.admit_wallet_guard',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				userMeterRpc({
+					env: input.env,
+					userId: input.ownerId,
+				}).admitWalletGuard({
+					nowMs: (input.now ?? new Date()).getTime(),
+					checks: prepared.checks,
+					...(input.mode ? { mode: input.mode } : {}),
+				}),
+		)
 	} catch (error) {
 		reportWalletGuardUnavailable(input, error)
 		return

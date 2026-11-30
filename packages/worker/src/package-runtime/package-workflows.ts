@@ -127,6 +127,10 @@ import {
 	describeDurablePublishState,
 	isDurablePublishWorkflowCode,
 } from './durable-publish-result.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** Persisted on every RunLog workflow projection for this binding. */
 export const dynamicCallableWorkflowsBindingName =
@@ -2705,10 +2709,17 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				// The full answer, refusals included, is read with
 				// packageRunResult: the compact result below drops the manifest,
 				// dependents, and hints, and a refusal fails the run.
-				await this.env.REPO_SESSION_BLOBS.put(
-					packageRunResultKey(payload.userId, instanceId),
-					JSON.stringify({ kind: 'packagePublishExternalPush', result: value }),
-					{ httpMetadata: { contentType: 'application/json' } },
+				await withDeadline(
+					{ label: 'repo_session_blobs.put', timeoutMs: outboundTimeoutMs.r2 },
+					() =>
+						this.env.REPO_SESSION_BLOBS.put(
+							packageRunResultKey(payload.userId, instanceId),
+							JSON.stringify({
+								kind: 'packagePublishExternalPush',
+								result: value,
+							}),
+							{ httpMetadata: { contentType: 'application/json' } },
+						),
 				)
 				const refusal = durablePublishRefusalReason(value)
 				if (refusal) {

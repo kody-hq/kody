@@ -25,6 +25,10 @@ import {
 } from './service.ts'
 import { readShellCommandUse, summarizeShellUse } from './shell-suggestions.ts'
 import { canManageContext, parseGrant, sessionStub } from './store.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** The kinds that can be shared. The shell and host folders stay with the operator. */
 export const shareableMachineCapabilityKinds = ['command', 'lan'] as const
@@ -636,10 +640,17 @@ export async function suggestShellNarrowing(
 			message: `Only ${row.name}'s operator can see what its shell was used for.`,
 		})
 	}
-	const page = await sessionStub(caller.env, row.id).listShellCommands({
-		orgId: caller.orgId,
-		limit: shellSuggestionCommands,
-	})
+	const page = await withDeadline(
+		{
+			label: 'session.list_shell_commands',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			sessionStub(caller.env, row.id).listShellCommands({
+				orgId: caller.orgId,
+				limit: shellSuggestionCommands,
+			}),
+	)
 	const uses = page.rows.flatMap((use) => readShellCommandUse(use) ?? [])
 	const summary = summarizeShellUse(uses)
 	const names = await loadPackageNames(
