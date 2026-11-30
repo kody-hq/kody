@@ -434,10 +434,10 @@ the Effect hunter: a cross-org cache-key leak, a password-reset comparison that
 breaks when two events land in the same millisecond, a check-then-act race on
 usage, and an RPC for "last used" tracking that blocked the request. To be fair
 to the Effect hunter, it found one the main hunter missed: a quota-read failure
-that surfaced as a raw error. The hunters also reported findings that matched no
-planted bug (32 findings from the main hunter and 25 from the Effect hunter in
-all). Those would have fed the skipped operational-quality section, so nobody
-verified them, and they don't count for either side.
+that surfaced as a raw error. The hunters reported 32 and 25 findings in total.
+The ones that matched no planted bug would have fed the skipped
+operational-quality section, so nobody verified them, and they don't count for
+either side.
 
 ### Hidden follow-up specs
 
@@ -717,9 +717,12 @@ Mountain Time.
 
 A quick cast list. Devin's lead session ran the full migration: it wrote the
 plan, the rubric, and the answer key, and every converter, fixer, planter,
-hunter, follow-up writer, and the judge was a fresh child session of it. My own
-assistant agent passed messages between us. In the earlier rounds, each builder,
-hunter, and judge was its own fresh session too.
+hunter, follow-up writer, and the judge was a fresh child session of it. I
+talked to it through my own assistant agent, which relayed my messages and
+didn't write any of the migration code or the rubric. In the main post, "my
+agent" means one of those two: the plan and the weights came from Devin's lead
+session. In the earlier rounds, each builder, hunter, and judge was its own
+fresh session too.
 
 ### The frozen rubric, word for word
 
@@ -769,9 +772,9 @@ all preview flows, and its weighted total >= Promise + lint main's. Otherwise
 close with evidence.
 ```
 
-The hard stops in the plan were Cloudflare's limits (as we understood them then)
-and a 5-minute ceiling on `effect:check`. (The size stop used Cloudflare's old
-limit. See [How runtime cost was measured](#how-runtime-cost-was-measured).)
+The hard stops were Cloudflare's size and startup limits and a 5-minute ceiling
+on `effect:check`. (The size stop used Cloudflare's old limit. See
+[How runtime cost was measured](#how-runtime-cost-was-measured).)
 
 ### How each rubric rule was applied
 
@@ -1344,7 +1347,8 @@ lines with no new bugs, and Effect added 18% gzip on origin and 57% on jobs.
 Everything above this section describes it: the rubric, the planted bugs, the
 hunters, the judge, and the measurements. The Effect tree used exact
 `effect@4.1.7` and `@effect/language-service` 0.87.5. It didn't carry the expert
-setup from rounds 2 to 4 (see [What #5702 didn't do](#what-5702-didn-t-do)).
+setup the earlier rounds used (see
+[What #5702 didn't do](#what-5702-didn-t-do)).
 
 ### Where to inspect it
 
