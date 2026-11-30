@@ -378,7 +378,7 @@ without credential names. `repoPublishSession` and `packageSave` repeat that
 list in their output, and `packagePublishExternalPush` includes the result in
 `checks`. It never fails a check or blocks a publish. The labels are described
 in
-[package codemods](../contributing/package-codemods.md#0010-detect-legacy-credential-patterns).
+[package codemods](../contributing/package-codemod-catalog.md#0010-detect-legacy-credential-patterns).
 When the list is shown, it may end with optional credential types that fit
 placeholders the list did not already cover with a declared slot: a Key with an
 inject for header or query placeholders; an OAuth connection's `credential(key)`

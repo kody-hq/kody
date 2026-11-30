@@ -282,7 +282,8 @@ export async function recordPackageAppPublisher(input: {
 }
 
 /**
- * Clear stale publisher attribution without changing the stored owner pick.
+ * Clear stale publisher attribution. The app then fails closed until a publish
+ * by a known person records a publisher again.
  */
 export async function recordPackageAppPublisherUnknown(input: {
 	db: D1Database
