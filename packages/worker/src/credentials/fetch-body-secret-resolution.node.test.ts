@@ -329,3 +329,31 @@ test('reads a const with a multiline type and fetches after JSX closing tags', (
 		`),
 	).toEqual([2, 3])
 })
+
+test('a ternary fetch still resolves its const init', () => {
+	expect(
+		lines(`
+			const init = { method: 'POST', body: message }
+			export const send = ready ? fetch(url, init) : undefined
+		`),
+	).toEqual([3])
+})
+
+test('a glob in a comment before a regex does not hide later fetches', () => {
+	expect(
+		lines(`
+			const tick = /* serves public/* */ /\`/
+			fetch(url, { body: message })
+		`),
+	).toEqual([3])
+})
+
+test('deeply nested template calls scan in linear time', () => {
+	let nested = 'x'
+	for (let depth = 0; depth < 40; depth += 1) nested = `\`\${f(${nested})}\``
+	const started = performance.now()
+	expect(
+		lines(`const page = ${nested}\nfetch(url, { body: message })`),
+	).toEqual([2])
+	expect(performance.now() - started).toBeLessThan(1_000)
+})

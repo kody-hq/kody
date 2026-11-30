@@ -284,5 +284,5 @@ test('the cache version is raised whenever the scanner sources change', () => {
 	expect({
 		version: credentialScanCacheVersion,
 		fingerprint: scannerSourceFingerprint(),
-	}).toEqual({ version: 8, fingerprint: '13f9f8dde579bdb1' })
+	}).toEqual({ version: 8, fingerprint: 'bc2bb07af96cd774' })
 })

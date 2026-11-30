@@ -114,6 +114,8 @@ function scanCode(
 	let index = start
 	let lastWord = ''
 	let braceDepth = 0
+	let ternaryDepth = 0
+	const openParens: Array<number> = []
 	while (index < source.length) {
 		const char = source[index]!
 		if (isWhitespace(char)) {
@@ -163,12 +165,26 @@ function scanCode(
 			lastWord = word
 			continue
 		}
-		if (
-			char === '(' ||
-			((char === '{' || char === '[') && declarationKeywords.has(lastWord))
-		) {
-			countParameterOrPatternBindings(source, index, scan)
+		if ((char === '{' || char === '[') && declarationKeywords.has(lastWord)) {
+			countPatternBindings(source, index, scan)
 		}
+		if (char === '(') openParens.push(index)
+		if (char === ')') {
+			const open = openParens.pop()
+			const next = skipWhitespaceAndComments(source, index + 1)
+			const follows = source[next]
+			const opensBody =
+				follows === '{' ||
+				source.startsWith('=>', next) ||
+				(follows === ':' && ternaryDepth === 0)
+			if (open != null && opensBody) {
+				countNames(source.slice(open, index), scan)
+			}
+		}
+		if (char === '?' && !'?.:'.includes(source[index + 1] ?? '')) {
+			if (source[index - 1] !== '?') ternaryDepth += 1
+		}
+		if (char === ':' && ternaryDepth > 0) ternaryDepth -= 1
 		if (char === '{') {
 			braceDepth += 1
 			scan.openBraces.push(index)
@@ -195,33 +211,20 @@ function countBinding(scan: ModuleScan, name: string) {
 }
 
 /**
- * Count every name in a destructuring pattern, or in a paren group that ends
- * in `=>`, `{`, or a `:` return type (parameters, plus `if` / `catch`
- * conditions, which only make resolution more cautious).
+ * Count every name in a parameter list or destructuring pattern. `scanCode`
+ * also passes `if (...) {` and similar conditions, which only make resolution
+ * more cautious.
  */
-function countParameterOrPatternBindings(
-	source: string,
-	open: number,
-	scan: ModuleScan,
-) {
-	const char = source[open]!
-	const group = readBalanced(
-		source,
-		open,
-		char,
-		char === '(' ? ')' : char === '{' ? '}' : ']',
-	)
-	if (group == null) return
-	if (char === '(') {
-		const next = skipWhitespaceAndComments(source, group.end)
-		const follows = source[next]
-		if (follows !== '{' && follows !== ':' && !source.startsWith('=>', next)) {
-			return
-		}
-	}
-	for (const name of group.text.match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? []) {
+function countNames(text: string, scan: ModuleScan) {
+	for (const name of text.match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? []) {
 		countBinding(scan, name)
 	}
+}
+
+function countPatternBindings(source: string, open: number, scan: ModuleScan) {
+	const close = source[open] === '{' ? '}' : ']'
+	const group = readBalanced(source, open, source[open]!, close)
+	if (group != null) countNames(group.text, scan)
 }
 
 function recordDeclaration(
@@ -842,8 +845,14 @@ function regexCanStartAt(source: string, index: number): boolean {
 		if (isWhitespace(source[cursor]!)) {
 			cursor -= 1
 		} else if (source[cursor] === '/' && source[cursor - 1] === '*') {
-			const commentStart = source.lastIndexOf('/*', cursor - 2)
-			if (commentStart === -1) break
+			// The first `/*` after the previous `*/`, so a glob like `public/*`
+			// inside the comment is not taken for its start.
+			const previousEnd = source.lastIndexOf('*/', cursor - 2)
+			const commentStart = source.indexOf(
+				'/*',
+				previousEnd === -1 ? 0 : previousEnd + 2,
+			)
+			if (commentStart === -1 || commentStart >= cursor - 1) break
 			cursor = commentStart - 1
 		} else {
 			break
