@@ -78,8 +78,9 @@ export function authorizeCapabilityStorageId(input: {
  * the permission; when it does not, leave the bucket reachable so non-package
  * UUID buckets keep working.
  *
- * A saved package's bare id is refused: no surface writes that bucket, so it
- * would open empty and read like a schema problem instead of a wrong id.
+ * A saved package's bare id (UUID or custom) is refused: no surface writes that
+ * bucket, so it would open empty and read like a schema problem instead of a
+ * wrong id.
  */
 export async function authorizePackageBucketAccess(input: {
 	env: Env
@@ -87,8 +88,7 @@ export async function authorizePackageBucketAccess(input: {
 	storageId: string
 	permission: 'package:read' | 'package:write'
 }) {
-	const packageId = packageIdFromStorageId(input.storageId)
-	if (!packageId) return
+	const packageId = packageIdFromStorageId(input.storageId) ?? input.storageId
 	const ownerId = ownerIdFromCaller(input.callerContext)
 	const saved = await getSavedPackageById(input.env.APP_DB, {
 		userId: ownerId,

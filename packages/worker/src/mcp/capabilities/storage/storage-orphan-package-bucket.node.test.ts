@@ -186,3 +186,24 @@ test('storageQuery and storageExport refuse a saved package bare id and name its
 	expect(mocks.sqlQuery).not.toHaveBeenCalled()
 	expect(mocks.exportStorage).not.toHaveBeenCalled()
 })
+
+test('storageQuery refuses a custom (non-UUID) saved package bare id and names its encoded package: bucket', async () => {
+	const customPackageId = 'notes/v1'
+	mocks.getSavedPackageById.mockResolvedValue({
+		id: customPackageId,
+		userId: 'user-1',
+	})
+	mocks.sqlQuery.mockClear()
+
+	await expect(
+		storageQueryCapability.handler(
+			{ storage_id: customPackageId, query: 'SELECT 1' },
+			createContext() as never,
+		),
+	).rejects.toSatisfy(
+		(error: unknown) =>
+			error instanceof McpCallerError &&
+			error.message.includes('"package:notes%2Fv1"'),
+	)
+	expect(mocks.sqlQuery).not.toHaveBeenCalled()
+})
