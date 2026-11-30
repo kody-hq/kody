@@ -63,6 +63,7 @@ import {
 	loginBrowserOpenFailedNotice,
 } from './login-notice.js'
 import { readPackageVersion } from './package-info.js'
+import { paramsReadStdin, readParamsFlags, readStdin } from './params-input.js'
 import { redactError } from './redact.js'
 
 export {
@@ -218,6 +219,7 @@ const cliFlagOptions = {
 	file: { type: 'string' },
 	invoke: { type: 'string' },
 	params: { type: 'string' },
+	'params-file': { type: 'string' },
 	build: { type: 'string' },
 	'conversation-id': { type: 'string' },
 	local: { type: 'boolean' },
@@ -1259,6 +1261,16 @@ async function dispatch(
 			const fileArg = hasFileFlag
 				? (parsed.values.file as string)
 				: positionalFile
+			if (
+				!hasCodeFlag &&
+				invoke === undefined &&
+				fileArg === '-' &&
+				paramsReadStdin(parsed.values)
+			) {
+				throw new Error(
+					'stdin carries one input per run: pipe the module with --file - and pass params with --params <json> or --params-file <path>, or pipe the params and pass the module with --file <path>.',
+				)
+			}
 			// `--code` wins over `--file`. Only attribute the path when the file is the source.
 			const modulePath =
 				localPackageInvoke?.modulePath ??
@@ -1297,6 +1309,7 @@ async function dispatch(
 				)
 				return 1
 			}
+			const params = await readParamsFlags(parsed.values)
 			const args = buildExecuteToolArgs({
 				// Already minted into `code` for local runs.
 				invoke:
@@ -1304,10 +1317,7 @@ async function dispatch(
 						? undefined
 						: invoke,
 				code: typeof code === 'string' ? code : undefined,
-				paramsJson:
-					typeof parsed.values.params === 'string'
-						? parsed.values.params
-						: undefined,
+				params,
 				conversationId:
 					typeof parsed.values['conversation-id'] === 'string'
 						? parsed.values['conversation-id']
@@ -2201,7 +2211,7 @@ async function dispatch(
 			const operationId = parsed.positionals[0]?.trim() ?? ''
 			if (!operationId || parsed.positionals.length > 1) {
 				throw new Error(
-					'Usage: kody api <operationId> [--params <json>] [--token <token>] [--api-url <url>] [--json]',
+					'Usage: kody api <operationId> [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]',
 				)
 			}
 			const apiUrl = apiUrlFrom({
@@ -2211,11 +2221,7 @@ async function dispatch(
 						: undefined,
 			})
 			const tokenValues = tokenFlagValues(parsed.values)
-			const params = parseApiParamsJson(
-				typeof parsed.values.params === 'string'
-					? parsed.values.params
-					: undefined,
-			)
+			const params = (await readParamsFlags(parsed.values)) ?? {}
 			const { callOpenApiOperation } = await import('./open-api-client.js')
 			const result = await callOpenApiOperation({
 				operationId,
@@ -2273,15 +2279,12 @@ async function dispatch(
 			}
 			if (action !== 'publish') {
 				throw new Error(
-					`Usage: kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--params <json>] [--token <token>] [--api-url <url>] [--org <slug>]\n${packageCollaboratorUsage}`,
+					`Usage: kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--org <slug>]\n${packageCollaboratorUsage}`,
 				)
 			}
 			const params = packagePublishParams({
 				positional: parsed.positionals[1],
-				paramsJson:
-					typeof parsed.values.params === 'string'
-						? parsed.values.params
-						: undefined,
+				params: await readParamsFlags(parsed.values),
 			})
 			const { callOpenApiOperation } = await import('./open-api-client.js')
 			const publishToken = await accessTokenForOpenApi({
@@ -2421,14 +2424,6 @@ async function dispatch(
 	}
 }
 
-async function readStdin(): Promise<string> {
-	const chunks: Array<Buffer> = []
-	for await (const chunk of process.stdin) {
-		chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-	}
-	return Buffer.concat(chunks).toString('utf8')
-}
-
 async function tryResolveLocalPackageInvoke(
 	invoke: string,
 ): Promise<{ modulePath: string; kodyId: string; packageRoot: string } | null> {
@@ -2517,7 +2512,7 @@ export function positionalModuleFile(
 export function buildExecuteToolArgs(input: {
 	invoke?: string
 	code?: string
-	paramsJson?: string
+	params?: Record<string, unknown>
 	conversationId?: string
 	credentials?: CredentialCallMapInput
 }): Record<string, unknown> {
@@ -2547,13 +2542,13 @@ export function buildExecuteToolArgs(input: {
 function attachExecuteCommonArgs(
 	args: Record<string, unknown>,
 	input: {
-		paramsJson?: string
+		params?: Record<string, unknown>
 		conversationId?: string
 		credentials?: CredentialCallMapInput
 	},
 ): Record<string, unknown> {
-	if (input.paramsJson !== undefined) {
-		args.params = JSON.parse(input.paramsJson)
+	if (input.params !== undefined) {
+		args.params = input.params
 	}
 	if (input.conversationId !== undefined) {
 		args.conversationId = input.conversationId
@@ -2733,38 +2728,19 @@ async function accessTokenForOpenApi(input: {
 	return session.accessToken
 }
 
-/** Parse `--params` JSON for `kody api` (flat object, same as MCP `api`). */
-export function parseApiParamsJson(
-	paramsJson?: string,
-): Record<string, unknown> {
-	if (paramsJson === undefined) return {}
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(paramsJson)
-	} catch {
-		throw new Error('--params must be valid JSON (a flat object).')
-	}
-	if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-		throw new Error(
-			'--params must be a JSON object (e.g. \'{"query":"email"}\').',
-		)
-	}
-	return parsed as Record<string, unknown>
-}
-
 const packageIdUuidPattern =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
  * Build `packagePublishExternalPush` params for `kody package publish`.
  * Optional positional is `package_id` when UUID-shaped, otherwise `kody_id`.
- * Explicit `--params` keys win over the positional.
+ * Explicit `--params` / `--params-file` keys win over the positional.
  */
 export function packagePublishParams(input: {
 	positional?: string
-	paramsJson?: string
+	params?: Record<string, unknown>
 }): Record<string, unknown> {
-	const params = parseApiParamsJson(input.paramsJson)
+	const params = { ...input.params }
 	const ref = input.positional?.trim()
 	if (!ref) return params
 	if (packageIdUuidPattern.test(ref)) {

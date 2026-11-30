@@ -137,6 +137,10 @@ npx @kodycodes/cli execute --local --code 'import { kody } from "kody:runtime"; 
 `--code` accepts TypeScript, like `execute` on Kody cloud; so do runs routed to
 an execution context.
 
+Pass params as one JSON object with `--params '<json>'`. For large params, read
+them from a file with `--params-file params.json`, or pipe them in:
+`cat patch.json | kody execute --local --file mod.ts --params -`.
+
 Use `--file path.ts` the same way when the module lives on disk. Keep `--local`;
 static `kody:@owner/name` imports still run locally (package-graph download +
 CapabilityProxy hops). The CLI posts the `kody:@` imports that still need
