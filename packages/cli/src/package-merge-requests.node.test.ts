@@ -53,6 +53,29 @@ test('package mr merge uses the current request pins and prints owner guidance',
 	expect(output).toContain('https://kody.dev/@ada/pkg?merge_request=mr-1')
 })
 
+test('package mr merge explains when a locked package has never been published', async () => {
+	const result = {
+		status: 'main_not_published',
+		current_base_commit: 'main-tip',
+		published_commit: null,
+	}
+	const call = vi
+		.fn()
+		.mockResolvedValueOnce({ headCommit: 'head-1', baseCommit: 'base-1' })
+		.mockResolvedValueOnce(result)
+	const output = await runPackageMergeRequestPlan({
+		plan: {
+			action: 'merge',
+			packageId: 'pkg-1',
+			requestId: 'mr-1',
+		},
+		call,
+		json: false,
+	})
+	expect(output).toContain('Current default-branch tip: main-tip')
+	expect(output).toContain('published commit: never published')
+})
+
 test('package mr reject returns structured JSON when requested', async () => {
 	const result = { id: 'mr-1', status: 'rejected' }
 	const output = await runPackageMergeRequestPlan({

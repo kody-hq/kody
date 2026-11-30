@@ -128,10 +128,6 @@ export async function runPackageMergeEngine(input: {
 		packageId: request.packageId,
 	})
 	if (!savedPackage) throw new Error('Package merge request was not found.')
-	if (savedPackage.lockedAt && request.via === 'agent') {
-		return { status: 'owner_must_merge', request_url: request.requestUrl }
-	}
-
 	const repo = await resolveArtifactSourceRepo(input.env, source.repo_id)
 	const info = await repo.info()
 	if (!info?.remote) throw new Error('Package Git remote is unavailable.')
@@ -146,6 +142,19 @@ export async function runPackageMergeEngine(input: {
 		token,
 		ref: mainRef,
 	})
+	if (
+		savedPackage.lockedAt &&
+		(!source.published_commit || currentBaseCommit !== source.published_commit)
+	) {
+		return {
+			status: 'main_not_published',
+			current_base_commit: currentBaseCommit,
+			published_commit: source.published_commit ?? null,
+		}
+	}
+	if (savedPackage.lockedAt && request.via === 'agent') {
+		return { status: 'owner_must_merge', request_url: request.requestUrl }
+	}
 	let currentBranchCommit = await refOid({
 		remote: info.remote,
 		token,

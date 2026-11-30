@@ -19,7 +19,11 @@ export type PackageMergeRequestResult =
 			current_branch_commit: string | null
 			current_base_commit: string | null
 	  }
-	| { status: 'main_not_published' }
+	| {
+			status: 'main_not_published'
+			current_base_commit: string | null
+			published_commit: string | null
+	  }
 	| { status: 'owner_must_merge'; request_url: string }
 	| { status: 'main_moved'; current_base_commit: string | null }
 	| { status: 'finish_publishing'; merged_commit: string }

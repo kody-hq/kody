@@ -1,4 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Sentry from '@sentry/cloudflare'
+import { waitUntil } from 'cloudflare:workers'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { buildMcpUserContextFromGrantProps } from '#worker/mcp-auth-user-context.ts'
@@ -78,6 +80,27 @@ function escapeHtml(value: string) {
 	})
 }
 
+function reportMergeRequestOwnerEmailFailure(
+	requestId: string,
+	error: unknown,
+) {
+	console.warn('package-merge-request-owner-email-failed', {
+		requestId,
+		error,
+	})
+	try {
+		Sentry.captureException(error, {
+			tags: { scope: 'package-merge-request.owner-email' },
+			extra: { requestId },
+		})
+	} catch (captureError) {
+		console.warn('package-merge-request-owner-email-sentry-failed', {
+			requestId,
+			error: captureError,
+		})
+	}
+}
+
 async function emitMergeRequestEvent(input: {
 	env: Env
 	request: PackageMergeRequest
@@ -121,6 +144,7 @@ async function notifyOwnersOfMergeRequest(input: {
 	env: Env
 	request: PackageMergeRequest
 	savedPackage: SavedPackageRecord
+	opener: string
 	url: string
 }) {
 	try {
@@ -130,39 +154,75 @@ async function notifyOwnersOfMergeRequest(input: {
 			input.env.APP_DB,
 			input.request.ownerUserId,
 		)
-		const title = input.request.title
+		const text = [
+			input.request.title,
+			`Package: ${input.savedPackage.name}`,
+			`Opened by: ${input.opener}`,
+			`Review: ${input.url}`,
+		].join('\n\n')
 		for (const recipient of recipients) {
-			const sent = await sendGatedTransactionalEmail({
-				db: input.env.APP_DB,
-				config: {
-					accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-					apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-					apiToken: input.env.CLOUDFLARE_API_TOKEN,
-				},
-				category: 'essential',
-				kind: 'package_owner_notice',
-				message: {
-					to: recipient.email,
-					from: emailConfig.fromEmail,
-					subject: `Merge request opened for ${input.savedPackage.name}`,
-					text: `${title}\n\n${input.request.branch} was submitted for review.\n\n${input.url}`,
-					html: `<p>${escapeHtml(title)}</p><p>${escapeHtml(input.request.branch)} was submitted for review.</p><p><a href="${escapeHtml(input.url)}">Review merge request</a></p>`,
-				},
-			})
-			if (!sent.ok) {
-				console.warn('package-merge-request-owner-email-skipped', {
-					requestId: input.request.id,
-					email: recipient.email,
-					reason: sent.error ?? 'unconfigured',
+			try {
+				const sent = await sendGatedTransactionalEmail({
+					db: input.env.APP_DB,
+					config: {
+						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+						apiToken: input.env.CLOUDFLARE_API_TOKEN,
+					},
+					category: 'essential',
+					kind: 'package_owner_notice',
+					message: {
+						to: recipient.email,
+						from: emailConfig.fromEmail,
+						subject: `Merge request opened for ${input.savedPackage.name}`,
+						text,
+						html: escapeHtml(text),
+					},
 				})
+				if (!sent.ok) {
+					reportMergeRequestOwnerEmailFailure(
+						input.request.id,
+						new Error(sent.error ?? 'Transactional email skipped.'),
+					)
+				}
+			} catch (error) {
+				reportMergeRequestOwnerEmailFailure(input.request.id, error)
 			}
 		}
 	} catch (error) {
-		console.warn('package-merge-request-owner-email-failed', {
-			requestId: input.request.id,
-			error,
-		})
+		reportMergeRequestOwnerEmailFailure(input.request.id, error)
 	}
+}
+
+function scheduleOwnersOfMergeRequest(input: {
+	env: Env
+	request: PackageMergeRequest
+	savedPackage: SavedPackageRecord
+	opener: string
+	url: string
+}) {
+	const pending = Promise.resolve()
+		.then(() => notifyOwnersOfMergeRequest(input))
+		.catch((error: unknown) => {
+			reportMergeRequestOwnerEmailFailure(input.request.id, error)
+		})
+	try {
+		waitUntil(pending)
+	} catch (error) {
+		reportMergeRequestOwnerEmailFailure(input.request.id, error)
+	}
+}
+
+function packageMergeRequestOpenerLabel(user: {
+	displayName?: string | null
+	username?: string | null
+}) {
+	const displayName = user.displayName?.trim() ?? ''
+	const username = user.username?.trim()
+	if (displayName && username) return `${displayName} (@${username})`
+	if (displayName) return displayName
+	if (username) return `@${username}`
+	return 'A package collaborator'
 }
 
 async function packageMergeRequestUrl(input: {
@@ -404,10 +464,11 @@ export async function openPackageMergeRequest(input: {
 				'',
 			requestId: request.id,
 		})
-		await notifyOwnersOfMergeRequest({
+		scheduleOwnersOfMergeRequest({
 			env: input.env,
 			request,
 			savedPackage: access.savedPackage,
+			opener: packageMergeRequestOpenerLabel(access.viewer.user),
 			url,
 		})
 	}
@@ -743,9 +804,6 @@ export async function mergePackageMergeRequest(input: {
 		fallbackUsername: merger.username || '',
 		requestId: request.id,
 	})
-	if (access.savedPackage.lockedAt && input.via === 'agent') {
-		return { status: 'owner_must_merge', request_url: url }
-	}
 	if (
 		request.status !== 'open' ||
 		request.headCommit !== input.expectedHeadCommit ||

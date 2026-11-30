@@ -1,6 +1,8 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
 const mockModule = vi.hoisted(() => {
+	const noticePromises: Array<Promise<unknown>> = []
 	const request = {
 		id: 'mr-1',
 		packageId: 'package-1',
@@ -27,6 +29,7 @@ const mockModule = vi.hoisted(() => {
 		sourceId: 'source-1',
 		lockedAt: null as string | null,
 	}
+	const ownerRecipients: Array<{ userId: string; email: string }> = []
 	const mergePackageRequest = vi.fn(async () => ({
 		status: 'merged' as const,
 		merged_commit: 'merge-1',
@@ -35,14 +38,18 @@ const mockModule = vi.hoisted(() => {
 	return {
 		request,
 		savedPackage,
+		noticePromises,
+		ownerRecipients,
 		mergePackageRequest,
+		ownerMembership: false,
 		authorize: vi.fn(async (_ctx: unknown, _permission: unknown) => undefined),
 		packageResource: vi.fn(() => ({})),
 		buildMcpUserContextFromGrantProps: vi.fn(
 			async (_env: unknown, input: { userId: string }) => ({
 				user: {
 					userId: input.userId,
-					username: 'owner',
+					displayName: input.userId === 'opener-1' ? 'Agent Author' : 'Owner',
+					username: input.userId === 'opener-1' ? 'agent-author' : 'owner',
 				},
 			}),
 		),
@@ -81,16 +88,32 @@ const mockModule = vi.hoisted(() => {
 		updatePackageMergeRequestDraft: vi.fn(async () => true),
 		decidePackagePushRef: vi.fn(() => null),
 		getAppBaseUrl: vi.fn(() => 'https://kody.test'),
-		loadOrgOwnerRecipientEmails: vi.fn(async () => []),
+		loadOrgOwnerRecipientEmails: vi.fn(async () => ownerRecipients),
 		loadOrgSlug: vi.fn(async () => 'owner'),
-		resolveTransactionalEmailConfig: vi.fn(() => null),
-		sendGatedTransactionalEmail: vi.fn(async () => ({ ok: true })),
+		resolveTransactionalEmailConfig: vi.fn(
+			(): { fromEmail: string } | null => null,
+		),
+		sendGatedTransactionalEmail: vi.fn(async (..._args: Array<unknown>) => ({
+			ok: true,
+		})),
+		waitUntil: vi.fn((promise: Promise<unknown>) => {
+			noticePromises.push(promise)
+		}),
+		captureException: vi.fn(() => undefined),
 	}
 })
 
 const callMock = (mock: unknown, args: Array<unknown>) =>
 	(mock as (...values: Array<unknown>) => unknown)(...args)
 
+vi.mock('cloudflare:workers', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	waitUntil: (...args: Array<unknown>) => callMock(mockModule.waitUntil, args),
+}))
+vi.mock('@sentry/cloudflare', () => ({
+	captureException: (...args: Array<unknown>) =>
+		callMock(mockModule.captureException, args),
+}))
 vi.mock('#app/email/sender-config.ts', () => ({
 	resolveTransactionalEmailConfig: (...args: Array<unknown>) =>
 		callMock(mockModule.resolveTransactionalEmailConfig, args),
@@ -190,6 +213,12 @@ function testEnv() {
 									email: 'owner@example.com',
 								}
 							}
+							if (
+								query.includes('FROM org_memberships') &&
+								mockModule.ownerMembership
+							) {
+								return { owner: true }
+							}
 							return null
 						},
 					}
@@ -203,6 +232,8 @@ function testEnv() {
 beforeEach(() => {
 	vi.clearAllMocks()
 	mockModule.savedPackage.lockedAt = null
+	mockModule.savedPackage.userId = 'owner-1'
+	mockModule.ownerMembership = false
 	mockModule.authorize.mockResolvedValue(undefined)
 	mockModule.getPackageMergeRequestForOwner.mockResolvedValue(
 		mockModule.request,
@@ -216,6 +247,15 @@ beforeEach(() => {
 		merged_commit: 'merge-1',
 		published_commit: 'merge-1',
 	})
+	mockModule.noticePromises.length = 0
+	mockModule.ownerRecipients.length = 0
+	mockModule.loadOrgOwnerRecipientEmails.mockResolvedValue(
+		mockModule.ownerRecipients,
+	)
+	mockModule.resolveTransactionalEmailConfig.mockReturnValue(null)
+	mockModule.sendGatedTransactionalEmail.mockResolvedValue({ ok: true })
+	mockModule.waitUntil.mockClear()
+	mockModule.captureException.mockClear()
 })
 
 test('opening a request requires package:write while merging requires package:publish', async () => {
@@ -339,6 +379,10 @@ test('publishers may reject while an opener may close their own request', async 
 test('locked agent merge returns owner guidance but website merge allows locked publish', async () => {
 	const env = testEnv()
 	mockModule.savedPackage.lockedAt = '2026-01-01T00:00:00.000Z'
+	mockModule.mergePackageRequest.mockResolvedValueOnce({
+		status: 'owner_must_merge',
+		request_url: 'https://kody.test/@owner/package?merge_request=mr-1',
+	})
 	const agentResult = await mergePackageMergeRequest({
 		env,
 		requestId: 'mr-1',
@@ -352,7 +396,7 @@ test('locked agent merge returns owner guidance but website merge allows locked 
 		status: 'owner_must_merge',
 		request_url: 'https://kody.test/@owner/package?merge_request=mr-1',
 	})
-	expect(mockModule.mergePackageRequest).not.toHaveBeenCalled()
+	expect(mockModule.mergePackageRequest).toHaveBeenCalled()
 
 	const websiteResult = await mergePackageMergeRequest({
 		env,
@@ -371,5 +415,137 @@ test('locked agent merge returns owner guidance but website merge allows locked 
 			allowLockedPublish: true,
 			mergerUserId: 'owner-1',
 		}),
+	)
+})
+
+test('locked merge returns unpublished default-branch commit details unchanged', async () => {
+	const env = testEnv()
+	mockModule.savedPackage.lockedAt = '2026-01-01T00:00:00.000Z'
+	mockModule.mergePackageRequest.mockResolvedValueOnce({
+		status: 'main_not_published',
+		current_base_commit: 'main-tip',
+		published_commit: null,
+	})
+	const result = await mergePackageMergeRequest({
+		env,
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'person-1',
+		via: 'agent',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'base-1',
+	})
+	expect(result).toEqual({
+		status: 'main_not_published',
+		current_base_commit: 'main-tip',
+		published_commit: null,
+	})
+})
+
+test('non-owner merge request notice is plain text and excludes the description', async () => {
+	const env = testEnv()
+	const description = 'Do not email this agent-authored description.'
+	mockModule.request.title = 'Add a feature'
+	mockModule.request.description = description
+	mockModule.resolveTransactionalEmailConfig.mockReturnValue({
+		fromEmail: 'kody@example.com',
+	})
+	mockModule.ownerRecipients.push({
+		userId: 'owner-1',
+		email: 'owner@example.com',
+	})
+
+	await openPackageMergeRequest({
+		env,
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'opener-1',
+		branch: 'agent/change',
+		title: mockModule.request.title,
+		description,
+	})
+	expect(mockModule.waitUntil).toHaveBeenCalledOnce()
+	await Promise.all(mockModule.noticePromises)
+
+	const sent = mockModule.sendGatedTransactionalEmail.mock.calls[0]?.[0] as
+		| {
+				kind: string
+				category: string
+				message: { subject: string; text: string; html: string }
+		  }
+		| undefined
+	expect(sent).toMatchObject({
+		kind: 'package_owner_notice',
+		category: 'essential',
+		message: {
+			subject: 'Merge request opened for @owner/package',
+			text: [
+				'Add a feature',
+				'Package: @owner/package',
+				'Opened by: Agent Author (@agent-author)',
+				'Review: https://kody.test/@owner/package?merge_request=mr-1',
+			].join('\n\n'),
+		},
+	})
+	const body = sent?.message.text ?? ''
+	expect(body).not.toContain(description)
+	expect(sent?.message.html).not.toContain(description)
+	expect(sent?.message.html).not.toMatch(/<\/?(?:p|a)\b/iu)
+})
+
+test('opening a request as an organization owner sends no owner email', async () => {
+	const env = testEnv()
+	mockModule.savedPackage.userId = 'owner-org'
+	mockModule.ownerMembership = true
+	mockModule.resolveTransactionalEmailConfig.mockReturnValue({
+		fromEmail: 'kody@example.com',
+	})
+	mockModule.ownerRecipients.push({
+		userId: 'owner-1',
+		email: 'owner@example.com',
+	})
+
+	await openPackageMergeRequest({
+		env,
+		ownerUserId: 'owner-org',
+		packageId: 'package-1',
+		actorUserId: 'owner-1',
+		branch: 'agent/change',
+		title: 'Add a feature',
+	})
+
+	expect(mockModule.waitUntil).not.toHaveBeenCalled()
+	expect(mockModule.sendGatedTransactionalEmail).not.toHaveBeenCalled()
+})
+
+test('owner notice failures are captured and never fail opening a request', async () => {
+	const env = testEnv()
+	consoleWarn.mockImplementation(() => {})
+	mockModule.resolveTransactionalEmailConfig.mockReturnValue({
+		fromEmail: 'kody@example.com',
+	})
+	mockModule.ownerRecipients.push({
+		userId: 'owner-1',
+		email: 'owner@example.com',
+	})
+	mockModule.sendGatedTransactionalEmail.mockRejectedValueOnce(
+		new Error('email service unavailable'),
+	)
+
+	await expect(
+		openPackageMergeRequest({
+			env,
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'opener-1',
+			branch: 'agent/change',
+			title: 'Add a feature',
+		}),
+	).resolves.toBe(mockModule.request)
+	await Promise.all(mockModule.noticePromises)
+	expect(mockModule.captureException).toHaveBeenCalledOnce()
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'package-merge-request-owner-email-failed',
+		expect.objectContaining({ requestId: 'mr-1' }),
 	)
 })

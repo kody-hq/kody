@@ -165,13 +165,21 @@ export async function runPackageMergeRequestPlan(input: {
 				request_id: plan.requestId,
 				expected_head_commit: request.headCommit,
 				expected_base_commit: request.baseCommit,
-			})) as { status?: string; merged_commit?: string; request_url?: string }
+			})) as {
+				status?: string
+				merged_commit?: string
+				request_url?: string
+				current_base_commit?: string | null
+				published_commit?: string | null
+			}
 			const text =
 				result.status === 'owner_must_merge'
 					? `This merge must be completed by a package owner: ${result.request_url ?? ''}\n`
 					: result.status === 'merged'
 						? `Merged ${plan.requestId} at ${result.merged_commit ?? 'unknown commit'}.\n`
-						: `${result.status ?? 'Merge did not complete.'}\n`
+						: result.status === 'main_not_published'
+							? `The locked package's default branch is not its published commit. Current default-branch tip: ${result.current_base_commit ?? 'missing'}; published commit: ${result.published_commit ?? 'never published'}.\n`
+							: `${result.status ?? 'Merge did not complete.'}\n`
 			return print(result, json, text)
 		}
 		case 'reject':

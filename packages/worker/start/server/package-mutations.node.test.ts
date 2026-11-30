@@ -12,6 +12,13 @@ const state = vi.hoisted(() => ({
 		},
 	})),
 	status: vi.fn(),
+	websiteUser: {} as { mcpUser?: { userId: string } },
+	mergePackageMergeRequest: vi.fn(async (_input: unknown) => ({
+		status: 'main_not_published',
+		current_base_commit: 'main-tip',
+		published_commit: null,
+	})),
+	getSavedPackageByIdInAnyOrg: vi.fn(async () => ({ userId: 'owner-1' })),
 }))
 vi.mock('@tanstack/react-start', () => ({
 	createServerFn: () => {
@@ -33,7 +40,7 @@ vi.mock('./mutation-context.ts', () => ({
 	withWebsiteMutation: async (
 		_options: unknown,
 		run: (context: unknown) => unknown,
-	) => run({ request: state.request, env: {}, user: {} }),
+	) => run({ request: state.request, env: {}, user: state.websiteUser }),
 }))
 vi.mock('@tanstack/react-start/server', () => ({
 	setResponseStatus: state.status,
@@ -58,6 +65,12 @@ vi.mock('../../src/app/account-package-delete.ts', () => ({
 }))
 vi.mock('../../src/app/account-package-adopt.ts', () => ({
 	adoptAccountPackageFork: state.operation,
+}))
+vi.mock('../../src/app/package-merge-requests.ts', () => ({
+	mergePackageMergeRequest: state.mergePackageMergeRequest,
+}))
+vi.mock('../../src/package-registry/repo.ts', () => ({
+	getSavedPackageByIdInAnyOrg: state.getSavedPackageByIdInAnyOrg,
 }))
 import * as operations from './package-mutations.ts'
 test('merge request mutations are exported for the package review UI', () => {
@@ -146,4 +159,31 @@ test('native approval refuses legacy action dispatch fields before any business 
 		).toThrow('Unrecognized key')
 	}
 	expect(state.operation).not.toHaveBeenCalled()
+})
+
+test('website merge mutation returns unpublished default-branch commit details', async () => {
+	state.websiteUser = { mcpUser: { userId: 'owner-1' } }
+	state.status.mockClear()
+	state.mergePackageMergeRequest.mockClear()
+	await expect(
+		operations.mergePackageMergeRequest({
+			data: {
+				packageId: 'pkg',
+				requestId: 'mr-1',
+				expectedHeadCommit: 'head-1',
+				expectedBaseCommit: 'base-1',
+			},
+		}),
+	).resolves.toEqual({
+		status: 'main_not_published',
+		current_base_commit: 'main-tip',
+		published_commit: null,
+	})
+	expect(state.mergePackageMergeRequest).toHaveBeenCalledWith(
+		expect.objectContaining({
+			via: 'website',
+			mergerUserId: 'owner-1',
+		}),
+	)
+	expect(state.status).toHaveBeenCalledWith(409)
 })

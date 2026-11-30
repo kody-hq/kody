@@ -63008,7 +63008,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageMergeRequestMerge",
 					"domain": "packages",
-					"description": "Merge an open package merge request if its branch and default-branch pins are current and publish checks pass. A locked package or credential-needs change requires its owner to merge in the website.",
+					"description": "Merge an open package merge request if its branch and default-branch pins are current and publish checks pass. A locked package whose default-branch tip differs from its published commit returns main_not_published with both commit values. A locked package or credential-needs change requires its owner to merge in the website.",
 					"keywords": [
 						"package",
 						"merge request",
