@@ -526,6 +526,8 @@ export async function patchPage(
 	s.require('file:write', input.file_id)
 	const rejected = async (message: string, operationIndex: number | null) => {
 		const { file } = await getFile(ctx, input.file_id)
+		if (file.mediaType !== workspacePageMediaType)
+			throw new McpCallerError('This item is not a workspace page.')
 		const currentRevisionId = file.headVersion ?? file.revisionId
 		return {
 			ok: false as const,
