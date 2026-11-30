@@ -205,7 +205,8 @@ parent is not-found, and a denial carries the authorizer's error rather than a
 generic sentence. File grants also work in profile snapshots. Workspace pages
 (`application/vnd.kody.page+json`) store typed blocks (text, numbered lists,
 callouts, Mermaid, collapse, contents, links, tables, and file embeds);
-`pagePatch` edits them by stable block id.
+[`pagePatch`](../../guides/open-api.md#edit-a-files-page-pagepatch) edits them
+by stable block ID.
 
 The initial bounds are 64 files per org, 64 KiB of UTF-8 text per revision, and
 16 MiB per binary revision. Files shows the bytes used by revisions in included

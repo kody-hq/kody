@@ -2,21 +2,18 @@
 (* The factory ledger is one JSON value in package storage.
    Code (@kody/kody-factory):
      src/lib/ledger-lock.ts   withLock / mutateLedger -> Acquire, Read, Write, Release
-                              (20s SQL lease; a writer that waits 10s fails with
-                              LedgerBusyError; the save renews the lease first and
-                              fails the same way when the lease was lost)
      src/cards/claims.ts      claimCard: a claimer under mutateLedger
-     src/exports/link-pr.ts   plain loadJson / saveJson writer (also create, advance,
-                              record-outcome, cards/report, refresh-pr, ...) *)
+     src/exports/link-pr.ts   link-pr: representative PR-link writer
+   See ../model-notes.md#factory-ledger for configs and results. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Claimers,       \* agents calling ./claim on one card
           Link,           \* one ./link-pr call on the same card
           None, Free,
-          PlainLinkPr,    \* current: link-pr reads and saves without the lease
-          LeaseFallback,  \* current: a writer that waits 10s runs without the lease
-          LeaseCanExpire, \* a holder slower than the 20s lease loses it
-          SaveFenced      \* fix: the save lands only while this writer still holds the lease
+          PlainLinkPr,    \* link-pr skips the lease
+          LeaseFallback,  \* a timed-out writer proceeds without the lease
+          LeaseCanExpire,
+          SaveFenced      \* a save requires a held lease
 
 Procs == Claimers \cup {Link}
 Ledgers == [claim : Claimers \cup {None}, pr : BOOLEAN]
@@ -51,8 +48,6 @@ Init == /\ ledger = [claim |-> None, pr |-> FALSE]
 
 Locked(p) == p \in Claimers \/ ~PlainLinkPr
 
-\* tryLock succeeds, or the wait deadline passes while another writer holds the lease:
-\* the old code then ran fn() anyway (LeaseFallback); the fix fails with LedgerBusyError.
 Acquire(p) == /\ pc[p] = "acquire"
               /\ \/ /\ ~Locked(p)
                     /\ pc' = [pc EXCEPT ![p] = "read"]
@@ -76,10 +71,7 @@ Read(p) == /\ pc[p] = "read"
            /\ pc' = [pc EXCEPT ![p] = "write"]
            /\ UNCHANGED <<ledger, lock, held, granted, linked, busy>>
 
-\* claimCard: a live claim by another agent answers claimed: false and saves nothing.
-\* link-pr: applyPrLink on its copy, then saveJson of the whole ledger.
-\* SaveFenced: the lease renew (WHERE holder = me) finds no row, so the writer fails and saves nothing.
-\* A claimer that answers claimed: false saves nothing, so it never renews.
+\* Only writers that would save attempt to renew the lease.
 WouldSave(p) == p = Link \/ local[p].claim \in {None, p}
 Fenced(p) == SaveFenced /\ Locked(p) /\ lock # p /\ WouldSave(p)
 Write(p) == /\ pc[p] = "write"
@@ -110,7 +102,6 @@ Release(p) == /\ pc[p] = "release"
               /\ pc' = [pc EXCEPT ![p] = "done"]
               /\ UNCHANGED <<ledger, local, granted, linked, busy>>
 
-\* The 20s lease runs out while its holder is still between read and write.
 Expire == /\ LeaseCanExpire
           /\ lock # Free
           /\ pc[lock] \in {"read", "write"}
