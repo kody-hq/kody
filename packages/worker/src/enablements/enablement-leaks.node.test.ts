@@ -678,7 +678,12 @@ test("a member's subscription cannot use an org credential they lack; it pauses,
 	expect(JSON.stringify(rows)).not.toContain(teamSecretValue)
 })
 
-registerCredentialIdentityPauseTest(setup, emailTopic)
+registerCredentialIdentityPauseTest(setup, emailTopic, {
+	attestedPackageStamp,
+	resolveCredential,
+	findCredentialIdsByLegacyName,
+	saveSecret,
+})
 
 test('a run that references a vault with no binding pauses the enablement on Use and resumes on Use of the binding', async () => {
 	const t = await setup()
