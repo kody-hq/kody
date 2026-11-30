@@ -667,6 +667,9 @@ test('storage runner enforces read-only SQL policy for mutations, CTE writes, mu
 	await expectReadOnlyDenied(
 		'WITH x AS (SELECT 1 AS n) SELECT n FROM x; DELETE FROM sqlite_schema',
 	)
+	await expectReadOnlyDenied(
+		'select $a(") as ok; delete from counters; select $b(")',
+	)
 	for (const query of [
 		'WITH t AS (SELECT 1 AS n) SELECT n FROM t',
 		'with t as (select 1 as n) select n from t',

@@ -50,8 +50,50 @@ const storageSqlWriteVerbs = [
 const storageSqlReturningMutationVerbInWithPattern =
 	/(?:^|[^a-z0-9_])(?:insert|update|delete|replace\s+into)(?:[^a-z0-9_]|$)/
 
+function isSqlIdChar(char: string) {
+	return /[a-z0-9_$]/i.test(char) || char.charCodeAt(0) >= 0x80
+}
+
 /**
- * Replace comments and quoted literals with spaces so verb checks cannot see
+ * End of the SQLite bind parameter (`?1`, `:name`, `@name`, `$name`,
+ * `#name`) starting at `index`, or `index` when none starts there. Mirrors
+ * SQLite's tokenizer: a `$name(...)` suffix runs to `)` and may hold quote
+ * characters, which must not open a literal here.
+ */
+function sqlBindParameterEnd(query: string, index: number) {
+	const current = query.charAt(index)
+	if (current === '?') {
+		let end = index + 1
+		while (/[0-9]/.test(query.charAt(end))) end += 1
+		return end
+	}
+	if (!'$@:#'.includes(current) || !current) return index
+	if (current === '$' && index > 0 && isSqlIdChar(query.charAt(index - 1))) {
+		return index
+	}
+	let end = index + 1
+	let nameLength = 0
+	while (end < query.length) {
+		const char = query.charAt(end)
+		if (isSqlIdChar(char)) {
+			nameLength += 1
+			end += 1
+		} else if (char === '(' && nameLength > 0) {
+			end += 1
+			while (end < query.length && !/[\s)]/.test(query.charAt(end))) end += 1
+			if (query.charAt(end) === ')') end += 1
+			break
+		} else if (char === ':' && query.charAt(end + 1) === ':') {
+			end += 2
+		} else {
+			break
+		}
+	}
+	return nameLength > 0 ? end : index
+}
+
+/**
+ * Replace comments, quoted literals, and bind parameters with spaces so verb checks cannot see
  * words inside strings, identifiers, or comments.
  */
 export function maskSqlLiteralsAndComments(query: string) {
@@ -121,6 +163,12 @@ export function maskSqlLiteralsAndComments(query: string) {
 			inBlockComment = true
 			masked += '  '
 			index += 1
+			continue
+		}
+		const parameterEnd = sqlBindParameterEnd(query, index)
+		if (parameterEnd > index) {
+			masked += ' '.repeat(parameterEnd - index)
+			index = parameterEnd - 1
 			continue
 		}
 		if (current === "'") {
