@@ -17,7 +17,7 @@ import {
 } from '@kody-internal/shared/password-hash.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { beforeAll, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { testAccountPasswordHandler } from './account-password.test-support.ts'
 
 const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
@@ -129,6 +129,14 @@ beforeAll(() => {
 	setAuthSessionSecret(testCookieSecret)
 })
 
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+})
+
+afterEach(() => {
+	vi.useRealTimers()
+})
+
 test('signed-in password change requires the current password, revokes MCP grants, and keeps this session', async () => {
 	const { sqlite, db } = createMigratedDb()
 	const email = 'ada@example.com'
@@ -194,6 +202,7 @@ test('signed-in password change requires the current password, revokes MCP grant
 	for (const [body, status, want] of rejections) {
 		const { response } = await post(body)
 		expect([body, response.status, response.data]).toEqual([body, status, want])
+		if (status === 401) vi.setSystemTime(Date.now() + 60_000)
 	}
 
 	const { cookie: oldCookie, response } = await post(change)
@@ -257,6 +266,58 @@ test('signed-in password change requires the current password, revokes MCP grant
 			result: 'success',
 		}),
 	)
+})
+
+test('incorrect current passwords double the lockout up to one day, and a successful change resets it', async () => {
+	const { sqlite, db } = createMigratedDb()
+	const email = 'locked@example.com'
+	const stableUserId = await seedUser(sqlite, {
+		id: 1,
+		email,
+		username: 'locked',
+		password: 'correct-password',
+	})
+	const { post } = createPasswordClient(db, {
+		stableUserId,
+		email,
+		rememberMe: false,
+	})
+	const change = {
+		currentPassword: 'correct-password',
+		newPassword: 'brand-new-password',
+	}
+	const wrong = { ...change, currentPassword: 'wrong-password' }
+
+	for (const seconds of [
+		60, 120, 240, 480, 960, 1920, 3840, 7680, 15360, 30720, 61440, 86400, 86400,
+	]) {
+		expect((await post(wrong)).response.status).toBe(401)
+		const { response } = await post(change)
+		expect(response.status).toBe(429)
+		expect(new Headers(response.headers).get('Retry-After')).toBe(
+			String(seconds),
+		)
+
+		vi.setSystemTime(Date.now() + seconds * 1000 - 1)
+		const { response: stillLocked } = await post(wrong)
+		expect(stillLocked.status).toBe(429)
+		expect(new Headers(stillLocked.headers).get('Retry-After')).toBe('1')
+		vi.setSystemTime(Date.now() + 1)
+	}
+
+	expect((await post(change)).response.status).toBe(200)
+	vi.setSystemTime(Date.now() + 1)
+	const nextChange = {
+		currentPassword: 'brand-new-password',
+		newPassword: 'another-new-password',
+	}
+	expect(
+		(await post({ ...nextChange, currentPassword: 'wrong-password' })).response
+			.status,
+	).toBe(401)
+	const { response } = await post(nextChange)
+	expect(response.status).toBe(429)
+	expect(new Headers(response.headers).get('Retry-After')).toBe('60')
 })
 
 test('oauth-only accounts can set a first password without a current password', async () => {

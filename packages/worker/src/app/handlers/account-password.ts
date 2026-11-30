@@ -11,7 +11,11 @@ import {
 	isSecureRequest,
 	readParsedAuthSession,
 } from '#app/auth-session.ts'
-import { checkRateLimit } from '#app/rate-limit.ts'
+import {
+	readPasswordChangeRetryAfter,
+	recordPasswordChangeFailure,
+	resetPasswordChangeLockout,
+} from '#app/password-change-attempt-lockout.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
@@ -27,11 +31,6 @@ import {
 import { verifyPassword } from '@kody-internal/shared/password-hash.ts'
 import { getPasswordPolicyError } from '@kody-internal/shared/password-policy.ts'
 import { object, optional, parseSafe, string } from 'remix/data-schema'
-
-const passwordChangeRateLimitConfig = {
-	maxRequests: 5,
-	windowSeconds: 15 * 60,
-}
 
 const passwordChangeRequestSchema = object({
 	currentPassword: optional(string()),
@@ -148,13 +147,11 @@ export const changeAccountPassword = Effect.fn(
 		}
 	}
 
-	const rateLimitKey = `password-change:user:${user.userId}`
-	const rateLimit = yield* checkRateLimit(
+	const retryAfter = yield* readPasswordChangeRetryAfter(
 		env.APP_DB,
-		rateLimitKey,
-		passwordChangeRateLimitConfig,
+		user.userId,
 	)
-	if (!rateLimit.allowed) {
+	if (retryAfter !== null) {
 		yield* logAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
@@ -171,7 +168,7 @@ export const changeAccountPassword = Effect.fn(
 				error:
 					'Too many password change attempts. Please try again later.' as const,
 			},
-			retryAfter: String(rateLimit.retryAfterSeconds ?? 60),
+			retryAfter: String(retryAfter),
 		}
 	}
 
@@ -201,6 +198,7 @@ export const changeAccountPassword = Effect.fn(
 			userRecord.password_hash,
 		)
 		if (!passwordValid) {
+			yield* recordPasswordChangeFailure(env.APP_DB, user.userId)
 			yield* logAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
@@ -303,6 +301,7 @@ export const changeAccountPassword = Effect.fn(
 		}
 	}
 
+	yield* resetPasswordChangeLockout(env.APP_DB, user.userId)
 	yield* logAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
