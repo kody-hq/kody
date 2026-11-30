@@ -15,12 +15,14 @@ type CallableMethods = Record<string, (...args: unknown[]) => unknown>
 
 export function registerFetchGatewayProviderTests({
 	expand,
+	createPathOnlyRequest,
 	env,
 	props,
 	secretService,
 	providerService,
 }: {
 	expand: (request: Request, runProps?: GatewayProps) => Promise<Request>
+	createPathOnlyRequest: (url: string) => Request
 	env: Env
 	props: GatewayProps
 	secretService: object
@@ -80,6 +82,31 @@ export function registerFetchGatewayProviderTests({
 		expect(resolveSpy).toHaveBeenLastCalledWith(
 			expect.objectContaining({ provider: '1Password', ref: providerRef }),
 		)
+	})
+
+	test('fetch gateway resolves path-only URLs against baseUrl and sets a default User-Agent', async () => {
+		expect((await expand(createPathOnlyRequest('/'))).url).toBe(
+			'https://example.com/',
+		)
+		expect((await expand(createPathOnlyRequest('/core/log'))).url).toBe(
+			'https://example.com/core/log',
+		)
+
+		// GitHub rejects UA-less requests with an opaque 403, and workerd sends
+		// no UA by default. Pin presence/override, not the default string value.
+		const github = (headers?: HeadersInit) =>
+			expand(new Request('https://api.github.com/user', { headers }))
+		expect((await github()).headers.get('user-agent')).toBeTruthy()
+		expect(
+			(await github({ 'User-Agent': 'my-package/2.0' })).headers.get(
+				'user-agent',
+			),
+		).toBe('my-package/2.0')
+		expect(
+			(await github({ 'x-kody-secret-resolution': 'off' })).headers.get(
+				'user-agent',
+			),
+		).toBeTruthy()
 	})
 
 	test('gateway fetch meters a cross-org package-app visit to the visiting org', async () => {

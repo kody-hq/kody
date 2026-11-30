@@ -1356,31 +1356,6 @@ test('fetch gateway derives Basic Auth header and enforces host approval', async
 	}
 })
 
-test('fetch gateway resolves path-only URLs against baseUrl and sets a default User-Agent', async () => {
-	expect((await expand(createPathOnlyRequest('/'))).url).toBe(
-		'https://example.com/',
-	)
-	expect((await expand(createPathOnlyRequest('/core/log'))).url).toBe(
-		'https://example.com/core/log',
-	)
-
-	// GitHub rejects UA-less requests with an opaque 403, and workerd sends
-	// no UA by default. Pin presence/override, not the default string value.
-	const github = (headers?: HeadersInit) =>
-		expand(new Request('https://api.github.com/user', { headers }))
-	expect((await github()).headers.get('user-agent')).toBeTruthy()
-	expect(
-		(await github({ 'User-Agent': 'my-package/2.0' })).headers.get(
-			'user-agent',
-		),
-	).toBe('my-package/2.0')
-	expect(
-		(await github({ 'x-kody-secret-resolution': 'off' })).headers.get(
-			'user-agent',
-		),
-	).toBeTruthy()
-})
-
 test('gateway fetch records outbound_fetch usage metering', async () => {
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
@@ -1995,6 +1970,7 @@ test('fetch gateway idle deadline ignores time the consumer spends not reading',
 
 registerFetchGatewayProviderTests({
 	expand,
+	createPathOnlyRequest,
 	env,
 	props,
 	secretService,
