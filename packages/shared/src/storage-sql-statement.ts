@@ -97,6 +97,19 @@ function sqlBindParameterEnd(query: string, index: number) {
  * words inside strings, identifiers, or comments.
  */
 export function maskSqlLiteralsAndComments(query: string) {
+	return scanSql(query).masked
+}
+
+/**
+ * Bind parameter tokens in `query` (`?3`, `:name`, `$name(x)`), in source
+ * order, skipping any inside comments or quoted literals.
+ */
+export function sqlBindParameterTokens(query: string) {
+	return scanSql(query).parameters
+}
+
+function scanSql(query: string) {
+	const parameters: Array<string> = []
 	let masked = ''
 	let inSingleQuote = false
 	let inDoubleQuote = false
@@ -167,6 +180,7 @@ export function maskSqlLiteralsAndComments(query: string) {
 		}
 		const parameterEnd = sqlBindParameterEnd(query, index)
 		if (parameterEnd > index) {
+			parameters.push(query.slice(index, parameterEnd))
 			masked += ' '.repeat(parameterEnd - index)
 			index = parameterEnd - 1
 			continue
@@ -194,7 +208,7 @@ export function maskSqlLiteralsAndComments(query: string) {
 		masked += current
 	}
 
-	return masked
+	return { masked, parameters }
 }
 
 function sqlStartsWithVerb(normalized: string, verbs: ReadonlyArray<string>) {

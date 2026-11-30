@@ -183,3 +183,10 @@ test('sqlParameterSlots follows SQLite parameter numbering', () => {
 	])
 	assert.deepEqual(sqlParameterSlots('select 1'), [])
 })
+
+test('sqlParameterSlots reads TCL-style names without opening a literal', () => {
+	assert.deepEqual(sqlParameterSlots(`select $a("), :b, '?'`), [
+		{ index: 1, name: 'a' },
+		{ index: 2, name: 'b' },
+	])
+})

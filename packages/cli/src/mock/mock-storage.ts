@@ -32,7 +32,7 @@ import {
 import {
 	isStorageSqlReturningMutation,
 	isStorageSqlWrite,
-	maskSqlLiteralsAndComments,
+	sqlBindParameterTokens,
 	maxStorageSqlQueryRows,
 	normalizeSqlParams,
 } from '@kody-internal/shared/storage-sql-statement.ts'
@@ -496,12 +496,13 @@ type SqlParameterSlot = { index: number; name: string | null }
  * positional values where workerd throws, so the mock counts them itself.
  */
 export function sqlParameterSlots(sql: string): Array<SqlParameterSlot> {
-	const masked = maskSqlLiteralsAndComments(sql)
 	const slots = new Map<number, SqlParameterSlot>()
 	const named = new Map<string, number>()
 	let maxIndex = 0
-	const pattern = /\?(\d*)|[:@$]([A-Za-z_][A-Za-z0-9_]*)/g
-	for (const match of masked.matchAll(pattern)) {
+	const pattern = /^\?(\d*)$|^[:@$]([A-Za-z_][A-Za-z0-9_]*)/
+	for (const token of sqlBindParameterTokens(sql)) {
+		const match = pattern.exec(token)
+		if (!match) continue
 		const [, numbered, name] = match
 		if (name !== undefined) {
 			if (named.has(name)) continue
