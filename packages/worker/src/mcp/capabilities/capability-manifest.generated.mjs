@@ -59285,7 +59285,7 @@ export const capabilityManifest = {
 										]
 									},
 									"internet_visible": {
-										"description": "Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with packageSecurityAuditRecord using security_audit.args. Recording verdict pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name).",
+										"description": "Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with packageSecurityAuditRecord using security_audit.args. Recording an audit whose computed verdict is pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name).",
 										"type": "boolean"
 									}
 								},
@@ -59431,7 +59431,7 @@ export const capabilityManifest = {
 											"fingerprint"
 										],
 										"additionalProperties": false,
-										"description": "Exact values for packageSecurityAuditRecord. Add verdict (\"pass\" or \"concerns\"), summary, and optionally auditor."
+										"description": "Exact values for packageSecurityAuditRecord. Add summary, criteria (a grade for every rubric criterion in audit_prompt), and optional metadata; the server computes the verdict."
 									},
 									"audit_prompt": {
 										"type": "string",
@@ -59453,7 +59453,7 @@ export const capabilityManifest = {
 								"const": true
 							},
 							"self_publish_blocker": {
-								"description": "Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one with verdict concerns (audit_concerns), or the caller may not publish this package. For not_audited: audit, record verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request.",
+								"description": "Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one whose computed verdict is fix_first or do_not_approve (audit_not_passed), or the caller may not publish this package. For not_audited: audit, record graded criteria that compute verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request.",
 								"type": "string",
 								"enum": [
 									"unpublished",
@@ -59461,7 +59461,7 @@ export const capabilityManifest = {
 									"declares_credentials",
 									"declares_capabilities",
 									"not_audited",
-									"audit_concerns",
+									"audit_not_passed",
 									"not_permitted"
 								]
 							},
@@ -59707,11 +59707,19 @@ export const capabilityManifest = {
 											"properties": {
 												"kind": {
 													"type": "string",
-													"const": "audit_concerns"
+													"const": "audit_not_passed"
+												},
+												"verdict": {
+													"type": "string",
+													"enum": [
+														"fix_first",
+														"do_not_approve"
+													]
 												}
 											},
 											"required": [
-												"kind"
+												"kind",
+												"verdict"
 											],
 											"additionalProperties": false
 										},
@@ -59746,8 +59754,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageUpdateInput = {\n\t/** Saved package id. */\n\tpackage_id: string\n\tchanges: {\n\t/** When true, hide the package from ranked search discovery by default. */\n\thidden?: boolean\n\t/** When true, lock publishes so later agent publishes need a website click. Agents can lock but cannot unlock; send the owner to the package page (/@{username}/{kodyId}) to unlock. */\n\tlocked?: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Before setting public, review the package for overly personal content (package_authoring visibility). If anything looks personal, stop, tell the user, suggest generalizing, and wait for explicit go-ahead. Private is owner-only. Changing to private unlists the catalog entry; existing forks keep their copies. Independent of internet_visible. */\n\tvisibility?: \"public\" | \"private\"\n\t/** Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with packageSecurityAuditRecord using security_audit.args. Recording verdict pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name). */\n\tinternet_visible?: boolean\n}\n\t/** Required when changes.visibility is private or changes.internet_visible is false. Must equal the package slug (URL name). Confirm with the user first. */\n\tconfirm_name?: string\n}",
-					"outputTypeDefinition": "type PackageUpdateOutput = {\n\tok: true\n\tpackage: {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n}\n\t/** Present when internet_visible was requested and is waiting on owner Approve (went_public). One Approve on that page records the capability set and turns internet-visible on. */\n\tapproval_url?: string\n\t/** True when other package changes applied but internet-visible is waiting on owner Approve. */\n\tinternet_visible_pending?: boolean\n\t/** Present when internet-visible is pending and the published version has no security audit. Do this before handing the owner approval_url: audit, then record with packageSecurityAuditRecord. */\n\tsecurity_audit?: {\n\tnext_step: string\n\toperation: \"packageSecurityAuditRecord\"\n\thttp_route: string\n\t/** Exact values for packageSecurityAuditRecord. Add verdict (\"pass\" or \"concerns\"), summary, and optionally auditor. */\n\targs: {\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n}\n\t/** What to review and how to record it, as the owner would ask. */\n\taudit_prompt: string\n}\n\t/** Present when internet_visible was turned on without owner Approve because the package declares no credential or capability. The package cannot use any credential while public this way. */\n\tself_published?: true\n\t/** Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one with verdict concerns (audit_concerns), or the caller may not publish this package. For not_audited: audit, record verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_concerns\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker: which capability (storage, mounts, jobs, webhooks, credentials, etc.), and for text-detected storage which file and line matched. */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_concerns\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable one-or-two sentence explanation of self_publish_blocker, including the approval URL when present. */\n\tself_publish_blocker_message?: string\n\t/** Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead. */\n\tself_publish_error?: string\n}"
+					"inputTypeDefinition": "type PackageUpdateInput = {\n\t/** Saved package id. */\n\tpackage_id: string\n\tchanges: {\n\t/** When true, hide the package from ranked search discovery by default. */\n\thidden?: boolean\n\t/** When true, lock publishes so later agent publishes need a website click. Agents can lock but cannot unlock; send the owner to the package page (/@{username}/{kodyId}) to unlock. */\n\tlocked?: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Before setting public, review the package for overly personal content (package_authoring visibility). If anything looks personal, stop, tell the user, suggest generalizing, and wait for explicit go-ahead. Private is owner-only. Changing to private unlists the catalog entry; existing forks keep their copies. Independent of internet_visible. */\n\tvisibility?: \"public\" | \"private\"\n\t/** Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with packageSecurityAuditRecord using security_audit.args. Recording an audit whose computed verdict is pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name). */\n\tinternet_visible?: boolean\n}\n\t/** Required when changes.visibility is private or changes.internet_visible is false. Must equal the package slug (URL name). Confirm with the user first. */\n\tconfirm_name?: string\n}",
+					"outputTypeDefinition": "type PackageUpdateOutput = {\n\tok: true\n\tpackage: {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n}\n\t/** Present when internet_visible was requested and is waiting on owner Approve (went_public). One Approve on that page records the capability set and turns internet-visible on. */\n\tapproval_url?: string\n\t/** True when other package changes applied but internet-visible is waiting on owner Approve. */\n\tinternet_visible_pending?: boolean\n\t/** Present when internet-visible is pending and the published version has no security audit. Do this before handing the owner approval_url: audit, then record with packageSecurityAuditRecord. */\n\tsecurity_audit?: {\n\tnext_step: string\n\toperation: \"packageSecurityAuditRecord\"\n\thttp_route: string\n\t/** Exact values for packageSecurityAuditRecord. Add summary, criteria (a grade for every rubric criterion in audit_prompt), and optional metadata; the server computes the verdict. */\n\targs: {\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n}\n\t/** What to review and how to record it, as the owner would ask. */\n\taudit_prompt: string\n}\n\t/** Present when internet_visible was turned on without owner Approve because the package declares no credential or capability. The package cannot use any credential while public this way. */\n\tself_published?: true\n\t/** Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one whose computed verdict is fix_first or do_not_approve (audit_not_passed), or the caller may not publish this package. For not_audited: audit, record graded criteria that compute verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker: which capability (storage, mounts, jobs, webhooks, credentials, etc.), and for text-detected storage which file and line matched. */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable one-or-two sentence explanation of self_publish_blocker, including the approval URL when present. */\n\tself_publish_blocker_message?: string\n\t/** Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead. */\n\tself_publish_error?: string\n}"
 				},
 				{
 					"name": "packagePublishExternalPush",
@@ -62036,7 +62044,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageSecurityAuditRecord",
 					"domain": "packages",
-					"description": "Record an informational security audit for the exact published version of a saved package: its published commit plus capability-set fingerprint (both shown in the security audit prompt on the package capability approval page, and in the security_audit next step packageUpdate returns when a package moves toward internet-visible). Review that version first: declared vs used credentials, leaked credentials, unintended public exposure, risky network hosts, package storage use, and opportunities to expand beyond the declared capabilities. Then record verdict pass or concerns with a plain-language summary. The audit is tied to that commit and fingerprint; a new publish or changed capability set reads as not audited again. Recording an audit approves nothing by itself. One exception: when a request to make the package internet-visible is already pending (packageUpdate internet_visible: true), recording verdict pass re-evaluates self-publish, which makes the package internet-visible without the owner click (self_published: true) when the resolved capability set is empty and nothing in its dependency tree declares a credential or another capability. Otherwise hand the owner approval_url next. Requires package:read (to review the source) as well as package:write. Token-shaped strings in the summary are redacted.",
+					"description": "Record an informational security audit for the exact published version of a saved package: its published commit plus capability-set fingerprint (both shown in the security audit prompt on the package capability approval page, and in the security_audit next step packageUpdate returns when a package moves toward internet-visible). Review that version against the graded rubric in the audit prompt (13 criteria with fixed severities: credentials, secrets, exposure, capability-expansion, hosts, untrusted-input, inbound-auth, destructive, supply-chain, data-handling, resource-abuse, reviewability, prior-diff), then record a plain-language summary plus a grade for every criterion (pass, fail, not_applicable, or not_checked; a fail needs evidence and one fix step) and optional self-reported metadata (model, harness_name, harness_version, started_at, source_coverage; use unknown when you cannot say). The server computes the verdict from the grades: any critical fail is do_not_approve; any high fail, or a critical or high criterion left not_checked, is fix_first; otherwise pass. It fills the rubric version, package version, reviewer actor, and recorded_at itself. The audit is tied to that commit and fingerprint; a new publish or changed capability set reads as not audited again. Recording an audit approves nothing by itself. One exception: when a request to make the package internet-visible is already pending (packageUpdate internet_visible: true), recording an audit whose computed verdict is pass re-evaluates self-publish, which makes the package internet-visible without the owner click (self_published: true) when the resolved capability set is empty and nothing in its dependency tree declares a credential or another capability. Otherwise hand the owner approval_url next. Requires package:read (to review the source) as well as package:write. Token-shaped strings in the summary, evidence, fixes, notes, and metadata are redacted. When the package is internet-visible, its public package page shows the grades and metadata (not the summary).",
 					"keywords": [
 						"package",
 						"security",
@@ -62073,32 +62081,114 @@ export const capabilityManifest = {
 								"minLength": 1,
 								"description": "Capability-set fingerprint that was reviewed. Must match the package current capability fingerprint."
 							},
-							"verdict": {
-								"type": "string",
-								"enum": [
-									"pass",
-									"concerns"
-								],
-								"description": "`pass` when nothing concerning was found; `concerns` when the owner should look closer before approving."
-							},
 							"summary": {
 								"type": "string",
 								"minLength": 1,
 								"maxLength": 4000,
 								"description": "Plain-language summary for the package owner: what was checked, what was found, and anything they should look at before approving. No secret values."
 							},
-							"auditor": {
-								"description": "Optional name of the agent or person who performed the review, shown as \"Audited by …\". Defaults to the signed-in user.",
-								"type": "string",
-								"maxLength": 120
+							"criteria": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"enum": [
+												"credentials",
+												"secrets",
+												"exposure",
+												"capability-expansion",
+												"hosts",
+												"untrusted-input",
+												"inbound-auth",
+												"destructive",
+												"supply-chain",
+												"data-handling",
+												"resource-abuse",
+												"reviewability",
+												"prior-diff"
+											],
+											"description": "Rubric criterion id."
+										},
+										"grade": {
+											"type": "string",
+											"enum": [
+												"pass",
+												"fail",
+												"not_applicable",
+												"not_checked"
+											],
+											"description": "`pass`, `fail`, `not_applicable`, or `not_checked` (could not review it; never guess a pass)."
+										},
+										"evidence": {
+											"description": "Where: `file:line` or a short equivalent. Required for `fail`.",
+											"type": "string",
+											"maxLength": 500
+										},
+										"fix": {
+											"description": "One concrete fix step. Required for `fail`.",
+											"type": "string",
+											"maxLength": 500
+										},
+										"note": {
+											"description": "Optional short note.",
+											"type": "string",
+											"maxLength": 500
+										}
+									},
+									"required": [
+										"id",
+										"grade"
+									],
+									"additionalProperties": false
+								},
+								"description": "One grade for every rubric criterion id (kody-package-audit-2026-11): credentials, secrets, exposure, capability-expansion, hosts, untrusted-input, inbound-auth, destructive, supply-chain, data-handling, resource-abuse, reviewability, prior-diff."
+							},
+							"metadata": {
+								"type": "object",
+								"properties": {
+									"model": {
+										"description": "Model that performed the review. Omit or send \"unknown\" when you cannot say.",
+										"type": "string",
+										"maxLength": 120
+									},
+									"harness_name": {
+										"description": "Agent harness (for example a CLI or IDE). Omit or send \"unknown\" when you cannot say.",
+										"type": "string",
+										"maxLength": 120
+									},
+									"harness_version": {
+										"description": "Harness version. Omit or send \"unknown\" when you cannot say.",
+										"type": "string",
+										"maxLength": 120
+									},
+									"started_at": {
+										"description": "ISO time the review started (the server records the end time). Omit or send \"unknown\" when you cannot say.",
+										"type": "string",
+										"maxLength": 120
+									},
+									"source_coverage": {
+										"description": "How much source was reviewed: `full_source`, `partial`, `minified`, or `unknown` (default).",
+										"type": "string",
+										"enum": [
+											"full_source",
+											"partial",
+											"minified",
+											"unknown"
+										]
+									}
+								},
+								"additionalProperties": false,
+								"description": "Optional self-reported audit metadata. Never guess."
 							}
 						},
 						"required": [
 							"package_id",
 							"published_commit",
 							"fingerprint",
-							"verdict",
-							"summary"
+							"summary",
+							"criteria"
 						],
 						"additionalProperties": false
 					},
@@ -62126,8 +62216,146 @@ export const capabilityManifest = {
 								"type": "string",
 								"enum": [
 									"pass",
-									"concerns"
-								]
+									"fix_first",
+									"do_not_approve"
+								],
+								"description": "Computed by the server from the grades."
+							},
+							"rubric_version": {
+								"type": "string"
+							},
+							"criteria": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string"
+										},
+										"title": {
+											"type": "string"
+										},
+										"severity": {
+											"type": "string",
+											"enum": [
+												"critical",
+												"high",
+												"medium"
+											]
+										},
+										"grade": {
+											"type": "string",
+											"enum": [
+												"pass",
+												"fail",
+												"not_applicable",
+												"not_checked"
+											]
+										},
+										"evidence": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"fix": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"note": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"id",
+										"title",
+										"severity",
+										"grade",
+										"evidence",
+										"fix",
+										"note"
+									],
+									"additionalProperties": false
+								},
+								"description": "Every rubric criterion in order, with its fixed severity."
+							},
+							"metadata": {
+								"type": "object",
+								"properties": {
+									"rubric_version": {
+										"type": "string"
+									},
+									"published_commit": {
+										"type": "string"
+									},
+									"fingerprint": {
+										"type": "string"
+									},
+									"package_version": {
+										"type": "string"
+									},
+									"model": {
+										"type": "string"
+									},
+									"harness_name": {
+										"type": "string"
+									},
+									"harness_version": {
+										"type": "string"
+									},
+									"source_coverage": {
+										"type": "string",
+										"enum": [
+											"full_source",
+											"partial",
+											"minified",
+											"unknown"
+										]
+									},
+									"reviewer_actor": {
+										"type": "string",
+										"enum": [
+											"user",
+											"agent",
+											"unknown"
+										]
+									},
+									"request_source": {
+										"type": "string",
+										"enum": [
+											"mcp",
+											"api",
+											"web",
+											"unknown"
+										]
+									},
+									"started_at": {
+										"type": "string"
+									},
+									"recorded_at": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"rubric_version",
+									"published_commit",
+									"fingerprint",
+									"package_version",
+									"model",
+									"harness_name",
+									"harness_version",
+									"source_coverage",
+									"reviewer_actor",
+									"request_source",
+									"started_at",
+									"recorded_at"
+								],
+								"additionalProperties": false
 							},
 							"recorded_at": {
 								"type": "string"
@@ -62156,7 +62384,7 @@ export const capabilityManifest = {
 									"declares_credentials",
 									"declares_capabilities",
 									"not_audited",
-									"audit_concerns",
+									"audit_not_passed",
 									"not_permitted"
 								]
 							},
@@ -62402,11 +62630,19 @@ export const capabilityManifest = {
 											"properties": {
 												"kind": {
 													"type": "string",
-													"const": "audit_concerns"
+													"const": "audit_not_passed"
+												},
+												"verdict": {
+													"type": "string",
+													"enum": [
+														"fix_first",
+														"do_not_approve"
+													]
 												}
 											},
 											"required": [
-												"kind"
+												"kind",
+												"verdict"
 											],
 											"additionalProperties": false
 										},
@@ -62438,6 +62674,9 @@ export const capabilityManifest = {
 							"published_commit",
 							"fingerprint",
 							"verdict",
+							"rubric_version",
+							"criteria",
+							"metadata",
 							"recorded_at",
 							"audit_url",
 							"approval_url",
@@ -62445,8 +62684,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageSecurityAuditRecordInput = {\n\t/** Saved package id that was audited. */\n\tpackage_id: string\n\t/** Published commit SHA that was reviewed. Must match the package current published commit. */\n\tpublished_commit: string\n\t/** Capability-set fingerprint that was reviewed. Must match the package current capability fingerprint. */\n\tfingerprint: string\n\t/** `pass` when nothing concerning was found; `concerns` when the owner should look closer before approving. */\n\tverdict: \"pass\" | \"concerns\"\n\t/** Plain-language summary for the package owner: what was checked, what was found, and anything they should look at before approving. No secret values. */\n\tsummary: string\n\t/** Optional name of the agent or person who performed the review, shown as \"Audited by …\". Defaults to the signed-in user. */\n\tauditor?: string\n}",
-					"outputTypeDefinition": "type PackageSecurityAuditRecordOutput = {\n\tok: true\n\taudit_id: string\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n\tverdict: \"pass\" | \"concerns\"\n\trecorded_at: string\n\taudit_url: string\n\t/** The package approval page to hand the owner next. */\n\tapproval_url: string\n\tnext_step: string\n\t/** Present when this pass made the package internet-visible through self-publish for a pending internet-visible request. */\n\tself_published?: true\n\t/** Present when an internet-visible request is pending and self-publish still does not apply; the owner approves at approval_url. Same values as packageUpdate self_publish_blocker. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_concerns\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker (same shape as packageUpdate). */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_concerns\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable explanation of self_publish_blocker, including approval_url. */\n\tself_publish_blocker_message?: string\n}"
+					"inputTypeDefinition": "type PackageSecurityAuditRecordInput = {\n\t/** Saved package id that was audited. */\n\tpackage_id: string\n\t/** Published commit SHA that was reviewed. Must match the package current published commit. */\n\tpublished_commit: string\n\t/** Capability-set fingerprint that was reviewed. Must match the package current capability fingerprint. */\n\tfingerprint: string\n\t/** Plain-language summary for the package owner: what was checked, what was found, and anything they should look at before approving. No secret values. */\n\tsummary: string\n\t/** One grade for every rubric criterion id (kody-package-audit-2026-11): credentials, secrets, exposure, capability-expansion, hosts, untrusted-input, inbound-auth, destructive, supply-chain, data-handling, resource-abuse, reviewability, prior-diff. */\n\tcriteria: Array<{\n\t/** Rubric criterion id. */\n\tid: \"credentials\" | \"secrets\" | \"exposure\" | \"capability-expansion\" | \"hosts\" | \"untrusted-input\" | \"inbound-auth\" | \"destructive\" | \"supply-chain\" | \"data-handling\" | \"resource-abuse\" | \"reviewability\" | \"prior-diff\"\n\t/** `pass`, `fail`, `not_applicable`, or `not_checked` (could not review it; never guess a pass). */\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\t/** Where: `file:line` or a short equivalent. Required for `fail`. */\n\tevidence?: string\n\t/** One concrete fix step. Required for `fail`. */\n\tfix?: string\n\t/** Optional short note. */\n\tnote?: string\n}>\n\t/** Optional self-reported audit metadata. Never guess. */\n\tmetadata?: {\n\t/** Model that performed the review. Omit or send \"unknown\" when you cannot say. */\n\tmodel?: string\n\t/** Agent harness (for example a CLI or IDE). Omit or send \"unknown\" when you cannot say. */\n\tharness_name?: string\n\t/** Harness version. Omit or send \"unknown\" when you cannot say. */\n\tharness_version?: string\n\t/** ISO time the review started (the server records the end time). Omit or send \"unknown\" when you cannot say. */\n\tstarted_at?: string\n\t/** How much source was reviewed: `full_source`, `partial`, `minified`, or `unknown` (default). */\n\tsource_coverage?: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n}\n}",
+					"outputTypeDefinition": "type PackageSecurityAuditRecordOutput = {\n\tok: true\n\taudit_id: string\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n\t/** Computed by the server from the grades. */\n\tverdict: \"pass\" | \"fix_first\" | \"do_not_approve\"\n\trubric_version: string\n\t/** Every rubric criterion in order, with its fixed severity. */\n\tcriteria: Array<{\n\tid: string\n\ttitle: string\n\tseverity: \"critical\" | \"high\" | \"medium\"\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\tevidence: string | null\n\tfix: string | null\n\tnote: string | null\n}>\n\tmetadata: {\n\trubric_version: string\n\tpublished_commit: string\n\tfingerprint: string\n\tpackage_version: string\n\tmodel: string\n\tharness_name: string\n\tharness_version: string\n\tsource_coverage: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n\treviewer_actor: \"user\" | \"agent\" | \"unknown\"\n\trequest_source: \"mcp\" | \"api\" | \"web\" | \"unknown\"\n\tstarted_at: string\n\trecorded_at: string\n}\n\trecorded_at: string\n\taudit_url: string\n\t/** The package approval page to hand the owner next. */\n\tapproval_url: string\n\tnext_step: string\n\t/** Present when this pass made the package internet-visible through self-publish for a pending internet-visible request. */\n\tself_published?: true\n\t/** Present when an internet-visible request is pending and self-publish still does not apply; the owner approves at approval_url. Same values as packageUpdate self_publish_blocker. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker (same shape as packageUpdate). */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable explanation of self_publish_blocker, including approval_url. */\n\tself_publish_blocker_message?: string\n}"
 				},
 				{
 					"name": "enablementList",

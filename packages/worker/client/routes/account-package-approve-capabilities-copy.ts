@@ -200,8 +200,10 @@ export function selfPublishReasonText(
 			return 'A dependency was published again since this package was. Publish this package again.'
 		case 'not_audited':
 			return 'No passing security audit is recorded for this version.'
-		case 'audit_concerns':
-			return 'The security audit for this version raised concerns.'
+		case 'audit_not_passed':
+			return reason.verdict === 'do_not_approve'
+				? 'The security audit for this version says do not approve.'
+				: 'The security audit for this version says fix first.'
 		case 'not_permitted':
 			return 'You do not have permission to publish this package.'
 		default:

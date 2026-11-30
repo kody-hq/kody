@@ -24,6 +24,7 @@ import {
 } from '../components/package-follow-panel.tsx'
 import { PackageInstallContext } from '../components/package-title-actions.tsx'
 import { renderMarkdownNodes } from '../components/markdown-view.tsx'
+import { PublicPackageSecurityAuditSection } from '../components/package-security-audit-report.tsx'
 import {
 	detailArticleCss,
 	renderInstallStrip,
@@ -204,6 +205,9 @@ export function CommunityDetailRoute({
 						{data.readmeContent
 							? renderReadmeSection(readme, agentsDocsHref)
 							: renderEmptyReadme(agentsDocsHref)}
+						{data.securityAudit ? (
+							<PublicPackageSecurityAuditSection audit={data.securityAudit} />
+						) : null}
 						{listingId && data.viewerIsAdmin ? (
 							<AdminFeatureSection
 								{...{

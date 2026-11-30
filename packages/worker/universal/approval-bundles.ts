@@ -1,3 +1,5 @@
+import type { PackageSecurityAuditVerdict } from './package-security-audit-rubric.ts'
+
 /**
  * Approval bundles (`/@:orgSlug/-/approvals/:bundleId`): one page an agent
  * prefills with pending approvals across packages. The person reviews each
@@ -118,7 +120,7 @@ export type ApprovalItemSecurityAudit =
 	| { status: 'not_audited' }
 	| {
 			status: 'audited'
-			verdict: 'pass' | 'concerns'
+			verdict: PackageSecurityAuditVerdict
 			auditor: string
 			recordedAt: string
 	  }

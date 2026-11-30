@@ -63,7 +63,10 @@ export const selfPublishBlockerReasonSchema = z.discriminatedUnion('kind', [
 		executorNeedCount: z.number().int().nonnegative().optional(),
 	}),
 	z.object({ kind: z.literal('not_audited') }),
-	z.object({ kind: z.literal('audit_concerns') }),
+	z.object({
+		kind: z.literal('audit_not_passed'),
+		verdict: z.enum(['fix_first', 'do_not_approve']),
+	}),
 	z.object({ kind: z.literal('not_permitted') }),
 ])
 
@@ -73,7 +76,7 @@ export const selfPublishBlockerSchema = z.enum([
 	'declares_credentials',
 	'declares_capabilities',
 	'not_audited',
-	'audit_concerns',
+	'audit_not_passed',
 	'not_permitted',
 ])
 

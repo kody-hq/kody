@@ -11,7 +11,7 @@ export type SelfPublishBlocker =
 	| 'declares_credentials'
 	| 'declares_capabilities'
 	| 'not_audited'
-	| 'audit_concerns'
+	| 'audit_not_passed'
 	| 'not_permitted'
 
 /** Manifest fields that declare a capability beyond the package's storage. */
@@ -75,11 +75,12 @@ export type SelfPublishBlockerReason =
 			needCount: number
 			/** Needs each visitor supplies (`supplier: "executor"`). */
 			executorNeedCount?: number
+			verdict?: string
 			/** The declared need keys and descriptions, for display. */
 			needs?: Array<{ key: string; description: string }>
 	  }
 	| { kind: 'not_audited' }
-	| { kind: 'audit_concerns' }
+	| { kind: 'audit_not_passed'; verdict: 'fix_first' | 'do_not_approve' }
 	| { kind: 'not_permitted' }
 
 export type SelfPublishBlockerDetail = {
@@ -161,8 +162,10 @@ function formatReason(reason: SelfPublishBlockerReason): string {
 		}
 		case 'not_audited':
 			return 'No security audit with verdict pass is recorded for the current published commit and capability fingerprint.'
-		case 'audit_concerns':
-			return 'The security audit for this version has verdict concerns.'
+		case 'audit_not_passed':
+			return reason.verdict === 'do_not_approve'
+				? 'The security audit for this version has verdict do_not_approve (a critical criterion failed).'
+				: 'The security audit for this version has verdict fix_first (a high criterion failed or a critical or high criterion was not checked).'
 		case 'not_permitted':
 			return 'The caller does not have package:publish on this package.'
 		default: {
@@ -207,8 +210,8 @@ function defaultBlockerSentence(blocker: SelfPublishBlocker) {
 			return 'The package or its tree declares capabilities other than credentials.'
 		case 'not_audited':
 			return 'No passing security audit is recorded for this version.'
-		case 'audit_concerns':
-			return 'The security audit for this version has concerns.'
+		case 'audit_not_passed':
+			return 'The security audit for this version did not pass.'
 		case 'not_permitted':
 			return 'The caller may not publish this package.'
 		default: {
