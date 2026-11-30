@@ -198,3 +198,93 @@ test('warns for shorthand bodies, templates, and new Request', () => {
 		`),
 	).toEqual([2])
 })
+
+test('follows a const headers or init object bound once in the module', () => {
+	expect(
+		lines(`
+			const ROUTER_HEADERS = {
+				Authorization: 'Bearer {{secret:router}}',
+				'Content-Type': 'application/json',
+				'x-kody-secret-resolution': 'headers-only',
+			} as const
+			export async function send(url: string, body: string) {
+				await fetch(url, { method: 'POST', headers: ROUTER_HEADERS, body })
+				await fetch(url, { method: 'PUT', headers: ROUTER_HEADERS, body })
+			}
+		`),
+	).toEqual([])
+	expect(
+		lines(`
+			const headers: Record<string, string> = {
+				'x-kody-secret-resolution': 'headers-only',
+			}
+			fetch(url, { headers, body: message })
+		`),
+	).toEqual([])
+	expect(
+		lines(`
+			const init = {
+				method: 'POST',
+				headers: { 'x-kody-secret-resolution': 'headers-only' },
+				body: message,
+			}
+			fetch(url, init)
+		`),
+	).toEqual([])
+})
+
+test('still warns when a const headers or init object leaves resolution on', () => {
+	expect(
+		lines(`
+			const headers = { Authorization: 'Bearer {{secret:router}}' }
+			fetch(url, { headers, body: message })
+		`),
+	).toEqual([3])
+	expect(
+		lines(`
+			const init = { method: 'POST', body: message }
+			fetch(url, init)
+		`),
+	).toEqual([3])
+	expect(
+		lines(`
+			function quiet() {
+				const headers = { 'x-kody-secret-resolution': 'headers-only' }
+				return headers
+			}
+			fetch(url, { headers, body: message })
+		`),
+	).toEqual([6])
+	expect(
+		lines(`
+			const headers = { 'x-kody-secret-resolution': 'headers-only' }
+			function send(headers: Record<string, string>) {
+				const headers2 = headers
+			}
+			let init = { body: message }
+			function post() {
+				const headers = { Authorization: 'Bearer {{secret:router}}' }
+				fetch(url, { headers, body: message })
+			}
+		`),
+	).toEqual([9])
+})
+
+test('skips a fetch inside a browser script string after a regex literal', () => {
+	expect(
+		lines(`
+			const escapeTicks = (text: string) => text.replace(/\`/g, '\\\\x60')
+			const escapeQuotes = (text: string) => text.replace(/'/g, '&#39;')
+			const SCRIPT = \`<script>
+				await fetch(record.url, { method: 'POST', body: new URLSearchParams(record.fields) })
+			</script>\`
+		`),
+	).toEqual([])
+	expect(
+		lines(`
+			fetch(url, { body: message.replace(/[)'"]/g, '') })
+			const ratio = total / count / 2
+			fetch(url, { body: draft })
+		`),
+	).toEqual([2, 4])
+})
