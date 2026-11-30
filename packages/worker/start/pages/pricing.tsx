@@ -21,7 +21,12 @@ import {
 } from '#universal/public-signup-copy.ts'
 import { docHref } from '#universal/docs-nav.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
-import { colors, radius, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
 	layoutMaxWidths,
@@ -303,8 +308,8 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 					you or stop runs.
 				</p>
 				<p css={limitsFootnoteCss} data-credits-small-print>
-					Usage past the include is charged from credits (Worker compute and
-					Rows read). On credits, daily and weekly limits go up to{' '}
+					Usage beyond your included amount is charged from credits (Worker
+					compute and Rows read). On credits, daily and weekly limits go up to{' '}
 					{creditsUnlockMultiplier}× Pro&rsquo;s include, capped at the
 					&ldquo;Pro + credits&rdquo; column. When credits run out, usage past
 					the include stops. No overage invoices.
@@ -423,17 +428,16 @@ function formatLimitBytes(value: number): string {
 const pricingCss: CSSObject = {
 	maxWidth: layoutMaxWidths.extended,
 	marginInline: 'auto',
-	padding:
-		'clamp(3rem, 7vw, 5.5rem) clamp(1.25rem, 4vw, 2.5rem) clamp(4rem, 8vw, 6.5rem)',
+	padding: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
 /* The prototype's two-up measure; one column once the cards would squeeze. */
 const plansCss: CSSObject = {
 	width: 'min(100%, 44rem)',
-	margin: 'clamp(2.5rem, 6vw, 4rem) auto 0',
+	margin: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) auto 0`,
 	display: 'grid',
 	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-	gap: '1.2rem',
+	gap: spacing.md,
 	'@media (max-width: 680px)': {
 		gridTemplateColumns: '1fr',
 	},
@@ -444,11 +448,11 @@ const planPanelCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column' as const,
 	alignItems: 'flex-start',
-	gap: '1rem',
+	gap: spacing.md,
 	textAlign: 'left' as const,
 	/* Prototype `.plan` sits one step above the base card radius. */
 	borderRadius: `calc(${radius.card} + 4px)`,
-	padding: 'clamp(1.5rem, 3vw, 2rem)',
+	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
 	'@media (max-width: 680px)': {
 		alignItems: 'stretch',
 		textAlign: 'center' as const,
@@ -489,7 +493,7 @@ const planPriceUnitCss: CSSObject = {
 	font: `550 1rem/1 ${typography.fontFamilyBody}`,
 	color: colors.textMuted,
 	letterSpacing: 0,
-	marginLeft: '0.2rem',
+	marginLeft: spacing.xs,
 }
 
 const planPriceNoteCss: CSSObject = {
@@ -517,11 +521,11 @@ const planCopyCss: CSSObject = {
 const planButtonSizeCss: CSSObject = {
 	marginTop: 'auto',
 	fontSize: '0.95rem',
-	padding: '0.8rem 1.35rem',
+	padding: `${spacing.md} ${spacing.lg}`,
 	maxWidth: '100%',
 	boxSizing: 'border-box' as const,
 	'@media (max-width: 680px)': {
-		marginTop: '0.4rem',
+		marginTop: spacing.sm,
 	},
 }
 
@@ -540,10 +544,10 @@ const teamsInviteCss: CSSObject = {
 	flexDirection: 'row' as const,
 	alignItems: 'center',
 	justifyContent: 'space-between',
-	gap: '1.2rem',
+	gap: spacing.md,
 	textAlign: 'left' as const,
 	borderRadius: `calc(${radius.card} + 4px)`,
-	padding: 'clamp(1.5rem, 3vw, 2rem)',
+	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
 	'@media (max-width: 680px)': {
 		flexDirection: 'column' as const,
 		alignItems: 'stretch',
@@ -553,7 +557,7 @@ const teamsInviteCss: CSSObject = {
 
 const teamsInviteCopyCss: CSSObject = {
 	...planCopyCss,
-	marginTop: '0.55rem',
+	marginTop: spacing.sm,
 	maxWidth: '62ch',
 }
 
@@ -562,7 +566,7 @@ const teamsInviteButtonCss: CSSObject = {
 	marginTop: 0,
 	flexShrink: 0,
 	'@media (max-width: 680px)': {
-		marginTop: '0.4rem',
+		marginTop: spacing.sm,
 	},
 }
 
@@ -570,7 +574,7 @@ const teamsInviteButtonCss: CSSObject = {
    enough that the eye never loses the row between label and value. */
 const limitsCss: CSSObject = {
 	width: 'min(100%, 44rem)',
-	margin: 'clamp(3.5rem, 8vw, 5.5rem) auto 0',
+	margin: `clamp(calc(${spacing['2xl']} + ${spacing.sm}), 8vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) auto 0`,
 }
 
 const limitsTitleCss: CSSObject = {
@@ -582,23 +586,23 @@ const limitsTitleCss: CSSObject = {
 }
 
 const limitsScrollCss: CSSObject = {
-	marginTop: '1.8rem',
+	marginTop: spacing.xl,
 	overflowX: 'auto' as const,
 }
 
 const limitsCtaCss: CSSObject = {
-	margin: '2.4rem 0 0',
+	margin: `${spacing.xl} 0 0`,
 	textAlign: 'center' as const,
 }
 
 const limitsFootnoteCss: CSSObject = {
-	margin: '1rem 0 0',
+	margin: `${spacing.md} 0 0`,
 	color: colors.textMuted,
 	font: `450 0.88rem/1.45 ${typography.fontFamilyBody}`,
 }
 
 const creditsTitleCss: CSSObject = {
-	margin: '1.8rem 0 0',
+	margin: `${spacing.xl} 0 0`,
 	font: `700 1.05rem/1.2 ${typography.fontFamilyDisplay}`,
 	letterSpacing: '-0.01em',
 	color: colors.text,
@@ -609,16 +613,16 @@ const limitsTableCss: CSSObject = {
 	borderCollapse: 'collapse' as const,
 	fontSize: '0.98rem',
 	'& th, & td': {
-		padding: '0.7rem 0.9rem',
+		padding: `${spacing.sm} ${spacing.md}`,
 		borderBottom: `1px solid ${colors.border}`,
 	},
 	/* Labels and values sit flush with the hairline edges; the plan columns
 	   share one width so the tiers compare down a steady axis. */
 	'& th:first-child, & td:first-child': {
-		paddingLeft: '0.2rem',
+		paddingLeft: spacing.xs,
 	},
 	'& th:last-child, & td:last-child': {
-		paddingRight: '0.2rem',
+		paddingRight: spacing.xs,
 	},
 	'& thead th:not(:first-child), & td': {
 		width: '7.5rem',
@@ -651,7 +655,7 @@ const limitsTableCss: CSSObject = {
 	},
 	'& [data-limits-annual]': {
 		display: 'block',
-		marginTop: '0.15rem',
+		marginTop: spacing.xs,
 		font: `500 0.72rem/1.25 ${typography.fontFamilyBody}`,
 		letterSpacing: 0,
 		textTransform: 'none' as const,
@@ -660,14 +664,14 @@ const limitsTableCss: CSSObject = {
 	},
 	/* Group titles are the table's spine: display face, extra air above. */
 	'& tr[data-group] th': {
-		padding: '2rem 0.2rem 0.55rem',
+		padding: `${spacing.xl} ${spacing.xs} ${spacing.sm}`,
 		font: `700 1.05rem/1.2 ${typography.fontFamilyDisplay}`,
 		letterSpacing: '-0.01em',
 		textTransform: 'none' as const,
 		color: colors.text,
 	},
 	'& tbody tr:first-child th': {
-		paddingTop: '1.1rem',
+		paddingTop: spacing.md,
 	},
 	'& tbody th': {
 		fontWeight: 450,
@@ -675,7 +679,7 @@ const limitsTableCss: CSSObject = {
 		textAlign: 'left' as const,
 	},
 	'& tr[data-note] td': {
-		padding: '0.45rem 0.2rem 0.85rem',
+		padding: `${spacing.sm} ${spacing.xs} ${spacing.md}`,
 		color: colors.textMuted,
 		fontSize: '0.88rem',
 		whiteSpace: 'normal' as const,
