@@ -33,6 +33,7 @@ import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import * as integrationCredentials from '#worker/integrations/credentials.ts'
 import * as integrationPackageAccess from '#worker/integrations/package-access.ts'
 import * as integrationService from '#worker/integrations/service.ts'
+import * as providerService from '#mcp/secrets/secret-providers/service.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
 import { IntegrationHostNotAllowedError } from '#mcp/execute-modules/integration-host-allowlist.ts'
 import { registerFetchGatewayProviderTests } from './fetch-gateway-provider.node.test-support.ts'
@@ -1992,4 +1993,10 @@ test('fetch gateway idle deadline ignores time the consumer spends not reading',
 	expect(await response.text()).toBe('chunk-1;chunk-2;')
 })
 
-registerFetchGatewayProviderTests({ expand, env, props })
+registerFetchGatewayProviderTests({
+	expand,
+	env,
+	props,
+	secretService,
+	providerService,
+})
