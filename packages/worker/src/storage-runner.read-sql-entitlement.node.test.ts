@@ -193,6 +193,7 @@ test('writable storageSql skips read-only fan-out and enforces mutating entitlem
 		['WITH c AS (SELECT 1 AS n) SELECT n FROM c', true],
 		["SELECT :a, @b, ?1, $c::d FROM t WHERE x = ';'", true],
 		['SELECT price$usd FROM t', true],
+		[`SELECT 1${'; '.repeat(100_000)}`, true],
 		['SELECT $a(") ; DELETE FROM t; SELECT $b(")', false],
 		['WITH c AS (SELECT $a(")) DELETE FROM t WHERE 1 OR $b(")', false],
 	]

@@ -435,7 +435,7 @@ function normalizePageSize(pageSize: number | undefined) {
 }
 
 function hasMultipleSqlStatements(query: string) {
-	return /;[\s;]*[^\s;]/.test(maskSqlLiteralsAndComments(query))
+	return /;\s*[^\s;]/.test(maskSqlLiteralsAndComments(query))
 }
 
 /**
