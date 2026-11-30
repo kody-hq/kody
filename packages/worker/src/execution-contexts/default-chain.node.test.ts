@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest'
 import {
 	automationExecutionUsesContext,
-	contextAutomationsWithoutExportedHandler,
 	declaredAutomationHandler,
 } from './automation-handler.ts'
 import {
@@ -58,9 +57,6 @@ test('non-exported declared job handler gets an internal automation specifier an
 	expect(declared.found).toBe(true)
 	expect(declared.exportKey).toBeNull()
 	expect(declared.handlerPath).toBe('./src/jobs/nightly.ts')
-	expect(contextAutomationsWithoutExportedHandler(manifest as never)).toEqual(
-		[],
-	)
 
 	const routed = await resolveAutomationRouting({
 		db: fakeDbReturning(null),

@@ -109,14 +109,3 @@ export function automationExecutionUsesContext(
 	if (!setting) return true
 	return !(setting.context === 'cloud' && !setting.requires?.length)
 }
-
-/**
- * Publish check: every declared automation handler is now runnable on an
- * execution context via its declared entry module, so no manifest export
- * restriction applies.
- */
-export function contextAutomationsWithoutExportedHandler(
-	_manifest: AutomationManifest,
-): Array<string> {
-	return []
-}
