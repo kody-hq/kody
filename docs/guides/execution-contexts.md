@@ -513,7 +513,7 @@ replaces it; `kody context capability list` shows what is defined):
 A run calls
 `kody.command.run({ capability: 'kdocker', args: ['restart', 'plex'] })`, and
 the machine runs `docker compose -f /srv/media/compose.yaml restart plex` with
-no shell.
+no shell (on Windows, a `.cmd` or `.bat` program runs through `cmd.exe`).
 
 - `exec`: the program (a name on `PATH` or an absolute path) and its fixed
   leading arguments. The call's arguments come after them.
@@ -526,7 +526,8 @@ no shell.
   allow both.
 - Optional: `cwd` (absolute, default your home folder), `background: true` (also
   allows `kody.command.start`), `timeoutMs` (the ceiling a call can ask for,
-  1000 to 3600000, default 120000), and `description`.
+  1000 to 3600000, default 120000; `kody.command.run` still stops at 15
+  minutes), and `description`.
 
 A named command does not use the `execution_context:command` grant. The operator
 can use it, anyone else needs it shared with

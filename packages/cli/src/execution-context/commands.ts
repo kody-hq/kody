@@ -434,6 +434,7 @@ async function runCommand(
 		}
 		for (const gone of forgetGoneContextsNamed(serviceEnv, {
 			name: registered.name,
+			orgSlug: registered.owner.orgSlug,
 			keep: registered.ecid,
 		})) {
 			if (!input.values.json) {
@@ -1430,7 +1431,8 @@ async function runCommandsOptInCommand(
 		},
 		lines.join('\n'),
 	)
-	return contexts.some((context) => context.error) ? 1 : 0
+	const refusedTarget = Boolean(input.values.context) && gone.length > 0
+	return contexts.some((context) => context.error) || refusedTarget ? 1 : 0
 }
 
 /** What this machine reports to Kody: its named definitions and allowed folders. */

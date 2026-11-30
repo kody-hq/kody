@@ -141,20 +141,23 @@ function forgetLocalContext(env: ServiceCommandEnv, ecid: string) {
 }
 
 /**
- * After registering `name` again: forget the local contexts Kody refused for
- * good under that name, so their leftovers never answer for it.
+ * After registering `name` again: forget the other local contexts with that
+ * name in that org. Kody keeps names unique among live contexts in an org, so
+ * they are revoked or deleted even when no daemon was running to learn it.
+ * Leftovers whose metadata is unreadable go too once marked gone for good.
  */
 export function forgetGoneContextsNamed(
 	env: ServiceCommandEnv,
-	input: { name: string; keep: string },
+	input: { name: string; orgSlug: string | null; keep: string },
 ) {
 	const forgotten: Array<string> = []
 	for (const ecid of storedContextIds(env.apiUrl)) {
-		if (ecid === input.keep || !isContextGoneForGood(env.apiUrl, ecid)) {
-			continue
-		}
+		if (ecid === input.keep) continue
 		const stored = readStoredContext(env.apiUrl, ecid)
-		if (stored && stored.name !== input.name) continue
+		const replaced = stored
+			? stored.name === input.name && stored.orgSlug === input.orgSlug
+			: isContextGoneForGood(env.apiUrl, ecid)
+		if (!replaced) continue
 		forgetLocalContext(env, ecid)
 		forgotten.push(ecid)
 	}
@@ -786,6 +789,17 @@ export async function runDaemonServiceCommand(
 			start: input.sub === 'start',
 		})
 	}
+	if (
+		input.sub === 'uninstall' &&
+		ecid &&
+		isContextGoneForGood(env.apiUrl, ecid)
+	) {
+		forgetLocalContext(env, ecid)
+		env.write(
+			`Removed ${ecid}'s local key and any kody daemon service for it. Kody revoked or deleted this context, so it can never connect again.\n`,
+		)
+		return 0
+	}
 	if (!manager) throw new Error(unsupportedPlatformMessage)
 	if (!ecid) {
 		throw new Error(
@@ -857,13 +871,6 @@ export async function runDaemonServiceCommand(
 		return 0
 	}
 	if (input.sub === 'uninstall') {
-		if (isContextGoneForGood(env.apiUrl, ecid)) {
-			forgetLocalContext(env, ecid)
-			env.write(
-				`Removed the kody daemon service for ${ecid} and its local key. Kody revoked or deleted this context, so it can never connect again.\n`,
-			)
-			return 0
-		}
 		uninstallService({ paths, ecid, ...(env.run ? { run: env.run } : {}) })
 		env.write(
 			`Removed the kody daemon service for ${ecid}. The context stays registered.\n`,
@@ -975,7 +982,7 @@ export async function offerUninstallAfterRevoke(
 		if (!yes) {
 			markContextGoneForGood(env.apiUrl, ecid, input.reason)
 			env.write(
-				'The service will stop on its own and stay stopped. Remove it and its local key later with: kody daemon uninstall\n',
+				`The service will stop on its own and stay stopped. Remove it and its local key later with: kody daemon uninstall --context ${ecid}\n`,
 			)
 			return
 		}
@@ -1014,7 +1021,7 @@ export async function runUpdate(env: ServiceCommandEnv) {
 	}
 	const manager = serviceManagerFor(env.platform)
 	const services = manager
-		? storedContextIds(env.apiUrl).filter((ecid) =>
+		? liveStoredContextIds(env.apiUrl).filter((ecid) =>
 				existsSync(
 					servicePaths({ apiUrl: env.apiUrl, ecid, manager }).unitPath,
 				),

@@ -618,6 +618,13 @@ test('a name registered again resolves to the live context, and the revoked one 
 	const name = 'Re-registered box'
 	const revoked = 'ec_reregister_a'
 	const live = 'ec_reregister_b'
+	// Revoked from the website while no daemon ran, so nothing marked it.
+	const unmarked = 'ec_reregister_0'
+	await storeContext(
+		unmarked,
+		keystore.fileWrappingKey({ apiUrl, ecid: unmarked, create: true }),
+		name,
+	)
 	await storeContext(
 		revoked,
 		keystore.fileWrappingKey({ apiUrl, ecid: revoked, create: true }),
@@ -629,7 +636,6 @@ test('a name registered again resolves to the live context, and the revoked one 
 		name,
 	)
 	service.markContextGoneForGood(apiUrl, revoked, 'revoked')
-	assert.equal(serviceCommands.localContextId(apiUrl, name), live)
 	assert.equal(serviceCommands.localContextId(apiUrl, revoked), revoked)
 	assert.ok(!serviceCommands.liveStoredContextIds(apiUrl).includes(revoked))
 
@@ -646,10 +652,16 @@ test('a name registered again resolves to the live context, and the revoked one 
 		startupWaitMs: 0,
 	}
 	assert.deepEqual(
-		serviceCommands.forgetGoneContextsNamed(env, { name, keep: live }),
-		[revoked],
+		serviceCommands.forgetGoneContextsNamed(env, {
+			name,
+			orgSlug: null,
+			keep: live,
+		}),
+		[unmarked, revoked],
 	)
 	assert.equal(keystore.readStoredContext(apiUrl, revoked), null)
+	assert.equal(keystore.readStoredContext(apiUrl, unmarked), null)
+	assert.equal(serviceCommands.localContextId(apiUrl, name), live)
 	assert.equal(keystore.readStoredContext(apiUrl, live)?.name, name)
 	assert.ok(serviceCommands.storedContextIds(apiUrl).includes(live))
 })
