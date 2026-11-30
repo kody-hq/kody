@@ -2087,7 +2087,9 @@ class McpClientHubBase extends DurableObject<Env> {
 	private async lightweightReconnectServer(serverId: string) {
 		const before = await this.readTokenPresence(serverId)
 		this.clearSessionBeforeConnect(serverId)
-		const connected = await this.connectToServerWithHandshakeFallback(serverId)
+		// Snapshot recovery runs outside the server operation lock, so it must
+		// not swap the registration (a concurrent remove would be undone).
+		const connected = await this.connectToServerSerialized(serverId)
 		if (connected.state === 'connected') {
 			await this.manager.discoverIfConnected(serverId, {
 				timeoutMs: mcpLightweightReconnectDiscoverTimeoutMs,
