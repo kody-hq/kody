@@ -1,4 +1,5 @@
 import type { ClientInfo } from '@cloudflare/workers-oauth-provider'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	destroyAuthCookie,
 	isSecureRequest,
@@ -57,7 +58,10 @@ async function readLogoutParams(request: Request): Promise<LogoutParams> {
 	if (request.method === 'POST') {
 		const contentType = mediaType(request.headers.get('Content-Type'))
 		if (contentType === 'application/x-www-form-urlencoded') {
-			const formData = await request.formData().catch(() => null)
+			const formData = await request.formData().catch((error: unknown) => {
+				reportHandledError('read-logout-params-form', error)
+				return null
+			})
 			return {
 				postLogoutRedirectUri:
 					String(formData?.get('post_logout_redirect_uri') ?? '').trim() ||
@@ -133,7 +137,8 @@ export async function handleOidcLogoutRequest(request: Request, env: Env) {
 						readRegisteredRedirectUris(client),
 					)
 				}
-			} catch {
+			} catch (error) {
+				reportHandledError('handle-oidc-logout-lookup-client', error)
 				allowed = false
 			}
 		}

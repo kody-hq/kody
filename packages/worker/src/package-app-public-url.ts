@@ -3,6 +3,7 @@ import {
 	resolveHostedPackageAppLocation,
 	resolveHostedPackageAppUrl,
 } from '@kody-internal/shared/public-urls.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { lookupVerifiedAppCustomHostnameForPackage } from '#worker/package-app-custom-hostnames/lookup.ts'
 import {
@@ -76,9 +77,9 @@ async function verifiedAppCustomOrigin(input: {
 		})
 		if (!mapping) return null
 		return `https://${mapping.hostname}`
-	} catch {
-		// Unit tests often have no custom-hostname table. The subdomain URL
-		// is still the public origin.
+	} catch (error) {
+		reportHandledError('verified-app-custom-origin', error)
+		// The subdomain URL is still the public origin.
 		return null
 	}
 }

@@ -1,4 +1,5 @@
 import { getSecretAuthorityScope } from '#mcp/secrets/secret-authority.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { DurableObject } from 'cloudflare:workers'
@@ -651,14 +652,14 @@ export function assertStorageSqlAllowed(
  * failure only when both reject.
  */
 function firstFulfilled<T>(first: Promise<T>, second: Promise<T>) {
-	return new Promise<T>((resolve, reject) => {
-		let rejections = 0
-		const onReject = (error: unknown) => {
-			rejections += 1
-			if (rejections === 2) reject(error)
-		}
-		first.then(resolve, onReject)
-		second.then(resolve, onReject)
+	const rejections: Array<unknown> = []
+	const tracked = (read: Promise<T>) =>
+		read.catch((error: unknown) => {
+			rejections.push(error)
+			throw error
+		})
+	return Promise.any([tracked(first), tracked(second)]).catch(() => {
+		throw rejections.at(-1)
 	})
 }
 
@@ -1346,13 +1347,16 @@ async function readStorageEstimateChunkWithRetry(input: {
 		// timeout-then-success during backoff is reused instead of opening
 		// another stub call. Only rejected RPCs are dropped so the next
 		// attempt can start a new one.
-		inflightReads.set(bucket.storageId, rpc)
-		void rpc.catch(() => {
-			if (inflightReads.get(bucket.storageId) === rpc) {
-				inflightReads.delete(bucket.storageId)
-			}
-		})
-		return rpc
+		const tracked: Promise<StorageEstimateResult> = rpc.catch(
+			(error: unknown) => {
+				if (inflightReads.get(bucket.storageId) === tracked) {
+					inflightReads.delete(bucket.storageId)
+				}
+				throw error
+			},
+		)
+		inflightReads.set(bucket.storageId, tracked)
+		return tracked
 	}
 	const readOne = (bucket: { storageId: string; kind: StorageBucketKind }) =>
 		withStorageEstimateReadTimeout(
@@ -1603,7 +1607,13 @@ async function assertStorageBytesWithKindSummary(input: {
 		const buckets = await listUserStorageBucketEstimates({
 			env: input.env,
 			userId: input.userId,
-		}).catch(() => [])
+		}).catch((estimateError: unknown) => {
+			reportHandledError(
+				'assert-storage-bytes-with-kind-summary-bucket-estimates',
+				estimateError,
+			)
+			return []
+		})
 		const summary = formatStorageBucketKindSummary(buckets)
 		if (!summary) throw error
 		const { code: _code, ...details } = error.details

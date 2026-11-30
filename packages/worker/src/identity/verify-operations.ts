@@ -1,4 +1,5 @@
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { checkPublicFormProtection } from '#app/public-form-protection.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { object, parseSafe, string } from 'remix/data-schema'
@@ -150,7 +151,9 @@ export async function verifyWebsiteTwoFactor({
 
 	// A completed sign-in should not leave the account's remaining
 	// attempt budget spent.
-	await releaseRateLimit(env.APP_DB, rateLimitKey).catch(() => undefined)
+	await releaseRateLimit(env.APP_DB, rateLimitKey).catch((error: unknown) =>
+		reportHandledError('verify-website-two-factor-release-rate-limit', error),
+	)
 
 	const secure = isSecureRequest(request)
 	const headers = new Headers({

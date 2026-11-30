@@ -1,4 +1,5 @@
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { liveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 
@@ -127,6 +128,12 @@ const optionalColumns: Record<UsersTestSchemaColumn, UsersColumnDefinition> = {
 	onboarding_checklist_dismissed_at: { create: 'TEXT' },
 }
 
+export function isDuplicateColumnError(error: unknown) {
+	return /duplicate column name/i.test(
+		error instanceof Error ? error.message : String(error),
+	)
+}
+
 export async function ensureUsersTestSchema(input: {
 	db: D1Database
 	columns?: ReadonlyArray<UsersTestSchemaColumn>
@@ -156,8 +163,9 @@ export async function ensureUsersTestSchema(input: {
 					`ALTER TABLE users ADD COLUMN ${name} ${definition.alter ?? definition.create}`,
 				)
 				.run()
-		} catch {
+		} catch (error) {
 			// The column already exists (fresh CREATE above, or a prior suite).
+			if (!isDuplicateColumnError(error)) throw error
 		}
 	}
 
@@ -168,7 +176,8 @@ export async function ensureUsersTestSchema(input: {
 				 ON users(stable_user_id) WHERE ${liveDeletedAtSql()}`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
+		reportHandledError('ensure-users-test-schema-stable-user-id-index', error)
 		// Index already exists, or a partial legacy index remains from an
 		// earlier suite sharing this database.
 		// Permanent: stored data or clients from before this change still exist.
@@ -184,7 +193,8 @@ export async function ensureUsersTestSchema(input: {
 				   AND length(trim(personal_org_id)) > 0`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
+		reportHandledError('ensure-users-test-schema-personal-org-id-index', error)
 		// Index already exists on a suite that shares this database.
 	}
 	await ensureCreditWalletsTestTable(input.db)

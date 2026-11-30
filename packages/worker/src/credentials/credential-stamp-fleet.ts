@@ -12,6 +12,7 @@
  * Each package is scanned in its own throwaway `RepoSession` isolate, so a
  * package too large to scan defers itself instead of resetting the caller.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	errorCauseChainIncludes,
 	getErrorMessage,
@@ -564,6 +565,7 @@ export async function runCredentialStampFleet(input: {
 				dryRun,
 			})
 		} catch (error) {
+			reportHandledError('run-credential-stamp-fleet-package', error)
 			scanned = {
 				outcome: failureOutcome({ ...identity, publishedCommit }, error),
 				missingStamp: false,

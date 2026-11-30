@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { oauthPaths } from '#universal/oauth-paths.ts'
 import { logAuditEvent } from '#worker/audit-log.ts'
 import {
@@ -151,7 +152,8 @@ async function safeClientIdFromRequest(request: Request | undefined) {
 		if (!clientId || clientId.length > 2048) return undefined
 		// Never read client_secret, refresh_token, code, or assertion fields.
 		return clientId
-	} catch {
+	} catch (error) {
+		reportHandledError('safe-client-id-from-request', error)
 		return undefined
 	}
 }
