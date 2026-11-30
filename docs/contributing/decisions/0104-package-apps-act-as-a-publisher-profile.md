@@ -5,10 +5,11 @@
 
 **In short:** every package app acts as one hidden profile of its last
 publisher. Publish reconciles the profile's grants from what that version calls
-(public apps and uncertain scans wait for an owner's approval), every call still
-needs the publisher's live access, and anything missing fails closed. There is
-no runs-as pick; to change who an app acts as, publish it again as that person.
-User-facing behavior:
+(new grants for a public app or an uncertain scan wait for an owner's approval,
+and an approval carries forward when a publish asks for nothing new), every call
+still needs the publisher's live access, and anything missing fails closed.
+There is no runs-as pick; to change who an app acts as, publish it again as that
+person. User-facing behavior:
 [Who the app runs as](../../guides/package-apps.md#who-the-app-runs-as).
 
 ## Context

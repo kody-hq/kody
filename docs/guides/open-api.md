@@ -16,10 +16,8 @@ Call Kody over HTTPS at [api.kody.codes](https://api.kody.codes)
 or use `kody api` from a terminal. Interactive docs:
 [api-docs.kody.codes](https://api-docs.kody.codes).
 
-This page covers the three ways to call it,
-[minting scoped API tokens](#mint-a-scoped-api-token),
-[editing a Files page with `pagePatch`](#edit-a-files-page-pagepatch), and
-[metering](#metering).
+This page covers the three ways to call it, minting scoped API tokens, editing a
+Files page with `pagePatch`, and metering.
 
 ## What it is
 
