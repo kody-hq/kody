@@ -13,7 +13,7 @@ import type { AccountPasskeysLoaderData } from '#universal/loader-data.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 
 function displayPasskeyName(passkey: PasskeyRow) {
@@ -64,7 +64,7 @@ export async function deleteAccountPasskey({
 		}
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'passkey_delete',
@@ -108,7 +108,7 @@ export async function renameAccountPasskey({
 		}
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'passkey_rename',

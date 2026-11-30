@@ -36,6 +36,7 @@ function selfPublishedPackageFor(
 	if (!loaded) {
 		loaded = loadSelfPublishedPackage(env, packageId)
 		byPackage.set(packageId, loaded)
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts a rejected cache entry; callers await the original promise.
 		loaded.catch(() => byPackage.delete(packageId))
 	}
 	return loaded

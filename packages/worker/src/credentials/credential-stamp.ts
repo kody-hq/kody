@@ -864,7 +864,7 @@ export async function collectServerRuntimeModulePaths(
 			}
 		}
 	}
-	void getPackageAppClientEntryPath(manifest)
+	getPackageAppClientEntryPath(manifest)
 
 	// Reachability alone keeps unreferenced static assets (multi-MB client
 	// bundles under kody.app.assets) off this set. Do not drop assets by

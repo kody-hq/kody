@@ -4,6 +4,7 @@ import {
 	toUnheldSourceView,
 } from '#worker/repo/serving-commit.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 import {
 	getEntitySourceById,
 	listEntitySourcesByIds,
@@ -189,7 +190,9 @@ export async function loadPackageSourceRowForUser(input: {
 			},
 		])
 		queueMicrotask(() => {
-			void flushPackageSourceRowBatch(db)
+			deferWork('package-source-row-batch-failed', () =>
+				flushPackageSourceRowBatch(db),
+			)
 		})
 	})
 }

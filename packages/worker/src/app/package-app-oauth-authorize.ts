@@ -55,7 +55,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { formatUserCode } from '#worker/oauth-device/device-grant.ts'
 import {
@@ -766,7 +766,7 @@ function logDeviceDecision(input: {
 	denied?: boolean
 }) {
 	const ok = input.approved ?? input.denied ?? false
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'oauth',
 		action: 'device_verify',

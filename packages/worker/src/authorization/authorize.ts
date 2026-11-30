@@ -400,6 +400,7 @@ function loadEffectivePermissions(input: {
 		return effective
 	})()
 	effectivePermissionsByRequest.set(input.request, promise)
+	// oxlint-disable-next-line kody-custom/no-floating-promise -- The rejection handler evicts this in-flight entry; callers await the original promise below.
 	promise.catch(() => {
 		if (effectivePermissionsByRequest.get(input.request) === promise) {
 			effectivePermissionsByRequest.delete(input.request)

@@ -98,6 +98,7 @@ export function guardLegacyLaneSseResponse(
 			}
 		},
 		cancel(reason) {
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel the reader without delaying stream cancellation.
 			reader.cancel(reason).catch(() => {})
 		},
 	})

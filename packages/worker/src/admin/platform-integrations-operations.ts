@@ -5,7 +5,7 @@ import type { PlatformIntegrationSaveInput } from '#universal/admin-provider-mut
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	deletePlatformOauthAppLogoAsset,
@@ -153,7 +153,7 @@ export async function saveAdminPlatformIntegration(input: {
 		)
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'platform_oauth_app_admin_save',
@@ -209,7 +209,7 @@ export async function deleteAdminPlatformIntegration(input: {
 		)
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'platform_oauth_app_admin_delete',

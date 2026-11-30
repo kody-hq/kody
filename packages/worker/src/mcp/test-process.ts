@@ -57,6 +57,7 @@ export async function readOutput(stream: NodeJS.ReadableStream | null) {
 
 export async function stopProcess(proc: SpawnedProcess) {
 	let exited = false
+	// oxlint-disable-next-line kody-custom/no-floating-promise -- This updates the escalation flag; the original exit promise is awaited in the race below.
 	void proc.exited
 		.then(() => {
 			exited = true

@@ -70,6 +70,7 @@ async function withSourceDeadline<T>(
 	timeoutMs: number,
 ): Promise<T> {
 	// The abandoned work may still reject after the deadline wins.
+	// oxlint-disable-next-line kody-custom/no-floating-promise -- The race below awaits this work when it wins; this observer handles a late rejection.
 	work.catch(() => {})
 	let timer: ReturnType<typeof setTimeout> | undefined
 	try {

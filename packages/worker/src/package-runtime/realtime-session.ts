@@ -959,6 +959,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			commit,
 			expiresAt: now + packageAppWorkerCacheKeyRefreshMs,
 		}
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts a failed lookup; its original promise is awaited by the request.
 		commit.catch(() => {
 			if (this.publicAccessLookup?.commit === commit) {
 				this.publicAccessLookup = null

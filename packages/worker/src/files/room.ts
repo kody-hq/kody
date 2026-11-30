@@ -458,6 +458,7 @@ export class FileRoom extends DurableObject<Env> {
 		for (const id of missing) {
 			const row = rows.then((byId) => byId.get(id) ?? null)
 			// A session can expire before it awaits the lookup.
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- The row promise is retained and awaited by a live session.
 			row.catch(() => {})
 			pass.liveUsers.set(id, row)
 		}

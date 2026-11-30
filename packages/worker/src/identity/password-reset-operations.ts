@@ -3,7 +3,7 @@ import { object, parseSafe, string } from 'remix/data-schema'
 import { createDb, passwordResetsTable, usersTable } from '#worker/db.ts'
 import {
 	auditDatabaseFromEnv,
-	logAuditEvent,
+	deferAuditEvent,
 	getRequestIp,
 	redactEmailRecipient,
 } from '#worker/audit-log.ts'
@@ -136,7 +136,7 @@ export async function requestWebsitePasswordReset({
 		: ''
 
 	if (!parsed.success || !normalizedEmail) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_reset_request',
@@ -219,7 +219,7 @@ export async function requestWebsitePasswordReset({
 			}
 		})
 
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_reset_request',
@@ -240,7 +240,7 @@ export async function requestWebsitePasswordReset({
 				requestUrl: url,
 			}),
 		)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_reset_request',
@@ -251,7 +251,7 @@ export async function requestWebsitePasswordReset({
 			reason: 'account_deleted',
 		})
 	} else {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_reset_request',
@@ -297,7 +297,7 @@ export async function confirmWebsitePasswordReset({
 	const password = parsed.success ? parsed.value.password : ''
 
 	if (!parsed.success || !token || !password) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_reset_confirm',
@@ -314,7 +314,7 @@ export async function confirmWebsitePasswordReset({
 
 	const passwordError = getPasswordPolicyError(password)
 	if (passwordError) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_reset_confirm',
@@ -336,7 +336,7 @@ export async function confirmWebsitePasswordReset({
 		if (resetRecord && resetRecord.expires_at < now) {
 			await db.delete(passwordResetsTable, resetRecord.id)
 		}
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_reset_confirm',
@@ -355,7 +355,7 @@ export async function confirmWebsitePasswordReset({
 		where: { id: resetRecord.user_id },
 	})
 	if (!userRecord || userRecord.deleted_at) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_reset_confirm',
@@ -382,7 +382,7 @@ export async function confirmWebsitePasswordReset({
 		clearSecondFactorsAndConnections: true,
 	})
 	if (!result.ok) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_reset_confirm',
@@ -400,7 +400,7 @@ export async function confirmWebsitePasswordReset({
 		)
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'password_reset_confirm',

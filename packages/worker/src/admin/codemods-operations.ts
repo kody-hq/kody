@@ -13,7 +13,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { adminOperationResult } from './operation-result.ts'
 import {
@@ -349,7 +349,7 @@ export async function adminCodemodsRun({
 		})
 
 		const requestIp = getRequestIp(request) ?? undefined
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'admin',
 			action: 'package_codemod_run_step',
@@ -427,7 +427,7 @@ export async function adminCodemodsRunStop({
 		})
 	}
 	const requestIp = getRequestIp(request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'admin',
 		action: 'package_codemod_run_stop',

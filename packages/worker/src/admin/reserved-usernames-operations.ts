@@ -2,7 +2,7 @@ import { adminOperationResult } from './operation-result.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	addReservedUsernames,
@@ -66,7 +66,7 @@ async function updateReservedUsernames(input: {
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action:

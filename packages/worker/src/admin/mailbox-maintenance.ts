@@ -196,6 +196,7 @@ async function runOwnersWithBudget(input: {
 				nextIndex += 1
 				lastAttemptedUserId = owner.userId
 				inFlight += 1
+				// oxlint-disable-next-line kody-custom/no-floating-promise -- The enclosing pool promise resolves only after this chain decrements the in-flight count.
 				void input
 					.runOwner(owner.userId)
 					.then((outcome) => {

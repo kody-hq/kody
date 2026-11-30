@@ -673,6 +673,7 @@ async function readRequestTextUpTo(
 	let timedOut = false
 	const timeoutId = setTimeout(() => {
 		timedOut = true
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- Timeout cleanup must not wait for cancellation of the original request body.
 		void reader.cancel()
 	}, deadlineMs)
 	try {
@@ -686,6 +687,7 @@ async function readRequestTextUpTo(
 				// Do not await cancel: tee-branch cancellation can stay pending
 				// until the sibling branch is consumed, which would stall
 				// oauthProvider.fetch on the original request.
+				// oxlint-disable-next-line kody-custom/no-floating-promise -- Tee-branch cancellation can wait for the sibling request body.
 				void reader.cancel()
 				return null
 			}

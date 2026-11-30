@@ -7,6 +7,7 @@
  */
 import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 import {
 	bumpCredentialMappingGeneration,
 	credentialMappingGenerationOf,
@@ -333,6 +334,7 @@ export async function loadCredentialMappings(input: {
 				...scope,
 			})
 			byScope.set(scopeKey, allRows)
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts failed request-local data; the original promise is awaited below.
 			allRows.catch(() => {
 				if (byScope.get(scopeKey) === allRows) byScope.delete(scopeKey)
 			})
@@ -358,7 +360,9 @@ export async function loadCredentialMappings(input: {
 		}
 		pendingCredentialMappingBatches.set(db, [request])
 		queueMicrotask(() => {
-			void flushCredentialMappingBatch(db)
+			deferWork('credential-mapping-batch-failed', () =>
+				flushCredentialMappingBatch(db),
+			)
 		})
 	})
 }

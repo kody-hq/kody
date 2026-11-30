@@ -235,6 +235,7 @@ export async function loadPackageWasmExternalFiles(input: {
 				bytesToSnapshotString(new Uint8Array(bytes), external.path),
 			)
 			loaded.set(external.sha256, content)
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- The original content promise is awaited below; this only evicts failed cache entries.
 			content.catch(() => loaded.delete(external.sha256))
 		}
 		files[external.path] = await content

@@ -71,6 +71,7 @@ export function memoizeForFeatureFlagExecution<Value>(
 	if (pending) return pending
 	const value = load()
 	reads.inFlight.set(key, value)
+	// oxlint-disable-next-line kody-custom/no-floating-promise -- This updates the request cache while the same value promise is returned to its caller.
 	value.then(
 		(result) => {
 			reads.settled.set(key, { value: result })

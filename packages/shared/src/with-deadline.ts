@@ -74,6 +74,7 @@ export function withDeadline<T>(
 			reject(error)
 			return
 		}
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- Both handlers settle the outer deadline promise returned to the caller.
 		pending.then(
 			(value) => {
 				cancel()

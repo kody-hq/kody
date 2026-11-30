@@ -4,7 +4,11 @@ import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import { scheduleFounderWelcomeEmail } from '#app/founder-welcome-email.ts'
-import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
+import {
+	auditDatabaseFromEnv,
+	deferAuditEvent,
+	logAuditEvent,
+} from '#worker/audit-log.ts'
 import { maybeGrantSignupWelcomeCredits } from '#worker/billing/signup-welcome-credits.ts'
 import { isUsernameClaimedInIdentity } from '#worker/identity/generated-username.ts'
 import {
@@ -355,7 +359,7 @@ export async function convertGuestInPlace(
 				)
 			}
 			await maybeGrantSignupWelcomeCredits({ db, userId: orgId })
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'guest_account_claimed',
@@ -720,7 +724,7 @@ export async function mergeGuestIntoAccount(
 			})().catch((error: unknown) =>
 				console.warn('guest-claim-notification-failed', error),
 			)
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'guest_account_claimed',

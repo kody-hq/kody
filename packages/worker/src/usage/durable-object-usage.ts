@@ -1,4 +1,5 @@
 import { waitUntil } from 'cloudflare:workers'
+import { deferWork } from '#worker/deferred-work.ts'
 import {
 	recordUsage,
 	type UsageEnv,
@@ -173,23 +174,25 @@ export function queueDurableObjectRowsRead(input: {
 		const packageAppVisitorProfileId =
 			input.packageAppVisitorProfileId?.trim() || undefined
 		if (!input.env.USAGE_EVENTS) {
-			recordUsage(input.env, {
-				userId: input.userId,
-				eventType: input.eventType,
-				entityId: input.doClass,
-				eventCount: rowsRead,
-				outcome,
-				...(packageId ? { packageId } : {}),
-				...(packageAppVisitorUserId !== undefined
-					? { packageAppVisitorUserId }
-					: {}),
-				...(packageAppVisitorProfileId ? { packageAppVisitorProfileId } : {}),
-				...(input.packageAppOwnerOrgId
-					? { packageAppOwnerOrgId: input.packageAppOwnerOrgId }
-					: {}),
-			}).catch((error: unknown) => {
-				console.debug('durable-object-rows-read-failed', error)
-			})
+			deferWork('durable-object-rows-read-failed', () =>
+				recordUsage(input.env, {
+					userId: input.userId,
+					eventType: input.eventType,
+					entityId: input.doClass,
+					eventCount: rowsRead,
+					outcome,
+					...(packageId ? { packageId } : {}),
+					...(packageAppVisitorUserId !== undefined
+						? { packageAppVisitorUserId }
+						: {}),
+					...(packageAppVisitorProfileId ? { packageAppVisitorProfileId } : {}),
+					...(input.packageAppOwnerOrgId
+						? { packageAppOwnerOrgId: input.packageAppOwnerOrgId }
+						: {}),
+				}).catch((error: unknown) => {
+					console.debug('durable-object-rows-read-failed', error)
+				}),
+			)
 			return
 		}
 		queueDurableObjectUsage({
@@ -273,7 +276,9 @@ function scheduleDurableObjectUsageFlush() {
 		durableObjectUsageMaxBurstMs - (Date.now() - burstStartedAt),
 	)
 	if (remainingMs === 0) {
-		void flushDurableObjectUsageWrites()
+		deferWork('durable-object-usage-flush-failed', () =>
+			flushDurableObjectUsageWrites(),
+		)
 		return
 	}
 	if (flushWaitUntil == null) {
@@ -291,7 +296,9 @@ function scheduleDurableObjectUsageFlush() {
 	coalesceTimer = setTimeout(
 		() => {
 			coalesceTimer = null
-			void flushDurableObjectUsageWrites()
+			deferWork('durable-object-usage-flush-failed', () =>
+				flushDurableObjectUsageWrites(),
+			)
 		},
 		Math.min(durableObjectUsageCoalesceDelayMs, remainingMs),
 	)

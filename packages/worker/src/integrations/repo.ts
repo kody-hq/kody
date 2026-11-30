@@ -32,6 +32,7 @@ import {
 	serializeCredentialFillPlacement,
 } from '#worker/credentials/fill-placement.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 import {
 	grantedScopesSourceValues,
 	type GrantedScopes,
@@ -716,7 +717,9 @@ export async function getIntegrationCredentialId(input: {
 			},
 		])
 		queueMicrotask(() => {
-			void flushIntegrationCredentialIdBatch(db)
+			deferWork('integration-credential-id-batch-failed', () =>
+				flushIntegrationCredentialIdBatch(db),
+			)
 		})
 	})
 }

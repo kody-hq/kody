@@ -3,7 +3,7 @@ import { object, parseSafe, string } from 'remix/data-schema'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -74,7 +74,7 @@ export async function requestWebsiteEmailRelease({
 		? getEmailValidationError(email)
 		: 'Invalid request body.'
 	if (validationError) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_claim_release_request',
@@ -95,7 +95,7 @@ export async function requestWebsiteEmailRelease({
 	}
 
 	if (!userRecord.email_verified_at) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_claim_release_request',
@@ -122,7 +122,7 @@ export async function requestWebsiteEmailRelease({
 		emailClaimReleaseRequestRateLimitConfig,
 	)
 	if (!requestLimit.allowed) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_claim_release_request',
@@ -152,7 +152,7 @@ export async function requestWebsiteEmailRelease({
 	})
 	if (recentReleases >= emailClaimReleaseSuccessRateLimitConfig.maxRequests) {
 		await releaseRateLimit(env.APP_DB, requestLimitKey).catch(() => undefined)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_claim_release_request',
@@ -174,7 +174,7 @@ export async function requestWebsiteEmailRelease({
 
 	const passwordValid = await verifyPassword(password, userRecord.password_hash)
 	if (!passwordValid) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_claim_release_request',
@@ -204,7 +204,7 @@ export async function requestWebsiteEmailRelease({
 		})
 	} catch (error) {
 		if (error instanceof EmailClaimReleaseRequestError) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'account',
 				action: 'email_claim_release_request',
@@ -221,7 +221,7 @@ export async function requestWebsiteEmailRelease({
 		}
 		console.error('Failed to request email claim release:', error)
 		await releaseRateLimit(env.APP_DB, requestLimitKey).catch(() => undefined)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_claim_release_request',
@@ -241,7 +241,7 @@ export async function requestWebsiteEmailRelease({
 		)
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'email_claim_release_request',

@@ -10,7 +10,7 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { getSystemEmailDomain } from '#worker/email/platform-address.ts'
@@ -341,7 +341,7 @@ export async function startAccountDeviceSignIn(input: {
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'account_device_authorization',
@@ -467,7 +467,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 		return { refreshSeconds: null }
 	}
 	const fail = (reason: string) => {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'account_device_login',
@@ -490,7 +490,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 		secure,
 	)
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'account_device_login',

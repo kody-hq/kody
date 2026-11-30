@@ -30,7 +30,7 @@ import { routes } from '#universal/routes.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { touchLastActiveAt } from '#worker/identity/activation-stamps.ts'
 import { isTwoFactorEnabled } from '#worker/identity/two-factor.ts'
@@ -135,7 +135,7 @@ export async function startAccountRecovery(input: {
 	rememberMe?: boolean
 }) {
 	const secure = isSecureRequest(input.request)
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'auth',
 		action: 'account_recovery_offered',
@@ -275,7 +275,7 @@ export async function restoreDeletedAccount(input: {
 			now,
 		})
 	} catch (error) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'account_restore',
@@ -306,7 +306,7 @@ export async function restoreDeletedAccount(input: {
 		restored = false
 	}
 	if (restored) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'account_restore',
@@ -390,7 +390,7 @@ export async function leaveAccountRecovery(input: {
 		if (releasable) {
 			await releaseSoftDeletedAccounts(env.APP_DB, [releasable], now)
 		}
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'account_recovery_declined',

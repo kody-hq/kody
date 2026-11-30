@@ -1400,6 +1400,7 @@ async function servePackageAppRequestWithId(input: {
 				}),
 		)
 		// Settled below or abandoned on refusal; never an unhandled rejection.
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- This observes rejection before the same promise is awaited after the refusal gate.
 		suppliersEnabledPending.catch(() => {})
 		const refusal = refuseUnapprovedAnonymousServe({
 			visitor,

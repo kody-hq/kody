@@ -922,6 +922,7 @@ export async function expandSecretPlaceholders(input: {
 		// A body-fill denial also errors the request stream, so the upstream
 		// fetch rejects before the caller reaches `await bodyFillDone`. Mark the
 		// derived promise handled; callers that do await it still see the error.
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- The same promise is awaited after this preattached rejection observer.
 		bodyFillDone.catch(() => {})
 		// Body length may change as placeholders fill.
 		headers.delete('content-length')

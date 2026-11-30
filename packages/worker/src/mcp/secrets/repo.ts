@@ -19,6 +19,7 @@ import {
 	isDisconnectedSecretEncryptedValue,
 } from '#mcp/secrets/disconnected.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import {
 	type SecretBucketRow,
@@ -192,7 +193,7 @@ export async function getSecretEntry(input: {
 			},
 		])
 		queueMicrotask(() => {
-			void flushSecretEntryBatch(db)
+			deferWork('secret-entry-batch-failed', () => flushSecretEntryBatch(db))
 		})
 	})
 }

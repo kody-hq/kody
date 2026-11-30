@@ -273,6 +273,24 @@ function isOutboundCall(call, outboundNames = new Set()) {
 	)
 }
 
+function isSynchronousDurableObjectKvCall(call) {
+	const callee = call.callee
+	if (
+		callee.type !== 'MemberExpression' ||
+		!STORAGE_METHODS.has(propertyName(callee) ?? '')
+	) {
+		return false
+	}
+	const kv = callee.object
+	const storage = kv.type === 'MemberExpression' ? kv.object : null
+	return (
+		kv.type === 'MemberExpression' &&
+		propertyName(kv) === 'kv' &&
+		storage?.type === 'MemberExpression' &&
+		propertyName(storage) === 'storage'
+	)
+}
+
 /** `const session = sessionStub(env, id)` makes `session` a stub receiver. */
 function stubBinding(node) {
 	if (node.id.type !== 'Identifier' || !node.init) return null
@@ -447,7 +465,13 @@ export const noFloatingPromiseRule = {
 						expression.type === 'UnaryExpression' &&
 						expression.operator === 'void'
 					) {
-						if (expression.argument.type === 'CallExpression') {
+						if (
+							expression.argument.type === 'CallExpression' &&
+							!(
+								expression.argument.callee.type === 'Identifier' &&
+								expression.argument.callee.name === 'deferWork'
+							)
+						) {
 							context.report({ node: statement, messageId: 'floating' })
 						}
 						continue
@@ -465,6 +489,7 @@ export const noFloatingPromiseRule = {
 					}
 					if (expression.type !== 'CallExpression') continue
 					const name = calleeName(expression)
+					if (name === 'deferWork') continue
 					const receiver =
 						expression.callee.type === 'MemberExpression'
 							? receiverName(expression.callee.object)
@@ -477,7 +502,8 @@ export const noFloatingPromiseRule = {
 						(expression.callee.type === 'Identifier' && asyncNames.has(name)) ||
 						name === DEADLINE_HELPER ||
 						name === 'runD1WithRetry' ||
-						isOutboundCall(expression, outboundNames)
+						(!isSynchronousDurableObjectKvCall(expression) &&
+							isOutboundCall(expression, outboundNames))
 					if (returnsPromise)
 						context.report({ node: statement, messageId: 'floating' })
 				}

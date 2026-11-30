@@ -40,6 +40,7 @@ import {
 	transientDatabaseUnavailableMessage,
 } from '#worker/d1-retry.ts'
 import { reportInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 
 type CapabilityAccessRequirement = Pick<
 	Capability | CapabilitySpec,
@@ -263,12 +264,14 @@ export function callerFeatureFlagEvaluationError(cause: unknown): Error {
 	if (!isRetryableD1StorageUnavailabilityError(cause)) {
 		return new Error('Feature flag evaluation failed', { cause })
 	}
-	void reportInfraHiccup({
-		kind: 'd1_transient',
-		operation: 'mcp_execute_feature_flags',
-		attempts: readD1RetryAttempts(cause),
-		errorClass: classifyRetryableD1Error(cause) ?? 'unknown',
-	})
+	deferWork('mcp-execute-feature-flag-hiccup-report-failed', () =>
+		reportInfraHiccup({
+			kind: 'd1_transient',
+			operation: 'mcp_execute_feature_flags',
+			attempts: readD1RetryAttempts(cause),
+			errorClass: classifyRetryableD1Error(cause) ?? 'unknown',
+		}),
+	)
 	return new Error(transientDatabaseUnavailableMessage, { cause })
 }
 

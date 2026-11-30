@@ -408,6 +408,7 @@ class McpClientHubBase extends DurableObject<Env> {
 				),
 			}
 		})()
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts a rejected cache entry; callers await the original promise.
 		pending.catch(() => this.preRegisteredClients.delete(serverId))
 		this.preRegisteredClients.set(serverId, pending)
 		return pending

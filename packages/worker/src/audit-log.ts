@@ -1,5 +1,6 @@
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 
 export const auditEventCategories = [
 	'account',
@@ -170,6 +171,10 @@ export async function logAuditEvent(event: AuditEvent) {
 		console.warn('audit-event-failed', error)
 		return { persisted: false, failedSinks: ['event'] }
 	}
+}
+
+export function deferAuditEvent(event: AuditEvent): void {
+	deferWork('audit-event-defer-failed', () => logAuditEvent(event))
 }
 
 export async function queryAuditLog(db: D1Database, query: AuditLogQuery) {

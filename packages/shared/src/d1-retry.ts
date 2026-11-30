@@ -346,6 +346,7 @@ function withAttemptTimeout<T>(
 		const handle = setTimeout(() => {
 			reject(new D1AttemptTimeoutError(timeoutMs))
 		}, timeoutMs)
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- Both handlers settle the outer attempt promise returned to the caller.
 		operation.then(
 			(value) => {
 				clearTimeout(handle)

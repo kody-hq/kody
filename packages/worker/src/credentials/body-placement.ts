@@ -154,6 +154,7 @@ export async function readJsonPlacementBody(request: Request) {
 			if (done) break
 			bytes += value.byteLength
 			if (bytes > maxBodyBytes) {
+				// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel an oversized body during cleanup without delaying the refusal.
 				void reader.cancel().catch(() => {})
 				refuse('The credential placement request body is too large.')
 			}
@@ -162,6 +163,7 @@ export async function readJsonPlacementBody(request: Request) {
 		text += decoder.decode()
 	} catch (error) {
 		if (error instanceof CredentialRequestRefusedError) throw error
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel a malformed body during cleanup without delaying the refusal.
 		void reader.cancel().catch(() => {})
 		refuse('The credential placement requires a UTF-8 JSON body.')
 	} finally {

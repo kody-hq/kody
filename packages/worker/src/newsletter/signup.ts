@@ -2,7 +2,7 @@ import { toHex } from '@kody-internal/shared/hex.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { renderTransactionalEmail } from '#app/email/template.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
@@ -104,7 +104,7 @@ export async function requestNewsletterSignup(input: {
 		reason: string,
 		email?: string,
 	) =>
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'newsletter_signup_request',
@@ -283,7 +283,7 @@ export async function confirmNewsletterSignup(input: {
 				.first<{ email: string; stable_id: string }>()
 		: null
 	if (!row) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'account',
 			action: 'newsletter_signup_confirm',
@@ -313,7 +313,7 @@ export async function confirmNewsletterSignup(input: {
 		occurredAt: nowIso,
 		now,
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'account',
 		action: 'newsletter_signup_confirm',

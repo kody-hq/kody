@@ -2,7 +2,7 @@ import { adminOperationResult } from './operation-result.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	addAppStarter,
@@ -38,7 +38,7 @@ async function runAppStarterOperation(input: {
 		}
 		throw error
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: input.action,

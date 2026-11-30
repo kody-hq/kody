@@ -50,6 +50,7 @@ export async function readBoundedBodyBytes(
 
 			totalBytes += value.byteLength
 			if (totalBytes > maxBytes) {
+				// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel the oversized body without delaying the size-limit error.
 				void reader.cancel().catch(() => {})
 				throw new BoundedBodyTooLargeError(maxBytes)
 			}
@@ -60,6 +61,7 @@ export async function readBoundedBodyBytes(
 		if (error instanceof BoundedBodyTooLargeError) {
 			throw error
 		}
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel a failed body read without delaying propagation of the read error.
 		void reader.cancel().catch(() => {})
 		throw error
 	}
@@ -107,6 +109,7 @@ export async function readBoundedBody(
 
 			totalBytes += value.byteLength
 			if (totalBytes > maxBytes) {
+				// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel the oversized body without delaying the size-limit error.
 				void reader.cancel().catch(() => {})
 				throw new BoundedBodyTooLargeError(maxBytes)
 			}
@@ -120,6 +123,7 @@ export async function readBoundedBody(
 		if (error instanceof BoundedBodyTooLargeError) {
 			throw error
 		}
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- Cancel a failed body read without delaying propagation of the read error.
 		void reader.cancel().catch(() => {})
 		throw error
 	}

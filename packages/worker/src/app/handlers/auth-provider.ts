@@ -51,7 +51,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { reconcileSignupWelcomeCreditsIfPending } from '#worker/billing/signup-welcome-credits.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
@@ -235,7 +235,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 		const session = (await readLiveAuthSession(request, env)).parsed?.session
 
 		function fail(code: OauthLoginErrorCode, reason: string) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'oauth_login',
@@ -344,7 +344,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					{ stableUserId, email: user.email, rememberMe: false },
 					secure,
 				)
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'oauth_login_2fa_challenge',
@@ -381,7 +381,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					personIdFromStored(user.stable_user_id),
 				),
 			})
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'oauth_login',
@@ -584,7 +584,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				discordUserId: profile.providerUserId,
 				accessToken,
 			})
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'oauth_connection_linked',
@@ -678,7 +678,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						)
 					}
 					sessionIssuedAt = reclaim.changedAtMs + 1
-					void logAuditEvent({
+					deferAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'social_link_reclaimed_unverified_account',
@@ -792,7 +792,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 			},
 			secure,
 		)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'oauth_signup_pending',

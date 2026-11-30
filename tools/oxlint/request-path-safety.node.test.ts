@@ -185,6 +185,27 @@ test('no-floating-promise allows awaited, returned and waitUntil promises', asyn
 	expect(result.count('no-floating-promise')).toBe(0)
 })
 
+test('no-floating-promise allows work registered with deferWork', async () => {
+	const result = await lint([
+		'async function audit() {}',
+		'export function step() {',
+		"	deferWork('audit-failed', () => audit())",
+		"	void deferWork('audit-failed', () => audit())",
+		'}',
+	])
+	expect(result.count('no-floating-promise')).toBe(0)
+})
+
+test('no-floating-promise allows synchronous Durable Object storage KV calls', async () => {
+	const result = await lint([
+		'export function step(ctx: any) {',
+		'	ctx.storage.kv.put("key", "value")',
+		'	ctx.storage.kv.delete("key")',
+		'}',
+	])
+	expect(result.count('no-floating-promise')).toBe(0)
+})
+
 test('no-swallowed-error flags catch blocks and .catch handlers that drop the error', async () => {
 	const result = await lint([
 		'async function audit() {}',
@@ -286,6 +307,48 @@ test('the request-path rules are errors for the request-path directories and eve
 	for (const file of consumerOverride?.files ?? []) {
 		await access(path.join(repoRoot, file.replace(/^\*\*\//, '')))
 	}
+})
+
+test('no-floating-promise covers deployed server source and excludes tests', async () => {
+	const config = JSON.parse(
+		await readFile(
+			path.join(repoRoot, 'tools/oxlint/oxlint-rules.json'),
+			'utf8',
+		),
+	) as {
+		overrides: Array<{ files: Array<string>; rules: Record<string, string> }>
+	}
+	const serverOverride = config.overrides.find(
+		(override) =>
+			override.rules['kody-custom/no-floating-promise'] === 'error' &&
+			override.files.includes('**/packages/worker/src/**'),
+	)
+	expect(serverOverride?.files).toEqual(
+		expect.arrayContaining([
+			'**/packages/worker/src/**',
+			'**/packages/shared/src/**',
+			'**/packages/*-worker/src/**',
+		]),
+	)
+	expect(serverOverride?.rules).toEqual({
+		'kody-custom/no-floating-promise': 'error',
+	})
+	const testOverride = config.overrides.find(
+		(override) =>
+			override.rules['kody-custom/no-floating-promise'] === 'off' &&
+			override.files.includes('**/packages/worker/src/**/*.test.ts'),
+	)
+	expect(testOverride?.files).toEqual(
+		expect.arrayContaining([
+			'**/packages/worker/src/**/*.test.ts',
+			'**/packages/worker/src/**/*.test-support.ts',
+			'**/packages/worker/src/test-support/**',
+			'**/packages/worker/src/tests/**',
+			'**/packages/shared/src/**/*.test.ts',
+			'**/packages/*-worker/src/**/*.test.ts',
+			'**/packages/*-worker/src/test-support/**',
+		]),
+	)
 })
 
 test('require-outbound-deadline treats webhook delivery and run record helpers as outbound calls', async () => {

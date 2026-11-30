@@ -4,7 +4,7 @@ import { isAccountDeletionConfirmation } from '#universal/account-deletion-confi
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { AccountDeletionWritersActiveError } from '#worker/account/deletion-state.ts'
@@ -44,7 +44,7 @@ export async function deleteAccount({
 	const url = new URL(request.url)
 	const { confirmation, password } = readDeleteRequestFields(body)
 	if (!confirmation || !isAccountDeletionConfirmation(confirmation)) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'account_delete',
@@ -81,7 +81,7 @@ export async function deleteAccount({
 		}
 		const passwordValid = await verifyPassword(password, userRow.password_hash)
 		if (!passwordValid) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'account_delete',
@@ -109,7 +109,7 @@ export async function deleteAccount({
 		})
 	} catch (error) {
 		if (error instanceof UserDeleteBlockedSoleOwnerError) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'account_delete',
@@ -147,7 +147,7 @@ export async function deleteAccount({
 		createdAt: userRow.created_at,
 	})
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'account_delete',

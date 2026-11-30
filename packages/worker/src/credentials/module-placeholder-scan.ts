@@ -1157,7 +1157,7 @@ export async function shareModulePasses<
 				return await scan()
 			} finally {
 				pass.active -= 1
-				void runSharedModulePass(files, pass)
+				await runSharedModulePass(files, pass)
 			}
 		}),
 	)
@@ -1187,16 +1187,16 @@ export async function forEachScannableModule(
 ) {
 	const pass = sharedModulePasses.get(files)
 	if (pass) {
-		await new Promise<void>((resolve, reject) => {
+		const waiting = new Promise<void>((resolve, reject) => {
 			pass.waiters.push({
 				visit,
 				failure: null,
 				resolve,
 				reject,
 			})
-			pass.active -= 1
-			void runSharedModulePass(files, pass)
 		})
+		pass.active -= 1
+		await Promise.all([runSharedModulePass(files, pass), waiting])
 		return
 	}
 	const index = await scannableModuleIndex(files)

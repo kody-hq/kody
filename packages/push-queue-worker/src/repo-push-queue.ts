@@ -382,6 +382,7 @@ export class RepoPushQueue {
 		const next = this.#waiting.shift()
 		if (!next) return
 		this.#running = next
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- The active request awaits next.settle while this chain drains and advances the queue.
 		void this.#process(next)
 			.catch(() => this.#reject('unavailable', { entry: next }))
 			.then(async (response) => {

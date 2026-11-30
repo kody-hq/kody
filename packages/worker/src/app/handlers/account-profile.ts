@@ -3,7 +3,7 @@ import type { ProfileVisibility } from '#universal/loader-data.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
 import { updateCommunityProfile } from '#worker/community/profile-service.ts'
@@ -89,7 +89,7 @@ export async function saveAccountProfile({
 			throw error
 		}
 
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'update_profile',

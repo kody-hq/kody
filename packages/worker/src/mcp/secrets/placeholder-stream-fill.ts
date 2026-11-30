@@ -377,6 +377,7 @@ export function createPlaceholderFillStream(input: {
 			reject(error)
 		}
 	})
+	// oxlint-disable-next-line kody-custom/no-floating-promise -- The stream's completion promise is awaited by the caller after this early rejection observer.
 	done.catch(() => {})
 
 	let carry = ''

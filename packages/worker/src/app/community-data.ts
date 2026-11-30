@@ -338,6 +338,7 @@ export function loadCommunityDetailData(
 			installOrg,
 		)
 		byListingId.set(key, pending)
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- This evicts a rejected cached lookup; callers await the original promise.
 		pending.catch(() => {
 			if (byListingId.get(key) === pending) {
 				byListingId.delete(key)
