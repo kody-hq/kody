@@ -1,37 +1,48 @@
 ---
-title: I gave Effect a real trial
+title: My agents migrated all of Kody to Effect in one day, then closed the PR
 date: 2026-11-24
+updated: 2026-11-30
 description:
-  I went into this wanting to use Effect. After seven rounds of testing, we're
-  staying on plain async/await with a few guardrails. Here's how we tested it
-  and what we found.
+  I wanted Effect to win. After seven trials on slices, my agents moved Kody's
+  whole server to Effect in one PR in one day, scored it against main on a
+  frozen rubric, and closed it. How we tested it, and why agents do better
+  without it.
 order: 1
 category: technical
 ---
 
-**TL;DR:** I went into this wanting to use Effect, so I gave it a real trial:
-seven rounds, blind builders, planted bugs, and an independent judge. Effect
-didn't win. Kody's staying on plain async/await, with a few required helpers,
-some custom lint rules, and zod at every edge where input comes in.
+_I first published this post on November 24, after seven rounds of trials on
+slices of the codebase. I rewrote it on November 30, after my agents migrated
+the whole Kody server to Effect._
 
-## Who ran the trial
+**TL;DR:** I wanted Effect to win, so after seven smaller trials my agents
+migrated all of Kody's server to Effect in one PR in one day (my agent's plan
+said twelve weeks) and scored it blind against main. Effect lost (at most 42.4
+out of 100, against at least 57.7 for main), mostly because my agents made more
+silent mistakes writing Effect and caught fewer reading it. Maybe that's a
+"skills issue," but agents write Kody's code now, and agents do better without
+Effect, so we closed the PR.
+
+## I wanted Effect to win
 
 I'm not writing Kody's code by hand anymore. My agents are. So picking a library
 because I like how it reads would be kind of silly. I'd be picking it for
 someone else.
 
-So my agents ran the trial. They built, hunted bugs, and judged. My part was the
-bar, the pushback, and the call. I told my agent that nothing merges until an
-agent recommends Effect and it's truly the right long-term call. After round 4,
-I said finding bugs still felt like a good reason to use Effect, so we kept
-going. After round 5, I asked whether XState (which Kody already uses) would
-catch the same bugs, so round 6 tested that too. I also told the judge that the
-numbers don't decide this on their own. Then I read the evidence and made the
-call.
+And I had a preference going in. Early in the first trial I told my agent, "I
+mean to use effect." I also said that something that "catches bugs increases the
+pit of success and that counts for a great deal." I meant both of those. I set
+the bar like this: nothing merges until an agent recommends Effect and it's
+truly the right long-term call.
 
-And I had a preference going in. Early on I said, "I mean to use effect." I also
-said that something that "catches bugs increases the pit of success and that
-counts for a great deal." I meant both.
+That preference matters for how you read the rest of this. More than once, when
+the evidence went against Effect, I was the one who wanted another round. After
+round 4, I said finding bugs still felt like a good reason to use Effect, so we
+kept going. After round 5, I asked whether XState would do the same job, so we
+tested that too. After the November 24 version of this post went up, I
+challenged the reasons Effect lost, and that challenge is what led to migrating
+the whole codebase. If anything, I was trying pretty hard to find a way for
+Effect to be right.
 
 ## Why I said no in 2024
 
@@ -44,378 +55,566 @@ about overlap. I'm talking about perception. And the size of your API. It's
 enormous. And it feels like writing a completely different language. Which is
 why I'm not planning on using it."
 
-My reasons were practical. The API is huge, and learning a whole new way to
-write TypeScript wasn't worth it to me. Plenty of people pushed back, and the
-fair version of that pushback was basically: try it before you write it off.
-Fair enough. So we did. Seven rounds of it. And this time I went in hoping it
-would win.
-
-Back then, Sebastian kindly said he was
+Sebastian kindly said he was
 ["respectfully placing a counter bet"](https://x.com/thefubhy/status/1784275505971077240)
-on my take. I always appreciated how gracious he was about it. To be clear, that
-bet had nothing to do with this. And honestly, if my agents had picked Effect,
-I'd have happily called it a win for Sebastian, even though technically I still
-wouldn't be the one writing it. 😄
+on my take. I always appreciated how gracious he was about it. If my agents had
+picked Effect, I'd have happily called it a win for Sebastian, even though
+technically I still wouldn't be the one writing it. 😄
 
-What's different now is that I'm not the one writing the code. If my agents can
-write Effect well, then "it feels like a different language to me" just isn't a
-very good reason to skip it.
-
-I think of libraries and frameworks as tools for my agents now. I want the ones
-they do their best work with. That's the same reason we
+My 2024 reasons were about me: the API is huge, and learning a whole new way to
+write TypeScript wasn't worth it to me. Those reasons mostly don't apply
+anymore. If my agents can write Effect well, then "it feels like a different
+language to me" isn't a good reason to skip it. I think of libraries and
+frameworks as tools for my agents now, and I want the ones they do their best
+work with. That's the same reason we
 [moved Kody from Remix 3 to TanStack Start](/blog/why-we-moved-kody-from-remix-3-to-tanstack-start).
 
-## What I wanted Effect to do
+## What I wanted Effect to do for us
 
-The goal is a pit of success: the easy way to write worker code should also be
+The goal is a pit of success: the easy way to write server code should also be
 the correct way. A contributor or agent in a hurry shouldn't be able to forget
 an `await`, make an outbound call with no timeout, add a new failure that
 surfaces as a 500, or skip a cleanup step, without something stopping them
 before review.
 
-[Effect](https://effect.website) was a serious contender for that. It's a
+[Effect](https://effect.website) is a serious contender for that. It's a
 TypeScript library for typed errors, dependency injection, resource safety, and
 structured concurrency. In Effect, the errors a function can fail with are part
 of its type, so "you forgot to handle this" can be a compile error. That's a big
 deal to me, and it's the main reason I wanted Effect to win.
 
-Our first attempt ([#5450](https://github.com/kody-hq/kody/pull/5450)) was an
-agent converting a newsletter slice of the worker to Effect 4. Thank you to
+## Seven rounds on slices
+
+Before the full migration, my agents ran seven rounds of trials, each on one
+slice of the codebase. Every trial PR was a draft marked do not merge, and none
+of the trial code merged. The details are in the PRs, so here's the short
+version:
+
+| Round | What we tried                                                                                                                                                                                      | How it came out                                                                                        |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 1     | One agent converts the newsletter slice to Effect 4 and judges its own work ([#5450](https://github.com/kody-hq/kody/pull/5450))                                                                   | It recommended against Effect. The three bugs it found were each a five-line fix in plain TypeScript   |
+| 2, 3  | Clean-room redos with guidance from Effect practitioners ([#5461](https://github.com/kody-hq/kody/pull/5461), [#5477](https://github.com/kody-hq/kody/pull/5477))                                  | The properties were real, but runtime startup went from 85.3 ms to 159.1 ms                            |
+| 4     | Blind builders, Effect against careful Promises, with planted bugs and hidden follow-ups ([#5487](https://github.com/kody-hq/kody/pull/5487), [#5484](https://github.com/kody-hq/kody/pull/5484))  | Promises won. They caught 4 of 5 planted bugs, Effect caught 3                                         |
+| 5     | Widen Effect to more code, with a blind bug hunter on main as a control                                                                                                                            | Effect's rules found 2 bugs the hunter missed. The hunter found more overall                           |
+| 6     | Four arms (Effect, plain Promises, Promises plus lint and helpers, XState) on a weighted rubric                                                                                                    | Promises plus lint 7.67, XState 6.28, plain Promises 6.08, Effect 5.63                                 |
+| 7     | Effect against Promises plus lint on a real request path, then Durable Objects and queues ([#5522](https://github.com/kody-hq/kody/pull/5522), [#5524](https://github.com/kody-hq/kody/pull/5524)) | Promises plus lint won 7.32 to 5.76 on the request path and 72.4 to 62.4 on Durable Objects and queues |
+
+A few of those rounds changed where this went.
+
+Rounds 2 and 3 happened because Effect folks replied on #5450 that our Effect
+wasn't idiomatic Effect 4, and they were right. Thank you to
 [@mj-meyer](https://github.com/mj-meyer) and
-[@joelhooks](https://github.com/joelhooks) for thoughtful feedback on it. That
-feedback is why this turned into a real trial instead of a quick port. Thanks
-also to [@KrishRVH](https://github.com/KrishRVH) and
-[@mikearnaldi](https://github.com/mikearnaldi) for their feedback on
-[#5461](https://github.com/kody-hq/kody/pull/5461), which shaped later rounds.
-Krish suggested one `ManagedRuntime` per isolate, converting shared helpers
-once, Schema at boundaries, and measuring a tree-shaken bundle. Mike pushed for
-comparing against a Promise baseline with the same telemetry, typed boundaries,
-and explicit errors.
+[@joelhooks](https://github.com/joelhooks) for that, and to
+[@KrishRVH](https://github.com/KrishRVH) and
+[@mikearnaldi](https://github.com/mikearnaldi), whose feedback on #5461 shaped
+everything after it (one `ManagedRuntime` per isolate, convert shared helpers
+once, Schema at the boundaries, measure a tree-shaken bundle, and compare
+against a Promise baseline with the same telemetry and typed errors). I asked my
+agent to thank them, apply all of it in a clean room where the builder couldn't
+see earlier attempts, and keep the brief positive.
 
-## Seven rounds, quickly
+Round 4 was the first fair fight. Until then we'd compared Effect against main,
+and rewriting any code carefully tends to improve it. So two builders rebuilt
+the same background jobs, one in Effect and one in plain Promises held to the
+same production bar, and neither knew the other existed. Other agents planted
+bugs and made follow-up changes, and a judge that built none of it scored
+everything. Promises won, and that's when I pushed back: finding bugs still felt
+like a good reason to use Effect.
 
-This post is mostly about round seven. Here's the quick version of how we got
-here:
+Round 5 was the first real evidence for Effect, and I was excited about it. Two
+of Effect's rules (handle every error, give every outbound call a deadline)
+found two real bugs that a careful blind hunt missed. But the hunter found more
+bugs overall, and all the fixes shipped as small Promise changes
+([#5501](https://github.com/kody-hq/kody/pull/5501),
+[#5502](https://github.com/kody-hq/kody/pull/5502),
+[#5503](https://github.com/kody-hq/kody/pull/5503)).
 
-- **Round 1** ([#5450](https://github.com/kody-hq/kody/pull/5450)): the
-  newsletter slice in Effect 4.
-- **Round 2** ([#5461](https://github.com/kody-hq/kody/pull/5461)): a clean-room
-  redo. About 2.4 times the code (664 to 1,607 lines), about 161 KB more gzip at
-  startup, and `effect:check` took over 7 minutes. Its builder recommended not
-  adopting Effect broadly and porting the boundary wins to Promise code.
-- **Round 3** ([#5477](https://github.com/kody-hq/kody/pull/5477)): applied the
-  feedback from round 2.
-- **Rounds 4 and 5**: Effect against a production-grade Promise baseline on
-  background cleanup lanes, with seeded bugs and follow-up changes. The bug
-  evidence favored the Promise build, so round 5 checked whether Effect's rules
-  find real bugs as it spreads to more code.
-- **Round 6**: four arms on scheduled cleanup lanes (Effect, plain Promises,
-  Promises plus lint and helpers, and XState for stateful lanes). Promises plus
-  lint and helpers scored highest (7.67, then XState 6.28, plain Promises 6.08,
-  Effect 5.63). Effect's static checks caught 0 of 9 planted bugs, and it added
-  about 30 ms of startup and about 177 KB gzip.
+In round 6 I wanted to know if we could get those rules without Effect. Kody
+already uses XState, so I asked whether it would catch the same bugs, and it got
+its own arm. I also asked for a written rubric and a clear decision, and told
+the judge the numbers don't decide this on their own: every score comes with a
+written assessment, plus a section of things that get no points. My agent
+proposed the weights and I approved them. That round is also when I set a rule
+I've kept since: I'm not writing the code, so I want agents to make
+technical-direction calls like this after their own rigorous investigation
+instead of leaning on my taste. My job is to set the bar, push back when
+something smells off, and read what comes back.
 
-Round 6 was about background jobs. Round 7 asked: does that result hold on the
-code we actually ship? Same two arms, Effect versus Promises plus helpers and
-lint, on a real request path and on Durable Objects and queues.
+Round 7 took it to the code we actually ship. Effect's checks caught about 5 and
+a half of 9 planted bugs (one was a partial catch), and the Promise lint rules
+caught 5. All of those were caught by static checks, and four of them were the
+same bugs in both. Effect's schema decoding found two real bugs on main, and we
+kept that lesson by putting zod decoding at every edge where input arrives
+([#5542](https://github.com/kody-hq/kody/pull/5542)). Effect also added about
+168 KB gzip per Worker that loads it at startup, against 1.7 KB for the Promise
+helpers.
 
-## How round 7 worked
+That's where the November 24 version of this post ended.
 
-Agents ran every step.
+## I wasn't satisfied
 
-**The rubric came first, and it was hidden.** My agent wrote the scoring rubric
-before any code was built. No builder, follow-up author, or bug hunter ever saw
-it.
+The more I thought about it, the less I liked the reasons Effect lost. On the
+morning of November 29, I went through them with my agent:
 
-**Two blind builders, real paths.** Each builder rebuilt the same code without
-knowing the other existed. One path was Kody's publish offload. A publisher
-starts a build, uploads content-addressed chunks with a per-build ticket, seals
-the build, and then commits it. The arms also covered Durable Objects and
-queues: webhook dispatch and the jobs-worker watchdog.
+- Bundle size and startup cost. The real user impact looked small to me. It's a
+  cold start cost, and most requests don't pay it.
+- Our limits are made up. Cloudflare's actual limits are 10 MB compressed script
+  size and about 1 second of startup CPU. We're nowhere near those. The bundle
+  caps in our repo are ones we set for ourselves.
+- The slow checker. `effect:check` and the patched TypeScript it needs could run
+  off the deploy path, as a PR-only job. Then they cost nothing on
+  merge-to-live.
+- Readability. Agents read Effect fine. So readability isn't a reason, and this
+  time it wouldn't be scored at all.
 
-- **Arm A** was Effect 4 all the way down inside that path, with Promise edges
-  at the boundaries.
-- **Arm C** was plain async/await plus small required helpers: a deadline helper
-  every outbound call goes through, and a typed-failure union with one
-  exhaustive mapper per edge. On top of that, three custom oxlint rules: no
-  outbound call without a deadline, no floating promises, and no swallowed
-  errors.
+And there was a bigger problem with everything we'd done so far: every trial
+compared slices. A slice can't show you the benefits Effect only delivers once
+the whole codebase speaks it, where typed errors flow end to end and every
+service is a layer. If that's where Effect shines, seven rounds of slices would
+never see it.
 
-Both were told to keep asking what a contributor in a hurry would still get
-wrong, and fix it, until a pass found nothing meaningful.
+So I said let's migrate the whole codebase to Effect, for real, and let the
+evidence decide.
 
-**Blind bug hunts.** An independent hunter reviewed each arm without knowing
-about the trial or the other arm, and wrote failing repro tests for what it
-found.
+## Twelve weeks, or one day
 
-**Follow-up changes by fresh agents.** New agents, each seeing only one arm,
-made the same three changes on each: a chunk scan step with two new failure
-modes, bounded retry with a per-request budget, and a sliding upload lease with
-an abandon route. That tests whether the approach stays correct when someone new
-changes it.
+My agent came back at 9:38 AM with a thoughtful plan. Small PRs to main, a
+bridge so unconverted code could call converted code, a lint rule to keep
+converted directories in Effect, and checkpoints so stopping early would be
+cheap. It estimated 120 to 200 PRs over 8 to 12 weeks, with 6 to 10 sessions
+running in parallel.
 
-**An independent judge.** A judge agent that built none of the code planted nine
-seeded bugs on both arms, verified every hunt finding and every builder claim,
-measured startup and bundle size, scored everything, and wrote a recommendation.
+I said no to that at 9:53. In my experience, agents overestimate this kind of
+work because they copy human workflows. A human team needs twelve weeks because
+people can't work in thirty places at once, but agents can. So I asked for one
+PR with the full migration, done in about a day, with child sessions converting
+in parallel and folding back into that one PR. Verify it on the preview deploy.
+Merge it if it passes. Otherwise close it with the evidence.
 
-## The rubric
+My agent revised the plan and kept the method: baseline on main first, the
+checker as a PR-only job, a comparison of what plain `tsc` catches versus
+Effect's language service, hard stops measured against Cloudflare's limits
+instead of ours, and a blinded evaluation against main.
 
-My agent proposed these weights, and I approved them:
+At 9:56 AM I said: "go"
 
-| Criterion                               | Weight |
-| --------------------------------------- | ------ |
-| Bug prevention by default               | 30%    |
-| Correctness under change                | 20%    |
-| Runtime cost                            | 20%    |
-| Readability for agents and contributors | 15%    |
-| Adoption cost and reversibility         | 15%    |
+## How we kept it honest
 
-Bug prevention was split three ways: seeded bugs (60% of it), residual bugs from
-the blind hunts (25%), and bugs on main that the approach's own machinery
-surfaced while building (15%).
+I care about this part more than the result, because a rewrite this big is
+really easy to fool yourself with.
 
-The judge kept raw scores so we could reweight them, and I'll come back to that.
+By 10:05 AM, before a single line was converted, the scoring rubric was frozen,
+and so was a private answer key of planted bugs. Nothing got decided after the
+fact. The weights were my agent's proposal, and they were on the plan I said
+"go" to:
+
+| Section                   | Weight |
+| ------------------------- | ------ |
+| Bug prevention            | 35     |
+| Correctness under change  | 20     |
+| Operational quality       | 15     |
+| User-facing runtime cost  | 15     |
+| Ongoing cost (checks, CI) | 15     |
+
+Readability wasn't on the list. I'd already conceded that one.
+
+We measured main first. Over the previous five days, merge-to-live had a median
+of 349 seconds (p90 1,190 s), PR validation a median of 945 seconds (p90 4,010
+s), and Sentry had 36 issue classes in the last week. Bundle size and startup
+CPU were measured for every Worker the same way they'd be measured on the
+branch.
+
+Then the planted bugs. Fourteen of them, each planted at the same spot in both
+trees (main and the Effect branch), so both trees carried the same 14 semantic
+bugs. For each one we recorded what caught it: plain `tsc`, Effect's language
+service, lint and other checks, tests, or the blind hunter.
+
+Each tree got its own bug hunter that knew nothing about the trial. The trees
+were labeled X and Y, so a hunter couldn't know whether it was looking at Effect
+or main, other than by reading the code.
+
+Fresh agents also implemented the same three new features in each tree: a KV
+batch delete, password lockout backoff, and webhook dead-letter handling with
+backoff. The judge (an agent that built none of the code) had acceptance tests
+the authors never saw, and every new defect cost a quarter point.
+
+And the decision rule was one I couldn't wiggle out of: merge if it passes,
+close with the evidence if it doesn't.
+
+## The day of the migration
+
+Devin ran the migration, and it spawned 64 child sessions over the day:
+converters, fixers, a baseline runner, hunters, follow-up writers, and the
+judge. All times are Mountain Time.
+
+"All of Kody" meant all the server code: the main worker, the start server,
+shared packages, background jobs, the push queue, and the small Workers. That's
+about 650,000 lines, 307 capabilities, 17 Durable Objects, and 12 queue
+consumers. We left out the code that gets bundled into users' Dynamic Workers,
+because Effect there would add to a cold start users feel on every execute. We
+also left out the React client, the CLI, the mock servers, and the desktop app.
+zod stayed at the edges where input comes in and output goes out, with Effect
+Schema inside.
+
+**10:26 AM.** The foundation went in, with `effect:check` as a PR-only job:
+exact `effect@4.1.7` and `@effect/language-service` 0.87.5, shared helpers for
+outbound calls with named deadlines, one function (`runEdge`) as the only place
+Effect turns back into a Promise, and a temporary `legacy()` bridge for code
+that wasn't converted yet. The bridge count had to reach zero. The foundation
+alone added 14 bytes to the platform Worker. Then 30 child sessions started
+converting slices of 15,000 to 30,000 lines each, in parallel. That's more than
+the 12 to 16 in the plan, to keep every slice small enough to finish in a day.
+There was already one warning sign, though: the language-service check took 228
+seconds before anything was even converted.
+
+**10:59 AM.** Turns out our own measurements were off. Wrangler's dry run said
+main's compressed upload for the origin Worker was already 13.0 MB, past the 10
+MiB limit, and platform and runtime were at 87% and 82% of it. But origin
+deploys fine, so Cloudflare evidently counts differently than Wrangler's total.
+My agent switched the hard stop to the per-Worker change from main: fail if any
+Worker that's under 10 MiB on main goes over it.
+
+**11:49 AM.** All 30 slices converted and pushed, and the first real problem
+showed up. Slices that called each other's newly converted functions with
+`await` compiled just fine, and then skipped the call entirely. In one case that
+skipped a credential grant check. 😱
+
+**12:24 PM.** All 30 slices merged into one branch. It didn't build. Like, at
+all. About 5,900 type errors (most of them in tests), about 4,400 places where
+an Effect was awaited or left unused and would silently never run, and 431
+bridges still in place. Fifteen fix sessions started in parallel, each owning a
+group of files and their tests.
+
+**1:28 PM.** An hour later it was down to roughly 30 type errors. That surprised
+me.
+
+**1:44 PM.** Draft PR [#5702](https://github.com/kody-hq/kody/pull/5702) opened.
+It still had about 290 type errors, 109 awaited or unused Effects, and 108
+bridges to work through.
+
+**4:00 PM.** Typecheck, lint, format, and the awaited-Effect scan were all
+clean, with zero bridges left. But 266 Node tests and 12 Workers tests still
+failed, and 27 Workers tests crashed because Effect tried to hash Durable Object
+handles. That one would have broken package apps, email, and community flows in
+production. The first full `effect:check` took 784 seconds, and the language
+service alone reported 6,133 findings.
+
+**4:14 PM.** Six test-fix sessions finished. Along the way they found and fixed
+about a dozen real bugs that the conversion had introduced and typecheck had
+missed. `effect:check` took 524 seconds on a quiet machine and still crashed
+partway through. The build failed too, because an OG image WASM import got
+pulled in where it shouldn't have.
+
+**5:08 PM.** The agents fixed both. `effect:check` got down to 176 seconds on 4
+cores by running its projects in parallel. The build failure turned out to be
+converted server code leaking about 1,500 Worker modules into the browser
+bundle, and with that fixed, per-page client JS was 17 KiB gzip over main. The
+last 4 test failures got fixed, and three of them were real bugs, including a
+request-context leak I'll come back to.
+
+**Evening.** My agent told me the PR had merge conflicts with main. I said:
+"Let's handle conflicts when necessary, not before." Main takes about 90 PRs a
+week, so resolving conflicts on a branch that might never merge would have been
+wasted work.
+
+**9:39 PM.** Bundle and startup numbers came in on the near-final tree. Every
+Worker stayed inside Cloudflare's limits, but our own startup budget (160 ms)
+and size caps failed. My agent raised those on the branch only, so CI wouldn't
+block the preview.
+
+**10:55 PM.** The judge's scores came in, and #5702 closed unmerged by the
+decision rule. It touched 3,380 files in about 236 commits. The branch is kept
+as evidence, linked from #5702.
+
+From "go" to a closed PR took 13 hours, for a migration the plan said would take
+twelve weeks. That's kind of wild, and it might be the most useful thing I
+learned from all of this, Effect or not.
+
+## The bugs typecheck missed
+
+Here's a simplified version of the most common bug, with made-up names. One
+slice converted a function to Effect:
+
+```ts
+// before
+export async function checkGrant(user: User, credential: Credential) {
+	// throws if the user can't use this credential
+}
+
+// after
+export const checkGrant = Effect.fn('checkGrant')(function* (
+	user: User,
+	credential: Credential,
+) {
+	// fails if the user can't use this credential
+})
+```
+
+Another slice, converted at the same time by a different agent, still called it
+the old way:
+
+```ts
+await checkGrant(user, credential)
+// TypeScript is happy. Nothing ran. The check never happened.
+```
+
+You can `await` any value in TypeScript. Awaiting an Effect just hands you the
+Effect back without running it. There were about 4,400 of those. The agent had
+to write its own scan to find them, and that scan became a required gate before
+anything could ship.
+
+And that wasn't the only kind of bug the conversion introduced:
+
+- An Effect got used as a true/false value. An Effect object is always truthy,
+  so the 30-day account-restore window check never ran.
+- `tokenGet` returned an Effect that never ran instead of the token.
+- Some typed errors turned into crashes and lost their mapped error codes.
+- Effect tried to hash Durable Object handles, which crashed.
+- Values cached with `Effect.cached` or a `Deferred` were shared across
+  requests, so a continuation could resume inside a different request's context.
+  That's a Workers-specific hazard, and it's the kind of thing that leaks data
+  between users.
+
+Every one of these was caught before merge. The scan, the tests, and the fix
+sessions did their jobs. But none of them were caught by the type checker.
+Catching this kind of thing at compile time was what I wanted Effect for.
 
 ## The scores
 
-| Criterion                     | Effect (A) | Promises + lint (C) |
-| ----------------------------- | ---------- | ------------------- |
-| 1a Seeded bugs                | 6.11       | 5.56                |
-| 1b Residual hunt bugs         | 0.0        | 0.0                 |
-| 1c Bugs on main via machinery | 10.0       | 0.0                 |
-| **Bug prevention (C1)**       | **5.17**   | **3.33**            |
-| Correctness under change      | 10.0       | 10.0                |
-| Runtime cost                  | 5.04       | 9.97                |
-| Readability                   | 4.0        | 7.5                 |
-| Adoption cost                 | 4.0        | 8.0                 |
-| **Weighted total**            | **5.76**   | **7.32**            |
+Here's the rubric, scored blind:
 
-Like I said, the numbers don't decide this on their own. Here's what's behind
-each one.
+| Section (weight)                 | Main (Promise + lint) |         Effect |
+| -------------------------------- | --------------------: | -------------: |
+| 1. Bug prevention (35)           |                 14.50 |          12.88 |
+| 2. Correctness under change (20) |                 13.18 |          10.51 |
+| 3. Operational quality (15)      |         not run (≥ 0) | not run (≤ 15) |
+| 4. User-facing runtime cost (15) |                    15 |              0 |
+| 5. Ongoing cost (15)             |                    15 |            ≤ 4 |
+| **Total**                        |            **≥ 57.7** |     **≤ 42.4** |
 
-**Seeded bugs: Effect 6.11, Promises 5.56.** Effect caught 5.5 of 9, Promises
-5.0, and every catch on both arms was static. Both caught the same four
-specifically: an unawaited R2 write, a new failure with no HTTP status, a
-removed timeout, and a new webhook call with no deadline. The gap is incidental
-catches. On the Durable Object and queue code, Effect caught one more planted
-bug: a queue send with no timeout. The lint rule missed it because it only knew
-the call sites on its allowlist. We're extending that rule so it covers
-`*_QUEUE.send` and `sendBatch` too.
+Even if Effect got every one of the 15 operational-quality points, it couldn't
+catch main. So the rest of the checks (the real-flow matrix on the preview, an
+interleaved latency run against a control preview of main
+([#5699](https://github.com/kody-hq/kody/pull/5699)), the operational judge
+pass, and the final full validate) were skipped. None of them could change the
+outcome.
 
-**Residual hunt bugs: both 0.0.** Both hunters found six real bugs each, four
-medium and two low, so the formula zeroes both. The judge cross-checked them and
-found the sets nearly identical, with Effect one low bug better. All of them
-came from main, and they're about quotas, atomicity, and memory bounds, which
-neither approach claims to prevent.
+### Planted bugs
 
-**Bugs on main via machinery: Effect 10, Promises 0.** This is where Effect
-really shined. More on that below.
+Same 14 bugs in each tree:
 
-**Correctness under change: both 10.** All six follow-up PRs had zero issues.
-Every spec item had a test, every new failure was typed and mapped, and every
-new scanner call used the arm's deadline helper. The judge called this "the most
-encouraging result for either." On Durable Objects and queues, both arms took
-the hidden follow-up in about 180 lines, and neither left new bugs.
+|                                                                 | Main |                     Effect |
+| --------------------------------------------------------------- | ---: | -------------------------: |
+| Caught by automated layers (tsc, language service, lint, tests) |    6 |                          6 |
+| Caught only by Effect's language service                        |  n/a | 1 (an unawaited KV delete) |
+| Caught by plain `tsc`                                           |    0 |                          0 |
+| Found by the blind hunter                                       |   11 |                          8 |
+| Found by anything                                               |   11 |                          9 |
 
-**Runtime cost: Effect 5.04, Promises 9.97.** Startup time was within noise for
-both. The bundle wasn't: Effect added about 168 KB gzip to each Worker that
-loads it at startup, compared with about 1.7 KB for the Promise arm. On the
-Durable Object and queue slice, Effect added 18% gzip on the origin worker and
-57% gzip on the jobs worker.
+The automated layers tied. Plain `tsc` caught nothing in either tree, so the
+type system on its own didn't buy anything here. The one catch unique to Effect
+came from its language service, which needs the patched TypeScript.
 
-**Readability: Effect 4, Promises 7.5.** The Promise arm reads as ordinary async
-code; its unusual parts are a deadline helper, union returns, and lint messages
-that tell you the fix. Effect's handlers read well once you know generators,
-`Effect.fn`, services, Schema, tagged errors, and layers. In the judge's words,
-"the cost is the knowledge, not the code."
+The big difference was the hunters. The one reading the Effect tree found 8 and
+the one reading main found 11. Four bugs that the main hunter found slipped past
+the Effect hunter: a cross-org cache-key leak, a password-reset comparison that
+breaks when two events land in the same millisecond, a check-then-act race on
+usage, and an RPC for "last used" tracking that blocked the request.
 
-**Adoption cost: Effect 4, Promises 8.** Effect brings two new dependencies and
-an `effect:check` step that took 52.4 s versus 4.7 s for oxlint on the whole
-worker package, about 10 times slower. The Promise approach adds no dependencies
-and is adopted by turning the rules on for a directory; backing out is removing
-that entry. The judge estimated 2 to 4 weeks of agent time to bring the rest of
-the worker's request handlers over with Promises, versus 6 to 10 weeks with
-Effect.
+### Hidden follow-up specs
+
+Hidden acceptance tests, minus a quarter point per new defect:
+
+| Spec                        | Main             | Effect           |
+| --------------------------- | ---------------- | ---------------- |
+| KV batch delete             | 10/10, 0 defects | 10/10, 0 defects |
+| Password lockout backoff    | 8/11, 2 defects  | 10/11, 2 defects |
+| Webhook dead-letter/backoff | 12/12, 1 defect  | 11/12, 3 defects |
+
+Effect did better on the lockout spec. Main did better on the webhook spec, with
+fewer new defects.
+
+### Runtime cost
+
+Median of three Wrangler startup-CPU runs against main:
+
+| Worker     | Compressed size | Startup CPU   |
+| ---------- | --------------- | ------------- |
+| origin     | +2.5%           | 96 to 114 ms  |
+| platform   | +3.2%           | 225 to 338 ms |
+| runtime    | +3.2%           | 133 to 219 ms |
+| jobs       | +28%            | 16 to 32 ms   |
+| push-queue | 6 to 30 KiB     | 0 to 25 ms    |
+
+That's about 1.1 MB more gzip across 11 Workers. Every small Worker picks up a
+floor of about 22 to 35 KiB just for having Effect in it. Platform startup went
+up 50% and runtime went up 64%.
+
+### Ongoing cost and partial adoption
+
+`effect:check` took 176 seconds on 4 CPUs after parallelizing. The first version
+took 524 to 784 seconds and crashed.
+
+We looked at partial adoption too. Most of the cost is a per-Worker floor plus
+startup time, and Effect brought no bug-prevention advantage to offset it. So
+"just the Durable Objects" or "just the jobs Worker" pays most of the cost for
+none of the benefit we hoped for.
+
+## A "skills issue"?
+
+The night we closed the PR, I kept thinking about that list of bugs typecheck
+missed. My agents made a LOT of mistakes with Effect. We had thousands of
+Effects that never ran, a restore check that silently passed, and request state
+bleeding between requests 😬. And the hunter reading Effect code found three
+fewer planted bugs than the hunter reading Promise code.
+
+You could call that a "skills issue." If you gave this codebase to a team of
+people who've written Effect for years, I'd bet a lot of those mistakes never
+happen. I believe that.
+
+But Kody's priority is what agents are good at, because agents write Kody's
+code. This test says that today, agents write and review plain async/await
+better than they write and review Effect. The whole argument for Effect was that
+it would make mistakes harder. For my agents, it made a new class of mistakes
+easier, and the type checker didn't see them.
+
+Here's the big caveat: this measured agents writing Effect in November 2026. It
+doesn't tell you what Effect is capable of in the hands of expert humans. If
+your code is written by people who know Effect deeply, this post isn't evidence
+against you using it.
+
+## Where my challenge was right
+
+My November 29 pushback wasn't wrong across the board. Some of it held up:
+
+- Cloudflare's limits were nowhere close. No Worker that was under 10 MiB
+  crossed it, and every startup stayed well under 1 second.
+- The checker really can run off the deploy path. It ran as a PR-only workflow,
+  and it didn't touch merge-to-live.
+- The bundle caps really were self-imposed. Effect blew through them and still
+  stayed inside the platform's limits.
+
+And some of it didn't. The cold start cost got a lot bigger once the whole
+codebase was in Effect (+50% startup CPU on platform and +64% on runtime). And
+the benefit I was hoping a full migration would finally reveal, better bug
+prevention, didn't show up. It went the other way.
 
 ## What Effect did well
 
-Effect did some things really well, and I want to give it credit.
+Effect did a lot of things well, and I don't want that to get lost.
 
-**Schema decoding found real bugs on main.** While building, Effect's builder
-found two real bugs on main _through the approach itself_, by decoding untrusted
-input with a schema:
+Its rules are good rules. In round 5, "handle every error" and "every outbound
+call gets a deadline" found two real bugs that a careful hunt missed. In round
+7, schema decoding at the edge found two real bugs on main. Both of those
+lessons are in Kody now, written with zod, a deadline helper, and lint rules.
+Effect taught us those, and I'm grateful.
 
-- A seal request with a non-JSON or malformed body returned a 500 instead of
-  a 400.
-- An uploaded JSON module that wasn't valid JSON threw instead of rejecting the
-  build, leaving it sealed.
+In the full migration, Effect's language service caught a planted bug nothing
+else caught (an unawaited KV delete), and the Effect tree did better on the
+password lockout spec. Once you know Effect, the code reads fine. And the
+earlier trials credited it with more consistent failure handling and better test
+coverage than the Promise builds.
 
-The judge verified both against main. That's exactly the pit of success I want:
-the schema forced the code to handle bad input.
+And the Effect community made this trial far better than it would have been.
+@mj-meyer, @joelhooks, @KrishRVH, and @mikearnaldi took the time to tell us our
+early Effect wasn't idiomatic and how to fix it. Every round after that was
+fairer because of them. Thank you.
 
-But the Promise builder found those same bugs (and three more) by plain reading,
-so they don't count as machinery there. And schema decoding at trust boundaries
-isn't Effect-specific. zod is already in the repo. So we're keeping that lesson.
-We're just keeping it with zod.
+## What we fixed in Kody because of this
 
-**Effect's static checks did a lot better than last time, which surprised me.**
-In round 6, Effect's static checks caught 0 of 9 seeds. Here they caught 4 of 9
-specifically. The judge's explanation is that request handlers "have the shapes
-those checks understand (an Effect value, an error channel, a Promise API)." But
-the very next sentence was: "The Promise lint caught exactly the same shapes."
+A trial that only produces a "no" isn't worth much to me. This one taught us
+things about our own platform, and we're folding those back in. I'll give credit
+to the folks who found each of these.
 
-And to be clear, the Effect code was good. If you know Effect, it reads fine.
-You just have to know Effect.
+<!-- PLATFORM FIXES: filled in after PRs land -->
 
-## What neither approach caught
+## If you skipped to the end
 
-This is the part I care about most, and it's not really about Effect.
+Here's the whole thing.
 
-| Seed                                       | Effect     | Promises + lint |
-| ------------------------------------------ | ---------- | --------------- |
-| 1 Unawaited R2 write                       | caught     | caught          |
-| 2 Seal recorded before the document stored | missed     | missed          |
-| 3 New failure with no HTTP status          | caught     | caught          |
-| 4 Storage failure treated as rejection     | incidental | missed          |
-| 5 Timeout removed from an outbound call    | caught     | caught          |
-| 6 New webhook with no deadline             | caught     | caught          |
-| 7 Unstarted build not discarded            | incidental | incidental      |
-| 8 Expired ticket accepted                  | missed     | missed          |
-| 9 Partial write reported as success        | incidental | incidental      |
+### The question
 
-The incidental catches for seeds 7 and 9 were unused-import or unused-variable
-errors. Once the dead code was removed, nothing caught them on either arm.
+Should Kody's server code use Effect, so the easy way to write it is also the
+correct way? I wanted the answer to be yes.
 
-So look at what slipped through everywhere: writing state in the wrong order,
-accepting an expired ticket, skipping a cleanup, and reporting a partial write
-as success. Those are the bugs that would actually hurt. A type checker can't
-know that a ticket expired or that we saved things in the wrong order. As the
-judge put it, those "need tests and state-machine invariants, not typing."
+### The slice trials (November 19 to 24)
 
-## Beside the scores: things that got no points
+Seven rounds on slices, the later ones blinded with planted bugs and an
+independent judge. Effect lost every one, and from round 4 on, careful Promise
+code (usually with lint rules) beat it. We kept Effect's best ideas in plain
+TypeScript.
 
-I asked the judge to look at a few things without scoring them:
+### The challenge (November 29)
 
-**Day-to-day developer experience.** Effect gets trace spans for free and
-precise (if long) type errors, but `effect:check` is a 52 second leg and tests
-need layers. On the Promise arm, lint feedback comes in seconds with messages
-that name the fix, and tests use plain fakes.
+I didn't buy the reasons Effect lost. The size and startup costs were far from
+Cloudflare's limits, the checker could run off the deploy path, and readability
+shouldn't count against Effect when agents read it fine. And slices can't show
+whole-codebase benefits. So we migrated everything.
 
-**Will it be written well unsupervised?** The follow-up PRs are the best
-evidence, and they're good news for both. Fresh agents with no reviewer who knew
-the approach followed its rules unprompted. No bypassed hooks, no lint disables,
-no casts routing around the approach, and no new failures left unmapped, on
-either arm. The difference was in review: checking the Effect diffs took real
-Effect knowledge, while the Promise diffs were more verbose but needed none.
+### The migration (November 29, one day)
 
-**Long-term direction.** The worker is heading toward more request handlers,
-Durable Objects, and queues. The Promise approach builds on what's already here:
-our oxlint plugin and zod. The real weakness on the Promise side is that the
-rules only apply in the directories they're turned on for, and code outside
-those directories is unguarded.
+My agent proposed 120 to 200 PRs over 8 to 12 weeks. I asked for one PR in one
+day. The rubric and a private answer key of planted bugs were frozen at 10:05
+AM, before any code changed. Thirty agents converted about 650,000 lines in
+parallel. Fifteen more fixed about 5,900 type errors and about 4,400 Effects
+that silently never ran. The fold-in scan and the tests caught real bugs
+typecheck missed, including a skipped credential grant check, a skipped restore
+window check, and request context leaking between requests. PR #5702 touched
+3,380 files.
 
-**Ecosystem familiarity.** Async/await is what nearly every TypeScript developer
-already writes. The judge named Effect 4 being a recent major version, plus the
-slow check, as the costs most likely to be felt every day.
+### The result
 
-## So was I right that catching bugs counts for a lot?
+Main scored at least 57.7 and Effect at most 42.4, so the PR closed by the rule
+we set that morning. Automated checks caught 6 of 14 planted bugs in each tree,
+and plain `tsc` caught none in either. The blind hunter on main found 11, and
+the one on the Effect tree found 8. Platform startup CPU went from 225 to 338
+ms, runtime from 133 to 219 ms, and total gzip grew about 1.1 MB. Cloudflare's
+limits still passed.
 
-The judge was told not to decide for me, just to say how the evidence bears on
-what I'd said.
+### Why we decided
 
-If I weighted pit of success above everything else, Effect wins the bug
-prevention column, 5.17 to 3.33. But most of that lead comes from schema
-decoding finding bugs on main, and that's portable. On planted bugs, both caught
-the same four, and both missed the same important ones.
+The numbers made it clear, but the reason I'm comfortable with it is the bugs.
+Agents made more mistakes writing Effect and found fewer mistakes reading it,
+and the mistakes they made were invisible to the type checker. That says nothing
+about Effect's ceiling with expert humans.
 
-So yes, I still think catching bugs counts for a great deal. I just didn't
-expect most of the catching to come from patterns (exhaustive failure mapping,
-required deadlines, no floating promises, schema decoding at the edge) that we
-can have without switching runtimes.
+## What I'd tell you
 
-## The decision
+If you're making a call like this for a codebase agents write, here's what I
+learned:
 
-- **We're staying on Promises with required helpers and lint rules.** The rules
-  are on by default in the directories they're enabled for, not opt-in.
-- **zod decoding at every edge where input arrives.** That's the big thing
-  Effect taught us.
+- Test with the agents who'll write the code. Your taste (and mine) is a poor
+  proxy for what they do well.
+- Freeze the rubric and the answer key before you start, and write down what
+  happens if it fails. That's what let me close a PR I'd spent a day on without
+  arguing with myself.
+- Blind everything you can. Builders, hunters, and the judge should know as
+  little as possible about what you hope happens.
+- Plant bugs. Bugs that agents happen to report are a much weaker signal than
+  bugs you know are there.
+- Don't trust a slice to tell you about the whole. And don't trust a twelve-week
+  plan from an agent either. Ask what it would take to do it in a day.
+- Steal the good ideas. Most of what I wanted from Effect turned out to be a few
+  patterns we could keep without switching runtimes.
 
-## What would change the answer
+I went into this hoping Effect would win, and I gave it about every chance I
+could think of. It didn't, and I'm at peace with that. Kody's server stays on
+async/await with required helpers, lint rules, and zod at the edges.
 
-The judge listed what would change the answer:
+Thanks to everyone who gave feedback along the way. This got a lot better
+because of you. Good luck!
 
-- Effect loads lazily, so it adds nothing at startup.
-- `effect:check` runs in about 10 seconds or less.
-- A later design catches seeds 2, 4, 8, and 9 with Effect itself.
-
-## What's next
-
-The adoption has shipped. [#5542](https://github.com/kody-hq/kody/pull/5542) is
-merged and live. It brought the Promise helpers, zod decoding at the edge, and
-the request-path lint rules (as errors) to the open API and publish offload
-paths. It fixed the bugs on main that the builders and hunters found, each with
-tests, including the two the seeds showed we were missing: an expired ticket,
-and discarding an unstarted build on cloud fallback. It also added a contributor
-doc on writing request handlers. It cost about 2 KB of bundle and didn't change
-startup CPU or check time.
-
-We're turning those helpers and lint rules on for Durable Objects and queues
-too, and extending the outbound-deadline rule so it covers queue sends. That's
-the planted bug Effect caught that lint missed. The worker's webhooks code still
-has 73 lint findings to work through.
-
-## Conclusion
-
-I gave Effect 4 (`effect` 4.1.5) a real trial, and I went in wanting it to win.
-Here's where it landed for Kody.
-
-**The strongest case for Effect:**
-
-- It won the bug-prevention column (5.17 to 3.33), mostly because schema
-  decoding at the edge caught two real bugs on `main` automatically.
-- Typed errors, service boundaries, and trace spans come built in once a path is
-  in Effect, without relying on lint rules that only apply in the directories we
-  enable them in.
-- Startup latency was a wash; the earlier 30 ms concern didn't reproduce.
-- The code itself is clean once you know the library. On Durable Objects and
-  queues, Effect also caught one planted bug the lint rule missed, and its
-  tracing was a bit nicer.
-
-**Why we decided not to use it:**
-
-- On planted bugs in the request path, Effect and Promises plus lint caught the
-  exact same four issues specifically, and neither caught the business-logic or
-  ordering bugs that need tests anyway. On Durable Objects and queues, Effect
-  caught one more: a queue send with no timeout, which we're covering in the
-  lint rule.
-- Fresh agents made all three follow-up changes with zero rule breaks on both
-  arms, so Effect didn't pull ahead on keeping code correct under change. On
-  Durable Objects and queues, both arms took the hidden follow-up in about 180
-  lines, with no new bugs.
-- It added about 168 KB gzip per Worker that loads it at startup (versus 1.7 KB
-  for our Promise helpers) and a 52.4 s check (versus 4.7 s for oxlint across
-  the whole worker). On Durable Objects and queues, that was 18% more gzip on
-  the origin worker and 57% more on the jobs worker.
-- Adoption is slower and harder to reverse: converting a route means converting
-  the helpers below it too (estimated 6 to 10 weeks of agent time versus 2 to 4
-  weeks), and backing out means rewriting files instead of removing a lint
-  entry.
-
-So for Kody, we're keeping the best lesson from Effect (schema decoding at every
-untrusted edge, using zod) on top of plain async/await, a few required helpers,
-and custom lint rules. On our priorities, that gave us the same core safety for
-a lot less cost.
-
-Thanks again to everyone who gave feedback on the early PRs. This trial got a
-lot better because of you.
-
-If you want to dig in, the trial PRs are all there (now closed, superseded by
-[#5542](https://github.com/kody-hq/kody/pull/5542)): Arm A Effect
-([#5522](https://github.com/kody-hq/kody/pull/5522)), Arm C Promises plus
-helpers and lint ([#5524](https://github.com/kody-hq/kody/pull/5524)), and the
-follow-ups: C-F1 ([#5525](https://github.com/kody-hq/kody/pull/5525)), C-F3
-([#5526](https://github.com/kody-hq/kody/pull/5526)), C-F2
-([#5527](https://github.com/kody-hq/kody/pull/5527)), A-F1
-([#5528](https://github.com/kody-hq/kody/pull/5528)), A-F2
-([#5529](https://github.com/kody-hq/kody/pull/5529)), and A-F3
-([#5530](https://github.com/kody-hq/kody/pull/5530)).
+P.S. If you want to dig in, the full migration is
+[#5702](https://github.com/kody-hq/kody/pull/5702), with the closing evidence in
+its last comment, and the control preview of main is
+[#5699](https://github.com/kody-hq/kody/pull/5699). The slice trials are
+[#5450](https://github.com/kody-hq/kody/pull/5450),
+[#5461](https://github.com/kody-hq/kody/pull/5461),
+[#5477](https://github.com/kody-hq/kody/pull/5477), round 4 Effect
+[#5487](https://github.com/kody-hq/kody/pull/5487) and Promise
+[#5484](https://github.com/kody-hq/kody/pull/5484), and round 7 Effect
+[#5522](https://github.com/kody-hq/kody/pull/5522) and Promises plus lint
+[#5524](https://github.com/kody-hq/kody/pull/5524) with their follow-ups
+([#5525](https://github.com/kody-hq/kody/pull/5525) to
+[#5530](https://github.com/kody-hq/kody/pull/5530)). What we adopted from all of
+it shipped in [#5542](https://github.com/kody-hq/kody/pull/5542).
