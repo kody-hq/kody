@@ -4,7 +4,10 @@ import {
 	workspaceChartWindow,
 } from '#universal/workspace-charts.ts'
 import { toJsonSafeValue } from '@kody-internal/shared/json-safe-value.ts'
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type {
+	OwnerId,
+	PersonId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { packageInvocationStartedLog } from '#worker/caller-disconnect.ts'
 import { runLogDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import type { RunLogAdminInsightsSnapshot } from './admin-insights-snapshot.ts'
@@ -884,6 +887,8 @@ export async function updateRunErrorTriage(input: {
 	runId: string
 	errorTriage: RunErrorTriage | null
 	triageNote?: string | null
+	/** The person triaging; platform triage (no person) records the owner. */
+	triagedBy?: PersonId | null
 }): Promise<UpdateRunErrorTriageOutcome> {
 	if (!runLogBinding(input.env)) return { ok: false, reason: 'unavailable' }
 	// Treat omitted / undefined note as preserve. Pass an explicit boolean over
@@ -897,7 +902,7 @@ export async function updateRunErrorTriage(input: {
 		errorTriage: input.errorTriage,
 		preserveTriageNote,
 		triageNote: preserveTriageNote ? null : (input.triageNote ?? null),
-		triagedBy: input.userId,
+		triagedBy: input.triagedBy ?? input.userId,
 	})
 }
 
@@ -918,6 +923,8 @@ export async function bulkUpdateRunErrorTriage(input: {
 	triageNote?: string | null
 	limit?: number | null
 	dryRun?: boolean
+	/** The person triaging; platform triage (no person) records the owner. */
+	triagedBy?: PersonId | null
 }): Promise<BulkUpdateRunErrorTriageOutcome> {
 	if (!runLogBinding(input.env)) return { reason: 'unavailable' }
 	const preserveTriageNote = input.triageNote === undefined
@@ -930,7 +937,7 @@ export async function bulkUpdateRunErrorTriage(input: {
 		errorTriage: input.errorTriage,
 		preserveTriageNote,
 		triageNote: preserveTriageNote ? null : (input.triageNote ?? null),
-		triagedBy: input.userId,
+		triagedBy: input.triagedBy ?? input.userId,
 		limit: Math.min(
 			Math.max(input.limit ?? runRecordMaxPageSize, 1),
 			runRecordMaxPageSize,
