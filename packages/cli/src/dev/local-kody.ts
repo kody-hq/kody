@@ -507,28 +507,40 @@ export function createLocalKodyUpstream(input: {
 		packageId: () => packageId,
 		call,
 		sync: async () => {
-			const trees = new Map<string, Record<string, string>>()
+			const trees = new Map<
+				string,
+				Awaited<ReturnType<typeof collectPackageCheckFiles>>
+			>()
 			const readTree = async (root: string) => {
-				let files = trees.get(root)
-				if (!files) {
-					files = (await collectPackageCheckFiles(root)).files
-					trees.set(root, files)
+				let tree = trees.get(root)
+				if (!tree) {
+					tree = await collectPackageCheckFiles(root, {
+						includeBinaryContents: false,
+					})
+					trees.set(root, tree)
 				}
-				return files
+				return tree
 			}
 			// The same dep map `kody execute --local` binds from: each mapped dep
 			// is saved under its mapped name before anything that imports it.
 			const deps = await listMappedLocalDeps({
 				selfManifest: input.manifest,
-				listImports: async (root) => listTreeImports(await readTree(root)),
+				listImports: async (root) =>
+					listTreeImports((await readTree(root)).files),
 			})
 			const packages = [
 				...deps.map((dep) => ({
 					name: dep.name,
 					root: dep.manifest.root,
 					rename: dep.manifest.name !== dep.name,
+					assetsDir: dep.manifest.app?.assets ?? null,
 				})),
-				{ name: input.manifest.name, root: input.manifest.root, rename: false },
+				{
+					name: input.manifest.name,
+					root: input.manifest.root,
+					rename: false,
+					assetsDir: input.manifest.app?.assets ?? null,
+				},
 			]
 			// Watched before saving, so fixing a dep that failed to save rebuilds.
 			// The root's dep map sits under `.kody/`, which the root watch skips.
@@ -536,7 +548,9 @@ export function createLocalKodyUpstream(input: {
 			for (const dep of deps) {
 				const tree = await readTree(dep.manifest.root)
 				depFiles.push(
-					...Object.keys(tree).map((path) => join(dep.manifest.root, path)),
+					...Object.keys(tree.files).map((path) =>
+						join(dep.manifest.root, path),
+					),
 				)
 			}
 			watchPaths = depFiles
@@ -545,13 +559,32 @@ export function createLocalKodyUpstream(input: {
 			let changed = false
 			for (const pkg of packages) {
 				const tree = await readTree(pkg.root)
-				const files = Object.entries(tree).map(([path, content]) => ({
+				const files = Object.entries(tree.files).map(([path, content]) => ({
 					path,
 					content:
 						pkg.rename && path === 'package.json'
 							? renamePackageJson(content, pkg.name)
 							: content,
 				}))
+				// `kody dev` serves kody.app.assets directly from disk; if the assets
+				// directory contains only binary files (e.g. MP4s/images), local Kody's
+				// text-only /v1/packages route would otherwise reject it as empty.
+				const normalizedAssets = normalizeAssetsDir(pkg.assetsDir)
+				if (normalizedAssets) {
+					const prefix = `${normalizedAssets}/`
+					const hasTextAsset = Object.keys(tree.files).some((path) =>
+						path.startsWith(prefix),
+					)
+					const hasBinaryAsset = Object.keys(tree.binaryFiles).some((path) =>
+						path.startsWith(prefix),
+					)
+					if (!hasTextAsset && hasBinaryAsset) {
+						files.push({
+							path: `${prefix}.kody-dev-binary-assets`,
+							content: '',
+						})
+					}
+				}
 				const hash = createHash('sha256')
 					.update(JSON.stringify(files))
 					.digest('hex')
@@ -646,6 +679,16 @@ function renamePackageJson(content: string, name: string) {
 	} catch {
 		return content
 	}
+}
+
+function normalizeAssetsDir(assetsDir: string | null): string | null {
+	if (!assetsDir) return null
+	const normalized = assetsDir
+		.replace(/\\/g, '/')
+		.replace(/^\.\/+/, '')
+		.replace(/^\/+/, '')
+		.replace(/\/+$/, '')
+	return normalized.length > 0 ? normalized : null
 }
 
 /** Default added latency for a bare `--simulate-latency`, in ms. */
