@@ -293,6 +293,9 @@ async function resolveContextRunWorkflowPackageContext(
 	ctx: ApiInvocationContext,
 ): Promise<PackageContextOptions> {
 	if (ctx.principal.kind !== 'execution-context-run') return null
+	// Only a package-owned automation run inherits package context; ad hoc
+	// execute that merely imports a package must not inherit its authority.
+	if (!ctx.principal.automationInternalHandler) return null
 	const entries = ctx.principal.packages?.entries ?? []
 	if (entries.length !== 1) return null
 	const packageId = entries[0]
