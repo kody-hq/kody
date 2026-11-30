@@ -1,4 +1,5 @@
 import { authOperationResult } from './auth-operation-result.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	auditDatabaseFromEnv,
@@ -192,7 +193,13 @@ export async function resendWebsiteVerification({
 			)
 		}
 		if (error instanceof VerificationEmailRefusedError) {
-			await releaseRateLimit(env.APP_DB, rateLimitKey).catch(() => undefined)
+			await releaseRateLimit(env.APP_DB, rateLimitKey).catch(
+				(releaseError: unknown) =>
+					reportHandledError(
+						'resend-website-verification-refused-release-rate-limit',
+						releaseError,
+					),
+			)
 			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
@@ -218,7 +225,13 @@ export async function resendWebsiteVerification({
 		console.error('Failed to resend verification email:', error)
 		// A failed send should not eat into the user's resend
 		// allowance; refund the slot so they can retry promptly.
-		await releaseRateLimit(env.APP_DB, rateLimitKey).catch(() => undefined)
+		await releaseRateLimit(env.APP_DB, rateLimitKey).catch(
+			(releaseError: unknown) =>
+				reportHandledError(
+					'resend-website-verification-failed-release-rate-limit',
+					releaseError,
+				),
+		)
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',

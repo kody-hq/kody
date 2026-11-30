@@ -6,6 +6,7 @@
  * placement_origin repair). Runtime cannot pass placement; the published
  * manifest is the reviewable source.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	type CredentialFillPlacement,
@@ -59,7 +60,11 @@ export async function readDeclaredPackageSecretFillPlacement(input: {
 			return { status: 'unread', reason: 'placement_invalid' }
 		}
 		return { status: 'applied', placement: parsed.data }
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'read-declared-package-secret-fill-placement-manifest',
+			error,
+		)
 		return { status: 'unread', reason: 'manifest_load_failed' }
 	}
 }

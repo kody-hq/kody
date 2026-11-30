@@ -1,4 +1,5 @@
 import { mintIdToken, type OidcGrantProps } from '#worker/oidc/id-token.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
 
@@ -31,7 +32,10 @@ async function readTokenGrantType(request: Request) {
 	const formData = await request
 		.clone()
 		.formData()
-		.catch(() => null)
+		.catch((error: unknown) => {
+			reportHandledError('read-token-grant-type-form', error)
+			return null
+		})
 	const grantType = formData?.get('grant_type')
 	return typeof grantType === 'string' ? grantType : null
 }

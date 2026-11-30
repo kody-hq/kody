@@ -66,13 +66,13 @@ export async function resolveSecretProviderSlots(input: {
 	const packages = readSecretProviderSlotPackages(input.files['package.json'])
 	const resolved: ResolvedSecretProviderSlots = { ids: {}, failures: [] }
 	for (const [key, packageName] of Object.entries(packages)) {
-		const fail = (reason: string) =>
+		const recordSlotFailure = (reason: string) =>
 			resolved.failures.push({
 				code: 'unstampable_pattern',
 				message: `kody.credentials.${key} names provider package "${packageName}", which ${reason}. A kind "secret-provider" slot must name a saved package in this org whose package.json declares kody.secretProvider.id.`,
 			})
 		if (!secretProviderSlotPackagePattern.test(packageName)) {
-			fail('is not a scoped package name')
+			recordSlotFailure('is not a scoped package name')
 			continue
 		}
 		try {
@@ -81,7 +81,7 @@ export async function resolveSecretProviderSlots(input: {
 				name: packageName,
 			})
 			if (!saved) {
-				fail('is not a saved package in this org')
+				recordSlotFailure('is not a saved package in this org')
 				continue
 			}
 			const { manifest } = await loadPublishedEntityManifest({
@@ -91,12 +91,12 @@ export async function resolveSecretProviderSlots(input: {
 			})
 			const providerId = manifest.kody.secretProvider?.id?.trim().toLowerCase()
 			if (!providerId) {
-				fail('does not declare kody.secretProvider.id')
+				recordSlotFailure('does not declare kody.secretProvider.id')
 				continue
 			}
 			resolved.ids[key] = providerId
 		} catch (error) {
-			fail(`could not be read (${getErrorMessage(error)})`)
+			recordSlotFailure(`could not be read (${getErrorMessage(error)})`)
 		}
 	}
 	return resolved

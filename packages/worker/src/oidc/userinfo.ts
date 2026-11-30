@@ -1,4 +1,5 @@
 import { jsonResponse } from '#worker/json-response.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isAccountEmailVerified } from '#worker/identity/email-verification-state.ts'
 import type { OidcGrantProps } from '#worker/oidc/id-token.ts'
 import { oidcSubject } from '#worker/oidc/subject.ts'
@@ -35,7 +36,10 @@ async function readAccessToken(request: Request) {
 	if (request.method !== 'POST') return null
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	if (contentType !== 'application/x-www-form-urlencoded') return null
-	const formData = await request.formData().catch(() => null)
+	const formData = await request.formData().catch((error: unknown) => {
+		reportHandledError('read-userinfo-access-token-form', error)
+		return null
+	})
 	const accessToken = formData?.get('access_token')
 	return typeof accessToken === 'string' && accessToken.trim()
 		? accessToken.trim()

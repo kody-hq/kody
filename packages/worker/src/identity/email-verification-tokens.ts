@@ -1,4 +1,5 @@
 import { toHex } from '@kody-internal/shared/hex.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
 import { AccountDeletionInProgressError } from '#worker/account/deletion-state.ts'
 
@@ -64,7 +65,9 @@ export async function discardEmailVerificationToken(
 		.prepare(`DELETE FROM email_verifications WHERE token_hash = ?`)
 		.bind(tokenHash)
 		.run()
-		.catch(() => undefined)
+		.catch((error: unknown) =>
+			reportHandledError('discard-email-verification-token-delete', error),
+		)
 }
 
 export async function retireOtherEmailVerificationTokens(

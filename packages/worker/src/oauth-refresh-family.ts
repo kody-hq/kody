@@ -1,4 +1,5 @@
 import { timingSafeEqualBytes } from '@kody-internal/shared/timing-safe.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
@@ -289,13 +290,11 @@ async function withRefreshFamilyGrantLock<T>(
 		release = resolve
 	})
 	const previous = refreshFamilyGrantLocks.get(key) ?? Promise.resolve()
-	const tail = previous.then(
-		() => held,
-		() => held,
-	)
+	// Every stored tail settles by resolving `held`, so `previous` never rejects.
+	const tail = previous.then(() => held)
 	refreshFamilyGrantLocks.set(key, tail)
 	try {
-		await previous.catch(() => undefined)
+		await previous
 		return await work()
 	} finally {
 		release()
@@ -313,7 +312,10 @@ export async function handleMcpOAuthTokenRequest(input: {
 	const formData = await input.request
 		.clone()
 		.formData()
-		.catch(() => null)
+		.catch((error: unknown) => {
+			reportHandledError('handle-mcp-oauth-token-request-form', error)
+			return null
+		})
 	// Token error reports get the public client_id from here (the provider
 	// does not pass them the request, and its body is consumed by then).
 	return runWithTokenRequestClientId(
@@ -481,7 +483,10 @@ async function persistRefreshFamilyFromTokenResponse(input: {
 	const body = (await input.response
 		.clone()
 		.json()
-		.catch(() => null)) as TokenResponseBody | null
+		.catch((error: unknown) => {
+			reportHandledError('persist-refresh-family-token-response-json', error)
+			return null
+		})) as TokenResponseBody | null
 	if (!body || typeof body.refresh_token !== 'string') return
 	if (typeof body.access_token !== 'string') return
 	const parsed = parseOAuthRefreshToken(body.refresh_token)
@@ -593,7 +598,8 @@ async function readRefreshFamilySnapshotAtKey(
 			resource:
 				typeof parsed.resource === 'string' ? parsed.resource : undefined,
 		} satisfies RefreshFamilySnapshot
-	} catch {
+	} catch (error) {
+		reportHandledError('read-refresh-family-snapshot', error)
 		return null
 	}
 }

@@ -19,12 +19,11 @@ type UserLifecycleEventInput = Parameters<
 	typeof dispatchUserLifecycleSubscriptionEvent
 >[0]['event']
 
-function warnDispatchFailed(event: UserLifecycleEventInput, error: unknown) {
-	console.warn('user-lifecycle-subscription-dispatch-failed', {
-		event: event.event,
-		userId: event.user.id,
-		error,
-	})
+function dispatchFailureDetails(
+	event: UserLifecycleEventInput,
+	error: unknown,
+) {
+	return { event: event.event, userId: event.user.id, error }
 }
 
 /** Never throws and never blocks the caller: the account change already committed. */
@@ -41,10 +40,18 @@ function scheduleUserLifecycleSubscriptionEvent(input: {
 						event: input.event,
 					}),
 				)
-				.catch((error: unknown) => warnDispatchFailed(input.event, error)),
+				.catch((error: unknown) =>
+					console.warn(
+						'user-lifecycle-subscription-dispatch-failed',
+						dispatchFailureDetails(input.event, error),
+					),
+				),
 		)
 	} catch (error) {
-		warnDispatchFailed(input.event, error)
+		console.warn(
+			'user-lifecycle-subscription-dispatch-failed',
+			dispatchFailureDetails(input.event, error),
+		)
 	}
 }
 
