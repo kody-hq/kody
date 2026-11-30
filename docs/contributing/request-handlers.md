@@ -37,8 +37,14 @@ directories (see [Oxlint JS plugins](./oxlint-js-plugins.md)).
 - Model each way a handler refuses a request as a `{ kind: ... }` union and map
   it to a response in one exhaustive `switch` ending in `assertNever`.
 - Make a catch rethrow, return a typed failure, hand the error to an
-  `...ErrorResponse` edge mapper, or report it with `reportHandledError` when
-  the request goes ahead on purpose.
+  `...ErrorResponse` edge mapper, or report it with
+  `reportHandledError('<function>-<operation>', error)` when the request goes
+  ahead on purpose. Keep the fallback a page or tool already degrades to and add
+  the report; rethrow when the fallback would give a wrong answer or hide a lost
+  write. On a hot read that fails on every request, keep one report with enough
+  context and say so in a short comment.
+- Give a `.catch(() => {})` that only marks a derived promise handled a reason
+  comment on its line or the line above.
 - Await or return every promise, or hand it to `waitUntil` for work after the
   response.
 - Enforce per-resource limits with one atomic statement (a conditional D1
@@ -47,9 +53,11 @@ directories (see [Oxlint JS plugins](./oxlint-js-plugins.md)).
 ## Queue consumers, Durable Object alarms, and crons
 
 The same rules apply off the request path, with three additions. The webhook
-dispatch consumer and the jobs schedule watchdog follow them, and the
-request-path safety override in `tools/oxlint/oxlint-rules.json` lists the files
-lint enforces them on.
+dispatch consumer and the jobs schedule watchdog follow them.
+`kody-custom/no-floating-promise` and `kody-custom/no-swallowed-error` run on
+all deployed server code (`packages/worker/src`, `packages/shared/src`,
+`packages/*-worker/src`), and the request-path safety override in
+`tools/oxlint/oxlint-rules.json` lists the files the deadline rule runs on.
 
 - Settle queue messages with `settleQueueBatch` from
   `#worker/outbound/queue-settlement.ts`. Return a `QueueDisposition` (`ack` or
