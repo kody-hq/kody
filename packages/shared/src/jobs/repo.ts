@@ -308,15 +308,38 @@ export async function getJobRowById(
 	return result ? mapRow(result) : null
 }
 
+export type JobRowsForUserOptions = {
+	/** Only jobs that will run: enabled, kill switch off, not expired at this ISO time. */
+	runnableAt?: string
+	limit?: number
+	offset?: number
+}
+
 export async function listJobRowsByUserId(
 	db: D1Database,
 	userId: string,
+	options: JobRowsForUserOptions = {},
 ): Promise<Array<JobRow>> {
+	const conditions = ['user_id = ?', 'deleted_at IS NULL']
+	const bindings: Array<unknown> = [userId]
+	if (options.runnableAt !== undefined) {
+		conditions.push(
+			'enabled = 1',
+			'kill_switch_enabled = 0',
+			'(expires_at IS NULL OR expires_at > ?)',
+		)
+		bindings.push(options.runnableAt)
+	}
+	let page = ''
+	if (options.limit !== undefined) {
+		page = ' LIMIT ? OFFSET ?'
+		bindings.push(options.limit, options.offset ?? 0)
+	}
 	const { results } = await db
 		.prepare(
-			`SELECT * FROM jobs WHERE user_id = ? AND deleted_at IS NULL ORDER BY next_run_at ASC, name ASC`,
+			`SELECT * FROM jobs WHERE ${conditions.join(' AND ')} ORDER BY next_run_at ASC, name ASC${page}`,
 		)
-		.bind(userId)
+		.bind(...bindings)
 		.all<Record<string, unknown>>()
 	return (results ?? []).map(mapRow)
 }

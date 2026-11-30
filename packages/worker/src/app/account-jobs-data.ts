@@ -7,11 +7,22 @@ import {
 	buildJobInspectionOutput,
 	buildJobManagerDebugOutput,
 } from '#mcp/capabilities/jobs/shared.ts'
-import type { JobManagerDebugState } from '#worker/jobs/manager-client.ts'
-import { inspectJobsForUser } from '#worker/jobs/inspect.ts'
-import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
+import {
+	hydrateJobViewFromRunLog,
+	hydrateJobViewsFromRunLog,
+} from '#worker/jobs/job-run-observability-hydrate.ts'
+import { jobsData } from '#worker/jobs/jobs-data.ts'
+import {
+	getJobManagerDebugState,
+	type JobManagerDebugState,
+} from '#worker/jobs/manager-client.ts'
+import { toJobView } from '#worker/jobs/schedule.ts'
+import {
+	packageIdFromJobId,
+	requirePackageIdFromJobId,
+} from '#worker/jobs/package-job-id.ts'
 import type { JobSchedule, JobView } from '#worker/jobs/types.ts'
-import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import { listSavedPackagesByIds } from '#worker/package-registry/repo.ts'
 import { listRunRecords } from '#worker/run-records/service.ts'
 import { jobRunTriggerFromRecord } from '#worker/run-records/types.ts'
 import type { HighlightedCode } from '#universal/highlighted-code.ts'
@@ -89,6 +100,10 @@ export type AccountJobsLoaderData = {
 	/** True when the bound org is a team workspace (not the viewer's personal org). */
 	teamOrg: boolean
 	jobs: Array<AccountJobListItem>
+	/** 1-based page of {@link accountJobsPageSize} jobs, soonest first. */
+	page: number
+	pageSize: number
+	hasNextPage: boolean
 	selectedJob: AccountJobDetail | null
 	selectedJobId: string | null
 	alarm?: AccountJobsAlarm
@@ -96,6 +111,7 @@ export type AccountJobsLoaderData = {
 
 const accountJobsBasePath = '/account/jobs'
 const recentRunsLimit = 20
+export const accountJobsPageSize = 100
 
 export function readAccountJobsSelectedJobId(
 	requestUrl: string,
@@ -222,6 +238,8 @@ export async function loadAccountJobsData(input: {
 	env: Env
 	user: AuthenticatedUser
 	selectedJobId: string | null
+	/** 1-based; defaults to the first page. */
+	page?: number
 	serverTiming?: Array<ServerTimingEntry>
 }): Promise<AccountJobsLoaderData> {
 	const userId = ownerIdFromCaller({
@@ -231,12 +249,35 @@ export async function loadAccountJobsData(input: {
 	const personalId = personalOrgIdForPerson(input.user.mcpUser)
 	const teamOrg = userId !== personalId
 	const selectedJobId = input.selectedJobId
-	const [inspection, savedPackages] = await Promise.all([
-		inspectJobsForUser({
+	const page = Math.max(1, Math.floor(input.page ?? 1))
+	const store = jobsData(input.env)
+	const [rows, alarm, selectedRow] = await Promise.all([
+		store.listJobsForUser({
+			userId,
+			limit: accountJobsPageSize + 1,
+			offset: (page - 1) * accountJobsPageSize,
+		}),
+		getJobManagerDebugState({ env: input.env, userId }),
+		selectedJobId ? store.getJobById({ userId, jobId: selectedJobId }) : null,
+	])
+	const pageRows = rows.slice(0, accountJobsPageSize)
+	const packageIds = [...pageRows, ...(selectedRow ? [selectedRow] : [])]
+		.map((row) => packageIdFromJobId(row.record.id))
+		.filter((id) => id !== null)
+	const [jobs, selectedRecord, savedPackages] = await Promise.all([
+		hydrateJobViewsFromRunLog({
 			env: input.env,
 			userId,
+			jobs: pageRows.map((row) => toJobView(row.record)),
 		}),
-		listSavedPackagesByUserId(input.env.APP_DB, { userId }),
+		selectedRow
+			? hydrateJobViewFromRunLog({
+					env: input.env,
+					userId,
+					job: toJobView(selectedRow.record),
+				})
+			: null,
+		listSavedPackagesByIds(input.env.APP_DB, { userId, packageIds }),
 	])
 	const packagesById = new Map(
 		savedPackages.map((savedPackage) => [
@@ -244,15 +285,14 @@ export async function loadAccountJobsData(input: {
 			{ name: savedPackage.name, kodyId: savedPackage.kodyId },
 		]),
 	)
-	const selectedRecord = selectedJobId
-		? (inspection.jobs.find((job) => job.id === selectedJobId) ?? null)
-		: null
-
 	return {
 		ok: true,
 		username: boundOrgSlugForUrls(input.user),
 		teamOrg,
-		jobs: inspection.jobs.map((job) => toListItem(job, packagesById)),
+		jobs: jobs.map((job) => toListItem(job, packagesById)),
+		page,
+		pageSize: accountJobsPageSize,
+		hasNextPage: rows.length > accountJobsPageSize,
 		selectedJob: selectedRecord
 			? await toDetail({
 					env: input.env,
@@ -263,6 +303,6 @@ export async function loadAccountJobsData(input: {
 				})
 			: null,
 		selectedJobId,
-		alarm: toAlarm(inspection.alarm),
+		alarm: toAlarm(alarm),
 	}
 }
