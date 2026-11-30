@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
 import { listLiveSubscriptionTargetsForEnablers } from '#worker/enablements/repo.ts'
 import { listAdminStableUserIds } from '#worker/identity/permissions-db.ts'
@@ -98,7 +99,10 @@ export async function loadMatchingPackageSubscriptions(input: {
 	const cached = await tryReadPackageSubscriptionTopicMap({
 		env: input.env,
 		userId: input.userId,
-	}).catch(() => null)
+	}).catch((error: unknown) => {
+reportHandledError('read-package-subscription-topic-cache', error)
+return null
+})
 
 	if (cached) {
 		const packageIds = cached.byTopic[input.topic] ?? []
@@ -162,7 +166,10 @@ export async function loadMatchingPackageSubscriptions(input: {
 	const generation = await readPackageSubscriptionTopicGeneration({
 		env: input.env,
 		userId: input.userId,
-	}).catch(() => 0)
+	}).catch((error: unknown) => {
+reportHandledError('read-package-subscription-topic-generation', error)
+return 0
+})
 	const settled = await loadManifestsForSavedPackages({
 		env: input.env,
 		userId: input.userId,

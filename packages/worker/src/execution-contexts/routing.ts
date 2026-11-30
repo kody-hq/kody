@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	type EcpCancelReason,
 	type EcpCapabilities,
@@ -717,7 +718,7 @@ export async function routeExecute(input: {
 		attempts.push(ranAttempt)
 		const ran = metadata(row, false)
 		const cancel = (reason: EcpCancelReason) =>
-			stub.cancel({ runId: input.runId, reason }).catch(() => {})
+			stub.cancel({ runId: input.runId, reason }).catch((error: unknown) => reportHandledError('cancel-execution-context-run', error))
 		const lostResult = (): RoutingOutcome => ({
 			kind: 'ran',
 			result: failure(

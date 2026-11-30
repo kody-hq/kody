@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	runAppDbBatchWithOrgAudit,
 	type OrgAuditWriter,
@@ -127,7 +128,10 @@ export function callerOrgSessionAnalyticsEnabled(
 	if (!pending) {
 		pending = loadOrgSessionAnalyticsState(env.APP_DB, orgId).then(
 			(state) => state === 'enabled',
-			() => false,
+			(error: unknown) => {
+reportHandledError('load-session-analytics-consent', error)
+return false
+},
 		)
 		callerStates.set(callerContext, pending)
 	}

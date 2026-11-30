@@ -5,6 +5,7 @@
  * is never mistaken for a team org OwnerId (personal orgs reuse stable_user_id).
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import * as Sentry from '@sentry/cloudflare'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
@@ -825,7 +826,7 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 				clearInterval(heartbeat)
 				input.frame.active = false
 			},
-			() => {},
+			(error: unknown) => reportHandledError('renew-account-write-lease-heartbeat', error),
 		)
 	}, accountWriteLeaseHeartbeatMs)
 	let result: T

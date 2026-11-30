@@ -205,14 +205,14 @@ async function reconcileSource(input: {
 			console.warn('reconcile_artifacts_pushes source failed', {
 				sourceId: source.id,
 				repoId: source.repo_id,
-				error: message,
+				error: getErrorMessage(error),
 			})
 		} else {
 			result.errors += 1
 			console.warn('reconcile_artifacts_pushes source failed', {
 				sourceId: source.id,
 				repoId: source.repo_id,
-				error: message,
+				error: getErrorMessage(error),
 			})
 		}
 		try {

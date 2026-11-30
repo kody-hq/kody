@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * Picks a general work category for a session. The task description is read
  * once here, sent to Workers AI, and never stored or logged. Only a category
@@ -233,7 +234,8 @@ export async function labelSessionCategory(input: {
 		}
 		stats.failedThreeAttempts = 1
 		return { categoryId: null, stats }
-	} catch {
+	} catch (error) {
+		reportHandledError('label-session-category-model', error)
 		stats.modelFailed = 1
 		return { categoryId: null, stats }
 	}

@@ -230,6 +230,7 @@ async function flushPackageSourceRowBatch(db: D1Database) {
 			}
 			request.resolve(source)
 		}
+		// oxlint-disable-next-line kody-custom/no-swallowed-error -- Every batched waiter is rejected with this error and observes it.
 	} catch (error) {
 		for (const request of pending) {
 			request.reject(error)

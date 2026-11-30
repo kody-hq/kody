@@ -15,6 +15,7 @@
  * Unparseable source returns `null` rather than guessing.
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { collectLiteralImportNodes } from '#worker/package-runtime/import-specifiers.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 
@@ -282,7 +283,8 @@ export async function classifyExecuteThinGlue(
 			return 'thin_few_exports'
 		}
 		return 'glue'
-	} catch {
+	} catch (error) {
+		reportHandledError('classify-execute-thin-glue', error)
 		return null
 	}
 }

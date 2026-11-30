@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { createCloudflareRestClient } from '#mcp/cloudflare/cloudflare-rest-client.ts'
 import { deadLetterQueues } from '#worker/dead-letter/queues.ts'
@@ -55,6 +56,7 @@ export async function readCloudflareBacklogs(
 					await readQueueMetrics(client, accountId, queueId),
 				)
 			} catch (error) {
+				reportHandledError('read-cloudflare-queue-backlog-metrics', error)
 				metrics.set(
 					queue.name,
 					error instanceof Error ? error : new Error('Metrics read failed.'),

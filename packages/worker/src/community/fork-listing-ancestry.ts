@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createCacheEntry } from '@epic-web/cachified'
 import { deferWork } from '#worker/deferred-work.ts'
 import { createKvCachifiedCache } from '#worker/kv-cachified.ts'
@@ -149,7 +150,8 @@ async function walkOriginRepoAncestry(input: {
 			})
 			return commits.some((commit) => commit.oid === input.ancestor)
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('check-fork-listing-ancestry', error)
 		return null
 	}
 }

@@ -69,16 +69,17 @@ export function memoizeForFeatureFlagExecution<Value>(
 	if (settled) return Promise.resolve(settled.value as Value)
 	const pending = reads.inFlight.get(key) as Promise<Value> | undefined
 	if (pending) return pending
-	const value = load()
-	reads.inFlight.set(key, value)
-	value.then(
+	const value = load().then(
 		(result) => {
 			reads.settled.set(key, { value: result })
 			reads.inFlight.delete(key)
+			return result
 		},
-		() => {
+		(error: unknown) => {
 			reads.inFlight.delete(key)
+			throw error
 		},
 	)
+	reads.inFlight.set(key, value)
 	return value
 }

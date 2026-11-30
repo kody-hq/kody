@@ -398,13 +398,13 @@ function loadEffectivePermissions(input: {
 		])
 		const effective = toEffective(compiled, input.request, profile, locks)
 		return effective
-	})()
-	effectivePermissionsByRequest.set(input.request, promise)
-	promise.catch(() => {
+	})().catch((error: unknown) => {
 		if (effectivePermissionsByRequest.get(input.request) === promise) {
 			effectivePermissionsByRequest.delete(input.request)
 		}
+		throw error
 	})
+	effectivePermissionsByRequest.set(input.request, promise)
 	return promise
 }
 

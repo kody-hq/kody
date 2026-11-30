@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 type PublishedPackageCacheSource = {
 	id: string
 	published_commit: string | null
@@ -258,6 +259,7 @@ export class PromiseLruCache<T> {
 				entry.settled = { value }
 				this.recordSize(key, entry, value)
 			},
+			// pending is returned to callers, who observe its rejection.
 			() => {},
 		)
 		this.enforceLimit()
@@ -353,7 +355,7 @@ export class PromiseLruCache<T> {
 					: !current || options.retried
 						? this.createEntry(input)
 						: this.waitForInFlight(current, input, { retried: true })
-				next.then(resolve, reject)
+				resolve(next)
 			}
 			const timer = Number.isFinite(this.inFlightWaitMs)
 				? setTimeout(() => {
@@ -369,10 +371,11 @@ export class PromiseLruCache<T> {
 					clearTimeout(timer)
 					resolve(value)
 				},
-				() => {
+				(error: unknown) => {
 					if (done) return
 					done = true
 					clearTimeout(timer)
+					reportHandledError('wait-for-published-package-in-flight', error)
 					takeOver()
 				},
 			)

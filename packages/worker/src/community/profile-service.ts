@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -305,10 +306,16 @@ async function attachProfilePackageSignifierCounts(input: {
 		countWebhooksByPackageId(input.env.APP_DB, {
 			ownerStableUserId: input.ownerStableUserId,
 			packageIds: input.packages.map((pkg) => pkg.packageId),
-		}).catch(() => new Map<string, number>()),
+		}).catch((error: unknown) => {
+reportHandledError('count-profile-package-webhooks', error)
+return new Map<string, number>()
+}),
 		jobsData(input.env)
 			.countJobsBySourceId({ userId: input.ownerStableUserId })
-			.catch(() => []),
+			.catch((error: unknown) => {
+reportHandledError('count-profile-package-jobs', error)
+return []
+}),
 	])
 	const jobCounts = new Map(
 		jobCountRows.map((row) => [row.sourceId, row.count] as const),

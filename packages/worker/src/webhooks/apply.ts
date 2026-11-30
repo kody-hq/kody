@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -350,7 +351,7 @@ async function readApplyResponseBody(response: Response): Promise<string> {
 				if (remaining > 0) {
 					body += decoder.decode(value.slice(0, remaining), { stream: true })
 				}
-				void reader.cancel().catch(() => {})
+				void reader.cancel().catch((error: unknown) => reportHandledError('cancel-webhook-apply-response-body', error))
 				break
 			}
 			totalBytes += value.byteLength
@@ -359,7 +360,7 @@ async function readApplyResponseBody(response: Response): Promise<string> {
 		body += decoder.decode()
 		return body
 	} catch (error) {
-		void reader.cancel().catch(() => {})
+		void reader.cancel().catch((error: unknown) => reportHandledError('cancel-webhook-apply-response-body', error))
 		throw error
 	}
 }

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	IllegalStateTransitionError,
 	sqlSourcesOf,
@@ -699,7 +700,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			)
 				.bind(new Date(at).toISOString(), ecid)
 				.run()
-		} catch {
+		} catch (error) {
+			reportHandledError('touch-execution-context-last-seen', error)
 			// Best effort: liveness lives in this session, last_seen_at is display only.
 		}
 	}
@@ -718,11 +720,11 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		try {
 			signer = await this.#frameSigner()
 		} catch (error) {
-			return this.#failSend(ws, type, 'server keys invalid', error)
+			return this.#closeOnSendFailure(ws, type, 'server keys invalid', error)
 		}
 		const snapshot = this.#snapshot()
 		if (!signer || !snapshot) {
-			return this.#failSend(
+			return this.#closeOnSendFailure(
 				ws,
 				type,
 				'server keys unavailable',
@@ -752,12 +754,12 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			)
 			return true
 		} catch (error) {
-			return this.#failSend(ws, type, 'frame send failed', error)
+			return this.#closeOnSendFailure(ws, type, 'frame send failed', error)
 		}
 	}
 
 	/** A frame the server cannot send ends the session loudly: log, Sentry, 1011. */
-	#failSend(ws: WebSocket, type: string, reason: string, error: unknown) {
+	#closeOnSendFailure(ws: WebSocket, type: string, reason: string, error: unknown) {
 		const ecid = this.#snapshot()?.ecid ?? null
 		if (
 			ws.readyState === WebSocket.CLOSING ||
@@ -990,7 +992,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					snapshot.ecid,
 				)
 				.run()
-		} catch {
+		} catch (error) {
+			reportHandledError('record-execution-context-capabilities', error)
 			// Best effort: capabilities are display metadata.
 		}
 	}
@@ -1372,9 +1375,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				// The drain runs under waitUntil: a throw (e.g. a D1 error) would be
 				// an uncaught rejection that leaves the row without a retry (#4905).
 				const outcome = await this.#dispatchQueued(queued).catch((error) => {
-					Sentry.withScope((scope) => {
-						scope.setTag('execution_context.operation', 'queue_drain')
-						Sentry.captureException(error)
+					Sentry.captureException(error, {
+						tags: { 'execution_context.operation': 'queue_drain' },
 					})
 					return 'keep' as const
 				})

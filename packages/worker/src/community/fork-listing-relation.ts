@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	classifyForkListingRelation,
 	type ForkListingRelation,
@@ -42,7 +43,8 @@ export async function resolveListingPinAncestry(input: {
 				return source?.repo_id ?? null
 			},
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-fork-listing-relation', error)
 		return null
 	}
 }

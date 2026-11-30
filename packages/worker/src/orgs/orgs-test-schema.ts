@@ -1,3 +1,4 @@
+import { isDuplicateColumnError } from '#worker/soft-delete/test-schema.ts'
 /**
  * Minimal Teams expand tables for worker tests that start from an empty D1.
  */
@@ -53,8 +54,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				`ALTER TABLE orgs ADD COLUMN access_epoch INTEGER NOT NULL DEFAULT 0`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present on fuller schemas / re-runs.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	for (const column of [
 		'members_can_create_packages INTEGER NOT NULL DEFAULT 0',
@@ -66,8 +68,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 	]) {
 		try {
 			await db.prepare(`ALTER TABLE orgs ADD COLUMN ${column}`).run()
-		} catch {
+		} catch (error) {
 			// Column already present on fuller schemas / re-runs.
+			if (!isDuplicateColumnError(error)) throw error
 		}
 	}
 	try {
@@ -76,8 +79,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				`ALTER TABLE orgs ADD COLUMN email_outbound_delivery_paused_at TEXT`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present on fuller schemas / re-runs.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	try {
 		await db
@@ -85,8 +89,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				`ALTER TABLE orgs ADD COLUMN email_outbound_consecutive_failures INTEGER NOT NULL DEFAULT 0`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present on fuller schemas / re-runs.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	try {
 		await db
@@ -94,8 +99,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				`ALTER TABLE orgs ADD COLUMN email_outbound_failure_watermark_at TEXT`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present on fuller schemas / re-runs.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	await db
 		.prepare(
@@ -267,8 +273,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 	]) {
 		try {
 			await db.prepare(statement).run()
-		} catch {
+		} catch (error) {
 			// Column already present on fuller schemas / re-runs.
+			if (!isDuplicateColumnError(error)) throw error
 		}
 	}
 	await db

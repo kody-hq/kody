@@ -800,7 +800,7 @@ export async function loadPackageOwnerSpikeState(
 			await kv.get(packageOwnerErrorSpikeKvKey(ownerId), 'json'),
 		)
 	} catch (error) {
-		console.debug('package-owner-error-spike-state-read-failed', {
+		console.info('package-owner-error-spike-state-read-failed', {
 			ownerId,
 			error,
 		})
@@ -904,7 +904,7 @@ async function readAlertedOwnerIndex(kv: KVNamespace): Promise<Array<string>> {
 				typeof entry === 'string' && entry.trim().length > 0,
 		)
 	} catch (error) {
-		console.debug('package-owner-error-spike-alerted-index-read-failed', error)
+		console.info('package-owner-error-spike-alerted-index-read-failed', error)
 		return []
 	}
 }

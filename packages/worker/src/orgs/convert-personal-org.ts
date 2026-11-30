@@ -5,6 +5,7 @@
  * personal org. See convert-personal-org-policy.ts for product knobs.
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -384,7 +385,8 @@ async function stageMcpServerTransfers(input: {
 		for (const row of staged) {
 			try {
 				await targetHub.discardTransferredServer({ serverId: row.id })
-			} catch {
+			} catch (error) {
+				reportHandledError('discard-staged-mcp-server', error)
 				// Keep discarding remaining staged servers; preserve the
 				// original convert/import error for the caller.
 			}
@@ -407,7 +409,8 @@ async function discardStagedMcpServerTransfers(input: {
 	for (const row of input.servers) {
 		try {
 			await targetHub.discardTransferredServer({ serverId: row.id })
-		} catch {
+		} catch (error) {
+			reportHandledError('discard-transferred-mcp-server', error)
 			// Best-effort cleanup; never replace the original convert error.
 		}
 	}
@@ -533,7 +536,8 @@ async function reindexMovedMemories(input: {
 				status: row.status,
 				embedText: buildMemoryEmbedTextFromRow(row),
 			})
-		} catch {
+		} catch (error) {
+			reportHandledError('reindex-converted-memory-vector', error)
 			// D1 already moved. Report incomplete indexing without retrying conversion.
 			failed = true
 		}

@@ -94,6 +94,7 @@ export async function trySettleHungRunDueJobsFailure(input: {
 			reason: 'workers_hung_request',
 			...schedulerErrorFields(input.error),
 		})
+		// oxlint-disable-next-line kody-custom/no-swallowed-error -- logJobSchedulerEvent records settleError through schedulerErrorFields; jobs-worker cannot import the worker reporters.
 	} catch (settleError) {
 		logJobSchedulerEvent({
 			event: 'alarm_hung_request_settle_failed',
