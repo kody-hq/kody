@@ -483,11 +483,57 @@ recorded. See [Host commands](../use/execution-contexts.md#host-commands) for
 the security trade-off in plain words.
 
 On macOS, commands that control other apps (Messages via `osascript`) need
-Automation permission for the process running the daemon. Contacts lookups
-through the macOS Contacts framework need a separate Contacts prompt (desktop
-0.1.5 or later). Only the desktop app's own runner gets Kody's permission; a CLI
-service or terminal daemon does not, even when the desktop app adopts it. See
+Automation permission, and Contacts, Reminders and Calendars (EventKit) each get
+their own prompt. macOS asks for the process responsible for the daemon, also
+for programs a named command starts, and lists it under that name in System
+Settings › Privacy & Security: **Kody** when the desktop app runs the runner,
+**node** for a CLI service (even when the desktop app adopts it), and the
+terminal app for `kody daemon` in a terminal. Contacts needs desktop 0.1.5 or
+later; the desktop app has no Reminders or Calendars entitlement, so use a CLI
+service for EventKit. See
 [macOS app control](../use/execution-contexts.md#macos-app-control).
+
+### Define a named command
+
+A named command lets runs on the machine start one program with checked
+arguments, with the shell (`kody context commands`) off. Define it on the
+machine with `kody context capability add command <file.json>` (the same name
+replaces it; `kody context capability list` shows what is defined):
+
+```json
+{
+	"name": "kdocker",
+	"description": "Docker compose for the media box",
+	"exec": ["docker", "compose", "-f", "/srv/media/compose.yaml"],
+	"args": [["ps"], ["restart", { "pattern": "[a-z0-9-]+" }]],
+	"timeoutMs": 120000
+}
+```
+
+A run calls
+`kody.command.run({ capability: 'kdocker', args: ['restart', 'plex'] })`, and
+the machine runs `docker compose -f /srv/media/compose.yaml restart plex` with
+no shell.
+
+- `exec`: the program (a name on `PATH` or an absolute path) and its fixed
+  leading arguments. The call's arguments come after them.
+- `args`: the allowed shapes. A call must match one exactly: the same number of
+  arguments, each equal to the word or matching `{ "pattern": "..." }`.
+- A pattern is a JavaScript regular expression (`u` flag, 1 to 200 characters)
+  that must match the whole argument: it is checked as `^(?:pattern)$`, so
+  `[a-z0-9-]+` refuses `plex; rm -rf ~`.
+- `[[]]` allows only a call with no arguments; add `[]` beside other shapes to
+  allow both.
+- Optional: `cwd` (absolute, default your home folder), `background: true` (also
+  allows `kody.command.start`), `timeoutMs` (the ceiling a call can ask for,
+  1000 to 3600000, default 120000), and `description`.
+
+A named command does not use the `execution_context:command` grant. The operator
+can use it, anyone else needs it shared with
+`executionContextMachineAccessGrant` (`machine_capability:use`), and a token
+needs the `machine_capability:use` scope. A saved package declares it in
+`kody.machine`; see [Host commands](../use/execution-contexts.md#host-commands)
+for every rule.
 
 ## Sharing a context
 
@@ -563,7 +609,10 @@ run with an `execution` setting of the same shape: `context` (with optional
 package manifest (`kody.jobs.<name>.execution`, `kody.webhooks[].execution`,
 `kody.subscriptions.<topic>.execution`) or override it with
 `automationExecutionSet` or in the UI. An override wins over the manifest;
-`{ context: "cloud" }` pins an automation to Kody cloud.
+`{ context: "cloud" }` pins an automation to Kody cloud. An automation that runs
+on a context must have its handler (a job's `entry`, a subscription's `handler`)
+listed under the package's `exports`, because the context imports it;
+`kody dev check` and publish refuse a manifest `execution` that breaks this.
 
 By default an automation whose target is offline or busy fails. With
 `whenOffline: "queue"`, a later reachable entry in the chain, Kody cloud

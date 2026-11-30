@@ -6,9 +6,9 @@ import {
 	automationQueueMaxMinutes,
 	parseAutomationExecution,
 } from './automation-execution-schema.ts'
+import { exportKeyForPath } from './automation-handler.ts'
 import {
 	automationTargetId,
-	exportKeyForPath,
 	packageExportSpecifier,
 } from './automation-settings.ts'
 

@@ -7,6 +7,7 @@ import {
 	parseAutomationExecution,
 } from './automation-execution-schema.ts'
 import type { AutomationRouting } from './automation-execution.ts'
+import { automationExecutionUsesContext } from './automation-handler.ts'
 
 export const automationExecutionKinds = [
 	'job',
@@ -120,34 +121,6 @@ export function packageExportSpecifier(packageName: string, exportKey: string) {
 	return `kody:${packageName}${key ? `/${key}` : ''}`
 }
 
-type ManifestExports = Record<string, unknown>
-
-/**
- * The export whose runtime target is `path`. A context runs package code by
- * importing it, so a job or subscription handler on a context must also be
- * an export.
- */
-export function exportKeyForPath(exports: ManifestExports, path: string) {
-	const wanted = normalizePath(path)
-	for (const [key, target] of Object.entries(exports)) {
-		const runtime =
-			typeof target === 'string'
-				? target
-				: target && typeof target === 'object'
-					? ((target as { import?: unknown; default?: unknown }).import ??
-						(target as { default?: unknown }).default)
-					: null
-		if (typeof runtime === 'string' && normalizePath(runtime) === wanted) {
-			return key
-		}
-	}
-	return null
-}
-
-function normalizePath(path: string) {
-	return path.trim().replace(/^\.\//, '')
-}
-
 /**
  * Routing for one automation run, or null to run on Kody cloud. A setting
  * whose code cannot be imported still routes, so the run fails with a clear
@@ -165,9 +138,7 @@ export async function resolveAutomationRouting(input: {
 	const override = await getAutomationExecutionOverride(input.db, input)
 	const setting =
 		override?.execution ?? parseAutomationExecution(input.declared)
-	if (!setting) return null
-	// An explicit cloud override runs on Kody cloud exactly as before.
-	if (setting.context === 'cloud' && !setting.requires?.length) return null
+	if (!automationExecutionUsesContext(setting)) return null
 	return {
 		setting,
 		contextCode:

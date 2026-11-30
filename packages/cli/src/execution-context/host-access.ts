@@ -8,7 +8,7 @@ import {
 	readLocalPolicy,
 	samePath,
 } from './fs-access.js'
-import { localContextId, storedContextIds } from './service-commands.js'
+import { liveStoredContextIds, localContextId } from './service-commands.js'
 
 /**
  * Host access has two layers: this machine's local policy (`kody context
@@ -153,7 +153,7 @@ export async function machineGrantNotes(input: {
 	token: () => Promise<string>
 	policyFs: ReadonlyArray<FsRule>
 }) {
-	const ids = storedContextIds(input.apiUrl)
+	const ids = liveStoredContextIds(input.apiUrl)
 	if (ids.length === 0) return []
 	let token: string
 	try {

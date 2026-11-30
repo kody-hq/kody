@@ -99,6 +99,7 @@ import {
 } from './publish-phase-timing.ts'
 import { validateRequiredPackageDocs } from './required-package-docs.ts'
 import { validatePackageSkills } from '#worker/package-registry/package-skills.ts'
+import { contextAutomationsWithoutExportedHandler } from '#worker/execution-contexts/automation-handler.ts'
 import { listScannableModulePaths } from '#worker/credentials/module-placeholder-scan.ts'
 import {
 	findFetchBodiesMissingSecretResolution,
@@ -1971,6 +1972,22 @@ export async function runRepoChecks(input: {
 					kind: 'manifest',
 					ok: false,
 					message: getErrorMessage(error),
+				},
+			],
+			manifest: null,
+			sourceFiles: {},
+		}
+	}
+	const unrunnableAutomations =
+		contextAutomationsWithoutExportedHandler(manifest)
+	if (unrunnableAutomations.length > 0) {
+		return {
+			ok: false,
+			results: [
+				{
+					kind: 'manifest',
+					ok: false,
+					message: unrunnableAutomations.join('\n'),
 				},
 			],
 			manifest: null,
