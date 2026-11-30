@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
@@ -95,7 +96,10 @@ export async function checkPublicFormProtection(input: {
 				body: verificationBody,
 			},
 		)
-		const payload = (await response.json().catch(() => null)) as {
+		const payload = (await response.json().catch((error: unknown) => {
+			reportHandledError('check-public-form-protection-body-read', error)
+			return null
+		})) as {
 			success?: unknown
 			hostname?: unknown
 		} | null
@@ -117,7 +121,8 @@ export async function checkPublicFormProtection(input: {
 					typeof payload.hostname === 'string' ? payload.hostname : null,
 			})
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('check-public-form-protection-siteverify', error)
 		// The challenge is configured, so a verification outage must not turn
 		// into an authentication bypass.
 	}

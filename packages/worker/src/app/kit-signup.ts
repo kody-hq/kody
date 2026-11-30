@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * Kit (kit.com) signup tagging helpers.
  *
@@ -66,7 +67,8 @@ async function readKitJson(
 ): Promise<KitSubscriberPayload | null> {
 	try {
 		return (await response.json()) as KitSubscriberPayload
-	} catch {
+	} catch (error) {
+		reportHandledError('read-kit-json', error)
 		return null
 	}
 }

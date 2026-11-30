@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -66,6 +67,7 @@ export async function deleteAccountMemoryRecord({
 			force,
 		})
 	} catch (error) {
+		reportHandledError('delete-account-memory-record', error)
 		return operationResult(
 			{
 				ok: false,

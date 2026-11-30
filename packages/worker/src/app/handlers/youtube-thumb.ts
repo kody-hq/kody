@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	isYoutubeVideoId,
 	youtubeThumbnailSourceUrls,
@@ -39,7 +40,8 @@ export function createYoutubeThumbHandler(env: Env) {
 					'X-Content-Type-Options': 'nosniff',
 				},
 			})
-		} catch {
+		} catch (error) {
+			reportHandledError('youtube-thumb-upstream-fetch', error)
 			return notFound()
 		}
 	}

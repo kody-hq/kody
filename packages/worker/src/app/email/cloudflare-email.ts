@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseSafe } from 'remix/data-schema'
 import { toCloudflareSendBody } from '@kody-internal/shared/cloudflare-send-body.ts'
 import {
@@ -143,6 +144,7 @@ async function sendViaCloudflareApi(
 		response.ok
 			? await response.json()
 			: await response.json().catch((error: unknown) => {
+					reportHandledError('send-via-cloudflare-api-error-body-read', error)
 					bodyError = error instanceof Error ? error.message : String(error)
 					return null
 				})
