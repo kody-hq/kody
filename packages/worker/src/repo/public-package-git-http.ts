@@ -47,6 +47,10 @@ import {
 } from '#worker/repo/git-pkt-line.ts'
 import { resolveGitHttpTargetAccess } from '#worker/repo/git-http-target.ts'
 import { proxyPlainRepoReceivePack } from '#worker/repo/plain-repo-git-http.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const gitUploadPackService = 'git-upload-pack'
 const gitReceivePackService = 'git-receive-pack'
@@ -427,7 +431,10 @@ async function resolvePublicGitTarget(input: {
 
 	let info: Awaited<ReturnType<typeof repo.info>>
 	try {
-		info = await repo.info()
+		info = await withDeadline(
+			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+			() => repo.info(),
+		)
 	} catch {
 		return {
 			kind: 'unavailable',
@@ -443,7 +450,13 @@ async function resolvePublicGitTarget(input: {
 
 	let token: Awaited<ReturnType<typeof repo.createToken>>
 	try {
-		token = await repo.createToken('read', publicGitTokenTtlSeconds)
+		token = await withDeadline(
+			{
+				label: 'artifacts.create_token',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => repo.createToken('read', publicGitTokenTtlSeconds),
+		)
 	} catch {
 		return {
 			kind: 'unavailable',
@@ -1149,7 +1162,10 @@ async function resolveAuthenticatedGitTarget(input: {
 
 	let info: Awaited<ReturnType<typeof repo.info>>
 	try {
-		info = await repo.info()
+		info = await withDeadline(
+			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+			() => repo.info(),
+		)
 	} catch {
 		return {
 			kind: 'unavailable',
@@ -1179,9 +1195,12 @@ async function resolveAuthenticatedGitTarget(input: {
 	const artifactsScope = access.canWrite ? 'write' : 'read'
 	let token: Awaited<ReturnType<typeof repo.createToken>>
 	try {
-		token = await repo.createToken(
-			artifactsScope,
-			authenticatedGitTokenTtlSeconds,
+		token = await withDeadline(
+			{
+				label: 'artifacts.create_token',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => repo.createToken(artifactsScope, authenticatedGitTokenTtlSeconds),
 		)
 	} catch {
 		return {

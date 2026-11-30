@@ -74,6 +74,10 @@ import {
 import { listOrgMembers } from '#worker/orgs/org-members-list.ts'
 import { listTeamMembers } from '#worker/orgs/org-teams-list.ts'
 import type { RunRecord } from '#worker/run-records/types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** Shared logic behind the execution-context MCP capabilities and routes. */
 
@@ -202,7 +206,13 @@ async function liveStatus(env: Env, row: ExecutionContextRow) {
 			lastSeenAt: null,
 		}
 	try {
-		const status = await sessionStub(env, row.id).getStatus()
+		const status = await withDeadline(
+			{
+				label: 'session.get_status',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => sessionStub(env, row.id).getStatus(),
+		)
 		return {
 			status: status.revoked
 				? ('revoked' as const)
@@ -518,15 +528,22 @@ export async function recordContextAudit(
 	detail?: Record<string, unknown>,
 ) {
 	try {
-		await sessionStub(caller.env, ecid).recordAudit({
-			event,
-			actor: {
-				userId: caller.userId,
-				handle: caller.request.actor?.username ?? null,
+		await withDeadline(
+			{
+				label: 'session.record_audit',
+				timeoutMs: outboundTimeoutMs.durableObject,
 			},
-			orgId: caller.orgId,
-			...(detail ? { detail } : {}),
-		})
+			() =>
+				sessionStub(caller.env, ecid).recordAudit({
+					event,
+					actor: {
+						userId: caller.userId,
+						handle: caller.request.actor?.username ?? null,
+					},
+					orgId: caller.orgId,
+					...(detail ? { detail } : {}),
+				}),
+		)
 	} catch {
 		// Best effort: audit rows are informational and never block a change.
 	}
@@ -883,17 +900,24 @@ export async function updateContext(
 	if (input.grant) {
 		if (grant.egress.mode === 'public-and-lan')
 			await ensureNetworkCapability(db, row)
-		await sessionStub(caller.env, row.id).updateGrant({
-			snapshot: {
-				ecid: row.id,
-				name,
-				orgId: row.org_id,
-				operatorUserId: row.operator_user_id,
-				publicKeyJwk: parsePublicKey(row),
-				grant,
-				grantVersion,
+		await withDeadline(
+			{
+				label: 'session.update_grant',
+				timeoutMs: outboundTimeoutMs.durableObject,
 			},
-		})
+			() =>
+				sessionStub(caller.env, row.id).updateGrant({
+					snapshot: {
+						ecid: row.id,
+						name,
+						orgId: row.org_id,
+						operatorUserId: row.operator_user_id,
+						publicKeyJwk: parsePublicKey(row),
+						grant,
+						grantVersion,
+					},
+				}),
+		)
 		if (input.grant.commands) {
 			await refreshOpenShellNotice(db, {
 				...row,
@@ -961,7 +985,10 @@ export async function revokeContext(
 		.bind(now, 'revoked_by_user', row.id)
 		.run()
 	await recordContextAudit(caller, row.id, 'revoked')
-	await sessionStub(caller.env, row.id).revoke({ reason: 'revoked_by_user' })
+	await withDeadline(
+		{ label: 'session.revoke', timeoutMs: outboundTimeoutMs.durableObject },
+		() => sessionStub(caller.env, row.id).revoke({ reason: 'revoked_by_user' }),
+	)
 	return { revoked: true, id: row.id, revokedAt: now }
 }
 
@@ -1502,15 +1529,22 @@ export async function listRuns(
 	const { row, access } = await loadVisibleContext(caller, ref)
 	if (!access.granted && !access.isOperator && !isOrgOwner(caller)) notFound()
 	const manager = canManageContext(access) || isOrgOwner(caller)
-	const page = await sessionStub(caller.env, row.id).listHistory({
-		orgId: caller.orgId,
-		...(manager ? {} : { viewerUserId: caller.userId }),
-		...(manager && input.requester ? { requester: input.requester } : {}),
-		...(input.outcome ? { outcome: input.outcome } : {}),
-		...(input.since ? { since: input.since } : {}),
-		...(input.cursor ? { cursor: input.cursor } : {}),
-		...(input.limit ? { limit: input.limit } : {}),
-	})
+	const page = await withDeadline(
+		{
+			label: 'session.list_history',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			sessionStub(caller.env, row.id).listHistory({
+				orgId: caller.orgId,
+				...(manager ? {} : { viewerUserId: caller.userId }),
+				...(manager && input.requester ? { requester: input.requester } : {}),
+				...(input.outcome ? { outcome: input.outcome } : {}),
+				...(input.since ? { since: input.since } : {}),
+				...(input.cursor ? { cursor: input.cursor } : {}),
+				...(input.limit ? { limit: input.limit } : {}),
+			}),
+	)
 	return {
 		id: row.id,
 		scope: manager ? ('all' as const) : ('own' as const),
@@ -1545,11 +1579,18 @@ export async function cancelContextRun(
 	const { row, access } = await loadVisibleContext(caller, ref)
 	if (!access.granted && !access.isOperator && !isOrgOwner(caller)) notFound()
 	const manager = canManageContext(access) || isOrgOwner(caller)
-	const result = await sessionStub(caller.env, row.id).cancelRunFor({
-		runId,
-		orgId: caller.orgId,
-		...(manager ? {} : { requesterUserId: caller.userId }),
-	})
+	const result = await withDeadline(
+		{
+			label: 'session.cancel_run_for',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			sessionStub(caller.env, row.id).cancelRunFor({
+				runId,
+				orgId: caller.orgId,
+				...(manager ? {} : { requesterUserId: caller.userId }),
+			}),
+	)
 	if (result.status === 'not_found') {
 		throw new ExecutionContextError({
 			status: 404,
@@ -1673,13 +1714,18 @@ export async function findStartedContextRun(
 		if (rows.length === 0) return null
 		const found = await Promise.all(
 			rows.map((row) =>
-				sessionStub(env, row.id)
-					.getStartedRun({
-						runId: input.runId,
-						requesterUserId: input.userId,
-						orgId: input.orgId,
-					})
-					.catch(() => null),
+				withDeadline(
+					{
+						label: 'session.get_started_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						sessionStub(env, row.id).getStartedRun({
+							runId: input.runId,
+							requesterUserId: input.userId,
+							orgId: input.orgId,
+						}),
+				).catch(() => null),
 			),
 		)
 		const hit = found.find((entry) => entry !== null)
@@ -1703,11 +1749,15 @@ export async function listAudit(
 			message: 'The audit log is for the operator, managers, and org owners.',
 		})
 	}
-	const page = await sessionStub(caller.env, row.id).listAudit({
-		orgId: caller.orgId,
-		...(input.cursor ? { cursor: input.cursor } : {}),
-		...(input.limit ? { limit: input.limit } : {}),
-	})
+	const page = await withDeadline(
+		{ label: 'session.list_audit', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			sessionStub(caller.env, row.id).listAudit({
+				orgId: caller.orgId,
+				...(input.cursor ? { cursor: input.cursor } : {}),
+				...(input.limit ? { limit: input.limit } : {}),
+			}),
+	)
 	return {
 		id: row.id,
 		events: page.rows.map(({ detailJson, ...event }) => ({
@@ -1734,11 +1784,18 @@ export async function endLeasesFor(
 			contextIds.slice(index, index + batchSize).map(async (ecid) => {
 				for (let attempt = 0; attempt < 2; attempt += 1) {
 					try {
-						await sessionStub(env, ecid).endLeases({
-							...(input.userIds ? { userIds: input.userIds } : {}),
-							...(input.orgId ? { orgId: input.orgId } : {}),
-							reason: input.reason,
-						})
+						await withDeadline(
+							{
+								label: 'session.end_leases',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								sessionStub(env, ecid).endLeases({
+									...(input.userIds ? { userIds: input.userIds } : {}),
+									...(input.orgId ? { orgId: input.orgId } : {}),
+									reason: input.reason,
+								}),
+						)
 						return
 					} catch {
 						// Retry once; the per-hop check is the backstop.
@@ -1759,7 +1816,13 @@ export async function endLeasesWithoutAccess(
 		ReturnType<ReturnType<typeof sessionStub>['activeLeases']>
 	>
 	try {
-		leases = await sessionStub(env, row.id).activeLeases()
+		leases = await withDeadline(
+			{
+				label: 'session.active_leases',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => sessionStub(env, row.id).activeLeases(),
+		)
 	} catch {
 		return
 	}
@@ -1948,15 +2011,28 @@ export async function pauseContext(
 	}
 	const fresh = (await getExecutionContext(db, row.id)) ?? row
 	const paused = await pauseView(db, fresh)
-	await sessionStub(caller.env, row.id).setPaused({ paused, name: row.name })
+	await withDeadline(
+		{ label: 'session.set_paused', timeoutMs: outboundTimeoutMs.durableObject },
+		() => sessionStub(caller.env, row.id).setPaused({ paused, name: row.name }),
+	)
 	let cancelled = 0
 	if (input.cancelRuns) {
 		const stub = sessionStub(caller.env, row.id)
-		for (const lease of await stub.activeLeases()) {
-			const result = await stub.cancel({
-				runId: lease.runId,
-				reason: 'user_cancelled',
-			})
+		for (const lease of await withDeadline(
+			{
+				label: 'stub.active_leases',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => stub.activeLeases(),
+		)) {
+			const result = await withDeadline(
+				{ label: 'stub.cancel', timeoutMs: outboundTimeoutMs.durableObject },
+				() =>
+					stub.cancel({
+						runId: lease.runId,
+						reason: 'user_cancelled',
+					}),
+			)
 			if (result.cancelled) cancelled += 1
 		}
 	}
@@ -1992,10 +2068,14 @@ export async function resumeContext(
 			.run()
 		await recordContextAudit(caller, row.id, 'resumed')
 	}
-	await sessionStub(caller.env, row.id).setPaused({
-		paused: null,
-		name: row.name,
-	})
+	await withDeadline(
+		{ label: 'session.set_paused', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			sessionStub(caller.env, row.id).setPaused({
+				paused: null,
+				name: row.name,
+			}),
+	)
 	return {
 		id: row.id,
 		name: row.name,
@@ -2025,11 +2105,15 @@ async function daemonControl(
 	args: Record<string, unknown> = {},
 	timeoutMs?: number,
 ) {
-	const result = await sessionStub(caller.env, row.id).control({
-		op,
-		args,
-		...(timeoutMs ? { timeoutMs } : {}),
-	})
+	const result = await withDeadline(
+		{ label: 'session.control', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			sessionStub(caller.env, row.id).control({
+				op,
+				args,
+				...(timeoutMs ? { timeoutMs } : {}),
+			}),
+	)
 	if ('data' in result) return result.data as Record<string, unknown>
 	const failed = result as { code: string; message?: string }
 	const code = failed.code as keyof typeof controlErrorText

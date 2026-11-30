@@ -1,6 +1,10 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { ServingAdvanceActor } from '#worker/package-capabilities/serving-commit-advance.ts'
 import { repoSessionRpc } from './repo-session-rpc.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type PackageServingUpdate = {
 	sourceId: string
@@ -16,10 +20,17 @@ export type PackageServingUpdate = {
 )
 
 export function updatePackageServing(env: Env, update: PackageServingUpdate) {
-	return repoSessionRpc(
-		env,
-		`package-serving-${update.sourceId}`,
-	).updatePackageServing(update)
+	return withDeadline(
+		{
+			label: 'repo_session.update_package_serving',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			repoSessionRpc(
+				env,
+				`package-serving-${update.sourceId}`,
+			).updatePackageServing(update),
+	)
 }
 
 /** One queue per source-named RepoSession, independent of any build session. */

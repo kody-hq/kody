@@ -14,6 +14,10 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type DailyResourceRead = {
 	resource: DailyEntitlementResource
@@ -91,11 +95,15 @@ async function readDailyMeterCounts(input: {
 	const meter = userMeterRpc({ env: input.env, userId: input.stableUserId })
 	const resources: Array<DailyResourceRead> = []
 	for (const resource of dailyEntitlementResources) {
-		const meterRead = await meter.read({
-			resource,
-			day: input.day,
-			now: input.generatedAt,
-		})
+		const meterRead = await withDeadline(
+			{ label: 'meter.read', timeoutMs: outboundTimeoutMs.durableObject },
+			() =>
+				meter.read({
+					resource,
+					day: input.day,
+					now: input.generatedAt,
+				}),
+		)
 		const needsBootstrap = meterRead.outcome === 'needs_bootstrap'
 		resources.push({
 			resource,
@@ -124,7 +132,13 @@ async function readStorageParity(input: {
 		}),
 	)
 	const meter = userMeterRpc({ env: input.env, userId: input.stableUserId })
-	const meterRead = await meter.readStorageBytes()
+	const meterRead = await withDeadline(
+		{
+			label: 'meter.read_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readStorageBytes(),
+	)
 	const needsBootstrap = meterRead.outcome === 'needs_bootstrap'
 	const meterBytes = needsBootstrap ? null : meterRead.bytes
 	const { delta, parity } = countDeltaParity({
@@ -163,9 +177,21 @@ async function readDeletionParity(input: {
 		d1DeletingAt = orgDeletingRow?.deleting_at ?? null
 	}
 	const meter = userMeterRpc({ env: input.env, userId: input.stableUserId })
-	const meterDeletion = await meter.readDeletionState()
+	const meterDeletion = await withDeadline(
+		{
+			label: 'meter.read_deletion_state',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readDeletionState(),
+	)
 	const deletingAtParity = d1DeletingAt === meterDeletion.deletingAt
-	const leaseCount = await meter.countActiveWriteLeases()
+	const leaseCount = await withDeadline(
+		{
+			label: 'meter.count_active_write_leases',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.countActiveWriteLeases(),
+	)
 	return {
 		d1DeletingAt,
 		meterDeletingAt: meterDeletion.deletingAt,

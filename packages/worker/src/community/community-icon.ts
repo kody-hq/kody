@@ -32,6 +32,10 @@ import {
 	getCommunityListingByOwnerAndPackage,
 } from './repo.ts'
 import type { CommunityListingRecord } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const communityIconVersion = 3 as const
 const communityIconAssetVersions = [1, 2, communityIconVersion] as const
@@ -146,11 +150,17 @@ export async function getCommunityIconObject(input: {
 		})
 
 	let descriptor = await loadDescriptor()
-	let object = await input.env.COMMUNITY_ASSETS.get(descriptor.r2Key)
+	let object = await withDeadline(
+		{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.env.COMMUNITY_ASSETS.get(descriptor.r2Key),
+	)
 	if (!object) {
 		await cache.delete(key)
 		descriptor = await loadDescriptor(true)
-		object = await input.env.COMMUNITY_ASSETS.get(descriptor.r2Key)
+		object = await withDeadline(
+			{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+			() => input.env.COMMUNITY_ASSETS.get(descriptor.r2Key),
+		)
 	}
 	if (!object) {
 		throw new Error(
@@ -204,10 +214,14 @@ export async function deleteCommunityIconAssets(input: {
 	for (const prefix of communityIconR2ListingPrefixes(input.listingId)) {
 		let r2Cursor: string | undefined
 		do {
-			const page = await input.env.COMMUNITY_ASSETS.list({
-				prefix,
-				cursor: r2Cursor,
-			})
+			const page = await withDeadline(
+				{ label: 'community_assets.list', timeoutMs: outboundTimeoutMs.r2 },
+				() =>
+					input.env.COMMUNITY_ASSETS.list({
+						prefix,
+						cursor: r2Cursor,
+					}),
+			)
 			const keepCurrentVersion = prefix.includes(
 				`community-icon:v${communityIconVersion}/`,
 			)
@@ -217,7 +231,15 @@ export async function deleteCommunityIconAssets(input: {
 					.filter(
 						(objectKey) => !keepCurrentVersion || !keptR2Keys.has(objectKey),
 					)
-					.map((objectKey) => input.env.COMMUNITY_ASSETS.delete(objectKey)),
+					.map((objectKey) =>
+						withDeadline(
+							{
+								label: 'community_assets.delete',
+								timeoutMs: outboundTimeoutMs.r2,
+							},
+							() => input.env.COMMUNITY_ASSETS.delete(objectKey),
+						),
+					),
 			)
 			r2Cursor = page.truncated ? page.cursor : undefined
 		} while (r2Cursor)
@@ -316,19 +338,26 @@ async function createCommunityIconDescriptor(input: {
 			listingId: input.listing.id,
 			commit: input.iconCommit,
 		})
-		await input.env.COMMUNITY_ASSETS.put(r2Key, processed.bytes, {
-			httpMetadata: {
-				contentType: processed.contentType,
-				cacheControl: communityIconCacheControl,
-			},
-			customMetadata: iconFitCustomMetadata({
-				listingId: input.listing.id,
-				iconCommit: input.iconCommit,
-				sourcePath: iconSource?.path ?? '',
-			}),
-		})
+		await withDeadline(
+			{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				input.env.COMMUNITY_ASSETS.put(r2Key, processed.bytes, {
+					httpMetadata: {
+						contentType: processed.contentType,
+						cacheControl: communityIconCacheControl,
+					},
+					customMetadata: iconFitCustomMetadata({
+						listingId: input.listing.id,
+						iconCommit: input.iconCommit,
+						sourcePath: iconSource?.path ?? '',
+					}),
+				}),
+		)
 		if (!(await isServableIconCommit(input))) {
-			await input.env.COMMUNITY_ASSETS.delete(r2Key)
+			await withDeadline(
+				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.env.COMMUNITY_ASSETS.delete(r2Key),
+			)
 			throw new Error(
 				`Catalog entry "${input.listing.id}" was removed while its icon was generated.`,
 			)

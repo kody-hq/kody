@@ -9,6 +9,10 @@ import {
 	repoCheckStatusOutputSchema,
 	repoSessionIdSchema,
 } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const repoGetCheckStatusCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
@@ -33,13 +37,17 @@ export const repoGetCheckStatusCapability = defineDomainCapability(
 				userId: ownerId,
 				sessionId: args.session_id,
 			})
-			const status = await repoSessionRpc(
-				ctx.env,
-				args.session_id,
-			).getCheckStatus({
-				sessionId: args.session_id,
-				userId: ownerId,
-			})
+			const status = await withDeadline(
+				{
+					label: 'repo_session.get_check_status',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					repoSessionRpc(ctx.env, args.session_id).getCheckStatus({
+						sessionId: args.session_id,
+						userId: ownerId,
+					}),
+			)
 			return {
 				run_id: status.runId,
 				tree_hash: status.treeHash,

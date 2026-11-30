@@ -9,6 +9,10 @@ import {
 	isolatedRunnerResourceLimitAdvice,
 	publishOutsideCloudAdvice,
 } from './isolated-runner-limit-message.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Heavy published-package artifact rebuilds run in fresh, throwaway
@@ -270,7 +274,13 @@ export function createIsolatedArtifactRebuildRunner(
 		},
 		async run(request) {
 			return await runInThrowawayIsolate(request, (stub) =>
-				stub.runIsolatedArtifactRebuild(request),
+				withDeadline(
+					{
+						label: 'stub.run_isolated_artifact_rebuild',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedArtifactRebuild(request),
+				),
 			)
 		},
 		async stage(input) {
@@ -284,7 +294,13 @@ export function createIsolatedArtifactRebuildRunner(
 		},
 		async buildCheck(request) {
 			return await runInThrowawayIsolate(request, (stub) =>
-				stub.runIsolatedArtifactBuildCheck(request),
+				withDeadline(
+					{
+						label: 'stub.run_isolated_artifact_build_check',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedArtifactBuildCheck(request),
+				),
 			)
 		},
 		async reuseScan(request) {
@@ -302,10 +318,17 @@ export function createIsolatedArtifactRebuildRunner(
 				)) {
 					const outcomes = await Promise.all(
 						wave.map((chunk) =>
-							throwawayStub(request.userId).runIsolatedArtifactReuseScan({
-								...request,
-								targets: chunk.map((entry) => entry.target),
-							}),
+							withDeadline(
+								{
+									label: 'throwaway.run_isolated_artifact_reuse_scan',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
+									throwawayStub(request.userId).runIsolatedArtifactReuseScan({
+										...request,
+										targets: chunk.map((entry) => entry.target),
+									}),
+							),
 						),
 					)
 					for (const [waveIndex, outcome] of outcomes.entries()) {

@@ -148,6 +148,10 @@ import {
 	ownerIdFromCaller,
 } from '#worker/request-context/owner-id.ts'
 import type { StructuredContentFromFields } from './mcp-tool-output.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const executeTool = {
 	name: 'execute',
@@ -854,11 +858,18 @@ async function runExecuteToolCallUnobserved(input: {
 		const recordDetachedExecuteFailure = async (cause: unknown) => {
 			if (!claimedRunHandle) return
 			try {
-				const current = await getRunRecord({
-					env,
-					userId: claimedRunHandle.userId,
-					runId: claimedRunHandle.id,
-				}).catch(() => null)
+				const current = await withDeadline(
+					{
+						label: 'run_log.get_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						getRunRecord({
+							env,
+							userId: claimedRunHandle!.userId,
+							runId: claimedRunHandle!.id,
+						}),
+				).catch(() => null)
 				if (current && current.run.status !== 'running') return
 				// The caller already left with this run id. Persist the
 				// failure for runGet even if the running row is not
@@ -878,11 +889,18 @@ async function runExecuteToolCallUnobserved(input: {
 			let current: { run: RunRecord } | null = null
 			try {
 				started = await ensureRunRecordStarted({ env, handle })
-				current = await getRunRecord({
-					env,
-					userId: handle.userId,
-					runId: handle.id,
-				})
+				current = await withDeadline(
+					{
+						label: 'run_log.get_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						getRunRecord({
+							env,
+							userId: handle.userId,
+							runId: handle.id,
+						}),
+				)
 			} catch (error) {
 				console.warn('execute-transport-budget-read-failed', error)
 			}
@@ -1107,11 +1125,18 @@ async function runExecuteToolCallUnobserved(input: {
 						// running claimed row only — if the registry already
 						// wrote a terminal row, do not double-finish.
 						if (claimedRunHandle) {
-							const current = await getRunRecord({
-								env,
-								userId: claimedRunHandle.userId,
-								runId: claimedRunHandle.id,
-							}).catch(() => null)
+							const current = await withDeadline(
+								{
+									label: 'run_log.get_run',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
+									getRunRecord({
+										env,
+										userId: claimedRunHandle!.userId,
+										runId: claimedRunHandle!.id,
+									}),
+							).catch(() => null)
 							if (!current || current.run.status === 'running') {
 								await finishRunRecord({
 									env,

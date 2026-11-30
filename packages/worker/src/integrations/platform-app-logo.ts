@@ -11,6 +11,10 @@ import {
 	getPlatformOauthAppBySlug,
 	type PlatformOauthApp,
 } from './platform-apps.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const platformOauthAppLogoR2KeyPrefix = 'platform-oauth-app-logos/'
 const platformOauthAppLogoCacheControl = publicFittedIconCacheControl
@@ -173,16 +177,20 @@ export async function setPlatformOauthAppLogo(input: {
 		const contentHash = (await sha256Hex(processed.bytes)).slice(0, 16)
 		nextKey = `${platformOauthAppLogoR2KeyPrefix}${app.slug}/${contentHash}.${extensionForContentType(processed.contentType)}`
 		nextContentType = processed.contentType
-		await input.env.COMMUNITY_ASSETS.put(nextKey, processed.bytes, {
-			httpMetadata: {
-				contentType: processed.contentType,
-				cacheControl: platformOauthAppLogoCacheControl,
-			},
-			customMetadata: iconFitCustomMetadata({
-				platformAppSlug: app.slug,
-				contentHash,
-			}),
-		})
+		await withDeadline(
+			{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				input.env.COMMUNITY_ASSETS.put(nextKey!, processed.bytes, {
+					httpMetadata: {
+						contentType: processed.contentType,
+						cacheControl: platformOauthAppLogoCacheControl,
+					},
+					customMetadata: iconFitCustomMetadata({
+						platformAppSlug: app.slug,
+						contentHash,
+					}),
+				}),
+		)
 	}
 
 	const casLogoKey = input.replaceLogoKey !== undefined
@@ -223,7 +231,10 @@ export async function setPlatformOauthAppLogo(input: {
 
 	if (previousKey && previousKey !== nextKey) {
 		try {
-			await input.env.COMMUNITY_ASSETS.delete(previousKey)
+			await withDeadline(
+				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.env.COMMUNITY_ASSETS.delete(previousKey),
+			)
 		} catch (error) {
 			console.error(
 				'platform-oauth-app-logo-previous-delete-failed',
@@ -254,7 +265,10 @@ export async function deletePlatformOauthAppLogoAsset(input: {
 	if (!input.logoKey) return
 	if (!input.logoKey.startsWith(platformOauthAppLogoR2KeyPrefix)) return
 	try {
-		await input.env.COMMUNITY_ASSETS.delete(input.logoKey)
+		await withDeadline(
+			{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+			() => input.env.COMMUNITY_ASSETS.delete(input.logoKey!),
+		)
 	} catch (error) {
 		console.error('platform-oauth-app-logo-delete-failed', input.logoKey, error)
 	}
@@ -265,7 +279,10 @@ export async function getPlatformOauthAppLogoObject(input: {
 	logoKey: string
 }): Promise<R2ObjectBody | null> {
 	if (!input.logoKey.startsWith(platformOauthAppLogoR2KeyPrefix)) return null
-	return await input.env.COMMUNITY_ASSETS.get(input.logoKey)
+	return await withDeadline(
+		{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.env.COMMUNITY_ASSETS.get(input.logoKey),
+	)
 }
 
 export function servedLogoFromObject(

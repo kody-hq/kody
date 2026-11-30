@@ -143,6 +143,10 @@ import { normalizeSecretExpiresAt } from '@kody-internal/shared/secret-expires-a
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import { waitUntil } from 'cloudflare:workers'
 import { z } from 'zod'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type AccountEditableSecretScope = Extract<SecretScope, 'package' | 'user'>
 
@@ -1138,11 +1142,16 @@ async function exchangeOAuthToken(input: {
 			400,
 		)
 	}
-	const response = await fetch(input.tokenUrl, {
-		method: 'POST',
-		headers: exchangeRequest.headers,
-		body: exchangeRequest.body,
-	})
+	const response = await withDeadline(
+		{ label: 'credential_token.exchange', timeoutMs: outboundTimeoutMs.http },
+		(signal) =>
+			fetch(input.tokenUrl, {
+				method: 'POST',
+				headers: exchangeRequest.headers,
+				body: exchangeRequest.body,
+				signal,
+			}),
+	)
 	const text = await response.text()
 	let payload: unknown = null
 	try {

@@ -4,6 +4,10 @@ import {
 	userMeterRpc,
 	type UserMeterEnv,
 } from '#worker/entitlements/user-meter-client.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Best-effort last-heard time for an inbound MCP OAuth `clientId`. Written
@@ -53,13 +57,20 @@ export async function recordInboundMcpConnectionLastUsed(input: {
 	if (!clientId || !userMeterNamespace(input.env)) return
 	const nowMs = input.nowMs ?? Date.now()
 	const lastUsedAt = input.lastUsedAt ?? new Date(nowMs).toISOString()
-	await userMeterRpc({
-		env: input.env,
-		userId: input.userId,
-	}).touchInboundConnectionLastUsed({
-		clientId,
-		lastUsedAt,
-	})
+	await withDeadline(
+		{
+			label: 'user_meter.touch_inbound_connection_last_used',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			userMeterRpc({
+				env: input.env,
+				userId: input.userId,
+			}).touchInboundConnectionLastUsed({
+				clientId,
+				lastUsedAt,
+			}),
+	)
 }
 
 export async function listInboundMcpConnectionLastUsed(input: {
@@ -68,10 +79,17 @@ export async function listInboundMcpConnectionLastUsed(input: {
 }): Promise<Map<string, string>> {
 	const lastUsed = new Map<string, string>()
 	if (!userMeterNamespace(input.env)) return lastUsed
-	const rows = await userMeterRpc({
-		env: input.env,
-		userId: input.userId,
-	}).listInboundConnectionLastUsed()
+	const rows = await withDeadline(
+		{
+			label: 'user_meter.list_inbound_connection_last_used',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			userMeterRpc({
+				env: input.env,
+				userId: input.userId,
+			}).listInboundConnectionLastUsed(),
+	)
 	for (const row of rows) {
 		lastUsed.set(row.clientId, row.lastUsedAt)
 	}
@@ -85,8 +103,15 @@ export async function forgetInboundMcpConnectionLastUsed(input: {
 }): Promise<void> {
 	const clientId = input.clientId.trim()
 	if (!clientId || !userMeterNamespace(input.env)) return
-	await userMeterRpc({
-		env: input.env,
-		userId: input.userId,
-	}).forgetInboundConnectionLastUsed({ clientId })
+	await withDeadline(
+		{
+			label: 'user_meter.forget_inbound_connection_last_used',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			userMeterRpc({
+				env: input.env,
+				userId: input.userId,
+			}).forgetInboundConnectionLastUsed({ clientId }),
+	)
 }

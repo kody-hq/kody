@@ -12,6 +12,10 @@ import {
 	type HighlightSnippet,
 } from '#universal/highlighted-code.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type HighlightEnv = {
 	HIGHLIGHT?: Fetcher
@@ -119,13 +123,15 @@ export async function highlightSnippets(
 	}
 
 	try {
-		const response = await highlight.fetch(
-			`${highlightServiceOrigin}/highlight`,
-			{
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ snippets }),
-			},
+		const response = await withDeadline(
+			{ label: 'highlight.render', timeoutMs: outboundTimeoutMs.http },
+			(signal) =>
+				highlight.fetch(`${highlightServiceOrigin}/highlight`, {
+					method: 'POST',
+					signal,
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ snippets }),
+				}),
 		)
 		if (!response.ok) {
 			throw new Error(`highlight worker ${response.status}`)

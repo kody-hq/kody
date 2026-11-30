@@ -59,6 +59,10 @@ import {
 } from '#worker/orgs/personal-org-id.ts'
 import { personalOrgProvisionStatements } from '#worker/orgs/provision.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export class ConvertPersonalOrgError extends Error {
 	readonly code:
@@ -362,16 +366,29 @@ async function stageMcpServerTransfers(input: {
 	const staged: Array<ConvertMcpServerRow> = []
 	try {
 		for (const row of rows) {
-			const transfer = await sourceHub.exportServerForTransfer({
-				serverId: row.id,
-			})
+			const transfer = await withDeadline(
+				{
+					label: 'source_hub.export_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					sourceHub.exportServerForTransfer({
+						serverId: row.id,
+					}),
+			)
 			if (!transfer) {
 				throw new ConvertPersonalOrgError(
 					`Unable to move MCP server "${row.name}" during conversion.`,
 					'failed',
 				)
 			}
-			const imported = await targetHub.importServerForTransfer(transfer)
+			const imported = await withDeadline(
+				{
+					label: 'target_hub.import_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => targetHub.importServerForTransfer(transfer),
+			)
 			if (!imported.ok) {
 				throw new ConvertPersonalOrgError(
 					`Unable to import MCP server "${row.name}" during conversion.`,
@@ -383,7 +400,13 @@ async function stageMcpServerTransfers(input: {
 	} catch (error) {
 		for (const row of staged) {
 			try {
-				await targetHub.discardTransferredServer({ serverId: row.id })
+				await withDeadline(
+					{
+						label: 'target_hub.discard_transferred_server',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => targetHub.discardTransferredServer({ serverId: row.id }),
+				)
 			} catch {
 				// Keep discarding remaining staged servers; preserve the
 				// original convert/import error for the caller.
@@ -406,7 +429,13 @@ async function discardStagedMcpServerTransfers(input: {
 	})
 	for (const row of input.servers) {
 		try {
-			await targetHub.discardTransferredServer({ serverId: row.id })
+			await withDeadline(
+				{
+					label: 'target_hub.discard_transferred_server',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => targetHub.discardTransferredServer({ serverId: row.id }),
+			)
 		} catch {
 			// Best-effort cleanup; never replace the original convert error.
 		}
@@ -458,8 +487,20 @@ async function finalizeMcpServerTransfers(input: {
 	let finalized = true
 	for (const row of input.servers) {
 		try {
-			await sourceHub.removeServerForTransfer({ serverId: row.id })
-			await targetHub.connectTransferredServer({ serverId: row.id })
+			await withDeadline(
+				{
+					label: 'source_hub.remove_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => sourceHub.removeServerForTransfer({ serverId: row.id }),
+			)
+			await withDeadline(
+				{
+					label: 'target_hub.connect_transferred_server',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => targetHub.connectTransferredServer({ serverId: row.id }),
+			)
 		} catch (error) {
 			finalized = false
 			console.warn('convert-personal-org: MCP server finalize failed', {

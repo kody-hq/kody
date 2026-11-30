@@ -6,6 +6,10 @@ import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { authorizeRepoSessionPackageWrite } from './authorize-repo-session-package.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { repoCommitInputSchema, repoCommitOutputSchema } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const fileLevelApiNote =
 	'This is the file-level repo session API: use `repoRebaseSession` to merge from the published default branch. There is no git-command channel; branch, checkout, and remote operations are not available in sessions (use the git lane via `packageGetGitRemote` for full git).'
@@ -36,11 +40,18 @@ export const repoCommitCapability = defineDomainCapability(
 				userId: ownerId,
 				sessionId: args.session_id,
 			})
-			return repoSessionRpc(ctx.env, args.session_id).sessionCommit({
-				sessionId: args.session_id,
-				userId: ownerId,
-				message: args.message,
-			})
+			return withDeadline(
+				{
+					label: 'repo_session.session_commit',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					repoSessionRpc(ctx.env, args.session_id).sessionCommit({
+						sessionId: args.session_id,
+						userId: ownerId,
+						message: args.message,
+					}),
+			)
 		},
 	},
 )

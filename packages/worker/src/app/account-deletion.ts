@@ -118,6 +118,10 @@ import {
 // The subset of the provider's OAuthHelpers that deletion consumes, kept
 // structural so node tests can pass small stubs as `OAUTH_PROVIDER`.
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 type OAuthHelpersShape = OAuthGrantHelpers & {
 	deleteClient?(clientId: string): Promise<unknown>
 }
@@ -928,7 +932,13 @@ async function clearStorageRunners(input: {
 				userId: input.userId,
 				storageId,
 			})
-			await stub.clearStorage()
+			await withDeadline(
+				{
+					label: 'stub.clear_storage',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => stub.clearStorage(),
+			)
 			cleared += 1
 		} catch (error) {
 			const message = getErrorMessage(error)
@@ -992,7 +1002,10 @@ async function purgeUserMeter(input: {
 			)
 			return 0
 		}
-		await userMeterRpc({ env: input.env, userId: input.userId }).purge()
+		await withDeadline(
+			{ label: 'user_meter.purge', timeoutMs: outboundTimeoutMs.durableObject },
+			() => userMeterRpc({ env: input.env, userId: input.userId }).purge(),
+		)
 		return 1
 	} catch (error) {
 		const message = getErrorMessage(error)
@@ -1030,9 +1043,13 @@ async function purgeMailbox(input: {
 	warnings: Array<string>
 }): Promise<number> {
 	try {
-		await mailboxRpc({ env: input.env, userId: input.userId }).purge({
-			ownerId: input.userId,
-		})
+		await withDeadline(
+			{ label: 'mailbox.purge', timeoutMs: outboundTimeoutMs.durableObject },
+			() =>
+				mailboxRpc({ env: input.env, userId: input.userId }).purge({
+					ownerId: input.userId,
+				}),
+		)
 		return 1
 	} catch (error) {
 		const message = getErrorMessage(error)
@@ -1073,10 +1090,17 @@ async function purgeRepoSessions(input: {
 	let purged = 0
 	for (const session of input.sessions) {
 		try {
-			await repoSessionRpc(input.env, session.id).purgeSession({
-				sessionId: session.id,
-				userId: input.userId,
-			})
+			await withDeadline(
+				{
+					label: 'repo_session.purge_session',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					repoSessionRpc(input.env, session.id).purgeSession({
+						sessionId: session.id,
+						userId: input.userId,
+					}),
+			)
 			purged += 1
 		} catch (error) {
 			const message = getErrorMessage(error)
@@ -1094,10 +1118,17 @@ async function purgeRepoSessionIndex(input: {
 	warnings: Array<string>
 }): Promise<number> {
 	try {
-		await repoSessionIndexRpc({
-			env: input.env,
-			userId: input.userId,
-		}).purge({ ownerId: input.userId })
+		await withDeadline(
+			{
+				label: 'repo_session_index.purge',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				repoSessionIndexRpc({
+					env: input.env,
+					userId: input.userId,
+				}).purge({ ownerId: input.userId }),
+		)
 		return 1
 	} catch (error) {
 		const message = getErrorMessage(error)
@@ -1127,7 +1158,13 @@ async function purgeMcpClientHub(input: {
 		) as unknown as {
 			purgeForAccountDeletion: () => Promise<void>
 		}
-		await stub.purgeForAccountDeletion()
+		await withDeadline(
+			{
+				label: 'stub.purge_for_account_deletion',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => stub.purgeForAccountDeletion(),
+		)
 		return 1
 	} catch (error) {
 		const message = getErrorMessage(error)
@@ -1159,7 +1196,13 @@ async function purgeMcpAgentSessions(input: {
 			) as unknown as {
 				purgeForAccountDeletion: (payload: { userId: OwnerId }) => Promise<void>
 			}
-			await stub.purgeForAccountDeletion({ userId: input.userId })
+			await withDeadline(
+				{
+					label: 'stub.purge_for_account_deletion',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => stub.purgeForAccountDeletion({ userId: input.userId }),
+			)
 			purged += 1
 		} catch (error) {
 			input.warnings.push(
@@ -1179,14 +1222,21 @@ async function purgePackageRealtimeSessions(input: {
 	let purged = 0
 	for (const savedPackage of input.packages.filter((pkg) => pkg.hasApp)) {
 		try {
-			await packageRealtimeSessionRpc({
-				env: input.env,
-				userId: input.userId,
-				packageId: savedPackage.id,
-				kodyId: savedPackage.kodyId,
-				sourceId: savedPackage.sourceId,
-				baseUrl: 'https://account-deletion.invalid',
-			}).purge()
+			await withDeadline(
+				{
+					label: 'package_realtime_session.purge',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					packageRealtimeSessionRpc({
+						env: input.env,
+						userId: input.userId,
+						packageId: savedPackage.id,
+						kodyId: savedPackage.kodyId,
+						sourceId: savedPackage.sourceId,
+						baseUrl: 'https://account-deletion.invalid',
+					}).purge(),
+			)
 			purged += 1
 		} catch (error) {
 			const message = getErrorMessage(error)
@@ -1254,7 +1304,10 @@ async function deleteR2Objects(input: {
 	let complete = true
 	for (const key of input.keys) {
 		try {
-			await input.blobs.delete(key)
+			await withDeadline(
+				{ label: 'blobs.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.blobs.delete(key),
+			)
 			deleted += 1
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error)
@@ -1507,7 +1560,13 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 
 	if (input.env.FILE_STORE) {
 		try {
-			await fileStoreRpc(input.env, input.ownerId).purge(input.ownerId)
+			await withDeadline(
+				{
+					label: 'file_store.purge',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileStoreRpc(input.env, input.ownerId).purge(input.ownerId),
+			)
 			result.clearedDurableObjects.fileStores = 1
 		} catch (error) {
 			warnings.push(`File store purge failed: ${getErrorMessage(error)}`)
@@ -1862,7 +1921,13 @@ export async function deleteUserAccount(input: {
 
 	if (input.env.FILE_STORE) {
 		try {
-			await fileStoreRpc(input.env, input.mcpUserId).purge(input.mcpUserId)
+			await withDeadline(
+				{
+					label: 'file_store.purge',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileStoreRpc(input.env, input.mcpUserId).purge(input.mcpUserId),
+			)
 			result.clearedDurableObjects.fileStores = 1
 		} catch (error) {
 			warnings.push(`File store purge failed: ${getErrorMessage(error)}`)

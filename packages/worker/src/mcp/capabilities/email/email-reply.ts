@@ -17,6 +17,10 @@ import {
 	toMessageSummary,
 	toOutboundEmailAttachments,
 } from './shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const recipientsNotAccepted = z
 	.unknown()
@@ -101,12 +105,19 @@ export const emailReplyCapability = defineDomainCapability(
 		outputSchema: emailReplyOutputSchema,
 		async handler(args, ctx) {
 			const user = await requireVerifiedEmailAccountUser(ctx)
-			const originalRecord = await mailboxRpc({
-				env: ctx.env,
-				userId: emailOwnerOrgId(ctx, user),
-			}).getMessage({
-				messageId: args.message_id,
-			})
+			const originalRecord = await withDeadline(
+				{
+					label: 'mailbox.get_message',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					mailboxRpc({
+						env: ctx.env,
+						userId: emailOwnerOrgId(ctx, user),
+					}).getMessage({
+						messageId: args.message_id,
+					}),
+			)
 			const original = originalRecord
 				? mailboxMessageToEmailMessageRecord(
 						originalRecord,

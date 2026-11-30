@@ -38,6 +38,10 @@ import {
 	type AccountActivityTriageFilter,
 	type AccountActivityViewFilter,
 } from '#universal/account-activity-filters.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export {
 	readAccountActivityFilters,
@@ -142,10 +146,17 @@ async function loadPackageAppPerformance(input: {
 }): Promise<PackageAppCpuSummary | null> {
 	if (input.cursor) return null
 	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).packageAppCpuSummary()
+		return await withDeadline(
+			{
+				label: 'run_log.package_app_cpu_summary',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: input.userId,
+				}).packageAppCpuSummary(),
+		)
 	} catch (error) {
 		console.warn('activity-package-app-performance-failed', {
 			error: error instanceof Error ? error.message : String(error),
@@ -326,11 +337,18 @@ export async function loadAccountActivityData(input: {
 				cursor,
 			}),
 			selectedRunId
-				? getRunRecord({
-						env: input.env,
-						userId,
-						runId: selectedRunId,
-					})
+				? withDeadline(
+						{
+							label: 'run_log.get_run',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							getRunRecord({
+								env: input.env,
+								userId,
+								runId: selectedRunId,
+							}),
+					)
 				: Promise.resolve(null),
 			loadToggleChanges({
 				env: input.env,

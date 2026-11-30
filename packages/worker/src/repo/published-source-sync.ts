@@ -23,6 +23,10 @@ import {
 	attachPublishGitNoteBestEffort,
 	buildPublishGitNote,
 } from './publish-git-notes.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 export { kodyPublishedBranchName, kodyPublishedRef }
 
 const publishedOnlyCommitAuthor = {
@@ -70,12 +74,21 @@ async function ensureWriteAccess(input: {
 	env: Env
 	repoId: string
 }): Promise<{ remote: string; token: string }> {
-	const repo = await resolveArtifactSourceRepo(input.env, input.repoId)
-	const info = await repo.info()
+	const repo = await withDeadline(
+		{ label: 'artifacts.source_repo', timeoutMs: outboundTimeoutMs.artifacts },
+		() => resolveArtifactSourceRepo(input.env, input.repoId),
+	)
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.info(),
+	)
 	if (!info?.remote) {
 		throw new Error('Artifact repo remote URL is unavailable.')
 	}
-	const token = await repo.createToken('write', 3600)
+	const token = await withDeadline(
+		{ label: 'artifacts.create_token', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.createToken('write', 3600),
+	)
 	if (typeof token.plaintext !== 'string' || token.plaintext.length === 0) {
 		throw new Error('Artifacts createToken result is missing plaintext.')
 	}
@@ -111,31 +124,39 @@ async function materializePublishedCommitWorkspace(input: {
 		// fetchable after default-branch drift). Fall back to fetching the
 		// published commit OID directly when the ref does not exist yet.
 		try {
-			await git.fetch({
-				fs: next.fs,
-				http,
-				dir: next.dir,
-				remote: 'origin',
-				ref: kodyPublishedRef,
-				singleBranch: true,
-				tags: false,
-				onAuth,
-			})
+			await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs: next.fs,
+						http,
+						dir: next.dir,
+						remote: 'origin',
+						ref: kodyPublishedRef,
+						singleBranch: true,
+						tags: false,
+						onAuth,
+					}),
+			)
 		} catch {
 			// First published-only write: ref may not exist yet.
 		}
 		try {
-			await git.fetch({
-				fs: next.fs,
-				http,
-				dir: next.dir,
-				remote: 'origin',
-				ref: input.publishedCommit,
-				depth: 1,
-				singleBranch: true,
-				tags: false,
-				onAuth,
-			})
+			await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs: next.fs,
+						http,
+						dir: next.dir,
+						remote: 'origin',
+						ref: input.publishedCommit,
+						depth: 1,
+						singleBranch: true,
+						tags: false,
+						onAuth,
+					}),
+			)
 		} catch (error) {
 			throw wrapArtifactsGitHttpError({
 				operation: 'git fetch',
@@ -248,16 +269,20 @@ async function resolveRemoteKodyPublishedTip(input: {
 	onAuth: () => { username: string; password: string }
 }): Promise<string | null> {
 	try {
-		await input.git.fetch({
-			fs: input.fs,
-			http: input.http,
-			dir: input.dir,
-			remote: 'origin',
-			ref: kodyPublishedRef,
-			singleBranch: true,
-			tags: false,
-			onAuth: input.onAuth,
-		})
+		await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				input.git.fetch({
+					fs: input.fs,
+					http: input.http,
+					dir: input.dir,
+					remote: 'origin',
+					ref: kodyPublishedRef,
+					singleBranch: true,
+					tags: false,
+					onAuth: input.onAuth,
+				}),
+		)
 	} catch {
 		return null
 	}

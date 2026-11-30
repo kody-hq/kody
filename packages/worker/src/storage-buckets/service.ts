@@ -34,6 +34,10 @@ import {
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 export type StorageBucketKind =
 	| 'job'
 	| 'package'
@@ -230,10 +234,17 @@ export async function registerMissingRepoSessionStorageBuckets(input: {
 	}
 	let lastCompletedUserId = afterUserId
 	for (const owner of owners) {
-		const sessions = await repoSessionIndexRpc({
-			env: input.env,
-			userId: owner.userId,
-		}).listByUser({ ownerId: owner.userId })
+		const sessions = await withDeadline(
+			{
+				label: 'repo_session_index.list_by_user',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				repoSessionIndexRpc({
+					env: input.env!,
+					userId: owner.userId,
+				}).listByUser({ ownerId: owner.userId }),
+		)
 		for (const session of sessions) {
 			if (session.status !== 'active') continue
 			const result = await input.db
