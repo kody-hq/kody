@@ -176,10 +176,7 @@ class StripePlanRefreshBase extends DurableObject<Env> {
 							const resolved0 = yield* Clock.currentTimeMillis
 							return yield* durableObject(
 								'stripe-plan-refresh-do.alarm.setAlarm',
-								() =>
-									ctx.storage.setAlarm(
-										resolved0 + stripePlanRefreshBackstopDelayMs,
-									),
+								() => ctx.storage.setAlarm(resolved0),
 							)
 						})
 						return

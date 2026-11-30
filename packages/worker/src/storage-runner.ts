@@ -2077,8 +2077,17 @@ export const writeStorageWithinEntitlement = Effect.fn(
 	const maxDatabaseBytes = Number.isFinite(limit)
 		? limit - outsideBytes
 		: Number.MAX_SAFE_INTEGER
+	const latestLimit = yield* readStorageBytesEntitlementLimit({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		email: input.email,
+	}).pipe(
+		Effect.mapError((cause) => {
+			throw new Error('Storage quota read failed.', { cause })
+		}),
+	)
 	const written = yield* storageIo('storage.writeWithinLimit', () =>
-		input.write(maxDatabaseBytes),
+		input.write(Math.min(maxDatabaseBytes, latestLimit - outsideBytes)),
 	).pipe(Effect.result)
 	if (Result.isFailure(written)) {
 		const error = written.failure

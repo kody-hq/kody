@@ -647,20 +647,16 @@ export const handleMcpRequest = Effect.fn('mcp-auth.handleMcpRequest')(
 		)
 		const inboundClientId = tokenSummary.grant.clientId?.trim()
 		if (inboundClientId) {
-			ctx.waitUntil(
-				runEdge(
-					recordInboundMcpConnectionLastUsed({
-						env,
-						userId: personalOrgId(mcpUser.userId),
-						clientId: inboundClientId,
-					}).pipe(
-						Effect.catch((value) =>
-							Effect.sync(() =>
-								((error) => {
-									console.warn('mcp-inbound-connection-last-used-failed', error)
-								})(value),
-							),
-						),
+			yield* recordInboundMcpConnectionLastUsed({
+				env,
+				userId: personalOrgId(mcpUser.userId),
+				clientId: inboundClientId,
+			}).pipe(
+				Effect.catch((value) =>
+					Effect.sync(() =>
+						((error) => {
+							console.warn('mcp-inbound-connection-last-used-failed', error)
+						})(value),
 					),
 				),
 			)

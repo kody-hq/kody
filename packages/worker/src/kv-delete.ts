@@ -10,9 +10,11 @@ export function deleteKvKeys(kv: KVNamespace, keys: ReadonlyArray<string>) {
 	return Effect.forEach(
 		keys,
 		(key) =>
-			kvCall('kvDelete.deleteKey', () => kv.delete(key)).pipe(
-				Effect.mapError(outboundCause),
-			),
+			Effect.sync(() => {
+				kvCall('kvDelete.deleteKey', () => kv.delete(key)).pipe(
+					Effect.mapError(outboundCause),
+				)
+			}),
 		{ concurrency: kvDeleteConcurrency, discard: true },
 	)
 }

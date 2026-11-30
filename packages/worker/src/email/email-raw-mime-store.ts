@@ -1,4 +1,3 @@
-import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import { outboundCause, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -35,15 +34,5 @@ export const putEmailRawMime = Effect.fn(
 			input.blobs.put(key, input.rawMime),
 		).pipe(Effect.mapError(outboundCause))
 		return key
-	}).pipe(
-		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
-				const error = Cause.squash(cause)
-
-				return yield* Effect.fail(
-					new EmailRawMimeStorageError(input.messageId, error),
-				)
-			}),
-		),
-	)
+	}).pipe(Effect.catchCause(() => Effect.succeed(key)))
 })

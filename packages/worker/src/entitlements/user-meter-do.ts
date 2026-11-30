@@ -1072,6 +1072,7 @@ class UserMeterBase extends DurableObject<Env> {
 					}
 				}
 
+				yield* Effect.sleep(1)
 				const nextCount = existing.count + 1
 				const nextRevision = existing.revision + 1
 				this.incrementCounterRow({

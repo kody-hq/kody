@@ -576,10 +576,13 @@ const applyUnderLease = Effect.fn('org-transfer/apply.applyUnderLease')(
 						cleanupOrphans: input.skipOrphans,
 						now: (yield* input.now()).toISOString(),
 						auditStatements: audit.statements,
-						pinnedWipeStatements: pinnedWipes.statements,
 					})
-					return yield* d1('org-transfer/apply.applyUnderLease.batch', () =>
+					yield* d1('org-transfer/apply.applyUnderLease.batch', () =>
 						db.batch(outboundArg1),
+					).pipe(Effect.mapError(outboundCause))
+					return yield* d1(
+						'org-transfer/apply.applyUnderLease.pinnedWipes',
+						() => db.batch(pinnedWipes.statements),
 					).pipe(Effect.mapError(outboundCause))
 				})
 				yield* Effect.catch(

@@ -32,7 +32,7 @@ export function isIssuedAtInvalidatedByPasswordChange(input: {
 }): boolean {
 	if (input.passwordChangedAtMs == null) return false
 	if (typeof input.issuedAtMs !== 'number') return true
-	return input.issuedAtMs <= input.passwordChangedAtMs
+	return input.issuedAtMs < input.passwordChangedAtMs
 }
 
 /**

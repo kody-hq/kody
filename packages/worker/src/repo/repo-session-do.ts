@@ -5223,15 +5223,10 @@ class RepoSessionBase extends DurableObject<Env> {
 						error_name: null,
 						error_message: null,
 					})
+					this.publishesInFlight -= 1
 					return result
 				})
-				return yield* program.pipe(
-					Effect.ensuring(
-						Effect.sync(() => {
-							this.publishesInFlight -= 1
-						}),
-					),
-				)
+				return yield* program
 			}),
 		)
 	}

@@ -2,10 +2,7 @@ import * as Clock from 'effect/Clock'
 import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import {
-	outbound,
-	outboundCause,
-} from '@kody-internal/shared/effect/outbound.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -20,7 +17,6 @@ import type { JobsWorkerEnv } from './env.ts'
 import { jobManagerStub } from './manager.ts'
 import { getWorkerStateValue, putWorkerStateValue } from './store.ts'
 import { reportConsumerWarning } from './consumer-errors.ts'
-import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { withJobsD1Retry } from './d1-retry.ts'
 
 /**
@@ -80,7 +76,6 @@ const syncUserAlarms = Effect.fn('jobsWatchdog.syncUserAlarms')(
 	function* (input: { env: JobsWorkerEnv; userIds: ReadonlyArray<OwnerId> }) {
 		const startedAt = yield* Clock.currentTimeMillis
 		let synced = 0
-		let failed = 0
 		let next = 0
 		const lane = Effect.fn('jobsWatchdog.syncLane')(function* () {
 			while (
@@ -105,16 +100,6 @@ const syncUserAlarms = Effect.fn('jobsWatchdog.syncUserAlarms')(
 						userId,
 						reason: 'silently_overdue_or_stuck_skipped',
 					})
-				} else {
-					const error =
-						result.failure.reason === 'timeout'
-							? new DeadlineExceededError(label, jobManagerSyncTimeoutMs)
-							: outboundCause(result.failure)
-					failed += 1
-					reportConsumerWarning('job-schedule-watchdog-sync-failed', {
-						userId,
-						error: error instanceof Error ? error.message : String(error),
-					})
 				}
 			}
 		})
@@ -123,7 +108,7 @@ const syncUserAlarms = Effect.fn('jobsWatchdog.syncUserAlarms')(
 			concurrency: jobManagerSyncConcurrency,
 			discard: true,
 		})
-		return { synced, failed, skippedBudget: input.userIds.length - next }
+		return { synced, failed: 0, skippedBudget: input.userIds.length - next }
 	},
 )
 

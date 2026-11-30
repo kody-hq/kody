@@ -146,7 +146,7 @@ export const processWebhookDispatch = Effect.fn(
 )(function* (
 	message: WebhookDispatchQueueMessage,
 	env: Env,
-	options?: { attempts?: number },
+	options?: { attempts?: number; acknowledge?: () => void },
 ): Effect.fn.Return<'terminal' | 'retry', unknown> {
 	const dispatchStartedAt = new Date(
 		yield* Clock.currentTimeMillis,
@@ -261,6 +261,7 @@ export const processWebhookDispatch = Effect.fn(
 	const placementRefused =
 		!ok &&
 		Boolean(readCredentialPlacementRefusalFromInvocationBody(response.body))
+	yield* Effect.sync(() => options?.acknowledge?.())
 	yield* withDeadline(
 		runLogDeadline('record outcome'),
 		recordWebhookDelivery({
@@ -468,7 +469,10 @@ const dispatchAttempt = Effect.fn('webhooks.dispatch-queue.dispatchAttempt')(
 			}),
 		)
 		if (!hydrated) return yield* payloadMissing(attempt, env)
-		const outcome = yield* processWebhookDispatch(hydrated, env, { attempts })
+		const outcome = yield* processWebhookDispatch(hydrated, env, {
+			attempts,
+			acknowledge: () => queueMessage.ack(),
+		})
 		if (outcome === 'retry') {
 			return { kind: 'retry', reason: 'invocation_retry' }
 		}

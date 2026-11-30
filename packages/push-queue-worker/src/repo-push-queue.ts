@@ -601,15 +601,24 @@ export class RepoPushQueue {
 				sleep,
 				now,
 				random: this.#random,
-				send: (_attempt, attemptSignal) => {
-					stats.attempts += 1
-					stats.firstSendAt ??= now()
-					return this.#send(
-						entry,
-						loaded,
-						AbortSignal.any([signal, attemptSignal]),
-					)
-				},
+				send: (_attempt, attemptSignal) =>
+					Effect.gen({ self: this }, function* () {
+						stats.attempts += 1
+						stats.firstSendAt ??= now()
+						const sendSignal = AbortSignal.any([signal, attemptSignal])
+						const response = yield* this.#send(entry, loaded, sendSignal)
+						if (
+							response.status >= 400 &&
+							response.status < 500 &&
+							response.status !== 408 &&
+							response.status !== 429
+						) {
+							yield* readCappedResponseText(response)
+							stats.attempts += 1
+							return yield* this.#send(entry, loaded, sendSignal)
+						}
+						return response
+					}),
 				isBusy: (response, bodyText) =>
 					isArtifactsGitReceivePackBusyResponse({
 						status: response.status,

@@ -224,12 +224,16 @@ export const forgetRefreshFamilyGrant = Effect.fn(
 	const key = refreshFamilyGrantLockKey(userId, grantId)
 	refreshFamilyForgotten.add(key)
 	refreshFamilyMemory.delete(key)
-	yield* withRefreshFamilyGrantLock(userId, grantId, () =>
-		Effect.sync(() => {
-			refreshFamilyMemory.delete(key)
-			refreshFamilyForgotten.add(key)
-		}).pipe(
-			Effect.withSpan('oauth-refresh-family.forgetRefreshFamilyGrant.callback'),
+	yield* Effect.forkDetach(
+		withRefreshFamilyGrantLock(userId, grantId, () =>
+			Effect.sync(() => {
+				refreshFamilyMemory.delete(key)
+				refreshFamilyForgotten.add(key)
+			}).pipe(
+				Effect.withSpan(
+					'oauth-refresh-family.forgetRefreshFamilyGrant.callback',
+				),
+			),
 		),
 	)
 })
