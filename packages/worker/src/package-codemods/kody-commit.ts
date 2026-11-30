@@ -41,7 +41,11 @@ export function describeKodyAuthoredCommit(commit: KodyAuthoredCommit) {
 	return `Kody wrote ${commit.commit} to this package (codemod ${commit.codemod_id}, ${commit.written_at}); it is not from you. ${describeMergeBeforePush(commit.commit)}`
 }
 
-/** Pre-fix codemod commits are parentless roots, so a plain merge refuses them. */
+/**
+ * Codemod commits written before the parent fix are parentless roots, so a
+ * plain merge refuses them.
+ * Permanent: those roots stay in owners' histories; Kody never rewrites them.
+ */
 export function describeMergeBeforePush(commit: string) {
-	return `Fetch and merge it before you push (git fetch kody with the http.extraHeader from packageGetGitRemote setup_commands, then git merge --allow-unrelated-histories ${commit}).`
+	return `Fetch and merge it before you push: fetch from the Kody remote that packageGetGitRemote setup_commands add as kody (git -c http.extraHeader=<its Authorization header> fetch kody), then git merge --allow-unrelated-histories ${commit}.`
 }
