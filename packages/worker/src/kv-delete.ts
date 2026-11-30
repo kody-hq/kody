@@ -7,7 +7,7 @@ export async function deleteKvKeys(
 	keys: ReadonlyArray<string>,
 ) {
 	await mapWithConcurrency(keys, kvDeleteConcurrency, async (key) => {
-		await kv.delete(key)
+		kv.delete(key)
 	})
 }
 

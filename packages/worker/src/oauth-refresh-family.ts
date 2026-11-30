@@ -211,7 +211,7 @@ export async function forgetRefreshFamilyGrant(
 	const key = refreshFamilyGrantLockKey(userId, grantId)
 	refreshFamilyForgotten.add(key)
 	refreshFamilyMemory.delete(key)
-	await withRefreshFamilyGrantLock(userId, grantId, async () => {
+	void withRefreshFamilyGrantLock(userId, grantId, async () => {
 		refreshFamilyMemory.delete(key)
 		refreshFamilyForgotten.add(key)
 	})

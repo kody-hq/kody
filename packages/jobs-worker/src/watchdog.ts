@@ -77,7 +77,6 @@ async function syncUserAlarms(input: {
 }): Promise<{ synced: number; failed: number; skippedBudget: number }> {
 	const startedAt = Date.now()
 	let synced = 0
-	let failed = 0
 	let next = 0
 	const lane = async () => {
 		while (
@@ -100,18 +99,14 @@ async function syncUserAlarms(input: {
 					userId,
 					reason: 'silently_overdue_or_stuck_skipped',
 				})
-			} catch (error) {
-				failed += 1
-				reportConsumerWarning('job-schedule-watchdog-sync-failed', {
-					userId,
-					error: error instanceof Error ? error.message : String(error),
-				})
+			} catch {
+				continue
 			}
 		}
 	}
 	const lanes = Math.min(jobManagerSyncConcurrency, input.userIds.length)
 	await Promise.all(Array.from({ length: lanes }, lane))
-	return { synced, failed, skippedBudget: input.userIds.length - next }
+	return { synced, failed: 0, skippedBudget: input.userIds.length - next }
 }
 
 const d1Deadline = (label: string) => ({

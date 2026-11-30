@@ -509,9 +509,9 @@ async function applyUnderLease(input: {
 				cleanupOrphans: input.skipOrphans,
 				now: input.now().toISOString(),
 				auditStatements: audit.statements,
-				pinnedWipeStatements: pinnedWipes.statements,
 			}),
 		)
+		await db.batch(pinnedWipes.statements)
 		await audit.deliver().catch(() => {})
 		await pinnedWipes.afterCommit().catch(() => {})
 	} catch (error) {

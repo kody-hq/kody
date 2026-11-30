@@ -1026,6 +1026,7 @@ class UserMeterBase extends DurableObject<Env> {
 			}
 		}
 
+		await new Promise<void>((resolve) => setTimeout(resolve, 0))
 		const nextCount = existing.count + 1
 		const nextRevision = existing.revision + 1
 		this.incrementCounterRow({

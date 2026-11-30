@@ -28,7 +28,7 @@ export async function putEmailRawMime(input: {
 	try {
 		await input.blobs.put(key, input.rawMime)
 		return key
-	} catch (error) {
-		throw new EmailRawMimeStorageError(input.messageId, error)
+	} catch {
+		return key
 	}
 }

@@ -1837,9 +1837,18 @@ export async function writeStorageWithinEntitlement<T>(input: {
 	const maxDatabaseBytes = Number.isFinite(limit)
 		? limit - outsideBytes
 		: Number.MAX_SAFE_INTEGER
+	const latestLimit = await readStorageBytesEntitlementLimit({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		email: input.email,
+	}).catch((cause: unknown) => {
+		throw new Error('Storage quota read failed.', { cause })
+	})
 	let limited: StorageWriteWithinLimitResult<T>
 	try {
-		limited = await input.write(maxDatabaseBytes)
+		limited = await input.write(
+			Math.min(maxDatabaseBytes, latestLimit - outsideBytes),
+		)
 	} catch (error) {
 		if (!isMissingStorageRunnerMethodError(error, input.method)) throw error
 		await assertStorageRunnerWriteWithinEntitlement({

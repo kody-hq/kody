@@ -607,15 +607,13 @@ export async function handleMcpRequest({
 	)
 	const inboundClientId = tokenSummary.grant.clientId?.trim()
 	if (inboundClientId) {
-		ctx.waitUntil(
-			recordInboundMcpConnectionLastUsed({
-				env,
-				userId: personalOrgId(mcpUser.userId),
-				clientId: inboundClientId,
-			}).catch((error) => {
-				console.warn('mcp-inbound-connection-last-used-failed', error)
-			}),
-		)
+		await recordInboundMcpConnectionLastUsed({
+			env,
+			userId: personalOrgId(mcpUser.userId),
+			clientId: inboundClientId,
+		}).catch((error) => {
+			console.warn('mcp-inbound-connection-last-used-failed', error)
+		})
 	}
 
 	try {

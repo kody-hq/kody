@@ -100,7 +100,7 @@ function asInvocationResponseBody(body: unknown): Record<string, unknown> {
 export async function processWebhookDispatch(
 	message: WebhookDispatchQueueMessage,
 	env: Env,
-	options?: { attempts?: number },
+	options?: { attempts?: number; acknowledge?: () => void },
 ): Promise<'terminal' | 'retry'> {
 	const dispatchStartedAt = new Date().toISOString()
 	const attempts = options?.attempts ?? 0
@@ -210,6 +210,7 @@ export async function processWebhookDispatch(
 	const placementRefused =
 		!ok &&
 		Boolean(readCredentialPlacementRefusalFromInvocationBody(response.body))
+	options?.acknowledge?.()
 	await withDeadline(runLogDeadline('record outcome'), () =>
 		recordWebhookDelivery({
 			env,
@@ -405,7 +406,10 @@ async function dispatchAttempt(
 		}),
 	)
 	if (!hydrated) return payloadMissing(attempt, env)
-	const outcome = await processWebhookDispatch(hydrated, env, { attempts })
+	const outcome = await processWebhookDispatch(hydrated, env, {
+		attempts,
+		acknowledge: () => queueMessage.ack(),
+	})
 	if (outcome === 'retry') return { kind: 'retry', reason: 'invocation_retry' }
 	const payloadKvKey = message.payloadKvKey
 	if (!payloadKvKey) return { kind: 'ack' }

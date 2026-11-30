@@ -4340,6 +4340,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				error_name: null,
 				error_message: null,
 			})
+			this.publishesInFlight -= 1
 			return result
 		} catch (error) {
 			await writeOutcome({
@@ -4353,8 +4354,6 @@ class RepoSessionBase extends DurableObject<Env> {
 				error_message: readRemoteRefNotConfirmedError(error)?.message ?? null,
 			})
 			throw error
-		} finally {
-			this.publishesInFlight -= 1
 		}
 	}
 

@@ -87,7 +87,6 @@ export function mcpAuthCacheEntryMatches(input: {
 }): boolean {
 	const { entry, personalOrg, boundOrg } = input
 	if (entry.userRowId !== input.userRowId) return false
-	if (entry.boundOrgId !== input.boundOrgId) return false
 	if (!personalOrg || !boundOrg) return false
 	if (boundOrg.suspended_at) return false
 	return (

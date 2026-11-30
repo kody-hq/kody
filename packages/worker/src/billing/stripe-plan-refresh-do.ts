@@ -103,9 +103,7 @@ class StripePlanRefreshBase extends DurableObject<Env> {
 				scope.setContext('stripe_plan_refresh', { userId: billingSubjectId })
 				Sentry.captureException(error)
 			})
-			await this.ctx.storage.setAlarm(
-				Date.now() + stripePlanRefreshBackstopDelayMs,
-			)
+			await this.ctx.storage.setAlarm(Date.now())
 			return
 		}
 		console.info('stripe_plan_refresh_alarm', {
