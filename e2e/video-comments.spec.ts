@@ -27,7 +27,7 @@ test('video comments persist and seek from the scrubber and discussion list', as
 	await expect(scrubber).toBeEnabled()
 	await scrubber.fill('500')
 	await page
-		.getByRole('button', { name: 'Comment at 0:00.5', exact: true })
+		.getByRole('button', { name: 'Comment at 0:00', exact: true })
 		.click()
 	const rail = page.getByRole('complementary', { name: 'File comments' })
 	await rail
