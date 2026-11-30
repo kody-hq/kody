@@ -89,7 +89,16 @@ async function fixture() {
 		metadata: vi.fn(
 			async (_owner: string, _id: string): Promise<FileMetadata> => file,
 		),
-		read: vi.fn(async () => ({ ...file, content: 'private text' })),
+		read: vi.fn(
+			async (
+				_owner: string,
+				_id: string,
+				_revisionId?: string,
+			): Promise<FileMetadata & { content: string }> => ({
+				...file,
+				content: 'private text',
+			}),
+		),
 		write: vi.fn(async (input) => ({
 			ok: true as const,
 			file: { ...file, id: input.fileId, content: input.content },
@@ -746,7 +755,8 @@ test('a page patch that cannot apply returns the current version and page withou
 			async (_owner: string, _id: string, revisionId?: string) => {
 				if (
 					revisionId &&
-					![f.file.revisionId, olderRevisionId].includes(revisionId)
+					revisionId !== f.file.revisionId &&
+					revisionId !== olderRevisionId
 				)
 					throw new Error('File revision not found.')
 				return {
