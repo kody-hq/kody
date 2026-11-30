@@ -1,4 +1,5 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { shellQuote } from '#worker/identity/git-author-identity.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import {
@@ -121,7 +122,7 @@ export function buildExternalPublishCloneTooLargeMessage(input: {
 		`downloads every file git tracks at the branch tip, and \`.kodyignore\` applies ` +
 		`only after the clone, so remove large files from git to shrink it.${largest} ` +
 		`List the largest tracked files on ${input.branch} with ` +
-		`\`git ls-tree -r -l ${input.branch} | sort -k4 -n | tail\`. ` +
+		`\`git ls-tree -r -l ${shellQuote(input.branch)} | sort -k4 -n | tail\`. ` +
 		`Run \`git rm --cached <path>\` for files the package does not need, add them ` +
 		`to \`.gitignore\`, and host large media outside the repo, then push and ` +
 		`publish again.`
