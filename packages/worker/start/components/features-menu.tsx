@@ -192,6 +192,7 @@ export function FeaturesMenu(props: Props) {
 				}
 			}}
 		>
+			{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- nav menu trigger styled as a nav link */}
 			<button
 				ref={triggerRef}
 				onPointerDown={(event) => {

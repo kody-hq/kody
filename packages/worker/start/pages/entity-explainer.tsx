@@ -1,11 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useCloseOnNavigation } from '../components/close-on-navigation.ts'
 import { dismissOpenPopoverPanel } from '#client/popover-open.ts'
 import type { CSSObject } from '@emotion/react'
 import { SiteLink } from '../components/site-link.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { docHref } from '#universal/docs-nav.ts'
-import { hoverMq, getSquircleCss } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -417,7 +417,10 @@ export function EntityExplainer(props: EntityExplainerProps) {
 		const titleId = `${panelId}-title`
 		return (
 			<>
-				<button
+				<Button
+					size="md"
+					variant="ghost"
+					iconOnly
 					type="button"
 					popoverTarget={panelId}
 					aria-label={copy.question}
@@ -425,7 +428,7 @@ export function EntityExplainer(props: EntityExplainerProps) {
 					css={entityExplainerButtonCss}
 				>
 					{renderIcon('information', { size: '1.35rem' })}
-				</button>
+				</Button>
 				<div
 					ref={closeOnNavigation}
 					id={panelId}
@@ -459,30 +462,8 @@ export function EntityExplainer(props: EntityExplainerProps) {
 }
 
 const entityExplainerButtonCss: CSSObject = {
-	display: 'inline-flex',
-	flex: 'none',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '2.75rem',
-	height: '2.75rem',
 	marginInline: `calc(-1 * ${spacing.xs})`,
-	padding: 0,
-	border: 'none',
-	...getSquircleCss('md'),
-	background: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
 	anchorName: entityExplainerAnchor,
-	[hoverMq]: {
-		'&:hover': {
-			color: colors.text,
-			backgroundColor: colors.primarySoft,
-		},
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
 }
 
 const entityExplainerPanelCss: CSSObject = {
