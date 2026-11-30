@@ -375,7 +375,7 @@ credentials when the app declares them. `packageGet` returns
 
 From app server code, `kody.appPublisherGet({})` returns that person:
 `{ user_id, username, email, display_name, org: { slug }, source }`, where
-`source` is `"publisher"` or `"personal-org"`. Fields are snake_case, like
+`source` is always `"publisher"`. Fields are snake_case, like
 `metaGetCurrentUser`. It needs no `kody.app.capabilities` entry, and it throws
 the same runs-as error as other calls when the app has no one to run as. Use it
 when the app wants the publisher (for example a "contact the owner" link); use
@@ -561,7 +561,7 @@ problem: the capability is not available on this server. A thrown
 `PackageAppCapabilityNotDeclaredError` (the "not listed in
 `kody.app.capabilities`" error) also logs a `package_app_authority_rejection`
 event, recorded per app in `package_app_authority_rejections`. The
-[0017 scan](../contributing/package-codemods.md#0017-detect-package-app-visitor-authority)
+[0017 scan](../contributing/package-codemod-catalog.md#0017-detect-package-app-visitor-authority)
 lists published apps that still call undeclared capabilities or read email
 without consent.
 

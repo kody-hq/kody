@@ -12,8 +12,14 @@ category: platform
 
 The Kody Open API and MCP `api` tool are available to every signed-in account.
 Call Kody over HTTPS at [api.kody.codes](https://api.kody.codes)
-(`/openapi.json` and `/v1/*`). Interactive docs:
+(`/openapi.json` and `/v1/*`), run one operation from an agent with MCP `api`,
+or use `kody api` from a terminal. Interactive docs:
 [api-docs.kody.codes](https://api-docs.kody.codes).
+
+This page covers the three ways to call it,
+[minting scoped API tokens](#mint-a-scoped-api-token),
+[editing a Files page with `pagePatch`](#edit-a-files-page-pagepatch), and
+[metering](#metering).
 
 ## What it is
 
@@ -97,35 +103,12 @@ operations; the batch applies whole or not at all.
 Each operation has a `kind` and the fields for that kind. `after_id` is the
 block to place after; `null` places the block first.
 
-```json
-{
-	"kind": "insert",
-	"after_id": "<block id>",
-	"block": { "id": "<new uuid>", "kind": "paragraph", "text": "New idea" }
-}
-```
-
-```json
-{
-	"kind": "replace",
-	"block": {
-		"id": "<block id>",
-		"kind": "table",
-		"rows": [
-			["Scene", "Owner"],
-			["Opening", "Writer A"]
-		]
-	}
-}
-```
-
-```json
-{ "kind": "move", "block_id": "<block id>", "after_id": null }
-```
-
-```json
-{ "kind": "remove", "block_id": "<block id>" }
-```
+| Operation `kind` | Fields                                       |
+| ---------------- | -------------------------------------------- |
+| `insert`         | `after_id`, `block` (a new block with an id) |
+| `replace`        | `block` (same `id` as the block to replace)  |
+| `move`           | `block_id`, `after_id`                       |
+| `remove`         | `block_id`                                   |
 
 Every block has an `id` UUID and a `kind`:
 

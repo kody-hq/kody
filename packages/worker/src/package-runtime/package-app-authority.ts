@@ -282,7 +282,8 @@ export async function recordPackageAppPublisher(input: {
 }
 
 /**
- * Clear stale publisher attribution without changing the stored owner pick.
+ * Clear stale publisher attribution. The app then fails closed until a publish
+ * by a known person records a publisher again.
  */
 export async function recordPackageAppPublisherUnknown(input: {
 	db: D1Database
@@ -539,8 +540,8 @@ export async function resolvePackageAppPublishingPerson(input: {
 /**
  * False when publishing `commit` again must record a new publisher or
  * reconcile the app's profile: the person behind the publish is not the
- * recorded publisher, or profiles are on for them and the app has no ready
- * profile for them or the grants `commit` needs were never recorded.
+ * recorded publisher, the app has no ready profile for them, or the grants
+ * `commit` needs were never recorded.
  */
 export async function packageAppProfileIsCurrent(input: {
 	db: D1Database
