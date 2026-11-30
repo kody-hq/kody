@@ -18251,7 +18251,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminPackageAppProfileRepair",
 					"domain": "admin",
-					"description": "One-off: reconcile the hidden app profile of live app packages that personal orgs published with no known person (as the org owner) or whose calls were denied since their grants were last applied (as the recorded publisher), exactly as republishing their live commit as that person would (ADR 0104). Lists the apps without changing anything unless `apply` is true. Admin-only; the list names orgs and packages, so keep it out of public places.",
+					"description": "One-off: reconcile the hidden app profile of live app packages in personal orgs with no recorded publisher (as the org owner) or whose calls were denied since their grants were last applied (as the recorded publisher), exactly as republishing their live commit as that person would (ADR 0104). Lists the apps without changing anything unless `apply` is true. Admin-only; the list names orgs and packages, so keep it out of public places.",
 					"keywords": [
 						"admin",
 						"package app",
@@ -18327,7 +18327,7 @@ export const capabilityManifest = {
 										"reason": {
 											"type": "string",
 											"enum": [
-												"personal-org-unknown-publisher",
+												"personal-org-no-publisher",
 												"profile-denied"
 											]
 										},
@@ -18368,7 +18368,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageAppProfileRepairInput = {\n\t/** False lists the apps; true reconciles them. */\n\tapply?: boolean\n}",
-					"outputTypeDefinition": "type AdminPackageAppProfileRepairOutput = {\n\tapplied: boolean\n\tcounts: Record<string, number>\n\tapps: Array<{\n\torg: string\n\tpackage: string\n\treason: \"personal-org-unknown-publisher\" | \"profile-denied\"\n\tstatus: \"pending\" | \"granted\" | \"needs-approval\" | \"missing\" | \"skipped\" | \"failed\"\n\tdetail: Array<string>\n}>\n}"
+					"outputTypeDefinition": "type AdminPackageAppProfileRepairOutput = {\n\tapplied: boolean\n\tcounts: Record<string, number>\n\tapps: Array<{\n\torg: string\n\tpackage: string\n\treason: \"personal-org-no-publisher\" | \"profile-denied\"\n\tstatus: \"pending\" | \"granted\" | \"needs-approval\" | \"missing\" | \"skipped\" | \"failed\"\n\tdetail: Array<string>\n}>\n}"
 				},
 				{
 					"name": "adminUnmappableCredentialLockReport",
