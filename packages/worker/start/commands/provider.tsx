@@ -76,7 +76,7 @@ function CommandController({ children }: { children: ReactNode }) {
 			...document.querySelectorAll<HTMLInputElement>(
 				'main input[type="search"], main input[role="searchbox"]',
 			),
-		].find((input) => input.checkVisibility() && !input.disabled)
+		].find((input) => input.getClientRects().length > 0 && !input.disabled)
 		if (field) field.focus()
 		else setOpen(true)
 	})
