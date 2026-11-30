@@ -51,11 +51,9 @@ const liveAppJoin = `JOIN saved_packages p ON p.id = a.package_id AND p.user_id 
 	LEFT JOIN orgs o ON o.id = a.owner_id${andLiveDeletedAtSql('o')}`
 
 /**
- * One-off (ADR 0104): personal-org apps whose last publish had no known
- * person ran as the org owner until the profiles flag was removed, and the
- * profile backfill skipped them. Apps that call a literal `kody.mcp` tool had
- * an uncertain scan, so a private app's bound MCP connection was never
- * granted. Both get what republishing their live commit as that person does.
+ * One-off (ADR 0104): reconciles a live app's profile the way republishing
+ * its live commit as `publisher_id` does. A personal org's app with no known
+ * publisher acts as the org owner, the one person who can publish there.
  * Remove when: it has run once in production.
  */
 export async function repairPackageAppProfiles(input: {
@@ -125,6 +123,15 @@ export async function repairPackageAppProfiles(input: {
 				: null
 			if (!source?.published_commit || !snapshot) {
 				throw new Error('No published source snapshot.')
+			}
+			if (source.held_commit != null) {
+				counts.skipped += 1
+				apps.push({
+					...app,
+					status: 'skipped',
+					detail: ['A held release awaits owner approval.'],
+				})
+				continue
 			}
 			const result = await reconcilePackageAppProfile({
 				env: input.env,
