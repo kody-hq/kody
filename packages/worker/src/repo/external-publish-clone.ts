@@ -120,7 +120,8 @@ export function buildExternalPublishCloneTooLargeMessage(input: {
 		`${publishCloneLimitPhrase} of ${formatBytes(input.limitBytes)}. The clone ` +
 		`downloads every file git tracks at the branch tip, and \`.kodyignore\` applies ` +
 		`only after the clone, so remove large files from git to shrink it.${largest} ` +
-		`List every tracked file by size with \`git ls-tree -r -l HEAD | sort -k4 -n | tail\`. ` +
+		`List the largest tracked files on ${input.branch} with ` +
+		`\`git ls-tree -r -l ${input.branch} | sort -k4 -n | tail\`. ` +
 		`Run \`git rm --cached <path>\` for files the package does not need, add them ` +
 		`to \`.gitignore\`, and host large media outside the repo, then push and ` +
 		`publish again.`
