@@ -2,6 +2,10 @@ import { setFeatureFlagOrgOverride } from '#worker/feature-flags/service.ts'
 import { resolvePublicFileScope } from './public-links.ts'
 import { filesDomain } from '#mcp/capabilities/files/domain.ts'
 import type { FileMetadata } from '#universal/files.ts'
+import {
+	workspacePageMediaType,
+	writeWorkspacePage,
+} from '#universal/workspace-page.ts'
 import { inviteCreateCapability } from '#mcp/capabilities/access/invites.ts'
 import { fileInvitationOffer, acceptFileInvitation } from './invitations.ts'
 import { createProfile, revokeProfile } from '#worker/profiles/service.ts'
@@ -723,6 +727,70 @@ test('a profile denial names the profile grant the file operation lacks', async 
 			code: 'profile_grant',
 			message: `Profile "file-reviewer" was not granted file:write on file "${f.file.id}". The person it acts for can grant it with accessGrant (resource_type "file", subject_type "profile", subject_id the profile id).`,
 		})
+	} finally {
+		f.sqlite.close()
+	}
+})
+
+test('a page patch that cannot apply returns the current version and page without writing', async () => {
+	const f = await fixture()
+	try {
+		const kept = crypto.randomUUID(),
+			added = crypto.randomUUID(),
+			olderRevisionId = crypto.randomUUID()
+		const head = writeWorkspacePage([
+			{ id: kept, kind: 'paragraph', text: 'Kept' },
+			{ id: added, kind: 'paragraph', text: 'Added later' },
+		])
+		f.store.read.mockImplementation(
+			async (_owner: string, _id: string, revisionId?: string) => {
+				if (
+					revisionId &&
+					![f.file.revisionId, olderRevisionId].includes(revisionId)
+				)
+					throw new Error('File revision not found.')
+				return {
+					...f.file,
+					mediaType: workspacePageMediaType,
+					content:
+						revisionId === olderRevisionId
+							? writeWorkspacePage([
+									{ id: kept, kind: 'paragraph', text: 'Kept' },
+								])
+							: head,
+				}
+			},
+		)
+		const patch = (base_revision_id: string, block_id: string) =>
+			patchPage(f.context(f.owner, 'owner'), {
+				file_id: f.file.id,
+				write_id: crypto.randomUUID(),
+				base_revision_id,
+				operations: [{ kind: 'move', block_id, after_id: null }],
+			})
+		const current = {
+			ok: false,
+			code: 'invalid_patch',
+			current_revision_id: f.file.revisionId,
+			current: head,
+		}
+		const missing = crypto.randomUUID()
+		expect(await patch(f.file.revisionId, missing)).toEqual({
+			...current,
+			operation_index: 0,
+			message: `operations[0]: No block has id ${missing}. Use an id from the current page.`,
+		})
+		expect(await patch(olderRevisionId, added)).toMatchObject({
+			...current,
+			operation_index: 0,
+			message: expect.stringContaining('rebuild it from current'),
+		})
+		expect(await patch(crypto.randomUUID(), kept)).toMatchObject({
+			...current,
+			operation_index: null,
+			message: expect.stringContaining('base_revision_id is not a version'),
+		})
+		expect(f.store.write).not.toHaveBeenCalled()
 	} finally {
 		f.sqlite.close()
 	}
