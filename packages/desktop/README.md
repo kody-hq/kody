@@ -356,8 +356,19 @@ Later releases install automatically when Kody launches. Moving to a publicly
 trusted publisher changes the package identity, so sideloaded installs need one
 uninstall and a fresh install from the new release.
 
-**Desktop release** runs automatically when desktop, bundled CLI, shared code,
-dependency manifests, or the release workflow change on main. CI chooses the
+**Desktop release** starts on main when desktop or bundled CLI files (not their
+tests or markdown, except CLI skills), `package-lock.json`, or the release
+workflow change. Its first job then fingerprints what the release would ship:
+desktop and CLI ship files, every workspace module they import (walked from
+source, so shared and worker modules the CLI bundles count), and the lockfile
+packages desktop and the CLI install or bundle, Electron and electron-builder
+included. When that matches the latest published source, the run skips with no
+new version and no build. When only bundled workspace modules differ, it builds
+the CLI at both commits and skips when every file except source maps matches.
+Anything it cannot resolve releases. Shared and worker changes alone do not
+start a run; they ship with the next run that starts. Dispatch the workflow with
+`force` to release even when nothing changed.
+`packages/desktop/scripts/release-inputs.cjs` holds that logic. CI chooses the
 next patch version above the latest published release, or uses the desktop
 package version when it is higher. It updates the package and lockfile inside
 each build, without committing version bumps back to main. Every build uses the
