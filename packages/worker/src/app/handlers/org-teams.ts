@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { endMemberExecutionContextLeases } from '#worker/execution-contexts/service.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -207,6 +208,7 @@ export async function createOrganizationTeam({
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {
+		reportHandledError('create-organization-team', error)
 		const message =
 			error instanceof Error ? error.message : 'Unable to create that team.'
 		const conflict =
@@ -266,6 +268,7 @@ export async function addOrganizationTeamMember({
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {
+		reportHandledError('add-organization-team-member', error)
 		const message =
 			error instanceof Error
 				? error.message
@@ -321,6 +324,7 @@ export async function removeOrganizationTeamMember({
 			userId,
 		})
 	} catch (error) {
+		reportHandledError('remove-organization-team-member', error)
 		const message =
 			error instanceof Error
 				? error.message

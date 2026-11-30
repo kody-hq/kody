@@ -64,6 +64,7 @@ import {
 } from './service.ts'
 import { handleSystemInboundEmail } from './system-inbound-email.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type InboundMailboxAccountRow = {
 	actor_person_id: string | null
@@ -704,6 +705,7 @@ export async function handleInboundEmail(
 					prepared,
 				)
 			} catch (error) {
+				reportHandledError('inbound-email-parse-raw-mime', error)
 				const reason =
 					error instanceof Error
 						? error.message

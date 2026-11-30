@@ -37,6 +37,7 @@ import type {
 	EmailMessageRecord,
 	ParsedInboundEmail,
 } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export { RetryableInboundStorageError }
 
@@ -252,7 +253,15 @@ export async function storeIdempotentInboundEmail(input: {
 		}
 		finalizedDelivery = await authority.receive(finalization)
 	} catch (error) {
-		const committed = await authority.get(delivery.deliveryId).catch(() => null)
+		const committed = await authority
+			.get(delivery.deliveryId)
+			.catch((readError) => {
+				reportHandledError(
+					'store-idempotent-inbound-email-ledger-read',
+					readError,
+				)
+				return null
+			})
 		if (committed?.state !== 'received') {
 			throw new RetryableInboundStorageError(
 				'Failed to finalize the inbound delivery ledger; the stable delivery will be retried.',

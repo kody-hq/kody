@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { personalOrgTeamWriteResponse } from '#app/handlers/org-teams.ts'
 import {
@@ -114,6 +115,7 @@ export async function createTeamInviteLink({
 			},
 		})
 	} catch (error) {
+		reportHandledError('create-team-invite-link', error)
 		return operationResult(
 			{
 				ok: false,
@@ -161,6 +163,7 @@ export async function revokeTeamInviteLink({
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {
+		reportHandledError('revoke-team-invite-link', error)
 		return operationResult(
 			{
 				ok: false,

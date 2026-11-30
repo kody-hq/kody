@@ -71,6 +71,7 @@ import {
 	normalizeMcpServerUsageMode,
 	type McpServerUsageMode,
 } from './usage-mode.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export { mcpServerOAuthCallbackPath } from './client-id-metadata.ts'
 
@@ -738,7 +739,8 @@ export async function persistMcpServerLastErrorIfChanged(input: {
 			id: input.id,
 			lastError: input.lastError,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('persist-mcp-server-last-error-write', error)
 		// Status reads and reconnect results stay valid if D1 persist fails.
 	}
 }

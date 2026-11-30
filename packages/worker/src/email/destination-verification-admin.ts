@@ -12,6 +12,7 @@ import {
 } from './destinations.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export class AdminEmailDestinationVerificationError extends Error {
 	readonly code: 'not_found' | 'already_verified' | 'invalid_email'
@@ -112,7 +113,12 @@ export async function markAdminEmailDestinationVerified(input: {
 		)
 		.bind(row.id)
 		.run()
-		.catch(() => undefined)
+		.catch((error) =>
+			reportHandledError(
+				'mark-admin-email-destination-verified-discard-pending',
+				error,
+			),
+		)
 
 	return { user: existing, destination }
 }

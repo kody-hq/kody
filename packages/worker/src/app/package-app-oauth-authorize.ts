@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import {
 	buildPackageAppOpenPath,
@@ -351,7 +352,8 @@ export async function loadConsentPackageMeta(input: {
 				})
 			}
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('load-consent-package-meta', error)
 		// Consent still renders when package metadata tables are unavailable.
 	}
 	return { packageName, publisherDisplayName, iconUrl, internetVisible }
@@ -392,7 +394,8 @@ async function loadConsentBilling(input: {
 			payer: 'visitor-org',
 			orgSlug: personal.org.slug ?? input.viewerUsername,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('load-consent-billing', error)
 		return { payer: 'publisher' }
 	}
 }

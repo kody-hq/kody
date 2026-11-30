@@ -51,7 +51,6 @@ export async function sendFounderWelcomeEmail(input: {
 		appBaseUrl: emailConfig.appBaseUrl,
 		onboardingUrl: new URL('/onboarding', emailConfig.appBaseUrl).toString(),
 	})
-	let failure: unknown = null
 	try {
 		const result = await sendGatedTransactionalEmail({
 			db,
@@ -73,11 +72,12 @@ export async function sendFounderWelcomeEmail(input: {
 			},
 		})
 		if (result.ok) return true
-		failure = result.error ?? 'unconfigured'
+		console.warn('founder-welcome-email-send-failed', {
+			error: result.error ?? 'unconfigured',
+		})
 	} catch (error) {
-		failure = error
+		console.warn('founder-welcome-email-send-failed', { error })
 	}
-	console.warn('founder-welcome-email-send-failed', { error: failure })
 	try {
 		await db
 			.prepare(

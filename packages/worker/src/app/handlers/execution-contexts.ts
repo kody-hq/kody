@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	callCapabilityAsWebsite,
@@ -465,7 +466,13 @@ export async function loadExecutionContextsPageData(input: {
 											id: entry.id,
 										})
 											.then(readContext)
-											.catch(() => null),
+											.catch((error: unknown) => {
+												reportHandledError(
+													'load-execution-contexts-page-context-read',
+													error,
+												)
+												return null
+											}),
 							],
 				),
 			)
@@ -1059,7 +1066,8 @@ async function loadShellUse(
 			),
 			morePrograms: count(result.morePrograms),
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('load-shell-use', error)
 		return null
 	}
 }

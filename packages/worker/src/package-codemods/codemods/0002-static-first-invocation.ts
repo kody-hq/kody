@@ -10,6 +10,7 @@ import type {
 	PackageCodemodTransformResult,
 } from '../types.ts'
 import { invokeObjectToSpecifierCodemod } from './0006-invoke-object-to-specifier.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const staticFirstInvocationCodemodId = '0002-static-first-invocation'
 
@@ -45,7 +46,8 @@ function isTypeDeclarationFilePath(path: string) {
 async function parseProgram(source: string): Promise<AstNode | null> {
 	try {
 		return (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
+	} catch (error) {
+		reportHandledError('codemod-0002-parse-program', error)
 		return null
 	}
 }

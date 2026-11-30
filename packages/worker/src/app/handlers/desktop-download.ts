@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	desktopAssetDownloadUrl,
 	desktopInstallerAsset,
@@ -39,7 +40,10 @@ export function createDesktopDownloadHandler(
 		if (!target) {
 			return redirect(desktopReleasesLatestUrl, fallbackRedirectHeaders)
 		}
-		const version = await fetchLatestVersion().catch(() => null)
+		const version = await fetchLatestVersion().catch((error: unknown) => {
+			reportHandledError('desktop-download-latest-version-fetch', error)
+			return null
+		})
 		if (!version) {
 			return redirect(desktopReleasesLatestUrl, fallbackRedirectHeaders)
 		}

@@ -19,6 +19,7 @@ import {
 	replaceInboundDueOwnerHint,
 } from './inbound-due-owners.ts'
 import { mailboxRpc } from './mailbox-client.ts'
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 
 const reconciliationUserBatchSize = 25
 const reconciliationTimeBudgetMs = 10_000
@@ -220,7 +221,12 @@ export async function sweepStaleInboundDeliveries(input: {
 					userId,
 					error,
 					now,
-				}).catch(() => undefined)
+				}).catch((deferError) =>
+					reportConsumerWarning('inbound-email-defer-due-owner-failed', {
+						userId,
+						error: deferError,
+					}),
+				)
 			}
 			console.warn('inbound-email-user-reconciliation-failed', userId, error)
 			continue
@@ -249,7 +255,12 @@ export async function sweepStaleInboundDeliveries(input: {
 					userId,
 					error,
 					now,
-				}).catch(() => undefined)
+				}).catch((deferError) =>
+					reportConsumerWarning('inbound-email-defer-due-owner-failed', {
+						userId,
+						error: deferError,
+					}),
+				)
 				console.warn('inbound-email-due-hint-refresh-failed', userId, error)
 			}
 		}

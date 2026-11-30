@@ -26,6 +26,7 @@ import {
 	type TokenExchangeStyle,
 } from './oauth-token-exchange.ts'
 import { assertSecureCredentialUrl } from './secure-credential-url.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const DEVICE_CODE_GRANT_TYPE =
 	'urn:ietf:params:oauth:grant-type:device_code' as const
@@ -318,7 +319,8 @@ export async function loadDevicePendingSession(input: {
 				stored,
 			),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-device-pending-session-open', error)
 		return null
 	}
 	if (!raw || typeof raw !== 'object') return null
@@ -528,10 +530,10 @@ export async function startDeviceAuthorization(input: {
 		}
 	}
 
-	const payload = (await response.json().catch(() => null)) as Record<
-		string,
-		unknown
-	> | null
+	const payload = (await response.json().catch((error) => {
+		reportHandledError('start-device-authorization-parse-json', error)
+		return null
+	})) as Record<string, unknown> | null
 	if (!response.ok || !payload) {
 		const error =
 			(payload && readOptionalStringField(payload, 'error_description')) ||
@@ -766,10 +768,10 @@ export async function pollDeviceAuthorization(input: {
 		}
 	}
 
-	const payload = (await response.json().catch(() => null)) as Record<
-		string,
-		unknown
-	> | null
+	const payload = (await response.json().catch((error) => {
+		reportHandledError('poll-device-authorization-parse-json', error)
+		return null
+	})) as Record<string, unknown> | null
 	const errorCode = payload ? readOptionalStringField(payload, 'error') : null
 	const errorDescription = payload
 		? readOptionalStringField(payload, 'error_description')
