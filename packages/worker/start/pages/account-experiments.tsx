@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { TextLink } from '../components/text-link.tsx'
+import { stackCss } from '../components/layout.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { updateExperiments } from '#start/server/account-mutations'
 import { setExperiment } from '#start/server/experiment-opt-in'
@@ -138,12 +139,10 @@ export function AccountExperimentsPage({
 								accentColor: colors.primary,
 							}}
 						/>
-						<span>
+						<span css={stackCss('xs')}>
 							<span
 								css={{
 									...fieldLabelCss,
-									display: 'block',
-									marginBottom: spacing.xs,
 									fontSize: typography.fontSize.base,
 								}}
 							>
@@ -159,7 +158,6 @@ export function AccountExperimentsPage({
 						<p
 							css={{
 								margin: 0,
-								marginTop: spacing.lg,
 								color: colors.textMuted,
 								fontSize: typography.fontSize.sm,
 								maxWidth: '60ch',
@@ -173,7 +171,6 @@ export function AccountExperimentsPage({
 						<p
 							css={{
 								margin: 0,
-								marginTop: spacing.lg,
 								color: colors.textMuted,
 								fontSize: typography.fontSize.sm,
 								maxWidth: '60ch',
@@ -188,7 +185,6 @@ export function AccountExperimentsPage({
 						<p
 							css={{
 								margin: 0,
-								marginTop: spacing.md,
 								color: colors.textMuted,
 								fontSize: typography.fontSize.sm,
 							}}

@@ -394,7 +394,6 @@ export function OrgMembersInviteLinks({
 const formCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.lg,
-	marginTop: spacing.md,
 }
 
 const teamFieldsetCss: CSSObject = {
@@ -407,7 +406,7 @@ const teamFieldsetCss: CSSObject = {
 
 const teamListCss: CSSObject = {
 	listStyle: 'none',
-	margin: `${spacing.sm} 0 0`,
+	margin: 0,
 	padding: 0,
 	display: 'grid',
 	gap: spacing.xs,
@@ -520,7 +519,6 @@ const copiedLinkCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.sm,
 	flexWrap: 'wrap',
-	marginTop: spacing.md,
 	padding: `${spacing.md} ${spacing.md}`,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,

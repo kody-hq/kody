@@ -447,7 +447,6 @@ const mutedCopyCss: CSSObject = {
 const formCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.lg,
-	marginTop: spacing.md,
 }
 
 const identityRowCss: CSSObject = {
@@ -481,7 +480,6 @@ const avatarActionsCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	gap: spacing.sm,
-	marginTop: spacing.md,
 }
 
 const deleteDialogFormCss: CSSObject = {

@@ -279,7 +279,6 @@ const mutedCopyCss: CSSObject = {
 const formCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.lg,
-	marginTop: spacing.md,
 }
 
 const handleValueCss: CSSObject = {
@@ -295,7 +294,7 @@ const identityDetailCss: CSSObject = {
 
 const hostnameListCss: CSSObject = {
 	listStyle: 'none',
-	margin: `${spacing.md} 0 0`,
+	margin: 0,
 	padding: 0,
 	display: 'grid',
 	gap: spacing.md,

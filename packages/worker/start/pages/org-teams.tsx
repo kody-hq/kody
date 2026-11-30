@@ -352,7 +352,7 @@ const listCss: CSSObject = {
 
 const memberListCss: CSSObject = {
 	listStyle: 'none',
-	margin: `${spacing.sm} 0 0`,
+	margin: 0,
 	padding: 0,
 	display: 'grid',
 	gap: spacing.sm,
@@ -410,7 +410,6 @@ const addRowCss: CSSObject = {
 	flexWrap: 'wrap' as const,
 	gap: spacing.sm,
 	alignItems: 'center',
-	marginTop: spacing.sm,
 }
 
 const selectCss: CSSObject = {

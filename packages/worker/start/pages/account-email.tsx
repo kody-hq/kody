@@ -519,7 +519,6 @@ export function AccountEmailPage({
 							css={{
 								display: 'grid',
 								gap: spacing.sm,
-								marginBottom: spacing.md,
 								padding: spacing.md,
 								border: `1px solid ${colors.border}`,
 								borderRadius: '8px',
@@ -550,7 +549,6 @@ export function AccountEmailPage({
 							css={{
 								display: 'grid',
 								gap: spacing.sm,
-								marginBottom: spacing.md,
 							}}
 						>
 							{data.inboxAddress ? (

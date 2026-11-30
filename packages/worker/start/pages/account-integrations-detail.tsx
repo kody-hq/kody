@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { TextLink } from '../components/text-link.tsx'
+import { stackCss } from '../components/layout.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
 import { Button } from '../components/button.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
@@ -108,6 +109,7 @@ function renderBuiltInIndicator(input?: { tooltipId?: string }) {
 		)
 	}
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- focusable badge that anchors a tooltip, not an action
 		<button
 			type="button"
 			data-testid="built-in-indicator"
@@ -611,7 +613,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 						)}
 					</section>
 					{highlightedConnection ? (
-						<section css={insetCardCss}>
+						<section css={[insetCardCss, stackCss('sm')]}>
 							<h3 css={sectionTitleCss}>Selected connection</h3>
 							<div css={detailGridCss}>
 								{renderIntegrationDetail(
@@ -678,7 +680,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 						</section>
 					) : null}
 					{isBuiltInApp(selectedApp) ? null : (
-						<section css={insetCardCss}>
+						<section css={[insetCardCss, stackCss('sm')]}>
 							<h3 css={sectionTitleCss}>Rotate client credentials</h3>
 							<p css={descriptionCss}>
 								Rotating credentials updates this shared registration once.

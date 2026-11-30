@@ -138,7 +138,7 @@ const listCss = {
 
 const grantListCss = {
 	listStyle: 'none',
-	margin: `${spacing.xs} 0 0`,
+	margin: 0,
 	padding: 0,
 	display: 'grid',
 	gap: spacing.xs,

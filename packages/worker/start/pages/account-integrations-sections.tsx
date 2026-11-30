@@ -59,7 +59,6 @@ export function renderApprovalCard(props: {
 				borderRadius: radius.lg,
 				border: `1px solid ${colors.primary}`,
 				backgroundColor: colors.primarySoftest,
-				marginBlockEnd: spacing.lg,
 			}}
 		>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
