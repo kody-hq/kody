@@ -49,16 +49,20 @@ function read(): Preferences {
 			column === null
 				? fallback.columnWidth
 				: clampFileColumnWidth(Number(column))
-		const columnWidths =
+		const stored =
 			columns === null ? fallback.columnWidths : parseColumns(columns)
+		// Only the first columns persist. Deeper ones keep their width for the visit.
+		const columnWidths =
+			snapshot &&
+			snapshot.columnWidths.slice(0, fileColumnDepth).join() === stored.join()
+				? snapshot.columnWidths
+				: stored
 		if (
 			!snapshot ||
 			snapshot.view !== view ||
 			snapshot.thumbnailSize !== thumbnailSize ||
 			snapshot.columnWidth !== columnWidth ||
-			// Only the first columns persist. Deeper ones keep their width for the visit.
-			snapshot.columnWidths.slice(0, fileColumnDepth).join() !==
-				columnWidths.join()
+			snapshot.columnWidths !== columnWidths
 		)
 			snapshot = { view, thumbnailSize, columnWidth, columnWidths }
 	} catch {

@@ -112,7 +112,7 @@ export function ResizeSeparator({
 			onPointerUp={(event) => {
 				if (drag.current?.id !== event.pointerId) return
 				// A click (or Option-click) is not a resize.
-				if (drag.current.moved) onResize(drag.current.width, drag.current.all)
+				if (drag.current.moved) onResize(drag.current.width, event.altKey)
 				end()
 				if (event.currentTarget.hasPointerCapture(event.pointerId))
 					event.currentTarget.releasePointerCapture(event.pointerId)
