@@ -253,6 +253,7 @@ export function AccountJobsPage({
 		filteredCount: filteredJobs.length,
 		view,
 		search,
+		page: payload.page,
 	})
 	const detail =
 		selectedJob && selectedJob.id === selectedId ? selectedJob : null
