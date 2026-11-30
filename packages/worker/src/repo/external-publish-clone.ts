@@ -104,20 +104,23 @@ export function buildExternalPublishSnapshotTooLargeMessage(input: {
 }
 
 export function buildExternalPublishCloneTooLargeMessage(input: {
+	branch: string
 	commit: string
 	responseBytes: number
 	limitBytes: number
 	largest: Array<TrackedFileSize>
 }) {
 	const largest = input.largest.length
-		? ` The largest tracked files: ${formatHintList(input.largest)}.`
-		: ' List the largest with `git ls-tree -r -l HEAD | sort -k4 -n | tail`.'
+		? ` Large tracked files in the download: ${formatHintList(input.largest)}.`
+		: ''
 	return (
-		`packagePublishExternalPush stopped cloning commit ${input.commit.slice(0, 7)}: ` +
-		`its tracked files download as more than ${formatBytes(input.responseBytes)}, ` +
+		`packagePublishExternalPush stopped cloning ${input.branch} for commit ` +
+		`${input.commit.slice(0, 7)}: the tracked files at the tip of ${input.branch} ` +
+		`download as more than ${formatBytes(input.responseBytes)}, ` +
 		`${publishCloneLimitPhrase} of ${formatBytes(input.limitBytes)}. The clone ` +
-		`downloads every file git tracks at that commit, and \`.kodyignore\` applies ` +
+		`downloads every file git tracks at the branch tip, and \`.kodyignore\` applies ` +
 		`only after the clone, so remove large files from git to shrink it.${largest} ` +
+		`List every tracked file by size with \`git ls-tree -r -l HEAD | sort -k4 -n | tail\`. ` +
 		`Run \`git rm --cached <path>\` for files the package does not need, add them ` +
 		`to \`.gitignore\`, and host large media outside the repo, then push and ` +
 		`publish again.`
@@ -356,6 +359,7 @@ export async function cloneExternalPublishWorkspace(input: {
 								}
 								cloneRefusal = new McpCallerError(
 									buildExternalPublishCloneTooLargeMessage({
+										branch: input.branch,
 										commit: input.checkoutCommit,
 										responseBytes: externalPublishCloneMaxResponseBytes,
 										limitBytes: externalPublishCloneMaxResponseBytes,
