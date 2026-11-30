@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import type { PackageMergeRequestResult } from '#worker/repo/package-merge-result.ts'
 
 const mockModule = vi.hoisted(() => {
 	const noticePromises: Array<Promise<unknown>> = []
@@ -30,11 +31,13 @@ const mockModule = vi.hoisted(() => {
 		lockedAt: null as string | null,
 	}
 	const ownerRecipients: Array<{ userId: string; email: string }> = []
-	const mergePackageRequest = vi.fn(async () => ({
-		status: 'merged' as const,
-		merged_commit: 'merge-1',
-		published_commit: 'merge-1',
-	}))
+	const mergePackageRequest = vi.fn(
+		async (): Promise<PackageMergeRequestResult> => ({
+			status: 'merged',
+			merged_commit: 'merge-1',
+			published_commit: 'merge-1',
+		}),
+	)
 	return {
 		request,
 		savedPackage,
