@@ -594,6 +594,9 @@ test('each column separator resizes its own column, Option resizes all, double-c
 	await root.press('Home')
 	await expect(root).toHaveAttribute('aria-valuenow', '180')
 	await expect.poll(widths).toEqual([180, 236])
+	// An Option-click without movement is not a resize.
+	await assets.click({ modifiers: ['Alt'] })
+	await expect.poll(widths).toEqual([180, 236])
 	// Arrow keys on the separator resize; they leave the selection alone.
 	await expect(page.locator('[data-workspace-item="a"]')).toHaveAttribute(
 		'aria-current',

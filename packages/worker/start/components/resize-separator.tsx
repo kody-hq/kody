@@ -35,6 +35,8 @@ export function ResizeSeparator({
 		start: number
 		width: number
 		all: boolean
+		moved: boolean
+		onDrag: typeof onDrag
 	} | null>(null)
 	const clamp = (width: number) => Math.max(min, Math.min(max, width))
 	const end = () => {
@@ -43,9 +45,9 @@ export function ResizeSeparator({
 	}
 	const unmount = useCallback(
 		() => () => {
-			if (drag.current) onDrag(null, false)
+			drag.current?.onDrag(null, false)
 		},
-		[onDrag],
+		[],
 	)
 	return (
 		<div
@@ -93,6 +95,8 @@ export function ResizeSeparator({
 					start: value,
 					width: value,
 					all: event.altKey,
+					moved: false,
+					onDrag,
 				}
 				onDrag(value, event.altKey)
 			}}
@@ -101,11 +105,14 @@ export function ResizeSeparator({
 				const width = clamp(drag.current.start + event.clientX - drag.current.x)
 				drag.current.width = width
 				drag.current.all = event.altKey
+				drag.current.moved ||= event.clientX !== drag.current.x
+				drag.current.onDrag = onDrag
 				onDrag(width, event.altKey)
 			}}
 			onPointerUp={(event) => {
 				if (drag.current?.id !== event.pointerId) return
-				onResize(drag.current.width, drag.current.all)
+				// A click (or Option-click) is not a resize.
+				if (drag.current.moved) onResize(drag.current.width, drag.current.all)
 				end()
 				if (event.currentTarget.hasPointerCapture(event.pointerId))
 					event.currentTarget.releasePointerCapture(event.pointerId)

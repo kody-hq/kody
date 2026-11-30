@@ -20,10 +20,11 @@ export function clampFileColumnWidth(value: unknown) {
 		? Math.max(fileColumnWidth.min, Math.min(fileColumnWidth.max, value))
 		: fileColumnWidth.reset
 }
+export const fileColumnDepth = 16
 /** Widths by column depth, like Finder: a column keeps its width as folders change in it. */
 export function parseFileColumnWidths(value: unknown) {
 	return Array.isArray(value)
-		? value.slice(0, 16).map(clampFileColumnWidth)
+		? value.slice(0, fileColumnDepth).map(clampFileColumnWidth)
 		: []
 }
 export const cookieName = 'kody-sidebar'

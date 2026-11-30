@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import {
 	clampFileColumnWidth,
 	fileColumnWidth,
+	fileColumnDepth,
 	parseFileColumnWidths,
 	parseSidebarPreferences,
 	type SidebarPreferences,
@@ -49,21 +50,28 @@ function read(): Preferences {
 				? fallback.columnWidth
 				: clampFileColumnWidth(Number(column))
 		const columnWidths =
-			columns === null
-				? fallback.columnWidths
-				: parseFileColumnWidths(JSON.parse(columns))
+			columns === null ? fallback.columnWidths : parseColumns(columns)
 		if (
 			!snapshot ||
 			snapshot.view !== view ||
 			snapshot.thumbnailSize !== thumbnailSize ||
 			snapshot.columnWidth !== columnWidth ||
-			snapshot.columnWidths.join() !== columnWidths.join()
+			// Only the first columns persist. Deeper ones keep their width for the visit.
+			snapshot.columnWidths.slice(0, fileColumnDepth).join() !==
+				columnWidths.join()
 		)
 			snapshot = { view, thumbnailSize, columnWidth, columnWidths }
 	} catch {
 		storageAvailable = false
 	}
 	return (snapshot ??= defaults)
+}
+function parseColumns(value: string) {
+	try {
+		return parseFileColumnWidths(JSON.parse(value))
+	} catch {
+		return []
+	}
 }
 function subscribe(listener: () => void) {
 	listeners.add(listener)
