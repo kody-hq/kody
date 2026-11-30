@@ -6,7 +6,11 @@ import {
 	requireMcpRequest,
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
-import { authorize, packageResource } from '#worker/authorization/authorize.ts'
+import {
+	AuthorizationError,
+	authorize,
+	packageResource,
+} from '#worker/authorization/authorize.ts'
 import {
 	closePackageMergeRequest,
 	getPackageMergeRequestForPackage,
@@ -51,7 +55,8 @@ async function packageContext(input: {
 			)
 			allowed = true
 			break
-		} catch {
+		} catch (error) {
+			if (!(error instanceof AuthorizationError)) throw error
 			// Try the next permitted package operation.
 		}
 	}

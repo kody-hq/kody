@@ -1,4 +1,8 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 import { diffCredentialNeedsForPublish } from '#worker/credentials/credential-needs-approval.ts'
 import { notePackageAppPublishRequester } from '#worker/package-runtime/package-app-authority.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -60,37 +64,62 @@ export async function deletePackageSourceBranch(input: {
 	if (!source || source.user_id !== input.ownerUserId) {
 		throw new Error('Package merge source was not found.')
 	}
-	const repo = await resolveArtifactSourceRepo(input.env, source.repo_id)
-	const info = await repo.info()
+	const repo = await withDeadline(
+		{
+			label: 'artifacts.source_repo',
+			timeoutMs: outboundTimeoutMs.artifacts,
+		},
+		() => resolveArtifactSourceRepo(input.env, source.repo_id),
+	)
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.info(),
+	)
 	if (!info?.remote) throw new Error('Package Git remote is unavailable.')
-	const token = (await repo.createToken('write', 3600)).plaintext
+	const token = (
+		await withDeadline(
+			{
+				label: 'artifacts.create_token',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => repo.createToken('write', 3600),
+		)
+	).plaintext
 	const workspace = createEphemeralGitWorkspace()
 	const fs = workspace.fs as RawGitPushInput['fs']
 	const { git, http } = await loadIsomorphicGit()
 	const auth = buildArtifactsGitAuth({ token })
-	await git.clone({
-		fs,
-		http,
-		dir: workspace.dir,
-		url: buildAuthenticatedArtifactsRemote({ remote: info.remote, token }),
-		ref: info.defaultBranch || 'main',
-		singleBranch: true,
-		noCheckout: true,
-		onAuth() {
-			return auth
-		},
-	})
-	await git.push({
-		fs,
-		http,
-		dir: workspace.dir,
-		remote: 'origin',
-		ref: input.branch,
-		delete: true,
-		onAuth() {
-			return auth
-		},
-	})
+	await withDeadline(
+		{ label: 'git.clone', timeoutMs: outboundTimeoutMs.git },
+		() =>
+			git.clone({
+				fs,
+				http,
+				dir: workspace.dir,
+				url: buildAuthenticatedArtifactsRemote({ remote: info.remote, token }),
+				ref: info.defaultBranch || 'main',
+				singleBranch: true,
+				noCheckout: true,
+				onAuth() {
+					return auth
+				},
+			}),
+	)
+	await withDeadline(
+		{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+		() =>
+			git.push({
+				fs,
+				http,
+				dir: workspace.dir,
+				remote: 'origin',
+				ref: input.branch,
+				delete: true,
+				onAuth() {
+					return auth
+				},
+			}),
+	)
 }
 
 type Publish = (input: {
@@ -128,10 +157,27 @@ export async function runPackageMergeEngine(input: {
 		packageId: request.packageId,
 	})
 	if (!savedPackage) throw new Error('Package merge request was not found.')
-	const repo = await resolveArtifactSourceRepo(input.env, source.repo_id)
-	const info = await repo.info()
+	const repo = await withDeadline(
+		{
+			label: 'artifacts.source_repo',
+			timeoutMs: outboundTimeoutMs.artifacts,
+		},
+		() => resolveArtifactSourceRepo(input.env, source.repo_id),
+	)
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.info(),
+	)
 	if (!info?.remote) throw new Error('Package Git remote is unavailable.')
-	const token = (await repo.createToken('write', 3600)).plaintext
+	const token = (
+		await withDeadline(
+			{
+				label: 'artifacts.create_token',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => repo.createToken('write', 3600),
+		)
+	).plaintext
 	const defaultBranch = info.defaultBranch || request.defaultBranch
 	const hiddenBranch = `kody/merge/${request.requestId}`
 	const mainRef = `refs/heads/${defaultBranch}`
@@ -224,41 +270,53 @@ export async function runPackageMergeEngine(input: {
 		remote: info.remote,
 		token,
 	})
-	await git.clone({
-		fs,
-		http,
-		dir: workspace.dir,
-		url: remoteUrl,
-		ref: defaultBranch,
-		singleBranch: true,
-		noCheckout: true,
-		onAuth() {
-			return auth
-		},
-	})
+	await withDeadline(
+		{ label: 'git.clone', timeoutMs: outboundTimeoutMs.git },
+		() =>
+			git.clone({
+				fs,
+				http,
+				dir: workspace.dir,
+				url: remoteUrl,
+				ref: defaultBranch,
+				singleBranch: true,
+				noCheckout: true,
+				onAuth() {
+					return auth
+				},
+			}),
+	)
 
 	if (candidateCommit) {
-		await git.fetch({
-			fs,
-			http,
-			dir: workspace.dir,
-			remote: 'origin',
-			ref: hiddenBranch,
-			onAuth() {
-				return auth
-			},
-		})
+		await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.fetch({
+					fs,
+					http,
+					dir: workspace.dir,
+					remote: 'origin',
+					ref: hiddenBranch,
+					onAuth() {
+						return auth
+					},
+				}),
+		)
 	} else {
-		await git.fetch({
-			fs,
-			http,
-			dir: workspace.dir,
-			remote: 'origin',
-			ref: request.branch,
-			onAuth() {
-				return auth
-			},
-		})
+		await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.fetch({
+					fs,
+					http,
+					dir: workspace.dir,
+					remote: 'origin',
+					ref: request.branch,
+					onAuth() {
+						return auth
+					},
+				}),
+		)
 		const latestBaseCommit = await refOid({
 			remote: info.remote,
 			token,
@@ -306,16 +364,20 @@ export async function runPackageMergeEngine(input: {
 			}
 			throw error
 		}
-		await git.push({
-			fs,
-			http,
-			dir: workspace.dir,
-			remote: 'origin',
-			ref: hiddenBranch,
-			onAuth() {
-				return auth
-			},
-		})
+		await withDeadline(
+			{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.push({
+					fs,
+					http,
+					dir: workspace.dir,
+					remote: 'origin',
+					ref: hiddenBranch,
+					onAuth() {
+						return auth
+					},
+				}),
+		)
 		const confirmedCandidate = await refOid({
 			remote: info.remote,
 			token,
@@ -397,17 +459,21 @@ export async function runPackageMergeEngine(input: {
 			throw new PackageMergeMainMovedError(currentBaseCommit)
 		}
 		try {
-			await git.push({
-				fs,
-				http,
-				dir: workspace.dir,
-				remote: 'origin',
-				ref: hiddenBranch,
-				remoteRef: defaultBranch,
-				onAuth() {
-					return auth
-				},
-			})
+			await withDeadline(
+				{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.push({
+						fs,
+						http,
+						dir: workspace.dir,
+						remote: 'origin',
+						ref: hiddenBranch,
+						remoteRef: defaultBranch,
+						onAuth() {
+							return auth
+						},
+					}),
+			)
 		} catch (error) {
 			currentBaseCommit = await refOid({
 				remote: info.remote,

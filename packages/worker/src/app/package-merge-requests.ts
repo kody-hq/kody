@@ -1,5 +1,9 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 import { waitUntil } from 'cloudflare:workers'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -111,26 +115,33 @@ async function emitMergeRequestEvent(input: {
 	const queue = (input.env as Partial<Env>).PACKAGE_EVENTS_DISPATCH_QUEUE
 	if (!queue) return
 	try {
-		await queue.send({
-			userId: input.request.ownerUserId as OwnerId,
-			topic: `package.merge_request.${input.event}`,
-			idempotencyKey: `package-merge-request:${input.request.id}:${input.event}`,
-			payload: {
-				request_id: input.request.id,
-				package_id: input.request.packageId,
-				branch: input.request.branch,
-				title: input.request.title,
-				status: input.request.status,
-				actor_user_id: input.actorUserId,
-				merged_commit: input.request.mergedCommit,
+		await withDeadline(
+			{
+				label: 'queue.package_merge_request_event',
+				timeoutMs: outboundTimeoutMs.queue,
 			},
-			source: {
-				packageId: input.savedPackage.id,
-				kodyId: input.savedPackage.kodyId,
-			},
-			invokeDepth: 0,
-			lineage: { actor: null },
-		})
+			() =>
+				queue.send({
+					userId: input.request.ownerUserId as OwnerId,
+					topic: `package.merge_request.${input.event}`,
+					idempotencyKey: `package-merge-request:${input.request.id}:${input.event}`,
+					payload: {
+						request_id: input.request.id,
+						package_id: input.request.packageId,
+						branch: input.request.branch,
+						title: input.request.title,
+						status: input.request.status,
+						actor_user_id: input.actorUserId,
+						merged_commit: input.request.mergedCommit,
+					},
+					source: {
+						packageId: input.savedPackage.id,
+						kodyId: input.savedPackage.kodyId,
+					},
+					invokeDepth: 0,
+					lineage: { actor: null },
+				}),
+		)
 	} catch (error) {
 		console.warn('package-merge-request-event-send-failed', {
 			requestId: input.request.id,
@@ -302,15 +313,27 @@ async function sourceGit(input: { env: Env; package: SavedPackageRecord }) {
 	if (!source) {
 		throw new PackageMergeRequestError('Package source not found.', 'not_found')
 	}
-	const repo = await resolveArtifactSourceRepo(input.env, source.repo_id)
-	const info = await repo.info()
+	const repo = await withDeadline(
+		{
+			label: 'artifacts.source_repo',
+			timeoutMs: outboundTimeoutMs.artifacts,
+		},
+		() => resolveArtifactSourceRepo(input.env, source.repo_id),
+	)
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.info(),
+	)
 	if (!info?.remote) {
 		throw new PackageMergeRequestError(
 			'Package Git remote is unavailable.',
 			'not_found',
 		)
 	}
-	const token = await repo.createToken('read', 300)
+	const token = await withDeadline(
+		{ label: 'artifacts.create_token', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.createToken('read', 300),
+	)
 	const head = await resolveArtifactDefaultBranchHead({
 		repo,
 		token: token.plaintext,
@@ -629,11 +652,18 @@ export async function rejectPackageMergeRequest(input: {
 		env: input.env,
 		package: savedPackage,
 	})
-	await repoSessionRpc(input.env, git.source.id).deleteMergeRequestBranch({
-		sourceId: git.source.id,
-		ownerUserId: input.ownerUserId,
-		branch: request.branch,
-	})
+	await withDeadline(
+		{
+			label: 'repo_session.delete_merge_request_branch',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			repoSessionRpc(input.env, git.source.id).deleteMergeRequestBranch({
+				sourceId: git.source.id,
+				ownerUserId: input.ownerUserId,
+				branch: request.branch,
+			}),
+	)
 	await resolvePackageMergeRequest(input.env.APP_DB, {
 		id: request.id,
 		packageId: request.packageId,
@@ -700,11 +730,18 @@ export async function closePackageMergeRequest(input: {
 		env: input.env,
 		package: savedPackage,
 	})
-	await repoSessionRpc(input.env, git.source.id).deleteMergeRequestBranch({
-		sourceId: git.source.id,
-		ownerUserId: input.ownerUserId,
-		branch: request.branch,
-	})
+	await withDeadline(
+		{
+			label: 'repo_session.delete_merge_request_branch',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			repoSessionRpc(input.env, git.source.id).deleteMergeRequestBranch({
+				sourceId: git.source.id,
+				ownerUserId: input.ownerUserId,
+				branch: request.branch,
+			}),
+	)
 	await resolvePackageMergeRequest(input.env.APP_DB, {
 		id: request.id,
 		packageId: request.packageId,
@@ -816,29 +853,35 @@ export async function mergePackageMergeRequest(input: {
 			current_base_commit: git.head.commit,
 		}
 	}
-	const result = await repoSessionRpc(
-		input.env,
-		git.source.id,
-	).mergePackageRequest({
-		sessionId: git.source.id,
-		requestId: request.id,
-		packageId: request.packageId,
-		ownerUserId: input.ownerUserId,
-		sourceId: git.source.id,
-		branch: request.branch,
-		title: request.title,
-		defaultBranch: git.head.defaultBranch,
-		expectedHeadCommit: input.expectedHeadCommit,
-		expectedBaseCommit: input.expectedBaseCommit,
-		mergerUserId: input.mergerUserId,
-		mergerName: merger.display_name?.trim() || merger.username || 'Kody user',
-		mergerEmail:
-			merger.email?.trim() || `${input.mergerUserId}@users.noreply.kody.com`,
-		via: input.via,
-		allowLockedPublish: input.via === 'website',
-		credentialNeedsApproved: input.credentialNeedsApproved === true,
-		requestUrl: url,
-	})
+	const result = await withDeadline(
+		{
+			label: 'repo_session.merge_package_request',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() =>
+			repoSessionRpc(input.env, git.source.id).mergePackageRequest({
+				sessionId: git.source.id,
+				requestId: request.id,
+				packageId: request.packageId,
+				ownerUserId: input.ownerUserId,
+				sourceId: git.source.id,
+				branch: request.branch,
+				title: request.title,
+				defaultBranch: git.head.defaultBranch,
+				expectedHeadCommit: input.expectedHeadCommit,
+				expectedBaseCommit: input.expectedBaseCommit,
+				mergerUserId: input.mergerUserId,
+				mergerName:
+					merger.display_name?.trim() || merger.username || 'Kody user',
+				mergerEmail:
+					merger.email?.trim() ||
+					`${input.mergerUserId}@users.noreply.kody.com`,
+				via: input.via,
+				allowLockedPublish: input.via === 'website',
+				credentialNeedsApproved: input.credentialNeedsApproved === true,
+				requestUrl: url,
+			}),
+	)
 	if (result.status === 'merged') {
 		await resolvePackageMergeRequest(input.env.APP_DB, {
 			id: request.id,
