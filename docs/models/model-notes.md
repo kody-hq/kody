@@ -32,7 +32,9 @@ reverts, preservation of reported publishes, and monotonic publish attempts.
   delete the snapshot that the other run advertises.
   [The fixed config](./publish-pointer/MCPublishPointerRetryFixed.cfg) passes.
 
-The fixed configs model the attempt-ID guards described in the spec header. Use
+The fixed configs model the attempt-ID guards: a move applies only if the
+pointer is unchanged since its read and no other run has taken a newer attempt
+ID (see `MovePointer` in the spec). Use
 [MCPublishPointer.tla](./publish-pointer/MCPublishPointer.tla) as the checker
 entry point for these configs.
 

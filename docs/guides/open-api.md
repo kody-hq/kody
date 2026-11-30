@@ -95,9 +95,9 @@ operations; the batch applies whole or not at all.
 ```
 
 Each operation has a `kind` and accepts only the fields for that kind, as do
-blocks in the batch. `after_id` names a block present at that step in the batch;
-`null` places the block first. A `replace` supplies the whole replacement block
-with the ID of the block it replaces.
+blocks in the batch. `after_id` names a block present at that step in the batch,
+other than the block being moved; `null` places the block first. A `replace`
+supplies the whole replacement block with the ID of the block it replaces.
 
 ```json
 {
