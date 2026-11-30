@@ -34,6 +34,7 @@ import {
 	revokeOauthTokensUpstream,
 	type UpstreamRevokeResult,
 } from './upstream-revoke.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export type PinnedConnection = {
 	credentialId: string
@@ -188,7 +189,8 @@ async function readTokensForRevoke(
 			accessToken: access?.accessToken ?? null,
 			refreshToken,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('read-tokens-for-revoke', error)
 		return { accessToken: null, refreshToken: null }
 	}
 }
@@ -212,7 +214,8 @@ async function readAppForRevoke(
 			slug: connection.appSlug,
 		})
 		return { app, clientSecret }
-	} catch {
+	} catch (error) {
+		reportHandledError('read-app-for-revoke', error)
 		return null
 	}
 }
@@ -360,11 +363,14 @@ export async function planPinnedConnectionWipes(input: {
 						...input,
 						prepared: item,
 						wiped: true,
-					}).catch((): PinnedConnectionWipeResult => ({
-						credentialId: item.connection.credentialId,
-						wiped: true,
-						upstream: { outcome: 'failed', status: null },
-					})),
+					}).catch((error): PinnedConnectionWipeResult => {
+						reportHandledError('finish-pinned-wipe-upstream-revoke', error)
+						return {
+							credentialId: item.connection.credentialId,
+							wiped: true,
+							upstream: { outcome: 'failed', status: null },
+						}
+					}),
 				)
 			}
 			return results

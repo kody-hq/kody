@@ -80,6 +80,7 @@ import {
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import type { EmailMessageRecord, EmailProcessingStatus } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type SendEmailEnv = Pick<
 	Env,
@@ -647,20 +648,16 @@ function outboundDeliveryEvent(input: {
 async function retryMailboxTerminal<T>(
 	operation: () => Promise<T>,
 ): Promise<T> {
-	let lastError: unknown
-	for (let attempt = 0; attempt < 3; attempt += 1) {
+	for (let attempt = 0; ; attempt += 1) {
 		try {
 			return await operation()
 		} catch (error) {
-			lastError = error
-			if (attempt < 2) {
-				await new Promise<void>((resolve) =>
-					setTimeout(resolve, 50 * 2 ** attempt),
-				)
-			}
+			if (attempt >= 2) throw error
+			await new Promise<void>((resolve) =>
+				setTimeout(resolve, 50 * 2 ** attempt),
+			)
 		}
 	}
-	throw lastError
 }
 
 export async function sendOutboundEmail(
@@ -1104,6 +1101,7 @@ export async function sendOutboundEmail(
 				})
 				acceptedProviderMessageId = providerResult.messageId
 			} catch (error) {
+				reportHandledError('send-outbound-email-provider-send', error)
 				// Provider did not accept the send. Safe to mark failed / clear id.
 				sendOutcome = 'error'
 				const messageText = getErrorMessage(error)

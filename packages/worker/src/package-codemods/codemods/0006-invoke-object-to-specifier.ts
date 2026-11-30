@@ -6,6 +6,7 @@ import type {
 	PackageCodemodFinding,
 	PackageCodemodTransformResult,
 } from '../types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const invokeObjectToSpecifierCodemodId =
 	'0006-invoke-object-to-specifier'
@@ -85,7 +86,8 @@ function isTypeDeclarationFilePath(path: string) {
 async function parseProgram(source: string): Promise<AstNode | null> {
 	try {
 		return (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
+	} catch (error) {
+		reportHandledError('codemod-0006-parse-program', error)
 		return null
 	}
 }

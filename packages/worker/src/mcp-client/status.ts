@@ -3,6 +3,7 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
 import { getCachedMcpClientHubSnapshot } from './hub-client.ts'
 import type { McpServerConnectionState } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export type McpServerStatus = {
 	state: McpServerConnectionState | 'unknown'
@@ -60,6 +61,7 @@ export async function getMcpServerStatus(input: {
 			error: server.error,
 		}
 	} catch (error) {
+		reportHandledError('get-mcp-server-status-read', error)
 		const message = getErrorMessage(error)
 		return {
 			state: 'unknown',
