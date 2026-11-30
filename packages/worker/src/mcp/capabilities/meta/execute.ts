@@ -188,18 +188,7 @@ export const executeCapability = defineDomainCapability(
 				}
 			}
 
-			// This starts a run on Kody cloud, so it passes the same runaway brake
-			// and daily ceiling as the execute tool. The identical-call loop brake
-			// is left out: package code may repeat one call on purpose.
 			const ownerId = ownerIdFromCaller(callerContext)
-			if (callerContext.user && ownerId) {
-				await admitHostedExecuteCall({
-					env: ctx.env,
-					ownerId,
-					email: entitlementEmailForOwner(callerContext, ownerId),
-					actorUserId: walletGuardActorUserId(callerContext.request),
-				})
-			}
 
 			let claimedRunHandle: RunRecordHandle | null = null
 			const executeRunMetadata = {
@@ -314,19 +303,30 @@ export const executeCapability = defineDomainCapability(
 					},
 				})
 			}
-			const routed = await routeExecuteForCaller({
-				env: ctx.env,
-				callerContext,
-				args,
-				enabled: executionContextsEnabled,
-				runRecord: claimedRunHandle,
-				code: args.code,
-				params: args.params,
-				conversationId,
-				credentials: null,
-				waitMs: defaultExecutorTimeoutMs,
-				signal: getInboundRequestSignal(),
-			})
+			let routed: Awaited<ReturnType<typeof routeExecuteForCaller>>
+			try {
+				routed = await routeExecuteForCaller({
+					env: ctx.env,
+					callerContext,
+					args,
+					enabled: executionContextsEnabled,
+					runRecord: claimedRunHandle,
+					code: args.code,
+					params: args.params,
+					conversationId,
+					credentials: null,
+					waitMs: defaultExecutorTimeoutMs,
+					signal: getInboundRequestSignal(),
+				})
+			} catch (cause) {
+				if (claimedRunHandle) {
+					await abandonRunRecord({
+						env: ctx.env,
+						handle: claimedRunHandle,
+					})
+				}
+				throw cause
+			}
 			if (routed?.kind === 'cloud' && routed.metadata) {
 				Object.assign(executeRunMetadata, {
 					executionContext: routed.metadata,
@@ -386,6 +386,28 @@ export const executeCapability = defineDomainCapability(
 					ranOn,
 					logs,
 					...(routingWarnings.length > 0 ? { warnings: routingWarnings } : {}),
+				}
+			}
+
+			// This run landed on Kody cloud, so it passes the same runaway brake
+			// and daily ceiling as the execute tool. The identical-call loop brake
+			// is left out: package code may repeat one call on purpose.
+			if (callerContext.user && ownerId) {
+				try {
+					await admitHostedExecuteCall({
+						env: ctx.env,
+						ownerId,
+						email: entitlementEmailForOwner(callerContext, ownerId),
+						actorUserId: walletGuardActorUserId(callerContext.request),
+					})
+				} catch (cause) {
+					if (claimedRunHandle) {
+						await abandonRunRecord({
+							env: ctx.env,
+							handle: claimedRunHandle,
+						})
+					}
+					throw cause
 				}
 			}
 
