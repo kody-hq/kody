@@ -20,8 +20,8 @@ migrated all of Kody's server to Effect in one PR in one day (my agent's plan
 said twelve weeks) and scored it blind against main. Effect lost (at most 42.4
 out of 100, against at least 57.7 for main), mostly because my agents made more
 silent mistakes writing Effect and caught fewer reading it. Maybe that's a
-"skills issue," but agents write Kody's code now, and agents do better without
-Effect, so we closed the PR.
+"skills issue," as I put it that night, but agents write Kody's code now, and
+agents do better without Effect, so we closed the PR.
 
 ## I wanted Effect to win
 
@@ -158,9 +158,10 @@ morning of November 29, I went through them with my agent:
 
 - Bundle size and startup cost. The real user impact looked small to me. It's a
   cold start cost, and most requests don't pay it.
-- Our limits are made up. Cloudflare's actual limits are 10 MB compressed script
-  size and about 1 second of startup CPU. We're nowhere near those. The bundle
-  caps in our repo are ones we set for ourselves.
+- Our limits are made up. I thought Cloudflare's limits were 10 MB compressed
+  and about 1 second of startup CPU, and we were nowhere near those. The bundle
+  caps in our repo are ones we set for ourselves. (The real size limit turned
+  out to be even bigger. More on that below.)
 - The slow checker. `effect:check` and the patched TypeScript it needs could run
   off the deploy path, as a PR-only job. Then they cost nothing on
   merge-to-live.
@@ -268,11 +269,11 @@ There was already one warning sign, though: the language-service check took 228
 seconds before anything was even converted.
 
 **10:59 AM.** Turns out our own measurements were off. Wrangler's dry run said
-main's compressed upload for the origin Worker was already 13.0 MB, past the 10
-MiB limit, and platform and runtime were at 87% and 82% of it. But origin
-deploys fine, so Cloudflare evidently counts differently than Wrangler's total.
-My agent switched the hard stop to the per-Worker change from main: fail if any
-Worker that's under 10 MiB on main goes over it.
+main's compressed upload for the origin Worker was already 13.0 MB (Wrangler
+reports MB), past the 10 MiB compressed limit we were using as a hard stop, and
+platform and runtime were at 87% and 82% of it. But origin deploys fine, so my
+agent switched the hard stop to the per-Worker change from main: fail if any
+Worker under 10 MiB on main went over it.
 
 **11:49 AM.** All 30 slices converted and pushed, and the first real problem
 showed up. Slices that called each other's newly converted functions with
@@ -462,13 +463,20 @@ none of the benefit we hoped for.
 
 ## A "skills issue"?
 
-The night we closed the PR, I kept thinking about that list of bugs typecheck
-missed. My agents made a LOT of mistakes with Effect. We had thousands of
-Effects that never ran, a restore check that silently passed, and request state
-bleeding between requests 😬. And the hunter reading Effect code found three
-fewer planted bugs than the hunter reading Promise code.
+The night we closed the PR, right after I read the results, I said this to my
+agent:
 
-You could call that a "skills issue." If you gave this codebase to a team of
+> I think one interesting insight here is that the agent made mistakes with
+> Effect. That may be a 'skills issue' but the priority should be what agents
+> are good at and unless I'm misreading this, this test demonstrates that agents
+> are better when not using effect because it kept adding silent bugs.
+
+The evidence backs that up. My agents made a LOT of mistakes with Effect. We had
+thousands of Effects that never ran, a restore check that silently passed, and
+request state bleeding between requests 😬. And the hunter reading Effect code
+found three fewer planted bugs than the hunter reading Promise code.
+
+And yeah, maybe it's a skills issue. If you gave this codebase to a team of
 people who've written Effect for years, I'd bet a lot of those mistakes never
 happen. I believe that.
 
@@ -487,8 +495,14 @@ against you using it.
 
 My November 29 pushback wasn't wrong across the board. Some of it held up:
 
-- Cloudflare's limits were nowhere close. No Worker that was under 10 MiB
-  crossed it, and every startup stayed well under 1 second.
+- Effect fit inside Cloudflare's limits. After the run we learned that
+  Cloudflare doesn't have a compressed size limit anymore, which is why origin
+  deployed fine. The current limit is 64 MiB uncompressed, on every plan
+  ([Cloudflare's docs](https://developers.cloudflare.com/workers/platform/limits/)).
+  Thanks to CodeRabbit, the code review bot, for pointing that out. Measured the
+  right way, main's origin Worker is about 48 MiB, or 75% of the limit, and
+  Effect's was about 50 MiB. So it fit, but origin is the Worker to watch. Every
+  startup stayed well under 1 second.
 - The checker really can run off the deploy path. It ran as a PR-only workflow,
   and it didn't touch merge-to-live.
 - The bundle caps really were self-imposed. Effect blew through them and still
@@ -522,11 +536,30 @@ fairer because of them. Thank you.
 
 ## What we fixed in Kody because of this
 
-A trial that only produces a "no" isn't worth much to me. This one taught us
-things about our own platform, and we're folding those back in. I'll give credit
-to the folks who found each of these.
+A trial that only produces a "no" isn't worth much to me. The slice trials
+already gave us zod decoding at the edges, the deadline helper, and the
+request-path lint rules ([#5542](https://github.com/kody-hq/kody/pull/5542)),
+plus the round 5 bug fixes ([#5501](https://github.com/kody-hq/kody/pull/5501),
+[#5502](https://github.com/kody-hq/kody/pull/5502),
+[#5503](https://github.com/kody-hq/kody/pull/5503)). The full migration taught
+us a few more things about our own platform, and those fixes are merged now.
+Devin, which ran the migration, found or wrote up all three, and CodeRabbit
+caught the size limit:
 
-<!-- PLATFORM FIXES: filled in after PRs land -->
+- [#5710](https://github.com/kody-hq/kody/pull/5710) adds a decision record to
+  Kody's contributing docs: Promise plus required helpers plus lint, not Effect.
+  It has the scores, the conversion hazards we hit (the ones above, plus
+  `Effect<Effect>` values and server code leaking into the client bundle), and
+  what would make us revisit. Without it, the next agent would happily propose
+  Effect again. 😅
+- [#5711](https://github.com/kody-hq/kody/pull/5711) fixes our weekly latency
+  bench. It used to go green while measuring nothing when its token wasn't
+  configured, which is why we had no production latency baseline the morning of
+  the migration. Now it warns on scheduled runs and fails on manual ones.
+  (Setting the token still needs a human, so that one's on us.)
+- [#5712](https://github.com/kody-hq/kody/pull/5712) updates our startup budget
+  docs with Cloudflare's real Worker size limit (64 MiB uncompressed), which
+  Wrangler number to read, and how much headroom we have today.
 
 ## If you skipped to the end
 
