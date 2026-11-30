@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { VirtualCollection } from '../components/virtual-collection.tsx'
 import {
+	Fragment,
 	useCallback,
 	useRef,
 	useState,
@@ -19,6 +20,9 @@ import {
 import { fileAssetUrl } from '#universal/file-assets.ts'
 import type { FileMetadata } from '#universal/files.ts'
 import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
+import { ResizeSeparator } from '../components/resize-separator.tsx'
+import { useFileBrowserPreferences } from '../components/use-file-browser-preferences.ts'
+import { fileColumnWidth } from '#universal/sidebar-preferences.ts'
 
 export type BrowserFile = FileMetadata
 export const packagesFolder: BrowserFile = {
@@ -109,13 +113,34 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 	// item away before the pointer lifts. That click then lands on the background.
 	const pressedItem = useRef(false)
 	const scroller = useRef<HTMLDivElement>(null)
+	const { columnWidth, resizeColumns } = useFileBrowserPreferences()
+	const [dragWidth, setDragWidth] = useState<number | null>(null),
+		[available, setAvailable] = useState<number | null>(null)
+	// One shared width: columns come and go as the reader navigates, so a
+	// width per index would follow the position instead of the folder.
+	// The preview keeps its minimum (320px plus 16px padding each side) beside
+	// a single column and its 1px separator.
+	const maxColumnWidth = Math.max(
+		fileColumnWidth.reset,
+		Math.min(fileColumnWidth.max, (available ?? Infinity) - 353),
+	)
+	const width = Math.max(
+		fileColumnWidth.min,
+		Math.min(maxColumnWidth, dragWidth ?? columnWidth),
+	)
 	const scrollerRef = useCallback(
 		(node: HTMLDivElement | null) => {
 			scroller.current = node
 			if (!node) return
+			const observer = new ResizeObserver(() => setAvailable(node.clientWidth))
+			observer.observe(node)
 			// Only the columns move. scrollIntoView also scrolls the window when
 			// the newest column is taller than the viewport.
-			const last = node.lastElementChild?.getBoundingClientRect()
+			const last = Array.from(
+				node.querySelectorAll(':scope > nav, :scope > section'),
+			)
+				.at(-1)
+				?.getBoundingClientRect()
 			if (last) {
 				const box = node.getBoundingClientRect()
 				const before = last.left < box.left
@@ -128,7 +153,8 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 					})
 			}
 			const id = focusHandoff?.current
-			if (!focusHandoff || !id || id !== rootId) return
+			if (!focusHandoff || !id || id !== rootId)
+				return () => observer.disconnect()
 			const frame = requestAnimationFrame(() => {
 				const item = node.querySelector<HTMLElement>(
 					`[data-browser-item="${CSS.escape(id)}"]`,
@@ -137,7 +163,10 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 				focusHandoff.current = null
 				item.focus({ preventScroll: true })
 			})
-			return () => cancelAnimationFrame(frame)
+			return () => {
+				observer.disconnect()
+				cancelAnimationFrame(frame)
+			}
 		},
 		// oxlint-disable-next-line react/exhaustive-deps -- a new selection scrolls its last column into view
 		[focusHandoff, rootId, selection],
@@ -222,6 +251,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 				borderBottom: `1px solid ${colors.border}`,
 				scrollSnapType: 'x proximity',
 				scrollBehavior: 'smooth',
+				userSelect: dragWidth === null ? undefined : 'none',
 				'@media(prefers-reduced-motion:reduce)': { scrollBehavior: 'auto' },
 			}}
 		>
@@ -239,273 +269,296 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 							filter === 'files' ||
 							(filter === 'pages' && file.mediaType === workspacePageMediaType),
 					)
+				const label = parent?.name ?? rootLabel
 				return (
-					<nav
-						key={parent?.id ?? 'root'}
-						aria-label={parent?.name ?? rootLabel}
-						data-upload-directory={parent?.id ?? ''}
-						tabIndex={-1}
-						onKeyDown={(event) => {
-							if (
-								event.target !== event.currentTarget ||
-								event.altKey ||
-								event.ctrlKey ||
-								event.metaKey
-							)
-								return
-							if (
-								!['ArrowDown', 'ArrowUp', 'ArrowRight', 'Home', 'End'].includes(
-									event.key,
+					<Fragment key={parent?.id ?? 'root'}>
+						<nav
+							aria-label={label}
+							data-upload-directory={parent?.id ?? ''}
+							tabIndex={-1}
+							onKeyDown={(event) => {
+								if (
+									event.target !== event.currentTarget ||
+									event.altKey ||
+									event.ctrlKey ||
+									event.metaKey
 								)
-							)
-								return
-							event.preventDefault()
-							const items = event.currentTarget.querySelectorAll<HTMLElement>(
-								'[data-browser-item]',
-							)
-							items
-								.item(
-									event.key === 'ArrowUp' || event.key === 'End'
-										? items.length - 1
-										: 0,
+									return
+								if (
+									![
+										'ArrowDown',
+										'ArrowUp',
+										'ArrowRight',
+										'Home',
+										'End',
+									].includes(event.key)
 								)
-								?.focus()
-						}}
-						onClick={(event) => {
-							if (
-								pressedItem.current ||
-								(event.target as Element).closest('a,button,input,select')
-							)
-								return
-							select(path.slice(0, index).map((file) => file.id))
-							setActiveColumn(Math.max(0, index - 1))
-							if (index === 0) {
-								event.currentTarget.focus({ preventScroll: true })
-								return
-							}
-							event.currentTarget.parentElement
-								?.querySelectorAll('nav')
-								.item(index - 1)
-								?.querySelector<HTMLElement>('[aria-current]')
-								?.focus({ preventScroll: true })
-						}}
-						css={{
-							display: 'flex',
-							flexDirection: 'column',
-							flex: '0 0 220px',
-							minWidth: 180,
-							overflowY: 'auto',
-							padding: '7px 5px',
-							paddingInlineStart:
-								index === 0
-									? 'calc(var(--workspace-panel-gutter, 18px) - 8px)'
-									: 5,
-							boxSizing: 'border-box',
-							borderRight: `1px solid ${colors.border}`,
-							scrollSnapAlign: 'start',
-						}}
-					>
-						<VirtualCollection
-							activeKey={path[index]?.id}
-							keys={children.map((file) => file.id)}
-							renderItem={(itemIndex) => {
-								const file = children[itemIndex]!
-								return (
-									<div key={file.id} css={{ position: 'relative' }}>
-										<SiteLink
-											key={file.id}
-											data-workspace-item={file.id}
-											data-system-directory={
-												file.id === packagesFolder.id ? 'packages' : undefined
-											}
-											href={href(file.id)}
-											aria-current={
-												path[index]?.id === file.id ? 'true' : undefined
-											}
-											title={file.name}
-											data-browser-item={file.id}
-											onFocus={() => {
-												setActiveColumn(index)
-												choose(index, file)
-											}}
-											tabIndex={
-												path[index]?.id === file.id ||
-												(!path[index] && children[0]?.id === file.id)
-													? 0
-													: -1
-											}
-											onClick={(event) => {
-												if (
-													event.metaKey ||
-													event.ctrlKey ||
-													event.shiftKey ||
-													event.altKey
-												)
-													return
-												event.preventDefault()
-												choose(index, file)
-												setActiveColumn(index)
-												event.currentTarget.focus({ preventScroll: true })
-											}}
-											onDoubleClick={
-												onOpen
-													? () => onOpen(file)
-													: itemHref && !openHref
-														? undefined
-														: () =>
-																void router.navigate({
-																	href: openHref?.(file.id) ?? href(file.id),
-																})
-											}
-											onKeyDown={(event) => {
-												if (
-													event.altKey ||
-													event.ctrlKey ||
-													event.metaKey ||
-													event.shiftKey
-												)
-													return
-												const nav = event.currentTarget.closest('nav')!
-												const siblings = Array.from(
-													nav.querySelectorAll<HTMLAnchorElement>(
-														'[data-browser-item]',
-													),
-												)
-												const row = siblings.indexOf(
-													event.currentTarget as HTMLAnchorElement,
-												)
-												if (
-													['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(
-														event.key,
-													)
-												) {
-													event.preventDefault()
-													const next =
-														event.key === 'Home'
-															? 0
-															: event.key === 'End'
-																? siblings.length - 1
-																: row + (event.key === 'ArrowDown' ? 1 : -1)
-													const target =
-														siblings[
-															Math.max(0, Math.min(siblings.length - 1, next))
-														]
-													target?.click()
-													target?.focus()
-													return
+									return
+								event.preventDefault()
+								const items = event.currentTarget.querySelectorAll<HTMLElement>(
+									'[data-browser-item]',
+								)
+								items
+									.item(
+										event.key === 'ArrowUp' || event.key === 'End'
+											? items.length - 1
+											: 0,
+									)
+									?.focus()
+							}}
+							onClick={(event) => {
+								if (
+									pressedItem.current ||
+									(event.target as Element).closest('a,button,input,select')
+								)
+									return
+								select(path.slice(0, index).map((file) => file.id))
+								setActiveColumn(Math.max(0, index - 1))
+								if (index === 0) {
+									event.currentTarget.focus({ preventScroll: true })
+									return
+								}
+								event.currentTarget.parentElement
+									?.querySelectorAll('nav')
+									.item(index - 1)
+									?.querySelector<HTMLElement>('[aria-current]')
+									?.focus({ preventScroll: true })
+							}}
+							css={{
+								display: 'flex',
+								flexDirection: 'column',
+								flex: `0 0 ${width}px`,
+								minWidth: fileColumnWidth.min,
+								overflowY: 'auto',
+								padding: '7px 5px',
+								paddingInlineStart:
+									index === 0
+										? 'calc(var(--workspace-panel-gutter, 18px) - 8px)'
+										: 5,
+								boxSizing: 'border-box',
+								scrollSnapAlign: 'start',
+							}}
+						>
+							<VirtualCollection
+								activeKey={path[index]?.id}
+								keys={children.map((file) => file.id)}
+								renderItem={(itemIndex) => {
+									const file = children[itemIndex]!
+									return (
+										<div key={file.id} css={{ position: 'relative' }}>
+											<SiteLink
+												key={file.id}
+												data-workspace-item={file.id}
+												data-system-directory={
+													file.id === packagesFolder.id ? 'packages' : undefined
 												}
-												if (
-													event.key === 'ArrowRight' &&
-													isWorkspaceContainer(file.mediaType)
-												) {
+												href={href(file.id)}
+												aria-current={
+													path[index]?.id === file.id ? 'true' : undefined
+												}
+												title={file.name}
+												data-browser-item={file.id}
+												onFocus={() => {
+													setActiveColumn(index)
+													choose(index, file)
+												}}
+												tabIndex={
+													path[index]?.id === file.id ||
+													(!path[index] && children[0]?.id === file.id)
+														? 0
+														: -1
+												}
+												onClick={(event) => {
+													if (
+														event.metaKey ||
+														event.ctrlKey ||
+														event.shiftKey ||
+														event.altKey
+													)
+														return
 													event.preventDefault()
 													choose(index, file)
-													requestAnimationFrame(() =>
+													setActiveColumn(index)
+													event.currentTarget.focus({ preventScroll: true })
+												}}
+												onDoubleClick={
+													onOpen
+														? () => onOpen(file)
+														: itemHref && !openHref
+															? undefined
+															: () =>
+																	void router.navigate({
+																		href: openHref?.(file.id) ?? href(file.id),
+																	})
+												}
+												onKeyDown={(event) => {
+													if (
+														event.altKey ||
+														event.ctrlKey ||
+														event.metaKey ||
+														event.shiftKey
+													)
+														return
+													const nav = event.currentTarget.closest('nav')!
+													const siblings = Array.from(
+														nav.querySelectorAll<HTMLAnchorElement>(
+															'[data-browser-item]',
+														),
+													)
+													const row = siblings.indexOf(
+														event.currentTarget as HTMLAnchorElement,
+													)
+													if (
+														['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(
+															event.key,
+														)
+													) {
+														event.preventDefault()
+														const next =
+															event.key === 'Home'
+																? 0
+																: event.key === 'End'
+																	? siblings.length - 1
+																	: row + (event.key === 'ArrowDown' ? 1 : -1)
+														const target =
+															siblings[
+																Math.max(0, Math.min(siblings.length - 1, next))
+															]
+														target?.click()
+														target?.focus()
+														return
+													}
+													if (
+														event.key === 'ArrowRight' &&
+														isWorkspaceContainer(file.mediaType)
+													) {
+														event.preventDefault()
+														choose(index, file)
+														requestAnimationFrame(() =>
+															scroller.current
+																?.querySelectorAll('nav')
+																.item(index + 1)
+																?.querySelector<HTMLElement>(
+																	'[data-browser-item]',
+																)
+																?.focus(),
+														)
+													}
+													if (
+														(event.key === 'ArrowLeft' ||
+															event.key === 'Escape') &&
+														index > 0
+													) {
+														event.preventDefault()
+														select(path.slice(0, index).map((file) => file.id))
 														scroller.current
 															?.querySelectorAll('nav')
-															.item(index + 1)
-															?.querySelector<HTMLElement>(
-																'[data-browser-item]',
-															)
-															?.focus(),
-													)
-												}
-												if (
-													(event.key === 'ArrowLeft' ||
-														event.key === 'Escape') &&
-													index > 0
-												) {
-													event.preventDefault()
-													select(path.slice(0, index).map((file) => file.id))
-													scroller.current
-														?.querySelectorAll('nav')
-														.item(index - 1)
-														?.querySelector<HTMLElement>('[aria-current]')
-														?.focus()
-												}
-											}}
+															.item(index - 1)
+															?.querySelector<HTMLElement>('[aria-current]')
+															?.focus()
+													}
+												}}
 
-											css={{
-												display: 'flex',
-												alignItems: 'center',
-												gap: 8,
-												minHeight: 32,
-												boxSizing: 'border-box',
-												padding: '5px 8px',
-												borderRadius: 5,
-												color: colors.text,
-												textDecoration: 'none',
-												background:
-													path[index]?.id === file.id
-														? index === (activeColumn ?? path.length - 1)
-															? colors.primarySoft
-															: colors.borderSubtle
-														: 'transparent',
-												'&:focus, &:focus-visible': {
-													outline: 'none',
-													boxShadow: 'none',
-												},
-												'&:hover': pointerHover
-													? {
-															background:
-																path[index]?.id === file.id
-																	? index === (activeColumn ?? path.length - 1)
-																		? colors.primarySoft
-																		: colors.borderSubtle
-																	: colors.borderSubtle,
-														}
-													: {},
-											}}
-										>
-											{renderIcon(file)}
-											<span
 												css={{
-													flex: 1,
-													overflow: 'hidden',
-													textOverflow: 'ellipsis',
-													whiteSpace: 'nowrap',
+													display: 'flex',
+													alignItems: 'center',
+													gap: 8,
+													minHeight: 32,
+													boxSizing: 'border-box',
+													padding: '5px 8px',
+													borderRadius: 5,
+													color: colors.text,
+													textDecoration: 'none',
+													background:
+														path[index]?.id === file.id
+															? index === (activeColumn ?? path.length - 1)
+																? colors.primarySoft
+																: colors.borderSubtle
+															: 'transparent',
+													'&:focus, &:focus-visible': {
+														outline: 'none',
+														boxShadow: 'none',
+													},
+													'&:hover': pointerHover
+														? {
+																background:
+																	path[index]?.id === file.id
+																		? index ===
+																			(activeColumn ?? path.length - 1)
+																			? colors.primarySoft
+																			: colors.borderSubtle
+																		: colors.borderSubtle,
+															}
+														: {},
 												}}
 											>
-												{file.name}
-											</span>
-											{(file.mediaType === workspaceDirectoryMediaType ||
-												(file.mediaType === workspacePageMediaType &&
-													files.some(
-														(child) => child.parentId === file.id,
-													))) && (
-												<span aria-hidden css={{ color: colors.textMuted }}>
-													›
+												{renderIcon(file)}
+												<span
+													css={{
+														flex: 1,
+														overflow: 'hidden',
+														textOverflow: 'ellipsis',
+														whiteSpace: 'nowrap',
+													}}
+												>
+													{file.name}
 												</span>
-											)}
-										</SiteLink>
-										{renamingId === file.id &&
-											onCommitRename &&
-											onRenameDone && (
-												<InlineFileRename
-													key={file.id}
-													name={file.name}
-													onSave={(name) => onCommitRename(file.id, name)}
-													onDone={onRenameDone}
-												/>
-											)}
-									</div>
-								)
+												{(file.mediaType === workspaceDirectoryMediaType ||
+													(file.mediaType === workspacePageMediaType &&
+														files.some(
+															(child) => child.parentId === file.id,
+														))) && (
+													<span aria-hidden css={{ color: colors.textMuted }}>
+														›
+													</span>
+												)}
+											</SiteLink>
+											{renamingId === file.id &&
+												onCommitRename &&
+												onRenameDone && (
+													<InlineFileRename
+														key={file.id}
+														name={file.name}
+														onSave={(name) => onCommitRename(file.id, name)}
+														onDone={onRenameDone}
+													/>
+												)}
+										</div>
+									)
+								}}
+							/>
+							{parent && parent.id === pendingFolderId && (
+								<p
+									role="status"
+									css={{
+										color: colors.textMuted,
+										padding: '8px 10px',
+										fontSize: 12,
+									}}
+								>
+									Loading…
+								</p>
+							)}
+							{!children.length && !parent && <WorkspaceEmptyFolder />}
+						</nav>
+						<ResizeSeparator
+							label={`Resize ${label} column`}
+							value={width}
+							min={fileColumnWidth.min}
+							max={maxColumnWidth}
+							reset={fileColumnWidth.reset}
+							onDrag={setDragWidth}
+							onResize={resizeColumns}
+							css={{
+								// 7px to grab, 1px of layout: it overlaps 3px of each neighbor.
+								flex: '0 0 7px',
+								marginInline: -3,
+								position: 'relative',
+								zIndex: 1,
+								background: `linear-gradient(${colors.border}, ${colors.border}) center / 1px 100% no-repeat`,
 							}}
 						/>
-						{parent && parent.id === pendingFolderId && (
-							<p
-								role="status"
-								css={{
-									color: colors.textMuted,
-									padding: '8px 10px',
-									fontSize: 12,
-								}}
-							>
-								Loading…
-							</p>
-						)}
-						{!children.length && !parent && <WorkspaceEmptyFolder />}
-					</nav>
+					</Fragment>
 				)
 			})}
 			{renderPreview &&
@@ -517,7 +570,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 						aria-label={`Preview ${selected.name}`}
 						data-workspace-item={selected.id}
 						css={{
-							flex: '1 0 440px',
+							flex: '1 1 440px',
 							display: 'flex',
 							flexDirection: 'column',
 							minHeight: 0,

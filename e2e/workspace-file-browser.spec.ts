@@ -552,3 +552,95 @@ test('selecting a column item never scrolls the window', async ({ page }) => {
 		.toBeGreaterThan(0)
 	expect(await page.evaluate(() => window.scrollY)).toBe(0)
 })
+
+test('column separators share one width that drags, steps, resets, and persists', async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 1200, height: 800 })
+	await page.goto('https://browser.test/')
+	await page.locator('[data-workspace-item="a"]').click()
+	const columns = page.locator('[data-file-column-browser] > nav')
+	const widths = () =>
+		columns.evaluateAll((navs) =>
+			navs.map((nav) => (nav as HTMLElement).offsetWidth),
+		)
+	await expect.poll(widths).toEqual([220, 220])
+	const separator = page.getByRole('separator', {
+		name: 'Resize Workspace root column',
+	})
+	await expect(separator).toHaveAttribute('aria-valuenow', '220')
+	await expect(separator).toHaveAttribute('aria-valuemin', '180')
+	await expect(separator).toHaveAttribute('aria-valuemax', '480')
+	await expect(separator).toHaveAttribute('aria-orientation', 'vertical')
+	await expect(separator).toHaveCSS('cursor', 'col-resize')
+	const box = (await separator.boundingBox())!
+	await page.mouse.move(box.x + 3, box.y + 100)
+	await page.mouse.down()
+	await page.mouse.move(box.x + 103, box.y + 100, { steps: 4 })
+	await page.mouse.up()
+	await expect(separator).toHaveAttribute('aria-valuenow', '320')
+	await expect.poll(widths).toEqual([320, 320])
+	await separator.press('ArrowLeft')
+	await expect(separator).toHaveAttribute('aria-valuenow', '304')
+	await separator.press('End')
+	await expect(separator).toHaveAttribute('aria-valuenow', '480')
+	await separator.press('Home')
+	await expect(separator).toHaveAttribute('aria-valuenow', '180')
+	await expect.poll(widths).toEqual([180, 180])
+	// Arrow keys on the separator resize; they leave the selection alone.
+	await expect(page.locator('[data-workspace-item="a"]')).toHaveAttribute(
+		'aria-current',
+		'true',
+	)
+	await separator.dblclick()
+	await expect(separator).toHaveAttribute('aria-valuenow', '220')
+	await page
+		.getByRole('separator', { name: 'Resize Assets column' })
+		.press('ArrowRight')
+	await expect.poll(widths).toEqual([236, 236])
+	await page.reload()
+	await expect
+		.poll(() =>
+			columns.evaluateAll((navs) =>
+				navs.map((nav) => (nav as HTMLElement).offsetWidth),
+			),
+		)
+		.toEqual([236])
+	await page.locator('[data-workspace-item="a"]').click()
+	await expect.poll(widths).toEqual([236, 236])
+})
+
+test('narrow column separators stay within the screen and keep columns scrolling', async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 390, height: 700 })
+	await page.goto('https://browser.test/')
+	const separator = page.getByRole('separator', {
+		name: 'Resize Workspace root column',
+	})
+	await expect(separator).toHaveAttribute('aria-valuemax', '220')
+	await separator.press('End')
+	await expect(separator).toHaveAttribute('aria-valuenow', '220')
+	await separator.press('ArrowLeft')
+	await expect(separator).toHaveAttribute('aria-valuenow', '204')
+	const select = (id: string) =>
+		page
+			.locator(`[data-workspace-item="${id}"]`)
+			.first()
+			.evaluate((node: HTMLElement) => node.click())
+	await select('a')
+	await select('b')
+	await select('c')
+	await expect(
+		page.getByRole('region', { name: 'Preview Mark.png' }),
+	).toBeVisible()
+	const columns = page.getByLabel('Browse workspace columns')
+	await expect
+		.poll(() => columns.evaluate((node) => node.scrollLeft))
+		.toBeGreaterThan(0)
+	expect(
+		await page.evaluate(
+			() => document.documentElement.scrollWidth <= window.innerWidth,
+		),
+	).toBe(true)
+})

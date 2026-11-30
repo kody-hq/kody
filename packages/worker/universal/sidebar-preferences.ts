@@ -2,6 +2,7 @@ export type SidebarPreferences = {
 	files?: {
 		view: 'columns' | 'icons' | 'list' | 'gallery'
 		thumbnailSize: number
+		columnWidth: number
 	}
 	mode: 'compact' | 'auto' | 'show'
 	explorer: { width: number; hidden: boolean }
@@ -11,6 +12,12 @@ export const sidebarDefaults: SidebarPreferences = {
 	mode: 'auto',
 	explorer: { width: 232, hidden: false },
 	viewport: 1440,
+}
+export const fileColumnWidth = { min: 180, max: 480, reset: 220 }
+export function clampFileColumnWidth(value: unknown) {
+	return typeof value === 'number' && Number.isFinite(value)
+		? Math.max(fileColumnWidth.min, Math.min(fileColumnWidth.max, value))
+		: fileColumnWidth.reset
 }
 export const cookieName = 'kody-sidebar'
 export function parseSidebarPreferences(cookies: string): SidebarPreferences {
@@ -33,6 +40,7 @@ export function parseSidebarPreferences(cookies: string): SidebarPreferences {
 								Number.isFinite(parsed.files.thumbnailSize)
 									? Math.max(84, Math.min(220, parsed.files.thumbnailSize))
 									: 132,
+							columnWidth: clampFileColumnWidth(parsed.files.columnWidth),
 						},
 					}
 				: {}),
