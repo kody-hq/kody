@@ -762,7 +762,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 							'kody context capability add lan <file.json> [--json]',
 						],
 						notes: [
-							'command: {"name", "exec": ["program", "fixed args"], "args": [["word", {"pattern": "[a-z0-9-]+"}]], "cwd"?, "background"?, "timeoutMs"?}. A call must match one "args" entry exactly.',
+							'command: {"name", "exec": ["program", "fixed args"], "args": [["word", {"pattern": "[a-z0-9-]+"}]], "cwd"?, "background"?, "timeoutMs"?, "description"?}. A call must match one "args" entry exactly. A pattern is a JavaScript regular expression that must match the whole argument; [[]] allows a call with no arguments. Guide: https://kody.codes/docs/execution-contexts#define-a-named-command',
 							'lan: {"name", "hosts": ["192.168.1.10", "10.0.0.0/24"], "ports": [443]}.',
 						],
 						flags: [jsonFlag],

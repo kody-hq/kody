@@ -26,6 +26,7 @@ import {
 	syncContextCapabilities,
 	experimentOffError,
 	isExperimentOffError,
+	isPermanentContextRefusal,
 } from './client.js'
 import {
 	type CurrentVersion,
@@ -94,12 +95,15 @@ import {
 	contextWorkersDir,
 	loadContext,
 	fileWrappingKey,
+	readStoredContext,
 	resolveWrappingKey,
 	saveContext,
 	wrappingKeyForStoredContext,
 } from './keystore.js'
 import {
 	type ServiceCommandEnv,
+	forgetGoneContextsNamed,
+	liveStoredContextIds,
 	localContextId,
 	offerInstall,
 	offerUninstallAfterRevoke,
@@ -116,6 +120,8 @@ import {
 	rotateLog,
 	serviceEnvVar,
 	serviceManagerFor,
+	isContextGoneForGood,
+	markContextGoneForGood,
 	servicePaths,
 	stayStoppedExitCode,
 	writeJson,
@@ -426,6 +432,37 @@ async function runCommand(
 				.catch(() => {})
 			throw error
 		}
+		const live = await listAllExecutionContexts({
+			...base,
+			token: await input.token(),
+		})
+			.then(
+				(body) =>
+					new Map(
+						(
+							(body.contexts ?? []) as Array<{
+								id?: unknown
+								name?: unknown
+								status?: unknown
+							}>
+						)
+							.filter((c) => c.status !== 'revoked')
+							.map((c) => [String(c.id), String(c.name)] as const),
+					),
+			)
+			.catch(() => null)
+		for (const gone of forgetGoneContextsNamed(serviceEnv, {
+			name: registered.name,
+			orgSlug: registered.owner.orgSlug,
+			keep: registered.ecid,
+			live,
+		})) {
+			if (!input.values.json) {
+				input.write(
+					`Removed the local files of ${gone}, the revoked context this machine had under the name ${registered.name}.\n`,
+				)
+			}
+		}
 		const steps = (registered.nextSteps ?? [])
 			.map(
 				(step) => `  ${step.text ?? ''}${step.cli ? `\n    ${step.cli}` : ''}`,
@@ -557,6 +594,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 					revokedId && localContextId(input.apiUrl, revokedId)
 						? revokedId
 						: null,
+				reason: sub === 'revoke' ? 'revoked' : 'deleted',
 			},
 		)
 		return 0
@@ -659,7 +697,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		const ecid = input.values.context
 			? (localContextId(input.apiUrl, input.values.context) ??
 				input.values.context)
-			: storedContextIds(input.apiUrl)[0]
+			: localContextId(input.apiUrl)
 		if (!ecid) {
 			throw new Error(
 				'This machine has no registered execution context. Run `kody connect --name <name>` first.',
@@ -1222,13 +1260,10 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 				stop === 'revoked'
 					? 'Kody revoked this context'
 					: 'Kody no longer knows this context (deleted)'
-			writeJson(
-				servicePaths({
-					apiUrl: input.apiUrl,
-					ecid,
-					manager: serviceManagerFor() ?? 'systemd',
-				}).stoppedPath,
-				{ reason, at: new Date().toISOString() },
+			markContextGoneForGood(
+				input.apiUrl,
+				ecid,
+				stop === 'revoked' ? 'revoked' : 'deleted',
 			)
 			if (manager) disableOwnService({ manager, ecid })
 			input.write(
@@ -1327,7 +1362,10 @@ async function runCommandsOptInCommand(
 				localContextId(input.apiUrl, input.values.context) ??
 					input.values.context,
 			]
-		: storedContextIds(input.apiUrl)
+		: liveStoredContextIds(input.apiUrl)
+	const gone = input.values.context
+		? []
+		: storedContextIds(input.apiUrl).filter((id) => !ecids.includes(id))
 	if (action === 'on' && input.values.context) {
 		// Fails for an unknown context before the shared local switch changes.
 		await loadContext({
@@ -1369,6 +1407,10 @@ async function runCommandsOptInCommand(
 				commands: result.commands,
 			})
 		} catch (error) {
+			if (markIfGoneForGood(input.apiUrl, ecid, error)) {
+				gone.push(ecid)
+				continue
+			}
 			contexts.push({
 				id: ecid,
 				name: ecid,
@@ -1384,6 +1426,7 @@ async function runCommandsOptInCommand(
 				? `  ${context.name}: ${context.commands.enabled ? 'on' : 'off'} in Kody`
 				: `  ${context.name}: could not reach Kody (${context.error})`,
 		),
+		...gone.map((id) => goneContextLine(input.apiUrl, id)),
 	]
 	if (contexts.length === 0) {
 		lines.push(
@@ -1401,10 +1444,15 @@ async function runCommandsOptInCommand(
 	}
 	out(
 		input,
-		{ local: { enabled: local, path: localPolicyPath() }, contexts },
+		{
+			local: { enabled: local, path: localPolicyPath() },
+			contexts,
+			...(gone.length > 0 ? { goneForGood: gone } : {}),
+		},
 		lines.join('\n'),
 	)
-	return contexts.some((context) => context.error) ? 1 : 0
+	const refusedTarget = Boolean(input.values.context) && gone.length > 0
+	return contexts.some((context) => context.error) || refusedTarget ? 1 : 0
 }
 
 /** What this machine reports to Kody: its named definitions and allowed folders. */
@@ -1426,7 +1474,10 @@ async function reportCapabilitiesToKody(
 	policy: LocalFsPolicy,
 ) {
 	const reported: Array<{ id: string; name: string; error?: string }> = []
-	for (const ecid of storedContextIds(input.apiUrl)) {
+	const gone = storedContextIds(input.apiUrl).filter((id) =>
+		isContextGoneForGood(input.apiUrl, id),
+	)
+	for (const ecid of liveStoredContextIds(input.apiUrl)) {
 		try {
 			const { context, privateJwk } = await loadContext({
 				apiUrl: input.apiUrl,
@@ -1442,6 +1493,10 @@ async function reportCapabilitiesToKody(
 			})
 			reported.push({ id: result.id, name: result.name })
 		} catch (error) {
+			if (markIfGoneForGood(input.apiUrl, ecid, error)) {
+				gone.push(ecid)
+				continue
+			}
 			reported.push({
 				id: ecid,
 				name: ecid,
@@ -1451,12 +1506,32 @@ async function reportCapabilitiesToKody(
 	}
 	return {
 		reported,
-		lines: reported.map((context) =>
-			context.error
-				? `  ${context.name}: could not tell Kody (${context.error}). The daemon reports it when it next starts.`
-				: `  ${context.name}: Kody knows about it.`,
-		),
+		lines: reported
+			.map((context) =>
+				context.error
+					? `  ${context.name}: could not tell Kody (${context.error}). The daemon reports it when it next starts.`
+					: `  ${context.name}: Kody knows about it.`,
+			)
+			.concat(gone.map((id) => goneContextLine(input.apiUrl, id))),
 	}
+}
+
+/** Records a permanent refusal (revoked or deleted) so later commands skip the context. */
+function markIfGoneForGood(apiUrl: string, ecid: string, error: unknown) {
+	if (!isPermanentContextRefusal(error)) return false
+	markContextGoneForGood(
+		apiUrl,
+		ecid,
+		(error as { reason?: unknown }).reason === 'revoked'
+			? 'revoked'
+			: 'deleted',
+	)
+	return true
+}
+
+function goneContextLine(apiUrl: string, ecid: string) {
+	const name = readStoredContext(apiUrl, ecid)?.name
+	return `  ${name ? `${name} (${ecid})` : ecid}: Kody revoked or deleted it, so it was skipped. Remove it from this machine with: kody daemon uninstall --context ${ecid}`
 }
 
 const capabilityUsage =

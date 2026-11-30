@@ -24,7 +24,9 @@ Execution contexts are an experiment. Turn them on at
 - Automations take `execution` with the same shape plus
   `whenOffline: "fail" | "queue"` and `queueMinutes` (default 60, max 1440).
   Read and set overrides with `automationExecutionGet` /
-  `automationExecutionSet`.
+  `automationExecutionSet`. One that runs on a context needs its handler to be a
+  package export (`contextRunnable` in `automationExecutionGet`); publish checks
+  refuse a manifest `execution` without one.
 - Every run on a context uses the requester's own credentials exactly as in Kody
   cloud, and credentialed requests leave from Kody cloud, so credential values
   never reach the machine. `execute`'s `credentials` map is stored on the run
@@ -298,17 +300,23 @@ that app without asking you again.
 The Kody desktop app (0.1.5 or later) includes a Contacts entitlement. Packages
 that use the macOS Contacts framework to resolve names, phone numbers, or email
 addresses get a separate Contacts prompt. That consent belongs to the desktop
-app's own runner, not an adopted CLI service or terminal daemon.
+app's own runner, not an adopted CLI service or terminal daemon. Reminders and
+Calendars (EventKit) get their own prompt the same way.
 
-macOS checks the app that runs the daemon:
+macOS asks for, and lists in System Settings › Privacy & Security, the process
+responsible for the daemon. Every program a run starts, a named command
+included, counts as that process:
 
 - **Kody desktop app runs the runner** (no CLI service or terminal daemon):
   macOS asks for **Kody**. Use desktop 0.1.4 or later for Messages Automation,
-  and 0.1.5 or later for Contacts.
-- **CLI service** (`kody daemon install`, a LaunchAgent) or **`kody daemon` in a
-  terminal**: macOS checks that `node` binary or the terminal app, not Kody,
-  even when the desktop app shows the runner as adopted. It may deny control
-  without asking.
+  and 0.1.5 or later for Contacts. The desktop app has no Reminders or Calendars
+  entitlement, so use a CLI service for EventKit.
+- **CLI service** (`kody daemon install`, a LaunchAgent): macOS asks for
+  **node**, the binary the LaunchAgent starts (the first path in its
+  `ProgramArguments`), even when the desktop app shows the runner as adopted. A
+  named command that runs `/usr/bin/swift` with an EventKit script shows a
+  Reminders prompt for `node` on first use, and the entry is listed as `node`.
+- **`kody daemon` in a terminal**: macOS asks for the terminal app.
 
 To send Messages through the Kody app on a machine with a CLI service, remove
 the service but keep the registration, then let the app run the runner:
@@ -367,7 +375,8 @@ Contacts if the run looks up names. The runner then stops when you quit the app.
   `machine_capability_off` (the machine defines no such command),
   `machine_capability_not_granted`, `machine_capability_package_not_allowed`
   (names the packages), `machine_command_args_refused` (lists the allowed
-  shapes).
+  shapes). The definition format, pattern rules and an example are in
+  [Define a named command](../guides/execution-contexts.md#define-a-named-command).
 - Sharing machine access: the operator shares one named command or local network
   destination with a person, a team, or everyone in the org using
   `executionContextMachineAccessGrant`

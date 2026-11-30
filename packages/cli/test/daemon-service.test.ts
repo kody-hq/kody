@@ -365,15 +365,17 @@ function fakeSystemd(state: {
 async function storeContext(
 	ecid: string,
 	wrapping: import('../src/execution-context/keystore.js').WrappingKeySource,
+	name = 'Build box',
+	orgSlug: string | null = null,
 ) {
 	const { publicKeyJwk, privateKeyJwk } = await generateContextKey()
 	await keystore.saveContext({
 		context: {
 			version: 1,
 			ecid,
-			name: 'Build box',
+			name,
 			apiUrl,
-			orgSlug: null,
+			orgSlug,
 			publicKeyJwk,
 		},
 		privateJwk: privateKeyJwk,
@@ -596,14 +598,129 @@ test('uninstall removes the service and offers to revoke; revoking offers to uni
 				`systemctl --user disable --now kody-daemon-${ecid}.service`,
 		),
 	)
+	assert.equal(keystore.readStoredContext(apiUrl, ecid), null)
 
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
 	await serviceCommands.installDaemonService(env, { ecid })
 	await serviceCommands.offerUninstallAfterRevoke(env, {
 		ref: 'Build box',
 		ecid,
+		reason: 'revoked',
 	})
 	assert.ok(!existsSync(unitPath))
 	assert.match(questions.at(-1)!, /Remove the service/)
+	assert.equal(keystore.readStoredContext(apiUrl, ecid), null)
+})
+
+test('a name registered again resolves to the live context, and the revoked one is cleaned up', async () => {
+	const name = 'Re-registered box'
+	const revoked = 'ec_reregister_a'
+	const live = 'ec_reregister_b'
+	// Revoked from the website while no daemon ran, so nothing marked it.
+	const unmarked = 'ec_reregister_0'
+	await storeContext(
+		unmarked,
+		keystore.fileWrappingKey({ apiUrl, ecid: unmarked, create: true }),
+		name,
+	)
+	const otherOrg = 'ec_reregister_2'
+	await storeContext(
+		otherOrg,
+		keystore.fileWrappingKey({ apiUrl, ecid: otherOrg, create: true }),
+		name,
+		'other-org',
+	)
+	// Renamed in Kody, so its local copy still has the old name, but it is live.
+	const renamed = 'ec_reregister_1'
+	await storeContext(
+		renamed,
+		keystore.fileWrappingKey({ apiUrl, ecid: renamed, create: true }),
+		name,
+	)
+	await storeContext(
+		revoked,
+		keystore.fileWrappingKey({ apiUrl, ecid: revoked, create: true }),
+		name,
+	)
+	await storeContext(
+		live,
+		keystore.fileWrappingKey({ apiUrl, ecid: live, create: true }),
+		name,
+	)
+	service.markContextGoneForGood(apiUrl, revoked, 'revoked')
+	assert.equal(serviceCommands.localContextId(apiUrl, revoked), revoked)
+	assert.ok(!serviceCommands.liveStoredContextIds(apiUrl).includes(revoked))
+
+	const systemd = fakeSystemd({ active: false, enabled: false, linger: 'yes' })
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: () => {},
+		platform: 'linux' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run: systemd.run,
+		startupWaitMs: 0,
+	}
+	assert.deepEqual(
+		serviceCommands.forgetGoneContextsNamed(env, {
+			name,
+			orgSlug: null,
+			keep: live,
+			live: new Map([
+				[live, name],
+				[renamed, 'Renamed box'],
+			]),
+		}),
+		[unmarked, revoked],
+	)
+	assert.equal(keystore.readStoredContext(apiUrl, renamed)?.name, 'Renamed box')
+	assert.equal(serviceCommands.localContextId(apiUrl, 'Renamed box'), renamed)
+	assert.equal(
+		keystore.readStoredContext(apiUrl, otherOrg)?.orgSlug,
+		'other-org',
+	)
+	assert.equal(keystore.readStoredContext(apiUrl, revoked), null)
+	assert.equal(keystore.readStoredContext(apiUrl, unmarked), null)
+	assert.equal(keystore.readStoredContext(apiUrl, live)?.name, name)
+	assert.ok(serviceCommands.storedContextIds(apiUrl).includes(live))
+})
+
+test('uninstalling a revoked context removes its local key instead of offering to revoke it', async () => {
+	const ecid = 'ec_uninstall_revoked'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const systemd = fakeSystemd({ active: false, enabled: false, linger: 'yes' })
+	const written: Array<string> = []
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: (text: string) => {
+			written.push(text)
+		},
+		platform: 'linux' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run: systemd.run,
+		startupWaitMs: 0,
+		confirm: async () => assert.fail('must not ask to revoke again'),
+	}
+	await serviceCommands.installDaemonService(env, { ecid })
+	service.markContextGoneForGood(apiUrl, ecid, 'revoked')
+	await serviceCommands.runDaemonServiceCommand(env, {
+		sub: 'uninstall',
+		context: ecid,
+		revoke: async () => assert.fail('must not revoke again'),
+	})
+	assert.ok(!serviceCommands.storedContextIds(apiUrl).includes(ecid))
+	assert.match(written.join(''), /can never connect again/)
 })
 
 test('the file wrapping key is 600 and replaces a passphrase without a passphrase in the service', async () => {

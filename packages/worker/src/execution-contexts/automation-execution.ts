@@ -12,6 +12,10 @@ import {
 	type AutomationExecution,
 	automationQueueExpiresAt,
 } from './automation-execution-schema.ts'
+import {
+	automationHandlerNotExportedFix,
+	automationHandlerNotExportedReason,
+} from './automation-handler.ts'
 import { ExecutionContextError } from './errors.ts'
 import { isExecutionContextsEnabledFor } from './flag.ts'
 import { type ExecutionContextRunMetadata, routeExecute } from './routing.ts'
@@ -74,8 +78,7 @@ export async function routeAutomationRun(input: {
 		throw new ExecutionContextError({
 			status: 409,
 			code: 'invalid_request',
-			message:
-				'This automation asks for an execution context, but its handler is not a package export, so a context cannot import it and it did not run. Export the handler from the package, or remove its execution setting.',
+			message: `This automation asks for an execution context, but ${automationHandlerNotExportedReason} and it did not run. ${automationHandlerNotExportedFix}`,
 		})
 	}
 	return await routeExecute({
