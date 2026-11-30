@@ -10,7 +10,9 @@ async function captureScreenshot(page, path) {
 	rmSync(path, { force: true })
 	for (let attempt = 1; attempt <= 3; attempt++) {
 		try {
-			await page.screenshot({ path })
+			// A loaded AppImage on a slow arm64 runner has needed more than the
+			// default 30s to paint.
+			await page.screenshot({ path, timeout: 90_000 })
 			return
 		} catch (error) {
 			if (attempt === 3) {
