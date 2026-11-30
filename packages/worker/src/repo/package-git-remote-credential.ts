@@ -131,10 +131,12 @@ export async function verifyPackageGitRemoteCredential(input: {
 		return null
 	}
 	if (!isPackageGitRemoteClaims(claims)) return null
+	const signatureBuffer = new Uint8Array(signatureBytes.byteLength)
+	signatureBuffer.set(signatureBytes)
 	const valid = await crypto.subtle.verify(
 		'HMAC',
 		key,
-		signatureBytes,
+		signatureBuffer.buffer,
 		new TextEncoder().encode(`${packageGitRemoteCredentialPrefix}${payload}`),
 	)
 	if (

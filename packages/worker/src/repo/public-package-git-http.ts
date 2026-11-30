@@ -891,12 +891,14 @@ async function proxyArtifactsReceivePack(input: {
 				]),
 			)
 			return new Response(
-				buildReceivePackRejection({
-					commands: receivePackRead.parsed.commands,
-					capabilities: receivePackRead.parsed.capabilities,
-					reasonFor: (command) => reasons.get(command) ?? 'push rejected',
-					guidance: firstRefusal.guidance || null,
-				}),
+				Uint8Array.from(
+					buildReceivePackRejection({
+						commands: receivePackRead.parsed.commands,
+						capabilities: receivePackRead.parsed.capabilities,
+						reasonFor: (command) => reasons.get(command) ?? 'push rejected',
+						guidance: firstRefusal.guidance || null,
+					}),
+				),
 				{
 					status: 200,
 					headers: {

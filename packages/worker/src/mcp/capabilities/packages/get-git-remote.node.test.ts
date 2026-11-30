@@ -93,7 +93,9 @@ function resetMocks() {
 
 type GitRemoteResult = {
 	expires_at: string
+	remote: string
 	authenticated_remote: string
+	git_extra_header: string
 	setup_commands: Array<string>
 }
 
