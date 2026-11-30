@@ -18,7 +18,7 @@ const outputSchema = z.object({
 		.number()
 		.int()
 		.nonnegative()
-		.describe('Of those, apps in a personal org: they run as the org owner.'),
+		.describe('Of those, apps in a personal org.'),
 	teamOrgApps: z
 		.number()
 		.int()
@@ -62,7 +62,7 @@ export const adminPackageAppUnknownPublisherReportCapability =
 		name: 'adminPackageAppUnknownPublisherReport',
 		contextRuns: 'deny',
 		description:
-			'Read-only counts of live app packages whose last publish had no known person (publisher_unknown), split into personal orgs (run as the org owner) and team orgs (no one to run as). Counts only. Admin-only.',
+			'Read-only counts of live app packages whose last publish had no known person (publisher_unknown), split into personal and team orgs. Each has no one to run as until someone publishes it again. Counts only. Admin-only.',
 		keywords: [
 			'admin',
 			'package app',

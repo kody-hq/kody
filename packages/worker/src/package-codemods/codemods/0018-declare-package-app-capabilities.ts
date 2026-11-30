@@ -119,7 +119,11 @@ async function planDeclarations(
 		}
 	}
 	const added = [...wanted].filter((name) => platform.has(name)).sort()
-	const unknownCapabilityNames = wanted.size - added.length
+	const undeclaredMcpTools = [...wanted].filter((name) =>
+		name.startsWith('mcp:'),
+	).length
+	mcpCalls += undeclaredMcpTools
+	const unknownCapabilityNames = wanted.size - added.length - undeclaredMcpTools
 	const addedSet = new Set(added)
 	const countFrom = (names: ReadonlySet<string>) =>
 		[...names].filter((name) => addedSet.has(name)).length
