@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { useRef } from 'react'
+import { useCallback, useRef } from 'react'
 import { colors } from '#universal/styles/tokens.ts'
 
 /**
@@ -38,8 +38,15 @@ export function ResizeSeparator({
 		drag.current = null
 		onDrag(null)
 	}
+	const unmount = useCallback(
+		() => () => {
+			if (drag.current) onDrag(null)
+		},
+		[onDrag],
+	)
 	return (
 		<div
+			ref={unmount}
 			role="separator"
 			aria-label={label}
 			aria-orientation="vertical"

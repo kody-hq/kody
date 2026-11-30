@@ -118,10 +118,11 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 		[available, setAvailable] = useState<number | null>(null)
 	// One shared width: columns come and go as the reader navigates, so a
 	// width per index would follow the position instead of the folder.
-	// The preview keeps its 320px minimum beside a single column.
+	// The preview keeps its minimum (320px plus 16px padding each side) beside
+	// a single column and its 1px separator.
 	const maxColumnWidth = Math.max(
 		fileColumnWidth.reset,
-		Math.min(fileColumnWidth.max, (available ?? Infinity) - 320),
+		Math.min(fileColumnWidth.max, (available ?? Infinity) - 353),
 	)
 	const width = Math.max(
 		fileColumnWidth.min,
@@ -569,7 +570,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 						aria-label={`Preview ${selected.name}`}
 						data-workspace-item={selected.id}
 						css={{
-							flex: '1 0 440px',
+							flex: '1 1 440px',
 							display: 'flex',
 							flexDirection: 'column',
 							minHeight: 0,
