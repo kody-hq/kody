@@ -764,6 +764,12 @@ test('fleet apply on a locked package opens a Kody migration request', async () 
 		}),
 	)
 	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledTimes(1)
+	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledWith(
+		expect.objectContaining({
+			title: expect.stringContaining('Kody migration'),
+			description: expect.stringContaining('If this is never merged'),
+		}),
+	)
 	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
 })
 

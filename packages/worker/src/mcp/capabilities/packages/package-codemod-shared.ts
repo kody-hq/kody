@@ -16,7 +16,10 @@ export const packageCodemodItemStatusSchema = z.enum([
 	'needs_manual',
 	'skipped_drift',
 	'skipped_unpublished',
+	'skipped_opted_out',
 	'applied',
+	'proposed',
+	'declined',
 	'reverted',
 	'failed',
 ])
@@ -43,6 +46,7 @@ export const packageCodemodRunItemSchema = z.object({
 	findings: z.array(packageCodemodFindingSchema),
 	beforeCommit: z.string().nullable(),
 	afterCommit: z.string().nullable(),
+	proposedCommit: z.string().nullable().optional(),
 	checkSummary: z
 		.object({
 			ok: z.boolean(),

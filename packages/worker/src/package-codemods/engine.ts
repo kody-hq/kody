@@ -1110,6 +1110,9 @@ async function processPackageForMode(input: {
 				userId: input.savedPackage.userId,
 				itemId: gated.itemId,
 			})
+			const migrationChangeDescription = gated.ownerDetail
+				? (JSON.stringify(gated.ownerDetail, null, 2) ?? '')
+				: gated.findings.map((finding) => finding.message).join('\n')
 			const snapshot: CodemodRevertSnapshot = {
 				codemodId: input.codemod.id,
 				userId: input.savedPackage.userId,
@@ -1169,7 +1172,7 @@ async function processPackageForMode(input: {
 			let publishError: string | null = null
 			try {
 				if (locked || prePublishDrift) {
-					proposedCommit = await writePackageCodemodBranch({
+					const branchCommit = await writePackageCodemodBranch({
 						env: input.env,
 						userId: input.savedPackage.userId,
 						sourceId: input.savedPackage.sourceId,
@@ -1183,6 +1186,7 @@ async function processPackageForMode(input: {
 						branch,
 						commitMessage,
 					})
+					proposedCommit = branchCommit
 					if (locked) {
 						await openKodyPackageMergeRequest({
 							env: input.env,
@@ -1193,8 +1197,7 @@ async function processPackageForMode(input: {
 							title: `Kody migration ${input.codemod.id}: ${input.codemod.description}`,
 							description: [
 								'What changes:',
-								gated.ownerDetail ??
-									gated.findings.map((finding) => finding.message).join('\n'),
+								migrationChangeDescription,
 								'',
 								'If this is never merged, the package may stop working as the platform evolves.',
 							].join('\n'),
@@ -1225,9 +1228,9 @@ async function processPackageForMode(input: {
 								sessionId,
 								sourceId: loaded.source.id,
 								userId: input.savedPackage.userId,
-								newCommit: proposedCommit,
+								newCommit: branchCommit,
 								branch,
-								expectedHead: proposedCommit,
+								expectedHead: branchCommit,
 								baseUrl: input.baseUrl,
 								credentialNeedsApproved: true,
 								requirePackageDocs: false,
@@ -1235,7 +1238,11 @@ async function processPackageForMode(input: {
 								requestedByUserId: input.savedPackage.userId,
 							}),
 					)
-					afterCommit = published.published_commit
+					afterCommit =
+						published.status === 'published' ||
+						published.status === 'already_published'
+							? published.published_commit
+							: null
 					if (!afterCommit) {
 						throw new Error(
 							`Codemod branch publish returned ${published.status}.`,
@@ -1317,7 +1324,7 @@ async function processPackageForMode(input: {
 						headCommit: afterCommit,
 						mergedCommit: afterCommit,
 						title: `Kody migration ${input.codemod.id}: ${input.codemod.description}`,
-						description: gated.ownerDetail ?? '',
+						description: migrationChangeDescription,
 					})
 					proposedCommit = afterCommit
 				} catch (error) {
@@ -1607,7 +1614,10 @@ async function processRevertPackage(input: {
 				requestedByUserId: priorItem.userId,
 			}),
 	)
-	const afterCommit = published.published_commit
+	const afterCommit =
+		published.status === 'published' || published.status === 'already_published'
+			? published.published_commit
+			: null
 	if (!afterCommit) {
 		throw new Error(`Codemod revert publish returned ${published.status}.`)
 	}

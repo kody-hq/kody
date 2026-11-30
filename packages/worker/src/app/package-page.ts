@@ -253,6 +253,7 @@ function toPlainRepoOwnerPackage(input: {
 		hasApp: false,
 		sourceId: input.sourceId,
 		lockedAt: null,
+		codemodsOptedOutAt: null,
 		createdAt: input.repo.createdAt,
 		updatedAt: input.repo.updatedAt,
 		hidden: false,
